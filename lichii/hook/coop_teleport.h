@@ -19,7 +19,8 @@
 //    does: by default the loading zone's own event Dm_SY_BancChangeGo with
 //    NextBanc, NextStartPos and the entrance's arrival event (ArrivalEvent),
 //    started by our Link (map_event; teleport-direct-0116). It is asked again
-//    every 3 s while no event runs, at most kMaxEventAsks times, until the
+//    3 s after the last event ended (never while the game reserved our scene,
+//    row 329), at most kMaxEventAsks times, until the
 //    game takes it (it starts loading, or empties the request), then waits
 //    for the scene to settle, asks the player again for where it stands now,
 //    and moves there (in a dungeon into any room: moving Link loads his room,
@@ -177,6 +178,14 @@ struct Local {
     std::optional<std::string> reserved_banc;
     bool loading_banc = false;
 };
+
+// Row 329: the game has reserved a scene load that has not begun yet
+// (Sequence_ReservedNextBanc names a scene other than this one, no load runs):
+// the gap of a frame or two between a map change event's end and its load. A
+// map change event of ours asked in that gap has the load begin inside it and
+// the arrival never comes (black picture at 60 fps, no Link), so none is asked
+// then: not a teleport's re-ask, not the respawn's entrance, not a warp.
+bool LoadReserved(const Local& local);
 
 // The age a scene is for, from its name (X_Child, X_Adult); nothing for a
 // scene of both ages (dungeons, most interiors).

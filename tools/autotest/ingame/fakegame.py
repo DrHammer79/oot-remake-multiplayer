@@ -185,8 +185,12 @@ class FakeGame:
             for _, fn in due:
                 fn()
             if os.path.exists(os.path.join(self.folder, "to-title.now")):
+                with open(os.path.join(self.folder, "to-title.now"), "rb") as f:
+                    stay = f.read(15).startswith(b"stay")
                 os.remove(os.path.join(self.folder, "to-title.now"))
                 self.say("coop: multiplayer tab: test: back to the title asked (to-title.now)")
+                if stay:                                      # (coop_pause.cpp: the text 'stay', no Continue on the title)
+                    self.say("coop: multiplayer tab: test: to-title.now 'stay': no Continue on the title")
                 self.title_asked = True
                 if self.tag in os.environ.get("BT_FAKE_TO_TITLE_GIVES_UP", ""):   # (the pilot's way back, both games)
                     self.later(60, lambda: self.say("coop: pause tab: back to the title: given up (the menu did not "
@@ -292,6 +296,10 @@ class FakeGame:
             self.paused = False
         elif cmd == "state":
             r.update(self.state())
+        elif cmd == "key" and m.get("key") is not None:
+            # (a key no row's fake takes: co-op leaves it, Longshot's, never played: docs/playtest.md `key`. Here, not in
+            # fakes/f1_event.py, which answered every key for every row: B #149)
+            r.update(key=m.get("key"), vk=0, taken=False, longshot="none")
         elif cmd in ("step", "input"):
             r["from"] = self.frame
             if cmd == "input":
@@ -437,6 +445,8 @@ class FakeGame:
     def walk(self, yaw, strength, frames):
         """`move` (docs/playtest.md): 0.1 m a frame toward world yaw (0 = +z, 90 = +x); a fakes/ module's move_step
         may change each step (a wall). From row-53-ocarina-5's b829adf93, made generic by the file's owner."""
+        if frames > 0 and strength > 0:
+            self.facing = yaw % 360          # a stick push turns Link toward it (the real game: state.facing follows)
         for _ in range(frames):
             pos = [self.pos[0] + 0.1 * strength * math.sin(math.radians(yaw)), self.pos[1],
                    self.pos[2] + 0.1 * strength * math.cos(math.radians(yaw))]
@@ -459,6 +469,8 @@ class FakeGame:
         elif w[0] == "face":
             dx, dz = float(w[1]) - self.pos[0], float(w[2]) - self.pos[2]
             self.facing = math.degrees(math.atan2(dx, dz)) % 360
+            self.say("coop: test face %.2f %.2f: Link at %.2f %.2f turned to yaw %.1f deg" % (
+                float(w[1]), float(w[2]), self.pos[0], self.pos[2], math.degrees(math.atan2(dx, dz))))
         elif w[0] == "wear" and w[1] == "head":
             self.head = None if w[2] == "none" else w[2]
         elif w[0] == "dress":
