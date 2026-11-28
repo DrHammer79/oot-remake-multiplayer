@@ -280,3 +280,113 @@ TEST_CASE("boss shooter table: off, nothing is read or answered") {
     CHECK_FALSE(t.OwnerShots(kBoss, 100));
     CHECK_FALSE(t.Step(g, false, 0, kMain, 100));
 }
+
+namespace {
+
+Writer WriterOf(FakeGuest& g) {
+    return [&g](std::uint64_t a, const void* in, std::size_t n) { return g.Write(a, in, n); };
+}
+
+// A copy that has made the owner's prepare of kLightBall (the owner's record 2 is our record 7).
+void CopyWithPrepared(Table& t, FakeGuest& g) {
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::copy));
+    OwnPrepare(t, g, kLightBall, 0, 100);  // the key's block (refused or run: an older owner's time)
+    t.Receive(kBoss, List(4, {}));
+    t.Receive(kBoss, List(5, {PrepareShot(5, kLightBall, 2)}));
+    REQUIRE(t.Step(g, false, 0, kMain, 1000));      // malloc
+    REQUIRE(t.Step(g, true, kBlock, kMain, 1000));  // prepare
+    REQUIRE_FALSE(t.Step(g, true, 7, kMain, 1000)); // record 7
+}
+
+}  // namespace
+
+TEST_CASE("twinrova-fix-222: a copy's own prepare takes the record made for the owner, once") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    // Its Prepare node stores what prepare answers when >= 0 (main+0x28500cc): our record 7, so its AI goes on.
+    Answer a = OwnPrepare(t, g, kLightBall, 0, 1010);
+    CHECK(a.skip);
+    CHECK(static_cast<std::int32_t>(a.x0) == 7);
+    CHECK(t.GetCounts().own_given == 1);
+    // The same record is not given twice; another key gets none.
+    a = OwnPrepare(t, g, kLightBall, 0, 1020);
+    CHECK(a.skip);
+    CHECK(static_cast<std::int32_t>(a.x0) == -1);
+    a = OwnPrepare(t, g, kOther, 0, 1030);
+    CHECK(static_cast<std::int32_t>(a.x0) == -1);
+    CHECK(t.GetCounts().own_given == 1);
+}
+
+TEST_CASE("twinrova-fix-222: a copy's own shoot carries the owner's next shoot of that key") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    Shot shoot = ShootShot(6, kLightBall, 2);
+    float y = 4.5f;
+    std::memcpy(shoot.tail.data() + 0x10, &y, sizeof y);
+    t.Receive(kBoss, List(6, {PrepareShot(5, kLightBall, 2), shoot}));
+    // This game's AI reaches its Shoot node: its own params, the node's own key and record.
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 3);
+    Seen seen;
+    const Answer a = t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g));
+    CHECK_FALSE(a.skip);  // the game's own shoot runs ...
+    CHECK(seen.carry);
+    CHECK(g.Get<std::int32_t>(kParams + addr::kShootIndex) == 7);            // ... of our record for the owner's 2
+    CHECK(g.Get<float>(kParams + addr::kShootTail + 0x10) == 4.5f);          // at the owner's place
+    t.OnDone(seen, 1, 1040);
+    CHECK(t.GetCounts().made == 2);
+    CHECK(t.GetCounts().own_carried == 1);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1050));  // made once: nothing left for our caller
+    CHECK(t.GetCounts().no_template == 0);
+    // The record is shot: the copy's next own prepare gets no stale record.
+    CHECK(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1060).x0) == -1);
+}
+
+TEST_CASE("twinrova-fix-222: with no shoot block yet, the owner's shoot is made by its copy's own call, not lost") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);  // no shoot block was ever kept here (its AI never reached its Shoot node before)
+    t.Receive(kBoss, List(6, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2)}));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));  // waits for a block
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    Seen seen;
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    t.OnDone(seen, 1, 1200);
+    CHECK(t.GetCounts().own_carried == 1);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100 + Table::kWaitMs + 1));
+    CHECK(t.GetCounts().no_template == 0);
+}
+
+TEST_CASE("twinrova-fix-222: a record our caller shot for the owner answers the copy's own shoot of it") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 7);
+    {
+        Seen own;  // the shoot block, kept from an earlier refused call (no owner's shoot queued then)
+        CHECK(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &own, WriterOf(g)).skip);
+    }
+    t.Receive(kBoss, List(6, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2)}));
+    auto call = t.Step(g, false, 0, kMain, 1100);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kShoot);
+    // While our caller's shoot is in flight, the copy's own shoot does not take the same one.
+    Seen seen;
+    CHECK(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    CHECK_FALSE(seen.carry);
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1100));  // the game shot it
+    const Answer a = t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g));
+    CHECK(a.skip);
+    CHECK(a.x0 == 1);  // as the game answered ours: its AI goes on as the owner's did
+    CHECK(t.GetCounts().own_shot == 1);
+    // Once only.
+    CHECK(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).x0 == 0);
+}
