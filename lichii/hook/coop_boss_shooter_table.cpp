@@ -57,6 +57,8 @@ void Table::Restart(Entry& e) {
         e.queue.push_back(t);
     }
     e.held.clear();
+    e.given.clear();
+    e.shot_for_owner.clear();
     e.records.Clear();
     e.started = false;
     e.planned = 0;
@@ -87,7 +89,7 @@ void Table::Publish(std::span<const Member> members) {
 }
 
 Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint64_t x1, std::uint64_t x2,
-                     bool module_call, Seen* seen) {
+                     bool module_call, Seen* seen, const Writer& write) {
     *seen = {};
     std::lock_guard lock(mutex_);
     std::uint64_t actor = 0;
@@ -141,6 +143,54 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
         ++counts_.copy_own_ran;
         return {};
     }
+    // Our own AI goes on with the owner's shots (header: a copy's own AI goes on). Its prepare: a record we
+    // prepared for the owner of this key, each once (the node stores it and goes on to its Shoot node).
+    if (kind == Kind::prepare) {
+        std::erase_if(e.given, [&e](std::int32_t r) {
+            return std::none_of(e.held.begin(), e.held.end(), [r](const auto& h) { return h.second == r; });
+        });
+        for (const auto& [record, local] : e.held) {
+            if (record.first == s.key && local >= 0 && !e.given.contains(local)) {
+                e.given.insert(local);
+                if (++counts_.own_given == 1) {
+                    Note(e.member.name + ": shots: our own AI's prepare of key " + Hex(s.key) + " takes the owner's (record " +
+                         std::to_string(local) + ")");
+                }
+                return {true, static_cast<std::uint64_t>(static_cast<std::int64_t>(local))};
+            }
+        }
+    }
+    if (kind == Kind::shoot) {
+        // The owner's next shoot of this key, made in our own AI's call: the owner's key, our record and the
+        // owner's place written into this node's params, then the game's own shoot runs.
+        const bool front_in_flight = pending_ == Pending::call && pending_actor_ == actor;
+        if (!e.queue.empty() && write && !front_in_flight) {
+            const Todo& f = e.queue.front();
+            if (!f.put_back && f.shot.kind == Kind::shoot && f.shot.key == s.key) {
+                if (const auto local = e.records.Local(f.shot.key, f.shot.asked)) {
+                    const std::int32_t index = *local;
+                    if (write(x1 + addr::kShootKey, &f.shot.key, 4) && write(x1 + addr::kShootIndex, &index, 4) &&
+                        write(x1 + addr::kShootTail, f.shot.tail.data(), kShootTailSize)) {
+                        s.carry = true;
+                        s.owner = f.shot;
+                        s.local = index;
+                        s.valid = true;
+                        e.queue.pop_front();
+                        *seen = s;
+                        return {};
+                    }
+                }
+            }
+        }
+        // A record we shot for the owner already: our AI's shoot of it is answered as the game answered ours.
+        for (auto so = e.shot_for_owner.begin(); so != e.shot_for_owner.end(); ++so) {
+            if (so->first.first == s.key && (s.asked < 0 || so->first.second == s.asked)) {
+                e.shot_for_owner.erase(so);
+                ++counts_.own_shot;
+                return {true, 1};
+            }
+        }
+    }
     ++counts_.copy_skipped;
     return OwnCall(Role::copy, kind, false);
 }
@@ -151,6 +201,28 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
     }
     std::lock_guard lock(mutex_);
     const auto it = entries_.find(seen.actor);
+    if (seen.carry) {
+        // A copy's own shoot that carried the owner's.
+        if (!on_ || it == entries_.end() || it->second.member.role != Role::copy) {
+            return;
+        }
+        Entry& e = it->second;
+        const RecordKey record{seen.owner.key, seen.owner.asked};
+        if (Took(Kind::shoot, x0)) {
+            ++counts_.made;
+            if (++counts_.own_carried == 1) {
+                Note(e.member.name + ": shots: our own AI's shoot carried the owner's (key " + Hex(seen.owner.key) +
+                     ", owner seq " + std::to_string(seen.owner.seq) + ")");
+            }
+        } else {
+            ++counts_.refused;
+        }
+        if (const auto h = e.held.find(record); h != e.held.end()) {
+            e.given.erase(h->second);
+            e.held.erase(h);
+        }
+        return;
+    }
     if (!on_ || it == entries_.end() || it->second.member.role != Role::owner) {
         return;
     }
@@ -265,9 +337,18 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                             e.held[record] = static_cast<std::int32_t>(result);
                         }
                     } else {
-                        e.held.erase(record);
+                        if (const auto h = e.held.find(record); h != e.held.end()) {
+                            e.given.erase(h->second);
+                            e.held.erase(h);
+                        }
                         if (t.shot.kind == Kind::sleep) {
                             e.records.Slept(record.first, record.second);
+                        } else if (took) {
+                            // Our own AI's shoot of this record, when it comes, is answered as ours was.
+                            e.shot_for_owner[{t.shot.key, t.local}] = now_ms;
+                            std::erase_if(e.shot_for_owner, [now_ms](const auto& r) {
+                                return now_ms - r.second > kKeepMs;
+                            });
                         }
                     }
                     if (!took && counts_.refused <= 8) {
@@ -327,6 +408,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 c.x[1] = t.shot.key;
                 c.x[2] = static_cast<std::uint64_t>(static_cast<std::int64_t>(*local));
             } else {
+                if (kind == Kind::shoot) {
+                    t.local = *local;
+                }
                 const auto kept = e.templates.find({kind, t.shot.key});
                 if (kept == e.templates.end() || kept->second.shooter != shooter) {
                     if (t.since_ms == 0) {
