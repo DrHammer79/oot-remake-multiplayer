@@ -31,9 +31,16 @@ sys.path.insert(0, os.path.dirname(HERE))
 HELPED = "GerudoFortress_Meet_FourCarpenter_NumOfCarpenterHelped"       # coop_carpenters.h kHelped 0x290a6222
 LEFT = "GerudoFortress_Meet_FourCarpenter_NumOfCarpenterHelped_02"      # coop_carpenters.h kHelpedLeft 0x6a466d6b
 CARD_PLAYED = "HavePlayedEvent.Meet_FourCarpenter_ClearEvent"           # coop_carpenters.h kCardScene 0x754f6228
-# Each cell's two end flags, by name (coop_carpenters.h kCellFlags; names from coop_story.cpp's shared list).
-CELLS = [("GerudoFortress_IsAfterHelpCarpenter_Npc_Hylia_0%d_Adult" % (12 + n), "GerudoFortress_WarpPoint0%d_ClearEvent" % n)
-         for n in (1, 2, 3, 4)]
+# Each cell's two end flags, by name, written out so tools/autotest/ingame/flag_names.py checks every one against the
+# game (coop_carpenters.h kCellFlags; names from coop_story.cpp's shared list). Cell N holds Npc_Hylia_01(2+N)_Adult.
+CELL1_AFTER = "GerudoFortress_IsAfterHelpCarpenter_Npc_Hylia_013_Adult"   # kCellFlags[0].after_help 0xf1eb5977
+CELL1_WARP = "GerudoFortress_WarpPoint01_ClearEvent"                     # kCellFlags[0].warp_clear 0x89c70062
+CELL_FLAGS = [
+    "GerudoFortress_IsAfterHelpCarpenter_Npc_Hylia_013_Adult", "GerudoFortress_WarpPoint01_ClearEvent",
+    "GerudoFortress_IsAfterHelpCarpenter_Npc_Hylia_014_Adult", "GerudoFortress_WarpPoint02_ClearEvent",
+    "GerudoFortress_IsAfterHelpCarpenter_Npc_Hylia_015_Adult", "GerudoFortress_WarpPoint03_ClearEvent",
+    "GerudoFortress_IsAfterHelpCarpenter_Npc_Hylia_016_Adult", "GerudoFortress_WarpPoint04_ClearEvent",
+]
 FORT, FORT_START = "GerudoFortress_Adult", "GerudoFortress_FromGerudoValley"   # coop_start_points.inc:40
 FOLLOW_FRAMES = 300   # FollowCarpenters runs once a second (quest_catch_up_ Due) + a shared flag's round trip
 MENDER_FRAMES = 150 * 30   # kStuckUs 90 s of wall clock after arrival, with margin (frames step slower than real time)
@@ -61,9 +68,8 @@ def counts(pair, x):
 def clear_cells(pair):
     """No cell rescued in either game (a world flag is shared only 0 -> 1: each game is set back itself)."""
     for x in ("A", "B"):
-        for a, w in CELLS:
-            pair.flag(x, a, 0)
-            pair.flag(x, w, 0)
+        for n in CELL_FLAGS:
+            pair.flag(x, n, 0)
     pair.step_both(30)
 
 
@@ -74,14 +80,14 @@ def test_carpenter_count_follows(pair):
         need_child_in_play(pair)
         clear_cells(pair)
         for x in ("A", "B"):
-            for a, w in CELLS:
-                assert not is_set(pair, x, a) and not is_set(pair, x, w), "%s: %s/%s did not go back to 0" % (x, a, w)
+            for n in CELL_FLAGS:
+                assert not is_set(pair, x, n), "%s: %s did not go back to 0" % (x, n)
         pair.until("both counts at 0 / 4 with no cell freed",
                    lambda: all(counts(pair, x) == (0, 4) for x in ("A", "B")), FOLLOW_FRAMES)
-    a, w = CELLS[0]
-    pair.flag("A", a, 1)       # A frees cell 1: its carpenter's end flags (Dm_Gerudo_0020 sets them)
-    pair.flag("A", w, 1)
-    pair.until("B has cell 1's flags", lambda: is_set(pair, "B", a) and is_set(pair, "B", w), FOLLOW_FRAMES)
+    pair.flag("A", CELL1_AFTER, 1)       # A frees cell 1: its carpenter's end flags (Dm_Gerudo_0020 sets them)
+    pair.flag("A", CELL1_WARP, 1)
+    pair.until("B has cell 1's flags", lambda: is_set(pair, "B", CELL1_AFTER) and is_set(pair, "B", CELL1_WARP),
+               FOLLOW_FRAMES)
     pair.until("B's counts 1 / 3", lambda: counts(pair, "B") == (1, 3), FOLLOW_FRAMES)
     pair.expect_log("B", "carpenters freed: our count -> 1", FOLLOW_FRAMES)
     got = {x: counts(pair, x) for x in ("A", "B")}
@@ -98,9 +104,8 @@ def test_stuck_save_gets_card_scene(pair):
     with pair.setup():
         need_child_in_play(pair)
         for x in ("A", "B"):
-            for a, w in CELLS:
-                pair.flag(x, a, 1)
-                pair.flag(x, w, 1)
+            for n in CELL_FLAGS:
+                pair.flag(x, n, 1)
             pair.flag(x, CARD_PLAYED, 0)
             pair.flag(x, CARD_GOT, 0)     # no card yet (a stuck save before its card; the get is the scene's)
             pair.flag(x, CARD_NUM, 0)

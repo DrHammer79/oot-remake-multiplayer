@@ -1041,6 +1041,26 @@
    "source": "GameData/GameDataList.Product.110.byml.zs",
    "type": "Bool"
   },
+  "GerudoFortress_IsAfterHelpCarpenter_Npc_Hylia_015_Adult": {
+   "hash": "0xf717e3da",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Bool"
+  },
+  "GerudoFortress_IsAfterHelpCarpenter_Npc_Hylia_016_Adult": {
+   "hash": "0x73dce2fa",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Bool"
+  },
+  "GerudoFortress_Meet_FourCarpenter_NumOfCarpenterHelped": {
+   "hash": "0x290a6222",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Int"
+  },
+  "GerudoFortress_Meet_FourCarpenter_NumOfCarpenterHelped_02": {
+   "hash": "0x6a466d6b",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Int"
+  },
   "GerudoFortress_Saved_Npc_Hylia_013_Adult": {
    "hash": "0x0db0556f",
    "source": "GameData/GameDataList.Product.110.byml.zs",
@@ -1058,6 +1078,16 @@
   },
   "GerudoFortress_WarpPoint02_ClearEvent": {
    "hash": "0x231f663a",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Bool"
+  },
+  "GerudoFortress_WarpPoint03_ClearEvent": {
+   "hash": "0x0e18ee0d",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Bool"
+  },
+  "GerudoFortress_WarpPoint04_ClearEvent": {
+   "hash": "0xa4b1efb9",
    "source": "GameData/GameDataList.Product.110.byml.zs",
    "type": "Bool"
   },
@@ -1213,6 +1243,11 @@
   },
   "HavePlayedEvent.InsideTheDekuTree_Gimmick_RoomD_PlatformUp": {
    "hash": "0x50cbaf1b",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Bool"
+  },
+  "HavePlayedEvent.Meet_FourCarpenter_ClearEvent": {
+   "hash": "0x754f6228",
    "source": "GameData/GameDataList.Product.110.byml.zs",
    "type": "Bool"
   },
@@ -1373,6 +1408,11 @@
   },
   "IsGet.Item_Stone_Water": {
    "hash": "0xeec383f5",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Bool"
+  },
+  "IsGet.Item_Token_Gerudo": {
+   "hash": "0x0e6264c7",
    "source": "GameData/GameDataList.Product.110.byml.zs",
    "type": "Bool"
   },
@@ -1659,6 +1699,11 @@
   },
   "PouchData.Item_DekuStick.StockNum": {
    "hash": "0xb9494411",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Int"
+  },
+  "PouchData.Item_Token_Gerudo.StockNum": {
+   "hash": "0xfeb4d56b",
    "source": "GameData/GameDataList.Product.110.byml.zs",
    "type": "Int"
   },
