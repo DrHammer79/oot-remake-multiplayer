@@ -1317,7 +1317,7 @@ mod=$GAME/mods/contents/0400486024DEC000/coop-puppet
 # Windows kit's Test-KitPuppetPackStale does; the look files and the copies' marks change with it)
 # (not Longshot's patches, src_stamp: the pack is made from the game file and the pack tool only, and every update that
 # changed a patch made it again, 1 to 4 minutes; player report 210. The Windows kit never keyed it on them.)
-pack_stamp="pack:2 menus:1 tool:$(cd "$DATA/tools/puppet_pack" && LC_ALL=C sha256sum -- *.py | sha256sum | cut -d' ' -f1)"
+pack_stamp="pack:3 menus:1 tool:$(cd "$DATA/tools/puppet_pack" && LC_ALL=C sha256sum -- *.py | sha256sum | cut -d' ' -f1)"
 # (the Character Select mod's characters.json, its NPC models there and its row in the Mods tab's list: the pack's
 # character puppets follow all three (tools/puppet_pack find_characters), so putting the mod in, replacing it, taking
 # its NPC part out or in (charsel_step: ui / full), or switching it in the Mods tab makes the pack again, as the Windows
@@ -1445,7 +1445,7 @@ elif [[ -n $pack_from && -e $pack_from ]]; then
             say "  numpy could not be installed in Longshot's builder Python: Character Select's characters stay silent"
     fi
     [[ -n ${OOT_COOP_PACK_FRESH-} ]] || pack_save   # (kept: switching Character Select back puts it back in seconds)
-    if "$PY" -I -B "$DATA/tools/puppet_pack/build.py" --romfs "$pack_from" --mod-dir "$mod" --title-rows --pause-tab --puppet-body=auto --puppet-liftable=auto 2>&1 | sed 's/^/    /'; then
+    if "$PY" -I -B "$DATA/tools/puppet_pack/build.py" --romfs "$pack_from" --mod-dir "$mod" --title-rows --pause-tab 2>&1 | sed 's/^/    /'; then
         printf '%s' "$pack_stamp" >"$mod/.coop-stamp"
         rm -f "$pack_asked"
     else
