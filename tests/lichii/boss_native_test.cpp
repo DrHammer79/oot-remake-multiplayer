@@ -2534,6 +2534,25 @@ TEST_CASE("native boss: boss turns: a copy made ours between moves resumes, mid-
     CHECK(PlanMadeOurs(true, false, false, false, false) == MadeOurs::rechoose);   // row 149
     CHECK(PlanMadeOurs(false, false, true, true, true) == MadeOurs::restart_move);  // turns off: as before
     CHECK(PlanMadeOurs(false, false, false, false, true) == MadeOurs::rechoose);
+    // Row 287: in his painting ride it never goes on (its own ask the same or not); an attack still starts over.
+    CHECK(PlanMadeOurs(true, false, true, true, true, false, true) == MadeOurs::rechoose);
+    CHECK(PlanMadeOurs(true, false, true, true, false, false, true) == MadeOurs::rechoose);
+    CHECK(PlanMadeOurs(true, true, true, true, true, false, true) == MadeOurs::restart_move);
+    CHECK(PlanMadeOurs(false, false, true, true, true, false, true) == MadeOurs::restart_move);  // turns off: as before
+}
+
+TEST_CASE("native boss: row 287: Phantom Ganon's ride steps that must start in his owner's own game") {
+    using CoopBossNative::RideStartsInOwnGame;
+    constexpr const char* kPg = "Enemy_DungeonBoss_PhantomGanon";
+    CHECK(RideStartsInOwnGame(kPg, "RideJumpAttack_End"));  // his Disappear (verb 96)
+    CHECK(RideStartsInOwnGame(kPg, "Run"));                 // the ride in the painting (verb 40)
+    CHECK_FALSE(RideStartsInOwnGame(kPg, "Appear"));
+    CHECK_FALSE(RideStartsInOwnGame(kPg, "RideJumpAttack_Start"));
+    CHECK_FALSE(RideStartsInOwnGame(kPg, "RideJumpAttack_Attack"));
+    CHECK_FALSE(RideStartsInOwnGame(kPg, "Fly"));
+    CHECK_FALSE(RideStartsInOwnGame(kPg, "Wait"));
+    CHECK_FALSE(RideStartsInOwnGame("Enemy_DungeonBoss_Ganondorf", "Run"));
+    CHECK_FALSE(RideStartsInOwnGame("Enemy_PhantomGanonHorse", "Run"));
 }
 
 TEST_CASE("native boss: boss turns: handed to us between moves, its own brain goes on (no brain verb, no start over)") {
@@ -2566,6 +2585,27 @@ TEST_CASE("native boss: boss turns: handed to us between moves, its own brain go
         // Its own next ask is ours now: it goes through and is sent to every copy.
         CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(103, kNode), true, true));
         CHECK(t.Totals().owner_action == 1);
+    }
+    {
+        // Row 287 (run-probe-8bf5f256 game-out-A.txt:7486): the same hand-over in his painting ride ('Run' after his
+        // ride-jump's Disappear, which ran in the old owner's game only): its brain chooses again, it never goes on.
+        Table t;
+        copy_in_fly(t);
+        Boss ours = Phantom(Role::owner);
+        ours.attacking = false;
+        ours.animation = "Run";
+        t.Publish({ours});
+        const auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[0] == kBsa);
+        CHECK(c->x[1] == 6u);
+        CHECK(t.Totals().owner_restarted == 0);
+        bool said = false;
+        for (const std::string& note : t.TakeNotes()) {
+            said = said || note.find("made ours in his painting ride ('Run')") != std::string::npos;
+        }
+        CHECK(said);
     }
     {
         // The same hand-over mid-attack: the row 178 start-over, unchanged.

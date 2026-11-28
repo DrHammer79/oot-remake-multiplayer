@@ -390,15 +390,30 @@ enum class MadeOurs : std::uint8_t {
 // last ask in that slot as a copy, or its own start held now, named another move (it had left the owner's move). Started over, the owner's move ran one frame here and went to
 // every copy, then our own AI's next ask took the boss on: the copies played an attack the owner never made (no
 // shot). Its own AI goes on instead (resume): its next ask is the move it is in.
+// Row 287 (painting ride): `in_ride` (RideStartsInOwnGame): made ours in his ride's own steps, it never goes on: its
+// AI chooses again, so the ride starts in our own game.
 constexpr MadeOurs PlanMadeOurs(bool turns, std::optional<bool> attacking, bool put_action, bool own_ask_same,
-                                bool own_node, bool own_ask_other = false) {
+                                bool own_node, bool own_ask_other = false, bool in_ride = false) {
     if (turns && attacking.has_value() && !*attacking && put_action) {
-        return own_ask_same ? MadeOurs::resume : MadeOurs::rechoose;
+        return own_ask_same && !in_ride ? MadeOurs::resume : MadeOurs::rechoose;
     }
     if (put_action && own_ask_other) {
         return MadeOurs::resume;
     }
     return put_action && own_node ? MadeOurs::restart_move : MadeOurs::rechoose;
+}
+
+// Row 287 (painting ride, run-probe-8bf5f256): Phantom Ganon's ride after a ride-jump is his Disappear (verb 96, AS
+// 'RideJumpAttack_End': PhantomGanon.action.disappear.module, whose OneShotPhantomGanonRequestSendDisappearNotification
+// tells his own game's paintings he rode in) and then 'Run' in the painting (PhantomGanon.action.run.module: it ends
+// only on his horse's message, SelectorRiderIsReceivedMessageFromRidable). The owner's put-in of the Disappear runs it
+// in the owner's game only. Made ours there with nothing else differing, his own AI went on in 'Run' with no
+// Disappear of its own: no message, 'Run' for 4+ min (game-out-A.txt:7486-7492, the stall check 3 of 3 gave up). The
+// other game, made ours the same way, went on only because a blackboard value differed (row 149 re-choice:
+// game-out-B.txt:6450-6476, its own 96 for 29 frames, then 'Run' ended after 261 at :6631). True: its AI must choose
+// again, never go on.
+constexpr bool RideStartsInOwnGame(std::string_view name, std::string_view animation) {
+    return name == "Enemy_DungeonBoss_PhantomGanon" && (animation == "RideJumpAttack_End" || animation == "Run");
 }
 
 struct Counts {
