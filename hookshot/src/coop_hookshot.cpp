@@ -773,7 +773,10 @@ void NativeTags(void* ctx) {
     }
     TagsGame game(ctx);
     std::vector<CoopNativeTags::Spot> spots;
-    const auto markers = CoopHook::CurrentMarkers();
+    // tags-jitter-0121: placed here, on the calc thread, by the camera of the frame being built (the game's own view
+    // noted at hos_coop_view), not by the markers the present thread placed with the renderer's last finished frame:
+    // those were 1-3 frames old, a varying number, so the tags shook while our own camera moved.
+    const auto markers = CoopHook::MarkersNow();
     if (markers && !markers->items.empty()) {
         std::uint8_t self = 0;
         const auto rows = CoopHook::PlayerList();
@@ -1742,7 +1745,7 @@ CoopDraw::Scene DrawScene() {
     if (!g_native_chat.load()) {  // (the game's message window and banner show them: NativeStep)
         s.chat = CoopDraw::ShownChat(CoopHook::ChatLines(), s.box.has_value());
     }
-    s.markers = CoopHook::CurrentMarkers();
+    s.markers = CoopHook::MarkersNow();   // (tags-jitter-0121: this frame's camera, as the native tags)
     if (s.markers && !g_tags_drawn.load()) {   // the game's balloons carry the name tags (NativeTags): none drawn
         std::erase_if(s.markers->items, [](const CoopHook::Marker& m) { return !m.self; });
     }
@@ -3736,19 +3739,22 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
         if (!g_on || eye == nullptr || target == nullptr) {
             return 0;
         }
+        // tags-jitter-0121: the view this frame is drawn with, as it leaves here (ours when we frame it), for what is
+        // placed over the world (CoopCamera::Now: the name tags, the edge arrows).
+        int framed = 0;
         if (CoopLookView::Camera(eye, target)) {
-            return 1;
-        }
-        // Down but not out, spectating (coop_dbno_game.h): the game's own camera, as it follows our Link, moved
-        // onto the player we watch, so it follows them the same way (the right stick still turns it).
-        if (const auto off = CoopDbno::SpectateOffset()) {
+            framed = 1;
+        } else if (const auto off = CoopDbno::SpectateOffset()) {
+            // Down but not out, spectating (coop_dbno_game.h): the game's own camera, as it follows our Link, moved
+            // onto the player we watch, so it follows them the same way (the right stick still turns it).
             for (int i = 0; i < 3; ++i) {
                 eye[i] += (*off)[i];
                 target[i] += (*off)[i];
             }
-            return 1;
+            framed = 1;
         }
-        return 0;
+        CoopCamera::NoteView(eye, target);
+        return framed;
     });
 }
 static_assert(CoopPadOrder::kHoldAll == COOP_MOD_HOLD_ALL);

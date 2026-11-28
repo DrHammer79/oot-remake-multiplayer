@@ -2155,6 +2155,26 @@ public:
         return frame_.markers;
     }
 
+    // MarkersNow (coop_hook.h): the last frame's players placed again, on the caller's thread, by the camera of the
+    // frame the game builds now (CoopCamera::Now), when Place had a camera for them; else as CurrentMarkers.
+    std::optional<Markers> MarkersNow() {
+        std::lock_guard lock(view_mutex_);
+        if (FrameStale(frame_) || !frame_.markers) {
+            return FrameStale(frame_) ? std::nullopt : frame_.markers;
+        }
+        CoopCamera::Rebased how = CoopCamera::Rebased::none;
+        const auto camera = CoopCamera::Now(&how);
+        if (!camera || how != CoopCamera::Rebased::rebased) {
+            return frame_.markers;
+        }
+        coop::overlay::Camera c;
+        const auto result = Project(frame_, *camera, c);
+        if (result.error != coop::overlay::Error::none) {
+            return frame_.markers;
+        }
+        return ToMarkers(result, camera->width, camera->height);
+    }
+
     // CurrentMapView (coop_hook.h): from the last frame, as the markers.
     bool CurrentMapView(MapView& v) {
         std::lock_guard lock(view_mutex_);
@@ -2404,6 +2424,56 @@ private:
         return std::exchange(color_change_, std::nullopt);
     }
 
+    // The overlay's draw list for `view`'s players through `camera` (`c`: the camera as the overlay takes it). The
+    // game's matrix is row-major and maps world to clip; the overlay takes column-major view and projection, so the
+    // view is identity. Clip y is turned to point up the picture, as the overlay expects. Any thread (overlay_ keeps
+    // nothing between builds).
+    coop::overlay::Result Project(const FrameView& view, const CoopCamera::Frame& camera,
+                                  coop::overlay::Camera& c) const {
+        c.view = coop::overlay::identity();
+        const bool flip = camera.y_down != flip_y_;
+        for (int row = 0; row < 4; ++row) {
+            for (int col = 0; col < 4; ++col) {
+                const float v = camera.clip_from_world[row * 4 + col];
+                c.projection[col * 4 + row] = (row == 1 && flip) ? -v : v;
+            }
+        }
+        c.viewport_width = camera.width;
+        c.viewport_height = camera.height;
+
+        auto players = view.others;
+        std::erase_if(players, [&](const coop::overlay::Shown& s) {
+            return std::find(view.hidden.begin(), view.hidden.end(), s.number) != view.hidden.end();
+        });
+        if (debug_camera_ && view.position) {
+            players.push_back({0, "you", *view.position, view.scene, 1.0f, HeadHeight(view.age)});
+        }
+        return overlay_.build(c, view.scene.value_or(""), players);
+    }
+
+    static Markers ToMarkers(const coop::overlay::Result& result, float width, float height) {
+        Markers markers;
+        markers.width = width;
+        markers.height = height;
+        for (const auto& item : result.items) {
+            Marker m;
+            m.x = item.marker.x;
+            m.y = item.marker.y;
+            m.size = item.marker.size;
+            m.alpha = item.alpha;
+            m.edge = item.edge;
+            m.arrow_angle = item.arrow_angle;
+            m.self = item.number == 0;
+            m.tag = item.tag.text;
+            m.tag_x = item.tag.x;
+            m.tag_y = item.tag.y;
+            m.tag_below = item.tag.below;
+            m.tag_head = item.tag.head;
+            markers.items.push_back(std::move(m));
+        }
+        return markers;
+    }
+
     // Projects the players with the camera the renderer found (coop_camera.h).
     // Without one, view.markers stays empty and only the panel shows.
     void Place(FrameView& view) {
@@ -2411,8 +2481,18 @@ private:
         if (!view.game) {
             return;
         }
-        const auto camera = CoopCamera::Latest();
+        // tags-jitter-0121: the finished frame's camera moved onto the view the game builds now (CoopCamera::Now).
+        CoopCamera::Rebased how = CoopCamera::Rebased::none;
+        const auto camera = CoopCamera::Now(&how);
         const bool fresh = camera && view.at - camera->at < kCameraStale;
+        if (const unsigned bit = 1u << static_cast<unsigned>(how); fresh && !(rebased_said_ & bit)) {
+            rebased_said_ |= bit;   // (each once: a camera cut is refused for a frame or two, every door)
+            LOG_INFO(Core, "coop: camera: {}", how == CoopCamera::Rebased::rebased
+                ? "placed by the view the game builds this frame (hos_coop_view), the lens from the renderer's"
+                : how == CoopCamera::Rebased::refused
+                    ? "the game's view is not the renderer's camera a frame on: placed by the renderer's last frame"
+                    : "placed by the renderer's last frame (no view from the game)");
+        }
         if (fresh != camera_seen_) {
             camera_seen_ = fresh;
             if (fresh) {
@@ -2431,29 +2511,8 @@ private:
             return;
         }
 
-        // The game's matrix is row-major and maps world to clip; the overlay
-        // takes column-major view and projection, so the view is identity.
-        // Clip y is turned to point up the picture, as the overlay expects.
         coop::overlay::Camera c;
-        c.view = coop::overlay::identity();
-        const bool flip = camera->y_down != flip_y_;
-        for (int row = 0; row < 4; ++row) {
-            for (int col = 0; col < 4; ++col) {
-                const float v = camera->clip_from_world[row * 4 + col];
-                c.projection[col * 4 + row] = (row == 1 && flip) ? -v : v;
-            }
-        }
-        c.viewport_width = camera->width;
-        c.viewport_height = camera->height;
-
-        auto players = view.others;
-        std::erase_if(players, [&](const coop::overlay::Shown& s) {
-            return std::find(view.hidden.begin(), view.hidden.end(), s.number) != view.hidden.end();
-        });
-        if (debug_camera_ && view.position) {
-            players.push_back({0, "you", *view.position, view.scene, 1.0f, HeadHeight(view.age)});
-        }
-        const auto result = overlay_.build(c, view.scene.value_or(""), players);
+        const auto result = Project(view, *camera, c);
         if (result.error != coop::overlay::Error::none) {
             view.camera_note = "markers: bad camera matrix";
             if (log) {
@@ -2466,26 +2525,7 @@ private:
                       camera->height, debug_camera_ ? ", debug" : "");
         view.camera_note = buf;
 
-        Markers markers;
-        markers.width = camera->width;
-        markers.height = camera->height;
-        for (const auto& item : result.items) {
-            Marker m;
-            m.x = item.marker.x;
-            m.y = item.marker.y;
-            m.size = item.marker.size;
-            m.alpha = item.alpha;
-            m.edge = item.edge;
-            m.arrow_angle = item.arrow_angle;
-            m.self = item.number == 0;
-            m.tag = item.tag.text;
-            m.tag_x = item.tag.x;
-            m.tag_y = item.tag.y;
-            m.tag_below = item.tag.below;
-            m.tag_head = item.tag.head;
-            markers.items.push_back(std::move(m));
-        }
-        view.markers = std::move(markers);
+        view.markers = ToMarkers(result, camera->width, camera->height);
 
         if (log) {
             LogSelf(view, *camera, c, result);
@@ -3009,6 +3049,7 @@ private:
     // Present thread only.
     coop::overlay::Overlay overlay_{MarkerSettings()};
     bool camera_seen_ = false;
+    unsigned rebased_said_ = 0;   // the CoopCamera::Rebased kinds Place logged (tags-jitter-0121)
     CoopEvery::Every debug_log_{kDebugLogUs};
     Kernel::KProcess* process_ = nullptr;
     u64 base_ = 0;
@@ -4506,6 +4547,16 @@ std::optional<Markers> CurrentMarkers() {
     }
     if (auto* coop = Get()) {
         return coop->CurrentMarkers();
+    }
+    return std::nullopt;
+}
+
+std::optional<Markers> MarkersNow() {
+    if (g_mod_refused) {
+        return std::nullopt;
+    }
+    if (auto* coop = Get()) {
+        return coop->MarkersNow();
     }
     return std::nullopt;
 }
