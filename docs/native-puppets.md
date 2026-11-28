@@ -18,11 +18,11 @@ Every switch is off by default; solo and co-op idle have no copy, so none of thi
 |---|---|---|---|
 | Bodies (phase 1, `--puppet-body`) | Pack: Link's own shapes, a Free character body, his cloth (build.py). Hook: one rule moves the body (rest, setter, warp; `coop_puppet_body.h`), it gives way to our Link (Yield); host test 11/11 (fable-puppet-body 1effc9493, merged on this branch) | Partly: proof-0116-5 on a487cd77 (COORD-LOG 17:59 UTC 2026-11-19): copies made with bodies, child and adult, 0 CRASH, shots of both games. Walk-into and stand-on NOT judged (the scenario's walk missed). The body rule itself never ran in a game | B1 (A stops at B's copy, A stands on it, no jitter); B2 (the speed field: a walking copy does not carry a rider yet); `Carry` not wired |
 | Lift and throw a young Link like Ruto (phase 3) | Pack `--puppet-liftable`: Ruto's `LiftableRef` on the child copies only, her carried pose `Act_LiftRest_Wait` (asb_carry). Glue `LICHII_COOP_LIFT_PLAYER=1`: `LIFT_ASK` / `LIFT_ANSWER` / `LIFT_PLACE` (535-539), young-only gates on the lifter, the server (`not_young`) and the lifted game; the throw is `LIFT_PLACE flying` (native-puppets-c, -d; in integrate) | No, never ran: proof-0116-3 (COORD-LOG 14:55 UTC 2026-11-19) PACK FAIL `missing Pack/Actor/Npc_Zora_Ruto_Child_001.pack.zs` | That PACK FAIL's root cause, fixed here: a .nup build extracts only `dumpcheck.REQUIRED + OPTIONAL`, and OPTIONAL lacked Ruto's pack and `AS/Player_Child.root.asb` (both are in the .nup: read 2026-11-27). Then the first lift in a game (UNKNOWNs 1, 7, 8) and the throw's landing on both screens |
-| Bomb hand-over (phase 2) | Protocol 530-532, server rules, glue `LICHII_COOP_BOMB_SHARE=1` (native-puppets-b, -b-2) | No: proof-0116 bomb-handover FAIL, no `BOMB_TAKE` (COORD-LOG 15:10 UTC 2026-11-19) | The director replays the owner's animation on the bomb copy before our walk sees `Lifted` (fable-puppet-body's reading). Not an owner item of 2026-11-27: after the others |
+| Bomb hand-over (phase 2) | Protocol 530-532, server rules, glue `LICHII_COOP_BOMB_SHARE=1` (native-puppets-b, -b-2) | No: proof-0116 bomb-handover FAIL, no `BOMB_TAKE` (COORD-LOG 15:10 UTC 2026-11-19) | The director replayed the owner's animation on the bomb copy (and put it back at the owner's place) before our walk saw `Lifted` (fable-puppet-body's reading; probe carry-304-182cd53b-3 2026-11-28: no `lifted the copy` note, the copy at its lying place after A's press). Fixed in bomb-lift-308 (row 308): the director leaves a lying copy whose slot 0 plays `Lifted` alone (`CoopBombShare::YieldsToLift`), not seen in a game yet |
 | Hit effects (the game's own spark, sound, flash on a hit player) | The victim's own hit replay with the strike's kind words (`HurtOurLinkNative`); every other game replays a result on its `_Pvp` copy (`CoopObjects::ReplayOnCopy`: flash, sparks, sound on its invincible Life) (native-puppets-e-3) | No: the PvP pack never built: proof-0116-5 `missing Pack/Actor/Enemy_Amos.pack.zs` (COORD-LOG 17:59 UTC 2026-11-19) | The same PACK FAIL cause, fixed here (`Enemy_Amos` added). Then path B live (next row), so a hit lands; the attacker's own spark comes from its own collision with the `_Pvp` copy (U6, unproven) |
 | PvP damage and knockback | Protocol 540-544, server `on_pvp_strike`, `coop_pvp_native.h` (rings; the rewind check fair at 200 ms: fable-puppet-pvp 15c1f45e1, merged on this branch); path B's amount from the victim's own tables | No | The kinds' multipliers (U2/U7) are not filled, so `PathBLive` is false and every native strike is "kept off"; today's `PVP_HIT` (242) still does the damage. Needs the one probe run (U1, U2, U4, U6, U7) |
 | Shield block, synced on both screens | Path B's guard check (today a guess: "guard" in our Link's AS name and 60 degrees); U5 read from main: the game's own guard bits (EquipmentUser +0x13a0 bit 5, player part +0x32 bit 4; fable-puppet-pvp-2) | No | `Guarding` from the game's two bits (measured once by the probe); the guard result replayed on the attacker's and every other game's copy (the guard reaction and the clang) |
-| Puppet physics sync | The body rule (above); Yield wired; `Carry` pure code only | No | B2's speed field (a walking copy carries a rider); a thrown or knocked-back copy follows its owner's path |
+| Puppet physics sync | The body rule (above); Yield wired; lift Carry wired for every copy (puppet-body-4, "Lift carry" below) | No | B2's speed field (a walking copy carries a rider); a thrown or knocked-back copy follows its owner's path |
 | Navi physics sync | Each copy has a Navi (`CoopFairy`, `Dm_Npc_Navi`) placed from the copy's place plus a fixed shoulder offset and bob (docs/puppet.md "Fairy": "The remote player's real Navi position is not sent") | No | The owner's real Navi place and state (idle, flying to a target, Z-target) sent and shown, so another player's Navi moves as she does in her own game |
 
 ### Plan for the missing items (native-puppets-f: smallest first, each phase its own two-game bridge test)
@@ -34,7 +34,7 @@ build.py with the lane pack's own options plus the phase's switch); the glue swi
 | # | Phase | Built in it | Two-game proof (bridge test) |
 |---|---|---|---|
 | N0 | Base | integrate-0121 + fable-puppet-body + fable-puppet-pvp; the .nup list fix (Ruto, the carry AS, Amos, InterestSpotActor) | Host: `test_nup_files_has_the_stand_in_sources`; one full CI |
-| N1 | Bodies in a game | Test pack `native` (`--puppet-body`) | `test_native_body.py`: B stands; A walks into B's copy and stops short of it (state); A placed over the copy stays on its top (y); B walks away with no jump in the copy's `body:` line; shots of both games; 0 CRASH, 0 `unguarded null read` |
+| N1 | Bodies in a game | Test pack `native` (`--puppet-body`); built: `ingame/packs/native.py` (the lane's pack command + the switch, with lane A's Character Select, only the changed files go in), `test_native_body.py`, fake selftest `tests/test_ingame_native_body.py`; not run in a game yet | `test_native_body.py`: B stands; A walks into B's copy and stops short of it (state); A placed over the copy stays on its top (y); B walks away with no jump in the copy's `body:` line; shots of both games; 0 CRASH, 0 `unguarded null read` |
 | N2 | Lift, carry and throw a young Link | `--puppet-liftable` in the test pack, `LICHII_COOP_LIFT_PLAYER=1` | `test_native_lift.py`: young A lifts young B's copy: A plays Ruto's lift and carry, B's game puts its Link in A's hands (log, B's place), B's screen shows A's copy in Ruto's carry, A's screen shows B in `Act_LiftRest_Wait` (shots both); A walks, B follows; A throws: B lands where A's screen showed (under 1 m, both states); adult B: no lift, no message |
 | N3 | Hits: damage, knockback, hit effects | `--puppet-pvp`, `LICHII_COOP_PVP_NATIVE=1`; the one probe run fills U2/U7, then `PathBLive` | `test_native_pvp.py`: PvP on, A's sword hits B: B's life drops by the game's own amount and B is knocked back (state), `PVP_RESULT taken`; A's screen shows the spark and flash on B's copy (shot at the hit frame) and the sound line; PvP off: the sword passes through |
 | N4 | Shield block on both screens | Guard from the game's own bits (U5); the guard result replayed on every copy | `test_native_guard.py`: B holds the shield facing A, A swings: B's life unchanged, B plays the game's guard reaction, both games' shots show the guard and the spark; from behind: the hit is taken |
@@ -196,7 +196,9 @@ The plan (phase 2):
   not hold the bomb, the stash from the pouch's "Bomb" count rising by one, the own-bomb registry).
 - **Wired (native-puppets-b-2), host-tested, not yet run in the game:** `LICHII_COOP_BOMB_SHARE=1` turns it
   on in the spawn sync (`Sync::SetBombShare`; off by default, and off nothing is sent or taken in).
-  Lifting a copy sends `BOMB_TAKE` and stops the director placing and animating it; the hand-over moves the
+  Lifting a copy sends `BOMB_TAKE` and stops the director placing and animating it (row 308: while the
+  copy's own slot 0 plays `Lifted` the director already leaves it alone, `Copy::yields_to_lift`, so the
+  owner's `Bomb_Wait` and place no longer undo the game's lift before the walk reads it); the hand-over moves the
   copy's actor into our own bombs (the director lets go of it, `Act::release`), samples it at the new epoch
   with the fuse handed over, and at its end sets its life to 0 once (the game's own explosion, the way a
   copy is blown). A refused or unanswered lift gives the copy back and is not asked again until our Link
@@ -339,6 +341,14 @@ returns before anything when not connected).
     the lift's frame stops being called. The lifted game frees itself
     (`LIFT_ANSWER freed`) on an event or death, when the places stop for 1 s (the lifter left), or after 15 s
     (it wriggles free; the game's own escape timer is UNKNOWN). The camera stays on our Link (nothing changes it).
+    **Break free (row 312, puppet-body-4):** lifted, the player struggles as when an enemy holds Link: every new
+    press of A, B, X or Y and every new push of the stick in a direction (`hos_coop_pad` -> `NotePad`, counted only
+    while lifted) fills a meter that drains 2 a second; at 10 the lifted game frees itself (`LIFT_ANSWER freed`,
+    log `our Link freed itself from P<n> (struggled free)`), its Link falls by its own character controller, and
+    for 2 s every new ask is refused `busy` so the freed player is not caught again at once. About 1.3 s of
+    mashing frees; a held button or a press every 0.6 s never does. Our numbers (the game's grab escape count is
+    not read). The lifter's game gets `freed` as for every other free and lets the copy go (`Lifter::Drop`).
+    Host test: `tests/lichii/lift_player_test.cpp` "row 312". Not proven in a game yet.
 - **The game's functions used:** the lifter's own lift, carry and throw (`PlayerLifterParam` `LiftThrowParams` on
   the copy's `LiftableRef`); the physics-aware setter `ExecuteActorForceSetMtx` (vtable slot 0x218,
   main+0x4c6580) on our Link; the player's input-off check main+0x3025850 (wrap 18). No memory poke of the
@@ -394,8 +404,9 @@ another scene than the bomb's, or no fresh sample position.
 
 ### Other liftable and shared things (named here, later phases)
 
-- **Bomb flowers** (`Obj_BombFlower_*`, [sync-coverage.md](sync-coverage.md) P2): an unshared world object today
-  (each player picks their own fruit; one picked and thrown in one game is not seen in the other). Not a made `Item_Bomb`,
+- **Bomb flowers** (`Obj_BombFlower_*`, [sync-coverage.md](sync-coverage.md) P2): since row 332 a fruit our Link
+  lifts goes out as an `Item_Bomb` (the others see it in the puppet's hands, thrown and going off); the plant is
+  still each game's own, and a fruit is never handed over (it is a placed actor). Not a made `Item_Bomb`,
   so phase 2's hand-over does not cover it. Later phase: share the plant's pick (a world object with an owner,
   as grass cuts and world breaks) and the picked bomb as phase 2's bomb.
 - **Pots and rocks** (scene objects Link lifts and throws): their break is shared today ([world.md](world.md)); who
@@ -935,6 +946,20 @@ Open in the glue: `Carry` (which platform: coop_lift_ride's stands-on test).
   carried (shot).
 - **B3** B swims and dives: the copy's `body:` x stays under 0.02 m. **B4** B climbs a ladder beside A: A is not
   pushed (shot); if he is, the body swaps to `Player_cct_climb`.
+
+## Lift carry (N5, puppet-body-4; `lichii/hook/coop_platform_carry.h`)
+
+A copy is drawn where its owner was `CoopShowDelay::Us(owner)` ago (at least 100 ms), but our lift is where every
+game's lift is now (coop_platforms.h keeps them in step). On a lift moving v m/s the copy was v x delay off the floor
+(the Jabu-Jabu lift, ~2 m/s: 0.2 m inside it going up; a copy with a body was then pushed out or warped each frame).
+Every copy, body or not, standing on one of our lifts is now carried by what that lift moved over the delay
+(`Carry(lift then, lift now, place)`). "Stands on" is CoopLiftRide's rider footprint (1.8 m around, 0.5 m under,
+2.5 m over the lift's actor place) asked of the lift's place THEN, so only the lift it stood on carries it. The
+lifts are #65's (`IsRideLift`: ElevatorLift_ and MoveFloor_), recorded by the objects walk (every two frames); they
+do not turn, so no yaw is kept. A carry over 2 m (a lift record that jumped) and a lift unseen for 500 ms carry
+nothing; race mode carries nothing (its lifts are not in step). The log says `P<n> lift carry: on our lift, carried
+<m> m (show delay <ms> ms)` and `... off our lift` on each change. `LICHII_COOP_PUPPET_CARRY=0` turns it off.
+Host test: `tests/lichii/puppet_body_test.cpp` ("platform carry: ..."). Not proven in a game yet.
 
 ## The phase 1 switch (built)
 

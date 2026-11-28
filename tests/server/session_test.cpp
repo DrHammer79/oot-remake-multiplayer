@@ -5463,6 +5463,30 @@ TEST_CASE("difficulty: the host's choice is fixed, whoever joins or leaves") {
   CHECK(h.difficulty_to(6) == std::vector<Difficulty>{Difficulty{}});
 }
 
+TEST_CASE("party wait: off unless chosen, only the host changes it, a newcomer learns it, an empty session goes back") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  CHECK(messages_of<PartyWaitMode>(h, 2).empty());   // off: not told (every game starts with it off)
+  h.clear();
+  h.receive(2, PartyWaitMode{0, true}, kChannelSession);  // a guest cannot
+  CHECK_FALSE(h.session.party_wait());
+  CHECK(only_message_to<PartyWaitMode>(h, 2) == PartyWaitMode{0, false});
+  CHECK(h.to(1).empty());
+  CHECK(h.session.stats().party_wait_mode_refused == 1);
+  h.clear();
+  h.receive(1, PartyWaitMode{0, true}, kChannelSession);
+  CHECK(h.session.party_wait());
+  CHECK(only_message_to<PartyWaitMode>(h, 1) == PartyWaitMode{1, true});
+  CHECK(only_message_to<PartyWaitMode>(h, 2) == PartyWaitMode{1, true});
+  h.clear();
+  h.join(3, "Saria");
+  CHECK(messages_of<PartyWaitMode>(h, 3) == std::vector<PartyWaitMode>{PartyWaitMode{1, true}});
+  for (ConnectionId id : {1u, 2u, 3u}) h.session.disconnected(id, h.now);
+  h.collect();
+  CHECK_FALSE(h.session.party_wait());
+}
+
 TEST_CASE("pvp: only the host changes it, for everyone, and an empty session goes back") {
   Harness h;
   h.join(1, "Link");
@@ -8205,6 +8229,66 @@ TEST_CASE("row 189: a boss waiting for its fight never stalls: asleep, or owned 
   CHECK(h.session.stats().boss_stalled == 1);
 }
 
+TEST_CASE("row 303: a boss in its pre-battle wait goes to the player whose copy claims it, in a fight or not") {
+  SessionConfig config = quiet_config();
+  OwnerHarness h(config);
+  h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.receive(2, present_in("Field", {placed(7)}), kChannelOwnership);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.stand(1, 8);
+  h.stand(2, 13);
+  const auto owner_samples = [&](std::uint64_t us, const std::string& animation, std::int32_t life) {
+    for (std::uint64_t t = 0; t < us; t += 250'000) {
+      h.receive(1, ObjectSample{0, placed(7), 0, held_move(animation, life)}, kChannelObjectSamples);
+      h.run(250'000);
+    }
+  };
+  // Gohma on the ceiling in player 1's game (in a fight: its samples say so), nobody claims her: she stays.
+  h.clear();
+  owner_samples(2 * kSecond, "Pre_Battle_Ceiling_Wait", 21);
+  CHECK(h.asks() == 0);
+  // Player 2 stands under her and its copy claims her (targeting): asked over once the claim is held, well before
+  // the stall rule's boss_stall_us.
+  h.receive(2, boss_presence(object_presence::awake | object_presence::targeting), kChannelOwnership);
+  owner_samples(config.handover_chased_us + kSecond, "Pre_Battle_Ceiling_Wait", 21);
+  CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+  CHECK(h.session.stats().boss_to_finder == 1);
+  CHECK(h.session.stats().boss_stalled == 0);
+}
+
+TEST_CASE("row 303: no finder hand-over out of the pre-battle wait, nor to a game whose intro has not played") {
+  SessionConfig config = quiet_config();
+  struct Case {
+    const char* animation;
+    std::int32_t life;
+    bool finder_unready;
+  };
+  // Her fight moves (a claim in a fight is no hand-over), her pre-battle wait at life 0 (her finish), and a finder
+  // still in its own intro (boss-copy-b: its copy's ceiling wait is the intro's).
+  for (const Case c : {Case{"CeilingMove", 21, false}, Case{"Walk", 21, false}, Case{"Pre_Battle_Ceiling_Wait", 0, false},
+                       Case{"Pre_Battle_Ceiling_Wait", 21, true}}) {
+    CAPTURE(std::string(c.animation));
+    CAPTURE(c.life);
+    CAPTURE(c.finder_unready);
+    OwnerHarness h(config);
+    h.receive(1, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.receive(2, present_in("Field", {placed(7)}), kChannelOwnership);
+    h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+    h.stand(1, 8);
+    h.stand(2, 13);
+    const std::uint8_t unready = c.finder_unready ? object_presence::unready : std::uint8_t{0};
+    h.receive(2, boss_presence(static_cast<std::uint8_t>(object_presence::awake | object_presence::targeting | unready)),
+              kChannelOwnership);
+    h.clear();
+    for (std::uint64_t t = 0; t < config.handover_chased_us + 2 * kSecond; t += 250'000) {
+      h.receive(1, ObjectSample{0, placed(7), 0, held_move(c.animation, c.life)}, kChannelObjectSamples);
+      h.run(250'000);
+    }
+    CHECK(h.session.stats().boss_to_finder == 0);
+    CHECK(messages_to<HandoverAsk>(h, 1).empty());
+  }
+}
+
 TEST_CASE("boss-die-0116: a boss dying or in a cutscene never stalls: its fight lock stays (no hand-over mid-death)") {
   SessionConfig config = quiet_config();
   config.boss_near_hold_us = 0;
@@ -9035,6 +9119,39 @@ TEST_CASE("row 232: the grab hand-over waits for the owner's attack to end, and 
     h.run(kSecond);
     CHECK(h.asks() == 0);
     CHECK(h.session.stats().boss_to_grabbed == 0);
+  }
+}
+
+// Row 306: a Cucco another player's Link holds (grabbed_here on a non-boss) goes to that game at once, through the
+// owner's fight lock (its own carry or area claim, 12 s) and the hand-over cooldown; a chase (targeting) alone waits.
+TEST_CASE("row 306: a held non-boss goes to its holder at once, fight lock or not, not while its owner holds it") {
+  for (const int mode : {0, 1, 2}) {  // 0: player 2 holds it, 1: only a chase from player 2, 2: both hold it
+    CAPTURE(mode);
+    OwnerHarness h(near_config());
+    h.receive(1, flagged_present("Field", {placed(7)}, object_presence::targeting), kChannelOwnership);  // its carry
+    h.receive(2, present_in("Field", {placed(7)}), kChannelOwnership);
+    REQUIRE(h.session.object_owner(placed(7)) == owned(1, 0));
+    REQUIRE(h.session.object_in_fight(placed(7), h.now));
+    h.clear();
+    h.run(kSecond);
+    CHECK(h.asks() == 0);
+    if (mode == 2) {
+      h.receive(1, flagged_present("Field", {placed(7)}, object_presence::targeting | object_presence::grabbed_here),
+                kChannelOwnership);
+    }
+    const std::uint8_t two = mode == 1 ? object_presence::targeting
+                                       : static_cast<std::uint8_t>(object_presence::targeting |
+                                                                   object_presence::grabbed_here);
+    h.receive(2, flagged_present("Field", {placed(7)}, two), kChannelOwnership);
+    h.run(250'000);
+    REQUIRE(h.session.object_in_fight(placed(7), h.now));  // (the owner's fight lock still holds)
+    if (mode == 0) {
+      CHECK(messages_to<HandoverAsk>(h, 1) == std::vector<HandoverAsk>{{placed(7), 0, 2}});
+      CHECK(h.session.stats().carried_to_holder == 1);
+    } else {
+      CHECK(h.asks() == 0);  // a chase waits out the fight; the owner's own carry keeps it
+      CHECK(h.session.stats().carried_to_holder == 0);
+    }
   }
 }
 

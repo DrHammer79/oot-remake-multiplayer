@@ -67,6 +67,7 @@
 #include "coop_teleport_game.h"
 #include "coop_emote_game.h"
 #include "coop_pvp_game.h"
+#include "coop_party_wait_game.h"
 #include "coop_lift_player_game.h"
 #include "coop_pvp_native_game.h"
 #include "coop_lobby_game.h"
@@ -88,6 +89,7 @@
 #ifdef COOP_HOOKSHOT
 #include "coop_flag_native.h"
 #include "coop_map_page.h"  // patch 0018's menu state: PLAYER_STATUS in_menu/paused (Read)
+#include "coop_pause_world.h"  // row 299: the world runs under the menu (CoopPauseWorld::WorldRuns)
 #include "coop_pause_files.h"   // CoopFiles::CoopIni: the game folder (StuckLoadFrame's record)
 #include "coop_problem_ask.h"   // the stuck load's record, asked about on the next title
 #include "coop_stuck_load.h"    // black-01112: a load that never ends
@@ -105,6 +107,7 @@
 #include "coop_event_result.h"  // row 98(2): another player's gimmick event gives our room its result, no replay
 #include "coop_dungeon.h"
 #include "coop_quest.h"
+#include "coop_carpenters.h"
 #include "coop_story.h"
 #include "coop_quests.h"
 #include "coop_eye_switch.h"
@@ -835,6 +838,7 @@ public:
             }
             session_->guard_count(coop::protocol::FlagKey(coop::host::kGoldTokenCount, std::uint16_t{0}),
                                   skulltulas);
+            session_->set_tokens_anywhere(CoopShopSale::SeedTokensElsewhere());  // row 331
         }
         if (sharing_) {  // row 272: once-per-save rewards (bottles, upgrades) given once for the group
             for (const auto family : coop::host::rewards::kFamilies) {  // each family on its own
@@ -878,6 +882,7 @@ public:
         CoopBoss::OnEvent(event);  // docs/dungeons-boss.md
         CoopTeleport::OnEvent(event, client);  // /teleport (docs/setup.md "Chat commands")
         CoopPvp::OnEvent(event, client);  // PvP (docs/play-online.md "PvP")
+        CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (LICHII_COOP_LIFT_PLAYER=1)
         CoopPvpNativeGame::OnEvent(event, client);  // native puppets phase 4 (LICHII_COOP_PVP_NATIVE=1)
         CoopDbno::OnEvent(event, client);  // down but not out (docs/play-online.md)
@@ -977,6 +982,10 @@ public:
             if (sharing_ && load_mend_.ready() && CoopStory::On() &&
                 quest_catch_up_.Due(CoopEvery::NowUs())) {
                 CatchUpQuests(*memory, reading && reading->event_running.value_or(false));  // issues 173, 171
+                // Row 333: the fortress's carpenter count follows the shared rescues (only with our event state
+                // known: our own rescue adds to it inside its event, before its flags are set).
+                FollowCarpenters(*memory, !(reading && reading->event_running.has_value() &&
+                                            !*reading->event_running));
             }
             if (sharing_) {
                 // A small key or token we and another player took at once: ours
@@ -1973,31 +1982,10 @@ public:
             const auto picked = coop::host::GameFlags(flag_memory).get_int(picked_hash);
             // (The mod's own options held at 0, ModPresent and ShownCharacter: OwnCharacterFrame, every 30th frame of
             // the module, co-op on or off. Here: the pick sent to the others.)
-            const std::uint32_t custom = 0;   // (none of the mod's own: nothing of them goes to the others)
-            // A guest on the host's save sends its own pick and options, not the host's (CoopLookShare::OwnPick).
-            using CoopLookShare::OwnPick;
-            static OwnPick own_pick;
-            const auto kept = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "coop-character.txt";
-            static const bool seeded = [&] {
-                std::ifstream in(kept);
-                std::uint64_t value = 0;
-                if (in >> value && OwnPick::CharacterIn(value) <= CoopLookShare::kCharacterMax) {
-                    own_pick.Seed(value);
-                }
-                return true;
-            }();
-            (void)seeded;
-            const std::uint16_t character =
-                picked && *picked > 0 && *picked <= CoopLookShare::kCharacterMax ? static_cast<std::uint16_t>(*picked)
-                                                                                 : std::uint16_t{0};
-            const std::uint64_t sent = own_pick.Update(OwnPick::Of(character, custom),
-                                                       CoopSave::UseCoopFolder() || CoopSave::HostSaveReady(),
-                                                       CoopSave::SaveLoadStarts());
-            CoopLookShare::SetCharacter(OwnPick::CharacterIn(sent));
-            CoopLookShare::SetCustom(OwnPick::CustomIn(sent));
-            if (const auto own = own_pick.TakeOwnChange()) {
-                std::ofstream(kept, std::ios::trunc) << *own << '\n';   // the next start (a guest that joins at once)
-            }
+            // Row 327: the pick this game shows (the save's Int as it is now, the host's save too), never a guess at
+            // another (CoopLookShare::PickShown); none of the mod's own options goes to the others (held at 0).
+            CoopLookShare::SetCharacter(CoopLookShare::PickShown(picked));
+            CoopLookShare::SetCustom(0);
         }
         // Our look of several parts, chosen in the Multiplayer tab (coop_look_share.h).
         CoopLookShare::Frame(report.connected ? session_.get() : nullptr);
@@ -2062,6 +2050,16 @@ public:
         CoopTeleport::Frame(system, view.game ? base_ : 0, reading, report.connected ? session_.get() : nullptr);
         for (auto& line : CoopBoss::TakeLines()) {
             chat_.Add(std::move(line), true);
+        }
+        // Wait for the party (docs/party-wait.md), after the boss rooms (it reads whether a fight runs): notices on
+        // our banner, and one line to the others when a wait starts. Off or no session: returns before any read.
+        CoopPartyWait::Frame(view.scene, view.position, report.connected ? session_.get() : nullptr,
+                             report.server_now_us);
+        for (auto& line : CoopPartyWait::TakeLines()) {
+            chat_.Add(std::move(line), true);
+        }
+        for (const auto& line : CoopPartyWait::TakeChatLines()) {
+            LOG_INFO(Core, "coop: party wait: said to the others: {}{}", line, SendChat(line) ? "" : " (not sent)");
         }
         // LICHII_COOP_SCENE_PROBE=1 only (docs/scenes.md "Free-play scene change").
         CoopSceneProbe::Frame(system, view.game ? base_ : 0, reading);
@@ -2208,6 +2206,9 @@ public:
         if (CoopPvp::OnChat(text, *session_)) {
             return true;  // /pvp: the same
         }
+        if (CoopPartyWait::OnChat(text, *session_)) {
+            return true;  // /wait: the same (docs/party-wait.md)
+        }
         if (CoopEmote::OnChat(text, *session_)) {
             return true;  // /wave, /here, /emote ...: the same (coop_emote.h)
         }
@@ -2276,6 +2277,7 @@ public:
                     row.scene = own_scene;
                 } else if (const auto* other = p.player(player.number)) {
                     row.scene = other->scene();
+                    row.status = other->flags();
                     row.state = "no samples";
                     if (!other->samples().empty() && net.server_now_us) {
                         const auto t = other->samples().back().time.server_time_us;
@@ -2609,6 +2611,9 @@ private:
                 if (quick) {
                     reading->in_menu = true;
                 }
+                // Row 299: the world runs under the menu (the host's "World runs in menus", CoopPauseWorld): not away.
+                reading->menu_world_runs = reading->in_menu.value_or(false) && CoopPauseWorld::WorldRuns();
+                menu_world_runs_ = reading->menu_world_runs;
                 if (quick != quick_switch_) {
                     LOG_INFO(Core, "coop: status: the quick-switch item menu {}",
                              quick ? "is open: in a menu, paused for the others" : "closed");
@@ -3008,6 +3013,7 @@ private:
     coop::host::PlayerReader::DrawnState drawn_state_{};
     coop::host::WorldStill world_still_;  // row 164 follow-up: our world standing still with no menu named
     bool quick_switch_ = false;           // the quick-switch item menu was open at the last reading (its log line)
+    bool menu_world_runs_ = false;        // row 299: a menu in front with the world running at the last reading
     bool sharing_ = false;  // a flag list is shared; set by Begin
     CoopBoss::StaleBossFlags stale_boss_;  // issue 148: shut boss doors from older builds
     bool boss_alive_due_ = false;          // row 159: BOSS_ALIVE to send after our own save load (host)
@@ -3301,7 +3307,8 @@ private:
         here.scene = view.scene.value_or(std::string());
         here.link = view.position;
         here.can_start = reading && !running &&
-                         (status & (proto::status::paused | proto::status::in_menu | proto::status::loading)) == 0;
+                         (status & (proto::status::paused | proto::status::in_menu | proto::status::loading)) == 0 &&
+                         !reading->in_menu.value_or(false);   // (row 299: a menu with the world running sends none)
         here.now_us = now_us;
         // Row 176: who is in our scene now, so a held start whose starter is still here outlasts kHoldUs.
         // Read from presence directly (CoopPuppet::Collect would take the puppets' sounds).
@@ -3390,7 +3397,40 @@ private:
             live_requester_.Want(*name, here.scene, now_us, CoopSharedScenes::kJoinUs,
                                  here.dungeon ? here.room : std::nullopt);
         }
+        // Row 333 (coop_carpenters.h): a save whose four carpenters are all freed but whose card scene never played
+        // (the rescues split between players before the count followed them) gets what its own 4th rescue does.
+        if (memory && sharing_ && CoopStory::On()) {
+            coop::host::GameFlags flags(*memory);
+            const CoopCarpenters::ReadBool flag = [&](std::uint32_t h) { return flags.get_bool(h); };
+            const bool in_event = !(reading && reading->event_running.has_value() && !*reading->event_running);
+            if (carpenter_mender_.Tick(flag, here.scene, in_event, now_us)) {
+                const bool placed = coop::host::GameFlags::set_bool(*memory, CoopCarpenters::kFirstPlace, true);
+                {
+                    std::lock_guard lock(live_mutex_);
+                    live_requester_.Want(std::string(CoopCarpenters::kCardSceneName), here.scene, now_us,
+                                         CoopSharedScenes::kJoinUs);
+                }
+                LOG_INFO(Core, "coop: story: all four carpenters are freed here but the card scene never played "
+                               "(row 333): the card Gerudo at her place ({}) and {} asked",
+                         placed ? "set" : "not set", CoopCarpenters::kCardSceneName);
+            }
+        }
     }
+
+    // Row 333 (coop_carpenters.h): NumOfCarpenterHelped and its _02 follow the shared rescue flags.
+    void FollowCarpenters(EmulatorMemory& memory, bool in_event) {
+        coop::host::GameFlags flags(memory);
+        const CoopCarpenters::ReadBool flag = [&](std::uint32_t h) { return flags.get_bool(h); };
+        const CoopCarpenters::ReadInt value = [&](std::uint32_t h) { return flags.get_int(h); };
+        const auto f = CoopCarpenters::FollowRescues(flag, value, in_event);
+        if (f.helped && coop::host::GameFlags::set_int(memory, CoopCarpenters::kHelped, *f.helped)) {
+            LOG_INFO(Core, "coop: story: carpenters freed: our count -> {} (the shared rescues; row 333)", *f.helped);
+        }
+        if (f.left && coop::host::GameFlags::set_int(memory, CoopCarpenters::kHelpedLeft, *f.left)) {
+            LOG_INFO(Core, "coop: story: carpenters left: our count -> {} (row 333)", *f.left);
+        }
+    }
+    CoopCarpenters::Mender carpenter_mender_;
 
     // Issue 173 (coop_quest.h): raises our own quests (Goto_HyruleCastle,
     // DoorOfTime, Get_StoneOfFire) to what the shared story scenes say, so a
@@ -3552,8 +3592,9 @@ private:
             });
         }
         const bool busy =
-            in_event || (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
-                                coop::protocol::status::loading)) != 0;
+            in_event || menu_world_runs_ ||   // (row 299: a menu with the world running sends no in_menu)
+            (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
+                       coop::protocol::status::loading)) != 0;
         ocarina_equip_.arm(*current, CoopObjects::OurLinkActor().has_value(), busy);
         const auto want = coop::host::ocarina_equip_mend(flags.get_int(oc::kFairy).value_or(0),
                                                          flags.get_int(oc::kTime).value_or(0), *current);
@@ -3955,6 +3996,13 @@ void LocalFrameOff(Core::System& system, bool writes) {
         } else {
             mend_since_us.NewLoad();  // the title or a load: nothing to read yet
         }
+    }
+    // map-icons-255-4: the play-test bridge's map change warps (an entrance, a boss stage, the other age) with no
+    // session: CoopTeleport::MapChange only stores the ask, and only CoopTeleport::Frame carries it out (and keeps the
+    // arrival's starter and the event window), which the session's frame calls. Called here while it has one under
+    // way, with no session (as a frame that is not connected); otherwise solo is unchanged.
+    if (CoopTeleport::WantsSoloFrame()) {
+        CoopTeleport::Frame(system, base, full ? full : reader.read(), nullptr);
     }
     if (!step.Publish(CoopLocalGame::HasSeats())) return;
     if (!full) full = reader.read();   // seats came in this frame's step

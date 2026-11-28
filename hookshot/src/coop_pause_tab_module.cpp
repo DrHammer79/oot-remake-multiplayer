@@ -531,6 +531,7 @@ bool g_snail_open = false, g_snail_fallback = false;
 // its close applied the look, so a change made before co-op let go of it stayed a preview, never sent nor saved.
 bool g_snail_changed = false;
 std::uint64_t g_snail_screen = 0, g_snail_layout = 0, g_snail_seen_ms = 0, g_snail_gen = 0, g_snail_pad_last = 0;
+std::uint64_t g_snail_reads = 0;   // pad reads since his screen's last update (SnailPadFrom)
 std::uint64_t g_snail_edge_ms = 0;   // when his screen's state was first seen open (0: not open), SnailEdgeFrom
 // Which layouts are his Customize screen's: looked at again at each opening (CoopPauseTab::ScreenPanes, row 262).
 ScreenPanes g_snail_layouts;
@@ -542,6 +543,7 @@ std::string g_snail_failed_said;   // (the panes last named as not set: said onc
 bool g_snail_wait = false;   // his screen open, his panes not found in its layout: co-op waits (keys kept from his rows)
 CoopMenuNav::Repeat g_snail_repeat;     // his screen's held Up / Down (SnailPad)
 std::uint64_t g_snail_repress = 0;     // a repeat let go at the last read, pressed again at this one (SnailPad)
+std::uint64_t g_snail_kept = 0;        // a B or - co-op took (its mixer), held back from him until let go (GameKeys)
 std::atomic<bool> g_snail_driven{false};   // (CharacterCustomizeOpen: any thread)
 // menu-customize-01113: his screen's keys as the game's guide keys (the pack's Pa_CoopKeyY_00 / Pa_CoopKeyA_00 in his
 // layout, stored hidden: merge_tables.py add_snail_keys), looked up at each opening (0: not in this layout, a kit not
@@ -702,7 +704,7 @@ void SnailScreen(void* ctx, std::uint64_t screen) {
             return;
         case SnailEdge::kOpen: break;
     }
-    g_snail_seen_ms = now;
+    g_snail_seen_ms = now, g_snail_reads = 0;
     if (!g_snail_open || screen != g_snail_screen || layout != g_snail_layout) {
         g_snail_open = true, g_snail_fallback = false;
         g_snail_screen = screen, g_snail_layout = layout, ++g_snail_gen;
@@ -785,7 +787,8 @@ void SnailScreen(void* ctx, std::uint64_t screen) {
 // The pad while his screen is open: the buttons the game gets (or nothing to do: false).
 bool SnailPad(std::uint64_t in, std::uint64_t* out) {
     std::lock_guard lock(g_snail_mutex);
-    const CoopPauseTab::SnailPadState seen = CoopPauseTab::SnailPadFrom(g_snail_seen_ms, NowMs());
+    if (g_snail_reads < ~std::uint64_t{0}) ++g_snail_reads;
+    const CoopPauseTab::SnailPadState seen = CoopPauseTab::SnailPadFrom(g_snail_seen_ms, NowMs(), g_snail_reads);
     if (g_snail_open && seen == CoopPauseTab::SnailPadState::kGone) SnailClose("not seen");
     std::uint64_t down = in & ~g_snail_pad_last;
     g_snail_pad_last = in;
@@ -800,6 +803,7 @@ bool SnailPad(std::uint64_t in, std::uint64_t* out) {
     const bool driving = g_snail_open && seen == CoopPauseTab::SnailPadState::kDrive;
     if (!driving) {
         g_snail_repress = 0;   // (none left over for his screen's next opening)
+        g_snail_kept = 0;
     } else if (g_snail_repress != 0) {
         down |= g_snail_repress & in;   // (pressed again now: his step and the driver's)
         g_snail_repress = 0;
@@ -813,8 +817,11 @@ bool SnailPad(std::uint64_t in, std::uint64_t* out) {
     constexpr std::uint64_t kDirs = kUp | kDown | kLeft | kRight | kStickUp | kStickDown | kStickLeft | kStickRight;
     std::uint64_t pass = kDirs | kB | kMinus | kPadPlus;
     if (g_snail.Active()) {
-        g_snail.Pad(down);
-        if (g_snail.Editing()) pass &= ~(kB | kMinus);   // (B leaves co-op's mixer, not his screen)
+        // (the driver's own word on what he gets: B out of the mixer is co-op's, at its press and while held)
+        const std::uint64_t his = g_snail.Pad(down);
+        pass = GameKeys(in, down, his, g_snail.Editing(), &g_snail_kept);
+    } else {
+        g_snail_kept = 0;
     }
     *out = in & pass & ~let_go;
     return true;
