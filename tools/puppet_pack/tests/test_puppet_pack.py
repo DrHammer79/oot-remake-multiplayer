@@ -125,6 +125,9 @@ def with_body(members):
                  "Phive/RigidBodyControllerSensorParam/Tgt.phive__RigidBodyControllerSensorParam.bgyml",
                  "Phive/Ragdoll/Structure/P.phive__RagdollStructureParam.bgyml"):
         out[path] = byml.dumps({"X": 1})
+    out["Phive/CharacterMatterRigidBodyParam/P.phive__CharacterMatterRigidBodyParam.bgyml"] = byml.dumps(
+        {"LayerEntity": "Player", "Mass": 10.0, "MassForWater": 195.0, "WaterEffectiveHeight": 0.5,
+         "Shapes": [{"HeightStep": -1.0, "ShapeName": "Player_cct"}]})
     return out
 
 
@@ -415,6 +418,9 @@ def fake_ruto_pack():
         lift: byml.dumps({"$parent": "Work/" + base[:-len(".bgyml")] + ".gyml", "LiftGrade": byml.UInt(3069107721),
                           "LiftableType": byml.UInt(3056776872), "WeightForCalcThrowPower": 19.0}),
         base: byml.dumps({"LiftGrade": 1, "KeepSensorHitToParent": True}),
+        # Row 317 (a): her Lift attention client (ActionType murmur3 "Lift", CheckAffiliation murmur3 "Player")
+        build.LIFT_CLIENT_SRC: byml.dumps({"ActionType": byml.UInt(1217591945),
+                                           "CheckAffiliation": {"AffiliationType": byml.UInt(145979025)}}),
     }
 
 
@@ -599,7 +605,7 @@ class BuildPackTest(unittest.TestCase):
         members = with_body(fake_player_pack("Child"))
         pack, ap, names, _ = build.build_pack(members, "Child", body=True)
         out = sarc.read(pack)
-        phys, cs_path, cct_path = build.body_paths("CoopPuppet_Child")
+        phys, cs_path, cct_path, m_path = build.body_paths("CoopPuppet_Child")
         self.assertEqual(byml.loads(ap)["Components"]["PhysicsRef"], "?" + phys)
         self.assertEqual(byml.loads(out[phys]),
                          {"ControllerSetPath": "Work/Phive/ControllerSetParam/CoopPuppet_Child.phive__ControllerSetParam.gyml"})
@@ -613,9 +619,15 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(cct, {"GravityScale": 1.0, "UserContactCollectionName": "Contact_0_cct",
                                "UpdateComponentParam": {"Rotate": 1}, "DefaultMoveState": "Free"})
         for p in ("Phive/ShapeParam/P.phive__ShapeParam.bgyml",
-                  "Phive/CharacterMatterRigidBodyParam/P.phive__CharacterMatterRigidBodyParam.bgyml",
                   "Phive/ContactCollectionEntityParam/Block.phive__ContactCollectionEntityParam.bgyml"):
             self.assertIn(p, names)
+        # The main matter body is a character's (Npc_Default) with Link's shapes and water, not Link's own.
+        self.assertEqual(byml.loads(out[m_path]),
+                         {"$parent": build.MATTER_NPC_PARENT, "Shapes": [{"HeightStep": -1.0, "ShapeName": "Player_cct"}],
+                          "MassForWater": 195.0, "WaterEffectiveHeight": 0.5})
+        self.assertEqual(cs["MatterRigidBodyNamePathAry"],
+                         [{"FilePath": "Work/" + m_path[:-len(".bgyml")] + ".gyml", "Name": "MainMatterRigidBody"}])
+        self.assertNotIn("Phive/CharacterMatterRigidBodyParam/P.phive__CharacterMatterRigidBodyParam.bgyml", names)
         # Never the sensors, the ragdoll or the player's own physics files.
         for p in ("Phive/RigidBodyControllerSensorParam/Tgt.phive__RigidBodyControllerSensorParam.bgyml",
                   "Phive/Ragdoll/Structure/P.phive__RagdollStructureParam.bgyml",
@@ -706,6 +718,45 @@ class BuildPackTest(unittest.TestCase):
         self.assertIsNone(build.liftable_param(
             {build.actor_param_path("Npc_Zora_Ruto_Child_001"): byml.dumps({"Components": {}})}))
         self.assertIsNone(build.liftable_param({}))
+
+    def test_pack_lift_prompt(self):
+        # Row 317 (a): the young copy's own attention sender with Ruto's Lift client (ActionType murmur3 "Lift"), so the
+        # game shows its own "Lift" prompt; adult copies, `_Pvp` copies and the plain pack stay as they were.
+        d, x = "Attention/ClientParam/", ".game__attention__ClientParam.bgyml"
+        base = f"{d}NpcBase_Grab{x}"
+        ruto = dict(fake_ruto_pack())
+        ruto[build.LIFT_CLIENT_SRC] = byml.dumps({"$parent": "Work/" + base[:-len(".bgyml")] + ".gyml",
+                                                  "ActionType": byml.UInt(1217591945),
+                                                  "CheckAffiliation": {"AffiliationType": byml.UInt(145979025)}})
+        ruto[base] = byml.dumps({"PriorityType": 2, "ActionType": 1})
+        client = build.lift_client(ruto)
+        self.assertEqual(client, {"PriorityType": 2, "ActionType": byml.UInt(1217591945),
+                                  "CheckAffiliation": {"AffiliationType": byml.UInt(145979025)}})
+        self.assertEqual(build.lift_client(fake_ruto_pack())["ActionType"], byml.UInt(1217591945))
+        no_client = {k: v for k, v in fake_ruto_pack().items() if k != build.LIFT_CLIENT_SRC}
+        self.assertIsNone(build.lift_client(no_client))          # no client: none
+        ruto[build.LIFT_CLIENT_SRC] = byml.dumps({"ActionType": byml.UInt(1)})
+        self.assertIsNone(build.lift_client(ruto))                # not a Lift client: none
+        lift = build.liftable_param(fake_ruto_pack())
+        members = fake_player_pack("Child")
+        pack, ap, names, _ = build.build_pack(members, "Child", liftable=lift, lift_prompt=client)
+        sender, path = build.lift_prompt_paths("CoopPuppet_Child")
+        self.assertEqual(sender, "Component/AttentionSenderParam/CoopPuppet_Child.game__component__AttentionSenderParam.bgyml")
+        self.assertEqual(path, f"{d}CoopPuppet_Child_Lift{x}")
+        out = sarc.read(pack)
+        self.assertEqual(byml.loads(ap)["Components"]["AttentionSenderRef"], "?" + sender)
+        self.assertEqual(byml.loads(out[sender]), {"ClientList": [f"Work/{d}CoopPuppet_Child_Lift.game__attention__ClientParam.gyml"]})
+        self.assertEqual(byml.loads(out[path]), client)
+        self.assertNotIn(build.LIFT_CLIENT_SRC, names)          # never Ruto's own file
+        # Without liftable: nothing (the prompt rides on the LiftableRef only).
+        self.assertEqual(build.build_pack(members, "Child", lift_prompt=client), build.build_pack(members, "Child"))
+        # Adult: never.
+        adult = fake_player_pack("Adult")
+        self.assertEqual(build.build_pack(adult, "Adult", liftable=lift, lift_prompt=client), build.build_pack(adult, "Adult"))
+        # A copy with a sender of its own already (the `_Pvp` copy) keeps it.
+        doc = {"Components": {"AttentionSenderRef": "?mine"}}
+        self.assertIsNone(build.add_lift_prompt(doc, "CoopPuppet_Child_Pvp", {}, client))
+        self.assertEqual(doc["Components"]["AttentionSenderRef"], "?mine")
 
     def test_pack_pvp(self):
         # Native puppets phase 4 (--puppet-pvp): the _Pvp copy's pieces, cut from the player's and EnemyCommon's.
@@ -2160,6 +2211,16 @@ class FullBuildTest(unittest.TestCase):
             look_items.tex_name("Angin_Tile_A_Alb", 1)
         self.assertEqual(look_items.actor_name("Armor_Adult_Zora", 2), "Armor_Adult_Zora_Look2")
 
+    def test_build_liftable_auto_without_ruto(self):
+        # Row 317: the kit's pack asks for liftable="auto" (--puppet-liftable=auto): a romfs without Ruto's pack makes
+        # the pack without lifting (a note), never a failed pack; --puppet-liftable alone stays strict.
+        said = []
+        m = build.build(self.romfs, os.path.join(self.dir, "mod-auto"), log=said.append, liftable="auto")
+        self.assertNotIn("liftable", m)
+        self.assertTrue(any("--puppet-liftable auto" in s and "no lifting" in s for s in said), said)
+        with self.assertRaises(build.BuildError):
+            build.build(self.romfs, os.path.join(self.dir, "mod-strict"), log=lambda *_: None, liftable=True)
+
     def test_build(self):
         from puppet_pack import zs
         before = {}
@@ -2449,6 +2510,20 @@ class FullBuildTest(unittest.TestCase):
         self.assertFalse(d["body"])
         self.assertFalse([a for a in d["actors"] if a["body"]])
 
+    def test_build_body_auto(self):
+        # Row 317: the kit asks for body="auto" (--puppet-body=auto): a player file without the body's pieces (this
+        # romfs: no PhysicsRef) makes the pack with no body and no lift on that puppet (a note), never a failed pack;
+        # --puppet-body alone stays strict.
+        said = []
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_body_auto"), log=said.append, look_slots=0, body="auto")
+        self.assertFalse(m["body"])
+        self.assertFalse([a for a in m["actors"] if a["body"]])
+        self.assertNotIn("liftable", m)
+        self.assertTrue(any("--puppet-body auto" in s and "no body and is not liftable" in s for s in said), said)
+        with self.assertRaises(build.BuildError):
+            build.build(self.romfs, os.path.join(self.dir, "mod_body_strict"), log=lambda *_: None, look_slots=0,
+                        body=True)
+
     def test_build_pvp(self):
         # --puppet-pvp: every puppet (and its quiet copy) has a _Pvp twin, each of its files in the size table.
         zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
@@ -2510,6 +2585,13 @@ class FullBuildTest(unittest.TestCase):
                 comps = byml.loads(pack[build.actor_param_path(a["actor"])])["Components"]
                 self.assertEqual(comps["LiftableRef"], "?" + a["liftable"]["param"], a["actor"])
                 self.assertEqual(comps["ASRef"], "?" + asb_carry.CARRY_AS, a["actor"])
+                if a in twins:   # (row 317 a) the _Pvp twin keeps its own sender: no lift prompt
+                    self.assertNotIn("prompt", a["liftable"], a["actor"])
+                else:            # the plain young copy: its own sender with Ruto's Lift client, sized
+                    sender, client = build.lift_prompt_paths(a["actor"])
+                    self.assertEqual(a["liftable"]["prompt"]["sender"], sender, a["actor"])
+                    self.assertEqual(comps["AttentionSenderRef"], "?" + sender, a["actor"])
+                    self.assertIn(client, pack)
             elif a["from"] == "Player_Adult":
                 self.assertNotIn("liftable", a, a["actor"])
             if a in twins:
@@ -3263,6 +3345,37 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(sorted(own), sorted(build.CLOTH_KEYS))
             self.assertEqual(own["ClothList"], [{"Name": "Default", "Path": path or "Work/Phive/Cloth/Player_Child.phcl"}])
             self.assertIn("Phive/ClothReaction/Linl_Hat.phive__ClothReaction.bgyml", files)   # what the cloth names
+        # Row 317 (review-rows-c130-13): with --puppet-body the character's own cloth goes into the body's ControllerSet
+        # (add_body), so its size-table entry is sized from that file (puppet_body with cloth_path), never Link's.
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        zc = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", zc.compress(sarc.write(with_body(fake_player_pack(v)))))
+        bmod = os.path.join(mods, "pack_body")
+        seen = []
+        real = build.puppet_body
+
+        def spy(members, comps, actor, sensors=False, cloth_path=None):
+            seen.append((actor, cloth_path))
+            return real(members, comps, actor, sensors, cloth_path)
+        with mock.patch.object(build, "puppet_body", spy):
+            bm = build.build(self.romfs, bmod, log=lambda *_: None, look_slots=0, body=True,
+                             characters=build.find_characters(bmod, log=lambda *_: None))
+        # Every body made or sized for the character names its own cloth (the sizing call too, not only add_body).
+        c005 = [c for a, c in seen if a == "CoopPuppet_Adult_C005"]
+        self.assertTrue(c005)
+        self.assertEqual(set(c005), {"Work/Phive/Cloth/Player_Adult_CAF.phcl"})
+        brs = [n for n in os.listdir(os.path.join(bmod, "romfs", "System", "Resource")) if n.endswith(".rsizetable.zs")]
+        btable = rstb.Rstb.loads(d.decompress(build.read(os.path.join(bmod, "romfs", "System", "Resource", brs[0]))))
+        bmade = {a["actor"]: a for a in bm["actors"]}["CoopPuppet_Adult_C005"]
+        bfiles = sarc.read(d.decompress(build.read(os.path.join(bmod, "romfs", bmade["pack"]))))
+        cset = [f for f in bmade["body"] if "ControllerSetParam" in f]
+        self.assertTrue(cset, bmade["body"])
+        for f in cset:
+            self.assertEqual(byml.loads(bfiles[f])["ClothList"],
+                             [{"Name": "Default", "Path": "Work/Phive/Cloth/Player_Adult_CAF.phcl"}])
+            self.assertGreaterEqual(btable.get(f), len(bfiles[f]))
+            self.assertEqual(btable.get(f), bmade["body"][f])
         # --no-cloth: the pack before row 313 (no Physics of its own, nothing in the manifest).
         m = build.build(self.romfs, os.path.join(mods, "pack2"), log=lambda *_: None, look_slots=0, cloth=False)
         self.assertFalse(m["cloth"])

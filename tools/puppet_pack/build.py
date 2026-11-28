@@ -978,15 +978,37 @@ def chain_paths(members, path):
     return [p for p, _ in _chain(members, path)] or [path]
 
 
+# The copy's main matter body is a character's, not the player's (native puppets N1b, 2026-11-28). Link's own
+# (Player_Child -> Player -> ProjectBase: LayerEntity Player, Mass 10, ContactMassScale 0.1) is meant to be moved by
+# his own controller; a placed NPC's (Npc_Hylia_MN_0XX -> Npc_Default, ResidentCommon: LayerEntity Character,
+# SubLayerEntity NPC, Mass 60, ContactMassScalePushedCharacter / PushedObject 1000) is a body Link bumps into and
+# cannot push. So the copy's body is Npc_Default plus Link's own shapes and water values; Npc_Default is not in
+# the actor's pack: the game finds it by the `$parent` ref, as it does for every NPC.
+MATTER_NPC_PARENT = "Work/Phive/CharacterMatterRigidBodyParam/Npc_Default.phive__CharacterMatterRigidBodyParam.gyml"
+MATTER_MAIN = "MainMatterRigidBody"
+MATTER_KEEP = ("Shapes", "MassForWater", "WaterEffectiveHeight")
+MATTER_DIR = "Phive/CharacterMatterRigidBodyParam/"
+MATTER_SUFFIX = ".phive__CharacterMatterRigidBodyParam.bgyml"
+
+
+def npc_matter_body(player_matter):
+    """The copy's main matter body from Link's merged one `player_matter`: Npc_Default's, with his shapes and water."""
+    out = {"$parent": MATTER_NPC_PARENT}
+    out.update({k: player_matter[k] for k in MATTER_KEEP if k in player_matter})
+    return out
+
+
 def _work_ref(member):
     """`Phive/X.phive__Y.bgyml` -> `Work/Phive/X.phive__Y.gyml` (how params name each other)."""
     return "Work/" + member[:-len(".bgyml")] + ".gyml"
 
 
 def body_paths(actor):
-    """The puppet's own (PhysicsParam, ControllerSetParam, CharacterControllerParam) member paths."""
+    """The puppet's own (PhysicsParam, ControllerSetParam, CharacterControllerParam, main CharacterMatterRigidBodyParam)
+    member paths."""
     return (f"{PHYSICS_DIR}{actor}{PHYSICS_SUFFIX}", f"{CONTROLLER_SET_DIR}{actor}{CONTROLLER_SET_SUFFIX}",
-            f"{CHARACTER_DIR}{actor}{CHARACTER_SUFFIX}")
+            f"{CHARACTER_DIR}{actor}{CHARACTER_SUFFIX}",
+            f"{MATTER_DIR}{actor}{MATTER_SUFFIX}")
 
 
 def body_character_controller(cct):
@@ -1038,7 +1060,7 @@ def puppet_body(members, player_components, actor, sensors=False, cloth_path=Non
     if not cct_src or cct_src not in members:
         raise BuildError(f"the player's ControllerSet {cs_src} has no character controller in the pack")
     cct = body_character_controller(_merged_chain(members, cct_src))
-    phys_path, cs_path, cct_path = body_paths(actor)
+    phys_path, cs_path, cct_path, matter_path = body_paths(actor)
     own_cs = {k: cs[k] for k in BODY_KEYS if k in cs}
     own_cs.update(cloth_keys(cs, cs_src, cloth_path) if cloth_path else {k: cs[k] for k in CLOTH_KEYS if k in cs})
     # Only the contact collection the character controller names (Contact_0_cct); not the ragdoll's.
@@ -1050,9 +1072,18 @@ def puppet_body(members, player_components, actor, sensors=False, cloth_path=Non
     own_cs["PathCharacterController"] = _work_ref(cct_path)
     if sensors:
         own_cs.update(pvp_sensors(cs, cs_src))
+    extra = {}
+    matter = []
+    for e in own_cs["MatterRigidBodyNamePathAry"]:
+        m_src = ref_to_member(e.get("FilePath")) if isinstance(e, dict) else None
+        if isinstance(e, dict) and e.get("Name") == MATTER_MAIN and m_src in members:
+            extra[matter_path] = (byml.dumps(npc_matter_body(_merged_chain(members, m_src))), m_src)
+            e = dict(e, FilePath=_work_ref(matter_path))
+        matter.append(e)
+    own_cs["MatterRigidBodyNamePathAry"] = matter
     return {phys_path: (byml.dumps({"ControllerSetPath": _work_ref(cs_path)}), src),
             cs_path: (byml.dumps(own_cs), cs_src),
-            cct_path: (byml.dumps(cct), cct_src)}
+            cct_path: (byml.dumps(cct), cct_src), **extra}
 
 
 def add_body(doc, player_components, members, actor, files, sensors=False, cloth_path=None):
@@ -1294,6 +1325,53 @@ def add_pvp(doc, player_components, members, actor, files, clients):
     return own
 
 
+# Row 317 (a): the game's own A prompt "Lift" at a young copy. The game offers a lift only through an attention client
+# whose ActionType is Lift: Ruto's is `NpcZoraRutoChild_Grab` (romfs Npc_Zora_Ruto_Child_001's pack, her
+# AttentionSenderParam's 6th client: ActionType 1217591945 = murmur3 "Lift", CheckAffiliation 145979025 = murmur3
+# "Player": only a player may lift). The LiftableRef alone (add_liftable) gives no such client, so the game never
+# offered Lift at a copy: no do action, no HUD label. With --puppet-liftable the young plain copy gets an attention
+# sender of its own whose one client is cut from Ruto's (its in-pack `$parent` chain merged). The game then writes its
+# do action, shows its own "Lift" on A, and Link's own lifter lifts. A `_Pvp` copy keeps its own sender (LockOn and
+# AutoAim) unchanged: no lift prompt there. Not run in a game yet: probe P1 (reports/carry-revive-317.md).
+LIFT_CLIENT_SRC = f"{ATTENTION_CLIENT_DIR}NpcZoraRutoChild_Grab{ATTENTION_CLIENT_SUFFIX}"
+LIFT_ACTION_TYPE = 1217591945  # murmur3("Lift"): the client's ActionType
+
+
+def lift_client(source_members):
+    """Ruto's Lift client (LIFT_CLIENT_SRC) with its in-pack `$parent` chain merged, or None when her pack lacks it
+    or its ActionType is not Lift."""
+    if LIFT_CLIENT_SRC not in source_members:
+        return None
+    param = _merged_chain(source_members, LIFT_CLIENT_SRC)
+    return param if param.get("ActionType") == byml.UInt(LIFT_ACTION_TYPE) else None
+
+
+def lift_prompt_paths(actor):
+    """The young copy's (attention sender param, Lift client param) member paths."""
+    return (f"{ATTENTION_SENDER_DIR}{actor}{ATTENTION_SENDER_SUFFIX}",
+            f"{ATTENTION_CLIENT_DIR}{actor}_Lift{ATTENTION_CLIENT_SUFFIX}")
+
+
+def lift_prompt_files(actor, client):
+    """{member path: (bytes, the member it is cut from)} of the young copy's lift prompt."""
+    sender, path = lift_prompt_paths(actor)
+    return {path: (byml.dumps(client), LIFT_CLIENT_SRC),
+            sender: (byml.dumps({"ClientList": [_work_ref(path)]}),
+                     f"{ATTENTION_SENDER_DIR}NpcZoraRutoChild{ATTENTION_SENDER_SUFFIX}")}
+
+
+def add_lift_prompt(doc, actor, files, client):
+    """Gives the young copy's ActorParam `doc` its own attention sender with the Lift client (lift_prompt_files).
+    Nothing for a copy that already has a sender (the `_Pvp` copy). Returns the files made, or None."""
+    if "AttentionSenderRef" in doc["Components"]:
+        return None
+    own = lift_prompt_files(actor, client)
+    for path, (data, _) in own.items():
+        files[path] = data
+    doc["Components"]["AttentionSenderRef"] = "?" + lift_prompt_paths(actor)[0]
+    return own
+
+
 def add_carry(doc, actor, files):
     """The young puppet's carried pose (asb_carry): its own AnimationParam (the player's, Ruto's animations
     added, retargeted) and its ASRef on the carry AS root. Returns the AnimationParam's member path, or None
@@ -1317,7 +1395,7 @@ def tunic_model_info(actor, variant, project):
 
 def build_pack(members, variant, sound=True, player_footsteps=False, sound_user=None, actor=None,
                project=None, basic_xlink=False, perception=None, as_ref=None, body=False, liftable=None,
-               carry=False, pvp=None, cloth=True, cloth_path=None, effects=True):
+               carry=False, pvp=None, lift_prompt=None, cloth=True, cloth_path=None, effects=True):
     """Returns (pack bytes, actor param bytes, member list, equipment keys) for one variant.
     `actor`: the pack's actor (default CoopPuppet_<variant>); `project`: a model project of its own
     (a tunic colour), else the player's. `perception`: perception_members() to make the puppet a
@@ -1345,6 +1423,8 @@ def build_pack(members, variant, sound=True, player_footsteps=False, sound_user=
         add_pvp(doc, player_components, members, actor, files, pvp)
     if liftable and variant in LIFTABLE_VARIANTS:
         add_liftable(doc, actor, files, liftable)
+        if lift_prompt is not None:
+            add_lift_prompt(doc, actor, files, lift_prompt)
         if carry and variant in asb_carry.CARRY_VARIANTS and not as_ref:
             add_carry(doc, actor, files)
     if project:
@@ -2297,16 +2377,36 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     seen_by = None
     lift_param = None
     lift_chain = None
+    lift_grab = None
+    lift_grab_chain = None
     carry_data = None
     if liftable:
+        # Row 317 (0.12.1): the kit asks for liftable="auto" (`--puppet-liftable auto`): a romfs without Ruto's
+        # pieces makes the pack without lifting (a note), never a failed pack; `--puppet-liftable` alone stays strict.
+        def lift_missing(msg):
+            if liftable == "auto":
+                log(f"note: --puppet-liftable auto: {msg}: no lifting in this pack")
+                return None
+            raise BuildError(f"--puppet-liftable: {msg}")
         src = os.path.join(romfs, "Pack", "Actor", f"{LIFTABLE_SOURCE}.pack.zs")
-        if not os.path.isfile(src):
-            raise BuildError(f"--puppet-liftable: missing {rel(romfs, src)}")
-        ruto = sarc.read(dicts.decompress(read(src)))
-        lift_param = liftable_param(ruto)
-        if lift_param is None:
-            raise BuildError(f"--puppet-liftable: {LIFTABLE_SOURCE} has no LiftableRef in its pack")
-        lift_chain = chain_paths(ruto, lift_param[0])
+        ruto = sarc.read(dicts.decompress(read(src))) if os.path.isfile(src) else None
+        if ruto is None:
+            lift_missing(f"missing {rel(romfs, src)}")
+        else:
+            lift_param = liftable_param(ruto)
+            # Row 317 (a): Ruto's Lift attention client, so the game offers its own "Lift" at a young copy.
+            lift_grab = lift_client(ruto)
+            if lift_param is None:
+                lift_missing(f"{LIFTABLE_SOURCE} has no LiftableRef in its pack")
+            elif lift_grab is None:
+                lift_param = None
+                lift_missing(f"{LIFTABLE_SOURCE} has no Lift client {LIFT_CLIENT_SRC} in its pack")
+            else:
+                lift_chain = chain_paths(ruto, lift_param[0])
+                lift_grab_chain = chain_paths(ruto, LIFT_CLIENT_SRC)
+    if lift_param is None:
+        lift_grab = None
+    if lift_param is not None:
         # Ruto's carried pose on the young copies (asb_carry): the player's AS root with the carry clips, or the
         # game's own Eaten when it cannot be made (the fallback, logged).
         carry_src = f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb"
@@ -2449,6 +2549,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                     log(f"characters: the Player_{v} puppets take {characters['mod']}'s {path} (retargeted clips)")
         return mod_anims[v]
 
+    any_body = False
     for v, color, quiet, own_skin, char, pvp_copy in jobs:
         player = f"Player_{v}"
         # A skin job, or (--test-skin) any puppet of an age the tested skin changes.
@@ -2487,10 +2588,23 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         if char is not None and cloth:
             cloth_path = character_cloth(v, char, lambda rel: os.path.isfile(
                 os.path.join(characters["dir"], "romfs", *rel.split("/"))))
+        # Row 317: the kit asks for body="auto" (`--puppet-body=auto`): a puppet whose body cannot be made (the
+        # player's files lack a piece puppet_body needs) is built without a body AND without lifting (the lift grabs
+        # the body), a note, never a failed pack; `--puppet-body` alone stays strict.
+        has_body = bool(body)
+        if body == "auto" and not pvp_copy:
+            try:
+                puppet_body(members, flatten_actor_param(members, player), actor, cloth_path=cloth_path)
+            except BuildError as e:
+                log(f"note: --puppet-body auto: {actor}: {e}: this puppet has no body and is not liftable")
+                has_body = False
+        any_body = any_body or has_body or pvp_copy
+        puppet_lift = lift_param if (has_body or body != "auto") else None
         pack, ap, names, keys = build_pack(members, v, sound, player_footsteps, sound_user, actor, project,
                                            basic_xlink=basic_xlink, perception=None if quiet else seen_by,
-                                           as_ref=wears[1][v] if wears else None, body=body,
-                                           liftable=lift_param, carry=carry_data is not None,
+                                           as_ref=wears[1][v] if wears else None, body=has_body,
+                                           liftable=puppet_lift, carry=carry_data is not None and puppet_lift is not None,
+                                           lift_prompt=lift_grab if not pvp_copy and puppet_lift is not None else None,
                                            pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects)
         dst_rel = f"Pack/Actor/{actor}.pack.zs"
         write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, PACK_DICT))
@@ -2550,16 +2664,18 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             table.add_new(path, em_size)
             emitter = {"param": path, "size": em_size}
         body_files = None
-        if body or pvp_copy:
+        if has_body or pvp_copy:
             body_files = {}
+            # (with the character's own cloth, as add_body writes it: a Character Select puppet's ControllerSet entry
+            # is sized from the file the pack holds, never from Link's)
             for path, (data, src) in puppet_body(members, flatten_actor_param(members, player), actor,
-                                                 sensors=pvp_copy).items():
+                                                 sensors=pvp_copy, cloth_path=cloth_path).items():
                 # Sized as the player's file it is cut from and every `$parent` merged into it (chain_entry).
                 size = chain_entry(table, chain_paths(members, src), data)
                 table.add_new(path, size)
                 body_files[path] = size
         cloth_files = None
-        if cloth and not (body or pvp_copy):
+        if cloth and not (has_body or pvp_copy):
             cloth_files = {}
             base = None if quiet or not seen_by else seen_by
             for path, (data, src) in puppet_cloth(members, flatten_actor_param(members, player), actor, base,
@@ -2570,12 +2686,22 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 table.add_new(path, size)
                 cloth_files[path] = size
         lift_file = None
-        if lift_param and v in LIFTABLE_VARIANTS:
+        if puppet_lift and v in LIFTABLE_VARIANTS:
             path = liftable_path(actor, lift_param[0])
             # Sized as Ruto's file it is cut from and every `$parent` merged into it (chain_entry).
             size = chain_entry(table, lift_chain, byml.dumps(lift_param[1]))
             table.add_new(path, size)
             lift_file = {"param": path, "size": size}
+            sender, client = lift_prompt_paths(actor)
+            if client in names:
+                # Sized as Ruto's Lift client and every `$parent` merged into it (chain_entry); the one-line sender
+                # as Ruto's own sender param, plus the margin.
+                c_size = chain_entry(table, lift_grab_chain, byml.dumps(lift_grab))
+                ruto_sender = f"{ATTENTION_SENDER_DIR}NpcZoraRutoChild{ATTENTION_SENDER_SUFFIX}"
+                s_size = max(table.get(ruto_sender) or 0, PACK_SIZE_MARGIN)
+                table.add_new(client, c_size)
+                table.add_new(sender, s_size)
+                lift_file["prompt"] = {"sender": sender, "client": client, "sizes": [s_size, c_size]}
             carry_anim = asb_carry.carry_animation_path(actor)
             if carry_anim in names:
                 src = ref_to_member(flatten_actor_param(members, player).get("AnimationRef"))
@@ -2822,7 +2948,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "effects": effects,
         "footsteps": "player" if player_footsteps or not sound else "puppet",
         "perception": bool(seen_by),
-        "body": bool(body),
+        "body": bool(any_body),
         "cloth": bool(cloth),
         "quiet_scenes": quiet_scenes,
         "guards": guards,
@@ -2902,13 +3028,18 @@ def main(argv=None):
     ap.add_argument("--no-cloth", action="store_true",
                     help="puppets without a cloth Physics of their own (the pack before row 313: the cap, hair and "
                          "hood of another player's Link hang as posed)")
-    ap.add_argument("--puppet-body", action="store_true",
-                    help="native puppets phase 1 test (docs/native-puppets.md): every puppet gets a body of its own "
-                         "(Link's shapes and character controller, no sensors), off by default")
-    ap.add_argument("--puppet-liftable", action="store_true",
-                    help="native puppets phase 3 test (docs/native-puppets.md): every young (child) puppet gets Ruto's "
-                         "LiftableRef, so Link can lift and carry it as Ruto (with LICHII_COOP_LIFT_PLAYER=1); "
-                         "adult puppets never; off by default")
+    ap.add_argument("--puppet-body", nargs="?", const=True, default=False, choices=[True, "auto"],
+                    type=lambda v: "auto" if v == "auto" else v,
+                    help="native puppets phase 1 (docs/native-puppets.md): every puppet gets a body of its own "
+                         "(Link's shapes and character controller, no sensors). '--puppet-body=auto' (the kit's pack, "
+                         "row 317): a puppet whose body cannot be made gets none and is not liftable (a note), never a "
+                         "failed pack; off by default")
+    ap.add_argument("--puppet-liftable", nargs="?", const=True, default=False, choices=[True, "auto"],
+                    type=lambda v: "auto" if v == "auto" else v,
+                    help="native puppets phase 3 (docs/native-puppets.md): every young (child) puppet gets Ruto's "
+                         "LiftableRef, so Link can lift and carry it as Ruto; adult puppets never. "
+                         "'--puppet-liftable auto' (the kit's pack, row 317): the same, or no lifting (a note) when "
+                         "the romfs lacks Ruto's pieces; off by default")
     ap.add_argument("--puppet-pvp", action="store_true",
                     help="native puppets phase 4 test (docs/native-puppets.md section 5): every puppet gets a _Pvp "
                          "copy (a body with Link's Tgt sensor, his SensorHit/Life/Reaction/Target params, a LockOn "
