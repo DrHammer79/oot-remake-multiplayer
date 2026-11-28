@@ -245,7 +245,13 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
 
 ### Phase 3 status (native-puppets-c, branch `native-puppets-lift`)
 
-**Row 317 (0.12.1): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
+**Off again (puppets-missing-0121, 0.12.1 rc1).** With the pack built as below, the game dropped every young puppet's
+create request (`dropped (state 4)` every 5 s, no young Link puppet at all: both rc1 games, the rc1 smoke, and row 317's
+own run 0f93b38b; packs without `--puppet-body --puppet-liftable` made it every time). Which of the young copy's new
+pieces the game refuses (Ruto's LiftableRef, the Lift attention sender, the carry AS root, the AnimationParam with Ruto's
+retargeted animations, or the body's Npc_Default matter) is not known yet: the kit's pack command makes none of them
+until a game run shows the young copy made with them (`took actor` for `CoopPuppet_Child*`). Before that, as ab35d44d3
+had it: **Row 317 (0.12.1): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:
 a game file without Ruto's pieces makes the pack without lifting, a note, never a failed pack), and the hook's
 switch is on unless `LICHII_COOP_LIFT_PLAYER=0`. Not connected (solo, co-op idle) the glue only resets: no place
