@@ -658,7 +658,10 @@ class Pair:
         ran = 0
         self.event_growth = {}
         event_phase = False
-        games = tuple(self.c) if games is None else tuple(games)
+        # Only the event rule reads the games (and self.c, self.deadline): a plain wait needs nothing but pred and
+        # step_both, as before the rule (selftest stubs without games, test_stale_state.StubPair; batch 3c4b53c22).
+        if event_frames is not None:
+            games = tuple(self.c) if games is None else tuple(games)
         while True:
             v = pred()
             if v:
