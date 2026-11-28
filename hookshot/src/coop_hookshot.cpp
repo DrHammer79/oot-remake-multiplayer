@@ -142,6 +142,7 @@
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
+#include "hos_coop_attention_pick.h"
 #include "hos_coop_pads.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
@@ -2414,6 +2415,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             LOG_INFO(Core, "coop: down but not out: the crawl's room check {}",
                      WrapIn(HOS_COOP_WRAP_CRAWL_ROOM) ? "wrapped (a downed child keeps crawling)"
                                                       : "not wrapped in this hookshot.exe (patch 0046)");
+            LOG_INFO(Core, "coop: down but not out: the game's attention pick {}",
+                     WrapIn(HOS_COOP_WRAP_ATTENTION_PICK) ? "wrapped (a downed child is offered the game's crawl)"
+                                                          : "not wrapped in this hookshot.exe (patch 0051)");
             LOG_INFO(Core, "coop: down but not out: the game's play request {}",
                      WrapIn(HOS_COOP_WRAP_POSE_PLAY) ? "wrapped (a downed Link's lying pose is held)"
                                                      : "not wrapped in this hookshot.exe (patch 0049)");
@@ -2869,6 +2873,23 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* /*ctx*/) {
         }
         x[0] = 1;
         return 1;
+    }
+    if (id == HOS_COOP_WRAP_ATTENTION_PICK && phase == 0) {
+        // Row 337 root fix (patch 0051, hos_coop_attention_pick.h): an attention receiver's pick (x0 the receiver,
+        // x1 the ActionType mask, w2 / w3). For our downed child's receiver and (0, -1, -1) the dbno body answers the
+        // list's Crawl entry (the CrawlAnchor's), so a target the game sorted before it no longer hides the game's
+        // crawl offer (the do action) or the crawl's enter. Fast: one compare for every other receiver.
+        if (x[0] == 0 || x[0] != CoopDbno::Body::TheCrawl().PickReceiver()) {
+            return 0;
+        }
+        const std::optional<std::uint64_t> entry = CoopDbno::Body::TheCrawl().PickCrawl(
+            x[0], x[1], static_cast<std::uint32_t>(x[2]), static_cast<std::uint32_t>(x[3]),
+            [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); });
+        if (entry) {
+            x[0] = *entry;
+            return 1;
+        }
+        return 0;
     }
     if (id == HOS_COOP_WRAP_CRAWL_ROOM && phase == 0) {
         // 0.12.1 downed-move (patch 0046, hos_coop_crawl.h): the game's crawl asks whether the player (x0) has room

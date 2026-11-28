@@ -35,6 +35,7 @@
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
+#include "hos_coop_attention_pick.h"
 #include "coop_boss_orders.h"
 #include "coop_shooter_probe.h"
 #include "coop_svc.h"
@@ -1199,6 +1200,31 @@ TEST_CASE("hookshot: the game's AS play request (patch 0049, 0.12.1 downed-move 
     CHECK(branch.find("x[0] = 1;") != std::string::npos);  // the request's own "already playing" answer
     CHECK(branch.find("Write(") == std::string::npos);     // no guest memory written
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_PLAY)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the game's attention pick (patch 0051, row 337 root fix) is one row after 0049's, answered only for our downed child's receiver") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0051-coop-attention-pick.patch");
+    CHECK(NewFile(patch, "host/hos_coop_attention_pick.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_attention_pick.h"));
+    // The row, with the function's first words (read from the game's main, main+0x206d80 = dump/main.plain file
+    // offset +0x100: pacibsp; sub sp, sp, #0x80; stp x29, x30, [sp, #0x20]; stp x28, x27, [sp, #0x30]; stp x26, x25,
+    // [sp, #0x40]; stp x24, x23, [sp, #0x50]), right after 0049's row.
+    CHECK(patch.find("+    (33, 0x206d80, (0xd503237f, 0xd10203ff, 0xa9027bfd, 0xa9036ffc, 0xa90467fa, 0xa9055ff8)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (32, 0x2022a0,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_ATTENTION_PICK == 33);  // the next id after 0049's 32; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_ATTENTION_PICK && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    // (it sits before 0046's branch)
+    const std::size_t to = module.find("if (id == HOS_COOP_WRAP_CRAWL_ROOM && phase == 0) {", from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Every other receiver: one compare and the game's pick (before any read).
+    CHECK(branch.find("PickReceiver()") < branch.find("PickCrawl("));
+    CHECK(branch.find("x[0] = *entry;") != std::string::npos);
+    CHECK(branch.find("Write(") == std::string::npos);  // no guest memory written
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_ATTENTION_PICK)") != std::string::npos);  // the hello's log line
 }
 
 TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three rows at the table's end, the probe reads only, rows 222/286's table answers a copy's own call") {
