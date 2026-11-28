@@ -390,3 +390,41 @@ TEST_CASE("twinrova-fix-222: a record our caller shot for the owner answers the 
     // Once only.
     CHECK(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).x0 == 0);
 }
+
+TEST_CASE("twinrova-fix-222: only a copy's own shoot writes, only the shot's key, record and place") {
+    std::vector<std::pair<std::uint64_t, std::size_t>> wrote;
+    FakeGuest g;
+    const Writer write = [&wrote, &g](std::uint64_t a, const void* in, std::size_t n) {
+        wrote.emplace_back(a, n);
+        return g.Write(a, in, n);
+    };
+    g.Boss(kBoss, kShooter);
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 3);
+    Seen seen;
+    {
+        // The owner's own calls, and a copy's before the owner's list (an older owner): never written.
+        Table owner;
+        owner.SetOn(true);
+        owner.Publish(Part(Role::owner, 1));
+        CHECK_FALSE(owner.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, write).skip);
+        Table early;
+        early.SetOn(true);
+        early.Publish(Part(Role::copy));
+        CHECK_FALSE(early.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, write).skip);
+        CHECK(wrote.empty());
+    }
+    Table t;
+    t.SetOn(true);
+    CopyWithPrepared(t, g);
+    t.Receive(kBoss, List(6, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2)}));
+    // A copy's own prepare takes the owner's record by its answer alone.
+    CHECK(OwnPrepare(t, g, kLightBall, 0, 1010).skip);
+    CHECK(wrote.empty());
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, write).skip);
+    CHECK(seen.carry);
+    REQUIRE(wrote.size() == 3);
+    CHECK(wrote[0] == std::pair<std::uint64_t, std::size_t>{kParams + addr::kShootKey, 4});
+    CHECK(wrote[1] == std::pair<std::uint64_t, std::size_t>{kParams + addr::kShootIndex, 4});
+    CHECK(wrote[2] == std::pair<std::uint64_t, std::size_t>{kParams + addr::kShootTail, kShootTailSize});
+}
