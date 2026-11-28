@@ -649,6 +649,137 @@ TEST_CASE("row 287: a copy made ours takes its old owner's CCT move state throug
     CHECK(g.moves.size() == 1);
 }
 
+TEST_CASE("row 287: our Phantom Ganon put back by the fall guard is put in his battle move state through the game's change") {
+    constexpr const char* kPg = "Enemy_DungeonBoss_PhantomGanon";
+    CHECK(CoopMoveState::BattleState(kPg) == std::optional<std::uint32_t>{2});
+    CHECK_FALSE(CoopMoveState::BattleState(kKing).has_value());  // (no battle state read for him: nothing asked)
+    Table t;
+    FakeGuest g;
+    g.Cct(kPhantom, kCct, 1);  // left in his knock-down's state: put back, he would fall again
+    Publish(t, Ours(kPhantom, kPg));
+    (void)Frame(t, g);  // (the block)
+    (void)Frame(t, g);
+    CHECK(g.moves.empty());  // (ours from the start: nothing asked)
+    CHECK_FALSE(t.PutBack(kDodongo));  // (not listed)
+    REQUIRE(t.PutBack(kPhantom));
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kMain + CoopMoveState::kChangeExecute);
+    CHECK(g.MoveState(kCct) == 2);
+    CHECK(t.GetCounts().moves == 1);
+    bool asked = false;
+    bool said = false;
+    for (const std::string& note : t.TakeNotes()) {
+        asked = asked || note.find("CCT move state 2 asked of the game: in") != std::string::npos;
+        said = said || note.find("put back: 1 move state put in") != std::string::npos;
+    }
+    CHECK(asked);
+    CHECK(said);
+    CHECK(t.TakeChanged().empty());  // (its body's state alone: no re-choice from here; the guard asks its own)
+    CHECK(Frame(t, g).empty());  // once
+    // A copy is never put back here (its owner's game guards it).
+    Table c;
+    FakeGuest gc;
+    gc.Cct(kPhantom, kCct, 1);
+    Publish(c, Theirs(kPhantom, kPg));
+    (void)Frame(c, gc);
+    CHECK_FALSE(c.PutBack(kPhantom));
+    // A boss with no battle state known: nothing.
+    Table k;
+    FakeGuest gk;
+    gk.Cct(kPhantom, kCct, 1);
+    Publish(k, Ours(kPhantom, kKoume));
+    (void)Frame(k, gk);
+    CHECK_FALSE(k.PutBack(kPhantom));
+}
+
+TEST_CASE("row 287: a put-back stays last when the old owner's state comes late, and a role change drops it") {
+    constexpr const char* kPg = "Enemy_DungeonBoss_PhantomGanon";
+    {
+        // Made ours before its old owner's state came, put back, then the late state (his knock-down's 1) comes:
+        // the battle state still goes in after it.
+        Table t;
+        FakeGuest g;
+        g.Cct(kPhantom, kCct, 1);
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);  // (the block)
+        Publish(t, Ours(kPhantom, kPg));
+        CHECK(Frame(t, g).empty());
+        REQUIRE(t.PutBack(kPhantom));
+        t.Receive(kPhantom, State({M(1)}));
+        (void)Frame(t, g);
+        CHECK(g.MoveState(kCct) == 2);
+        CHECK(Frame(t, g).empty());  // once
+        // A later board, the put-in over: nothing more.
+        t.Receive(kPhantom, State({M(3)}));
+        (void)Frame(t, g);
+        CHECK(g.MoveState(kCct) == 2);  // (put back while ours: the battle state stays the last one)
+    }
+    {
+        // The put-back already in, then the late state: 1 would go in last; 2 goes in after it.
+        Table t;
+        FakeGuest g;
+        g.Cct(kPhantom, kCct, 1);
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);
+        Publish(t, Ours(kPhantom, kPg));
+        (void)Frame(t, g);
+        REQUIRE(t.PutBack(kPhantom));
+        CHECK(Frame(t, g).size() == 1);
+        CHECK(g.MoveState(kCct) == 2);
+        t.Receive(kPhantom, State({M(1)}));  // (the plan alone would put 1 in: ours is in 2 now)
+        CHECK(Frame(t, g).size() == 1);
+        CHECK(g.MoveState(kCct) == 2);
+        CHECK(Frame(t, g).empty());
+    }
+    {
+        // Put back while ours, made a copy before it went in, then ours again from an old owner in 1: the old
+        // put-back is not asked again, nor named in the note.
+        Table t;
+        FakeGuest g;
+        g.Cct(kPhantom, kCct, 1);
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);
+        t.Receive(kPhantom, State({M(1)}));
+        Publish(t, Ours(kPhantom, kPg));
+        REQUIRE(t.PutBack(kPhantom));  // (the hand-over's plan not made yet: kept for after it)
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);
+        Publish(t, Ours(kPhantom, kPg));
+        (void)t.TakeNotes();
+        (void)Frame(t, g);
+        CHECK(g.moves.empty());
+        CHECK(g.MoveState(kCct) == 1);
+        bool put_back_said = false;
+        for (const std::string& note : t.TakeNotes()) {
+            put_back_said = put_back_said || note.find("put back: ") != std::string::npos;
+        }
+        CHECK_FALSE(put_back_said);
+    }
+    {
+        // Put back with nothing due (ours from the start), made a copy before the frame, then ours again: no stale
+        // put-back note or state.
+        Table t;
+        FakeGuest g;
+        g.Cct(kPhantom, kCct, 1);
+        Publish(t, Ours(kPhantom, kPg));
+        (void)Frame(t, g);
+        REQUIRE(t.PutBack(kPhantom));
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);
+        t.Receive(kPhantom, State({M(1)}));
+        Publish(t, Ours(kPhantom, kPg));
+        (void)t.TakeNotes();
+        (void)Frame(t, g);
+        CHECK(g.moves.empty());
+        bool put_back_said = false;
+        for (const std::string& note : t.TakeNotes()) {
+            put_back_said = put_back_said || note.find("put back: ") != std::string::npos;
+        }
+        CHECK_FALSE(put_back_said);
+    }
+}
+
 TEST_CASE("row 287: the same state, a state with no slot, a change the game did not make, the state after the news") {
     {
         Table t;

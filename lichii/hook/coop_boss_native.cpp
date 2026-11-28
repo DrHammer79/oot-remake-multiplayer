@@ -420,8 +420,9 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     }
                 }
                 const bool own_ask_other = own_other_verb.has_value();
+                const bool in_ride = RideStartsInOwnGame(b.name, b.animation);
                 const MadeOurs plan = PlanMadeOurs(turns_, b.attacking, actions_on_ && e.put_action.has_value(),
-                                                   own_ask_same, e.own_node != 0, own_ask_other);
+                                                   own_ask_same, e.own_node != 0, own_ask_other, in_ride);
                 if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) &&
                     plan == MadeOurs::resume && own_ask_other &&
                     !(turns_ && b.attacking.has_value() && !*b.attacking)) {
@@ -454,6 +455,11 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                         e.restart_variant_kind = e.put_variant_kind;      // (row 222: and the places' kind)
                         Note(b.name + ": made ours mid-move: its move (slot " + std::to_string(again.slot) +
                              " verb " + std::to_string(again.verb) + ") starts over as ours (row 178)");
+                    } else if (in_ride && turns_ && e.put_action && b.attacking.has_value() && !*b.attacking) {
+                        // Row 287: his ride's Disappear ran in the old owner's game only: started here by his AI.
+                        e.rechoose = true;
+                        Note(b.name + ": made ours in his painting ride ('" + b.animation +
+                             "'): its AI chooses again, so the ride starts in our game (row 287)");
                     } else if (turns_ && e.put_action && b.attacking.has_value() && !*b.attacking) {
                         // Row 325: mid-move, but no attack: its own cycle goes on from its body, nothing started over.
                         e.rechoose = true;
