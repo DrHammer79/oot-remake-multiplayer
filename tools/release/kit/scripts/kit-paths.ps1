@@ -3161,6 +3161,11 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
                 return "Puppet pack: made $(if ($cs) { 'without the Character Select characters now in mods' } else { 'with a Character Select mod that is not in mods any more' }). $script:KitPackRemake"
             }
         }
+        # A pack made with lifting (0.12.1 rc1's kit, --puppet-liftable) while the kit's command no longer asks for it: in
+        # it the game never makes another player's young Link (puppets-missing-0121), so it is made again.
+        if ($json.liftable -eq $true -and -not (@(Get-KitPackArgs '' '' '') -like '--puppet-liftable*')) {
+            return "Puppet pack: made with lifting on, so other players' young Link did not show. $script:KitPackRemake"
+        }
         $tool = Get-PuppetToolHash $ToolDir
         if ($tool -and $json.tool_sha256 -and $json.tool_sha256 -ne $tool) {
             return "Puppet pack: made by another version of the pack tool. $script:KitPackRemake (for the latest puppet fixes)"
@@ -3393,11 +3398,13 @@ function Get-KitDownloadFailText([string]$File, [string]$Why, [string]$TestUrl, 
 # archives), larger than the game's, with their sizes in the pack's size table; merge_tables.py (every start) takes
 # them out of play when the size table the game reads cannot hold them (another mod's table wins), as that crashed the
 # game at boot in 0.11.5's test (the old pack left in mods\contents as coop-puppet.old-b26; its table won).
-# --puppet-body=auto --puppet-liftable=auto (row 317, 0.12.1): lifting a young player as Ruto, on by default; the lift needs
-# the copy's body (docs/native-puppets.md phase 3); each 'auto' makes the pack without that piece (a note; no body: no lift), never a failed
-# pack (no Ruto pieces in the game file, or a player file a body needs). Linux: build.sh's pack line has the same flags.
+# No --puppet-body / --puppet-liftable (row 317's lift, off again since 0.12.1 rc1, puppets-missing-0121): with them the
+# game dropped every young Link puppet's create request (state 4), so in rc1 nobody saw the other player's Link (both
+# rc1 games, the rc1 smoke and row 317's own run 0f93b38b: 0 young puppets made; packs without them: made). They come
+# back only with an in-game proof that the young copy is still made. Test-KitPuppetPackStale remakes a pack made with
+# lifting (Get-PuppetPackHint). Linux: build.sh's pack line has the same flags.
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod) {
-    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto')
+    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab')
 }
 
 # Row 235: the no-Python start. The puppet pack's menu files (coop_puppet.json "title_menu" and "pause_menu": larger copies
