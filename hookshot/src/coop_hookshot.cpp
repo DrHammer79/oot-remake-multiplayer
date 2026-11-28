@@ -561,18 +561,16 @@ void LogBossShooter() {
     if (c.owner_kept == said.owner_kept && c.owner_refused == said.owner_refused &&
         c.copy_skipped == said.copy_skipped && c.copy_own_ran == said.copy_own_ran && c.made == said.made &&
         c.refused == said.refused && c.no_template == said.no_template && c.not_prepared == said.not_prepared &&
-        c.dropped == said.dropped && c.restarts == said.restarts && c.put_back == said.put_back &&
-        c.own_given == said.own_given && c.own_carried == said.own_carried && c.own_shot == said.own_shot) {
+        c.dropped == said.dropped && c.restarts == said.restarts && c.put_back == said.put_back) {
         return;
     }
     said_ms = now;
     said = c;
     LOG_INFO(Core, "coop: bosses: boss shots: ours sent {} ({} refused by the game); copies: {} own skipped, {} own "
                    "run before the owner's came, {} owner's made ({} refused), {} no template, {} not prepared, {} "
-                   "dropped, {} started again, {} put back; own AI went on: {} prepares given the owner's, {} shoots "
-                   "carried the owner's, {} shoots answered as made",
+                   "dropped, {} started again, {} put back",
              c.owner_kept, c.owner_refused, c.copy_skipped, c.copy_own_ran, c.made, c.refused, c.no_template,
-             c.not_prepared, c.dropped, c.restarts, c.put_back, c.own_given, c.own_carried, c.own_shot);
+             c.not_prepared, c.dropped, c.restarts, c.put_back);
 }
 
 // Row 222: how many plugs of the action-verb wrap read as a name (the owner's variations), and how many did not.
@@ -2937,10 +2935,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* /*ctx*/) {
                                                    : id == HOS_COOP_WRAP_SHOOTER_SHOOT ? CoopBossShooter::Kind::shoot
                                                                                        : CoopBossShooter::Kind::sleep;
                 CoopBossShooter::Seen s{};
-                const CoopBossShooter::Writer write = [](std::uint64_t at, const void* in, std::size_t n) {
-                    return CoopRuntime::Write(at, in, n);
-                };
-                const CoopBossShooter::Answer a = table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s, write);
+                const CoopBossShooter::Answer a = table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s);
                 if (a.skip) {
                     if (probe.On() && !calls.empty() && calls.back().first == id) {
                         const CoopShooterProbe::Call call = std::move(calls.back().second);
