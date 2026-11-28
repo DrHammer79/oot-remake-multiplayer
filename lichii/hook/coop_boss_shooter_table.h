@@ -8,6 +8,13 @@
 //   goes out in its samples. A shot stays in the list kKeepMs, then only its count is sent.
 // - A copy: until the owner's first list comes (an older owner) its own AI's calls run, as before. From then on
 //   they are answered "nothing free" and not run, and the owner's are made here, in order, each once.
+// - A copy's own AI goes on with the owner's shots (rows 222, 286, twinrova-fix-222). Its Prepare node
+//   (ExecuteShooterPrepareWithTarget, main+0x28500cc) stores the record only when prepare answers >= 0, and the
+//   attack's Shoot node comes after it. Answered "nothing free" every frame, a copy's sister held her attack pose and
+//   never reached her Shoot node, so no shoot block was kept and the owner's shoots were not made (no template).
+//   Now its own prepare is answered with a record we prepared for the owner (each once); its own shoot carries the
+//   owner's next shoot of that key in its own call (the owner's key, our record, the owner's place written into the
+//   node's own params: no template needed), or is answered true when we already shot that record for the owner.
 // - Every call of a part's own AI (owner or copy) leaves its params block here (Template), so a copy has the block
 //   of the node that would have shot. An owner's shot whose block this game's AI has not built yet waits kWaitMs
 //   for it, then is counted as missed (nothing is guessed).
@@ -23,6 +30,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -44,8 +52,9 @@ inline constexpr std::uint64_t kShooterOwner = 0x18;        // the shooter's act
 // Our block in guest memory (the game's malloc, once): the prepare params, then the shoot params.
 inline constexpr std::size_t kBlockSize = addr::kPrepareSize + addr::kShootSize;
 
-// Guest memory on the wrap's thread; false: not read.
+// Guest memory on the wrap's thread; false: not read / not written.
 using Reader = std::function<bool(std::uint64_t address, void* out, std::size_t size)>;
+using Writer = std::function<bool(std::uint64_t address, const void* in, std::size_t size)>;
 
 // A boss part the walk saw this round (coop_objects.cpp, with the native boss list). role: owner or copy.
 struct Member {
@@ -67,6 +76,9 @@ struct Counts {
     std::uint64_t dropped = 0;        // not made: too many queued, or the part's shooter is gone
     std::uint64_t restarts = 0;       // a copy went on from the owner's newest (new owner, or a gap)
     std::uint64_t put_back = 0;       // prepared and never shot records put back with the game's sleep
+    std::uint64_t own_given = 0;      // a copy's own prepare answered with a record we prepared for the owner
+    std::uint64_t own_carried = 0;    // a copy's own shoot that carried the owner's (taken by the game)
+    std::uint64_t own_shot = 0;       // a copy's own shoot answered true: we shot that record for the owner
 };
 
 // A game's own call as phase 0 saw it, for phase 1 (same thread).
@@ -77,6 +89,10 @@ struct Seen {
     std::uint32_t key = 0;
     std::int32_t asked = -1;
     std::array<std::uint8_t, kTailSize> tail{};
+    // A copy's own shoot that carries the owner's (the owner's seq; local: our record it shoots).
+    bool carry = false;
+    Shot owner{};
+    std::int32_t local = -1;
 };
 
 class Table {
@@ -93,9 +109,10 @@ public:
 
     // The wrap, phase 0, of prepare (x1 the params), shoot (x1 the params) and sleep (x1 the key, x2 the index):
     // x0 is the shooter. `module_call`: the thread runs one of the module's game calls. skip: the game's function
-    // does not run and answers x0. `seen` is for OnDone when the function runs.
+    // does not run and answers x0. `seen` is for OnDone when the function runs. `write` (a copy's shoot that
+    // carries the owner's) writes the owner's fields into the node's own params at x1; empty: never carried.
     Answer OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint64_t x1, std::uint64_t x2,
-                  bool module_call, Seen* seen);
+                  bool module_call, Seen* seen, const Writer& write = {});
     // Phase 1: what the game answered a call that ran.
     void OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms);
 
@@ -133,6 +150,8 @@ private:
         std::deque<Todo> queue;
         IndexMap records;                     // a copy: the owner's records -> ours
         std::map<RecordKey, std::int32_t> held;  // prepared for the owner and not shot yet -> our record
+        std::set<std::int32_t> given;         // records of `held` already answered to our own AI's prepare
+        std::map<std::pair<std::uint32_t, std::int32_t>, std::uint64_t> shot_for_owner;  // (key, our record) -> ms
         std::map<std::pair<Kind, std::uint32_t>, Kept> templates;  // by kind and key, the newest
     };
     void Note(std::string text);   // (mutex_ held)

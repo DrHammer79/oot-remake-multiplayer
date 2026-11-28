@@ -892,6 +892,39 @@ the owner drops the old owner's moves still queued (its own AI runs the boss fro
 in, in order; `ContinuesChain` refuses a chain that differs or lacks our newest change; NEXT49: made ours with its
 own AI in another move goes on, and a copy's own start of another move than the owner's waits).
 
+## Boss shots: the copy's own AI goes on with the owner's (rows 222, 286, 0.12.1)
+
+Since 0.12.0 the owner's game decides every shot of a boss's Shooter component (patch 0045, `coop_boss_shooter_table.h`):
+the owner sends each prepare, shoot and sleep its game took, and a copy makes the same ones through the game's own
+functions. A copy's own AI calls were answered "nothing free" (prepare -1, shoot and sleep false) and not run.
+
+**Cause (read from main, build e0f3ccfa, and the sisters' AI files).** Koume's and Kotake's beams and Twinrova's
+bullets are shot from the boss's own attack module (`Kotake.action.rangedattack`, `DungeonBossTwinrova.action.rangedattack`):
+`ExecuteShooterPrepareWithTarget`, then `OneShotShooterShoot`, then `OneShotShooterRequestSleep`. The Prepare node
+(main+0x284fba0, its call of prepare at main+0x28500cc) stores the record and reports success only when prepare answers
+>= 0; on -1 it fails and the attack waits there. So on a copy, every frame of the attack the sister's Prepare node failed:
+she held her attack pose (row 222) and never reached her Shoot node. A copy keeps the params block of a shoot only from
+its own AI's shoot call, so it had none, and every owner's shoot was dropped after 1.5 s as `no template`: the other
+players saw no beam or bullet (row 286). It worked only where that game had shot before (as the owner, or before the
+owner's first list came): "sometimes".
+
+**Fix (module only, no patch or protocol change).** A copy's own AI now goes on with the owner's shots:
+- its own prepare is answered with a record we prepared for the owner of the same key (each record once), so its node
+  stores it and goes on to its Shoot node, as the owner's did;
+- its own shoot carries the owner's next shoot of that key in its own call: the owner's key, our record for the owner's
+  and the owner's place are written into the node's own params and the game's own shoot runs (no template needed);
+  while our caller's shoot of that one is in flight it does not;
+- its own shoot of a record our caller already shot for the owner (within 3 s) is answered true, as the game answered ours.
+Anything else is answered "nothing free" as before. Owners, solo and co-op idle never take this path.
+Log: `<boss>: shots: our own AI's prepare of key ... takes the owner's (record N)`, `...: our own AI's shoot carried
+the owner's (key ..., owner seq N)`, and at the end of the 10 s counts line `own AI went on: N prepares given the owner's,
+N shoots carried the owner's, N shoots answered as made`. Tests: boss_shooter_table_test (twinrova-fix-222 cases).
+
+Same cause, same fix (every boss part on the native boss list that shoots through its Shooter): Koume's fire beam,
+Kotake's ice beam, fused Twinrova's fire and ice bullets (both read), Phantom Ganon's light ball (the same three verbs; its node order not read), and any other boss whose
+attack has a Prepare node before its Shoot node. Not covered: a shoot the owner made with "the first prepared one"
+(index -1) does not take its record out of the held list (a later hand-over may put a flying bullet back to sleep).
+
 ## A boss part another game killed dies in our game too (rows 257/258, Barinade crash, 0.11.12)
 
 **Seen.** #258 (host log, kit 0.11.11; P2 owned Barinade): each of P2's five jellyfish kills was replayed twice on
