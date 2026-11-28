@@ -1246,7 +1246,8 @@ TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three r
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("if (Env(\"LICHII_COOP_SHOOTER_PROBE\") != \"1\") {") != std::string::npos);
     // The probe writes nothing. The branch answers once: rows 222/286's table skips a copy's own AI call with the
-    // game's "nothing free" (x0 only, coop_boss_shooter_table.h); no other register and no guest memory is written.
+    // game's "nothing free" (x0 only, coop_boss_shooter_table.h); no other register is written. Guest memory is
+    // written only by the table's Writer (twinrova-fix-222), checked below.
     const std::size_t from = module.find("if (id == HOS_COOP_WRAP_SHOOTER_PREPARE ||");
     REQUIRE(from != std::string::npos);
     const std::size_t to = module.find("if (id == HOS_COOP_WRAP_ACTION_VERB && phase == 0) {", from);
@@ -1263,7 +1264,38 @@ TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three r
     REQUIRE(skip != std::string::npos);
     CHECK(skip < write);
     CHECK(write < answer);
-    CHECK(branch.find("Write(") == std::string::npos);
+    // twinrova-fix-222: the branch's one guest write is the Writer it hands to the table (nothing else writes).
+    const auto starts = [](const std::string& text, std::size_t pos, const std::string& lit) {
+        return pos != std::string::npos && text.compare(pos, lit.size(), lit) == 0;
+    };
+    const std::size_t guest = branch.find("Write(");
+    REQUIRE(guest != std::string::npos);
+    CHECK(branch.find("Write(", guest + 1) == std::string::npos);
+    CHECK(starts(branch, guest - 20, "return CoopRuntime::Write(at, in, n);"));
+    const std::size_t lambda = branch.find("const CoopBossShooter::Writer write = [](");
+    REQUIRE(lambda != std::string::npos);
+    CHECK(lambda < guest);
+    CHECK(branch.find("table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s, write);", guest) != std::string::npos);
+    CHECK(branch.find("write", branch.find("&s, write);") + 11) == std::string::npos);  // used once
+    // The table uses it only for a copy that has the owner's list (after the owner's and the not-started returns),
+    // only in its own shoot, and only on the shoot params' key, record and place (the owner's shot record).
+    const std::string table = ReadFile(kRepo / "lichii" / "hook" / "coop_boss_shooter_table.cpp");
+    std::vector<std::size_t> writes;
+    for (auto at = table.find("write("); at != std::string::npos; at = table.find("write(", at + 1)) {
+        writes.push_back(at);
+    }
+    REQUIRE(writes.size() == 3);
+    CHECK(starts(table, writes[0], "write(x1 + addr::kShootKey, &f.shot.key, 4)"));
+    CHECK(starts(table, writes[1], "write(x1 + addr::kShootIndex, &index, 4)"));
+    CHECK(starts(table, writes[2], "write(x1 + addr::kShootTail, f.shot.tail.data(), kShootTailSize)"));
+    const std::size_t owner_return = table.find("if (e.member.role == Role::owner) {\n        s.valid = true;");
+    const std::size_t not_started = table.find("if (!e.started) {\n        ++counts_.copy_own_ran;", owner_return);
+    const std::size_t own_shoot = table.find("if (kind == Kind::shoot) {", not_started);
+    REQUIRE(owner_return != std::string::npos);
+    REQUIRE(not_started != std::string::npos);
+    REQUIRE(own_shoot != std::string::npos);
+    CHECK(own_shoot < writes[0]);
+    CHECK(writes[2] < table.find("void Table::OnDone("));  // all three in OnCall
 }
 
 TEST_CASE("hookshot: on Linux the exe exports every function the module finds in it by name") {
