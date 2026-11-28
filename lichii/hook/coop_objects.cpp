@@ -6456,6 +6456,9 @@ private:
         world_.Poses(now_us, poses);
         // Row 178: our own boss that fell out of its room goes back to its fight start, by the same call.
         for (const auto& [actor, start] : CoopBossNative::TheTable().TakeReturns()) {
+            // Row 287: and in its battle move state (the put-back moves the body only; left in its knock-down's
+            // state it fell again: tester-01111 'fell', 'fell', 'again: left').
+            CoopBrainState::TheTable().PutBack(actor);
             PoseWrite w;
             w.address = actor;
             w.position = start;
