@@ -227,6 +227,13 @@ struct AttentionRange {
     std::vector<std::int64_t> types;  // each entry's ActionType from 0 (-1: no record / not valid), at most kMaxEntries
 };
 std::optional<AttentionRange> ReadAttention(CoopPuppet::Guest& guest, std::uint64_t actor);
+// Row 337 root fix (patch 0051, hos_coop_attention_pick.h): the receiver's list entry the pick answers for our downed
+// child: the first in the whole list [0, count) (not only category 0) whose entry -> record is valid (+0x20 bit 0) and whose
+// ActionType is Crawl (14): our CrawlAnchor's (or a crawlspace mouth's, the same crawl). Nothing when there is none
+// (the game's own pick then runs). At most kPickEntries entries are read.
+inline constexpr std::int32_t kPickEntries = 64;
+using GuestRead = std::function<bool(std::uint64_t address, void* out, std::size_t size)>;
+std::optional<std::uint64_t> CrawlEntry(const GuestRead& read, std::uint64_t receiver);
 // One line: "mode M, N targets, pick range [S, E): i:type ...", our anchor's type (14) marked.
 std::string DescribeAttention(const AttentionRange& r);
 // Issue 337: whether an AS command of our child Link's is one of the game's
@@ -380,6 +387,7 @@ public:
         std::uint64_t ground_moves = 0;   // the game's Walk / Wait let through for a Link held in a lying pose
         std::uint64_t kept_crawling = 0;  // the game's "room to stand up" answered "no room" (NoRoom, patch 0046)
         std::uint64_t plays_skipped = 0;  // the game's own slot-0 plays skipped on a Link held in a pose (SkipPlay, 0049)
+        std::uint64_t crawl_picks = 0;    // the game's attention pick answered with the Crawl entry (PickCrawl, 0051)
         std::vector<std::int32_t> skipped_verbs;  // the first distinct ones (the log)
     };
     Counts Totals() const;
@@ -407,6 +415,18 @@ public:
     bool SkipPlay(std::uint64_t actor, std::int32_t slot, std::string_view command);
     // The Link whose slot-0 plays SkipPlay skips now (0: none). For tests and the log.
     std::uint64_t HeldActor() const noexcept { return held_actor_.load(std::memory_order_acquire); }
+    // Row 337 root fix (patch 0051's wrap of the game's attention pick main+0x206d80, a game thread): the game's pick
+    // takes only category 0 of the receiver's sorted list, so a target sorted before our CrawlAnchor (the Deku Tree's
+    // Talk, the other player) hid it: no Crawl offer, no crawl, no crawl camera, and the child was laid down still
+    // (runs at KokiriForest_Child FrontDekuTree; one offer in VolvagiaStage with nothing else near). For our downed
+    // child's receiver (lying, no event, a child, this down's anchor wanted) and the arguments (0, -1, -1), the pick
+    // answers the list's Crawl entry (CrawlEntry), so the game's do action reads Crawl and its crawl's enter finds the
+    // anchor. Anything else (another receiver, other arguments, no Crawl entry): nothing, the game's own pick.
+    // Lock-free unless `receiver` is ours.
+    std::optional<std::uint64_t> PickCrawl(std::uint64_t receiver, std::uint64_t mask, std::uint32_t a2,
+                                           std::uint32_t a3, const GuestRead& read);
+    // Our downed child's attention receiver while PickCrawl answers for it (0: none). For tests and the log.
+    std::uint64_t PickReceiver() const noexcept { return pick_receiver_.load(std::memory_order_acquire); }
 
     // Ask again at most this often while lying and not known to crawl.
     static constexpr std::uint64_t kAskEveryMs = 500;
@@ -457,6 +477,9 @@ private:
     std::atomic<std::uint64_t> bsa_{0};  // want_.bsa, read without the lock by Skip
     std::atomic<std::uint64_t> held_actor_{0};  // our Link while held in a lying pose (StepPose; 0 when up): SkipPlay
     bool play_noted_ = false;                   // SkipPlay's first skip of this hold noted
+    std::atomic<std::uint64_t> pick_receiver_{0};  // our downed child's attention receiver (StepOffer; 0 when up): PickCrawl
+    bool pick_noted_ = false;                   // PickCrawl's first answer of this down noted
+    bool pick_none_noted_ = false;              // ... and its first "no Crawl entry in the list"
     // Learnt from our Link's own scheduler requests (Walk / Wait: its main slot).
     std::uint64_t node_ = 0;
     std::int32_t slot_ = 0;

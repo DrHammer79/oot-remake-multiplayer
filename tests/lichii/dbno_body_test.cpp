@@ -1605,3 +1605,116 @@ TEST_CASE("dbno body: issue 337 part 2, an adult is never played the child's lyi
     CHECK_FALSE(c.LaidDown());
     CHECK(c.Totals().child_poses == 0);
 }
+
+namespace {
+// A receiver for our Link (kActor's components at kActor + 0x100, as SetDoAction) whose sorted list holds `types`
+// (valid unless listed in `invalid`). Returns each entry (the pick's answer: [list + 8 i]).
+std::vector<std::uint64_t> MakeReceiver(Guest& g, std::uint64_t recv, const std::vector<std::uint32_t>& types,
+                                        const std::set<std::size_t>& invalid = {}) {
+    const std::uint64_t parts = kActor + 0x100, list = recv + 0x1000;
+    g.Write(kActor + addr::kActorComponents, &parts, sizeof parts);
+    g.Write(parts + attn::kComponentReceiver, &recv, sizeof recv);
+    const std::int32_t count = static_cast<std::int32_t>(types.size());
+    g.Write(recv + attn::kCount, &count, sizeof count);
+    g.Write(recv + attn::kList, &list, sizeof list);
+    std::vector<std::uint64_t> entries;
+    for (std::size_t i = 0; i < types.size(); ++i) {
+        const std::uint64_t entry = list + 0x100 + 0x10 * i, record = list + 0x400 + 0x80 * i;
+        const std::uint16_t flags = invalid.count(i) != 0 ? 0 : 1;
+        g.Write(list + 8 * i, &entry, sizeof entry);
+        g.Write(entry, &record, sizeof record);
+        g.Write(record + attn::kRecordFlags, &flags, sizeof flags);
+        g.Write(record + attn::kRecordActionType, &types[i], sizeof types[i]);
+        entries.push_back(entry);
+    }
+    return entries;
+}
+GuestRead ReadOf(Guest& g) {
+    return [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+}
+}  // namespace
+
+TEST_CASE("dbno body (row 337 root fix): the Crawl entry is found in the whole receiver list, not only the pick's first category") {
+    Guest g;
+    const std::uint64_t recv = kActor + 0xb000;
+    CHECK_FALSE(CrawlEntry(ReadOf(g), 0));
+    CHECK_FALSE(CrawlEntry(ReadOf(g), recv));  // nothing there
+    // A Talk first (the Deku Tree's), an invalid Crawl, then the anchor's valid Crawl.
+    auto e = MakeReceiver(g, recv, {1, addr::kDoActionCrawl, 0, addr::kDoActionCrawl}, {1});
+    REQUIRE(CrawlEntry(ReadOf(g), recv));
+    CHECK(*CrawlEntry(ReadOf(g), recv) == e[3]);
+    // No Crawl at all (the anchor not in the list): nothing, the game's own pick.
+    e = MakeReceiver(g, recv, {1, 3, 0});
+    CHECK_FALSE(CrawlEntry(ReadOf(g), recv));
+    // An empty list.
+    MakeReceiver(g, recv, {});
+    CHECK_FALSE(CrawlEntry(ReadOf(g), recv));
+}
+
+TEST_CASE("dbno body (row 337 root fix): the game's attention pick answers the Crawl entry only for our downed child's receiver and (0, -1, -1)") {
+    const std::array<float, 9> identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    const std::uint32_t any = 0xffffffffu;
+    Guest g;
+    MakeAs(g, "DamageS", 1.0f);
+    SetDoAction(g, 0);
+    const std::uint64_t recv = kActor + 0xb000;
+    const auto e = MakeReceiver(g, recv, {1, addr::kDoActionCrawl});  // a Talk sorted before the anchor
+    Crawl c;
+    c.Want(Want(false, false, false, kActor));
+    c.Skip(kBsa, Req(verb::kWait), false);
+    SetAnchor(std::nullopt);
+    RunFrame(c, g, 1000);
+    // Up: the game's own pick, no receiver of ours.
+    CHECK(c.PickReceiver() == 0);
+    CHECK_FALSE(c.PickCrawl(recv, 0, any, any, ReadOf(g)));
+
+    // Downed child with this down's anchor: from his next frame, his receiver's pick is the anchor's Crawl.
+    SetAnchor(AnchorFor(true, false, false, {0, 0, 0}, identity));
+    AnchorLive(Anchor()->down);
+    c.Want(Want(true, false, false, kActor));
+    RunFrame(c, g, 1016);
+    CHECK(c.PickReceiver() == recv);
+    REQUIRE(c.PickCrawl(recv, 0, any, any, ReadOf(g)));
+    CHECK(*c.PickCrawl(recv, 0, any, any, ReadOf(g)) == e[1]);
+    CHECK(c.Totals().crawl_picks == 2);
+    // Only the do action's / the crawl's own call: a masked pick or other filters run the game's.
+    CHECK_FALSE(c.PickCrawl(recv, 1ull << 1, any, any, ReadOf(g)));
+    CHECK_FALSE(c.PickCrawl(recv, 0, 0, any, ReadOf(g)));
+    CHECK_FALSE(c.PickCrawl(recv, 0, any, 2, ReadOf(g)));
+    // Another receiver (a puppet's, another actor's): the game's.
+    CHECK_FALSE(c.PickCrawl(recv + 0x10, 0, any, any, ReadOf(g)));
+    CHECK_FALSE(c.PickCrawl(0, 0, any, any, ReadOf(g)));
+    bool noted = false;
+    for (const auto& n : c.TakeNotes()) {
+        noted = noted || n.find("attention pick answered with the Crawl target") != std::string::npos;
+    }
+    CHECK(noted);
+
+    // No Crawl in his list (the anchor not in it): the game's own pick, noted once.
+    MakeReceiver(g, recv, {1, 3});
+    CHECK_FALSE(c.PickCrawl(recv, 0, any, any, ReadOf(g)));
+    MakeReceiver(g, recv, {1, addr::kDoActionCrawl});
+
+    // An event: the game's own pick from that frame.
+    c.Want(Want(true, true, false, kActor));
+    CHECK(c.PickReceiver() == 0);
+    CHECK_FALSE(c.PickCrawl(recv, 0, any, any, ReadOf(g)));
+    c.Want(Want(true, false, false, kActor));
+    RunFrame(c, g, 1032);
+    CHECK(c.PickReceiver() == recv);
+
+    // Up again (revived): the game's own pick at once (its get-up, its prompts).
+    c.Want(Want(false, false, false, kActor));
+    CHECK(c.PickReceiver() == 0);
+    CHECK_FALSE(c.PickCrawl(recv, 0, any, any, ReadOf(g)));
+    RunFrame(c, g, 1048);
+    CHECK(c.PickReceiver() == 0);
+
+    // An adult has no crawl (the anchor's check is childhood only): never answered.
+    SetAnchor(AnchorFor(true, false, true, {0, 0, 0}, identity));
+    c.Want(Want(true, false, true, kActor));
+    RunFrame(c, g, 1064);
+    CHECK(c.PickReceiver() == 0);
+    CHECK_FALSE(c.PickCrawl(recv, 0, any, any, ReadOf(g)));
+    SetAnchor(std::nullopt);
+}

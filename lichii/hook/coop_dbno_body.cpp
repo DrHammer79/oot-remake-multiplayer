@@ -198,6 +198,29 @@ std::string DescribeAttention(const AttentionRange& r) {
     return s;
 }
 
+std::optional<std::uint64_t> CrawlEntry(const GuestRead& read, std::uint64_t receiver) {
+    std::int32_t count = 0;
+    std::uint64_t list = 0;
+    if (receiver == 0 || !read(receiver + attn::kCount, &count, sizeof count) || count < 1 ||
+        !read(receiver + attn::kList, &list, sizeof list) || list == 0) {
+        return std::nullopt;
+    }
+    const std::int32_t n = std::min(count, kPickEntries);
+    for (std::int32_t i = 0; i < n; ++i) {
+        const std::uint64_t slot = list + 8 * static_cast<std::uint64_t>(i);
+        std::uint64_t at = 0, record = 0;
+        std::uint16_t flags = 0;
+        std::uint32_t type = 0;
+        // (the pick returns the entry, x8 = [[recv+0x30] + 8 i] (L_7100206e48); its callers read [x0] -> the record)
+        if (read(slot, &at, sizeof at) && at != 0 && read(at, &record, sizeof record) && record != 0 &&
+            read(record + attn::kRecordFlags, &flags, sizeof flags) && (flags & 1) != 0 &&
+            read(record + attn::kRecordActionType, &type, sizeof type) && type == addr::kDoActionCrawl) {
+            return at;
+        }
+    }
+    return std::nullopt;
+}
+
 // --- Crawl ---
 
 void Crawl::StepOffer(CoopPuppet::Guest& guest) {
@@ -205,6 +228,17 @@ void Crawl::StepOffer(CoopPuppet::Guest& guest) {
     // attention receiver has taken the CrawlAnchor as its target and the do action reads Crawl. A live anchor
     // is not enough (asked in the frame it appeared, the Crawl was taken and nothing crawled).
     const bool ours = want_.lying && !want_.event && !want_.adult && want_.actor != 0 && Anchor().has_value();
+    // Row 337 root fix: the receiver PickCrawl answers for, read each frame of the down ([actor+0x270]+0x158); none
+    // while up, in an event, adult or with no anchor wanted.
+    std::uint64_t parts = 0, receiver = 0;
+    if (!ours || !guest.Read(want_.actor + addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + attn::kComponentReceiver, &receiver, sizeof receiver)) {
+        receiver = 0;
+    }
+    if (pick_receiver_.exchange(receiver, std::memory_order_acq_rel) != receiver && receiver == 0) {
+        pick_noted_ = false;
+        pick_none_noted_ = false;
+    }
     if (!want_.lying) {
         offers_seen_.clear();
         false_starts_ = 0;
@@ -291,6 +325,7 @@ void Crawl::Want(const Wanted& w) {
         // LDamageStandUp plays its own get-up before StepPose runs again).
         held_actor_.store(0, std::memory_order_release);
         play_noted_ = false;
+        pick_receiver_.store(0, std::memory_order_release);  // (the game's own pick from this frame on: its get-up)
     }
     want_ = w;
     bsa_.store(w.bsa, std::memory_order_release);
@@ -459,6 +494,32 @@ bool Crawl::NoRoom(std::uint64_t actor) {
         Note("our downed Link: the game's crawl asks for room to stand up: answered no room, the crawl goes on");
     }
     return true;
+}
+
+std::optional<std::uint64_t> Crawl::PickCrawl(std::uint64_t receiver, std::uint64_t mask, std::uint32_t a2,
+                                             std::uint32_t a3, const GuestRead& read) {
+    if (receiver == 0 || receiver != pick_receiver_.load(std::memory_order_acquire) || mask != 0 ||
+        a2 != 0xffffffffu || a3 != 0xffffffffu) {
+        return std::nullopt;  // (every other receiver or call: no lock)
+    }
+    std::lock_guard lock(mutex_);
+    if (receiver != pick_receiver_.load(std::memory_order_relaxed)) {
+        return std::nullopt;
+    }
+    const std::optional<std::uint64_t> entry = CrawlEntry(read, receiver);
+    if (!entry) {
+        if (!std::exchange(pick_none_noted_, true)) {  // (once a down)
+            Note("our downed Link: the game's attention pick: no Crawl target in the receiver's list (the anchor is "
+                 "not in it): the game's own pick");
+        }
+        return std::nullopt;
+    }
+    ++counts_.crawl_picks;
+    if (!std::exchange(pick_noted_, true)) {  // (once a down) the line of the root fix
+        Note("our downed Link: the game's attention pick answered with the Crawl target (the anchor) before any "
+             "other: the game offers its crawl");
+    }
+    return entry;
 }
 
 std::optional<CoopPuppet::Call> Crawl::Ask(CoopPuppet::Guest& guest, std::int32_t v, std::uint64_t main_base) {
