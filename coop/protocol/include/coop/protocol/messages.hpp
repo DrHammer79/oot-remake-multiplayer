@@ -231,6 +231,7 @@ enum class SampleComponent : std::uint16_t {
   scene = 5,
   age = 6,
   animation = 7,
+  as_vars = 8,  // row 307: AsVars (older builds skip it as unknown)
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -517,6 +518,44 @@ struct NaviSample {
 
 // PLAYER_SAMPLE. The time component is always sent; the others only when the
 // sender has them. Floats must be finite.
+// Row 307 (a character's puppet runs like a fast walk): the sender's own AS variables that the player's
+// code writes each frame and the 'Move' command's walk/run blend reads; nothing writes them on a puppet, so
+// the receiver writes these into the puppet's AS (coop_as_vars.h). Floats must be finite; `bits` is kept raw
+// (a newer build's bit still arrives, an unknown one is ignored).
+inline constexpr std::uint8_t kAsVarLeftStickInput = 0x01;  // IsLeftStickInput
+inline constexpr std::uint8_t kAsVarDash = 0x02;            // IsDash
+// Row 324 (a character's idle animations not shown to others): the idle ('Wait') blend's state bools, which only the
+// player's own code sets. Older builds send these bits 0 and ignore them (the byte is kept raw).
+inline constexpr std::uint8_t kAsVarServiceWait = 0x04;     // ServiceWait (the idle fidget)
+inline constexpr std::uint8_t kAsVarBattleMode = 0x08;      // BattleMode
+inline constexpr std::uint8_t kAsVarCaution = 0x10;         // IsCaution
+inline constexpr std::uint8_t kAsVarCautionLife = 0x20;     // IsCautionLife (low life)
+inline constexpr std::uint8_t kAsVarInHotPlace = 0x40;      // IsInHotPlace
+inline constexpr std::uint8_t kAsVarInRain = 0x80;          // IsInRain
+// The ONE table of AsVars' names (the game's own AS variable names: main's name tables, f32 0x3ee5990 + offsets at
+// +0x6a0, bool 0x3ee5400 + offsets at +0x474, reports/puppet-run-307-4.md and -5.md). The sender reads them
+// (coop/host/as_vars.hpp), the receiver writes them (lichii/hook/coop_as_vars.h Writer): both use this table.
+inline constexpr std::array<std::string_view, 3> kAsVarFloatNames{"LeftStickLength", "LinearVelXZ", "XZSpeed"};
+struct AsVarBool {
+  std::string_view name;
+  std::uint8_t bit;
+};
+inline constexpr std::array<AsVarBool, 8> kAsVarBools{{{"IsLeftStickInput", kAsVarLeftStickInput},
+                                                       {"IsDash", kAsVarDash},
+                                                       {"ServiceWait", kAsVarServiceWait},
+                                                       {"BattleMode", kAsVarBattleMode},
+                                                       {"IsCaution", kAsVarCaution},
+                                                       {"IsCautionLife", kAsVarCautionLife},
+                                                       {"IsInHotPlace", kAsVarInHotPlace},
+                                                       {"IsInRain", kAsVarInRain}}};
+struct AsVars {
+  float left_stick_length = 0.0f;  // LeftStickLength
+  float linear_vel_xz = 0.0f;      // LinearVelXZ
+  float xz_speed = 0.0f;           // XZSpeed
+  std::uint8_t bits = 0;
+  bool operator==(const AsVars&) const = default;
+};
+
 struct PlayerSample {
   std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
   SampleTime time;
@@ -526,6 +565,7 @@ struct PlayerSample {
   std::optional<std::string> scene;
   std::optional<Age> age;
   std::optional<Animation> animation;
+  std::optional<AsVars> as_vars;
   bool operator==(const PlayerSample&) const = default;
 };
 

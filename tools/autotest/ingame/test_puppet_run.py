@@ -12,7 +12,19 @@ Read from the code and the game's AS file (not yet run; coop_as_vars.h): a chara
 rate; 'Move' blends walk and run by AS variables (LeftStickLength, LinearVelXZ, XZSpeed, IsDash in AS/Player_Child.
 root.asb's variable table) that the player's own code writes each frame and nothing writes on a puppet.
 
-This test is the probe run first (LICHII_COOP_AS_VARS_PROBE=1: where those values are in the AS controller, and what
+The fix (coop_as_vars.h Writer, coop/host/as_vars.hpp): the sender's values ride in PLAYER_SAMPLE component 8 and
+are written into a character puppet's AS by the game's own setters. Judged by state: the probe's 'vars' line
+(coop_puppet.cpp AsVarsProbeFrame: our Link's and each live puppet's values as the game's own lookups give them) on
+B (ours) and on A (its puppet of B) while B runs as Malon: A found the XZSpeed handle in its puppet's AS, the puppet's
+XZSpeed is not 0 while B runs (0 is the bug: nothing wrote it), and its IsDash bit is set while B's is. Link's puppets
+take the pose copy (no writes): their phases note the values only.
+
+MEASURE FIRST (B #171, no guessed values): VARS_FOLLOW is None until a run has measured how closely the puppet's
+XZSpeed follows B's. While it is None the test notes the ratio (A's puppet's highest XZSpeed / B's) and ends UNPROVEN on
+that check, never PASS; the limit is then set from that run's cited note line and the rerun can PASS. RAN is set from
+puppet-probe-2c948e08's cited lines (B's measured walk and run speeds) before the fix run's preflight.
+
+It was the probe run first (LICHII_COOP_AS_VARS_PROBE=1: where those values are in the AS controller, and what
 each puppet holds there) plus LICHII_COOP_DEBUG_POSE=1 (A's pose copy: 'written/s' and 'refused/s' a second, coop_pose.
 cpp OnCalcFrame), for the Link puppet before and after the swap. It ends NO-REF (pair.unproven) with every line it read
 in its notes: nothing is judged yet. The fix's run judges A's puppet of B by the same phases.
@@ -48,6 +60,24 @@ CHUNK = 30                                       # frames per bridge move call (
 PROBE = "as-vars probe: "                        # coop_puppet.cpp AsVarsProbeFrame (Director::Say)
 POSE = r"coop: pose: .* written/s, .* refused/s"  # coop_pose.cpp OnCalcFrame debug line
 TOL = 0.80                                       # animated puppet (test_levitate.TOL)
+VARS = re.compile(r"\| (ours|P\d+ (CoopPuppet_\w+)) L=(-?[\d.]+) V=(-?[\d.]+) S=(-?[\d.]+) bits=(\d+)")  # AsVarsProbeFrame
+HANDLE = re.compile(r"coop: puppet: P\d+: AS variable '(\w+)' handle (-?\d+)")   # CoopAsVars::Writer::Finish
+RAN = 1.0            # NOT YET CITED: set from puppet-probe-2c948e08's lines (B's walk/run speeds) before the preflight
+VARS_FOLLOW = None   # MEASURE RUN: None -> the follow ratio is noted and the test ends UNPROVEN; set from that note
+DASH = 2             # coop.protocol kAsVarDash (messages.hpp)
+
+
+def vars_of(lines, who):
+    """(L, V, S, bits) per 'vars' line, for 'ours' or the puppet whose actor matches `who` (a regex)."""
+    out = []
+    for ln in lines:
+        if "as-vars probe: vars" not in ln:
+            continue
+        for m in VARS.finditer(ln):
+            mine = m.group(1) == "ours" if who == "ours" else bool(m.group(2) and re.fullmatch(who, m.group(2)))
+            if mine:
+                out.append((float(m.group(3)), float(m.group(4)), float(m.group(5)), int(m.group(6))))
+    return out
 
 
 def pack_has_malon(pair):
@@ -102,8 +132,9 @@ def wait_spawn(pair, at, want, what):
 
 def collect(pair, tag, a_at, b_at):
     """The probe and pose lines of the phase, into the notes (each game's probe report and A's pose copy)."""
-    b_probe = [ln for ln in pair.log["B"].since(b_at) if PROBE in ln]
-    a_probe = [ln for ln in pair.log["A"].since(a_at) if PROBE in ln]
+    # The probe's own report lines; its 'vars' line (AsVarsProbeFrame) has the same head and is read by vars_of.
+    b_probe = [ln for ln in pair.log["B"].since(b_at) if PROBE in ln and PROBE + "vars" not in ln]
+    a_probe = [ln for ln in pair.log["A"].since(a_at) if PROBE in ln and PROBE + "vars" not in ln]
     a_pose = [ln for ln in pair.log["A"].since(a_at) if re.search(POSE, ln)]
     pair.notes.append("%s: B probe %d lines, last report: %s" % (tag, len(b_probe), " | ".join(b_probe[-14:])))
     pair.notes.append("%s: A probe (its puppet of B): %s" % (tag, " | ".join([ln for ln in a_probe if " P" in ln][-3:])))
@@ -149,11 +180,37 @@ def test_puppet_run_swap(pair):
                 pair.act("A", "face %.2f %.2f" % (b[0], b[2]))
             moves(pair, tag)
             phases.append((tag,) + collect(pair, tag, a_at, b_at))
+            if not phases[-1][1]:
+                continue   # no probe line: the check after the loop names it
+            b_vars = vars_of(pair.log["B"].since(b_at), "ours")
+            b_top = max([v[2] for v in b_vars] or [0.0])
+            pair.notes.append("%s: B vars: %d lines, highest S %.2f" % (tag, len(b_vars), b_top))
+            assert b_top > RAN, "%s: B's own XZSpeed never above %.1f (%d vars lines): B did not run" % (
+                tag, RAN, len(b_vars))
+            if tag == "malon":
+                handles = {m.group(1): int(m.group(2)) for m in map(HANDLE.search, pair.log["A"].since(a_at)) if m}
+                pair.notes.append("malon: A's handles for B's puppet: %s" % handles)
+                assert handles.get("XZSpeed", -1) >= 0, (
+                    "malon: A found no XZSpeed handle in B's character puppet's AS (%s)" % handles)
+                a_vars = vars_of(pair.log["A"].since(a_at), want)
+                a_top = max([v[2] for v in a_vars] or [0.0])
+                pair.notes.append("malon: A's puppet of B: %d vars lines, highest S %.2f (B %.2f)" % (
+                    len(a_vars), a_top, b_top))
+                pair.notes.append("malon: follow ratio %.3f (A's puppet's highest XZSpeed / B's)" % (a_top / b_top))
+                assert a_top > 0.0, (
+                    "malon: A's puppet of B does not follow B's run: its XZSpeed stays 0 (B's %.2f)" % b_top)
+                if VARS_FOLLOW is not None:
+                    assert a_top >= VARS_FOLLOW * b_top, (
+                        "malon: A's puppet of B does not follow B's run: its XZSpeed at most %.2f, B's %.2f" % (
+                            a_top, b_top))
+                if any(v[3] & DASH for v in b_vars):
+                    assert any(v[3] & DASH for v in a_vars), "malon: B dashed but A's puppet of B never had IsDash"
         for tag, b_probe, _ in phases:
             assert b_probe, "%s: B's log has no '%s' line (the probe did not run: switch missing?)" % (tag, PROBE)
         done = True
-        pair.unproven("probe run: where the AS variables are and what A's puppet of B holds there are in the notes; "
-                      "judged by the fix's run")
+        if VARS_FOLLOW is None:
+            pair.unproven("measure run: A's Malon puppet's XZSpeed follow ratio is in the notes ('malon: follow ratio'); "
+                          "VARS_FOLLOW is set from it, then the rerun judges")
     finally:
         try:
             if was is not None:

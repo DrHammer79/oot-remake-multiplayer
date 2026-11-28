@@ -24,6 +24,7 @@
 #include <memory>
 #include <string_view>
 
+#include "coop/host/as_vars.hpp"
 #include "coop/host/scene.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -347,6 +348,42 @@ void Director::AsVarsProbeFrame(Guest& guest, std::uint64_t now_ms) {
          as_vars_probe_.Look(read, Controller(guest, player), place, now_ms, puppets)) {
         Say("as-vars probe: " + line);
     }
+    // Row 307's values as the game's own lookups give them (coop/host/as_vars.hpp, reads only), every
+    // kVarsEveryMs: our Link's, then each live puppet's: `as-vars probe: vars <who> L=.. V=.. S=.. bits=..`.
+    if (as_vars_lines_ >= kVarsMaxLines || (as_vars_ms_ != 0 && now_ms - as_vars_ms_ < kVarsEveryMs)) {
+        return;
+    }
+    as_vars_ms_ = now_ms;
+    struct GuestMemory final : coop::host::GameMemory {
+        Guest& g;
+        std::uint64_t base;
+        GuestMemory(Guest& guest_in, std::uint64_t base_in) : g(guest_in), base(base_in) {}
+        std::uint64_t main_base() const override { return base; }
+        bool read(std::uint64_t address, std::span<std::uint8_t> out) override {
+            return g.Read(address, out.data(), out.size());
+        }
+    } memory(guest, input_.main_base);
+    std::string line = "as-vars probe: vars";
+    const auto add = [&](const std::string& who, std::uint64_t actor, coop::host::AsVarsMemo& memo) {
+        const std::uint64_t as = CoopAsVars::Writer::AsOf(read, actor);
+        const auto v = coop::host::read_as_vars(memory, as, memo);
+        char buf[160];
+        if (v) {
+            std::snprintf(buf, sizeof buf, " | %s L=%.3f V=%.3f S=%.3f bits=%u", who.c_str(), v->left_stick_length,
+                          v->linear_vel_xz, v->xz_speed, static_cast<unsigned>(v->bits));
+        } else {
+            std::snprintf(buf, sizeof buf, " | %s none", who.c_str());
+        }
+        line += buf;
+    };
+    add("ours", player, as_vars_memo_ours_);
+    for (auto& slot : slots_) {
+        if (slot.phase == Phase::live && slot.actor != 0) {
+            add("P" + std::to_string(slot.number) + " " + slot.actor_name, slot.actor, slot.as_vars_memo);
+        }
+    }
+    ++as_vars_lines_;
+    Say(line);
 }
 
 void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
@@ -885,6 +922,11 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         Say(who + ": hair put back after the head piece (the game's own take-off, " +
             Hex(addr::kHeadArmorHairBack) + ")");
         break;
+    case Pending::as_var:
+        if (const std::string line = slot.as_vars.Finish(result); !line.empty()) {
+            Say(who + ": " + line);
+        }
+        break;
     case Pending::own_state:  // taken above
     case Pending::none:
         break;
@@ -1117,7 +1159,28 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             slot.anim_name.clear();
             return std::nullopt;
         }
-        return Animate(slot, *t, guest, now_ms);
+        if (auto c = Animate(slot, *t, guest, now_ms)) {
+            return c;
+        }
+        // Row 307: a character's puppet takes no pose copy, so its AS reads the player's walk/run variables
+        // (coop_as_vars.h Writer). A Link puppet's pose copy shows the sender's blend already.
+        if (IsCharacterActor(slot.actor_name)) {
+            const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+            const auto write = [&guest](std::uint64_t a, const void* in, std::size_t n) {
+                return guest.Write(a, in, n);
+            };
+            if (auto ask = slot.as_vars.Next(read, write, slot.actor, slot.block, t->as_vars, frames_)) {
+                Call c;
+                c.function = ask->function;
+                c.x[0] = ask->x0;
+                c.x[1] = ask->x1;
+                c.x[2] = ask->x2;
+                c.s0 = ask->s0;
+                pending_ = Pending::as_var;
+                return c;
+            }
+        }
+        return std::nullopt;
     default:
         return std::nullopt;
     }
@@ -2785,6 +2848,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         t.why = why;
         t.anim = r.anim;
         t.anim_serial = r.anim_serial;
+        t.as_vars = r.as_vars;
         t.gear = r.gear;
         const bool own_copy = r.look_copy && *r.look_copy >= 1 && *r.look_copy <= settings_.look_copies;
         if (own_copy) {
@@ -3237,6 +3301,7 @@ std::unique_ptr<Planner> g_planner;  // the present thread only
 struct Received {
     Anim anim;
     std::uint32_t serial = 0;
+    std::optional<coop::protocol::AsVars> as_vars;  // row 307
 };
 std::mutex g_anim_mutex;
 // One entry per player number, 0 (unused) to kMaxPlayers (up to 16 players).
@@ -3408,7 +3473,8 @@ void OnEvent(const coop::net::Event& event) {
         const std::uint32_t serial = ++g_anim_serials[sample->player_number];
         g_anims[sample->player_number].Push(
             sample->time.server_time_us,
-            Received{{sample->animation->name, sample->animation->frame, sample->animation->rate}, serial});
+            Received{{sample->animation->name, sample->animation->frame, sample->animation->rate}, serial,
+                     sample->as_vars});
     }
 }
 
@@ -3530,6 +3596,7 @@ std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_n
                 if (const Received* a = g_anims[r.number].At(show_us[r.number])) {
                     r.anim = a->anim;
                     r.anim_serial = a->serial;
+                    r.as_vars = a->as_vars;
                 }
                 // An emote in hand (coop_emote.h): its AS command, at a serial of its own so it plays once.
                 const auto emote_now_ms = static_cast<std::uint64_t>(
