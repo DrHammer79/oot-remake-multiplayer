@@ -36,4 +36,11 @@ std::optional<std::uint32_t> AtMadeOurs(std::optional<std::uint32_t> ours_now, s
     return owners;
 }
 
+std::optional<std::uint32_t> BattleState(std::string_view boss) {
+    if (boss == "Enemy_DungeonBoss_PhantomGanon") {
+        return 2;
+    }
+    return std::nullopt;
+}
+
 }  // namespace CoopMoveState

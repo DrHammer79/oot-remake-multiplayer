@@ -303,6 +303,11 @@ public:
     // carried, or none was read yet.
     std::optional<BrainState> OwnerBoard(std::uint64_t actor) const;
 
+    // Row 287 (fall guard, CoopBossNative::Table::Fall): our boss put back at its fight start is put in its battle
+    // move state too (CoopMoveState::BattleState), through the game's own change. False: not ours, no CCT, or no
+    // battle state known for it. A hand-over's put-in still running goes first.
+    bool PutBack(std::uint64_t actor);
+
     // The caller (coop_callers.h contract): reads our bosses' values; puts the old owner's into a boss made ours.
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main_base);
@@ -335,6 +340,8 @@ private:
         std::uint32_t put = 0;           // this hand-over's counts, for its note
         std::uint32_t same = 0;
         bool board_put = false;          // a blackboard value was put in (TakeChanged; not the CCT move state)
+        std::optional<std::uint32_t> back;  // row 287: the battle move state to put in after this hand-over's plan
+        bool put_back = false;           // row 287: the put-in is a fall guard's (its note)
     };
     void Note(std::string text);
     void DropGame();  // (mutex_ held)
