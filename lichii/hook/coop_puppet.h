@@ -26,6 +26,7 @@
 #include <utility>
 #include <vector>
 
+#include "coop/host/as_vars.hpp"
 #include "coop/protocol/messages.hpp"
 #include "coop_as_vars.h"
 #include "coop_native_player.h"
@@ -380,6 +381,9 @@ struct Target {
     const char* why = "";     // for the log when `show` changes ("our cutscene", ...); string literals only
     std::optional<Anim> anim;
     std::uint32_t anim_serial = 0;  // goes up with each received animation
+    // Row 307: the player's AS variables (PLAYER_SAMPLE component 8), written into a character's puppet's AS
+    // (coop_as_vars.h Writer). Unset: an older sender, nothing written.
+    std::optional<coop::protocol::AsVars> as_vars;
     // What the player wears, in kGearKinds order; unset: not known yet,
     // "" nothing (not taken off yet; the puppet keeps what it has).
     Gear gear;
@@ -710,6 +714,8 @@ private:
         CoopLinkSound::Player link_effect = CoopLinkSound::EffectPlayer();
         CoopLinkSound::Player link_piece = CoopLinkSound::PieceEffectPlayer();  // its held pieces' (the sword trail)
         CoopPuppetFlame::State flame;       // their lit Deku stick's flame on it (issue 248)
+        CoopAsVars::Writer as_vars;         // row 307: the player's AS variables on a character's AS
+        coop::host::AsVarsMemo as_vars_memo;  // the probe's 'vars' line: its AS's handles (reads only)
         // Character Select: what the colour routine was last given for this actor (Target::custom), when,
         // and what the call under way gives it.
         std::optional<std::uint64_t> dressed;
@@ -728,7 +734,7 @@ private:
     };
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold,
-        hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress
+        hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var
     };
     // sword-3: once a frame, the game's state of one of the local Link's own
     // slots (CoopPuppetOwn::kSlots, in turn), for the sender (coop_puppet_own.h).
@@ -809,6 +815,12 @@ private:
     bool as_vars_probe_on_ = false;
     CoopAsVars::Probe as_vars_probe_;
     bool debug_voice_ = false;  // SetDebugVoice
+    // The probe's 'vars' line (AsVarsProbeFrame): our Link's handles, its pace and count.
+    static constexpr std::uint64_t kVarsEveryMs = 250;
+    static constexpr int kVarsMaxLines = 4000;
+    coop::host::AsVarsMemo as_vars_memo_ours_;
+    std::uint64_t as_vars_ms_ = 0;
+    int as_vars_lines_ = 0;
     std::uint64_t character_apply_ = 0;
     std::map<std::string, std::string, std::less<>> sound_lists_;
     std::array<std::uint8_t, 16> character_apply_head_{};
@@ -877,6 +889,7 @@ struct Remote {
     bool young = false;
     std::optional<Anim> anim;
     std::uint32_t anim_serial = 0;
+    std::optional<coop::protocol::AsVars> as_vars;  // as Target::as_vars
     Gear gear;  // as Target::gear
     std::optional<std::uint8_t> drawn;               // as Target::drawn
     std::optional<std::uint8_t> lit;                 // as Target::lit
