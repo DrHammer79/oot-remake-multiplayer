@@ -649,6 +649,50 @@ TEST_CASE("row 287: a copy made ours takes its old owner's CCT move state throug
     CHECK(g.moves.size() == 1);
 }
 
+TEST_CASE("row 287: our Phantom Ganon put back by the fall guard is put in his battle move state through the game's change") {
+    constexpr const char* kPg = "Enemy_DungeonBoss_PhantomGanon";
+    CHECK(CoopMoveState::BattleState(kPg) == std::optional<std::uint32_t>{2});
+    CHECK_FALSE(CoopMoveState::BattleState(kKing).has_value());  // (no battle state read for him: nothing asked)
+    Table t;
+    FakeGuest g;
+    g.Cct(kPhantom, kCct, 1);  // left in his knock-down's state: put back, he would fall again
+    Publish(t, Ours(kPhantom, kPg));
+    (void)Frame(t, g);  // (the block)
+    (void)Frame(t, g);
+    CHECK(g.moves.empty());  // (ours from the start: nothing asked)
+    CHECK_FALSE(t.PutBack(kDodongo));  // (not listed)
+    REQUIRE(t.PutBack(kPhantom));
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kMain + CoopMoveState::kChangeExecute);
+    CHECK(g.MoveState(kCct) == 2);
+    CHECK(t.GetCounts().moves == 1);
+    bool asked = false;
+    bool said = false;
+    for (const std::string& note : t.TakeNotes()) {
+        asked = asked || note.find("CCT move state 2 asked of the game: in") != std::string::npos;
+        said = said || note.find("put back: 1 move state put in") != std::string::npos;
+    }
+    CHECK(asked);
+    CHECK(said);
+    CHECK(t.TakeChanged().empty());  // (its body's state alone: no re-choice from here; the guard asks its own)
+    CHECK(Frame(t, g).empty());  // once
+    // A copy is never put back here (its owner's game guards it).
+    Table c;
+    FakeGuest gc;
+    gc.Cct(kPhantom, kCct, 1);
+    Publish(c, Theirs(kPhantom, kPg));
+    (void)Frame(c, gc);
+    CHECK_FALSE(c.PutBack(kPhantom));
+    // A boss with no battle state known: nothing.
+    Table k;
+    FakeGuest gk;
+    gk.Cct(kPhantom, kCct, 1);
+    Publish(k, Ours(kPhantom, kKoume));
+    (void)Frame(k, gk);
+    CHECK_FALSE(k.PutBack(kPhantom));
+}
+
 TEST_CASE("row 287: the same state, a state with no slot, a change the game did not make, the state after the news") {
     {
         Table t;
