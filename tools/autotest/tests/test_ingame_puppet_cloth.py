@@ -107,13 +107,36 @@ class PuppetCloth(unittest.TestCase):
         nc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nc)
         tools = os.path.dirname(os.path.dirname(here))
-        self.assertEqual(nc.kit_flags(tools), ["--title-rows", "--pause-tab", "--puppet-body=auto", "--puppet-liftable=auto"])
+        self.assertEqual(nc.kit_flags(tools), ["--title-rows", "--pause-tab"])
         fake = os.path.join(self.tmp, "tools")
         os.makedirs(os.path.dirname(os.path.join(fake, nc.KIT_PATHS)))
         with open(os.path.join(fake, nc.KIT_PATHS), "w", encoding="utf-8") as f:
             f.write("function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod) {\n"
                     "    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--x-new')\n}\n")
         self.assertEqual(nc.kit_flags(fake), ["--title-rows", "--x-new"])
+
+    def test_kit_pack_makes_young_puppets(self):
+        """puppets-missing-0121: with --puppet-body / --puppet-liftable (row 317's lift) the game dropped every young Link
+        puppet's create (state 4): nobody saw the other player in 0.12.1 rc1. The kit's three pack commands (kit-paths.ps1
+        Get-KitPackArgs, the Linux kit's build.sh, lanes.PACK_TOOL_ARGS) are the same and ask for neither."""
+        import importlib.util
+        import re
+        here = os.path.dirname(os.path.abspath(__file__))
+        spec = importlib.util.spec_from_file_location("no_cloth_pack", os.path.join(os.path.dirname(here), "ingame",
+                                                                                     "packs", "no_cloth.py"))
+        nc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(nc)
+        tools = os.path.dirname(os.path.dirname(here))
+        sys.path.insert(0, os.path.dirname(here))
+        import lanes
+        win = nc.kit_flags(tools)
+        with open(os.path.join(tools, "release", "kit", "linux-longshot", "scripts", "build.sh"), encoding="utf-8") as f:
+            line = next(l for l in f if "puppet_pack/build.py" in l and "--mod-dir" in l)
+        linux = re.findall(r"(--[a-z0-9-]+(?:=[a-z0-9]+)?)", line.split('--mod-dir "$mod"', 1)[1].split("2>&1")[0])
+        self.assertEqual(win, linux)
+        self.assertEqual(win, list(lanes.PACK_TOOL_ARGS))
+        for flags in (win, linux):
+            self.assertFalse([w for w in flags if w.startswith(("--puppet-body", "--puppet-liftable"))], flags)
 
     def test_parse_takes_nan_words(self):
         """A '-nan(ind)' / 'inf' word (Windows CRT %g of game memory) parses as NaN, never raises."""
