@@ -1259,6 +1259,12 @@ try {
             $csCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\kit\$csBat") | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
             Check ($csCode.Count -eq 1 -and $csCode[0] -like '*scripts\character-select.ps1*' -and $csCode[0] -like '*Start Squadala.bat*' -and $csMake.Contains("'$csBat'")) "$($csBat): one command line (an update may replace it while it runs), runs the start, in the kit"
         }
+        # "Start Squadala Local Co-op.bat" (0.12.1): one line too, its own zip check, the count asked once (2 after 10 s)
+        # or given as its first argument, handed to Read-KitLocalPlayers by OOT_COOP_LOCAL_PLAYERS, then the same start.
+        $lcCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\kit\Start Squadala Local Co-op.bat') | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
+        Check ($lcCode.Count -eq 1 -and $csMake.Contains("'Start Squadala Local Co-op.bat'") -and $lcCode[0] -like 'if not exist "%~dp0scripts\start.ps1" (*' -and
+               $lcCode[0] -like '*choice /c 234 /t 10 /d 2 *' -and ([regex]::Matches($lcCode[0], 'call "%~dp0Start Squadala\.bat"')).Count -eq 4 -and
+               ([regex]::Matches($lcCode[0], 'set "OOT_COOP_LOCAL_PLAYERS=[234]"')).Count -eq 7 -and $lcCode[0] -notmatch 'start\.ps1" %\*') 'Start Squadala Local Co-op.bat: one line, zip check, asks 2/3/4 once (or its argument), then Start Squadala.bat, in the kit'
         Write-File (Join-Path $ck 'coop-options.ini') "character_select = no`n"
         Set-KitCharacterSelectChoice $ck 'no'
         Check ((Get-Content -LiteralPath (Join-Path $csDir $csUiFiles[0]) -Raw) -match 'v2' -and -not (Test-Path -LiteralPath $csPrev)) 'Character Select: confirmed: the linked files stay whole when the kept copy goes'
