@@ -86,6 +86,11 @@ struct Markers {
 // The markers for the last frame, or nothing when the game's camera is not
 // known (the panel is then all there is). Any thread.
 std::optional<Markers> CurrentMarkers();
+// tags-jitter-0121: CurrentMarkers placed again now, on the caller's thread, by the camera of the frame the game is
+// building (CoopCamera::Now: the renderer's last finished frame moved onto the game's own view of this frame), for
+// what is drawn into that frame (the name tags on the game's balloons, the overlay's tags and edge arrows). The last
+// frame's markers as they are when the game gave no view. Any thread.
+std::optional<Markers> MarkersNow();
 
 // The players on the game's maps (coop/overlay/map_icons.hpp, docs/overlay.md
 // "Players on the map"): our Link and the others as the last frame had them.
