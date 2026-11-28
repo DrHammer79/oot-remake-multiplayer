@@ -848,16 +848,18 @@ TEST_CASE("teleport: IsKnownScene is exact and ScenesLike completes a name given
     CHECK(CoopTeleport::ScenesLike("Zora", 3).size() == 3);  // capped
 }
 
+// Issue 289: the stages the game enters with the starter '' (DreamBossStage's EventReserveBancChange) and EnemyMuseum.
+constexpr const char* kNoStarterStages[] = {
+    "GohmaStage", "DodongoStage", "BarinadeStage", "PhantomGanonStage", "VolvagiaStage", "MorphaStage",
+    "BongoBongoStage", "TwinrovaStage", "GanondorfStage", "GanonStage", "BigOctoStage", "DarkLinkStage",
+    "DeadHandStage", "DinolfosStage", "FlareDancerStage", "GerudoThiefStage", "IronKnuckleBlackStage",
+    "IronKnuckleWhiteStage", "LizalfosStage", "MegStage", "NaboruStage", "StalfosStage", "StalfosWeakStage",
+    "WolfosStage", "WolfosWhiteStage", "EnemyMuseum"};
+
 // Issue 289: a start with no entrance actor of its name (a boss stage) has no starter for its arrival event.
 TEST_CASE("teleport: the arrival's starter: only a start with an entrance actor has one") {
     using CoopTeleport::ArrivalHasStarter;
-    // The stages the game enters with the starter '' (DreamBossStage's EventReserveBancChange) and EnemyMuseum.
-    for (const char* stage :
-         {"GohmaStage", "DodongoStage", "BarinadeStage", "PhantomGanonStage", "VolvagiaStage", "MorphaStage",
-          "BongoBongoStage", "TwinrovaStage", "GanondorfStage", "GanonStage", "BigOctoStage", "DarkLinkStage",
-          "DeadHandStage", "DinolfosStage", "FlareDancerStage", "GerudoThiefStage", "IronKnuckleBlackStage",
-          "IronKnuckleWhiteStage", "LizalfosStage", "MegStage", "NaboruStage", "StalfosStage", "StalfosWeakStage",
-          "WolfosStage", "WolfosWhiteStage", "EnemyMuseum"}) {
+    for (const char* stage : kNoStarterStages) {
         CAPTURE(stage);
         const auto start = CoopTeleport::DefaultStart(stage);
         REQUIRE(start);
@@ -899,6 +901,27 @@ TEST_CASE("teleport: the arrival's starter is emptied for a boss stage, after th
     CHECK_FALSE(s.Tick(empty, empty, false, 8 * kS));
     CHECK_FALSE(s.active());
     CHECK_FALSE(s.Tick(stage, stage, false, 9 * kS));
+}
+
+// Row 289 itself: a bleed-out in a stage respawns 'to the entrance' = NearestStart in our own scene, asked by the same
+// map change event; wherever our Link lay, that start is one whose arrival starter is emptied (else black for good).
+TEST_CASE("teleport: the respawn's entrance in a boss stage gets its arrival starter emptied, wherever we lay") {
+    using CoopTeleport::ArrivalStarter;
+    using CoopTeleport::Vec;
+    for (const char* stage : kNoStarterStages) {
+        for (const Vec at : {Vec{0, 0, 0}, Vec{-64.5f, 102.4f, 0}, Vec{500, -200, 500}, Vec{-500, 300, -500}}) {
+            CAPTURE(stage);
+            CAPTURE(at.x);
+            const auto start = CoopTeleport::NearestStart(stage, at);
+            REQUIRE(start);
+            ArrivalStarter s;
+            s.Begin(stage, *start, 0);
+            CHECK(s.active());
+            // Same scene reloaded: the game's reservation names the scene we are in; its starter is emptied.
+            const std::optional<std::string> banc = std::string(stage);
+            CHECK(s.Tick(banc, *start, false, 1));
+        }
+    }
 }
 
 TEST_CASE("teleport: the arrival's starter: an entrance with its actor is never touched, an event never taken ends") {
