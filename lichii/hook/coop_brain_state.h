@@ -342,6 +342,7 @@ private:
         bool board_put = false;          // a blackboard value was put in (TakeChanged; not the CCT move state)
         std::optional<std::uint32_t> back;  // row 287: the battle move state to put in after this hand-over's plan
         bool put_back = false;           // row 287: the put-in is a fall guard's (its note)
+        bool back_asked = false;         // row 287: put back while ours (until a role change; Receive)
     };
     void Note(std::string text);
     void DropGame();  // (mutex_ held)
