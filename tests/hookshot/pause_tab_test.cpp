@@ -3607,6 +3607,32 @@ TEST_CASE("pause tab (tabs-overhaul-01110 step 2): the Map under CoopMenu_00 hid
     CHECK_FALSE(MapUnderHidden(false, true, false, true, 5000, 6000, 6000));   // (L: given back at once)
 }
 
+TEST_CASE("pause tab (menu-tab-0121): CoopMenu_00 held by the play-test bridge or a hitch is the same opening, never given up") {
+    // rc3 tour, lane 2 A's game-out 9678-12506: each held step read as a new opening (the page forgotten, 210 times),
+    // and 9308 / 10065: the strip gave our tab up for the Map while CoopMenu_00 was still drawn (a blank page).
+    // A new opening: none known, another screen, or a gap by wall time AND presents.
+    CHECK(CoopMenuNewOpening(false, true, 1000, 1010, 10, 11));
+    CHECK(CoopMenuNewOpening(true, false, 1000, 1010, 10, 11));
+    CHECK_FALSE(CoopMenuNewOpening(true, true, 1000, 1033, 10, 11));                       // (the next frame)
+    CHECK_FALSE(CoopMenuNewOpening(true, true, 1000, 1000 + 1500, 10, 11));                // (held 1.5 s, one step)
+    CHECK_FALSE(CoopMenuNewOpening(true, true, 1000, 1000 + 5000, 10, 10));                // (held: no present)
+    CHECK(CoopMenuNewOpening(true, true, 1000, 1000 + kCoopMenuGapMs, 10, 20));           // (presents went on: unloaded)
+    CHECK(CoopMenuNewOpening(true, true, 0, 1000, 0, 10));                                 // (never seen)
+    CHECK(CoopMenuNewOpening(true, true, 2000, 1000, 10, 11));                             // (a clock that went back)
+    // Given up: ours lit kCoopMenuWaitMs and kCoopMenuWaitPresents, CoopMenu_00 never seen or stale.
+    CHECK_FALSE(CoopMenuGivenUp(1000, 10, 0, 0, 1000 + kCoopMenuWaitMs - 1, 10 + kCoopMenuWaitPresents));
+    CHECK_FALSE(CoopMenuGivenUp(1000, 10, 0, 0, 1000 + 30000, 10 + 3));                  // (held after R: 3 steps)
+    CHECK(CoopMenuGivenUp(1000, 10, 0, 0, 1000 + kCoopMenuWaitMs, 10 + kCoopMenuWaitPresents));   // (another Map.module)
+    CHECK_FALSE(CoopMenuGivenUp(1000, 10, 9000, 99, 9000 + 1500, 100));                  // (open, held 1.5 s a step)
+    CHECK_FALSE(CoopMenuGivenUp(1000, 10, 9000, 99, 9000 + 40, 140));                    // (open, running)
+    CHECK(CoopMenuGivenUp(1000, 10, 9000, 99, 9000 + kCoopMenuWaitMs, 140));             // (it closed, presents on)
+    CHECK_FALSE(CoopMenuGivenUp(0, 0, 0, 0, 50000, 5000));                                 // (ours not lit)
+    // The Map's content under ours stays hidden while the game is held.
+    CHECK(MapUnderHidden(true, true, false, true, 5000, 5440, 5000 + 5000, 50, 51));
+    CHECK_FALSE(MapUnderHidden(true, true, false, true, 5000, 5440, 5440 + kMenuUpMs, 50, 60));
+    CHECK_FALSE(MapUnderHidden(true, true, false, true, 5000, 5000, 5000 + kMapUnderAfterMs - 1, 50, 50));
+}
+
 TEST_CASE("pause tab (row 295): L from co-op's - page gives the Map page's content back when the same Map screen opens again") {
     // The player's case: R on the Map (native), co-op's Multiplayer page up, its content hidden under ours; L back:
     // CoopMenu_00 closes and the Map sequence opens the same Map screen (2 -> 3 -> 1 at the same addresses). That

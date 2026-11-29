@@ -2341,6 +2341,7 @@ std::atomic<bool> g_minus_native_now{false};     // (the same, for the other scr
 std::atomic<std::uint64_t> g_strip_gen_now{0};   // the strip's opening (Page::Track), for CoopMenu_00's update
 std::uint64_t g_coop_screen = 0, g_coop_layout = 0;   // (g_mutex) CoopMenu_00 as its page was looked up in
 std::atomic<std::uint64_t> g_coop_open_ms{0}, g_coop_seen_ms{0};   // its page looked up, its last update (0: none)
+std::atomic<std::uint64_t> g_coop_seen_present{0};   // (its last update's present, CoopFresh: a held game's kept)
 std::atomic<std::uint32_t> g_minus_live_epoch{0};   // (each look-up: the page's texts set again, a new layout's panes)
 
 void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
@@ -3425,12 +3426,16 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
     if (layout == 0) return;
     const int state = g_strip_state.load();
     const std::uint64_t now = NowMs();
-    const bool up = now - g_strip_seen_ms.load() < 300 && (state == 1 || state == 2);
+    // (by wall time AND presents, menu-tab-0121: a held or hitching game's menu stays up, the Map's content hidden)
+    const std::uint64_t strip_seen = g_strip_seen_ms.load();
+    const bool up = strip_seen != 0 && now >= strip_seen && (state == 1 || state == 2) &&
+                    !CoopFresh::Stale(now - strip_seen, 300, g_strip_seen_present.load(), CoopFresh::Presents());
     // (a slide between the Map and ours: the Map's content shown, moved with ours; else hidden under ours. Native:
     // the Map sequence plays the Map's own animations, nothing moved; hidden once CoopMenu_00 has been up a while)
     const bool native = g_minus_native_now.load();
     const bool sliding = !native && up && MinusSliding(now) && (g_mslide_from.load() < 0 || g_mslide_to.load() < 0);
-    const bool want = MapUnderHidden(g_map_hide.load(), up, sliding, native, g_coop_open_ms.load(), g_coop_seen_ms.load(), now);
+    const bool want = MapUnderHidden(g_map_hide.load(), up, sliding, native, g_coop_open_ms.load(), g_coop_seen_ms.load(), now,
+                                     g_coop_seen_present.load(), CoopFresh::Presents());
     const auto give_back = [&] {
         for (std::size_t i = 0; i < kMapContentPanes; ++i) {
             if (g_map_content[i] != 0 && g_map_content_was[i]) SetVisible(ctx, g_map_content[i], true);
@@ -3507,16 +3512,17 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
 }
 
 // Native mode, the strip's update (g_mutex): R took ours but CoopMenu_00 never came (another mod's Map.module, or the
-// pack's not loaded): the Map again at once, so no tab of ours is lit over the Map page.
+// pack's not loaded): the Map again at once, so no tab of ours is lit over the Map page. By wall time AND presents
+// (CoopMenuGivenUp, menu-tab-0121): a held or hitching game never gives up an open CoopMenu_00 (a blank page, no tab).
 void MinusNativeWatch(std::uint64_t now) {
-    static std::uint64_t ours_since = 0;
+    static std::uint64_t ours_since = 0, ours_present = 0;
     if (g_page.MinusTab() < 0) {
         ours_since = 0;
         return;
     }
-    if (ours_since == 0) ours_since = now;
-    const std::uint64_t seen = g_coop_seen_ms.load();
-    if (now - ours_since < 1000 || (seen != 0 && now - seen < 1000)) return;
+    const std::uint64_t presents = CoopFresh::Presents();
+    if (ours_since == 0) ours_since = now, ours_present = presents;
+    if (!CoopMenuGivenUp(ours_since, ours_present, g_coop_seen_ms.load(), g_coop_seen_present.load(), now, presents)) return;
     g_page.MinusToMap();
     ours_since = 0;
     LOG_INFO(Core, "coop: pause tab: the - menu: CoopMenu_00 did not open after R (a mod's Map sequence?): the Map again");
@@ -3568,9 +3574,12 @@ void CoopMenuScreen(void* ctx, std::uint64_t screen) {
         }
         // (a new opening: another screen or layout, a gap in its updates (unloaded and made again at the same place),
         // or another strip opening)
-        const std::uint64_t seen = g_coop_seen_ms.exchange(now);
-        if (g_coop_screen == 0 || screen != g_coop_screen || layout != g_coop_layout || gen != g_minus_page_gen ||
-            now - seen > 200) {
+        // (the gap by wall time AND presents, CoopMenuNewOpening: a game held by the play-test bridge or in a hitch is the
+        // same opening; menu-tab-0121, its page forgotten and looked up again at every held step)
+        const std::uint64_t presents = CoopFresh::Presents();
+        const std::uint64_t seen = g_coop_seen_ms.exchange(now), seen_present = g_coop_seen_present.exchange(presents);
+        if (CoopMenuNewOpening(g_coop_screen != 0, screen == g_coop_screen && layout == g_coop_layout && gen == g_minus_page_gen,
+                               seen, now, seen_present, presents)) {
             ForgetCoopMenu("opened again");
             LookMinusPage(ctx, layout, gen);
             // (not every pane there: said once by LookMinusPage; ApplyMinusPage shows nothing then, until it opens again)
