@@ -593,6 +593,7 @@ void WriteSlot(const save::SaveSlot& slot) {
             LOG_INFO(Core, "coop: save: the host's save not written: this game uses its own saves ({})",
                      g_dir.string());
         }
+        g_lines.on_kept_own();   // (the save is in: a load from now on is not "too early"; smoke-load-0130)
         return;
     }
     WriteSlotTo(g_dir, slot);

@@ -119,6 +119,11 @@ class FakeGame:
             self.scene, self.event = "Graveyard_Child", True
         self.stale_until = self.frame + int(os.environ.get("BT_FAKE_STALE_FRAMES", "0") or 0)
         open(self.log_path, "w").close()
+        # (BT_FAKE_BOOT_AT_TITLE=B: the boot script's last A did not land, B is left on the file select's Load confirm,
+        # rc13/rc14 smoke end-B.png; smoke-load-0130. Only the boot proof's selftest sets it)
+        if tag in os.environ.get("BT_FAKE_BOOT_AT_TITLE", ""):
+            self.at_title = True
+            self.say("coop: live events: the title: the game's earlier event requests are forgotten")
         if tag in os.environ.get("BT_FAKE_BOOT_UI_DOWN", ""):
             self.scene, self.ui_down = "KakarikoVillage_Child", True
             self.say("coop: native ui: the game's play UI is down (a scene load or the title): no screen is live")
