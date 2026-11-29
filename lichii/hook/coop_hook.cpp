@@ -907,6 +907,11 @@ public:
         CoopSave::OnEvent(event, client);  // the host's save for the guests (issue 167)
         CoopHud::OnEvent(event);  // the others' hearts for the HUD (PLAYER_LIFE)
         CoopLookShare::OnEvent(event, client);  // looks of several parts (PLAYER_LOOK, coop_look_share.h)
+        if (event.kind == coop::net::EventKind::player_left) {
+            CoopPuppet::ForgetNative(event.player);   // (whoever has the number next starts with no refusal)
+        } else if (event.kind == coop::net::EventKind::welcomed) {
+            for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) CoopPuppet::ForgetNative(n);
+        }
         if (event.kind == coop::net::EventKind::message) {  // deku-dungeon-2
             if (const auto* e = std::get_if<coop::protocol::DungeonEvent>(&event.message)) {
                 std::lock_guard lock(dungeon_events_mutex_);

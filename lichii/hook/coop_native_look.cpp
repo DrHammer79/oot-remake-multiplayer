@@ -242,14 +242,17 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
         Kept& k = kept_[i];
         const std::string p = "P" + std::to_string(w.number);
         if (k.refused) continue;
-        const auto refuse = [&](const std::string& why) {
+        const auto refuse = [&](const std::string& why, bool transient) {
             k.refused = true;
-            if (say) say("native look: " + p + " " + why + ": the plain copy instead");
-            if (fail) fail(w.number, w.look_key, why);
+            if (say) {
+                say("native look: " + p + " " + why + ": the plain copy instead" +
+                    (transient ? " (tried again after the next scene load)" : ""));
+            }
+            if (fail) fail(w.number, w.look_key, why, transient);
         };
         if (w.donor == 0) {
             if (now_ms - k.since_ms >= kWaitMs) {
-                refuse("no look donor (" + w.donor_name + ") made in " + std::to_string(kWaitMs / 1000) + " s");
+                refuse("no look donor (" + w.donor_name + ") made in " + std::to_string(kWaitMs / 1000) + " s", true);
             }
             continue;
         }
@@ -257,7 +260,7 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
         calls += r.calls;
         if (r.body_mismatch || r.gear_mismatch) {
             if (k.mismatch_ms == 0) k.mismatch_ms = now_ms;
-            if (now_ms - k.mismatch_ms >= kMismatchMs) refuse(r.why);
+            if (now_ms - k.mismatch_ms >= kMismatchMs) refuse(r.why, false);
             continue;
         }
         k.mismatch_ms = 0;
@@ -267,7 +270,9 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
             continue;
         }
         if (r.waiting) {
-            if (now_ms - k.since_ms >= kWaitMs) refuse("its model was not there in " + std::to_string(kWaitMs / 1000) + " s");
+            if (now_ms - k.since_ms >= kWaitMs) {
+                refuse("its model was not there in " + std::to_string(kWaitMs / 1000) + " s", true);
+            }
             continue;
         }
         if (r.Matches() && !k.dressed) {

@@ -13,6 +13,9 @@
 #include <vector>
 
 #include "coop/host/player_reader.hpp"
+#include "coop_char_colours.h"
+#include "coop_look_share.h"
+#include "coop/net/client.hpp"
 #include "coop_fairy.h"
 #include "coop_lift_player.h"
 #include "coop_move_probe.h"
@@ -2985,7 +2988,7 @@ struct NativeReset {
         CoopPuppet::SetPvpCopies(0);
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::WatchGamePlaces(false);
-        for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::NativeLookFailed(n, 0);
+        for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::ForgetNative(n);
     }
 };
 std::vector<std::pair<int, std::string>> g_native_fails;
@@ -3958,7 +3961,44 @@ TEST_CASE("native look: the planner names the donor of a real Player, with the p
         REQUIRE(in.targets.size() == 1);
         CHECK_FALSE(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
         CHECK(in.targets[0].donor.empty());
+        SUBCASE("a mismatch stays refused over a scene load") {
+            in = p.Plan(kBase, std::string("Kakariko"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1200);
+            CHECK(CoopPuppet::NativeLookRefused(2, CoopPuppet::Planner::LookKey(remotes[0])));
+        }
+        SUBCASE("they leave (or a new session): ForgetNative, the real Player again") {
+            CoopPuppet::ForgetNative(2);
+            CHECK_FALSE(CoopPuppet::NativeLookRefused(2, CoopPuppet::Planner::LookKey(remotes[0])));
+            in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1200);
+            REQUIRE(in.targets.size() == 1);
+            CHECK(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
+        }
     }
+    SUBCASE("a wait ran out (transient): the plain copy until our next scene load, then the real Player") {
+        const std::uint64_t key = CoopPuppet::Planner::LookKey(remotes[0]);
+        CoopPuppet::NativeLookFailed(2, key, true);
+        CHECK(CoopPuppet::NativeLookRefused(2, key));
+        in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
+        REQUIRE(in.targets.size() == 1);
+        CHECK_FALSE(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
+        CHECK(CoopPuppet::NativeLookRefused(2, key));   // (the same scene: still)
+        in = p.Plan(kBase, std::string("Kakariko"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1200);
+        CHECK_FALSE(CoopPuppet::NativeLookRefused(2, key));
+        SUBCASE("ForgetNative clears it too") {
+            CoopPuppet::NativeLookFailed(2, key, true);
+            CoopPuppet::ForgetNative(2);
+            CHECK_FALSE(CoopPuppet::NativeLookRefused(2, key));
+        }
+    }
+}
+
+TEST_CASE("PlayerOf: a donor's slot number is its player's, any other number its own") {
+    CHECK(CoopPuppet::PlayerOf(0) == 0);
+    CHECK(CoopPuppet::PlayerOf(3) == 3);
+    CHECK(CoopPuppet::PlayerOf(CoopPuppet::kDonorBase) == CoopPuppet::kDonorBase);
+    CHECK(CoopPuppet::PlayerOf(CoopPuppet::kDonorBase + 1) == 1);
+    CHECK(CoopPuppet::PlayerOf(CoopPuppet::kDonorBase + coop::protocol::kMaxPlayers) == coop::protocol::kMaxPlayers);
+    CHECK(CoopPuppet::PlayerOf(CoopPuppet::kDonorBase + coop::protocol::kMaxPlayers + 1) ==
+          CoopPuppet::kDonorBase + coop::protocol::kMaxPlayers + 1);
 }
 
 TEST_CASE("native look: the Director keeps the donor made and parked, and lets it go with its real Player") {
@@ -4004,6 +4044,34 @@ TEST_CASE("native look: the Director keeps the donor made and parked, and lets i
     CHECK(looks[0].donor_name == "CoopPuppet_Child_Red");
     CHECK(looks[0].look_key == 77u);
 
+    SUBCASE("the donor (stand-in or hidden) wears its player's look: eyes, hair, the same player") {
+        // (looks-native-0130 G1: the donor's own number kDonorBase + 1 has no look; it was dressed with "none" and
+        // every action's stand-in showed the game's own eyes, hair and grip)
+        coop::net::Client client{coop::net::ClientConfig{}};   // (never started: nothing sent)
+        coop::net::Event look;
+        look.kind = coop::net::EventKind::message;
+        look.message = coop::protocol::PlayerLook{
+            1, {{CoopCharColours::kLinkEyesPart, 0x2040C0u}, {CoopCharColours::kLinkHairPart, 0xC08020u}}};
+        CoopLookShare::OnEvent(look, client);
+        const auto views = d.DressTargets();
+        coop::net::Event welcomed;
+        welcomed.kind = coop::net::EventKind::welcomed;
+        CoopLookShare::OnEvent(welcomed, client);   // (the shared looks cleared for the next test)
+        REQUIRE(views.size() == 2);
+        const auto own = std::find_if(views.begin(), views.end(), [](const auto& v) { return v.number == 1; });
+        const auto donor = std::find_if(views.begin(), views.end(),
+                                        [](const auto& v) { return v.number == CoopPuppet::kDonorBase + 1; });
+        REQUIRE(own != views.end());
+        REQUIRE(donor != views.end());
+        CHECK(own->player == 1);
+        CHECK(donor->player == 1);
+        REQUIRE(own->eyes.has_value());
+        CHECK(*own->eyes == 0x2040C0u);
+        CHECK(donor->eyes == own->eyes);
+        CHECK(donor->hair == own->hair);
+        CHECK(donor->hair.has_value());
+        CHECK(donor->custom == own->custom);
+    }
     SUBCASE("the donor's actor changes (their colour): NativeLooks waits for the new one") {
         t.donor = "CoopPuppet_Child_Blue";
         d.SetInput(Wants({t}));
