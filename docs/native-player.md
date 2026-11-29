@@ -268,7 +268,10 @@ code picks its animation every frame from its own state, so a played command wou
 - Show/hide only, never a delete or a create (review-c123-27 on df80c980e: deleting the real Player on each action
   and making it again churned actors and showed each new one in the default look until the Dresser had dressed it).
   The Planner keeps the target's actor the real Player and sets `Target::native_parked`; the Director then parks the
-  real Player under their place (`kHideDrop`, by the game's setter, again only when it moves off that spot) with a
+  real Player under their place (`kHideDrop`, by the game's setter) with its character controller's gravity scale
+  0 (`Director::NativeGravity`: the game's own OneShotPhysicsCctSetGravityScale call, main+0x29015a0, cct
+  vtable+0x1f0; 1.0 back on show, the value the game's own resets give, e.g. main+0x27d443c), so it does not fall;
+  re-posed only if it still moves off that spot (logged once a park), and a
   still pad (`CoopPlayerInput::Wraps::SetParked`: no input, their frames meanwhile dropped) and draws the donor as
   their puppet (its target a copy of the player's: animation, gear, sounds; counted as player n's shown copy in
   `LiveMask`/`LiveSeenActor`). Back: the donor is parked again and the real Player put on their place, the same frame.
