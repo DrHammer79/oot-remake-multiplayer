@@ -3003,16 +3003,9 @@ TEST_CASE("native player: a real Player without its components ends the session'
     CHECK(g_native_fails[0].second.find("component") != std::string::npos);
 }
 
-// Row 11 first run: after a load the copy's actor is freed and our own new Link may be made at its address (the
-// same Player class, so Resolve's vtable check passes): the slot forgets it, never deletes or poses it.
-TEST_CASE("native player: our own Link at a freed copy's address is never taken for the copy") {
-    NativeReset reset;
-    CoopPuppet::SetNativeAllowed(0xffffu);
-    Game g;
-    Director d;
-    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+// CoopPose::FindPlayer's chain (as the own-drawn test) ending at `actor`: the game's local Link is `actor`.
+static void PointFindPlayerAt(Game& g, std::uint64_t actor) {
     constexpr std::uint64_t kScene = 0x500000000;
-    // CoopPose::FindPlayer's chain (as the own-drawn test): ... -> holder -> actor = the copy's address.
     g.guest.Map(kBase + 0x4e97648, 8);
     g.guest.Map(kScene, 0x1000);
     g.guest.Set(kBase + 0x4e97648, kScene);
@@ -3025,7 +3018,19 @@ TEST_CASE("native player: our own Link at a freed copy's address is never taken 
     g.guest.Set(kScene + 0x400 + 0x10, std::uint32_t{7});
     g.guest.Set(kScene + 0x400 + 0x8, kScene + 0x500);
     g.guest.Set(kScene + 0x500 + 0x48, std::uint32_t{7});
-    g.guest.Set(kScene + 0x500 + 0x40, kActor);
+    g.guest.Set(kScene + 0x500 + 0x40, actor);
+    g.guest.Set(actor + addr::kActorState, addr::kStatePresent);  // (our Link is present: FindPlayer wants state 4)
+}
+
+// Row 11 first run: after a load the copy's actor is freed and our own new Link may be made at its address (the
+// same Player class, so Resolve's vtable check passes): the slot forgets it, never deletes or poses it.
+TEST_CASE("native player: our own Link at a freed copy's address is never taken for the copy") {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    PointFindPlayerAt(g, kActor);  // our new Link is at the copy's address
     // The copy is now wanted as something else (a plain puppet): the old code would delete kActor = our Link.
     d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
     for (std::uint64_t t = 240; t < 600; t += 33) {
@@ -3289,6 +3294,44 @@ TEST_CASE("puppet stray: an actor of another name at the address is left alone")
     g.guest.Set(kActor + 0x260, kText);
     CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 2000), kActor) == 0);
     CHECK(d.Slots()[0].strays == 0);
+}
+
+// B #188 nit: our own Link is kept off the stray-delete list by its pointer, not only by class or name.
+TEST_CASE("puppet stray: our own Link at a stray's address is never deleted, whatever its name") {
+    SUBCASE("it became our Link after it was listed") {
+        Game g;
+        Director d;
+        d.SetInput(Wants({At(1, 0, 0, 0)}));
+        auto calls = Frame(d, g, 0);
+        g.Spawn(calls[1].x[3], 3);
+        Frame(d, g, 10);
+        CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 20), kActor) == 1);
+        REQUIRE(d.Slots()[0].strays == 1);
+        PointFindPlayerAt(g, kActor);  // same class and name: only the pointer tells
+        CHECK(Deletes(Frame(d, g, Director::kCreateTimeoutMs + 2000), kActor) == 0);
+        CHECK(d.Slots()[0].strays == 0);
+    }
+    SUBCASE("it is our Link when its delete did not finish (it would be listed)") {
+        Game g;
+        Director d;
+        d.SetInput(Wants({At(1, 0, 0, 0)}));
+        auto calls = Frame(d, g, 0);
+        g.Spawn(calls[1].x[3]);
+        Frame(d, g, 10);
+        Frame(d, g, 20);
+        REQUIRE(d.Slots()[0].phase == Phase::live);
+        d.SetInput(Wants({}));
+        Frame(d, g, 30);
+        CHECK(Deletes(Frame(d, g, 30 + Director::kLeaveGraceMs), kActor) == 1);
+        REQUIRE(d.Slots()[0].phase == Phase::deleting);
+        PointFindPlayerAt(g, kActor);  // freed, and our new Link made at its address before the delete was seen
+        int deletes = 0;
+        for (std::uint64_t t = 30 + Director::kLeaveGraceMs + 33; t < 30 + Director::kLeaveGraceMs + 12000; t += 33) {
+            deletes += Deletes(Frame(d, g, t), kActor);
+        }
+        CHECK(deletes == 0);
+        CHECK(d.Slots()[0].strays == 0);
+    }
 }
 
 TEST_CASE("puppet stray: an actor freed or being deleted before the timeout gets no delete call") {
