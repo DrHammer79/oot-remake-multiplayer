@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Enemy forms (row 342, docs/enemy-forms.md) phase 2: the form strip's pure part (no game memory). Hold D-pad Down:
+// a strip of the forms the player can take opens (Link always first), D-pad Left / Right or the stick moves the
+// cursor, letting go of D-pad Down takes the form under the cursor, B closes it with no change. A tap of D-pad Down
+// while in a form is back to Link. The glue (coop_enemy_forms_game.cpp OnPad / Frame) gives it the pad and turns a
+// pick into "become entries[pick]"; the native screen shows it with the game's own item choice layout.
+//
+// The look is the game's own R item choice, read from the 1.1.1 romfs (UI/Layout2Archive/Common...blarc.zs):
+// - screen layout ShortCut_01 (RootPane, P_Bg_00, C_CaptureR_00, C_CaptureL_00, N_InOut_00, Pa_Guide_00..02,
+//   Pa_SlideListB_00, Pa_SortWindow_00, A_Guide_00/01, P_MaskR_00, P_MaskL_00); its list part Pa_SlideListB_00 is a
+//   PaShortCutSlideList_00 (N_Cursor_00, P_CursorEff_00, P_CursorLine_00, N_Arrow_00/01 with P_Arrow_00/01, N_All_00,
+//   N_SlideListAll_00, Pa_ShortCutScrollBar_00, T_Text_00 = the name under the cursor, S_ScissorHT_00,
+//   N_SlideList_00 = the slots); each slot is a PaItemBtn_00 (N_ShortCut, P_ShortcutBg_01, Pa_ReplaceIcon_00 = the
+//   picture); the screen class is UIShortCutScreen (vtable main+0x4bed430, hookshot/src/coop_map_page.h).
+// - Its guide texts (LayoutMsg/ShortCut_01.msbt): Pa_Guide_01 "Select", Pa_Guide_01-T_Guide_00 "Back".
+//
+// Keyboard: the game's pad hook (hos_coop_pad, coop_hookshot.cpp) gets the emulator's pad, keys already mapped to
+// buttons, so the keyboard's D-pad Down / Left / Right and B keys come through the same bits as a controller's.
+//
+// Only what can really be played is listed: a kind is in the strip only when the installed pack has its form actor
+// (coop_puppet.json "forms": tools/puppet_pack keeps a kind out of it unless the kind passed its pack-time checks)
+// and the player unlocked it (forms-gate-342: killed one on this save). Forms off (LICHII_COOP_ENEMY_FORMS=0): the
+// glue never calls any of this and D-pad Down stays the game's.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace CoopEnemyFormsUi {
+
+// One slot of the strip: an enemy kind and the pack's form actor made from it; Link is the slot with no enemy.
+struct Entry {
+    std::string_view enemy;  // "Enemy_Stalchild"; empty: Link
+    std::string_view actor;  // "CoopForm_Stalchild"; empty: Link
+    bool IsLink() const { return enemy.empty(); }
+    bool operator==(const Entry&) const = default;
+};
+
+// Whether the player may take this kind (forms-gate-342's unlock, per save). None: nothing is unlocked.
+using UnlockedFn = std::function<bool(std::string_view enemy)>;
+
+// The strip: Link first, then each of `kinds` (the forms table, in its order; Link entries in it are skipped) whose
+// actor the installed pack has (`pack_forms`, CoopEnemyForms::PackFormsIn) and that `unlocked` allows. A kind listed
+// twice is listed once.
+std::vector<Entry> StripEntries(const std::vector<Entry>& kinds, const std::set<std::string>& pack_forms,
+                                const UnlockedFn& unlocked);
+
+// The game's own name of the slot's enemy: the label in ActorMsg/Enemy.msbt (every language's Mals pack), the
+// enemy's actor name + "_Name" ("Enemy_Stalchild_Name": "Stalchild" in USen, the same label in JPja and the rest;
+// read from the 1.1.1 romfs, with Enemy_Moblin_Name, Enemy_Stalfos_Name and Enemy_Wolfos_Name). Link: empty (the
+// glue shows the player's own name).
+std::string NameLabel(const Entry& e);
+
+// The strip as one line on the game's own banner (SimpleInfo_00, CoopNativeUi::HoldBanner, the path the down but
+// not out line uses) until the ShortCut_01 screen of the native step shows it: the slot under the cursor in
+// brackets with its neighbours, and where it is ("Link  [ Stalchild ]  Moblin  2/3"). A slot's word is its form
+// actor's name after "CoopForm_" ("Stalchild"), Link "Link" (English only: the game's own name, NameLabel, is the
+// native step's). An empty strip or a cursor past it: empty.
+std::string ShownName(const Entry& e);
+std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor);
+
+// The entry the player is now (`enemy` empty or not in the strip: Link, 0).
+std::size_t IndexOf(const std::vector<Entry>& entries, std::string_view enemy);
+
+// The pad as the strip reads it: what is held this read.
+struct StripPad {
+    bool down = false;    // D-pad Down
+    bool left = false;    // D-pad Left
+    bool right = false;   // D-pad Right
+    bool cancel = false;  // B
+    float stick_x = 0;    // the left stick, -1 left .. 1 right
+};
+
+// The pad bits the strip takes from the game while it is open (the glue clears them; hookshot's pad bits:
+// coop_pause_tab.h kPadB, kPadLeft, kPadRight, and the left stick's direction bits).
+namespace pad {
+inline constexpr std::uint64_t b = 1ull << 1;
+inline constexpr std::uint64_t left = 1ull << 12;
+inline constexpr std::uint64_t right = 1ull << 14;
+inline constexpr std::uint64_t down = 1ull << 15;
+inline constexpr std::uint64_t stick_l_dirs = 0xFull << 16;
+inline constexpr std::uint64_t kEatenWhileOpen = b | left | right | down | stick_l_dirs;
+}  // namespace pad
+
+// Hold D-pad Down to open, move, let go to take. One Step per pad read.
+//
+// - Not armed (CoopEnemyForms::DownArmed false: a menu, an event, adult Link, forms off, nothing to take): D-pad
+//   Down is the game's as it comes, an open strip closes with no pick.
+// - Plain Link: every press reaches the game at once and until the hold has lasted kOpenMs (the game's own d-pad
+//   bottom slot, PlayerStatus_00 Pa_GuideCross_00 N_Down_00, keeps its tap); then, with at least one form to take,
+//   the strip opens on Link and the rest of the hold is ours. With none, the hold stays the game's.
+// - In a form (in_form): the pad is the form's (the glue keeps it from Link), so D-pad Down is never the
+//   game's; a tap (let go before kOpenMs) is back to Link, a hold opens the strip on the current form.
+// - Open: D-pad Left / Right step the cursor (held: again after kRepeatFirstMs, then every kRepeatMs), the stick
+//   too past kStickOn (back under kStickOff to step again by a new push); it stops at both ends, as the game's list.
+//   A new press of B closes it with no pick and the rest of that hold is ours (a B already held when it opened
+//   must be let go first, review-a105-4). Letting go of D-pad Down takes the slot under the cursor
+//   (a pick only when it is not the current one).
+class Strip {
+public:
+    static constexpr std::uint64_t kOpenMs = 500;  // CoopEnemyForms::HoldToggle::kHoldMs: the hold the owner has
+    static constexpr std::uint64_t kRepeatFirstMs = 400;
+    static constexpr std::uint64_t kRepeatMs = 150;
+    static constexpr float kStickOn = 0.5f;
+    static constexpr float kStickOff = 0.3f;
+
+    struct Out {
+        bool down_to_game = false;  // the game gets D-pad Down this read
+        bool eat = false;           // this hold is the strip's (open, or closed by B / a turn back with Down still
+                                    // held): the glue keeps pad::kEatenWhileOpen from the game
+        bool open = false;          // the strip shows
+        bool opened = false;        // it opened this read
+        bool closed = false;        // it closed this read (with or without a pick)
+        bool moved = false;         // the cursor moved this read (the game's cursor sound)
+        std::size_t cursor = 0;     // the slot under the cursor (open only)
+        std::optional<std::size_t> pick;  // take entries[*pick] now
+    };
+
+    // `count`: the strip's slots now (StripEntries' size, Link counted); `in_form`: a form is on; `current`: its slot
+    // (IndexOf; 0 when it is not listed, e.g. its unlock went away: then every slot, Link too, is a change).
+    Out Step(const StripPad& p, std::uint64_t now_ms, bool armed, std::size_t count, bool in_form,
+             std::size_t current);
+
+    bool Open() const { return open_; }
+
+private:
+    enum class Dir : std::int8_t { none = -1, left = 0, right = 1 };
+    bool Move(int step, std::size_t count);
+    void Close();
+
+    std::optional<std::uint64_t> since_ms_;  // D-pad Down held since (armed)
+    bool spent_ = false;     // this hold opened, closed or began unarmed: not counted again until let go
+    bool ours_ = false;      // this hold is the strip's (it opened, or turned a form back): not the game's
+    bool open_ = false;
+    std::size_t cursor_ = 0;
+    Dir held_dir_ = Dir::none;  // the D-pad direction held, for the repeat
+    std::uint64_t next_repeat_ms_ = 0;
+    bool stick_out_ = false;    // the stick is past kStickOn (until back under kStickOff)
+    bool cancel_held_ = false;  // B was held at the last read while open (a close needs a new press)
+};
+
+}  // namespace CoopEnemyFormsUi
