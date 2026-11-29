@@ -66,7 +66,7 @@ TEST_CASE("enemy forms: D-pad Down held half a second toggles once a hold") {
     CHECK(t.Step(true, 6700));
 }
 
-TEST_CASE("enemy forms: the stick walks toward a place ahead on the camera's ground") {
+TEST_CASE("enemy forms: the stick walks or runs toward a place ahead on the camera's ground") {
     Driver d;
     const std::array<float, 3> at{10, 0, 20};
     Pad p;
@@ -83,7 +83,7 @@ TEST_CASE("enemy forms: the stick walks toward a place ahead on the camera's gro
     p.camera_yaw = 1.5707963f;  // camera facing +X: forward is +X
     m = d.Step(p, at, 32);
     REQUIRE(m);
-    CHECK(m->verb == verb::kWalk);  // (pushed far too: no AI of the Stalchild asks Run, forms-kinds-342)
+    CHECK(m->verb == verb::kRun);
     CHECK((*m->place)[0] == doctest::Approx(10 + Driver::kStrideM));
     CHECK((*m->place)[2] == doctest::Approx(20).epsilon(1e-3));
     d.Answer(true, 32);
@@ -115,7 +115,7 @@ TEST_CASE("enemy forms: B attacks, the swing is not cut by the stick, a busy slo
     CHECK_FALSE(d.Step(p, at, 16 + Driver::kAttackMs - 1));
     m = d.Step(p, at, 16 + Driver::kAttackMs);
     REQUIRE(m);
-    CHECK(m->verb == verb::kWalk);
+    CHECK(m->verb == verb::kRun);
     d.Answer(true, 16 + Driver::kAttackMs);
     // A second swing right after the first: start over.
     Driver e;
@@ -634,7 +634,7 @@ TEST_CASE("enemy forms kinds: one row per kind, row 0 is P1's Stalchild, kForms 
     CHECK(Driver().kind().actor == "CoopForm_Stalchild");
     // Verbs (the game's enum, coop_enemy_forms_kinds.h top): each is one the enemy's own AI asks.
     CHECK(KindOf("CoopForm_Moblin_Club") == nullptr);  // none of its AI asks Walk or Run
-    CHECK(s.run == 0);                                  // no AI of the Stalchild asks Run
+    CHECK(s.run == verb::kRun);                         // P1 as shipped (enemy_forms.py P1_KEPT)
     CHECK(Row("CoopForm_Moblin").attack == 116);       // RushAttack
     CHECK(Row("CoopForm_Moblin").a_verb == 118);       // DodgeAttack
     CHECK(Row("CoopForm_Moblin").run == 0);            // no Run asked

@@ -94,7 +94,7 @@ DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
 // P1's Stalchild timings are its row's (the tests use the constants).
 static_assert(kKinds[0].attack_ms == Driver::kAttackMs && kKinds[0].a_ms == Driver::kSinkMs);
 static_assert(kKinds[0].attack == verb::kBasicAttack && kKinds[0].a_verb == verb::kDisappear &&
-              kKinds[0].a_back == verb::kAppear && kKinds[0].walk == verb::kWalk && kKinds[0].run == 0);
+              kKinds[0].a_back == verb::kAppear && kKinds[0].walk == verb::kWalk && kKinds[0].run == verb::kRun);
 
 std::optional<Move> Driver::Press(std::int32_t v, bool start_over, const std::array<float, 3>& at, const Pad& pad) {
     Move m;

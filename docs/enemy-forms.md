@@ -125,13 +125,13 @@ forward.
 
 | Kind (form actor) | Who | Stick | B / Y | A | R | Verbs its own AI asks (romfs) |
 |---|---|---|---|---|---|---|
-| Stalchild (`CoopForm_Stalchild`) | child | Walk | BasicAttack | Disappear / Appear (sink, rise) | - | 1, 40, 95, 96, 112 |
+| Stalchild (`CoopForm_Stalchild`) | child | Walk, Run | BasicAttack | Disappear / Appear (sink, rise) | - | 1, 40, 95, 96, 112 |
 | Moblin (`CoopForm_Moblin`) | both | Walk | RushAttack | DodgeAttack | - | 1, 22, 40, 72, 116, 118 |
 | Stalfos (`CoopForm_Stalfos`) | both | Run | BasicAttack | Jump | BackStep | 3, 4, 8, 9, 13, 22, 40, 78, 80, 95, 112 |
 | Wolfos (`CoopForm_Wolfos`) | both | Walk, Run | BasicAttack | Jump | BackFlip | 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, ... |
 
-The Stalchild's stick only walks now: none of its AI asks Run (P1 asked Run with the stick pushed far). The Moblin
-with club is not a kind: its AI asks only Wait, Search and BasicAttack, so nothing it asks moves it.
+The Stalchild stays exactly as P1 shipped it: its Run is kept although none of its AI asks Run
+(`enemy_forms.P1_KEPT`, checked against its action root only). The Moblin with club is not a kind: its AI asks only Wait, Search and BasicAttack, so nothing it asks moves it.
 
 Every kind is held in the same fight brain verb (LandBattle, 860217336). The pack makes a kind only when the player's
 own romfs shows it can be driven (`enemy_forms.check_form`):
