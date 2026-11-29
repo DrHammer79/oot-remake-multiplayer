@@ -191,7 +191,7 @@ void Director::Say(const std::string& text) const {
 std::vector<Director::SlotView> Director::Slots() const {
     std::vector<SlotView> out;
     for (const auto& s : slots_) {
-        out.push_back({s.number, s.phase, s.block, s.actor, s.actor_name, s.anim_name, s.strays.size()});
+        out.push_back({s.number, s.phase, s.block, s.actor, s.actor_name, s.anim_name, s.strays.size(), s.native_parked});
     }
     return out;
 }
@@ -227,6 +227,23 @@ std::vector<Director::DressView> Director::DressTargets() const {
                        .hair = colours.hair});
     }
     return out;
+}
+
+bool Director::NativeReady(std::uint8_t number) const {
+    if (number < 1 || number > coop::protocol::kMaxPlayers) return false;
+    for (const auto& s : slots_) {
+        if (s.number == number) {
+            return s.native && s.phase == Phase::live && s.actor != 0 &&
+                   native_dressed_[number].load(std::memory_order_relaxed) == s.actor;
+        }
+    }
+    return false;
+}
+
+bool Director::NativeShown(const Target& t) const {
+    // A local co-op player's real Player (no donor) is always its own; a remote one only while it shows their moves
+    // and wears their look.
+    return t.donor.empty() || (!t.native_parked && NativeReady(t.number));
 }
 
 std::vector<Director::LookView> Director::NativeLooks() const {
@@ -457,18 +474,29 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     }
     // Row 11 looks: each real Player's donor, made and parked like a hidden puppet of its own number (no tag, Navi,
     // map icon, sound, lift or PvP: every one of those goes by a player number or a shown copy).
+    // Row 11 animations: the real Player is never deleted to show what only their puppet shows. While it is parked
+    // (Target::native_parked) or not live and dressed yet (NativeReady), the donor stands in: drawn, animated,
+    // equipped and heard as their puppet; the swap either way is show/hide only (no create, no delete).
     for (std::size_t i = 0, n = input_.targets.size(); i < n; ++i) {
-        const Target& t = input_.targets[i];
+        Target& t = input_.targets[i];
         if (t.donor.empty() || t.number < 1 || t.number > coop::protocol::kMaxPlayers) continue;
         Target d;
+        if (!NativeShown(t)) {
+            d = t;  // (a copy of its target: drawn, animated and equipped as their puppet)
+            d.why = "stand-in for the real Player";
+            t.sounds.clear();  // (heard on the stand-in: the parked real Player plays none)
+        } else {
+            d.position = t.position;
+            d.rotation = t.rotation;
+            d.show = Show::hide;
+            d.why = "look donor";
+            d.gear = t.gear;  // its worn pieces are the real Player's gear textures
+            d.color = t.color;
+        }
         d.number = static_cast<std::uint8_t>(kDonorBase + t.number);
         d.actor = t.donor;
-        d.position = t.position;
-        d.rotation = t.rotation;
-        d.show = Show::hide;
-        d.why = "look donor";
-        d.gear = t.gear;  // its worn pieces are the real Player's gear textures
-        d.color = t.color;
+        d.donor.clear();
+        d.native_parked = false;
         input_.targets.push_back(std::move(d));
     }
     for (auto& t : input_.targets) {
@@ -655,7 +683,31 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         NativeFailed(slot.number, slot.probe.Failed());
                     } else if (slot.vtable != input_.main_base + addr::kActorVtable) {
                         NativeFailed(slot.number, "is not of the actor class the game's setter is known for");
-                    } else if (const Target* t = Wanted(slot.number); t != nullptr) {
+                    } else if (const Target* t = Wanted(slot.number); t != nullptr && !NativeShown(*t)) {
+                        // Row 11 animations: parked out of sight under their place while their donor stands in
+                        // (no input: CoopPlayerInput::Wraps::SetParked), put back there by the setter only when
+                        // it has moved off it (once a park, then as rarely as a stray).
+                        Vec3 parked = t->position;
+                        parked[1] -= kHideDrop;
+                        Vec3 at{};
+                        if (!slot.native_parked || !ReadValue(guest, slot.actor + addr::kActorPosition, at) ||
+                            CoopNativePlayer::Distance(at, parked) > kNativeFarM) {
+                            if (!slot.native_parked) {
+                                Say("P" + std::to_string(slot.number) + " real Player parked (" + t->why + ")");
+                            }
+                            Pose(slot, guest, parked, &t->rotation, now_ms);
+                            slot.body_move = true;
+                        }
+                        slot.native_parked = true;
+                        slot.native_far = 0;
+                    } else if (t != nullptr && slot.native_parked) {
+                        // Shown again: on their place at once (a show, not a stray).
+                        Say("P" + std::to_string(slot.number) + " real Player shown");
+                        Pose(slot, guest, t->position, &t->rotation, now_ms);
+                        slot.body_move = true;
+                        slot.native_parked = false;
+                        slot.native_far = 0;
+                    } else if (t != nullptr) {
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
                         Vec3 at{};
@@ -682,12 +734,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         ShowText(t->show) + (*t->why ? std::string(" (") + t->why + ")" : std::string()));
                     slot.shown = t->show;
                 }
-                if (t->show != Show::hide && slot.number < 32) {
-                    live |= 1u << slot.number;
+                // Row 11 animations: a drawn stand-in (a donor) is its player's shown copy.
+                const std::uint8_t owner =
+                    slot.number > kDonorBase && slot.number <= kDonorBase + coop::protocol::kMaxPlayers
+                        ? static_cast<std::uint8_t>(slot.number - kDonorBase)
+                        : slot.number;
+                if (t->show != Show::hide && owner < 32) {
+                    live |= 1u << owner;
                 }
-                if (t->show != Show::hide && slot.number < seen_actors.size() &&
+                if (t->show != Show::hide && owner < seen_actors.size() &&
                     SeenPuppetActor(slot.actor_name, perceived_.load())) {
-                    seen_actors[slot.number] = slot.actor;  // row 177: LiveSeenActor
+                    seen_actors[owner] = slot.actor;  // row 177: LiveSeenActor
                 }
                 if (slot.number < pvp_actors.size() && CoopPvpNative::IsPvpActor(slot.actor_name)) {
                     pvp_actors[slot.number] = slot.actor;  // phase 4: LivePvpActor (shown or held, any show)
@@ -1114,7 +1171,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (slot.missing_ms == 0) {
                 slot.missing_ms = now_ms;
             }
-            if (now_ms - slot.missing_ms < kLeaveGraceMs) {
+            if (now_ms - slot.missing_ms < kLeaveGraceMs && slot.number < kDonorBase) {
                 return std::nullopt;  // maybe a hiccup: keep it a moment
             }
         }
@@ -1342,6 +1399,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.actor = 0;
     slot.actor_name = target.actor;
     slot.native = CoopNativePlayer::IsPlayerActor(target.actor);
+    slot.native_parked = false;
+    if (slot.native && slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
+        native_dressed_[slot.number].store(0, std::memory_order_relaxed);  // (a new actor wears no look yet)
+    }
     // Decided per actor (a --puppet-pvp pack gives only its _Pvp copies a body), and all of the rule's
     // state starts again: the new actor is warped to its place, never "at rest" by the old one's.
     ResetBody(slot);
@@ -2993,8 +3054,26 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         Target t;
         t.number = r.number;
         t.color = r.color ? r.color : coop::protocol::slot_color(r.number);
-        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, NativeShows(r, show, why));
+        // Row 11 animations: the real Player only while they move (NativeMoves); back to it after kNativeBackMs.
+        const bool native_ok = NativeShows(r, show, why);
+        bool native = native_ok;
+        if (r.number >= 1 && r.number < 32) {
+            MovesHold& h = moves_hold_[r.number];
+            if (!NativeMoves(r)) {
+                h.native = false;
+                h.moving_since_ms = 0;
+            } else if (!h.native && !h.seen) {
+                h.native = true;  // (the first plan of a player: nothing to hand over)
+            } else if (!h.native) {
+                if (h.moving_since_ms == 0) h.moving_since_ms = now_ms;
+                h.native = now_ms - h.moving_since_ms >= kNativeBackMs;
+            }
+            h.seen = true;
+            native = native && h.native;
+        }
+        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, native_ok);
         if (CoopNativePlayer::IsPlayerActor(t.actor)) {
+            t.native_parked = !native;  // the real Player kept, parked; their donor shows it
             t.donor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, false);  // row 11 looks
             t.look_key = LookKey(r);
         }
@@ -3571,6 +3650,12 @@ bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
     return true;
 }
 
+bool Planner::NativeMoves(const Remote& r) {
+    if (!r.anim) return true;
+    const std::string_view a = r.anim->name;
+    return a.empty() || a == "Wait" || a == "Walk" || a == "Run";
+}
+
 std::uint64_t Planner::LookKey(const Remote& r) {
     std::uint64_t h = 1469598103934665603ull;  // FNV-1a
     const auto byte = [&h](std::uint8_t b) { h = (h ^ b) * 1099511628211ull; };
@@ -3998,6 +4083,10 @@ std::vector<Director::DressView> DressTargets() {
 
 std::vector<Director::LookView> NativeLooks() {
     return g_configured && g_director ? g_director->NativeLooks() : std::vector<Director::LookView>{};
+}
+
+void NativeDressed(std::uint8_t number, std::uint64_t actor) {
+    if (g_configured && g_director) g_director->SetNativeDressed(number, actor);
 }
 
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us) {

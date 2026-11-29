@@ -1,7 +1,7 @@
 # The other player's Link as a real second Player
 
-Status: OFF by default (a test switch, `LICHII_COOP_NATIVE_PLAYER=1`): not yet on par with the puppet (no slot
-colour, no sword/roll/item animations: movement only) and never run in a game. When on: Hookshot
+Status: OFF by default (a test switch, `LICHII_COOP_NATIVE_PLAYER=1`) and never run in a game. The real Player wears
+its player's look (native-look-0121 1/n-2/n) and their puppet shows every action it cannot (3/n). When on: Hookshot
 (patch 0017's input wraps), for players with Link's own look only; the puppet from the puppet pack
 (docs/puppet.md) stays for everyone else, on the emulator, and for the whole session after any failure.
 The wider plan (bodies, lifting, bombs changing hands, PvP on real bodies) and how this real-Player
@@ -252,3 +252,26 @@ textures in the same handle.
   which ends them all). Eyes, hair parameters and the grip: the real Player is already one of the wardrobe's and
   the gear parameters' targets (`DressTargets` lists every live slot).
 - Until the first copy (a frame or a few after the real Player is made) it shows your look.
+
+**Animations (native-look-0121 3/n).** The real Player is given only the move stick (above), so it shows by itself
+only what the stick makes: standing and moving. `Planner::NativeMoves` takes the sender's AS command (PLAYER_SAMPLE
+field 7): "Wait", "Walk", "Run" (the slot-0 names seen in a game, `coop/host/scene.hpp`) or none yet = the real
+Player; any other command = their puppet, which shows it as in 0.12.0 (AS command played, gear and items in hand,
+Ocarina notes, sounds). That covers sword swings, rolls, jumps, items and the Ocarina, Z-targeting and the shield,
+the crawl when downed, emotes, idle animations (row 324), carrying and lifting, swimming, climbing; riding and PvP
+were already the puppet (`NativeShows`). A pose copied onto the real Player's own AS was not taken: the game's Player
+code picks its animation every frame from its own state, so a played command would be replaced on the next frame
+(not proven either way without a game run), and a button given to it would act in the viewer's world.
+- To the puppet at once (the action is never missed); back to the real Player once they have moved for
+  `kNativeBackMs` (0.5 s) without another action.
+- Show/hide only, never a delete or a create (review-c123-27 on df80c980e: deleting the real Player on each action
+  and making it again churned actors and showed each new one in the default look until the Dresser had dressed it).
+  The Planner keeps the target's actor the real Player and sets `Target::native_parked`; the Director then parks the
+  real Player under their place (`kHideDrop`, by the game's setter, again only when it moves off that spot) with a
+  still pad (`CoopPlayerInput::Wraps::SetParked`: no input, their frames meanwhile dropped) and draws the donor as
+  their puppet (its target a copy of the player's: animation, gear, sounds; counted as player n's shown copy in
+  `LiveMask`/`LiveSeenActor`). Back: the donor is parked again and the real Player put on their place, the same frame.
+- The real Player is shown only once it wears their look (`Director::NativeReady`: live and
+  `CoopNativeLook::Dresser::Dressed`, passed by `CoopPuppet::NativeDressed`); until then the donor stands in.
+- Each park/show is logged: `Pn real Player parked (<why>)` / `Pn real Player shown`. A command the real Player
+  could show by itself (a jump off a ledge, a landing) joins the list once its name is seen there.

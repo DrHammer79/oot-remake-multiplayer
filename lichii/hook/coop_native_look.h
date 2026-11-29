@@ -118,6 +118,14 @@ public:
     // Returns the game calls made.
     std::size_t Frame(const CoopCharColours::Game& game, const std::vector<Wearer>& wearers, std::uint64_t now_ms,
                       const Fail& fail, const Say& say);
+    // Row 11 animations: the real Player of player `number` that has worn its player's look (matched once, not
+    // refused) as of the last Frame; 0 none. Until then it is not shown (CoopPuppet::NativeDressed).
+    std::uint64_t Dressed(std::uint8_t number) const {
+        for (const auto& k : kept_) {
+            if (k.number == number && k.dressed && !k.refused) return k.actor;
+        }
+        return 0;
+    }
 
 private:
     struct Kept {
