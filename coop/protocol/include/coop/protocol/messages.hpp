@@ -415,6 +415,10 @@ inline constexpr std::uint8_t loading = 1u << 1;
 inline constexpr std::uint8_t in_cutscene = 1u << 2;
 inline constexpr std::uint8_t in_menu = 1u << 3;
 inline constexpr std::uint8_t dead = 1u << 4;
+// Row 341 (0.12.1): the player has the chat box open with text in it. Shown to the others as a typing mark (name
+// tag, party HUD, Players page); never part of `away`. A 0.12.0 game or server keeps and relays the bit unread
+// (every reader masks the bits it names), so it just shows nothing there.
+inline constexpr std::uint8_t typing = 1u << 5;
 // Not really here: a player who cannot fight or be fought now (PvP never hits them, and with the
 // puppets perceived no enemy picks their puppet: coop_pvp.cpp Guarded, coop_dbno_body.h UnseenWhy).
 inline constexpr std::uint8_t away = paused | loading | in_cutscene | in_menu | dead;

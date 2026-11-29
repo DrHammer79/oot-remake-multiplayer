@@ -603,6 +603,23 @@ TEST_CASE("relayed messages carry the sender's real number, on the channel they 
   CHECK(h.session.stats().relayed == 3);
 }
 
+TEST_CASE("row 341: the typing status bit is relayed as it came, with the others kept") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  h.receive(2, PlayerStatus{0, static_cast<std::uint8_t>(status::typing | status::paused)}, kChannelSession);
+  auto msgs = h.to(1);
+  REQUIRE(msgs.size() == 1);
+  CHECK(std::get<PlayerStatus>(msgs[0].message) ==
+        PlayerStatus{2, static_cast<std::uint8_t>(status::typing | status::paused)});
+  h.clear();
+  h.receive(2, PlayerStatus{0, status::typing}, kChannelSession);  // typing alone: not paused, nothing else
+  msgs = h.to(1);
+  REQUIRE(msgs.size() == 1);
+  CHECK(std::get<PlayerStatus>(msgs[0].message) == PlayerStatus{2, status::typing});
+}
+
 TEST_CASE("an emote goes to the other players with the sender's number, and a late joiner gets none") {
   Harness h;
   h.join(1, "Link");

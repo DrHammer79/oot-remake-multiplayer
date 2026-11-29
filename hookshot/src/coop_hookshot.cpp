@@ -1110,6 +1110,11 @@ CoopDraw::Keys g_keys;
 // thread asks whether it has the keyboard, the render thread draws it.
 std::mutex g_box_mutex;
 CoopChatBox::Box g_box;
+// Row 341: after each key or character the box took, whether it is open with text in it goes to the session
+// (CoopHook::SetTyping -> PLAYER_STATUS typing): the others show a typing mark over us. Under g_box_mutex.
+struct TypingSaid {
+    ~TypingSaid() { CoopHook::SetTyping(g_box.open() && !g_box.text().empty()); }
+};
 unsigned g_box_lead = 0;  // a double-byte code page's lead byte, waiting for its second
 bool g_box_key_set = false;  // the open key was taken from LICHII_COOP_CHAT_KEY
 // The tab's new open key (SetChatKey), taken by the next key press under g_box_mutex. Not a lock: the tab calls in
@@ -1961,6 +1966,7 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
         return false;
     }
     std::lock_guard lock(g_box_mutex);
+    const TypingSaid said_typing;  // (after the lock: says the box's state before the lock goes)
     // The cheats panel (F8, LICHII_COOP_CHEATS=1) when it is open or the chat box is not.
     // Release kits have no panel (coop_debug_panels.h): F8 opens nothing and takes no keys.
     if (CoopDebugPanels::kOn && (g_cheats.open() || (!g_box.open() && CoopCheats::On()))) {
@@ -1997,6 +2003,7 @@ bool TypeChar(std::uint32_t byte) {
         return false;
     }
     std::lock_guard lock(g_box_mutex);
+    const TypingSaid said_typing;
     if (!CoopPause::KeysTaken() && !g_box.open() && !g_cheats.open()) {
         return false;
     }
