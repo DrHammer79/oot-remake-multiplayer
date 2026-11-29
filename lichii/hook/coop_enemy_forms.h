@@ -24,6 +24,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace CoopEnemyForms {
 
@@ -272,21 +274,51 @@ private:
 // (main+0x2737e50; its twin main+0x28ddf10) takes the node's actor [[[node+8]+8]+0x1f0] and, for its input IsVisible
 // (string main+0x3d7070b, the node's only input), ldset (true) / ldclr (false) 0x800000 on the word actor+0x4ac. The
 // old shown bit 0x10000 (proven on gear pieces, coop_char_colours.h) is cleared with it. Only the bits WE cleared are
-// set again on leave: a bit the game itself had off (an event hid him) stays as the game left it.
+// set again on leave: a bit the game itself had off (an event hid him) stays as the game left it. The word is changed
+// with an atomic set/clear (Guest::Fetch32), as the game's ldset/ldclr, so a game bit set in between is never lost.
 class BodyHide {
 public:
     static constexpr std::uint32_t kModelVisibleBit = 0x800000;  // ExecuteModelSetVisible's IsVisible
     static constexpr std::uint32_t kShownBit = 0x10000;          // CoopCharColours::kShownBit
     static constexpr std::uint32_t kBits = kModelVisibleBit | kShownBit;
-    // One frame of hiding: the word read now; the word to write (none: nothing to change).
-    std::optional<std::uint32_t> Hide(std::uint32_t flags);
-    // Leaving: the word read now; the word to write with only our bits set again (none: nothing of ours).
-    std::optional<std::uint32_t> Show(std::uint32_t flags);
+    // Each frame of hiding kBits are cleared; `before` is the word just before that clear (our bits: those it had on).
+    void Hidden(std::uint32_t before) { ours_ |= before & kBits; }
+    // Leaving: the bits to set again (only ours), and nothing of ours left.
+    std::uint32_t Back() { return std::exchange(ours_, 0u); }
     std::uint32_t Ours() const { return ours_; }
     void Reset() { ours_ = 0; }
 
 private:
     std::uint32_t ours_ = 0;
+};
+
+// Link's body (collision) off while in a form, as the game's own ExecutePhysicsChangeRigidBodyEnableLayerMask-
+// ByLayerHitMaskEntity node does it (string main+0x3da2fd0, GetName main+0x278c990, vtable main+0x49b9408): its
+// enter (slot 10, main+0xdccd70) keeps the body's current layer mask (u64 body+0x120, read so only when body+0x68 is 0
+// and no pending change: [body+0x60]+0x100 bit 14) and calls the game's layer-mask setter main+0x15b3a0(body, mask);
+// its leave (slot 12, main+0xc64250) calls the setter with the kept mask. We set mask 0 (no layer) on every body of
+// Link's physics lists (as the game's OneshotChangeForceNoHitMode, main+0x295f0d0, walks them: [[actor+0x270]+0x50]
+// +0x20: entities s32 n +0x18, list +0x20; sensors s32 n +0x38, list +0x40; each entry [+8] a group of s32 n at +0x10,
+// 0x18-byte items at +0x18, the body at item +8) and on leave give each body still Link's its kept mask back.
+class BodyOff {
+public:
+    struct Body {
+        std::uint64_t body = 0;
+        std::uint64_t mask = 0;  // body+0x120
+        bool settled = false;    // no pending change (the node's own read rule)
+    };
+    using Set = std::pair<std::uint64_t, std::uint64_t>;  // (body, mask): one setter call
+    // A frame in the form: Link's bodies read now; the setter calls to make now (each body with a layer on: kept and
+    // set to 0; a body the game turned on again in between keeps its newer mask as the one given back).
+    std::vector<Set> Off(const std::vector<Body>& now);
+    // Leaving: Link's bodies read now; the calls giving back each kept mask to a body still listed and still at 0
+    // (one the game set itself in between keeps the game's). Nothing kept afterwards.
+    std::vector<Set> Back(const std::vector<Body>& now);
+    std::size_t Kept() const { return kept_.size(); }
+    void Reset() { kept_.clear(); }
+
+private:
+    std::vector<Set> kept_;
 };
 
 // The present thread's rules, one Step a module frame: when the form is wanted (the copy director makes it at Link's

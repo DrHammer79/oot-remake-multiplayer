@@ -2,6 +2,7 @@
 #include "coop_svc.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -87,6 +88,23 @@ public:
             return false;
         }
         return memory_.WriteBlockUnsafe(address, in, size);
+    }
+    bool Fetch32(std::uint64_t address, std::uint32_t set, std::uint32_t clear, std::uint32_t* before) override {
+        if ((address & 3) != 0 || !memory_.IsValidVirtualAddressRange(address, sizeof(std::uint32_t))) {
+            return false;
+        }
+        auto* word = reinterpret_cast<std::uint32_t*>(memory_.GetPointerSilent(address));
+        if (word == nullptr) {
+            return false;
+        }
+        std::atomic_ref<std::uint32_t> a(*word);
+        std::uint32_t old = a.load(std::memory_order_relaxed);
+        while (!a.compare_exchange_weak(old, (old | set) & ~clear, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+        }
+        if (before != nullptr) {
+            *before = old;
+        }
+        return true;
     }
 
 private:

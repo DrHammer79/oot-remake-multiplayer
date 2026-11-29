@@ -331,6 +331,23 @@ public:
     virtual ~Guest() = default;
     virtual bool Read(std::uint64_t address, void* out, std::size_t size) = 0;
     virtual bool Write(std::uint64_t address, const void* in, std::size_t size) = 0;
+    // A 32-bit word's bits set and cleared in one step, as the game's own ldset/ldclr do (new = (old | set) & ~clear),
+    // so a bit the game changes in between is never lost; `before` gets the old word. This default is a plain read and
+    // write (fakes, read-only guests); the game's guest (coop_svc.cpp) does it with an atomic on the word.
+    virtual bool Fetch32(std::uint64_t address, std::uint32_t set, std::uint32_t clear, std::uint32_t* before) {
+        std::uint32_t old = 0;
+        if (!Read(address, &old, sizeof old)) {
+            return false;
+        }
+        const std::uint32_t now = (old | set) & ~clear;
+        if (now != old && !Write(address, &now, sizeof now)) {
+            return false;
+        }
+        if (before != nullptr) {
+            *before = old;
+        }
+        return true;
+    }
 };
 
 // One game function for the cave to call.
