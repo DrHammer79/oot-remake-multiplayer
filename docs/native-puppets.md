@@ -260,7 +260,19 @@ Safety net (lift-create-0121-2): beside every lifting young copy the pack has a 
 `_Pvp`: `CoopPuppet_Child_NoLift_Pvp`; manifest `no_lift_of`), built with no LiftableRef, no Lift prompt and no body
 of its own (a `_Pvp` twin keeps its PvP body). Should the game still drop a lifting copy's create 3 times in a row
 before that actor was ever taken (coop_puppet.cpp `Director::LiftDropped`), that player is shown on the twin for the
-session, log `young puppet: lift pieces dropped 3x -> no-lift twin`: the Link shows, only lifting him is off. As ab35d44d3
+session, log `young puppet: lift pieces dropped 3x -> no-lift twin`: the Link shows, only lifting him is off.
+**Row 7 (puppet-carry-0121): the carried pose on by default, on twins of its own.** Cause of rc1's drops (read from the
+romfs, as row 198/320's shield copies): the game makes no actor whose AnimationParam has an `IsRetarget` resource
+without `Model/<animation project>.Skeleton.bfres`, the skeleton the clips were made on. The game has 55 (for the foal
+`Animal_Horse_Epona_Adult_Animation`, `Npc_Zora_ZN_Animation`, `Player_Child_Demo_Animation`, ...) and none for
+`Npc_Zora_ZU_Ruto_Child_Animation`. `--puppet-carry` now makes it (`asb_carry.retarget_skeleton`): Ruto's own model file
+with the model named `Skeleton`, the file `<project>.Skeleton`, no vertex buffers, shapes or materials (counts 0), as the
+game's Skeleton files are. The carry pieces (carry AS root, retargeted AnimationParam) go only on a twin `<copy>_Carry`
+(before `_Pvp`; manifest `carry_of`); the copies are byte for byte the packs without it (rc2's, seen in a game). The
+Planner shows the `_Carry` twin; while none was ever made, its first state-4 drop, 2nd timeout or 3rd refusal turns the
+pose off for the session (`Director::CarryFails`, log `young puppet: carry twin ... -> the plain copies`): the copies
+again, a carried copy plays Link's own Eaten. Kit pack: `--puppet-body=auto --puppet-liftable=auto --puppet-carry`.
+As ab35d44d3
 had it: **Row 317 (0.12.1): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:
 a game file without Ruto's pieces makes the pack without lifting, a note, never a failed pack), and the hook's

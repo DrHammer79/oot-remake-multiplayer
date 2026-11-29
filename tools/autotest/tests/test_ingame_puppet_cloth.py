@@ -108,7 +108,7 @@ class PuppetCloth(unittest.TestCase):
         spec.loader.exec_module(nc)
         tools = os.path.dirname(os.path.dirname(here))
         self.assertEqual(nc.kit_flags(tools), ["--title-rows", "--pause-tab", "--puppet-body=auto", "--puppet-liftable=auto",
-                                              "--puppet-pvp=auto", "--enemy-forms"])
+                                              "--puppet-pvp=auto", "--enemy-forms", "--puppet-carry"])
         fake = os.path.join(self.tmp, "tools")
         os.makedirs(os.path.dirname(os.path.join(fake, nc.KIT_PATHS)))
         with open(os.path.join(fake, nc.KIT_PATHS), "w", encoding="utf-8") as f:
@@ -119,8 +119,8 @@ class PuppetCloth(unittest.TestCase):
     def test_kit_pack_makes_young_puppets(self):
         """puppets-missing-0121: with --puppet-body / --puppet-liftable (row 317's lift) the game dropped every young Link
         puppet's create (state 4): nobody saw the other player in 0.12.1 rc1. The kit's three pack commands (kit-paths.ps1
-        Get-KitPackArgs, the Linux kit's build.sh, lanes.PACK_TOOL_ARGS) are the same, and never ask for the carried pose
-        (--puppet-carry, lift-create-0121: the pieces with no example in the game's actors)."""
+        Get-KitPackArgs, the Linux kit's build.sh, lanes.PACK_TOOL_ARGS) are the same. Row 7 (puppet-carry-0121): they ask
+        for the carried pose (--puppet-carry), which now goes on twins of their own (<copy>_Carry), never on the copy."""
         import importlib.util
         import re
         here = os.path.dirname(os.path.abspath(__file__))
@@ -138,7 +138,7 @@ class PuppetCloth(unittest.TestCase):
         self.assertEqual(win, linux)
         self.assertEqual(win, list(lanes.PACK_TOOL_ARGS))
         for flags in (win, linux):
-            self.assertFalse([w for w in flags if w.startswith("--puppet-carry")], flags)
+            self.assertIn("--puppet-carry", flags)
             self.assertNotIn("--no-cloth", flags)   # row 313: cloth on in the normal kit pack
 
     def test_parse_takes_nan_words(self):
