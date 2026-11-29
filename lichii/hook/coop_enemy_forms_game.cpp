@@ -46,8 +46,8 @@ constexpr std::uint64_t kActorComponents = bn::addr::kActorComponents;  // 0x270
 constexpr std::uint64_t kComponentLife = bn::addr::kComponentLife;      // 0x2b8
 constexpr std::uint64_t kLifeValue = 0x1c10;  // the Life component's value entry, the life at its +8 (coop_spawn.cpp)
 constexpr std::uint64_t kActorPosition = CoopPuppet::addr::kActorPosition;  // 0x31c
-constexpr std::uint64_t kActorFlags = CoopCharColours::kActorFlags;        // 0x4ac, kShownBit
-constexpr std::uint32_t kShownBit = CoopCharColours::kShownBit;
+constexpr std::uint64_t kActorFlags = CoopCharColours::kActorFlags;        // 0x4ac (ef::BodyHide bits)
+static_assert(CoopEnemyForms::BodyHide::kShownBit == CoopCharColours::kShownBit);
 constexpr std::uint64_t kBlockSize = bn::addr::kRequestSize;
 constexpr std::uint64_t kFindEveryFrames = 30;  // our Link found again on the actor list this often (or when he went)
 
@@ -252,6 +252,7 @@ private:
             }
             if (found != link_) {
                 hidden_ = false;  // (another Link: nothing of ours on him)
+                body_.Reset();
                 gear_.clear();
             }
             link_ = found;
@@ -382,21 +383,21 @@ private:
         return g;
     }
 
-    // Our Link hidden while the form is on: the actor's shown bit (the word the game's set-visible changes) and his
-    // gear pieces (coop_char_colours.h HideGear: only the pieces we hid are shown again). Written each frame: the
-    // game may show him again itself.
+    // Our Link hidden while the form is on: his body by the bit the game's own ExecuteModelSetVisible changes (with
+    // the shown bit; ef::BodyHide, only the bits we cleared are set again) and his gear pieces (coop_char_colours.h
+    // HideGear: only the pieces we hid are shown again). Written each frame: the game may show him again itself.
     void HideLink(CoopPuppet::Guest& guest) {
         std::uint32_t flags = 0;
         if (link_ == 0 || !guest.Read(link_ + kActorFlags, &flags, sizeof flags)) {
             return;
         }
-        if ((flags & kShownBit) != 0) {
-            const std::uint32_t off = flags & ~kShownBit;
-            guest.Write(link_ + kActorFlags, &off, sizeof off);
+        if (const auto off = body_.Hide(flags)) {
+            guest.Write(link_ + kActorFlags, &*off, sizeof *off);
         }
         CoopCharColours::HideGear(GameOf(guest), link_, gear_);
         if (!std::exchange(hidden_, true)) {
-            Say("our Link hidden under the form (shown bit off, " + std::to_string(gear_.size()) + " gear pieces)");
+            Say("our Link hidden under the form (model-visible bits " + Hex(body_.Ours()) + " off, " +
+                std::to_string(gear_.size()) + " gear pieces)");
         }
     }
 
@@ -407,13 +408,16 @@ private:
         hidden_ = false;
         if (link_ == 0) {
             gear_.clear();
+            body_.Reset();
             return;
         }
         std::uint32_t flags = 0;
-        if (guest.Read(link_ + kActorFlags, &flags, sizeof flags) && (flags & kShownBit) == 0) {
-            const std::uint32_t on = flags | kShownBit;
-            guest.Write(link_ + kActorFlags, &on, sizeof on);
+        if (guest.Read(link_ + kActorFlags, &flags, sizeof flags)) {
+            if (const auto on = body_.Show(flags)) {
+                guest.Write(link_ + kActorFlags, &*on, sizeof *on);
+            }
         }
+        body_.Reset();
         const std::size_t shown = CoopCharColours::ShowOurGear(GameOf(guest), link_, gear_);
         Say("our Link shown again (" + std::to_string(shown) + " gear pieces)");
     }
@@ -486,6 +490,7 @@ private:
     std::uint64_t link_ = 0;
     bool child_ = false;
     bool hidden_ = false;
+    ef::BodyHide body_;
     std::vector<CoopCharColours::GearPiece> gear_;
     std::uint64_t key_ = 0;
     std::uint64_t form_ = 0;
