@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -131,6 +132,11 @@ struct GameSaveLoads {
 inline constexpr long long kGameSaveLoadFreshMs = 30'000;
 inline constexpr long long kGameOverFreshMs = 120'000;
 GameSaveLoads TakeGameSaveLoads();
+// Row 360 (the host, at its game's save load): whether the slot that load read (patch 0025, save::PlayedSlot) is a save
+// of the playthrough in force until now (CoopGoldMode::Playthroughs: the slot's id against Current()). nullopt when
+// either is not known (no slot read in the load, a slot never seen, no playthrough yet). Reads the slot opens first
+// (PollSlotOpens), and runs before PlaythroughLocked moves the id in force to the loaded slot's.
+std::optional<bool> LoadedSlotSamePlay();
 // True once after each save load (the solo map keeper drops its baseline; with or without a session).
 bool TakeKeeperSaveLoad();
 
@@ -166,8 +172,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client);
 
 // Emulator thread, each frame, with the client under the session's lock:
 // `host_reset` is FrameReport::host_reset (on the host: its own save load).
+// `host_kept` (row 360): the host loaded a save behind the group mid-session (FrameReport::save_load_kept): the
+// group's progress went back into its game, so the guests get the host's next save, not the older file on disk.
 // Sends what the host owes, a part a frame.
-void OnFrame(coop::net::Client& client, bool host_reset);
+void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept = false);
 
 // One line for the log and chat when something happened (a save written, a
 // transfer refused), or "".

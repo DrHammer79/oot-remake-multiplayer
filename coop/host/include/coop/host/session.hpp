@@ -103,6 +103,9 @@ struct FrameReport {
   int save_load_frames = 0;
   bool save_load_native = false;  // said by the game's own load nodes (patch 0024), not the old signs
   bool save_load_retry = false;   // Game Over's Try Again (row 159: the host sends no BOSS_ALIVE for it)
+  // Row 360: the host's own load of a save behind the group mid-session: the group's progress goes back into the
+  // host's game and no FLAG_RESET goes out, so session-wide state is kept as for Try Again.
+  bool save_load_kept = false;
 };
 
 class Session {
@@ -128,8 +131,8 @@ class Session {
   void note_save_load_start() {
     if (watcher_) watcher_->note_save_load_start();
   }
-  void note_save_loaded(bool retry = false) {
-    if (watcher_) watcher_->note_save_loaded(retry);
+  void note_save_loaded(bool retry = false, std::optional<bool> same_play = std::nullopt) {
+    if (watcher_) watcher_->note_save_loaded(retry, same_play);
   }
 
   // Emulator thread, once per emulated frame. `reading` is this frame's
