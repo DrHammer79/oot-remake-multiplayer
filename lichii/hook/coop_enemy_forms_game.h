@@ -30,7 +30,7 @@ namespace CoopEnemyFormsGame {
 // ExecuteBSAInvokeActionVerbWithArgs, so it names the node our moves are asked with; each of its own asks is answered
 // as taken and never runs. (Not EnemyBase_EventAIAndHidden, 1811304898: its only AI, AI.Global
 // EnemyCommon.Brain.EventAIAndHidden.module.ainb, asks no move at all, so no node was ever learnt and every form went
-// back to Link after Session::kMakeMs + kNodeMs, 0.12.1 rc2.) Set again every kBrainReaskMs until a node is known.
+// back to Link after Session::kMakeMs + kNodeMs, 0.13.0 rc2.) Set again every kBrainReaskMs until a node is known.
 inline constexpr std::uint32_t kDrivenBrainVerb = 860217336u;
 inline constexpr std::uint64_t kBrainReaskMs = 1000;
 

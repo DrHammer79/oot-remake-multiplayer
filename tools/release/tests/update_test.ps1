@@ -34,7 +34,7 @@ Check ((Compare-KitVersion 'v0.12.0' 'v0.11.12') -eq 1) 'v0.12.0 is newer than v
 Check ((Compare-KitVersion 'v0.11.12' 'v0.12.0') -eq -1) 'v0.11.12 is older than v0.12.0'
 Check ((Compare-KitVersion 'v0.12.0' 'v0.11.99') -eq 1) 'v0.12.0 is newer than any v0.11.x'
 Check ((Compare-KitVersion 'v0.12.0-test-1234abcd' 'v0.11.12') -eq 1) 'a v0.12.0 test kit is newer than v0.11.12'
-Check ((Compare-KitVersion 'v0.12.1' 'v0.12.0') -eq 1) 'a hotfix v0.12.1 is newer than v0.12.0'
+Check ((Compare-KitVersion 'v0.13.0' 'v0.12.0') -eq 1) 'v0.13.0 is newer than v0.12.0'
 $r0120 = Select-KitRelease @(
     [pscustomobject]@{ tag_name = 'v0.11.12'; draft = $false; html_url = 'p/v0.11.12'; assets = @(
         [pscustomobject]@{ name = 'Squadala-v0.11.12-windows.zip'; browser_download_url = 'dl/a'; size = 1 },
@@ -162,7 +162,7 @@ try {
     # Row 309: an older kit's 'pvp = off' becomes on once, when the new template has the marker; after that the
     # player's own off stays off.
     $tpl = [string[]]@('# PvP', 'pvp = on', '# Leave it as it is.', 'options_migrated = 0121')
-    $m = Merge-KitOptions ([string[]]@('# mine', 'pvp = off')) $tpl 'v0.12.1'
+    $m = Merge-KitOptions ([string[]]@('# mine', 'pvp = off')) $tpl 'v0.13.0'
     Check ($m -contains 'pvp = on' -and -not ($m -contains 'pvp = off')) 'migration 0121: an older kit''s pvp = off becomes on'
     Check (@($m | Where-Object { $_ -match '^pvp' }).Count -eq 1 -and $m -contains 'options_migrated = 0121') 'migration 0121: one pvp line, the marker added'
     $later = [string[]]@($m | ForEach-Object { if ($_ -eq 'pvp = on') { 'pvp = off' } else { $_ } })
@@ -171,11 +171,11 @@ try {
     # Row 11 (B #187): the native player the same way, once: '=0' / '=off' before the marker becomes '=1'.
     $tplN = [string[]]@('LICHII_COOP_NATIVE_PLAYER=1', 'options_migrated = 0121')
     foreach ($off in @('LICHII_COOP_NATIVE_PLAYER=0', 'LICHII_COOP_NATIVE_PLAYER = off')) {
-        $n = Merge-KitOptions ([string[]]@('# mine', $off)) $tplN 'v0.12.1'
+        $n = Merge-KitOptions ([string[]]@('# mine', $off)) $tplN 'v0.13.0'
         Check ($n -contains 'LICHII_COOP_NATIVE_PLAYER=1' -and -not ($n -contains $off)) "migration 0121: $off becomes =1"
         Check (@($n | Where-Object { $_ -match 'NATIVE_PLAYER' }).Count -eq 1) "migration 0121: one native player line ($off)"
     }
-    $n = Merge-KitOptions ([string[]]@('# mine')) $tplN 'v0.12.1'
+    $n = Merge-KitOptions ([string[]]@('# mine')) $tplN 'v0.13.0'
     Check ($n -contains 'LICHII_COOP_NATIVE_PLAYER=1') 'migration 0121: an older kit without the line gets it on'
     $n2 = Merge-KitOptions ([string[]]@('LICHII_COOP_NATIVE_PLAYER=0', 'options_migrated = 0121')) $tplN 'v0.12.2'
     Check ($n2 -contains 'LICHII_COOP_NATIVE_PLAYER=0') 'migration 0121: once only (the player''s later 0 stays 0)'

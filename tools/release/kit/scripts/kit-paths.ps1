@@ -3162,7 +3162,7 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
                 return "Puppet pack: made $(if ($cs) { 'without the Character Select characters now in mods' } else { 'with a Character Select mod that is not in mods any more' }). $script:KitPackRemake"
             }
         }
-        # A pack made with lifting (0.12.1 rc1's kit, --puppet-liftable) while the kit's command no longer asks for it: in
+        # A pack made with lifting (0.13.0 rc1's kit, --puppet-liftable) while the kit's command no longer asks for it: in
         # it the game never makes another player's young Link (puppets-missing-0121), so it is made again.
         if ($json.liftable -eq $true -and -not (@(Get-KitPackArgs '' '' '') -like '--puppet-liftable*')) {
             return "Puppet pack: made with lifting on, so other players' young Link did not show. $script:KitPackRemake"
@@ -3401,12 +3401,12 @@ function Get-KitDownloadFailText([string]$File, [string]$Why, [string]$TestUrl, 
 # game at boot in 0.11.5's test (the old pack left in mods\contents as coop-puppet.old-b26; its table won).
 # --puppet-body=auto --puppet-liftable=auto (row 317): lifting a young player, on by default; the lift needs the copy's
 # body (docs/native-puppets.md phase 3); each 'auto' makes the pack without that piece (a note), never a failed pack.
-# History (lift-create-0121, before puppet-carry-0121 brought the flag back on twins): without --puppet-carry, in 0.12.1 rc1 the carried pose (an AS root of the copy's own, Ruto's
+# History (lift-create-0121, before puppet-carry-0121 brought the flag back on twins): without --puppet-carry, in 0.13.0 rc1 the carried pose (an AS root of the copy's own, Ruto's
 # animations retargeted onto Link) came with every young copy and the game dropped each one's create (state 4): nobody
 # saw the other player. A carried copy now plays Link's own Eaten. Linux: build.sh's pack line has the same flags.
 # --enemy-forms (row 342): the enemy forms' actors (CoopForm_Stalchild), on by default (LICHII_COOP_ENEMY_FORMS=0 turns
 # the forms off in the module); a romfs without the enemy leaves that form out (a note), never a failed pack.
-# --puppet-carry (row 7, puppet-carry-0121): a carried young player plays Ruto's carried pose. In 0.12.1 rc1 it came
+# --puppet-carry (row 7, puppet-carry-0121): a carried young player plays Ruto's carried pose. In 0.13.0 rc1 it came
 # with every young copy and the game dropped each one's create (state 4): the retargeted clips had no skeleton
 # (Model/<project>.Skeleton.bfres, now made from Ruto's model). It is now on a twin of its own (<copy>_Carry); the hook
 # goes back to the plain copy (Link's own Eaten) for the session if the game drops a twin. Linux: build.sh's pack line

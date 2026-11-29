@@ -1,4 +1,4 @@
-"""Fake-game reactions for test_downed_move.py (0.12.1 downed-move, its owner's file). They prove the test's logic, not
+"""Fake-game reactions for test_downed_move.py (0.13.0 downed-move, its owner's file). They prove the test's logic, not
 the game: each line said is the module's own text (file:line in test_downed_move.py's patterns). The down, the hits,
 the revive and the stick movement are fakes/dbno_crawl.py's (this file runs after it, file-name order); this one adds
 the patch 0046 hello line, the room answer / lying ground-move lines and a camera `view` once that row is running.

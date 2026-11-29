@@ -1286,7 +1286,7 @@ TEST_CASE("dbno body: issue 337, a child's Crawl is asked only when the game its
     std::uint64_t t = 4000;
     SetDoAction(g, addr::kDoActionCrawl);  // (an offer changes nothing now)
     for (int i = 0; i < 3 * Crawl::kCrawlStartReads; ++i) {
-        // 0.12.1 downed-move: the game's ground move runs (he slides lying, the pad's slow stick); v0.12.0
+        // 0.13.0 downed-move: the game's ground move runs (he slides lying, the pad's slow stick); v0.12.0
         // skipped it too and he lay still. Its other verbs stay skipped.
         CHECK_FALSE(c.Skip(kBsa, Req(verb::kWait), false));
         CHECK(c.Skip(kBsa, Req(134), false));
@@ -1382,7 +1382,7 @@ TEST_CASE("dbno body: issue 337 part 2, the crawl's own get-up plays to its end,
     CHECK(plays[0].rate == 1.0f);
     CHECK(c.LaidDown());
     CHECK(c.Totals().crawl_ended == 1);
-    // 0.12.1 downed-move: the laid-down child's Wait is the game's ground move now (v0.12.0 skipped it: he lay still).
+    // 0.13.0 downed-move: the laid-down child's Wait is the game's ground move now (v0.12.0 skipped it: he lay still).
     const auto moves = c.Totals().ground_moves;
     CHECK_FALSE(c.Skip(kBsa, Req(verb::kWait), false));
     CHECK(c.Totals().ground_moves == moves + 1);
@@ -1410,7 +1410,7 @@ TEST_CASE("dbno body: issue 337 part 2, a taken Crawl that never crawls kMaxFals
     CHECK(c.Totals().crawl_ended == 0);
     CHECK(c.Totals().lie_downs == 1);
     CHECK(ReadSlot0(g, kActor)->name == "Crouch");
-    CHECK_FALSE(c.Skip(kBsa, Req(verb::kWalk), false));  // 0.12.1 downed-move: he moves lying
+    CHECK_FALSE(c.Skip(kBsa, Req(verb::kWalk), false));  // 0.13.0 downed-move: he moves lying
     CHECK(c.Skip(kBsa, Req(134), false));
     // Root fix (patch 0049): laid down in kChildLyingPose, the game's Walk's own plays never replace it on slot 0.
     RunFrame(c, g, t += 16);
@@ -1423,7 +1423,7 @@ TEST_CASE("dbno body: issue 337 part 2, a taken Crawl that never crawls kMaxFals
     SetAnchor(std::nullopt);
 }
 
-TEST_CASE("dbno body (0.12.1 downed-move): the game's crawl asks for room to stand up: no room for our downed child only") {
+TEST_CASE("dbno body (0.13.0 downed-move): the game's crawl asks for room to stand up: no room for our downed child only") {
     // v0.12.0: in open ground the crawl's state 4 found room to stand at once (main+0x301ac50), got him up, and he
     // was laid down still. NoRoom answers that check (patch 0046's wrap) so the game's crawl lasts the down.
     Guest g;
@@ -1467,7 +1467,7 @@ TEST_CASE("dbno body (0.12.1 downed-move): the game's crawl asks for room to sta
     SetAnchor(std::nullopt);
 }
 
-TEST_CASE("dbno body (0.12.1 downed-move): a downed adult held lying moves with the game's ground move, and is never kept crawling") {
+TEST_CASE("dbno body (0.13.0 downed-move): a downed adult held lying moves with the game's ground move, and is never kept crawling") {
     Guest g;
     MakeAs(g, "Wait", 1.0f);
     Crawl c;
@@ -1504,7 +1504,7 @@ TEST_CASE("dbno body (0.12.1 downed-move): a downed adult held lying moves with 
     CHECK_FALSE(c.GameCrawl());     // the pad's slow stick
 }
 
-TEST_CASE("dbno body (0.12.1 downed-move root fix): a Link held in a lying pose: the game's own slot-0 plays are skipped (patch 0049)") {
+TEST_CASE("dbno body (0.13.0 downed-move root fix): a Link held in a lying pose: the game's own slot-0 plays are skipped (patch 0049)") {
     // run-182cd53b: with Walk / Wait let through, the game played 'Wait' on slot 0 every frame and StepPose played the
     // pose again after it (3385x): the game's Wait won on screen, B stood and flickered. SkipPlay answers the game's
     // play request (main+0x2022a0) "played" for our held Link, so the pose is never replaced.
@@ -1539,7 +1539,7 @@ TEST_CASE("dbno body (0.12.1 downed-move root fix): a Link held in a lying pose:
         lines += n.find("' on slot 0 skipped (the lying pose is held") != std::string::npos ? 1 : 0;
     }
     CHECK(lines == 1);  // the probe line, once a hold
-    // The pose stays in slot 0: no play again (v0.12.1 before the fix: one every frame the game played its Wait).
+    // The pose stays in slot 0: no play again (v0.13.0 before the fix: one every frame the game played its Wait).
     SetAs(g, "DamageLStand", 0.0f);
     CHECK(Plays(RunFrame(c, g, 1200)).empty());
     CHECK(c.HeldActor() == kActor);

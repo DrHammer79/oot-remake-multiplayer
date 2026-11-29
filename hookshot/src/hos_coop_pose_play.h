@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
-   The game's AS play request, on Hookshot (oot-remake-multiplayer, docs/play-online.md "Down but not out", the 0.12.1
+   The game's AS play request, on Hookshot (oot-remake-multiplayer, docs/play-online.md "Down but not out", the 0.13.0
    downed-move root fix).
 
    One wrapped game function more in the one wrap table (patch 0005's nx2/coop_world_wraps.py WRAPS; the id is in the

@@ -3457,7 +3457,7 @@ TEST_CASE("pause tab (row 339b, 2b): the Host and Join views show the status car
     // Not in a session: the Host view's card has the host's settings (room name, the public list), the Join view's
     // the join settings (the relay a room name joins through, auto-rejoin); both the release last.
     SessionView idle;
-    idle.version = "Squadala! v0.12.1";
+    idle.version = "Squadala! v0.13.0";
     idle.room_name = "kokiri";
     const std::vector<ListLine> h = DetailLines(View::kHost, idle);
     REQUIRE(h.size() == static_cast<std::size_t>(kListRows));

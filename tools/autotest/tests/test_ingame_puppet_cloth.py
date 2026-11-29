@@ -118,7 +118,7 @@ class PuppetCloth(unittest.TestCase):
 
     def test_kit_pack_makes_young_puppets(self):
         """puppets-missing-0121: with --puppet-body / --puppet-liftable (row 317's lift) the game dropped every young Link
-        puppet's create (state 4): nobody saw the other player in 0.12.1 rc1. The kit's three pack commands (kit-paths.ps1
+        puppet's create (state 4): nobody saw the other player in 0.13.0 rc1. The kit's three pack commands (kit-paths.ps1
         Get-KitPackArgs, the Linux kit's build.sh, lanes.PACK_TOOL_ARGS) are the same. Row 7 (puppet-carry-0121): they ask
         for the carried pose (--puppet-carry), which now goes on twins of their own (<copy>_Carry), never on the copy."""
         import importlib.util
