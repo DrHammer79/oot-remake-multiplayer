@@ -772,6 +772,28 @@ bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t
            now_ms >= seen_ms && now_ms - seen_ms < kMenuUpMs;
 }
 
+bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t open_ms, std::uint64_t seen_ms,
+                    std::uint64_t now_ms, std::uint64_t seen_present, std::uint64_t now_present) {
+    if (!hide || !up || sliding) return false;
+    if (!native) return true;
+    return open_ms != 0 && now_ms >= open_ms && now_ms - open_ms >= kMapUnderAfterMs && seen_ms != 0 &&
+           now_ms >= seen_ms && !CoopFresh::Stale(now_ms - seen_ms, kMenuUpMs, seen_present, now_present);
+}
+
+bool CoopMenuNewOpening(bool known, bool same, std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t seen_present,
+                        std::uint64_t now_present) {
+    if (!known || !same || seen_ms == 0 || now_ms < seen_ms) return true;   // (a clock that went back: a gap)
+    return CoopFresh::Stale(now_ms - seen_ms, kCoopMenuGapMs, seen_present, now_present);
+}
+
+bool CoopMenuGivenUp(std::uint64_t ours_ms, std::uint64_t ours_present, std::uint64_t seen_ms, std::uint64_t seen_present,
+                     std::uint64_t now_ms, std::uint64_t now_present) {
+    if (ours_ms == 0 || now_ms < ours_ms || now_ms - ours_ms < kCoopMenuWaitMs) return false;
+    if (now_present < ours_present || now_present - ours_present < kCoopMenuWaitPresents) return false;
+    if (seen_ms == 0 || now_ms < seen_ms) return true;
+    return CoopFresh::Stale(now_ms - seen_ms, kCoopMenuWaitMs, seen_present, now_present);
+}
+
 MapPaneBack MapPaneOnLookAgain(std::uint64_t was_pane, std::uint64_t pane, bool hidden, bool was_shown, bool sliding) {
     MapPaneBack b;
     if (pane == 0 || pane != was_pane) return b;
