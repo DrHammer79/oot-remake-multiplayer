@@ -44,18 +44,36 @@ void Table::Note(std::string text) {
     }
 }
 
-void Table::Restart(Entry& e) {
+void Table::Restart(Entry& e, Role next) {
     // The owner's shots not made yet are of the old count: dropped. What we prepared for it and never shot is put
-    // back by the game's own sleep (a shot bullet ends in its own game).
+    // back by the game's own sleep (a shot bullet ends in its own game), except a record our own AI's Prepare node
+    // holds when the part is ours from now on: that node waits for it and goes on to shoot it (header).
     std::erase_if(e.queue, [](const Todo& t) { return !t.put_back; });
-    for (const auto& [record, local] : e.held) {
+    const auto put_back = [&e](std::uint32_t key, std::int32_t local) {
         Todo t;
         t.shot.kind = Kind::sleep;
-        t.shot.key = record.first;
+        t.shot.key = key;
         t.put_back = true;
         t.local = local;
         e.queue.push_back(t);
+    };
+    std::set<RecordKey> kept;
+    for (const auto& [record, local] : e.held) {
+        if (next == Role::owner && e.given.contains(local)) {
+            kept.insert({record.first, local});
+            ++counts_.kept_given;
+            continue;
+        }
+        put_back(record.first, local);
     }
+    if (next == Role::copy) {
+        // Ours until now: our own AI's open records go back (the new owner's shots are made in their place).
+        for (const auto& [key, local] : e.own_open) {
+            put_back(key, local);
+            ++counts_.own_put_back;
+        }
+    }
+    e.own_open = std::move(kept);
     e.held.clear();
     e.given.clear();
     e.shot_for_owner.clear();
@@ -78,7 +96,14 @@ void Table::Publish(std::span<const Member> members) {
             Note(m.name + ": shots: " +
                  (m.role == Role::owner ? std::string("ours now: our own AI's shots run and are sent")
                                         : "player " + std::to_string(m.owner) + "'s now: its shots come"));
-            Restart(e);
+            const std::uint64_t kept_before = counts_.kept_given;
+            const std::uint64_t own_before = counts_.own_put_back;
+            Restart(e, m.role);
+            if (counts_.kept_given != kept_before || counts_.own_put_back != own_before) {
+                Note(m.name + ": shots: " + std::to_string(counts_.kept_given - kept_before) +
+                     " record(s) our own AI holds kept for it, " + std::to_string(counts_.own_put_back - own_before) +
+                     " of our own AI's open records put back");
+            }
             e.mine = {};
             e.mine_at.clear();
         }
@@ -232,6 +257,15 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
     }
     Entry& e = it->second;
     const std::int32_t index = seen.kind == Kind::prepare ? static_cast<std::int32_t>(x0) : seen.asked;
+    // Our own AI's open records (put back if the part is handed to another player before it shoots them).
+    if (seen.kind == Kind::prepare) {
+        e.own_open.insert({seen.key, index});
+    } else if (index >= 0) {
+        e.own_open.erase({seen.key, index});
+    } else if (const auto open = e.own_open.lower_bound({seen.key, 0});
+               open != e.own_open.end() && open->first == seen.key) {
+        e.own_open.erase(open);  // "the first prepared one" of that key
+    }
     Add(e.mine, seen.kind, seen.key, seen.asked, index, seen.tail.data(),
         seen.kind == Kind::prepare ? kPrepareTailSize : seen.kind == Kind::shoot ? kShootTailSize : 0);
     e.mine_at.push_back(now_ms);
@@ -272,7 +306,7 @@ void Table::Receive(std::uint64_t actor, const Shots& shots) {
     Planned plan = Plan(shots, e.planned, e.started);
     if (plan.restarted && was_started) {
         ++counts_.restarts;
-        Restart(e);
+        Restart(e, Role::copy);
     }
     if (!was_started) {
         Note(e.member.name + ": shots: the owner's list came: our own AI's shots are answered, the owner's made");
