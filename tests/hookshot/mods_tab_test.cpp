@@ -452,6 +452,31 @@ TEST_CASE("mods tab: HelpPages puts the note before the description and every pa
     for (const auto& p : zh) CHECK(FitsHelpBox(p));
 }
 
+TEST_CASE("mods tab: a help page ends where a sentence does (rc4: the list's help ended '... needs a restart of the')") {
+    // tabs-card-0121: the Mods list shows the About text's first page alone; it ended mid-sentence at a word
+    const std::string description =
+        "Shuffles chests, dungeon items and rewards (OOTRR). In co-op everyone plays the host's seed and every pickup is shared. A new seed needs a restart of the game, never a game build.";
+    const auto pages = CoopModsTab::HelpPages(description);
+    REQUIRE(pages.size() == 2);
+    CHECK(pages[0] == "Shuffles chests, dungeon items and rewards (OOTRR). In co-op everyone plays the host's seed and every pickup is shared.");
+    CHECK(pages[1] == "A new seed needs a restart of the game, never a game build.");
+    for (const auto& p : pages) CHECK(FitsHelpBox(p));
+    // a stop inside a word ("1.1.1") is no sentence's end; one in the first half is not taken (a word break then)
+    for (const auto& p : CoopModsTab::HelpPages(
+             "Only for other game files (1.1.1, with Pack, Banc, Event and System) that you keep somewhere else on this PC, "
+             "beside the ones the kit brings for every player who joins.")) {
+        CHECK(FitsHelpBox(p));
+        const bool split = p.find("1.1") != std::string::npos && p.find("1.1.1") == std::string::npos;
+        CHECK_FALSE(split);
+    }
+    // Chinese: a page ends after 。 when one is in its second half
+    const auto zh = CoopModsTab::HelpPages(
+        "打乱宝箱、迷宫道具和奖励（OOTRR）。联机时所有人玩房主的种子，拾取共享。换种子只需重启游戏，不用重新构建。再加一句话让它变得更长一些，再长一些，再长一些，再长一些。");
+    REQUIRE(zh.size() >= 2);
+    const std::string stop = "。";
+    CHECK_MESSAGE(zh[0].compare(zh[0].size() - stop.size(), stop.size(), stop) == 0, zh[0] << " / " << zh[1]);
+}
+
 TEST_CASE("mods tab: a mod's title, settings and text are its author's own words, never looked up in the translation table") {
     Mods m;
     Tab tab({m.loader.get(), nullptr, nullptr});
