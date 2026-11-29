@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_map_refresh.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace CoopMapRefresh {
@@ -24,9 +25,12 @@ void Refresher::WantNow(std::uint64_t now_ms) {
     due_ms_ = now_ms + kDelayMs;  // and once more after the setter's usual delay
 }
 
-void Refresher::SetInPlay(bool in_play) {
+void Refresher::SetInPlay(bool in_play, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
-    if (in_play_ && !in_play) {  // (a load, the title, a reload: the game reads its copy in again; a new window)
+    if (in_play_ && !in_play) off_ms_ = now_ms;
+    // (back in play after a load, the title, a reload: the game read its copy in again; a new window. A short gap
+    // in Link's reading is not one: a gap resetting the count would let a loop blink forever)
+    if (!in_play_ && in_play && (now_ms == 0 || off_ms_ == 0 || now_ms < off_ms_ || now_ms - off_ms_ >= kLoadMs)) {
         window_asks_ = 0;
         given_.clear();
         capped_ = capped_said_ = false;
@@ -44,9 +48,10 @@ bool Refresher::Due(std::uint64_t now_ms) {
         if (!capped_said_) capped_ = capped_said_ = true;
         return false;
     }
-    if (last_ask_ms_ != 0 && now_ms >= last_ask_ms_ && now_ms - last_ask_ms_ < kMinGapMs) {
-        now_ = false;
-        due_ms_ = last_ask_ms_ + kMinGapMs;  // (one ask, a little later)
+    // (the gap holds timed asks only: a put-back's WantNow is asked on this Due, in the same game frame as its
+    // setter, row 140; it still counts toward kMaxPerWindow. A held one is never pulled earlier)
+    if (!now_ && last_ask_ms_ != 0 && now_ms >= last_ask_ms_ && now_ms - last_ask_ms_ < kMinGapMs) {
+        due_ms_ = std::max(due_ms_, last_ask_ms_ + kMinGapMs);
         return false;
     }
     if (now_) {
