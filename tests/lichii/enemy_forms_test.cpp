@@ -2,12 +2,14 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <ostream>
 #include <set>
 #include <string>
 
 #include "coop_enemy_forms.h"
+#include "coop_puppet.h"
 
 using namespace CoopEnemyForms;
 
@@ -521,33 +523,79 @@ TEST_CASE("enemy forms: a hit on the form takes Link's hearts, the form's life i
 
 TEST_CASE("enemy forms: Link's body hidden by the game's model-visible bit, only our bits set again") {
     BodyHide b;
-    const std::uint32_t shown = 0x1234 | BodyHide::kModelVisibleBit | BodyHide::kShownBit;
-    auto w = b.Hide(shown);
-    REQUIRE(w);
-    CHECK(*w == 0x1234u);  // both bits off, every other bit as it was
+    b.Hidden(0x1234 | BodyHide::kModelVisibleBit | BodyHide::kShownBit);  // both were on: both ours
     CHECK(b.Ours() == BodyHide::kBits);
-    CHECK_FALSE(b.Hide(0x1234));  // already hidden: no write
-    w = b.Hide(0x1234 | BodyHide::kModelVisibleBit);  // the game showed him again: hidden again
-    REQUIRE(w);
-    CHECK(*w == 0x1234u);
-    w = b.Show(0x5678);  // leaving: our bits back, the word as it is now
-    REQUIRE(w);
-    CHECK(*w == (0x5678u | BodyHide::kBits));
-    CHECK(b.Ours() == 0u);
-    CHECK_FALSE(b.Show(0x5678));  // nothing of ours left
+    b.Hidden(0x1234);  // already off (our clear): nothing new
+    CHECK(b.Ours() == BodyHide::kBits);
+    CHECK(b.Back() == BodyHide::kBits);  // leaving: both set again
+    CHECK(b.Back() == 0u);               // nothing of ours left
 
     // The game had the model hidden itself (an event): only the shown bit is ours, the model bit stays off.
     BodyHide e;
-    w = e.Hide(0x10 | BodyHide::kShownBit);
-    REQUIRE(w);
-    CHECK(*w == 0x10u);
-    CHECK(e.Ours() == BodyHide::kShownBit);
-    w = e.Show(0x10);
-    REQUIRE(w);
-    CHECK(*w == (0x10u | BodyHide::kShownBit));
+    e.Hidden(0x10 | BodyHide::kShownBit);
+    CHECK(e.Back() == BodyHide::kShownBit);
 
-    // Solo, no form: nothing hidden, nothing written.
+    // Solo, no form: never hidden, nothing set on leave.
     BodyHide n;
-    CHECK_FALSE(n.Show(shown));
-    CHECK_FALSE(n.Hide(0x1234));
+    CHECK(n.Back() == 0u);
+}
+
+namespace {
+// Guest::Fetch32's default (fakes): one step, old word out, a word with nothing to change not written.
+struct WordGuest final : CoopPuppet::Guest {
+    std::uint32_t word = 0;
+    int writes = 0;
+    bool Read(std::uint64_t, void* out, std::size_t n) override {
+        std::memcpy(out, &word, n);
+        return true;
+    }
+    bool Write(std::uint64_t, const void* in, std::size_t n) override {
+        std::memcpy(&word, in, n);
+        ++writes;
+        return true;
+    }
+};
+}  // namespace
+
+TEST_CASE("enemy forms: Guest::Fetch32 sets and clears in one step") {
+    WordGuest g;
+    g.word = 0x00810001;
+    std::uint32_t before = 0;
+    REQUIRE(g.Fetch32(0x4ac, 0, BodyHide::kBits, &before));
+    CHECK(before == 0x00810001u);
+    CHECK(g.word == 0x1u);
+    REQUIRE(g.Fetch32(0x4ac, 0, BodyHide::kBits, &before));
+    CHECK(g.writes == 1);  // nothing to change: not written
+    REQUIRE(g.Fetch32(0x4ac, BodyHide::kModelVisibleBit, 0, nullptr));
+    CHECK(g.word == (0x1u | BodyHide::kModelVisibleBit));
+}
+
+TEST_CASE("enemy forms: Link's bodies off by the game's layer-mask setter, kept masks given back") {
+    using B = BodyOff::Body;
+    BodyOff o;
+    // Two bodies with layers on, one already at 0 (not ours), one with a pending change (not read: skipped).
+    auto calls = o.Off({B{0x100, 0x3f, true}, B{0x200, 0x5, true}, B{0x300, 0, true}, B{0x400, 0x7, false}});
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0] == BodyOff::Set{0x100, 0});
+    CHECK(calls[1] == BodyOff::Set{0x200, 0});
+    CHECK(o.Kept() == 2);
+    // Next frame: all at 0 now: no call. The pending one settles with its layers: kept and set to 0.
+    calls = o.Off({B{0x100, 0, true}, B{0x200, 0, true}, B{0x300, 0, true}, B{0x400, 0x7, true}});
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0] == BodyOff::Set{0x400, 0});
+    // The game turns 0x200 on again with a newer mask: set to 0 again, the newer one is given back.
+    calls = o.Off({B{0x100, 0, true}, B{0x200, 0x9, true}, B{0x400, 0, true}});
+    REQUIRE(calls.size() == 1);
+    CHECK(o.Kept() == 3);
+    // Leaving: 0x100 still Link's at 0: back to 0x3f; 0x200 the game set itself (0x2): left as it is; 0x400 no longer
+    // listed (gone): no call on it.
+    calls = o.Back({B{0x100, 0, true}, B{0x200, 0x2, true}, B{0x300, 0, true}});
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0] == BodyOff::Set{0x100, 0x3f});
+    CHECK(o.Kept() == 0);
+    CHECK(o.Back({B{0x100, 0, true}}).empty());  // nothing kept: nothing given back
+
+    // Solo, no form: Off never runs; Back gives nothing.
+    BodyOff n;
+    CHECK(n.Back({B{0x100, 0x3f, true}}).empty());
 }
