@@ -1964,11 +1964,10 @@ class FullBuildTest(unittest.TestCase):
         item, model, tex = self.add_hylian_shield()
         mod = os.path.join(self.dir, "mod")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_slots=2)
+        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_copies=4)
         d = zs.Dicts.from_romfs(self.romfs)
         out = os.path.join(mod, "romfs")
         self.assertIsNotNone(m["look_items"], said)
-        self.assertEqual(m["look_items"]["slots"], 2)
         self.assertEqual(m["look_items"]["actors"], [item])
         self.assertTrue(any("Weapon_Shield_Mirror" in line for line in said))   # not in this romfs: said
         rows = {r["__RowId"]: r for r in byml.loads(d.decompress(build.read(
@@ -2000,7 +1999,7 @@ class FullBuildTest(unittest.TestCase):
             for f in (f"Pack/Actor/{actor}.pack", f"Actor/{actor}.engine__actor__ActorParam.bgyml",
                       f"Model/{actor}.{item}.bfres", f"Tex/{name}.bntx"):
                 self.assertGreater(t.get(f) or 0, 0, f)
-        self.assertEqual(m["look_items"]["copies"], 4)   # two per slot
+        self.assertEqual(m["look_items"]["copies"], 4)   # the pool asked for
         # (row 198) and one more, the neutral copy: the game's colours, marked with its number, never painted
         self.assertEqual(m["look_items"]["neutral"], 5)
         name = look_items.tex_name("Mt_Weapon_Shield_Hylian_Alb", 5)
@@ -2015,7 +2014,7 @@ class FullBuildTest(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(out, f"Pack/Actor/{item}.pack.zs")))
         self.assertFalse(os.path.exists(os.path.join(out, "Tex/Mt_Weapon_Shield_Hylian_Alb.bntx.zs")))
         # None asked for: none made.
-        m = build.build(self.romfs, os.path.join(self.dir, "mod0"), log=lambda *_: None, tunics=("red",), look_slots=0)
+        m = build.build(self.romfs, os.path.join(self.dir, "mod0"), log=lambda *_: None, tunics=("red",), look_copies=0)
         self.assertIsNone(m["look_items"])
 
     def test_blade_copies(self):
@@ -2059,7 +2058,7 @@ class FullBuildTest(unittest.TestCase):
                    plain.compress(byml.dumps([{"__RowId": r["__RowId"]} for r in ai])))
         mod = os.path.join(self.dir, "modb")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, tunics=(), look_slots=0, blade_copies=3)
+        m = build.build(self.romfs, mod, log=said.append, tunics=(), look_copies=0, blade_copies=3)
         out = os.path.join(mod, "romfs")
         self.assertIsNone(m["look_items"])
         self.assertEqual(m["blade_items"]["copies"], 3, said)
@@ -2179,7 +2178,7 @@ class FullBuildTest(unittest.TestCase):
         item, _, _ = self.add_hylian_shield(anim_entry=5344)
         mod = os.path.join(self.dir, "mod")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_slots=2)
+        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_copies=4)
         self.assertIsNotNone(m["look_items"], said)
         d = zs.Dicts.from_romfs(self.romfs)
         out = os.path.join(mod, "romfs")
@@ -2208,7 +2207,7 @@ class FullBuildTest(unittest.TestCase):
         item, model, _ = self.add_hylian_shield(anim_entry=5344)
         mod = os.path.join(self.dir, "mod")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_slots=2)
+        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_copies=4)
         self.assertEqual(m["look_items"]["actors"], [item], said)
         d = zs.Dicts.from_romfs(self.romfs)
         out = os.path.join(mod, "romfs")
@@ -2260,7 +2259,7 @@ class FullBuildTest(unittest.TestCase):
         self.write(f"Model/{item}.{item}.bfres.zs", zstandard.ZstdCompressor().compress(b"FRES" + bytes(12)))
         said = []
         out2 = os.path.join(self.dir, "mod2")
-        m = build.build(self.romfs, out2, log=said.append, tunics=("red",), look_slots=2)
+        m = build.build(self.romfs, out2, log=said.append, tunics=("red",), look_copies=4)
         self.assertEqual((m["look_items"]["actors"], m["look_items"]["twins"]), ([item], []))
         self.assertTrue(any(item in line and "no twins" in line for line in said), said)
         self.assertTrue(os.path.exists(os.path.join(out2, "romfs", f"Pack/Actor/{item}_Look1.pack.zs")))
@@ -2292,7 +2291,7 @@ class FullBuildTest(unittest.TestCase):
                    plain.compress(byml.dumps([{"__RowId": r["__RowId"]} for r in ai])))
         mod = os.path.join(self.dir, "modd")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, tunics=(), look_slots=0, blade_copies=2)
+        m = build.build(self.romfs, mod, log=said.append, tunics=(), look_copies=0, blade_copies=2)
         out = os.path.join(mod, "romfs")
         self.assertEqual(m["blade_items"]["actors"], ["Weapon_DekuStick", "Weapon_DekuStickTwin"], said)
         rows = {r["__RowId"]: r for r in byml.loads(d.decompress(build.read(
@@ -2324,8 +2323,21 @@ class FullBuildTest(unittest.TestCase):
         self.assertEqual(look_items.copy_fmdb("Item_DekuStick", look_items.blade_tag(1)), "Ba_m_DekuStick")
         self.assertEqual(look_items.copy_fmdb("Armor_Adult_Goron", look_items.look_tag(9)), "L9_or_Adult_Goron")
         self.assertEqual(look_items.blade_tag(16), "Bp")
+        # G5 (0.13.0): the pool's 15 copies and the neutral 16th, one character each (CoopLookParts::kCopyChars).
+        self.assertEqual(look_items.COPIES, 15)
+        self.assertEqual(len(look_items.COPY_CHARS), look_items.COPIES + 1)
+        self.assertEqual(look_items.look_tag(10), "La")
+        self.assertEqual(look_items.look_tag(16), "Lg")
+        self.assertEqual(look_items.tex_name("Mt_Weapon_Shield_Hylian_Alb", 15), "Cf_Weapon_Shield_Hylian_Alb")
+        self.assertEqual(look_items.tex_name("Npc_Navi_Body_Alb", 12), "Ccn_Navi_Body_Alb")
+        names = {look_items.tex_name("Mt_Weapon_Shield_Hylian_Alb", k) for k in range(1, 17)}
+        self.assertEqual(len(names), 16)
+        self.assertEqual({len(n) for n in names}, {len("Mt_Weapon_Shield_Hylian_Alb")})   # as long
+        self.assertEqual(look_items.copy_fmdb("Armor_Adult_Goron", look_items.look_tag(13)), "Ld_or_Adult_Goron")
+        with self.assertRaises(look_items.TunicError):
+            look_items.tex_name("Mt_Weapon_Shield_Hylian_Alb", 17)
         for bad in (lambda: look_items.copy_fmdb("Abc", "L1"), lambda: look_items.copy_fmdb("Abcd", "L"),
-                    lambda: look_items.copy_fmdb("L1_x", "L1"), lambda: look_items.look_tag(10),
+                    lambda: look_items.copy_fmdb("L1_x", "L1"), lambda: look_items.look_tag(17), lambda: look_items.look_tag(0),
                     lambda: look_items.blade_tag(17)):
             with self.assertRaises(look_items.TunicError):
                 bad()
@@ -2450,7 +2462,7 @@ class FullBuildTest(unittest.TestCase):
         item, _, _ = self.add_hylian_shield(anim_entry=5344)
         mod = os.path.join(self.dir, "mod")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_slots=2)
+        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_copies=4)
         self.assertIsNotNone(m["look_items"], said)
         d = zs.Dicts.from_romfs(self.romfs)
         out = os.path.join(mod, "romfs")
@@ -2758,7 +2770,7 @@ class FullBuildTest(unittest.TestCase):
         d = zs.Dicts.from_romfs(self.romfs)
         self.assertEqual(build.guard_scenes(self.romfs, d), {"Castle": ["Npc_Guard"]})
         mod = os.path.join(self.dir, "mod_quiet")
-        m = build.build(self.romfs, mod, log=lambda *_: None, tunics=("red",), look_slots=0, perception=True)
+        m = build.build(self.romfs, mod, log=lambda *_: None, tunics=("red",), look_copies=0, perception=True)
         self.assertTrue(m["perception"])
         self.assertEqual(m["quiet_scenes"], ["Castle"])
         self.assertEqual(m["guards"], {"Castle": ["Npc_Guard"]})
@@ -2790,7 +2802,7 @@ class FullBuildTest(unittest.TestCase):
         m = build.build(self.romfs, os.path.join(self.dir, "mod_loud"), log=lambda *_: None, perception=False)
         self.assertFalse(m["perception"])
         # On by default since the lane proof (perception-on-a): the default pack is the perceived one with quiet copies.
-        d = build.build(self.romfs, os.path.join(self.dir, "mod_default"), log=lambda *_: None, look_slots=0)
+        d = build.build(self.romfs, os.path.join(self.dir, "mod_default"), log=lambda *_: None, look_copies=0)
         self.assertTrue(d["perception"])
         self.assertEqual(d["quiet_scenes"], ["Castle"])
         self.assertEqual(m["quiet_scenes"], [])
@@ -2804,13 +2816,13 @@ class FullBuildTest(unittest.TestCase):
             self.write(f"Pack/Actor/Player_{v}.pack.zs", zstandard.ZstdCompressor(dict_data=pack_dict).compress(
                 sarc.write(with_body(fake_player_pack(v)))))
         self.add_perception_and_guards()
-        m = build.build(self.romfs, os.path.join(self.dir, "mod_body"), log=lambda *_: None, look_slots=0, body=True)
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_body"), log=lambda *_: None, look_copies=0, body=True)
         self.assertTrue(m["body"])
         self.assertTrue(m["actors"])
         for a in m["actors"]:
             self.assertEqual(sorted(a["body"]), sorted(build.body_paths(a["actor"])), a["actor"])
             self.assertTrue(all(size >= build.PACK_SIZE_MARGIN for size in a["body"].values()))
-        d = build.build(self.romfs, os.path.join(self.dir, "mod_nobody"), log=lambda *_: None, look_slots=0)
+        d = build.build(self.romfs, os.path.join(self.dir, "mod_nobody"), log=lambda *_: None, look_copies=0)
         self.assertFalse(d["body"])
         self.assertFalse([a for a in d["actors"] if a["body"]])
 
@@ -2819,13 +2831,13 @@ class FullBuildTest(unittest.TestCase):
         # romfs: no PhysicsRef) makes the pack with no body and no lift on that puppet (a note), never a failed pack;
         # --puppet-body alone stays strict.
         said = []
-        m = build.build(self.romfs, os.path.join(self.dir, "mod_body_auto"), log=said.append, look_slots=0, body="auto")
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_body_auto"), log=said.append, look_copies=0, body="auto")
         self.assertFalse(m["body"])
         self.assertFalse([a for a in m["actors"] if a["body"]])
         self.assertNotIn("liftable", m)
         self.assertTrue(any("--puppet-body auto" in s and "no body and is not liftable" in s for s in said), said)
         with self.assertRaises(build.BuildError):
-            build.build(self.romfs, os.path.join(self.dir, "mod_body_strict"), log=lambda *_: None, look_slots=0,
+            build.build(self.romfs, os.path.join(self.dir, "mod_body_strict"), log=lambda *_: None, look_copies=0,
                         body=True)
 
     def test_build_pvp(self):
@@ -2836,10 +2848,10 @@ class FullBuildTest(unittest.TestCase):
             self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
         self.add_perception_and_guards()
         with self.assertRaises(build.BuildError):  # no ATTENTION_SOURCE pack
-            build.build(self.romfs, os.path.join(self.dir, "mod_nopvp_src"), log=lambda *_: None, look_slots=0,
+            build.build(self.romfs, os.path.join(self.dir, "mod_nopvp_src"), log=lambda *_: None, look_copies=0,
                         pvp=True)
         self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
-        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp"), log=lambda *_: None, look_slots=0, pvp=True)
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp"), log=lambda *_: None, look_copies=0, pvp=True)
         self.assertTrue(m["pvp"])
         names = [a["actor"] for a in m["actors"]]
         plain = [n for n in names if not n.endswith(build.PVP_SUFFIX)]
@@ -2854,7 +2866,7 @@ class FullBuildTest(unittest.TestCase):
             else:
                 self.assertNotIn("pvp", a)
                 self.assertIsNone(a["body"])  # the plain puppet has no body without --puppet-body
-        off = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_off"), log=lambda *_: None, look_slots=0)
+        off = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_off"), log=lambda *_: None, look_copies=0)
         self.assertNotIn("pvp", off)
         self.assertEqual([a["actor"] for a in off["actors"]], plain)
         on_plain = {a["actor"]: a for a in m["actors"] if a["actor"] in plain}
@@ -2868,7 +2880,7 @@ class FullBuildTest(unittest.TestCase):
         # (no attention source; a player file without the body's pieces) makes the pack with no _Pvp copy and no
         # "pvp" in the manifest (a note), never a failed pack; with every piece it is the strict pack.
         said = []
-        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto_none"), log=said.append, look_slots=0,
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto_none"), log=said.append, look_copies=0,
                         pvp="auto")
         self.assertNotIn("pvp", m)
         self.assertFalse([a for a in m["actors"] if a["actor"].endswith(build.PVP_SUFFIX)])
@@ -2878,19 +2890,19 @@ class FullBuildTest(unittest.TestCase):
         self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
         said.clear()
         # The attention source is there, the player files lack the body's pieces (this romfs: no PhysicsRef).
-        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto_nobody"), log=said.append, look_slots=0,
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto_nobody"), log=said.append, look_copies=0,
                         pvp="auto")
         self.assertNotIn("pvp", m)
         self.assertTrue(any("--puppet-pvp auto" in s and "no _Pvp copies" in s for s in said), said)
         with self.assertRaises(build.BuildError):
-            build.build(self.romfs, os.path.join(self.dir, "mod_pvp_strict"), log=lambda *_: None, look_slots=0,
+            build.build(self.romfs, os.path.join(self.dir, "mod_pvp_strict"), log=lambda *_: None, look_copies=0,
                         pvp=True)
         for v in ("Child", "Adult"):
             self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
         self.add_perception_and_guards()
-        auto = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto"), log=lambda *_: None, look_slots=0,
+        auto = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto"), log=lambda *_: None, look_copies=0,
                            pvp="auto")
-        strict = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_strict2"), log=lambda *_: None, look_slots=0,
+        strict = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_strict2"), log=lambda *_: None, look_copies=0,
                              pvp=True)
         self.assertTrue(auto["pvp"])
         self.assertEqual([a["actor"] for a in auto["actors"]], [a["actor"] for a in strict["actors"]])
@@ -2910,7 +2922,7 @@ class FullBuildTest(unittest.TestCase):
         zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
         self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
         out = os.path.join(self.dir, "mod_lift_nocarry")
-        m = build.build(self.romfs, out, log=lambda *_: None, look_slots=0, body=True, liftable=True)
+        m = build.build(self.romfs, out, log=lambda *_: None, look_copies=0, body=True, liftable=True)
         self.assertFalse(os.path.exists(os.path.join(out, "romfs", asb_carry.CARRY_AS + ".zs")))
         young = [a for a in m["actors"] if a["from"] == "Player_Child" and not a["skin"] and "no_lift_of" not in a]
         self.assertTrue(young)
@@ -2941,7 +2953,7 @@ class FullBuildTest(unittest.TestCase):
         zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
         self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
         self.write(asb_carry.RUTO_MODEL + ".zs", zstandard.ZstdCompressor().compress(fake_fres()))
-        m = build.build(self.romfs, os.path.join(self.dir, "mod_lift_pvp"), log=lambda *_: None, look_slots=0,
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_lift_pvp"), log=lambda *_: None, look_copies=0,
                         liftable=True, pvp=True, carry=True)
         self.assertTrue(m["pvp"])
         twins = [a for a in m["actors"] if a["actor"].endswith(build.PVP_SUFFIX)]
@@ -2989,7 +3001,7 @@ class FullBuildTest(unittest.TestCase):
         self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
         zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
         self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
-        args = dict(look_slots=0, body=True, liftable=True, pvp=True)
+        args = dict(look_copies=0, body=True, liftable=True, pvp=True)
         said = []
         no_ruto = build.build(self.romfs, os.path.join(self.dir, "mod_carry_none"), log=said.append, carry=True, **args)
         self.assertFalse([a for a in no_ruto["actors"] if "carry_of" in a])
@@ -3049,7 +3061,7 @@ class FullBuildTest(unittest.TestCase):
         self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
         out = os.path.join(self.dir, "mod_lift_twins")
         said = []
-        m = build.build(self.romfs, out, log=said.append, look_slots=0, body=True, liftable=True, pvp=True)
+        m = build.build(self.romfs, out, log=said.append, look_copies=0, body=True, liftable=True, pvp=True)
         by_name = {a["actor"]: a for a in m["actors"]}
         lifting = [a for a in m["actors"] if "liftable" in a]
         twins = [a for a in m["actors"] if "no_lift_of" in a]
@@ -3083,7 +3095,7 @@ class FullBuildTest(unittest.TestCase):
         self.assertFalse([a for a in twins if a["from"] != "Player_Child"])
         # No lifting: no twins (the pack as before).
         off = build.build(self.romfs, os.path.join(self.dir, "mod_lift_twins_off"), log=lambda *_: None,
-                          look_slots=0, body=True, pvp=True)
+                          look_copies=0, body=True, pvp=True)
         self.assertFalse([a for a in off["actors"] if "no_lift_of" in a or build.NOLIFT_SUFFIX in a["actor"]])
         self.assertEqual(build.nolift_name("CoopPuppet_ChildQuiet_Red"), "CoopPuppet_ChildQuiet_Red_NoLift")
 
@@ -3496,11 +3508,11 @@ class FullBuildTest(unittest.TestCase):
             f.write(plain.compress(data))
         d = zs.Dicts.from_romfs(self.romfs)
         plain_mod = os.path.join(self.dir, "mod_no_effects")
-        [off] = build.build(self.romfs, plain_mod, log=lambda _l: None, skins=[("Mod", mod_src)], look_slots=0)["skins"]
+        [off] = build.build(self.romfs, plain_mod, log=lambda _l: None, skins=[("Mod", mod_src)], look_copies=0)["skins"]
         self.assertNotIn(rel, off["files"])
         self.assertFalse(os.path.exists(os.path.join(plain_mod, "romfs", *rel.split("/"))))
         fx_mod = os.path.join(self.dir, "mod_effects")
-        [on] = build.build(self.romfs, fx_mod, log=lambda _l: None, skins=[("Mod", mod_src)], look_slots=0,
+        [on] = build.build(self.romfs, fx_mod, log=lambda _l: None, skins=[("Mod", mod_src)], look_copies=0,
                            skin_effects=True)["skins"]
         self.assertIn(rel, on["files"])
         self.assertEqual(d.decompress(build.read(os.path.join(fx_mod, "romfs", *rel.split("/")))), data)
@@ -3528,7 +3540,7 @@ class FullBuildTest(unittest.TestCase):
                 f.write(plain.compress(body + bytes(56)))
         said = []
         mod = os.path.join(self.dir, "mod_effects_kinds")
-        [entry] = build.build(self.romfs, mod, log=said.append, skins=[("Mod", mod_src)], look_slots=0,
+        [entry] = build.build(self.romfs, mod, log=said.append, skins=[("Mod", mod_src)], look_copies=0,
                               skin_effects=True)["skins"]
         for rel in (replaced, new, table):
             self.assertEqual(entry["files"].count(rel), 1, rel)
@@ -3538,7 +3550,7 @@ class FullBuildTest(unittest.TestCase):
         self.assertTrue(any(other in line and "left out" in line for line in said), said)
         # Without the switch the new effect resource still comes (a new file), the game's copies do not.
         [off] = build.build(self.romfs, os.path.join(self.dir, "mod_effects_off"), log=lambda _l: None,
-                            skins=[("Mod", mod_src)], look_slots=0)["skins"]
+                            skins=[("Mod", mod_src)], look_copies=0)["skins"]
         self.assertEqual([f for f in off["files"] if f.startswith(("Effect/", "ELink2/"))], [new])
 
     def make_recolour_sword(self, mod_src, game_model=True):
@@ -3573,7 +3585,7 @@ class FullBuildTest(unittest.TestCase):
         mod_src = self.make_model_mod()
         sword, dark, info = self.make_recolour_sword(mod_src)
         mod = os.path.join(self.dir, "mod_skin_gear")
-        m = build.build(self.romfs, mod, log=lambda _l: None, skins=[("Mod", mod_src)], look_slots=0)
+        m = build.build(self.romfs, mod, log=lambda _l: None, skins=[("Mod", mod_src)], look_copies=0)
         d = zs.Dicts.from_romfs(self.romfs)
         out = os.path.join(mod, "romfs")
         [entry] = m["skins"]
@@ -3600,13 +3612,13 @@ class FullBuildTest(unittest.TestCase):
 
         def has(path):
             return path == f"Model/{dark}.{dark}.bfres.zs" or os.path.isfile(os.path.join(self.romfs, path))
-        m = build.build(self.romfs, mod, log=said.append, skins=[("Mod", mod_src)], look_slots=0,
+        m = build.build(self.romfs, mod, log=said.append, skins=[("Mod", mod_src)], look_copies=0,
                         game_has=has, game_read=lambda path: build.read(os.path.join(self.romfs, path)))
         self.assertIn(sword, m["skins"][0]["gear"])
         # The folder alone (no reader): the model is nowhere, so the sword is left out, said in the log.
         said = []
         m = build.build(self.romfs, os.path.join(self.dir, "mod_skin_folder"), log=said.append,
-                        skins=[("Mod", mod_src)], look_slots=0)
+                        skins=[("Mod", mod_src)], look_copies=0)
         self.assertNotIn(sword, m["skins"][0]["gear"])
         self.assertTrue(any(f"{sword} left out" in line and dark in line for line in said), said)
 
@@ -3615,7 +3627,7 @@ class FullBuildTest(unittest.TestCase):
         mod_src = self.make_model_mod()
         mod = os.path.join(self.dir, "mod_skin")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, skins=[("Mod", mod_src)], look_slots=0)
+        m = build.build(self.romfs, mod, log=said.append, skins=[("Mod", mod_src)], look_copies=0)
         d = zs.Dicts.from_romfs(self.romfs)
         out = os.path.join(mod, "romfs")
         [entry] = m["skins"]
@@ -3694,7 +3706,7 @@ class FullBuildTest(unittest.TestCase):
         self.assertIsNone(m["test_skin"])
         # The same mod gives the same hash.
         m2 = build.build(self.romfs, os.path.join(self.dir, "mod_skin2"), log=lambda *_: None,
-                         skins=[("Mod", mod_src)], look_slots=0)
+                         skins=[("Mod", mod_src)], look_copies=0)
         self.assertEqual(m2["skins"][0]["sha256"], entry["sha256"])
         self.assertEqual(skin.actor_name("Adult", "Mod"), "CoopPuppet_Adult_Skin_Mod")
 
@@ -3703,7 +3715,7 @@ class FullBuildTest(unittest.TestCase):
         self.add_perception_and_guards()
         mod_src = self.make_model_mod()
         m = build.build(self.romfs, os.path.join(self.dir, "mod_skin_q"), log=lambda *_: None,
-                        skins=[("Mod", mod_src)], look_slots=0, perception=True)
+                        skins=[("Mod", mod_src)], look_copies=0, perception=True)
         actors = {a["actor"]: a for a in m["actors"]}
         self.assertTrue(actors["CoopPuppet_AdultQuiet_Skin_Mod"]["quiet"])
         self.assertEqual(actors["CoopPuppet_AdultQuiet_Skin_Mod"]["skin"], "Mod")
@@ -3713,7 +3725,7 @@ class FullBuildTest(unittest.TestCase):
         mod_src = self.make_model_mod()
         mod = os.path.join(self.dir, "mod_test_skin")
         m = build.build(self.romfs, mod, log=lambda *_: None, skins=[("Mod", mod_src)], test_skin="mod",
-                        tunics=["red"], look_slots=0)
+                        tunics=["red"], look_copies=0)
         d = zs.Dicts.from_romfs(self.romfs)
         out = os.path.join(mod, "romfs")
         self.assertEqual(m["test_skin"], "Mod")
@@ -3728,7 +3740,7 @@ class FullBuildTest(unittest.TestCase):
         self.assertNotIn("Player_Mod", comps["ModelInfoRef"])
         with self.assertRaises(build.BuildError):
             build.build(self.romfs, os.path.join(self.dir, "mod_x"), log=lambda *_: None,
-                        skins=[("Mod", mod_src)], test_skin="Other", look_slots=0)
+                        skins=[("Mod", mod_src)], test_skin="Other", look_copies=0)
 
     def test_find_characters_follows_models_and_mods_list(self):
         # C #58 (lane 051234): only the models there count (a UI-only Character Select gives no characters), and a mod
@@ -3810,7 +3822,7 @@ class FullBuildTest(unittest.TestCase):
         with open(os.path.join(cs, build.CHARACTERS_FILE), "w", encoding="utf-8") as f:
             json.dump(doc, f)
         mod = os.path.join(mods, "pack")
-        m = build.build(self.romfs, mod, log=lambda *_: None, look_slots=0,
+        m = build.build(self.romfs, mod, log=lambda *_: None, look_copies=0,
                         characters=build.find_characters(mod, log=lambda *_: None))
         self.assertTrue(m["cloth"])
         d = zs.Dicts.from_romfs(self.romfs)
@@ -3846,7 +3858,7 @@ class FullBuildTest(unittest.TestCase):
             seen.append((actor, cloth_path))
             return real(members, comps, actor, sensors, cloth_path)
         with mock.patch.object(build, "puppet_body", spy):
-            bm = build.build(self.romfs, bmod, log=lambda *_: None, look_slots=0, body=True,
+            bm = build.build(self.romfs, bmod, log=lambda *_: None, look_copies=0, body=True,
                              characters=build.find_characters(bmod, log=lambda *_: None))
         # Every body made or sized for the character names its own cloth (the sizing call too, not only add_body).
         c005 = [c for a, c in seen if a == "CoopPuppet_Adult_C005"]
@@ -3864,7 +3876,7 @@ class FullBuildTest(unittest.TestCase):
             self.assertGreaterEqual(btable.get(f), len(bfiles[f]))
             self.assertEqual(btable.get(f), bmade["body"][f])
         # --no-cloth: the pack before row 313 (no Physics of its own, nothing in the manifest).
-        m = build.build(self.romfs, os.path.join(mods, "pack2"), log=lambda *_: None, look_slots=0, cloth=False)
+        m = build.build(self.romfs, os.path.join(mods, "pack2"), log=lambda *_: None, look_copies=0, cloth=False)
         self.assertFalse(m["cloth"])
         self.assertNotIn("cloth", m["actors"][0])
 
@@ -3888,7 +3900,7 @@ class FullBuildTest(unittest.TestCase):
         self.assertEqual(found["files"], {5: ["Adult"]})
         self.assertEqual(found["numbers"], {5: 7})
         self.assertIsNone(found["colours"])
-        m = build.build(self.romfs, mod, log=lambda *_: None, tunics=["red"], look_slots=0, characters=found)
+        m = build.build(self.romfs, mod, log=lambda *_: None, tunics=["red"], look_copies=0, characters=found)
         actors = {a["actor"]: a for a in m["actors"]}
         self.assertEqual(actors["CoopPuppet_Adult_C005"]["character"], 5)
         self.assertEqual(actors["CoopPuppet_Adult_C005"]["model"], "Player_Adult_C005")
@@ -3908,7 +3920,7 @@ class FullBuildTest(unittest.TestCase):
             json.dump(doc, f)
         found = build.find_characters(mod, log=lambda *_: None)
         self.assertEqual(found["colours"], {"offset": 0x2E1A000, "head": "fd7bbfa9" * 4})
-        m = build.build(self.romfs, os.path.join(mods, "pack3"), log=lambda *_: None, look_slots=0, characters=found)
+        m = build.build(self.romfs, os.path.join(mods, "pack3"), log=lambda *_: None, look_copies=0, characters=found)
         self.assertEqual(m["characters"]["colours"], {"offset": 0x2E1A000, "head": "fd7bbfa9" * 4})
         doc["puppet_colours"]["head"] = "xyz"
         with open(os.path.join(cs, build.CHARACTERS_FILE), "w", encoding="utf-8") as f:
@@ -3928,7 +3940,7 @@ class FullBuildTest(unittest.TestCase):
         with open(os.path.join(cs, build.CHARACTERS_FILE), "w", encoding="utf-8") as f:
             json.dump(doc, f)
         self.assertIsNone(build.find_characters(mod, log=lambda *_: None))
-        m = build.build(self.romfs, os.path.join(mods, "pack2"), log=lambda *_: None, look_slots=0)
+        m = build.build(self.romfs, os.path.join(mods, "pack2"), log=lambda *_: None, look_copies=0)
         self.assertIsNone(m["characters"])
 
     def test_build_characters_keeps_the_mods_tables(self):
@@ -3972,7 +3984,7 @@ class FullBuildTest(unittest.TestCase):
         found = build.find_characters(mod, log=lambda *_: None)
         self.assertEqual(found["numbers"], {5: 7, 9: 20})
         said = []
-        m = build.build(self.romfs, mod, log=said.append, look_slots=0, characters=found)
+        m = build.build(self.romfs, mod, log=said.append, look_copies=0, characters=found)
         self.assertEqual(m["characters"]["numbers"], {"5": 7, "9": 20})
         self.assertIn("CoopPuppet_Child_C009", {a["actor"] for a in m["actors"]})
         out_ai = {r["__RowId"]: r for r in byml.loads(d.decompress(build.read(
@@ -3995,14 +4007,14 @@ class FullBuildTest(unittest.TestCase):
         os.rename(os.path.join(romfs, "System", "Resource", "ResourceSizeTable.Product.999.Test.rsizetable.zs"),
                   os.path.join(romfs, "System", "Resource", "ResourceSizeTable.Product.998.Test.rsizetable.zs"))
         mod2 = os.path.join(mods, "pack2")
-        build.build(self.romfs, mod2, log=lambda *_: None, look_slots=0, characters=build.find_characters(mod2))
+        build.build(self.romfs, mod2, log=lambda *_: None, look_copies=0, characters=build.find_characters(mod2))
         table = rstb.Rstb.loads(d.decompress(build.read(os.path.join(
             mod2, "romfs", "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
         self.assertEqual(table.get("Model/Player_Adult_C005.Player_Adult.bfres"), 320 + build.PACK_SIZE_MARGIN)
         self.assertIsNone(table.get("Layout/MadeUp.bflyt"))
         # Without the mod (--no-characters, or none installed): the game's Player rows, as before.
         mod3 = os.path.join(self.dir, "plain_pack")
-        build.build(self.romfs, mod3, log=lambda *_: None, look_slots=0)
+        build.build(self.romfs, mod3, log=lambda *_: None, look_copies=0)
         out_ai = {r["__RowId"]: r for r in byml.loads(d.decompress(build.read(
             os.path.join(mod3, "romfs", "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
         self.assertEqual(build._num(out_ai["Player_Adult"]["InstanceHeapSize"]), 10245064)
@@ -4042,7 +4054,7 @@ class FullBuildTest(unittest.TestCase):
         self.write(rs, plain.compress(t.dumps()))
         mod = os.path.join(mods, "pack")
         said = []
-        build.build(self.romfs, mod, log=said.append, look_slots=0, characters=build.find_characters(mod))
+        build.build(self.romfs, mod, log=said.append, look_copies=0, characters=build.find_characters(mod))
 
         def member(actor, path):
             raw = build.read(os.path.join(mod, "romfs", "Pack", "Actor", f"{actor}.pack.zs"))
@@ -4064,7 +4076,7 @@ class FullBuildTest(unittest.TestCase):
         # A mod without its own Player pack: the game's, as before.
         os.remove(os.path.join(romfs, "Pack", "Actor", "Player_Adult.pack.zs"))
         mod = os.path.join(mods, "pack2")
-        build.build(self.romfs, mod, log=lambda *_: None, look_slots=0, characters=build.find_characters(mod))
+        build.build(self.romfs, mod, log=lambda *_: None, look_copies=0, characters=build.find_characters(mod))
         self.assertEqual(member("CoopPuppet_Adult_C005", anim), game[anim])
         self.assertEqual(manifest_anims(), {})
 
@@ -4131,7 +4143,7 @@ class FullBuildTest(unittest.TestCase):
         t.set(anim, 5344)
         self.write(rs, plain.compress(t.dumps()))
         mod = os.path.join(mods, "pack")
-        build.build(self.romfs, mod, log=lambda *_: None, look_slots=0, characters=build.find_characters(mod))
+        build.build(self.romfs, mod, log=lambda *_: None, look_copies=0, characters=build.find_characters(mod))
 
         def member(actor, path):
             raw = build.read(os.path.join(mod, "romfs", "Pack", "Actor", f"{actor}.pack.zs"))
@@ -4204,7 +4216,7 @@ class FullBuildTest(unittest.TestCase):
         game_rows = rows(self.romfs)
         mod = os.path.join(mods, "pack")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, tunics=["red"], look_slots=0,
+        m = build.build(self.romfs, mod, log=said.append, tunics=["red"], look_copies=0,
                         characters=build.find_characters(mod, log=lambda *_: None))
         out = byml.loads(d.decompress(build.read(os.path.join(mod, "romfs", rel_list))))["BarslistTable"]
         for k, v in theirs["BarslistTable"].items():
@@ -4240,7 +4252,7 @@ class FullBuildTest(unittest.TestCase):
         # The --sound-user test switch still names one list for all, and the BarslistPack stays the mod's own.
         pack = os.path.join(mods, "pack_user")
         user = next(r["SLinkUserName"] for r in game_rows.values() if r.get("SLinkUserName"))
-        m = build.build(self.romfs, pack, log=lambda *_: None, look_slots=0, sound_user=user,
+        m = build.build(self.romfs, pack, log=lambda *_: None, look_copies=0, sound_user=user,
                         characters=build.find_characters(pack, log=lambda *_: None))
         self.assertNotIn("sound_lists", m)
         self.assertEqual(rows(os.path.join(pack, "romfs"))["CoopPuppet_Adult_C005"]["SLinkUserName"], user)
@@ -4261,14 +4273,14 @@ class FullBuildTest(unittest.TestCase):
         with open(mod_file, "wb") as f:
             f.write(plain.compress(byml.dumps(theirs)))
         pack = os.path.join(mods, "pack_novoice")
-        m = build.build(self.romfs, pack, log=lambda *_: None, look_slots=0,
+        m = build.build(self.romfs, pack, log=lambda *_: None, look_copies=0,
                         characters=build.find_characters(pack, log=lambda *_: None))
         as_before(pack, m)
         self.assertFalse(m["characters"]["barslist"]["voices"])
         # No BarslistPack in the mod.
         os.remove(mod_file)
         pack = os.path.join(mods, "pack_nolist")
-        m = build.build(self.romfs, pack, log=lambda *_: None, look_slots=0,
+        m = build.build(self.romfs, pack, log=lambda *_: None, look_copies=0,
                         characters=build.find_characters(pack, log=lambda *_: None))
         as_before(pack, m)
         self.assertNotIn("barslist", m["characters"])
@@ -4276,17 +4288,17 @@ class FullBuildTest(unittest.TestCase):
         with open(mod_file, "wb") as f:
             f.write(b"not a list")
         pack, said = os.path.join(mods, "pack_bad"), []
-        m = build.build(self.romfs, pack, log=said.append, look_slots=0,
+        m = build.build(self.romfs, pack, log=said.append, look_copies=0,
                         characters=build.find_characters(pack, log=lambda *_: None))
         as_before(pack, m)
         self.assertTrue(any("could not be read" in line and "sound list" in line for line in said), said)
         # No mod at all, and a pack without sound.
         pack = os.path.join(self.dir, "pack_nomod")
-        m = build.build(self.romfs, pack, log=lambda *_: None, look_slots=0)
+        m = build.build(self.romfs, pack, log=lambda *_: None, look_copies=0)
         as_before(pack, m)
         self.assertIsNone(m["characters"])
         pack = os.path.join(mods, "pack_silent")
-        m = build.build(self.romfs, pack, log=lambda *_: None, look_slots=0, sound=False,
+        m = build.build(self.romfs, pack, log=lambda *_: None, look_copies=0, sound=False,
                         characters=build.find_characters(pack, log=lambda *_: None))
         self.assertFalse(os.path.exists(os.path.join(pack, "romfs", rel_list)))
         self.assertNotIn("sound_lists", m)
@@ -4371,7 +4383,7 @@ class FullBuildTest(unittest.TestCase):
         def run(name, why, tag):
             pack, said = mod_with(name), []
             pack = pack + "_" + tag
-            m = build.build(self.romfs, pack, log=said.append, look_slots=0,
+            m = build.build(self.romfs, pack, log=said.append, look_copies=0,
                             characters=build.find_characters(pack, log=lambda *_: None))
             out = byml.loads(d.decompress(build.read(os.path.join(pack, "romfs", rel_list))))["BarslistTable"]
             self.assert_no_missing_voice(out, pack)
@@ -4440,7 +4452,7 @@ class FullBuildTest(unittest.TestCase):
         made["files"][f"{stream}/V0aPlAdult_Wait_01.bwav"] = b"made up stream"
         pack, said = os.path.join(mods, "pack"), []
         with mock.patch.object(voices, "build", return_value=made):
-            m = build.build(self.romfs, pack, log=said.append, look_slots=0,
+            m = build.build(self.romfs, pack, log=said.append, look_copies=0,
                             characters=build.find_characters(pack, log=lambda *_: None))
         out = byml.loads(d.decompress(build.read(os.path.join(pack, "romfs", rel_list))))["BarslistTable"]
         self.assert_no_missing_voice(out, pack)
@@ -4467,13 +4479,13 @@ class FullBuildTest(unittest.TestCase):
         for i, (sk, words) in enumerate(cases):
             said = []
             m = build.build(self.romfs, os.path.join(self.dir, f"mod_r{i}"), log=said.append,
-                            skins=[sk], look_slots=0)
+                            skins=[sk], look_copies=0)
             self.assertEqual(m["skins"], [])
             self.assertTrue(any(f"skin {sk[0]}: left out" in s and words in s for s in said), said)
         good = self.make_model_mod("twice")
         said = []
         m = build.build(self.romfs, os.path.join(self.dir, "mod_r9"), log=said.append,
-                        skins=[("Mod", good), ("mod", good)], look_slots=0)
+                        skins=[("Mod", good), ("mod", good)], look_copies=0)
         self.assertEqual([e["id"] for e in m["skins"]], ["Mod"])
         self.assertTrue(any("skin mod: left out" in s for s in said), said)
 
@@ -4488,14 +4500,14 @@ class FullBuildTest(unittest.TestCase):
             f.write(b"not a table")
         mod = os.path.join(self.dir, "mod_broken")
         said = []
-        m = build.build(self.romfs, mod, log=said.append, skins=[("Bad", bad), ("Good", good)], look_slots=0)
+        m = build.build(self.romfs, mod, log=said.append, skins=[("Bad", bad), ("Good", good)], look_copies=0)
         self.assertEqual([e["id"] for e in m["skins"]], ["Good"])
         self.assertTrue(any("skin Bad: left out" in s and "size table" in s for s in said), said)
         self.assertFalse(os.path.exists(os.path.join(mod, "romfs", "AS", "CoopSkin_Bad_Adult.root.asb.zs")))
         # --test-skin naming the skin that was left out says so (not "no --skin with that id").
         with self.assertRaisesRegex(build.BuildError, "left out"):
             build.build(self.romfs, os.path.join(self.dir, "mod_broken2"), log=lambda *_: None,
-                        skins=[("Bad", bad), ("Good", good)], test_skin="bad", look_slots=0)
+                        skins=[("Bad", bad), ("Good", good)], test_skin="bad", look_copies=0)
 
     def test_reader_has_is_exact(self):
         # "Does the game have this file": an exact name, never a glob pattern. Through the real readers the
@@ -4564,7 +4576,7 @@ class FullBuildTest(unittest.TestCase):
         a = self.make_model_mod("version_a")
         b = self.make_model_mod("version_b")
         m = build.build(self.romfs, os.path.join(self.dir, "mod_v1"), log=lambda *_: None,
-                        skins=[("A", a), ("B", b)], look_slots=0)
+                        skins=[("A", a), ("B", b)], look_copies=0)
         self.assertEqual([e["id"] for e in m["skins"]], ["A", "B"])
         self.assertIn("Model/Npc_Mod_Adult.Player_Mod_Adult.bfres.zs", m["skins"][1]["files"])
         with open(os.path.join(b, "romfs", "Model", "Npc_Mod_Adult.Player_Mod_Adult.bfres.zs"), "wb") as f:
@@ -4576,7 +4588,7 @@ class FullBuildTest(unittest.TestCase):
                 f.write(zstandard.ZstdCompressor().compress(body))
         said = []
         m = build.build(self.romfs, os.path.join(self.dir, "mod_v2"), log=said.append,
-                        skins=[("A", a), ("B", b)], look_slots=0)
+                        skins=[("A", a), ("B", b)], look_copies=0)
         # Both are built: B's model project gets a name of its own, and every name of it in B's packs follows.
         self.assertEqual([e["id"] for e in m["skins"]], ["A", "B"])
         self.assertEqual(m["skins"][1]["renamed"], {"Npc_Mod_Adult": "Npc_Mod_Adult_B"})

@@ -1353,8 +1353,17 @@ TEST_CASE("look parts: a puppet copy's textures are named per copy and painted i
     CHECK(CoopLookParts::SlotName("Mt_Weapon_Sword_Biggoron_Alb.00", 1) == "C1_Weapon_Sword_Biggoron_Alb.00");
     CHECK(CoopLookParts::SlotName("Angin_Tile_A_Alb", 1).empty());
     CHECK(CoopLookParts::SlotName(kHylian, 0).empty());
+    // G5 (0.13.0): the pool's 15 copies and the neutral 16th, one character each (look_items.COPY_CHARS).
+    CHECK(CoopLookParts::SlotName(kHylian, 9) == "C9_Weapon_Shield_Hylian_Alb");
+    CHECK(CoopLookParts::SlotName(kHylian, 10) == "Ca_Weapon_Shield_Hylian_Alb");
+    CHECK(CoopLookParts::SlotName(kHylian, 15) == "Cf_Weapon_Shield_Hylian_Alb");
+    CHECK(CoopLookParts::SlotName(kHylian, 16) == "Cg_Weapon_Shield_Hylian_Alb");
+    CHECK(CoopLookParts::SlotName("Npc_Navi_Body_Alb", 12) == "Ccn_Navi_Body_Alb");
+    CHECK(CoopLookParts::SlotName(kHylian, 17).empty());
     for (const auto& g : CoopLookParts::Gear()) {
-        CHECK(CoopLookParts::SlotName(g.name, 8).size() == std::strlen(g.name));   // as long (look_items.py)
+        for (std::size_t k = 1; k <= 16; ++k) {
+            CHECK(CoopLookParts::SlotName(g.name, k).size() == std::strlen(g.name));   // as long (look_items.py)
+        }
     }
     Look red;
     red[Part::hylian_face] = 0xFF0000u;
