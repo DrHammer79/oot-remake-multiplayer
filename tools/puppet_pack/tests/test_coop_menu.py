@@ -269,6 +269,22 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual(spanes[struct.unpack_from("<I", strip, key.record + 0x28)[0]].name, pm.GUIDE_PARENT)
         self.assertEqual(struct.unpack_from("<I", strip, key.record + 0x38)[0] & 1, 0)
         self.assertIn((pm.GUIDE_KEY, "PaGuideKey_00"), ui_pack.part_layouts(strip))
+        # row 339b: the list heading's ornament, a hidden part of the game's own list separator in the System layout;
+        # that layout's ornament (the mark its tallest pane, DECO_MARK) and no button pane (B_*: the System page's code
+        # makes buttons of its parts that have one)
+        common = dict(sarc.read_entries(pfiles[pm.COMMON_ARCHIVE]))
+        system = common[pm.SYSTEM_LAYOUT]
+        deco = next(p for p in ui_pack.read_layout(system)[0] if p.name == pm.DECO)
+        self.assertEqual(struct.unpack_from("<I", system, deco.record + 0x38)[0] & 1, 0)
+        self.assertIn((pm.DECO, pm.DECO_LAYOUT), ui_pack.part_layouts(system))
+        sep = common[pm.DECO_LAYOUT + ".buil"]
+        sizes = {p.name: struct.unpack_from("<ff", sep, p.record + 0x2c) for p in ui_pack.read_layout(sep)[0]}
+        self.assertEqual(sizes["P_DecoMark_00"], pm.DECO_MARK)
+        for n in ("P_DecoLine_01", "P_DecoLine_02"):
+            self.assertLessEqual(sizes[n][1], pm.DECO_MARK[1], n)
+        self.assertFalse([n for n in sizes if n.startswith("B_")])
+        option = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
+        self.assertIn(("Pa_Separator_00", pm.DECO_LAYOUT), ui_pack.part_layouts(option["SystemOption_00.buil"]))
         text = lambda m, label: m[3][m[2][label]].decode("utf-8").rstrip("\0")
         langs = 0
         for rel in sorted(r for r in pfiles if r.startswith("Mals/")):

@@ -2658,6 +2658,11 @@ std::uint64_t g_minus_note = 0;     // Pa_Message_00's pane (LookMinusPage, co-o
 float g_minus_note_x = 0.0f;        // its own x as the pack placed it (the page's slide added, as the rows')
 std::string g_minus_note_text;      // the note shown in it ("" none: hidden), MinusWords. g_mutex
 int g_minus_note_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+// Row 339b: the list heading's ornament (pause_menu.py's Pa_CoopDeco_00, the game's list separator under the heading
+// row), stored hidden in the pack; shown while CoopPauseTab::HeadingDecoShown (MinusWords). 0: an older pack, none.
+std::uint64_t g_minus_deco = 0;     // its pane in our page's part (LookMinusPage). g_mutex
+bool g_minus_deco_want = false;     // MinusWords' last say. g_mutex
+int g_minus_deco_vis = -1;          // shown (1) or not (0) as last set; -1 not set
 std::atomic<bool> g_map_hide{false};                    // the Map page under ours to be hidden
 std::atomic<bool> g_minus_on{false};                    // our page shown, its slide out back to the Map included
 std::uint64_t g_map_layout = 0, g_map_screen = 0;   // the Map screen its panes were looked up in
@@ -2799,6 +2804,10 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     if (found == kRows) g_minus_page = page, g_minus_part = part, g_minus_page_x = Read<float>(page + 0x6c);
     g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = -1;
     if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis = 0;   // (shown with a help: ApplyMinusPage)
+    // (row 339b: the heading's ornament, a part of the game's list separator; hidden until a heading shows)
+    g_minus_deco = PaneIn(ctx, part, "Pa_CoopDeco_00"), g_minus_deco_want = false, g_minus_deco_vis = -1;
+    if (!IsPart(g_minus_deco)) g_minus_deco = 0;
+    if (g_minus_deco != 0) SetVisible(ctx, g_minus_deco, false), g_minus_deco_vis = 0;
     // (row 339b: the empty-page message box, only in co-op's own screen's layout: the strip's is the game's own)
     g_minus_note = g_minus_native ? FindOwnPane(ctx, layout, "Pa_Message_00") : 0;
     if (!IsPart(g_minus_note)) g_minus_note = 0;
@@ -2811,10 +2820,11 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     for (const FocusFrame& q : g_minus_row_frames) frames += q.select != 0 ? 1 : 0, anims += q.anim != 0 ? 1 : 0;
     for (const FocusFrame& q : g_minus_line_frames) line_frames += q.select != 0 ? 1 : 0, line_anims += q.anim != 0 ? 1 : 0;
     LOG_INFO(Core, "coop: pause tab: the - menu's page (Pa_CoopMinus_00): {} of {} buttons, {} focus frames (W_Select_00, "
-                   "{} Select animations), {} list rows ({} frames, {} Select animations), {}, {}{}",
+                   "{} Select animations), {} list rows ({} frames, {} Select animations), {}, {}, {}{}",
              found, kRows, frames, anims, lists, line_frames, line_anims,
              g_minus_help != 0 ? "the help's caption" : "no help caption (an older pack)",
              g_minus_note != 0 ? "the empty list's message box" : "no message box (an empty list's note on its line)",
+             g_minus_deco != 0 ? "the heading's ornament" : "no heading ornament (an older pack)",
              found == kRows ? "" : " (not used)");
 }
 
@@ -2957,6 +2967,10 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
             SetVisible(ctx, l.arrows, arrows != 0), l.arrows_vis = arrows;
         }
         if (l.alpha != g_minus_line_alpha[k]) CallAlpha(ctx, l.pane, g_minus_line_alpha[k]), l.alpha = g_minus_line_alpha[k];
+    }
+    // (row 339b: the heading's ornament under it, as MinusWords said)
+    if (const int deco = g_minus_deco_want ? 1 : 0; g_minus_deco != 0 && deco != g_minus_deco_vis) {
+        SetVisible(ctx, g_minus_deco, deco != 0), g_minus_deco_vis = deco;
     }
     // (the heading's ZL and ZR icons beside it while its list has pages)
     ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_lines[0].paged && !g_minus_lines[0].name.empty(),
@@ -3167,6 +3181,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_minus_texts = texts, g_minus_rows_ms = NowMs();
     g_minus_help_text = help;
     g_minus_note_text = note;
+    g_minus_deco_want = CoopPauseTab::HeadingDecoShown(lines, !mods && view == View::kPlayers, !note.empty());
     g_page.SetMinusInView(!mods && view != View::kMain);
     g_page.SetMinusLines(pickable, raw);
     g_page.SetMinusRawBack(raw_back);
