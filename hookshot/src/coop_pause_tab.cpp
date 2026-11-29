@@ -2147,9 +2147,13 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
     std::vector<ListLine> lines(kListRows);
     // (menu-parity-0119, a lane shot: co-op that came with the game's start left the Lobby's Host and Join views with
     // one row and an empty right half: they say there why nothing starts or stops here)
-    const bool launcher_view = v.s.by_launcher && (view == View::kHost || view == View::kJoin);
+    // (row 339b, plan 2b: the Host and Join views always show the status card, as the five rows' view does: what
+    // co-op does now, its room and players when hosting, why the last Host or Join failed; their right half was
+    // empty unless co-op came with the game's start)
     if (view == View::kPlayers) return ChatHistoryLines(v);
-    if (view != View::kMain && view != View::kSession && view != View::kPassword && !launcher_view) return lines;
+    if (view != View::kMain && view != View::kSession && view != View::kPassword && view != View::kHost &&
+        view != View::kJoin)
+        return lines;
     std::size_t at = 1;
     // Row 223: the details list's pages (ZL / ZR), on the Main and Session views only: page 1 is the session's lines
     // below, page 2 the key items the game holds, "Songs  8 of 13" (a list of ours, English keys through Tr; only
@@ -2279,19 +2283,27 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
         if (v.players > 0) add("Players", std::to_string(v.players));
     } else if (!v.s.in_one && !v.s.by_launcher && !v.s.failed && v.says.empty() && v.turned_away.empty()) {
         // (the room this game hosts under, and whether the relay lists it: set here as on the title's Co-op Settings,
-        // a tester asked why it could not be set in the game)
-        if (v.room_name.empty()) {
-            add("Room name", "None");
+        // a tester asked why it could not be set in the game; row 339b: the Join view's card has the join settings
+        // instead, the Host view's the host's)
+        if (view != View::kJoin) {
+            if (v.room_name.empty()) {
+                add("Room name", "None");
+            } else {
+                add("Room name", v.room_name, true);
+            }
+            lines[at - 1].act = RowAction::kTypeRoomName;
+            add("List my room", v.s.list_room ? "On" : "Off");
+            lines[at - 1].act = RowAction::kListRoom;
         } else {
-            add("Room name", v.room_name, true);
+            // (a room name joins through the kit's relay: none set, the Type room row cannot join one)
+            add("Relay", v.relay_set ? "On" : "None");
         }
-        lines[at - 1].act = RowAction::kTypeRoomName;
-        add("List my room", v.s.list_room ? "On" : "Off");
-        lines[at - 1].act = RowAction::kListRoom;
-        add("Auto-rejoin", !v.s.auto_rejoin ? "Off" : v.s.rejoining ? "Trying..." : "On");
-        // (it looks like a setting of the game's Options, so an A on it turns it on or off, as the row of the same
-        // name: a tester pressed it there and nothing happened)
-        lines[at - 1].act = RowAction::kAutoRejoin;
+        if (view != View::kHost) {
+            add("Auto-rejoin", !v.s.auto_rejoin ? "Off" : v.s.rejoining ? "Trying..." : "On");
+            // (it looks like a setting of the game's Options, so an A on it turns it on or off, as the row of the same
+            // name: a tester pressed it there and nothing happened)
+            lines[at - 1].act = RowAction::kAutoRejoin;
+        }
     }
     // (co-op's problem or hint as lines of text on the lines left, the release on the last when it is free: the hint
     // takes it when it needs it)
