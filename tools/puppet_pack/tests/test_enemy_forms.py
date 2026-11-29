@@ -10,6 +10,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from puppet_pack import build, byml, enemy_forms, rstb  # noqa: E402
+from puppet_pack.boss_beaten import murmur3  # noqa: E402
 
 LAND = 860217336     # Enemy_Stalchild_LandBattle's brain verb (romfs SchedulerParam)
 EVENT = 1811304898   # EnemyBase_EventAIAndHidden's
@@ -79,18 +80,19 @@ def hook_kinds():
     return rows
 
 
-def fake_ainb(commands=(), nodes=()):
-    """A minimal AI file as ainb.py reads one: commands (names) and nodes (type names), the string pool last."""
+def fake_ainb(commands=(), nodes=(), verbs=()):
+    """A minimal AI file as ainb.py reads one: commands (names), nodes (type names) and `ActionVerb` immediate
+    parameters with `verbs` (0x10 each after the nodes: name, 0x0000ffff, type, value), the string pool last."""
     import struct
     strings = b""
     offsets = {}
-    for n in list(commands) + list(nodes):
+    for n in list(commands) + list(nodes) + (["ActionVerb"] if verbs else []):
         if n not in offsets:
             offsets[n] = len(strings)
             strings += n.encode() + b"\0"
     head = bytearray(0x74)
     head[0:4] = b"AIB "
-    pool = 0x74 + 0x18 * len(commands) + 0x3C * len(nodes)
+    pool = 0x74 + 0x18 * len(commands) + 0x3C * len(nodes) + 0x10 * len(verbs)
     struct.pack_into("<IIII", head, 4, 0x408, 0, len(commands), len(nodes))
     struct.pack_into("<I", head, 0x24, pool)
     body = bytearray()
@@ -102,22 +104,27 @@ def fake_ainb(commands=(), nodes=()):
         e = bytearray(0x3C)
         struct.pack_into("<I", e, 8, offsets[n])
         body += e
+    for v in verbs:
+        body += struct.pack("<IIII", offsets["ActionVerb"], 0xFFFF, 0x800000, v)
     return bytes(head + body + strings)
 
 
 CONT = "Game/BSA/ActionSeqContainer/Enemy_Stalchild_LandBattle.game__bsa__ActionSeqContainer.bgyml"
 FIGHT_AI = "AI/Enemy_Stalchild_LandBattle.actionseq.root.ainb"
 STALCHILD_MOVES = ["Walk", "Run", "BasicAttack", "Disappear", "Appear", "Wait"]
+STALCHILD_ASKS = (1, 40, 96, 112)  # its fight AI's ActionVerbs (Appear 95: the container's Simple, below)
 
 
-def checked_members(fight_nodes=("ExecuteBSAInvokeActionVerbWithArgs",), commands=STALCHILD_MOVES, fight_in_pack=True):
+def checked_members(fight_nodes=("ExecuteBSAInvokeActionVerbWithArgs",), commands=STALCHILD_MOVES, fight_in_pack=True,
+                    asks=STALCHILD_ASKS, simple_verb="Appear"):
     m = enemy_members()
     m[AI] = fake_ainb(commands=commands, nodes=("ExecuteGenericDummyAction",))
     m[CONT] = byml.dumps({"ActionSeqs": [
-        {"$type": "game__bsa__ActionSeq_Simple", "AinPath": "Work/AI/Root/Simple.actionseq.root.ain"},
+        {"$type": "game__bsa__ActionSeq_Simple", "AinPath": "Work/AI/Root/Simple.actionseq.root.ain",
+         "ActionVerb": byml.UInt(murmur3(simple_verb))},
         {"$type": "game__bsa__ActionSeq_RangeKeepMove",
          "AinPath": "Work/AI/Root/Enemy_Stalchild_LandBattle.actionseq.root.ain"}]})
-    fight = fake_ainb(nodes=("QueryBSAGetActionVerb",) + tuple(fight_nodes))
+    fight = fake_ainb(nodes=("QueryBSAGetActionVerb",) + tuple(fight_nodes), verbs=asks)
     gai = {}
     (m if fight_in_pack else gai)[FIGHT_AI] = fight
     return m, gai
@@ -167,11 +174,26 @@ class CheckFormTest(unittest.TestCase):
         with self.assertRaises(enemy_forms.FormError):
             check(m, gai)
 
+    def test_every_move_must_be_one_its_own_ai_asks(self):
+        # (review-a105-3: a move the enemy's AI never asks may need what only its AI sets up)
+        m, gai = checked_members(asks=(40, 96, 112), simple_verb="Appear")
+        with self.assertRaisesRegex(enemy_forms.FormError, "asks Walk"):
+            check(m, gai)
+        m, gai = checked_members(simple_verb="Wait")
+        with self.assertRaisesRegex(enemy_forms.FormError, "asks Appear"):
+            check(m, gai)  # Appear only asked by the Simple container's own verb
+        m, gai = checked_members(fight_in_pack=False)
+        self.assertEqual(check(m, gai), 1)  # asks read from AI.Global too
+        m, gai = checked_members()
+        self.assertEqual(enemy_forms.asked_verbs(m, gai, byml.loads(m[BSA]), build.ref_to_member, {"Appear": 95}),
+                         {1, 40, 95, 96, 112})
+
     def test_ai_global_is_the_newest_product_pack(self):
         with tempfile.TemporaryDirectory() as pack:
             self.assertEqual(enemy_forms.read_ai_global(os.path.join(pack, "none"), None), {})
             self.assertEqual(enemy_forms.read_ai_global(pack, None), {})
-            for n in ("AI.Global.Product.110.pack.zs", "AI.Global.Product.111.pack.zs", "AIScheduleParam.pack.zs"):
+            for n in ("AI.Global.Product.99.pack.zs", "AI.Global.Product.111.pack.zs", "AI.Global.Product.x.pack.zs",
+                      "AIScheduleParam.pack.zs"):
                 open(os.path.join(pack, n), "wb").close()
             seen = []
             self.assertEqual(enemy_forms.read_ai_global(pack, lambda p: seen.append(os.path.basename(p)) or {"a": b""}),
@@ -184,6 +206,8 @@ class CheckFormTest(unittest.TestCase):
         self.assertEqual(ainb.command_names(data), ["BasicAttack", "Jump:ToBehind"])
         self.assertEqual(ainb.count_nodes(data, "A"), 2)
         self.assertEqual(ainb.count_nodes(data, "C"), 0)
+        self.assertEqual(ainb.int_params(fake_ainb(nodes=["A"], verbs=(1, 112)), "ActionVerb"), [1, 112])
+        self.assertEqual(ainb.int_params(data, "ActionVerb"), [])
 
 
 class EnemyFormTest(unittest.TestCase):

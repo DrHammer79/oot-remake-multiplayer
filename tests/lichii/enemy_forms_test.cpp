@@ -66,7 +66,7 @@ TEST_CASE("enemy forms: D-pad Down held half a second toggles once a hold") {
     CHECK(t.Step(true, 6700));
 }
 
-TEST_CASE("enemy forms: the stick walks or runs toward a place ahead on the camera's ground") {
+TEST_CASE("enemy forms: the stick walks toward a place ahead on the camera's ground") {
     Driver d;
     const std::array<float, 3> at{10, 0, 20};
     Pad p;
@@ -83,7 +83,7 @@ TEST_CASE("enemy forms: the stick walks or runs toward a place ahead on the came
     p.camera_yaw = 1.5707963f;  // camera facing +X: forward is +X
     m = d.Step(p, at, 32);
     REQUIRE(m);
-    CHECK(m->verb == verb::kRun);
+    CHECK(m->verb == verb::kWalk);  // (pushed far too: no AI of the Stalchild asks Run, forms-kinds-342)
     CHECK((*m->place)[0] == doctest::Approx(10 + Driver::kStrideM));
     CHECK((*m->place)[2] == doctest::Approx(20).epsilon(1e-3));
     d.Answer(true, 32);
@@ -115,7 +115,7 @@ TEST_CASE("enemy forms: B attacks, the swing is not cut by the stick, a busy slo
     CHECK_FALSE(d.Step(p, at, 16 + Driver::kAttackMs - 1));
     m = d.Step(p, at, 16 + Driver::kAttackMs);
     REQUIRE(m);
-    CHECK(m->verb == verb::kRun);
+    CHECK(m->verb == verb::kWalk);
     d.Answer(true, 16 + Driver::kAttackMs);
     // A second swing right after the first: start over.
     Driver e;
@@ -633,10 +633,14 @@ TEST_CASE("enemy forms kinds: one row per kind, row 0 is P1's Stalchild, kForms 
     CHECK_FALSE(s.places);
     CHECK(Driver().kind().actor == "CoopForm_Stalchild");
     // Verbs (the game's enum, coop_enemy_forms_kinds.h top): each is one the enemy's own AI asks.
-    CHECK(Row("CoopForm_Moblin_Club").attack == 112);  // BasicAttack
-    CHECK(Row("CoopForm_Moblin_Club").a_verb == 73);   // Search
+    CHECK(KindOf("CoopForm_Moblin_Club") == nullptr);  // none of its AI asks Walk or Run
+    CHECK(s.run == 0);                                  // no AI of the Stalchild asks Run
     CHECK(Row("CoopForm_Moblin").attack == 116);       // RushAttack
-    CHECK(Row("CoopForm_Moblin").a_verb == 72);        // LookAround
+    CHECK(Row("CoopForm_Moblin").a_verb == 118);       // DodgeAttack
+    CHECK(Row("CoopForm_Moblin").run == 0);            // no Run asked
+    CHECK(Row("CoopForm_Stalfos").walk == verb::kRun);  // no Walk asked: the stick runs
+    CHECK(Row("CoopForm_Stalfos").run == 0);
+    CHECK(Row("CoopForm_Wolfos").run == verb::kRun);
     CHECK(Row("CoopForm_Stalfos").a_verb == 13);       // Jump
     CHECK(Row("CoopForm_Stalfos").r_verb == 9);        // BackStep
     CHECK(Row("CoopForm_Wolfos").a_verb == 13);        // Jump
@@ -693,7 +697,7 @@ TEST_CASE("enemy forms kinds: Stalfos: B attacks, A jumps, R steps back, each to
     CHECK_FALSE(d.Step(p, at, t - 1));
     m = d.Step(p, at, t);
     REQUIRE(m);
-    CHECK(m->verb == verb::kWalk);
+    CHECK(m->verb == verb::kRun);  // (the Stalfos' stick move)
 }
 
 TEST_CASE("enemy forms kinds: the last walk's way aims the next move, a busy move is asked again") {
@@ -730,12 +734,12 @@ TEST_CASE("enemy forms kinds: the last walk's way aims the next move, a busy mov
 }
 
 TEST_CASE("enemy forms kinds: a kind without an R move ignores R, the Moblin's rush aims farther") {
-    const Kind& club = Row("CoopForm_Moblin_Club");
-    Driver d(club);
+    const Kind& club = Row("CoopForm_Stalfos");  // (aims at the default reach)
+    Driver d(Row("CoopForm_Moblin"));
     const std::array<float, 3> at{0, 0, 0};
     Pad p;
     p.second = true;
-    CHECK_FALSE(d.Step(p, at, 0));  // no R move, the stick let go, already waiting
+    CHECK_FALSE(d.Step(p, at, 0));  // the Moblin has no R move; the stick let go, already waiting
     const Kind& spear = Row("CoopForm_Moblin");
     Driver e(spear);
     p = Pad{};
