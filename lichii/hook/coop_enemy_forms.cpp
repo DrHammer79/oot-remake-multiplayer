@@ -370,4 +370,22 @@ Session::Out Session::Step(const In& in, std::uint64_t now_ms) {
     return out;
 }
 
+std::optional<std::uint32_t> BodyHide::Hide(std::uint32_t flags) {
+    const std::uint32_t on = flags & kBits;
+    if (on == 0) {
+        return std::nullopt;
+    }
+    ours_ |= on;
+    return flags & ~kBits;
+}
+
+std::optional<std::uint32_t> BodyHide::Show(std::uint32_t flags) {
+    const std::uint32_t back = ours_ & ~flags;
+    ours_ = 0;
+    if (back == 0) {
+        return std::nullopt;
+    }
+    return flags | back;
+}
+
 }  // namespace CoopEnemyForms
