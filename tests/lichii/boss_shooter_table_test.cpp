@@ -428,3 +428,101 @@ TEST_CASE("twinrova-fix-222: only a copy's own shoot writes, only the shot's key
     CHECK(wrote[1] == std::pair<std::uint64_t, std::size_t>{kParams + addr::kShootIndex, 4});
     CHECK(wrote[2] == std::pair<std::uint64_t, std::size_t>{kParams + addr::kShootTail, kShootTailSize});
 }
+
+// twinrova-222 (rows 222, 286): who holds a record at a hand-over. The Prepare node (update main+0x2850170) asks again
+// only while it has no record; with one it waits for the game's ready check (main+0x2eb4460: the record awake), which
+// the sleep ends.
+TEST_CASE("twinrova-222: made ours, the record our own AI holds stays with it, the rest is put back") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);  // our record 7 for the owner's 2
+    // A second owner's prepare, made too, not given to our AI.
+    t.Receive(kBoss, List(6, {PrepareShot(5, kLightBall, 2), PrepareShot(6, kLightBall, 3)}));
+    REQUIRE(t.Step(g, false, 0, kMain, 1000));
+    REQUIRE_FALSE(t.Step(g, true, 8, kMain, 1000));  // record 8
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);  // our node holds 7
+    t.Publish(Part(Role::owner, 1));  // a stun by our Link: ours now
+    auto call = t.Step(g, false, 0, kMain, 1100);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kSleep);
+    CHECK(static_cast<std::int32_t>(call->x[2]) == 8);  // only the one nobody holds
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1100));       // and nothing more: 7 is not slept
+    CHECK(t.GetCounts().put_back == 1);
+    CHECK(t.GetCounts().kept_given == 1);
+    // Our own AI's Shoot node shoots 7: it runs and is sent as the new owner's.
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 7);
+    Seen seen;
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    t.OnDone(seen, 1, 1200);
+    const auto mine = t.OwnerShots(kBoss, 1200);
+    REQUIRE(mine);
+    REQUIRE(mine->recent.size() == 1);
+    CHECK(mine->recent[0].kind == Kind::shoot);
+    CHECK(mine->recent[0].asked == 7);
+    // Shot: handed on again, nothing of ours is left to put back.
+    t.Publish(Part(Role::copy, 3));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1300));
+    CHECK(t.GetCounts().own_put_back == 0);
+}
+
+TEST_CASE("twinrova-222: a kept record our AI never shoots goes back when the part is handed on") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);
+    t.Publish(Part(Role::owner, 1));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));  // 7 kept
+    t.Publish(Part(Role::copy, 3));                  // handed on before our AI shot it
+    const auto call = t.Step(g, false, 0, kMain, 1200);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kSleep);
+    CHECK(static_cast<std::int32_t>(call->x[2]) == 7);
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1200));
+    CHECK(t.GetCounts().own_put_back == 1);
+}
+
+TEST_CASE("twinrova-222: handed to another player, our own AI's prepared and unshot records are put back") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::owner, 1));
+    CHECK_FALSE(OwnPrepare(t, g, kLightBall, 3, 100).skip);  // record 3: shot below
+    CHECK_FALSE(OwnPrepare(t, g, kLightBall, 4, 110).skip);  // record 4: never shot
+    CHECK_FALSE(OwnPrepare(t, g, kOther, 0, 120).skip);      // record 0 of another key: slept below
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 3);
+    Seen seen;
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen).skip);
+    t.OnDone(seen, 1, 130);
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::sleep, kShooter, kOther, 0, false, &seen).skip);
+    t.OnDone(seen, 1, 140);
+    t.Publish(Part(Role::copy, 2));  // the owner is now player 2
+    auto call = t.Step(g, false, 0, kMain, 200);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kSleep);
+    CHECK(call->x[1] == kLightBall);
+    CHECK(static_cast<std::int32_t>(call->x[2]) == 4);
+    // Our put-back runs through the wrap as our caller's and is not counted as a copy's own call.
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::sleep, kShooter, kLightBall, 4, true, &seen).skip);
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 200));
+    CHECK(t.GetCounts().own_put_back == 1);
+    CHECK(t.GetCounts().copy_skipped == 0);
+}
+
+TEST_CASE("twinrova-222: a gap in the owner's list (still a copy) puts back even the record our AI was given") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);
+    t.Receive(kBoss, List(40, {PrepareShot(40, kLightBall, 5)}));  // seq 6 to 39 never came
+    const auto call = t.Step(g, false, 0, kMain, 1100);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kSleep);  // the owner's next move re-enters our node (native sync)
+    CHECK(static_cast<std::int32_t>(call->x[2]) == 7);
+    CHECK(t.GetCounts().kept_given == 0);
+}
