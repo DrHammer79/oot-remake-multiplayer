@@ -62,6 +62,11 @@ std::optional<std::uint32_t> HoodTrim(const CoopLook::Look& look);
 // HoodTrim, a texture's cap blocks (UseCap: the Goron and Zora tunics' hood
 // trims) are painted in it after its parts, from the game's own texels.
 CoopLookTunic::Texels Painted(const CoopLookTunic::Texels& gear, const CoopLook::Look& look);
+// Row 316: one Navi texture in `colour` (0xRRGGBB), whole: every end colour, each as bright against the texture's
+// average as it was (Takes::all, as the tunic's tile); a BC7 texture (the cutscene Navi's body) by the hair rule
+// (HairRecolour). Returns how many blocks changed.
+std::size_t NaviPainted(CoopLookPaint::Format f, std::span<const std::uint8_t> texels, std::span<std::uint8_t> out,
+                        std::uint32_t colour);
 
 // The metal parts (#202). The swords, the Hylian and Mirror Shields and the
 // gauntlets have a metalness texture (`Mt_..._Mtl`, BC4) beside their colour
@@ -112,7 +117,8 @@ std::vector<std::int8_t> RegionRules(const Region& region, const std::string& na
 // written; the game loads and draws the copies itself).
 //
 // A gear texture's name in copy `copy` (1 to 9); "" for a name that is not
-// a gear texture's ("Mt_..." is), or that could name another folder.
+// a gear texture's ("Mt_..." is: "C<k>_..."; row 316: Navi's "Npc_..." is: "C<k>n_...", as long), or that could
+// name another folder.
 std::string SlotName(const std::string& name, std::size_t copy);
 // The gear textures under copy `copy`'s names, painted in `look` (the game's
 // own colours when none) and marked (Mark): what that copy's pieces are drawn

@@ -1478,7 +1478,7 @@ class TunicExtraTest(unittest.TestCase):
         with open(src, encoding="utf-8") as f:
             text = f.read()
         gear = text[text.index("kGear = {"):text.index("};", text.index("kGear = {"))]
-        names = re.findall(r'\{"(Mt_[A-Za-z0-9_.]+)", Format::', gear)
+        names = re.findall(r'\{"((?:Mt|Npc)_[A-Za-z0-9_.]+)", Format::', gear)
         self.assertEqual(tuple(names) + look_metal.TEXTURES, look_live.GEAR)
 
     def test_tunic_names_match_the_module(self):
@@ -2368,6 +2368,12 @@ class FullBuildTest(unittest.TestCase):
         with self.assertRaises(look_items.TunicError):
             look_items.tex_name("Angin_Tile_A_Alb", 1)
         self.assertEqual(look_items.actor_name("Armor_Adult_Zora", 2), "Armor_Adult_Zora_Look2")
+        # Row 316: Navi's own textures (Npc_ -> C<k>n_, the module's SlotName) and the fairy's copies.
+        self.assertEqual(look_items.tex_name("Npc_Navi_Wings_Alb.00", 2), "C2n_Navi_Wings_Alb.00")
+        self.assertEqual(look_items.tex_name("Mt_Hair_Dm_Npc_Navi_Alb", 9), "C9_Hair_Dm_Npc_Navi_Alb")
+        self.assertIn("Dm_Npc_Navi", look_items.ITEMS)
+        for g in ("Npc_Navi_Body_Alb.00", "Npc_Navi_Wings_Emc.01", "Mt_Hair_Dm_Npc_Navi_Alb"):
+            self.assertIn(g, look_live.GEAR)
 
     def test_build_liftable_auto_without_ruto(self):
         # Row 317: the kit's pack asks for liftable="auto" (--puppet-liftable=auto): a romfs without Ruto's pack makes
