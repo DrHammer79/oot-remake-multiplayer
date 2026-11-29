@@ -164,7 +164,18 @@ by tails of the game's `Main_3D_0` string, and adds them to the list. The game's
 failure (a list that is not one layer, an id taken, no owner or heap, a layer not made) leaves the game's one view; the
 log says why once, and `coop-local-split.txt` beside the game says `on <views>` or `failed: <why>` for the kit's
 launcher (which then starts one window per player, as before). Unset, the wrap does nothing at all (solo untouched).
-Still to do before it is on: each extra layer's rect and camera every frame (player k's Link), and the kit's start.
+A later set-up of a Main scene gets the same layers again (none made again) while the renderer still holds them under
+their ids; otherwise that scene keeps one view and the log says so once.
+
+Each frame from then on (`CoopLocalView::Others`, from `CoopLocalGame::Game::See`; in play or not, so no extra layer
+ever draws over a whole picture): player 1's layer gets its part of a split for that many players (`Views`, which
+also takes a new whole picture when the game changes its size mid-split), and each extra layer the next part of the
+same split, its projection's ratio made again. Its camera (+0x78) sits behind its own Link (5 m back, 2.2 m up,
+looking 1.3 m above it, turning after the way that Link faces), and shows what player 1's camera shows while that
+player has no Link (not joined yet, a load, the title). A layer the renderer no longer holds under its id is never
+written. Local co-op starts by itself at the first frame in play (`CoopLocalGame::SplitStart`): player 1 the keyboard
+(and the first controller when there is one for every player), players 2 to N the next connected controllers, as
+many as there are (it waits for one). The split stays for N players however many joined.
 
 ### With no session
 
