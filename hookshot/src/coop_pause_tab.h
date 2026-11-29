@@ -770,6 +770,9 @@ struct ListLine {
     // A heading whose list scrolls through more rows than it holds (co-op's menu's "Motion  < 2 of 5 >", MenuLines):
     // it says a page without ZL / ZR keys (the cursor scrolls that list), so BottomHeading keeps it as `paged` does.
     bool counted = false;
+    // Co-op's state as the details' heading ("Connecting...", "Hosting  Online", "Turned away", "Not in a session",
+    // DetailLines): the player's only view of it, so BottomHeading keeps it, its value too (row 365 review).
+    bool state = false;
 };
 
 // Row 339b: the line of `lines` that is an empty list's note (ListLine::note) when it is the only line shown besides
@@ -781,18 +784,27 @@ int NoteLine(const std::vector<ListLine>& lines);
 // pane in the bottom place the move freed (LookMinusPage), where it shows only what the player still needs from it:
 // - the page, with the game's ZL / ZR icons beside it (`paged`: "Public games  Page 1/2", "Chat  Page 3/3",
 //   "In a session  Page 1/2"), or a list's own count (`counted`: "Motion  < 2 of 5 >");
+// - co-op's state (`state`: "Connecting...", "Hosting  Online", "Turned away", "Not in a session"), value and all;
 // - a typing field's line (`field`): its name and what is typed so far, the only place that shows them.
-// Anything else (a plain heading: "Mods", "In a session", "Not in a session", a state whose why is on the lines
-// under it) is not shown: an empty line. The line shown is never picked (its act cleared; the Refresh box, which Y
-// does, gone from it), so the cursor never jumps from the top line to the bottom one.
+// - the game browser's heading ("This network" / "Public games") with its Refresh box: a line that is picked (A or a
+//   click asks the list again, as Y does), last in the pad's order (FootOrder), so it stays seen (B #196: no loss).
+// Anything else (a plain title the page's own title already says: "Mods", a view's name) is not shown: an empty
+// line, its pane hidden. Other lines shown there are never picked (their act cleared).
 // (pause_menu.py's heading ornament, Pa_CoopDeco_00, sat between the heading and line 1: never shown since.)
 inline ListLine BottomHeading(const ListLine& head, bool field) {
-    if (head.name.empty() || (!field && !head.paged && !head.counted)) return ListLine{};
+    const bool refresh = head.act == RowAction::kBrowseRefresh;
+    if (head.name.empty() || (!field && !refresh && !head.state && !head.paged && !head.counted)) return ListLine{};
     ListLine out = head;
-    if (out.act == RowAction::kBrowseRefresh) out.value.clear();   // (Refresh: Y, its help says so)
-    out.act = RowAction::kNone;
+    if (!refresh) out.act = RowAction::kNone;
     return out;
 }
+
+// Row 365: the - page's list in the order its lines stand on screen, line 0 (the foot) after all the others: the pad's
+// Up and Down and the first line picked on entering the list follow it. FootOrder: a line's place in that order,
+// FootLine: back; FootOrderMask: a mask of lines (bit k line k) as places.
+inline int FootOrder(int line) { return line == 0 ? 31 : line - 1; }
+inline int FootLine(int place) { return place == 31 ? 0 : place + 1; }
+inline std::uint32_t FootOrderMask(std::uint32_t lines) { return (lines >> 1) | ((lines & 1u) << 31); }
 
 // Row 339b: the list's panel, the System page's own card behind its controller picture (PaSystemController_00's paper
 // window P_BG_00 through its capture C_Base_00 / P_Base_00; our page's copy of that picture sits where the list is)

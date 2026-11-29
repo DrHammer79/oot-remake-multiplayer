@@ -207,14 +207,17 @@ void Page::SetMinusLines(std::uint32_t pickable, bool raw) {
         return;
     }
     if (minus_line_ < 0 || (pickable & (1u << minus_line_)) == 0) {   // (its line gone: the nearest after, else before)
-        const int was = minus_line_;
-        minus_line_ = -1;
-        for (int k = std::max(was, 0); k < 32 && minus_line_ < 0; ++k) {
-            if ((pickable & (1u << k)) != 0) minus_line_ = k;
+        // (in the order the lines stand on screen: line 0 at the list's foot, row 365, FootOrder)
+        const std::uint32_t shown = FootOrderMask(pickable);
+        const int was = minus_line_ < 0 ? -1 : FootOrder(minus_line_);
+        int at = -1;
+        for (int k = std::max(was, 0); k < 32 && at < 0; ++k) {
+            if ((shown & (1u << k)) != 0) at = k;
         }
-        for (int k = std::min(was, 31); k >= 0 && minus_line_ < 0; --k) {
-            if ((pickable & (1u << k)) != 0) minus_line_ = k;
+        for (int k = std::min(was, 31); k >= 0 && at < 0; --k) {
+            if ((shown & (1u << k)) != 0) at = k;
         }
+        minus_line_ = at < 0 ? -1 : FootLine(at);
     }
 }
 
@@ -230,7 +233,9 @@ void Page::MinusEnterList() {
 }
 
 void Page::MinusLineStep(int dir) {
-    minus_line_ = CoopMenuNav::StepMask(minus_lines_, minus_line_, dir);   // (no wrap, as the rows)
+    // (no wrap, as the rows; in the order the lines stand on screen: line 0, the Refresh line, at the foot, row 365)
+    const int at = CoopMenuNav::StepMask(FootOrderMask(minus_lines_), minus_line_ < 0 ? -1 : FootOrder(minus_line_), dir);
+    minus_line_ = at < 0 ? -1 : FootLine(at);
 }
 
 void Page::MinusTabMoved() {
@@ -2322,6 +2327,7 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
         }
     }
     lines[0] = ListLine{FitTo(CoopI18n::Tr(header), kListNameChars), FitTo(CoopI18n::Tr(reach), kListValueChars)};
+    lines[0].state = true;   // (row 365: co-op's state, kept at the list's foot: BottomHeading)
     // The host's known problems and hints in words of ours, one line each (the Router line above says the port's
     // state): the server's message ("the router did not open the port (UPnP, PCP and NAT-PMP are off on it, or it said
     // no)") cut over three lines read as pieces of a sentence (a tester's screenshot, 2026-11-19). Other messages as
