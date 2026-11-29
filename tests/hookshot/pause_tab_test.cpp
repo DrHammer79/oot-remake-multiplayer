@@ -2588,10 +2588,14 @@ TEST_CASE("pause tab: Settings and look shows co-op's own menu's pages on the li
     CHECK(ml.top == 13 - kMenuMost);
     CHECK(ml.lines[0].name == "Customize Link  < 2 of 2 >");
 
-    // A choice cut with its arrows shows its value alone ("< By player n..." was cut on the page).
+    // A choice cut with its arrows shows its value alone ("< By player n..." was cut on the page); row 357: a menu
+    // value's budget is kMenuValueChars, so "By player number" keeps its arrows now, a value too long for them does not.
     Row look{"Link's look", "By player number", RowKind::kChoice};
     look.left = look.right = true;
-    CHECK(MenuValue(look, false) == "By player number");
+    CHECK(MenuValue(look, false) == "< By player number >");
+    Row longer{"Link's look", std::string(kMenuValueChars - 1, 'y'), RowKind::kChoice};
+    longer.left = longer.right = true;
+    CHECK(MenuValue(longer, false) == std::string(kMenuValueChars - 1, 'y'));
 
     // Row 339b (2e): a choice that goes both ways shows its value between the Options row's own arrows, not typed;
     // at an end, too wide for the space between the arrows, or typed into: the typed form as before.
@@ -2601,7 +2605,8 @@ TEST_CASE("pause tab: Settings and look shows co-op's own menu's pages on the li
         both.left = both.right = true;
         Row end{"Goron Tunic", "Red", RowKind::kChoice};
         end.right = true;
-        Row wide = look;   // ("By player number": 16, wider than kArrowValueChars)
+        Row wide{"Link's look", std::string(kArrowValueChars + 1, 'w'), RowKind::kChoice};   // (wider than kArrowValueChars)
+        wide.left = wide.right = true;
         Row fixed{"Hearts", "3", RowKind::kChoice};   // (fixed by the host: neither way)
         Row sw{"Voice", "", RowKind::kToggle};
         c.rows = {both, end, wide, fixed, sw};
@@ -2610,7 +2615,7 @@ TEST_CASE("pause tab: Settings and look shows co-op's own menu's pages on the li
         CHECK(al.lines[1].arrows);
         CHECK(al.lines[2].value == "Red >");
         CHECK_FALSE(al.lines[2].arrows);
-        CHECK(al.lines[3].value == "By player number");
+        CHECK(al.lines[3].value == std::string(kArrowValueChars + 1, 'w'));
         CHECK_FALSE(al.lines[3].arrows);
         CHECK(al.lines[4].value == "3");
         CHECK_FALSE(al.lines[4].arrows);
@@ -2630,10 +2635,10 @@ TEST_CASE("pause tab: Settings and look shows co-op's own menu's pages on the li
         TypedArrows(&l);
         CHECK(l.value == "< Red >");
         CHECK_FALSE(l.arrows);
-        ListLine full{"Part", std::string(kArrowValueChars, 'x')};
+        ListLine full{"Part", std::string(kMenuValueChars - 3, 'x')};
         full.arrows = true;
         TypedArrows(&full);
-        CHECK(full.value == std::string(kArrowValueChars, 'x'));   // ("< " + 13 + " >" is 17: the value alone, as MenuValue)
+        CHECK(full.value == std::string(kMenuValueChars - 3, 'x'));   // (with "< " and " >" past the budget: the value alone)
         CHECK_FALSE(full.arrows);
         ListLine plain = al.lines[2];
         TypedArrows(&plain);
@@ -2718,8 +2723,10 @@ TEST_CASE("the - strip's tabs: one compact row by their words, centred where the
   const std::vector<float> w = {280.0f, 250.0f, 313.0f, 159.0f, 325.0f, 201.0f, 180.0f};
   const std::vector<float> x = TabRowX(-600.0f, 400.0f, 4, w);
   REQUIRE(x.size() == 7);
-  // the game's tightest gap: 400 - (250 + 313) / 2 = 118.5; every pair that far apart word to word
-  for (std::size_t i = 1; i < x.size(); ++i) CHECK(x[i] - x[i - 1] == doctest::Approx((w[i - 1] + w[i]) / 2 + 118.5));
+  // the game's tightest gap: 400 - (250 + 313) / 2 = 118.5; every pair that far apart word to word, and (row 357) the
+  // wider of the two clear of the other's lit box (one step wide): 200 + its half + 10
+  const auto apart = [](float a, float b) { return std::max((a + b) / 2 + 118.5f, 200.0f + std::max(a, b) / 2 + 10.0f); };
+  for (std::size_t i = 1; i < x.size(); ++i) CHECK(x[i] - x[i - 1] == doctest::Approx(apart(w[i - 1], w[i])));
   CHECK((x.front() + x.back()) / 2 == doctest::Approx(0.0f));   // centred on the game's -600..600
   // narrower than one step apart each (the 0.11.9 kit's row): 6 steps would be 2400
   CHECK(x.back() - x.front() < 6 * 400.0f);
@@ -2729,7 +2736,7 @@ TEST_CASE("the - strip's tabs: one compact row by their words, centred where the
   const std::vector<float> y = TabRowX(-600.0f, 400.0f, 4, w2);
   CHECK(y[5] - y[4] == doctest::Approx(400.0f));
   CHECK(y[6] - y[5] == doctest::Approx(400.0f));
-  CHECK(y[4] - y[3] == doctest::Approx((159.0f + 325.0f) / 2 + 118.5f));
+  CHECK(y[4] - y[3] == doctest::Approx(apart(159.0f, 325.0f)));
   // no game word known: every tab one step apart (the old row)
   const std::vector<float> z = TabRowX(-400.0f, 400.0f, 3, std::vector<float>(6, 0.0f));
   for (std::size_t i = 1; i < z.size(); ++i) CHECK(z[i] - z[i - 1] == doctest::Approx(400.0f));
@@ -4134,4 +4141,39 @@ TEST_CASE("pause tab (row 355 c): a value box's own bit is the first opening's, 
     CHECK(LayoutOwnShown(&seen[1][0], false));   // (later: hidden by us, still the layout's own "shown")
     CHECK_FALSE(LayoutOwnShown(&seen[1][1], false));   // (a box the layout hides stays the layout's "hidden")
     CHECK_FALSE(LayoutOwnShown(&seen[1][1], true));
+}
+
+TEST_CASE("pause tab (row 357): no tab's word runs under a neighbour's lit box") {
+  // rc11 hand shot 06-minus-map-tabs-A, in px at 1280 (step 153, the lit box as wide): Characters 105, Key Items 95,
+  // Threads of Time 150, Map 45, Multiplayer 110, Lobby 60, Mods 55. Packed by the words alone, Map sat 128 from
+  // Threads: its lit box began 51 right of Threads' centre, the word's half is 75 ("Threads of T").
+  const std::vector<float> w = {105.0f, 95.0f, 150.0f, 45.0f, 110.0f, 60.0f, 55.0f};
+  const float step = 153.0f;
+  const std::vector<float> x = TabRowX(0.0f, step, 4, w);
+  REQUIRE(x.size() == w.size());
+  for (std::size_t i = 1; i < x.size(); ++i) {
+    // (either lit: the other's word ends before the box's edge)
+    CHECK(x[i] - step / 2 >= x[i - 1] + w[i - 1] / 2);
+    CHECK(x[i - 1] + step / 2 <= x[i] - w[i] / 2);
+  }
+  // still a compact row, never wider than the game's one step apart each, centred where the game's four were
+  CHECK(x.back() - x.front() <= 6 * step);
+  CHECK((x.front() + x.back()) / 2 == doctest::Approx(3 * step / 2));
+}
+
+TEST_CASE("pause tab (row 357): the randomizer's preset names show whole on the Mods list") {
+  // rc11 hand shots 09-rando-*: "< Full shuffl...", "Open areas,...": the value was cut at 16 letters.
+  for (const char* name : {"Full shuffle (all open)", "Open areas, fast fortress", "Open world", "Keysanity"}) {
+    CoopPauseMenu::View v;
+    CoopPauseMenu::Row r{"Settings", name, CoopPauseMenu::RowKind::kChoice};
+    r.left = r.right = true;
+    r.own_value = true;
+    v.rows = {r};
+    const MenuList ml = MenuLines(v, -1, 0, false, kMenuMost);
+    CHECK(ml.lines[1].value == name);   // (whole, between the row's own arrows)
+    CHECK(ml.lines[1].arrows);
+    r.right = false;                    // (the last choice: the typed "<" form, still whole)
+    v.rows = {r};
+    CHECK(MenuLines(v, -1, 0, false, kMenuMost).lines[1].value == std::string("< ") + name);
+  }
 }
