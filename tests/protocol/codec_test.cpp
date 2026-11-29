@@ -3596,3 +3596,30 @@ TEST_CASE("player sample: the row 307 AS variables round trip, an older build sk
   wire[raw.size() - 2] = 0x7F;
   CHECK(decode_bytes(wire) == Error::bad_value);
 }
+
+TEST_CASE("player sample: row 324's s32 AS variables ride in their own component, an older build skips it") {
+  PlayerSample s;
+  s.time = {100, 1};
+  s.as_vars = AsVars{0.0f, 0.0f, 0.0f, kAsVarServiceWait};
+  s.as_vars->ints = std::array<std::int32_t, kAsVarIntNames.size()>{-3};
+  const Bytes raw = encoded_sample(s);
+  Message back;
+  REQUIRE(decode(raw, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back) == s);
+  // Written last: u16 id 9, u16 length 4, one s32. An older build skips id 9 and keeps the rest.
+  REQUIRE(raw.size() > 8);
+  const std::size_t at = raw.size() - 8;
+  CHECK(raw[at] == 9);
+  CHECK(raw[at + 2] == 4);
+  Bytes older = raw;
+  older[at] = 201;
+  PlayerSample without = s;
+  without.as_vars->ints.reset();
+  REQUIRE(decode(older, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back) == without);
+  // A component shorter than one s32 a name is refused.
+  Bytes cut = raw;
+  cut[at + 2] = 2;
+  cut.resize(cut.size() - 2);
+  CHECK(decode_bytes(cut) != Error::none);
+}

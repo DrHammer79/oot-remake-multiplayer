@@ -432,6 +432,11 @@ Error encode_body(const PlayerSample& m, Writer& w) {
       w.f32(m.as_vars->xz_speed);
       w.u8(m.as_vars->bits);
     });
+    if (m.as_vars->ints) {
+      component(SampleComponent::as_ints, [&] {
+        for (const std::int32_t v : *m.as_vars->ints) w.u32(static_cast<std::uint32_t>(v));
+      });
+    }
   }
   return Error::none;
 }
@@ -1469,7 +1474,10 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       return Error::none;
     }
     case SampleComponent::as_vars: {
+      // Row 324: as_ints may come first; its values are kept.
+      auto ints = m.as_vars ? m.as_vars->ints : std::nullopt;
       auto& v = m.as_vars.emplace();
+      v.ints = ints;
       COOP_READ(c.f32(v.left_stick_length));
       COOP_READ(c.f32(v.linear_vel_xz));
       COOP_READ(c.f32(v.xz_speed));
@@ -1477,6 +1485,23 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       if (!std::isfinite(v.left_stick_length) || !std::isfinite(v.linear_vel_xz) || !std::isfinite(v.xz_speed)) {
         return Error::bad_value;
       }
+      return Error::none;
+    }
+    case SampleComponent::as_ints: {
+      // One s32 per kAsVarIntNames entry; a newer build's further names are read and dropped.
+      if (c.left() % 4 != 0 || c.left() < 4 * kAsVarIntNames.size()) return Error::bad_length;
+      std::array<std::int32_t, kAsVarIntNames.size()> ints{};
+      for (auto& v : ints) {
+        std::uint32_t raw = 0;
+        COOP_READ(c.u32(raw));
+        v = static_cast<std::int32_t>(raw);
+      }
+      while (c.left() != 0) {
+        std::uint32_t skip = 0;
+        COOP_READ(c.u32(skip));
+      }
+      if (!m.as_vars) m.as_vars.emplace();
+      m.as_vars->ints = ints;
       return Error::none;
     }
   }
