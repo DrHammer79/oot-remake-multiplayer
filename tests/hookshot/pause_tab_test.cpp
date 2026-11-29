@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -3800,4 +3801,27 @@ TEST_CASE("pause tab: an empty list's note is the one line the game's message bo
     two[2].name.clear(), two[1].act = RowAction::kBrowseRefresh;
     CHECK(NoteLine(two) == -1);
     CHECK(NoteLine(std::vector<ListLine>(kListRows)) == -1);   // (nothing shown: no box)
+}
+
+TEST_CASE("pause tab: the footer's A key hides when the game lays it on a shown key of its own (row 339b safety)") {
+    // (global matrices, 3 x 4 by column: scales at [0] / [4], place at [9] / [10]; our key 120 x 40 at scale 1)
+    auto at = [](float x, float y, float s = 1.0f) {
+        std::array<float, 12> m{};
+        m[0] = s, m[4] = s, m[8] = 1.0f, m[9] = x, m[10] = y;
+        return m;
+    };
+    const auto ours = at(400, -300);
+    CHECK_FALSE(FooterKeysClash(ours.data(), 120, 40, at(250, -300).data()));   // (beside "Back": 150 apart)
+    CHECK_FALSE(FooterKeysClash(ours.data(), 120, 40, at(400, -200).data()));   // (another row)
+    CHECK(FooterKeysClash(ours.data(), 120, 40, at(400, -300).data()));         // (on it: the same place)
+    CHECK(FooterKeysClash(ours.data(), 120, 40, at(300, -310).data()));         // (within its width)
+    // (scaled: the width is the drawn one)
+    CHECK(FooterKeysClash(at(400, -300, 2.0f).data(), 120, 40, at(250, -300).data()));
+    // Not trusted (no size, no scale, not finite): hidden, 0.12.0's footer.
+    CHECK(FooterKeysClash(ours.data(), 0, 40, at(250, -300).data()));
+    CHECK(FooterKeysClash(ours.data(), 120, 40, at(250, -300, 0.0f).data()));
+    auto bad = at(250, -300);
+    bad[9] = std::nanf("");
+    CHECK(FooterKeysClash(ours.data(), 120, 40, bad.data()));
+    CHECK(kGuideCheckFrames >= 2);
 }
