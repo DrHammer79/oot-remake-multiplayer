@@ -76,6 +76,25 @@ bool On() {
     return TheGlue().on.load();
 }
 
+namespace {
+std::atomic<std::uint64_t>& SharedLastHurt() {
+    static std::atomic<std::uint64_t> last{0};
+    return last;
+}
+} // namespace
+
+void NoteHurt(std::uint64_t server_us) {
+    if (server_us != 0) SharedLastHurt().store(server_us, std::memory_order_relaxed);
+}
+
+bool InMercy(std::uint64_t server_us) {
+    return InSharedMercy(SharedLastHurt().load(std::memory_order_relaxed), server_us);
+}
+
+std::uint64_t LastHurt() {
+    return SharedLastHurt().load(std::memory_order_relaxed);
+}
+
 bool OnChat(std::string_view text, coop::host::Session& session) {
     const auto command = Parse(text);
     if (!command) {
@@ -271,11 +290,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     who = Hitter{t.scene, t.status, true};
                 }
             }
-            const auto d = g.victim.Hit(h, true, local, who, now_us);
+            const auto d = g.victim.Hit(h, true, local, who, now_us, InMercy(server_now_us));
             if (!d) {
                 continue;
             }
             if (d->take > 0) {
+                NoteHurt(server_now_us);  // the native path's mercy too (row 309)
                 CoopObjects::HurtOurLink(d->take, h.at, h.from);
                 local.life = d->hurt.life;
             }

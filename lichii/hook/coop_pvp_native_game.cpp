@@ -399,6 +399,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     LOG_INFO(Core, "coop: pvp native: U5 bits at P{}'s strike {}: not read", a, s.seq);
                 }
             }
+            g.mercy.Since(CoopPvp::LastHurt());  // one mercy for both paths (row 309, review-c123-25)
             const auto d = CoopPvpNative::DecidePathB(s, pvp_on, view, in, g.tables, g.seq_gate, g.mercy, now_us);
             if (!d) {
                 continue;  // not ours, a repeated seq, PvP off: no answer
@@ -408,6 +409,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                "now on (its shots and magic still hurt by PVP_HIT)", a);
             }
             if (d->replay) {
+                if (d->take > 0) CoopPvp::NoteHurt(now_us);  // today's PVP_HIT path's mercy too
                 CoopObjects::HurtOurLinkNative(d->take, s.at, s.from, s.kind);
                 local.life = d->result.life;
             }
