@@ -32,6 +32,7 @@
 #include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
 #include "coop_fairy.h"
+#include "coop_form_copies_game.h"
 #include "coop_life_gauge.h"
 #include "coop_objects.h"
 #include "coop_puppet.h"
@@ -186,6 +187,9 @@ public:
             case Pending::move: {
                 const bool taken = result == bn::addr::kActionTaken;
                 driver_.Answer(taken, now_ms);
+                if (taken) {
+                    CoopFormCopiesGame::OurMoveTaken(asked_);  // row 342 P3: the others' copies ask it too
+                }
                 if (!taken && result != bn::addr::kActionSlotBusy && refusals_++ < 3) {
                     Say("the game refused verb " + std::to_string(asked_verb_) + " (" + std::to_string(result) + ")");
                 } else if (taken && taken_noted_++ < 4) {
@@ -596,6 +600,7 @@ private:
         c.x[2] = 1;  // the verb changed
         pending_ = Pending::move;
         asked_verb_ = a.verb;
+        asked_ = a;
         return c;
     }
 
@@ -628,6 +633,7 @@ private:
     const ef::Kind* kind_ = &ef::kKinds[0];  // the current form's row (Shared::form_kind at its key)
     ef::Driver driver_;
     std::int32_t asked_verb_ = 0;
+    coop::protocol::BossAction asked_;  // the move asked (for the others' copies once taken)
     int refusals_ = 0;
     int taken_noted_ = 0;
 };
@@ -893,6 +899,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         s.armed.store(ef::DownArmed(a), std::memory_order_release);
     }
     if (!f.session.On() && !in.toggle) {
+        CoopFormCopiesGame::SetOurs(false, 0, {});
         // (nothing to do: no lock, no copy list)
         if (f.drawing) {
             CoopSpawn::TheDirector().SetForms(0, {});
@@ -909,6 +916,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     if (out.left != ef::Leave::none) {
         Say("back to Link: " + std::string(ef::LeaveName(out.left)));
     }
+    // Row 342 P3: our form for the others (coop_form_copies_game.h), on only once the form is live and driven.
+    CoopFormCopiesGame::SetOurs(out.want && in.form_live && in.node, out.epoch, kind.enemy);
     if (!out.want) {
         CoopSpawn::TheDirector().SetForms(0, {});
         f.drawing = false;

@@ -168,6 +168,32 @@ camera distance setter is cited). Leave rules are the same for every kind.
   is the only save change of ours. Credits still waiting when the save leaves (title, load) are dropped.
 - With `LICHII_COOP_ENEMY_FORMS=0` nothing is read or written.
 
+## Co-op: the others see the enemy (P3, `lichii/hook/coop_form_copies.h`, `coop_form_copies_game.h`)
+
+- **Our form, sent.** While our form is live and driven, our game sends `PLAYER_FORM` (on, the Session's epoch, the
+  enemy kind, the scene) on each change, every 5 s and after a player joins, and `FORM_MOVES`: every move our form's
+  game took (the request action verb answered taken), the newest 8 of the epoch, at each new one and 5 times a
+  second (docs/protocol.md "Enemy forms"). Back to Link: `PLAYER_FORM` off, once. Solo or forms off: nothing sent.
+- **Their form, shown.** Every other game makes the pack's `CoopFormCopy_<X>` (made beside each form by
+  `build.py --enemy-forms`: the form's own files without `SensorHitRef`, so it neither gives nor takes a hit: the
+  form's game already landed each hit, and hits on the form are its own game's) at that player's sampled place,
+  through the copy director (`SetFormCopies`, key bit 58), while their latest `PLAYER_FORM` is on, heard in the last
+  12 s, in our own scene, and our pack has that copy. The copy is held in its fight brain verb (as our own form)
+  until its own AI asks a move, which names the node; then each of their moves after its newest is asked once, in
+  order, through the game's request action verb with that node (as boss copies). A copy that starts or missed more
+  than 8 starts from the newest move. Its own AI's other asks are answered as taken; the world's (fall, land, its hit
+  reactions, death) stay the game's. It pushes nobody: every rigid body of it gets layer mask 0 through the
+  game's own layer-mask setter (main+0x15b3a0, as the game's ExecutePhysicsChangeRigidBodyEnableLayerMask... node),
+  so with no world contact of its own it is put on their sampled place every frame by the game's setter.
+- **Kills.** An enemy one game owns, killed by another player's hit (their `DAMAGE` takes it from above 0 to 0), dies
+  in the owner's game, so only that game's kill record goes up: it sends `KILL_CREDIT` (the enemy's name) and the
+  killer's game raises its own record for that kind (CoopEnemyFormsUnlock::Credit, 0 -> 1 only), once per enemy.
+- **Their Link copy** is hidden (parked, as a downed player's) only while their copy is live, so nobody is ever shown
+  as nothing. A copy not made within 4 s is given up for that form (said in the log): their Link copy stays.
+- **Older games** know neither type and keep showing that player's Link copy, at the form's place (the form's game
+  carries its Link there). A game whose pack has no copy does the same.
+- Only kinds whose copy is in the pack's forms list (and that the hook knows) are ever shown as a copy.
+
 ## UNKNOWNs (phase 1 settles each and cites it)
 
 - That a form with no fight container stands still until asked, and walks and attacks when asked.
@@ -180,3 +206,5 @@ camera distance setter is cited). Leave rules are the same for every kind.
   that turns the player also does that once at its start.
 - That the fight AI asks a move with no foe in sight (its node is learnt at its first ask; none within 7 s: back to Link
   with `the form's AI named no node`).
+- P3: that the enemy's own attack moves run on an actor without `SensorHitRef` (the copy) with no fault (the puppets
+  have none, but run no enemy attack); and that the copy's fight AI asks a move, as our own form's (it names the node).

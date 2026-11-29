@@ -3515,6 +3515,109 @@ Error decode_body(Reader& r, PvpNative& m) {
   return Error::none;
 }
 
+// PLAYER_FORM: u8 player, u32 epoch (not 0), u8 on (0 or 1), kind, scene (strings). On: both 1 to 64 characters;
+// off: kind empty, scene empty or 1 to 64.
+Error check_player_form(const PlayerForm& m) {
+  if (!valid_player_or_self(m.player_number) || m.epoch == 0) return Error::bad_value;
+  if (m.on ? (m.kind.empty() || m.scene.empty()) : !m.kind.empty()) return Error::bad_value;
+  COOP_TRY(check_string(m.kind, kMaxActorNameChars));
+  return check_string(m.scene, kMaxSceneChars);
+}
+
+Error encode_body(const PlayerForm& m, Writer& w) {
+  COOP_TRY(check_player_form(m));
+  w.u8(m.player_number);
+  w.u32(m.epoch);
+  w.u8(m.on ? 1 : 0);
+  w.str(m.kind);
+  w.str(m.scene);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PlayerForm& m) {
+  m = PlayerForm{};
+  std::uint8_t on = 0;
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.epoch));
+  COOP_READ(r.u8(on));
+  if (on > 1) return Error::bad_value;
+  m.on = on != 0;
+  COOP_TRY(r.str(m.kind, kMaxActorNameChars));
+  COOP_TRY(r.str(m.scene, kMaxSceneChars));
+  return check_player_form(m);
+}
+
+// FORM_MOVES: u8 player, u32 epoch (not 0), u32 seq, u8 count (0 to kMaxBossChanges), then per move u32 seq and the
+// action as component 20 writes it (write_boss_action). Seqs rising, none 0, none above seq; floats finite.
+Error check_form_moves(const FormMoves& m) {
+  if (!valid_player_or_self(m.player_number) || m.epoch == 0) return Error::bad_value;
+  if (m.recent.size() > kMaxBossChanges) return Error::bad_value;
+  std::uint32_t before = 0;
+  for (const FormMove& move : m.recent) {
+    if (move.seq == 0 || move.seq <= before || move.seq > m.seq) return Error::bad_value;
+    before = move.seq;
+    for (const auto& p : move.action.places) {
+      if (p && !all_finite(*p)) return Error::bad_value;
+    }
+    if (move.action.extra && !all_finite(*move.action.extra)) return Error::bad_value;
+  }
+  return Error::none;
+}
+
+Error encode_body(const FormMoves& m, Writer& w) {
+  COOP_TRY(check_form_moves(m));
+  w.u8(m.player_number);
+  w.u32(m.epoch);
+  w.u32(m.seq);
+  w.u8(static_cast<std::uint8_t>(m.recent.size()));
+  for (const FormMove& move : m.recent) {
+    w.u32(move.seq);
+    write_boss_action(move.action, w);
+  }
+  return Error::none;
+}
+
+Error decode_body(Reader& r, FormMoves& m) {
+  m = FormMoves{};
+  std::uint8_t count = 0;
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.epoch));
+  COOP_READ(r.u32(m.seq));
+  COOP_READ(r.u8(count));
+  if (count > kMaxBossChanges) return Error::bad_value;
+  m.recent.resize(count);
+  for (FormMove& move : m.recent) {
+    COOP_READ(r.u32(move.seq));
+    COOP_TRY(read_boss_action(r, move.action));
+  }
+  return check_form_moves(m);
+}
+
+// KILL_CREDIT: u8 player, u8 killer (1 to kMaxPlayers, not the player when both are known), enemy (string 1 to 64).
+Error check_kill_credit(const KillCredit& m) {
+  if (!valid_player_or_self(m.player_number) || !valid_player(m.killer) || m.killer == m.player_number ||
+      m.enemy.empty()) {
+    return Error::bad_value;
+  }
+  return check_string(m.enemy, kMaxActorNameChars);
+}
+
+Error encode_body(const KillCredit& m, Writer& w) {
+  COOP_TRY(check_kill_credit(m));
+  w.u8(m.player_number);
+  w.u8(m.killer);
+  w.str(m.enemy);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, KillCredit& m) {
+  m = KillCredit{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.killer));
+  COOP_TRY(r.str(m.enemy, kMaxActorNameChars));
+  return check_kill_credit(m);
+}
+
 Error encode_body(const BombAnswer& m, Writer& w) {
   COOP_TRY(check_object_id(m.id));
   const auto refusal = static_cast<std::uint8_t>(m.refusal);
@@ -3934,6 +4037,7 @@ MessageType type_of(const Message& message) {
       MessageType::party_wait_mode,
       MessageType::navi_sample,
       MessageType::player_input,
+      MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -3948,6 +4052,7 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::player_ride:
     case MessageType::navi_sample:
     case MessageType::player_input:
+    case MessageType::form_moves:
     case MessageType::test_payload:
     case MessageType::local_sample:
     case MessageType::lift_place:
@@ -4047,6 +4152,8 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::link_sound:
     case MessageType::link_effect:
     case MessageType::emote:
+    case MessageType::player_form:
+    case MessageType::kill_credit:
     case MessageType::boss_scene:
     case MessageType::boss_heart:
     case MessageType::join_knock:
@@ -4065,6 +4172,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::player_ride:
     case MessageType::navi_sample:
     case MessageType::player_input:
+    case MessageType::form_moves:
     case MessageType::local_sample:
     case MessageType::lift_place:
       return channel == kChannelPlayerSamples;
@@ -4206,6 +4314,9 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::pvp_strike:
     case MessageType::pvp_result:
     case MessageType::pvp_native:
+    case MessageType::player_form:
+    case MessageType::form_moves:
+    case MessageType::kill_credit:
       return true;
   }
   return false;
@@ -4254,7 +4365,8 @@ auto* player_field(M& message) {
                       std::is_same_v<T, BossAlive> || std::is_same_v<T, Emote> || std::is_same_v<T, PlayerLook> || std::is_same_v<T, LiftAsk> ||
                       std::is_same_v<T, LiftAnswer> || std::is_same_v<T, LiftPlace> ||
                       std::is_same_v<T, PvpStrike> || std::is_same_v<T, PvpResult> ||
-                      std::is_same_v<T, PvpNative>) {
+                      std::is_same_v<T, PvpNative> || std::is_same_v<T, PlayerForm> ||
+                      std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit>) {
           field = &m.player_number;
         }
       },
@@ -4423,6 +4535,9 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::boss_heart: return decode_as<BossHeart>(body, out);
     case MessageType::boss_alive: return decode_as<BossAlive>(body, out);
     case MessageType::emote: return decode_as<Emote>(body, out);
+    case MessageType::player_form: return decode_as<PlayerForm>(body, out);
+    case MessageType::form_moves: return decode_as<FormMoves>(body, out);
+    case MessageType::kill_credit: return decode_as<KillCredit>(body, out);
     case MessageType::drop_spawn: return decode_as<DropSpawn>(body, out);
     case MessageType::drop_take: return decode_as<DropTake>(body, out);
     case MessageType::drop_ask: return decode_as<DropAsk>(body, out);

@@ -77,6 +77,7 @@
 #include "coop_dbno_body.h"
 #include "coop_dbno_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_form_copies_game.h"
 #include "coop_enemy_shots.h"
 #include "coop_mod_api.h"
 #include "coop_menu_tabs_rule.h"
@@ -3161,8 +3162,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
         // no caller reads one). Row 342: our enemy form's own brain never changes its brain verb (it stays in the
         // fight whose AI names the node the pad's moves are asked with: coop_enemy_forms_game.h OnBrainVerb).
-        if (CoopEnemyFormsGame::OnBrainVerb(x[0], t_own_call)) {
-            x[0] = 0;
+        if (CoopEnemyFormsGame::OnBrainVerb(x[0], t_own_call) || CoopFormCopiesGame::OnBrainVerb(x[0], t_own_call)) {
+            x[0] = 0;  // (row 342 P3: so is the others' forms' copies', coop_form_copies_game.h)
             return 1;
         }
         if (!CoopBossNative::TheTable().OnBrainVerb(x[0], static_cast<std::int32_t>(x[1]), (x[2] & 1) != 0,
@@ -3316,7 +3317,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // Native boss sync: a boss's action verb request (x0 BSA, x1 the request in guest memory).
         CoopBossNative::Table& t = CoopBossNative::TheTable();
         CoopDbno::Body::Crawl& crawl = CoopDbno::Body::TheCrawl();
-        if (x[1] == 0 || (!t.ActionsOn() && !crawl.IsOurs(x[0]) && !CoopEnemyFormsGame::IsForm(x[0]))) {
+        if (x[1] == 0 || (!t.ActionsOn() && !crawl.IsOurs(x[0]) && !CoopEnemyFormsGame::IsForm(x[0]) &&
+                          !CoopFormCopiesGame::IsCopy(x[0]))) {
             return 0;
         }
         CoopBossNative::Request r{};
@@ -3325,8 +3327,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         // Row 342: our enemy form's own AI (coop_enemy_forms_game.h): its node is learnt; driven by the pad, its own
         // other asks are answered as taken.
-        if (std::uint64_t form_answer = 0; CoopEnemyFormsGame::OnRequest(x[0], r, t_own_call, &form_answer)) {
-            x[0] = form_answer;
+        if (std::uint64_t form_answer = 0; CoopEnemyFormsGame::OnRequest(x[0], r, t_own_call, &form_answer) ||
+                                           CoopFormCopiesGame::OnRequest(x[0], r, t_own_call, &form_answer)) {
+            x[0] = form_answer;  // (row 342 P3: and the others' forms' copies, driven by their players' moves)
             return 1;
         }
         // Down but not out (coop_dbno_body.h): while our Link is down it stays in the game's Crawl; the
