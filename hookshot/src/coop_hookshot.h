@@ -61,6 +61,14 @@ void Stop();
 // leaves it first, so our own server goes after our own client.
 CoopHostMenu::Menu& HostMenu();
 
+// Row 341 (coop_talk_marks.h): a player's typing / talking / muted marks now (CoopLobby::Now()'s player: its
+// PLAYER_STATUS typing bit and mutes; the voice engine's Speaking, ours Talking), one hold per player for every
+// surface; and the text after their name, a letter where the pack's font list has it, else `talking_word` /
+// `muted_word` (the HUD's " (talking)" / " (muted)" of before; "" none). Any thread.
+std::uint8_t TalkMarks(std::uint8_t number, bool self, std::uint8_t status, std::uint8_t host_mutes,
+                       std::uint8_t own_mutes);
+std::string TalkSuffix(std::uint8_t marks, const std::string& talking_word = {}, const std::string& muted_word = {});
+
 // The table's size in the first version, before pad_buttons: a Hookshot
 // built from an older patch gives this much, and co-op still runs on it.
 inline constexpr std::size_t kFirstApiSize = offsetof(HosCoopApi, pad_buttons);

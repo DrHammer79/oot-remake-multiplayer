@@ -36,7 +36,8 @@ struct Player {
     std::string place;                  // where they are ("" not known)
     enum class Life : std::uint8_t { up, downed, out, dead };
     Life life = Life::up;
-    bool talking = false;               // their voice plays here now (ours: we talk)
+    bool talking = false;               // their voice plays here now (ours: we talk), held (coop_talk_marks.h)
+    std::string mark;                   // row 341: after the name, the game font's letters (" …", " ♪"); "" none
     std::uint8_t host_mutes = 0;        // proto::lobby_mute bits the host set
     std::uint8_t own_mutes = 0;         // ours of them
     bool operator==(const Player&) const = default;
