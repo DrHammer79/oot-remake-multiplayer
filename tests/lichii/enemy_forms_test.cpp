@@ -570,32 +570,22 @@ TEST_CASE("enemy forms: Guest::Fetch32 sets and clears in one step") {
     CHECK(g.word == (0x1u | BodyHide::kModelVisibleBit));
 }
 
-TEST_CASE("enemy forms: Link's bodies off by the game's layer-mask setter, kept masks given back") {
-    using B = BodyOff::Body;
-    BodyOff o;
-    // Two bodies with layers on, one already at 0 (not ours), one with a pending change (not read: skipped).
-    auto calls = o.Off({B{0x100, 0x3f, true}, B{0x200, 0x5, true}, B{0x300, 0, true}, B{0x400, 0x7, false}});
-    REQUIRE(calls.size() == 2);
-    CHECK(calls[0] == BodyOff::Set{0x100, 0});
-    CHECK(calls[1] == BodyOff::Set{0x200, 0});
-    CHECK(o.Kept() == 2);
-    // Next frame: all at 0 now: no call. The pending one settles with its layers: kept and set to 0.
-    calls = o.Off({B{0x100, 0, true}, B{0x200, 0, true}, B{0x300, 0, true}, B{0x400, 0x7, true}});
-    REQUIRE(calls.size() == 1);
-    CHECK(calls[0] == BodyOff::Set{0x400, 0});
-    // The game turns 0x200 on again with a newer mask: set to 0 again, the newer one is given back.
-    calls = o.Off({B{0x100, 0, true}, B{0x200, 0x9, true}, B{0x400, 0, true}});
-    REQUIRE(calls.size() == 1);
-    CHECK(o.Kept() == 3);
-    // Leaving: 0x100 still Link's at 0: back to 0x3f; 0x200 the game set itself (0x2): left as it is; 0x400 no longer
-    // listed (gone): no call on it.
-    calls = o.Back({B{0x100, 0, true}, B{0x200, 0x2, true}, B{0x300, 0, true}});
-    REQUIRE(calls.size() == 1);
-    CHECK(calls[0] == BodyOff::Set{0x100, 0x3f});
-    CHECK(o.Kept() == 0);
-    CHECK(o.Back({B{0x100, 0, true}}).empty());  // nothing kept: nothing given back
-
-    // Solo, no form: Off never runs; Back gives nothing.
-    BodyOff n;
-    CHECK(n.Back({B{0x100, 0x3f, true}}).empty());
+TEST_CASE("enemy forms: Link's sensor bodies no-hit by the game's own requester bits, ours only") {
+    NoHit n;
+    CHECK(n.Marked(0x100, 0));              // value was 0: the game's setter (body, 1) is called
+    CHECK_FALSE(n.Marked(0x200, 0x2));      // the Life's invincibility (bit 1) already holds it: no call
+    CHECK_FALSE(n.Marked(0x100, NoHit::kOurBit));  // next frame, already ours: no call, kept once
+    CHECK(n.Count() == 2);
+    CHECK(n.Ours(0x100));
+    CHECK_FALSE(n.Ours(0x300));
+    // Leaving: our bit was all that held 0x100: (body, 0); 0x200 still held by the game's bit 1: no call.
+    CHECK(NoHit::Unmarked(NoHit::kOurBit));
+    CHECK_FALSE(NoHit::Unmarked(NoHit::kOurBit | 0x2));
+    CHECK_FALSE(NoHit::Unmarked(0x1));  // not ours (the game cleared nothing of ours): no call
+    n.Reset();
+    CHECK(n.Count() == 0);
+    // Solo, no form: nothing marked, nothing to clear.
+    NoHit s;
+    CHECK(s.Count() == 0);
+    CHECK_FALSE(s.Ours(0x100));
 }

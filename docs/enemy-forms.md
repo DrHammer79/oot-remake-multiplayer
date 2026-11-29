@@ -93,9 +93,10 @@ alike (nothing needs Host or Join).
   A: Disappear/Appear) go through the game's request action verb with that node.
 - **Link**: hidden (his body by the bit the game's own AI setter ExecuteModelSetVisible changes, actor+0x4ac 0x800000
   (main+0x2737e50), with his shown bit; his gear pieces as Equipment Hidden does; on leave only the bits we cleared
-  are set again; the word changed with an atomic set/clear as the game's ldset/ldclr), his body's collision off (each
-  of his rigid bodies' layer mask to 0 by the game's own layer-mask setter main+0x15b3a0, as the
-  ExecutePhysicsChangeRigidBodyEnableLayerMaskByLayerHitMaskEntity node does; the kept masks given back on leave), his
+  are set again; the word changed with an atomic set/clear as the game's ldset/ldclr), his own actor takes no hit (the
+  game's own no-hit state on his sensor bodies, as its invincibility after a hit sets it: our own requester bit in the
+  actor's no-hit map and main+0x158d40; only our bit cleared on leave), so a hit reaches his hearts only through the
+  form's loss; his layers and contacts are kept (loading zones, doors and water still see him; he can still push), his
   pad kept from him (only the pause
   buttons and the camera stick), and put on the form's place each frame by the physics-aware setter, so the camera,
   loading zones and his do action follow the form.
