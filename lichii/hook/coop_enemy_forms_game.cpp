@@ -5,7 +5,9 @@
 #include "coop_enemy_forms_game.h"
 
 #include <array>
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +30,7 @@
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
 #include "coop_fairy.h"
+#include "coop_life_gauge.h"
 #include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_spawn.h"
@@ -272,8 +275,10 @@ private:
             guest.Read(life + kLifeValue, &value, sizeof value) && value != 0 &&
             guest.Read(value + 8, &hearts, sizeof hearts)) {
             s.link_life.store(hearts, std::memory_order_release);
+            link_life_at_ = value + 8;
         } else {
             s.link_life.store(-1, std::memory_order_release);
+            link_life_at_ = 0;
         }
         s.do_action.store(CoopDbno::Body::ReadDoAction(guest, link_).value_or(ef::action::kNone),
                           std::memory_order_release);
@@ -292,6 +297,7 @@ private:
             key_ = key;
             driver_.Reset();
             brain_set_ = false;
+            hearts_.Reset();
             refusals_ = 0;
             taken_noted_ = 0;
             {
@@ -323,8 +329,49 @@ private:
         s.form_live.store(form != 0, std::memory_order_release);
         if (form != 0) {
             HideLink(guest);
+            TakeHits(guest, form);
         } else {
             ShowLink(guest);
+        }
+    }
+
+    // A hit on the form takes Link's hearts (ef::Hearts). In a session the object walk's HurtOurLink gives it to Link
+    // as the game's own hit (down but not out's guard and PvP see it as any hit); solo the life word is written, as
+    // that path's own fallback does, and the HUD's hearts are refreshed (coop_life_gauge.h).
+    void TakeHits(CoopPuppet::Guest& guest, std::uint64_t form) {
+        std::uint64_t table = 0, life = 0, value = 0;
+        std::int32_t now = 0;
+        std::optional<std::int32_t> read;
+        if (guest.Read(form + kActorComponents, &table, sizeof table) && table != 0 &&
+            guest.Read(table + kComponentLife, &life, sizeof life) && life != 0 &&
+            guest.Read(life + kLifeValue, &value, sizeof value) && value != 0 &&
+            guest.Read(value + 8, &now, sizeof now)) {
+            read = now;
+        }
+        const auto out = hearts_.Step(read);
+        if (out.write_form) {
+            const std::int32_t v = *out.write_form;
+            guest.Write(value + 8, &v, sizeof v);
+        }
+        if (out.hurt_link <= 0) {
+            return;
+        }
+        const std::uint64_t now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                                    std::chrono::steady_clock::now().time_since_epoch())
+                                                                    .count());
+        if (CoopObjects::OurLinkActor()) {
+            CoopObjects::HurtOurLink(out.hurt_link, form_at_, form_at_);
+        } else if (link_life_at_ != 0) {
+            std::int32_t hearts = 0;
+            if (guest.Read(link_life_at_, &hearts, sizeof hearts)) {
+                const std::int32_t left = std::max(hearts - out.hurt_link, std::int32_t{0});
+                guest.Write(link_life_at_, &left, sizeof left);
+                CoopLifeGauge::TheRefresher().Want(now_ms);
+            }
+        }
+        if (hurt_noted_++ < 6) {
+            Say("the form took a hit: " + std::to_string(out.hurt_link) + " quarter hearts off our Link" +
+                (CoopObjects::OurLinkActor() ? " (as the game's hit)" : " (life written, solo)"));
         }
     }
 
@@ -445,6 +492,9 @@ private:
     std::uint64_t bsa_ = 0;
     std::array<float, 3> form_at_{};
     bool brain_set_ = false;
+    ef::Hearts hearts_;
+    std::uint64_t link_life_at_ = 0;  // our Link's life word (this frame's read), 0 none
+    std::int32_t hurt_noted_ = 0;
     ef::Driver driver_;
     std::int32_t asked_verb_ = 0;
     int refusals_ = 0;
