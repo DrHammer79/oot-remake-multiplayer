@@ -20,6 +20,8 @@ it (hookshot/src/coop_look_live.cpp, nothing of the game is written); then their
 that copy (lichii/hook/coop_puppet.cpp).
 Nothing from the game is kept in the tool: everything is made from the user's own romfs.
 """
+import struct
+
 from . import byml, sarc
 from .look_live import GEAR, mark_bntx
 from .tunic import COLORS, TunicError, rename, renamed_bntx
@@ -257,21 +259,122 @@ def copy_model_info(members, item, actor, project_name=None):
     return info
 
 
+# Row 320 (0.12.0, the row 184 back-hang seen as "a Deku Shield"): the child's Hylian Shield copy hung turned on a
+# puppet's back, its wooden back face out. The game plays an item's animation project on the model project it was
+# made for; a copy under a model project of its own (`<item>_Look<k>`) plays it only retargeted, and a retargeted
+# resource needs `<anim project>.Skeleton.bfres`, which these projects lack (row 198: the game refused such copies).
+# So a copy of an item whose AnimationParam names resources keeps the item's OWN model project and gets a model of
+# its own in it, as the game's own doors and masks do (Obj_Base_Door_A_01/_02 and Armor_Child_Mask_Bunny_NPC are
+# FmdbNames in another actor's project): `Model/<project>.<copy fmdb>.bfres`, the item's model with its gear texture
+# names changed (as before) and its model name changed to the copy's FmdbName. A copy FmdbName is as long as the
+# item's and keeps its dictionary bit (tunic._dict_bit), so the file's model dictionary stays as it is: the item's
+# FmdbName with its first three characters changed to the copy's tag (`L<k>_` a Look slot, `B<letter>_` a player
+# number). Items with no animation resources (swords, boots, gauntlets) keep the copies they had.
+# The fallback (row 320, zero regressions): the in-project copy is a TWIN, `<copy>_A` (`Weapon_Shield_Hylian_Look1_A`,
+# `Weapon_DekuStick_Blade3_A`), beside the copy exactly as 0.12.0 made it. The manifest lists the items that have twins
+# ("twins"); the co-op module dresses a puppet in the twin and, when the game does not make a twin (the piece in its
+# slot is another actor, or none), wears the 0.12.0 copy instead (lichii/hook/coop_puppet.cpp TwinCheck).
+TWIN_SUFFIX = "_A"
+
+
+def twin_name(copy):
+    return copy + TWIN_SUFFIX
+
+
+def keeps_project(members, item):
+    """True when `item`'s copies keep its model project (row 320): its AnimationParam names resources.
+    (COPY_RETARGET on: never, the copies get row 184's retargeted param instead.)"""
+    if COPY_RETARGET:
+        return False
+    found = item_animation_param(members, item)
+    res = found[1].get("AnimationResources") if found else None
+    return isinstance(res, list) and any(isinstance(r, dict) for r in res)
+
+
+def look_tag(slot):
+    if not 1 <= slot <= 9:
+        raise TunicError(f"no copy tag for slot {slot}")
+    return f"L{slot}"
+
+
+def blade_tag(number):
+    if not 1 <= number <= BLADE_COPIES:
+        raise TunicError(f"no copy tag for number {number}")
+    return f"B{chr(ord('a') + number - 1)}"
+
+
+def copy_fmdb(fmdb, tag):
+    """A copy's FmdbName in the item's own project (row 320): as long as `fmdb`, its first three characters the
+    copy's `tag` + `_`, with the same one-entry dictionary bit."""
+    from .tunic import _dict_bit
+    new = f"{tag}_" + fmdb[3:]
+    if len(tag) != 2 or len(fmdb) <= 3 or len(new) != len(fmdb) or new == fmdb:
+        raise TunicError(f"{fmdb}: no copy name for tag {tag}")
+    if _dict_bit(new) != _dict_bit(fmdb):
+        raise TunicError(f"'{new}' would need another dictionary bit than '{fmdb}'")
+    return new
+
+
+def own_fmdbs(members, item):
+    """The FmdbNames `item`'s ModelInfo names in its own model project (its model, then its SubModels')."""
+    _, project, path = model_info(members, item)
+    info = _resolved(members, item, path)
+    out = [info["FmdbName"]]
+    for m in info.get("SubModels") or []:
+        if isinstance(m, dict) and m.get("ModelProjectName") == project and isinstance(m.get("FmdbName"), str) \
+                and m["FmdbName"] not in out:
+            out.append(m["FmdbName"])
+    return out
+
+
+def copy_model_info_in_project(members, item, tag):
+    """The ModelInfo of a copy that keeps the item's model project (row 320): the item's whole ModelInfo with
+    every FmdbName in that project changed to the copy's (copy_fmdb)."""
+    _, project, path = model_info(members, item)
+    info = _resolved(members, item, path)
+    info["FmdbName"] = copy_fmdb(info["FmdbName"], tag)
+    subs = info.get("SubModels")
+    if isinstance(subs, list):
+        info["SubModels"] = [dict(m, FmdbName=copy_fmdb(m["FmdbName"], tag))
+                             if isinstance(m, dict) and m.get("ModelProjectName") == project
+                             and isinstance(m.get("FmdbName"), str) else m
+                             for m in subs]
+    return info
+
+
+def model_in_project(model, project, fmdb, tag):
+    """The item's model `Model/<project>.<fmdb>.bfres` as a copy's (row 320): its model name (the one u16
+    length-prefixed `fmdb` string) and its file name (`<project>.<fmdb>`) changed to the copy FmdbName's."""
+    new = copy_fmdb(fmdb, tag)
+    out = model
+    for old_s, new_s in ((fmdb, new), (f"{project}.{fmdb}", f"{project}.{new}")):
+        a = struct.pack("<H", len(old_s)) + old_s.encode() + b"\0"
+        b = struct.pack("<H", len(new_s)) + new_s.encode() + b"\0"
+        n = out.count(a)
+        if n > 1 or (n == 0 and old_s == fmdb):
+            raise TunicError(f"expected one '{old_s}' name in the model, found {n}")
+        out = out.replace(a, b)
+    return out
+
+
 def copy_pack(members, item, slot):
     """(pack bytes, actor param bytes, model info bytes) of the slot's copy of `item`: the game's
     pack, its ActorParam under the copy's name naming a ModelInfo of the copy's own project."""
     return copy_pack_as(members, item, actor_name(item, slot))
 
 
-def copy_pack_as(members, item, actor, project_name=None):
+def copy_pack_as(members, item, actor, project_name=None, tag=None):
     """copy_pack for any copy name (a Look slot's or a blade copy's); `project_name`: the model
-    project it names, if not one of its own name (blade copies share one per model project)."""
+    project it names, if not one of its own name (blade copies share one per model project).
+    `tag` (row 320, an item that keeps_project): the copy keeps the item's model project and names
+    its own FmdbName in it (copy_model_info_in_project); `project_name` is not used then."""
     doc = byml.loads(members[actor_param_path(item)])
     doc["Components"]["ModelInfoRef"] = "?" + model_info_path(actor)
-    anim = copy_animation_param(members, item, actor)
+    anim = copy_animation_param(members, item, actor) if tag is None else None   # (its own project: no retarget)
     if anim is not None:
         doc["Components"]["AnimationRef"] = "?" + anim[0]
-    info = byml.dumps(copy_model_info(members, item, actor, project_name))
+    info = byml.dumps(copy_model_info_in_project(members, item, tag) if tag is not None
+                      else copy_model_info(members, item, actor, project_name))
     ap = byml.dumps(doc)
     files = {k: v for k, v in members.items() if k != actor_param_path(item)}
     files[actor_param_path(actor)] = ap
@@ -354,12 +457,16 @@ def info_row(row, item, slot):
     return info_row_as(row, actor_name(item, slot))
 
 
-def info_row_as(row, actor, project_name=None):
-    """info_row for any copy name."""
+def info_row_as(row, actor, project_name=None, fmdb=None):
+    """info_row for any copy name. `fmdb` (row 320, a copy that keeps the item's model project): the row keeps
+    the item's ModelProjectName and names the copy's FmdbName."""
     out = dict(row)
     out["__RowId"] = actor
     if "ActorName" in out:
         out["ActorName"] = actor
+    if fmdb is not None:
+        out["FmdbName"] = fmdb
+        return out
     out["ModelProjectName"] = project_name or actor
     return out
 
