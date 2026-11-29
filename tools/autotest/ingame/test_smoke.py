@@ -137,7 +137,7 @@ def test_native_player(pair):
 # world draws under the menu (A's menu was up from :6011 to :7375 while that line said 'play').
 PRESS_TRIES = 3
 OPEN_FRAMES = 60      # a + in play shows its menu (pause_world.menu_up) within a few frames; 2 s of game
-# The in-play wait before each + runs on the event rule (Pair.until event_frames): past READY_FRAMES while game x is IN
+# The in-play waits (the set-up's, and before each +) run on the event rule (Pair.until event_frames): past READY_FRAMES while game x is IN
 # AN EVENT, up to PAUSE_EVENT_FRAMES. rc8 smoke rc0121-888cafab-smoke FAILed 'B in play before its + (try 2): not
 # after 300 frames ... event=True': B's soldier talk events there ran 46-60 s each (lane1/session/game-out-B.txt
 # :6826 'ended after 51.0 s' .. :9953 '60.1 s'); a stepped game runs at most 30 frames a wall second, so 60 s of wall
@@ -152,6 +152,7 @@ PAUSE_EVENT_CAP_S = 240.0
 @pytest.mark.look
 @pytest.mark.row("smoke: pause menu open / close (pause page shot on each game)")
 def test_pause(pair):
+    cap = pair.deadline.end + PAUSE_EVENT_CAP_S      # (the event rule's growth, set-up and presses together)
     with pair.setup():
         for x in ("A", "B"):
             if _menu_up(pair.state(x)):      # (a menu a failed try left open: its + closes it, never the test's)
@@ -159,10 +160,13 @@ def test_pause(pair):
                 pair.press(x, ["PLUS"], frames=4)
         pair.until("no menu up before the pause", lambda: not any(_menu_up(pair.state(x)) for x in ("A", "B")),
                    max_frames=120)
-        pair.until_in_play("both games in play before the pause", max_frames=READY_FRAMES)
+        pair.until_in_play("both games in play before the pause", max_frames=READY_FRAMES,
+                           event_frames=PAUSE_EVENT_FRAMES, cap=cap)
+        if (pair.event_growth or {}).get("past") is not None:
+            pair.notes.append("%s in an event past %d frames at the set-up: waited on (event rule, up to %d)" % (
+                "/".join(pair.event_growth.get("games") or []), READY_FRAMES, PAUSE_EVENT_FRAMES))
     since = {x: pair.log[x].mark() for x in ("A", "B")}
     before = {}
-    cap = pair.deadline.end + PAUSE_EVENT_CAP_S
     try:
         for x in ("A", "B"):
             before[x] = _pause_snap(x, pair.state(x))
