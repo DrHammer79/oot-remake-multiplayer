@@ -3804,6 +3804,64 @@ TEST_CASE("native moves: the planner parks the real Player at once and shows it 
     CHECK_FALSE(plan(1400 + CoopPuppet::Planner::kNativeBackMs).native_parked);
 }
 
+// B #187 audit B3: the gravity call goes only to a function in main's text, through a vtable in main's data.
+TEST_CASE("native moves: a parked real Player's gravity call is never made through a pointer outside main") {
+    NativeReset reset;
+    Game g;
+    g.guest.Map(kActor2, 0x400);
+    g.guest.Map(kRequest2, 0x30);
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    Target t = At(1, 3, 0, 0, CoopNativePlayer::RemoteActorFor(false));
+    t.donor = "CoopPuppet_Child_Red";
+    t.native_parked = true;
+    d.SetInput(Wants({t}));
+    std::vector<std::uint64_t> heaps;
+    int creates = 0;
+    std::uint64_t now = 100;
+    for (; now < 2000 && creates < 2; now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) {
+            if (c.function != kBase + addr::kCreate) continue;
+            if (creates++ == 0) {
+                g.Spawn(c.x[3]);
+                g.guest.Set(kActor, kBase + addr::kActorVtable);
+                GiveComponents(g);
+            } else {
+                SpawnSecond(g, c.x[3]);
+            }
+        }
+    }
+    REQUIRE(creates == 2);
+    constexpr std::uint64_t kCct = 0x600000000, kPhysics = 0x79000;
+    std::uint64_t vtable = kBase + 0x4900000;     // main's data
+    std::uint64_t function = kBase + 0x1234560;   // main's text
+    SUBCASE("the function in rodata") { function = kBase + addr::kMainTextEnd + 0x100; }
+    SUBCASE("the function past main") { function = kBase + addr::kMainEnd + 0x100; }
+    SUBCASE("the function under main") { function = kBase - 0x1000; }
+    SUBCASE("the function not aligned") { function = kBase + 0x1234562; }
+    SUBCASE("the vtable on the heap") { vtable = 0x600001000; }
+    SUBCASE("the vtable in text") { vtable = kBase + 0x100000; }
+    g.guest.Map(kCct, 0x400);
+    g.guest.Map(kPhysics, 0x100);
+    g.guest.Map(vtable, 0x400);
+    g.guest.Set(kPhysics + 0x20, kCct + 0x280);
+    g.guest.Set(kCct + 0x280 + 0x10, kCct + 0x300);
+    g.guest.Set(kCct + 0x300 + 8, kCct);
+    g.guest.Set(kCct, vtable);
+    g.guest.Set(vtable + 0x1f0, function);
+    int gravity_calls = 0;
+    for (int i = 0; i < 10; ++i, now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) gravity_calls += c.function == function;
+    }
+    CHECK(gravity_calls == 0);
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("is not main's data / text: not called") != std::string::npos;
+          }) == 1);   // said once
+    for (const auto& s : d.Slots()) {
+        if (s.number == 1) CHECK(s.parked);   // still parked (by the re-pose)
+    }
+}
+
 // review-c123-27 on df80c980e: the real Player was deleted on each action and made again after it (churn, and each
 // new one shown before it wore their look). Now it is made once and only parked/shown.
 TEST_CASE("native moves: the real Player is kept and parked while their puppet shows, no create or delete over many swaps") {
@@ -3833,9 +3891,9 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     }
     REQUIRE(creates == 2);
     // Its character controller, as the game's OneShotPhysicsCctSetGravityScale finds it (NativeGravity).
-    constexpr std::uint64_t kCct = 0x600000000, kCctVtable = 0x600001000, kGravityFn = kBase + 0x1234560;
+    constexpr std::uint64_t kCct = 0x600000000, kCctVtable = kBase + 0x4900000, kGravityFn = kBase + 0x1234560;
     g.guest.Map(kCct, 0x400);
-    g.guest.Map(kCctVtable, 0x400);
+    g.guest.Map(kCctVtable, 0x400);   // (in main's data; the call in main's text: NativeGravity checks both)
     constexpr std::uint64_t kPhysics = 0x79000;          // (GiveComponents: [[actor + 0x270] + 0x50])
     g.guest.Map(kPhysics, 0x100);
     g.guest.Set(kPhysics + 0x20, kCct + 0x280);         // inner
