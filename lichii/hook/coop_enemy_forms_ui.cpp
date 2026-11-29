@@ -44,16 +44,25 @@ std::string ShownName(const Entry& e) {
 }
 
 std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor) {
+    return BannerLine(entries, cursor, nullptr);
+}
+
+std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor,
+                       const std::function<std::string(std::string_view)>& word) {
     if (cursor >= entries.size()) {
         return {};
     }
+    const auto shown = [&](const Entry& e) {
+        const std::string en = ShownName(e);
+        return word ? word(en) : en;
+    };
     std::string line;
     if (cursor > 0) {
-        line += ShownName(entries[cursor - 1]) + "  ";
+        line += shown(entries[cursor - 1]) + "  ";
     }
-    line += "[ " + ShownName(entries[cursor]) + " ]";
+    line += "[ " + shown(entries[cursor]) + " ]";
     if (cursor + 1 < entries.size()) {
-        line += "  " + ShownName(entries[cursor + 1]);
+        line += "  " + shown(entries[cursor + 1]);
     }
     line += "  " + std::to_string(cursor + 1) + "/" + std::to_string(entries.size());
     return line;

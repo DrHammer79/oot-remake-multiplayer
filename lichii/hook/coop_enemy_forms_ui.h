@@ -65,6 +65,9 @@ std::string NameLabel(const Entry& e);
 // native step's). An empty strip or a cursor past it: empty.
 std::string ShownName(const Entry& e);
 std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor);
+// The same with each slot's word (ShownName, English) put through `word` (the i18n's Tr; review-a105-4 c).
+std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor,
+                       const std::function<std::string(std::string_view)>& word);
 
 // The entry the player is now (`enemy` empty or not in the strip: Link, 0).
 std::size_t IndexOf(const std::vector<Entry>& entries, std::string_view enemy);
