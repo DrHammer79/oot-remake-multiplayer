@@ -532,6 +532,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     " not spawned after " + std::to_string(kCreateTimeoutMs) + " ms (actor " +
                     Hex(slot.actor) + ", state " + (have_state ? std::to_string(state) : "-") +
                     "); trying again in 5 s");
+                if (slot.native && RemoteNative(slot)) {
+                    NativeFailed(slot.number, "was not made in " + std::to_string(kCreateTimeoutMs) + " ms");
+                }
                 // Twice for the same actor, and only while no tunic puppet has
                 // spawned yet: slow loads in a heavy scene must not cost a
                 // working pack its colours.
@@ -594,6 +597,28 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                                     CoopPose::FindPlayer(guest, input_.main_base),
                                                     now_ms)) {
                         Say("P" + std::to_string(slot.number) + " " + *line);
+                    }
+                    // Row 11: the checks that end the session's real Players (every copy plain again). Not a
+                    // local co-op player's (its own pad, its own place: coop_local_game.h).
+                    if (!RemoteNative(slot)) {
+                    } else if (!slot.probe.Failed().empty()) {
+                        NativeFailed(slot.number, slot.probe.Failed());
+                    } else if (slot.vtable != input_.main_base + addr::kActorVtable) {
+                        NativeFailed(slot.number, "is not of the actor class the game's setter is known for");
+                    } else if (const Target* t = Wanted(slot.number); t != nullptr) {
+                        // Its input is its player's, its place is put back when it strays (a lost frame, a
+                        // different floor): with the game's own setter, as a copy with a body.
+                        Vec3 at{};
+                        if (ReadValue(guest, slot.actor + addr::kActorPosition, at) &&
+                            CoopNativePlayer::Distance(at, t->position) > kNativeFarM) {
+                            Pose(slot, guest, t->position, &t->rotation, now_ms);
+                            slot.body_move = true;
+                            if (++slot.native_far >= kNativeFarFrames) {
+                                NativeFailed(slot.number, "does not follow its player's input");
+                            }
+                        } else {
+                            slot.native_far = 0;
+                        }
                     }
                 }
             } else if (const Target* t = Wanted(slot.number);
@@ -1053,7 +1078,9 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             return c;
         }
         if (slot.native) {
-            return std::nullopt;  // a real Player: no call of ours drives it
+            // A real Player: the game runs it from its player's input; our only call is the setter when it was
+            // put back on its player's place this frame (NewFrame).
+            return slot.body_move ? Move(slot, guest) : std::nullopt;
         }
         // A copy with a body: the setter owed for the place written this frame goes before every other call
         // of this slot (a sound, a piece, an animation can wait a frame; a body left a frame behind its
@@ -2909,7 +2936,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         Target t;
         t.number = r.number;
         t.color = r.color ? r.color : coop::protocol::slot_color(r.number);
-        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy);
+        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, NativeShows(r, show, why));
         if (r.number >= 1 && r.number < 32 && (PvpCopies() & (1u << r.number)) != 0) {
             t.actor = CoopPvpNative::PvpActor(t.actor);  // PvP on real bodies (phase 4)
         }
@@ -2964,7 +2991,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         Target t;
         t.number = 0;
-        t.actor = ActorFor(false, own_color);
+        t.actor = ActorFor(false, own_color, 0, std::nullopt, false);  // (nothing gives it input of its own)
         t.position = *debug_spot_;
         t.gear = own_gear;
         t.drawn = own_drawn;
@@ -3420,12 +3447,28 @@ bool PackHasTunicPuppets(std::string_view manifest) {
            manifest.find("\"CoopPuppet_Adult_") != std::string_view::npos;
 }
 
+bool Director::RemoteNative(const Slot& slot) {
+    return slot.native && slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers;
+}
+
+bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
+    if (r.number < 1 || r.number >= 32 || (NativeAllowed() & (1u << r.number)) == 0) return false;
+    if (r.character != 0 || r.color || r.tunic_copy || r.look_copy) return false;  // a look the game's Link lacks
+    if (show != Show::show || (why != nullptr && std::string_view(why) == "riding")) return false;
+    if ((PvpCopies() & (1u << r.number)) != 0) return false;                       // PvP on real bodies
+    if (g_watch_places.load(std::memory_order_relaxed) &&
+        g_game_holds.load(std::memory_order_relaxed) == r.number) {
+        return false;  // our Link holds that copy (phase 3)
+    }
+    return true;
+}
+
 std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, std::uint16_t character,
-                              const std::optional<std::string>& tunic_copy) const {
+                              const std::optional<std::string>& tunic_copy, bool native) const {
     if (!settings_.actor.empty()) {
         return settings_.actor;
     }
-    if (settings_.native_player) {
+    if (settings_.native_player && native) {
         return CoopNativePlayer::ActorFor(adult);
     }
     // Issue 150: in a scene with stealth guards, the quiet copy (PlannerSettings::quiet_scenes).
@@ -3744,6 +3787,26 @@ void SetPvpCopies(std::uint32_t mask) {
 
 std::uint32_t PvpCopies() {
     return g_pvp_copies.load(std::memory_order_relaxed);
+}
+
+std::atomic<std::uint32_t> g_native_allowed{0};
+std::atomic<void (*)(std::uint8_t, const std::string&)> g_native_fail{nullptr};
+
+void SetNativeAllowed(std::uint32_t mask) {
+    g_native_allowed.store(mask, std::memory_order_relaxed);
+}
+
+std::uint32_t NativeAllowed() {
+    return g_native_allowed.load(std::memory_order_relaxed);
+}
+
+void SetNativeFail(void (*fail)(std::uint8_t, const std::string&)) {
+    g_native_fail.store(fail);
+}
+
+void NativeFailed(std::uint8_t number, const std::string& why) {
+    g_native_allowed.store(0, std::memory_order_relaxed);  // at once: the next plan is plain
+    if (auto* fail = g_native_fail.load()) fail(number, why);
 }
 
 std::vector<GamePlace> GamePlaces() {
