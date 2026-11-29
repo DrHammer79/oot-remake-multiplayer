@@ -235,6 +235,24 @@ std::optional<std::int32_t> Table::MoveOf(CoopPuppet::Guest& guest, std::uint64_
     return static_cast<std::int32_t>(move->current);
 }
 
+std::uint64_t Table::TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t components = 0;
+    std::uint64_t target = 0;
+    if (!guest.Read(actor + addr::kActorComponents, &components, sizeof components) || components == 0 ||
+        components == ~std::uint64_t{0} ||
+        !guest.Read(components + addr::kComponentTarget, &target, sizeof target) || target == 0 ||
+        target == ~std::uint64_t{0}) {
+        return 0;
+    }
+    static_assert(kRollTargetSlot < addr::kTargetSlotCount);
+    const std::uint64_t slot = target + addr::kTargetSlots + kRollTargetSlot * addr::kTargetSlotSize;
+    std::uint32_t flags = 0;
+    if (!guest.Read(slot + addr::kTargetSlotFlags, &flags, sizeof flags) || (flags & addr::kTargetHasPos) == 0) {
+        return 0;  // (no place set in it: nothing to send, and nothing of ours to replace)
+    }
+    return slot + addr::kTargetSlotPos;
+}
+
 bool Table::Find(CoopPuppet::Guest& guest, Entry& e) {
     const bool board = FindBoard(guest, e);
     return MoveOf(guest, e.member.actor).has_value() || board;
@@ -310,6 +328,16 @@ std::optional<BrainState> Table::ReadValues(CoopPuppet::Guest& guest, const Entr
         if (s.key.kind == Kind::cct_move) {
             if (const auto move = MoveOf(guest, e.member.actor)) {
                 out.values.push_back({s.key.id, *move});  // row 287
+            }
+            continue;
+        }
+        if (IsTarget(s.key.kind)) {
+            // Row 361: one axis of the place in its Target slot, as float bits.
+            const std::uint64_t at = TargetPosAt(guest, e.member.actor);
+            const std::uint64_t axis = s.key.kind == Kind::target_x ? 0 : s.key.kind == Kind::target_y ? 1 : 2;
+            std::int32_t bits = 0;
+            if (at != 0 && guest.Read(at + axis * sizeof bits, &bits, sizeof bits)) {
+                out.values.push_back({s.key.id, bits});
             }
             continue;
         }
@@ -459,6 +487,26 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 if (!e.todo.empty()) {
                     Note(e.member.name + ": blackboard: put in: " + Text(keys, e.todo));
                 }
+            }
+            // Row 361: the old owner's target place is written into our slot as it is (no call, no setter: the
+            // game's slot set has no callable form); its move, made ours mid-roll, goes on to it. Only a slot that
+            // holds a place already (ours read one: Plan), so no slot is turned on.
+            for (auto v = e.todo.begin(); v != e.todo.end();) {
+                const auto key = std::find_if(keys.begin(), keys.end(), [&v](const Key& k) { return k.id == v->key; });
+                if (key == keys.end() || !IsTarget(key->kind)) {
+                    ++v;
+                    continue;
+                }
+                const std::uint64_t at = TargetPosAt(guest, actor);
+                const std::uint64_t axis = key->kind == Kind::target_x ? 0 : key->kind == Kind::target_y ? 1 : 2;
+                if (at != 0 && guest.Write(at + axis * sizeof v->value, &v->value, sizeof v->value)) {
+                    ++counts_.put;
+                    ++counts_.targets;
+                    ++e.put;
+                } else {
+                    ++counts_.refused;
+                }
+                v = e.todo.erase(v);
             }
             if (!e.todo.empty() && block_ == 0) {
                 continue;  // (no block this frame: asked again; our stale values are not sent meanwhile)

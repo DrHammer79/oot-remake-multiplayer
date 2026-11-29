@@ -2800,6 +2800,93 @@ TEST_CASE("native boss: row 325: made ours mid-move that is no attack: its AI ch
     }
 }
 
+TEST_CASE("native boss: row 361: King Dodongo made ours mid-roll rolls on: nothing chosen again or started over") {
+    // Row 361 (meeshmouse, 3 players): his owner loaded (a lava void-out), left or was handed past mid-roll; the new
+    // owner's AI chose again from mid-arena (row 325's re-choice) and its roll went across the lava pit, where no wall
+    // ends it. Now his roll goes on to the place the old owner's was heading for (CoopBrainState puts it in first).
+    using CoopBossNative::MadeOurs;
+    using CoopBossNative::RollsOnToItsWall;
+    for (const char* a : {"Rolling", "Rolling_Start", "Rolling_Loop_Start", "Rolling_Loop", "Rolling_Impact",
+                          "Rolling_End", "Rolling_End_Turn", "Rolling_Sub"}) {
+        CHECK(RollsOnToItsWall("Enemy_DungeonBoss_Dodongo", a));
+    }
+    CHECK_FALSE(RollsOnToItsWall("Enemy_DungeonBoss_Dodongo", "Walk"));
+    CHECK_FALSE(RollsOnToItsWall("Enemy_DungeonBoss_Dodongo", "RollingX"));
+    CHECK_FALSE(RollsOnToItsWall("Enemy_DungeonBoss_Barinade", "Rolling_Loop"));  // (KD's roll only)
+    // The plan: mid-roll with the owner's move put in, always rolls on (attack or not, own ask or not, turns or not).
+    CHECK(PlanMadeOurs(true, false, true, false, true, false, false, true) == MadeOurs::roll_on);
+    CHECK(PlanMadeOurs(true, true, true, false, true, false, false, true) == MadeOurs::roll_on);
+    CHECK(PlanMadeOurs(true, std::nullopt, true, true, true, false, false, true) == MadeOurs::roll_on);
+    CHECK(PlanMadeOurs(false, false, true, false, true, false, false, true) == MadeOurs::roll_on);
+    CHECK(PlanMadeOurs(true, false, false, false, false, false, false, true) == MadeOurs::rechoose);  // (nothing put in)
+    CHECK(PlanMadeOurs(true, false, true, false, true) == MadeOurs::rechoose);  // not rolling: row 325 as before
+
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto roll = ActionFromRequest(GameRequest(105, 0));
+    REQUIRE(roll);
+    roll->flags = 0;
+    for (const bool attacking : {false, true}) {
+      for (const bool own_roll : {false, true}) {
+        CAPTURE(attacking);
+        CAPTURE(own_roll);
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        Boss copy{kActor, kBsa, Role::copy, "Enemy_DungeonBoss_Dodongo", 2};
+        copy.animation = "Rolling_Loop";
+        t.Publish({copy});
+        // Its own AI asked another move (skipped, its node kept); the owner's roll is put in.
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(1, kNode), true, false));
+        t.Receive(kActor, BossBsa{3, 6, roll, {}});
+        // own_roll: its own AI's last ask as a copy was the roll itself (its brain is in it).
+        (void)t.OnActionVerb(kBsa, GameRequest(own_roll ? 105 : 1, kNode), true, false);
+        REQUIRE(t.Step(g, false, 0, kMain));
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        (void)t.TakeNotes();
+        Boss ours = copy;
+        ours.role = Role::owner;
+        ours.attacking = attacking;
+        t.Publish({ours});
+        g.bytes.erase(kBlock + addr::kReqVerb);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));  // no brain set (re-choice), no start-over: its roll goes on
+        CHECK_FALSE(g.bytes.contains(kBlock + addr::kReqVerb));
+        CHECK(t.Totals().made_ours_mid_roll == 1);
+        const auto notes = t.TakeNotes();
+        CHECK(std::any_of(notes.begin(), notes.end(), [](const std::string& n) {
+            return n.find("made ours mid-roll ('Rolling_Loop'") != std::string::npos && n.find("(row 361)") != std::string::npos;
+        }));
+        // A changed move state put in after it (the corner) asks no re-choice of the roll either (row 149's is for a
+        // resumed move only).
+        t.StateChanged(kActor);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        // The roll's end at its wall: still a roll, nothing.
+        ours.animation = "Rolling_End";
+        t.Publish({ours});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        // Over (review-a105-1): a brain whose last ask was another move chooses again from there (row 149's cause);
+        // one whose last ask was the roll goes on by itself.
+        ours.animation = "Walk";
+        t.Publish({ours});
+        const auto after = t.Step(g, false, 0, kMain);
+        CHECK(t.Totals().mid_roll_rechosen == (own_roll ? 0u : 1u));
+        if (own_roll) {
+            CHECK_FALSE(after);
+        } else {
+            REQUIRE(after);
+            CHECK(after->function == kMain + addr::kSetBrainVerb);
+            CHECK(after->x[0] == kBsa);
+            CHECK(after->x[1] == 6u);
+        }
+        t.Publish({ours});
+        (void)t.Step(g, true, 0, kMain);
+        CHECK(t.Totals().mid_roll_rechosen == (own_roll ? 0u : 1u));  // (once)
+      }
+    }
+}
+
 TEST_CASE("native boss: boss turns: every boss fights the Player only (puppets unseen, our Link the attacker)") {
     // review-charsel-0118 M1: a boss whose own perception picked a puppet never attacks (the attack permission is the
     // Player's), so it never reaches an attack end and never takes a turn. With turns on, every boss of every
