@@ -144,3 +144,31 @@ TEST_CASE("native guard: refused events are logged once per player and name, the
     CHECK(lines[4].find("(no name)") != std::string::npos);
     CHECK(CoopNativeGuard::TakeRefusedLines().empty());
 }
+
+TEST_CASE("native guard: a copy key equal to our Link's or another copy's is never listed, our events never refused") {
+    CoopNativeGuard::ClearAll();
+    const auto read = [](const FakeArg& f) {
+        return [&f](std::uint64_t a, void* out, std::size_t n) { return f.Read(a, out, n); };
+    };
+    constexpr std::uint64_t kArg = 0x10000000;
+    FakeArg ours;  // our Link's talk: its own key
+    ours.Link(kArg + CoopNativeGuard::kArgStarter, 0x104fd39870, 0x11);
+    // The copy's key read equal to ours (a shared unit and a kind id): not listed, our request goes through.
+    REQUIRE(CoopNativeGuard::Set(2, 0x1234560, 0x7777770));
+    CHECK(CoopNativeGuard::SetStarter(2, 0x104fd39870, 0x11, 0x104fd39870, 0x11) == CoopNativeGuard::Starter::ours);
+    CHECK(CoopNativeGuard::CopyStarter(0x104fd39870, 0x11) == 0);
+    CHECK(CoopNativeGuard::RequestStarter(read(ours), kArg) == 0);
+    // A key of its own is listed.
+    CHECK(CoopNativeGuard::SetStarter(2, 0x106d939dd0, 0x4512, 0x104fd39870, 0x11) ==
+          CoopNativeGuard::Starter::listed);
+    CHECK(CoopNativeGuard::CopyStarter(0x106d939dd0, 0x4512) == 2);
+    CHECK(CoopNativeGuard::RequestStarter(read(ours), kArg) == 0);
+    // A second copy with the same key: neither is listed (which actor asks cannot be told).
+    REQUIRE(CoopNativeGuard::Set(3, 0x2234560, 0x7777770));
+    CHECK(CoopNativeGuard::SetStarter(3, 0x106d939dd0, 0x4512, 0x104fd39870, 0x11) ==
+          CoopNativeGuard::Starter::shared);
+    CHECK(CoopNativeGuard::CopyStarter(0x106d939dd0, 0x4512) == 0);
+    // Not listed tables give none.
+    CHECK(CoopNativeGuard::SetStarter(9, 0x306d939dd0, 0x1, 0x104fd39870, 0x11) == CoopNativeGuard::Starter::none);
+    CoopNativeGuard::ClearAll();
+}
