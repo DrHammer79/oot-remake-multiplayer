@@ -324,6 +324,13 @@ struct SessionConfig {
   // player it holds until it lets go. Capped at this long from the attack's start, so an enemy that keeps
   // saying "attacking" is not held for good. 0: off.
   std::uint64_t attack_hold_max_us = 8'000'000;
+  // Row 361 (King Dodongo rolling forever in the lava pit, 3 players): a boss whose owner's samples show a roll
+  // (anim::IsRoll) stays with an owner whose game still runs it (downed, dead, or held in a cutscene of its own:
+  // not loading, not paused, not gone) until the roll ends, for at most this long from the roll's start. Handed over
+  // mid-roll, the new owner's AI chose again from where he was (row 325's re-choice) and rolled toward its own Link,
+  // across the pit; his roll downs Links, so an owner going down mid-roll was the common way in, and with more
+  // players more often. 0: off.
+  std::uint64_t boss_roll_hold_max_us = 15'000'000;
   // Row 149 (King Dodongo rolling forever): a boss (a group's root) whose
   // owner's samples keep one animation, one action verb and one life this
   // long is stuck in that move. Its owner's game re-chooses after about 25 s
@@ -550,6 +557,7 @@ struct Stats {
   std::uint64_t keyed_dropped = 0;       // protocol 18: keyed values (components 25-28) not kept, list full
   std::uint64_t enemy_turns = 0;         // a plain enemy asked over to the next player's turn (enemy_turns)
   std::uint64_t boss_from_cutscene = 0;  // a boss asked away from an owner in a cutscene of its own
+  std::uint64_t boss_kept_mid_roll = 0;  // row 361: ticks a rolling boss stayed with an unfit owner whose game runs it
   std::uint64_t boss_kept_from_unready = 0;  // row 189: ticks a ready, unfit owner's boss was not asked to an unready game
   std::uint64_t boss_finish_kept = 0;  // row 215: hand-overs of a boss in its finish not made (asked or answered)
   std::uint64_t kept_by_logic = 0;      // row 212: a hand-over to a game whose logic did not make it, refused
@@ -934,6 +942,10 @@ class Session {
     std::string hold_key;
     std::uint64_t hold_since = 0;
     bool stalled = false;
+    // Row 361 (boss_roll_hold_max_us): since when its owner's samples show a roll (anim::IsRoll); 0: none. And
+    // whether this roll's hold was logged.
+    std::uint64_t roll_since = 0;
+    bool roll_hold_said = false;
     // Boss turns (boss_turn_us): when its current fight began; 0: not in one.
     std::uint64_t fight_began = 0;
     // Boss turns, the attack edge (boss_turn_edge_us): as of its owner's latest sample of this epoch.
@@ -1170,6 +1182,9 @@ class Session {
   bool place_known_near(const Connection& c, const std::string& scene,
                         std::uint64_t now_us) const;
   bool unfit_owner(const Connection& c, std::uint64_t now_us) const;
+  // Row 361: a rolling boss (anim::IsRoll in its owner's samples) stays with an unfit owner whose game still runs
+  // the roll (not loading, not paused), up to boss_roll_hold_max_us from the roll's start; logs the hold once a roll.
+  bool keeps_roll(Object& o, const Connection& owner, std::uint64_t now_us);
   // The same for the owner of a boss or of an enemy in its fight, sooner (fight_owner_dead_us, fight_owner_paused_us).
   // Row 222 (option C): a boss group's root that a game says is a battle manager (object_presence::battle_manager:
   // Twinrova's KotakeKoumeBattleManager), with no root of its own. It changes owner only when its owner is

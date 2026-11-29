@@ -7542,6 +7542,108 @@ TEST_CASE("row 189: with no game ready, an owner that stands still gives its bos
   CHECK(h.session.stats().boss_kept_from_unready == 0);
 }
 
+// Row 361 (meeshmouse, 3 players): King Dodongo rolled on in the lava pit for good. His roll downs Links; an owner
+// downed mid-roll handed him over at once, and the new owner's AI chose again from where he was (a roll toward its
+// own Link, across the pit). A rolling boss now stays with an owner whose game still runs the roll, until it ends.
+namespace {
+void row361_rolling_boss(bool three) {
+  SessionConfig config = quiet_config();
+  std::vector<std::string> lines;
+  config.log = [&lines](const std::string& line) { lines.push_back(line); };
+  OwnerHarness h(config);
+  if (three) {
+    h.join(3, "Saria");
+    h.receive(3, boss_presence(object_presence::awake), kChannelOwnership);
+    h.stand(3, 4);
+  }
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, boss_presence(object_presence::awake), kChannelOwnership);
+  h.receive(2, boss_presence(object_presence::awake), kChannelOwnership);
+  h.stand(1, 3);
+  h.stand(2, 5);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Rolling_Start")}, kChannelObjectSamples);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Rolling_Loop")}, kChannelObjectSamples);
+  h.clear();
+  auto said = [&lines] {
+    return std::count_if(lines.begin(), lines.end(), [](const std::string& line) {
+      return line.starts_with("boss roll: ") && line.find("of player 1 rolls on in its owner's game") != std::string::npos &&
+             line.find("(row 361)") != std::string::npos;
+    });
+  };
+  SUBCASE("downed mid-roll: kept to the roll's end, then asked over") {
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0}, kChannelSession);
+    h.run(3 * kSecond);
+    CHECK(h.asks() == 0);
+    CHECK(h.session.stats().boss_kept_mid_roll > 0);
+    CHECK(h.session.object_owner(placed(7)) == owned(1, 0));
+    h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Rolling_Impact")}, kChannelObjectSamples);
+    h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Rolling_End")}, kChannelObjectSamples);
+    h.run(kSecond);
+    CHECK(h.asks() == 0);
+    CHECK(said() == 1);  // one line a roll, however many ticks it held
+    h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Walk")}, kChannelObjectSamples);  // the roll is over
+    h.run(kSecond);
+    CHECK(h.asks() == 1);
+  }
+  SUBCASE("dead mid-roll: kept the same") {
+    h.receive(1, PlayerStatus{0, status::dead}, kChannelSession);
+    h.run(3 * kSecond);
+    CHECK(h.asks() == 0);
+    CHECK(said() == 1);
+  }
+  SUBCASE("loading mid-roll: its game has no boss now: asked over at once") {
+    h.receive(1, PlayerStatus{0, status::loading}, kChannelSession);
+    h.run(kSecond);
+    CHECK(h.asks() == 1);
+    CHECK(h.session.stats().boss_kept_mid_roll == 0);
+  }
+  SUBCASE("paused mid-roll: its boss stands still: asked over as before") {
+    h.receive(1, PlayerStatus{0, status::paused}, kChannelSession);
+    h.run(10 * kSecond);
+    CHECK(h.asks() == 1);
+    CHECK(h.session.stats().boss_kept_mid_roll == 0);
+  }
+  SUBCASE("a roll that never ends is held at most boss_roll_hold_max_us") {
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0}, kChannelSession);
+    h.run(10 * kSecond);
+    CHECK(h.asks() == 0);
+    h.run(6 * kSecond);
+    CHECK(h.asks() == 1);
+  }
+  SUBCASE("no roll: a downed owner gives its boss up at once, as before") {
+    h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Walk")}, kChannelObjectSamples);
+    h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0}, kChannelSession);
+    h.run(kSecond);
+    CHECK(h.asks() == 1);
+    CHECK(h.session.stats().boss_kept_mid_roll == 0);
+  }
+}
+}  // namespace
+
+TEST_CASE("row 361: a rolling boss stays with a downed or dead owner until its roll ends (2 players)") {
+  row361_rolling_boss(false);
+}
+
+TEST_CASE("row 361: a rolling boss stays with a downed or dead owner until its roll ends (3 players)") {
+  row361_rolling_boss(true);
+}
+
+TEST_CASE("row 361: boss_roll_hold_max_us 0 hands a rolling boss over from a downed owner at once") {
+  SessionConfig config = quiet_config();
+  config.boss_roll_hold_max_us = 0;
+  OwnerHarness h(config);
+  h.receive(1, ObjectGroup{0, {{placed(7), placed(7), object_group::boss}}}, kChannelOwnership);
+  h.receive(1, boss_presence(object_presence::awake), kChannelOwnership);
+  h.receive(2, boss_presence(object_presence::awake), kChannelOwnership);
+  h.stand(1, 3);
+  h.stand(2, 5);
+  h.receive(1, ObjectSample{0, placed(7), 0, boss_state("Rolling_Loop")}, kChannelObjectSamples);
+  h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0}, kChannelSession);
+  h.clear();
+  h.run(kSecond);
+  CHECK(h.asks() == 1);
+}
+
 TEST_CASE("boss-copy-b: when a boss's owner leaves, a game that has played its intro takes it before a nearer one that has not") {
   ObjectHarness h;
   h.receive(3, present_in("Field", {placed(7)}), kChannelOwnership);

@@ -2533,6 +2533,23 @@ bool Session::owner_in_own_cutscene(ConnectionId owner, const Connection& c, con
   return true;
 }
 
+bool Session::keeps_roll(Object& o, const Connection& owner, std::uint64_t now_us) {
+  if (!o.boss || o.root || config_.boss_roll_hold_max_us == 0 || o.roll_since == 0 ||
+      now_us - o.roll_since >= config_.boss_roll_hold_max_us) {
+    return false;
+  }
+  // Only a game that still runs the roll to its wall: not one loading (its boss is gone), not a paused one (its
+  // boss stands still), never one that left (drop_presence gives it on: nobody else runs it then).
+  if ((owner.status & status::loading) != 0 || owner.paused_since != 0) return false;
+  if (!o.roll_hold_said) {
+    o.roll_hold_said = true;
+    log("boss roll: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " of player " +
+        std::to_string(owner.number) + " rolls on in its owner's game (" + unfit_why(owner, now_us) +
+        "): no hand-over until the roll ends (row 361)");
+  }
+  return true;
+}
+
 bool Session::unfit_owner(const Connection& c, std::uint64_t now_us) const {
   if (c.status & status::loading) return true;
   // Downed (or out): its enemies go to a player still up, whose game's AI
@@ -2739,6 +2756,15 @@ void Session::note_hold(Object& o, const ObjectState& sample, std::uint64_t now_
   const auto& animation = sample.animation ? sample.animation : last ? last->animation : std::nullopt;
   const auto& life = sample.life ? sample.life : last ? last->life : std::nullopt;
   const auto& bsa = sample.bsa ? sample.bsa : last ? last->bsa : std::nullopt;
+  // Row 361: the roll, as its owner's samples show it (boss_roll_hold_max_us).
+  if (animation && coop::protocol::anim::IsRoll(animation->name)) {
+    if (o.roll_since == 0) {
+      o.roll_since = stamp(now_us);
+      o.roll_hold_said = false;
+    }
+  } else {
+    o.roll_since = 0;
+  }
   std::string key = animation ? animation->name : std::string{};
   key += '|';
   if (bsa && bsa->action) key += std::to_string(bsa->action->verb);
@@ -3193,6 +3219,11 @@ void Session::run_ownership(std::uint64_t now_us) {
     // A boss also leaves an owner held in a cutscene of its own game (row 164 follow-up), for a game in none.
     const bool owner_cut = owner_in_own_cutscene(owner, oc, o, now_us);
     if (unfit_owner(oc, now_us) || ((o.boss || in_fight(o, now_us)) && unfit_fight_owner(oc, now_us)) || owner_cut) {
+      if (keeps_roll(o, oc, now_us)) {
+        ++stats_.boss_kept_mid_roll;
+        o.candidate.reset();
+        continue;
+      }
       std::optional<ConnectionId> next = o.fish ? std::nullopt : best_other(o, owner, true, now_us);
       if (owner_cut && next && connections_.at(*next).cutscene_since != 0) next.reset();  // its event: no better
       if (o.fish) {
