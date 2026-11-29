@@ -249,6 +249,34 @@ def fake_asb(strings=("Root", "Eaten", "Eaten_F", "Eaten_B", "Wait"), refs=("Eat
     return bytes(head + body + pool)
 
 
+def fake_fres(model="Npc_Zora_ZU_Ruto_Child", file_name="Npc_Zora_ZU_Ruto_Child.Npc_Zora_ZU_Ruto_Child", models=1,
+              name_refs=2):
+    """A model file shaped as the game's (asb_carry.retarget_skeleton, read from Ruto's and the Skeleton files): header
+    (file name +0x20, models +0x28, their dictionary +0x30, u16 model count +0xDC), one FMDL at 0xF0 (name +0x08,
+    counts +0x68), a one-key dictionary at 0x198, then the strings ("_STR", u16 length + characters + NUL)."""
+    raw = bytearray(0x300)
+    raw[:8] = b"FRES    "
+    struct.pack_into("<I", raw, 8, 0x000A0400)
+    pool = 0x200
+    raw[pool:pool + 4] = b"_STR"
+    at = pool + 0x10
+    names = {}
+    for text in ("", model, file_name):
+        names[text] = at
+        struct.pack_into("<H", raw, at, len(text))
+        raw[at + 2:at + 2 + len(text)] = text.encode()
+        at += (2 + len(text) + 1 + 1) & ~1
+    struct.pack_into("<QQQ", raw, 0x20, names[file_name], 0xF0, 0x198)
+    struct.pack_into("<H", raw, 0xDC, models)
+    raw[0xF0:0xF4] = b"FMDL"
+    struct.pack_into("<Q", raw, 0xF8, names[model])
+    struct.pack_into("<HHHH", raw, 0xF0 + 0x68, 8, 8, 8, 1)
+    struct.pack_into("<iiIHHQIHHQ", raw, 0x198, 0, 1, 0xFFFFFFFF, 1, 0, names[""], 2, 0, 1, names[model])
+    if name_refs > 2:
+        struct.pack_into("<Q", raw, 0x1C8, names[model])
+    return bytes(raw)
+
+
 def fake_player_pack(variant):
     """A made-up player pack shaped like the game's: a child ActorParam with a $parent."""
     base = {
@@ -854,6 +882,32 @@ class BuildPackTest(unittest.TestCase):
         # Ruto's clip already in the pool: reused, nothing appended.
         have = fake_asb(strings=("Root", "Eaten", "Eaten_F", "Eaten_B", "Act_LiftRest_Wait"))
         self.assertEqual(len(asb_carry.carry_as(have)), len(have))
+
+    def test_retarget_skeleton(self):
+        # puppet-carry-0121: Ruto's model as `Npc_Zora_ZU_Ruto_Child_Animation.Skeleton.bfres`, set as the game's
+        # Skeleton files: model "Skeleton" (its dictionary key too, reference bit 1, children 0/1), file name
+        # "<project>.Skeleton", counts 0; nothing else changes (same length, the same bytes outside the names).
+        raw = fake_fres()
+        out = asb_carry.retarget_skeleton(raw)
+        self.assertEqual(len(out), len(raw))
+
+        def name(r, at):
+            n = struct.unpack_from("<H", r, at)[0]
+            return r[at + 2:at + 2 + n].decode()
+        self.assertEqual(name(out, struct.unpack_from("<Q", out, 0xF8)[0]), "Skeleton")
+        self.assertEqual(name(out, struct.unpack_from("<Q", out, 0x20)[0]), "Npc_Zora_ZU_Ruto_Child_Animation.Skeleton")
+        self.assertEqual(struct.unpack_from("<IHH", out, 0x198 + 0x18), (1, 0, 1))   # as Enemy_Stalchild's
+        self.assertEqual(struct.unpack_from("<HHHH", out, 0xF0 + 0x68), (0, 0, 0, 1))
+        changed = [i for i in range(len(raw)) if raw[i] != out[i]]
+        self.assertTrue(all(i >= 0x200 or 0x1B0 <= i < 0x1B8 or 0x158 <= i < 0x15E for i in changed), changed)
+        self.assertEqual(asb_carry.dict_ref_bit("Skeleton"), 1)
+        self.assertEqual(asb_carry.dict_ref_bit("Npc_Zora_ZU_Ruto_Child"), 2)   # (Ruto's own file: 2)
+        # Not shaped as expected: no skeleton (then no carry twins, Link's own Eaten).
+        self.assertIsNone(asb_carry.retarget_skeleton(b"not a model" * 40))
+        self.assertIsNone(asb_carry.retarget_skeleton(fake_fres(models=2)))
+        self.assertIsNone(asb_carry.retarget_skeleton(fake_fres(name_refs=3)))   # the name is used elsewhere too
+        self.assertIsNone(asb_carry.retarget_skeleton(fake_fres(model="Npc")))    # "Skeleton" does not fit
+        self.assertIsNone(asb_carry.retarget_skeleton(fake_fres(file_name="Short.bfres")))
 
     def test_pack_liftable_carry(self):
         # With the carry AS made, the young puppet's ASRef is the carry root and its AnimationParam adds Ruto's
@@ -2874,8 +2928,9 @@ class FullBuildTest(unittest.TestCase):
                     self.assertFalse([r for r in res if r.get("ModelProjectName") == asb_carry.RUTO_ANIMATION], name)
 
     def test_build_liftable_and_pvp_together(self):
-        # --puppet-liftable and --puppet-pvp in one pack: every young puppet and its _Pvp twin are liftable with the
-        # carried pose; the adult ones never; every _Pvp twin has its PvP files.
+        # --puppet-liftable and --puppet-pvp in one pack: every young puppet and its _Pvp twin are liftable; their
+        # carry twins (puppet-carry-0121) have the carried pose, the copies never; the adult ones are never liftable;
+        # every _Pvp twin has its PvP files.
         zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
         z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
         for v in ("Child", "Adult"):
@@ -2885,6 +2940,7 @@ class FullBuildTest(unittest.TestCase):
         self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
         zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
         self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
+        self.write(asb_carry.RUTO_MODEL + ".zs", zstandard.ZstdCompressor().compress(fake_fres()))
         m = build.build(self.romfs, os.path.join(self.dir, "mod_lift_pvp"), log=lambda *_: None, look_slots=0,
                         liftable=True, pvp=True, carry=True)
         self.assertTrue(m["pvp"])
@@ -2894,6 +2950,8 @@ class FullBuildTest(unittest.TestCase):
         for a in m["actors"]:
             if "no_lift_of" in a:   # (lift-create-0121-2: the no-lift twins, test_build_no_lift_twins)
                 self.assertNotIn("liftable", a, a["actor"])
+            elif a["from"] == "Player_Child" and not a["skin"] and "carry_of" not in a:
+                self.assertNotIn("carry", a["liftable"], a["actor"])   # (the copy: never the carry pieces)
             elif a["from"] == "Player_Child" and not a["skin"]:
                 self.assertEqual(a["liftable"]["carry"]["as"], asb_carry.CARRY_AS, a["actor"])
                 pack = sarc.read(build.zs.Dicts.from_romfs(self.romfs).decompress(
@@ -2915,6 +2973,67 @@ class FullBuildTest(unittest.TestCase):
                 self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values()]), a["actor"])
             else:
                 self.assertNotIn("pvp", a)
+
+    def test_build_carry_twins(self):
+        # puppet-carry-0121 (row 7): with --puppet-carry every lifting young copy (and its _Pvp copy) gets a carry
+        # twin `<copy>_Carry` (before `_Pvp`, as the hook's CarryActor) with the carried pose: the carry AS root, the
+        # AnimationParam retargeting Ruto's clips, and Ruto's skeleton file beside them. The copies themselves are
+        # byte for byte the packs made without --puppet-carry (0.12.1 rc2's, whose Links were seen). Without Ruto's
+        # model in the romfs: no skeleton, no carry twins (a note), the copies as before.
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
+        self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
+        zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
+        self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
+        args = dict(look_slots=0, body=True, liftable=True, pvp=True)
+        said = []
+        no_ruto = build.build(self.romfs, os.path.join(self.dir, "mod_carry_none"), log=said.append, carry=True, **args)
+        self.assertFalse([a for a in no_ruto["actors"] if "carry_of" in a])
+        self.assertTrue(any(asb_carry.RUTO_SKELETON in s and "Eaten" in s for s in said), said)
+        self.write(asb_carry.RUTO_MODEL + ".zs", zstandard.ZstdCompressor().compress(fake_fres()))
+        off = build.build(self.romfs, os.path.join(self.dir, "mod_carry_off"), log=lambda *_: None, **args)
+        said = []
+        out = os.path.join(self.dir, "mod_carry_on")
+        m = build.build(self.romfs, out, log=said.append, carry=True, **args)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "mod_carry_off", "romfs", asb_carry.RUTO_SKELETON + ".zs")))
+        by_name = {a["actor"]: a for a in m["actors"]}
+        carry = [a for a in m["actors"] if "carry_of" in a]
+        self.assertTrue(carry)
+        self.assertTrue(any(f"{len(carry)} carry twins" in s for s in said), said)
+        # The copies (and the no-lift twins) are 0.12.1 rc2's, byte for byte; only the carry twins are added.
+        self.assertEqual([a["actor"] for a in m["actors"] if "carry_of" not in a], [a["actor"] for a in off["actors"]])
+        for a in off["actors"]:
+            self.assertEqual(build.read(os.path.join(out, "romfs", a["pack"])),
+                             build.read(os.path.join(self.dir, "mod_carry_off", "romfs", a["pack"])), a["actor"])
+        lifting = [a for a in off["actors"] if "liftable" in a]
+        self.assertEqual(len(carry), len(lifting))
+        dicts = build.zs.Dicts.from_romfs(self.romfs)
+        skel = dicts.decompress(build.read(os.path.join(out, "romfs", asb_carry.RUTO_SKELETON + ".zs")))
+        self.assertEqual(skel, asb_carry.retarget_skeleton(fake_fres()))
+        table = rstb.Rstb.loads(dicts.decompress(build.read(os.path.join(
+            out, "romfs", "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
+        self.assertIsNotNone(table.get(asb_carry.RUTO_SKELETON))
+        rows = {r["__RowId"] for r in byml.loads(dicts.decompress(build.read(
+            os.path.join(out, "romfs", "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
+        for a in lifting:
+            name = a["actor"]
+            pvp = name.endswith(build.PVP_SUFFIX)
+            twin = build.pvp_name(build.carry_name(name[:-len(build.PVP_SUFFIX)])) if pvp else build.carry_name(name)
+            self.assertIn(twin, by_name, name)
+            t = by_name[twin]
+            self.assertEqual(t["carry_of"], name)
+            self.assertIn(twin, rows)
+            self.assertEqual(t["liftable"]["carry"]["as"], asb_carry.CARRY_AS, twin)
+            pack = sarc.read(dicts.decompress(build.read(os.path.join(out, "romfs", t["pack"]))))
+            comps = byml.loads(pack[build.actor_param_path(twin)])["Components"]
+            self.assertEqual(comps["ASRef"], "?" + asb_carry.CARRY_AS, twin)
+            self.assertEqual(comps["LiftableRef"], "?" + t["liftable"]["param"], twin)
+            anim = byml.loads(pack[asb_carry.carry_animation_path(twin)])
+            self.assertIn({"IsRetarget": True, "ModelProjectName": asb_carry.RUTO_ANIMATION}, anim["AnimationResources"])
 
     def test_build_no_lift_twins(self):
         # lift-create-0121-2 (row 317 safety net): beside every lifting young copy (and its _Pvp twin) a no-lift twin
@@ -4575,7 +4694,8 @@ class NupTest(unittest.TestCase):
                          {f"Model/Player_{v}.Player_{v}.bfres.zs" for v in build.VARIANTS} |
                          {f"Pack/Actor/{src}.pack.zs" for src in (build.PERCEPTION_SOURCE, build.LIFTABLE_SOURCE,
                                                                    build.ATTENTION_SOURCE)} |
-                         {f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs"},   # build.py's carry_src
+                         {f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs",    # build.py's carry_src
+                          asb_carry.RUTO_MODEL + ".zs"},   # (puppet-carry-0121: asb_carry.RUTO_SKELETON's source)
                          set(dumpcheck.OPTIONAL))
         seed = "Pack/Actor/Shootable_DekuSeed.pack.zs"
         nup.write_nup(self.path, [(self.TID, 0, nup.KIND_BASE, dict(self.base, **{seed: (b"seed", nup.CODEC_RAW)}))])

@@ -295,7 +295,7 @@ rises into your hands and follows you. He breaks free by mashing the stick and b
 adult Link is never lifted. **A downed teammate can be carried too** (to safety, or to the others): press A beside
 him to lift him, B to revive him (no revive while you carry him, and a downed player does not struggle free); set
 down, he crawls again where he lands. Nothing to set up: the kit's puppet pack makes the young copies liftable (with their own body), and the game has it
-on. (While carried, his Link plays its own held pose, not Ruto's.) To turn it off on your PC, add `LICHII_COOP_LIFT_PLAYER=0` to the game's start
+on. While carried, his Link takes Ruto's own carried pose (should the game not make that pose's copy, it falls back to Link's own held pose for the session, one log line `carry twin ... -> the plain copies`). To turn it off on your PC, add `LICHII_COOP_LIFT_PLAYER=0` to the game's start
 environment. Solo and co-op idle: there are no copies, so nothing of it runs.
 
 ## Down but not out
