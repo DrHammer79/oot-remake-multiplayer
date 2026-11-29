@@ -54,9 +54,11 @@ bool SwitchOn() noexcept;
 
 // The swap strip (coop_enemy_forms_ui.h) on the game's banner. StripCanShow (present thread, every frame): the
 // game's banner works (CoopNativeUi up); while it does not, hold D-pad Down toggles the chosen kind as in P1 and no
-// strip opens (never a strip nobody sees). StripLine: the open strip's banner line (none: closed).
+// strip opens (never a strip nobody sees). StripLine: the open strip's banner line (none: closed), each slot's word
+// through `word` (the module's i18n, CoopI18n::Tr: a word with a row in the menu's language shows translated, English
+// otherwise; nullptr: English).
 void StripCanShow(bool can) noexcept;
-std::optional<std::string> StripLine() noexcept;
+std::optional<std::string> StripLine(std::string (*word)(std::string_view) = nullptr) noexcept;
 
 // The pad hook (the game's input thread), after down but not out: what the game gets.
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept;

@@ -302,3 +302,30 @@ TEST_CASE("the banner line: the cursor's slot in brackets with its neighbours an
     CHECK(BannerLine({}, 0).empty());
     CHECK(ShownName({"Enemy_Wolfos", ""}) == "Wolfos");
 }
+
+TEST_CASE("the banner line puts each slot's word through the i18n (review-a105-4 c), the frame stays as it is") {
+    const std::vector<Entry> e{{}, {"Enemy_Stalchild", "CoopForm_Stalchild"}, {"Enemy_Moblin", "CoopForm_Moblin"}};
+    std::vector<std::string> asked;
+    const auto word = [&](std::string_view en) {
+        asked.emplace_back(en);
+        return en == "Stalchild" ? std::string("Stalkind") : std::string(en);
+    };
+    CHECK(BannerLine(e, 1, word) == "Link  [ Stalkind ]  Moblin  2/3");
+    CHECK(asked == std::vector<std::string>{"Link", "Stalchild", "Moblin"});
+    CHECK(BannerLine(e, 1, nullptr) == BannerLine(e, 1));
+}
+
+TEST_CASE("unarmed with the button held (the banner went or came back mid-hold): no open, no pick, the next hold counts") {
+    Strip s;
+    s.Step(Down(), 0, true, 3, false, 0);
+    REQUIRE(s.Step(Down(), Strip::kOpenMs, true, 3, false, 0).open);
+    auto o = s.Step(Down(), Strip::kOpenMs + 16, false, 3, false, 0);   // (the banner went)
+    CHECK(o.closed);
+    CHECK_FALSE(o.pick);
+    o = s.Step(Down(), Strip::kOpenMs + 2000, true, 3, false, 0);        // (it came back, same hold)
+    CHECK_FALSE(o.open);
+    o = s.Step({}, Strip::kOpenMs + 2016, true, 3, false, 0);
+    CHECK_FALSE(o.pick);
+    s.Step(Down(), 9000, true, 3, false, 0);
+    CHECK(s.Step(Down(), 9000 + Strip::kOpenMs, true, 3, false, 0).open);
+}
