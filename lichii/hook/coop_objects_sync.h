@@ -686,9 +686,8 @@ std::optional<std::size_t> BossPartRoot(std::string_view part, const coop::proto
 // a townsperson has its own sync), a fish or a world object. Of these, only one with a BSA component is
 // published (a part with none follows its root as before).
 bool OnBrainPath(std::string_view name);
-// LICHII_COOP_ENEMY_BRAIN's text (empty when unset): the brain path is opt-in, on only for a value other than
-// "0". Unset or empty leaves every plain enemy on the old path (the first g4-enemies probe ran it on everywhere,
-// its switch read as on-unless-0).
+// LICHII_COOP_ENEMY_BRAIN's text (empty when unset): the brain path is on unless "0" or "off" (defaults-sweep-0121,
+// OWNER 2026-11-29: "everything should be on"); "0" leaves every plain enemy on the old path (opt-in before 0.12.1).
 bool EnemyBrainSwitch(std::string_view value);
 
 // enemy-anim-b: an actor whose slot 0 is sent and set by its playing frame

@@ -55,8 +55,10 @@ enum class Test : std::uint8_t { none, log, tone };
 // What the player chooses: LICHII_COOP_VOICE* at start (coop-options.ini),
 // then the game's own co-op settings (Set, SetEnabled).
 struct Settings {
-    // Off until the player turns voice chat on: no microphone, nothing heard.
-    coop::voice::Mode mode = coop::voice::Mode::off;
+    // On by default (defaults-sweep-0121, OWNER 2026-11-29 "everything should be on"): open mic, as the menu's On.
+    // The microphone opens only in a co-op session (coop_voice.cpp Frame: can_send needs the session), never solo or
+    // co-op idle; LICHII_COOP_VOICE=off (the menu's Off row writes it) turns it off; the host's mute still holds.
+    coop::voice::Mode mode = coop::voice::Mode::open_mic;
     std::uint32_t key = 0x56;   // push to talk: a Windows virtual-key code ('V')
     float volume = 1.0f;        // the others' voices, 0 to 2
     float range_m = 30.0f;      // heard up to here (the server sends a little further)

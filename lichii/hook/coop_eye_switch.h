@@ -144,8 +144,8 @@ inline constexpr float kEyeAtM = 1.5f;
 // How long the set is tried (and then waited for the asker's event) before the old way is taken.
 inline constexpr std::uint64_t kTryMs = 2000;
 
-// LICHII_COOP_EYE_SWITCH: "1" on; anything else off (the default until the probe run).
-inline bool OnFromEnv(std::string_view value) { return value == "1"; }
+// LICHII_COOP_EYE_SWITCH: on unless "0" or "off" (on by default since defaults-sweep-0121, OWNER 2026-11-29: "everything should be on").
+inline bool OnFromEnv(std::string_view value) { return value != "0" && value != "off"; }
 
 // The present actors named one of `names` within `max_m` of `at` (x, height, z), nearest first. The calc thread.
 using Finder = std::function<std::vector<std::uint64_t>(CoopPuppet::Guest&, std::uint64_t main,

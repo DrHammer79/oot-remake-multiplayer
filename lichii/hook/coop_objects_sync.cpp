@@ -570,7 +570,7 @@ bool OnBrainPath(std::string_view name) {
 }
 
 bool EnemyBrainSwitch(std::string_view value) {
-    return !value.empty() && value != "0";
+    return value != "0" && value != "off";   // on by default since defaults-sweep-0121 (OWNER 2026-11-29)
 }
 
 std::uint8_t AttackBits(std::optional<bool> attacking) {

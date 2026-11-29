@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Things a player makes (bombs, seeds, nuts, arrows, the boomerang, the
-// hookshot tip) shown in every game (docs/spawns.md). LICHII_COOP_SPAWN=1.
+// hookshot tip) shown in every game (docs/spawns.md). LICHII_COOP_SPAWN: on unless =0 (coop_core_switches.h).
 //
 // - Sync (present thread, no emulator code): each frame it gets the made
 //   actors of one walk of the actor list. A new one that is not a copy is
@@ -689,7 +689,7 @@ Director& TheDirector();
 void UseDirector();
 
 // The hook: present thread, once per frame after the session's frame.
-// Does nothing unless LICHII_COOP_SPAWN=1 and puppets (the cave) are on.
+// Does nothing when LICHII_COOP_SPAWN=0 or unless puppets (the cave) are on.
 void Frame(Core::System& system, coop::host::Session* session, const std::optional<std::string>& scene,
            std::uint64_t server_now_us);
 // Network thread, from the session's on_event.
