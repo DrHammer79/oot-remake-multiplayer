@@ -3177,6 +3177,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     at.view = view, at.tab = static_cast<MinusPage>(tab), at.list = in_list, at.typing = !v.typing_lines.empty();
     at.row = rows[static_cast<std::size_t>(std::clamp(row_now, 0, kRows - 1))].empty() ? -1 : row_now;
     at.menu = menu_help;
+    at.copied = NoteSaysCopied(v.note);   // (row 339b, 2b: the copy's confirm in the caption)
     if (const int pick = raw ? picked : line_now; in_list && pick >= 0 && pick < kLinePanes) {
         at.line = lines[static_cast<std::size_t>(pick)].act;
         at.game = view == View::kLan && pick >= 1 && CellIndex(v.s, pick - 1) >= 0;
@@ -3204,6 +3205,8 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         title = CoopI18n::Tr(t.tab);
         if (t.view != nullptr) title += " - " + CoopI18n::Tr(t.view);
     }
+    if (const std::string who = CoopPauseTab::LetInTitle(view, v); title_pane && !who.empty())
+        title = CoopI18n::Tr(who);   // (row 339b, 2b: who asks, in the heading's big letters)
     {
         std::lock_guard lock(g_live_mutex);
         static std::uint32_t epoch_seen = 0;
