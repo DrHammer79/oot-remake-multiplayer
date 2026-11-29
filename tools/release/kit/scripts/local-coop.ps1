@@ -558,7 +558,73 @@ function Write-KitLocalInstances([string]$Game, [string[]]$Folders) {
     [System.IO.File]::WriteAllText((Join-Path $Game 'local-players\instances.txt'), (($lines -join "`r`n") + "`r`n"))
 }
 
-# The whole start: $Players games of $Exe (the kit's built game). Returns the game processes (game 1 first).
+# Split screen (docs/local-coop.md, "The other players' views"): ONE game with a view per player. The game starts with
+# LICHII_COOP_LOCAL_SPLIT=<players>; at its world's set-up the module makes the views and writes coop-local-split.txt
+# beside the game: "on <views>" (split screen; local co-op then starts by itself in play, a controller each) or
+# "failed: <why>". Failed, no answer in $WaitSeconds (a module that was not loaded yet when the world was set up), or
+# the game closed: that game is closed and $null comes back, so the caller starts one window per player as before
+# (said once). coop-options.ini local_split = off: $null at once (one window per player). $Launch and $Close: tests
+# (a scriptblock starting the game: the process; one closing it). Returns the game's process when it is on.
+$script:KitLocalSplitFile = 'coop-local-split.txt'
+function Get-KitLocalSplitWanted([string]$Kit) {
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText((Join-Path $Kit 'coop-options.ini')) } catch { }
+    return ((Get-KitLocalIniValue $text 'local_split') -eq 'on')
+}
+# What the game's answer file says: @{ State = 'on' | 'failed' | 'none'; Views; Why }.
+function Read-KitLocalSplitAnswer([string]$Path) {
+    $text = ''
+    try { $text = [System.IO.File]::ReadAllText($Path) } catch { return @{ State = 'none'; Views = 0; Why = '' } }
+    if ($text -match '^on ([2-4])') { return @{ State = 'on'; Views = [int]$Matches[1]; Why = '' } }
+    if ($text -match '^failed: (.*)') { return @{ State = 'failed'; Views = 0; Why = $Matches[1].Trim() } }
+    return @{ State = 'none'; Views = 0; Why = '' }
+}
+function Start-KitLocalSplit([string]$Kit, [string]$Exe, [int]$Players, [int]$WaitSeconds = 120, [int]$PollMs = 500,
+        [scriptblock]$Launch = $null, [scriptblock]$Close = $null) {
+    if ($Players -lt 2 -or $Players -gt 4 -or -not (Get-KitLocalSplitWanted $Kit)) { return $null }
+    $dir = Split-Path -Parent $Exe
+    $answer = Join-Path $dir $script:KitLocalSplitFile
+    Remove-Item -LiteralPath $answer -Force -ErrorAction SilentlyContinue   # (a stale answer from an earlier start)
+    $keys = $script:KitLocalRunKeys + @('LICHII_COOP_LOCAL_SPLIT')
+    $saved = @{}
+    foreach ($k in $keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+    $g = $null
+    try {
+        foreach ($k in $keys) { Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue }
+        $env:LICHII_COOP_LOCAL_SPLIT = "$Players"
+        $env:HOS_FOV_DEFAULT = "$script:KitLocalFov"   # (each player sees a part of the screen, row 325)
+        if ($script:KitLocalPlayer1Color) { $env:LICHII_COOP_COLOR = $script:KitLocalPlayer1Color }
+        if ($Launch) { $g = & $Launch } else { $g = Start-Process -FilePath $Exe -WorkingDirectory $dir -PassThru }
+    } finally {
+        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
+    if (-not $g) { return $null }
+    Write-Host "Local co-op: split screen for $Players players in one game. Waiting for the game to set up its views ..."
+    $why = "no answer from the game in $WaitSeconds s"
+    $until = (Get-Date).AddSeconds($WaitSeconds)
+    while ($true) {
+        $a = Read-KitLocalSplitAnswer $answer
+        if ($a.State -eq 'on') {
+            Write-Host "Local co-op: split screen on ($($a.Views) views). Load your save or press Continue; each controller gets its own Link and view."
+            return $g
+        }
+        if ($a.State -eq 'failed') { $why = $a.Why; break }
+        if ($g.HasExited) { $why = 'the game closed'; break }
+        if ((Get-Date) -ge $until) { break }
+        Start-Sleep -Milliseconds $PollMs
+    }
+    Write-Host "Local co-op: split screen did not start ($why), so each player gets a window of their own instead." -ForegroundColor Yellow
+    if (-not $g.HasExited) {
+        if ($Close) { & $Close $g } else {
+            try { [void]$g.CloseMainWindow() } catch { }
+            try { if (-not $g.WaitForExit(15000)) { $g.Kill() } } catch { }
+        }
+    }
+    return $null
+}
+
+# The whole start: $Players games of $Exe (the kit's built game). Returns the game processes (game 1 first); one game
+# when split screen is on (Start-KitLocalSplit), else one per player.
 function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pause = 12) {
     $game = Split-Path -Parent $Exe
     $root = Join-Path $game 'local-players'
@@ -572,6 +638,8 @@ function Start-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Pau
     $password = New-KitLocalPassword
     $fps = Get-KitLocalFps $Kit
     $script:KitLocalPlayer1Color = "$env:LICHII_COOP_COLOR"
+    $split = Start-KitLocalSplit $Kit $Exe $Players
+    if ($split) { return @($split) }
     $folders = @()
     for ($p = 2; $p -le $Players; $p++) {
         $inst = Join-Path $root "player$p"

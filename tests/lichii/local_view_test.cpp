@@ -387,3 +387,144 @@ TEST_CASE("local layers: every failure leaves the game's one view and says why o
         CHECK(f.log.size() == 1);
     }
 }
+
+TEST_CASE("local views: the game's picture changes size during a split: the new size is split") {
+    Game g;
+    Views views(g.Memory());
+    views.Step(Want{2, Split::Side});
+    CHECK(g.LayerRect() == Rect{0, 0, 640, 720});
+    g.Set(kLayer + CoopLocalView::kLayerRect, Rect{0, 0, 1920, 1080});   // (the game: a new render size)
+    views.Step(Want{2, Split::Side});
+    CHECK(g.LayerRect() == Rect{0, 0, 960, 1080});
+    REQUIRE(views.Whole().has_value());
+    CHECK(*views.Whole() == Rect{0, 0, 1920, 1080});
+    REQUIRE(views.ViewRect(1).has_value());
+    CHECK(*views.ViewRect(1) == Rect{960, 0, 1920, 1080});
+    CHECK_FALSE(views.ViewRect(2).has_value());
+    // The split ends: the new whole picture is given back, not the old one.
+    views.Step(Want{0, Split::Side});
+    CHECK(g.LayerRect() == Rect{0, 0, 1920, 1080});
+    CHECK_FALSE(views.ViewRect(0).has_value());
+}
+
+namespace {
+constexpr std::uint64_t kLayer1 = 0x9500000, kLayer2 = 0x9600000;
+constexpr std::uint64_t kCam0 = 0x9700000, kCam1 = 0x9710000, kCam2 = 0x9720000;
+constexpr std::uint64_t kProj1 = 0x9800000;
+// Player 1's layer and two more in the renderer (ids 1 and 2), each with a camera; layer 1 with a projection.
+void ThreeLayers(Game& g) {
+    g.Set<std::uint64_t>(kArray + 8, kLayer1);
+    g.Set<std::uint64_t>(kArray + 16, kLayer2);
+    const std::vector<std::uint8_t> zeros(160, 0);
+    for (const auto& [layer, cam] : {std::pair{kLayer, kCam0}, std::pair{kLayer1, kCam1}, std::pair{kLayer2, kCam2}}) {
+        if (layer != kLayer) g.Set(layer + CoopLocalView::kLayerRect, Rect{0, 0, 1280, 720});
+        g.Set<std::uint64_t>(layer + CoopLocalView::kLayerCamera, cam);
+        g.Put(cam, zeros.data(), zeros.size());
+    }
+    g.Set<std::uint64_t>(kLayer1 + CoopLocalView::kLayerProjection, kProj1);
+    g.Set<std::uint8_t>(kProj1 + CoopLocalView::kProjectionDirty, 0);
+    g.Set<float>(kProj1 + CoopLocalView::kProjectionRatio, 0.0f);
+    g.Set<std::uint64_t>(kLayer2 + CoopLocalView::kLayerProjection, 0);
+    // player 1's camera: something to copy
+    for (int i = 0; i < 12; i++) g.Set<float>(kCam0 + CoopLocalView::kCameraMatrix + 4 * i, 0.5f + static_cast<float>(i));
+    g.Set<double>(kCam0 + CoopLocalView::kCameraEye, 7.0);
+    g.Set<double>(kCam0 + CoopLocalView::kCameraTarget + 16, 9.0);
+}
+constexpr double kPi = 3.14159265358979323846;
+}  // namespace
+
+TEST_CASE("local views: three players: the other layers get their quarters, one camera behind its Link, one player 1's") {
+    Game g;
+    ThreeLayers(g);
+    CoopLocalView::Others others(g.Memory());
+    others.Use({kLayer1, kLayer2});
+    CoopLocalView::Body two;
+    two.at = {10.0f, 2.0f, -4.0f};
+    two.rotation = {0, 0, 1, 0, 1, 0, -1, 0, 0};   // (facing +x: column 2 is (1, 0, 0))
+    others.Step(3, Split::Side, Rect{0, 0, 1280, 720}, {two, std::nullopt});
+    CHECK(g.Get<Rect>(kLayer1 + CoopLocalView::kLayerRect) == Rect{640, 0, 1280, 360});
+    CHECK(g.Get<Rect>(kLayer2 + CoopLocalView::kLayerRect) == Rect{320, 360, 960, 720});
+    CHECK(g.Get<float>(kProj1 + CoopLocalView::kProjectionRatio) == doctest::Approx(640.0 / 360.0));
+    CHECK(g.Get<std::uint8_t>(kProj1 + CoopLocalView::kProjectionDirty) == 1);
+    // player 2's camera: behind its Link (it faces +x, so the eye is at -x), above it, looking at it
+    CHECK(g.Get<double>(kCam1 + CoopLocalView::kCameraEye) == doctest::Approx(10.0 - CoopLocalView::kBehind));
+    CHECK(g.Get<double>(kCam1 + CoopLocalView::kCameraEye + 8) == doctest::Approx(2.0 + CoopLocalView::kAbove));
+    CHECK(g.Get<double>(kCam1 + CoopLocalView::kCameraEye + 16) == doctest::Approx(-4.0));
+    CHECK(g.Get<double>(kCam1 + CoopLocalView::kCameraTarget) == doctest::Approx(10.0));
+    CHECK(g.Get<double>(kCam1 + CoopLocalView::kCameraTarget + 8) == doctest::Approx(2.0 + CoopLocalView::kLookAbove));
+    // player 3 has no Link yet: its layer shows what player 1's camera shows
+    for (int i = 0; i < 12; i++)
+        CHECK(g.Get<float>(kCam2 + CoopLocalView::kCameraMatrix + 4 * i) == doctest::Approx(0.5f + static_cast<float>(i)));
+    CHECK(g.Get<double>(kCam2 + CoopLocalView::kCameraEye) == doctest::Approx(7.0));
+    CHECK(g.Get<double>(kCam2 + CoopLocalView::kCameraTarget + 16) == doctest::Approx(9.0));
+    // already right: the rects are not written again
+    g.Set<std::uint8_t>(kProj1 + CoopLocalView::kProjectionDirty, 0);
+    others.Step(3, Split::Side, Rect{0, 0, 1280, 720}, {two, std::nullopt});
+    CHECK(g.Get<Rect>(kLayer1 + CoopLocalView::kLayerRect) == Rect{640, 0, 1280, 360});
+    CHECK(g.Get<std::uint8_t>(kProj1 + CoopLocalView::kProjectionDirty) == 0);
+}
+
+TEST_CASE("local views: the camera turns after its Link a part each frame, the short way round") {
+    CHECK(CoopLocalView::TurnToward(0.0, 1.0, 0.5) == doctest::Approx(0.5));
+    // from just under +pi to just over -pi: a small turn, not the long way
+    CHECK(CoopLocalView::TurnToward(3.0, -3.0, 1.0) == doctest::Approx(3.0 + (2 * kPi - 6.0)));
+    Game g;
+    ThreeLayers(g);
+    CoopLocalView::Others others(g.Memory());
+    others.Use({kLayer1});
+    CoopLocalView::Body b;   // (facing +z)
+    others.Step(2, Split::Side, Rect{0, 0, 1280, 720}, {b});
+    CHECK(g.Get<double>(kCam1 + CoopLocalView::kCameraEye + 16) == doctest::Approx(-CoopLocalView::kBehind));
+    b.rotation = {0, 0, 1, 0, 1, 0, -1, 0, 0};   // (it turns to face +x at once: the camera follows a part)
+    others.Step(2, Split::Side, Rect{0, 0, 1280, 720}, {b});
+    const double yaw = CoopLocalView::kTurn * kPi / 2;
+    CHECK(g.Get<double>(kCam1 + CoopLocalView::kCameraEye) == doctest::Approx(-std::sin(yaw) * CoopLocalView::kBehind));
+    CHECK(g.Get<Rect>(kLayer1 + CoopLocalView::kLayerRect) == Rect{640, 0, 1280, 720});
+}
+
+TEST_CASE("local views: a layer the renderer no longer holds is never written, and said once") {
+    Game g;
+    ThreeLayers(g);
+    CoopLocalView::Others others(g.Memory());
+    others.Use({kLayer1, kLayer2});
+    g.Set<std::uint64_t>(kArray + 8, 0);   // (layer 1 gone)
+    const int writes = g.writes;
+    others.Step(2, Split::Side, Rect{0, 0, 1280, 720}, {std::nullopt, std::nullopt});
+    CHECK(g.Get<Rect>(kLayer1 + CoopLocalView::kLayerRect) == Rect{0, 0, 1280, 720});
+    CHECK(g.writes > writes);   // (layer 2 still gets player 1's camera)
+    const std::size_t said = g.log.size();
+    others.Step(2, Split::Side, Rect{0, 0, 1280, 720}, {std::nullopt, std::nullopt});
+    CHECK(g.log.size() == said);
+    // nothing to use: nothing at all
+    CoopLocalView::Others none(g.Memory());
+    const int now = g.writes;
+    none.Step(2, Split::Side, Rect{0, 0, 1280, 720}, {});
+    CHECK(g.writes == now);
+}
+
+TEST_CASE("local layers: a later Main set-up gets the same layers again, never new ones, gone layers: one view") {
+    SetUpGame f;
+    f.World(kDesc);
+    CoopLocalLayer::SetUp s(f.Make(), 3);
+    s.AtSetUp(kDesc);
+    REQUIRE(s.Result().state == CoopLocalLayer::SetUpResult::State::On);
+    // the renderer holds them under their ids (as the game's maker does)
+    f.Put64(kArray + 8, s.Result().layers[0]);
+    f.Put64(kArray + 16, s.Result().layers[1]);
+    const std::size_t calls = f.calls.size();
+    constexpr std::uint64_t kDesc2 = 0xE100000;
+    f.Put32(kDesc2 + CoopLocalLayer::kDescCount, 1);
+    f.Put32(kDesc2 + CoopLocalLayer::kDescScene, 0);
+    for (int i = 0; i < 16; i++) f.Put64(kDesc2 + CoopLocalLayer::kDescLayers + 8 * i, i == 0 ? kLayer : 0);
+    s.AtSetUp(kDesc2);
+    CHECK(f.calls.size() == calls);
+    CHECK(f.Get(kDesc2 + CoopLocalLayer::kDescCount, 4) == 3);
+    CHECK(f.Get(kDesc2 + CoopLocalLayer::kDescLayers + 8, 8) == s.Result().layers[0]);
+    CHECK(f.Get(kDesc2 + CoopLocalLayer::kDescLayers + 16, 8) == s.Result().layers[1]);
+    // gone from the renderer: the new scene keeps its one view
+    f.Put64(kArray + 16, 0);
+    f.Put32(kDesc2 + CoopLocalLayer::kDescCount, 1);
+    s.AtSetUp(kDesc2);
+    CHECK(f.Get(kDesc2 + CoopLocalLayer::kDescCount, 4) == 1);
+    CHECK(f.calls.size() == calls);
+}
