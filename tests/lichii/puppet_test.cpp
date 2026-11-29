@@ -2683,13 +2683,28 @@ TEST_CASE("native player: the planner asks for Player_<Age> only with the switch
     CoopPuppet::PlannerSettings s;
     CHECK(CoopPuppet::Planner(s).ActorFor(false, 0xff0000u) != "Player_Child");
     s.native_player = true;
-    CHECK(CoopPuppet::Planner(s).ActorFor(false, 0xff0000u) == "Player_Child");
-    CHECK(CoopPuppet::Planner(s).ActorFor(true) == "Player_Adult");
+    CHECK(CoopPuppet::Planner(s).ActorFor(false, 0xff0000u) == "CoopNative_Child");  // G2: never Player_<Age>
+    CHECK(CoopPuppet::Planner(s).ActorFor(true) == "CoopNative_Adult");
     s.actor = "CoopPuppet_Adult";  // LICHII_COOP_PUPPET_ACTOR still wins
     CHECK(CoopPuppet::Planner(s).ActorFor(false) == "CoopPuppet_Adult");
     CHECK(CoopNativePlayer::IsPlayerActor("Player_Adult"));
+    CHECK(CoopNativePlayer::IsPlayerActor("CoopNative_Child"));
+    CHECK(CoopNativePlayer::IsPlayerActor("CoopNative_Adult"));
     CHECK_FALSE(CoopNativePlayer::IsPlayerActor("CoopPuppet_Child"));
     CHECK_FALSE(CoopNativePlayer::IsPlayerActor("Player_Child_Red"));
+    CHECK_FALSE(CoopNativePlayer::IsPlayerActor("CoopNative_Child_Red"));
+    CHECK(CoopNativePlayer::ActorFor(false) == "Player_Child");  // a local co-op player stays the game's own
+    CHECK(CoopNativePlayer::RemoteActorFor(true) == "CoopNative_Adult");
+    CHECK(CoopPvpNative::PvpActor("CoopNative_Adult") == "CoopNative_Adult");  // no _Pvp copy of a real Player
+}
+
+TEST_CASE("native player G2: the pack's native_copies list, both ages or none") {
+    using CoopNativePlayer::PackNativeCopies;
+    CHECK(PackNativeCopies(R"({"actors": [], "native_copies": ["CoopNative_Adult", "CoopNative_Child"], "x": 1})"));
+    CHECK_FALSE(PackNativeCopies(R"({"actors": [], "native_copies": ["CoopNative_Adult"]})"));  // one age left out
+    CHECK_FALSE(PackNativeCopies(R"({"actors": [], "native_copies": []})"));
+    CHECK_FALSE(PackNativeCopies(R"({"actors": ["CoopNative_Adult", "CoopNative_Child"]})"));  // a pack before G2
+    CHECK_FALSE(PackNativeCopies(R"({"native_copies": ["CoopNative_Adult", ], "a": ["CoopNative_Child"]})"));
 }
 
 TEST_CASE("native player: the probe says when the second one moves, with the local Link or alone") {
@@ -2862,8 +2877,8 @@ TEST_CASE("native player: a copy is the real Player only for Link (any colour or
     SUBCASE("the actor: Player_<Age> only when it shows, with the switch on") {
         CoopPuppet::PlannerSettings s;
         s.native_player = true;
-        CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, true) == "Player_Child");
-        CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, false) != "Player_Child");
+        CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, true) == "CoopNative_Child");
+        CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, false) != "CoopNative_Child");
         s.quiet_everywhere = true;  // guards: always the quiet copy, never the real Player
         CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, true) != "Player_Child");
         s.quiet_everywhere = false;

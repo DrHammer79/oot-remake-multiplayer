@@ -1,0 +1,285 @@
+"""Row 11 G2: the native copy's own actor, `CoopNative_<Age>` (docs/native-player.md, "World effects").
+
+A remote player's native copy is a real Player (`Player_<Age>`). Made as it is, its physics is the player's:
+the game's areas, loading zones, items and enemies see it as this game's Link. This module makes, from the
+game's own `Player_<Age>` pack, an actor that is that Player in everything (its ActorParam is the player's with
+the `$parent` chain merged, so the same class, AI, AS, model, equipment and components) except:
+
+- **Sensors** (Phive/RigidBodySensorParam, the ControllerSet's RigidBodySensorNamePathAry): every one of them is a
+  copy of its own on the sensor layer `NoHit` (Bootup Phive/Config/PhiveConfig.byml LayerSensorCollection[18];
+  its row of LayerSensorFilterTable is all 0), with its own Enable*HitMask keys dropped. The player's are
+  `Player_ForArea` / `Player_ForArea_Horse` (LayerSensor `Player`, EnableSubLayerHitMask `HitToArea`: area and
+  loading-zone triggers), `Player_Tgt_Body` (`Player`, `PlayerTgt`: what attacks, pickups and contact triggers
+  hit), `Player_Atk_AtkPlayerBody` / `_Punch` / `_Elbow` (`PlayerAttack`: its body attacks) and
+  `Player_Chemical_Body` (`ChemicalObject`: fire, ice, electricity). On `NoHit` nothing in this game hits them
+  and they hit nothing.
+- **Contact collections** (Phive/ContactCollectionSensorParam, CColSensorNamePathAry `Tgt`, `Atk`, `ForArea`): the
+  player's `PlayerReceipt` / `PlayerAttackReceipt` (LayerHitMask `PlayerReceipt` / ...) become copies with
+  LayerHitMask `NoHit` (LayerHitMaskSensorCollection: MaskValue 0), so the copy's own code collects no contact.
+- **Body entities that are not its ground body** (RigidBodyEntityNamePathAry): `Player_ElasticBody*` (hands and
+  feet: grass, cloth, small objects), `Player_ReflectShield` (reflects beams) and `Player_RideAstride` (riding)
+  are copies on the entity layer `NoHit` (LayerEntityCollection[14]). The matter bodies (MatterRigidBodyNamePathAry,
+  the body that stands on the ground) and the liftable sweep (`Object`) stay the player's: without them the copy
+  falls through the floor (G1, patch 0053, keeps the step switches and pots from taking it for the player).
+- **Life** (LifeRef -> LifeParameters): the player's `LifeGameDataSyncParam` (GameData hashes 833312128 / 4225768865:
+  the save's current and max hearts) is dropped, so the copy's life is its own and never this game's save.
+- **Perception** (PerceptionEmitterRef), as the pack puppet's (build.py puppet_emitter / add_perception, on since
+  the perception-on-a lane proof): the player's own emitter (resident, SubLayerSensor `PerceptionPlayer`) without
+  EMITTER_DROP (`AdvancedEmitters`: AimTerror), with the player's own AffiliationRef (kept: the merged ActorParam
+  has it). Enemies see, turn to and swing at the copy as they do at the puppet; their swings pass through (its
+  `Tgt` sensor is on NoHit) and its life is not the save's. Stealth-guard scenes never get a real Player at all
+  (Planner::ActorFor: a quiet scene gives the quiet puppet).
+
+Read from the pack, never guessed: build() calls this with the members of the romfs's own `Player_<Age>.pack.zs`.
+"""
+
+from . import byml
+
+NATIVE_PREFIX = "CoopNative_"
+AGES = ("Adult", "Child")
+
+NOHIT_SENSOR = "NoHit"     # PhiveConfig LayerSensorCollection[18]
+NOHIT_ENTITY = "NoHit"     # PhiveConfig LayerEntityCollection[14]
+NOHIT_MASK = "NoHit"       # PhiveConfig LayerHitMaskSensorCollection: MaskValue 0
+HIT_MASK_KEYS = ("EnableLayerHitMask", "EnableSubLayerHitMask", "BlockableLayerHitMask",
+                 "BlockableSubLayerHitMask")
+# The entity bodies moved off the player's layer: the ones whose LayerEntity is "Player" (the ground bodies are
+# in MatterRigidBodyNamePathAry, not here).
+PLAYER_ENTITY = "Player"
+LIFE_SYNC_KEY = "LifeGameDataSyncParam"
+EMITTER_DROP = ("AdvancedEmitters",)   # build.EMITTER_DROP: the puppet's emitter is the player's without these
+
+PHYSICS_SUFFIX = ".engine__component__PhysicsParam.bgyml"
+CONTROLLER_SET_SUFFIX = ".phive__ControllerSetParam.bgyml"
+
+
+class NativeCopyError(Exception):
+    pass
+
+
+def native_name(age):
+    return f"{NATIVE_PREFIX}{age}"
+
+
+def _ref(ref):
+    """`?Component/X.bgyml` or `Work/Component/X.gyml` -> the pack member path (build.ref_to_member)."""
+    if not isinstance(ref, str) or not ref:
+        return None
+    p = ref[1:] if ref.startswith("?") else ref
+    if p.startswith("Work/"):
+        p = p[5:]
+        if p.endswith(".gyml"):
+            p = p[:-5] + ".bgyml"
+    return p
+
+
+def _work(member):
+    """A pack member path -> the `Work/... .gyml` form the Phive params use for their file paths."""
+    return "Work/" + (member[:-6] + ".gyml" if member.endswith(".bgyml") else member)
+
+
+def _merged(members, path):
+    """A member with its in-pack `$parent` chain merged (child wins); a parent outside the pack is kept as
+    the result's `$parent` (the game finds it by the ref)."""
+    chain, seen, outside = [], set(), None
+    while path and path not in seen:
+        if path not in members:
+            outside = path
+            break
+        seen.add(path)
+        doc = byml.loads(members[path])
+        if not isinstance(doc, dict):
+            raise NativeCopyError(f"{path} is not a dictionary")
+        chain.append(doc)
+        parent = doc.get("$parent")
+        path = _ref(parent)
+        if path and path not in members:
+            outside = parent
+            break
+    if not chain:
+        raise NativeCopyError(f"{path} is not in the pack")
+    out = {}
+    for doc in reversed(chain):
+        out.update({k: v for k, v in doc.items() if k != "$parent"})
+    if outside:
+        out = {"$parent": outside, **out}
+    return out
+
+
+def _own_path(member, actor):
+    """`Phive/RigidBodySensorParam/Player_Tgt_Body.phive__X.bgyml` -> `.../CoopNative_Adult_Player_Tgt_Body...`."""
+    folder, _, file = member.rpartition("/")
+    return f"{folder}/{actor}_{file}" if folder else f"{actor}_{file}"
+
+
+def _sensor(doc):
+    out = {k: v for k, v in doc.items() if k not in HIT_MASK_KEYS}
+    out["LayerSensor"] = NOHIT_SENSOR
+    return out
+
+
+def _entity(doc):
+    out = {k: v for k, v in doc.items() if k not in HIT_MASK_KEYS}
+    out["LayerEntity"] = NOHIT_ENTITY
+    return out
+
+
+def _collection(doc):
+    out = dict(doc)
+    out["LayerHitMask"] = NOHIT_MASK
+    out.pop("SubLayerHitMask", None)
+    return out
+
+
+def _retarget(members, actor, entries, make, files, keep=None):
+    """The ControllerSet list `entries` with each FilePath pointing at a copy of its own (made by `make`)
+    in `files`; an entry `keep(doc)` says True for stays the player's. Returns (new list, changed names)."""
+    out, changed = [], []
+    for e in entries or ():
+        if not isinstance(e, dict) or not e.get("FilePath"):
+            out.append(e)
+            continue
+        src = _ref(e["FilePath"])
+        if src not in members:
+            raise NativeCopyError(f"{e['FilePath']} is not in the pack")
+        doc = _merged(members, src)
+        if keep is not None and keep(doc):
+            out.append(e)
+            continue
+        dst = _own_path(src, actor)
+        files[dst] = byml.dumps(make(doc))
+        out.append({**e, "FilePath": _work(dst)})
+        changed.append(e.get("Name"))
+    return out, changed
+
+
+def native_controller_set(members, cs_src, actor, files):
+    """The player's ControllerSet (merged) with the sensors, the contact collections and the non-ground entity
+    bodies on their own NoHit copies. Returns (the set, {list key: changed names})."""
+    cs = _merged(members, cs_src)
+    changes = {}
+    if not cs.get("RigidBodySensorNamePathAry"):
+        raise NativeCopyError(f"the player's ControllerSet {cs_src} has no RigidBodySensorNamePathAry")
+    cs["RigidBodySensorNamePathAry"], changes["sensors"] = _retarget(
+        members, actor, cs["RigidBodySensorNamePathAry"], _sensor, files)
+    cs["CColSensorNamePathAry"], changes["collections"] = _retarget(
+        members, actor, cs.get("CColSensorNamePathAry"), _collection, files)
+    cs["RigidBodyEntityNamePathAry"], changes["entities"] = _retarget(
+        members, actor, cs.get("RigidBodyEntityNamePathAry"), _entity, files,
+        keep=lambda d: d.get("LayerEntity") != PLAYER_ENTITY)
+    return cs, changes
+
+
+def native_life(members, life_src, actor, files):
+    """The player's LifeParam (merged) whose LifeParameters is a copy without the save sync. Returns the
+    LifeParam document."""
+    life = _merged(members, life_src)
+    params_src = _ref(life.get("LifeParameters"))
+    if not params_src or params_src not in members:
+        raise NativeCopyError(f"the player's LifeParam {life_src} has no LifeParameters in the pack")
+    params = _merged(members, params_src)
+    params.pop(LIFE_SYNC_KEY, None)
+    dst = _own_path(params_src, actor)
+    files[dst] = byml.dumps(params)
+    life["LifeParameters"] = _work(dst)
+    return life
+
+
+def native_emitter(members, src):
+    """The puppet's emitter (build.puppet_emitter): the player's without EMITTER_DROP."""
+    return {k: v for k, v in _merged(members, src).items() if k not in EMITTER_DROP}
+
+
+def _put(files, src, actor, doc):
+    dst = _own_path(src, actor)
+    files[dst] = byml.dumps(doc)
+    return "?" + dst
+
+
+def build_native_copy(members, age, collect, flatten):
+    """(files {member: bytes}, the ActorParam document, report {what: names}) for `CoopNative_<age>` from the
+    members of the game's `Player_<age>` pack. `collect` / `flatten` are build.collect_members /
+    build.flatten_actor_param (passed in: build imports this module)."""
+    if age not in AGES:
+        raise NativeCopyError(f"no such age {age!r}")
+    actor = native_name(age)
+    comps = dict(flatten(members, f"Player_{age}"))
+    for key in ("PhysicsRef", "LifeRef", "PerceptionEmitterRef", "AffiliationRef"):
+        if not _ref(comps.get(key)) or _ref(comps[key]) not in members:
+            raise NativeCopyError(f"Player_{age}'s ActorParam has no {key} in the pack")
+    doc = {"Components": comps}
+    files = collect(members, doc)
+    report = {}
+
+    phys_src = _ref(comps["PhysicsRef"])
+    phys = _merged(members, phys_src)
+    cs_src = _ref(phys.get("ControllerSetPath"))
+    if not cs_src or cs_src not in members:
+        raise NativeCopyError(f"the player's physics param {phys_src} has no ControllerSet in the pack")
+    cs, report = native_controller_set(members, cs_src, actor, files)
+    cs_dst = _own_path(cs_src, actor)
+    files[cs_dst] = byml.dumps(cs)
+    phys["ControllerSetPath"] = _work(cs_dst)
+    comps["PhysicsRef"] = _put(files, phys_src, actor, phys)
+
+    life_src = _ref(comps["LifeRef"])
+    comps["LifeRef"] = _put(files, life_src, actor, native_life(members, life_src, actor, files))
+    em_src = _ref(comps["PerceptionEmitterRef"])
+    comps["PerceptionEmitterRef"] = _put(files, em_src, actor, native_emitter(members, em_src))
+    report["components"] = ["PhysicsRef", "LifeRef", "PerceptionEmitterRef"]
+    return files, doc, report
+
+
+def native_info_row(player_row, age, drop=("ActorName",)):
+    """The copy's ActorInfo row: the player's (same heap and class), with its own row id."""
+    row = {k: v for k, v in player_row.items() if k not in drop}
+    row["__RowId"] = native_name(age)
+    return row
+
+
+def _entry(table, members, src_paths, data, margin):
+    """A size-table entry for a file made from the game's `src_paths` (build.chain_entry's rule)."""
+    return max(sum(table.get(p) or 0 for p in src_paths), len(data) + margin)
+
+
+def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
+    """Writes `Pack/Actor/CoopNative_<Age>.pack.zs` for each age the romfs has, with its ActorInfo / GameActorInfo
+    rows and size-table entries (as the stand-ins: build.py). Returns the manifest's "native_copies" list
+    [{"actor", "from", "pack", "pack_bytes", "changed"}]; an age whose player pack lacks a piece is left out
+    with a log line (the module then keeps that age's copies on the puppet)."""
+    import os
+    from . import build as b
+    out = []
+    for age in AGES:
+        player = f"Player_{age}"
+        src = os.path.join(romfs, "Pack", "Actor", f"{player}.pack.zs")
+        name = native_name(age)
+        if not os.path.isfile(src) or player not in ai_rows:
+            log(f"{name}: no {player} in this romfs, left out")
+            continue
+        members = b.sarc.read(dicts.decompress(b.read(src)))
+        try:
+            files, doc, changed = build_native_copy(members, age, b.collect_members, b.flatten_actor_param)
+        except NativeCopyError as e:
+            log(f"{name}: {e}; left out (that age's copies stay the puppet)")
+            continue
+        ap = byml.dumps(doc)
+        ap_path = b.actor_param_path(name)
+        files[ap_path] = ap
+        pack = b.sarc.write(files)
+        dst_rel = f"Pack/Actor/{name}.pack.zs"
+        b.write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, b.PACK_DICT))
+        new_ai.append(native_info_row(ai_rows[player], age))
+        new_gai.append({"__RowId": name})
+        table.add_new(b.strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + b.PACK_SIZE_MARGIN)
+        chain = [p for p, _ in b.actor_param_chain(members, player)]
+        table.add_new(ap_path, _entry(table, members, chain, ap, b.PACK_SIZE_MARGIN))
+        for path, data in files.items():  # our own params: the room of the game files each was made from
+            if path == ap_path or not path.split("/")[-1].startswith(name + "_"):
+                continue
+            game = path.replace(name + "_", "", 1)
+            table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
+        out.append({"actor": name, "from": player, "pack": dst_rel, "pack_bytes": len(pack), "changed": changed})
+        log(f"{name}: {len(files)} files, {len(pack)} bytes -> {dst_rel} (sensors, contact collections and "
+            f"non-ground bodies on NoHit, life off the save, perceived as the puppet)")
+    return out

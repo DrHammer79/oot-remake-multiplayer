@@ -6,6 +6,7 @@
 #include "coop_colors.h"
 #include "coop_emote.h"
 #include "coop_local_game.h"
+#include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
 #include "coop_look_share.h"
 #include "coop_pose.h"
 #include "coop_lift_player.h"
@@ -684,10 +685,21 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     const auto read = [&guest](std::uint64_t a, void* out, std::size_t size) {
                         return guest.Read(a, out, size);
                     };
-                    if (auto line = slot.probe.Step(read, input_.main_base, slot.actor,
-                                                    CoopPose::FindPlayer(guest, input_.main_base),
-                                                    now_ms)) {
+                    const std::uint64_t local_link = CoopPose::FindPlayer(guest, input_.main_base);
+                    if (auto line = slot.probe.Step(read, input_.main_base, slot.actor, local_link, now_ms)) {
                         Say("P" + std::to_string(slot.number) + " " + *line);
+                    }
+                    // Row 11 G1 (coop_native_guard.h): a remote copy's component table, so the game's contact
+                    // and step-switch queries (Hookshot patch 0053) never take it for the player. A local
+                    // co-op player's copy plays at this PC: not listed.
+                    if (RemoteNative(slot)) {
+                        std::uint64_t table = 0;
+                        std::uint64_t local_table = 0;
+                        ReadValue(guest, slot.actor + addr::kActorParts, table);
+                        if (local_link != 0) ReadValue(guest, local_link + addr::kActorParts, local_table);
+                        CoopNativeGuard::Set(slot.number, table, local_table);
+                    } else {
+                        CoopNativeGuard::Clear(slot.number);
                     }
                     // Row 11: the checks that end the session's real Players (every copy plain again). Not a
                     // local co-op player's (its own pad, its own place: coop_local_game.h).
@@ -3615,7 +3627,7 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
                            settings_.quiet_scenes.end();
     // Row 11: the real Player only where guards cannot see it (a real Player is never a quiet copy).
     if (settings_.native_player && native && !quiet) {
-        return CoopNativePlayer::ActorFor(adult);
+        return CoopNativePlayer::RemoteActorFor(adult);  // G2: the pack's CoopNative_<Age>
     }
     const auto named = [quiet](std::string name) { return quiet ? QuietActor(name) : name; };
     const std::string plain = adult ? "CoopPuppet_Adult" : "CoopPuppet_Child";
