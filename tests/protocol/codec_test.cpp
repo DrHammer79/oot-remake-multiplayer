@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <ostream>  // doctest prints string_view through it
 #include <string>
@@ -1309,7 +1310,7 @@ TEST_CASE("object samples carry the owner's boss action variations, component 24
     // The component header: u16 id 24 (little-endian) then u16 length; the one that is not in `without`.
     if (raw[i] == 24 && raw[i + 1] == 0 && raw.size() > without.size()) {
       Bytes probe = raw;
-      probe[i] = 31;  // an id no build knows yet (30 is the boss shooter's)
+      probe[i] = 40;  // an id no build knows yet (30 is the boss shooter's, 31 the model look's)
       Message m;
       if (decode(probe, m) == Error::none && std::get<ObjectSample>(m) == older) {
         patched = true;
@@ -1424,10 +1425,45 @@ TEST_CASE("bad object messages are refused") {
   CHECK(decode_bytes(p) == Error::bad_value);
 }
 
+TEST_CASE("row 344: object samples carry the owner's model stun look, component 31") {
+  CHECK(static_cast<int>(ObjectComponent::look) == 31);
+  ObjectSample s{0, test::kPlacedId, 3, {}};
+  s.state.time = {100, 1};
+  s.state.look = ObjectLook{0.75f, 0.5f};
+  const Bytes b = must_encode(s);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  ObjectSample plain{0, test::kPlacedId, 3, {}};
+  plain.state.time = {100, 1};
+  const Bytes none = must_encode(plain);
+  CHECK(b.size() == none.size() + 4 + 1 + 2 * 4);  // id, length; mask; two f32s
+  REQUIRE(decode(none, back) == Error::none);
+  CHECK_FALSE(std::get<ObjectSample>(back).state.look);
+  // A later build's look: a value this build does not know (bit 2) is skipped by its f32, the known ones kept.
+  Bytes later = none;
+  put_u16(later, 31);
+  put_u16(later, 1 + 3 * 4);
+  later.push_back(0x07);
+  for (const float f : {0.25f, 0.125f, 9.0f}) {
+    std::uint32_t u = 0;
+    std::memcpy(&u, &f, sizeof u);
+    for (int i = 0; i < 4; ++i) later.push_back(static_cast<std::uint8_t>(u >> (8 * i)));
+  }
+  fix_length(later);
+  REQUIRE(decode(later, back) == Error::none);
+  REQUIRE(std::get<ObjectSample>(back).state.look);
+  CHECK(*std::get<ObjectSample>(back).state.look == ObjectLook{0.25f, 0.125f});
+  // Refused: a value that is not finite.
+  Bytes out;
+  s.state.look->stun = std::numeric_limits<float>::infinity();
+  CHECK(encode(s, out) == Error::bad_value);
+}
+
 TEST_CASE("an object sample needs its time component, and skips unknown ones") {
   Bytes b = must_encode(ObjectSample{0, test::kMadeId, 1, {}});
-  // Unknown component 31 with 2 bytes: skipped (30 is the boss shooter's).
-  put_u16(b, 31);
+  // Unknown component 40 with 2 bytes: skipped (30 is the boss shooter's, 31 the model look's).
+  put_u16(b, 40);
   put_u16(b, 2);
   b.push_back(0xaa);
   b.push_back(0xbb);
@@ -3402,7 +3438,7 @@ TEST_CASE("object components 25-28 carry keyed values (protocol 18, sync plan S1
     const std::uint16_t id = static_cast<std::uint16_t>(probe[at] | (probe[at + 1] << 8));
     const std::uint16_t length = static_cast<std::uint16_t>(probe[at + 2] | (probe[at + 3] << 8));
     if (id >= 25 && id <= 28) {
-      probe[at] = static_cast<std::uint8_t>(id + 6);  // 31-34: ids no build knows (30 is the boss shooter's)
+      probe[at] = static_cast<std::uint8_t>(id + 16);  // 41-44: ids no build knows (30 shooter, 31 model look)
       ++patched;
     }
     at += 4 + length;
