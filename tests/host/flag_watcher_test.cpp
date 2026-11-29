@@ -2055,11 +2055,11 @@ TEST_CASE("flag watcher: a one-way room flag the game resets is no save load and
   CHECK(w.stats().host_resets == 0);
 
   // A real save load (two saved flags back) leaves the one-way flag out (row 360: the first of a new connection).
-  w.reset();
   store.set(kDoor, 1);
   store.set(kKey0, 1);
   store.set(kChest, 1);
   w.frame(store);
+  w.reset();
   w.set_loading(true);
   w.set_scene(false);  // the title screen and file select: no scene loaded
   for (int i = 0; i < FlagWatcher::kTitleFrames; ++i) w.frame(store);
@@ -2248,6 +2248,7 @@ TEST_CASE("flag watcher, host: flags back early in the title, the title long eno
   store.set(kDoor, 1);
   store.set(kKey0, 1);
   w.frame(store);
+  w.reset();  // row 360: the first load of a new connection decides (mid-session a save behind the group is kept)
   w.set_loading(true);
   w.set_scene(false);
   w.frame(store);
@@ -4787,6 +4788,7 @@ TEST_CASE("flag watcher, host: the first save load of a session still decides (r
   t.w.set_scene(false);
   for (int i = 0; i < FlagWatcher::kTitleFrames; ++i) CHECK(t.w.frame(t.store).empty());
   for (const auto& [k, v] : kR360Older) t.game.values[k] = v;
+  t.w.frame(t.store);  // the save is in, still on the title
   t.w.set_scene(true);
   t.w.set_loading(false);
   std::vector<proto::FlagEntry> reset;
@@ -4808,6 +4810,7 @@ TEST_CASE("flag watcher, host: after a new connection the first load decides aga
   t.w.set_scene(false);
   for (int i = 0; i < FlagWatcher::kTitleFrames; ++i) t.w.frame(t.store);
   for (const auto& [k, v] : kR360Older) t.game.values[k] = v;
+  t.w.frame(t.store);  // the save is in, still on the title
   t.w.set_scene(true);
   t.w.set_loading(false);
   bool reset = false;
