@@ -1417,6 +1417,7 @@ struct Native {
     std::optional<CoopNativeUi::Shown> talk_page;   // the chat page the window shows (not the typed line)
     bool talk_found = false, said_no_talk = false, talk_blocked = false;
     std::uint64_t talk_failed_ms = 0;
+    std::size_t missed = 0;   // chat lines that waited through a cutscene / talk / menu and went to the history only
     bool typing = false;          // the typed line is on the game's banner (or the chat window: typing_window)
     bool typing_window = false;
     std::string typed;            // what it shows
@@ -1425,6 +1426,29 @@ struct Native {
     bool said_wait = false;
 };
 Native g_native;                             // the game's thread only
+// chat-box-340: the history key (H; LICHII_COOP_HISTORY_KEY: a letter, a digit, F1 to F12 or off, as the chat key):
+// the last kReplay chat lines again in the chat window. Read once; the key press asks, NativeStep shows.
+constexpr std::size_t kReplay = 3;
+std::atomic<bool> g_replay_ask{false};
+std::uint32_t HistoryKey() {
+    static const std::uint32_t key = [] {
+        const std::string v = Env("LICHII_COOP_HISTORY_KEY");
+        if (v.empty()) return std::uint32_t{'H'};
+        if (const auto k = CoopChatBox::ParseOpenKey(v)) {
+            LOG_INFO(Core, "coop: chat history key: {}", *k == 0 ? std::string("off") : v);
+            return *k;
+        }
+        LOG_WARNING(Core, "coop: LICHII_COOP_HISTORY_KEY={} is not a letter, a digit, F1 to F12 or off; H stays", v);
+        return std::uint32_t{'H'};
+    }();
+    return key;
+}
+// The key's name as the unread notice says it ("H", "F5").
+std::string HistoryKeyName() {
+    const std::uint32_t k = HistoryKey();
+    if (k >= 0x70 && k <= 0x7B) return "F" + std::to_string(k - 0x70 + 1);
+    return std::string(1, static_cast<char>(k));
+}
 std::atomic<bool> g_native_chat{false};      // the game's windows carry the chat: nothing of it drawn (DrawScene)
 
 bool NativeOn() {
@@ -1823,6 +1847,24 @@ void NativeStep(void* ctx) {
     const bool talk_mode = g_native.talk_found;
     g_native.feed.Update(in, now, [talk_mode](const CoopNativeUi::ChatIn& c) { return c.notice || !talk_mode; });
     g_native.talk_feed.Update(in, now, [talk_mode](const CoopNativeUi::ChatIn& c) { return !c.notice && talk_mode; });
+    if (g_replay_ask.exchange(false) && talk_mode) {   // H: the last chat lines again (the history's, any age)
+        std::vector<CoopNativeUi::ChatIn> last;
+        const auto history = CoopHook::ChatHistory();
+        for (auto it = history.rbegin(); it != history.rend() && last.size() < kReplay; ++it) {
+            if (it->notice) continue;
+            CoopNativeUi::ChatIn c{it->text, false, 0, 0};
+            if (const auto at = it->text.find(": "); at != std::string::npos) {
+                if (const auto col = colours.find(std::string_view(it->text).substr(0, at)); col != colours.end()) {
+                    c.colour = col->second;
+                }
+            }
+            last.insert(last.begin(), std::move(c));
+        }
+        CutTalk(game, now);
+        g_native.talk_feed.Again(last, now);
+        g_native.missed = 0;   // (seen now)
+        LOG_INFO(Core, "coop: native ui: chat history key: {} line(s) again in the chat window", last.size());
+    }
     // The held line (down but not out) keeps the banner; a page of ours whose time is over closes. Pages wait
     // meanwhile.
     struct LogBanner {   // typing-blink-0121: the banner's changes (CoopNativeUi::TakeBannerLines), however we leave
@@ -1841,6 +1883,16 @@ void NativeStep(void* ctx) {
     const bool blocked = want && TalkBlocked(game);
     const bool window = talk_mode && !blocked;   // (the typed line and chat in the window; else the banner)
     if (talk_mode) NativeTalk(game, now, blocked, box_open && window);
+    // Lines that waited and went to the history only: one banner notice once the window is free again, so nothing
+    // is missed silently ("2 new messages (H)").
+    g_native.missed += g_native.talk_feed.TakeDropped();
+    if (g_native.missed > 0 && window && g_native.talk_feed.waiting() == 0 && HistoryKey() != 0) {
+        const std::string n = std::to_string(g_native.missed);
+        const std::string text = g_native.missed == 1 ? CoopI18n::TrAround("", n, " new message")
+                                                      : CoopI18n::TrAround("", n, " new messages");
+        g_native.feed.Update({{text + " (" + HistoryKeyName() + ")", true, 0, 0}}, now);
+        g_native.missed = 0;
+    }
     if (window) {
         NativeTyping(game, now, colours, true);   // (the banner keeps its notices meanwhile)
     } else if (held || NativeTyping(game, now, colours, false)) {
@@ -2091,6 +2143,11 @@ CoopDraw::Scene DrawScene() {
         if (g_map_native.load()) s.map = nullptr;   // (the game's own icons show them: nothing drawn)
     }
     return s;
+}
+
+void HistoryKeyPress(std::uint32_t vk, bool repeat) {
+    // (a player who bound H to a game button keeps it: the key goes on to the game)
+    if (g_on && !repeat && HistoryKey() != 0 && vk == HistoryKey()) g_replay_ask = true;
 }
 
 bool TypeKey(std::uint32_t vk, bool repeat) {
@@ -3689,6 +3746,7 @@ static CoopMenuTabsRule::Now MenuNow() {
 // SDL's, so a paste there takes the tools' way (review-c123-13 17:56, port-g7 follow-up).
 static int KeyPress(uint32_t vk, bool repeat) {
     if (CoopHookshot::TypeKey(vk, repeat) || CoopModsRuntime::Key(vk, repeat)) return 1;
+    CoopHookshot::HistoryKeyPress(vk, repeat);   // (never takes the key)
     // F1 in free play: co-op's home, the - menu's Multiplayer tab (menu-polish-01113, owner O5). Where the - menu
     // cannot open now (an event, a load, the title, a file screen: f1-event-c31) Longshot's menu, on co-op's
     // Multiplayer tab (its tabs are there then, hos_coop_menu_tabs), as in 0.11.12: Leave from a stuck event. F1
