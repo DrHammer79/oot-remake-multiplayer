@@ -2743,7 +2743,9 @@ TEST_CASE("native boss: row 361: King Dodongo made ours mid-roll rolls on: nothi
     REQUIRE(roll);
     roll->flags = 0;
     for (const bool attacking : {false, true}) {
+      for (const bool own_roll : {false, true}) {
         CAPTURE(attacking);
+        CAPTURE(own_roll);
         Table t;
         t.SetOn(true, true);
         t.SetTurns(true);
@@ -2753,6 +2755,8 @@ TEST_CASE("native boss: row 361: King Dodongo made ours mid-roll rolls on: nothi
         // Its own AI asked another move (skipped, its node kept); the owner's roll is put in.
         CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(1, kNode), true, false));
         t.Receive(kActor, BossBsa{3, 6, roll, {}});
+        // own_roll: its own AI's last ask as a copy was the roll itself (its brain is in it).
+        (void)t.OnActionVerb(kBsa, GameRequest(own_roll ? 105 : 1, kNode), true, false);
         REQUIRE(t.Step(g, false, 0, kMain));
         REQUIRE(t.Step(g, true, kBlock, kMain));
         CHECK_FALSE(t.Step(g, true, 0, kMain));
@@ -2773,6 +2777,28 @@ TEST_CASE("native boss: row 361: King Dodongo made ours mid-roll rolls on: nothi
         // resumed move only).
         t.StateChanged(kActor);
         CHECK_FALSE(t.Step(g, false, 0, kMain));
+        // The roll's end at its wall: still a roll, nothing.
+        ours.animation = "Rolling_End";
+        t.Publish({ours});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        // Over (review-a105-1): a brain whose last ask was another move chooses again from there (row 149's cause);
+        // one whose last ask was the roll goes on by itself.
+        ours.animation = "Walk";
+        t.Publish({ours});
+        const auto after = t.Step(g, false, 0, kMain);
+        CHECK(t.Totals().mid_roll_rechosen == (own_roll ? 0u : 1u));
+        if (own_roll) {
+            CHECK_FALSE(after);
+        } else {
+            REQUIRE(after);
+            CHECK(after->function == kMain + addr::kSetBrainVerb);
+            CHECK(after->x[0] == kBsa);
+            CHECK(after->x[1] == 6u);
+        }
+        t.Publish({ours});
+        (void)t.Step(g, true, 0, kMain);
+        CHECK(t.Totals().mid_roll_rechosen == (own_roll ? 0u : 1u));  // (once)
+      }
     }
 }
 
