@@ -3119,6 +3119,73 @@ TEST_CASE("native player: a real Player without its components ends the session'
     CHECK(g_native_fails[0].second.find("component") != std::string::npos);
 }
 
+// rc6 smoke (f3e9d638b, A): the main thread held its core 10.5 s at the warp, so every create timed out (the plain
+// puppet's too). One slow create is a slow load, not a real Player the game cannot make: only the kNativeTimeouts-th
+// timeout before any real Player spawned ends the session's real Players.
+TEST_CASE("native player: one create timeout (a slow load) keeps the real Players, the second ends them") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    Frame(d, g, 0);
+    Frame(d, g, Director::kCreateTimeoutMs + 1);          // timeout 1: retried in 5 s
+    CHECK(d.Slots()[0].phase == Phase::idle);
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(g_native_fails.empty());
+    const auto again = Frame(d, g, Director::kCreateTimeoutMs + 6000);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].function == kBase + addr::kCreate);    // the real Player asked again
+    Frame(d, g, 2 * Director::kCreateTimeoutMs + 6001);   // timeout 2: the fallback
+    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    REQUIRE(g_native_fails.size() == 1);
+    CHECK(g_native_fails[0].first == 1);
+    CHECK(g_native_fails[0].second.find("2x") != std::string::npos);
+}
+
+// review-c123-29: in a row per player, no session-wide 'proven' skip: a timeout, a spawn, then one more timeout keeps
+// the real Players (a spawn resets the count); a later second timeout in a row still falls back (never invisible).
+TEST_CASE("native player: create timeouts count in a row per player, reset by a spawn") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    std::uint64_t t = 0;
+    Frame(d, g, t);
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 1
+    const auto again = Frame(d, g, t += 6000);                       // asked again
+    REQUIRE(again.size() == 1);
+    REQUIRE(again[0].function == kBase + addr::kCreate);
+    g.Spawn(again[0].x[3]);                                          // ... and made (a real Player)
+    g.guest.Set(kActor, kBase + addr::kActorVtable);
+    GiveComponents(g);
+    for (int i = 0; i < 30 && d.Slots()[0].phase != Phase::live; ++i) Frame(d, g, t += 33);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    CHECK(g_native_fails.empty());
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{7});      // gone (a load)
+    const auto made = [&] {
+        for (int i = 0; i < 400; ++i) {
+            for (const auto& c : Frame(d, g, t += 33)) {
+                if (c.function == kBase + addr::kCreate) return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(made());                                                  // asked again after the load
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 1 again (the spawn reset the count)
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(g_native_fails.empty());
+    REQUIRE(made());
+    Frame(d, g, t += Director::kCreateTimeoutMs + 1);                // timeout 2 in a row: the plain puppet
+    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    CHECK(g_native_fails.size() == 1);
+}
+
 // CoopPose::FindPlayer's chain (as the own-drawn test) ending at `actor`: the game's local Link is `actor`.
 static void PointFindPlayerAt(Game& g, std::uint64_t actor) {
     constexpr std::uint64_t kScene = 0x500000000;

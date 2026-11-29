@@ -963,6 +963,9 @@ private:
     std::set<std::string> tunic_failed_;           // guarded by tunic_mutex_
     std::map<std::string, int> tunic_timeouts_;    // by actor name
     bool tunic_proven_ = false;  // a tunic puppet spawned with its model: the pack has them
+    // Per player number: their real Player's create timeouts in a row (reset when it spawns; kNativeTimeouts).
+    std::array<int, coop::protocol::kMaxPlayers + 1> native_timeouts_{};
+    static constexpr int kNativeTimeouts = 2;
     void TunicFails(const std::string& actor, const std::string& why);
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
     std::set<std::string> lift_failed_;            // guarded by tunic_mutex_
