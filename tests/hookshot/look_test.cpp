@@ -321,12 +321,15 @@ TEST_CASE("look (row 316): Navi's three parts are saved and read back, the Dark 
 
 TEST_CASE("look (row 354): Dark = an indigo body, a dim violet glow (never pink, never black), pale wings") {
     const auto ch = [](std::uint32_t c, int shift) { return static_cast<int>(c >> shift & 0xFF); };
-    // The glow: blue the strongest, red over green (violet), not near black, not bright.
+    // The glow: blue the strongest, red over green (violet), not near black, and dark (row 358: 6A40C0 clipped the
+    // halo's bright core to white up close): blue at most 0x50, red and green well under it.
     const std::uint32_t g = CoopLook::kDarkNaviGlow;
     CHECK(ch(g, 0) > ch(g, 16));
     CHECK(ch(g, 16) > ch(g, 8));
-    CHECK(ch(g, 0) >= 0x80);
-    CHECK(ch(g, 0) < 0xF0);
+    CHECK(ch(g, 0) >= 0x30);
+    CHECK(ch(g, 0) <= 0x50);
+    CHECK(ch(g, 16) * 2 <= ch(g, 0));
+    CHECK(ch(g, 8) * 4 <= ch(g, 0));
     // The body: deep indigo (blue over red over green). The wings: pale (every channel high).
     const std::uint32_t b = CoopLook::kDarkNaviBody;
     CHECK(ch(b, 0) > ch(b, 16));
@@ -339,6 +342,10 @@ TEST_CASE("look (row 354): Dark = an indigo body, a dim violet glow (never pink,
     CHECK(back[Part::navi_body] == CoopLook::kDarkNaviBody);
     const Look free = CoopLook::ReadParts("look_navi_glow = #E0206A\n");
     CHECK(free[Part::navi_glow] == 0xE0206Au);
+    // Row 358: the rc9-rc12 kits' saved Dark (glow 6A40C0) reads back as today's Dark too; a free 6A40C0 stays.
+    const Look rc2 = CoopLook::ReadParts("look_navi_body = #2A1050\nlook_navi_glow = #6A40C0\nlook_navi_wings = #B8C4D8\n");
+    CHECK(rc2[Part::navi_glow] == CoopLook::kDarkNaviGlow);
+    CHECK(CoopLook::ReadParts("look_navi_glow = #6A40C0\n")[Part::navi_glow] == 0x6A40C0u);
 }
 
 TEST_CASE("look (npc-customize): a character's parts are saved, read back and sent like the others") {

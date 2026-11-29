@@ -97,10 +97,19 @@ inline constexpr bool IsNaviPart(Part p) {
 // pale blue-grey wings. Row 354 (owner's spec: dim violet/indigo glow, pale wings, never black): the glow was
 // red-magenta E0206A (pink in game); the halo is additive and multiplied by the game's light cyan, so 6A40C0 shows
 // as a dim violet light. One press on the Navi page's Preset row sets all three.
+// Row 358 (rc11 05-sky-up-B: up close her centre read bright WHITE with a thin violet rim, A's default Navi alike):
+// the halo Npc_Navi_Wait_00/01 (Effect/static and Dm_Npc_Navi vsetb: emitters Glow_Inside, Glow_Outside, a
+// PointLight) is drawn additive with bloom, and its core is many times brighter than its rim, so a mid violet
+// multiplier (6A40C0) still drives the core past the tone curve's shoulder: every channel clips, white. The glow is
+// only a multiplier of the game's own colour (patch 0054: event +0xb8 / executor +0xf0), so a dark Navi needs a
+// DARK multiplier: 1A0640 (deep violet: blue the only strong channel, red over green, green near 0) keeps the core
+// under the shoulder in violet and leaves a faint violet haze around her indigo body; never black (blue 0x40).
 inline constexpr std::uint32_t kDarkNaviBody = 0x2A1050;
-inline constexpr std::uint32_t kDarkNaviGlow = 0x6A40C0;
-// The rc kits' (never released) Dark glow: a saved Dark preset with it reads back as today's Dark (ReadParts).
+inline constexpr std::uint32_t kDarkNaviGlow = 0x1A0640;
+// The rc kits' (never released) Dark glows, E0206A (rc8) and 6A40C0 (rc9-rc12): a saved Dark preset with either
+// reads back as today's Dark (ReadParts).
 inline constexpr std::uint32_t kDarkNaviGlowRc = 0xE0206A;
+inline constexpr std::uint32_t kDarkNaviGlowRc2 = 0x6A40C0;
 inline constexpr std::uint32_t kDarkNaviWings = 0xB8C4D8;
 // char_gear's value when the equipment is hidden (any set value hides it; the settings say "hidden").
 inline constexpr std::uint32_t kGearHidden = 1;

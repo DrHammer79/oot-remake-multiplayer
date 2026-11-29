@@ -18,8 +18,9 @@
 // of its +0x141, which the every-frame calc (main+0x10a3bc tbnz #1 -> main+0x10a82c..0x10a8f4) multiplies into the
 // emitter set's colour.
 //
-// The halo is drawn additive: the tint can make it any hue and dimmer, never darker than what is behind it. A dark
-// glow (the Dark preset's 2A1050) shows as a faint dim violet halo, not a black one.
+// The halo is drawn additive: the tint can make it any hue and dimmer, never darker than what is behind it. Its core
+// is far brighter than its rim (row 358: a mid violet tint still clipped to white up close), so a glow's hue holds in
+// the core only when the glow is dark: the Dark preset's 1A0640 (coop_look.h) shows as a dim violet light.
 #pragma once
 
 #include <algorithm>
