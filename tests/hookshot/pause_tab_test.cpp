@@ -955,7 +955,7 @@ TEST_CASE("pause tab: the details list on the right: the session, why co-op fail
     CHECK(DetailLines(View::kMain, idle)[1].value == "kokiri");
     CHECK(DetailLines(View::kMain, idle)[2].value == "On");
     CHECK(DetailLines(View::kSession, idle)[0].name == "Not in a session");   // (the same on the Session view)
-    for (View w : {View::kPlayers, View::kJoin, View::kLetIn, View::kLan}) {
+    for (View w : {View::kPlayers, View::kLetIn, View::kLan}) {   // (row 339b: the Host and Join views have their card)
         for (const ListLine& l : DetailLines(w, idle)) CHECK(l.name.empty());   // (none on the other views)
     }
     // Failed: why as lines of text (no value) on the free lines, the release kept on the last.
@@ -3403,7 +3403,83 @@ TEST_CASE("pause tab: co-op that came with the game: short rows, and the Lobby's
         CHECK(d[0].name == "Started with the game");
         CHECK(d[1].name == "Restart the game to change it");
     }
-    CHECK(DetailLines(View::kHost, SessionView{})[0].name.empty());   // (not by the launcher: the rows say it all)
+    CHECK(DetailLines(View::kHost, SessionView{})[0].name == "Not in a session");   // (row 339b: the status card)
+}
+
+TEST_CASE("pause tab (row 339b, 2b): the Host and Join views show the status card on the right") {
+    // Not in a session: the Host view's card has the host's settings (room name, the public list), the Join view's
+    // the join settings (the relay a room name joins through, auto-rejoin); both the release last.
+    SessionView idle;
+    idle.version = "Squadala! v0.12.1";
+    idle.room_name = "kokiri";
+    const std::vector<ListLine> h = DetailLines(View::kHost, idle);
+    REQUIRE(h.size() == static_cast<std::size_t>(kListRows));
+    CHECK(h[0].name == "Not in a session");
+    CHECK(h[1].name == "Room name");
+    CHECK(h[1].value == "kokiri");
+    CHECK(h[1].act == RowAction::kTypeRoomName);
+    CHECK(h[2].name == "List my room");
+    CHECK(h[2].act == RowAction::kListRoom);
+    CHECK(h[3].name == "Release");
+    CHECK(h[4].name.empty());
+    std::vector<ListLine> j = DetailLines(View::kJoin, idle);
+    REQUIRE(j.size() == static_cast<std::size_t>(kListRows));
+    CHECK(j[0].name == "Not in a session");
+    CHECK(j[1].name == "Relay");
+    CHECK(j[1].value == "None");
+    CHECK(j[1].act == RowAction::kNone);   // (a value to read)
+    CHECK(j[2].name == "Auto-rejoin");
+    CHECK(j[2].value == "Off");
+    CHECK(j[2].act == RowAction::kAutoRejoin);
+    CHECK(j[3].name == "Release");
+    for (const ListLine& l : j) CHECK(l.name != "Room name");   // (the host's, not the Join view's)
+    idle.relay_set = true;
+    idle.s.auto_rejoin = true;
+    j = DetailLines(View::kJoin, idle);
+    CHECK(j[1].value == "On");
+    CHECK(j[2].value == "On");
+    // The main view keeps all three settings.
+    const std::vector<ListLine> m = DetailLines(View::kMain, idle);
+    CHECK(m[1].name == "Room name");
+    CHECK(m[2].name == "List my room");
+    CHECK(m[3].name == "Auto-rejoin");
+    // Hosting: the Host view's card is the session's (state, room to copy, players, password, port), as the main
+    // view's; the key-item page stays the main and Session views' only (no ZL / ZR heading here).
+    SessionView host;
+    host.s.hosting = true, host.s.in_one = true, host.s.code = true;
+    host.room = "forest-gang";
+    host.players = 2;
+    host.port = 27510;
+    host.port_open = true;
+    host.tally_ok = true;
+    const std::vector<ListLine> hh = DetailLines(View::kHost, host);
+    CHECK(hh[0].name == "Hosting");
+    CHECK(hh[0].value == "Online");
+    CHECK_FALSE(hh[0].paged);
+    CHECK(hh[1].name == "Room");
+    CHECK(hh[1].value == "forest-gang");
+    CHECK(hh[1].act == RowAction::kCopyCode);
+    CHECK(hh[2].name == "Players in");
+    CHECK(hh[2].value == "2");
+    CHECK(DetailLines(View::kMain, host)[0].paged);   // (the main view: two pages with a game loaded)
+    // A failed join: the Join view's card says why (not only co-op's log), the settings left off.
+    SessionView failed;
+    failed.s.failed = true;
+    failed.why = "The host did not answer";
+    j = DetailLines(View::kJoin, failed);
+    CHECK(j[0].name == "Co-op failed");
+    CHECK(j[1].name == "The host did not answer");
+    CHECK(j[1].value.empty());
+    // Solo: nothing on either card starts or stops co-op (no Host, Join or Leave action).
+    for (const View w : {View::kHost, View::kJoin}) {
+        for (const ListLine& l : DetailLines(w, SessionView{})) {
+            CHECK(l.act != RowAction::kHost);
+            CHECK(l.act != RowAction::kJoinPaste);
+            CHECK(l.act != RowAction::kConfirmLeave);
+        }
+    }
+    // The card shows behind them (the list's panel, 2a): lines are there.
+    CHECK(ListCardShown(DetailLines(View::kJoin, SessionView{}), false, false));
 }
 
 TEST_CASE("pause tab (tabs-overhaul-01110 step 2): native mode leaves the Map's R / ZR and L from Multiplayer to the game's sequence") {
