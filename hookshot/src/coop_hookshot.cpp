@@ -40,6 +40,7 @@
 #include "coop_callers.h"
 #include "coop_camera.h"
 #include "coop_cheats.h"
+#include "coop_core_switches.h"
 #include "coop_cheats_panel.h"
 #include "coop_debug_panels.h"
 #include "coop_playtest.h"
@@ -75,6 +76,7 @@
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
 #include "coop_dbno_game.h"
+#include "coop_enemy_forms_game.h"
 #include "coop_enemy_shots.h"
 #include "coop_mod_api.h"
 #include "coop_menu_tabs_rule.h"
@@ -146,6 +148,7 @@
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
 #include "hos_coop_attention_pick.h"
+#include "hos_coop_local_layers.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_pads.h"
 #include "hos_coop_save_load.h"
@@ -810,7 +813,7 @@ void NativeTags(void* ctx) {
         const CoopLobby::Seen seen = CoopLobby::Now();   // row 341: typing / talking / muted after the name
         for (const auto& m : markers->items) {
             if (m.edge || m.self || m.tag.empty() || !m.tag_head) continue;
-            CoopNativeTags::Spot s{m.tag, m.tag_x, m.tag_y, m.alpha, 0xFFFFFF};
+            CoopNativeTags::Spot s{m.tag, m.tag_x, m.tag_y, m.alpha, 0xFFFFFF, ""};
             for (const auto& row : rows) {
                 if (row.number != 0 && row.name == m.tag) s.rgb = CoopDraw::Lifted(CoopPuppet::NameColor(row.number, self));
             }
@@ -1133,6 +1136,14 @@ bool g_box_key_set = false;  // the open key was taken from LICHII_COOP_CHAT_KEY
 constexpr std::uint64_t kNoChatKey = ~std::uint64_t{0};
 std::atomic<std::uint64_t> g_box_key_next{kNoChatKey};
 
+std::uint32_t HistoryKey();   // (below: the chat history key, H)
+// A chat key that is the history key too opens the chat box (it takes the key first): said once in the log
+// (review-c123-25 nit 4).
+void WarnSameAsHistoryKey(std::uint32_t chat_key) {
+    if (chat_key != 0 && chat_key == HistoryKey()) {
+        LOG_WARNING(Core, "coop: the chat key is the chat history key too: it opens the chat box (LICHII_COOP_HISTORY_KEY sets another)");
+    }
+}
 // (under g_box_mutex) "" = T, the box's own default.
 void UseChatKey(const std::string& v) {
     if (v.empty()) {
@@ -1141,6 +1152,7 @@ void UseChatKey(const std::string& v) {
     if (const auto k = CoopChatBox::ParseOpenKey(v)) {
         g_box.SetOpenKey(*k);
         LOG_INFO(Core, "coop: chat box key: {}", *k == 0 ? std::string("off") : v);
+        WarnSameAsHistoryKey(*k);
     } else {
         LOG_WARNING(Core, "coop: LICHII_COOP_CHAT_KEY={} is not a letter, a digit, F1 to F12 or off; T opens the chat box", v);
     }
@@ -1420,6 +1432,7 @@ struct Native {
     std::optional<CoopNativeUi::Shown> talk_page;   // the chat page the window shows (not the typed line)
     bool talk_found = false, said_no_talk = false, talk_blocked = false;
     std::uint64_t talk_failed_ms = 0;
+    std::size_t missed = 0;   // chat lines that waited through a cutscene / talk / menu and went to the history only
     bool typing = false;          // the typed line is on the game's banner (or the chat window: typing_window)
     bool typing_window = false;
     std::string typed;            // what it shows
@@ -1428,6 +1441,29 @@ struct Native {
     bool said_wait = false;
 };
 Native g_native;                             // the game's thread only
+// chat-box-340: the history key (H; LICHII_COOP_HISTORY_KEY: a letter, a digit, F1 to F12 or off, as the chat key):
+// the last kReplay chat lines again in the chat window. Read once; the key press asks, NativeStep shows.
+constexpr std::size_t kReplay = 3;
+std::atomic<bool> g_replay_ask{false};
+std::uint32_t HistoryKey() {
+    static const std::uint32_t key = [] {
+        const std::string v = Env("LICHII_COOP_HISTORY_KEY");
+        if (v.empty()) return std::uint32_t{'H'};
+        if (const auto k = CoopChatBox::ParseOpenKey(v)) {
+            LOG_INFO(Core, "coop: chat history key: {}", *k == 0 ? std::string("off") : v);
+            return *k;
+        }
+        LOG_WARNING(Core, "coop: LICHII_COOP_HISTORY_KEY={} is not a letter, a digit, F1 to F12 or off; H stays", v);
+        return std::uint32_t{'H'};
+    }();
+    return key;
+}
+// The key's name as the unread notice says it ("H", "F5").
+std::string HistoryKeyName() {
+    const std::uint32_t k = HistoryKey();
+    if (k >= 0x70 && k <= 0x7B) return "F" + std::to_string(k - 0x70 + 1);
+    return std::string(1, static_cast<char>(k));
+}
 std::atomic<bool> g_native_chat{false};      // the game's windows carry the chat: nothing of it drawn (DrawScene)
 
 bool NativeOn() {
@@ -1826,6 +1862,26 @@ void NativeStep(void* ctx) {
     const bool talk_mode = g_native.talk_found;
     g_native.feed.Update(in, now, [talk_mode](const CoopNativeUi::ChatIn& c) { return c.notice || !talk_mode; });
     g_native.talk_feed.Update(in, now, [talk_mode](const CoopNativeUi::ChatIn& c) { return !c.notice && talk_mode; });
+    if (g_replay_ask.exchange(false) && talk_mode) {   // H: the last chat lines again (the history's, any age)
+        std::vector<CoopNativeUi::ChatIn> last;
+        const auto history = CoopHook::ChatHistory();
+        for (auto it = history.rbegin(); it != history.rend() && last.size() < kReplay; ++it) {
+            if (it->notice) continue;
+            CoopNativeUi::ChatIn c{it->text, false, 0, 0};
+            if (const auto at = it->text.find(": "); at != std::string::npos) {
+                if (const auto col = colours.find(std::string_view(it->text).substr(0, at)); col != colours.end()) {
+                    c.colour = col->second;
+                }
+            }
+            last.insert(last.begin(), std::move(c));
+        }
+        if (!last.empty()) {   // (solo or no chat yet: nothing to show, nothing logged per press; review-c123-25 nit 3)
+            CutTalk(game, now);
+            g_native.talk_feed.Again(last, now);
+            g_native.missed = 0;   // (seen now)
+            LOG_INFO(Core, "coop: native ui: chat history key: {} line(s) again in the chat window", last.size());
+        }
+    }
     // The held line (down but not out) keeps the banner; a page of ours whose time is over closes. Pages wait
     // meanwhile.
     struct LogBanner {   // typing-blink-0121: the banner's changes (CoopNativeUi::TakeBannerLines), however we leave
@@ -1844,6 +1900,18 @@ void NativeStep(void* ctx) {
     const bool blocked = want && TalkBlocked(game);
     const bool window = talk_mode && !blocked;   // (the typed line and chat in the window; else the banner)
     if (talk_mode) NativeTalk(game, now, blocked, box_open && window);
+    // Lines that waited and went to the history only: one banner notice once the window is free again, so nothing
+    // is missed silently ("2 new messages (H)").
+    g_native.missed += g_native.talk_feed.TakeDropped();
+    if (g_native.missed > 0 && window && g_native.talk_feed.waiting() == 0 && HistoryKey() != 0) {
+        // (only what H shows: its last kReplay lines; the rest is in the Chat view's list, B #185)
+        const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);
+        const std::string n = std::to_string(shown);
+        const std::string text = shown == 1 ? CoopI18n::TrAround("", n, " new message")
+                                                      : CoopI18n::TrAround("", n, " new messages");
+        g_native.feed.Update({{text + " (" + HistoryKeyName() + ")", true, 0, 0}}, now);
+        g_native.missed = 0;
+    }
     if (window) {
         NativeTyping(game, now, colours, true);   // (the banner keeps its notices meanwhile)
     } else if (held || NativeTyping(game, now, colours, false)) {
@@ -2016,7 +2084,8 @@ CoopDraw::Scene DrawScene() {
     for (const auto& row : game ? rows : std::vector<CoopHook::PlayerRow>{}) {
         if (row.self) {   // our own line over the blocks: "You" and our voice state
             const std::uint8_t marks = marks_of(row);   // (our own microphone: talking or muted; no typing)
-            if (voice_on) own = CoopI18n::Tr("You") + CoopHookshot::TalkSuffix(marks, talking_word, muted_word);
+            if (voice_on) own = CoopI18n::Tr("You") + CoopHookshot::TalkSuffix(marks, talking_word, muted_word) +
+                                CoopDraw::MicOnWords(marks, CoopVoice::MicOpen());
             continue;
         }
         if (game_menu_up) continue;
@@ -2094,6 +2163,11 @@ CoopDraw::Scene DrawScene() {
         if (g_map_native.load()) s.map = nullptr;   // (the game's own icons show them: nothing drawn)
     }
     return s;
+}
+
+void HistoryKeyPress(std::uint32_t vk, bool repeat) {
+    // (a player who bound H to a game button keeps it: the key goes on to the game)
+    if (g_on && !repeat && HistoryKey() != 0 && vk == HistoryKey()) g_replay_ask = true;
 }
 
 bool TypeKey(std::uint32_t vk, bool repeat) {
@@ -2193,6 +2267,7 @@ void SetChatKey(const std::string& key) {
     if (const auto vk = CoopChatBox::ParseOpenKey(k)) {
         g_box_key_next.store(*vk);   // (no g_box_mutex here: see g_box_key_next)
         LOG_INFO(Core, "coop: chat box key: {} (from the Multiplayer tab)", *vk == 0 ? std::string("off") : k);
+        WarnSameAsHistoryKey(*vk);
     } else {
         LOG_WARNING(Core, "coop: chat key {} is not a letter, a digit, F1 to F12 or off; the key stays", k);
     }
@@ -2343,7 +2418,7 @@ bool Start(const HosCoopApi* api) {
     }
     // The same switches that make the emulator put its cave in.
     CoopLook::AgreeStartTunic();  // your start tunic from the pack's files, before the puppets read it (coop_look.h)
-    if (EnvOn("LICHII_COOP_PUPPET") || EnvOn("LICHII_COOP_DEBUG_PUPPET")) {
+    if (CoopCoreSwitches::Puppets() || EnvOn("LICHII_COOP_DEBUG_PUPPET")) {
         CoopPuppetConfig::Configure(PerceivedSafe());  // as the emulator's cave (coop_puppet_config.h)
     }
     CoopPackNotice::Enable(CoopPuppetConfig::HasPack());  // no pack: the chat says so once (coop_pack_notice.h)
@@ -2894,8 +2969,17 @@ bool KeyItemTallyNow(coop::host::KeyItemTally& out) {
 }
 
 // The wrapped game functions (patch 0005, nx2/coop_world_wraps.py). The game's function always runs (0 at phase 0).
-int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* /*ctx*/) {
+void LocalSetUp(std::uint64_t desc, void* ctx);   // (below)
+
+int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_LOCAL_LAYERS) {
+        // Split screen's views (patch 0052, coop_local_layer.h SetUp): the game's scene set-up, once at boot. Only a
+        // split-screen start (LICHII_COOP_LOCAL_SPLIT=2..4) adds the other players' layers to Main's list; the
+        // game's set-up then runs as always (return 0).
+        if (phase == 0 && ctx != nullptr) LocalSetUp(x[1], ctx);
         return 0;
     }
     if (id == CoopPlayerInput::kWrapInputOff) {
@@ -3172,12 +3256,18 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* /*ctx*/) {
         // Native boss sync: a boss's action verb request (x0 BSA, x1 the request in guest memory).
         CoopBossNative::Table& t = CoopBossNative::TheTable();
         CoopDbno::Body::Crawl& crawl = CoopDbno::Body::TheCrawl();
-        if (x[1] == 0 || (!t.ActionsOn() && !crawl.IsOurs(x[0]))) {
+        if (x[1] == 0 || (!t.ActionsOn() && !crawl.IsOurs(x[0]) && !CoopEnemyFormsGame::IsForm(x[0]))) {
             return 0;
         }
         CoopBossNative::Request r{};
         if (!CoopRuntime::Read(x[1], r.data(), r.size())) {
             return 0;
+        }
+        // Row 342: our enemy form's own AI (coop_enemy_forms_game.h): its node is learnt; driven by the pad, its own
+        // other asks are answered as taken.
+        if (std::uint64_t form_answer = 0; CoopEnemyFormsGame::OnRequest(x[0], r, t_own_call, &form_answer)) {
+            x[0] = form_answer;
+            return 1;
         }
         // Down but not out (coop_dbno_body.h): while our Link is down it stays in the game's Crawl; the
         // game's other actions for it (a hit's reaction, walk, items) are skipped, answered as taken.
@@ -3355,6 +3445,48 @@ void LocalLayer(void* ctx) {
     std::optional<std::array<float, 3>> first;
     if (const auto p = CoopLocalGame::FirstLink()) first = std::array<float, 3>{(*p)[0], (*p)[1], (*p)[2]};
     second.Step(first);
+}
+
+// Split screen's views at the game's scene set-up (patch 0052's wrap 34, coop_local_layer.h SetUp): with
+// LICHII_COOP_LOCAL_SPLIT=2..4 (the kit's split-screen start) the other players' world layers go into Main's list, so
+// the game makes one view per player. Its answer goes to the log and to coop-local-split.txt beside the game (the
+// kit's launcher falls back to one window per player on "failed" or no answer). Unset: nothing at all.
+void LocalSetUp(std::uint64_t desc, void* ctx) {
+    static const std::uint32_t players = [] {
+        const char* v = std::getenv("LICHII_COOP_LOCAL_SPLIT");
+        return (v != nullptr && v[0] >= '2' && v[0] <= '4' && v[1] == 0) ? static_cast<std::uint32_t>(v[0] - '0') : 0u;
+    }();
+    if (players == 0 || g_api == nullptr || g_api->call == nullptr) return;
+    static void* call_ctx = nullptr;
+    call_ctx = ctx;
+    static CoopLocalLayer::SetUp setup{[] {
+        CoopLocalLayer::Game g;
+        g.main_base = [] { return CoopRuntime::MainBase(); };
+        g.read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+        g.write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
+        g.call = [](std::uint64_t f, const std::array<std::uint64_t, 8>& x) -> std::optional<std::uint64_t> {
+            HosCoopCall k{};
+            k.function = f;
+            for (std::size_t i = 0; i < 8; i++) k.x[i] = x[i];
+            std::uint64_t x0 = 0;
+            if (!g_api->call(call_ctx, &k, &x0)) return std::nullopt;
+            return x0;
+        };
+        g.log = [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); };
+        return g;
+    }(), players};
+    const bool before = setup.Result().state != CoopLocalLayer::SetUpResult::State::Off;
+    setup.AtSetUp(desc);
+    const std::string line = CoopLocalLayer::ResultLine(setup.Result());
+    if (before || line.empty()) return;   // (once: the answer of the one set-up that was Main's)
+    const CoopLocalLayer::SetUpResult& r = setup.Result();
+    if (r.state == CoopLocalLayer::SetUpResult::State::On)
+        CoopLocalGame::UseSplit(static_cast<int>(r.views), r.layers);   // (the views and seats from the next frame)
+    const std::filesystem::path p = CoopRuntime::GameDir() / CoopLocalLayer::kResultFile;
+    if (FILE* f = std::fopen(p.string().c_str(), "wb")) {
+        std::fwrite(line.data(), 1, line.size(), f);
+        std::fclose(f);
+    }
 }
 
 // Row 277: the gear parts that are a material's parameter (coop_gear_params.h: the Master Sword's hilt), on your Link's
@@ -3555,6 +3687,9 @@ void UseLocalPads() {
     if (const char* slot = std::getenv("LICHII_COOP_LOCAL"); slot && *slot) {
         CoopLocalGame::AutoStart(std::atoi(slot));
     }
+    if (const char* split = std::getenv("LICHII_COOP_LOCAL_SPLIT"); split && *split) {   // (the kit's split screen)
+        CoopLocalGame::SplitStart(std::atoi(split));
+    }
     if (const char* views = std::getenv("LICHII_COOP_LOCAL_VIEWS"); views && *views) {   // (tests: the split alone)
         CoopLocalGame::ForceViews(std::atoi(views));
         LOG_INFO(Core, "coop: local co-op: LICHII_COOP_LOCAL_VIEWS={}: the views split with no second player", views);
@@ -3709,6 +3844,7 @@ static CoopMenuTabsRule::Now MenuNow() {
 // SDL's, so a paste there takes the tools' way (review-c123-13 17:56, port-g7 follow-up).
 static int KeyPress(uint32_t vk, bool repeat) {
     if (CoopHookshot::TypeKey(vk, repeat) || CoopModsRuntime::Key(vk, repeat)) return 1;
+    CoopHookshot::HistoryKeyPress(vk, repeat);   // (never takes the key)
     // F1 in free play: co-op's home, the - menu's Multiplayer tab (menu-polish-01113, owner O5). Where the - menu
     // cannot open now (an event, a load, the title, a file screen: f1-event-c31) Longshot's menu, on co-op's
     // Multiplayer tab (its tabs are there then, hos_coop_menu_tabs), as in 0.11.12: Leave from a stuck event. F1
@@ -3828,8 +3964,14 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
             CoopPauseTab::OnScreen(ctx, screen);
             {
                 // (row 299: the host's "World runs in menus" lets the menu's holds go; a test's `menu hold release N`)
+                // The quick-switch item menu counts as a menu in front too, as PLAYER_STATUS's in_menu does
+                // (coop_hook.cpp): should it take one of the menu's holds, our Link's input is held off under it and
+                // the others see us not away; if it takes none, nothing is let go and it pauses as in 0.12.0.
                 const auto menu_state = CoopMapPage::MenuState();
-                CoopPauseWorld::OnScreen(ctx, (menu_state && menu_state->menu_open) || CoopPauseTab::GameMenuUp());
+                const bool menu_up = (menu_state && (menu_state->menu_open ||
+                                                     CoopMapPage::QuickSwitchOpen(*menu_state).value_or(false))) ||
+                                     CoopPauseTab::GameMenuUp();
+                CoopPauseWorld::OnScreen(ctx, menu_up);
             }
             try {
                 // (not while our Multiplayer page is in front: the screen behind it is not the player's, and a mod's
@@ -3992,7 +4134,9 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
                 }
-                return pad.buttons;
+                // Row 342: holding D-pad Down turns into the enemy form and back; while it is on the pad is the
+                // form's (coop_enemy_forms_game.h).
+                return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)
         if (came != 0) CoopHookshot::g_test_pad_came = came, CoopHookshot::g_test_pad_got = got;

@@ -53,6 +53,14 @@ TEST_CASE("title menu: names and join passwords as the server takes them") {
     CHECK_FALSE(PasswordOk(std::string(129, 'a')));
 }
 
+TEST_CASE("title menu: row 309: PvP is on without a pvp line, a line says on or off") {
+    CHECK(Options::Read("", "").pvp);
+    CHECK(Options::Read("", "# pvp = off\r\n").pvp);
+    CHECK(Options::Read("", "pvp = on\r\n").pvp);
+    CHECK_FALSE(Options::Read("", "pvp = off\r\n").pvp);
+    CHECK(Options{}.pvp);
+}
+
 TEST_CASE("title menu: settings read from and written to the two files") {
     const std::string coop = "server = 1.2.3.4\r\nname = Saria\r\n";
     const std::string options = "# color = blue\r\npvp = off\r\nLICHII_COOP_PUPPET=1\r\n# LICHII_COOP_TUNICS=0\r\n";
@@ -105,7 +113,7 @@ TEST_CASE("title menu: settings read from and written to the two files") {
     CHECK_FALSE(IniGet(o2, "color").has_value());
     CHECK_FALSE(IniGet(o2, "LICHII_COOP_TUNICS").has_value());
     CHECK_FALSE(IniGet(o2, "server_password").has_value());
-    CHECK(IniGet(o2, "pvp") == "off");
+    CHECK(IniGet(o2, "pvp") == "on");   // (row 309: PvP is on by default)
 }
 
 TEST_CASE("title menu: unknown values in the files read as the defaults") {
@@ -585,13 +593,14 @@ TEST_CASE("title menu: players on the map are on unless turned off: off writes 0
     CHECK(Options::Read("", "LICHII_COOP_MAP=1\r\n").map_players);
 }
 
-TEST_CASE("title menu: voice chat is off unless turned on: on writes open, ptt stays ptt, off takes the line away") {
+TEST_CASE("title menu: voice chat is on unless turned off: on writes open, ptt stays ptt, off writes off") {
     Options o;
-    CHECK_FALSE(o.voice);
-    CHECK_FALSE(o.voice_ptt);
+    CHECK(o.voice);             // on by default (defaults-sweep-0121)
+    CHECK_FALSE(o.voice_ptt);   // open mic
+    o.voice = false;
     std::string c, opt = "LICHII_COOP_VOICE=ptt\r\n";
     o.Write(c, opt);
-    CHECK_FALSE(IniGet(opt, "LICHII_COOP_VOICE").has_value());
+    CHECK(IniGet(opt, "LICHII_COOP_VOICE") == "off");   // turned off: the line says so (no line is on)
     CHECK_FALSE(Options::Read("", opt).voice);
     // turned on: open mic
     o.voice = true;
@@ -611,7 +620,7 @@ TEST_CASE("title menu: voice chat is off unless turned on: on writes open, ptt s
     CHECK(Options::Read("", "LICHII_COOP_VOICE=open-mic\r\n").VoiceMode() == "open");
     CHECK(Options::Read("", "LICHII_COOP_VOICE=Open\r\n").VoiceMode() == "open");
     CHECK_FALSE(Options::Read("", "LICHII_COOP_VOICE=off\r\n").voice);
-    // this run's variable: the mode, or unset for off
+    // this run's variable: the mode, or off
     auto env_of = [](const Options& x) {
         for (const auto& [k, v] : x.Environment()) {
             if (k == "LICHII_COOP_VOICE") {
@@ -624,18 +633,25 @@ TEST_CASE("title menu: voice chat is off unless turned on: on writes open, ptt s
     o.voice_ptt = false;
     CHECK(env_of(o) == "open");
     o.voice = false;
-    CHECK(env_of(o).empty());
+    CHECK(env_of(o) == "off");
     // the push-to-talk key the Voice mode row names
     CHECK(Options{}.voice_key == "V");
     CHECK(Options::Read("", "LICHII_COOP_VOICE_KEY=b\r\n").voice_key == "B");
     CHECK(Options::Read("", "LICHII_COOP_VOICE_KEY=0x14\r\n").voice_key == "your key");
 }
 
-TEST_CASE("title menu: a fresh kit has voice off, and turning it on gives open mic") {
-    for (const char* file : {"", "# LICHII_COOP_VOICE=open\r\n", "LICHII_COOP_VOICE=off\r\n"}) {
+TEST_CASE("title menu: a fresh kit has voice on with open mic, an off line is off, and turning it on gives open mic") {
+    for (const char* file : {"", "# LICHII_COOP_VOICE=open\r\n", "LICHII_COOP_VOICE=\r\n"}) {
         CAPTURE(file);
         Options o = Options::Read("", file);
-        CHECK_FALSE(o.voice);       // no line (or off): voice off
+        CHECK(o.voice);             // no line: on (defaults-sweep-0121)
+        CHECK_FALSE(o.voice_ptt);   // open mic
+        CHECK(o.VoiceMode() == "open");
+    }
+    for (const char* file : {"LICHII_COOP_VOICE=off\r\n", "LICHII_COOP_VOICE=0\r\n"}) {
+        CAPTURE(file);
+        Options o = Options::Read("", file);
+        CHECK_FALSE(o.voice);       // off: voice off
         CHECK_FALSE(o.voice_ptt);   // and no push to talk waiting
         o.voice = true;             // the menu's row turned on
         CHECK(o.VoiceMode() == "open");

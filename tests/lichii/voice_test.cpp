@@ -28,7 +28,7 @@ TEST_CASE("voice settings: defaults, then LICHII_COOP_VOICE*") {
     std::vector<std::string> errors;
     const Settings d = From({}, errors);
     CHECK(errors.empty());
-    CHECK(d.mode == coop::voice::Mode::off);  // voice chat is off until the player turns it on
+    CHECK(d.mode == coop::voice::Mode::open_mic);  // on by default (defaults-sweep-0121); the mic opens only in a session
     CHECK(d.test == Test::none);
     CHECK(d.key == 0x56u);
     CHECK(d.range_m == doctest::Approx(30.0f));
@@ -87,14 +87,17 @@ TEST_CASE("voice settings: the engine's, and where a voice comes from") {
 }
 
 TEST_CASE("voice off: no microphone and nobody heard, and the settings row turns it on and off") {
-    const Settings off;  // the default
+    CHECK(Settings{}.mode == coop::voice::Mode::open_mic);   // the default since defaults-sweep-0121: on
+    const Settings off = WithEnabled(Settings{}, false);    // the settings row's Off
     CHECK_FALSE(MicWanted(off, true, true, true));
+    CHECK_FALSE(MicWanted(Settings{}, false, false, false));   // on by default, but no session: no microphone
     CHECK(EngineSettings(off, true).deafened);
     CHECK(EngineSettings(off, true).gate.mode == coop::voice::Mode::off);
     const Settings on = WithEnabled(off, true);
     CHECK(on.mode == coop::voice::Mode::open_mic);   // turned on: open mic
     CHECK_FALSE(EngineSettings(on, true).deafened);
     CHECK(WithEnabled(on, false) == off);
+    CHECK(WithEnabled(off, true) == Settings{});
     Settings ptt = on;
     ptt.mode = coop::voice::Mode::push_to_talk;
     ptt.volume = 0.5f;
@@ -199,6 +202,7 @@ TEST_CASE("voice microphone: push to talk opens it only while the key is held or
 
 TEST_CASE("voice: the tip when voice chat is turned on names the mode and where to change it") {
     Settings s;
+    s.mode = coop::voice::Mode::off;
     CHECK(TurnedOnTip(s).empty());   // off: no tip
     s.mode = coop::voice::Mode::open_mic;
     CHECK(TurnedOnTip(s) == "Voice chat on: open mic (change to push-to-talk in Settings)");

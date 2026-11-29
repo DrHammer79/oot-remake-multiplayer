@@ -14,7 +14,8 @@ Writes into the puppet mod's romfs:
           between arrows on the right) down the right half, where the controller picture is: the
           game browser's list (a header, then six games), and the settings' list; and Pa_Button_05
           a copy of Pa_Button_03 below Pa_Button_04: System's Longshot Settings button; Pa_CoopHelp_00 the
-          game's caption text (PaActorCaption_00) below the rows: the - page's help (add_help). Stored hidden, so the System page never shows them; the module
+          game's caption text (PaActorCaption_00) below the rows: the - page's help (add_help); Pa_CoopDeco_00 the game's list separator
+          (PaSlideListSeparator_00) under the list's heading (add_deco). Stored hidden, so the System page never shows them; the module
           shows the list on ours (its copy of the controller picture is hidden) and the buttons on
           System's
   Mals/<language>.Product.110.sarc.zs
@@ -311,9 +312,77 @@ def add_help(d):
                                                 part_layout=HELP_LAYOUT, size=HELP_SIZE)], new_id=_new_id)
 
 
+# Row 339b: the ornament under a list's heading ("Session", "Key items", a settings page's title): the game's own list
+# separator, PaSlideListSeparator_00 (P_DecoLine_01, P_DecoMark_00, P_DecoLine_02: the same ornament the System page
+# puts between its buttons, as a part layout of Common's), which SystemOption_00 shows between its option rows
+# (Pa_Separator_00, 1920 x 118). A part of it in the list's column, centred in the gap between the heading row
+# (Pa_List_00) and the first line under it, small enough to fit that gap (the rows are ROW_SIZE high, ROW_STEP apart)
+# and stored hidden: the module shows it on the - page while line 0 is a heading (CoopPauseTab::HeadingDecoShown).
+# The rows do not move. A part with no button pane (B_*), so the System page's own code makes no button of it.
+DECO = "Pa_CoopDeco_00"
+DECO_LAYOUT = "PaSlideListSeparator_00"
+DECO_SIZE = (1920.0, 118.0)    # (SystemOption_00's Pa_Separator_00)
+DECO_MARK = (342.0, 120.0)     # (its tallest pane, P_DecoMark_00; the lines 64 high: test_coop_menu reads the real one)
+DECO_SCALE = 0.36              # (the mark 43 high in the 46 between two rows)
+DECO_Y = ROW_TOP + ROW_STEP / 2.0
+
+# Row 339b: the page's title ("Multiplayer", "Multiplayer - Join"...): the game's own item-name heading, PaActorInfo_00
+# (the Items / Collection / Equipment pages' Pa_Info_00: the name, PaActorName_00's T_Name_00, over its underline
+# P_Element_00, then a caption PaActorCaption_00 the module hides). Its alignment panes stack the shown panes centred on
+# the part's origin: the Items page puts its Pa_Info_00 (stack 150 + 64 + 160 high) 100 over its info box's centre, the
+# stack's top then at the box's top (P_InfoDeco_00, 580 high). So the title centred on TITLE_X, TITLE_Y: top-left of
+# the page, its underline (the widest pane, TITLE_LINE) TITLE_MARGIN in from the screen's left edge, and its stack
+# (with the caption or without) in the band between the strip's tabs (bottom ~888) and our first rows' tops (the
+# list's heading row's 483, the buttons' 428). Stored hidden: the module shows it with its words (Coop_Minus_23).
+TITLE = "Pa_CoopTitle_00"
+TITLE_LAYOUT = "PaActorInfo_00"
+TITLE_SIZE = (3184.0, 500.0)   # (PaItemMenu_00's Pa_Info_00)
+TITLE_LINE = 1380.0            # (P_Element_00, the underline: test_coop_menu reads the real one)
+TITLE_STACK = 150.0 + 64.0 + 160.0   # (N_Title_00, P_Element_00, Pa_Caption_00: the shown panes, the caption too)
+TITLE_MARGIN = 40.0
+SCREEN_LEFT = -1920.0          # (the layout's left edge: 3840 wide, x right from the centre)
+TITLE_TOP = 870.0              # (kept clear under the strip's tabs)
+TITLE_X = SCREEN_LEFT + TITLE_MARGIN + TITLE_LINE / 2.0
+TITLE_Y = (TITLE_TOP + ROW_TOP + ROW_SIZE[1] / 2.0) / 2.0   # (centred in the band: 676.5)
+
+
+def add_deco(d):
+    """PaSystemMenu_00.buil with DECO: a part of DECO_LAYOUT (the game's list separator) at the list's x, between its
+    heading row and the next, scaled DECO_SCALE, stored hidden. Needs the list (add_rows)."""
+    panes, _ = ui_pack.read_layout(d)
+    names = [p.name for p in panes]
+    if ROW % 0 not in names:
+        raise PauseMenuError("the layout has no list (%s) for the heading's ornament" % (ROW % 0))
+    if DECO in names:
+        raise PauseMenuError("the layout has %s already" % DECO)
+    if DECO_MARK[1] * DECO_SCALE > -ROW_STEP - ROW_SIZE[1]:
+        raise PauseMenuError("the heading's ornament does not fit between two rows")
+    sx, sy = _xy(d, ROW_SOURCE)
+    return ui_pack.clone_parts(d, [ui_pack.Copy(ROW_SOURCE, DECO, (ROW_X - sx, DECO_Y - sy), hidden=True,
+                                                part_layout=DECO_LAYOUT, size=DECO_SIZE,
+                                                scale=(DECO_SCALE, DECO_SCALE))], new_id=_new_id)
+
+
+def add_title(d):
+    """PaSystemMenu_00.buil with TITLE: a part of TITLE_LAYOUT (the game's item-name heading) top-left of the page,
+    centred on TITLE_X, TITLE_Y, stored hidden. Needs the list (add_rows): its band is over the list's first row."""
+    panes, _ = ui_pack.read_layout(d)
+    names = [p.name for p in panes]
+    if ROW % 0 not in names:
+        raise PauseMenuError("the layout has no list (%s) for the title to go over" % (ROW % 0))
+    if TITLE in names:
+        raise PauseMenuError("the layout has %s already" % TITLE)
+    if TITLE_STACK > TITLE_TOP - (ROW_TOP + ROW_SIZE[1] / 2.0):
+        raise PauseMenuError("the title does not fit between the strip's tabs and the first rows")
+    sx, sy = _xy(d, ROW_SOURCE)
+    return ui_pack.clone_parts(d, [ui_pack.Copy(ROW_SOURCE, TITLE, (TITLE_X - sx, TITLE_Y - sy), hidden=True,
+                                                part_layout=TITLE_LAYOUT, size=TITLE_SIZE)], new_id=_new_id)
+
+
 def _system_layout(d):
-    """The System page's own layout with the browser's list, our System button and the - page's help."""
-    return add_help(add_system_buttons(add_rows(d)))
+    """The System page's own layout with the browser's list, our System button, the - page's help, the list
+    heading's ornament and the page's title."""
+    return add_title(add_deco(add_help(add_system_buttons(add_rows(d)))))
 
 
 def _xy(d, name):

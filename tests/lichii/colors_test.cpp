@@ -359,3 +359,80 @@ TEST_CASE("colors (0.11.9): a puppet wears the tunic copy given to its player, e
     CHECK_FALSE(CoopPuppet::TunicCopyOf(4));
     CoopPuppet::SetTunicCopies({});
 }
+
+TEST_CASE("row 344: a copy's stun look is written as the game's setter does, and ended once") {
+    constexpr std::uint64_t kActor = 0x1000, kParts = 0x2000, kModel = 0x3000;
+    Memory m;
+    m.Put(kActor + addr::kActorParts, kParts);
+    m.Put(kParts + addr::kPartsModel, kModel);
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    m.Put(kModel + addr::kModelStunShown, 0.0f);
+    m.Put(kModel + addr::kModelDirty, std::uint32_t{0x1});
+    CHECK(addr::kModelStun == 0x94);
+    CHECK(addr::kModelStunShown == 0x9c);
+    CHECK(addr::kDirtyStun == 0x8000);
+    REQUIRE(CoopColors::ReadStun(m, kActor));
+    CHECK(*CoopColors::ReadStun(m, kActor) == CoopColors::Stun{});
+    CHECK_FALSE(CoopColors::ReadStun(m, 0x9000));  // no model
+
+    CoopColors::StunLooks looks;
+    // Not 0 and not ours yet: nothing written (a copy's own stun in our game stays as it is).
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{}}}) == 0);
+    m.Put(kModel + addr::kModelStun, 0.5f);  // its own stun in our game
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{}}}) == 0);
+    CHECK(m.Get<float>(kModel + addr::kModelStun) == 0.5f);
+    m.Put(kModel + addr::kModelStun, 0.0f);
+
+    // The owner's stun: both floats and the dirty bit, the other bits kept; the same again writes nothing.
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{1.0f, 0.75f}}}) == 1);
+    CHECK(m.Get<float>(kModel + addr::kModelStun) == 1.0f);
+    CHECK(m.Get<float>(kModel + addr::kModelStunShown) == 0.75f);
+    CHECK(m.Get<std::uint32_t>(kModel + addr::kModelDirty) == 0x8001);
+    CHECK(looks.Shown() == 1);
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{1.0f, 0.75f}}}) == 0);
+    // Its own AI put its look back: written again.
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.5f, 0.5f}}}) == 1);
+    // Over (or it became ours): 0 once, then never again.
+    CHECK(looks.Show(m, {{kActor, std::nullopt}}) == 1);
+    CHECK(m.Get<float>(kModel + addr::kModelStun) == 0.0f);
+    CHECK(m.Get<float>(kModel + addr::kModelStunShown) == 0.0f);
+    CHECK(looks.Shown() == 0);
+    m.Put(kModel + addr::kModelStun, 0.25f);  // our own stun of it now
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{}}}) == 0);
+    CHECK(m.Get<float>(kModel + addr::kModelStun) == 0.25f);
+
+    // Gone from the walk: forgotten, its memory never touched.
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{1.0f, 1.0f}}}) == 1);
+    const int writes = m.writes;
+    CHECK(looks.Show(m, {}) == 0);
+    CHECK(m.writes == writes);
+    CHECK(looks.Shown() == 0);
+}
+
+TEST_CASE("row 344: stun looks are written only on live actors, and all ended when sharing stops") {
+    constexpr std::uint64_t kActor = 0x1000, kParts = 0x2000, kModel = 0x3000;
+    Memory m;
+    m.Put(kActor + addr::kActorParts, kParts);
+    m.Put(kParts + addr::kPartsModel, kModel);
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    m.Put(kModel + addr::kModelStunShown, 0.0f);
+    m.Put(kModel + addr::kModelDirty, std::uint32_t{0});
+    CoopColors::StunLooks looks;
+    bool live = false;
+    const auto alive = [&](std::uint64_t) { return live; };
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{1.0f, 1.0f}}}, alive) == 0);  // not alive: untouched
+    CHECK(m.Get<float>(kModel + addr::kModelStun) == 0.0f);
+    live = true;
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{1.0f, 1.0f}}}, alive) == 1);
+    CHECK(looks.EndAll(m, alive) == 1);
+    CHECK(m.Get<float>(kModel + addr::kModelStun) == 0.0f);
+    CHECK(m.Get<float>(kModel + addr::kModelStunShown) == 0.0f);
+    CHECK(looks.Shown() == 0);
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{1.0f, 1.0f}}}, alive) == 1);
+    live = false;  // gone (a scene change): forgotten, not written
+    const int writes = m.writes;
+    CHECK(looks.EndAll(m, alive) == 0);
+    CHECK(m.writes == writes);
+    CHECK(looks.Shown() == 0);
+}

@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CoopPauseWorldMode (row 299): the host's "World runs in menus" setting, off unless the host turns it on.
+// CoopPauseWorldMode (row 299): the host's "World runs in menus" setting, on unless the host turns it off (owner
+// 2026-11-29), never in force outside a session or under an older host that sends nothing.
 #include <doctest/doctest.h>
 
 #include "coop_pause_world_mode.h"
 
-TEST_CASE("world runs in menus: off by default, the host's choice in force, guests follow the host") {
+TEST_CASE("world runs in menus: on by default, the host's choice in force, guests follow the host") {
     namespace m = CoopPauseWorldMode;
+    CHECK(m::Choice());   // (the default before coop-options.ini is read: on)
+    m::OnWelcomed(true);  // we host with the default
+    CHECK(m::InForce());
+    CHECK(m::AsSetting().value == "on");
     m::OnLeft();
-    CHECK_FALSE(m::InForce());  // no session: never in force
+    CHECK_FALSE(m::InForce());  // no session: never in force (solo and co-op idle pause as in the original game)
     m::SetChoice(true);
     CHECK_FALSE(m::InForce());  // our choice alone changes nothing until we host
     m::OnWelcomed(false);

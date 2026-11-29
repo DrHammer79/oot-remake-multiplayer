@@ -26,6 +26,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -469,7 +470,8 @@ private:
 // co-op's menu (Hookshot's menu, over the game's pause menu) on its main page, whose note or help says why.
 // The game has no text entry or keyboard of its own (docs/game-ui.md, "Frames for a text field"), so a code is pasted.
 enum class View { kMain, kPlayers, kLetIn, kJoin, kSession, kPlayer, kPlayerHost, kLan, kLanGame, kPassword, kMenu,
-                  kHost };   // (kHost: the Host a game view, 0.11.9; appended: a view is kept as its number)
+                  kHost,     // (kHost: the Host a game view, 0.11.9; appended: a view is kept as its number)
+                  kChat };   // (row 340: the Chat view, from the Players view's Chat row: quick messages, the chat list)
 // Where B (or Back) goes from a view: a player's host controls to that player, a player to the Players view, a game on
 // this network to the list of them, else the five rows.
 View BackOf(View view);
@@ -548,7 +550,13 @@ enum class RowAction {
                          // Approve joins, PvP, Down but not out), the list holding the pad
     kChatPage,       // the Players view's chat list (row 282): its heading's A or click, the page of older lines (round;
                      // ZL and ZR turn it either way, coop_chat_history.h)
+    kViewChat,       // the Chat view (View::kChat, row 340): the Players view's Chat row, in a session
+    kQuickChat,      // the Chat view's row: its quick message said in the chat (CoopHook::SendChat, as typed with T)
 };
+// The Chat view's quick messages (row 340), one a row above Back: the English words (said in the player's language,
+// CoopI18n::Tr); nullptr for a row without one. The Players view's Chat row (kPlayersRowChat) opens it in a session.
+inline constexpr int kQuickChats = 4, kPlayersRowChat = 3;
+const char* QuickChat(int row);
 // Settings and look's pages by their row (kMenuTabNames): the Co-op settings row and Host settings open kTabSettings
 // (Customize Link is System's own button, kTabCustomize); Local co-op's row shows only when its page is open (its home
 // is the Multiplayer tab's row: one home).
@@ -590,10 +598,12 @@ struct Session {
     int chat_page = -1;     // the Players view's chat list: its page from the oldest, -1 the newest (coop_chat_history.h)
     int player = 0;         // a player's view: 0 that player left, 1 it is us, 2 another player
 };
-// The Players view: which player (an index of the list) a row shows on a page, or -1. Up to four fit; more: three a
-// page and the fourth row turns the page ("More players").
-int PlayerIndex(int listed, int page, int row);
-int PlayerPages(int listed);
+// The Players view: which player (an index of the list) a row shows on a page, or -1. Up to `slots` fit (rows
+// 0..slots-1); more: slots-1 a page and row slots-1 turns the page ("More players"). The game browser keeps four slots;
+// the Players view in a session three (PlayerSlots: its row 3 is Chat, row 340).
+int PlayerIndex(int listed, int page, int row, int slots = kRows - 1);
+int PlayerPages(int listed, int slots = kRows - 1);
+int PlayerSlots(const Session& s);
 RowAction ActionFor(int row, const Session& s);
 // The row of ours a focused button of the pages screen lies under: System's Pa_Button_00..04 (by the name the focus
 // manager's walk gives, CoopModScreens::ButtonName), and the Longshot Settings button (Pa_Button_05: 5); -1 for any
@@ -762,10 +772,48 @@ struct ListLine {
 // the heading (line 0), else -1: the module shows it in the game's message box (a list with lines never does).
 int NoteLine(const std::vector<ListLine>& lines);
 
+// Row 339b: the list heading's ornament (pause_menu.py's Pa_CoopDeco_00, the game's own list separator between the
+// heading row and the next) shows while the heading (line 0) shows; not on the Players view's chat page (its look is
+// the chat box's) nor while the list's note is in the game's message box (an empty list: the box alone).
+inline bool HeadingDecoShown(const std::vector<ListLine>& lines, bool chat_page, bool note_boxed) {
+    return !chat_page && !note_boxed && !lines.empty() && !lines[0].name.empty();
+}
+
+// Row 339b: the list's panel, the System page's own card behind its controller picture (PaSystemController_00's paper
+// window P_BG_00 through its capture C_Base_00 / P_Base_00; our page's copy of that picture sits where the list is)
+// shows while any line of the list shows, as the System page's card does behind its picture; not on the Players view's
+// chat page (the chat box's look) nor while the list's note is in the game's message box (an empty list: the box alone).
+inline bool ListCardShown(const std::vector<ListLine>& lines, bool chat_page, bool note_boxed) {
+    if (chat_page || note_boxed) return false;
+    for (const ListLine& l : lines) {
+        if (!l.name.empty()) return true;
+    }
+    return false;
+}
+
 // Row 339b: the footer's "A Select" key (the pack's Pa_CoopGuide_00) shows while one of our - tabs is lit on the open
 // - menu (its page has the pad: A is ours there, B the game's own "Back" beside it); never on the Map or the game's
 // other pages, nor while the strip is the + menu's.
 inline bool MinusGuideKeyShown(bool minus_shown, int minus_lit) { return minus_shown && minus_lit >= 0; }
+
+// Row 339b safety (review-c123-24 03:24): that the footer's alignment pane lays our out-of-order key out beside the
+// game's "Back" is not proven, so once it has been shown a few strip updates (kGuideCheckFrames: the game lays the
+// footer out on its own steps, as map-icons CheckDrawn judges the copies placed on the steps before) the module reads
+// both keys' global matrices (pane+0x28: scales at [0] / [4], place at [9] / [10]) and our key's own size (pane+0x58 /
+// +0x5c, docs/game-ui.md) and hides ours for this strip when a shown key of the game's sits within our key's width
+// (and height) of it. A matrix or size it cannot trust (not finite, no scale, no size) counts as a clash: hidden is
+// 0.12.0's footer, never one on top of "Back".
+inline constexpr int kGuideCheckFrames = 3;
+inline bool FooterKeysClash(const float ours[12], float ours_w, float ours_h, const float game[12]) {
+    for (const int i : {0, 4, 9, 10}) {
+        if (!std::isfinite(ours[i]) || !std::isfinite(game[i])) return true;
+    }
+    const float w = ours_w * std::fabs(ours[0]), h = ours_h * std::fabs(ours[4]);
+    if (!std::isfinite(w) || !std::isfinite(h) || !(w > 1.0f) || !(h > 1.0f) || !(std::fabs(game[0]) > 1e-3f) ||
+        !(std::fabs(game[4]) > 1e-3f))
+        return true;
+    return std::fabs(ours[9] - game[9]) < w && std::fabs(ours[10] - game[10]) < h;
+}
 
 // --- Typing with a pad: the list's rows are the keys ---
 // The game has no text entry and no keyboard of its own (docs/game-ui.md, "Frames for a text field"; a grid of its
@@ -855,6 +903,36 @@ std::vector<std::string> RowTexts(const SessionView& v);
 // - Lobby: 0 Find a game, 1 Host a game (or Your game), 2 Join a game (or Your game, Copy answer code).
 // - Mods: the Mods tab's own page (coop_mods_tab.h), not rows of these.
 enum class MinusPage { kMultiplayer = 0, kLobby = 1, kMods = 2 };
+// Row 339b: the page's title (pause_menu.py's Pa_CoopTitle_00, the game's item-name heading top-left of our - pages):
+// the tab's name (kMinusTabNames) on its main view and on the Mods tab (which has no views), the tab's name and the
+// view's in a view. English words the module translates one by one (CoopI18n::Tr): each a key its table has, but
+// "Session" (English in every language). `tab` out of range: nothing (tab nullptr).
+struct PageTitleWords {
+    const char* tab = nullptr;
+    const char* view = nullptr;   // (nullptr: the tab's name alone)
+};
+inline PageTitleWords PageTitle(int tab, View view) {
+    PageTitleWords t;
+    if (tab < 0 || tab >= kMinusTabs) return t;
+    t.tab = kMinusTabNames[tab];
+    if (tab == static_cast<int>(MinusPage::kMods)) return t;
+    switch (view) {
+    case View::kMain: break;
+    case View::kPlayers:
+    case View::kPlayer:
+    case View::kPlayerHost:
+    case View::kLetIn: t.view = "Players"; break;
+    case View::kJoin: t.view = "Join"; break;
+    case View::kSession: t.view = "Session"; break;
+    case View::kLan:
+    case View::kLanGame: t.view = "Find a game"; break;
+    case View::kPassword: t.view = "Password"; break;
+    case View::kMenu: t.view = "Co-op settings"; break;
+    case View::kHost: t.view = "Host a game"; break;
+    case View::kChat: t.view = "Chat"; break;
+    }
+    return t;
+}
 // Row 297 (0.12.0): co-op's menu (its Host, Join and Settings pages: Room name, Your name, Port, Relay...) is typed
 // into with the on-screen keys wherever it shows on our page: System's page of ours (`page_shown`) or the - menu's
 // Multiplayer or Lobby tab (`minus_tab`, MinusPage; the Mods tab types through CoopModsTab), while no field of the page

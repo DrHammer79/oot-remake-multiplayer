@@ -184,6 +184,9 @@ public:
     void Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, const Take& take = {});
     // The next page to show once the banner is free at `now_ms`; it is then busy for that page's seconds.
     std::optional<Shown> Next(std::uint64_t now_ms);
+    // chat-box-340 (H): these lines again from `now_ms`, in place of what waits, whether seen or not (the last few
+    // of the history, asked for).
+    void Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms);
     // A page Next gave that could not be shown yet: first again, and the banner not busy.
     void PutBack(Shown line);
     bool Busy(std::uint64_t now_ms) const { return now_ms < busy_until_; }
@@ -195,6 +198,7 @@ public:
     static float Seconds(std::size_t columns);
 
 private:
+    void Queue(const ChatIn& line, std::uint64_t came);   // its pages at the end of what waits
     std::set<std::pair<std::string, std::uint64_t>> seen_;
     std::deque<Shown> waiting_;
     std::uint64_t busy_until_ = 0;

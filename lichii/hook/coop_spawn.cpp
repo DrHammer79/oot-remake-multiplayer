@@ -641,11 +641,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             out.reason = proto::RemoveReason::gone;
         }
         if (m.taken) {
-            // Phase 2: lit, it went off (on the fuse handed to us, or a hit);
-            // unlit with the pouch's count up by one, it was stashed.
+            // Phase 2: gone with the pouch's count up by one before its fuse
+            // ran out here, it was stashed (the game's own put-away, row 308);
+            // otherwise lit, it went off (on the fuse handed to us, or a hit).
             const bool lit = m.blow_at.has_value();
             const auto otherwise = m.blown || lit ? proto::RemoveReason::exploded : out.reason;
-            out.reason = CoopBombShare::GoneReason(true, lit, pouch_.RoseNear(now_us), otherwise);
+            out.reason = CoopBombShare::GoneReason(true, m.blown, pouch_.RoseNear(now_us), otherwise);
             bomb_notes_.push_back("our taken bomb #" + Hex(m.id.value) + " gone, reason " +
                                   std::to_string(static_cast<int>(out.reason)));
         } else if (out.reason == proto::RemoveReason::exploded && CoopProjectiles::Find(m.name)->fused &&
@@ -1193,6 +1194,12 @@ void Director::SetRides(std::uint64_t main_base, std::vector<Copy> copies) {
     next_rides_ = std::move(copies);
 }
 
+void Director::SetForms(std::uint64_t main_base, std::vector<Copy> copies) {
+    std::lock_guard lock(mutex_);
+    next_form_base_ = main_base;
+    next_forms_ = std::move(copies);
+}
+
 void Director::SetDoomed(std::vector<Doomed> doomed) {
     if (doomed.empty()) {
         return;
@@ -1361,6 +1368,9 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
                 if (slot.effects) {
                     effect_fails_[slot.copy_of] = 0;
                 }
+                if (slot.trail) {
+                    trail_fails_[slot.copy_of] = 0;
+                }
                 if (slot.stand_in || CoopProjectiles::IsImpact(slot.copy_of)) {
                     stand_in_fails_[slot.copy_of] = 0;
                 }
@@ -1448,6 +1458,10 @@ std::string_view StandIn(std::string_view actor) {
     return {};
 }
 
+std::string_view TrailStandIn(std::string_view actor) {
+    return actor == "Shootable_DekuSeed" ? std::string_view("CoopShotTrail_Seed") : std::string_view{};
+}
+
 std::string_view EffectStandIn(std::string_view actor) {
     if (actor == "Shootable_DekuSeed") {
         return "CoopShotFx_Seed";
@@ -1519,6 +1533,10 @@ std::set<std::string> StandInsIn(std::string_view manifest) {
         const std::string name(EffectStandIn(shared));
         if (manifest.find("\"" + name + "\"") != std::string_view::npos) {
             out.insert(name);
+        }
+        const std::string trail(TrailStandIn(shared));  // issue 198 (row 8)
+        if (!trail.empty() && manifest.find("\"" + trail + "\"") != std::string_view::npos) {
+            out.insert(trail);
         }
     }
     // Row 343: the cast field stand-ins (its "shots").
@@ -1837,12 +1855,16 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     std::uint64_t base = 0;
     {
         std::lock_guard lock(mutex_);
-        base = next_base_ != 0 ? next_base_ : next_enemy_base_ != 0 ? next_enemy_base_ : next_drop_base_ != 0 ? next_drop_base_
-                                                                        : next_ride_base_;
+        base = next_base_ != 0         ? next_base_
+               : next_enemy_base_ != 0 ? next_enemy_base_
+               : next_drop_base_ != 0  ? next_drop_base_
+               : next_ride_base_ != 0  ? next_ride_base_
+                                       : next_form_base_;
         copies_ = next_;
         copies_.insert(copies_.end(), next_enemies_.begin(), next_enemies_.end());
         copies_.insert(copies_.end(), next_drops_.begin(), next_drops_.end());
         copies_.insert(copies_.end(), next_rides_.begin(), next_rides_.end());
+        copies_.insert(copies_.end(), next_forms_.begin(), next_forms_.end());
     }
     if (base != base_) {
         // A new game (or none): nothing we had is ours any more.
@@ -1855,6 +1877,8 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         name_cells_.clear();
         effect_fails_.clear();
         no_effects_.clear();
+        trail_fails_.clear();
+        no_trails_.clear();
     }
     std::erase_if(remade_, [this](const auto& e) { return Wanted(e.first) == nullptr; });
     std::map<std::uint64_t, std::uint64_t> live;
@@ -1986,7 +2010,18 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
             }
         }
         if (slot.phase == Phase::done) {
-            if (slot.effects && slot.taken == 0) {
+            if (slot.trail && slot.taken == 0) {
+                // Issue 198 (row 8): the seed copy with its trail never became
+                // an actor: made again, and after kStandInTries in a row as the
+                // EffectStandIn (the copy as before row 8: no trail).
+                started_.erase(slot.key);
+                if (++trail_fails_[slot.copy_of] >= kStandInTries &&
+                    no_trails_.insert(slot.copy_of).second) {
+                    Say(slot.copy_of + ": " + slot.actor + " could not be made " +
+                        std::to_string(kStandInTries) +
+                        " times in a row; the copy without a trail is used (no seed trail this session)");
+                }
+            } else if (slot.effects && slot.taken == 0) {
                 // Issue 166: the stand-in with the shootable's effect users
                 // never became an actor: made again, and after kStandInTries
                 // in a row as the plain stand-in (seen, with no hit effect).
@@ -2175,6 +2210,16 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                 effects = true;
             }
         }
+        // Issue 198 (row 8): before it, the one that also plays the trail.
+        bool trail = false;
+        if (effects && no_trails_.count(copy.actor) == 0) {
+            const std::string_view with_trail = TrailStandIn(copy.actor);
+            std::lock_guard lock(mutex_);
+            if (!with_trail.empty() && stand_ins_.count(std::string(with_trail)) != 0) {
+                stand_in = with_trail;
+                trail = true;
+            }
+        }
         const std::string name = stand_in.empty() ? copy.actor : std::string(stand_in);
         std::array<char, 0x40> text{};
         std::memcpy(text.data(), name.data(), std::min<std::size_t>(name.size(), 0x3f));
@@ -2192,6 +2237,7 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         free->copy_of = copy.actor;
         free->stand_in = !stand_in.empty();
         free->effects = effects;
+        free->trail = trail;
         free->phase = Phase::creating;
         free->since_ms = now_ms;
         CoopPuppet::Call c;
@@ -2244,6 +2290,7 @@ Director& TheDirector() {
 #include "coop_objects.h"  // OurLinkActor (row 177)
 #include "coop_flags.h"  // EmulatorMemory
 #include "coop_pvp_game.h"
+#include "coop_core_switches.h"
 #include "coop_svc.h"
 
 namespace CoopSpawn {
@@ -2262,21 +2309,7 @@ constexpr u64 kAsSlotRate = 0xd4;  // AS slot rate f32 (docs/puppet.md "Animatio
 constexpr std::size_t kMaxWalk = 8192;
 
 bool On() {
-    static const bool on = [] {
-#ifdef _WIN32
-        char* value = nullptr;
-        std::size_t size = 0;
-        if (_dupenv_s(&value, &size, "LICHII_COOP_SPAWN") != 0 || value == nullptr) {
-            return false;
-        }
-        const bool set = value[0] != '\0' && std::string_view(value) != "0";
-        std::free(value);
-        return set;
-#else
-        const char* v = std::getenv("LICHII_COOP_SPAWN");
-        return v != nullptr && v[0] != '\0' && std::string_view(v) != "0";
-#endif
-    }();
+    static const bool on = CoopCoreSwitches::Spawn();   // on unless =0 (coop_core_switches.h, defaults-sweep-0121)
     return on;
 }
 
@@ -2552,10 +2585,14 @@ private:
             sync_.Reset();
             sync_.SetSetter(SetterOn());
             sync_.SetShots(ShotSettingsFromEnv());
-            // Native puppets phase 2: a bomb changes hands (off by default).
-            sync_.SetBombShare(Env("LICHII_COOP_BOMB_SHARE").value_or("0") == "1");
+            // Native puppets phase 2: a bomb changes hands. On by default (row
+            // 308, owner want: take another player's bomb, put it away = +1);
+            // LICHII_COOP_BOMB_SHARE=0 turns it off.
+            sync_.SetBombShare(Env("LICHII_COOP_BOMB_SHARE").value_or("1") != "0");
             if (sync_.BombShare()) {
                 LOG_INFO(Core, "coop: bombs: LICHII_COOP_BOMB_SHARE=1: a lifted bomb changes hands");
+            } else {
+                LOG_INFO(Core, "coop: bombs: LICHII_COOP_BOMB_SHARE=0: other players' bombs stay theirs");
             }
             // Issue 166: the hit effect is the copy's own, through the game's
             // emit; the impact actors (never made by the game) only on request.

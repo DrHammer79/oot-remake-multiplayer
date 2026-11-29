@@ -15,6 +15,21 @@
 
 namespace CoopFairy {
 
+std::string FairyActorFor(const Settings& settings, std::optional<std::size_t> copy) {
+    if (settings.look_copies == 0) {
+        return settings.actor;   // no copies: the game's actor, as before row 316
+    }
+    if (copy && *copy >= 1 && *copy <= settings.look_copies) {
+        return CoopPuppet::LookItemName(settings.actor, *copy);   // her player's colours
+    }
+    if (settings.look_neutral > settings.look_copies) {
+        // No copy of her player's yet (not painted, more players than slots): the neutral copy, never the game's
+        // actor, whose textures your own Navi's colours are drawn on.
+        return CoopPuppet::LookItemName(settings.actor, settings.look_neutral);
+    }
+    return settings.actor;
+}
+
 namespace {
 
 constexpr float kTwoPi = 6.28318530718f;
@@ -241,7 +256,7 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
         kept[p.number] = track;
         CoopPuppet::Target f;
         f.number = p.number;
-        f.actor = settings_.actor;
+        f.actor = FairyActorFor(settings_, settings_.copy_of ? settings_.copy_of(p.number) : std::nullopt);
         f.position = track.at;
         f.rotation = sampled ? SampledTurn(p, navi->second) : p.rotation;
         f.show = p.show;  // hidden, held or shown with her puppet
@@ -429,7 +444,10 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 #include "core/memory.h"
 #include "coop_emote_game.h"
 #include "coop_navi_probe.h"
+#include "coop_core_switches.h"
 #include "coop_svc.h"
+#include "coop_look_share.h"
+#include "coop_puppet_config.h"
 
 namespace CoopFairy {
 
@@ -530,7 +548,7 @@ struct Glue {
 
     Glue() {
         // The cave is there only with the puppets; the fairy follows them.
-        const bool puppets = EnvOn("LICHII_COOP_PUPPET") || EnvOn("LICHII_COOP_DEBUG_PUPPET");
+        const bool puppets = CoopCoreSwitches::Puppets() || EnvOn("LICHII_COOP_DEBUG_PUPPET");
         if (!puppets || Env("LICHII_COOP_FAIRY") == "0") {
             LOG_INFO(Core, "coop: fairies off");
             return;
@@ -539,12 +557,23 @@ struct Glue {
         if (const auto actor = Env("LICHII_COOP_FAIRY_ACTOR"); !actor.empty()) {
             settings.actor = actor;
         }
+        // Row 316: the pack's copies of her actor, each painted in its player's Navi colours (CoopLookShare).
+        if (const CoopPuppet::LookItems look = CoopPuppetConfig::LookItems();
+            std::find(look.actors.begin(), look.actors.end(), settings.actor) != look.actors.end()) {
+            settings.look_copies = look.copies;
+            settings.look_neutral = look.neutral;
+            settings.copy_of = [](std::uint8_t number) { return CoopLookShare::CopyOf(number); };
+        }
         settings.rooms = Env("LICHII_COOP_FAIRY_ROOMS") != "0";  // issue 145
         // The same plan as the puppets' (CoopSvc's ConfigurePuppets); the
         // actor name is not used, the fairy has its own.
         CoopPuppet::PlannerSettings puppet_settings;
         puppet_settings.debug = EnvOn("LICHII_COOP_TEST_PUPPET");
-        LOG_INFO(Core, "coop: fairies on, actor {}, rooms {}", settings.actor, settings.rooms ? "on" : "off");
+        LOG_INFO(Core, "coop: fairies on, actor {}{}, rooms {}", settings.actor,
+                 settings.look_copies > 0 ? fmt::format(" (her player's copy of {}, neutral {})", settings.look_copies,
+                                                        settings.look_neutral)
+                                          : std::string(" (no copies in the pack: the game's colours)"),
+                 settings.rooms ? "on" : "off");
         director = std::make_unique<CoopPuppet::Director>(
             [](const std::string& line) { LOG_INFO(Core, "fairy {}", line); },
             EnvOn("LICHII_COOP_DEBUG_PUPPET"));

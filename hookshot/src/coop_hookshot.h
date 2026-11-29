@@ -170,6 +170,9 @@ bool Mouse(float fx, float fy, int event);
 
 // Typing (hos_coop_key / hos_coop_char / hos_coop_keys_taken): the chat box.
 bool TypeKey(std::uint32_t vk, bool repeat);
+// chat-box-340: the history key (H, LICHII_COOP_HISTORY_KEY) asks for the last chat lines again in the chat window.
+// Never takes the key: it goes on to the game too.
+void HistoryKeyPress(std::uint32_t vk, bool repeat);
 bool TypeChar(std::uint32_t byte);
 bool KeysTaken();
 // The play-test bridge's `key` (docs/playtest.md): hos_coop_key's steps (vk, no repeat), as the window's WM_KEYDOWN

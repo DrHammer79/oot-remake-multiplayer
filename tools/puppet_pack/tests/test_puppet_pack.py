@@ -249,6 +249,34 @@ def fake_asb(strings=("Root", "Eaten", "Eaten_F", "Eaten_B", "Wait"), refs=("Eat
     return bytes(head + body + pool)
 
 
+def fake_fres(model="Npc_Zora_ZU_Ruto_Child", file_name="Npc_Zora_ZU_Ruto_Child.Npc_Zora_ZU_Ruto_Child", models=1,
+              name_refs=2):
+    """A model file shaped as the game's (asb_carry.retarget_skeleton, read from Ruto's and the Skeleton files): header
+    (file name +0x20, models +0x28, their dictionary +0x30, u16 model count +0xDC), one FMDL at 0xF0 (name +0x08,
+    counts +0x68), a one-key dictionary at 0x198, then the strings ("_STR", u16 length + characters + NUL)."""
+    raw = bytearray(0x300)
+    raw[:8] = b"FRES    "
+    struct.pack_into("<I", raw, 8, 0x000A0400)
+    pool = 0x200
+    raw[pool:pool + 4] = b"_STR"
+    at = pool + 0x10
+    names = {}
+    for text in ("", model, file_name):
+        names[text] = at
+        struct.pack_into("<H", raw, at, len(text))
+        raw[at + 2:at + 2 + len(text)] = text.encode()
+        at += (2 + len(text) + 1 + 1) & ~1
+    struct.pack_into("<QQQ", raw, 0x20, names[file_name], 0xF0, 0x198)
+    struct.pack_into("<H", raw, 0xDC, models)
+    raw[0xF0:0xF4] = b"FMDL"
+    struct.pack_into("<Q", raw, 0xF8, names[model])
+    struct.pack_into("<HHHH", raw, 0xF0 + 0x68, 8, 8, 8, 1)
+    struct.pack_into("<iiIHHQIHHQ", raw, 0x198, 0, 1, 0xFFFFFFFF, 1, 0, names[""], 2, 0, 1, names[model])
+    if name_refs > 2:
+        struct.pack_into("<Q", raw, 0x1C8, names[model])
+    return bytes(raw)
+
+
 def fake_player_pack(variant):
     """A made-up player pack shaped like the game's: a child ActorParam with a $parent."""
     base = {
@@ -470,7 +498,13 @@ class AinbTest(unittest.TestCase):
         n = ainb.oneshot_root(t, "CoopHit_SeedSpark.root", "Hit_AdditionalAttacker", elink=True, slink=False)
         self.assertEqual(ainb.describe(n), ("OneShotXLinkSearchAndEmit", "Hit_AdditionalAttacker", True,
                                             False, "CoopHit_SeedSpark.root"))
-        self.assertEqual(n[0x8C:0x8C + 4 * 0x3C], t[0x8C:0x8C + 4 * 0x3C])  # the nodes stay
+        # Issue 198: the root flag moves with the root (the game's root files all have it on their
+        # command's root node; without it the game dropped every create), all else in the nodes stays.
+        self.assertEqual(ainb.root_flags(t), ({0: True, 1: False, 2: False, 3: False}, 0))
+        self.assertEqual(ainb.root_flags(n), ({0: False, 1: False, 2: True, 3: False}, 2))
+        flags = [0x8C + 0x3C * i + ainb.NODE_FLAGS for i in range(4)]
+        strip = lambda b: bytes(v for a, v in enumerate(b[0x8C:0x8C + 4 * 0x3C], 0x8C) if a not in flags)
+        self.assertEqual(strip(n), strip(t))
         self.assertEqual(n[:len(t)][len(t) - 40:], t[len(t) - 40:])        # the old pool stays
         self.assertTrue(n.endswith(b"CoopHit_SeedSpark.root\0"))
         # A key already in the pool is not added twice.
@@ -849,6 +883,32 @@ class BuildPackTest(unittest.TestCase):
         have = fake_asb(strings=("Root", "Eaten", "Eaten_F", "Eaten_B", "Act_LiftRest_Wait"))
         self.assertEqual(len(asb_carry.carry_as(have)), len(have))
 
+    def test_retarget_skeleton(self):
+        # puppet-carry-0121: Ruto's model as `Npc_Zora_ZU_Ruto_Child_Animation.Skeleton.bfres`, set as the game's
+        # Skeleton files: model "Skeleton" (its dictionary key too, reference bit 1, children 0/1), file name
+        # "<project>.Skeleton", counts 0; nothing else changes (same length, the same bytes outside the names).
+        raw = fake_fres()
+        out = asb_carry.retarget_skeleton(raw)
+        self.assertEqual(len(out), len(raw))
+
+        def name(r, at):
+            n = struct.unpack_from("<H", r, at)[0]
+            return r[at + 2:at + 2 + n].decode()
+        self.assertEqual(name(out, struct.unpack_from("<Q", out, 0xF8)[0]), "Skeleton")
+        self.assertEqual(name(out, struct.unpack_from("<Q", out, 0x20)[0]), "Npc_Zora_ZU_Ruto_Child_Animation.Skeleton")
+        self.assertEqual(struct.unpack_from("<IHH", out, 0x198 + 0x18), (1, 0, 1))   # as Enemy_Stalchild's
+        self.assertEqual(struct.unpack_from("<HHHH", out, 0xF0 + 0x68), (0, 0, 0, 1))
+        changed = [i for i in range(len(raw)) if raw[i] != out[i]]
+        self.assertTrue(all(i >= 0x200 or 0x1B0 <= i < 0x1B8 or 0x158 <= i < 0x15E for i in changed), changed)
+        self.assertEqual(asb_carry.dict_ref_bit("Skeleton"), 1)
+        self.assertEqual(asb_carry.dict_ref_bit("Npc_Zora_ZU_Ruto_Child"), 2)   # (Ruto's own file: 2)
+        # Not shaped as expected: no skeleton (then no carry twins, Link's own Eaten).
+        self.assertIsNone(asb_carry.retarget_skeleton(b"not a model" * 40))
+        self.assertIsNone(asb_carry.retarget_skeleton(fake_fres(models=2)))
+        self.assertIsNone(asb_carry.retarget_skeleton(fake_fres(name_refs=3)))   # the name is used elsewhere too
+        self.assertIsNone(asb_carry.retarget_skeleton(fake_fres(model="Npc")))    # "Skeleton" does not fit
+        self.assertIsNone(asb_carry.retarget_skeleton(fake_fres(file_name="Short.bfres")))
+
     def test_pack_liftable_carry(self):
         # With the carry AS made, the young puppet's ASRef is the carry root and its AnimationParam adds Ruto's
         # animations, retargeted (as the game's own child Epona); adult and skin puppets keep theirs.
@@ -1185,7 +1245,8 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual([n for _, n in build.STAND_INS],
                          ["CoopShot_Seed", "CoopShot_Arrow", "CoopShot_Hook", "CoopShot_HookLong",
                           "CoopShot_Lure", "CoopShot_SinkingLure", "CoopShot_Bomb",
-                          "CoopShot_Boomerang", "CoopRide_Epona", "CoopShotFx_Seed", "CoopShotFx_Arrow"])
+                          "CoopShot_Boomerang", "CoopRide_Epona", "CoopShotFx_Seed", "CoopShotFx_Arrow",
+                          "CoopShotTrail_Seed"])
 
     def test_field_stand_in_is_the_fields_effect_user_only(self):
         # Row 343: another player's Din's Fire dome is a stand-in with ExpandFireField's ELink user and its LOD;
@@ -1252,7 +1313,7 @@ class BuildPackTest(unittest.TestCase):
             "Component/SLink/Seed.engine__component__SLinkParam.bgyml": byml.dumps({"UserName": "Shootable_DekuSeed"}),
             "Component/XLink/Seed.engine__component__XLinkParam.bgyml": byml.dumps({}),
         }
-        self.assertEqual(build.STAND_IN_XLINK, ("CoopShotFx_Seed", "CoopShotFx_Arrow"))
+        self.assertEqual(build.STAND_IN_XLINK, ("CoopShotFx_Seed", "CoopShotFx_Arrow", "CoopShotTrail_Seed"))
         pack, ap, names = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShotFx_Seed")
         comps = byml.loads(ap)["Components"]
         for k in ("ModelInfoRef", "ELinkRef", "XLinkRef"):
@@ -1271,7 +1332,7 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(byml.loads(files[build.slink_path("CoopShotFx_Seed")]), {"UserName": "ReactionHit"})
         self.assertFalse([n for n in names if n.startswith("AI/")])
         self.assertEqual(build.STAND_IN_SLINK_USER, {"CoopShotFx_Seed": "ReactionHit",
-                                                     "CoopShotFx_Arrow": "ReactionHit"})
+                                                     "CoopShotFx_Arrow": "ReactionHit", "CoopShotTrail_Seed": "ReactionHit"})
         # The plain stand-in of the same shootable is unchanged: the shared XLink param, no users.
         _, plain, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Seed")
         plain = byml.loads(plain)["Components"]
@@ -1287,35 +1348,51 @@ class BuildPackTest(unittest.TestCase):
         self.assertNotIn("ELinkUserName", build.stand_in_row(source_row, "CoopShot_Seed"))
 
     def test_seed_stand_in_plays_its_tail(self):
-        # Issue 198: with the impacts' AI template the seed stand-in also plays the seed's Tail.
+        # Issue 198 (row 8): with the impacts' AI template the trail stand-in is CoopShotFx_Seed (the seed's
+        # ELink, SLink and XLink, the shared ReactionHit sound user) plus an AI root that plays the seed's Tail.
         from puppet_pack import ainb
         seed = {"Components": {
             "ModelInfoRef": "?Component/ModelInfo/Seed.engine__component__ModelInfo.bgyml",
             "ELinkRef": "?Component/ELink/Seed.engine__component__ELinkParam.bgyml",
+            "SLinkRef": "?Component/SLink/Seed.engine__component__SLinkParam.bgyml",
+            "XLinkRef": "?Component/XLink/Seed.engine__component__XLinkParam.bgyml",
         }}
         members = {
             "Actor/Shootable_DekuSeed.engine__actor__ActorParam.bgyml": byml.dumps(seed),
             "Component/ModelInfo/Seed.engine__component__ModelInfo.bgyml": byml.dumps({"FmdbName": "Seed"}),
         }
-        pack, ap, names = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Seed",
+        self.assertEqual(list(build.STAND_IN_EFFECTS), ["CoopShotTrail_Seed"])
+        pack, ap, names = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShotTrail_Seed",
                                                fake_emit_ainb())
         comps = byml.loads(ap)["Components"]
+        _, fx_ap, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShotFx_Seed", fake_emit_ainb())
+        fx = byml.loads(fx_ap)["Components"]
         self.assertEqual(comps["ModelInfoRef"], seed["Components"]["ModelInfoRef"])
+        self.assertEqual(comps["XLinkRef"], fx["XLinkRef"])
+        self.assertEqual(comps["SLinkRef"], "?" + build.slink_path("CoopShotTrail_Seed"))
         self.assertEqual(comps["ELinkRef"],
-                         "?Component/ELink/CoopShot_Seed.engine__component__ELinkParam.bgyml")
-        self.assertNotIn("SLinkRef", comps)
+                         "?Component/ELink/CoopShotTrail_Seed.engine__component__ELinkParam.bgyml")
         files = sarc.read(pack)
         self.assertEqual(sorted(files), names)
         self.assertEqual(byml.loads(files[comps["ELinkRef"][1:]]), {"UserName": "Shootable_DekuSeed"})
+        self.assertEqual(byml.loads(files[comps["SLinkRef"][1:]]), {"UserName": "ReactionHit"})
         self.assertEqual(byml.loads(files[comps["AIInfoRef"][1:]]),
-                         {"RootAIRef": "Work/AI/Root/CoopShot_Seed.root.ain"})
-        self.assertEqual(ainb.describe(files["AI/CoopShot_Seed.root.ainb"]),
-                         ("OneShotXLinkSearchAndEmit", "Tail", True, False, "CoopShot_Seed.root"))
-        row = build.stand_in_row({"__RowId": "Shootable_DekuSeed", "ELinkUserName": "Shootable_DekuSeed"},
-                                 "CoopShot_Seed", True)
+                         {"RootAIRef": "Work/AI/Root/CoopShotTrail_Seed.root.ain"})
+        root = files["AI/CoopShotTrail_Seed.root.ainb"]
+        self.assertEqual(ainb.describe(root),
+                         ("OneShotXLinkSearchAndEmit", "Tail", True, False, "CoopShotTrail_Seed.root"))
+        flags, at = ainb.root_flags(root)  # the game's root flag on the root node, and only there
+        self.assertEqual([i for i, f in flags.items() if f], [at])
+        row = build.stand_in_row({"__RowId": "Shootable_DekuSeed", "ActorName": "Item_DekuSeed",
+                                  "ELinkUserName": "Shootable_DekuSeed", "SLinkUserName": "Shootable_DekuSeed"},
+                                 "CoopShotTrail_Seed", True)
         self.assertEqual(row["ELinkUserName"], "Shootable_DekuSeed")
-        # Without the template (or for other stand-ins) it stays model-only.
-        _, plain, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Seed")
+        self.assertEqual(row["SLinkUserName"], "ReactionHit")
+        self.assertNotIn("ActorName", row)
+        # The fallbacks stay as they were: no AI on CoopShot_Seed or CoopShotFx_Seed, even with the template.
+        self.assertNotIn("AIInfoRef", fx)
+        _, plain, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Seed", fake_emit_ainb())
+        self.assertNotIn("AIInfoRef", byml.loads(plain)["Components"])
         self.assertNotIn("ELinkRef", byml.loads(plain)["Components"])
         _, arrow, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Arrow", fake_emit_ainb())
         self.assertNotIn("AIInfoRef", byml.loads(arrow)["Components"])
@@ -1520,7 +1597,7 @@ class TunicExtraTest(unittest.TestCase):
         with open(src, encoding="utf-8") as f:
             text = f.read()
         gear = text[text.index("kGear = {"):text.index("};", text.index("kGear = {"))]
-        names = re.findall(r'\{"(Mt_[A-Za-z0-9_.]+)", Format::', gear)
+        names = re.findall(r'\{"((?:Mt|Npc)_[A-Za-z0-9_.]+)", Format::', gear)
         self.assertEqual(tuple(names) + look_metal.TEXTURES, look_live.GEAR)
 
     def test_tunic_names_match_the_module(self):
@@ -2410,6 +2487,12 @@ class FullBuildTest(unittest.TestCase):
         with self.assertRaises(look_items.TunicError):
             look_items.tex_name("Angin_Tile_A_Alb", 1)
         self.assertEqual(look_items.actor_name("Armor_Adult_Zora", 2), "Armor_Adult_Zora_Look2")
+        # Row 316: Navi's own textures (Npc_ -> C<k>n_, the module's SlotName) and the fairy's copies.
+        self.assertEqual(look_items.tex_name("Npc_Navi_Wings_Alb.00", 2), "C2n_Navi_Wings_Alb.00")
+        self.assertEqual(look_items.tex_name("Mt_Hair_Dm_Npc_Navi_Alb", 9), "C9_Hair_Dm_Npc_Navi_Alb")
+        self.assertIn("Dm_Npc_Navi", look_items.ITEMS)
+        for g in ("Npc_Navi_Body_Alb.00", "Npc_Navi_Wings_Emc.01", "Mt_Hair_Dm_Npc_Navi_Alb"):
+            self.assertIn(g, look_live.GEAR)
 
     def test_build_liftable_auto_without_ruto(self):
         # Row 317: the kit's pack asks for liftable="auto" (--puppet-liftable=auto): a romfs without Ruto's pack makes
@@ -2582,11 +2665,11 @@ class FullBuildTest(unittest.TestCase):
         self.assertLess(child["size"], 5584 + 0x200)
 
     def test_main_no_seed_trail(self):
-        # Issue 198: the stand-ins are model-only by default (the game dropped every create of the
-        # seed copy with its Tail); --seed-trail asks for the trail, --no-seed-trail still works.
+        # Issue 198 (row 8): the seed trail stand-in is in the pack by default; --no-seed-trail leaves it
+        # out, --seed-trail (the default now) still works.
         from unittest import mock
         mod = os.path.join(self.dir, "mod7")
-        for extra, want in (([], False), (["--no-seed-trail"], False), (["--seed-trail"], True),
+        for extra, want in (([], True), (["--no-seed-trail"], False), (["--seed-trail"], True),
                             (["--seed-trail", "--no-seed-trail"], False)):
             with mock.patch.object(build, "build", return_value={}) as b:
                 build.main(["--romfs", self.romfs, "--mod-dir", mod, "--any-version"] + extra)
@@ -2780,6 +2863,40 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(build.read(os.path.join(self.dir, "mod_pvp_off", "romfs", a["pack"])),
                              build.read(os.path.join(self.dir, "mod_pvp", "romfs", a["pack"])), a["actor"])
 
+    def test_build_pvp_auto(self):
+        # Row 309: the kit asks for pvp="auto" (--puppet-pvp=auto, true PvP on by default). A romfs without a piece
+        # (no attention source; a player file without the body's pieces) makes the pack with no _Pvp copy and no
+        # "pvp" in the manifest (a note), never a failed pack; with every piece it is the strict pack.
+        said = []
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto_none"), log=said.append, look_slots=0,
+                        pvp="auto")
+        self.assertNotIn("pvp", m)
+        self.assertFalse([a for a in m["actors"] if a["actor"].endswith(build.PVP_SUFFIX)])
+        self.assertTrue(any("--puppet-pvp auto" in s and "no _Pvp copies" in s for s in said), said)
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
+        said.clear()
+        # The attention source is there, the player files lack the body's pieces (this romfs: no PhysicsRef).
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto_nobody"), log=said.append, look_slots=0,
+                        pvp="auto")
+        self.assertNotIn("pvp", m)
+        self.assertTrue(any("--puppet-pvp auto" in s and "no _Pvp copies" in s for s in said), said)
+        with self.assertRaises(build.BuildError):
+            build.build(self.romfs, os.path.join(self.dir, "mod_pvp_strict"), log=lambda *_: None, look_slots=0,
+                        pvp=True)
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        auto = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto"), log=lambda *_: None, look_slots=0,
+                           pvp="auto")
+        strict = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_strict2"), log=lambda *_: None, look_slots=0,
+                             pvp=True)
+        self.assertTrue(auto["pvp"])
+        self.assertEqual([a["actor"] for a in auto["actors"]], [a["actor"] for a in strict["actors"]])
+        for a, b in zip(auto["actors"], strict["actors"]):
+            self.assertEqual(a["pack_bytes"], b["pack_bytes"], a["actor"])
+
     def test_build_liftable_without_carry_by_default(self):
         # lift-create-0121: 0.12.1 rc1's young copies were never made (state 4) with the carried pose on. By default
         # (no --puppet-carry) a young copy is liftable (Ruto's LiftableRef, its Lift prompt) but keeps Link's own AS
@@ -2811,8 +2928,9 @@ class FullBuildTest(unittest.TestCase):
                     self.assertFalse([r for r in res if r.get("ModelProjectName") == asb_carry.RUTO_ANIMATION], name)
 
     def test_build_liftable_and_pvp_together(self):
-        # --puppet-liftable and --puppet-pvp in one pack: every young puppet and its _Pvp twin are liftable with the
-        # carried pose; the adult ones never; every _Pvp twin has its PvP files.
+        # --puppet-liftable and --puppet-pvp in one pack: every young puppet and its _Pvp twin are liftable; their
+        # carry twins (puppet-carry-0121) have the carried pose, the copies never; the adult ones are never liftable;
+        # every _Pvp twin has its PvP files.
         zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
         z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
         for v in ("Child", "Adult"):
@@ -2822,6 +2940,7 @@ class FullBuildTest(unittest.TestCase):
         self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
         zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
         self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
+        self.write(asb_carry.RUTO_MODEL + ".zs", zstandard.ZstdCompressor().compress(fake_fres()))
         m = build.build(self.romfs, os.path.join(self.dir, "mod_lift_pvp"), log=lambda *_: None, look_slots=0,
                         liftable=True, pvp=True, carry=True)
         self.assertTrue(m["pvp"])
@@ -2831,6 +2950,8 @@ class FullBuildTest(unittest.TestCase):
         for a in m["actors"]:
             if "no_lift_of" in a:   # (lift-create-0121-2: the no-lift twins, test_build_no_lift_twins)
                 self.assertNotIn("liftable", a, a["actor"])
+            elif a["from"] == "Player_Child" and not a["skin"] and "carry_of" not in a:
+                self.assertNotIn("carry", a["liftable"], a["actor"])   # (the copy: never the carry pieces)
             elif a["from"] == "Player_Child" and not a["skin"]:
                 self.assertEqual(a["liftable"]["carry"]["as"], asb_carry.CARRY_AS, a["actor"])
                 pack = sarc.read(build.zs.Dicts.from_romfs(self.romfs).decompress(
@@ -2852,6 +2973,67 @@ class FullBuildTest(unittest.TestCase):
                 self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values()]), a["actor"])
             else:
                 self.assertNotIn("pvp", a)
+
+    def test_build_carry_twins(self):
+        # puppet-carry-0121 (row 7): with --puppet-carry every lifting young copy (and its _Pvp copy) gets a carry
+        # twin `<copy>_Carry` (before `_Pvp`, as the hook's CarryActor) with the carried pose: the carry AS root, the
+        # AnimationParam retargeting Ruto's clips, and Ruto's skeleton file beside them. The copies themselves are
+        # byte for byte the packs made without --puppet-carry (0.12.1 rc2's, whose Links were seen). Without Ruto's
+        # model in the romfs: no skeleton, no carry twins (a note), the copies as before.
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
+        self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
+        zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
+        self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
+        args = dict(look_slots=0, body=True, liftable=True, pvp=True)
+        said = []
+        no_ruto = build.build(self.romfs, os.path.join(self.dir, "mod_carry_none"), log=said.append, carry=True, **args)
+        self.assertFalse([a for a in no_ruto["actors"] if "carry_of" in a])
+        self.assertTrue(any(asb_carry.RUTO_SKELETON in s and "Eaten" in s for s in said), said)
+        self.write(asb_carry.RUTO_MODEL + ".zs", zstandard.ZstdCompressor().compress(fake_fres()))
+        off = build.build(self.romfs, os.path.join(self.dir, "mod_carry_off"), log=lambda *_: None, **args)
+        said = []
+        out = os.path.join(self.dir, "mod_carry_on")
+        m = build.build(self.romfs, out, log=said.append, carry=True, **args)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "mod_carry_off", "romfs", asb_carry.RUTO_SKELETON + ".zs")))
+        by_name = {a["actor"]: a for a in m["actors"]}
+        carry = [a for a in m["actors"] if "carry_of" in a]
+        self.assertTrue(carry)
+        self.assertTrue(any(f"{len(carry)} carry twins" in s for s in said), said)
+        # The copies (and the no-lift twins) are 0.12.1 rc2's, byte for byte; only the carry twins are added.
+        self.assertEqual([a["actor"] for a in m["actors"] if "carry_of" not in a], [a["actor"] for a in off["actors"]])
+        for a in off["actors"]:
+            self.assertEqual(build.read(os.path.join(out, "romfs", a["pack"])),
+                             build.read(os.path.join(self.dir, "mod_carry_off", "romfs", a["pack"])), a["actor"])
+        lifting = [a for a in off["actors"] if "liftable" in a]
+        self.assertEqual(len(carry), len(lifting))
+        dicts = build.zs.Dicts.from_romfs(self.romfs)
+        skel = dicts.decompress(build.read(os.path.join(out, "romfs", asb_carry.RUTO_SKELETON + ".zs")))
+        self.assertEqual(skel, asb_carry.retarget_skeleton(fake_fres()))
+        table = rstb.Rstb.loads(dicts.decompress(build.read(os.path.join(
+            out, "romfs", "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
+        self.assertIsNotNone(table.get(asb_carry.RUTO_SKELETON))
+        rows = {r["__RowId"] for r in byml.loads(dicts.decompress(build.read(
+            os.path.join(out, "romfs", "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
+        for a in lifting:
+            name = a["actor"]
+            pvp = name.endswith(build.PVP_SUFFIX)
+            twin = build.pvp_name(build.carry_name(name[:-len(build.PVP_SUFFIX)])) if pvp else build.carry_name(name)
+            self.assertIn(twin, by_name, name)
+            t = by_name[twin]
+            self.assertEqual(t["carry_of"], name)
+            self.assertIn(twin, rows)
+            self.assertEqual(t["liftable"]["carry"]["as"], asb_carry.CARRY_AS, twin)
+            pack = sarc.read(dicts.decompress(build.read(os.path.join(out, "romfs", t["pack"]))))
+            comps = byml.loads(pack[build.actor_param_path(twin)])["Components"]
+            self.assertEqual(comps["ASRef"], "?" + asb_carry.CARRY_AS, twin)
+            self.assertEqual(comps["LiftableRef"], "?" + t["liftable"]["param"], twin)
+            anim = byml.loads(pack[asb_carry.carry_animation_path(twin)])
+            self.assertIn({"IsRetarget": True, "ModelProjectName": asb_carry.RUTO_ANIMATION}, anim["AnimationResources"])
 
     def test_build_no_lift_twins(self):
         # lift-create-0121-2 (row 317 safety net): beside every lifting young copy (and its _Pvp twin) a no-lift twin
@@ -4512,7 +4694,8 @@ class NupTest(unittest.TestCase):
                          {f"Model/Player_{v}.Player_{v}.bfres.zs" for v in build.VARIANTS} |
                          {f"Pack/Actor/{src}.pack.zs" for src in (build.PERCEPTION_SOURCE, build.LIFTABLE_SOURCE,
                                                                    build.ATTENTION_SOURCE)} |
-                         {f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs"},   # build.py's carry_src
+                         {f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs",    # build.py's carry_src
+                          asb_carry.RUTO_MODEL + ".zs"},   # (puppet-carry-0121: asb_carry.RUTO_SKELETON's source)
                          set(dumpcheck.OPTIONAL))
         seed = "Pack/Actor/Shootable_DekuSeed.pack.zs"
         nup.write_nup(self.path, [(self.TID, 0, nup.KIND_BASE, dict(self.base, **{seed: (b"seed", nup.CODEC_RAW)}))])

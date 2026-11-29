@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <string_view>
 
 #include "coop_colors.h"
 #include "coop_i18n.h"
@@ -19,7 +20,7 @@ namespace {
 constexpr int kHueStep = 10;    // degrees a press (wraps round)
 constexpr int kLevelStep = 5;   // percent a press on Saturation or Brightness
 
-enum class What { kHeading, kPart, kAllGame, kHue, kSaturation, kBrightness, kPreset, kGameOwn, kDone, kNote };
+enum class What { kHeading, kPart, kAllGame, kHue, kSaturation, kBrightness, kPreset, kGameOwn, kDone, kNote, kNaviPreset };
 
 // The game's own colours, near enough for the picture (the textures' averages).
 std::uint32_t GameColour(Part part) {
@@ -54,6 +55,10 @@ std::uint32_t GameColour(Part part) {
     case Part::link_vest: return 0x2E5A2A;        // (Link's darker green vest)
     case Part::link_leather: return 0x634D38;     // (the boots' leather)
     case Part::link_gear: return 0x000000;        // (a switch: never a colour)
+    // (row 316: Navi's pale blue-white core, her wings' glow and their pale blue, near enough for the mixer's start)
+    case Part::navi_body: return 0xD8ECFF;
+    case Part::navi_glow: return 0x6AB4FF;
+    case Part::navi_wings: return 0xB4D8F0;
     }
     return 0x808080;
 }
@@ -95,6 +100,9 @@ const char* Note(Part part) {
     case Part::link_vest: return "Your Link's vest. The other players see it too.";
     case Part::link_leather: return "Your Link's leather and boots. The other players see it too.";
     case Part::link_gear: return "Your Link's sword, shield and other gear shown or hidden.";
+    case Part::navi_body: return "Your Navi's body, the bright ball of light. The other players see it on your fairy too.";
+    case Part::navi_glow: return "The glow of your Navi's wings. The other players see it on your fairy too.";
+    case Part::navi_wings: return "Your Navi's wings. The other players see them on your fairy too.";
     }
     return "";
 }
@@ -138,6 +146,15 @@ bool RowOnModel(Part p, std::uint8_t rows) {
     case Part::char_cloth3: return (rows & 16) != 0;
     default: return true;   // (the equipment: every model)
     }
+}
+
+// Row 316: the Navi page's Preset row: "Default" (no Navi part set), "Dark" (the owner's three), else "Mixed".
+const char* NaviPresetText(const CoopLook::Look& look) {
+    if (!look[Part::navi_body] && !look[Part::navi_glow] && !look[Part::navi_wings]) return "Default";
+    if (look[Part::navi_body] == CoopLook::kDarkNaviBody && look[Part::navi_glow] == CoopLook::kDarkNaviGlow &&
+        look[Part::navi_wings] == CoopLook::kDarkNaviWings)
+        return "Dark";
+    return "Mixed";
 }
 
 std::string Title(Part part) {
@@ -307,6 +324,8 @@ const std::vector<Group>& Groups() {
         // (look-link-cs, report 293: Character Select's own options on a Link model, as his screen had them, on every
         // Link)
         {"Hair and clothes", {Part::hair, Part::link_vest, Part::link_leather, Part::link_gear}},
+        // (row 316: your Navi, on every character; its page also has the Preset row: the game's own or 'Dark')
+        {"Navi", {Part::navi_body, Part::navi_glow, Part::navi_wings}},
     };
     return kGroups;
 }
@@ -332,6 +351,9 @@ std::string PagedName(Part part) {
     case Part::link_vest: return "Vest Colour";
     case Part::link_leather: return "Leather and Boots Colour";
     case Part::link_gear: return "Equipment";
+    case Part::navi_body: return "Navi's Body";
+    case Part::navi_glow: return "Navi's Glow";
+    case Part::navi_wings: return "Navi's Wings";
     default: break;
     }
     const PartInfo& info = CoopLook::InfoOf(part);
@@ -409,6 +431,12 @@ std::vector<Page::Line> Page::Lines() const {
                                CoopI18n::Tr(PresetOnly(p) ? "Left and Right change it."
                                                           : "Left and Right try the colours; A picks any colour of your own.")});
         }
+        if (offered[shown] == kNaviGroup) {
+            out.push_back({{"Navi Preset", CoopI18n::Tr(NaviPresetText(look_)), 1, true, true}, What::kNaviPreset,
+                           Part::navi_body,
+                           CoopI18n::Tr("Left and Right: all of Navi in the game's own colours, or Dark (a deep indigo "
+                                        "body, a red glow, pale wings).")});
+        }
         return out;
     }
     std::string item;
@@ -468,11 +496,12 @@ void Page::SetRows(std::uint8_t rows) {
 }
 
 std::vector<std::size_t> Page::Offered() const {
-    if (character_ == 0) return {0, kLinkModGroup, 1, 2, 3};   // Link: every part but a character's (look-link-cs)
+    // (row 316: Navi's page last, on every character: she is always yours)
+    if (character_ == 0) return {0, kLinkModGroup, 1, 2, 3, kNaviGroup};   // Link: every part but a character's (look-link-cs)
     // A character: its own parts (npc-customize; the Equipment row is on every model), then its held gear once shown
     // to work.
-    if (gear_shows_) return {kCharacterGroup, 1, 2};
-    return {kCharacterGroup};
+    if (gear_shows_) return {kCharacterGroup, 1, 2, kNaviGroup};
+    return {kCharacterGroup, kNaviGroup};
 }
 
 std::size_t Page::GroupShown() const {
@@ -559,6 +588,15 @@ void Page::Change(std::size_t row, int step) {
             Set(l.part, NextPreset(look_[l.part], step));
         }
         break;
+    case What::kNaviPreset: {
+        // (two settings, so Left and Right both flip: Default -> Dark, Dark or Mixed -> Default)
+        const bool dark = std::string_view(NaviPresetText(look_)) == "Default";
+        Set(Part::navi_body, dark ? std::optional<std::uint32_t>(CoopLook::kDarkNaviBody) : std::nullopt);
+        Set(Part::navi_glow, dark ? std::optional<std::uint32_t>(CoopLook::kDarkNaviGlow) : std::nullopt);
+        Set(Part::navi_wings, dark ? std::optional<std::uint32_t>(CoopLook::kDarkNaviWings) : std::nullopt);
+        (void)step;
+        break;
+    }
     case What::kPreset:
         Set(l.part, NextPreset(look_[l.part], step));
         hsv_ = ToHsv(Shown(look_, l.part));   // (the sliders follow the preset chosen)
@@ -598,6 +636,9 @@ void Page::Decide(std::size_t row) {
         break;
     case What::kAllGame:
         ResetAll();
+        break;
+    case What::kNaviPreset:   // (A flips it, as Right)
+        Change(row, 1);
         break;
     case What::kGameOwn:   // (back to the game's colour and to the list of parts: nothing is left to mix)
         Set(l.part, std::nullopt);
@@ -669,7 +710,7 @@ View Page::view() const {
     const std::size_t sel = std::min(selected_, lines.size() - 1);
     v.selected = static_cast<int>(sel);
     const Line& l = lines[sel];
-    v.help_title = l.what == What::kAllGame ? std::string("Link's look") : Title(l.part);
+    v.help_title = l.what == What::kAllGame ? std::string("Link's look") : l.what == What::kNaviPreset ? CoopI18n::Tr("Navi") : Title(l.part);
     v.help = l.help;
     v.change = l.row.kind == 1 ? "Colour" : "";
     v.confirm = l.what == What::kPart ? "Mix" : l.row.kind == 0 ? "Choose" : "";

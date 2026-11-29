@@ -887,7 +887,7 @@ TEST_CASE("host sampler: a 10 fps game read at 60 presents a second") {
 TEST_CASE("host sampler: row 307's AS variables ride on the sample, and a change of them alone is sent") {
   Sampler s;
   auto r = at(1.0f);
-  r.as_vars = proto::AsVars{1.0f, 6.25f, 6.5f, proto::kAsVarDash};
+  r.as_vars = proto::AsVars{1.0f, 6.25f, 6.5f, proto::kAsVarDash, std::nullopt};
   auto d = decode(s.frame(r, kStart));
   REQUIRE(d.samples.size() == 1);
   CHECK(d.samples[0].as_vars == r.as_vars);
@@ -908,4 +908,26 @@ TEST_CASE("host sampler: row 307's AS variables ride on the sample, and a change
   d = decode(s.frame(r, t));
   REQUIRE(d.samples.size() == 1);
   CHECK(d.samples[0].as_vars->bits == 0);
+}
+
+TEST_CASE("host sampler: a change of row 324's WaitServiceType alone is sent") {
+  Sampler s;
+  auto r = at(1.0f);
+  r.as_vars = proto::AsVars{0.0f, 0.0f, 0.0f, 0, std::nullopt};
+  r.as_vars->ints = std::array<std::int32_t, proto::kAsVarIntNames.size()>{0};
+  auto d = decode(s.frame(r, kStart));
+  REQUIRE(d.samples.size() == 1);
+  std::uint64_t t = kStart;
+  for (int i = 0; i < 30; ++i) {
+    t += kFrameUs;
+    (void)s.frame(r, t);
+  }
+  t += kFrameUs;
+  CHECK(decode(s.frame(r, t)).samples.empty());
+  r.as_vars->ints = std::array<std::int32_t, proto::kAsVarIntNames.size()>{4};
+  t += kFrameUs;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  REQUIRE(d.samples[0].as_vars->ints);
+  CHECK((*d.samples[0].as_vars->ints)[0] == 4);
 }

@@ -198,3 +198,46 @@ component test (2), but that is unproven.
 | `LICHII_COOP_NATIVE_PLAYER=1` | as above, on Hookshot only (the emulator has no input wraps) |
 
 `LICHII_COOP_PUPPET_ACTOR` still overrides the actor name.
+
+## Looks on the real Player (native-look-0121)
+
+Owner (11-29): the real Player must show every look the puppet shows: slot colour, every colour and tunic pick,
+Snail's options (two-colour tunics, hair colour), gear. Read from the game's code (dump/main.plain, build e0f3ccfa);
+not yet run.
+
+**Where a puppet's look is.** Every colour co-op gives a puppet is in the textures its pack model names: the tunic
+copy's tile, dark tile and other tunic textures (`CoopPuppet_<Age>_<Colour>`, `tools/puppet_pack/tunic.py`
+`model_for`: the game's model with other texture names, same length, so the same layout), the vest and leather
+(look-link-cs, Snail's two-colour tunic on Link), the hair copy (`Coop_<L>_Child_Hairs_Alb`), the gear copies
+(`C<k>_*`, `_Look<k>` items). The puppets' wardrobes paint those copies in each player's exact colours (texture
+overrides, found by the copies' marked texels). Eyes, Character Select hair on a character and the Master Sword grip
+(row 277) are shader parameters (`CoopCharColours`, `CoopGearParams`). A real Player's model is `Player_<Age>`, which
+names YOUR textures (the `S` letter copies, `merge_tables.py` row 202), so drawn as it is it wears your look.
+
+**The binding is per model instance.** A model unit's material object (unit +0x108 / +0x110) keeps its own lists of
+bound textures. The engine's routine main+0x34A5910 (`kSetTexture`, also the one Character Select's palette uses)
+stores `{texture, descriptor slot}` at `[object + 0x50][place]` and `[object + 0x58][place]` and tail-calls the
+object's update hook `[object + 0x78]` when the texture changed. The routine right after it, main+0x34A5970, sets
+every place back from the material's resource (`[object]`: texture count +0xa3, list +0x18, slot
+`[[texture + 0x40] + 0x90]`). So the resource is shared and the object is the instance's: one Player can draw another
+model's textures while your Link and every other actor keep theirs.
+
+**How the real Player wears it** (`lichii/hook/coop_native_look.{h,cpp}`, `CoopNativeLook::Copy`): the player's puppet
+is the donor (kept made, parked out of sight). Each frame, for unit u, material m, drawn place p (< the material's
+samplers, +0xa2), the real Player's place that differs from the donor's gets the donor's texture through
+`kSetTexture`; a place already the same costs only reads, and one the game binds again (a tunic change) is put back
+the next frame. Character Select's palette entries past the samplers are never drawn and are left alone. Gear: each
+piece worn in an equipment handle (`CoopCharColours::Worn`, the same walk as Equipment Hidden) takes the donor piece's
+textures in the same handle.
+
+**What stops it** (the caller shows the puppet for that player, logged once with `Result::why`):
+- `body_mismatch`: another unit, material or sampler count (for example a kit whose `Player_<Age>` is Snail's model
+  against the pack's copies of the game's model, if their layouts differ: unknown until the owner's log).
+- `gear_mismatch`: a piece in a handle on one side only, or another item there (the real Player wears YOUR save's
+  sword, shield, tunic kind and boots: which reads choose them is native-player-0121-3's world-guard trace).
+- a character picked (another model, not textures) stays the puppet.
+
+**Still to wire (next steps).** (1) Director: for a native slot, keep its puppet as a second, parked actor (the donor)
+and run `Copy` each calc frame after the real Player is live, the eyes/hair parameters through the same
+`CoopCharColours::Wardrobe` targets as a puppet; (2) Planner::NativeShows: drop the colour / tunic copy / look copy
+rule once `Copy` matches, keep the character and gear rules until the gear follows the player's equipment.

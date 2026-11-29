@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Things a player makes (bombs, seeds, nuts, arrows, the boomerang, the
-// hookshot tip) shown in every game (docs/spawns.md). LICHII_COOP_SPAWN=1.
+// hookshot tip) shown in every game (docs/spawns.md). LICHII_COOP_SPAWN: on unless =0 (coop_core_switches.h).
 //
 // - Sync (present thread, no emulator code): each frame it gets the made
 //   actors of one walk of the actor list. A new one that is not a copy is
@@ -540,6 +540,13 @@ Vec3 ShotAxis(const coop::protocol::Quat& rotation, int axis);
 // copy. Asked for first when the pack has it; after kStandInTries failures
 // in a row the plain stand-in is used again. Empty for an actor with none.
 std::string_view EffectStandIn(std::string_view actor);
+// Issue 198 (row 8): the EffectStandIn that also plays the shootable's
+// trail (CoopShotTrail_Seed: the seed's `Tail`, an AI root of one
+// OneShotXLinkSearchAndEmit, tools/puppet_pack STAND_IN_EFFECTS). Asked for
+// before the EffectStandIn when the pack has it; after kStandInTries
+// failures in a row the EffectStandIn (no trail) is used for the session,
+// said once. Empty for an actor with none.
+std::string_view TrailStandIn(std::string_view actor);
 
 // The stand-ins a puppet pack has: the CoopShot_* names its coop_puppet.json
 // lists (build.py writes them under "shots"). A pack built before the
@@ -601,6 +608,10 @@ public:
     // Present thread: the horses other players ride (coop_ride.h, issue
     // 199), each made as its stand-in only (StandInOnly). Keys have bit 61 set.
     void SetRides(std::uint64_t main_base, std::vector<Copy> copies);
+    // Present thread (row 342, coop_enemy_forms_game.h): our own enemy form, the game's own actor of the pack's
+    // CoopForm_* (Copy::real), solo too. Keys have bit 59 set (kFormKeyBit).
+    static constexpr std::uint64_t kFormKeyBit = 1ull << 59;
+    void SetForms(std::uint64_t main_base, std::vector<Copy> copies);
     // Present thread: enemy shots of copy enemies to delete (Sync::Doom).
     // Each is deleted once, with the game's delete request, only if it is
     // still on the actor list with the same vtable and is none of ours.
@@ -644,6 +655,7 @@ private:
         // (place and the pending transform), with no setter call.
         bool stand_in = false;
         bool effects = false;   // the EffectStandIn: it has the shootable's ELink user
+        bool trail = false;     // the TrailStandIn (also `effects`)
         bool emitted = false;   // Copy::effect was played (or could not be) once
         bool sounded = false;   // Copy::sound was played (or could not be) once
         std::string copy_of;  // the shared actor's name (Copy::actor)
@@ -684,6 +696,8 @@ private:
     std::vector<Copy> next_drops_;       // guarded
     std::uint64_t next_ride_base_ = 0;   // guarded
     std::vector<Copy> next_rides_;       // guarded
+    std::uint64_t next_form_base_ = 0;   // guarded
+    std::vector<Copy> next_forms_;       // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
 
     std::uint64_t base_ = 0;
@@ -711,6 +725,8 @@ private:
     std::size_t sounds_done_ = 0;
     std::map<std::string, int> effect_fails_;  // EffectStandIn failures in a row, by shared actor
     std::set<std::string> no_effects_;         // ... kStandInTries times: the plain stand-in again
+    std::map<std::string, int> trail_fails_;   // TrailStandIn failures in a row, by shared actor
+    std::set<std::string> no_trails_;          // ... kStandInTries times: the EffectStandIn again
     std::size_t emits_done_ = 0;
     std::size_t emit_notes_ = 0;
     std::map<std::string, std::size_t> name_cells_;  // animation name to its cell
@@ -734,7 +750,7 @@ Director& TheDirector();
 void UseDirector();
 
 // The hook: present thread, once per frame after the session's frame.
-// Does nothing unless LICHII_COOP_SPAWN=1 and puppets (the cave) are on.
+// Does nothing when LICHII_COOP_SPAWN=0 or unless puppets (the cave) are on.
 void Frame(Core::System& system, coop::host::Session* session, const std::optional<std::string>& scene,
            std::uint64_t server_now_us);
 // Network thread, from the session's on_event.

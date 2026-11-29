@@ -129,6 +129,7 @@
 #include "coop_puppet.h"
 #include "coop_puppet_own.h"
 #include "coop_ride.h"
+#include "coop_enemy_forms_game.h"
 #include "coop_voice.h"
 #include "coop_settings.h"
 #include "coop_spawn.h"
@@ -793,7 +794,7 @@ public:
                     return call;
                 });
             }
-            LOG_INFO(Core, "coop: dungeon: eye switches by FirstOn {} (LICHII_COOP_EYE_SWITCH=1)",
+            LOG_INFO(Core, "coop: dungeon: eye switches by FirstOn {} (off with LICHII_COOP_EYE_SWITCH=0)",
                      eye_switch_on_ ? "on" : "off");
         }
         // Shared story cutscenes: they start by the live-event requester.
@@ -2024,6 +2025,15 @@ public:
                                        return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
                                    }).state == CoopQuests::EponaHorse::owned;
                         });
+        // Row 342: our enemy form (coop_enemy_forms_game.h), solo too: hold D-pad Down.
+        CoopEnemyFormsGame::Frame(view.game ? base_ : 0, view.scene,
+                                  reading && reading->event_running.value_or(false),
+                                  reading && reading->in_menu.value_or(false),
+                                  reading && reading->age ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
+                                                          : std::nullopt,
+                                  static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                                 std::chrono::steady_clock::now().time_since_epoch())
+                                                                 .count()));
         // Race mode (coop/protocol/race.hpp): the world's parts run as alone, so this game owns all its enemies,
         // bosses, drops, spawns and its clock; the players still see each other, chat and talk.
         coop::host::Session* const world = report.connected && !report.race ? session_.get() : nullptr;
@@ -2038,7 +2048,9 @@ public:
                         report.server_now_us,
                         reading && reading->event_running.value_or(false),  // issue 192: no nudge in a cutscene
                         // Row 164 follow-up: our game paused (a menu in front, no event), for the host's catch-up.
-                        reading && reading->in_menu.value_or(false) && !reading->event_running.value_or(false));
+                        // Row 299: not while the world runs under the menu (its clock runs: nothing to make up).
+                        reading && reading->in_menu.value_or(false) && !reading->menu_world_runs &&
+                            !reading->event_running.value_or(false));
         // Boss rooms together (docs/dungeons-boss.md). Issue 148: the room's
         // "shut in" flag says when we are past its door.
         std::optional<bool> boss_shut_in;
@@ -3201,9 +3213,9 @@ private:
     bool scrub_sale_on_ = EnvString("LICHII_COOP_SCRUB_SALE") != "0";  // =0: one-time sales each game's own
     bool shop_sale_on_ = EnvString("LICHII_COOP_SHOP_SALE") != "0";  // =0: the randomizer's one-time shelves each game's own
     bool shop_sale_ = false;  // this session shares the shop sold counters (a seed with shops)
-    bool live_events_ = false;     // LICHII_COOP_LIVE_EVENTS=1 (issue 129)
+    bool live_events_ = false;     // LICHII_COOP_LIVE_EVENTS: on unless =0 (issue 129)
     // deku-switches (#176 #129): an eye-switch room event starts by our eye's FirstOn (coop_eye_switch.h).
-    // Off unless LICHII_COOP_EYE_SWITCH=1 until the probe run (hs-eye-probe).
+    // On by default since defaults-sweep-0121; LICHII_COOP_EYE_SWITCH=0 turns it off.
     bool eye_switch_on_ = false;
     CoopEyeSwitch::Switcher eye_switch_;
     // Row 98(2) (owner 07:40 UTC 2026-11-17): a held gimmick event another player played sets our asker's result

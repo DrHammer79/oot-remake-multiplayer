@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_objects_sync.h"
 #include "coop/protocol/animation_words.hpp"
+#include "coop_core_switches.h"
 #include "coop_sensor_claim.h"
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
@@ -570,7 +571,15 @@ bool OnBrainPath(std::string_view name) {
 }
 
 bool EnemyBrainSwitch(std::string_view value) {
-    return !value.empty() && value != "0";
+    return CoopCoreSwitches::OnUnlessOff(value);   // on by default since defaults-sweep-0121 (OWNER 2026-11-29)
+}
+
+// Row 344: a look to send at once: one begun or ended, or a value 0.05 or more from the one sent (a stun's fade
+// goes out in steps; the samples sent anyway carry the rest).
+static bool LookChanged(const std::optional<proto::ObjectLook>& now, const std::optional<proto::ObjectLook>& sent) {
+    if (now.has_value() != sent.has_value()) return true;
+    if (!now) return false;
+    return std::fabs(now->stun - sent->stun) >= 0.05f || std::fabs(now->stun_shown - sent->stun_shown) >= 0.05f;
 }
 
 std::uint8_t AttackBits(std::optional<bool> attacking) {
@@ -1878,6 +1887,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     if (o.shooter) {
         state.shooter = o.shooter;  // rows 222, 286: its Shooter's calls
     }
+    if (o.look) {
+        state.look = o.look;  // row 344: its model's stun look (an older build skips it)
+    }
     if (o.brain) {
         state.brain = o.brain;  // row 149: its blackboard move state (every sample: the server's hand-over state)
     }
@@ -2568,6 +2580,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.variants = s.variants;
         o.orders = s.orders;
         o.shooter = s.shooter;
+        o.look = s.look;  // row 344
         o.brain = s.brain;
         if (s.brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
@@ -2968,6 +2981,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.variants = s->variants;
         o.orders = s->orders;
         o.shooter = s->shooter;
+        o.look = s->look;  // row 344
         o.brain = s->brain;
         if (s->brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
@@ -3438,7 +3452,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                  animation != o.sent_animation || slots != o.sent_slots ||
                                  (o.bsa && o.sent_bsa_seq != o.bsa->seq) ||  // native boss sync: a new boss verb at once
                                  (o.orders && o.sent_orders_seq != o.orders->seq) ||  // row 222: a new order at once
-                                 (o.shooter && o.sent_shooter_seq != o.shooter->seq);  // rows 222, 286: a new shot at once
+                                 (o.shooter && o.sent_shooter_seq != o.shooter->seq) ||  // rows 222, 286: a new shot at once
+                                 LookChanged(o.look, o.sent_look);  // row 344: a stun's start and end at once
             if (!o.sent_once || changed || now_us - o.sent_at >= kStillEveryUs) {
                 proto::ObjectSample sample;
                 sample.id = o.id;
@@ -3458,6 +3473,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 o.sent_rotation = rotation;
                 o.sent_animation = animation;
                 o.sent_slots = std::move(slots);
+                o.sent_look = o.look;
                 if (o.bsa) {
                     o.sent_bsa_seq = o.bsa->seq;
                 }
@@ -4419,7 +4435,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     o->received.push_back({t, *sample->state.position, sample->state.rotation,
                                            sample->state.velocity, sample->state.animation,
                                            sample->state.slots.value_or(
-                                               std::vector<proto::SlotAnimation>{})});
+                                               std::vector<proto::SlotAnimation>{}),
+                                           sample->state.look});
                     while (o->received.size() > kKeepSamples) {
                         o->received.pop_front();
                     }
@@ -4925,6 +4942,27 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out) const {
         if (IsBoss(o.name) && w.position[1] < o.first_position[1] - kBossFallBelowStartM) {
             ++boss_copies_kept_;
             continue;  // row 178: the owner's boss fell out of its room: ours stays in it
+        }
+        out.push_back(w);
+    }
+}
+
+void Sync::Looks(std::uint64_t now_us, std::vector<LookWant>& out) const {
+    for (const auto& [address, o] : objects_) {
+        LookWant w;
+        w.address = address;
+        const auto owner = owners_.find(o.id);
+        const bool copy = owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_;
+        if (copy && !o.received.empty() && now_us >= o.received.back().time &&
+            now_us - o.received.back().time <= kPoseStaleUs) {
+            // The sample shown now (as late as its pose): the newest at or before that time, else the oldest.
+            const std::uint64_t behind = BehindUs(owner->second.player);
+            const std::uint64_t t = now_us > behind ? now_us - behind : 0;
+            const Received* shown = &o.received.front();
+            for (const Received& r : o.received) {
+                if (r.time <= t) shown = &r;
+            }
+            w.look = shown->look.value_or(proto::ObjectLook{});
         }
         out.push_back(w);
     }

@@ -221,6 +221,36 @@ GAME = os.environ.get("COOP_TEST_ROMFS", "")
 
 @unittest.skipUnless(GAME and os.path.isdir(GAME), "COOP_TEST_ROMFS: the game's romfs (read only), for the real files")
 class GameFilesTest(unittest.TestCase):
+    def test_the_lists_card_the_system_pages_own_controller_card_around_the_rows(self):
+        # row 339b: the module (coop_pause_tab_module.cpp kPictureY, kCardDrop, kCardPanes) shows the System page's own
+        # controller card (PaSystemController_00's paper window P_BG_00 under its capture C_Base_00, drawn by P_Base_00)
+        # behind our list, the picture kCardDrop below its own place: the values it relies on, from the game's files
+        from puppet_pack import zs
+        dicts = zs.Dicts.from_romfs(GAME)
+        common = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
+        def panes(name):
+            d = common[name + ".buil"]
+            return {p.name: (struct.unpack_from("<ff", d, p.record + 0x1c), struct.unpack_from("<ff", d, p.record + 0x2c))
+                    for p in ui_pack.read_layout(d)[0]}
+        system = panes("PaSystemMenu_00")
+        picture_y, card_drop = -146.0, 96.0
+        self.assertEqual(system["Pa_SystemController_00"][0], (pm.ROW_X, picture_y))
+        self.assertIn(("Pa_SystemController_00", "PaSystemController_00"),
+                      ui_pack.part_layouts(common["PaSystemMenu_00.buil"]))
+        card = panes("PaSystemController_00")
+        for n in ("C_Base_00", "P_BG_00", "P_Base_00"):
+            self.assertIn(n, card)
+        (_, base_y), (base_w, base_h) = card["P_Base_00"]
+        self.assertEqual((base_w, base_h), (2560.0, 1360.0))
+        top, bottom = picture_y - card_drop + base_y + base_h / 2, picture_y - card_drop + base_y - base_h / 2
+        rows_top = pm.ROW_TOP + pm.ROW_SIZE[1] / 2
+        rows_bottom = pm.ROW_TOP + pm.ROW_STEP * (pm.ROWS - 1) - pm.ROW_SIZE[1] / 2
+        self.assertGreater(top, rows_top)            # (every row on the card)
+        self.assertLess(bottom, rows_bottom)
+        self.assertLess(top, pm.TITLE_TOP)          # (under the strip's tabs; clear of the buttons' column in x)
+        self.assertGreater(pm.ROW_X - base_w / 2, system["Pa_Button_00"][0][0] + system["Pa_Button_00"][1][0] / 2)
+        self.assertGreater(bottom, pm.SCREEN_BOTTOM)
+
     def test_real_files(self):
         from puppet_pack import zs
         dicts = zs.Dicts.from_romfs(GAME)
@@ -269,6 +299,39 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual(spanes[struct.unpack_from("<I", strip, key.record + 0x28)[0]].name, pm.GUIDE_PARENT)
         self.assertEqual(struct.unpack_from("<I", strip, key.record + 0x38)[0] & 1, 0)
         self.assertIn((pm.GUIDE_KEY, "PaGuideKey_00"), ui_pack.part_layouts(strip))
+        # row 339b: the list heading's ornament, a hidden part of the game's own list separator in the System layout;
+        # that layout's ornament (the mark its tallest pane, DECO_MARK) and no button pane (B_*: the System page's code
+        # makes buttons of its parts that have one)
+        common = dict(sarc.read_entries(pfiles[pm.COMMON_ARCHIVE]))
+        system = common[pm.SYSTEM_LAYOUT]
+        deco = next(p for p in ui_pack.read_layout(system)[0] if p.name == pm.DECO)
+        self.assertEqual(struct.unpack_from("<I", system, deco.record + 0x38)[0] & 1, 0)
+        self.assertIn((pm.DECO, pm.DECO_LAYOUT), ui_pack.part_layouts(system))
+        sep = common[pm.DECO_LAYOUT + ".buil"]
+        sizes = {p.name: struct.unpack_from("<ff", sep, p.record + 0x2c) for p in ui_pack.read_layout(sep)[0]}
+        self.assertEqual(sizes["P_DecoMark_00"], pm.DECO_MARK)
+        for n in ("P_DecoLine_01", "P_DecoLine_02"):
+            self.assertLessEqual(sizes[n][1], pm.DECO_MARK[1], n)
+        self.assertFalse([n for n in sizes if n.startswith("B_")])
+        option = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
+        self.assertIn(("Pa_Separator_00", pm.DECO_LAYOUT), ui_pack.part_layouts(option["SystemOption_00.buil"]))
+        # row 339b: the page's title, a hidden part of the game's item-name heading (the Items page's Pa_Info_00) in
+        # the System layout; its underline TITLE_LINE wide, its heights as TITLE_STACK counts them, no button pane
+        title = next(p for p in ui_pack.read_layout(system)[0] if p.name == pm.TITLE)
+        self.assertEqual(struct.unpack_from("<I", system, title.record + 0x38)[0] & 1, 0)
+        self.assertIn((pm.TITLE, pm.TITLE_LAYOUT), ui_pack.part_layouts(system))
+        info = common[pm.TITLE_LAYOUT + ".buil"]
+        sizes = {p.name: struct.unpack_from("<ff", info, p.record + 0x2c) for p in ui_pack.read_layout(info)[0]}
+        self.assertEqual(sizes["P_Element_00"][0], pm.TITLE_LINE)
+        self.assertEqual(sizes["N_Title_00"][1] + sizes["P_Element_00"][1] + sizes["Pa_Caption_00"][1],
+                         pm.TITLE_STACK)
+        name = common["PaActorName_00.buil"]   # (the name's text box, at its scale, no wider than the underline)
+        t = next(p for p in ui_pack.read_layout(name)[0] if p.name == "T_Name_00")
+        self.assertLessEqual(struct.unpack_from("<f", name, t.record + 0x2c)[0] *
+                             struct.unpack_from("<f", name, t.record + 0x10)[0], pm.TITLE_LINE)
+        self.assertFalse([n for n in sizes if n.startswith("B_")])
+        self.assertIn(("Pa_Info_00", pm.TITLE_LAYOUT), ui_pack.part_layouts(option["PaItemMenu_00.buil"]))
+        self.assertEqual(sorted(n for n, _ in ui_pack.part_layouts(info)), ["Pa_Caption_00", "Pa_Name_00"])
         text = lambda m, label: m[3][m[2][label]].decode("utf-8").rstrip("\0")
         langs = 0
         for rel in sorted(r for r in pfiles if r.startswith("Mals/")):

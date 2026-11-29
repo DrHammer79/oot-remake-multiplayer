@@ -62,3 +62,24 @@ TEST_CASE("chat history: it opens on the newest page, ZL older, ZR newer, round"
     CHECK(PageRows({}, kNewest).empty());
     CHECK(PageRows({"a", "b"}, 0) == std::vector<std::string>{"a", "b"});
 }
+
+TEST_CASE("chat history: chat-box-340: each line with the time it came, 24-hour, on the PC's clock") {
+    CHECK(CoopChatHistory::Clock(0, 0) == "00:00");
+    CHECK(CoopChatHistory::Clock(9, 5) == "09:05");
+    CHECK(CoopChatHistory::Clock(23, 59) == "23:59");
+    CHECK(CoopChatHistory::Clock(24, 60) == "23:59");   // (never more than the clock has)
+    const std::string row = CoopChatHistory::Stamped(0, "Saria: hi");
+    REQUIRE(row.size() == 5 + 1 + 9);
+    CHECK(row[2] == ':');
+    CHECK(row.substr(5) == " Saria: hi");
+    // A line an hour old says an hour earlier (mod 24 h).
+    // (read again while the clock turned an hour between the two reads; review-c123-25 nit 5. A DST change in that
+    // hour may still show 0 or 2: CI runs on UTC)
+    std::string now, before;
+    for (int tries = 0; tries < 3; ++tries) {
+        now = CoopChatHistory::Stamp(0), before = CoopChatHistory::Stamp(3600000);
+        if (CoopChatHistory::Stamp(0).substr(0, 2) == now.substr(0, 2)) break;
+    }
+    const int h_now = std::stoi(now.substr(0, 2)), h_before = std::stoi(before.substr(0, 2));
+    CHECK((h_now - h_before + 24) % 24 == 1);
+}
