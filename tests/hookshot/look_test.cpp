@@ -1449,6 +1449,25 @@ TEST_CASE("look parts: a copy's texture name never names another folder") {
     CHECK(CoopLookParts::SlotName("Other_Navi_Alb", 1).empty());
 }
 
+TEST_CASE("look parts (row 358): your own Navi's self-lit body is painted dimmed in linear light, nothing else") {
+    // The own model's body textures only: not the wings, not the puppets' fairy body, not a copy's name.
+    CHECK(CoopLookParts::IsNaviSelfLit("Npc_Navi_Body_Alb.00"));
+    CHECK(CoopLookParts::IsNaviSelfLit("Npc_Navi_Body_Alb.01"));
+    CHECK(CoopLookParts::IsNaviSelfLit("Mt_Body_Npc_Navi2_Alb"));
+    CHECK_FALSE(CoopLookParts::IsNaviSelfLit("Npc_Navi_Wings_Alb.00"));
+    CHECK_FALSE(CoopLookParts::IsNaviSelfLit("Mt_Hair_Dm_Npc_Navi_Alb"));
+    CHECK_FALSE(CoopLookParts::IsNaviSelfLit("C1_Hair_Dm_Npc_Navi_Alb"));
+    // The Dark body 2A1050 at a tenth of its light: 080216 (sRGB 0x2A -> linear 0.0232 -> 0.00232 -> 0x08 ...).
+    const std::uint32_t d = CoopLookParts::NaviSelfLit(CoopLook::kDarkNaviBody);
+    CHECK(d == 0x080216u);
+    const auto ch = [](std::uint32_t c, int shift) { return static_cast<int>(c >> shift & 0xFF); };
+    CHECK(ch(d, 0) > ch(d, 16));   // still violet: blue over red over green, never 0 (never black)
+    CHECK(ch(d, 16) > ch(d, 8));
+    CHECK(ch(d, 0) > 0);
+    CHECK(CoopLookParts::NaviSelfLit(0xFFFFFFu) == 0x595959u);   // white -> a tenth of its light, still grey
+    CHECK(CoopLookParts::NaviSelfLit(0x000000u) == 0x000000u);
+}
+
 TEST_CASE("look parts: row 316, your Navi painted whole, her copies named Npc_ -> C<k>n_, her name last") {
     // The table: every Navi texture after the hair (gear.bin keeps every older texture's place), one part each.
     const auto& gear_table = CoopLookParts::Gear();
