@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
    The game's crawl's "room to stand up" check, on Hookshot (oot-remake-multiplayer, docs/play-online.md "Down but not
-   out", issue 337 and the 0.13.0 downed-move fix).
+   out", issue 337 and the 0.12.1 downed-move fix).
 
    One wrapped game function more in the one wrap table (patch 0005's nx2/coop_world_wraps.py WRAPS; the id is in the
    one wrap space of hos_coop_world.h). Patch 0046 adds its row and this file (Hookshot's host/hos_coop_crawl.h is the
