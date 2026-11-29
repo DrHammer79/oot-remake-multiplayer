@@ -34,6 +34,7 @@
 #include "coop_lift_player_game.h"
 #include "coop_pvp_game.h"
 #include "coop_rooms.h"
+#include "coop_save.h"
 #include "coop_teleport.h"
 #include "coop_teleport_game.h"
 
@@ -92,6 +93,7 @@ struct Glue {
     Reviver reviver;
     ThreatTeller threat_teller;
     bool was_button = false;  // A last frame (the spectator's switch)
+    std::uint64_t game_overs = 0;  // row 350: CoopSave::GameOverSaves as the last frame saw it
     bool move_refused = false;  // the respawn's move could not even be asked
 
     // The game's threads.
@@ -398,6 +400,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
     in.enemy_near_us = g.enemies_near.load(std::memory_order_relaxed);
     in.bottled_fairy = reading && g.bottled_fairy.load(std::memory_order_relaxed);
+    // Row 350: the game's own Game Over is the sign of a real death (a gap in the life is not).
+    const std::uint64_t game_overs = CoopSave::GameOverSaves();
+    in.game_over = game_overs != std::exchange(g.game_overs, game_overs);
+    in.game_over_known = CoopSave::NativeSaveLoads();
     const Output out = g.machine.Frame(in);
     g.own_number.store(self, std::memory_order_relaxed);
     g.own_state.store(static_cast<std::uint8_t>(g.machine.Now()), std::memory_order_relaxed);
