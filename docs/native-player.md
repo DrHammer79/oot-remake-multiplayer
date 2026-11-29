@@ -79,7 +79,7 @@ player sends tens of bytes a frame, which is what 16 players need.
   its body in the viewer's game (pushing a block, stepping on a floor switch, walking over a rupee
   or a heart) is not known.
 
-## World effects (read from the game's code, build e0f3ccfa; not run, no guard built yet)
+## World effects (read from the game's code, build e0f3ccfa; not run in a game)
 
 How the game decides "this actor is the player" in each place a copy could reach, and whether a copy
 (a second real `Player_<Age>`) passes. Read with the tools in `reports/native-player-re-tools/` on
@@ -138,10 +138,33 @@ component test (2), but that is unproven.
   tools/hookshot/tests/test_native_guard.py (install rules, the words, the guard's C compiled).
   Not covered by G1: QueryStepSwitchIsOnAmosStatue's second test, `[x8,#0x380]` (slot 112, read right
   after the guarded load): a copy counts there only if Player_<Age> has that component (not read).
-- **G2, the copy's body off the player layer (covers 3, likely 4).** Move a copy's rigid bodies to a
-  non-player layer that still collides with the ground (which one: not known),
-  through the game's own body layer setter. That setter and the layer numbers are not found yet:
-  the next RE step.
+- **G2, the copy is its own actor, `CoopNative_<Age>`: built (tools/puppet_pack/native_copy.py).** The pack
+  builder makes it from the romfs's own `Player_<Age>.pack.zs`: the player's ActorParam with its `$parent` chain
+  merged (same class, AI, AS, model, equipment, components), own ActorInfo row (the player's, own id) and size
+  entries (the sum of the game files each was made from), manifest `"native_copies"`. What differs (values from
+  Player_Base/Player_<Age> and Bootup `Phive/Config/PhiveConfig.byml`):
+  - every RigidBodySensorParam of its ControllerSet (`Player_ForArea`, `_ForArea_Horse`: LayerSensor `Player` +
+    `HitToArea`, the area and loading-zone triggers; `Player_Tgt_Body`: `Player` + `PlayerTgt`, what attacks,
+    pickups and contact triggers hit; `Player_Atk_AtkPlayerBody/_Punch/_Elbow`: `PlayerAttack`;
+    `Player_Chemical_Body`: `ChemicalObject`) is a copy on LayerSensor `NoHit` (LayerSensorCollection[18]; its row
+    and column of LayerSensorFilterTable are all 0), hit masks dropped, same shape names (the Player's code finds
+    them by name, e.g. main+0x2e788d0 looks up "Player_ForArea" via main+0x837be0);
+  - its contact collections (`PlayerReceipt`, `PlayerAttackReceipt`, LayerHitMask `PlayerReceipt` = 42487745) are
+    copies with LayerHitMask `NoHit` (LayerHitMaskSensorCollection: 0): its own code collects no contact;
+  - the entity bodies on LayerEntity `Player` that are not its ground body (`Player_ElasticBody*`,
+    `Player_ReflectShield`, `Player_RideAstride`) are on `NoHit` (LayerEntityCollection[14], filter row/column 0);
+    the matter bodies (it stands on the ground) and the `Object` liftable sweep stay the player's;
+  - its LifeParameters lose `LifeGameDataSyncParam` (GameData 833312128 / 4225768865: the save's hearts and max
+    hearts): its life is its own;
+  - its PerceptionEmitter (player's: resident, SubLayerSensor `PerceptionPlayer`, AimTerror) never emits
+    (`IsResidentEmitter` false, `NoEmitUntilConditionsMet` true, no advanced emitters).
+  The module makes a remote copy only as `CoopNative_<Age>` (`CoopNativePlayer::RemoteActorFor`); a pack without
+  both copies turns the native player off (log line), so a plain `Player_<Age>` is never a remote copy. A local
+  co-op player stays the game's own `Player_<Age>`. Tests: tools/puppet_pack/tests/test_native_copy.py,
+  tests/lichii/puppet_test.cpp (names, manifest).
+  Not covered by G2 (next): the copy's weapons, bombs, arrows and other actors it makes (their own sensors, e.g.
+  the sword's attack); its main matter body is still LayerEntity `Player` (entity-layer queries, item 3); damage
+  its own code gives itself (falls, lava, drowning) and what the game does when a copy's life reaches 0.
 - **Rejected:** a wrap of the handle-to-actor call main+0x37b420 (118 callers, many legitimate uses
   of the copy) and nulling the copy's +0x358 around a query (the copy's own code may run at the
   same time on another thread).
