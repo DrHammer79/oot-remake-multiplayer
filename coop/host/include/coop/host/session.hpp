@@ -152,6 +152,11 @@ class Session {
     std::lock_guard lock(sampler_mutex_);
     sampler_.set_color(color);
   }
+  // Emulator thread: the chat box is open with text in it (Sampler::set_typing).
+  void set_typing(bool typing) {
+    std::lock_guard lock(sampler_mutex_);
+    sampler_.set_typing(typing);
+  }
   // Any thread: the game is held now (the play-test bridge's hold: no frame()
   // comes while it lasts). service() then sends the last sample again each
   // keep-alive time (Sampler::hold), so the others keep a still puppet of us.
