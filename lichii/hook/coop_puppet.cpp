@@ -12,6 +12,7 @@
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
 #include "coop_show_delay.h"
+#include "coop_spawn.h"  // row 343: CastFieldStandIn, PushFieldCast
 #include "coop_platform_carry.h"
 
 #include <algorithm>
@@ -446,6 +447,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             slot.link_piece.want = s.piece;  // another slot: Leave stops the old piece's first
                             slot.link_piece.heard.Push(std::move(s.name), s.at_ms);
                         }
+                        continue;
+                    }
+                    if (s.effect && !CoopSpawn::CastFieldStandIn(s.name).empty()) {
+                        // Row 343: their cast's own actor (Din's Fire's dome): no key of the puppet's user. Shown
+                        // by the spawn sync as its stand-in where their puppet stands (CoopSpawn::CastFieldKey).
+                        CoopSpawn::PushFieldCast({t.number, std::move(s.name), s.end, t.position});
                         continue;
                     }
                     if (s.effect) {  // LINK_EFFECT (row 310): on the puppet's effect user
