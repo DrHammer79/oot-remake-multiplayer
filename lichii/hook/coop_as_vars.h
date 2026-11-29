@@ -281,26 +281,13 @@ inline constexpr std::uint64_t kVtF32Set = 0x80;
 inline constexpr std::uint64_t kVtBoolSet = 0x88;
 inline constexpr std::uint64_t kVtF32Handle = 0x2f8;
 inline constexpr std::uint64_t kVtBoolHandle = 0x300;
-// Row 324: the s32 ones (coop/host/as_vars.hpp as_addr: vt+0x78 set w1 handle w2 value, vt+0x2f0 name lookup).
-inline constexpr std::uint64_t kVtS32Set = 0x78;
-inline constexpr std::uint64_t kVtS32Handle = 0x2f0;
-// Variable i: the floats first, then the bools, then the s32 ones (row 324) (coop::protocol::kAsVarFloatNames,
-// kAsVarBools and kAsVarIntNames, the one table).
+// Variable i: the floats first, then the bools (coop::protocol::kAsVarFloatNames and kAsVarBools, the one table).
 inline constexpr std::size_t kFloatVars = coop::protocol::kAsVarFloatNames.size();
-inline constexpr std::size_t kBoolVars = coop::protocol::kAsVarBools.size();
-inline constexpr std::size_t kIntVars = coop::protocol::kAsVarIntNames.size();
-inline constexpr std::size_t kVars = kFloatVars + kBoolVars + kIntVars;
-inline constexpr bool IsInt(std::size_t i) { return i >= kFloatVars + kBoolVars; }
-inline constexpr bool IsBool(std::size_t i) { return i >= kFloatVars && !IsInt(i); }
+inline constexpr std::size_t kVars = kFloatVars + coop::protocol::kAsVarBools.size();
+inline constexpr bool IsBool(std::size_t i) { return i >= kFloatVars; }
 inline constexpr std::string_view NameOf(std::size_t i) {
-    return IsInt(i)    ? coop::protocol::kAsVarIntNames[i - kFloatVars - kBoolVars]
-           : IsBool(i) ? coop::protocol::kAsVarBools[i - kFloatVars].name
-                       : coop::protocol::kAsVarFloatNames[i];
+    return IsBool(i) ? coop::protocol::kAsVarBools[i - kFloatVars].name : coop::protocol::kAsVarFloatNames[i];
 }
-inline constexpr std::uint64_t HandleSlot(std::size_t i) {
-    return IsInt(i) ? kVtS32Handle : IsBool(i) ? kVtBoolHandle : kVtF32Handle;
-}
-inline constexpr std::uint64_t SetSlot(std::size_t i) { return IsInt(i) ? kVtS32Set : IsBool(i) ? kVtBoolSet : kVtF32Set; }
 // Room in the puppet's block (CoopPuppet::block, 0x180 to 0x1a8 is free: after kNameText, before kPlayRequest).
 namespace block {
 inline constexpr std::uint64_t kNameText = 0x180;  // 0x20 bytes: the name being looked up
@@ -356,7 +343,7 @@ public:
         for (std::size_t i = 0; i < kVars; ++i) {
             if (handle_[i] != kUnknown) continue;
             std::uint64_t fn = 0;
-            if (!read(vt + HandleSlot(i), &fn, sizeof fn) || fn == 0) return std::nullopt;
+            if (!read(vt + (IsBool(i) ? kVtBoolHandle : kVtF32Handle), &fn, sizeof fn) || fn == 0) return std::nullopt;
             std::array<char, block::kNameTextCapacity> text{};
             const std::string_view name = NameOf(i);
             static_assert(sizeof("IsLeftStickInput") <= block::kNameTextCapacity);
@@ -372,19 +359,16 @@ public:
         }
         for (std::size_t k = 0; k < kVars; ++k) {
             const std::size_t i = (next_ + k) % kVars;
-            if (handle_[i] < 0 || !Has(*wanted, i)) continue;  // row 324: an older sender sends no s32 ones
+            if (handle_[i] < 0) continue;
             const float v = Value(*wanted, i);
             if (written_[i] && value_[i] == v) continue;
             std::uint64_t fn = 0;
-            if (!read(vt + SetSlot(i), &fn, sizeof fn) || fn == 0) return std::nullopt;
+            if (!read(vt + (IsBool(i) ? kVtBoolSet : kVtF32Set), &fn, sizeof fn) || fn == 0) return std::nullopt;
             next_ = (i + 1) % kVars;
             setting_ = static_cast<int>(i);
             setting_value_ = v;
             ++calls_;
             const auto h = static_cast<std::uint64_t>(static_cast<std::uint32_t>(handle_[i]));
-            if (IsInt(i)) {
-                return Ask{fn, as, h, static_cast<std::uint32_t>(static_cast<std::int32_t>(v)), 0.0f};
-            }
             if (IsBool(i)) return Ask{fn, as, h, v != 0.0f ? 1u : 0u, 0.0f};
             return Ask{fn, as, h, 0, v};
         }
@@ -417,13 +401,7 @@ public:
         return a;
     }
 
-    // Row 324: the s32 ones only when the sender sent them.
-    static bool Has(const coop::protocol::AsVars& v, std::size_t i) { return !IsInt(i) || v.ints.has_value(); }
-
     static float Value(const coop::protocol::AsVars& v, std::size_t i) {
-        if (IsInt(i)) {
-            return v.ints ? static_cast<float>((*v.ints)[i - kFloatVars - kBoolVars]) : 0.0f;
-        }
         switch (i) {
         case 0: return v.left_stick_length;
         case 1: return v.linear_vel_xz;

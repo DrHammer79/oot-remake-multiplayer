@@ -109,8 +109,6 @@ TEST_CASE("as-vars writer: a character's AS gets each name's handle once, then t
     m.Word(vt + 0x88, 0xb00500);
     m.Word(vt + 0x2f8, 0xf32400);
     m.Word(vt + 0x300, 0xb00400);
-    m.Word(vt + 0x78, 0x532500);   // row 324: s32 set
-    m.Word(vt + 0x2f0, 0x532400);  // row 324: s32 name lookup
     m.Word(block, 0);
     const auto read = m.Reader();
     const CoopAsVars::Writer::Write write = [&m](std::uint64_t at, const void* in, std::size_t size) {
@@ -137,7 +135,7 @@ TEST_CASE("as-vars writer: a character's AS gets each name's handle once, then t
         if (i % 2 == 0) ++frame;  // two calls a frame
         const auto a = w.Next(read, write, actor, block, v, frame);
         REQUIRE(a);
-        CHECK(a->function == (CoopAsVars::IsInt(i) ? 0x532400u : CoopAsVars::IsBool(i) ? 0xb00400u : 0xf32400u));
+        CHECK(a->function == (CoopAsVars::IsBool(i) ? 0xb00400u : 0xf32400u));
         CHECK(a->x0 == as);
         CHECK(a->x1 == block + CoopAsVars::block::kNamePtr);
         std::uint64_t text_at = 0;
@@ -194,58 +192,4 @@ TEST_CASE("as-vars writer: a character's AS gets each name's handle once, then t
     REQUIRE(look);
     CHECK(look->function == 0xf32400u);
     CHECK(look->x0 == as + 0x800);
-}
-
-TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written by vt+0x78 when sent (row 324)") {
-    Memory m;
-    constexpr std::uint64_t actor = 0x10000, comps = 0x11000, comp = 0x12000, inner = 0x13000, ctl = 0x14000;
-    constexpr std::uint64_t as = 0x15000, vt = 0x16000, block = 0x17000;
-    m.Word(actor + 0x270, comps);
-    m.Word(comps + 0x40, comp);
-    m.Word(comp + 0x18, inner);
-    m.Word(inner + 0x18, ctl);
-    m.Word(ctl + 0x40, as);
-    m.Word(as, vt);
-    m.Word(vt + 0x80, 0xf32500);
-    m.Word(vt + 0x88, 0xb00500);
-    m.Word(vt + 0x78, 0x532500);
-    m.Word(vt + 0x2f8, 0xf32400);
-    m.Word(vt + 0x300, 0xb00400);
-    m.Word(vt + 0x2f0, 0x532400);
-    m.Word(block, 0);
-    const auto read = m.Reader();
-    const CoopAsVars::Writer::Write write = [&m](std::uint64_t at, const void* in, std::size_t size) {
-        m.Write(at, in, size);
-        return true;
-    };
-    static_assert(CoopAsVars::kIntVars == 1);
-    static_assert(CoopAsVars::NameOf(CoopAsVars::kVars - 1) == "WaitServiceType");
-    static_assert(CoopAsVars::IsInt(CoopAsVars::kVars - 1));
-    static_assert(!CoopAsVars::IsBool(CoopAsVars::kVars - 1));
-    CoopAsVars::Writer w;
-    coop::protocol::AsVars v{};
-    v.ints = std::array<std::int32_t, 1>{3};
-    std::uint64_t frame = 10;
-    // Every name looked up; only WaitServiceType is in this AS (handle 16).
-    for (std::size_t i = 0; i < CoopAsVars::kVars; ++i) {
-        const auto a = w.Next(read, write, actor, block, v, ++frame);
-        REQUIRE(a);
-        w.Finish(i == CoopAsVars::kVars - 1 ? 16u : 0xffffffffu);
-    }
-    const auto set = w.Next(read, write, actor, block, v, ++frame);
-    REQUIRE(set);
-    CHECK(set->function == 0x532500u);
-    CHECK(set->x0 == as);
-    CHECK(set->x1 == 16);
-    CHECK(set->x2 == 3);
-    w.Finish(0);
-    CHECK_FALSE(w.Next(read, write, actor, block, v, ++frame));  // unchanged
-    // An older sender (no ints): the puppet's value is left alone.
-    coop::protocol::AsVars old_sender{};
-    CHECK_FALSE(w.Next(read, write, actor, block, old_sender, ++frame));
-    // Another fidget, then none (-1 is a valid s32).
-    v.ints = std::array<std::int32_t, 1>{-1};
-    const auto again = w.Next(read, write, actor, block, v, ++frame);
-    REQUIRE(again);
-    CHECK(again->x2 == 0xffffffffu);
 }
