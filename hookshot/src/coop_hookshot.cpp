@@ -645,6 +645,15 @@ public:
         if (g_api == nullptr || !g_api->call(ctx_, &k, &x0)) return std::nullopt;
         return x0;
     }
+    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {   // (as PartyGame's)
+        HosCoopCall k{};
+        k.function = f;
+        k.x[0] = x0;
+        k.s0 = s0;
+        std::uint64_t r = 0;
+        if (g_api == nullptr || !g_api->call(ctx_, &k, &r)) return std::nullopt;
+        return r;
+    }
 
 private:
     void* ctx_;
