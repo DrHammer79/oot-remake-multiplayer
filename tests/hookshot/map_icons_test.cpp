@@ -490,3 +490,101 @@ TEST_CASE("map icons: the turn probe reads the game's own arrows fresh, solo, wi
     g.Put<std::uint64_t>(kScreen, 0);
     CHECK(icons.ProbeArrow(g).why == "probe: no map screen");
 }
+
+namespace {
+
+// The game's layout computing a pane (map-icons-0121): its flags' shown bit, its alpha with its parents' and its
+// global matrix (unscaled, at x, y), as Icons::CheckDrawn reads them.
+void Computed(FakeGame& g, std::uint64_t pane, float x, float y, bool shown = true, float alpha = 1.0f) {
+    g.Put<std::uint32_t>(pane + T::addr::kPaneFlags, shown ? 1u : 0u);
+    g.Put<float>(pane + M::kPaneGlobalAlpha, alpha);
+    const float m[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, x, y, 0};
+    g.Write(pane + M::kPaneMatrix, m, sizeof m);
+}
+
+std::uint64_t ArrowOf(FakeGame& g, std::size_t copy) {
+    char name[32];
+    std::snprintf(name, sizeof name, M::kCopyName, static_cast<int>(copy));
+    for (const auto& [key, pane] : g.panes) {
+        if (key.second != "N_Player_00") continue;
+        // (the copy's icon layout is the parts-list node named after the copy)
+        std::uint64_t at = 0;
+        g.Read(key.first + 0x148, &at, 8);
+        if (g.Str(at) == name) return pane;
+    }
+    return 0;
+}
+
+}  // namespace
+
+TEST_CASE("map icons: the overlay's arrows stay until the game is seen drawing a copy, then for the boot") {
+    FakeGame g;
+    SetUp(g, 1);
+    M::Icons icons;
+    M::Frame f;
+    f.marks = {At(2, 2020, 980, "Saria")};   // (the clip at the identity: the copy's spot is (100, 100))
+    REQUIRE(icons.Step(g, f));
+    CHECK(icons.Up());
+    CHECK_FALSE(icons.Drawn());   // (found and shown is not drawn: rc1's zero icons)
+    const std::uint64_t c0 = icons.copy(0), arrow = ArrowOf(g, 0);
+    REQUIRE(arrow != 0);
+    for (int i = 0; i < M::kDrawnChecks; ++i) {
+        CHECK_FALSE(icons.Drawn());
+        Computed(g, c0, 100, 100);
+        Computed(g, arrow, 100, 100);
+        REQUIRE(icons.Step(g, f));
+    }
+    CHECK(icons.Drawn());
+    CHECK(icons.DrawWhy().empty());
+    icons.Forget();   // (a load: the proof stays)
+    CHECK(icons.Drawn());
+}
+
+TEST_CASE("map icons: a copy the game never computes, hides again or computes elsewhere is not drawn, and says so") {
+    struct Case {
+        const char* what;
+        bool calc, shown;
+        float x, alpha;
+        const char* said;
+    };
+    for (const Case k : {Case{"never computed", false, true, 100, 1, "not drawn: shown 0 alpha 0.00"},
+                         Case{"hidden again", true, false, 100, 1, "not drawn: shown 0 alpha 1.00"},
+                         Case{"faded out", true, true, 100, 0, "not drawn: shown 1 alpha 0.00"},
+                         Case{"in another frame", true, true, 2020, 1, "at (2020.0, 100.0) for (100.0, 100.0)"}}) {
+        CAPTURE(k.what);
+        FakeGame g;
+        SetUp(g, 1);
+        M::Icons icons;
+        M::Frame f;
+        f.marks = {At(2, 2020, 980, "Saria")};
+        REQUIRE(icons.Step(g, f));
+        const std::uint64_t c0 = icons.copy(0), arrow = ArrowOf(g, 0);
+        REQUIRE(arrow != 0);
+        for (int i = 0; i < M::kDrawnGiveUp + 1; ++i) {
+            if (k.calc) {
+                Computed(g, c0, k.x, 100, k.shown, k.alpha);
+                Computed(g, arrow, k.x, 100, k.shown, k.alpha);
+            }
+            REQUIRE(icons.Step(g, f));
+        }
+        CHECK_FALSE(icons.Drawn());
+        CHECK(icons.DrawWhy().find("Pa_CoopMapIcon_00") != std::string::npos);
+        CHECK(icons.DrawWhy().find(k.said) != std::string::npos);
+        CHECK(icons.why().empty());   // (the copy itself was shown and moved: Step's own reason stays empty)
+    }
+}
+
+TEST_CASE("map icons: a copy that cannot be moved is said, not a silent zero icons") {
+    FakeGame g;
+    SetUp(g, 1);
+    M::Icons icons;
+    M::Frame f;
+    f.marks = {At(2, 2020, 980, "Saria")};
+    REQUIRE(icons.Step(g, f));   // (finds copy 0)
+    icons.HideAll(g);
+    g.Put<std::uint32_t>(icons.copy(0) + T::addr::kPaneFlags, 1u << 8);   // (a pane the game's mover places another way)
+    f.marks = {At(2, 1000, 500, "Saria")};
+    REQUIRE(icons.Step(g, f));
+    CHECK(icons.shown() == 0);
+    CHECK(icons.why().find("Pa_CoopMapIcon_00: not moved (flags 0x100)") != std::string::npos);
+}
