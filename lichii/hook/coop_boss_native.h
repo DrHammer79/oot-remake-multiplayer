@@ -500,6 +500,8 @@ struct Counts {
     std::uint64_t made_ours_own_other = 0;
     // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
     std::uint64_t made_ours_mid_roll = 0;
+    // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
+    std::uint64_t mid_roll_rechosen = 0;
 };
 
 class Table {
@@ -932,6 +934,10 @@ private:
         std::array<std::optional<coop::protocol::Vec3>, 3> put_variant_places{};
         std::optional<std::uint32_t> put_variant_kind = std::nullopt;  // row 222: the owner's places' kind it was put in with
         bool own_action_ran = false;
+        // Row 361: made ours mid-roll (roll_on) while its own AI's last ask as a copy in that slot was another move
+        // (skipped, answered as taken: its brain may wait for that move's end): it chooses again once the roll is
+        // over (its animation no Rolling* any more), from the wall it stopped at.
+        bool roll_rechoose = false;
         // Row 222: per slot, the owner's move (verb) the copy's own AI last asked itself, and the step it did.
         std::map<std::int32_t, std::pair<std::int32_t, std::uint64_t>> own_moves;
         // Twinrova hand-over: per slot, the move its own AI last asked as a copy and was not held (PlanMadeOurs's

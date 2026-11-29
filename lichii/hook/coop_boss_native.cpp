@@ -406,6 +406,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     Note(b.name + ": made a copy during its own start (appear): it runs on, then the owner's state");
                 }
                 e.resumed_at.reset();
+                e.roll_rechoose = false;
                 const bool own_ask_same =
                     e.put_action && e.own_asks.contains({e.put_action->slot, e.put_action->verb});
                 // Twinrova only (HoldsOwnStarts): its own AI's last ask as a copy in the put move's slot, a start held
@@ -430,9 +431,15 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     // Row 361: its old owner left, loaded or was handed past mid-roll: the roll goes on here to the
                     // place it was heading for (carried, put in first), nothing chosen again or started over.
                     ++counts_.made_ours_mid_roll;
+                    // Its brain is in the roll only if its own AI's last ask in that slot was the roll; else (another
+                    // move, skipped and answered as taken, or none) it may wait for a move its body never ran (row
+                    // 149's cause): it chooses again at the roll's end, from the wall.
+                    const auto last = e.own_last_verb.find(e.put_action->slot);
+                    e.roll_rechoose = last == e.own_last_verb.end() || last->second != e.put_action->verb;
                     Note(b.name + ": made ours mid-roll ('" + b.animation + "', verb " +
                          std::to_string(e.put_action->verb) +
-                         "): its roll goes on to its old owner's target place, nothing chosen again (row 361)");
+                         "): its roll goes on to its old owner's target place, nothing chosen again (row 361)" +
+                         (e.roll_rechoose ? "; its AI chooses again at the roll's end" : ""));
                 } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) &&
                     plan == MadeOurs::resume && own_ask_other &&
                     !(turns_ && b.attacking.has_value() && !*b.attacking)) {
@@ -607,6 +614,16 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.restart_action.reset();
             }
             Fall(e, b);
+        }
+        if (e.roll_rechoose && (b.role != Role::owner || e.dying || e.plain)) {
+            e.roll_rechoose = false;  // (a copy again, or its death: nothing of ours to choose)
+        } else if (e.roll_rechoose && !RollsOnToItsWall(b.name, b.animation)) {
+            // Row 361: the roll carried on as ours is over (at its wall): its AI chooses from there.
+            e.roll_rechoose = false;
+            e.rechoose = true;
+            ++counts_.mid_roll_rechosen;
+            Note(b.name + ": its roll as ours is over ('" + b.animation +
+                 "'): its AI chooses again from there (row 361)");
         }
         next.emplace(b.bsa, std::move(e));
     }
