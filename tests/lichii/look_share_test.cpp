@@ -174,6 +174,59 @@ TEST_CASE("look items: the pack's item copies are read from its manifest") {
     CHECK(CoopPuppet::PackLookItems("").actors.empty());
 }
 
+TEST_CASE("look items (row 320): twins are read from the manifest, named and worn") {
+    const auto items = CoopPuppet::PackLookItems(
+        R"({"look_items": {"slots": 4, "copies": 8, "neutral": 9, "actors": ["Weapon_Shield_Hylian", "Weapon_Sword_Kokiri"], "twins": ["Weapon_Shield_Hylian", "Not_Ours"], "files": []}})");
+    CHECK(items.twins == std::vector<std::string>{"Weapon_Shield_Hylian"});   // (only items it has copies of)
+    CHECK(CoopPuppet::PackLookItems(R"({"look_items": {"copies": 8, "actors": ["A"], "files": []}})").twins.empty());
+    const auto blades = CoopPuppet::PackLookItems(
+        R"({"blade_items": {"copies": 16, "actors": ["Weapon_DekuStick", "Weapon_Sword_Kokiri"], "twins": ["Weapon_DekuStick"], "files": []}})",
+        "blade_items");
+    CHECK(blades.twins == std::vector<std::string>{"Weapon_DekuStick"});
+
+    CHECK(CoopPuppet::TwinName("Weapon_Shield_Hylian_Look1") == "Weapon_Shield_Hylian_Look1_A");
+    CHECK(CoopPuppet::TwinOf("Weapon_Shield_Hylian_Look1_A") == std::optional<std::string>("Weapon_Shield_Hylian_Look1"));
+    CHECK(CoopPuppet::TwinOf("Weapon_DekuStick_Blade12_A") == std::optional<std::string>("Weapon_DekuStick_Blade12"));
+    CHECK_FALSE(CoopPuppet::TwinOf("Weapon_Shield_Hylian_Look1"));
+    CHECK_FALSE(CoopPuppet::TwinOf("Armor_Child_Mask_A"));
+    CHECK_FALSE(CoopPuppet::TwinOf("_A"));
+
+    CoopPuppet::Gear gear;
+    gear[0] = "Weapon_Sword_Kokiri_Look2";   // no twins: as it is
+    gear[1] = "Weapon_Shield_Hylian_Look2";
+    gear[5] = "Weapon_DekuStick_Blade3";
+    gear[7] = "Weapon_Shield_Hylian";        // the game's item: as it is
+    CoopPuppet::DressInTwins(gear, {"Weapon_Shield_Hylian"}, {"Weapon_DekuStick"});
+    CHECK(gear[0] == std::string("Weapon_Sword_Kokiri_Look2"));
+    CHECK(gear[1] == std::string("Weapon_Shield_Hylian_Look2_A"));
+    CHECK(gear[5] == std::string("Weapon_DekuStick_Blade3_A"));
+    CHECK(gear[7] == std::string("Weapon_Shield_Hylian"));
+    CoopPuppet::DressInTwins(gear, {"Weapon_Shield_Hylian"}, {"Weapon_DekuStick"});
+    CHECK(gear[1] == std::string("Weapon_Shield_Hylian_Look2_A"));   // (once)
+
+    // The planner dresses a puppet's Look copy in its twin; a pack without twins: the 0.12.0 copy.
+    CoopPuppet::PlannerSettings settings;
+    settings.look_items = {"Weapon_Shield_Hylian", "Weapon_Sword_Kokiri"};
+    settings.look_copies = 2;
+    settings.look_twins = {"Weapon_Shield_Hylian"};
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].gear[0] = "Weapon_Sword_Kokiri";
+    remotes[0].gear[1] = "Weapon_Shield_Hylian";
+    remotes[0].look_copy = 1;
+    CoopPuppet::Planner p(settings);
+    auto in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, 1000);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].gear[1] == std::string("Weapon_Shield_Hylian_Look1_A"));
+    CHECK(in.targets[0].gear[0] == std::string("Weapon_Sword_Kokiri_Look1"));
+    settings.look_twins.clear();
+    CoopPuppet::Planner old(settings);
+    in = old.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, 1000);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].gear[1] == std::string("Weapon_Shield_Hylian_Look1"));
+}
+
 TEST_CASE("look items: a puppet wears its painted copy of the items the pack has") {
     CoopPuppet::PlannerSettings settings;
     settings.look_items = {"Weapon_Shield_Hylian", "Weapon_Sword_Kokiri"};

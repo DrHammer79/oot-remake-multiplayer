@@ -2221,6 +2221,100 @@ TEST_CASE("puppet gear: nothing is worn while parked, a piece left behind is wor
     CHECK(given_up == 1);
 }
 
+TEST_CASE("puppet gear (row 320): a twin the game did not make falls back to the 0.12.0 copy, made twins stay") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    MakeLive(d, g);
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = kParts + 0x800;
+    constexpr std::uint64_t kHolder = kParts + 0x2800;
+    constexpr std::uint64_t kPiece = kParts + 0x2900;
+    constexpr std::uint64_t kName = kParts + 0x2a00;
+    g.guest.Map(kParts, 0x3000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    for (std::uint32_t s = 0; s < 8; ++s) {
+        g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                    std::uint32_t{0xFFFFFFFF});
+    }
+    const auto worn_name = [&](const Call& c) {
+        std::uint64_t text = 0;
+        REQUIRE(g.guest.Read(c.x[2], &text, 8));
+        std::array<char, 64> name{};
+        REQUIRE(g.guest.Read(text, name.data(), name.size() - 1));
+        return std::string(name.data());
+    };
+    const auto made = [&](const std::string& name) {   // the game's piece in the shield's slot (4), next to the puppet
+        const std::uint64_t link = kEu + addr::kEquipSlots + addr::kEquipSlotStride * 4;
+        g.guest.Set(link + addr::kEquipSlotId, std::uint32_t{0x40});
+        g.guest.Set(link + addr::kEquipSlotHolder, kHolder);
+        g.guest.Set(kHolder + addr::kHolderActor, kPiece);
+        g.guest.Set(kPiece + addr::kActorState, addr::kStatePresent);
+        CoopPuppet::Vec3 own{};
+        g.guest.Read(kActor + addr::kActorPosition, &own, sizeof(own));
+        g.guest.Set(kPiece + addr::kActorPosition, own);
+        std::array<char, 64> text{};
+        std::memcpy(text.data(), name.data(), name.size());
+        g.guest.Write(kName, text.data(), text.size());
+        g.guest.Set(kPiece + addr::kActorName, kName);
+    };
+    Target t = At(1, 4, 5, 6);
+    t.gear[1] = "Weapon_Shield_Hylian_Look1_A";
+    t.drawn = std::uint8_t{0};
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    g.equip_result = 1;
+    auto calls = Frame(d, g, 30);
+    REQUIRE(calls.size() == 1);
+    CHECK(worn_name(calls[0]) == "Weapon_Shield_Hylian_Look1_A");
+
+    // Made: nothing more, however long.
+    made("Weapon_Shield_Hylian_Look1_A");
+    CHECK(Frame(d, g, 100).empty());
+    CHECK(Frame(d, g, 5000).empty());
+
+    // Not made (the game's shield kept from before): first reading, then still so kRefusedForMs later: the copy.
+    made("Weapon_Shield_Hylian");
+    CHECK(Frame(d, g, 6000).empty());
+    CHECK(Frame(d, g, 6000 + Director::kRefusedForMs - 1).empty());
+    calls = Frame(d, g, 6000 + Director::kRefusedForMs);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kBase + addr::kEquip);
+    CHECK(worn_name(calls[0]) == "Weapon_Shield_Hylian_Look1");
+    made("Weapon_Shield_Hylian_Look1");
+    CHECK(Frame(d, g, 9000).empty());
+    CHECK(Frame(d, g, 20000).empty());   // the copy is not a twin: never judged so
+    int said = 0;
+    for (const auto& line : log) {
+        said += line.find("twin 'Weapon_Shield_Hylian_Look1_A' was not made by the game (its slot holds "
+                          "'Weapon_Shield_Hylian')") != std::string::npos ? 1 : 0;
+    }
+    CHECK(said == 1);
+
+    // For the whole run: a later ask for that twin wears the copy at once; another twin is still asked.
+    t.gear[1] = "Weapon_Shield_Hylian_Look2_A";
+    d.SetInput(Wants({t}));
+    calls = Frame(d, g, 21000);
+    REQUIRE(calls.size() == 1);
+    CHECK(worn_name(calls[0]) == "Weapon_Shield_Hylian_Look2_A");
+    t.gear[1] = "Weapon_Shield_Hylian_Look1_A";
+    d.SetInput(Wants({t}));
+    calls = Frame(d, g, 22000);
+    REQUIRE(calls.size() == 1);
+    CHECK(worn_name(calls[0]) == "Weapon_Shield_Hylian_Look1");
+
+    // Nothing in the slot at all counts as not made too.
+    t.gear[1] = "Weapon_Shield_Deku_Look3_A";
+    d.SetInput(Wants({t}));
+    REQUIRE(Frame(d, g, 23000).size() == 1);
+    g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * 4 + addr::kEquipSlotId, std::uint32_t{0xFFFFFFFF});
+    CHECK(Frame(d, g, 23100).empty());
+    calls = Frame(d, g, 23100 + Director::kRefusedForMs);
+    REQUIRE(calls.size() == 1);
+    CHECK(worn_name(calls[0]) == "Weapon_Shield_Deku_Look3");
+}
+
 TEST_CASE("puppet: a create the game refuses is asked again after 1 s") {
     Game g;
     Director d;

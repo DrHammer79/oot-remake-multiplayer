@@ -65,6 +65,7 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
         settings.look_items = std::move(look.actors);
         settings.look_copies = settings.look_items.empty() ? 0 : look.copies;
         settings.look_neutral = settings.look_items.empty() ? 0 : look.neutral;
+        settings.look_twins = settings.look_items.empty() ? std::vector<std::string>{} : std::move(look.twins);
         if (log != nullptr && settings.look_copies > 0) {
             log->push_back("coop: the puppet pack has " + std::to_string(settings.look_items.size()) +
                            " coloured items in " + std::to_string(settings.look_copies) +
@@ -354,6 +355,7 @@ void Configure(bool perceived_safe) {
         auto blades = PackBlades();
         settings.blade_items = std::move(blades.actors);
         settings.blade_copies = settings.blade_items.empty() ? 0 : blades.copies;
+        settings.blade_twins = settings.blade_items.empty() ? std::vector<std::string>{} : std::move(blades.twins);
         lines.push_back(settings.blade_copies > 0
                             ? "coop: the puppet pack has blade copies of " + std::to_string(settings.blade_items.size()) +
                                   " swords for " + std::to_string(settings.blade_copies) +
