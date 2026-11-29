@@ -158,7 +158,9 @@ public:
                 }
                 break;
             case Pending::brain:
-                Say("its kept brain verb (EnemyBase_EventAIAndHidden) set: waiting for its own AI to ask a move");
+                if (brain_sets_++ < 3) {
+                    Say("its fight brain verb (Enemy_Stalchild_LandBattle) set: waiting for its own AI to ask a move");
+                }
                 break;
             case Pending::setter:
             case Pending::no_hit:
@@ -209,12 +211,15 @@ public:
             pending_ = Pending::malloc;
             return c;
         }
-        if (!brain_set_ && !s.node_known.load(std::memory_order_acquire)) {
-            brain_set_ = true;
+        if (!s.node_known.load(std::memory_order_acquire) &&
+            (!brain_at_ms_ || now_ms - *brain_at_ms_ >= kBrainReaskMs)) {
+            // (again each kBrainReaskMs until its fight AI names a node: a set made while the form was still being
+            // set up by the game may not hold)
+            brain_at_ms_ = now_ms;
             CoopPuppet::Call c;
             c.function = main + bn::addr::kSetBrainVerb;
             c.x[0] = bsa_;
-            c.x[1] = kKeptBrainVerb;
+            c.x[1] = kDrivenBrainVerb;
             c.x[2] = 1;  // force
             c.x[3] = 0;  // (the asking node: not read by the function)
             c.copy_game = true;
@@ -318,7 +323,8 @@ private:
             // A new form (or none): start its driving afresh.
             key_ = key;
             driver_.Reset();
-            brain_set_ = false;
+            brain_at_ms_.reset();
+            brain_sets_ = 0;
             hearts_.Reset();
             refusals_ = 0;
             taken_noted_ = 0;
@@ -589,7 +595,8 @@ private:
     std::uint64_t form_ = 0;
     std::uint64_t bsa_ = 0;
     std::array<float, 3> form_at_{};
-    bool brain_set_ = false;
+    std::optional<std::uint64_t> brain_at_ms_;  // our last set of kDrivenBrainVerb (none: not yet for this form)
+    int brain_sets_ = 0;
     ef::Hearts hearts_;
     std::uint64_t link_life_at_ = 0;  // our Link's life word (this frame's read), 0 none
     std::int32_t hurt_noted_ = 0;
@@ -776,6 +783,10 @@ bool IsForm(std::uint64_t bsa) noexcept {
     return bsa != 0 && bsa == TheShared().form_bsa.load(std::memory_order_acquire);
 }
 
+bool OnBrainVerb(std::uint64_t bsa, bool own) noexcept {
+    return !own && IsForm(bsa);
+}
+
 bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer) {
     if (!IsForm(bsa) || own) {
         return false;  // (every other actor's, and our caller's own asks: the game's)
@@ -802,10 +813,11 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
                 ": node learnt, the pad drives it now");
         }
     }
-    if (WorldVerb(a->verb) || !s.on.load(std::memory_order_acquire)) {
+    if (WorldVerb(a->verb)) {
         return false;
     }
-    // Driven by the pad: its own AI's other asks are answered as taken (as a boss copy's own are skipped).
+    // Driven by the pad: its own fight AI's asks are answered as taken and never run (as a boss copy's own are
+    // skipped), from its first ask to its delete, so the form never moves or attacks by itself.
     *answer = bn::addr::kActionTaken;
     return true;
 }

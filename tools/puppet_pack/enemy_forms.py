@@ -2,13 +2,18 @@
 enemy kind they killed. The body is the game's own enemy, made from the player's own romfs at pack time:
 `CoopForm_<Enemy>` is the enemy's ActorParam (its `$parent` chain merged) and its pack's files, with:
 
-- the fight planner left out: the enemy's BSA scheduler (`SchedulerParam`, read from the romfs) maps each brain verb
-  to an action-sequence container; the form's copy keeps only the containers in FORM_KEEP_BRAIN_VERBS (the event and
-  hidden one, `EnemyBase_EventAIAndHidden`). A brain verb with no container is a normal case in the game (the
-  Stalchild's brain sets Wait and ReturnToHome, which have none). So the enemy's own brain never asks for a move;
-  the hook asks the moves (walk, attack, sink) from the player's pad through the BSA's own request function, the one
-  native boss sync uses (lichii/hook/coop_boss_native.h, main+0xc08f0). The action root, its modules, the hit
-  reactions (InterruptSeqParam), animations, shapes, effects and sounds stay the game's own.
+- its own action sequences kept, but never run: the enemy's BSA scheduler (`SchedulerParam`, read from the romfs)
+  maps each brain verb to an action-sequence container; the form's copy keeps the containers in FORM_KEEP_BRAIN_VERBS:
+  its fight (`Enemy_Stalchild_LandBattle`, whose AI asks its moves through 13 `ExecuteBSAInvokeActionVerbWithArgs`
+  nodes) and the event one (`EnemyBase_EventAIAndHidden`). The hook needs one node of the form's own AI that asks a
+  move (the game's request function keeps the asking node in the move's slot and reads its name: coop_boss_native.h
+  RequestFromAction), so it sets the fight's brain verb, refuses the form's own brain changing it, and answers every
+  move the fight asks as taken without running it (as a boss copy's own are skipped); the moves (walk, attack, sink)
+  come from the player's pad through the BSA's own request function (main+0xc08f0) with that node. The event
+  container alone asks nothing: its only AI, AI.Global `EnemyCommon.Brain.EventAIAndHidden.module.ainb`, has brain
+  verb setters, model alpha and a dummy action, no action-verb ask (the cause of 0.12.1 rc2's "back to Link after
+  ~7 s": no node within Session::kMakeMs + kNodeMs). The action root, its modules, the hit reactions
+  (InterruptSeqParam), animations, shapes, effects and sounds stay the game's own.
 - the player's affiliation (`AffiliationRef` of the player's ActorParam): enemies take it for a foe and its attacks
   hit enemies, as Link's do.
 - no `ActorGameDataSetting` (never in the save: a game-made actor) and no `DropRef` (a form drops nothing).
@@ -23,9 +28,10 @@ FORMS = (
     ("Enemy_Stalchild", "CoopForm_Stalchild"),
 )
 # Brain verbs whose action-sequence container the form keeps (murmur3 of the verb names, read from
-# BSA/SchedulerParam/Enemy_Stalchild: 1811304898 -> Game/BSA/ActionSeqContainer/EnemyBase_EventAIAndHidden, the
-# container every enemy has for events and hiding; 860217336 -> Enemy_Stalchild_LandBattle, the fight, left out).
-FORM_KEEP_BRAIN_VERBS = (1811304898,)
+# BSA/SchedulerParam/Enemy_Stalchild: 860217336 -> Enemy_Stalchild_LandBattle, the fight, whose AI names the node the
+# hook asks with (coop_enemy_forms_game.h kDrivenBrainVerb); 1811304898 -> EnemyBase_EventAIAndHidden, the container
+# every enemy has for events and hiding).
+FORM_KEEP_BRAIN_VERBS = (860217336, 1811304898)
 FORM_DROP_COMPONENTS = ("ActorGameDataSetting", "DropRef")
 
 BSA_PARAM_DIR = "Component/BSAParam/"
