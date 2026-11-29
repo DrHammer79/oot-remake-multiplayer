@@ -887,7 +887,7 @@ TEST_CASE("host sampler: a 10 fps game read at 60 presents a second") {
 TEST_CASE("host sampler: row 307's AS variables ride on the sample, and a change of them alone is sent") {
   Sampler s;
   auto r = at(1.0f);
-  r.as_vars = proto::AsVars{1.0f, 6.25f, 6.5f, proto::kAsVarDash};
+  r.as_vars = proto::AsVars{1.0f, 6.25f, 6.5f, proto::kAsVarDash, std::nullopt};
   auto d = decode(s.frame(r, kStart));
   REQUIRE(d.samples.size() == 1);
   CHECK(d.samples[0].as_vars == r.as_vars);
@@ -913,7 +913,7 @@ TEST_CASE("host sampler: row 307's AS variables ride on the sample, and a change
 TEST_CASE("host sampler: a change of row 324's WaitServiceType alone is sent") {
   Sampler s;
   auto r = at(1.0f);
-  r.as_vars = proto::AsVars{0.0f, 0.0f, 0.0f, 0};
+  r.as_vars = proto::AsVars{0.0f, 0.0f, 0.0f, 0, std::nullopt};
   r.as_vars->ints = std::array<std::int32_t, proto::kAsVarIntNames.size()>{0};
   auto d = decode(s.frame(r, kStart));
   REQUIRE(d.samples.size() == 1);
