@@ -49,6 +49,9 @@ inline constexpr std::uint64_t stick_r_dirs = 0xFull << 20;
 inline constexpr float kStickMax = 32767.0f;       // (the play-test bridge's MoveHold::Apply scale)
 }  // namespace pad
 
+// LICHII_COOP_ENEMY_FORMS as the forms read it (on unless "0"; read once).
+bool SwitchOn() noexcept;
+
 // The pad hook (the game's input thread), after down but not out: what the game gets.
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept;
 

@@ -145,13 +145,36 @@ kind is chosen (`CoopEnemyFormsGame::ChooseKind`, for the swap strip). A chosen 
 for adult Link too. The museum's framing radius per kind is kept in the table for the camera, but not used yet (no
 camera distance setter is cited). Leave rules are the same for every kind.
 
+## The kill gate (P2, `lichii/hook/coop_enemy_forms_unlock.h`)
+
+- A form is offered only for a kind killed on this save. The record is the game's own, for its enemy book: the saved
+  Int `DefeatedEnemyNum.<actor>` (GameDataList: 134 of them; the BoolExp `HaveDefeatedEnemy_<actor>` is "that Int
+  > 0"). Nothing of ours is saved: another save has its own kills, a new save has none, solo too.
+- Which counter an enemy raises is in its own EnemyCommonParam (`DefeatedNumGameDataHash`, with
+  `IsIncrementDefeatedNumOnDeath`), reached through its ActorParam's `GameParameterTableRef`. Variants name their base
+  kind's (Enemy_Stalchild_Big -> Enemy_Stalchild, Enemy_Stalfos_ForChild -> Enemy_Stalfos, Enemy_Keese_Truth ->
+  Enemy_Keese). `tools/puppet_pack/defeat_counters.py` writes that table from the romfs
+  (`coop_enemy_defeat_counters.inc`, 126 actors).
+- The game raises the counter in its death procedure: main+0x2de8210 calls 0xf06de0, which sets the component's bit
+  0x800 when the death's param bool +0x99 is 1; 0x94ba80 then reads the param's +0x157 (IsIncrementDefeatedNumOnDeath)
+  and +0xf0 (the hash) and adds 1 through main+0x1100a00. No step checks who killed the enemy, so a kill made while
+  in a form counts as the player's with no help of ours.
+- Until a kind's counter is above 0: holding D-pad Down does nothing of ours (DownArmed false: the button is the
+  game's as with forms off) and a start is refused (`not now: no enemy of this kind killed on this save yet`).
+  Counters are read every 500 ms; the log says `unlocked kinds (killed on this save): ...` on each change.
+- A kill that lands in another game (an enemy that game owns, killed by our hit) raises that game's counter, not
+  ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` adds 1 here through the Int's
+  queued set (`another game's kill credited to us: ...`).
+- With `LICHII_COOP_ENEMY_FORMS=0` nothing is read or written.
+
 ## UNKNOWNs (phase 1 settles each and cites it)
 
 - That a form with no fight container stands still until asked, and walks and attacks when asked.
 - The game's own way to hide Link and take his body away while kept alive (candidates: the AI node
   `ExecutePhysicsSetCharacterMoveStateFree`, our spectate code's model switch).
 - Whether a form far from its home is deleted (`SweepOutRef`, `GameLifeCondition`).
-- The camera distance for a big form; whether a kill by a form counts as the Player's for rewards checked by killer.
+- The camera distance for a big form; whether a kill by a form counts as the Player's for rewards checked by killer
+  (Gold Skulltula tokens, Big Poes: their own AI checks the attacker; the kill counter does not, above).
 - Which item or action the game gives the d-pad's bottom slot (`N_Down_00`); every press reaches it at once, so a hold
   that turns the player also does that once at its start.
 - That the fight AI asks a move with no foe in sight (its node is learnt at its first ask; none within 7 s: back to Link
