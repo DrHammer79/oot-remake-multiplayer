@@ -6,15 +6,16 @@
 // Each enemy names the counter it raises in its own EnemyCommonParam (DefeatedNumGameDataHash with
 // IsIncrementDefeatedNumOnDeath), and variants name their base kind's (Enemy_Stalchild_Big and the Stalchild both raise
 // DefeatedEnemyNum.Enemy_Stalchild): coop_enemy_defeat_counters.inc, written from the romfs by
-// tools/puppet_pack/defeat_counters.py. So nothing of ours is saved: a kind is unlocked while its counter is above 0 in
-// the loaded save, and another save has its own.
+// tools/puppet_pack/defeat_counters.py. A kind is unlocked while its counter is above 0 in the loaded save, and another
+// save has its own. The only save change of ours is a credited kill (below): the game's own record 0 -> 1, never more.
 //
 // Kill credit. The game raises the counter in its death procedure (main+0x2de8210 -> 0xf06de0 sets the pending bit
 // 0x800 -> 0x94ba80 adds 1 to the param's hash through main+0x1100a00), and no step there checks who killed the enemy.
 // So a kill made while in a form counts as the player's with no help (the form's hit takes the enemy's life, the
 // enemy's own death runs in our game). A kill that lands in another game (an enemy that game owns, killed by our hit)
-// runs the death there, not here: that game tells ours (forms-sync-342's KILL_CREDIT) and Credit() adds 1 here the
-// game's own way (the Int's queued set, coop::host::GameFlags::set_int).
+// runs the death there, not here: that game tells ours (forms-sync-342's KILL_CREDIT) and Credit() sets 1 here the
+// game's own way (the Int's queued set, coop::host::GameFlags::set_int), only while the counter is still 0: a kill our
+// game already counted (a copy's own death here) or a credit sent twice writes nothing.
 //
 // Threads: Frame runs on the module frame (present thread); Unlocked, UnlockedKinds, Generation and Credit may be
 // called from any thread.
@@ -72,10 +73,12 @@ public:
     static constexpr std::size_t kMax = 64;
     // False (dropped): not a counter, or kMax already wait.
     bool Add(std::uint32_t hash);
-    // Adds 1 to each waiting counter: reads it, writes it + 1. A read or write that fails keeps it for the next call
-    // (the game's queue was full, no save yet). Returns the hashes written.
+    // Each waiting counter still at 0 (or below) is set to 1; one above 0 is left as it is (already counted). A read
+    // or write that fails keeps it for the next call (the game's queue was full). Returns the hashes written.
     std::vector<std::uint32_t> Apply(const ReadInt& read, const WriteInt& write);
     std::size_t Waiting() const { return waiting_.size(); }
+    // The save left (title, load): its waiting credits are dropped, never written into the next save.
+    void Clear() { waiting_.clear(); }
 
 private:
     std::deque<std::uint32_t> waiting_;
@@ -86,7 +89,7 @@ inline constexpr std::uint64_t kReadMs = 500;
 
 // The module frame (present thread), every frame. `switch_on`: forms on (LICHII_COOP_ENEMY_FORMS, CoopEnemyForms::
 // SwitchOn); off: nothing read, nothing written, nothing unlocked. `in_play`: a save is loaded and the game runs
-// (main_base != 0 and the flags are readable); not: nothing unlocked, credits wait. `kinds`: the form kinds.
+// (main_base != 0 and the flags are readable); not: nothing unlocked, waiting credits dropped. `kinds`: the form kinds.
 // Returns the lines to log (a kind unlocked or locked, a credit added); none most frames.
 std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<std::string_view>& kinds,
                                const ReadInt& read, const WriteInt& write, std::uint64_t now_ms);

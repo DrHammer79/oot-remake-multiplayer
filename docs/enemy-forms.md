@@ -55,7 +55,7 @@ keyboard gets a matching key).
 | Phase | What | Owner sees |
 |---|---|---|
 | 1 | The Stalchild playable alone, behind a switch | as child in Hyrule Field at night: become a Stalchild, walk, swing, sink and rise, kill a Stalchild, lose Link's hearts when hit, a loading zone makes you Link again |
-| 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, our own file), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name |
+| 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, the game's own kill record), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name |
 | 3 | Co-op: the others see the real enemy (the owner's moves asked again on their copy, as boss copies), its shots and effects, kill credit to the killer; older games see Link | two games: one player is a Moblin, the other sees the Moblin swing with the same animation |
 | 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip |
 
@@ -149,7 +149,7 @@ camera distance setter is cited). Leave rules are the same for every kind.
 
 - A form is offered only for a kind killed on this save. The record is the game's own, for its enemy book: the saved
   Int `DefeatedEnemyNum.<actor>` (GameDataList: 134 of them; the BoolExp `HaveDefeatedEnemy_<actor>` is "that Int
-  > 0"). Nothing of ours is saved: another save has its own kills, a new save has none, solo too.
+  > 0"). Another save has its own kills, a new save has none, solo too.
 - Which counter an enemy raises is in its own EnemyCommonParam (`DefeatedNumGameDataHash`, with
   `IsIncrementDefeatedNumOnDeath`), reached through its ActorParam's `GameParameterTableRef`. Variants name their base
   kind's (Enemy_Stalchild_Big -> Enemy_Stalchild, Enemy_Stalfos_ForChild -> Enemy_Stalfos, Enemy_Keese_Truth ->
@@ -163,8 +163,9 @@ camera distance setter is cited). Leave rules are the same for every kind.
   game's as with forms off) and a start is refused (`not now: no enemy of this kind killed on this save yet`).
   Counters are read every 500 ms; the log says `unlocked kinds (killed on this save): ...` on each change.
 - A kill that lands in another game (an enemy that game owns, killed by our hit) raises that game's counter, not
-  ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` adds 1 here through the Int's
-  queued set (`another game's kill credited to us: ...`).
+  ours: that game sends KILL_CREDIT (forms-sync-342) and `CoopEnemyFormsUnlock::Credit` sets it 0 -> 1 here through
+  the Int's queued set, only while it is 0 (a copy's own death here already counts; a credit twice writes once). That
+  is the only save change of ours. Credits still waiting when the save leaves (title, load) are dropped.
 - With `LICHII_COOP_ENEMY_FORMS=0` nothing is read or written.
 
 ## UNKNOWNs (phase 1 settles each and cites it)
