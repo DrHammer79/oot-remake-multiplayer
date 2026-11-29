@@ -41,6 +41,12 @@ def shown(d, name):
     return bool(struct.unpack_from("<I", d, p.record + 0x38)[0] & 1)
 
 
+def root_xy(d, name):
+    x, y = ui_pack.frame_offset(d, name, "RootPane")
+    px, py = struct.unpack_from("<ff", d, next(p for p in ui_pack.read_layout(d)[0] if p.name == name).record + 0x1c)
+    return x + px, y + py
+
+
 def parent_of(d, name):
     panes, _ = ui_pack.read_layout(d)
     p = next(p for p in panes if p.name == name)
@@ -77,6 +83,12 @@ class LayoutTest(unittest.TestCase):
                                                    if p.name == pm.MINUS_PAGE).record + 0x1c)
         self.assertAlmostEqual(x + px, -600.0, places=3)
         self.assertAlmostEqual(y + py, 40.0, places=3)
+        # row 339b: the message box is the empty list's note, over the list (its centre at the list's x), stored hidden
+        self.assertFalse(shown(d, cm.NOTE))
+        self.assertEqual(parent_of(d, cm.NOTE), cm.BACKDROP)
+        nx, ny = root_xy(d, cm.NOTE)
+        self.assertAlmostEqual(nx, -600.0 + pm.ROW_X, places=3)
+        self.assertAlmostEqual(ny, root_xy(key_items(), cm.NOTE)[1], places=3)   # (its own y kept)
 
     def test_layout_refused(self):
         with self.assertRaises(cm.CoopMenuError):
@@ -238,6 +250,15 @@ class GameFilesTest(unittest.TestCase):
         for n in (cm.BACKDROP, cm.BACKDROP_PICTURE):   # (row 339: the game's own not-open backdrop shown)
             self.assertTrue(shown(lay, n), n)
         self.assertIn(b"MenuOpenBg_00", lay)
+        # row 339b: the game's message box over the list, hidden until the module gives it a note; its part layout has
+        # the T_Message_00 the module writes (MinusWords' kMinusNotePath) and the box frame
+        self.assertFalse(shown(lay, cm.NOTE))
+        place, _ = pm.shown_page(next(d for n, d in sarc.read_entries(files[cm.COMMON_ARCHIVE]) if n == pm.PAGES_LAYOUT))
+        self.assertAlmostEqual(root_xy(lay, cm.NOTE)[0], place[0] + pm.ROW_X, places=3)
+        self.assertIn((cm.NOTE, "PaMenuMessage_00"), ui_pack.part_layouts(lay))
+        msg = next(d for n, d in sarc.read_entries(files[cm.COMMON_ARCHIVE]) if n == "PaMenuMessage_00.buil")
+        self.assertIn("T_Message_00", [p.name for p in ui_pack.read_layout(msg)[0]])
+        self.assertIn(b"MenuMessageBase_00", msg)
         self.assertGreaterEqual(len([r for r in growth if r[0].startswith("Mals/")]), 1)
 
 

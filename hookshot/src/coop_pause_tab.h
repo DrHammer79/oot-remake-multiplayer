@@ -752,7 +752,15 @@ struct ListLine {
     // fit (FitPut) cuts the words before it, never it; "" or not the name's end: the plain cut. `name_brief`, when not
     // "", a shorter tag that says the same and takes its place when name and tag are wider than the pane (" *").
     std::string name_tail = {}, name_brief = {};   // (initialized: the partial ListLine{...} lists stay clean under -Wmissing-field-initializers)
+    // Row 339b: an empty list's note ("Looking for games...", the game browser's): on co-op's own screen the module shows it
+    // in the game's own empty-page message box (CoopMenu_00's Pa_Message_00, PaMenuMessage_00, as Key Items' page not
+    // open yet) over the list in place of this line; where there is no box (an older pack, the strip's page) the line.
+    bool note = false;
 };
+
+// Row 339b: the line of `lines` that is an empty list's note (ListLine::note) when it is the only line shown besides
+// the heading (line 0), else -1: the module shows it in the game's message box (a list with lines never does).
+int NoteLine(const std::vector<ListLine>& lines);
 
 // --- Typing with a pad: the list's rows are the keys ---
 // The game has no text entry and no keyboard of its own (docs/game-ui.md, "Frames for a text field"; a grid of its

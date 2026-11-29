@@ -2560,10 +2560,20 @@ constexpr int kMinusSlots = kRows + 2 * kLinePanes;
 constexpr int kMinusHelpSlot = kMinusSlots;
 constexpr std::uint32_t kHelpPlaceholder = 512;
 constexpr const char* kMinusHelpPath = "Pa_CoopMinus_00/Pa_CoopHelp_00/T_Caption_00";
-std::array<LiveSlot, kMinusSlots + 1> g_minus_live{};
+// Row 339b: an empty list's note (CoopPauseTab::NoteLine) in the game's own empty-page message box over the list:
+// CoopMenu_00's Pa_Message_00 (PaMenuMessage_00, Key Items' "not open yet" box; coop_menu.py stores it hidden at the
+// list's place), its T_Message_00's words through Coop_Minus_22. Co-op's own screen only: with no box (the strip's
+// page, an older pack) or its words not set, the note stays the list's line as before.
+constexpr int kMinusNoteSlot = kMinusSlots + 1;
+constexpr const char* kMinusNotePath = "Pa_Message_00/T_Message_00";
+std::array<LiveSlot, kMinusSlots + 2> g_minus_live{};
 std::uint64_t g_minus_help = 0;     // Pa_CoopHelp_00's pane (LookMinusPage; 0: an older pack). g_mutex
 std::string g_minus_help_text;      // the help shown ("" none: hidden), MinusWords. g_mutex
 int g_minus_help_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+std::uint64_t g_minus_note = 0;     // Pa_Message_00's pane (LookMinusPage, co-op's own screen; 0: none). g_mutex
+float g_minus_note_x = 0.0f;        // its own x as the pack placed it (the page's slide added, as the rows')
+std::string g_minus_note_text;      // the note shown in it ("" none: hidden), MinusWords. g_mutex
+int g_minus_note_vis = -1;          // shown (1) or not (0) as last set; -1 not set
 std::atomic<bool> g_map_hide{false};                    // the Map page under ours to be hidden
 std::atomic<bool> g_minus_on{false};                    // our page shown, its slide out back to the Map included
 std::uint64_t g_map_layout = 0, g_map_screen = 0;   // the Map screen its panes were looked up in
@@ -2705,13 +2715,23 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     if (found == kRows) g_minus_page = page, g_minus_part = part, g_minus_page_x = Read<float>(page + 0x6c);
     g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = -1;
     if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis = 0;   // (shown with a help: ApplyMinusPage)
+    // (row 339b: the empty-page message box, only in co-op's own screen's layout: the strip's is the game's own)
+    g_minus_note = g_minus_native ? FindOwnPane(ctx, layout, "Pa_Message_00") : 0;
+    if (!IsPart(g_minus_note)) g_minus_note = 0;
+    g_minus_note_text.clear(), g_minus_note_vis = -1;
+    if (g_minus_note != 0) {
+        g_minus_note_x = Read<float>(g_minus_note + 0x6c);
+        SetVisible(ctx, g_minus_note, false), g_minus_note_vis = 0;   // (shown with a note: ApplyMinusPage)
+    }
     int frames = 0, anims = 0, line_frames = 0, line_anims = 0;
     for (const FocusFrame& q : g_minus_row_frames) frames += q.select != 0 ? 1 : 0, anims += q.anim != 0 ? 1 : 0;
     for (const FocusFrame& q : g_minus_line_frames) line_frames += q.select != 0 ? 1 : 0, line_anims += q.anim != 0 ? 1 : 0;
     LOG_INFO(Core, "coop: pause tab: the - menu's page (Pa_CoopMinus_00): {} of {} buttons, {} focus frames (W_Select_00, "
-                   "{} Select animations), {} list rows ({} frames, {} Select animations), {}{}",
+                   "{} Select animations), {} list rows ({} frames, {} Select animations), {}, {}{}",
              found, kRows, frames, anims, lists, line_frames, line_anims,
-             g_minus_help != 0 ? "the help's caption" : "no help caption (an older pack)", found == kRows ? "" : " (not used)");
+             g_minus_help != 0 ? "the help's caption" : "no help caption (an older pack)",
+             g_minus_note != 0 ? "the empty list's message box" : "no message box (an empty list's note on its line)",
+             found == kRows ? "" : " (not used)");
 }
 
 // The strip's update, g_mutex: the page shown while one of ours is lit, its buttons those with words (MinusWords, set
@@ -2764,13 +2784,20 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     }
     if (!on) {
         g_minus_page_tab = -1;
+        if (g_minus_note != 0 && g_minus_note_vis != 0) SetVisible(ctx, g_minus_note, false), g_minus_note_vis = 0;
         return -1;
     }
+    // (row 339b: the empty list's message box slides with the rows)
+    if (g_minus_note != 0 && g_minus_note_vis == 1) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
     if (tab < 0) return -1;   // (leaving: its rows as they were)
     if (tab != g_minus_page_tab) {   // (another tab: its rows read again before they show)
         g_minus_page_tab = tab, g_minus_rows_ms = 0, g_minus_shown_rows = ~0u, g_minus_cursor_set = false;
         g_minus_pickable = 0, g_minus_words_picked = -1, g_minus_raw = false;   // (the last tab's pick not this one's cursor)
-        g_minus_texts = {}, g_minus_help_text.clear();
+        g_minus_texts = {}, g_minus_help_text.clear(), g_minus_note_text.clear();
+    }
+    if (const int note = g_minus_note_text.empty() ? 0 : 1; g_minus_note != 0 && note != g_minus_note_vis) {
+        if (note != 0) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
+        SetVisible(ctx, g_minus_note, note != 0), g_minus_note_vis = note;
     }
     // (the help: shown while what is selected has one, its words set by MinusWords)
     if (const int help = g_minus_help_text.empty() ? 0 : 1; g_minus_help != 0 && help != g_minus_help_vis) {
@@ -2993,6 +3020,12 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     // (the words: the rows' Coop_Minus_00..04, the lines' 05.. a name and a value each)
     std::array<std::string, kRows> texts{};
     for (std::size_t k = 0; k < texts.size(); ++k) texts[k] = rows[k];
+    std::string note;   // (row 339b: the note shown in the message box, "" none)
+    bool note_box = false;
+    {
+        std::lock_guard lock(g_mutex);
+        note_box = g_minus_note != 0;
+    }
     {
         std::lock_guard lock(g_live_mutex);
         static std::uint32_t epoch_seen = 0;
@@ -3022,6 +3055,12 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             std::snprintf(path, sizeof path, "Pa_CoopMinus_00/Pa_Button_%02d/T_Btn_00", static_cast<int>(k));
             if (!fit_put(static_cast<int>(k), path, texts[k])) texts[k].clear();
         }
+        // (row 339b: an empty list's note in the game's message box over the list, its line then not shown; the box
+        // not there or its words not set: the line, as before)
+        if (const int k = note_box ? NoteLine(lines) : -1; k >= 0) {
+            ListLine& line = lines[static_cast<std::size_t>(k)];
+            if (fit_put(kMinusNoteSlot, kMinusNotePath, line.name)) note = line.name, line.name.clear();
+        }
         for (int i = 0; i < kLinePanes; ++i) {
             ListLine& line = lines[static_cast<std::size_t>(i)];
             if (line.name.empty() || g_minus_lists[static_cast<std::size_t>(i)].pane == 0) {
@@ -3043,6 +3082,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     if (g_minus_page_tab != tab || g_page.MinusTab() != tab) return;   // (another tab meanwhile: its own turn)
     g_minus_texts = texts, g_minus_rows_ms = NowMs();
     g_minus_help_text = help;
+    g_minus_note_text = note;
     g_page.SetMinusInView(!mods && view != View::kMain);
     g_page.SetMinusLines(pickable, raw);
     g_page.SetMinusRawBack(raw_back);
@@ -3259,6 +3299,7 @@ void ForgetCoopMenu(const char* why) {
     for (MinusList& l : g_minus_lists) l = MinusList{};
     g_minus_keys = MinusKeys{};
     g_minus_help = 0, g_minus_vis = -1, g_minus_page_tab = -1, g_minus_cursor_set = false;
+    g_minus_note = 0, g_minus_note_text.clear(), g_minus_note_vis = -1;
     g_map_hide = false, g_minus_on = false, g_coop_open_ms = 0;
     LOG_INFO(Core, "coop: pause tab: CoopMenu_00 {}: its page forgotten", why);
 }
