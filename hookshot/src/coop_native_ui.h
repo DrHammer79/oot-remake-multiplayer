@@ -64,6 +64,8 @@ inline constexpr std::uint64_t kBoxColour1 = 0x1e4;
 inline constexpr std::uint64_t kBoxText = 0xf0;               // the text box's text pointer (f_80459680 keeps it there)
 // Pane names the game has in its read-only data.
 inline constexpr std::uint64_t kNameT_Text_00 = 0x3dc2306;    // "T_Text_00"
+inline constexpr std::uint64_t kNameT_Message_00 = 0x3d2fef3; // "T_Message_00" (0x83d4fef3, checked on 1.1.1's main)
+inline constexpr std::uint64_t kNameT_Name_00 = 0x3cf41c6;    // "T_Name_00" (0x83d141c6, checked)
 // The game's malloc (CoopPuppet::addr::kMalloc).
 inline constexpr std::uint64_t kMalloc = 0x14c6c90;
 }  // namespace addr
@@ -278,6 +280,15 @@ bool ScreenLive(std::uint64_t screen);
 bool GameUiUp();
 // A screen the UI manager has, by its vtable (a main+ offset), that is live (ScreenLive); 0 when none.
 std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset);
+// The same, whose layout also has the pane named by the game's string at main+`pane_name` (f_8078e2b0): two screens
+// of one class told apart by their layouts.
+std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset, std::uint64_t pane_name);
+// chat-box-340: the pack adds CoopTalk_00 (tools/puppet_pack/coop_talk.py), a second screen of the banner's class
+// UISimpleInfoScreen on the talk window's layout. The banner is the one whose layout has T_Text_00 (SimpleInfo_00's
+// text; the talk layout and its parts have none), the chat window the one whose layout has T_Message_00 (SimpleInfo_00
+// has none). Read from the 1.1.1 layouts (reports/chat-box-340.md). Every banner path goes through BannerScreen.
+std::uint64_t BannerScreen(Game& game);
+std::uint64_t TalkScreen(Game& game);   // 0: none (a pack without it: chat stays on the banner)
 // The layout of a live `screen` (screen+kScreenLayout) to call into; 0 when none or not live. Every call into a
 // screen's layout in coop_native_ui / coop_party_hud reads it through this.
 std::uint64_t ScreenLayout(Game& game, std::uint64_t screen);

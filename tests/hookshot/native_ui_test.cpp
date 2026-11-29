@@ -34,6 +34,8 @@ struct FakeGame final : ui::Game {
     std::vector<Made> calls;
     std::map<std::uint64_t, std::uint64_t> returns;  // function -> x0
     std::set<std::uint64_t> missing;                 // functions that are not there
+    // chat-box-340: the pane lookup (f_8078e2b0) by (layout, name string); empty: `returns` answers every lookup.
+    std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> panes;
     // The text box the game's pane setter writes: it keeps the text's pointer at +0xf0 (f_80459680), or a copy's
     // (copy_to) when a game kept its own.
     std::uint64_t set_box = 0, copy_to = 0;
@@ -59,6 +61,10 @@ struct FakeGame final : ui::Game {
             std::uint64_t text = copy_to;
             if (text == 0) Read(x[2], &text, sizeof text);   // (the Ref's first word)
             Put<std::uint64_t>(set_box + ui::addr::kBoxText, text);
+        }
+        if (f == kMain + ui::addr::kPaneByName && !panes.empty()) {
+            const auto p = panes.find({x[0], x[1]});
+            return p != panes.end() ? p->second : 0;
         }
         const auto it = returns.find(f);
         return it != returns.end() ? it->second : 0;
@@ -451,6 +457,33 @@ TEST_CASE("native ui: texts live in the game's memory, the Ref as the game reads
     CHECK(r.Scratch() == kBlock + ui::TextRing::kSlotBytes * (ui::TextRing::kSlots + ui::TextRing::kFixed));
     for (std::size_t i = 2; i < ui::TextRing::kSlots; ++i) r.Put(g, "z");
     CHECK(r.Put(g, "again") == kBlock);  // round again, long after
+}
+
+TEST_CASE("native ui: chat-box-340: the banner and the chat window, two screens of one class, told apart by layout") {
+    World w;
+    // CoopTalk_00 (the pack's, UISimpleInfoScreen on the talk window's layout) listed BEFORE the banner.
+    constexpr std::uint64_t kTalk = 0x99000000, kTalkLayout = 0x99100000;
+    w.g.Put<std::uint32_t>(kManager + ui::addr::kUiCount, 3);
+    w.g.Put<std::uint64_t>(kScreens + 8, kTalk);
+    w.g.Put<std::uint64_t>(kScreens + 16, kBanner);
+    w.g.Put<std::uint64_t>(kTalk, At(ui::addr::kInfoVtable));
+    w.g.Put<std::uint64_t>(kTalk + ui::addr::kScreenLayout, kTalkLayout);
+    w.g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;                 // SimpleInfo_00: T_Text_00
+    w.g.panes[{kTalkLayout, At(ui::addr::kNameT_Message_00)}] = kPane + 0x100;  // the talk layout: T_Message_00
+    w.g.panes[{kTalkLayout, At(ui::addr::kNameT_Name_00)}] = kPane + 0x200;
+    CHECK(ui::ScreenByVtable(w.g, ui::addr::kInfoVtable) == kTalk);   // (the first of the class: why not this)
+    CHECK(ui::BannerScreen(w.g) == kBanner);
+    CHECK(ui::TalkScreen(w.g) == kTalk);
+    // The banner's chat line goes on the banner, never on the chat window.
+    ui::Banner b;
+    REQUIRE(b.Show(w.g, w.ring, Line("Saria", "hi", 0), 1000));
+    for (const auto& c : w.g.CallsTo(At(ui::addr::kSetPaneText))) CHECK(c.x[0] == kLayout);
+    for (const auto& c : w.g.CallsTo(kOpen)) CHECK(c.x[0] == kBanner);
+    // A pack without the chat window: no talk screen, the banner as before.
+    w.g.Put<std::uint32_t>(kManager + ui::addr::kUiCount, 2);
+    w.g.Put<std::uint64_t>(kScreens + 8, kBanner);
+    CHECK(ui::TalkScreen(w.g) == 0);
+    CHECK(ui::BannerScreen(w.g) == kBanner);
 }
 
 TEST_CASE("native ui: a chat line on the game's banner, as f_83419b10 puts one up, in the speaker's colour") {
