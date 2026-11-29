@@ -248,9 +248,12 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
 **Off again (puppets-missing-0121, 0.12.1 rc1).** With the pack built as below, the game dropped every young puppet's
 create request (`dropped (state 4)` every 5 s, no young Link puppet at all: both rc1 games, the rc1 smoke, and row 317's
 own run 0f93b38b; packs without `--puppet-body --puppet-liftable` made it every time). Which of the young copy's new
-pieces the game refuses (Ruto's LiftableRef, the Lift attention sender, the carry AS root, the AnimationParam with Ruto's
-retargeted animations, or the body's Npc_Default matter) is not known yet: the kit's pack command makes none of them
-until a game run shows the young copy made with them (`took actor` for `CoopPuppet_Child*`). Before that, as ab35d44d3
+pieces the game refuses is not proven in a game. lift-create-0121: two of them have no example among the game's actors:
+the carry AS root (Eaten's clips naming Ruto's clip) and the AnimationParam retargeting Ruto's animation project onto
+Link (all 15 of the game's IsRetarget resources are the same kind of body). LiftableRef, the Lift attention sender
+and a body are as on the game's 142 liftable actors. So the carried pose is now `--puppet-carry` (off by default) and
+the kit's pack is back to `--puppet-body=auto --puppet-liftable=auto`: liftable, a carried copy plays Link's own
+Eaten. The owner's rc play is the check (`took actor` for `CoopPuppet_Child*`, no `dropped (state 4)`). As ab35d44d3
 had it: **Row 317 (0.12.1): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:
 a game file without Ruto's pieces makes the pack without lifting, a note, never a failed pack), and the hook's

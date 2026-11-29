@@ -3398,13 +3398,13 @@ function Get-KitDownloadFailText([string]$File, [string]$Why, [string]$TestUrl, 
 # archives), larger than the game's, with their sizes in the pack's size table; merge_tables.py (every start) takes
 # them out of play when the size table the game reads cannot hold them (another mod's table wins), as that crashed the
 # game at boot in 0.11.5's test (the old pack left in mods\contents as coop-puppet.old-b26; its table won).
-# No --puppet-body / --puppet-liftable (row 317's lift, off again since 0.12.1 rc1, puppets-missing-0121): with them the
-# game dropped every young Link puppet's create request (state 4), so in rc1 nobody saw the other player's Link (both
-# rc1 games, the rc1 smoke and row 317's own run 0f93b38b: 0 young puppets made; packs without them: made). They come
-# back only with an in-game proof that the young copy is still made. Test-KitPuppetPackStale remakes a pack made with
-# lifting (Get-PuppetPackHint). Linux: build.sh's pack line has the same flags.
+# --puppet-body=auto --puppet-liftable=auto (row 317): lifting a young player, on by default; the lift needs the copy's
+# body (docs/native-puppets.md phase 3); each 'auto' makes the pack without that piece (a note), never a failed pack.
+# Without --puppet-carry (lift-create-0121): in 0.12.1 rc1 the carried pose (an AS root of the copy's own, Ruto's
+# animations retargeted onto Link) came with every young copy and the game dropped each one's create (state 4): nobody
+# saw the other player. A carried copy now plays Link's own Eaten. Linux: build.sh's pack line has the same flags.
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod) {
-    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab')
+    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto')
 }
 
 # Row 235: the no-Python start. The puppet pack's menu files (coop_puppet.json "title_menu" and "pause_menu": larger copies

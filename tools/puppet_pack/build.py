@@ -2329,7 +2329,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           tunics=(), test_tunic=None, stand_in_effects=False, basic_xlink=False, title_rows=False, pause_tab=False,
           look_slots=look_items.SLOTS, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, skin_effects=False, body=False, liftable=False,
-          pvp=False, characters=None, charsel_native=False, cloth=True, effects=True):
+          pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False):
     """`cloth`: each puppet has a cloth Physics of its own (add_cloth, row 313; `--no-cloth`: the pack before).
     `characters`: find_characters()'s answer, for a puppet per character of the Character Select mod
     (character_actor; each with its quiet copy, as the colours). `tunics`: the tunic colours to make puppets of (puppet_pack.tunic.COLORS; each is a model,
@@ -2406,7 +2406,16 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 lift_grab_chain = chain_paths(ruto, LIFT_CLIENT_SRC)
     if lift_param is None:
         lift_grab = None
-    if lift_param is not None:
+    # lift-create-0121: Ruto's carried pose only with `carry` (`--puppet-carry`, off by default). In 0.12.1 rc1 the game
+    # dropped every young copy's create (state 4) with the lift pieces on. Of them, two have no example in the game's
+    # own actors: the AS root of its own whose Eaten clips name a clip of another model, and the AnimationParam that
+    # retargets Ruto's animation project onto Link (each of the game's 15 IsRetarget resources is the same kind of
+    # body: adult Epona onto the foal, Goron onto Goron, ...). The LiftableRef, the Lift attention sender and the
+    # body are as on the game's 142 liftable actors (a PhysicsRef, no AI needed: Obj_Rupee_*, Obj_Heart_Piece). So
+    # the young copy is liftable without them and a carried copy plays Link's own Eaten (the fallback below).
+    if lift_param is not None and not carry:
+        log("note: --puppet-liftable: no carry pose (--puppet-carry off): a carried copy plays Link's own Eaten")
+    if lift_param is not None and carry:
         # Ruto's carried pose on the young copies (asb_carry): the player's AS root with the carry clips, or the
         # game's own Eaten when it cannot be made (the fallback, logged).
         carry_src = f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb"
@@ -3040,6 +3049,10 @@ def main(argv=None):
                          "LiftableRef, so Link can lift and carry it as Ruto; adult puppets never. "
                          "'--puppet-liftable auto' (the kit's pack, row 317): the same, or no lifting (a note) when "
                          "the romfs lacks Ruto's pieces; off by default")
+    ap.add_argument("--puppet-carry", action="store_true",
+                    help="with --puppet-liftable: the young puppets' carried pose is Ruto's (asb_carry: an AS root of "
+                         "their own and Ruto's animations retargeted onto Link). Off by default (lift-create-0121: "
+                         "suspected of the young copy's dropped create in 0.12.1 rc1); off: Link's own Eaten")
     ap.add_argument("--puppet-pvp", action="store_true",
                     help="native puppets phase 4 test (docs/native-puppets.md section 5): every puppet gets a _Pvp "
                          "copy (a body with Link's Tgt sensor, his SensorHit/Life/Reaction/Target params, a LockOn "
@@ -3159,7 +3172,7 @@ def _main_build(a, romfs, hud_reader=None):
               skin_effects=a.skin_effects,
               game_has=(lambda path: _reader_has(hud_reader, path)) if hud_reader is not None else None,
               game_read=hud_reader.read if hud_reader is not None else None,
-              body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp,
+              body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp, carry=a.puppet_carry,
               characters=None if a.no_characters else find_characters(mod_dir),
               charsel_native=charsel_native_wanted(mod_dir))
     except BuildError as e:
