@@ -74,7 +74,6 @@ struct Game {
     bool bottled_fairy = false;
     bool give_up = false;  // row 330: A held (downed)
     bool game_over = false;       // row 350: the game's Game Over saved (one frame: Step clears it)
-    bool game_over_known = true;  // Hookshot's save wraps (false: the emulator)
     // Teammate::here as the glue's ShownHere gives it outside a dungeon (in
     // the game, our place, a position); false: the test sets it itself.
     bool auto_here = true;
@@ -104,7 +103,6 @@ struct Game {
         in.bottled_fairy = bottled_fairy;
         in.give_up = give_up;
         in.game_over = std::exchange(game_over, false);
-        in.game_over_known = game_over_known;
         Output out = machine.Frame(in);
         if (out.move_beside != 0) {
             ++beside_asks;
@@ -1353,23 +1351,44 @@ TEST_CASE("dbno row 350: no life read past kDyingUs after a 0 counts only as a r
     CHECK(g.Saw(Event::died));
 }
 
-TEST_CASE("dbno row 350: a game with no Game Over sign (the emulator): a Link gone kGoneUs after a 0 is out") {
+TEST_CASE("dbno row 350: the bottle fairy's revive (no life shorter than kGoneDeadUs) is never out") {
+    static_assert(CoopDbno::kGoneDeadUs > 6'030'000);  // the measured revive: life 0 to full in 6.03 s
     Game g;
-    g.game_over_known = false;
+    g.team = {Mate(2, {5, 0, 0}, State::spectating)};  // the last one standing: the guard is off
     g.life = 0;
     g.Step();
-    g.life.reset();
-    CHECK(g.Run(CoopDbno::kGoneUs - kS).state == State::up);
+    g.life.reset();  // the fairy's revive event: no life to read
+    CHECK(g.Run(CoopDbno::kGoneDeadUs - kS).state == State::up);
+    g.life = 32;  // revived
+    CHECK(g.Run(CoopDbno::kGoneDeadUs + kS).state == State::up);
+    CHECK_FALSE(g.Saw(Event::died));
+    CHECK(g.sent.empty());
+}
+
+TEST_CASE("dbno row 350: a Link gone past kGoneDeadUs after a 0, no Game Over save: out (every game)") {
+    Game g;
+    g.team = {Mate(2, {5, 0, 0}, State::spectating)};
+    g.life = 0;
+    g.Step();
+    g.life.reset();  // the Game Over screen, never pressed (or a Game Over with no save call)
+    CHECK(g.Run(CoopDbno::kGoneDeadUs - kS).state == State::up);
+    CHECK_FALSE(g.Saw(Event::died));
     g.Run(2 * kS);
     CHECK(g.machine.Now() == State::out);
     CHECK(g.Saw(Event::died));
-    // With the sign known, the same wait is not a death.
-    Game h;
-    h.life = 0;
-    h.Step();
-    h.life.reset();
-    CHECK(h.Run(CoopDbno::kGoneUs + kS).state == State::up);
-    CHECK_FALSE(h.Saw(Event::died));
+    CHECK(g.sent.back().state == State::out);  // the others wipe without his button press
+}
+
+TEST_CASE("dbno row 350: the Game Over save after a 0 is out at once, before kGoneDeadUs") {
+    Game g;
+    g.team = {Mate(2, {5, 0, 0}, State::spectating)};
+    g.life = 0;
+    g.Step();
+    g.life.reset();
+    CHECK(g.Run(kS).state == State::up);
+    g.game_over = true;  // Try Again / Quit Game saved the last state (patch 0024)
+    CHECK(g.Step().state == State::out);
+    CHECK(g.Saw(Event::died));
 }
 
 TEST_CASE("dbno row 350: a Game Over with no 0 read first (up, alive) is not ours to call") {

@@ -403,7 +403,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Row 350: the game's own Game Over is the sign of a real death (a gap in the life is not).
     const std::uint64_t game_overs = CoopSave::GameOverSaves();
     in.game_over = game_overs != std::exchange(g.game_overs, game_overs);
-    in.game_over_known = CoopSave::NativeSaveLoads();
     const Output out = g.machine.Frame(in);
     g.own_number.store(self, std::memory_order_relaxed);
     g.own_state.store(static_cast<std::uint8_t>(g.machine.Now()), std::memory_order_relaxed);
