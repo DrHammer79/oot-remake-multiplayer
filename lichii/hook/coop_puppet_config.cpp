@@ -358,6 +358,16 @@ std::string CharacterListText() {
 }
 
 // A manifest of a pack built with --puppet-pvp (native puppets phase 4).
+// Row 11 G2: a pack whose manifest lists both CoopNative_<Age> copies (tools/puppet_pack/native_copy.py).
+bool PackNativeCopies() {
+    for (const auto& text : PackManifests()) {
+        if (CoopNativePlayer::PackNativeCopies(text)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool PackPvp() {
     for (const auto& text : PackManifests()) {
         if (CoopPvpNative::PackHasPvp(text)) {
@@ -412,6 +422,13 @@ void Configure(bool perceived_safe) {
                             " puppets for the Character Select mod's characters: a player who picked one is shown "
                             "as that character");
         }
+    }
+    // Row 11 G2: a remote copy is only ever the pack's CoopNative_<Age> (off this game's world), never the plain
+    // Player_<Age>: a pack made before them keeps every copy on the puppet.
+    if (settings.native_player && !PackNativeCopies()) {
+        settings.native_player = false;
+        lines.push_back("coop: native player: the puppet pack has no CoopNative copies (made before row 11 G2): "
+                        "every copy stays the puppet");
     }
     if (settings.actor.empty()) {  // (row 11: also with the real Player on: it is per player, the rest plain)
         settings.quiet_scenes = PackQuiet();
