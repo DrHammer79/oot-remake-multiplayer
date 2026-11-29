@@ -132,7 +132,12 @@ struct Piece {
     int cells = 1;
     bool space = false;
     bool stops = false;
+    bool ends = false;   // a sentence's end (. ! ? and the Chinese ones): HelpPages' page break of choice
 };
+
+bool Ends(std::uint32_t cp) {
+    return cp == '.' || cp == '!' || cp == '?' || cp == 0x3002 || cp == 0xFF01 || cp == 0xFF1F;
+}
 
 
 bool Stops(std::uint32_t cp) {
@@ -185,6 +190,7 @@ std::vector<Piece> Pieces(const std::string& text) {
         p.cells = CoopTextFit::Half(cp);   // (half-letters: the native list's own measure, coop_text_fit.h)
         p.space = cp == ' ';
         p.stops = Stops(cp);
+        p.ends = Ends(cp);
         out.push_back(std::move(p));
         i += n;
     }
@@ -285,13 +291,19 @@ std::vector<std::string> HelpPages(const std::string& text) {
             continue;
         }
         std::string cur;
-        std::size_t took = 0, brk = 0;
+        std::size_t took = 0, brk = 0, end = 0;
         for (std::size_t k = i; k < pieces.size(); ++k) {
             if (!FitsHelp(cur + pieces[k].bytes)) break;
             cur += pieces[k].bytes;
             ++took;
             if (pieces[k].space || pieces[k].stops || pieces[k].bytes == "\n") brk = took;
+            // (a sentence's end: a stop with a space, a line end or nothing after it, or a Chinese one; "1.1.1" is none)
+            const bool next_breaks = k + 1 >= pieces.size() || pieces[k + 1].space || pieces[k + 1].bytes == "\n";
+            if ((pieces[k].ends && (next_breaks || pieces[k].bytes.size() > 1)) || pieces[k].bytes == "\n") end = took;
         }
+        // tabs-card-0121 (rc4: the Mods list's help read "... A new seed needs a restart of the"): a page ends where a
+        // sentence does when one ends in its second half, else where a word does; the list shows the first page alone.
+        if (i + took < pieces.size() && end > 0 && end * 2 >= took) brk = end;
         if (i + took < pieces.size() && brk > 0 && brk * 2 >= took) {   // (a page ends where a sentence or word does)
             cur.clear();
             for (std::size_t k = 0; k < brk; ++k) cur += pieces[i + k].bytes;
