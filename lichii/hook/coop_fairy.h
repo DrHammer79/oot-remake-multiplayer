@@ -83,7 +83,18 @@ struct Settings {
     float call_bob = 0.14f;
     float call_bob_hz = 2.2f;
     std::uint64_t call_ms = 5000;
+    // Row 316: the puppet pack's copies of `actor` (look_items Dm_Npc_Navi, `<actor>_Look<k>`: textures of their
+    // own). Your own Navi's colours are painted on the game's Navi textures, which the game's Dm_Npc_Navi shares, so
+    // with copies every fairy wears one (FairyActorFor): her player's painted copy (copy_of: CoopLookShare::CopyOf),
+    // else the neutral copy (the game's colours). look_copies 0 (an older pack, LICHII_COOP_LOOK_ITEMS=0, the
+    // emulator's pack without them): `actor` as it is.
+    std::size_t look_copies = 0;
+    std::size_t look_neutral = 0;   // (LookItems::neutral; 0 none)
+    std::function<std::optional<std::size_t>(std::uint8_t number)> copy_of;
 };
+
+// Row 316: the actor player `number`'s fairy is made as (Settings::look_copies), given their worn copy `copy`.
+std::string FairyActorFor(const Settings& settings, std::optional<std::size_t> copy);
 
 // The svc cave's order for the fairy director (puppets first, CoopSpawn 10).
 inline constexpr int kCallerOrder = CoopCallerOrders::kFairy;

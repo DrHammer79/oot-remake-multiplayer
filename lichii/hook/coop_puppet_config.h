@@ -46,6 +46,9 @@ void Configure(bool perceived_safe = true);
 bool HasPack();
 // Every coop_puppet.json's text (HasPack's files; read from disk on each call).
 std::vector<std::string> PackManifestTexts();
+// Row 316: the pack's item copies as the puppets have them (PlannerSettings::look_items; none with
+// LICHII_COOP_LOOK_ITEMS=0 or off), for the fairies' Dm_Npc_Navi copies (coop_fairy.cpp).
+CoopPuppet::LookItems LookItems();
 std::map<std::uint16_t, std::uint16_t> CharacterFiles();
 // Rows 239/240/241: CharacterFiles() with a pack; without one, an empty map when Character Select has no NPC model
 // file at all (its UI-only part), nothing when it has some (unknown: picks are kept). coop_puppet_config.cpp.

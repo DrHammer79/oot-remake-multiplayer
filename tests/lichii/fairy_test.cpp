@@ -60,6 +60,29 @@ TEST_CASE("fairy: hovers at the offset beside its puppet, as the fairy actor") {
     CHECK(t.position[2] == doctest::Approx(5 + off[2]));
 }
 
+TEST_CASE("fairy: row 316, each fairy wears her player's copy, else the neutral one, never the game's with copies") {
+    Settings plain = Still();
+    CHECK(CoopFairy::FairyActorFor(plain, 3) == "Dm_Npc_Navi");   // a pack without copies: the game's actor
+    CHECK(CoopFairy::FairyActorFor(plain, std::nullopt) == "Dm_Npc_Navi");
+    Settings s = Still();
+    s.look_copies = 8;
+    s.look_neutral = 9;
+    CHECK(CoopFairy::FairyActorFor(s, 3) == "Dm_Npc_Navi_Look3");
+    CHECK(CoopFairy::FairyActorFor(s, std::nullopt) == "Dm_Npc_Navi_Look9");   // not painted yet / no slot
+    CHECK(CoopFairy::FairyActorFor(s, 0) == "Dm_Npc_Navi_Look9");
+    CHECK(CoopFairy::FairyActorFor(s, 9) == "Dm_Npc_Navi_Look9");   // never a copy number past the slots'
+    s.look_neutral = 0;   // a pack made before the neutral copy
+    CHECK(CoopFairy::FairyActorFor(s, std::nullopt) == "Dm_Npc_Navi");
+    s.look_neutral = 9;
+    s.copy_of = [](std::uint8_t number) -> std::optional<std::size_t> {
+        return number == 2 ? std::optional<std::size_t>(4) : std::nullopt;
+    };
+    Follower f(s);
+    CHECK(f.Follow(Puppets(2, {0, 0, 0}), 0).targets.at(0).actor == "Dm_Npc_Navi_Look4");
+    Follower g(s);
+    CHECK(g.Follow(Puppets(1, {0, 0, 0}), 0).targets.at(0).actor == "Dm_Npc_Navi_Look9");
+}
+
 TEST_CASE("fairy: the offset turns with the puppet") {
     Follower f(Still());
     // Half a turn about y: x and z flip.
