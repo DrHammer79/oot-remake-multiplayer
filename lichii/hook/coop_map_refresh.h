@@ -40,11 +40,12 @@ inline constexpr std::uint64_t kDelayMs = 300;
 // so a refresh asked again and again is the map blinking with that sound in a loop. Every ask (a value received from
 // another player, the flag watcher's or the solo keeper's put-back) comes through here, so the bound is here: in one
 // in-play window (from Link in play to the next room or scene load, the title or a reload, where the game reads its
-// copy in again by itself) the same item and value is asked once, two asks are at least kMinGapMs apart, and at most
-// kMaxPerWindow are asked. A game and co-op lowering and raising a value back and forth (a save whose flags disagree,
+// copy in again by itself) the same item and value is asked once, two timed asks are at least kMinGapMs apart (a
+// put-back's WantNow is never held: row 140), and at most kMaxPerWindow are asked. A game and co-op lowering and raising a value back and forth (a save whose flags disagree,
 // 3 games trading floors) blinks at most kMaxPerWindow times, then waits for the game's own next refresh.
 inline constexpr std::uint64_t kMinGapMs = 250;   // (under kDelayMs: a put-back's follow-up ask stays on time)
 inline constexpr int kMaxPerWindow = 6;
+inline constexpr std::uint64_t kLoadMs = 500;
 
 // When to ask the refresh: once, kDelayMs after the last write, and only while Link is in play.
 class Refresher {
@@ -61,7 +62,9 @@ public:
     void WantNow(std::uint64_t now_ms);
     // The hook's frame, in a session and alone: Link is in play (a scene loaded, the first Link there). Not at the
     // title, a load or a reload: the refresh waits.
-    void SetInPlay(bool in_play);
+    // Rows 363 / 360: a new window (the asks counted again) only after `kLoadMs` off play, a real load; a frame or
+    // two with no Link reading is the same window. `now_ms` 0: time unknown, any gap is a load.
+    void SetInPlay(bool in_play, std::uint64_t now_ms = 0);
     // The Hookshot frame: true once when the refresh is to be asked now.
     bool Due(std::uint64_t now_ms);
     // True once per window, when the first ask past kMaxPerWindow was held back (for the log).
@@ -77,6 +80,7 @@ private:
     std::uint64_t last_ask_ms_ = 0;                // 0: none yet
     std::map<std::uint32_t, std::uint32_t> given_; // received item -> value asked for in this window
     bool capped_ = false, capped_said_ = false;
+    std::uint64_t off_ms_ = 0;                     // when play last stopped (SetInPlay)
 };
 
 Refresher& TheRefresher();

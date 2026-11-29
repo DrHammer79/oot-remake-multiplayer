@@ -72,16 +72,28 @@ TEST_CASE("map refresh: a put-back loop asks at most kMaxPerWindow times in a wi
     CHECK(r.WindowAsks() == 1);
 }
 
-TEST_CASE("map refresh: asks at least kMinGapMs apart") {
+TEST_CASE("map refresh: a timed ask is held kMinGapMs after the last, never pulled earlier") {
     CoopMapRefresh::Refresher r;
     r.SetInPlay(true);
     r.WantNow(100);
     CHECK(r.Due(100));
-    r.WantNow(110);
-    CHECK_FALSE(r.Due(110));                                  // too soon: moved
+    r.Want(0);                                                // (another thread's earlier clock): due at 300
+    CHECK_FALSE(r.Due(300));                                  // too soon after 100: held to 350
     CHECK_FALSE(r.Due(100 + CoopMapRefresh::kMinGapMs - 1));
     CHECK(r.Due(100 + CoopMapRefresh::kMinGapMs));           // one ask, a little later
     CHECK_FALSE(r.Due(100 + CoopMapRefresh::kMinGapMs + 1));
+}
+
+TEST_CASE("map refresh: a put-back right after a timed ask is asked at once, its follow-up too (row 140)") {
+    CoopMapRefresh::Refresher r;
+    r.SetInPlay(true);
+    r.Want(1000);
+    CHECK(r.Due(1000 + kDelayMs));   // a received value, asked at 1300
+    r.WantNow(1350);                 // the keeper's put-back 50 ms later
+    CHECK(r.Due(1351));              // the same frame's setter: never held by the gap
+    CHECK_FALSE(r.Due(1352));
+    CHECK(r.Due(1350 + kDelayMs));   // its follow-up at 1650
+    CHECK_FALSE(r.Due(5000));
 }
 
 TEST_CASE("map refresh: a received item and value is asked once a window, a new value or a new window asks again") {
@@ -101,4 +113,22 @@ TEST_CASE("map refresh: a received item and value is asked once a window, a new 
     r.SetInPlay(true);
     r.Want(30000, 0xabcd, 0x1f);  // a new window
     CHECK(r.Due(30000 + kDelayMs));
+}
+
+TEST_CASE("map refresh: a short gap in Link's reading is the same window, a real load a new one") {
+    CoopMapRefresh::Refresher r;
+    r.SetInPlay(true, 1000);
+    std::uint64_t t = 1000;
+    for (int i = 0; i < CoopMapRefresh::kMaxPerWindow; ++i, t += 1000) {
+        r.WantNow(t);
+        CHECK(r.Due(t));
+    }
+    r.SetInPlay(false, t);  // a frame or two with no Link reading
+    r.SetInPlay(true, t + CoopMapRefresh::kLoadMs - 1);
+    r.WantNow(t + 600);
+    CHECK_FALSE(r.Due(t + 600));  // still capped: a loop with gaps in the reading does not blink again
+    r.SetInPlay(false, t + 1000);  // a room or scene load
+    r.SetInPlay(true, t + 1000 + CoopMapRefresh::kLoadMs);
+    r.WantNow(t + 2000);
+    CHECK(r.Due(t + 2000));
 }
