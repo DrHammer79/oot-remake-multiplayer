@@ -675,17 +675,22 @@ CoopLookTunic::Texels TunicPainted(const CoopLookTunic::Texels& green, const Tun
     return out;
 }
 
+char CopyChar(std::size_t copy) {
+    return copy >= 1 && copy <= kCopyChars.size() ? kCopyChars[copy - 1] : '\0';
+}
+
 std::string SlotName(const std::string& name, std::size_t slot) {
-    if (slot < 1 || slot > 9 || name.size() < 4 || name.find_first_of("/\\:") != std::string::npos ||
+    const char k = CopyChar(slot);
+    if (k == '\0' || name.size() < 4 || name.find_first_of("/\\:") != std::string::npos ||
         name.find("..") != std::string::npos) {
         return {};
     }
     if (name.compare(0, 3, "Mt_") == 0) {
-        return "C" + std::to_string(slot) + "_" + name.substr(3);
+        return std::string{'C', k, '_'} + name.substr(3);
     }
     // Row 316: Navi's own textures (Npc_Navi_...): Npc_ -> C<k>n_, as long (look_items.tex_name).
     if (name.compare(0, 4, "Npc_") == 0) {
-        return "C" + std::to_string(slot) + "n_" + name.substr(4);
+        return std::string{'C', k, 'n', '_'} + name.substr(4);
     }
     return {};
 }

@@ -116,9 +116,11 @@ std::vector<std::int8_t> RegionRules(const Region& region, const std::string& na
 // Longshot's texture overrides as your own gear is (nothing of the game is
 // written; the game loads and draws the copies itself).
 //
-// A gear texture's name in copy `copy` (1 to 9); "" for a name that is not
+// A gear texture's name in copy `copy` (1 to 16: the pool's 15 and the neutral one); "" for a name that is not
 // a gear texture's ("Mt_..." is: "C<k>_..."; row 316: Navi's "Npc_..." is: "C<k>n_...", as long), or that could
-// name another folder.
+// name another folder. <k> is one character, so nothing in a model file moves: kCopyChars (look_items.COPY_CHARS).
+inline constexpr std::string_view kCopyChars = "123456789abcdefg";
+char CopyChar(std::size_t copy);   // '\0' outside 1..16
 std::string SlotName(const std::string& name, std::size_t copy);
 // The gear textures under copy `copy`'s names, painted in `look` (the game's
 // own colours when none) and marked (Mark): what that copy's pieces are drawn

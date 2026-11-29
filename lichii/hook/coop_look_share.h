@@ -28,24 +28,30 @@ namespace CoopLookShare {
 using Parts = std::vector<coop::protocol::LookPart>;
 
 // Puppets in their own gear colours (docs/puppet.md, "Gear colours on the
-// puppets"): the puppet pack has kSlots slots of copies of every coloured
-// item, two copies a slot (copy 2 * slot - 1 and 2 * slot), each with texture
-// files of its own. Every player whose look arrives gets a slot, the lowest
-// free one, gear colours or not (a look with none paints the copy in the
-// game's own colours): a puppet in the game's own sword shares that model's
-// blade switch with our own Link's and hid its blade whenever ours was put
-// away (held-sword). With all taken, the game's own items. Kept while the
-// player stays; freed on leaving.
+// puppets"): the puppet pack has a pool of copies of every coloured item (its
+// manifest's "copies", kMaxCopies at most: one per other player of a full
+// game), each with texture files of its own, and one more, the neutral copy.
+// Every player whose look arrives gets a copy of the pool, the lowest free one,
+// gear colours or not (a look with none paints the copy in the game's own
+// colours): a puppet in the game's own sword shares that model's blade switch
+// with our own Link's and hid its blade whenever ours was put away
+// (held-sword). With all taken (an older pack's smaller pool), the neutral copy
+// until one is freed. Kept while the player stays; freed on leaving.
 //
-// The module paints the slot's copy that is not worn (it writes that copy's
-// texture files in the player's look: a Job), says it is Done, and only then
-// does the puppet wear it (CopyOf): the game loads the new files through its
-// own file system when it makes the copy's pieces.
-inline constexpr std::size_t kSlots = 4;
-inline constexpr std::size_t kCopiesPerSlot = 2;
-// After a copy is painted, the slot's other copy is not painted again for this
-// long: the puppet has time to move off it (the equip call makes new pieces,
-// the game lets the old ones and their textures go).
+// The module paints a copy (it writes that copy's texture files in the
+// player's look: a Job), says it is Done, and only then does the puppet wear
+// it (CopyOf): the game loads the new files through its own file system when it
+// makes the copy's pieces. A player's first look is painted into the copy they
+// were given. A new look is painted into a second, free copy while the puppet
+// keeps wearing its painted one; when that is Done the puppet moves to it and
+// the old copy is freed (double buffered: never the game's colours in a small
+// game). Only when every copy of the pool is worn (as many players as copies)
+// does a new look go through the neutral copy: the puppet wears the neutral
+// copy, its own is repainted after kCopyDwellMs and worn again.
+inline constexpr std::size_t kMaxCopies = coop::protocol::kMaxPlayers - 1;
+// After a copy is worn last, it is not painted again for this long: the puppet
+// has time to move off it (the equip call makes new pieces, the game lets the
+// old ones and their textures go).
 inline constexpr std::uint64_t kCopyDwellMs = 5000;
 // True when the look colours a part other than the tunic (part 0).
 bool HasGear(const Parts& parts);
@@ -94,32 +100,31 @@ public:
     std::optional<coop::protocol::PlayerLook> TakeSend();
     // What player `number` wears: nothing heard yet.
     std::optional<Parts> Of(std::uint8_t number) const;
-    // Player `number`'s gear slot, 1 to kSlots: nothing when slots are off,
-    // their look has no gear or every slot is taken.
-    std::optional<std::size_t> SlotOf(std::uint8_t number) const;
-    // A copy to paint: the player in `slot` wears a look its ready copy is not
-    // painted in (or none is ready). `copy` is the slot's other copy: never
-    // the one painted last, which a puppet may still wear (kept when the slot
-    // is freed or a session starts again), and none within kCopyDwellMs of the
-    // last paint. `now_ms`: any steady clock, the same as Done's.
+    // A copy to paint: `player` wears a look no copy of theirs is painted in.
+    // `copy`: the copy they were given (their first look), or a second, free
+    // one (a new look; the neutral copy meanwhile when none is free). None
+    // within kCopyDwellMs of the last time a puppet wore it. `now_ms`: any
+    // steady clock, the same as Done's.
     struct Job {
-        std::size_t slot = 0;
         std::size_t copy = 0;
         std::uint8_t player = 0;
         Parts parts;
         bool operator==(const Job&) const = default;
     };
-    std::vector<Job> Jobs(std::uint64_t now_ms) const;
-    // The job's files are written: its copy is the slot's ready one, if the
-    // slot is still that player's.
+    std::vector<Job> Jobs(std::uint64_t now_ms);
     void Done(const Job& job, std::uint64_t now_ms);
-    // The copy player `number`'s puppet wears (1 to kSlots * kCopiesPerSlot):
-    // from the moment the slot is theirs (row 198: before its first paint, the
-    // copy that paint is for); nothing only without a slot.
+    // The copy player `number`'s puppet wears (1 to the pool's size): from the
+    // moment it is theirs (row 198: before its first paint, the copy that paint
+    // is for); nothing without one (no pool, all taken, or the moment a new look
+    // goes through the neutral copy): the puppet wears the neutral copy.
     std::optional<std::size_t> CopyOf(std::uint8_t number) const;
-    // Slots are given only where the puppets' copies are painted (Hookshot's
-    // module): off, every slot is freed.
-    void EnableSlots(bool on);
+    // The copies player `number` holds (the worn one, then one being painted).
+    std::vector<std::size_t> CopiesOf(std::uint8_t number) const;
+    // Copies are given only where the puppets' copies are painted (Hookshot's
+    // module), `copies` of them (the pack's, kMaxCopies at most); 0: off, every
+    // copy is freed.
+    void EnableCopies(std::size_t copies);
+    std::size_t Copies() const { return pool_; }
 
 private:
     void Assign(std::uint8_t number);
@@ -133,16 +138,27 @@ private:
     std::map<std::uint8_t, std::uint16_t> their_character_;
     std::uint32_t custom_ = 0;
     std::map<std::uint8_t, std::uint32_t> their_custom_;
-    bool slots_on_ = false;
-    std::array<std::uint8_t, kSlots> slots_{};   // the player in each slot, 0 for none
-    struct Ready {
-        std::size_t copy = 0;       // the copy painted last (0: none); kept for a new player in the slot
-        std::uint8_t player = 0;    // who it is painted for (0: nobody now)
+    std::size_t pool_ = 0;   // copies in the pool (0: off)
+    static constexpr std::uint64_t kUnknown = ~std::uint64_t{0};   // freed with no clock: Jobs' now
+    struct Copy {
+        std::uint8_t owner = 0;     // the player holding it (worn or being painted), 0 for none
+        std::uint8_t player = 0;    // who it is painted for (0: nobody, or never painted)
         Parts parts;
-        std::uint64_t at_ms = 0;    // when
+        bool worn = false;          // a puppet may wear it: freed, it waits kCopyDwellMs before a paint
+        std::uint64_t paint_ms = 0; // not painted or given before (kUnknown: freed, its dwell from the next Jobs)
     };
-    void Forget(std::size_t i);
-    std::array<Ready, kSlots> ready_{};
+    struct Hold {
+        std::size_t worn = 0;       // the copy the puppet wears (0: the neutral copy)
+        std::size_t next = 0;       // the copy being painted for a new look (0: none)
+    };
+    std::array<Copy, kMaxCopies> copies_{};
+    std::array<Hold, coop::protocol::kMaxPlayers + 1> holds_{};   // by player number
+    std::size_t FreeCopy(std::uint64_t now_ms) const;   // a free copy out of its dwell, the lowest (0: none)
+    std::size_t AnyFree() const;    // the lowest copy no player holds, in its dwell or not (0: none)
+    void Release(std::size_t copy);   // no player holds it now
+    void Wear(std::uint8_t number, std::size_t copy);
+    void Fill();                    // give freed copies to players waiting on the neutral one
+    std::uint64_t now_ms_ = 0;      // the last Jobs/Done clock (OnEvent has none)
 };
 
 // Which pick goes out (coop_hook reads the mod's saved Int twice a second): the character this game shows for its
@@ -167,10 +183,9 @@ std::uint32_t CustomOf(std::uint8_t number);
 void OnEvent(const coop::net::Event& event, coop::net::Client& client);
 void Frame(coop::host::Session* session);
 std::optional<Parts> Of(std::uint8_t number);
-std::optional<std::size_t> SlotOf(std::uint8_t number);
 std::vector<Share::Job> Jobs(std::uint64_t now_ms);
 void Done(const Share::Job& job, std::uint64_t now_ms);
 std::optional<std::size_t> CopyOf(std::uint8_t number);
-void EnableSlots(bool on);
+void EnableCopies(std::size_t copies);
 
 }  // namespace CoopLookShare

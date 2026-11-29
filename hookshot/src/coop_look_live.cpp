@@ -36,6 +36,7 @@
 #include "coop_look_tunic.h"
 #include "coop_pause_files.h"
 #include "coop_puppet.h"
+#include "coop_puppet_config.h"
 #include "coop_runtime.h"
 #include "coop_settings.h"
 #include "coop_title.h"
@@ -234,7 +235,8 @@ std::optional<CoopLookTunic::Texels> GearTexels() {
     return base ? CoopLookTunic::Parse(*base) : std::nullopt;
 }
 
-constexpr std::size_t kCopies = CoopLookShare::kSlots * CoopLookShare::kCopiesPerSlot;
+// The pack's pool of copies (its manifest's look_items "copies", CoopLookShare::kMaxCopies at most; 0: off).
+std::atomic<std::size_t> g_pool{0};
 
 // The copies' wardrobe's file: every copy's textures, in the game's own
 // colours (the base) or as painted for a name the worker gave it.
@@ -245,7 +247,7 @@ std::optional<std::vector<std::uint8_t>> CopiesFile(const std::string& name) {
         if (!gear) {
             return std::nullopt;
         }
-        for (std::size_t k = 1; k <= kCopies; ++k) {
+        for (std::size_t k = 1; k <= g_pool.load(); ++k) {
             auto t = CoopLookParts::CopyTexels(*gear, k, std::nullopt);
             all.insert(all.end(), std::make_move_iterator(t.begin()), std::make_move_iterator(t.end()));
         }
@@ -273,16 +275,17 @@ bool PaintPuppetCopy(std::size_t copy, const CoopLook::Look& look) {
     if (!gear && !(gear = GearTexels())) {
         return false;
     }
-    if (copy < 1 || copy > kCopies) {
+    const std::size_t pool = g_pool.load();
+    if (copy < 1 || copy > pool) {
         return false;
     }
     std::string name;
     {
         std::lock_guard lock(g_copies_mutex);
-        if (g_copies.size() != kCopies) {
+        if (g_copies.size() != pool) {
             g_copies.clear();
-            g_copy_looks.assign(kCopies, std::nullopt);
-            for (std::size_t k = 1; k <= kCopies; ++k) {
+            g_copy_looks.assign(pool, std::nullopt);
+            for (std::size_t k = 1; k <= pool; ++k) {
                 g_copies.push_back(std::make_shared<const CoopLookTunic::Texels>(
                     CoopLookParts::CopyTexels(*gear, k, std::nullopt)));
             }
@@ -917,9 +920,13 @@ void StartModule() {
         LOG_INFO(Core, "coop: look: the puppet pack has no coop_look/cap.bin: the Cap trim changes nothing (make "
                        "the puppet pack again)");
     }
-    CoopLookShare::EnableSlots(slots);
+    // The pool is the pack's own (an older pack: its 8 copies, 4 slots of 2 before 0.13.0).
+    const std::size_t pool = slots ? std::min(CoopPuppetConfig::LookItems().copies, CoopLookShare::kMaxCopies) : 0;
+    g_pool = pool;
+    CoopLookShare::EnableCopies(pool);
     LOG_INFO(Core, "coop: look: other players' gear colours on their puppets {}",
-             slots       ? "on (pack copies, drawn by Longshot's texture overrides)"
+             pool > 0    ? "on (pack copies, drawn by Longshot's texture overrides)"
+             : slots     ? "off (the puppet pack has no item copies; make it again)"
              : gear_file ? "off (this Longshot has no texture overrides, patch 0020)"
                          : "off (the puppet pack has no coop_look/gear.bin; make it again)");
     // The game started in green's files (the kit puts them in: the colour is
@@ -998,7 +1005,8 @@ void StopModule() {
         g_tunic_cap.reset();
     }
     CoopLookParts::UseCap(nullptr);   // (the gear's too: the next start reads cap.bin again)
-    CoopLookShare::EnableSlots(false);
+    CoopLookShare::EnableCopies(0);
+    g_pool = 0;
     g_number = 0;
     g_textures.reset();
 }
