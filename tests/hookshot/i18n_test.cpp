@@ -1312,3 +1312,13 @@ TEST_CASE("coop i18n (help pages): the title's hint line shows every help in par
     CHECK(next.hint.rfind(CoopListPages::Line(0, first.pages, true) + "   ", 0) == 0);
     CHECK(CoopTitleNative::LookFor(v, 0).hint == first.hint);   // (no pager: the first part)
 }
+
+TEST_CASE("coop i18n (row 339b, 2b): the copy's confirm and the Let in title have their Chinese") {
+    for (const char* code : {"zh-Hans", "zh-Hant"}) {
+        const CoopI18n::Lang* zh = ByCode(code);
+        CHECK(CoopI18n::Tr(zh, CoopPauseTab::kCopiedHelp) != std::string(CoopPauseTab::kCopiedHelp));
+        CoopPauseTab::SessionView v;
+        v.asking = {"Saria"};
+        CHECK(CoopI18n::Tr(zh, CoopPauseTab::LetInTitle(CoopPauseTab::View::kLetIn, v)) == "放行 Saria");
+    }
+}

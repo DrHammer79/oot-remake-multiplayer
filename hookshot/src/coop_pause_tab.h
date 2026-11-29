@@ -1042,9 +1042,20 @@ struct HelpAt {
     bool game = false;                     // ... the line picked is a game of the browser's
     bool typing = false;                   // the typing keys are on the list
     std::string menu;                      // co-op's menu's or the Mods tab's help for their row picked (the list's)
+    bool copied = false;                   // the page's last copy put its text on the clipboard (NoteSaysCopied)
 };
 // The English help the - page shows there, "" none (the help hidden).
 std::string MinusHelp(const HelpAt& at, const Session& s);
+// Row 339b (2b): a copy row's help says it worked while the row shows what the copy did (CoopPause::PageNote, 4 s):
+// the Host and Session views' room / code / network line rows, the confirm in the caption the title's Host page gives
+// (coop_title_menu.cpp, the same line both Chinese tables have). A failed copy ("No clipboard here") keeps the help.
+inline constexpr const char* kCopiedHelp = "It is copied: paste it into your chat with them (Ctrl+V).";
+inline bool NoteSaysCopied(const std::string& note) { return note.rfind("Copied the ", 0) == 0; }
+// Row 339b (2b): the Let in view's title names who asks, in the heading's big letters: "Let in Saria" (the "Let in {}"
+// line both Chinese tables have; the name as typed, cut to kTitleNameChars), in place of the tab's and view's words.
+// "" when nobody asks or on another view (PageTitle's words then).
+inline constexpr std::size_t kTitleNameChars = 16;
+std::string LetInTitle(View view, const SessionView& v);
 // The help as the game's own captions are (a few short lines): broken at spaces (Chinese anywhere) into lines of at most
 // `width_max` (CoopNativeUi::Width, hundredths of an em in the game's font), at most `lines` of them, the last cut with
 // "..." when the help is longer. The caption's pane (PaActorCaption_00's T_Caption_00) is 1120 wide and its words are 60

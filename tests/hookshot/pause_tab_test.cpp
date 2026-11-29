@@ -3965,3 +3965,51 @@ TEST_CASE("pause tab: the footer's A key hides when the game lays it on a shown 
     CHECK(FooterKeysClash(ours.data(), 120, 40, bad.data()));
     CHECK(kGuideCheckFrames >= 2);
 }
+
+TEST_CASE("pause tab (row 339b, 2b): a copy's confirm in the help caption, and the Let in title names who asks") {
+    Session host;
+    host.hosting = host.in_one = host.code = true;
+    HelpAt at;
+    at.view = View::kHost, at.tab = MinusPage::kLobby, at.row = 0;
+    const std::string row_help = MinusHelp(at, host);
+    CHECK(row_help == RowHelp(RowAction::kCopyCode));
+    // a copy that worked: the caption confirms it while the row says what the copy did
+    CHECK(NoteSaysCopied("Copied the room name"));
+    CHECK(NoteSaysCopied("Copied the VPN line"));
+    CHECK_FALSE(NoteSaysCopied("No clipboard here"));
+    CHECK_FALSE(NoteSaysCopied("No VPN address found"));
+    CHECK_FALSE(NoteSaysCopied(""));
+    at.copied = true;
+    CHECK(MinusHelp(at, host) == kCopiedHelp);
+    // the Session view's copy rows too (room or code, this network, VPN)
+    at.view = View::kSession;
+    for (const int r : {1, 2, 3}) {
+        at.row = r;
+        CHECK(MinusHelp(at, host) == kCopiedHelp);
+    }
+    // a row that copies nothing keeps its own help; so does the list
+    at.view = View::kHost, at.row = 1;
+    CHECK(MinusHelp(at, host) == RowHelp(RowAction::kViewLetIn));
+    at.row = kHostRowStop;
+    CHECK(MinusHelp(at, host) == RowHelp(RowAction::kConfirmLeave));
+    at.row = 0, at.list = true, at.line = RowAction::kNone;
+    CHECK(MinusHelp(at, host).empty());
+    // solo: the Host view's Start hosting row is no copy row; its help is its own (no confirm, nothing started)
+    Session idle;
+    at.list = false, at.row = 0;
+    CHECK(MinusHelp(at, idle) == RowHelp(RowAction::kHost));
+
+    SessionView v;
+    v.s = host;
+    CHECK(LetInTitle(View::kLetIn, v).empty());   // (nobody asks: the tab's and view's words)
+    v.asking = {"Saria", "Mido"};
+    CHECK(LetInTitle(View::kLetIn, v) == "Let in Saria");
+    CHECK(LetInTitle(View::kHost, v).empty());
+    CHECK(LetInTitle(View::kPlayers, v).empty());
+    v.asking = {"Ganondorf the Great King"};
+    const std::string cut = LetInTitle(View::kLetIn, v);
+    CHECK(cut.rfind("Let in Ganondorf", 0) == 0);
+    CHECK(cut.size() <= std::string("Let in ").size() + kTitleNameChars);
+    v.asking = {""};
+    CHECK(LetInTitle(View::kLetIn, v).empty());
+}
