@@ -3767,6 +3767,33 @@ TEST_CASE("pause tab: co-op's menu has the on-screen keys on the - menu's tabs t
     CHECK_FALSE(MenuKeysOn(true, none, 0, true, true));
 }
 
+TEST_CASE("pause tab: the page's title is the tab's name, and the view's in a view (row 339b)") {
+    const auto words = [](int tab, View view) {
+        const PageTitleWords t = PageTitle(tab, view);
+        return std::string(t.tab ? t.tab : "-") + "|" + (t.view ? t.view : "");
+    };
+    CHECK(words(0, View::kMain) == "Multiplayer|");
+    CHECK(words(1, View::kMain) == "Lobby|");
+    CHECK(words(2, View::kMain) == "Mods|");
+    CHECK(words(2, View::kJoin) == "Mods|");   // (the Mods tab has no views)
+    CHECK(words(0, View::kJoin) == "Multiplayer|Join");
+    CHECK(words(0, View::kHost) == "Multiplayer|Host a game");
+    CHECK(words(0, View::kLan) == "Multiplayer|Find a game");
+    CHECK(words(0, View::kLanGame) == "Multiplayer|Find a game");
+    CHECK(words(0, View::kMenu) == "Multiplayer|Co-op settings");
+    CHECK(words(1, View::kPlayers) == "Lobby|Players");
+    CHECK(words(1, View::kLetIn) == "Lobby|Players");
+    CHECK(words(0, View::kPlayerHost) == "Multiplayer|Players");
+    CHECK(words(0, View::kSession) == "Multiplayer|Session");
+    CHECK(words(0, View::kPassword) == "Multiplayer|Password");
+    CHECK(words(-1, View::kMain) == "-|");
+    CHECK(words(kMinusTabs, View::kMain) == "-|");
+    // (every view has its word: none falls through to the tab's name alone but the main view)
+    for (int v = 0; v <= static_cast<int>(View::kHost); ++v) {
+        if (static_cast<View>(v) != View::kMain) CHECK(PageTitle(0, static_cast<View>(v)).view != nullptr);
+    }
+}
+
 TEST_CASE("pause tab: the list heading's ornament shows with the heading, not on the chat page nor over the note box (row 339b)") {
     SessionView v;   // (this network: "This network" with Refresh, the heading has a value and is still a heading)
     v.lan_list = {{"Mido's game", "1/4"}};

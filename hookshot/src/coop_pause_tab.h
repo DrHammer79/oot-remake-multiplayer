@@ -891,6 +891,35 @@ std::vector<std::string> RowTexts(const SessionView& v);
 // - Lobby: 0 Find a game, 1 Host a game (or Your game), 2 Join a game (or Your game, Copy answer code).
 // - Mods: the Mods tab's own page (coop_mods_tab.h), not rows of these.
 enum class MinusPage { kMultiplayer = 0, kLobby = 1, kMods = 2 };
+// Row 339b: the page's title (pause_menu.py's Pa_CoopTitle_00, the game's item-name heading top-left of our - pages):
+// the tab's name (kMinusTabNames) on its main view and on the Mods tab (which has no views), the tab's name and the
+// view's in a view. English words the module translates one by one (CoopI18n::Tr): each a key its table has, but
+// "Session" (English in every language). `tab` out of range: nothing (tab nullptr).
+struct PageTitleWords {
+    const char* tab = nullptr;
+    const char* view = nullptr;   // (nullptr: the tab's name alone)
+};
+inline PageTitleWords PageTitle(int tab, View view) {
+    PageTitleWords t;
+    if (tab < 0 || tab >= kMinusTabs) return t;
+    t.tab = kMinusTabNames[tab];
+    if (tab == static_cast<int>(MinusPage::kMods)) return t;
+    switch (view) {
+    case View::kMain: break;
+    case View::kPlayers:
+    case View::kPlayer:
+    case View::kPlayerHost:
+    case View::kLetIn: t.view = "Players"; break;
+    case View::kJoin: t.view = "Join"; break;
+    case View::kSession: t.view = "Session"; break;
+    case View::kLan:
+    case View::kLanGame: t.view = "Find a game"; break;
+    case View::kPassword: t.view = "Password"; break;
+    case View::kMenu: t.view = "Co-op settings"; break;
+    case View::kHost: t.view = "Host a game"; break;
+    }
+    return t;
+}
 // Row 297 (0.12.0): co-op's menu (its Host, Join and Settings pages: Room name, Your name, Port, Relay...) is typed
 // into with the on-screen keys wherever it shows on our page: System's page of ours (`page_shown`) or the - menu's
 // Multiplayer or Lobby tab (`minus_tab`, MinusPage; the Mods tab types through CoopModsTab), while no field of the page

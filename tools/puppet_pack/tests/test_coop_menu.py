@@ -285,6 +285,23 @@ class GameFilesTest(unittest.TestCase):
         self.assertFalse([n for n in sizes if n.startswith("B_")])
         option = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
         self.assertIn(("Pa_Separator_00", pm.DECO_LAYOUT), ui_pack.part_layouts(option["SystemOption_00.buil"]))
+        # row 339b: the page's title, a hidden part of the game's item-name heading (the Items page's Pa_Info_00) in
+        # the System layout; its underline TITLE_LINE wide, its heights as TITLE_STACK counts them, no button pane
+        title = next(p for p in ui_pack.read_layout(system)[0] if p.name == pm.TITLE)
+        self.assertEqual(struct.unpack_from("<I", system, title.record + 0x38)[0] & 1, 0)
+        self.assertIn((pm.TITLE, pm.TITLE_LAYOUT), ui_pack.part_layouts(system))
+        info = common[pm.TITLE_LAYOUT + ".buil"]
+        sizes = {p.name: struct.unpack_from("<ff", info, p.record + 0x2c) for p in ui_pack.read_layout(info)[0]}
+        self.assertEqual(sizes["P_Element_00"][0], pm.TITLE_LINE)
+        self.assertEqual(sizes["N_Title_00"][1] + sizes["P_Element_00"][1] + sizes["Pa_Caption_00"][1],
+                         pm.TITLE_STACK)
+        name = common["PaActorName_00.buil"]   # (the name's text box, at its scale, no wider than the underline)
+        t = next(p for p in ui_pack.read_layout(name)[0] if p.name == "T_Name_00")
+        self.assertLessEqual(struct.unpack_from("<f", name, t.record + 0x2c)[0] *
+                             struct.unpack_from("<f", name, t.record + 0x10)[0], pm.TITLE_LINE)
+        self.assertFalse([n for n in sizes if n.startswith("B_")])
+        self.assertIn(("Pa_Info_00", pm.TITLE_LAYOUT), ui_pack.part_layouts(option["PaItemMenu_00.buil"]))
+        self.assertEqual(sorted(n for n, _ in ui_pack.part_layouts(info)), ["Pa_Caption_00", "Pa_Name_00"])
         text = lambda m, label: m[3][m[2][label]].decode("utf-8").rstrip("\0")
         langs = 0
         for rel in sorted(r for r in pfiles if r.startswith("Mals/")):
