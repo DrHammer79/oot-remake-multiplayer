@@ -210,7 +210,7 @@ try {
     Check ($null -eq (Get-PuppetPackHint $man (Join-Path $ph 'no-tool'))) 'no tool folder: nothing said'
     # puppets-missing-0121: 0.12.1 rc1's pack (made with --puppet-liftable) showed no young Link of the others: made again
     # while the kit's command does not ask for lifting; and the kit's command asks for neither body nor lifting.
-    Check (-not (@(Get-KitPackArgs '' '' '') -like '--puppet-carry*')) 'the kit''s pack command: no --puppet-carry (lift-create-0121)'
+    Check (@(Get-KitPackArgs '' '' '') -contains '--puppet-carry') 'the kit''s pack command: --puppet-carry (row 7, puppet-carry-0121: the pose on <copy>_Carry twins)'
     Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`", `"liftable`": true}"
     Check ($null -eq (Get-PuppetPackHint $man $tool)) 'a lifting pack while the kit asks for lifting: nothing said (lift-create-0121)'
     Write-File $man '{"actors": [], "sound": true, "tunics": {"Red": ["x"]}}'

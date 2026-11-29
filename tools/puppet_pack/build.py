@@ -1300,6 +1300,18 @@ def nolift_name(actor):
     return actor + NOLIFT_SUFFIX
 
 
+# puppet-carry-0121 (row 7): Ruto's carried pose (asb_carry: the carry AS root, the AnimationParam retargeting Ruto's
+# clips, and her animation project's skeleton RUTO_SKELETON) goes on a twin of its own beside each lifting young copy,
+# `<copy>_Carry` (before a `_Pvp`), never on the copy itself: the copy stays as 0.12.1 rc2 made it (its Links were
+# seen). The hook (coop_puppet.cpp Director::CarryDropped) shows the twin and goes back to the copy for the session the
+# first time the game drops a twin it never made: a carried copy then plays Link's own Eaten, as before.
+CARRY_SUFFIX = "_Carry"
+
+
+def carry_name(actor):
+    return actor + CARRY_SUFFIX
+
+
 def _client_src(client):
     return f"{ATTENTION_CLIENT_DIR}EnemyCommon_{client}{ATTENTION_CLIENT_SUFFIX}"
 
@@ -2563,9 +2575,23 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         carry_src = f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb"
         carry_path = os.path.join(romfs, carry_src + ".zs")
         carry_data = asb_carry.carry_as(dicts.decompress(read(carry_path))) if os.path.isfile(carry_path) else None
+        skeleton_src = os.path.join(romfs, asb_carry.RUTO_MODEL + ".zs")
+        skeleton = None
         if carry_data is None:
             log(f"note: --puppet-liftable: no carry AS from {carry_src}: a carried copy plays Link's own Eaten")
-        else:
+        elif not os.path.isfile(skeleton_src) or (skeleton := asb_carry.retarget_skeleton(
+                dicts.decompress(read(skeleton_src)))) is None:
+            # Without the skeleton the game refuses the retargeted AnimationParam (asb_carry.RUTO_SKELETON).
+            log(f"note: --puppet-carry: no {asb_carry.RUTO_SKELETON} from {asb_carry.RUTO_MODEL}: a carried copy "
+                "plays Link's own Eaten")
+            carry_data = None
+        if carry_data is not None:
+            write(os.path.join(out_romfs, asb_carry.RUTO_SKELETON + ".zs"),
+                  recompress(dicts, read(skeleton_src), skeleton, level=3))
+            # Sized as Ruto's model file it is made from (the same bytes, only names and counts changed).
+            table.add_new(asb_carry.RUTO_SKELETON,
+                          max(table.get(asb_carry.RUTO_MODEL) or 0, len(skeleton)) + PACK_SIZE_MARGIN)
+            log(f"{asb_carry.RUTO_SKELETON}: the skeleton of Ruto's clips, from {asb_carry.RUTO_MODEL}")
             write(os.path.join(out_romfs, asb_carry.CARRY_AS + ".zs"), dicts.compress(carry_data, CARRY_AS_DICT))
             table.add_new(asb_carry.CARRY_AS, max(table.get(carry_src) or 0, len(carry_data)) + PACK_SIZE_MARGIN)
             log(f"{asb_carry.CARRY_AS}: {carry_src} with Eaten's clips on Ruto's {asb_carry.RUTO_CLIP}")
@@ -2678,10 +2704,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     jobs = [(*j, False) for j in jobs]
     if clients:
         jobs = [j for job in jobs for j in (job, (*job[:5], True))]
-    # Each lifting young copy's no-lift twin right after it (NOLIFT_SUFFIX; no lifting: the jobs as before).
-    jobs = [(*j, False) for j in jobs]
+    # Each lifting young copy's twins right after it: its carry twin (CARRY_SUFFIX, with --puppet-carry and the carry
+    # files made) and its no-lift twin (NOLIFT_SUFFIX); no lifting: the jobs as before.
+    jobs = [(*j, None) for j in jobs]
     if lift_param is not None:
-        jobs = [j for job in jobs for j in ((job, (*job[:6], True)) if job[0] in LIFTABLE_VARIANTS else (job,))]
+        kinds = ("carry", "nolift") if carry_data is not None else ("nolift",)
+        jobs = [j for job in jobs
+                for j in ((job, *((*job[:6], k) for k in kinds)) if job[0] in LIFTABLE_VARIANTS else (job,))]
     mod_anims = {}   # variant: the mod's changed AnimationParams for its characters' puppets
     param_entries = {}   # member path: the game's size-table entry of a param the mod changed
 
@@ -2707,7 +2736,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     any_body = False
     lifted = set()   # the copies made with the lift pieces (their twin follows them)
     twins = 0
-    for v, color, quiet, own_skin, char, pvp_copy, nolift in jobs:
+    carry_twins = 0
+    for v, color, quiet, own_skin, char, pvp_copy, twin in jobs:
+        nolift, carry_twin = twin == "nolift", twin == "carry"
         player = f"Player_{v}"
         # A skin job, or (--test-skin) any puppet of an age the tested skin changes.
         wears = own_skin or (worn if worn and v in worn[1] and char is None else None)
@@ -2719,7 +2750,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             actor = tunic.actor_name(v, color) if color else puppet_name(v)
         actor = quiet_name(actor) if quiet else actor
         lifting = pvp_name(actor) if pvp_copy else actor   # (a twin: the lifting copy it stands in for)
-        actor = nolift_name(actor) if nolift else actor
+        actor = nolift_name(actor) if nolift else carry_name(actor) if carry_twin else actor
         actor = pvp_name(actor) if pvp_copy else actor
         shade = None if wears or char is not None else color or test_tunic
         project = character_project(v, char) if char is not None else (tunic.project_name(v, shade) if shade else None)
@@ -2763,10 +2794,15 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             if lifting not in lifted:
                 continue
             twins += 1
+        if carry_twin:
+            # (only a lifting copy is carried; a skin's own AS wins over the carry AS: no pose to add there)
+            if lifting not in lifted or wears:
+                continue
+            carry_twins += 1
         puppet_lift = lift_param if (has_body or body != "auto") and not nolift else None
         pack_args = dict(basic_xlink=basic_xlink, perception=None if quiet else seen_by,
                          as_ref=wears[1][v] if wears else None, body=has_body,
-                         liftable=puppet_lift, carry=carry_data is not None and puppet_lift is not None,
+                         liftable=puppet_lift, carry=carry_twin and puppet_lift is not None,
                          lift_prompt=lift_grab if not pvp_copy and puppet_lift is not None else None,
                          pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects)
         has_cloth = cloth
@@ -2897,6 +2933,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         if lift_file:
             made[-1]["liftable"] = lift_file  # (off: the manifest as before)
             lifted.add(actor)
+        if carry_twin:
+            made[-1]["carry_of"] = lifting  # the hook's CarryActor(lifting) (off: the manifest as before)
         if nolift:
             made[-1]["no_lift_of"] = lifting  # the hook's NoLiftActor(lifting) (off: the manifest as before)
         if pvp_copy:
@@ -2911,6 +2949,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             made[-1]["pvp"] = pvp_files  # (off: the manifest as before)
         if char is None:
             log(f"{actor}: {len(names)} files, {len(pack)} bytes, {len(keys)} equipment keys -> {dst_rel}")
+    if carry_twins:
+        log(f"{carry_twins} carry twins (<copy>{CARRY_SUFFIX}: Ruto's carried pose; a twin the game drops is "
+            "replaced by its copy for the session)")
     if twins:
         log(f"{twins} no-lift twins (<copy>{NOLIFT_SUFFIX}: a young copy the game drops 3x is shown without lifting)")
     if characters:
