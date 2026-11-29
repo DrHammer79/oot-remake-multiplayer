@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "coop_pvp.h"
+#include "coop_pvp_native.h"
 
 namespace proto = coop::protocol;
 using CoopPvp::Command;
@@ -358,4 +359,33 @@ TEST_CASE("pvp: hurts waiting together expect lives after each other") {
     CHECK_FALSE(w.Follow(gives, 12, 8, false, true, true));
     CHECK(gives[0].expect == 8);
     CHECK(gives[1].expect == 4);
+}
+
+TEST_CASE("pvp: row 309: one mercy for both paths (a native hurt keeps today's PVP_HIT off, and back)") {
+    using CoopPvp::InSharedMercy;
+    using CoopPvp::kMercyUs;
+    CHECK_FALSE(InSharedMercy(0, 5 * kS));                    // no hurt yet
+    CHECK(InSharedMercy(5 * kS, 5 * kS));                     // the same frame
+    CHECK(InSharedMercy(5 * kS, 5 * kS + kMercyUs - 1));
+    CHECK_FALSE(InSharedMercy(5 * kS, 5 * kS + kMercyUs));
+    CHECK_FALSE(InSharedMercy(5 * kS, 4 * kS));               // a clock that went back: no mercy
+    // Today's victim: the other path's mercy keeps a hit off as its own does.
+    CoopPvp::Victim v;
+    auto d = v.Hit(HitOn(2, 2), true, Me(12), Them(), kS, true);
+    REQUIRE(d);
+    CHECK(d->take == 0);
+    CHECK(d->hurt.flags == proto::pvp_hurt::guarded);
+    d = v.Hit(HitOn(2, 2), true, Me(12), Them(), kS, false);
+    REQUIRE(d);
+    CHECK(d->take == 2);
+    // The native path's mercy follows a hurt of today's path (Since), never goes back in time.
+    CoopPvpNative::Mercy m;
+    CHECK_FALSE(m.Refuses(5 * kS));
+    m.Since(5 * kS);
+    CHECK(m.Refuses(5 * kS + 1));
+    m.Since(3 * kS);  // older: nothing changes
+    CHECK(m.Refuses(5 * kS + kMercyUs - 1));
+    CHECK_FALSE(m.Refuses(5 * kS + kMercyUs));
+    m.Since(0);
+    CHECK_FALSE(m.Refuses(5 * kS + kMercyUs));
 }

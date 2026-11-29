@@ -2605,15 +2605,26 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             log(f"{asb_carry.CARRY_AS}: {carry_src} with Eaten's clips on Ruto's {asb_carry.RUTO_CLIP}")
     clients = None
     client_chains = {}
+    pvp_failed = []   # pvp="auto": the _Pvp copies that could not be made (then the pack says no "pvp")
     if pvp:
+        # Row 309 (0.12.1): the kit asks for pvp="auto" (`--puppet-pvp=auto`, true PvP on by default): a romfs
+        # without the pieces makes the pack without _Pvp copies (a note; the game keeps today's PvP), never a failed
+        # pack; `--puppet-pvp` alone stays strict.
+        def pvp_missing(msg):
+            if pvp == "auto":
+                log(f"note: --puppet-pvp auto: {msg}: no _Pvp copies in this pack (today's PvP)")
+                return
+            raise BuildError(f"--puppet-pvp: {msg}")
         src = os.path.join(romfs, "Pack", "Actor", f"{ATTENTION_SOURCE}.pack.zs")
         if not os.path.isfile(src):
-            raise BuildError(f"--puppet-pvp: missing {rel(romfs, src)}")
-        amos = sarc.read(dicts.decompress(read(src)))
-        clients = attention_clients(amos)
-        client_chains = {_client_src(c): chain_paths(amos, _client_src(c)) for c in ATTENTION_CLIENTS}
-        if clients is None:
-            raise BuildError(f"--puppet-pvp: {ATTENTION_SOURCE} has no EnemyCommon LockOn/AutoAim clients")
+            pvp_missing(f"missing {rel(romfs, src)}")
+        else:
+            amos = sarc.read(dicts.decompress(read(src)))
+            clients = attention_clients(amos)
+            client_chains = {_client_src(c): chain_paths(amos, _client_src(c)) for c in ATTENTION_CLIENTS}
+            if clients is None:
+                client_chains = {}
+                pvp_missing(f"{ATTENTION_SOURCE} has no EnemyCommon LockOn/AutoAim clients")
     if perception:
         src = os.path.join(romfs, "Pack", "Actor", f"{PERCEPTION_SOURCE}.pack.zs")
         seen_by = perception_members(sarc.read(dicts.decompress(read(src)))) if os.path.isfile(src) else None
@@ -2796,6 +2807,18 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             except BuildError as e:
                 log(f"note: --puppet-body auto: {actor}: {e}: this puppet has no body and is not liftable")
                 has_body = False
+        if pvp_copy and pvp == "auto":
+            # Row 309: a _Pvp copy whose body or PvP pieces cannot be cut is left out (before anything of it is
+            # written), and the whole pack then says no "pvp": the game asks for no _Pvp copy at all, so it never
+            # makes an actor that is not there (CoopPuppet makes `<puppet>_Pvp` by name).
+            try:
+                flat = flatten_actor_param(members, player)
+                puppet_body(members, flat, actor, sensors=True, cloth_path=cloth_path)
+                puppet_pvp(members, flat, actor, clients)
+            except BuildError as e:
+                log(f"note: --puppet-pvp auto: {actor}: {e}: no _Pvp copies in this pack (today's PvP)")
+                pvp_failed.append(actor)
+                continue
         any_body = any_body or has_body or pvp_copy
         if nolift:
             # (a copy whose body could not be made is not liftable: nothing to stand in for)
@@ -3246,8 +3269,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     }
     if lift_param:
         manifest["liftable"] = True  # --puppet-liftable (off: the manifest as before)
-    if clients:
-        manifest["pvp"] = True  # --puppet-pvp (off: the manifest as before)
+    if clients and not pvp_failed:
+        manifest["pvp"] = True  # --puppet-pvp (off, or an auto pack missing a copy: the manifest as before)
     scenes, rooms, points = dungeon_rooms.write_table(romfs, os.path.join(mod_dir, "coop_rooms.txt"), dicts)
     log(f"coop_rooms.txt: {points} placements in {rooms} rooms of {scenes} dungeons")
     manifest["rooms"] = {"scenes": scenes, "rooms": rooms, "placements": points}
@@ -3334,10 +3357,13 @@ def main(argv=None):
                     help="with --puppet-liftable: the young puppets' carried pose is Ruto's (asb_carry: an AS root of "
                          "their own and Ruto's animations retargeted onto Link). Off by default (lift-create-0121: "
                          "suspected of the young copy's dropped create in 0.12.1 rc1); off: Link's own Eaten")
-    ap.add_argument("--puppet-pvp", action="store_true",
-                    help="native puppets phase 4 test (docs/native-puppets.md section 5): every puppet gets a _Pvp "
+    ap.add_argument("--puppet-pvp", nargs="?", const=True, default=False, choices=[True, "auto"],
+                    type=lambda v: "auto" if v == "auto" else v,
+                    help="native puppets phase 4 (docs/native-puppets.md section 5): every puppet gets a _Pvp "
                          "copy (a body with Link's Tgt sensor, his SensorHit/Life/Reaction/Target params, a LockOn "
-                         "and AutoAim attention sender), used with LICHII_COOP_PVP_NATIVE=1; off by default")
+                         "and AutoAim attention sender), used while PvP is on (the module's glue is on by default). "
+                         "'--puppet-pvp=auto' (the kit's pack, row 309): the same, or no _Pvp copies (a note) when "
+                         "the romfs lacks a piece; off by default")
     ap.add_argument("--no-effects", action="store_true",
                     help="build the puppets without Link's ELink user (the pack before row 310: no other "
                          "player's effects shown on their puppet)")
