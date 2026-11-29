@@ -64,7 +64,7 @@ inline constexpr const char* kPresets[] = {"default", "easy", "open_world", "key
 // ours (OOTRR's own preset id). Both set door_of_time_escape "moat" (row 53: the Ocarina of Time lies in the castle
 // moat from the start, so the two ocarina checks need no Spiritual Stones) and differ only in gerudo_fortress (open
 // / fast): open_fast had door_of_time_condition "vanilla" until 0.12.0 (made again with OOTRR 0.8.2's own encoder,
-// every other setting the same). full_open (0.12.1, owner 11-29 "Full shuffle (all open)"): every shuffle OOTRR 0.8.2
+// every other setting the same). full_open (0.13.0, owner 11-29 "Full shuffle (all open)"): every shuffle OOTRR 0.8.2
 // builds (chests, pots, crates, grass, rocks, freestanding items, songs, rewards, Skulltulas, shops, cows, beehives,
 // merchants, frogs, ocarinas, Kokiri Sword, small keys anywhere) with every area open as in open; Silver Rupee shuffle
 // stays off (OOTRR 0.8.2's build fails on it: SeedSilverRupees). Made and built with OOTRR 0.8.2 (the settings

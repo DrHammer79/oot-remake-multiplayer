@@ -187,7 +187,7 @@ The owner: rows 298 and 299 must be on by default, the host can still turn each 
 - **The default.** `coop-options.ini` with no `pause_world` line is on; the host's off is `pause_world = off` (an rc's
   `pause_world = on` line still reads on). `CoopPauseWorldMode`'s choice starts on too. In force only in a session, from
   the host's `MOD_SETTINGS`: solo and co-op idle pause exactly as before, and a guest under a host that sends no entry
-  stays off. A 0.12.0 game is protocol 18 and cannot join a 0.12.1 (protocol 19) session, so no old peer meets it.
+  stays off. A 0.12.0 game is protocol 18 and cannot join a 0.13.0 (protocol 19) session, so no old peer meets it.
 - **What "pausing still exists" meant** (the 11-29 audit): (1) the option was off unless the host found it: every menu
   stopped the world and handed things over (the fix: on by default); (2) the quick-switch item menu (UIShortCutScreen)
   was never a "menu up" for the release, so if it takes one of the menu's holds the world ran under it with our Link's

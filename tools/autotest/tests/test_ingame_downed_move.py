@@ -1,4 +1,4 @@
-"""Selftests of ingame/test_downed_move.py (0.12.1 downed-move) against the fake games (ingame/fakes/downed_move.py
+"""Selftests of ingame/test_downed_move.py (0.13.0 downed-move) against the fake games (ingame/fakes/downed_move.py
 on top of fakes/dbno_crawl.py): the tests PASS only when the downed Link moves under the stick with the room answer
 (child) or the lying ground move (adult) and the child's view comes in to the crawl camera; the v0.12.0 bug FAILs,
 a game without patch 0046 is a SETUP-FAIL. Also the eye maths on a known matrix. Run by tests/test_ingame.py's

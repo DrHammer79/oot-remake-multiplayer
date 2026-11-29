@@ -295,7 +295,7 @@ TEST_CASE("hookshot: the null page is armed before the first puppet create reach
     CHECK(src.find("CoopPuppetConfig::Configure(PerceivedSafe())") != std::string::npos);
 }
 
-// rc3 smoke (0.12.1): SetWrapsPresent at the module's start read g_world_wraps before the world hello had set it,
+// rc3 smoke (0.13.0): SetWrapsPresent at the module's start read g_world_wraps before the world hello had set it,
 // so every game logged "no input wraps" and the native player never ran. It is set from the hello, after the mask.
 TEST_CASE("hookshot: the native player's wraps are set from the world hello, after its mask") {
     const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
@@ -1169,7 +1169,7 @@ TEST_CASE("hookshot: the boss orders wrap (patch 0036) is one row in 0005's tabl
           std::string::npos);
 }
 
-TEST_CASE("hookshot: the crawl's room check (patch 0046, 0.12.1 downed-move) is one row after 0045's, answered only for our downed Link") {
+TEST_CASE("hookshot: the crawl's room check (patch 0046, 0.13.0 downed-move) is one row after 0045's, answered only for our downed Link") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0046-coop-crawl-room.patch");
     CHECK(NewFile(patch, "host/hos_coop_crawl.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_crawl.h"));
     // The row, with the function's first words (read from the game's main: pacibsp; stp x29, x30, [sp, #-0x30]!;
@@ -1192,7 +1192,7 @@ TEST_CASE("hookshot: the crawl's room check (patch 0046, 0.12.1 downed-move) is 
     CHECK(branch.find("Write(") == std::string::npos);  // no guest memory written
 }
 
-TEST_CASE("hookshot: the game's AS play request (patch 0049, 0.12.1 downed-move root fix) is one row after 0046's, skipped only on our held Link's slot 0") {
+TEST_CASE("hookshot: the game's AS play request (patch 0049, 0.13.0 downed-move root fix) is one row after 0046's, skipped only on our held Link's slot 0") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0049-coop-pose-play.patch");
     CHECK(NewFile(patch, "host/hos_coop_pose_play.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_pose_play.h"));
     // The row, with the function's first words (read from the game's main, main+0x2022a0: pacibsp; sub sp, sp, #0x80;

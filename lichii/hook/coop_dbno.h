@@ -485,7 +485,7 @@ private:
 namespace pad {
 inline constexpr std::uint64_t a = 1ull << 0;
 inline constexpr std::uint64_t b = 1ull << 1;
-// Row 317 (0.12.1): the revive button, ONE source (OnPad, ReviverPad, the screen's words kReviveButtonName; the
+// Row 317 (0.13.0): the revive button, ONE source (OnPad, ReviverPad, the screen's words kReviveButtonName; the
 // bridge tests' playtest_client.REVIVE_BUTTON is checked against it). B, so A stays the game's: its Lift at a
 // downed young teammate. (Y is the sword; B beside a downed teammate is ours, the game never sees it then.)
 inline constexpr std::uint64_t revive = b;

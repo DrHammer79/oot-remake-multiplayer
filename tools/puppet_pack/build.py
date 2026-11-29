@@ -1299,7 +1299,7 @@ def pvp_name(actor):
 # Row 317 safety net (lift-create-0121-2): beside each lifting young copy (LIFTABLE_VARIANTS, --puppet-liftable) a
 # twin `<copy>_NoLift` (before a `_Pvp`: CoopPuppet_Child_NoLift_Pvp) built with liftable=None and no body of its own
 # (a `_Pvp` twin keeps its PvP body): the config of every run that made young puppets (cloth-313, puppet-run-307).
-# In 0.12.1 rc1 the game dropped every create of the young copy with the lift pieces (state 4), so the other player's
+# In 0.13.0 rc1 the game dropped every create of the young copy with the lift pieces (state 4), so the other player's
 # Link never showed; the hook (coop_puppet.cpp Director::LiftDropped) switches a player to the twin after 3 drops.
 NOLIFT_SUFFIX = "_NoLift"
 
@@ -1310,7 +1310,7 @@ def nolift_name(actor):
 
 # puppet-carry-0121 (row 7): Ruto's carried pose (asb_carry: the carry AS root, the AnimationParam retargeting Ruto's
 # clips, and her animation project's skeleton RUTO_SKELETON) goes on a twin of its own beside each lifting young copy,
-# `<copy>_Carry` (before a `_Pvp`), never on the copy itself: the copy stays as 0.12.1 rc2 made it (its Links were
+# `<copy>_Carry` (before a `_Pvp`), never on the copy itself: the copy stays as 0.13.0 rc2 made it (its Links were
 # seen). The hook (coop_puppet.cpp Director::CarryDropped) shows the twin and goes back to the copy for the session the
 # first time the game drops a twin it never made: a carried copy then plays Link's own Eaten, as before.
 CARRY_SUFFIX = "_Carry"
@@ -2543,7 +2543,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     lift_grab_chain = None
     carry_data = None
     if liftable:
-        # Row 317 (0.12.1): the kit asks for liftable="auto" (`--puppet-liftable auto`): a romfs without Ruto's
+        # Row 317 (0.13.0): the kit asks for liftable="auto" (`--puppet-liftable auto`): a romfs without Ruto's
         # pieces makes the pack without lifting (a note), never a failed pack; `--puppet-liftable` alone stays strict.
         def lift_missing(msg):
             if liftable == "auto":
@@ -2568,7 +2568,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 lift_grab_chain = chain_paths(ruto, LIFT_CLIENT_SRC)
     if lift_param is None:
         lift_grab = None
-    # lift-create-0121: Ruto's carried pose only with `carry` (`--puppet-carry`, off by default). In 0.12.1 rc1 the game
+    # lift-create-0121: Ruto's carried pose only with `carry` (`--puppet-carry`, off by default). In 0.13.0 rc1 the game
     # dropped every young copy's create (state 4) with the lift pieces on. Of them, two have no example in the game's
     # own actors: the AS root of its own whose Eaten clips name a clip of another model, and the AnimationParam that
     # retargets Ruto's animation project onto Link (each of the game's 15 IsRetarget resources is the same kind of
@@ -2607,7 +2607,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     client_chains = {}
     pvp_failed = []   # pvp="auto": the _Pvp copies that could not be made (then the pack says no "pvp")
     if pvp:
-        # Row 309 (0.12.1): the kit asks for pvp="auto" (`--puppet-pvp=auto`, true PvP on by default): a romfs
+        # Row 309 (0.13.0): the kit asks for pvp="auto" (`--puppet-pvp=auto`, true PvP on by default): a romfs
         # without the pieces makes the pack without _Pvp copies (a note; the game keeps today's PvP), never a failed
         # pack; `--puppet-pvp` alone stays strict.
         def pvp_missing(msg):
@@ -2843,7 +2843,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except BuildError as e:
             # Row 313 fallback: cloth is on by default (the kit never passes --no-cloth). A puppet whose cloth cannot
             # be made (the player's files lack a cloth key, another mod's Physics clashes with it) is built as the
-            # pack before row 313 (a stiff cap), a note, never a failed pack: a failed pack shows nobody (0.12.1 rc1).
+            # pack before row 313 (a stiff cap), a note, never a failed pack: a failed pack shows nobody (0.13.0 rc1).
             # A puppet with a body carries its cloth in the body (puppet_body), so only a body-less one falls back.
             if not cloth or has_body or pvp_copy:
                 raise
@@ -3360,7 +3360,7 @@ def main(argv=None):
     ap.add_argument("--puppet-carry", action="store_true",
                     help="with --puppet-liftable: the young puppets' carried pose is Ruto's (asb_carry: an AS root of "
                          "their own and Ruto's animations retargeted onto Link). Off by default (lift-create-0121: "
-                         "suspected of the young copy's dropped create in 0.12.1 rc1); off: Link's own Eaten")
+                         "suspected of the young copy's dropped create in 0.13.0 rc1); off: Link's own Eaten")
     ap.add_argument("--puppet-pvp", nargs="?", const=True, default=False, choices=[True, "auto"],
                     type=lambda v: "auto" if v == "auto" else v,
                     help="native puppets phase 4 (docs/native-puppets.md section 5): every puppet gets a _Pvp "

@@ -620,7 +620,7 @@ public:
     // Row 7 (puppet-carry-0121): the pack's carry twins (PlannerSettings::carry_actors, PackCarryActors), the young
     // copies with Ruto's carried pose. While no carry twin was ever made, the first state-4 drop of one, its
     // kCarryTimeouts-th create timeout or kRefusedFast-th refusal turns the pose off for the session (CarryOff): the
-    // Planner shows the plain copies again (a carried Link plays Link's own Eaten, as 0.12.1 rc2). One log line.
+    // Planner shows the plain copies again (a carried Link plays Link's own Eaten, as 0.13.0 rc2). One log line.
     void SetCarryActors(std::vector<std::string> actors) { carry_actors_ = std::move(actors); }
     bool CarryOff() const { return carry_off_.load(); }
     static constexpr int kCarryTimeouts = 2;

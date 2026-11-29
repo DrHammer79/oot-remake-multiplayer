@@ -1,4 +1,4 @@
-"""Row 300 (nametags-300, 0.12.1): the other player's name tag over his Link, on EACH game.
+"""Row 300 (nametags-300, 0.13.0): the other player's name tag over his Link, on EACH game.
 
 OWNER (0.12.0, his own 2-game local co-op): the tags do not show above the other player's model (only the party HUD
 list). Lane proof of the same on 0.12.0 (offline/gate-ui-2f734963 regress-tags-1-A.png): A's log says "name tags on the

@@ -2664,7 +2664,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         const WorldLevel level = HelloLevel(a, b);
         g_world_wraps.store(level.wraps);
         // Row 11: the native player's wraps are known only now (this hello, a module worker thread); a verdict at
-        // the module's start read an empty mask and turned it off in every game (rc3 smoke, 0.12.1).
+        // the module's start read an empty mask and turned it off in every game (rc3 smoke, 0.13.0).
         CoopNativePlayerGame::SetWrapsPresent(CoopPlayerInput::WrapsIn(level.wraps));
         SetBossNative();
         SetBossOrders();
@@ -3188,7 +3188,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         return 0;
     }
     if (id == HOS_COOP_WRAP_CRAWL_ROOM && phase == 0) {
-        // 0.12.1 downed-move (patch 0046, hos_coop_crawl.h): the game's crawl asks whether the player (x0) has room
+        // 0.13.0 downed-move (patch 0046, hos_coop_crawl.h): the game's crawl asks whether the player (x0) has room
         // to stand up. For our downed child the answer is "no room" (the game's false), so its crawl goes on with
         // its own clips, stick movement and camera; everything else runs the game's own check.
         if (CoopDbno::Body::TheCrawl().NoRoom(x[0])) {
@@ -3198,7 +3198,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         return 0;
     }
     if (id == HOS_COOP_WRAP_POSE_PLAY && phase == 0) {
-        // 0.12.1 downed-move root fix (patch 0049, hos_coop_pose_play.h): the game plays an AS command (x0 the
+        // 0.13.0 downed-move root fix (patch 0049, hos_coop_pose_play.h): the game plays an AS command (x0 the
         // request). On our downed Link held in a lying pose, slot 0, the game's own command is answered "played"
         // (its skip-if-same answer, 1) and not played, so the game's ground verb moves him in the pose. Fast: one
         // read and a compare for every other actor.

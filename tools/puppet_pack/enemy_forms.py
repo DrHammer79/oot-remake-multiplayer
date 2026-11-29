@@ -11,7 +11,7 @@ enemy kind they killed. The body is the game's own enemy, made from the player's
   move the fight asks as taken without running it (as a boss copy's own are skipped); the moves (walk, attack, sink)
   come from the player's pad through the BSA's own request function (main+0xc08f0) with that node. The event
   container alone asks nothing: its only AI, AI.Global `EnemyCommon.Brain.EventAIAndHidden.module.ainb`, has brain
-  verb setters, model alpha and a dummy action, no action-verb ask (the cause of 0.12.1 rc2's "back to Link after
+  verb setters, model alpha and a dummy action, no action-verb ask (the cause of 0.13.0 rc2's "back to Link after
   ~7 s": no node within Session::kMakeMs + kNodeMs). The action root, its modules, the hit reactions
   (InterruptSeqParam), animations, shapes, effects and sounds stay the game's own.
 - the player's affiliation (`AffiliationRef` of the player's ActorParam): enemies take it for a foe and its attacks
