@@ -2506,6 +2506,7 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
     // (the header in the player's language after it is built: the module's split shape reads
     // "name  < 1 of 3 >" whole, the name is the table's word, before the cut)
     out.lines[0] = ListLine{FitTo(CoopI18n::Tr(head), kListLineChars), ""};
+    out.lines[0].counted = n > cells;   // (row 365: its count stays, at the list's foot: BottomHeading)
     for (int c = 0; c < cells; ++c) {
         const int i = top + c;
         if (i >= n) break;

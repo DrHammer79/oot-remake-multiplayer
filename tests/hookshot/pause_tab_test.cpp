@@ -3951,21 +3951,80 @@ TEST_CASE("pause tab: the page's title is the tab's name, and the view's in a vi
     }
 }
 
-TEST_CASE("pause tab: the list heading's ornament shows with the heading, not on the chat page nor over the note box (row 339b)") {
-    SessionView v;   // (this network: "This network" with Refresh, the heading has a value and is still a heading)
+TEST_CASE("pause tab: no heading above the list, only a page or a field's words at its foot, never picked (row 365)") {
+    SessionView v;   // (this network, one page: "This network" with Refresh: not shown, Y refreshes)
     v.lan_list = {{"Mido's game", "1/4"}};
     v.s.lan_listed = 1;
-    const std::vector<ListLine> lines = ListLines(v);
-    CHECK_FALSE(lines[0].value.empty());
-    CHECK(HeadingDecoShown(lines, false, false));
-    CHECK_FALSE(HeadingDecoShown(lines, true, false));    // (the Players view's chat page: the chat box's look)
-    CHECK_FALSE(HeadingDecoShown(lines, false, true));    // (an empty list: the game's message box alone)
-    std::vector<ListLine> none(kListRows);                // (no heading shown, or its words not set: none)
-    CHECK_FALSE(HeadingDecoShown(none, false, false));
-    CHECK_FALSE(HeadingDecoShown({}, false, false));
-    SessionView d;   // (the Session view's details, its "Session" heading)
-    d.s.in_one = true, d.s.hosting = true;
-    CHECK(HeadingDecoShown(DetailLines(View::kSession, d), false, false));
+    std::vector<ListLine> lines = ListLines(v);
+    REQUIRE_FALSE(lines[0].name.empty());
+    CHECK(BottomHeading(lines[0], false).name.empty());
+    // (more games than a page: the page and the ZL / ZR keys at the foot; no Refresh box, nothing to pick)
+    for (int i = 0; i < 3 * kCells; ++i) v.lan_list.push_back({"Game " + std::to_string(i), "1/4"});
+    v.s.lan_listed = static_cast<int>(v.lan_list.size());
+    lines = ListLines(v);
+    REQUIRE(lines[0].paged);
+    const ListLine foot = BottomHeading(lines[0], false);
+    CHECK(foot.name == lines[0].name);
+    CHECK(foot.paged);
+    CHECK(foot.value.empty());
+    CHECK(foot.act == RowAction::kNone);
+    // (the Multiplayer page's details: "In a session" alone is not shown; "In a session  Page 1/2" is, at the foot)
+    SessionView d;
+    d.s.in_one = true;
+    CHECK(BottomHeading(DetailLines(View::kMain, d)[0], false).name.empty());
+    ListLine paged{"In a session  Page 1/2", ""};
+    paged.paged = true;
+    CHECK(BottomHeading(paged, false).name == "In a session  Page 1/2");
+    // (the Mods tab's "Mods" and a plain heading: gone; co-op's menu's count: kept, no keys)
+    CHECK(BottomHeading(ListLine{"Mods", ""}, false).name.empty());
+    ListLine counted{"Motion  < 2 of 5 >", ""};
+    counted.counted = true;
+    CHECK(BottomHeading(counted, false).name == "Motion  < 2 of 5 >");
+    CHECK_FALSE(BottomHeading(counted, false).paged);
+    // (a typing field: its name and what is typed, the only place that shows them)
+    const ListLine field = BottomHeading(ListLine{"Room name", "Mido"}, true);
+    CHECK(field.name == "Room name");
+    CHECK(field.value == "Mido");
+    CHECK(BottomHeading(ListLine{}, true).name.empty());
+}
+
+TEST_CASE("pause tab: co-op's menu's list says its count when it scrolls (row 365)") {
+    using CoopPauseMenu::Row;
+    using CoopPauseMenu::RowKind;
+    CoopPauseMenu::View m;
+    for (int i = 0; i < 3; ++i) m.rows.push_back(Row{"Part " + std::to_string(i), "Default", RowKind::kChoice});
+    CHECK_FALSE(MenuLines(m, 0, 0, false).lines[0].counted);
+    for (int i = 3; i < 20; ++i) m.rows.push_back(Row{"Part " + std::to_string(i), "Default", RowKind::kChoice});
+    CHECK(MenuLines(m, 0, 0, false).lines[0].counted);
+}
+
+TEST_CASE("pause tab: the list's lines move up one place and the heading's pane to the foot (row 365)") {
+    // (pause_menu.py: the rows ROW_STEP -172 apart from ROW_TOP 420, eight panes)
+    std::array<float, kMenuMost + 1> ys{};
+    for (int i = 0; i <= kMenuMost; ++i) ys[static_cast<std::size_t>(i)] = 420.0f - 172.0f * static_cast<float>(i);
+    const std::uint32_t all = (1u << (kMenuMost + 1)) - 1u;
+    const ListPlaces p = FootHeadingPlaces(ys, all);
+    REQUIRE(p.ok);
+    CHECK(p.y[1] == 420.0f);                                    // (line 1 on the top row)
+    CHECK(p.y[2] == 420.0f - 172.0f);
+    CHECK(p.y[0] == 420.0f - 172.0f * kMenuMost);               // (the heading's pane at the foot)
+    CHECK(p.head_drop == -172.0f * kMenuMost);
+    // (a layout opened again: the panes where the first call put them; the same places again)
+    const ListPlaces again = FootHeadingPlaces(p.y, all);
+    REQUIRE(again.ok);
+    CHECK(again.y == p.y);
+    CHECK(again.head_drop == p.head_drop);
+    // (seven panes, no Pa_List_07: the seventh place is the foot)
+    const ListPlaces seven = FootHeadingPlaces(ys, all >> 1);
+    REQUIRE(seven.ok);
+    CHECK(seven.y[0] == 420.0f - 172.0f * (kMenuMost - 1));
+    CHECK(seven.y[kMenuMost] == 0.0f);
+    // (a gap, one pane, or two panes at one y: left as they are)
+    CHECK_FALSE(FootHeadingPlaces(ys, all & ~2u).ok);
+    CHECK_FALSE(FootHeadingPlaces(ys, 1u).ok);
+    std::array<float, kMenuMost + 1> same = ys;
+    same[1] = same[0];
+    CHECK_FALSE(FootHeadingPlaces(same, all).ok);
 }
 
 TEST_CASE("pause tab: the list's card shows while any line shows, not on the chat page nor behind the note box (row 339b)") {
