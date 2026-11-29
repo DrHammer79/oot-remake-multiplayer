@@ -827,14 +827,17 @@ public:
 
     // Row 344: the copies' stun looks (CoopColors::StunLooks), written at the start of each game frame on the calc
     // thread: plain stores, as the game's setter 0x2e1e970 makes them, so the dirty bits are not raced.
-    void WantStuns(std::vector<CoopColors::StunLooks::Want> wants) {
+    // Row 349: with them the hurt looks (the hit flash colour and the damage look, CoopColors::HurtLooks).
+    void WantStuns(std::vector<CoopColors::StunLooks::Want> wants, std::vector<CoopColors::HurtLooks::Want> hurts) {
         std::lock_guard lock(mutex_);
         stun_wants_ = std::move(wants);
+        hurt_wants_ = std::move(hurts);
     }
     // Sharing stopped: the next game frame ends every look we wrote (on copies still alive), then writes none.
     void EndStuns() {
         std::lock_guard lock(mutex_);
         stun_wants_.clear();
+        hurt_wants_.clear();
         stun_end_ = true;
     }
 
@@ -1039,8 +1042,10 @@ public:
                 const auto alive = [&](std::uint64_t a) { return Alive(guest, a, true); };
                 if (std::exchange(stun_end_, false)) {
                     stun_looks_.EndAll(guest, alive);
+                    hurt_looks_.EndAll(guest, alive);  // row 349
                 }
                 stun_looks_.Show(guest, stun_wants_, alive);
+                hurt_looks_.Show(guest, hurt_wants_, alive);  // row 349: the owner's hit flash
             }
             work_ = poses_;
             floor_due_ = floor_.has_value();
@@ -1673,6 +1678,8 @@ private:
     std::vector<CoopColors::StunLooks::Want> stun_wants_;  // row 344: the latest (WantStuns)
     CoopColors::StunLooks stun_looks_;                     // row 344: the looks we wrote (calc thread)
     bool stun_end_ = false;                                // row 344: EndStuns asked
+    std::vector<CoopColors::HurtLooks::Want> hurt_wants_;  // row 349: the latest (WantStuns)
+    CoopColors::HurtLooks hurt_looks_;                     // row 349: the hurt looks we wrote (calc thread)
     struct FloorTurn {
         u64 actor = 0;
         std::array<float, 3> at{};
@@ -5037,9 +5044,23 @@ private:
                 // Row 344: its model's stun look (a nut's, the boomerang's, the hookshot's blue), sent while not 0.
                 {
                     ReaderGuest g(r);
-                    if (const auto stun = CoopColors::ReadStun(g, a);
-                        stun && (stun->ratio != 0.0f || stun->shown != 0.0f)) {
-                        s.look = coop::protocol::ObjectLook{stun->ratio, stun->shown};
+                    const auto stun = CoopColors::ReadStun(g, a);
+                    // Row 349: and its hurt look, the hit flash (red) and the damage look, sent while not 0.
+                    const auto hurt = CoopColors::ReadHurt(g, a);
+                    const bool stunned = stun && (stun->ratio != 0.0f || stun->shown != 0.0f);
+                    const bool hurting = hurt && *hurt != CoopColors::Hurt{};
+                    if (stunned || hurting) {
+                        coop::protocol::ObjectLook look;
+                        if (stunned) {
+                            look.stun = stun->ratio;
+                            look.stun_shown = stun->shown;
+                        }
+                        if (hurting) {
+                            look.hurt = hurt->colour;
+                            look.damage = hurt->damage;
+                            look.damage_shown = hurt->damage_shown;
+                        }
+                        s.look = look;
                     }
                 }
                 // Its life, read between two reads of its hit id (NewHits).
@@ -6580,20 +6601,27 @@ private:
         }
         placed_ = std::move(placed);
         // Row 344: each copy of another player's enemy drawn with its owner's stun look (the blue), ended with it.
+        // Row 349: and with its owner's hurt look (the red hit flash, the damage look) the same way.
         {
             std::vector<Sync::LookWant> looks;
             sync_.Looks(now_us, looks);
             std::vector<CoopColors::StunLooks::Want> wants;
+            std::vector<CoopColors::HurtLooks::Want> hurts;
             wants.reserve(looks.size());
+            hurts.reserve(looks.size());
             for (const Sync::LookWant& l : looks) {
                 CoopColors::StunLooks::Want w;
+                CoopColors::HurtLooks::Want h;
                 w.actor = l.address;
+                h.actor = l.address;
                 if (l.look) {
-                    w.stun = CoopColors::Stun{l.look->stun, l.look->stun_shown};
+                    w.look = CoopColors::Stun{l.look->stun, l.look->stun_shown};
+                    h.look = CoopColors::Hurt{l.look->hurt, l.look->damage, l.look->damage_shown};
                 }
                 wants.push_back(w);
+                hurts.push_back(h);
             }
-            TheMover().WantStuns(std::move(wants));  // written on the calc thread (the model's dirty bits)
+            TheMover().WantStuns(std::move(wants), std::move(hurts));  // on the calc thread (the dirty bits)
         }
         std::vector<PlayWish> plays;
         sync_.Plays(now_us, plays);

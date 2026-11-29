@@ -436,3 +436,51 @@ TEST_CASE("row 344: stun looks are written only on live actors, and all ended wh
     CHECK(m.writes == writes);
     CHECK(looks.Shown() == 0);
 }
+
+TEST_CASE("row 349: a copy's hurt look (the red hit flash, the damage look) is written as the game's setters do") {
+    constexpr std::uint64_t kActor = 0x1000, kParts = 0x2000, kModel = 0x3000;
+    Memory m;
+    m.Put(kActor + addr::kActorParts, kParts);
+    m.Put(kParts + addr::kPartsModel, kModel);
+    for (int i = 0; i < 4; ++i) m.Put(kModel + addr::kModelColor + 4 * i, 0.0f);
+    m.Put(kModel + addr::kModelDamage, 0.0f);
+    m.Put(kModel + addr::kModelDamageShown, 0.0f);
+    m.Put(kModel + addr::kModelDirty, std::uint32_t{0x1});
+    CHECK(addr::kModelColor == 0x20);
+    CHECK(addr::kModelDamage == 0x90);
+    CHECK(addr::kModelDamageShown == 0x98);
+    CHECK(addr::kDirtyDamage == 0x4000);
+    REQUIRE(CoopColors::ReadHurt(m, kActor));
+    CHECK(*CoopColors::ReadHurt(m, kActor) == CoopColors::Hurt{});
+    CHECK_FALSE(CoopColors::ReadHurt(m, 0x9000));  // no model
+
+    CoopColors::HurtLooks looks;
+    const CoopColors::Hurt red{{1.0f, 0.0f, 0.0f, 1.0f}, 0.0f, 0.0f};
+    // Its own flash in our game (our hit) is left alone while its owner's shows none.
+    m.Put(kModel + addr::kModelColor + 12, 0.25f);
+    CHECK(looks.Show(m, {{kActor, CoopColors::Hurt{}}}) == 0);
+    CHECK(m.Get<float>(kModel + addr::kModelColor + 12) == 0.25f);
+    m.Put(kModel + addr::kModelColor + 12, 0.0f);
+    // The owner's red flash: the colour and its dirty bit 0x4 only (the damage pair is the same).
+    CHECK(looks.Show(m, {{kActor, red}}) == 1);
+    CHECK(m.Get<float>(kModel + addr::kModelColor) == 1.0f);
+    CHECK(m.Get<float>(kModel + addr::kModelColor + 12) == 1.0f);
+    CHECK(m.Get<std::uint32_t>(kModel + addr::kModelDirty) == 0x5);
+    CHECK(looks.Show(m, {{kActor, red}}) == 0);  // the same: nothing written
+    // The damage look: its pair and bit 0x4000.
+    m.Put(kModel + addr::kModelDirty, std::uint32_t{0});
+    CHECK(looks.Show(m, {{kActor, CoopColors::Hurt{red.colour, 0.5f, 0.25f}}}) == 1);
+    CHECK(m.Get<float>(kModel + addr::kModelDamage) == 0.5f);
+    CHECK(m.Get<float>(kModel + addr::kModelDamageShown) == 0.25f);
+    CHECK(m.Get<std::uint32_t>(kModel + addr::kModelDirty) == 0x4000);
+    // Over: 0 once, then never again.
+    CHECK(looks.Show(m, {{kActor, std::nullopt}}) == 1);
+    CHECK(*CoopColors::ReadHurt(m, kActor) == CoopColors::Hurt{});
+    CHECK(looks.Shown() == 0);
+    CHECK(looks.Show(m, {{kActor, CoopColors::Hurt{}}}) == 0);
+    // Sharing stops: every flash written is ended on a live actor.
+    CHECK(looks.Show(m, {{kActor, red}}) == 1);
+    CHECK(looks.EndAll(m) == 1);
+    CHECK(m.Get<float>(kModel + addr::kModelColor) == 0.0f);
+    CHECK(looks.Shown() == 0);
+}
