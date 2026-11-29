@@ -3881,6 +3881,39 @@ TEST_CASE("native moves: the planner parks the real Player at once and shows it 
     CHECK_FALSE(plan(1400 + CoopPuppet::Planner::kNativeBackMs).native_parked);
 }
 
+// rc4 tour (the Kakariko gate): a hold, our cutscene or a ride only parks the real Player (their donor stands in);
+// it is never swapped for another actor (a delete and a create every short event, ~20 a session).
+TEST_CASE("native moves: a hold, our cutscene or a ride keeps the real Player, parked") {
+    NativeReset reset;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    CoopPuppet::Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].anim = CoopPuppet::Anim{"Run"};
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    const std::string native = CoopNativePlayer::RemoteActorFor(false);
+    const auto plan = [&](std::uint64_t now, bool our_event) {
+        auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, our_event, remotes, now);
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor == native);
+        CHECK_FALSE(in.targets[0].donor.empty());
+        return in.targets[0];
+    };
+    CHECK_FALSE(plan(1000, false).native_parked);
+    const auto held = plan(1033, true);  // our cutscene: hidden, kept
+    CHECK(held.native_parked);
+    CHECK(held.show == CoopPuppet::Show::hide);
+    CHECK(plan(1066, false).native_parked);  // the event ended: back after kNativeBackMs, as after an action
+    CHECK_FALSE(plan(1066 + CoopPuppet::Planner::kNativeBackMs, false).native_parked);
+    CHECK(CoopPuppet::Planner::NativeKept(remotes[0]));
+    CHECK_FALSE(CoopPuppet::Planner::NativeShows(remotes[0], CoopPuppet::Show::hold, nullptr));
+    CHECK(CoopPuppet::Planner::NativeKept(remotes[0]));  // (a hold or a ride: shown by the donor, the real Player kept)
+    CoopPuppet::SetNativeAllowed(0);
+    CHECK_FALSE(CoopPuppet::Planner::NativeKept(remotes[0]));  // a real change (not allowed): the plain copy
+}
+
 // B #187 audit B3: the gravity call goes only to a function in main's text, through a vtable in main's data.
 TEST_CASE("native moves: a parked real Player's gravity call is never made through a pointer outside main") {
     NativeReset reset;
@@ -4019,7 +4052,7 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK_FALSE(player().parked);
     CHECK((gravity == std::vector<float>{0.0f, 0.0f, 1.0f}));   // shown: the game's own 1.0 back
-    CHECK((d.LiveMask() & (1u << 1)) == 0u);
+    CHECK(d.LiveMask() == (1u << 1));   // rc4 tour: the shown real Player is their shown copy (the fairy, the tag)
     CHECK(std::any_of(log.begin(), log.end(),
                       [](const std::string& l) { return l.find("P1 real Player shown") != std::string::npos; }));
 
@@ -4046,7 +4079,7 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
             for (const auto& c : calls) creates_after += c.function == kBase + addr::kCreate;
             deletes_after += Deletes(calls, kActor) + Deletes(calls, kActor2);
             CHECK_FALSE(player().parked);
-            CHECK((d.LiveMask() & (1u << 1)) == 0u);
+            CHECK(d.LiveMask() == (1u << 1));   // (shown again: still their shown copy)
         }
     }
     CHECK(creates_after == 0);

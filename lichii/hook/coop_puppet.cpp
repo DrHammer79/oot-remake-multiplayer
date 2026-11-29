@@ -683,6 +683,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     if (auto line = slot.probe.Step(read, input_.main_base, slot.actor, local_link, now_ms)) {
                         Say("P" + std::to_string(slot.number) + " " + *line);
                     }
+                    // rc4 tour: a shown, dressed real Player IS their shown copy (LiveMask: the fairy, the name
+                    // tag, the boxes), as a drawn puppet or donor is below; parked, their donor sets it instead.
+                    // (LiveSeenActor stays the perception puppet's only: SeenPuppetActor is never a real Player.)
+                    const auto native_live = [&] {
+                        if (input_.scene == slot.scene && slot.number < 32) live |= 1u << slot.number;
+                    };
                     // Row 11 G1 (coop_native_guard.h): a remote copy's component table, so the game's contact
                     // and step-switch queries (Hookshot patch 0053) never take it for the player. A local
                     // co-op player's copy plays at this PC: not listed.
@@ -732,6 +738,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         slot.native_far = 0;
                     } else if (t != nullptr && slot.native_parked) {
                         // Shown again: on their place at once (a show, not a stray).
+                        native_live();
                         Say("P" + std::to_string(slot.number) + " real Player shown");
                         Pose(slot, guest, t->position, &t->rotation, now_ms);
                         slot.body_move = true;
@@ -740,6 +747,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     } else if (t != nullptr) {
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
+                        native_live();
                         Vec3 at{};
                         if (ReadValue(guest, slot.actor + addr::kActorPosition, at) &&
                             CoopNativePlayer::Distance(at, t->position) > kNativeFarM) {
@@ -3143,11 +3151,13 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         t.number = r.number;
         t.color = r.color ? r.color : coop::protocol::slot_color(r.number);
         // Row 11 animations: the real Player only while they move (NativeMoves); back to it after kNativeBackMs.
-        const bool native_ok = NativeShows(r, show, why);
-        bool native = native_ok;
+        // rc4 tour: a hold, our cutscene or a ride only parks it (their donor stands in, NativeShown); it is kept
+        // (NativeKept), never deleted and made again for every short event (the Kakariko gate: ~20 a session).
+        const bool native_ok = NativeKept(r);
+        bool native = NativeShows(r, show, why);
         if (r.number >= 1 && r.number < 32) {
             MovesHold& h = moves_hold_[r.number];
-            if (!NativeMoves(r)) {
+            if (!native || !NativeMoves(r)) {  // (a hold counts as not moving: back after kNativeBackMs)
                 h.native = false;
                 h.moving_since_ms = 0;
             } else if (!h.native && !h.seen) {
@@ -3726,10 +3736,14 @@ bool Director::RemoteNative(const Slot& slot) {
 }
 
 bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
+    if (show != Show::show || (why != nullptr && std::string_view(why) == "riding")) return false;
+    return NativeKept(r);
+}
+
+bool Planner::NativeKept(const Remote& r) {
     if (r.number < 1 || r.number >= 32 || (NativeAllowed() & (1u << r.number)) == 0) return false;
     if (r.character != 0) return false;  // another mesh: the real Player cannot wear it
     if (NativeLookRefused(r.number, LookKey(r))) return false;  // this look did not fit the real Player
-    if (show != Show::show || (why != nullptr && std::string_view(why) == "riding")) return false;
     if ((PvpCopies() & (1u << r.number)) != 0) return false;                       // PvP on real bodies
     if (g_watch_places.load(std::memory_order_relaxed) &&
         g_game_holds.load(std::memory_order_relaxed) == r.number) {
