@@ -1902,15 +1902,20 @@ public:
                     s.head = HeadHeight(player ? player->age() : std::nullopt);
                 }
                 // The same rule as the puppet: no marker for a player in
-                // another scene or while our own cutscene runs.
+                // another scene or while our own cutscene runs; and none while
+                // their copy here is not live (row 352: marker_shown).
+                const bool copies_on = CoopPuppet::PuppetsOn();
+                const std::uint32_t live = CoopPuppet::LivePuppets();
                 for (const auto& s : shown) {
                     const auto* player = p.player(s.number);
                     const std::optional<std::string_view> theirs =
                         coop::host::view_of(s.scene);
                     const std::optional<std::string_view> ours =
                         coop::host::view_of(view.scene);
-                    if (coop::host::visibility(ours, event, theirs, player ? player->flags() : 0) ==
-                        coop::host::Visibility::hide) {
+                    const bool copy_live = s.number < 32 && (live & (1u << s.number)) != 0;
+                    if (!coop::host::marker_shown(
+                            coop::host::visibility(ours, event, theirs, player ? player->flags() : 0),
+                            copies_on, copy_live)) {
                         view.hidden.push_back(s.number);
                     }
                     // Their voice: the place alone (row 155: our talk hides the puppet, not the voice).
