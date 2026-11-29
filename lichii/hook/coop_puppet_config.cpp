@@ -26,9 +26,15 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
     if (auto actor = env("LICHII_COOP_PUPPET_ACTOR"); !actor.empty()) {
         settings.actor = std::move(actor);
     }
-    // Row 11: off unless asked for (=1). Only where the game has the input wraps (Hookshot) and only for a Link
-    // with the game's own look (Planner::NativeShows); every other copy is the usual puppet.
-    settings.native_player = On(env("LICHII_COOP_NATIVE_PLAYER"));
+    // Row 11: on unless turned off (0/off; owner 11-29: every working feature ships on). Only where the game has the
+    // input wraps (Hookshot) and only for a Link with the game's own look (Planner::NativeShows); every other copy,
+    // and every copy after a failure this session, is the usual puppet. CoopNativePlayerGame::Switch reads it the same way.
+    if (const auto native = env("LICHII_COOP_NATIVE_PLAYER");
+        native == "0" || native == "off" || native == "OFF" || native == "Off") {
+        settings.native_player = false;
+    } else {
+        settings.native_player = true;
+    }
     bool pack_plain = false;
     if (const auto tunics = env("LICHII_COOP_TUNICS"); tunics == "0" || tunics == "off") {
         settings.tunics = false;
@@ -82,7 +88,7 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
                                          : ", tunics off (LICHII_COOP_TUNICS=0)") +
                        (settings.native_player && settings.actor.empty()
                             ? ", native player: a Link with the game's own look moves as the game's own Link "
-                              "where the game has the input wraps (LICHII_COOP_NATIVE_PLAYER, a test)"
+                              "where the game has the input wraps (LICHII_COOP_NATIVE_PLAYER=0 turns it off)"
                             : "") +
                        (settings.debug ? ", test puppet beside you" : ""));
     }

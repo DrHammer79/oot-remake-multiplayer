@@ -332,7 +332,8 @@ function Get-KitAutoUpdate([string]$KitDir) {
 # One-time changes of a player's own line (row 309, B #185: the owner wants everything on): when the new template
 # names the marker 'options_migrated = 0121' and the player's file does not have it yet, a 'pvp = off' line (the
 # old template's default, PvP being off before 0.12.1) becomes 'pvp = on', once; the template's marker line is then
-# added like any new key, so a player who turns PvP off afterwards stays off.
+# added like any new key, so a player who turns PvP off afterwards stays off. The same once for
+# 'LICHII_COOP_NATIVE_PLAYER=0' / '=off' -> '=1' (row 11, B #187: on by default in 0.12.1).
 function Merge-KitOptions([string[]]$Mine, [string[]]$New, [string]$Version) {
     $have = Get-KitOptionNames $Mine
     $out = New-Object System.Collections.Generic.List[string]
@@ -340,6 +341,7 @@ function Merge-KitOptions([string[]]$Mine, [string[]]$New, [string]$Version) {
     $migrate = @($New | Where-Object { $_ -match $marker }).Count -gt 0 -and -not @($Mine | Where-Object { $_ -match $marker }).Count
     foreach ($l in $Mine) {
         if ($migrate -and $l -match '^\s*pvp\s*=\s*off\s*$') { $out.Add('pvp = on'); continue }
+        if ($migrate -and $l -match '^\s*LICHII_COOP_NATIVE_PLAYER\s*=\s*(0|off)\s*$') { $out.Add('LICHII_COOP_NATIVE_PLAYER=1'); continue }
         $out.Add($l)
     }
     $added = New-Object System.Collections.Generic.List[string]
