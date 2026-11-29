@@ -64,15 +64,32 @@ bool IsCopy(std::uint64_t table) {
 
 const std::uint64_t* Words() { return g_words; }
 
-void SetStarter(std::uint8_t number, std::uint64_t unit, std::uint32_t id) {
-    if (number < 1 || number > kSlots) return;
+Starter SetStarter(std::uint8_t number, std::uint64_t unit, std::uint32_t id, std::uint64_t local_unit,
+                   std::uint32_t local_id) {
+    if (number < 1 || number > kSlots) return Starter::none;
     // Only for a listed copy: a player whose table is not listed (our Link, a local co-op player) never has one.
     if (unit == 0 || Word(number - 1u).load(std::memory_order_relaxed) == 0) {
         ClearStarter(number - 1u);
-        return;
+        return Starter::none;
+    }
+    // review-c123-29: the key is listed only while it tells the copy apart. Equal to our Link's (a shared unit and a
+    // kind id), it would refuse our own events: never listed.
+    if (unit == local_unit && id == local_id) {
+        ClearStarter(number - 1u);
+        return Starter::ours;
+    }
+    // Equal to another listed copy's: neither is listed (which actor it is cannot be told).
+    for (std::size_t i = 0; i < kSlots; ++i) {
+        if (i != number - 1u && g_units[i].load(std::memory_order_relaxed) == unit &&
+            g_ids[i].load(std::memory_order_relaxed) == id) {
+            ClearStarter(i);
+            ClearStarter(number - 1u);
+            return Starter::shared;
+        }
     }
     g_ids[number - 1u].store(id, std::memory_order_relaxed);
     g_units[number - 1u].store(unit, std::memory_order_relaxed);
+    return Starter::listed;
 }
 
 std::uint8_t CopyStarter(std::uint64_t unit, std::uint32_t id) {

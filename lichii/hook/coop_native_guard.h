@@ -53,7 +53,11 @@ inline constexpr std::uint64_t kLinkId = 0x10;
 // Player `number`'s listed copy's starter key (its unit and id, read by the Director with its table). Kept only
 // while its table is listed; cleared with it (Clear, ClearAll, a Set that lists nothing). A unit of 0 lists nothing.
 // Any thread.
-void SetStarter(std::uint8_t number, std::uint64_t unit, std::uint32_t id);
+// review-c123-29: a key equal to our Link's (local_unit, local_id) or to another listed copy's is never listed
+// (the pair might not be unique per actor), so our own events are never refused.
+enum class Starter { none, listed, ours, shared };
+Starter SetStarter(std::uint8_t number, std::uint64_t unit, std::uint32_t id, std::uint64_t local_unit = 0,
+                   std::uint32_t local_id = 0);
 // The player (1-16) whose listed copy has this key, 0 when none. Any thread.
 std::uint8_t CopyStarter(std::uint64_t unit, std::uint32_t id);
 
