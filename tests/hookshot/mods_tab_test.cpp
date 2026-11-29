@@ -321,6 +321,63 @@ TEST_CASE("mods tab: the randomizer's row is its name and a Settings button that
     CHECK(tab.on_mod_page());
 }
 
+// Row 359 (rc11 hand shots): the host cycled the randomizer's Settings preset and put it back to Default; every step
+// was a Set, so a seed was built for Keysanity (and sent to the guest, who built it too). A "restart" choice is now
+// browsed with Left / Right and set by A only.
+TEST_CASE("mods tab: row 359 - browsing the randomizer's Settings preset sets nothing until A") {
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    int sets = 0;
+    m.loader->OnSetting([&](const std::string& id, const std::string& key, const std::string&) {
+        if (id == CoopRando::kId && key == "preset") ++sets;
+    });
+    const auto preset = [&] { return m.loader->Value(CoopRando::kId, "preset"); };
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    tab.Select(static_cast<std::size_t>(RowNamed(tab.view(), "OoT Remake Randomizer")));
+    tab.Press(Input::kDecide);
+    REQUIRE(tab.on_mod_page());
+    const auto to_settings = [&] {
+        for (int i = 0; i < 40 && tab.view().rows[tab.view().selected].name != "Settings"; ++i) tab.Press(Input::kDown);
+        REQUIRE(tab.view().rows[tab.view().selected].name == "Settings");
+    };
+    to_settings();
+    const std::string was = preset();
+    const std::string shown = tab.view().rows[tab.view().selected].value;
+    // Right, Right, Left, Left: the row shows each preset, nothing is set, and back on the stored one nothing waits.
+    tab.Press(Input::kRight);
+    CHECK(tab.view().rows[tab.view().selected].value != shown);
+    CHECK(tab.view().help == "Press again to confirm");
+    tab.Press(Input::kRight);
+    tab.Press(Input::kLeft);
+    tab.Press(Input::kLeft);
+    CHECK(tab.view().rows[tab.view().selected].value == shown);
+    CHECK(tab.view().help != "Press again to confirm");
+    CHECK(preset() == was);
+    CHECK(sets == 0);
+    // Browsed, then moved away or Back: dropped, nothing set.
+    tab.Press(Input::kRight);
+    tab.Press(Input::kUp);
+    tab.Press(Input::kDown);
+    CHECK(tab.view().rows[tab.view().selected].value == shown);
+    tab.Press(Input::kRight);
+    tab.Press(Input::kBack);
+    tab.Press(Input::kDecide);
+    to_settings();
+    CHECK(tab.view().rows[tab.view().selected].value == shown);
+    CHECK(sets == 0);
+    // Browsed, then A: that one value is set, once.
+    tab.Press(Input::kRight);
+    const std::string picked = tab.view().rows[tab.view().selected].value;
+    tab.Press(Input::kDecide);
+    CHECK(sets == 1);
+    CHECK(preset() != was);
+    CHECK(tab.view().rows[tab.view().selected].value == picked);
+    CHECK(tab.view().help != "Press again to confirm");
+    // A setting without "restart" still changes at once (Big HUD's look, the test above).
+}
+
 TEST_CASE("mods tab: an empty folder says where mods go") {
     const fs::path root = ModTestDir("coop-mods-tab-empty");
     std::error_code ec;

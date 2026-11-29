@@ -109,6 +109,14 @@ private:
     mutable std::string pages_for_;                // the text pages_ was cut from (Lines() runs often)
     mutable std::vector<std::string> pages_;
     std::string note_;  // the answer to the last press ("In this co-op game the host sets this.")
+    // Row 359: a "restart" choice / number setting (the randomizer's Settings preset) is browsed with Left / Right
+    // and set only by A (Decide): every Set of it reaches the mod at once (the randomizer builds a seed for it and,
+    // hosting, sends it to the guests). The value on show until then, for pending_mod_'s pending_key_, while its
+    // stored value is still pending_base_; dropped on a move, Back, Hide or another row.
+    std::string pending_mod_, pending_key_, pending_value_, pending_base_;
+    void DropPending() { pending_mod_.clear(), pending_key_.clear(), pending_value_.clear(), pending_base_.clear(); }
+    // The pending value of setting s on this page, if one is browsed (nullptr: none).
+    const std::string* PendingFor(const CoopMods::SettingRow& s) const;
 };
 
 // The module's part: tab 2 of hos_coop_menu.h. Before CoopModsRuntime::Start (or with no loader): no tab.
