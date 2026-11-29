@@ -148,6 +148,24 @@ at +0x78 and its own projection at +0x80), the binder runs, and the game runs on
 it. But nothing is drawn in the right half: the layer is not in the pipeline's draw yet. Next: what
 the set-up does after the binder for the first layer, and the layer's flags (+0x88).
 
+Why nothing was drawn (static reading of main, 2026-11-29): main+0x336f5a0 only fills the set-up's descriptor. The
+scene is set up by main+0xc5aa20 (system, descriptor), once per scene, from the descriptor's layer list (u32 +0x8 how
+many, up to 16; the layers at +0xd8; u32 +0xc the scene, 0 = Main). Each listed layer gets its draw steps
+(main+0xc5b000, steps 4 and 5) and its camera's index (main+0xc5a9a0), and the ModelScene is made for that many views
+(+0x8 goes into its create at main+0xc5ac5c). The world set-up lists `Main_3D_0` alone and calls main+0xc5aa20 only
+while Main has no ModelScene yet, so a layer made later is in no scene. The engine itself is built for several views
+per scene.
+
+So the views are made at that set-up (Hookshot patch 0052, wrap 34 on main+0xc5aa20; `CoopLocalLayer::SetUp`): for a
+split-screen start only (`LICHII_COOP_LOCAL_SPLIT=2..4`, read once at boot), at the wrap's phase 0 for scene 0 with one
+layer, the module makes one more world layer per extra player as the game's creator main+0x1174420 does (the maker
+main+0x1174620 with the creator's descriptor, in a block of the game's malloc; then main+0x11745c0), ids 1 to 3, named
+by tails of the game's `Main_3D_0` string, and adds them to the list. The game's set-up then runs as always. Any
+failure (a list that is not one layer, an id taken, no owner or heap, a layer not made) leaves the game's one view; the
+log says why once, and `coop-local-split.txt` beside the game says `on <views>` or `failed: <why>` for the kit's
+launcher (which then starts one window per player, as before). Unset, the wrap does nothing at all (solo untouched).
+Still to do before it is on: each extra layer's rect and camera every frame (player k's Link), and the kit's start.
+
 ### With no session
 
 Split screen needs no server. With co-op off, `lichii/hook/coop_hook.cpp`'s `LocalFrameOff` reads
