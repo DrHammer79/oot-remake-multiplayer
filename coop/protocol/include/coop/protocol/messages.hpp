@@ -943,6 +943,7 @@ enum class ObjectComponent : std::uint16_t {
   events = 28,  // a room's running gimmick events, with their start time (sync plan S4/S6)
   // 29: the outside PR #335 (boss shots it counts).
   shooter = 30,  // rows 222, 286: the calls a boss part's Shooter took on its owner's game (BossShooterCalls below)
+  look = 31,     // row 344: how the owner's game draws its model now (ObjectLook below)
 };
 
 struct ObjectLife {
@@ -1164,6 +1165,26 @@ struct KeyedValues {
 // and counted in dropped.
 KeyedValues MergeKeyed(const KeyedValues* kept, const KeyedValues& in, std::size_t& dropped);
 
+// Row 344: how the owner's game draws the actor's model now, so the copies are drawn the same. Sent only while
+// one value is not 0 (no component: all 0). On the wire: a u8 mask, then one f32 for each bit set, lowest bit
+// first; a reader keeps the bits it knows and skips the others' f32s, so a later build can add values.
+// - bit 0, stun: the model's stun look (the blue of a Deku Nut, boomerang or hookshot stun), the ratio the game's
+//   own setter main+0x2e1e970 stores at model + 0x94 (the AI node ExecuteModelStunRatio sets it, fading it out
+//   over the enemy's EnemyParam StunColorFadeTime by its StunColorIntensityCurve; its colour is SpecialFxParam's
+//   StunFxColorHigh/Middle/Low).
+// - bit 1, stun_shown: the value that setter stores at model + 0x9c (the ratio itself, or its curve's value
+//   when the model's + 0x12a bit 6 is set).
+namespace object_look {
+inline constexpr std::uint8_t stun = 1u << 0;
+inline constexpr std::uint8_t stun_shown = 1u << 1;
+inline constexpr std::uint8_t known = stun | stun_shown;
+}  // namespace object_look
+struct ObjectLook {
+  float stun = 0.0f;
+  float stun_shown = 0.0f;
+  bool operator==(const ObjectLook&) const = default;
+};
+
 // The components of OBJECT_SAMPLE, OBJECT_SPAWN and HANDOVER_STATE. time is
 // always sent; the others when the sender has them. Floats must be finite.
 struct ObjectState {
@@ -1186,6 +1207,7 @@ struct ObjectState {
   std::optional<KeyedValues> clocks;
   std::optional<KeyedValues> events;
   std::optional<BossShooterCalls> shooter;          // rows 222, 286: its Shooter's calls (component 30)
+  std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

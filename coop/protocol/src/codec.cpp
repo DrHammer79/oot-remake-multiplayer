@@ -757,6 +757,7 @@ Error check_object_state(const ObjectState& s) {
       before = o.seq;
     }
   }
+  if (s.look && (!std::isfinite(s.look->stun) || !std::isfinite(s.look->stun_shown))) return Error::bad_value;
   if (s.shooter) {
     if (s.shooter->recent.size() > kMaxBossShooterCalls) return Error::bad_value;
     std::uint32_t before = 0;
@@ -935,6 +936,13 @@ void write_object_state(const ObjectState& s, Writer& w) {
         w.u32(static_cast<std::uint32_t>(o.index));
         w.bytes(o.tail.data(), BossShooterTailOnWire(o.kind));
       }
+    });
+  }
+  if (s.look) {
+    component(ObjectComponent::look, [&] {  // row 344: both values, as the mask says
+      w.u8(object_look::known);
+      w.f32(s.look->stun);
+      w.f32(s.look->stun_shown);
     });
   }
 }
@@ -1805,6 +1813,21 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
         if (o.seq == 0 || o.seq <= before || o.seq > b.seq) return Error::bad_value;
         before = o.seq;
         for (std::uint8_t& byte : o.payload) COOP_READ(c.u8(byte));
+      }
+      return Error::none;
+    }
+    case ObjectComponent::look: {
+      // Row 344: a u8 mask, one f32 for each bit set (lowest first); bits this build does not know are skipped.
+      ObjectLook& l = s.look.emplace();
+      std::uint8_t mask = 0;
+      COOP_READ(c.u8(mask));
+      for (unsigned bit = 0; bit < 8; ++bit) {
+        if (!(mask & (1u << bit))) continue;
+        float v = 0.0f;
+        COOP_READ(c.f32(v));
+        if (!std::isfinite(v)) return Error::bad_value;
+        if ((1u << bit) == object_look::stun) l.stun = v;
+        if ((1u << bit) == object_look::stun_shown) l.stun_shown = v;
       }
       return Error::none;
     }
