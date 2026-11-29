@@ -2235,6 +2235,51 @@ struct GuidePart {
 };
 std::array<GuidePart, kGuideParts> g_guide{};
 bool g_guide_logged = false;
+// Row 339b: the footer's "A Select" key on our - pages (the game's own guide said only "Back" there): the pack's
+// Pa_CoopGuide_00 (pause_menu.py GUIDE_KEY), a copy of the strip's Pa_Guide_04 under the footer's alignment pane, which
+// places it beside the game's keys; stored hidden. Its letter is the pack's label (the game's A, U+E040), its words the
+// game's own Guide_Select. 0: not in this strip or a text not set (the game's guide alone, as 0.12.0: never shown
+// empty). g_coop_guide_on: what it shows now (-1 not set since the lookup); g_coop_guide_texts: its texts set (at its
+// first showing, as the - tabs' words: the strip's message file is the one the game reads then).
+std::uint64_t g_coop_guide = 0, g_coop_guide_layout = 0;
+int g_coop_guide_on = -1;
+bool g_coop_guide_texts = false;
+constexpr const char* kCoopGuide = "Pa_CoopGuide_00";
+
+void CoopGuideLookUp(void* ctx, std::uint64_t layout) {
+    g_coop_guide = FindOwnPane(ctx, layout, kCoopGuide);
+    g_coop_guide_layout = layout, g_coop_guide_on = -1, g_coop_guide_texts = false;
+    if (g_coop_guide == 0) {
+        LOG_INFO(Core, "coop: pause tab: no footer A key in this strip (an older pack): the game's guide alone");
+        return;
+    }
+    SetVisible(ctx, g_coop_guide, false);   // (a strip opened again on the same layout: hidden until ours is lit)
+    g_coop_guide_on = 0;
+}
+
+// Shown while one of our tabs is lit (CoopPauseTab::MinusGuideKeyShown); only a change is written. Its letter and
+// words are set before it first shows; when either is not set it stays hidden for this strip (said once).
+void CoopGuideShow(void* ctx, bool want) {
+    if (g_coop_guide == 0 || g_coop_guide_on == (want ? 1 : 0)) return;
+    if (want && !g_coop_guide_texts) {
+        const std::string part = kCoopGuide;
+        const auto icon = SetTextCount(ctx, g_coop_guide_layout, part + "/T_Icon_00", "LayoutMsg/MenuOverlay_00",
+                                       part + "-T_Icon_00");
+        const auto words = SetTextCount(ctx, g_coop_guide_layout, part + "/T_Guide_00", "LayoutMsg/MenuOverlay_00",
+                                        "Guide_Select");
+        const bool ok = icon.value_or(0) != 0 && words.value_or(0) != 0;
+        LOG_INFO(Core, "coop: pause tab: footer A key {:#x}: letter {}, words {}: {}", g_coop_guide,
+                 icon ? static_cast<long long>(*icon) : -1ll, words ? static_cast<long long>(*words) : -1ll,
+                 ok ? "shown on our pages" : "texts not set, the game's guide alone");
+        if (!ok) {
+            g_coop_guide = 0;   // (never shown empty; stored hidden, and hidden at the lookup)
+            return;
+        }
+        g_coop_guide_texts = true;
+    }
+    SetVisible(ctx, g_coop_guide, want);
+    g_coop_guide_on = want ? 1 : 0;
+}
 float g_minus_page_x = 0.0f;   // Pa_CoopMinus_00's own x (LookMinusPage), the slide's offsets added to it
 // The strip's L and R labels (T_BtnL_00, T_BtnR_00) and their own places; whether the row is laid out as ours now.
 std::array<std::uint64_t, 2> g_strip_btns{};
@@ -2261,6 +2306,7 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
         g_minus_shown = false;
         g_strip_btns = {}, g_strip_moved = false;
         g_minus_native = false, g_minus_native_now = false;
+        g_coop_guide = 0, g_coop_guide_layout = 0, g_coop_guide_on = -1, g_coop_guide_texts = false;
     }
     if (g_strip_looked || !calls || f.layout == 0) return;
     g_strip_looked = true;
@@ -2294,6 +2340,7 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
         g.words = part_layout != 0 ? PaneIn(ctx, part_layout, "T_Guide_00") : 0;
     }
     g_guide_logged = false;
+    CoopGuideLookUp(ctx, f.layout);
     for (int i = 0; i < kMinusTabs; ++i) {
         char name[16];
         std::snprintf(name, sizeof name, "Pa_Category_%02d", 4 + i);
@@ -2364,6 +2411,7 @@ void ApplyMinus(void* ctx, const Facts& f, const Page::Do& d) {
     g_minus_lit_was = d.minus_shown ? d.minus_lit : -1;
     if (!d.minus_shown) g_mslide_ms = 0;
     for (int i = 0; i < kMinusTabs; ++i) SetVisible(ctx, g_minus_panes[static_cast<std::size_t>(i)], d.minus_shown);
+    CoopGuideShow(ctx, MinusGuideKeyShown(d.minus_shown, d.minus_lit));   // (row 339b: the footer's A key)
     if (!d.minus_shown) return;
     if (static_cast<int>(Read<std::uint32_t>(f.screen + kStripTabs)) < 4 + kMinusTabs) return;   // (an older strip)
     for (int i = 0; i < kMinusTabs; ++i) {

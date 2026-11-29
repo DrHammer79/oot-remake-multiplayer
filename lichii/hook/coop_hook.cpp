@@ -157,6 +157,8 @@ std::atomic<bool> g_stuck_said{false};
 
 // SetHeld: the play-test bridge holds the game; the network thread passes it to the session each round.
 std::atomic<bool> g_game_held{false};
+// SetTyping (row 341): the chat box has text; each game frame passes it to the session's sampler.
+std::atomic<bool> g_typing{false};
 
 // The game and build the addresses in coop/host are for.
 constexpr u64 kOcarinaProgramId = 0x0400486024DEC000ULL;
@@ -1245,6 +1247,7 @@ public:
                 return in && (in->empty() ? CoopDungeon::IsDungeonScene(*scene) : *scene == *in);
             });
         }
+        session_->set_typing(g_typing.load(std::memory_order_relaxed));  // SetTyping (row 341)
         if (memory) {  // docs/flags.md, "Saves": no scene for a while is the title screen
             session_->set_scene_readable(coop::host::PlayerReader(*memory).read_scene().has_value());
         }
@@ -4529,6 +4532,10 @@ void SetColor(std::optional<std::uint32_t> color) {
 
 void SetHeld(bool held) {
     g_game_held.store(held, std::memory_order_relaxed);
+}
+
+void SetTyping(bool typing) {
+    g_typing.store(typing, std::memory_order_relaxed);
 }
 
 std::vector<OverlayLine> OverlayLines() {

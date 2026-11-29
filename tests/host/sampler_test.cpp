@@ -390,6 +390,34 @@ TEST_CASE("host sampler: no reading, no sample, the status loading") {
   CHECK(s.frame(std::nullopt, kStart + kFrameUs).empty());  // no change, nothing
 }
 
+TEST_CASE("host sampler: typing (row 341) is a status bit of its own, sent on change only") {
+  namespace st = proto::status;
+  CHECK((st::away & st::typing) == 0);  // typing never makes a player away (PvP, enemies, the server's waits)
+  Sampler s;
+  auto d = decode(s.frame(at(1.0f), kStart));
+  REQUIRE(d.statuses.size() == 1);
+  CHECK((d.statuses[0].flags & st::typing) == 0);
+  s.set_typing(true);
+  d = decode(s.frame(at(1.0f), kStart + kFrameUs));
+  REQUIRE(d.statuses.size() == 1);
+  CHECK(d.statuses[0].flags == st::typing);
+  CHECK(decode(s.frame(at(1.0f), kStart + 2 * kFrameUs)).statuses.empty());  // no change, no status
+  s.set_typing(false);
+  d = decode(s.frame(at(1.0f), kStart + 3 * kFrameUs));
+  REQUIRE(d.statuses.size() == 1);
+  CHECK(d.statuses[0].flags == 0);
+  SUBCASE("kept through a load and a reconnect") {
+    s.set_typing(true);
+    d = decode(s.frame(std::nullopt, kStart + 4 * kFrameUs));
+    REQUIRE(d.statuses.size() == 1);
+    CHECK(d.statuses[0].flags == (st::loading | st::typing));
+    s.reset();
+    d = decode(s.frame(at(1.0f), kStart + 5 * kFrameUs));
+    REQUIRE(d.statuses.size() == 1);
+    CHECK(d.statuses[0].flags == st::typing);
+  }
+}
+
 TEST_CASE("host sampler: status_bits, every away bit (issue 150, away-status)") {
   namespace st = proto::status;
   PlayerReading r = at(1.0f, false);

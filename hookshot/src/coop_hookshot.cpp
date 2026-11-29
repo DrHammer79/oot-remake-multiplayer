@@ -44,6 +44,7 @@
 #include "coop_cheats_panel.h"
 #include "coop_debug_panels.h"
 #include "coop_playtest.h"
+#include "coop_talk_marks.h"
 #include "coop_talk_text.h"
 #include "coop_char_colours.h"
 #include "coop_gear_params.h"
@@ -804,11 +805,18 @@ void NativeTags(void* ctx) {
         for (const auto& row : rows) {
             if (row.self) self = row.number;
         }
+        const CoopLobby::Seen seen = CoopLobby::Now();   // row 341: typing / talking / muted after the name
         for (const auto& m : markers->items) {
             if (m.edge || m.self || m.tag.empty() || !m.tag_head) continue;
             CoopNativeTags::Spot s{m.tag, m.tag_x, m.tag_y, m.alpha, 0xFFFFFF};
             for (const auto& row : rows) {
                 if (row.number != 0 && row.name == m.tag) s.rgb = CoopDraw::Lifted(CoopPuppet::NameColor(row.number, self));
+            }
+            for (const auto& p : seen.players) {
+                if (!p.self && p.number != 0 && p.name == m.tag) {
+                    s.mark = CoopHookshot::TalkSuffix(
+                        CoopHookshot::TalkMarks(p.number, false, p.status, p.host_mutes, p.own_mutes));
+                }
             }
             spots.push_back(std::move(s));
         }
@@ -1111,6 +1119,11 @@ CoopDraw::Keys g_keys;
 // thread asks whether it has the keyboard, the render thread draws it.
 std::mutex g_box_mutex;
 CoopChatBox::Box g_box;
+// Row 341: after each key or character the box took, whether it is open with text in it goes to the session
+// (CoopHook::SetTyping -> PLAYER_STATUS typing): the others show a typing mark over us. Under g_box_mutex.
+struct TypingSaid {
+    ~TypingSaid() { CoopHook::SetTyping(g_box.open() && !g_box.text().empty()); }
+};
 unsigned g_box_lead = 0;  // a double-byte code page's lead byte, waiting for its second
 bool g_box_key_set = false;  // the open key was taken from LICHII_COOP_CHAT_KEY
 // The tab's new open key (SetChatKey), taken by the next key press under g_box_mutex. Not a lock: the tab calls in
@@ -1398,7 +1411,15 @@ struct Native {
     CoopNativeUi::TextRing ring;
     CoopNativeUi::ChatFeed feed;
     CoopNativeUi::Banner banner;
-    bool typing = false;          // the typed line is on the game's banner
+    // chat-box-340: chat lines in the game's talk window layout (CoopTalk_00) once it is found; notices stay on the
+    // banner. No CoopTalk_00 (an older pack, a mod's): every line on the banner as before.
+    CoopNativeUi::ChatFeed talk_feed{true};
+    CoopNativeUi::TalkWindow talk;
+    std::optional<CoopNativeUi::Shown> talk_page;   // the chat page the window shows (not the typed line)
+    bool talk_found = false, said_no_talk = false, talk_blocked = false;
+    std::uint64_t talk_failed_ms = 0;
+    bool typing = false;          // the typed line is on the game's banner (or the chat window: typing_window)
+    bool typing_window = false;
     std::string typed;            // what it shows
     std::uint64_t typed_ms = 0;
     std::uint64_t failed_ms = 0;  // the banner was not free: tried again a second later
@@ -1599,19 +1620,61 @@ Colours SpeakerColours() {
 
 // The chat box open: the typed line on the game's banner ("you: hello_"), changing as it is typed. Lines that come
 // meanwhile wait (the banner is the box's) and show once it closes. True while the box is open.
-bool NativeTyping(CoopNativeUi::Game& game, std::uint64_t now, const Colours& colours) {
+// The typed line ends where it shows (the banner or the chat window).
+void EndTyping(CoopNativeUi::Game& game) {
+    if (!g_native.typing) return;
+    if (g_native.typing_window) {
+        g_native.talk.End(game, g_native.ring);
+    } else {
+        g_native.banner.End(game, g_native.ring);
+    }
+    g_native.typing = false;
+    g_native.typed.clear();
+}
+
+// chat-box-340: a chat page cut short (the box opened over it, or a cutscene / a talk / a menu came): shown again
+// later when it had less than half its time, else done (it is in the history).
+void CutTalk(CoopNativeUi::Game& game, std::uint64_t now) {
+    if (g_native.talk_page && g_native.talk.showing() && !g_native.typing) {
+        const std::uint64_t since = g_native.talk.since(), until = g_native.talk.until();
+        if (until > since && now < since + (until - since) / 2) g_native.talk_feed.PutBack(*g_native.talk_page);
+        g_native.talk.End(game, g_native.ring);
+    }
+    g_native.talk_page.reset();
+}
+
+// The chat box open, `window`: the typed line in the chat window ("you" on the plate, "hello_" below, as a chat line
+// shows), else on the banner.
+bool NativeTyping(CoopNativeUi::Game& game, std::uint64_t now, const Colours& colours, bool window) {
     std::optional<std::pair<std::string, bool>> box;
     {
         std::lock_guard lock(g_box_mutex);
         if (g_box.open()) box.emplace(g_box.text(), g_box.failed());
     }
     if (!box) {
-        if (g_native.typing) {
-            g_native.banner.End(game, g_native.ring);
-            g_native.typing = false;
-        }
+        EndTyping(game);
         g_native.typed.clear();
         return false;
+    }
+    if (g_native.typing && g_native.typing_window != window) EndTyping(game);   // (moved: a cutscene came, or went)
+    if (window) {
+        CutTalk(game, now);   // (a chat page up: the box takes the window, the page comes again after)
+        auto line =
+            CoopNativeUi::TalkTypingPage(CoopI18n::Tr("you"), box->first, box->second, CoopI18n::Tr("(not sent)"));
+        if (const auto c = colours.find("you"); c != colours.end() && !box->second) line.colour = c->second;
+        const bool due = !g_native.typing || !g_native.talk.showing() || line.text != g_native.typed ||
+                         now > g_native.typed_ms + 30000;
+        if (due && now >= g_native.failed_ms + 250 && g_native.talk.Show(game, g_native.ring, line, now)) {
+            static bool said = false;
+            if (!std::exchange(said, true)) LOG_INFO(Core, "coop: native ui: typing in the chat window");
+            g_native.typing = g_native.typing_window = true;
+            g_native.typed = line.text;
+            g_native.typed_ms = now;
+        } else if (due && !g_native.talk.showing()) {
+            g_native.typing = false;
+            g_native.failed_ms = now;
+        }
+        return true;
     }
     auto line = CoopNativeUi::TypingLine(CoopI18n::Tr("you"), box->first, box->second, CoopI18n::Tr("(not sent)"));
     if (const auto c = colours.find("you"); c != colours.end() && !box->second) line.colour = c->second;
@@ -1625,6 +1688,7 @@ bool NativeTyping(CoopNativeUi::Game& game, std::uint64_t now, const Colours& co
         static bool said = false;
         if (!std::exchange(said, true)) LOG_INFO(Core, "coop: native ui: typing on the game's banner");
         g_native.typing = true;
+        g_native.typing_window = false;
         g_native.typed = line.text;
         g_native.typed_ms = now;
     } else if (due && !g_native.banner.showing()) {
@@ -1632,6 +1696,60 @@ bool NativeTyping(CoopNativeUi::Game& game, std::uint64_t now, const Colours& co
         g_native.failed_ms = now;   // (the game's own banner, or the held line: tried again shortly)
     }
     return true;
+}
+
+// chat-box-340: the chat window's step. `blocked` (a cutscene or talk has control, the game's own talk window or game
+// over shows, a menu is up, no play): ours closes now and lines wait (stale ones go to the history only). Free: the
+// page whose time is over turns to the next line at once (the window stays up), else closes; a free window shows the
+// next line. `box`: the chat box is open (the typed line has the window).
+void NativeTalk(CoopNativeUi::Game& game, std::uint64_t now, bool blocked, bool box) {
+    auto& n = g_native;
+    if (blocked) {
+        CutTalk(game, now);
+        if (n.typing && n.typing_window) EndTyping(game);   // (the typed line goes to the banner meanwhile)
+        if (!std::exchange(n.talk_blocked, true)) LOG_DEBUG(Core, "coop: native ui: chat window waits (event, menu)");
+        return;
+    }
+    n.talk_blocked = false;
+    if (box) {   // (NativeTyping has the window: shown again if the game shut it)
+        n.talk.Step(game, n.ring, now);
+        return;
+    }
+    if (n.talk_page && n.talk.showing() && now >= n.talk.until() && !n.talk_feed.Busy(now)) {
+        if (auto page = n.talk_feed.Next(now)) {   // the next line straight away: only the texts change
+            if (n.talk.Show(game, n.ring, *page, now)) {
+                n.talk_page = std::move(page);
+                return;
+            }
+            n.talk_feed.PutBack(*page);
+        }
+    }
+    if (!n.talk.Step(game, n.ring, now)) n.talk_page.reset();
+    if (n.talk.showing() || n.talk_feed.Busy(now) || now < n.talk_failed_ms + 1000) return;
+    std::optional<CoopNativeUi::Shown> page = n.talk_feed.Next(now);
+    if (!page) return;
+    if (n.talk.Show(game, n.ring, *page, now)) {
+        static bool said = false;
+        if (!std::exchange(said, true)) LOG_INFO(Core, "coop: native ui: first chat line shown in the chat window");
+        n.talk_page = std::move(page);
+        return;
+    }
+    n.talk_feed.PutBack(*page);
+    n.talk_failed_ms = now;
+    static bool said_wait = false;
+    if (!std::exchange(said_wait, true)) {
+        LOG_INFO(Core, "coop: native ui: the chat window is not free now; the line waits");
+    }
+}
+
+// Whether the chat window must wait now (NativeTalk).
+bool TalkBlocked(CoopNativeUi::Game& game) {
+    if (CoopNativeUi::PlayUiDown()) return true;
+    thread_local CoopHook::MapView view;
+    if (!CoopHook::CurrentMapView(view) || view.event) return true;   // (a load, no Link; a cutscene or a talk)
+    if (const auto menu = CoopMapPage::MenuState(); menu && menu->menu_open) return true;
+    return CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameTalkVtable) ||
+           CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameOverVtable);
 }
 
 void NativeStep(void* ctx) {
@@ -1693,7 +1811,19 @@ void NativeStep(void* ctx) {
         }
         in.push_back(std::move(c));
     }
-    g_native.feed.Update(in, now);
+    // chat-box-340: chat goes to the chat window once its screen is found (it is Resident: there from the first play
+    // frame on); a pack without it keeps everything on the banner (said once).
+    if (!g_native.talk_found && CoopNativeUi::GameUiUp()) {
+        if (CoopNativeUi::TalkScreen(game) != 0) {
+            g_native.talk_found = true;
+            LOG_INFO(Core, "coop: native ui: chat in the chat window (CoopTalk_00), notices on the banner");
+        } else if (!std::exchange(g_native.said_no_talk, true)) {
+            LOG_INFO(Core, "coop: native ui: chat window: none (no CoopTalk_00 in the pack), chat on the banner");
+        }
+    }
+    const bool talk_mode = g_native.talk_found;
+    g_native.feed.Update(in, now, [talk_mode](const CoopNativeUi::ChatIn& c) { return c.notice || !talk_mode; });
+    g_native.talk_feed.Update(in, now, [talk_mode](const CoopNativeUi::ChatIn& c) { return !c.notice && talk_mode; });
     // The held line (down but not out) keeps the banner; a page of ours whose time is over closes. Pages wait
     // meanwhile.
     struct LogBanner {   // typing-blink-0121: the banner's changes (CoopNativeUi::TakeBannerLines), however we leave
@@ -1701,8 +1831,23 @@ void NativeStep(void* ctx) {
             for (const std::string& l : CoopNativeUi::TakeBannerLines()) LOG_INFO(Core, "{}", l);
         }
     } log_banner;
-    if (g_native.banner.Step(game, g_native.ring, CoopNativeUi::HeldBanner(), now)) return;
-    if (NativeTyping(game, now, colours)) return;
+    const bool held = g_native.banner.Step(game, g_native.ring, CoopNativeUi::HeldBanner(), now);
+    bool box_open = false;
+    {
+        std::lock_guard lock(g_box_mutex);
+        box_open = g_box.open();
+    }
+    // (looked at only with something to show: solo and a quiet session read nothing more each frame)
+    const bool want = talk_mode && (box_open || g_native.talk.showing() || g_native.talk_feed.waiting() > 0);
+    const bool blocked = want && TalkBlocked(game);
+    const bool window = talk_mode && !blocked;   // (the typed line and chat in the window; else the banner)
+    if (talk_mode) NativeTalk(game, now, blocked, box_open && window);
+    if (window) {
+        NativeTyping(game, now, colours, true);   // (the banner keeps its notices meanwhile)
+    } else if (held || NativeTyping(game, now, colours, false)) {
+        return;   // (the held line, or the typed line, has the banner: pages wait, as before)
+    }
+    if (held) return;
     if (g_native.feed.Busy(now) || now < g_native.failed_ms + 1000) return;
     std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now);
     if (!line) return;
@@ -1833,17 +1978,18 @@ CoopDraw::Scene DrawScene() {
             }
         }
     }
-    // The voice states after the names, as words (docs/voice.md, "Who is talking"): only while voice chat is on here.
+    // The voice states after the names (docs/voice.md, "Who is talking"): only while voice chat is on here. Row 341:
+    // with typing, as the game font's letters (CoopHookshot::TalkMarks / TalkSuffix), the words where it has none.
     const bool voice_on = game && CoopVoice::Available() && CoopVoice::Get().mode != coop::voice::Mode::off;
-    const CoopLobby::Seen seen = voice_on ? CoopLobby::Now() : CoopLobby::Seen{};
-    const auto voice_muted = [&](std::uint8_t number) {
+    const CoopLobby::Seen seen = game ? CoopLobby::Now() : CoopLobby::Seen{};
+    const auto marks_of = [&](const CoopHook::PlayerRow& row) {
         for (const auto& p : seen.players) {
-            if (p.number == number) {
-                return ((p.host_mutes | (p.self ? 0 : p.own_mutes)) & coop::protocol::lobby_mute::voice) != 0;
-            }
+            if (p.number == row.number) return CoopHookshot::TalkMarks(p.number, row.self, p.status, p.host_mutes, p.own_mutes);
         }
-        return false;
+        return CoopHookshot::TalkMarks(row.number, row.self, row.status.value_or(0), 0, 0);
     };
+    const std::string talking_word = CoopDraw::VoiceWords(CoopVoice::Icon::talking);
+    const std::string muted_word = CoopDraw::VoiceWords(CoopVoice::Icon::muted);
     // Each block's dim look held steady (coop_hud_dim.h): no flashing while a slow game's samples come a second apart.
     static std::mutex dim_mutex;
     static CoopHudDim::Hold dim_hold;
@@ -1867,15 +2013,14 @@ CoopDraw::Scene DrawScene() {
     std::string own;
     for (const auto& row : game ? rows : std::vector<CoopHook::PlayerRow>{}) {
         if (row.self) {   // our own line over the blocks: "You" and our voice state
-            const auto icon = CoopVoice::IconFor(voice_on, CoopVoice::Get().muted || voice_muted(row.number),
-                                                 CoopVoice::Talking(), true);
-            if (icon != CoopVoice::Icon::none) own = CoopI18n::Tr("You") + CoopDraw::VoiceWords(icon);
+            const std::uint8_t marks = marks_of(row);   // (our own microphone: talking or muted; no typing)
+            if (voice_on) own = CoopI18n::Tr("You") + CoopHookshot::TalkSuffix(marks, talking_word, muted_word);
             continue;
         }
         if (game_menu_up) continue;
         CoopPartyHud::Block b;
-        const auto voice = CoopVoice::IconFor(voice_on, voice_muted(row.number), CoopVoice::Speaking(row.number), false);
-        b.text = (row.name.empty() ? "Player " + std::to_string(row.number) : row.name) + CoopDraw::VoiceWords(voice);
+        b.text = (row.name.empty() ? "Player " + std::to_string(row.number) : row.name) +
+                 CoopHookshot::TalkSuffix(marks_of(row), talking_word, muted_word);
         if (row.scene && !row.scene->empty()) {
             // The place names are the game's own (places.json): the table has them
             // for the languages it carries, and a name it does not know stays as it is.
@@ -1962,6 +2107,7 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
         return false;
     }
     std::lock_guard lock(g_box_mutex);
+    const TypingSaid said_typing;  // (after the lock: says the box's state before the lock goes)
     // The cheats panel (F8, LICHII_COOP_CHEATS=1) when it is open or the chat box is not.
     // Release kits have no panel (coop_debug_panels.h): F8 opens nothing and takes no keys.
     if (CoopDebugPanels::kOn && (g_cheats.open() || (!g_box.open() && CoopCheats::On()))) {
@@ -1998,6 +2144,7 @@ bool TypeChar(std::uint32_t byte) {
         return false;
     }
     std::lock_guard lock(g_box_mutex);
+    const TypingSaid said_typing;
     if (!CoopPause::KeysTaken() && !g_box.open() && !g_cheats.open()) {
         return false;
     }
@@ -3938,6 +4085,42 @@ COOP_HOOKSHOT_EXPORT void hos_coop_draw2(const HosCoopDraw* d) {
     });
 }
 }
+
+namespace CoopHookshot {
+
+std::uint8_t TalkMarks(std::uint8_t number, bool self, std::uint8_t status, std::uint8_t host_mutes,
+                       std::uint8_t own_mutes) {
+    static std::mutex mutex;
+    static CoopTalkMarks::Players players;
+    namespace mute = coop::protocol::lobby_mute;
+    const bool voice_on = CoopVoice::Available() && CoopVoice::Get().mode != coop::voice::Mode::off;
+    CoopTalkMarks::In in;
+    in.voice_on = voice_on;
+    in.speaking = voice_on && (self ? CoopVoice::Talking() : CoopVoice::Speaking(number));
+    in.voice_muted = self ? (CoopVoice::Get().muted || (host_mutes & mute::voice) != 0)
+                          : ((host_mutes | own_mutes) & mute::voice) != 0;
+    in.typing = !self && (status & coop::protocol::status::typing) != 0;   // (ours is the banner's typed line)
+    in.chat_muted = ((host_mutes | (self ? 0 : own_mutes)) & mute::chat) != 0;
+    const auto now = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    std::lock_guard lock(mutex);
+    return players.Step(number, in, now);
+}
+
+std::string TalkSuffix(std::uint8_t marks, const std::string& talking_word, const std::string& muted_word) {
+    // The pack's list, read once (coop_puppet.json "talk_marks", tools/puppet_pack/talk_marks.py).
+    static const std::uint8_t font = [] {
+        std::uint8_t f = 0;
+        for (const auto& text : CoopPuppetConfig::PackManifestTexts()) f |= CoopTalkMarks::PackMarks(text);
+        LOG_INFO(Core, "coop: talk marks from the game's font: typing {} talking {} muted {}",
+                 (f & CoopTalkMarks::kTyping) != 0, (f & CoopTalkMarks::kTalking) != 0, (f & CoopTalkMarks::kMuted) != 0);
+        return f;
+    }();
+    return CoopTalkMarks::Suffix(marks, font, {talking_word, muted_word, ""});
+}
+
+}  // namespace CoopHookshot
 
 namespace CoopHookshot {
 // (port-g7: f1-event C3-1 as a bridge test; B #137: any host key) The play-test bridge's `key`: the steps of the

@@ -1187,6 +1187,48 @@ class BuildPackTest(unittest.TestCase):
                           "CoopShot_Lure", "CoopShot_SinkingLure", "CoopShot_Bomb",
                           "CoopShot_Boomerang", "CoopRide_Epona", "CoopShotFx_Seed", "CoopShotFx_Arrow"])
 
+    def test_field_stand_in_is_the_fields_effect_user_only(self):
+        # Row 343: another player's Din's Fire dome is a stand-in with ExpandFireField's ELink user and its LOD;
+        # none of the field's AI, physics, sensor, attack, chemical or shootable (it would burn and hit here).
+        field = {"Components": {
+            "AIInfoRef": "?AI/AIInfo/ExpandFireField.engine__actor__AIInfo.bgyml",
+            "ChemicalRef": "?Component/ChemicalParam/ExpandFireField.game__component__ChemicalParam.bgyml",
+            "ELinkRef": "?Component/ELink/ExpandFireField.engine__component__ELinkParam.bgyml",
+            "LODRef": "?Component/LODParam/Default.engine__component__LODParam.bgyml",
+            "PhysicsRef": "?Component/Physics/ExpandFireField.engine__component__PhysicsParam.bgyml",
+            "SensorHitRef": "?Component/SensorHitParam/ExplosionActorCommon.game__component__SensorHitParam.bgyml",
+            "ShootableRef": "?Component/ShootableParam/ExpandFireField.game__component__ShootableParam.bgyml",
+            "XLinkRef": "?Component/XLink/ActorBasic.engine__component__XLinkParam.bgyml",
+        }}
+        members = {
+            "Actor/ExpandFireField.engine__actor__ActorParam.bgyml": byml.dumps(field),
+            "Component/ELink/ExpandFireField.engine__component__ELinkParam.bgyml":
+                byml.dumps({"UserName": "ExpandFireField"}),
+            "Component/LODParam/Default.engine__component__LODParam.bgyml": byml.dumps({}),
+            "Component/Physics/ExpandFireField.engine__component__PhysicsParam.bgyml": byml.dumps({}),
+            "AI/AIInfo/ExpandFireField.engine__actor__AIInfo.bgyml": byml.dumps({}),
+        }
+        self.assertEqual(build.FIELD_STAND_INS, (("CoopFx_DinFire", "ExpandFireField"),))  # CoopSpawn::CastFieldStandIn
+        pack, ap, names = build.build_field_stand_in(members, "ExpandFireField", "CoopFx_DinFire")
+        comps = byml.loads(ap)["Components"]
+        self.assertEqual(comps["ELinkRef"], field["Components"]["ELinkRef"])
+        for k in ("AIInfoRef", "ChemicalRef", "PhysicsRef", "SensorHitRef", "ShootableRef", "ModelInfoRef"):
+            self.assertNotIn(k, comps)
+        self.assertEqual(comps["ActorLogicNodeRef"], build.FIXED_COMPONENTS["ActorLogicNodeRef"])
+        self.assertEqual(names, ["Actor/CoopFx_DinFire.engine__actor__ActorParam.bgyml",
+                                 "Component/ELink/ExpandFireField.engine__component__ELinkParam.bgyml",
+                                 "Component/LODParam/Default.engine__component__LODParam.bgyml"])
+        self.assertEqual(sorted(sarc.read(pack)), names)
+        row = build.impact_row({"__RowId": "ExpandFireField", "ActorName": "ExpandFireField",
+                                "ELinkUserName": "ExpandFireField", "FmdbName": "x"},
+                               "CoopFx_DinFire", "ExpandFireField", None)
+        self.assertEqual(row["ELinkUserName"], "ExpandFireField")
+        self.assertNotIn("ActorName", row)
+        self.assertEqual(row["__RowId"], "CoopFx_DinFire")
+        with self.assertRaises(build.BuildError):
+            build.build_field_stand_in({"Actor/X.engine__actor__ActorParam.bgyml": byml.dumps({"Components": {}})},
+                                       "X", "CoopFx_X")
+
     def test_effect_stand_in_keeps_the_shootables_xlink_users(self):
         # Issue 166: the hook plays the shootable's hit effect on this copy with the game's own
         # emit, so the copy keeps the shootable's ELink/SLink/XLink params and user names. No AI.
@@ -2378,6 +2420,27 @@ class FullBuildTest(unittest.TestCase):
         self.assertTrue(any("--puppet-liftable auto" in s and "no lifting" in s for s in said), said)
         with self.assertRaises(build.BuildError):
             build.build(self.romfs, os.path.join(self.dir, "mod-strict"), log=lambda *_: None, liftable=True)
+
+    def test_build_cloth_falls_back(self):
+        # Row 313: cloth is on by default; a puppet whose cloth cannot be made is built without it (a note), never a
+        # failed pack (a failed pack shows no other player at all).
+        from unittest import mock
+        real = build.puppet_cloth
+
+        def no_cloth(members, player_components, actor, *a, **k):
+            if actor == "CoopPuppet_Adult":
+                raise build.BuildError("no cloth key")
+            return real(members, player_components, actor, *a, **k)
+        said = []
+        with mock.patch.object(build, "puppet_cloth", no_cloth):
+            build.build(self.romfs, os.path.join(self.dir, "mod-cloth"), log=said.append)
+        self.assertTrue(any("note: cloth: CoopPuppet_Adult" in s and "no cloth physics" in s for s in said), said)
+        self.assertFalse(any("note: cloth: CoopPuppet_Child:" in s for s in said), said)
+
+    def test_cloth_default_on(self):
+        # Row 313 DONE MEANS ON: build() and the command line make cloth unless --no-cloth is given.
+        import inspect
+        self.assertTrue(inspect.signature(build.build).parameters["cloth"].default)
 
     def test_build(self):
         from puppet_pack import zs
