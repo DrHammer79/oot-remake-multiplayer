@@ -3571,7 +3571,7 @@ TEST_CASE("player sample: the row 307 AS variables round trip, an older build sk
   PlayerSample s;
   s.time = {100, 1};
   s.animation = Animation{"Move", 3.0f, 1.0f};
-  s.as_vars = AsVars{0.8f, 4.5f, 4.25f, static_cast<std::uint8_t>(kAsVarLeftStickInput | kAsVarDash | 0x80)};
+  s.as_vars = AsVars{0.8f, 4.5f, 4.25f, static_cast<std::uint8_t>(kAsVarLeftStickInput | kAsVarDash | 0x80), std::nullopt};
   const Bytes raw = encoded_sample(s);
   Message back;
   REQUIRE(decode(raw, back) == Error::none);
@@ -3600,7 +3600,7 @@ TEST_CASE("player sample: the row 307 AS variables round trip, an older build sk
 TEST_CASE("player sample: row 324's s32 AS variables ride in their own component, an older build skips it") {
   PlayerSample s;
   s.time = {100, 1};
-  s.as_vars = AsVars{0.0f, 0.0f, 0.0f, kAsVarServiceWait};
+  s.as_vars = AsVars{0.0f, 0.0f, 0.0f, kAsVarServiceWait, std::nullopt};
   s.as_vars->ints = std::array<std::int32_t, kAsVarIntNames.size()>{-3};
   const Bytes raw = encoded_sample(s);
   Message back;

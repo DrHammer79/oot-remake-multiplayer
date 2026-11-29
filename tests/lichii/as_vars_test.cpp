@@ -122,7 +122,8 @@ TEST_CASE("as-vars writer: a character's AS gets each name's handle once, then t
     CHECK_FALSE(w.Next(read, write, actor, block, std::nullopt, 1));  // an older sender: nothing
     // Row 324: ServiceWait (the idle fidget) rides in the same bits.
     const coop::protocol::AsVars v{1.0f, 6.25f, 6.5f,
-                                   static_cast<std::uint8_t>(coop::protocol::kAsVarDash | coop::protocol::kAsVarServiceWait)};
+                                   static_cast<std::uint8_t>(coop::protocol::kAsVarDash | coop::protocol::kAsVarServiceWait),
+                                   std::nullopt};
     // Lookups: f32 names through vt+0x2f8, bools through vt+0x300, x1 = the cell holding the name's address.
     // XZSpeed and the bools after ServiceWait are not in this AS.
     std::array<std::uint32_t, CoopAsVars::kVars> handles{};
