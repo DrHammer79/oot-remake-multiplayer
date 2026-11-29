@@ -1484,10 +1484,12 @@ bool Sync::SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us) {
         if (d.twin == s.address) {
             return true;  // ours, still being deleted
         }
-        if (d.twin != 0 || now_us - d.got_us > kSpawnTwinUs) {
+        if (d.twin != 0) {
             continue;
         }
-        const float dist = Distance(d.position, s.position);
+        // No time limit (review c123-28): our own Link sets off the same spawner later (we walked over) while
+        // the maker's one, made here, still fights; matched by where it was made or where it is now.
+        const float dist = std::min(Distance(d.spawned_at, s.position), Distance(d.position, s.position));
         if (dist < best_d) {
             best_d = dist;
             best = &d;
@@ -4305,6 +4307,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             d.id = spawn->id;
             d.name = spawn->actor;
             d.position = *spawn->state.position;
+            d.spawned_at = d.position;
             d.got_us = now_us;
             decided_.emplace(next_key_++, std::move(d));
             if (made) {

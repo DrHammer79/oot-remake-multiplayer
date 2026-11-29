@@ -508,8 +508,9 @@ inline constexpr std::uint64_t kEncounterWaitUs = 1'500'000;
 // anywhere else. Now such an enemy (with a life, first seen kLateUs or more after the scene's first walk; the ones a
 // scene makes as it loads keep their order ids) is shared as a made id (OBJECT_SPAWN), and the other games make
 // it (the spawn director), as a rolled Stalchild. Ours is deleted only when another game's spawn of the same name,
-// within kSpawnTwinReachM and kSpawnTwinUs, stands for it (each of theirs for one of ours), so no enemy is lost;
-// two spawns shared at once keep the lower player number's. Not bosses, their parts or battle managers (the boss
+// still alive here, within kSpawnTwinReachM of where it was made or is now, stands for it (each of theirs for one of
+// ours; no time limit: our Link may set off the spawner long after), so no enemy is lost; two spawns shared at once
+// (within kSpawnTwinUs) keep the lower player number's. Not bosses, their parts or battle managers (the boss
 // sync), the named kinds above, enemy shots, puzzles, picture book actors.
 bool IsRunTimeSpawn(std::string_view name);
 inline constexpr float kSpawnTwinReachM = 20.0f;
@@ -1739,8 +1740,10 @@ private:
         // Our copy left the walk dead (life 0 or a death animation): the
         // director must not make it again (issue 124).
         bool dead = false;
-        // Row 348: our own spawn of the same name that this one stands for (deleted here), at most one.
+        // Row 348: our own spawn of the same name that this one stands for (deleted here), at most one, and
+        // where its maker made it (position moves with the copy).
         std::uint64_t twin = 0;
+        coop::protocol::Vec3 spawned_at{};
     };
     // Row 348: another game's spawn stands for our fresh one `s` (IsRunTimeSpawn): true, and it is taken.
     bool SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us);

@@ -9189,6 +9189,25 @@ TEST_CASE("objects: an enemy a game makes during play is shared, made in every g
     REQUIRE(far.size() == 1);
     CHECK(far[0].id.maker == 2);
 
+    // Review c123-28: B walks over 30 s later and its own spawner makes the same one there, while A's (made here,
+    // walked off 25 m chasing) still fights: A's stands for it, ours goes, nothing new is shared.
+    Sync e;  // player 2
+    Tick(e, 0, {placed}, 2);
+    e.Receive(from_a[0]);
+    Tick(e, 5100 * kMs, {placed}, 2);
+    REQUIRE(e.Creates().size() == 1);
+    proto::ObjectSample moved;
+    moved.player_number = 1;
+    moved.id = from_a[0].id;
+    moved.state.time = {20000 * kMs, 0};
+    moved.state.position = proto::Vec3{30.0f, 0.0f, 0.0f};
+    e.Receive(moved);
+    Tick(e, 20000 * kMs, {placed}, 2);
+    const Seen own_late = Enemy(0x700, ~0ULL, 2, 5.0f, wolfos);
+    CHECK(All<proto::ObjectSpawn>(Tick(e, 35000 * kMs, {placed, own_late}, 2)).empty());
+    CHECK(e.Removes() == std::vector<std::uint64_t>{0x700});
+    CHECK_FALSE(e.IdOf(0x700));
+
     // Both games make it at once and each shares its own: the lower number's is the one.
     Sync c;  // player 2
     Tick(c, 0, {placed}, 2);
