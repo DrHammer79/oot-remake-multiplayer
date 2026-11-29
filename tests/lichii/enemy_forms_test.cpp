@@ -468,3 +468,27 @@ TEST_CASE("enemy forms: D-pad Down is watched only while a form could start or i
     t.menu = true;
     CHECK(DownArmed(t));
 }
+
+TEST_CASE("enemy forms: before Link is read, the player reading's age and life decide (an adult's held Down stays his)") {
+    ArmWorld w;
+    w.form_in_pack = true;
+    w.in_play = true;
+    w.reading_adult = true;
+    CHECK_FALSE(DownArmed(w));
+    w.reading_adult = false;
+    CHECK(DownArmed(w));
+    w.reading_life = 0;
+    CHECK_FALSE(DownArmed(w));
+    w.reading_life = 12;
+    CHECK(DownArmed(w));
+    w.reading_adult.reset();
+    w.reading_life.reset();
+    CHECK(DownArmed(w));  // nothing read: armed, the first hold reads Link
+    w.reading_adult = true;
+    DownButton b;
+    for (std::uint64_t t = 0; t <= 1500; t += 16) {
+        const auto o = b.Step(true, t, DownArmed(w));
+        CHECK(o.down);
+        CHECK_FALSE(o.toggle);
+    }
+}

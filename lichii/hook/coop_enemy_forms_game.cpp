@@ -28,6 +28,7 @@
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
 #include "coop_fairy.h"
+#include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_spawn.h"
 #include "coop_svc.h"
@@ -515,7 +516,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
 }
 
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
-           std::uint64_t now_ms) {
+           std::optional<bool> adult, std::uint64_t now_ms) {
     if (!SwitchOnNow()) {
         static const bool said = [] {
             Say("off (LICHII_COOP_ENEMY_FORMS=0): D-pad Down stays the game's");
@@ -580,6 +581,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.link_known = f.caller && in.link_known;
         a.child = in.start.child;
         a.link_life = in.start.link_life;
+        a.reading_adult = adult;
+        a.reading_life = CoopObjects::OurLinkLife();
         s.armed.store(ef::DownArmed(a), std::memory_order_release);
     }
     if (!f.session.On() && !in.toggle) {

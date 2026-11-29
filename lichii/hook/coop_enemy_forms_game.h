@@ -46,8 +46,9 @@ inline constexpr float kStickMax = 32767.0f;       // (the play-test bridge's Mo
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept;
 
 // The module frame (present thread), every frame, co-op on or off. main_base 0: no game.
+// `adult`: the player reading's age (none: not read); its life comes from CoopObjects::OurLinkLife (a session's walk).
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
-           std::uint64_t now_ms);
+           std::optional<bool> adult, std::uint64_t now_ms);
 
 // The action verb wrap (any game thread): true when the request was the form's own AI's and is answered `*answer`
 // without the game (the form is driven by the pad).

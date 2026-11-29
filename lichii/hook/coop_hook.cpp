@@ -2024,6 +2024,8 @@ public:
         CoopEnemyFormsGame::Frame(view.game ? base_ : 0, view.scene,
                                   reading && reading->event_running.value_or(false),
                                   reading && reading->in_menu.value_or(false),
+                                  reading && reading->age ? std::optional<bool>(*reading->age == coop::protocol::Age::adult)
+                                                          : std::nullopt,
                                   static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                                  std::chrono::steady_clock::now().time_since_epoch())
                                                                  .count()));
