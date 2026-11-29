@@ -108,6 +108,7 @@
 #include "coop_lift_player_game.h"
 #include "coop_objects.h"
 #include "coop_local_game.h"
+#include "coop_native_guard.h"
 #include "coop_native_player_game.h"
 #include "coop_local_layer.h"
 #include "coop_local_probe.h"
@@ -145,6 +146,7 @@
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
 #include "hos_coop_attention_pick.h"
+#include "hos_coop_native_guard.h"
 #include "hos_coop_pads.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
@@ -3645,6 +3647,12 @@ COOP_HOOKSHOT_EXPORT int hos_coop_wrap(uint32_t id, int phase, uint64_t* x, void
         return CoopHookshot::Wrap(id, phase, x, ctx);
     });
 }
+// Row 11 G1 (patch 0053, hos_coop_native_guard.h): the remote native copies' component tables, one word per player,
+// for Hookshot's guard of the game's five Player-component contact and step-switch loads.
+COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_native_copies(void) {
+    return CoopNativeGuard::Words();
+}
+static_assert(CoopNativeGuard::kSlots == HOS_COOP_NATIVE_GUARD_SLOTS);
 COOP_HOOKSHOT_EXPORT void hos_coop_stop(void) {
     static CoopBoundary::Site site{"hos_coop_stop"};
     CoopExportGuard::Guard(site, [&] {
