@@ -478,6 +478,12 @@ std::string VoiceWords(CoopVoice::Icon icon) {
     }
 }
 
+std::string MicOnWords(std::uint8_t marks, bool mic_open) {
+    // defaults-sweep-0121: voice is on by default (open mic), so our own line shows when the microphone is open even
+    // while we are quiet; talking or muted already show their own mark.
+    return mic_open && marks == 0 ? " (" + CoopI18n::Tr("mic on") + ")" : "";
+}
+
 namespace {
 
 void DrawCheats(const HosCoopDraw& d, const CheatsView& c) {

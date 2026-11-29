@@ -3196,9 +3196,9 @@ private:
     bool scrub_sale_on_ = EnvString("LICHII_COOP_SCRUB_SALE") != "0";  // =0: one-time sales each game's own
     bool shop_sale_on_ = EnvString("LICHII_COOP_SHOP_SALE") != "0";  // =0: the randomizer's one-time shelves each game's own
     bool shop_sale_ = false;  // this session shares the shop sold counters (a seed with shops)
-    bool live_events_ = false;     // LICHII_COOP_LIVE_EVENTS=1 (issue 129)
+    bool live_events_ = false;     // LICHII_COOP_LIVE_EVENTS: on unless =0 (issue 129)
     // deku-switches (#176 #129): an eye-switch room event starts by our eye's FirstOn (coop_eye_switch.h).
-    // Off unless LICHII_COOP_EYE_SWITCH=1 until the probe run (hs-eye-probe).
+    // On by default since defaults-sweep-0121; LICHII_COOP_EYE_SWITCH=0 turns it off.
     bool eye_switch_on_ = false;
     CoopEyeSwitch::Switcher eye_switch_;
     // Row 98(2) (owner 07:40 UTC 2026-11-17): a held gimmick event another player played sets our asker's result

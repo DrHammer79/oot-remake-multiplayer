@@ -244,5 +244,7 @@ void Render(float* const* out, int channels, int frames);
 // Any thread: a player's voice plays here now; we are talking now.
 bool Speaking(std::uint8_t player);
 bool Talking();
+// Any thread: our microphone is open now (MicWanted held and it started): our own HUD line says "mic on" while quiet.
+bool MicOpen();
 
 } // namespace CoopVoice
