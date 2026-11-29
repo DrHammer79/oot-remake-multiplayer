@@ -86,6 +86,8 @@ struct FlagStats {
   std::uint64_t old_sign_loads = 0;    // with native loads on: windows the old signs called a save load (cross-check)
   std::uint64_t native_timeouts = 0;   // a load node's start with no save in after kNativeLoadMaxFrames
   std::uint64_t retry_loads = 0;       // of native_loads: Game Over's Try Again (the group's values back, no reset)
+  std::uint64_t kept_loads = 0;        // host: a save behind the group loaded mid-session, the group's progress kept (row 360)
+  std::uint64_t other_play_loads = 0;  // host: a save loaded mid-session that is ahead of the group: it decides (row 360)
   std::uint64_t offline_loads = 0;     // player: the title was up while not connected, our changes put back (#96)
   std::uint64_t one_way_restores = 0;  // a one-way Bool (map, compass) back to 0: written back
   std::uint64_t down_only_kept = 0;    // a group's 1 not written over our 0 (share_down_only)
@@ -514,6 +516,7 @@ class FlagWatcher {
   // host too, the group's values go back into our game and no FLAG_RESET goes out, so a host's death never takes
   // the group's unsaved progress (coordinator A's decision, 2026-11-16). A guest's load does that anyway.
   void note_save_loaded(bool retry = false) {
+    if (!native_loading_) native_fresh_ = true;  // row 360: no load start before it: the title's New Game
     native_loaded_ = true;
     native_retry_ = native_retry_ || retry;
   }
@@ -552,11 +555,12 @@ class FlagWatcher {
     int frames = 0;
     bool native = false;  // the game's own load nodes said it (set_native_loads), not the old signs
     bool retry = false;   // Game Over's Try Again (the game's own load nodes said so): not a save chosen
+    bool kept = false;    // host (row 360): a save behind the group mid-session; the group's progress goes back in
   };
   std::optional<SaveLoadSeen> take_save_load() {
     if (!seen_) return std::nullopt;
     seen_ = false;
-    SaveLoadSeen s{seen_flags_, seen_frames_, native_loads_, window_retry_};
+    SaveLoadSeen s{seen_flags_, seen_frames_, native_loads_, window_retry_, window_keep_};
     seen_flags_ = 0;
     seen_frames_ = 0;
     return s;
@@ -621,6 +625,12 @@ class FlagWatcher {
   // Takes the save-load sign when both parts are in (kSaveLoadMin distinct
   // flags back, kTitleFrames with no scene); from frame() and from diff().
   void see_save_load();
+  // Row 360: on the host's own save load (not Try Again) whether the group's progress is kept (window_keep_).
+  void decide_keep(FlagStore& store);
+  // Row 360: `now` (the loaded save) is ahead of `before` (the group) by the key's own rule: a Bool raised (a
+  // down-only one lowered), a max-rule Int higher, a bits UInt with a new bit.
+  bool progress_raise(FlagStore& store, FlagKey key, const protocol::FlagEntry& before,
+                      const protocol::FlagEntry& now) const;
   void answer_set(FlagStore& store, const protocol::FlagSet& set, Table& answers);
   bool write(FlagStore& store, const protocol::FlagEntry& entry);
   void add(FlagStore& store, const protocol::FlagEntry& delta);
@@ -834,7 +844,15 @@ class FlagWatcher {
   bool native_loaded_ = false;   // note_save_loaded, taken by the next frame()
   bool native_forced_ = false;   // loading_ held true by a load node's load (frame())
   bool native_retry_ = false;    // note_save_loaded(true), taken with it
+  bool native_fresh_ = false;    // note_save_loaded with no note_save_load_start (New Game), taken with it
+  bool window_new_game_ = false;  // row 360: this window's save is a new file: the host's, not kept
   bool window_retry_ = false;    // this window's save load is Game Over's Try Again
+  // Row 360: host, this window's save load is behind the group (no item or up-only gate ahead of it) after the
+  // host played in this session: the group's progress goes back into our game, only what the save is ahead in
+  // goes out (FLAG_STATE), no FLAG_RESET. keep_decided_: decide_keep ran for this window.
+  bool window_keep_ = false;
+  bool keep_decided_ = false;
+  bool host_played_ = false;  // host: Link in play (no load window) since we became host or the last reset()
   bool link_loading_ = false;    // set_loading's last value (no Link), for when that ends
   bool old_counted_ = false;     // this window's old sign counted in old_sign_loads
   bool scene_readable_ = true;  // set_scene
