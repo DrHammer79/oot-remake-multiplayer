@@ -2082,9 +2082,11 @@ std::vector<ListLine> ListLines(const SessionView& v) {
                               : v.s.online     ? (v.online_state.empty() ? CoopI18n::Tr("Asking the relay...") : v.online_state)
                                                : CoopI18n::Tr("Looking for games..."),
                               kListLineChars);
+        lines[1].note = true;   // (row 339b: in the game's message box over the list)
         if (v.s.online && !v.relay_set) {   // (no relay: typed here, saved as Co-op Settings' Relay row)
             lines[1].name = CoopI18n::Tr("No relay set: A to type one");
             lines[1].act = RowAction::kTypeRelay;
+            lines[1].note = false;   // (a line A acts on: stays a line the cursor can pick)
         }
         MarkShown(&lines);
         return lines;
@@ -2101,6 +2103,16 @@ std::vector<ListLine> ListLines(const SessionView& v) {
     }
     MarkShown(&lines);
     return lines;
+}
+
+int NoteLine(const std::vector<ListLine>& lines) {
+    int note = -1;
+    for (std::size_t k = 1; k < lines.size(); ++k) {
+        if (lines[k].name.empty()) continue;
+        if (!lines[k].note || lines[k].act != RowAction::kNone || note >= 0) return -1;
+        note = static_cast<int>(k);
+    }
+    return note;
 }
 
 bool RoomMatches(const std::string& room, const std::string& host, const std::string& search) {

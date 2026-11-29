@@ -374,6 +374,8 @@ class BuildTest(unittest.TestCase):
             self.assertEqual(strip.text("Coop_Minus_%02d" % i), ["." * 64], i)
         # (and the selected row's help, Coop_Minus_21: 512 dots, MinusWords' kHelpPlaceholder)
         self.assertEqual(strip.text("Coop_Minus_21"), ["." * 512])
+        # (row 339b: an empty list's note in the message box, Coop_Minus_22: a list line's 64 bytes)
+        self.assertEqual(strip.text("Coop_Minus_22"), ["." * 64])
         self.assertTrue(all(sizes[k] > before[k] for k in before
                             if k not in (pm.OVERLAY_LAYOUT, pm.PAGES_LAYOUT, pm.SYSTEM_LAYOUT)))
         self.assertTrue(sizes[pm.SYSTEM_LAYOUT] > before[pm.SYSTEM_LAYOUT])
