@@ -3609,7 +3609,7 @@ void DressGearParams(const CoopCharColours::Game& g, const std::vector<CoopPuppe
     for (const auto& v : views) {
         CoopGearParams::Target t;
         t.actor = v.actor;
-        if (const auto parts = CoopLookShare::Of(v.number)) {
+        if (const auto parts = CoopLookShare::Of(v.player)) {   // (a donor: its player's look)
             for (const auto& p : *parts) {
                 for (std::size_t i = 0; i < CoopGearParams::kPartCount; i++) {
                     if (p.part == CoopGearParams::kParts[i].part) t.colours[i] = p.colour;
@@ -3634,8 +3634,8 @@ void DressGearParams(const CoopCharColours::Game& g, const std::vector<CoopPuppe
 // cannot wear makes only that player the plain copy (CoopPuppet::NativeLookFailed). No real Player: nothing done.
 void CopyNativeLooks(const CoopCharColours::Game& g) {
     const auto looks = CoopPuppet::NativeLooks();
-    if (looks.empty()) return;
     static CoopNativeLook::Dresser dresser;
+    // (no wearer: still a Frame, which drops what it kept, a refused real Player's too; no game calls)
     std::vector<CoopNativeLook::Wearer> wearers;
     wearers.reserve(looks.size());
     for (const auto& v : looks) {
@@ -3644,7 +3644,9 @@ void CopyNativeLooks(const CoopCharColours::Game& g) {
     }
     dresser.Frame(
         g, wearers, SteadyMs(),
-        [](std::uint8_t number, std::uint64_t key, const std::string&) { CoopPuppet::NativeLookFailed(number, key); },
+        [](std::uint8_t number, std::uint64_t key, const std::string&, bool transient) {
+            CoopPuppet::NativeLookFailed(number, key, transient);
+        },
         [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
     // Row 11 animations: a real Player is shown only once it wears its player's look (their puppet stands in).
     for (const auto& v : looks) CoopPuppet::NativeDressed(v.number, dresser.Dressed(v.number));

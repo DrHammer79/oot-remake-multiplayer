@@ -302,7 +302,11 @@ TEST_CASE("native look dresser: each real Player takes its donor's look, a lasti
     const auto donor2 = g.Model(kBody, 0xC0000000), target2 = g.Model({{3, 2}, {4}}, 0xB0000000);   // another layout
     std::vector<std::pair<int, std::uint64_t>> refused;
     std::vector<std::string> said;
-    const Dresser::Fail fail = [&](std::uint8_t n, std::uint64_t key, const std::string&) { refused.emplace_back(n, key); };
+    std::vector<bool> transient;
+    const Dresser::Fail fail = [&](std::uint8_t n, std::uint64_t key, const std::string&, bool t) {
+        refused.emplace_back(n, key);
+        transient.push_back(t);
+    };
     const Dresser::Say say = [&](const std::string& line) { said.push_back(line); };
     Dresser d;
     std::vector<Wearer> w = {{.number = 1, .actor = target1.actor, .donor = donor1.actor, .cell = Guest::kCell,
@@ -316,6 +320,7 @@ TEST_CASE("native look dresser: each real Player takes its donor's look, a lasti
     for (; now < 1000 + Dresser::kMismatchMs + 200; now += 100) d.Frame(game, w, now, fail, say);
     REQUIRE(refused.size() == 1);
     CHECK(refused[0] == std::pair<int, std::uint64_t>{2, 22});
+    CHECK(transient == std::vector<bool>{false});   // a mismatch: kept for the look (not tried again on a scene load)
     CHECK(std::count_if(said.begin(), said.end(), [](const std::string& l) {
               return l.find("P1 wears its player's look (CoopPuppet_Child_Red, 13 textures") != std::string::npos;
           }) == 1);   // said once
@@ -333,7 +338,11 @@ TEST_CASE("native look dresser: no donor made, or a mismatch that goes (gear sti
     const auto game = g.Game();
     const auto donor = g.Model(kBody, 0xD0000000), target = g.Model(kBody, 0xE0000000);
     std::vector<std::uint8_t> refused;
-    const Dresser::Fail fail = [&](std::uint8_t n, std::uint64_t, const std::string&) { refused.push_back(n); };
+    std::vector<bool> transient;
+    const Dresser::Fail fail = [&](std::uint8_t n, std::uint64_t, const std::string&, bool t) {
+        refused.push_back(n);
+        transient.push_back(t);
+    };
     Dresser d;
     SUBCASE("no donor in kWaitMs: refused") {
         std::vector<Wearer> w = {{.number = 3, .actor = target.actor, .donor = 0, .cell = Guest::kCell,
@@ -343,6 +352,7 @@ TEST_CASE("native look dresser: no donor made, or a mismatch that goes (gear sti
         CHECK(refused.empty());
         d.Frame(game, w, Dresser::kWaitMs, fail, nullptr);
         CHECK(refused == std::vector<std::uint8_t>{3});
+        CHECK(transient == std::vector<bool>{true});   // a wait: tried again after the next scene load
         SUBCASE("a new real Player (made again): starts anew") {
             w[0].actor = donor.actor + 0x10;   // (another actor)
             d.Frame(game, w, Dresser::kWaitMs + 100, fail, nullptr);

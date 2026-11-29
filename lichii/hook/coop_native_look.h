@@ -113,7 +113,9 @@ public:
     // A mismatch seen this long without a break (a donor still putting its gear on): refused.
     static constexpr std::uint64_t kMismatchMs = 3000;
     static constexpr std::size_t kCallsPerFrame = 192, kCallsPerWearer = 64;
-    using Fail = std::function<void(std::uint8_t number, std::uint64_t look_key, const std::string& why)>;
+    // `transient`: a wait ran out (no donor made, or its model not there, in kWaitMs: a slow scene load), not a look
+    // the real Player cannot wear (a mismatch): CoopPuppet::NativeLookFailed tries it again after the next scene load.
+    using Fail = std::function<void(std::uint8_t number, std::uint64_t look_key, const std::string& why, bool transient)>;
     using Say = std::function<void(const std::string&)>;
     // Returns the game calls made.
     std::size_t Frame(const CoopCharColours::Game& game, const std::vector<Wearer>& wearers, std::uint64_t now_ms,
