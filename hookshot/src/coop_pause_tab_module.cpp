@@ -1078,6 +1078,9 @@ std::uint64_t g_rows_keep = 0;   // (the button left shown in a moment's hiding,
 // line of text (the details' header and their problem or hint), as Longshot Settings' header.
 std::array<std::array<std::uint64_t, 2>, kLinePanes> g_list_box{};
 std::array<std::array<bool, 2>, kLinePanes> g_list_box_own{};   // (as the layout has them: shown again so)
+// (row 355 (c): each box's own bit as the first opening read it, -1 not yet: LayoutOwnShown. The panes live on across
+// openings with the bits we set, so a later reading is ours, not the layout's)
+std::array<std::array<int, 2>, kLinePanes> g_list_box_seen = CoopPauseTab::NoneSeen<kLinePanes>();
 std::array<int, kLinePanes> g_list_box_vis{};
 // Each list row's own value arrows (N_Content_00): shown only on a line that changes with Left and Right (ListLine::
 // arrows: the typing keys' Letter).
@@ -1235,7 +1238,7 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
             g_plus_line_frames[k] = LookFrame(ctx, ours, name, layout, anim);
             for (std::size_t j = 0; j < 2; ++j) {
                 const std::uint64_t b = g_list_box[k][j];
-                g_list_box_own[k][j] = b != 0 && (Read<std::uint32_t>(b + 0xa8) & 1u) != 0;
+                g_list_box_own[k][j] = b != 0 && LayoutOwnShown(&g_list_box_seen[k][j], (Read<std::uint32_t>(b + 0xa8) & 1u) != 0);
             }
         }
         for (int r = 0; r < kRows; ++r) {
@@ -2597,6 +2600,7 @@ struct MinusList {
     float alpha = -1.0f;
 };
 std::array<MinusList, kLinePanes> g_minus_lists{};
+std::array<std::array<int, 2>, kLinePanes> g_minus_box_seen = CoopPauseTab::NoneSeen<kLinePanes>();   // (row 355 (c), as g_list_box_seen)
 // The list's ZL and ZR (row 264): the game's own button icons beside the heading of a list with pages. The game shows a
 // button as a letter of its button-icon font (External_00) in an icon pane of its own, never inside words
 // (coop_list_pages.h: in our heading's words pane the letters drew as empty boxes). Our page is a copy of the System
@@ -2714,12 +2718,31 @@ std::atomic<bool> g_minus_on{false};                    // our page shown, its s
 std::uint64_t g_map_layout = 0, g_map_screen = 0;   // the Map screen its panes were looked up in
 int g_map_state = -1;                                 // that screen's state at its last update (LayoutLookAgain)
 // The Map page's own content in MapMenu_00 (read from the game's layout, tabs-overhaul-01110 (a)): hidden under ours.
-// Its RootPane is NOT hidden: it holds the - menu's full-screen backdrop BG_00 (3840 x 2160, material MenuOpenBg_00) and
+// Its RootPane is NOT hidden: it holds the - menu's full-screen BG_00 (3840 x 2160, an untextured BLACK picture) and
 // the vignette (N_WorldMap_00/N_Vignette_00), which our page shows on as the game's own pages do (hiding the root left
-// ours on black). Each pane's own shown bit is kept and given back as it was.
-constexpr const char* kMapContent[] = {"N_LocalMap_00", "N_MiniMap_00", "N_Common_00", "Pa_WorldMap_00",
-                                       "N_EventEndIn_01", "Pa_KeySmall_00"};
+// ours on nothing). Each pane's own shown bit is kept and given back as it was (MapPaneGiveBack).
+// Row 355 (a): N_LocalMap_00 is not hidden whole any more: it holds the game's own "page not open" backdrop
+// P_NotOpen_00 (4080 x 2160, MenuOpenBg_00's brown glow; stored hidden, the IsOpen animation shows it on a Map page not
+// open yet), which shows under ours instead (kMapBackdrop), as on co-op's own screen CoopMenu_00 (coop_menu.py
+// BACKDROP, row 339). Hiding all of N_LocalMap_00 left only BG_00: our tabs on black (rc8 hand shot 06) wherever the
+// pack has no CoopMenu_00 (Character Select's mod in the mods: build.py makes it only with co-op's own Characters tab).
+// Its other children are hidden instead: the parchment, the map, and the not-open message box.
+// `kMapTypeKeyed`: MapType (the Map as the pause page or as the HUD's minimap) keys its shown bit (row 355 (b)).
+// `kMapCounted`: in the bridge's menu.map_page count (Pa_Message_00 is hidden on an open Map page: not counted).
+struct MapContentPane {
+    const char* name;
+    bool map_type_keyed;
+    bool counted;
+};
+constexpr MapContentPane kMapContent[] = {
+    {"P_MapBase_00", false, true},   {"N_LocalMapContents_00", false, true}, {"Pa_Message_00", false, false},
+    {"N_MiniMap_00", false, true},   {"N_Common_00", false, true},           {"Pa_WorldMap_00", false, true},
+    {"N_EventEndIn_01", true, true}, {"Pa_KeySmall_00", false, true}};
 constexpr std::size_t kMapContentPanes = std::size(kMapContent);
+constexpr const char* kMapBackdrop = "P_NotOpen_00";   // (row 355 (a): shown while ours hides the content)
+constexpr const char* kMapBg = "BG_00";                // (shown: the Map is the pause page, not the minimap; MapType)
+std::uint64_t g_map_backdrop = 0, g_map_bg = 0;        // (their panes in g_map_layout; 0 not found)
+bool g_map_backdrop_was = false;                       // (its own bit when ours showed it)
 std::array<std::uint64_t, kMapContentPanes> g_map_content{};
 std::array<bool, kMapContentPanes> g_map_content_was{};
 std::array<float, kMapContentPanes> g_map_content_x{};   // their own x when a slide began
@@ -2870,7 +2893,10 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
         if (const std::uint64_t mark = PaneIn(ctx, row, "P_CheckMark_00"); mark != 0) SetVisible(ctx, mark, false);
         l.arrows = PaneIn(ctx, row, "N_Content_00");
         l.box = {PaneIn(ctx, row, "W_Base_01"), PaneIn(ctx, row, "W_Base_03")};
-        for (std::size_t j = 0; j < 2; ++j) l.box_own[j] = l.box[j] != 0 && (Read<std::uint32_t>(l.box[j] + 0xa8) & 1u) != 0;
+        for (std::size_t j = 0; j < 2; ++j) {   // (row 355 (c): the layout's own bit, LayoutOwnShown)
+            const bool now = l.box[j] != 0 && (Read<std::uint32_t>(l.box[j] + 0xa8) & 1u) != 0;
+            l.box_own[j] = l.box[j] != 0 && LayoutOwnShown(&g_minus_box_seen[static_cast<std::size_t>(i)][j], now);
+        }
         char anim[48];
         std::snprintf(anim, sizeof anim, "Pa_CoopMinus_00/Pa_List_%02d/Select", i);
         g_minus_line_frames[static_cast<std::size_t>(i)] = LookFrame(ctx, part, name, layout, anim);
@@ -3449,10 +3475,15 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
     const bool sliding = !native && up && MinusSliding(now) && (g_mslide_from.load() < 0 || g_mslide_to.load() < 0);
     const bool want = MapUnderHidden(g_map_hide.load(), up, sliding, native, g_coop_open_ms.load(), g_coop_seen_ms.load(), now,
                                      g_coop_seen_present.load(), CoopFresh::Presents());
+    // (row 355 (b): the Map is still the pause page (BG_00 shown), not the HUD's minimap MapType made it meanwhile)
+    const auto menu_mode = [&] { return g_map_bg != 0 && (Read<std::uint32_t>(g_map_bg + 0xa8) & 1u) != 0; };
     const auto give_back = [&] {
+        const bool menu = menu_mode();
         for (std::size_t i = 0; i < kMapContentPanes; ++i) {
-            if (g_map_content[i] != 0 && g_map_content_was[i]) SetVisible(ctx, g_map_content[i], true);
+            if (g_map_content[i] != 0 && MapPaneGiveBack(g_map_content_was[i], kMapContent[i].map_type_keyed, menu))
+                SetVisible(ctx, g_map_content[i], true);
         }
+        if (g_map_backdrop != 0) SetVisible(ctx, g_map_backdrop, g_map_backdrop_was);   // (row 355 (a): as it was)
     };
     // (looked up again with another layout, and at every opening of a Map screen at the same addresses: one freed and
     // made again there has its own panes, the old ones are gone and never touched again; CoopPauseTab::LayoutLookAgain)
@@ -3465,15 +3496,24 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
         // we hid or moved, so they are given back here, or the Map page stays blank, its backdrop only, until the
         // menu is opened again. A pane at another address is a new one: never touched)
         int found = 0, back = 0;
+        const std::uint64_t backdrop_was = g_map_backdrop;
+        g_map_backdrop = FindOwnPane(ctx, layout, kMapBackdrop), g_map_bg = FindOwnPane(ctx, layout, kMapBg);
+        const bool menu = menu_mode();
         for (std::size_t i = 0; i < kMapContentPanes; ++i) {
             const std::uint64_t was = g_map_content[i];
-            g_map_content[i] = FindOwnPane(ctx, layout, kMapContent[i]);
+            g_map_content[i] = FindOwnPane(ctx, layout, kMapContent[i].name);
             found += g_map_content[i] != 0 ? 1 : 0;
             if (!reopened) continue;
             const MapPaneBack b =
                 MapPaneOnLookAgain(was, g_map_content[i], g_map_hidden, g_map_content_was[i], g_map_sliding);
             if (b.place) PlacePane(ctx, g_map_content[i], g_map_content_x[i]);
-            if (b.show) SetVisible(ctx, g_map_content[i], true), ++back;
+            if (b.show && MapPaneGiveBack(true, kMapContent[i].map_type_keyed, menu)) {
+                SetVisible(ctx, g_map_content[i], true), ++back;
+            }
+        }
+        // (row 355 (a): the backdrop we showed, found where it was: its own bit back)
+        if (reopened && g_map_hidden && g_map_backdrop != 0 && g_map_backdrop == backdrop_was) {
+            SetVisible(ctx, g_map_backdrop, g_map_backdrop_was);
         }
         g_map_layout = layout, g_map_screen = screen, g_map_hidden = false, g_map_sliding = false;
         LOG_INFO(Core, "coop: pause tab: the Map page's content: {} of {} panes found (its backdrop BG_00 stays){}", found,
@@ -3505,18 +3545,23 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
                 g_map_content_was[i] = q != 0 && (Read<std::uint32_t>(q + 0xa8) & 1u) != 0;
                 if (g_map_content_was[i]) SetVisible(ctx, q, false);
             }
+            // (row 355 (a): the game's "page not open" glow under ours, not BG_00's black)
+            g_map_backdrop_was = g_map_backdrop != 0 && (Read<std::uint32_t>(g_map_backdrop + 0xa8) & 1u) != 0;
+            if (g_map_backdrop != 0) SetVisible(ctx, g_map_backdrop, true);
         } else {
             give_back();
         }
         g_map_hidden = want;
-        LOG_INFO(Core, "coop: pause tab: the Map page's content under the - menu's page {} (backdrop kept)",
-                 want ? "hidden" : "shown again");
+        LOG_INFO(Core, "coop: pause tab: the Map page's content under the - menu's page {} ({}){}",
+                 want ? "hidden" : "shown again", g_map_backdrop != 0 ? "its not-open backdrop P_NotOpen_00 under ours"
+                                                                      : "no P_NotOpen_00: BG_00 under ours",
+                 !want && !menu_mode() ? ", the Map is the minimap now: MapType's panes left to it" : "");
     }
     // (row 295: the play-test bridge's menu.map_page, the panes as this update leaves them)
     int panes = 0, shown = 0;
     for (std::size_t i = 0; i < kMapContentPanes; ++i) {
         const std::uint64_t q = g_map_content[i];
-        if (q == 0) continue;
+        if (q == 0 || !kMapContent[i].counted) continue;
         ++panes;
         shown += (Read<std::uint32_t>(q + 0xa8) & 1u) != 0 ? 1 : 0;
     }
