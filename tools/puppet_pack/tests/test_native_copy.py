@@ -21,6 +21,7 @@ SWEEP = "Phive/RigidBodyEntityParam/Player_ObjectSweep_Liftable.phive__RigidBody
 MATTER = "Phive/CharacterMatterRigidBodyParam/Player.phive__CharacterMatterRigidBodyParam.bgyml"
 LIFE = "Component/LifeParam/Player.game__component__LifeParam.bgyml"
 LIFE_P = "Life/LifeParameters/Player.game__life__LifeParameters.bgyml"
+AFF = "Component/AffiliationParam/Player.game__component__AffiliationParam.bgyml"
 EMIT = "Component/PerceptionEmitterParam/Player.game__component__PerceptionEmitterParam.bgyml"
 MODEL = "Component/ModelInfo/Player_Adult.engine__component__ModelInfo.bgyml"
 
@@ -33,8 +34,10 @@ def fake_members():
     docs = {
         AP: {"$parent": work(BASE), "Components": {"ModelInfoRef": "?" + MODEL}},
         BASE: {"Components": {"PhysicsRef": "?" + PHYS, "LifeRef": "?" + LIFE, "PerceptionEmitterRef": "?" + EMIT,
+                              "AffiliationRef": "?" + AFF,
                               "ModelInfoRef": "?nothing", "PlayerRef": "?Component/PlayerParam/Player.bgyml"}},
         MODEL: {"ModelProjectName": "Player_Adult"},
+        AFF: {"DefaultAffiliation": byml.UInt(145979025), "TargetAffiliations": [byml.UInt(2194130537)]},
         PHYS: {"ControllerSetPath": work(CS)},
         CS: {"InitializerName": "Character",
              "RigidBodySensorNamePathAry": [{"FilePath": work(TGT), "Name": "Body_Tgt"},
@@ -125,12 +128,16 @@ class NativeCopyTest(unittest.TestCase):
         self.assertNotIn("LifeGameDataSyncParam", params)
         self.assertEqual(params["MaxLife"], 12)
 
-    def test_emitter_silent(self):
-        _, files, doc, _ = make()
+    def test_emitter_as_the_puppet(self):
+        m, files, doc, _ = make()
         em = load(files, doc["Components"]["PerceptionEmitterRef"])
-        self.assertFalse(em["IsResidentEmitter"])
-        self.assertTrue(em["NoEmitUntilConditionsMet"])
-        self.assertEqual(em["AdvancedEmitters"], {})
+        path, data, _ = build.puppet_emitter(m, EMIT, "CoopPuppet_Adult")  # the puppet's own emitter
+        self.assertEqual(em, byml.loads(data))
+        self.assertTrue(em["IsResidentEmitter"])
+        self.assertEqual(em["SubLayerSensor"], "PerceptionPlayer")
+        self.assertNotIn("AdvancedEmitters", em)
+        self.assertEqual(native_copy.EMITTER_DROP, build.EMITTER_DROP)
+        self.assertEqual(doc["Components"]["AffiliationRef"], "?" + AFF)  # the player's, as the puppet's
 
     def test_missing_piece_fails(self):
         m = fake_members()
