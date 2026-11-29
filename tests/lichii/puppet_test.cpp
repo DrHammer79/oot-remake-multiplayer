@@ -19,6 +19,7 @@
 #include "coop_fairy.h"
 #include "coop_lift_player.h"
 #include "coop_move_probe.h"
+#include "coop_callers.h"
 #include "coop_puppet.h"
 #include "coop_puppet_own.h"
 #include "coop_pvp_native.h"
@@ -1102,7 +1103,8 @@ TEST_CASE("puppet gear: each known piece worn once, on its own name cell") {
 // Looks G3 (review-looks-0130, A #105): the game's boots equip sets our save's PlayerStatus Bool
 // addr::kBootsWriteFlag (its get reads the live byte; 0 -> a push into the Bool queue) whoever wears the boots. A
 // co-op copy (puppet, donor, real Player: the same Equip) still wears their boots, and the game never writes: the
-// live byte reads 1 while the call runs and is 0 again at once. The fake below does what the game's call does.
+// call carries that live byte as hold_one, and the runtime's guard (CoopCallers::Invoke, as Hookshot's RunCalls
+// makes every call) makes it read 1 around the game call alone. The fake below does what the game's call does.
 TEST_CASE("puppet gear: a friend's boots are worn and our save's Bool is never written (the game's boots equip)") {
     Game g;
     std::vector<std::string> log;
@@ -1119,17 +1121,24 @@ TEST_CASE("puppet gear: a friend's boots are worn and our save's Bool is never w
     // One frame with the game's equip as f_7101013f20 has it for kind 9: the live byte 0 -> "set true" (counted).
     int game_writes = 0;
     std::vector<std::uint8_t> live_at_boots;
+    const auto game = [&](const Call& c) {
+        if (c.function == kBase + addr::kEquip && c.x[1] == addr::kBootsKind) {
+            const auto live = g.guest.Get<std::uint8_t>(Game::kBootsLive);
+            live_at_boots.push_back(live);
+            if (live == 0) ++game_writes;
+        }
+        return std::optional<std::uint64_t>(1);
+    };
     const auto frame = [&](std::uint64_t now) {
         std::vector<Call> calls;
         auto call = d.Step(g.guest, false, 0, now);
         while (call) {
             calls.push_back(*call);
-            if (call->function == kBase + addr::kEquip && call->x[1] == addr::kBootsKind) {
-                const auto live = g.guest.Get<std::uint8_t>(Game::kBootsLive);
-                live_at_boots.push_back(live);
-                if (live == 0) ++game_writes;
-            }
-            call = d.Step(g.guest, true, 1, now);
+            const bool boots = call->function == kBase + addr::kEquip && call->x[1] == addr::kBootsKind;
+            CHECK(call->hold_one == (boots ? Game::kBootsLive : 0u));
+            const auto x0 = CoopCallers::Invoke(g.guest, *call, game);
+            REQUIRE(x0);
+            call = d.Step(g.guest, true, *x0, now);
             REQUIRE(calls.size() < 16);
         }
         return calls;
@@ -1159,6 +1168,16 @@ TEST_CASE("puppet gear: a friend's boots are worn and our save's Bool is never w
         for (std::uint64_t now = 63; now < 1000; now += 33) CHECK(frame(now).empty());   // worn: not again
         CHECK(game_writes == 0);
         CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive) == 0);
+    }
+    SUBCASE("our Bool false, the call made the old way (no guard): the fake counts the game's write") {
+        g.BootsFlag(false);   // (what be9fe1b36 did for every puppet and donor with boots)
+        d.SetInput(Wants({t}));
+        auto call = d.Step(g.guest, false, 0, 30);
+        while (call) {
+            game(*call);
+            call = d.Step(g.guest, true, 1, 30);
+        }
+        CHECK(game_writes == 1);
     }
     SUBCASE("our Bool true: worn, the live byte left alone") {
         d.SetInput(Wants({t}));
