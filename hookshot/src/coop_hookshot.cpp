@@ -574,7 +574,8 @@ void LogBossShooter() {
         c.copy_skipped == said.copy_skipped && c.copy_own_ran == said.copy_own_ran && c.made == said.made &&
         c.refused == said.refused && c.no_template == said.no_template && c.not_prepared == said.not_prepared &&
         c.dropped == said.dropped && c.restarts == said.restarts && c.put_back == said.put_back &&
-        c.own_given == said.own_given && c.own_carried == said.own_carried && c.own_shot == said.own_shot) {
+        c.own_given == said.own_given && c.own_carried == said.own_carried && c.own_shot == said.own_shot &&
+        c.kept_given == said.kept_given && c.own_put_back == said.own_put_back) {
         return;
     }
     said_ms = now;
@@ -582,9 +583,11 @@ void LogBossShooter() {
     LOG_INFO(Core, "coop: bosses: boss shots: ours sent {} ({} refused by the game); copies: {} own skipped, {} own "
                    "run before the owner's came, {} owner's made ({} refused), {} no template, {} not prepared, {} "
                    "dropped, {} started again, {} put back; own AI went on: {} prepares given the owner's, {} shoots "
-                   "carried the owner's, {} shoots answered as made",
+                   "carried the owner's, {} shoots answered as made; hand-overs: {} held records kept for our own "
+                   "AI, {} of our own AI's open records put back",
              c.owner_kept, c.owner_refused, c.copy_skipped, c.copy_own_ran, c.made, c.refused, c.no_template,
-             c.not_prepared, c.dropped, c.restarts, c.put_back, c.own_given, c.own_carried, c.own_shot);
+             c.not_prepared, c.dropped, c.restarts, c.put_back, c.own_given, c.own_carried, c.own_shot, c.kept_given,
+             c.own_put_back);
 }
 
 // Row 222: how many plugs of the action-verb wrap read as a name (the owner's variations), and how many did not.
