@@ -247,6 +247,27 @@ enum class NoStart : std::uint8_t { none, switch_off, not_in_pack, event, menu, 
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);
 
+// Owner (B #184): while in a form the player keeps Link's hearts. The form's own Life component takes the game's hits
+// (its hit reactions play); each frame what it lost is taken off Link's life instead (Life components count in the
+// same units, quarter hearts for Link) and the form's life is put back, so the form never dies of its own life:
+// Link at 0 ends the form (Leave::link_dead) and the game's own death (or down but not out) runs for Link. The form's
+// life is first raised to kFormLife, and the value the game keeps after that (a clamp to its max) is the base.
+class Hearts {
+public:
+    static constexpr std::int32_t kFormLife = 1000;
+    struct Out {
+        std::optional<std::int32_t> write_form;  // the form's life to write now
+        std::int32_t hurt_link = 0;              // quarter hearts to take off Link now
+    };
+    // One frame's read of the form's life (none: not read).
+    Out Step(std::optional<std::int32_t> form_life);
+    void Reset() { *this = Hearts{}; }
+
+private:
+    bool raised_ = false;
+    std::optional<std::int32_t> base_;
+};
+
 // The present thread's rules, one Step a module frame: when the form is wanted (the copy director makes it at Link's
 // place) and when the player is back to Link. Every part missing ends in plain Link: a form not made within kMakeMs,
 // a form whose own AI named no node to ask with within kNodeMs (no move could be asked: the boss copies' rule, a
