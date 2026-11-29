@@ -3937,3 +3937,29 @@ TEST_CASE("pause tab (row 339b, 2b): a copy's confirm in the help caption, and t
     v.asking = {""};
     CHECK(LetInTitle(View::kLetIn, v).empty());
 }
+
+TEST_CASE("pause tab (row 339b, 2b): a heart beside each Players row that names a player") {
+    using H = std::array<bool, kHeartRows>;
+    SessionView v;
+    CHECK(PlayerHearts(View::kPlayers, v) == H{});   // (nobody listed: "Not in a session", no heart)
+    v.s.in_one = true;
+    v.names = {"Link (you)", "Saria (host)"};
+    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, false, false});
+    v.names = {"a", "b", "c", "d"};
+    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, true, true});
+    // more than four: three a page and "More players (n/m)" on the fourth row, no heart there
+    v.names = {"a", "b", "c", "d", "e"};
+    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, true, false});
+    CHECK(RowTexts(View::kPlayers, v)[kRows - 2].rfind("More players", 0) == 0);
+    v.s.page = 1;   // (the second page: d and e)
+    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, false, false});
+    // every heart's row is a name RowTexts shows
+    const auto rows = RowTexts(View::kPlayers, v);
+    for (int r = 0; r < kHeartRows; ++r) {
+        if (PlayerHearts(View::kPlayers, v)[static_cast<std::size_t>(r)]) CHECK(!rows[static_cast<std::size_t>(r)].empty());
+    }
+    // other views: none (the Player, Let in, main views...)
+    for (const View other : {View::kMain, View::kPlayer, View::kPlayerHost, View::kLetIn, View::kHost, View::kJoin,
+                             View::kLan, View::kSession, View::kMenu})
+        CHECK(PlayerHearts(other, v) == H{});
+}

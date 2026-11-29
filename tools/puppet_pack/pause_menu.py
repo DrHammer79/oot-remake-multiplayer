@@ -16,7 +16,8 @@ Writes into the puppet mod's romfs:
           a copy of Pa_Button_03 below Pa_Button_04: System's Longshot Settings button; Pa_CoopHelp_00 the
           game's caption text (PaActorCaption_00) below the rows: the - page's help (add_help); Pa_CoopDeco_00 the game's list separator
           (PaSlideListSeparator_00) under the list's heading (add_deco); P_CoopColumn_00 a copy of PlusMenu_00's P_SystemBg_00,
-          the System page's column panel, behind the buttons (add_column, optional). Stored hidden, so the System page never shows them; the module
+          the System page's column panel, behind the buttons (add_column, optional). Pa_CoopHeart_00..03 the game's file-select
+          heart (PaDataFileHeart_00) left of the buttons: the Players rows' hearts (add_hearts). Stored hidden, so the System page never shows them; the module
           shows the list on ours (its copy of the controller picture is hidden) and the buttons on
           System's
   Mals/<language>.Product.110.sarc.zs
@@ -380,6 +381,41 @@ def add_title(d):
                                                 part_layout=TITLE_LAYOUT, size=TITLE_SIZE)], new_id=_new_id)
 
 
+# Row 339b (2b): a heart beside each player's row of the Players view: the game's own file-select heart, PaDataFileHeart_00
+# (PaDataFileBtn_00's: its base, shadow and glow shown, the whole red heart P_HeartNormal_00 under N_InOut_00 both
+# stored hidden: the module shows them), a part per row left of the page's buttons Pa_Button_00..HEARTS-1, outside
+# their frame (BUTTON_WIDTH wide), on the buttons' column panel and inside the screen. Stored hidden: the module shows
+# one beside each row that names a player (CoopPauseTab::PlayerHearts). No B_* pane: the System page makes no button of it.
+HEART = "Pa_CoopHeart_%02d"
+HEART_LAYOUT = "PaDataFileHeart_00"
+HEARTS = 4                     # (the Players view's player rows: CoopPauseTab::kRows - 1)
+HEART_SIZE = (80.0, 80.0)      # (its N_InOut_00; the glow 144 x 0.8, test_coop_menu reads the real ones)
+HEART_GLOW = 144.0 * 0.8
+BUTTON_WIDTH = 720.0           # (PaSystemMenu_00's Pa_Button_00..04)
+HEART_GAP = 24.0               # (the glow's edge to the button's frame)
+HEART_DX = -(BUTTON_WIDTH / 2.0 + HEART_GAP + HEART_GLOW / 2.0)   # (from a button's centre)
+
+
+def add_hearts(d):
+    """PaSystemMenu_00.buil with HEARTS parts of HEART_LAYOUT (the game's file-select heart), each HEART_DX left of the
+    page's button of its number (same parent and y), stored hidden."""
+    panes, _ = ui_pack.read_layout(d)
+    names = [p.name for p in panes]
+    buttons = ["Pa_Button_%02d" % i for i in range(HEARTS)]
+    for name in buttons:
+        if name not in names:
+            raise PauseMenuError("the layout has no %s for a heart" % name)
+    if HEART % 0 in names:
+        raise PauseMenuError("the layout has the hearts already")
+    for name in buttons:
+        x = _xy(d, name)[0] + ui_pack.frame_offset(d, name, TAB_ROOT)[0] + HEART_DX
+        if x - HEART_GLOW / 2.0 < SCREEN_LEFT:
+            raise PauseMenuError("a heart left of %s would be off the screen" % name)
+    copies = [ui_pack.Copy(b, HEART % i, (HEART_DX, 0.0), hidden=True, part_layout=HEART_LAYOUT, size=HEART_SIZE)
+              for i, b in enumerate(buttons)]
+    return ui_pack.clone_parts(d, copies, new_id=_new_id)
+
+
 COLUMN = "P_CoopColumn_00"       # row 339b: the buttons' column's panel on our - page
 COLUMN_SOURCE = "P_SystemBg_00"  # (PlusMenu_00's: the System page's own column panel behind its buttons, 1080 x 2200,
                                  # texture SystemMenuBg_00; Common has no part layout with it, so the pane itself is
@@ -443,8 +479,8 @@ def with_column(d, pages, log=print):
 
 def _system_layout(d):
     """The System page's own layout with the browser's list, our System button, the - page's help, the list
-    heading's ornament and the page's title."""
-    return add_title(add_deco(add_help(add_system_buttons(add_rows(d)))))
+    heading's ornament, the page's title and the Players rows' hearts."""
+    return add_hearts(add_title(add_deco(add_help(add_system_buttons(add_rows(d))))))
 
 
 def _xy(d, name):
