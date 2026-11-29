@@ -1479,7 +1479,7 @@ std::uint8_t Sync::DeciderOf(std::uint8_t self, std::uint64_t now_us) const {
     return decider;
 }
 
-bool Sync::SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us) {
+bool Sync::SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t /*now_us: no time limit since review c123-28*/) {
     Decided* best = nullptr;
     float best_d = kSpawnTwinReachM;
     for (auto& [key, d] : decided_) {
