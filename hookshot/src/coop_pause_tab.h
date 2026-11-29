@@ -917,6 +917,7 @@ inline PageTitleWords PageTitle(int tab, View view) {
     case View::kPassword: t.view = "Password"; break;
     case View::kMenu: t.view = "Co-op settings"; break;
     case View::kHost: t.view = "Host a game"; break;
+    case View::kChat: t.view = "Chat"; break;
     }
     return t;
 }

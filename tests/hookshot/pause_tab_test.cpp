@@ -3786,10 +3786,11 @@ TEST_CASE("pause tab: the page's title is the tab's name, and the view's in a vi
     CHECK(words(0, View::kPlayerHost) == "Multiplayer|Players");
     CHECK(words(0, View::kSession) == "Multiplayer|Session");
     CHECK(words(0, View::kPassword) == "Multiplayer|Password");
+    CHECK(words(0, View::kChat) == "Multiplayer|Chat");   // (row 340: the Chat view has its word, -Wswitch)
     CHECK(words(-1, View::kMain) == "-|");
     CHECK(words(kMinusTabs, View::kMain) == "-|");
     // (every view has its word: none falls through to the tab's name alone but the main view)
-    for (int v = 0; v <= static_cast<int>(View::kHost); ++v) {
+    for (int v = 0; v <= static_cast<int>(View::kChat); ++v) {
         if (static_cast<View>(v) != View::kMain) CHECK(PageTitle(0, static_cast<View>(v)).view != nullptr);
     }
 }
