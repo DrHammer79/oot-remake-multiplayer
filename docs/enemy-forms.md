@@ -1,0 +1,68 @@
+# Enemy forms: play as the enemies you beat
+
+Status: phase 1 being built (row 342, owner feature 2026-11-29). Off by default; a player who never uses forms sees
+no change. Nothing here is in a release.
+
+## The goal
+
+A player can turn into any kind of enemy they have killed, with that enemy's own moves, animations and abilities,
+and back into Link. The choice is a strip like the game's R item choice, opened by holding another button, with a
+picture of each enemy. In co-op the others see the real enemy, moving and attacking exactly as on the owner's game.
+
+Owner's decisions (2026-11-29): normal enemies first, then mini-bosses, bosses last; while in a form you have Link's
+hearts; doors, ladders and crawlspaces turn you back into Link; hold D-pad Down (if the game leaves it free; the
+keyboard gets a matching key).
+
+## What the game gives us (read from the romfs and our merged code)
+
+- **Every enemy's AI is split in two.** A brain (`<Enemy>.brain.root.ainb`) picks a brain verb (the phase: land
+  battle, wait, return home). The BSA scheduler (`BSA/SchedulerParam/<Enemy>`) maps each brain verb to an
+  action-sequence container (`Enemy_Stalchild_LandBattle`: the fight; `EnemyBase_EventAIAndHidden`: events and
+  hiding), whose AI asks for action verbs: the moves of `<Enemy>.action.root.ainb` (Stalchild: `Walk`,
+  `WalkWander`, `BasicAttack`, `Appear`, `Disappear`, `Wait`, and the hit reactions `InterruptSmallHit`,
+  `InterruptDie`). A brain verb with no container is a normal case (the Stalchild's brain sets Wait and
+  ReturnToHome, which have none).
+- **The moves are asked through one game function**, `request action verb` main+0xc08f0, which native boss sync
+  already wraps (Hookshot patch 0013, wrap 5) and calls for boss copies with the owner's moves
+  (`lichii/hook/coop_boss_native.h`). The same call, asked from the pad, moves a form.
+- **The game has an enemy compendium**: 113 `Enemy_*_Dictionary` actors, each with a museum pose and framing
+  (`EnemyDictionaryParam`: `ASName`, `CharacterBoundingRadius`, `CharacterBoundingSphereOfs`, ...) and a
+  `PictureBookParam` (`ActorNameShort`, `LocationShort`, `ValidItemShort`), shown by the `EnemyInfo_00` layout.
+  It has **no 2D pictures of enemies** (`UI/Tex/Icon`: items, armour, weapons only), so the strip's pictures are
+  drawn by the puppet pack from each enemy's own model, framed as the museum frames it (phase 2).
+- **The item choice** is `UIShortCutScreen` (docs/game-ui.md, list `N_SlideList_00`); the form strip uses its layout.
+
+## The plan: the real enemy body, Link kept as the anchor
+
+1. **The form actor** (`tools/puppet_pack/enemy_forms.py`, `build.py --enemy-forms`, off by default):
+   `CoopForm_<Enemy>` is the enemy's own pack with its ActorParam merged and: its scheduler's fight container left
+   out (only `EnemyBase_EventAIAndHidden`, brain verb 1811304898, kept), so its own brain never asks for a move;
+   the player's affiliation (enemies take it for a foe, its attacks hit enemies); no `ActorGameDataSetting` (never
+   in the save) and no `DropRef`. No AI file of ours (issue 198: actors with an AI root we made were refused).
+2. **The driver** (module): each frame, the pad to one action request through main+0xc08f0, the request the
+   game's own action sequences build (`CoopBossNative::RequestFromAction`): stick to `Walk` toward a place ahead,
+   B to `BasicAttack`, A to `Disappear` / `Appear`.
+3. **The anchor**: the real Link stays in the world, hidden and without a body, put on the form's place each frame
+   by the physics-aware setter (main+0x4c6580). He keeps the hearts, items, save, camera ("the player") and the
+   scene's loading. A hit on the form goes to Link's hearts through the game's own hit path (the hit replay).
+4. **Back to Link**: the form button, Link's death, the form's own death, a door, a ladder or ivy, a crawlspace, a
+   loading zone, a talk, an event, deep water, a void out. The form is deleted through the game's delete request
+   and Link shown at its place.
+
+## Phases (each ends with an rc check by the owner)
+
+| Phase | What | Owner sees |
+|---|---|---|
+| 1 | The Stalchild playable alone, behind a switch | as child in Hyrule Field at night: become a Stalchild, walk, swing, sink and rise, kill a Stalchild, lose Link's hearts when hit, a loading zone makes you Link again |
+| 2 | The strip (game's item-choice look, pictures from the enemies' models), unlocks = kinds you killed (per save, our own file), 2-3 more ground enemies | the strip with Link and the enemies you killed, each with its picture and name |
+| 3 | Co-op: the others see the real enemy (the owner's moves asked again on their copy, as boss copies), its shots and effects, kill credit to the killer; older games see Link | two games: one player is a Moblin, the other sees the Moblin swing with the same animation |
+| 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip |
+
+## UNKNOWNs (phase 1 settles each and cites it)
+
+- That a form with no fight container stands still until asked, and walks and attacks when asked.
+- The game's own way to hide Link and take his body away while kept alive (candidates: the AI node
+  `ExecutePhysicsSetCharacterMoveStateFree`, our spectate code's model switch).
+- Whether a form far from its home is deleted (`SweepOutRef`, `GameLifeCondition`).
+- The camera distance for a big form; whether a kill by a form counts as the Player's for rewards checked by killer.
+- That D-pad Down is free (the game's controller table, `UI/CtrlGuideSetTable`).

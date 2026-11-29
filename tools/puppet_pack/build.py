@@ -38,7 +38,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "puppet_pack"  # noqa: A001
 
-from . import ainb, asb_carry, byml, charsel_ui, coop_menu, dumpcheck, dungeon_rooms, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, nup, pause_menu, rstb, sarc, skin, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+from . import ainb, asb_carry, byml, charsel_ui, coop_menu, dumpcheck, dungeon_rooms, enemy_forms, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, nup, pause_menu, rstb, sarc, skin, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -2402,12 +2402,53 @@ def skin_row(row, sk, variant):
     return row
 
 
+def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
+    """Row 342 (`--enemy-forms`): each enemy_forms.FORMS actor, from the enemy's own pack and the child player's
+    affiliation. An enemy missing from this romfs is left out with a note. Returns the manifest's "forms"."""
+    src = os.path.join(romfs, "Pack", "Actor", "Player_Child.pack.zs")
+    if not os.path.isfile(src):
+        raise BuildError(f"missing {rel(romfs, src)}")
+    player_members = sarc.read(dicts.decompress(read(src)))
+    player_components = flatten_actor_param(player_members, "Player_Child")
+    out = []
+    for source, name in enemy_forms.FORMS:
+        src = os.path.join(romfs, "Pack", "Actor", f"{source}.pack.zs")
+        if not os.path.isfile(src) or source not in ai_rows:
+            log(f"{name}: no {source} in this romfs, left out")
+            continue
+        members = sarc.read(dicts.decompress(read(src)))
+        try:
+            files = enemy_forms.build_form(members, source, name, player_members, player_components,
+                                           flatten_actor_param, collect_members, ref_to_member, actor_param_path)
+        except (enemy_forms.FormError, BuildError, byml.BymlError) as e:
+            log(f"{name}: left out: {e}")
+            continue
+        pack = sarc.write(files)
+        dst_rel = f"Pack/Actor/{name}.pack.zs"
+        write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, PACK_DICT))
+        new_ai.append(enemy_forms.form_row(ai_rows[source], name, INFO_OVERRIDES))
+        new_gai.append({"__RowId": name})
+        table.add_new(strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
+        ap = files[actor_param_path(name)]
+        chain_ap = sum(table.get(path) or 0 for path, _ in actor_param_chain(members, source))
+        table.add_new(actor_param_path(name), max(chain_ap, len(ap) + PACK_SIZE_MARGIN))
+        for path in (f"{enemy_forms.BSA_PARAM_DIR}{name}{enemy_forms.BSA_PARAM_SUFFIX}",
+                     f"{enemy_forms.SCHEDULER_DIR}{name}{enemy_forms.SCHEDULER_SUFFIX}"):
+            table.add_new(path, len(files[path]) + PACK_SIZE_MARGIN)
+        out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
+                    "members": sorted(files)})
+        log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel}")
+    return out
+
+
 def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=False, sound_user=None,
           tunics=(), test_tunic=None, stand_in_effects=False, basic_xlink=False, title_rows=False, pause_tab=False,
           look_slots=look_items.SLOTS, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, skin_effects=False, body=False, liftable=False,
-          pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False):
-    """`cloth`: each puppet has a cloth Physics of its own (add_cloth, row 313; `--no-cloth`: the pack before).
+          pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
+          enemy_forms_on=False):
+    """`enemy_forms_on`: the enemy forms' actors (`--enemy-forms`, enemy_forms.py, row 342; off by default).
+    `cloth`: each puppet has a cloth Physics of its own (add_cloth, row 313; `--no-cloth`: the pack before).
     `characters`: find_characters()'s answer, for a puppet per character of the Character Select mod
     (character_actor; each with its quiet copy, as the colours). `tunics`: the tunic colours to make puppets of (puppet_pack.tunic.COLORS; each is a model,
     a tile and an actor per age, CoopPuppet_<age>_<Colour>). `test_tunic`: give the plain puppets
@@ -2897,6 +2938,10 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                         "pack": dst_rel, "pack_bytes": len(pack), "members": sorted(files)})
         log(f"{name}: {key} on {elink_user or '-'} / {slink_user or '-'}, {len(pack)} bytes -> {dst_rel}")
 
+    forms = []
+    if enemy_forms_on:
+        forms = write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log)
+
     # The title screen's Host, Join and Co-op Settings rows (title_menu.py): left out on any trouble,
     # the puppets do not need them.
     # Only for Hookshot's game (--title-rows): the emulator has no title menu, its rows would do nothing.
@@ -3029,6 +3074,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "actors": made,
         "shots": shots,
         "impacts": impacts,
+        **({"forms": forms} if enemy_forms_on else {}),
         "tunics": tunic_files,
         "skins": [entry for _, _, entry in skin_list],
         "test_skin": worn[0].id if worn else None,
@@ -3144,6 +3190,9 @@ def main(argv=None):
                          "LiftableRef, so Link can lift and carry it as Ruto; adult puppets never. "
                          "'--puppet-liftable auto' (the kit's pack, row 317): the same, or no lifting (a note) when "
                          "the romfs lacks Ruto's pieces; off by default")
+    ap.add_argument("--enemy-forms", action="store_true",
+                    help="row 342: the enemy forms' actors (enemy_forms.FORMS, CoopForm_<Enemy>: the enemy's own pack "
+                         "with its fight planner left out and the player's affiliation). Off by default")
     ap.add_argument("--puppet-carry", action="store_true",
                     help="with --puppet-liftable: the young puppets' carried pose is Ruto's (asb_carry: an AS root of "
                          "their own and Ruto's animations retargeted onto Link). Off by default (lift-create-0121: "
@@ -3268,6 +3317,7 @@ def _main_build(a, romfs, hud_reader=None):
               game_has=(lambda path: _reader_has(hud_reader, path)) if hud_reader is not None else None,
               game_read=hud_reader.read if hud_reader is not None else None,
               body=a.puppet_body, cloth=not a.no_cloth, liftable=a.puppet_liftable, pvp=a.puppet_pvp, carry=a.puppet_carry,
+              enemy_forms_on=a.enemy_forms,
               characters=None if a.no_characters else find_characters(mod_dir),
               charsel_native=charsel_native_wanted(mod_dir))
     except BuildError as e:
