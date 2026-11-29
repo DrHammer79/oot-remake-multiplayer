@@ -379,7 +379,8 @@ enum class MadeOurs : std::uint8_t {
 };
 // `turns`: the switch; `attacking`: the move its body runs is an attack in our game (nothing: not read);
 // `put_action`: the owner's move was put into it; `own_ask_same`: its own AI asked that same move itself (slot and
-// verb: its own brain is in the move its body runs); `own_node`: its own AI named a node for it.
+// verb: its own brain is in the move its body runs; row 361: its LAST ask in that slot, Entry::own_last_verb, not any
+// move it ever asked); `own_node`: its own AI named a node for it.
 // Row 325: only an ATTACK starts over (row 178: Phantom Ganon's rush, else lost). A move that is no attack (a walk, a
 // turn, the tail of a reaction) is the AI's own placing between attacks: started over from where the copy stands it
 // leaves the boss's own cycle (King Dodongo's turn after a roll, started over, rolled him on in his old facing to the
@@ -915,8 +916,8 @@ private:
         bool own_action_ran = false;
         // Row 222: per slot, the owner's move (verb) the copy's own AI last asked itself, and the step it did.
         std::map<std::int32_t, std::pair<std::int32_t, std::uint64_t>> own_moves;
-        // Twinrova hand-over: per slot, the move its own AI last asked as a copy and was not held (PlanMadeOurs's
-        // own_ask_other), and the own start held now (OnActionVerb's answer): its slot, verb, first step, asks again.
+        // Per slot, the move its own AI last asked as a copy and was not held (PlanMadeOurs's own_ask_same, every
+        // boss, row 361; Twinrova hand-over: own_ask_other), and the own start held now (OnActionVerb's answer): its slot, verb, first step, asks again.
         std::map<std::int32_t, std::int32_t> own_last_verb;
         struct StartHold {
             std::int32_t slot = 0;
