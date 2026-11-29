@@ -127,14 +127,17 @@ component test (2), but that is unproven.
 
 ### Guard plan (so a copy fails all of the above)
 
-- **G1, per-site guard (covers 2).** At each load in the table, replace `ldr Xd,[x8,#0x358]` with a
-  branch to a cave that does the load and then sets Xd = 0 when x8 is the component table of a
-  native copy (the native player probe reads each copy's table, `Frame::parts` in coop_native_player.h). Needs a
-  claimed patch number (hookshot/patches) and a module list of copy tables the cave reads (one
-  page, written by the Director, at most 16 entries, 0 = end). Module side, unit-testable: the list
-  writer (add on create, remove on destroy/fallback, never a puppet, never our Link) and the site
-  table (address, original word, Xd) with a test that every original word decodes to
-  `ldr Xd,[x8,#0x358]`.
+- **G1, per-site guard (covers 2): built (patch 0053).** `nx2/coop_native_guard.py` puts Lifter.unless
+  (patch 0023's mechanism) on the five `ldr Xd,[x8,#0x358]` loads (words + the word before each + build id
+  checked): with a real base the load gives 0 when `host/coop_native_guard.c`'s `hos_coop_native_copy`
+  finds x8 in the module's list, else the game's word. The list (`lichii/hook/coop_native_guard.h`, export
+  `hos_coop_native_copies`, `hos_coop_native_guard.h`): one word per player 1-16, a remote copy's component
+  table, set by the Director while the copy is present (never a local co-op player's copy, never our
+  Link's table), cleared by the native player's frame for every player with no live copy and all at once
+  when the switch is off. Tests: tests/lichii/native_guard_test.cpp (the list), module_test (the patch),
+  tools/hookshot/tests/test_native_guard.py (install rules, the words, the guard's C compiled).
+  Not covered by G1: QueryStepSwitchIsOnAmosStatue's second test, `[x8,#0x380]` (slot 112, read right
+  after the guarded load): a copy counts there only if Player_<Age> has that component (not read).
 - **G2, the copy's body off the player layer (covers 3, likely 4).** Move a copy's rigid bodies to a
   non-player layer that still collides with the ground (which one: not known),
   through the game's own body layer setter. That setter and the layer numbers are not found yet:
