@@ -4218,7 +4218,7 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     }
     float y = 0;
     REQUIRE(g.guest.Read(kActor + addr::kActorPosition + 4, &y, 4));
-    CHECK(y < -Director::kHideDrop + 1.0f);   // parked under their place
+    CHECK(y > Director::kNativeParkLift - 1.0f);   // row 353: parked ABOVE their place (under it: a void-out)
     d.SetNativeDressed(1, kActor2);          // (another actor's word: not this real Player's)
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK(player().parked);

@@ -740,11 +740,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     } else if (slot.vtable != input_.main_base + addr::kActorVtable) {
                         NativeFailed(slot.number, "is not of the actor class the game's setter is known for");
                     } else if (const Target* t = Wanted(slot.number); t != nullptr && !NativeShown(*t)) {
-                        // Row 11 animations: parked out of sight under their place while their donor stands in
+                        // Row 11 animations: parked out of sight above their place while their donor stands in
                         // (no input: CoopPlayerInput::Wraps::SetParked), put back there by the setter only when
-                        // it has moved off it (once a park, then as rarely as a stray).
+                        // it has moved off it (once a park, then as rarely as a stray). Row 353: above, not under
+                        // (kNativeParkLift): under the scene its own fall-out code asked for the void-out scene.
                         Vec3 parked = t->position;
-                        parked[1] -= kHideDrop;
+                        parked[1] += kNativeParkLift;
                         Vec3 at{};
                         if (!slot.native_parked || !ReadValue(guest, slot.actor + addr::kActorPosition, at) ||
                             CoopNativePlayer::Distance(at, parked) > kNativeFarM) {
