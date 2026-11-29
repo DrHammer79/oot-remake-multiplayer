@@ -268,6 +268,27 @@ private:
     std::optional<std::int32_t> base_;
 };
 
+// Link's body hidden while in a form, by the bit the game's own AI setter changes: ExecuteModelSetVisible's execute
+// (main+0x2737e50; its twin main+0x28ddf10) takes the node's actor [[[node+8]+8]+0x1f0] and, for its input IsVisible
+// (string main+0x3d7070b, the node's only input), ldset (true) / ldclr (false) 0x800000 on the word actor+0x4ac. The
+// old shown bit 0x10000 (proven on gear pieces, coop_char_colours.h) is cleared with it. Only the bits WE cleared are
+// set again on leave: a bit the game itself had off (an event hid him) stays as the game left it.
+class BodyHide {
+public:
+    static constexpr std::uint32_t kModelVisibleBit = 0x800000;  // ExecuteModelSetVisible's IsVisible
+    static constexpr std::uint32_t kShownBit = 0x10000;          // CoopCharColours::kShownBit
+    static constexpr std::uint32_t kBits = kModelVisibleBit | kShownBit;
+    // One frame of hiding: the word read now; the word to write (none: nothing to change).
+    std::optional<std::uint32_t> Hide(std::uint32_t flags);
+    // Leaving: the word read now; the word to write with only our bits set again (none: nothing of ours).
+    std::optional<std::uint32_t> Show(std::uint32_t flags);
+    std::uint32_t Ours() const { return ours_; }
+    void Reset() { ours_ = 0; }
+
+private:
+    std::uint32_t ours_ = 0;
+};
+
 // The present thread's rules, one Step a module frame: when the form is wanted (the copy director makes it at Link's
 // place) and when the player is back to Link. Every part missing ends in plain Link: a form not made within kMakeMs,
 // a form whose own AI named no node to ask with within kNodeMs (no move could be asked: the boss copies' rule, a

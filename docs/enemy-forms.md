@@ -91,7 +91,9 @@ alike (nothing needs Host or Join).
   (falls, landings, hit reactions and death still run). The pad's moves (stick: Walk/Run toward 2 m ahead on the
   camera's ground, the stick's sides from the drawn frame's camera as the bridge's `move`; B or Y: BasicAttack;
   A: Disappear/Appear) go through the game's request action verb with that node.
-- **Link**: hidden (his shown bit and gear pieces, as Equipment Hidden does), his pad kept from him (only the pause
+- **Link**: hidden (his body by the bit the game's own AI setter ExecuteModelSetVisible changes, actor+0x4ac 0x800000
+  (main+0x2737e50), with his shown bit; his gear pieces as Equipment Hidden does; on leave only the bits we cleared
+  are set again), his pad kept from him (only the pause
   buttons and the camera stick), and put on the form's place each frame by the physics-aware setter, so the camera,
   loading zones and his do action follow the form.
 - **Back to Link** (Link shown again where the form was): the hold again, a loading zone, an event, Link's death, a
