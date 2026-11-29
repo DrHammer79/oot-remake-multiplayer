@@ -164,9 +164,25 @@ component test (2), but that is unproven.
   both copies turns the native player off (log line), so a plain `Player_<Age>` is never a remote copy. A local
   co-op player stays the game's own `Player_<Age>`. Tests: tools/puppet_pack/tests/test_native_copy.py,
   tests/lichii/puppet_test.cpp (names, manifest).
-  Not covered by G2 (next): the copy's weapons, bombs, arrows and other actors it makes (their own sensors, e.g.
-  the sword's attack); its main matter body is still LayerEntity `Player` (entity-layer queries, item 3); damage
-  its own code gives itself (falls, lava, drowning) and what the game does when a copy's life reaches 0.
+- **G3, the copy's body, damage and death (native_copy.py, same builder).** Values from the romfs's
+  Player_<Age> pack and System/CombinationDataTableData:
+  - matter bodies (all three LayerEntity `Player`): `MainMatterRigidBody` is the pack puppet's body
+    (build.py `npc_matter_body`: `$parent` Npc_Default = LayerEntity Character / SubLayer NPC, Mass 60, with
+    Link's own shapes and water values), so this game's Link bumps into it as into the puppet and no
+    entity-layer query for `Player` finds it (item 3). `ClimbMatterRigidBody` (SubLayer ClimbingPlayer) and
+    `WeightBody` (Mass 90) are copies on `NoHit`: its Player code turns them on when it climbs or stands on a
+    scale or platform. The character controller (preset `Player`, its ragdoll) stays the player's;
+  - its DamageParameters take nothing: every DamageRates value 0, every internal amount 0 (burn, electric, fall
+    min and per metre, frozen, lava, poison bog, scorching, underwater), IsForbidInstaKill; heights, angles,
+    hashes stay. Nothing in this game nor its own falls takes its hearts (the puppet has none);
+  - its DeathParam names its own table `System/CombinationDataTableData/CoopNative_Player_game__death__
+    DeathReasonProcedures.pp__CombinationDataTableData.bgyml` (a loose romfs file, as the game's own tables;
+    size entry from the player's): the player's 14 rows with every reason ignored and no `DeathProcedure`. The
+    player's table runs procedure 1645062411 (no other actor's table uses it: the player's own death) on
+    LifeDepleted, SideCrushed and UpperCrushed; the copy never dies on its own, as the puppet.
+  Not covered yet: the copy's weapons, bombs, arrows and other actors it makes (their own sensors, e.g. the
+  sword's attack); a void-out (FallIntoAbyss is ignored by the player's table already: the Player's own code
+  handles it).
 - **Rejected:** a wrap of the handle-to-actor call main+0x37b420 (118 callers, many legitimate uses
   of the copy) and nulling the copy's +0x358 around a query (the copy's own code may run at the
   same time on another thread).
