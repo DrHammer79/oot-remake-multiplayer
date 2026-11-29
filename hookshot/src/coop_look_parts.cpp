@@ -71,8 +71,10 @@ const std::vector<GearTexture>& Gear() {
         {"Npc_Navi_Body_Alb.01", Format::bc1, {{Part::navi_body, 0}}},
         {"Mt_Body_Npc_Navi2_Alb", Format::astc, {{Part::navi_body, 0}}},
         {"Mt_Hair_Dm_Npc_Navi_Alb", Format::bc7, {{Part::navi_body, 0}}},
-        {"Npc_Navi_Wings_Emc.00", Format::astc, {{Part::navi_glow, 0}}},
-        {"Npc_Navi_Wings_Emc.01", Format::astc, {{Part::navi_glow, 0}}},
+        // Row 354: the wings' emission is the wings' (D2: navi_wings = Wings_Alb/Emc/Gn0); painted in the glow it made the
+        // Dark preset's wings pink on your own Navi only (the fairy's copy shows no emission). The glow is her halo.
+        {"Npc_Navi_Wings_Emc.00", Format::astc, {{Part::navi_wings, 0}}},
+        {"Npc_Navi_Wings_Emc.01", Format::astc, {{Part::navi_wings, 0}}},
         {"Npc_Navi_Wings_Alb.00", Format::bc1, {{Part::navi_wings, 0}}},
         {"Npc_Navi_Wings_Gn0.00", Format::astc, {{Part::navi_wings, 0}}},
         {"Npc_Navi_Wings_Gn0.01", Format::astc, {{Part::navi_wings, 0}}},

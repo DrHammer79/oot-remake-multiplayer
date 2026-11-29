@@ -126,3 +126,151 @@ TEST_CASE("navi glow: the glow's floats are each channel / 255") {
     CHECK(Floats(0x000000) == std::array<float, 3>{0.0f, 0.0f, 0.0f});
     CHECK(Floats(0x8000FF)[0] == doctest::Approx(128 / 255.0));
 }
+
+namespace {
+
+// Row 354: a guest of bytes for the frame pass (words, the event's bits, the executor's floats and flag byte).
+struct Mem {
+    std::map<std::uint64_t, std::uint8_t> bytes;
+    int writes = 0;
+    void Put(std::uint64_t a, const void* in, std::size_t n) {
+        const auto* p = static_cast<const std::uint8_t*>(in);
+        for (std::size_t i = 0; i < n; ++i) bytes[a + i] = p[i];
+    }
+    void Word(std::uint64_t a, std::uint64_t v) { Put(a, &v, sizeof v); }
+    void Erase(std::uint64_t a, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) bytes.erase(a + i);
+    }
+    auto Read() {
+        return [this](std::uint64_t a, void* out, std::size_t n) {
+            auto* p = static_cast<std::uint8_t*>(out);
+            for (std::size_t i = 0; i < n; ++i) {
+                const auto it = bytes.find(a + i);
+                if (it == bytes.end()) return false;
+                p[i] = it->second;
+            }
+            return true;
+        };
+    }
+    auto Write() {
+        return [this](std::uint64_t a, const void* in, std::size_t n) {
+            ++writes;
+            Put(a, in, n);
+            return true;
+        };
+    }
+    // A running effect: its executor (multiplier 1, 1, 1, flags 0), event and owner; `game_bits` the event's own.
+    void Effect(std::uint64_t executor, std::uint64_t event, std::uint64_t user, std::uint32_t game_bits = 0) {
+        Word(executor + addr::kExecutorEvent, event);
+        Word(event + addr::kEventUser, user);
+        const std::uint32_t zero = 0;
+        Put(event + addr::kEventBitsA, &game_bits, sizeof game_bits);
+        Put(event + addr::kEventBitsB, &zero, sizeof zero);
+        const std::array<float, 3> one{1.0f, 1.0f, 1.0f};
+        Put(executor + addr::kExecutorColour, one.data(), sizeof one);
+        const std::uint8_t flags = 0x10;  // (another bit of the game's, kept)
+        Put(executor + addr::kExecutorFlags, &flags, sizeof flags);
+    }
+    std::array<float, 3> Colour(std::uint64_t executor) {
+        std::array<float, 3> f{};
+        Read()(executor + addr::kExecutorColour, f.data(), sizeof f);
+        return f;
+    }
+    std::uint8_t Flags(std::uint64_t executor) { return bytes[executor + addr::kExecutorFlags]; }
+};
+
+}  // namespace
+
+TEST_CASE("navi glow (row 354): a halo emitted BEFORE its Navi was listed is tinted by the frame pass") {
+    Mem m;
+    Seen seen;
+    Live live;
+    // The halo starts with her actor; nobody chose a glow yet: the wrap notes it, tints nothing.
+    m.Effect(0x1000, 0x2000, kOurs);
+    m.Effect(0x1100, 0x2100, kOther);  // Link's sword trail: never touched
+    seen.Note(0x1000);
+    seen.Note(0x1100);
+    seen.Note(0);  // (no executor: not noted)
+    CHECK(seen.Count() == 2);
+    CHECK(live.Frame({}, seen, m.Read(), m.Write()).kept == 0);
+    // The player picks the Dark glow in the menu: the running halo gets it now, as the game's override would.
+    const std::vector<Entry> e{{kOurs, 0x6A40C0}};
+    const Live::Counts c = live.Frame(e, seen, m.Read(), m.Write());
+    CHECK(c.kept == 1);
+    CHECK(c.tinted == 1);
+    CHECK(m.Colour(0x1000)[0] == doctest::Approx(0x6A / 255.0));
+    CHECK(m.Colour(0x1000)[1] == doctest::Approx(0x40 / 255.0));
+    CHECK(m.Colour(0x1000)[2] == doctest::Approx(0xC0 / 255.0));
+    CHECK(m.Flags(0x1000) == (0x10 | addr::kExecutorColourOn));
+    CHECK(m.Colour(0x1100) == std::array<float, 3>{1.0f, 1.0f, 1.0f});
+    CHECK(m.Flags(0x1100) == 0x10);
+    // Next frames: nothing new to write.
+    const int writes = m.writes;
+    CHECK(live.Frame(e, seen, m.Read(), m.Write()).tinted == 1);
+    CHECK(m.writes == writes);
+    // The game clears bit 1 (its one-shot path): put back the next frame.
+    m.bytes[0x1000 + addr::kExecutorFlags] = 0x10;
+    live.Frame(e, seen, m.Read(), m.Write());
+    CHECK(m.Flags(0x1000) == (0x10 | addr::kExecutorColourOn));
+}
+
+TEST_CASE("navi glow (row 354): a puppet's fairy spawned before she was listed, a game colour, an ended effect") {
+    Mem m;
+    Seen seen;
+    Live live;
+    const std::vector<Entry> ours{{kOurs, 0xFF0000}};
+    m.Effect(0x1000, 0x2000, kOurs);
+    seen.Note(0x1000);
+    live.Frame(ours, seen, m.Read(), m.Write());
+    // P2's fairy spawns: her halo is emitted (noted) a frame before the frame pass lists her user.
+    m.Effect(0x3000, 0x4000, kFairy2);
+    m.Effect(0x3100, 0x4100, kFairy2, 1);  // an effect whose colour the game set itself (bit 0): kept
+    seen.Note(0x3000);
+    seen.Note(0x3100);
+    live.Frame(ours, seen, m.Read(), m.Write());  // (not listed yet: passed over)
+    const std::vector<Entry> both{{kOurs, 0xFF0000}, {kFairy2, 0x6A40C0}};
+    const Live::Counts c = live.Frame(both, seen, m.Read(), m.Write());  // the list changed: the ring read again
+    CHECK(c.kept == 3);
+    CHECK(c.tinted == 2);
+    CHECK(m.Colour(0x3000)[2] == doctest::Approx(0xC0 / 255.0));
+    CHECK(m.Colour(0x1000) == std::array<float, 3>{1.0f, 0.0f, 0.0f});
+    CHECK(m.Colour(0x3100) == std::array<float, 3>{1.0f, 1.0f, 1.0f});
+    CHECK(m.Flags(0x3100) == 0x10);
+    // The halo ends (its executor freed, the memory used for something else): dropped, never written again.
+    m.Word(0x1000 + addr::kExecutorEvent, 0x9999000);
+    const int writes = m.writes;
+    CHECK(live.Frame(both, seen, m.Read(), m.Write()).kept == 2);
+    CHECK(m.writes == writes);
+    // P2 leaves (no longer listed): her effects are dropped unwritten (her actor may be gone).
+    CHECK(live.Frame(ours, seen, m.Read(), m.Write()).kept == 0);
+    CHECK(m.writes == writes);
+}
+
+TEST_CASE("navi glow (row 354): a glow unset again puts a tinted halo back to the game's colour") {
+    Mem m;
+    Seen seen;
+    Live live;
+    Table t;
+    m.Effect(0x1000, 0x2000, kOurs);
+    seen.Note(0x1000);
+    live.Frame(std::vector<Entry>{{kOurs, 0x00FF00}}, seen, m.Read(), m.Write());
+    CHECK(m.Colour(0x1000) == std::array<float, 3>{0.0f, 1.0f, 0.0f});
+    const std::vector<Entry> neutral{{kOurs, kNeutral}};
+    t.Set(neutral);
+    CHECK_FALSE(t.Find(kOurs).has_value());  // (the wrap: the game's colour at a new emit)
+    const Live::Counts c = live.Frame(neutral, seen, m.Read(), m.Write());
+    CHECK(c.tinted == 0);
+    CHECK(c.kept == 1);
+    CHECK(m.Colour(0x1000) == std::array<float, 3>{1.0f, 1.0f, 1.0f});
+    const int writes = m.writes;
+    live.Frame(neutral, seen, m.Read(), m.Write());
+    CHECK(m.writes == writes);  // (once)
+}
+
+TEST_CASE("navi glow (row 354): the ring keeps the newest executors only") {
+    Seen seen;
+    for (std::uint64_t i = 1; i <= kSeen + 5; ++i) seen.Note(i * 0x10);
+    CHECK(seen.Count() == kSeen + 5);
+    CHECK(seen.At(kSeen + 4) == (kSeen + 5) * 0x10);
+    CHECK(seen.At(4) == seen.At(kSeen + 4));  // (the oldest, n = 4, overwritten)
+}
