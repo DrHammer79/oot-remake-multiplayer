@@ -118,9 +118,10 @@ inline constexpr std::uint64_t kEquip = 0x2df7b20;
 // and none of the other gear calls (kEquipChangeState, kEquipState, kUnequipArmor, kShowHeadArmor,
 // kHeadArmorHairBack) reach a GameData write. The game's get there (f_7100179f70) reads only the entry's live byte
 // (+0x16), and the set is a push into the Bool queue (f_7100608a10, M + 0x30/0x38/0x40). So for a co-op actor's
-// boots the Director makes that live byte 1 for the length of the call when it is 0, and puts 0 back first thing
-// in the next Step (Director::RestoreBoots): the game's get is true, nothing is queued, and the saved copy (+0x17)
-// and the save-file mask are never touched. Their boots are worn whatever our flag is.
+// boots the Director's call carries that live byte as Call::hold_one: the runtime makes it read 1 around the game
+// call itself and puts back the value it read right after (CoopCallers::HoldOne): the game's get is true, nothing
+// is queued, and the saved copy (+0x17, the byte the save takes: docs/flags.md "Functions") and the save-file mask
+// are never touched. Their boots are worn whatever our flag is.
 inline constexpr std::uint32_t kBootsKind = 9;
 inline constexpr std::uint32_t kBootsWriteFlag = 0x68a52a09;
 inline constexpr std::uint64_t kActorParts = 0x270;
@@ -384,6 +385,9 @@ struct Call {
     // creates or deletes inside it is the game's own doing, judged as any (a copy enemy's own shot or minion is
     // stopped), not the module's own (CoopActorEvents::Ours).
     bool copy_game = false;
+    // Looks G3: a guest byte that must read 1 while this call runs, put back to what it was as soon as it returns
+    // (CoopCallers::HoldOne, around the game call itself). 0: none.
+    std::uint64_t hold_one = 0;
 };
 
 // A remote player's animation, as PLAYER_SAMPLE field 7 carries it.
@@ -940,7 +944,6 @@ private:
     void TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms);
     // The piece a puppet wears for `want`: the 0.12.0 copy for a twin the game refused (twin_refused_).
     std::optional<std::string> Wearable(const std::optional<std::string>& want) const;
-    void RestoreBoots(Guest& guest);   // looks G3: the boots equip's live byte back to 0
     std::optional<Call> Move(Slot& slot, Guest& guest);
     // Whether the game still has a teleport queued for this actor (kSetQueueWord); false when not readable.
     bool TeleportQueued(Guest& guest, std::uint64_t actor) const;
@@ -1044,7 +1047,6 @@ private:
     CoopLinkSound::Budget effect_budget_;  // every puppet's effect starts together (row 310)
     std::uint64_t our_user_named_ = 0;    // debug: our Link's sound user last logged (row 319)
     Pending pending_ = Pending::none;
-    std::uint64_t boots_restore_ = 0;   // looks G3: a live byte Equip set to 1 for one boots equip call
     std::uint8_t pending_slot_ = 0;
     std::uint64_t stray_actor_ = 0;  // the stray a Pending::stray call deletes
     std::uint64_t stray_frame_ = ~std::uint64_t{0};  // the frame of the last stray delete
