@@ -274,3 +274,31 @@ TEST_CASE("a form that is not listed (its unlock went away): the strip opens on 
     REQUIRE(o.pick);
     CHECK(*o.pick == 0);
 }
+
+TEST_CASE("open: a B already held when the strip opens does not close it, a new press does (review-a105-4)") {
+    Strip s;
+    auto p = Down();
+    p.cancel = true;
+    s.Step(p, 0, true, 3, false, 0);
+    auto o = s.Step(p, Strip::kOpenMs, true, 3, false, 0);
+    REQUIRE(o.opened);
+    o = s.Step(p, Strip::kOpenMs + 16, true, 3, false, 0);
+    CHECK(o.open);
+    p.cancel = false;
+    o = s.Step(p, Strip::kOpenMs + 32, true, 3, false, 0);
+    CHECK(o.open);
+    p.cancel = true;
+    o = s.Step(p, Strip::kOpenMs + 48, true, 3, false, 0);
+    CHECK(o.closed);
+    CHECK_FALSE(o.open);
+}
+
+TEST_CASE("the banner line: the cursor's slot in brackets with its neighbours and where it is") {
+    const std::vector<Entry> e{{}, {"Enemy_Stalchild", "CoopForm_Stalchild"}, {"Enemy_Moblin", "CoopForm_Moblin"}};
+    CHECK(BannerLine(e, 0) == "[ Link ]  Stalchild  1/3");
+    CHECK(BannerLine(e, 1) == "Link  [ Stalchild ]  Moblin  2/3");
+    CHECK(BannerLine(e, 2) == "Stalchild  [ Moblin ]  3/3");
+    CHECK(BannerLine(e, 3).empty());
+    CHECK(BannerLine({}, 0).empty());
+    CHECK(ShownName({"Enemy_Wolfos", ""}) == "Wolfos");
+}

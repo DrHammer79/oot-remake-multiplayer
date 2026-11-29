@@ -58,6 +58,14 @@ std::vector<Entry> StripEntries(const std::vector<Entry>& kinds, const std::set<
 // glue shows the player's own name).
 std::string NameLabel(const Entry& e);
 
+// The strip as one line on the game's own banner (SimpleInfo_00, CoopNativeUi::HoldBanner, the path the down but
+// not out line uses) until the ShortCut_01 screen of the native step shows it: the slot under the cursor in
+// brackets with its neighbours, and where it is ("Link  [ Stalchild ]  Moblin  2/3"). A slot's word is its form
+// actor's name after "CoopForm_" ("Stalchild"), Link "Link" (English only: the game's own name, NameLabel, is the
+// native step's). An empty strip or a cursor past it: empty.
+std::string ShownName(const Entry& e);
+std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor);
+
 // The entry the player is now (`enemy` empty or not in the strip: Link, 0).
 std::size_t IndexOf(const std::vector<Entry>& entries, std::string_view enemy);
 
@@ -92,7 +100,8 @@ inline constexpr std::uint64_t kEatenWhileOpen = b | left | right | down | stick
 //   game's; a tap (let go before kOpenMs) is back to Link, a hold opens the strip on the current form.
 // - Open: D-pad Left / Right step the cursor (held: again after kRepeatFirstMs, then every kRepeatMs), the stick
 //   too past kStickOn (back under kStickOff to step again by a new push); it stops at both ends, as the game's list.
-//   B closes with no pick and the rest of that hold is ours. Letting go of D-pad Down takes the slot under the cursor
+//   A new press of B closes it with no pick and the rest of that hold is ours (a B already held when it opened
+//   must be let go first, review-a105-4). Letting go of D-pad Down takes the slot under the cursor
 //   (a pick only when it is not the current one).
 class Strip {
 public:
@@ -134,6 +143,7 @@ private:
     Dir held_dir_ = Dir::none;  // the D-pad direction held, for the repeat
     std::uint64_t next_repeat_ms_ = 0;
     bool stick_out_ = false;    // the stick is past kStickOn (until back under kStickOff)
+    bool cancel_held_ = false;  // B was held at the last read while open (a close needs a new press)
 };
 
 }  // namespace CoopEnemyFormsUi
