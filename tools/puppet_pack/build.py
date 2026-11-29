@@ -206,19 +206,24 @@ STAND_INS = (
     # lands; no AI and no extra actor. A game that will not make one gets the plain stand-in above.
     ("Shootable_DekuSeed", "CoopShotFx_Seed"),
     ("NormalArrow", "CoopShotFx_Arrow"),
+    # Issue 198 (row 8): the seed once more, as CoopShotFx_Seed plus the seed's Tail trail (an AI root,
+    # STAND_IN_EFFECTS). The hook asks for it before CoopShotFx_Seed; a game that drops it 3 times in a
+    # row gets CoopShotFx_Seed (the copy without a trail) for the session.
+    ("Shootable_DekuSeed", "CoopShotTrail_Seed"),
 )
 STAND_IN_COMPONENTS = ("ModelInfoRef", "LODRef")
 # Issue 166: these keep the shootable's ELink, SLink and XLink params (in place of the shared
 # ActorBasic XLink param) and its ELinkUserName / SLinkUserName in the ActorInfo row, as the puppet
 # keeps the player's for its sounds. Still no physics, sensor, attack or AI: nothing plays by
 # itself; the hook's CoopSpawn::EffectStandIn has the same names.
-STAND_IN_XLINK = ("CoopShotFx_Seed", "CoopShotFx_Arrow")
+STAND_IN_XLINK = ("CoopShotFx_Seed", "CoopShotFx_Arrow", "CoopShotTrail_Seed")
 STAND_IN_XLINK_COMPONENTS = ("ELinkRef", "SLinkRef", "XLinkRef")
 # Issue 166: their sound user is the shared `ReactionHit` (not the shootable's, which has only
 # `Shoot` for the seed): its `Hit_SlingShot_Bullet` / `Hit_Bow_Arrow` are the sounds the shootable's
 # own hit code plays where it lands. The hook plays that key on the copy with the game's own SLink
 # emit (CoopProjectiles::HitSound). The copy never shoots, so the `Shoot` key is not missed.
-STAND_IN_SLINK_USER = {"CoopShotFx_Seed": "ReactionHit", "CoopShotFx_Arrow": "ReactionHit"}
+STAND_IN_SLINK_USER = {"CoopShotFx_Seed": "ReactionHit", "CoopShotFx_Arrow": "ReactionHit",
+                       "CoopShotTrail_Seed": "ReactionHit"}
 # Components some stand-ins keep beyond the model (by stand-in name): the animation set, so the
 # hook can play the owner's animation on it (the bomb's Bomb_Blink; the hookshot tip's chain, whose
 # length is its animation set's ChainExtend, issue 85).
@@ -229,6 +234,7 @@ STAND_IN_EXTRA_COMPONENTS = {
     "CoopRide_Epona": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopShotFx_Seed": STAND_IN_XLINK_COMPONENTS,
     "CoopShotFx_Arrow": STAND_IN_XLINK_COMPONENTS,
+    "CoopShotTrail_Seed": STAND_IN_XLINK_COMPONENTS,
 }
 # ActorInfo fields of the shootable that a model-only actor must not take over.
 STAND_IN_DROP_INFO = ("ActorName", "ELinkUserName", "SLinkUserName")
@@ -236,9 +242,11 @@ STAND_IN_DROP_INFO = ("ActorName", "ELinkUserName", "SLinkUserName")
 # like the impact actors' (below), once when the copy is made. A seed copy is a few pixels for the
 # ~0.1 s it flies; the shooter's own seed draws its `Tail` (a trail; key from the seed's ELink user
 # table, shot-impacts). The copy is made as the seed is nocked, so the trail runs from then on and
-# draws where the copy moves. (stand-in name: (ELink user, xlink key))
+# draws where the copy moves. Only these stand-ins get it (CoopShot_Seed and CoopShotFx_Seed stay as
+# they were: the fallbacks). Every one is left out of a pack built without stand_in_effects.
+# (stand-in name: (ELink user, xlink key))
 STAND_IN_EFFECTS = {
-    "CoopShot_Seed": ("Shootable_DekuSeed", "Tail"),
+    "CoopShotTrail_Seed": ("Shootable_DekuSeed", "Tail"),
 }
 
 
@@ -2466,7 +2474,7 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
 
 
 def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=False, sound_user=None,
-          tunics=(), test_tunic=None, stand_in_effects=False, basic_xlink=False, title_rows=False, pause_tab=False,
+          tunics=(), test_tunic=None, stand_in_effects=True, basic_xlink=False, title_rows=False, pause_tab=False,
           look_slots=look_items.SLOTS, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
@@ -2925,15 +2933,18 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         log(f"impacts: no {IMPACT_TEMPLATE} in this romfs, left out")
 
     shots = []
-    # Stand-ins are model-only unless stand_in_effects (--seed-trail). With the seed's Tail effect
-    # (an AI root and AIInfo from the impacts' template) the game dropped every create of
-    # CoopShot_Seed ("request dropped", issue 198, every run from 2026-11-12 on; the model-only one
-    # was made in every run before), as it drops the impact actors built the same way. Off until an
-    # effect actor is seen made in a game.
+    # The trail stand-ins (STAND_IN_EFFECTS: an AI root and AIInfo from the impacts' template) unless
+    # --no-seed-trail. Issue 198: the game dropped every create of such an actor ("request dropped",
+    # every run from 2026-11-12 on) while our AI roots lacked the root node flag (ainb.ROOT_FLAG,
+    # fixed in ainb.oneshot_root 2026-11-29); the hook falls back to CoopShotFx_Seed if it still does.
     fx_template = template if stand_in_effects else None
-    if template is not None and not stand_in_effects:
-        log("stand-in effects (seed trail): left out (--seed-trail to try them)")
+    if not stand_in_effects:
+        log("stand-in effects (seed trail): left out (--no-seed-trail)")
+    elif template is None:
+        log("stand-in effects (seed trail): left out (no AI template in this romfs)")
     for source, name in STAND_INS:
+        if name in STAND_IN_EFFECTS and fx_template is None:
+            continue  # (the trail stand-in is only ever the trail one; the hook needs no plain copy of it)
         src = os.path.join(romfs, "Pack", "Actor", f"{source}.pack.zs")
         if not os.path.isfile(src) or source not in ai_rows:
             log(f"{name}: no {source} in this romfs, left out")
@@ -3292,10 +3303,11 @@ def main(argv=None):
     ap.add_argument("--no-sound", action="store_true",
                     help="build the puppets without Link's sounds (the pack before issue 131)")
     ap.add_argument("--seed-trail", action="store_true",
-                    help="test switch: the seed stand-in also plays the seed's Tail trail (issue 198; the "
-                         "game dropped every such create so far, so off by default)")
+                    help="the default now (issue 198: CoopShotTrail_Seed, the seed copy with the seed's Tail "
+                         "trail); kept so older commands still work")
     ap.add_argument("--no-seed-trail", action="store_true",
-                    help="the default now (stand-ins model-only); kept so older commands still work")
+                    help="build the pack without the seed trail stand-in (the pack before row 8: seed copies "
+                         "without a trail)")
     ap.add_argument("--player-footsteps", action="store_true",
                     help="test switch: the puppets keep the player's footstep param (the older pack)")
     ap.add_argument("--sound-user", metavar="NAME",
@@ -3394,7 +3406,7 @@ def _main_build(a, romfs, hud_reader=None):
         build(romfs, mod_dir, heaps=heaps, sound=not a.no_sound, effects=not a.no_effects,
               player_footsteps=a.player_footsteps,
               sound_user=a.sound_user, tunics=tunics, test_tunic=a.test_tunic,
-              stand_in_effects=a.seed_trail and not a.no_seed_trail, basic_xlink=a.basic_xlink,
+              stand_in_effects=not a.no_seed_trail, basic_xlink=a.basic_xlink,
               title_rows=a.title_rows, pause_tab=a.pause_tab, look_slots=max(0, min(a.look_slots, look_items.MAX_SLOTS)),
               perception=not a.no_perception,
               blade_copies=max(0, min(a.blade_copies, look_items.BLADE_COPIES)), skins=skins, test_skin=a.test_skin,
