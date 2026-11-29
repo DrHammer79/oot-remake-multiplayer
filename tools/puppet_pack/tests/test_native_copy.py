@@ -1,4 +1,4 @@
-"""Row 11 G2: native_copy.py makes CoopNative_<Age> from the player's own pack (a small fake pack here)."""
+"""Row 11 G2/G3: native_copy.py makes CoopNative_<Age> from the player's own pack (a small fake pack here)."""
 
 import os
 import sys
@@ -19,6 +19,11 @@ RECEIPT = "Phive/ContactCollectionSensorParam/PlayerReceipt.phive__ContactCollec
 ELASTIC = "Phive/RigidBodyEntityParam/Player_ElasticBody.phive__RigidBodyEntityParam.bgyml"
 SWEEP = "Phive/RigidBodyEntityParam/Player_ObjectSweep_Liftable.phive__RigidBodyEntityParam.bgyml"
 MATTER = "Phive/CharacterMatterRigidBodyParam/Player.phive__CharacterMatterRigidBodyParam.bgyml"
+CLIMB = "Phive/CharacterMatterRigidBodyParam/PlayerClimb.phive__CharacterMatterRigidBodyParam.bgyml"
+WEIGHT = "Phive/CharacterMatterRigidBodyParam/PlayerWeight.phive__CharacterMatterRigidBodyParam.bgyml"
+PROJECT_BASE = "Work/Phive/CharacterMatterRigidBodyParam/ProjectBase.phive__CharacterMatterRigidBodyParam.gyml"
+DAMAGE = "Life/DamageParameters/Player.game__life__DamageParameters.bgyml"
+DEATH = "Component/DeathParam/Player.game__component__DeathParam.bgyml"
 LIFE = "Component/LifeParam/Player.game__component__LifeParam.bgyml"
 LIFE_P = "Life/LifeParameters/Player.game__life__LifeParameters.bgyml"
 AFF = "Component/AffiliationParam/Player.game__component__AffiliationParam.bgyml"
@@ -34,7 +39,7 @@ def fake_members():
     docs = {
         AP: {"$parent": work(BASE), "Components": {"ModelInfoRef": "?" + MODEL}},
         BASE: {"Components": {"PhysicsRef": "?" + PHYS, "LifeRef": "?" + LIFE, "PerceptionEmitterRef": "?" + EMIT,
-                              "AffiliationRef": "?" + AFF,
+                              "AffiliationRef": "?" + AFF, "DeathRef": "?" + DEATH,
                               "ModelInfoRef": "?nothing", "PlayerRef": "?Component/PlayerParam/Player.bgyml"}},
         MODEL: {"ModelProjectName": "Player_Adult"},
         AFF: {"DefaultAffiliation": byml.UInt(145979025), "TargetAffiliations": [byml.UInt(2194130537)]},
@@ -47,16 +52,37 @@ def fake_members():
                                        {"FilePath": work(RECEIPT), "Name": "ForArea"}],
              "RigidBodyEntityNamePathAry": [{"FilePath": work(ELASTIC), "Name": "Body"},
                                             {"FilePath": work(SWEEP), "Name": "SweepLiftable"}],
-             "MatterRigidBodyNamePathAry": [{"FilePath": work(MATTER), "Name": "MainMatterRigidBody"}]},
+             "MatterRigidBodyNamePathAry": [{"FilePath": work(MATTER), "Name": "MainMatterRigidBody"},
+                                            {"FilePath": work(CLIMB), "Name": "ClimbMatterRigidBody"},
+                                            {"FilePath": work(WEIGHT), "Name": "WeightBody"}]},
         FOR_AREA: {"EnableSubLayerHitMask": "HitToArea", "LayerSensor": "Player", "ShapeName": "Player_ForArea"},
         TGT: {"EnableSubLayerHitMask": "PlayerTgt", "LayerSensor": "Player", "ShapeName": "Player_Tgt_Body"},
         ATK: {"EnableSubLayerHitMask": "NoHitVolvagia", "LayerSensor": "PlayerAttack", "ShapeName": "Player_Atk_Punch"},
         RECEIPT: {"LayerHitMask": "PlayerReceipt", "SortTypePoint": "DistanceFromOtherLastPosition"},
         ELASTIC: {"EnableSubLayerHitMask": "HitOnlyElasticBody", "LayerEntity": "Player", "ShapeName": "E"},
         SWEEP: {"EnableLayerHitMask": "ObjectAndSmallObject", "LayerEntity": "Object", "ShapeName": "S"},
-        MATTER: {"LayerEntity": "Player", "Mass": 10.0},
+        # the romfs's own values (Player_Adult pack): ProjectBase is outside the pack
+        MATTER: {"$parent": PROJECT_BASE, "LayerEntity": "Player", "Mass": 10.0, "Shapes": ["Player_Body"],
+                 "MassForWater": 7.0, "WaterEffectiveHeight": 1.2},
+        CLIMB: {"$parent": PROJECT_BASE, "LayerEntity": "Player", "SubLayerEntity": "ClimbingPlayer", "Mass": 10.0},
+        WEIGHT: {"$parent": PROJECT_BASE, "LayerEntity": "Player", "Mass": 90.0},
+        DAMAGE: {"DamageCalculatorExtensionType": byml.UInt(145979025),
+                 "ExternalDamageParameters": {"DamageRates": {"85358548": 1.0, "388620384": 1.0},
+                                              "GuardableAngleMaxDeg": 120.0, "IsForbidInstaKill": False,
+                                              "HammerShockwaveDamageParameters": {"Damage": 1, "IsEnable": False},
+                                              "ImpulseDamageParameters": {"IntensitySmashDamage": 12}},
+                 "InternalDamageParameters": {
+                     "BurnDamageParameters": {"BurnContinuousDamage": 1, "IgnitionDamage": 0},
+                     "FallDamageParameters": {"FallDamageHighPerMeter": 0.2, "FallDamageHighStart": 20.0,
+                                              "FallDamageInstaKillHeight": -1.0, "FallDamageMin": 2,
+                                              "FallDamagePerMeter": 0.2, "FallDamageStartHeight": 10.0},
+                     "LavaDamageParameters": {"ContinuousDamage": 0, "Damage": 1},
+                     "UnderwaterDamageParameters": {"ContinuousDamage": 0, "Damage": 1}}},
+        DEATH: {"$parent": "Work/Component/DeathParam/Default.game__component__DeathParam.gyml",
+                "DeathProcedures": "Work/System/CombinationDataTableData/Player_game__death__DeathReasonProcedures"
+                                   ".pp__CombinationDataTableData.gyml"},
         LIFE: {"$parent": "Work/Component/LifeParam/Default.game__component__LifeParam.gyml",
-               "LifeParameters": work(LIFE_P)},
+               "LifeParameters": work(LIFE_P), "DamageParameters": work(DAMAGE)},
         LIFE_P: {"LifeGameDataSyncParam": "Work/Life/LifeGameDataSyncParam/Player.gyml", "MaxLife": 12},
         EMIT: {"AdvancedEmitters": {"AimTerror": "x"}, "IsResidentEmitter": True, "NoEmitUntilConditionsMet": False,
                "SubLayerSensor": "PerceptionPlayer"},
@@ -111,12 +137,91 @@ class NativeCopyTest(unittest.TestCase):
         self.assertEqual(load(files, ent["Body"])["LayerEntity"], "NoHit")
         self.assertEqual(ent["SweepLiftable"], work(SWEEP))  # Object layer: the player's own
         self.assertEqual(report["entities"], ["Body"])
-        # the ground body stays the player's
-        self.assertEqual(cs["MatterRigidBodyNamePathAry"], [{"FilePath": work(MATTER), "Name": "MainMatterRigidBody"}])
+
+    def test_ground_body_is_the_puppets(self):
+        m, files, doc, report = make()
+        cs = load(files, load(files, doc["Components"]["PhysicsRef"])["ControllerSetPath"])
+        matter = {e["Name"]: e["FilePath"] for e in cs["MatterRigidBodyNamePathAry"]}
+        self.assertEqual(report["matter"], ["MainMatterRigidBody", "ClimbMatterRigidBody", "WeightBody"])
+        main = load(files, matter["MainMatterRigidBody"])
+        self.assertEqual(main, build.npc_matter_body(native_copy._merged(m, MATTER)))  # as the puppet's body
+        self.assertEqual(main["$parent"], build.MATTER_NPC_PARENT)
+        self.assertNotIn("LayerEntity", main)  # Npc_Default's Character / NPC
+        self.assertEqual(main["Shapes"], ["Player_Body"])
+        for name in ("ClimbMatterRigidBody", "WeightBody"):
+            self.assertIn("CoopNative_Adult_", matter[name])
+            body = load(files, matter[name])
+            self.assertEqual(body["LayerEntity"], "NoHit")
+            self.assertEqual(body["$parent"], PROJECT_BASE)
+        self.assertEqual(load(files, matter["WeightBody"])["Mass"], 90.0)
+        # the character controller still names the same three bodies
+        self.assertEqual([e["Name"] for e in cs["MatterRigidBodyNamePathAry"]],
+                         [e["Name"] for e in byml.loads(m[CS])["MatterRigidBodyNamePathAry"]])
+
+    def test_no_ground_body_fails(self):
+        m = fake_members()
+        cs = byml.loads(m[CS])
+        cs["MatterRigidBodyNamePathAry"] = cs["MatterRigidBodyNamePathAry"][1:]
+        m[CS] = byml.dumps(cs)
+        with self.assertRaises(native_copy.NativeCopyError):
+            native_copy.build_native_copy(m, "Adult", build.collect_members, build.flatten_actor_param)
+
+    def test_takes_no_damage(self):
+        _, files, doc, _ = make()
+        life = load(files, doc["Components"]["LifeRef"])
+        self.assertIn("CoopNative_Adult_", life["DamageParameters"])
+        d = load(files, life["DamageParameters"])
+        ext, internal = d["ExternalDamageParameters"], d["InternalDamageParameters"]
+        self.assertEqual(set(ext["DamageRates"].values()), {0.0})
+        self.assertTrue(ext["IsForbidInstaKill"])
+        self.assertEqual(ext["GuardableAngleMaxDeg"], 120.0)  # an angle, not an amount
+        self.assertEqual(ext["HammerShockwaveDamageParameters"], {"Damage": 0, "IsEnable": False})
+        self.assertEqual(ext["ImpulseDamageParameters"]["IntensitySmashDamage"], 0)
+        fall = internal["FallDamageParameters"]
+        self.assertEqual((fall["FallDamageMin"], fall["FallDamagePerMeter"], fall["FallDamageHighPerMeter"]),
+                         (0, 0.0, 0.0))
+        self.assertEqual((fall["FallDamageStartHeight"], fall["FallDamageHighStart"], fall["FallDamageInstaKillHeight"]),
+                         (10.0, 20.0, -1.0))
+        self.assertIsInstance(fall["FallDamageMin"], int)
+        for key in ("BurnDamageParameters", "LavaDamageParameters", "UnderwaterDamageParameters"):
+            self.assertEqual(set(internal[key].values()), {0}, key)
+        self.assertEqual(d["DamageCalculatorExtensionType"], byml.UInt(145979025))
+
+    def test_never_dies_on_its_own(self):
+        _, files, doc, report = make()
+        death = load(files, doc["Components"]["DeathRef"])
+        self.assertIn("DeathRef", report["components"])
+        self.assertEqual(death["$parent"], "Work/Component/DeathParam/Default.game__component__DeathParam.gyml")
+        self.assertEqual(build.ref_to_member(death["DeathProcedures"]), native_copy.NATIVE_DEATH_TABLE)
+        # the romfs's own Player table (System/CombinationDataTableData), three of its rows
+        table = {"CellList": {
+            "LifeDepleted___Data": {"$type": "game__death__DeathReasonProceduresCell", "ColumnKey": "Data",
+                                    "DeathProcedure": byml.UInt(1645062411), "IsDropItem": False,
+                                    "IsIgnoreThisDeathReason": False, "RowKey": "LifeDepleted"},
+            "SideCrushed___Data": {"$type": "game__death__DeathReasonProceduresCell", "ColumnKey": "Data",
+                                   "DeathProcedure": byml.UInt(1645062411), "RowKey": "SideCrushed"},
+            "AI___Data": {"$type": "game__death__DeathReasonProceduresCell", "ColumnKey": "Data",
+                          "IsIgnoreThisDeathReason": True, "RowKey": "AI"}},
+            "TableType": "Work/System/CombinationDataTable/game__death__DeathReasonProcedures.pp__CombinationDataTable.gyml"}
+        out = native_copy.native_death_table(table)
+        self.assertEqual(out["TableType"], table["TableType"])
+        self.assertEqual(set(out["CellList"]), set(table["CellList"]))
+        for key, cell in out["CellList"].items():
+            self.assertTrue(cell["IsIgnoreThisDeathReason"], key)
+            self.assertNotIn("DeathProcedure", cell)
+            self.assertEqual(cell["RowKey"], table["CellList"][key]["RowKey"])
+        self.assertFalse(out["CellList"]["LifeDepleted___Data"]["IsDropItem"])
+
+    def test_other_death_table_fails(self):
+        m = fake_members()
+        m[DEATH] = byml.dumps({"DeathProcedures": "Work/System/CombinationDataTableData/Default_game__death__"
+                                                  "DeathReasonProcedures.pp__CombinationDataTableData.gyml"})
+        with self.assertRaises(native_copy.NativeCopyError):
+            native_copy.build_native_copy(m, "Adult", build.collect_members, build.flatten_actor_param)
 
     def test_game_files_unchanged(self):
         m, files, _, _ = make()
-        for path in (FOR_AREA, TGT, RECEIPT, CS, PHYS, LIFE_P):
+        for path in (FOR_AREA, TGT, RECEIPT, CS, PHYS, LIFE_P, MATTER, CLIMB, WEIGHT, DAMAGE, DEATH):
             if path in files:
                 self.assertEqual(files[path], m[path])
 
@@ -136,7 +241,7 @@ class NativeCopyTest(unittest.TestCase):
         self.assertTrue(em["IsResidentEmitter"])
         self.assertEqual(em["SubLayerSensor"], "PerceptionPlayer")
         self.assertNotIn("AdvancedEmitters", em)
-        self.assertEqual(native_copy.EMITTER_DROP, build.EMITTER_DROP)
+        self.assertFalse(hasattr(native_copy, "EMITTER_DROP"))  # one source: build.EMITTER_DROP
         self.assertEqual(doc["Components"]["AffiliationRef"], "?" + AFF)  # the player's, as the puppet's
 
     def test_missing_piece_fails(self):
