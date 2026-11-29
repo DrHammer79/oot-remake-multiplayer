@@ -119,6 +119,7 @@
 #include "coop/net/client.hpp"
 #include "coop_objects_sync.h"
 #include "coop_follow.h"
+#include "coop_rejoin_ease.h"
 #include "coop_frame_clock.h"
 #include "coop_link_sound.h"
 #include "coop_ocarina.h"
@@ -6669,7 +6670,12 @@ private:
         {
             const auto own = CoopBossNative::TheTable().CopiesRunningOwn();
             const auto runs_own = [&own](u64 a) { return std::find(own.begin(), own.end(), a) != own.end(); };
-            std::erase_if(wish, [&](const Mover::Pose& p) { return runs_own(p.actor); });
+            // Row 347: the place only for those whose place is their own now (not our hit's reaction alone).
+            const auto own_place = CoopBossNative::TheTable().CopiesLeavingPlace();
+            const auto leaves_place = [&own_place](u64 a) {
+                return std::find(own_place.begin(), own_place.end(), a) != own_place.end();
+            };
+            std::erase_if(wish, [&](const Mover::Pose& p) { return leaves_place(p.actor); });
             std::erase_if(plays, [&](const PlayWish& p) { return runs_own(p.address); });
             if (own.empty() == boss_own_said_) {
                 boss_own_said_ = !own.empty();
@@ -6678,6 +6684,55 @@ private:
                                            "death): their owner's place and animation wait", own.size())
                              : std::string("boss copies take their owner's place and animation again"));
             }
+        }
+        // Row 347: a boss copy put again after its own time or our event (or first put) is eased from where its
+        // game has it to its owner's place (coop_rejoin_ease.h), not put there in one frame.
+        {
+            const double now_ms = static_cast<double>(SteadyNowMs());
+            for (Mover::Pose& p : wish) {
+                const auto name = names_.find(p.actor);
+                // Copies only: never our own boss's row 178 put back (one frame, its fight start at once).
+                const u8 owner = sync_.OwnerAt(p.actor);
+                if (p.asleep || owner == 0 || owner == self_ || name == names_.end() ||
+                    !IsBossOrPart(name->second.first)) {
+                    continue;
+                }
+                std::array<float, 12> game{};
+                std::optional<CoopRejoinEase::Vec3> actual;
+                std::optional<CoopRejoinEase::Quat> actual_turn, target_turn;
+                bool read = true;
+                for (std::size_t i = 0; i < game.size() && read; ++i) {
+                    const auto v = r.Get<float>(p.actor + kActorPosition + 4 * i);
+                    read = v.has_value();
+                    game[i] = v.value_or(0.0f);
+                }
+                if (read) {
+                    actual = CoopRejoinEase::Vec3{game[0], game[1], game[2]};
+                    if (p.rotation) {
+                        Mat3 m{};
+                        std::copy(game.begin() + 3, game.end(), m.begin());
+                        actual_turn = QuatOf(m);
+                    }
+                }
+                if (p.rotation) {
+                    Mat3 m{};
+                    std::copy(p.transform.begin() + 3, p.transform.end(), m.begin());
+                    target_turn = QuatOf(m);
+                }
+                const CoopRejoinEase::Vec3 target{p.transform[0], p.transform[1], p.transform[2]};
+                const auto eased = rejoin_.Place(p.actor, target, target_turn, actual, actual_turn, now_ms);
+                if (!eased) {
+                    continue;
+                }
+                std::copy(eased->position.begin(), eased->position.end(), p.transform.begin());
+                if (eased->rotation) {
+                    const Mat3 m = MatOf(*eased->rotation);
+                    std::copy(m.begin(), m.end(), p.transform.begin() + 3);
+                }
+                p.velocity.reset();  // written where eased (the Follower starts again once it is there)
+                placed_[p.actor] = {eased->position[0], eased->position[1], eased->position[2]};
+            }
+            rejoin_.EndFrame();
         }
         NpcAnim(r, now_us, removes, wish, plays);
         Aggro(r, now_us);
@@ -6726,6 +6781,11 @@ private:
                          sync_.HurtsMissed(), sync_.BossHitsStepped(), sync_.PartKillsStepped(),
                          sync_.PartKillsHeld(), sync_.DyingFinished(),
                          sync_.OwnHitsKept(), sync_.BossCopiesKept());
+            }
+            if (const auto [eased, longest] = rejoin_.TakeCounts(); eased > 0) {
+                LOG_INFO(Core, "coop: objects: share {} boss copy put(s) eased back to the owner's place (longest "
+                               "{:.2f} m, row 347)",
+                         eased, longest);
             }
             // Issue 101: which copy was furthest from where we put it, so
             // one run tells a copy the setter does not hold (a flying or
@@ -7008,6 +7068,7 @@ private:
     std::size_t drift_count_ = 0;
     u64 drift_at_ = 0;
     bool boss_own_said_ = false;  // row 130: the last 'boss copies run their own' line logged
+    CoopRejoinEase::RejoinEase rejoin_;  // row 347: boss copies eased back to their owner's place
     CoopEvery::Every scan_{CoopEvery::kTwoFramesUs};
     CoopPivot::Follower pivot_;
     u32 link_hit_said_ = 0xffffffffu;  // the scream probe: our Link's last hit id seen
