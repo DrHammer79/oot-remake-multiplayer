@@ -100,6 +100,14 @@ private:
 
 inline constexpr std::uint64_t kMercyUs = 800'000;  // after a PvP hurt, no other this long
 
+// Row 309 (review-c123-25): ONE mercy for both PvP paths (today's PVP_HIT and the native PVP_STRIKE), on the
+// server clock both glues get each frame: a hurt by either path keeps the other off for kMercyUs, so the first
+// slash of a native attacker (whose 242 still hurts until its first strike is seen) or a 242 shot and a native
+// slash in one moment never hurt twice. `last`: the server time of the last PvP hurt by either path (0: none).
+inline bool InSharedMercy(std::uint64_t last, std::uint64_t now) {
+    return last != 0 && now >= last && now < last + kMercyUs;
+}
+
 // Our game this frame.
 struct Local {
     std::uint8_t self = 0;            // our player number
@@ -126,8 +134,9 @@ public:
     // A PVP_HIT that reached us. Nothing when it is no hit for us at all (PvP
     // off here, another victim, our own); a decision with take 0 and the
     // guarded flag when the rules keep it off.
+    // `shared_mercy`: the other path hurt us within kMercyUs (InSharedMercy): kept off as our own mercy.
     std::optional<Decision> Hit(const coop::protocol::PvpHit& hit, bool pvp_on, const Local& local,
-                                const Hitter& attacker, std::uint64_t now_us);
+                                const Hitter& attacker, std::uint64_t now_us, bool shared_mercy = false);
     void Reset() { last_hurt_us_.reset(); }
 
 private:

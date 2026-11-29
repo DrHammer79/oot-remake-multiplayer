@@ -47,6 +47,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 // Any thread: whether PvP is on in this session (the server's value).
 bool On();
 
+// Present thread (both PvP glues): the one mercy of both paths (InSharedMercy). NoteHurt: our Link was hurt by a
+// PvP hit at server time `server_us` (either path); InMercy: a hurt of either path is under kMercyUs old.
+void NoteHurt(std::uint64_t server_us);
+bool InMercy(std::uint64_t server_us);
+std::uint64_t LastHurt();
+
 // The chat notices since the last call (for the chat box).
 std::vector<std::string> TakeLines();
 
