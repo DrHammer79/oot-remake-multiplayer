@@ -914,7 +914,7 @@ functions. A copy's own AI calls were answered "nothing free" (prepare -1, shoot
 bullets are shot from the boss's own attack module (`Kotake.action.rangedattack`, `DungeonBossTwinrova.action.rangedattack`):
 `ExecuteShooterPrepareWithTarget`, then `OneShotShooterShoot`, then `OneShotShooterRequestSleep`. The Prepare node
 (main+0x284fba0, its call of prepare at main+0x28500cc) stores the record and reports success only when prepare answers
->= 0; on -1 it fails and the attack waits there. So on a copy, every frame of the attack the sister's Prepare node failed:
+>= 0; on -1 it asks again next frame and the attack waits there. So on a copy, every frame of the attack the sister's Prepare node failed:
 she held her attack pose (row 222) and never reached her Shoot node. A copy keeps the params block of a shoot only from
 its own AI's shoot call, so it had none, and every owner's shoot was dropped after 1.5 s as `no template`: the other
 players saw no beam or bullet (row 286). It worked only where that game had shot before (as the owner, or before the
@@ -936,6 +936,29 @@ Same cause, same fix (every boss part on the native boss list that shoots throug
 Kotake's ice beam, fused Twinrova's fire and ice bullets (both read), Phantom Ganon's light ball (the same three verbs; its node order not read), and any other boss whose
 attack has a Prepare node before its Shoot node. Not covered: a shoot the owner made with "the first prepared one"
 (index -1) does not take its record out of the held list (a later hand-over may put a flying bullet back to sleep).
+
+**At a hand-over, who holds a record decides (twinrova-222, 0.13.0).** Read from main (build e0f3ccfa): the Prepare
+node's enter (vtable main+0x49d66f0 slot 0, main+0x284fb20) sets its record (node+0x20) to -1 and calls
+main+0x284fb90, and its update (slot 1, main+0x2850170) calls it again every frame. That call asks prepare only while
+node+0x20 < 0; once the node has a record it never asks again, and the node finishes only when the game's ready check
+(main+0x2eb4460, then main+0x3036770: the record's state +0xde == 1, its bullet alive) is true. The game's sleep
+(main+0x2eb26b0) ends that state. Before, every hand-over put back every record a copy had prepared for the old owner,
+also the one its own AI's Prepare node had been given. Made ours (a stun by our Link, an unfit owner, any hand-over rule),
+that node waited on a sleeping record for good and nothing made it start again (the copy's AI is ours now): the sister
+held her attack pose until the stall check (row 222). And the old owner's game never put back what its own AI had
+prepared and not shot: those bullets stayed awake and used up the part's records, so later owner's prepares found
+none free there. Now (`Table::Restart`):
+- made ours: a record our own AI was given stays with it (not put back; counted as our own from then on), so its node
+  goes on and its own Shoot node shoots it and sends it; the records nobody holds are put back as before;
+- handed to another player: what our own AI prepared and has not shot or slept (`own_open`, kept from the owner's
+  calls the game took) is put back with the game's sleep; the new owner's shots are made in their place;
+- a gap in the owner's list or another owner while we stay a copy: as before (all put back); the owner's next move
+  starts our node again (native boss sync), which then asks prepare again.
+Same for every player count: each game judges only its own part's role (2 players, 3+, a late joiner, a reconnect).
+The first shot a new owner makes of a kept record is not made in the other copies (they never saw a prepare of it from
+that owner); its next attack is. Log: `<boss>: shots: N record(s) our own AI holds kept for it, M of our own AI's open
+records put back`, and the counts line ends `hand-overs: N held records kept for our own AI, M of our own AI's open
+records put back`. Tests: boss_shooter_table_test (twinrova-222 cases).
 
 ## A boss part another game killed dies in our game too (rows 257/258, Barinade crash, 0.11.12)
 
