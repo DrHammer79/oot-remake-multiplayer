@@ -252,3 +252,35 @@ TEST_CASE("voice in a talk: the talker's place keeps going out (fake clock), so 
   CHECK(last != 0);
   CHECK(longest <= 250'000);
 }
+
+TEST_CASE("row 352: a marker and name tag stand for a live copy when this game makes copies") {
+  using coop::host::Visibility;
+  using coop::host::marker_shown;
+  // The rc8 tour: B in our scene (show), their real Player's create still running (then timed out): no copy, no tag.
+  CHECK_FALSE(marker_shown(Visibility::show, true, false));
+  CHECK(marker_shown(Visibility::show, true, true));
+  // Their cutscene (hold) and riding keep a live copy: the tag stays with it.
+  CHECK(marker_shown(Visibility::hold, true, true));
+  CHECK(marker_shown(Visibility::ride, true, true));
+  CHECK_FALSE(marker_shown(Visibility::hold, true, false));
+  // Another scene or our cutscene: never, live bit or not.
+  CHECK_FALSE(marker_shown(Visibility::hide, true, true));
+  CHECK_FALSE(marker_shown(Visibility::hide, false, false));
+  // No copies in this game (no puppet pack): the marker is the only sign of them and stays.
+  CHECK(marker_shown(Visibility::show, false, false));
+  CHECK(marker_shown(Visibility::hold, false, false));
+}
+
+TEST_CASE("row 352: the marker rule on the visibility of another scene and of ours") {
+  // B fell into the well (BottomOfTheWell) while A stands in Kakariko: hide, whatever the live bit says (a copy
+  // still being deleted).
+  const auto v = coop::host::visibility(std::string_view("KakarikoVillage_Child"), false,
+                                        std::string_view("BottomOfTheWell"), 0);
+  CHECK(v == coop::host::Visibility::hide);
+  CHECK_FALSE(coop::host::marker_shown(v, true, true));
+  // Back in Kakariko: shown again once the copy is re-made (live).
+  const auto back = coop::host::visibility(std::string_view("KakarikoVillage_Child"), false,
+                                           std::string_view("KakarikoVillage_Child"), 0);
+  CHECK_FALSE(coop::host::marker_shown(back, true, false));
+  CHECK(coop::host::marker_shown(back, true, true));
+}
