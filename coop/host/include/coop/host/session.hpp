@@ -131,8 +131,8 @@ class Session {
   void note_save_load_start() {
     if (watcher_) watcher_->note_save_load_start();
   }
-  void note_save_loaded(bool retry = false) {
-    if (watcher_) watcher_->note_save_loaded(retry);
+  void note_save_loaded(bool retry = false, std::optional<bool> same_play = std::nullopt) {
+    if (watcher_) watcher_->note_save_loaded(retry, same_play);
   }
 
   // Emulator thread, once per emulated frame. `reading` is this frame's

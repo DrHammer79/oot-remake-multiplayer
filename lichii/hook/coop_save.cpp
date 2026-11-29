@@ -931,6 +931,20 @@ void PollSlotOpens() {
     LogPlayed(before);
 }
 
+std::optional<bool> LoadedSlotSamePlay() {
+    PollSlotOpens();   // the load's own read (its window marks), before PlaythroughLocked takes the slot
+    std::lock_guard lock(g_mutex);
+    if (!g_playthroughs || g_playthroughs->Current().empty()) return std::nullopt;
+    if (!g_played.slot() || g_played.source() != save::PlayedSlot::Source::load_read) return std::nullopt;
+    const auto& slots = g_playthroughs->Slots();
+    const auto it = slots.find(g_played.slot()->filename().string());
+    // A slot with no id yet was never played or saved with co-op: not this play (OnSlot gives it a fresh id).
+    const bool same = it != slots.end() && it->second == g_playthroughs->Current();
+    LOG_INFO(Core, "coop: save: the save loaded ({}) is {} playthrough (row 360)", g_played.slot()->filename().string(),
+             same ? "of our" : "another");
+    return same;
+}
+
 void RequestResync() {
     std::lock_guard lock(g_mutex);
     g_resync = true;

@@ -1269,7 +1269,10 @@ public:
                 session_->note_save_load_start();
             }
             if (loads.loads != 0) {
-                session_->note_save_loaded(loads.retry);
+                // Row 360: the host's own load of a save of its playthrough keeps the group's progress.
+                // (A guest's answer is not used: FlagWatcher::decide_keep is the host's.)
+                session_->note_save_loaded(loads.retry,
+                                           loads.retry ? std::nullopt : CoopSave::LoadedSlotSamePlay());
             }
             LOG_INFO(Core, "coop: save: the game {}",
                      loads.loads == 0 ? "starts loading a save (its own load node)"

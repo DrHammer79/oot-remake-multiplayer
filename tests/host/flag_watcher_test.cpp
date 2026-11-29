@@ -4866,3 +4866,49 @@ TEST_CASE("flag watcher, host: the game's own load nodes: an older save mid-sess
     CHECK(t.w.stats().kept_loads == (new_game ? 0u : 1u));
   }
 }
+
+TEST_CASE("flag watcher, host: the loaded slot's playthrough decides over the group check (row 360, review-a105-2)") {
+  struct Case {
+    const char* what;
+    std::optional<bool> same_play;
+    bool ahead;  // the save has the Hookshot the group lacks
+    bool kept;
+  };
+  const std::vector<Case> cases{
+      {"another file behind the group: it decides, not merged", false, false, false},
+      {"our play's save with something new: kept, the new value sent", true, true, true},
+      {"our play's save behind the group: kept", true, false, true},
+      {"not known, behind the group: the group check keeps it", std::nullopt, false, true},
+      {"not known, ahead in an item: the group check lets it decide", std::nullopt, true, false},
+  };
+  for (const Case& c : cases) {
+    CAPTURE(c.what);
+    R360 t;
+    t.w.set_native_loads(true);
+    if (c.ahead) t.game.values[kR360Hookshot] = entry(kR360Hookshot, 0, proto::FlagKind::int32);
+    for (int i = 0; i < 3; ++i) t.w.frame(t.store);  // play as host
+    t.w.note_save_load_start();
+    auto older = kR360Older;
+    if (c.ahead) {
+      older.erase(older.begin());
+      older.emplace_back(kR360Hookshot, entry(kR360Hookshot, 1, proto::FlagKind::int32));
+      older.emplace_back(kR360Other, entry(kR360Other, 1));  // and a plain shared Bool the group lacks
+    }
+    for (const auto& [k, v] : older) t.game.values[k] = v;
+    t.w.note_save_loaded(false, c.same_play);
+    bool reset = false;
+    std::vector<proto::FlagEntry> sent;
+    for (int i = 0; i <= FlagWatcher::kSettleFrames + 4; ++i) {
+      for (const auto& m : decode(t.w.frame(t.store))) {
+        reset = reset || std::holds_alternative<proto::FlagReset>(m);
+        if (const auto* s = std::get_if<proto::FlagState>(&m)) sent.insert(sent.end(), s->flags.begin(), s->flags.end());
+      }
+    }
+    CHECK(reset == !c.kept);
+    CHECK(t.w.stats().kept_loads == (c.kept ? 1u : 0u));
+    CHECK(t.game.get(kR360Scene) == (c.kept ? 1u : 0u));
+    if (c.kept && c.ahead) {
+      CHECK(std::ranges::find(sent, entry(kR360Other, 1)) != sent.end());
+    }
+  }
+}
