@@ -3930,10 +3930,18 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK(player().parked);
     CHECK((gravity == std::vector<float>{0.0f}));   // parked: no gravity, once (it does not fall under the floor)
+    // It moved anyway (the game's own scale back on it): put back, and gravity 0 given again, once.
+    g.guest.Set(kActor + addr::kActorPosition + 4, 0.0f);
+    take(FrameBlocks(d, g, now += 33, heaps));
+    take(FrameBlocks(d, g, now += 33, heaps));
+    CHECK((gravity == std::vector<float>{0.0f, 0.0f}));
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("parked real Player moved off its spot") != std::string::npos;
+          }) == 1);
     d.SetNativeDressed(1, kActor);           // dressed: shown, the donor hidden again
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK_FALSE(player().parked);
-    CHECK((gravity == std::vector<float>{0.0f, 1.0f}));   // shown: the game's own 1.0 back
+    CHECK((gravity == std::vector<float>{0.0f, 0.0f, 1.0f}));   // shown: the game's own 1.0 back
     CHECK((d.LiveMask() & (1u << 1)) == 0u);
     CHECK(std::any_of(log.begin(), log.end(),
                       [](const std::string& l) { return l.find("P1 real Player shown") != std::string::npos; }));
