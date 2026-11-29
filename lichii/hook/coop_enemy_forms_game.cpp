@@ -115,6 +115,9 @@ struct Shared {
     ef::DownButton down;                // (pad_mutex) P1's hold toggle: only while the banner cannot show the strip
     // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
     std::atomic<bool> can_show{false};
+    // The strip's own arming (review-a105-4 d): the frame's DownArmed without its "a form is on" pass through menus
+    // and events, so a hold in the pause menu or an event never opens the strip, in a form too.
+    std::atomic<bool> strip_armed{false};
     ui::Strip strip;                    // (pad_mutex)
     std::vector<ui::Entry> entries{ui::Entry{}};  // (pad_mutex) the frame's strip, Link first
     bool in_form = false;               // (pad_mutex) the frame's Session is on ...
@@ -694,14 +697,14 @@ void StripCanShow(bool can) noexcept {
     TheShared().can_show.store(can && SwitchOnNow(), std::memory_order_release);
 }
 
-std::optional<std::string> StripLine() noexcept {
+std::optional<std::string> StripLine(std::string (*word)(std::string_view)) noexcept {
     try {
         Shared& s = TheShared();
         std::lock_guard lock(s.pad_mutex);
         if (!s.strip_open || !s.can_show.load(std::memory_order_acquire)) {
             return std::nullopt;
         }
-        return ui::BannerLine(s.entries, s.strip_cursor);
+        return word ? ui::BannerLine(s.entries, s.strip_cursor, word) : ui::BannerLine(s.entries, s.strip_cursor);
     } catch (...) {
         return std::nullopt;
     }
@@ -716,14 +719,15 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     const bool held = (buttons & pad::down) != 0;
     const bool armed = s.armed.load(std::memory_order_acquire);
     bool down = held;
+    ui::StripPad p;
+    p.down = held;
+    p.left = (buttons & ui::pad::left) != 0;
+    p.right = (buttons & ui::pad::right) != 0;
+    p.cancel = (buttons & ui::pad::b) != 0;
+    p.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
     if (s.can_show.load(std::memory_order_acquire)) {
-        ui::StripPad p;
-        p.down = held;
-        p.left = (buttons & ui::pad::left) != 0;
-        p.right = (buttons & ui::pad::right) != 0;
-        p.cancel = (buttons & ui::pad::b) != 0;
-        p.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
-        const auto o = s.strip.Step(p, now_ms, armed, s.entries.size(), s.in_form, s.current);
+        const auto o = s.strip.Step(p, now_ms, s.strip_armed.load(std::memory_order_acquire), s.entries.size(),
+                                    s.in_form, s.current);
         if (o.pick && *o.pick < s.entries.size()) {
             s.pick = s.entries[*o.pick];
         }
@@ -735,13 +739,18 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
             buttons &= ~ui::pad::kEatenWhileOpen;
             stick[0] = stick[1] = 0;
         }
-        s.down.Step(false, now_ms, false);  // (P1's toggle stays idle meanwhile)
+        // P1's toggle stays idle meanwhile, unarmed with the real button: a hold under way when the banner goes is
+        // never counted as a new one (review-a105-4 b).
+        s.down.Step(held, now_ms, false);
     } else {
         const auto d = s.down.Step(held, now_ms, armed);
         if (d.toggle) {
             s.toggle.store(true, std::memory_order_release);
         }
         down = d.down;
+        // The strip unarmed the same way: an open strip closes with no pick, and a hold under way when the banner
+        // comes back does not open it (review-a105-4 b).
+        s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current);
         s.strip_open = false;
     }
     buttons = down ? (buttons | pad::down) : (buttons & ~pad::down);
@@ -800,6 +809,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             pick.swap(s.pick);
         }
         if (pick) {
+            f.restart = false;  // (a Link pick in a switch's end-to-start frames cancels the restart: review-a105-4 a)
             if (pick->IsLink()) {
                 in.toggle = f.session.On();
             } else if (ChooseKind(pick->actor)) {
@@ -896,7 +906,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             a.killed = true;
             a.adult_ok = true;
         }
-        s.armed.store(ef::DownArmed(a), std::memory_order_release);
+        const bool armed = ef::DownArmed(a);
+        s.armed.store(armed, std::memory_order_release);
+        s.strip_armed.store(armed && !event && !menu, std::memory_order_release);
     }
     if (!f.session.On() && !in.toggle) {
         CoopFormCopiesGame::SetOurs(false, 0, {});
