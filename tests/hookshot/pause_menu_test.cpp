@@ -791,9 +791,9 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off u
     CHECK(v.rows[11].value == "Shared");   // (Gold Skulltulas: shared unless chosen)
     CHECK_FALSE(v.rows[12].on);   // (Race mode: off unless chosen)
     CHECK(v.rows[13].on);         // (Shared floor switches: on unless turned off)
-    CHECK_FALSE(v.rows[14].on);   // (World runs in menus: off unless turned on, row 299)
-    CHECK_FALSE(v.rows[15].on);   // (PvP too)
-    CHECK_FALSE(v.rows[16].on);   // (Wait for the party too)
+    CHECK(v.rows[14].on);         // (World runs in menus: on unless turned off, row 299, owner 2026-11-29)
+    CHECK_FALSE(v.rows[15].on);   // (PvP: off unless turned on)
+    CHECK(v.rows[16].on);         // (Wait for the party: on unless turned off, row 298, owner 2026-11-29)
     CHECK(v.rows[17].fixed);      // (Down but not out: the session's, so not in one it waits, dimmed)
     CHECK(v.rows[19].kind == RowKind::kToggle);
     CHECK_FALSE(v.rows[19].on);   // the default
@@ -2548,35 +2548,37 @@ TEST_CASE("pause tab: Settings: Shared floor switches, on unless turned off, kep
     CHECK(CoopTitleMenu::Options::Read(coop, options).floor_switches);
 }
 
-TEST_CASE("pause tab: Settings: World runs in menus, off unless turned on, kept in coop-options.ini") {
+TEST_CASE("pause tab: Settings: World runs in menus, on unless turned off, kept in coop-options.ini") {
+    CHECK(CoopTitleMenu::Options::Read("", "").pause_world);   // (no line: on, owner 2026-11-29)
+    CHECK(CoopTitleMenu::Options::Read("", "pause_world = on\n").pause_world);   // (a 0.12.1 rc's line: still on)
     Menu m;
     m.Show(CoopTitleMenu::Options{});
-    CHECK_FALSE(m.options().pause_world);
+    CHECK(m.options().pause_world);
     m.Open(Page::kSettings);
     SelectRow(m, "World runs in menus");
-    CHECK(m.view().help.rfind("Off: the pause menu stops your world", 0) == 0);
-    m.Press(Input::kRight);
-    CHECK(m.options().pause_world);
     CHECK(m.view().help.rfind("On: in a game you host, the world keeps going", 0) == 0);
     CHECK(m.view().help.size() <= 160);   // (the caption's room)
-    std::string coop, options;
-    m.options().Write(coop, options);
-    CHECK(options.find("pause_world = on") != std::string::npos);
-    CHECK(CoopTitleMenu::Options::Read(coop, options).pause_world);
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().pause_world);
+    CHECK(m.view().help.rfind("Off: the pause menu stops your world", 0) == 0);
+    std::string coop, options;
+    m.options().Write(coop, options);
+    CHECK(options.find("pause_world = off") != std::string::npos);
+    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, options).pause_world);
+    m.Press(Input::kRight);
+    CHECK(m.options().pause_world);
     coop.clear();
     options.clear();
     m.options().Write(coop, options);
-    CHECK(options.find("pause_world") == std::string::npos);  // off: no line
-    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, options).pause_world);
+    CHECK(options.find("pause_world") == std::string::npos);  // on: no line
+    CHECK(CoopTitleMenu::Options::Read(coop, options).pause_world);
+    m.Press(Input::kRight);   // (the next Host's choice stays on for the session part below)
     // A host live in a session whose next Host differs: the session keeps its setting until the next Host.
     Session s = Hosting(2);
     s.rules = true;
     s.pause_world = false;
     m.SetSession(s);
     SelectRow(m, "World runs in menus");
-    m.Press(Input::kRight);
     REQUIRE(m.options().pause_world);
     CHECK(m.view().help.rfind("Applies at your next Host: stop hosting", 0) == 0);
     CHECK(m.view().help.find("This game: Off.") != std::string::npos);
@@ -2587,6 +2589,25 @@ TEST_CASE("pause tab: Settings: World runs in menus, off unless turned on, kept 
     m.SetSession(g);
     SelectRow(m, "World runs in menus");
     CHECK(m.view().help.find("This game: On.") != std::string::npos);
+}
+
+TEST_CASE("pause tab: Settings: Wait for the party, on unless turned off, kept in coop-options.ini") {
+    CHECK(CoopTitleMenu::Options::Read("", "").party_wait);   // (no line: on, owner 2026-11-29)
+    CHECK(CoopTitleMenu::Options::Read("", "party_wait = on\n").party_wait);   // (a 0.12.1 rc's line: still on)
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", "party_wait = off\n").party_wait);
+    CoopTitleMenu::Options o;
+    CHECK(o.party_wait);
+    std::string coop, options;
+    o.Write(coop, options);
+    CHECK(options.find("party_wait") == std::string::npos);   // on: no line
+    o.party_wait = false;
+    o.Write(coop, options);
+    CHECK(options.find("party_wait = off") != std::string::npos);
+    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, options).party_wait);
+    o.party_wait = true;
+    o.Write(coop, options);
+    CHECK(options.find("# party_wait = off") != std::string::npos);   // (on again: the host's off line commented out)
+    CHECK(CoopTitleMenu::Options::Read(coop, options).party_wait);
 }
 
 TEST_CASE("pause tab: Settings: Shared floor switches says race mode shares none, chosen or in the session") {

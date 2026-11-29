@@ -3866,8 +3866,14 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
             CoopPauseTab::OnScreen(ctx, screen);
             {
                 // (row 299: the host's "World runs in menus" lets the menu's holds go; a test's `menu hold release N`)
+                // The quick-switch item menu counts as a menu in front too, as PLAYER_STATUS's in_menu does
+                // (coop_hook.cpp): should it take one of the menu's holds, our Link's input is held off under it and
+                // the others see us not away; if it takes none, nothing is let go and it pauses as in 0.12.0.
                 const auto menu_state = CoopMapPage::MenuState();
-                CoopPauseWorld::OnScreen(ctx, (menu_state && menu_state->menu_open) || CoopPauseTab::GameMenuUp());
+                const bool menu_up = (menu_state && (menu_state->menu_open ||
+                                                     CoopMapPage::QuickSwitchOpen(*menu_state).value_or(false))) ||
+                                     CoopPauseTab::GameMenuUp();
+                CoopPauseWorld::OnScreen(ctx, menu_up);
             }
             try {
                 // (not while our Multiplayer page is in front: the screen behind it is not the player's, and a mod's

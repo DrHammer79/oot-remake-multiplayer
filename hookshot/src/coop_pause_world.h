@@ -12,8 +12,9 @@
 //   the manager's +0x40 table), e.g. main+0x2cf094..0x2cf0c4 tests 0x7bf055fc and 0x0778e566, never the menu's keys.
 //
 // Phase 1 (the host's "World runs in menus", coop_pause_world_mode.h; docs/pause-world.md "Phase 1"): while it is in
-// force, each hold in kMenuHolds is let go with the game's own release at the next screen update. Off (the default,
-// solo, co-op idle): nothing is released. The probe's parts (the bridge's `state` member `pause_world`, the test step
+// force, each hold in kMenuHolds is let go with the game's own release at the next screen update. Off (the host turned
+// it off; solo, co-op idle): nothing is released. On by default since 2026-11-29 (owner), so every failure falls back
+// to 0.12.0's menu pause (Plan::kFallback, logged once) instead of a half-run world. The probe's parts (the bridge's `state` member `pause_world`, the test step
 // `menu hold release N`) stay, test only.
 #pragma once
 
@@ -71,6 +72,24 @@ const Hold* MenuHeld(const Snapshot& s);
 // Nothing holds the world (no hold with a count above 0): the menu's hold let go and no event's, Game Over's or other
 // menu's in force.
 inline bool WorldFree(const Snapshot& s) { return s.ok && s.held.empty(); }
+
+// What OnScreen does at one screen update (docs/pause-world.md "Phase 2"). kIdle: the setting is not in force (the
+// host turned it off, solo, co-op idle): nothing. kFallback: in force, but the exe cannot call the game's release, the
+// manager cannot be read, or a release failed earlier in this session: nothing is released, menus pause as in 0.12.0.
+// kWait: no menu hold is held now. kRelease: let MenuHeld(s) go.
+enum class Plan : std::uint8_t { kIdle, kFallback, kWait, kRelease };
+inline Plan PlanFor(bool in_force, bool can_call, bool failed, const Snapshot& s) {
+    if (!in_force) return Plan::kIdle;
+    if (!can_call || failed || !s.ok) return Plan::kFallback;
+    return MenuHeld(s) != nullptr ? Plan::kRelease : Plan::kWait;
+}
+// The world runs under a menu now: a menu in front, one of its holds let go since it came up, nothing else holds the
+// world. And the last screen update is recent (kFreshUs): with no screen update after the menu went (nothing calls
+// OnScreen), a stale true must not keep our Link's input off or tell the others we are not in a menu.
+inline constexpr std::uint64_t kFreshUs = 250000;
+inline bool Fresh(std::uint64_t last_us, std::uint64_t now_us) {
+    return last_us != 0 && now_us >= last_us && now_us - last_us <= kFreshUs;
+}
 std::string Json(const Snapshot& s);
 // Every hold (held or not) as one log line each, for the probe's first look: which keys exist.
 std::vector<std::string> AllHoldLines(const ReadFn& read, std::uint64_t main_base);
@@ -83,7 +102,8 @@ std::string StateJson();
 // screen update (OnScreen, the game's thread). false: N is not a number.
 bool TestRelease(const std::string& index);
 // Every menu screen's update (hos_coop_game_screen), the game's thread: a pending test release, and, while the host's
-// "World runs in menus" is in force, the menu's own holds let go. `menu_up`: a game menu is in front (row 199's test).
+// "World runs in menus" is in force, the menu's own holds let go. `menu_up`: a game menu is in front (row 199's test,
+// and the quick-switch item menu).
 void OnScreen(void* ctx, bool menu_up) noexcept;
 // A game menu is in front and the world runs under it (this menu's hold let go, nothing else holds the world): our
 // Link's input is held off (the input-off wrap) and PLAYER_STATUS sends neither in_menu nor paused. Any thread.
