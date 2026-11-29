@@ -1342,6 +1342,9 @@ std::vector<Director::LookView> NativeLooks();
 void NativeDressed(std::uint8_t number, std::uint64_t actor);
 // Any thread: TheDirector's LiveMask(), 0 while the puppets are off.
 std::uint32_t LivePuppets();
+// Any thread: whether this game makes copies of the other players at all (the puppets are configured): LivePuppets'
+// 0 then means 'no copy live', not 'no copies' (row 352: the name tags follow the live bits only then).
+bool PuppetsOn();
 // The calc thread: TheDirector's DressTargets() (co-op's own Customize colours), none while the puppets are off.
 std::vector<Director::DressView> DressTargets();
 
