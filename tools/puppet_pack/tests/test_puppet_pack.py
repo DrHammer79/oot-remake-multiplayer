@@ -2717,6 +2717,40 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(build.read(os.path.join(self.dir, "mod_pvp_off", "romfs", a["pack"])),
                              build.read(os.path.join(self.dir, "mod_pvp", "romfs", a["pack"])), a["actor"])
 
+    def test_build_pvp_auto(self):
+        # Row 309: the kit asks for pvp="auto" (--puppet-pvp=auto, true PvP on by default). A romfs without a piece
+        # (no attention source; a player file without the body's pieces) makes the pack with no _Pvp copy and no
+        # "pvp" in the manifest (a note), never a failed pack; with every piece it is the strict pack.
+        said = []
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto_none"), log=said.append, look_slots=0,
+                        pvp="auto")
+        self.assertNotIn("pvp", m)
+        self.assertFalse([a for a in m["actors"] if a["actor"].endswith(build.PVP_SUFFIX)])
+        self.assertTrue(any("--puppet-pvp auto" in s and "no _Pvp copies" in s for s in said), said)
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
+        said.clear()
+        # The attention source is there, the player files lack the body's pieces (this romfs: no PhysicsRef).
+        m = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto_nobody"), log=said.append, look_slots=0,
+                        pvp="auto")
+        self.assertNotIn("pvp", m)
+        self.assertTrue(any("--puppet-pvp auto" in s and "no _Pvp copies" in s for s in said), said)
+        with self.assertRaises(build.BuildError):
+            build.build(self.romfs, os.path.join(self.dir, "mod_pvp_strict"), log=lambda *_: None, look_slots=0,
+                        pvp=True)
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        auto = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_auto"), log=lambda *_: None, look_slots=0,
+                           pvp="auto")
+        strict = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_strict2"), log=lambda *_: None, look_slots=0,
+                             pvp=True)
+        self.assertTrue(auto["pvp"])
+        self.assertEqual([a["actor"] for a in auto["actors"]], [a["actor"] for a in strict["actors"]])
+        for a, b in zip(auto["actors"], strict["actors"]):
+            self.assertEqual(a["pack_bytes"], b["pack_bytes"], a["actor"])
+
     def test_build_liftable_without_carry_by_default(self):
         # lift-create-0121: 0.12.1 rc1's young copies were never made (state 4) with the carried pose on. By default
         # (no --puppet-carry) a young copy is liftable (Ruto's LiftableRef, its Lift prompt) but keeps Link's own AS

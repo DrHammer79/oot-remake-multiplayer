@@ -3404,7 +3404,7 @@ function Get-KitDownloadFailText([string]$File, [string]$Why, [string]$TestUrl, 
 # animations retargeted onto Link) came with every young copy and the game dropped each one's create (state 4): nobody
 # saw the other player. A carried copy now plays Link's own Eaten. Linux: build.sh's pack line has the same flags.
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod) {
-    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto')
+    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto')
 }
 
 # Row 235: the no-Python start. The puppet pack's menu files (coop_puppet.json "title_menu" and "pause_menu": larger copies
