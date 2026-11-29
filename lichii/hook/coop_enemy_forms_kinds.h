@@ -4,27 +4,30 @@
 // form actor made from it (tools/puppet_pack/enemy_forms.py KINDS, the same rows: tests/test_enemy_forms.py checks
 // them against this file) and the driver's verb map, i.e. which of the enemy's own moves the pad asks.
 //
-// Every verb here is one the enemy's own AI asks (an ActionVerb of an ExecuteBSAInvokeActionVerbWithArgs node, or of
-// an ActionSeq_Simple container, read from the romfs: the actor's pack and Pack/AI.Global.Product.111.pack.zs), so
-// the move is one its action root plays from a request like ours; each verb's command name is also checked at pack
-// time against the enemy's action root (BSAParam ActionSlotMainAin): a kind whose data does not match is left out of
-// the pack, so FormActorFor never makes it. Verb numbers: the game's action verb enum (coop_enemy_forms.h top), its
-// names in decompressed main at file offset 0x3eea566: 1 Walk, 3 Strafe, 4 Run, 9 BackStep, 10 BackFlip, 13 Jump,
-// 22 Turn, 40 Wait, 72 LookAround, 73 Search, 95 Appear, 96 Disappear, 112 BasicAttack, 116 RushAttack.
+// Every verb here is one the enemy's own AI asks, proven at pack time from the player's own romfs by
+// enemy_forms.check_form (asked_verbs): an ActionVerb parameter of its AI files (its pack, and the AI.Global files its
+// BSAParam roots and action-sequence containers name: the ask nodes ExecuteBSAInvokeActionVerbWithArgs and its verb
+// checks) or a container ActionSeq's own ActionVerb / ApproachMoveActionVerb (murmur3 of the verb's name). The same
+// check proves its action root (BSAParam ActionSlotMainAin) has a command for each and its fight AI names an ask node;
+// a kind that fails is left out of the pack, so FormActorFor never makes it. Verb numbers: the game's action verb
+// enum (coop_enemy_forms.h top), its names in decompressed main at file offset 0x3eea566: 1 Walk, 3 Strafe, 4 Run,
+// 9 BackStep, 10 BackFlip, 13 Jump, 22 Turn, 40 Wait, 72 LookAround, 95 Appear, 96 Disappear, 112 BasicAttack,
+// 116 RushAttack, 118 DodgeAttack.
 //
-// What each kind's own fight AI asks (the brain verb LandBattle, 860217336, kDrivenBrainVerb: its container is the
-// one the form is held in, and its AI names the node our moves are asked with):
-// - Stalchild: Enemy_Stalchild_LandBattle.actionseq.root (its pack): 1, 40, 96, 112.
-// - Moblin with club: Enemy_Moblin_Club_LandBattle.actionseq.root (its pack, ActionSeq_Minimal): 40, 73, 112.
-// - Moblin (spear): Enemy_Moblin_LandBattle is one ActionSeq_Simple (AI.Global Simple.actionseq.root, one ask node)
-//   whose ActionVerb is murmur3 3836558207 = "RushAttack"; its patrol (Enemy_Moblin_Patrol_Turn.actionseq.root, its
-//   pack) asks 72, 22, 1.
-// - Stalfos: AI.Global Enemy_Stalfos_LandBattle.actionseq.root (14 ask nodes): 3, 4, 8, 9, 13, 22, 40, 80, 112.
-// - Wolfos: AI.Global Enemy_Wolfos_LandBattle.actionseq.root (19 ask nodes): 1, 4, 9, 10, 13, 22, 31, 40, 112, 174,
-//   188, 202.
-// Every ask node passes a TargetPos (the node's input of that name, same files): the moves get a place ahead of the
-// form (`places`), where the enemy's AI puts its foe. Variations (SideStep:Left, Jump:ToBehind) are not asked: only
-// verbs with a plain command.
+// Each kind's asked verbs (the dump romfs, read 2026-11-29):
+// - Stalchild: 1, 40, 95, 96, 112 (its pack: Enemy_Stalchild_LandBattle.actionseq.root and the RangeKeepMove's
+//   ApproachMoveActionVerb Walk). Run 4 is asked by none of its AI: the stick walks only.
+// - Moblin (spear): 1, 22, 40, 72, 116, 118 (LandBattle = one ActionSeq_Simple, AI.Global Simple.actionseq.root,
+//   verb murmur3 3836558207 = "RushAttack"; its pack's Enemy_Moblin_Patrol_Turn.actionseq.root 72, 22, 1; 118 in its
+//   AI). No Run: the stick walks only.
+// - Stalfos: 3, 4, 8, 9, 13, 22, 40, 78, 80, 95, 112 (AI.Global Enemy_Stalfos_LandBattle.actionseq.root, 14 ask
+//   nodes). No Walk: the stick runs.
+// - Wolfos: 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, 174, 188, 202 (AI.Global Enemy_Wolfos_LandBattle, 19 nodes).
+// - Not a kind: the Moblin with club (Enemy_Moblin_Club): its AI asks only 40, 73, 112, no Walk or Run.
+// Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
+// moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
+// a place ahead of the form (`places`), where the enemy's AI puts its foe. Variations (SideStep:Left, Jump:ToBehind)
+// are not asked: only verbs with a plain command.
 #pragma once
 
 #include <array>
@@ -44,7 +47,7 @@ struct Kind {
     std::string_view actor;
     Age age = Age::any;
     std::int32_t walk = 1;         // stick
-    std::int32_t run = 4;          // stick pushed far (0: walk only)
+    std::int32_t run = 0;          // stick pushed far (0: `walk` at every length)
     std::int32_t attack = 0;       // B or Y
     std::uint64_t attack_ms = 0;   // the stick waits this long after a taken attack (the game's verb ends itself)
     APress a_press = APress::move;
@@ -62,17 +65,14 @@ struct Kind {
 
 // The rows (tools/puppet_pack/enemy_forms.py KINDS). Row 0 is the default kind (P1's Stalchild, unchanged); the
 // others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind, the swap strip's pick).
-inline constexpr std::array<Kind, 5> kKinds{{
-    {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 4,
+inline constexpr std::array<Kind, 4> kKinds{{
+    {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 0,
      .attack = 112, .attack_ms = 900, .a_press = APress::hide, .a_verb = 96, .a_back = 95, .a_ms = 1200,
      .r_verb = 0, .r_ms = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f},
-    {.enemy = "Enemy_Moblin_Club", .actor = "CoopForm_Moblin_Club", .age = Age::any, .walk = 1, .run = 4,
-     .attack = 112, .attack_ms = 1500, .a_press = APress::move, .a_verb = 73, .a_back = 0, .a_ms = 1500,
-     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 2.5f, .camera_radius_m = 3.6f},
-    {.enemy = "Enemy_Moblin", .actor = "CoopForm_Moblin", .age = Age::any, .walk = 1, .run = 4,
-     .attack = 116, .attack_ms = 1500, .a_press = APress::move, .a_verb = 72, .a_back = 0, .a_ms = 1500,
+    {.enemy = "Enemy_Moblin", .actor = "CoopForm_Moblin", .age = Age::any, .walk = 1, .run = 0,
+     .attack = 116, .attack_ms = 1500, .a_press = APress::move, .a_verb = 118, .a_back = 0, .a_ms = 1500,
      .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 4.0f, .camera_radius_m = 3.8f},
-    {.enemy = "Enemy_Stalfos", .actor = "CoopForm_Stalfos", .age = Age::any, .walk = 1, .run = 4,
+    {.enemy = "Enemy_Stalfos", .actor = "CoopForm_Stalfos", .age = Age::any, .walk = 4, .run = 0,
      .attack = 112, .attack_ms = 1200, .a_press = APress::move, .a_verb = 13, .a_back = 0, .a_ms = 1200,
      .r_verb = 9, .r_ms = 800, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.5f},
     {.enemy = "Enemy_Wolfos", .actor = "CoopForm_Wolfos", .age = Age::any, .walk = 1, .run = 4,

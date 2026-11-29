@@ -121,24 +121,29 @@ alike (nothing needs Host or Join).
 One row per kind, the same in both files (a test checks them against each other). Every move is one the enemy's own
 AI asks (verb numbers from the game's action verb enum, see above), sent with a place ahead of the form, where the
 enemy's AI puts its foe (each ask node's `TargetPos`): along the stick, else the last walk's way, else the camera's
-forward. The Stalchild keeps P1's rules unchanged.
+forward.
 
-| Kind (form actor) | Who | Stick | B / Y | A | R | Its fight AI (asks) |
+| Kind (form actor) | Who | Stick | B / Y | A | R | Verbs its own AI asks (romfs) |
 |---|---|---|---|---|---|---|
-| Stalchild (`CoopForm_Stalchild`) | child | Walk, Run | BasicAttack | Disappear / Appear (sink, rise) | - | its pack: 1, 40, 96, 112 |
-| Moblin with club (`CoopForm_Moblin_Club`) | both | Walk, Run | BasicAttack (club) | Search | - | its pack: 40, 73, 112 |
-| Moblin (`CoopForm_Moblin`) | both | Walk, Run | RushAttack | LookAround | - | AI.Global Simple (RushAttack); patrol 72, 22, 1 |
-| Stalfos (`CoopForm_Stalfos`) | both | Walk, Run | BasicAttack | Jump | BackStep | AI.Global: 3, 4, 8, 9, 13, 22, 40, 80, 112 |
-| Wolfos (`CoopForm_Wolfos`) | both | Walk, Run | BasicAttack | Jump | BackFlip | AI.Global: 1, 4, 9, 10, 13, 22, 31, 40, 112, ... |
+| Stalchild (`CoopForm_Stalchild`) | child | Walk | BasicAttack | Disappear / Appear (sink, rise) | - | 1, 40, 95, 96, 112 |
+| Moblin (`CoopForm_Moblin`) | both | Walk | RushAttack | DodgeAttack | - | 1, 22, 40, 72, 116, 118 |
+| Stalfos (`CoopForm_Stalfos`) | both | Run | BasicAttack | Jump | BackStep | 3, 4, 8, 9, 13, 22, 40, 78, 80, 95, 112 |
+| Wolfos (`CoopForm_Wolfos`) | both | Walk, Run | BasicAttack | Jump | BackFlip | 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, ... |
+
+The Stalchild's stick only walks now: none of its AI asks Run (P1 asked Run with the stick pushed far). The Moblin
+with club is not a kind: its AI asks only Wait, Search and BasicAttack, so nothing it asks moves it.
 
 Every kind is held in the same fight brain verb (LandBattle, 860217336). The pack makes a kind only when the player's
-own romfs shows it can be driven (`enemy_forms.check_form`): its LandBattle container has an AI (in its pack or in
-`Pack/AI.Global.Product.*.pack.zs`) with an `ExecuteBSAInvokeActionVerbWithArgs` node, and its action root
-(BSAParam `ActionSlotMainAin`) has a plain command for each move. A kind that fails is left out of the pack, so the
-hook never makes it. Row 0 (the Stalchild) is the kind made until a kind is chosen (`CoopEnemyFormsGame::ChooseKind`,
-for the swap strip); a chosen kind for both ages arms D-pad Down for adult Link too. The museum's framing radius per
-kind is kept in the table for the camera, not used yet (no camera distance setter cited). Leave rules are the same
-for every kind.
+own romfs shows it can be driven (`enemy_forms.check_form`):
+- every move (and Wait) is asked by the enemy's own AI (`asked_verbs`: the ActionVerb parameters of its AI files, in
+  its pack or in the newest `Pack/AI.Global.Product.<n>.pack.zs`, and its containers' own verbs);
+- its action root (BSAParam `ActionSlotMainAin`) has a plain command for each;
+- its LandBattle container has an AI with an `ExecuteBSAInvokeActionVerbWithArgs` node.
+
+A kind that fails is left out of the pack, so the hook never makes it. Row 0 (the Stalchild) is the kind made until a
+kind is chosen (`CoopEnemyFormsGame::ChooseKind`, for the swap strip). A chosen kind for both ages arms D-pad Down
+for adult Link too. The museum's framing radius per kind is kept in the table for the camera, but not used yet (no
+camera distance setter is cited). Leave rules are the same for every kind.
 
 ## UNKNOWNs (phase 1 settles each and cites it)
 
