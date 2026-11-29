@@ -1718,3 +1718,150 @@ TEST_CASE("dbno body (row 337 root fix): the game's attention pick answers the C
     CHECK_FALSE(c.PickCrawl(recv, 0, any, any, ReadOf(g)));
     SetAnchor(std::nullopt);
 }
+
+namespace {
+float AxisYaw(const std::array<float, 3>& a) {
+    return std::atan2(a[0], a[2]);
+}
+constexpr float kDeg = 3.14159265358979323846f / 180.0f;
+}  // namespace
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0055): the crawl's axis turns toward the stick's line at the capped rate") {
+    const std::array<float, 3> ahead{0, 0, 1};  // yaw 0 (+Z, as Pad::camera_yaw)
+    const double frame = 1.0 / 60.0;
+    const float step = Crawl::kCrawlTurnRadPerS * static_cast<float>(frame);
+    // Stick right (+X): a step of the cap toward it, no more.
+    auto t = Crawl::TurnedAxis(ahead, 90 * kDeg, 1.0f, frame);
+    REQUIRE(t);
+    CHECK(AxisYaw(*t) == doctest::Approx(step).epsilon(1e-4));
+    // Left: the other way.
+    t = Crawl::TurnedAxis(ahead, -90 * kDeg, 1.0f, frame);
+    REQUIRE(t);
+    CHECK(AxisYaw(*t) == doctest::Approx(-step).epsilon(1e-4));
+    // A stall counts as kCrawlTurnMaxStepS only (no jump after a pause).
+    t = Crawl::TurnedAxis(ahead, 90 * kDeg, 1.0f, 2.0);
+    REQUIRE(t);
+    CHECK(AxisYaw(*t) == doctest::Approx(Crawl::kCrawlTurnRadPerS * Crawl::kCrawlTurnMaxStepS).epsilon(1e-4));
+    // Straight back is the game's back crawl along the same line: no half turn.
+    t = Crawl::TurnedAxis(ahead, 180 * kDeg, 1.0f, frame);
+    REQUIRE(t);
+    CHECK(std::abs(AxisYaw(*t)) < 1e-5f);
+    // Back and right (135 degrees): the line's near end is -45 degrees, so he turns left while crawling back.
+    t = Crawl::TurnedAxis(ahead, 135 * kDeg, 1.0f, frame);
+    REQUIRE(t);
+    CHECK(AxisYaw(*t) == doctest::Approx(-step).epsilon(1e-4));
+    // Held toward 30 degrees: it gets there and stays (never past it).
+    std::array<float, 3> a = ahead;
+    for (int i = 0; i < 200; ++i) {
+        a = *Crawl::TurnedAxis(a, 30 * kDeg, 1.0f, frame);
+    }
+    CHECK(AxisYaw(a) == doctest::Approx(30 * kDeg).epsilon(1e-4));
+    // Across +-180: the short way.
+    const std::array<float, 3> back_left{std::sin(170 * kDeg), 0, std::cos(170 * kDeg)};
+    t = Crawl::TurnedAxis(back_left, -170 * kDeg, 1.0f, frame);
+    REQUIRE(t);
+    const float moved = std::remainder(AxisYaw(*t) - 170 * kDeg, 2 * 3.14159265f);
+    CHECK(moved == doctest::Approx(step).epsilon(1e-3));
+    // The axis keeps its height part and its length on the ground.
+    const std::array<float, 3> sloped{0, 0.3f, 2.5f};
+    t = Crawl::TurnedAxis(sloped, 90 * kDeg, 1.0f, frame);
+    REQUIRE(t);
+    CHECK((*t)[1] == 0.3f);
+    CHECK(std::hypot((*t)[0], (*t)[2]) == doctest::Approx(2.5f).epsilon(1e-5));
+}
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0055): the crawl's axis stays for a small stick, no step or no ground direction") {
+    const std::array<float, 3> ahead{0, 0, 1};
+    CHECK_FALSE(Crawl::TurnedAxis(ahead, 1.0f, Crawl::kCrawlTurnDeadZone * 0.9f, 1.0 / 60));  // (the dead zone)
+    CHECK(Crawl::TurnedAxis(ahead, 1.0f, Crawl::kCrawlTurnDeadZone, 1.0 / 60));
+    CHECK_FALSE(Crawl::TurnedAxis(ahead, 1.0f, 1.0f, 0.0));  // the first frame of a move: no step yet
+    CHECK_FALSE(Crawl::TurnedAxis(ahead, 1.0f, 1.0f, -1.0));
+    CHECK_FALSE(Crawl::TurnedAxis({0, 1, 0}, 1.0f, 1.0f, 1.0 / 60));  // straight up: no direction on the ground
+    CHECK_FALSE(Crawl::TurnedAxis({0, 0, 0}, 1.0f, 1.0f, 1.0 / 60));
+    CHECK_FALSE(Crawl::TurnedAxis(ahead, std::nanf(""), 1.0f, 1.0 / 60));
+    CHECK_FALSE(Crawl::TurnedAxis({std::nanf(""), 0, 1}, 1.0f, 1.0f, 1.0 / 60));
+}
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0055): the stick is used only while fresh") {
+    Crawl c;
+    CHECK_FALSE(c.FreshStick(1'000'000));  // never noted
+    c.NoteStick(0.5f, -1.0f, 1'000'000);
+    const auto s = c.FreshStick(1'000'000 + Crawl::kCrawlStickFreshUs);
+    REQUIRE(s);
+    CHECK(s->x == 0.5f);
+    CHECK(s->y == -1.0f);
+    CHECK_FALSE(c.FreshStick(1'000'001 + Crawl::kCrawlStickFreshUs));  // the pad stopped (a pause, a load)
+    CHECK_FALSE(c.FreshStick(999'999));
+}
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0055): only our downed child's running crawl, in its moving state, is turned") {
+    Guest g;
+    Crawl c;
+    ChildDown(c, g, true, addr::kDoActionCrawl);
+    std::uint64_t t = 1000;
+    const std::array<float, 3> ahead{0, 0, 1};
+    const Crawl::Ground right{90 * kDeg, 1.0f};
+    CHECK(c.TurnActor() == 0);  // no Crawl taken yet
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, right, 1'000'000));
+    c.Skip(kBsa, Req(verb::kWait), false);
+    RunFrame(c, g, t += 16);
+    c.Skip(kBsa, Req(verb::kWait), false);
+    REQUIRE(Verbs(RunFrame(c, g, t += 16)) == std::vector<std::int32_t>{verb::kCrawl});
+    SetAs(g, "CrouchLockOnMove", 1.0f);
+    CHECK(RunFrame(c, g, t += 16).empty());
+    REQUIRE(c.GameCrawl());
+    CHECK(c.TurnActor() == kActor);
+    c.TakeNotes();
+    std::uint64_t us = 2'000'000;
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, right, us));  // the move's first frame: no step
+    const auto turned = c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, right, us += 16'667);
+    REQUIRE(turned);
+    CHECK(AxisYaw(*turned) > 0.0f);
+    CHECK(AxisYaw(*turned) < 3 * kDeg);
+    CHECK(c.Totals().crawl_turns == 1);
+    // Another Link, another state (the enter, the get-up), no camera: the game's own axis.
+    CHECK_FALSE(c.TurnAxis(kActor2, Crawl::kCrawlMoveState, ahead, right, us += 16'667));
+    CHECK_FALSE(c.TurnAxis(kActor, 3, ahead, right, us += 16'667));
+    CHECK_FALSE(c.TurnAxis(kActor, 5, ahead, right, us += 16'667));
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, std::nullopt, us += 16'667));
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, std::nullopt, us += 16'667));
+    int turn_lines = 0;
+    int camera_lines = 0;
+    for (const auto& n : c.TakeNotes()) {
+        turn_lines += n.find("turns with the stick") != std::string::npos ? 1 : 0;
+        camera_lines += n.find("no camera") != std::string::npos ? 1 : 0;
+    }
+    CHECK(turn_lines == 1);
+    CHECK(camera_lines == 1);  // once a down
+    // Stick straight on: nothing to write.
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, Crawl::Ground{0, 1}, us += 16'667));
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, Crawl::Ground{0, 1}, us += 16'667));
+    // In an event the event drives him; up again: the game's own axis.
+    c.Want(Want(true, true, false, kActor));
+    CHECK(c.TurnActor() == 0);
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, right, us += 16'667));
+    c.Want(Want(false, false, false, kActor));
+    CHECK(c.TurnActor() == 0);
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, ahead, right, us += 16'667));
+    SetAnchor(std::nullopt);
+}
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0055): an adult (no game crawl) is never turned") {
+    Guest g;
+    MakeAs(g, "Wait", 1.0f);
+    Crawl c;
+    c.Want(Want(false, false, true, kActor));
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    c.Want(Want(true, false, true, kActor));
+    std::uint64_t t = 984;
+    RunFrame(c, g, t);
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    RunFrame(c, g, t += 16);
+    SetAs(g, "CrouchLockOnMove", 1.0f);  // (even with a crawl clip in slot 0)
+    for (int i = 0; i < 5; ++i) {
+        RunFrame(c, g, t += 16);
+        CHECK(c.TurnActor() == 0);
+    }
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, {0, 0, 1}, Crawl::Ground{1.5f, 1}, 1'000'000));
+    CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, {0, 0, 1}, Crawl::Ground{1.5f, 1}, 1'016'667));
+}

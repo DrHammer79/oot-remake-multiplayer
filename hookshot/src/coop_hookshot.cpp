@@ -39,6 +39,7 @@
 #include "common/logging.h"
 #include "coop_callers.h"
 #include "coop_camera.h"
+#include "coop_enemy_forms.h"
 #include "coop_cheats.h"
 #include "coop_core_switches.h"
 #include "coop_cheats_panel.h"
@@ -149,6 +150,7 @@
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
 #include "hos_coop_attention_pick.h"
+#include "hos_coop_crawl_turn.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -2685,6 +2687,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             LOG_INFO(Core, "coop: down but not out: the game's attention pick {}",
                      WrapIn(HOS_COOP_WRAP_ATTENTION_PICK) ? "wrapped (a downed child is offered the game's crawl)"
                                                           : "not wrapped in this hookshot.exe (patch 0051)");
+            LOG_INFO(Core, "coop: down but not out: the game's crawl move step {}",
+                     WrapIn(HOS_COOP_WRAP_CRAWL_TURN) ? "wrapped (a downed child's crawl turns with the stick)"
+                                                      : "not wrapped in this hookshot.exe (patch 0055)");
             LOG_INFO(Core, "coop: down but not out: the game's play request {}",
                      WrapIn(HOS_COOP_WRAP_POSE_PLAY) ? "wrapped (a downed Link's lying pose is held)"
                                                      : "not wrapped in this hookshot.exe (patch 0049)");
@@ -3206,6 +3211,43 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         if (entry) {
             x[0] = *entry;
             return 1;
+        }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_CRAWL_TURN && phase == 0) {
+        // Rows 44 + 337 (patch 0055, hos_coop_crawl_turn.h): the crawl's move step (x0 the crawl node). The game's
+        // crawl goes along the axis its enter wrote once (node +0x6c) and turns Link's body to it. For our downed
+        // child's node in the moving state the dbno body turns that axis toward the stick (camera-relative); the
+        // game's step always runs. Fast: one compare for every other crawl (TurnActor is 0 unless ours crawls).
+        CoopDbno::Body::Crawl& crawl = CoopDbno::Body::TheCrawl();
+        const std::uint64_t ours = crawl.TurnActor();
+        std::uint64_t a = 0;
+        std::uint64_t actor = 0;
+        if (ours == 0 || x[0] == 0 || !CoopRuntime::Read(x[0] + 8, &a, sizeof a) || a == 0 ||
+            !CoopRuntime::Read(a + 8, &a, sizeof a) || a == 0 || !CoopRuntime::Read(a + 0x1f0, &actor, sizeof actor) ||
+            actor != ours) {
+            return 0;  // (the node's actor, c_229.cpp f_71027d3640)
+        }
+        std::uint32_t state = 0;
+        std::array<float, 3> axis{};
+        if (!CoopRuntime::Read(x[0] + 0x20, &state, sizeof state) ||
+            !CoopRuntime::Read(x[0] + 0x6c, axis.data(), sizeof axis)) {
+            return 0;
+        }
+        const std::uint64_t now_us = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+        std::optional<CoopDbno::Body::Crawl::Ground> ground;
+        if (const auto stick = crawl.FreshStick(now_us)) {
+            const auto camera = CoopCamera::Now();
+            const auto on = camera ? CoopEnemyForms::StickOnGround(camera->clip_from_world, stick->x, stick->y)
+                                   : std::nullopt;
+            if (on) {
+                ground = CoopDbno::Body::Crawl::Ground{on->yaw, on->length};
+            }
+        }
+        if (const auto turned = crawl.TurnAxis(actor, state, axis, ground, now_us)) {
+            CoopRuntime::Write(x[0] + 0x6c, turned->data(), sizeof *turned);
         }
         return 0;
     }

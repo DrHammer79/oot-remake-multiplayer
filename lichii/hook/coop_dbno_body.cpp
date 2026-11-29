@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -326,6 +327,9 @@ void Crawl::Want(const Wanted& w) {
         held_actor_.store(0, std::memory_order_release);
         play_noted_ = false;
         pick_receiver_.store(0, std::memory_order_release);  // (the game's own pick from this frame on: its get-up)
+        turn_actor_.store(0, std::memory_order_release);  // (the game's own axis from this frame on)
+        turn_noted_ = turn_camera_noted_ = false;
+        turn_last_us_ = 0;
     }
     want_ = w;
     bsa_.store(w.bsa, std::memory_order_release);
@@ -522,6 +526,82 @@ std::optional<std::uint64_t> Crawl::PickCrawl(std::uint64_t receiver, std::uint6
     return entry;
 }
 
+std::optional<std::array<float, 3>> Crawl::TurnedAxis(const std::array<float, 3>& axis, float stick_yaw,
+                                                      float stick_length, double dt_s) {
+    static constexpr double kPi = 3.14159265358979323846;
+    if (!std::isfinite(stick_yaw) || !std::isfinite(stick_length) || !(stick_length >= kCrawlTurnDeadZone) ||
+        !std::isfinite(dt_s) || !(dt_s > 0.0) || !std::isfinite(axis[0]) || !std::isfinite(axis[1]) ||
+        !std::isfinite(axis[2])) {
+        return std::nullopt;
+    }
+    const double h = std::hypot(static_cast<double>(axis[0]), static_cast<double>(axis[2]));
+    if (!(h > 1e-6)) {
+        return std::nullopt;  // (straight up or down, or no length: no direction on the ground to turn)
+    }
+    const auto wrap = [](double a) {
+        a = std::fmod(a + kPi, 2.0 * kPi);
+        return (a < 0 ? a + 2.0 * kPi : a) - kPi;  // (-pi, pi]
+    };
+    const double now = std::atan2(static_cast<double>(axis[0]), static_cast<double>(axis[2]));  // (as Pad::camera_yaw)
+    double delta = wrap(static_cast<double>(stick_yaw) - now);
+    if (std::abs(delta) > kPi / 2.0) {
+        delta = wrap(delta - kPi);  // the stick's line, the sign nearest the axis: back is the game's back crawl
+    }
+    const double step = static_cast<double>(kCrawlTurnRadPerS) * std::min(dt_s, kCrawlTurnMaxStepS);
+    delta = std::clamp(delta, -step, step);
+    const double yaw = now + delta;
+    return std::array<float, 3>{static_cast<float>(h * std::sin(yaw)), axis[1], static_cast<float>(h * std::cos(yaw))};
+}
+
+void Crawl::NoteStick(float x, float y, std::uint64_t now_us) {
+    stick_x_bits_.store(std::bit_cast<std::uint32_t>(x), std::memory_order_relaxed);
+    stick_y_bits_.store(std::bit_cast<std::uint32_t>(y), std::memory_order_relaxed);
+    stick_at_us_.store(now_us == 0 ? 1 : now_us, std::memory_order_release);
+}
+
+std::optional<Crawl::StickNow> Crawl::FreshStick(std::uint64_t now_us) const {
+    const std::uint64_t at = stick_at_us_.load(std::memory_order_acquire);
+    if (at == 0 || now_us < at || now_us - at > kCrawlStickFreshUs) {
+        return std::nullopt;
+    }
+    return StickNow{std::bit_cast<float>(stick_x_bits_.load(std::memory_order_relaxed)),
+                    std::bit_cast<float>(stick_y_bits_.load(std::memory_order_relaxed))};
+}
+
+std::optional<std::array<float, 3>> Crawl::TurnAxis(std::uint64_t actor, std::uint32_t state,
+                                                    const std::array<float, 3>& axis, std::optional<Ground> ground,
+                                                    std::uint64_t now_us) {
+    if (actor == 0 || actor != turn_actor_.load(std::memory_order_acquire)) {
+        return std::nullopt;  // (every other crawl: no lock)
+    }
+    std::lock_guard lock(mutex_);
+    if (actor != want_.actor || !want_.lying || want_.event || want_.adult || !crawling_ ||
+        !game_crawl_.load(std::memory_order_relaxed) || state != kCrawlMoveState) {
+        turn_last_us_ = 0;  // (the next move starts its own step)
+        return std::nullopt;
+    }
+    if (!ground) {
+        if (!std::exchange(turn_camera_noted_, true)) {  // (once a down)
+            Note("our downed Link: the crawl's turn has no camera or stick this frame: the game's own straight crawl");
+        }
+        turn_last_us_ = 0;
+        return std::nullopt;
+    }
+    const double dt_s = turn_last_us_ != 0 && now_us > turn_last_us_
+                            ? static_cast<double>(now_us - turn_last_us_) / 1e6
+                            : 0.0;
+    turn_last_us_ = now_us == 0 ? 1 : now_us;
+    const std::optional<std::array<float, 3>> turned = TurnedAxis(axis, ground->yaw, ground->length, dt_s);
+    if (!turned || *turned == axis) {
+        return std::nullopt;
+    }
+    ++counts_.crawl_turns;
+    if (!std::exchange(turn_noted_, true)) {  // (once a down)
+        Note("our downed Link: the game's crawl turns with the stick (its axis, the game's step crawls along it)");
+    }
+    return turned;
+}
+
 std::optional<CoopPuppet::Call> Crawl::Ask(CoopPuppet::Guest& guest, std::int32_t v, std::uint64_t main_base) {
     // (the lock is held; the block exists)
     coop::protocol::BossAction action;
@@ -650,6 +730,8 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
         }
         // Held in kChildLyingPose: the game's own slot-0 plays are skipped from now (SkipPlay), so the pose stays.
         held_actor_.store(lie_ && down && !now ? want_.actor : 0, std::memory_order_release);
+        // Rows 44 + 337 (patch 0055): the game's crawl runs on our downed child: its axis follows the stick (TurnAxis).
+        turn_actor_.store(now && down && !want_.adult ? want_.actor : 0, std::memory_order_release);
         if (lie_ && down && !now && !held) {
             pose_seen_ = slot ? slot->name : std::string("?");
             return Play(guest, kChildLyingPose, kPlayRate, main_base);
@@ -658,6 +740,7 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
     }
     game_crawl_.store(false, std::memory_order_release);
     held_actor_.store(0, std::memory_order_release);  // (set again below while the pose is wanted)
+    turn_actor_.store(0, std::memory_order_release);
     if (want_.actor == 0 || (!want_.lying && releases_left_ == 0)) {
         riding_ = false;
         return std::nullopt;

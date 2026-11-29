@@ -388,6 +388,7 @@ public:
         std::uint64_t kept_crawling = 0;  // the game's "room to stand up" answered "no room" (NoRoom, patch 0046)
         std::uint64_t plays_skipped = 0;  // the game's own slot-0 plays skipped on a Link held in a pose (SkipPlay, 0049)
         std::uint64_t crawl_picks = 0;    // the game's attention pick answered with the Crawl entry (PickCrawl, 0051)
+        std::uint64_t crawl_turns = 0;    // frames the crawl's axis was turned toward the stick (TurnAxis, 0055)
         std::vector<std::int32_t> skipped_verbs;  // the first distinct ones (the log)
     };
     Counts Totals() const;
@@ -427,6 +428,49 @@ public:
                                            std::uint32_t a3, const GuestRead& read);
     // Our downed child's attention receiver while PickCrawl answers for it (0: none). For tests and the log.
     std::uint64_t PickReceiver() const noexcept { return pick_receiver_.load(std::memory_order_acquire); }
+
+    // Rows 44 + 337 (patch 0055's wrap of the crawl's move step main+0x27d3640, hos_coop_crawl_turn.h; a game thread):
+    // the game's crawl moves Link by Tunnel_Move_F/B's root motion along the axis its enter wrote ONCE (node +0x6c,
+    // from the anchor's facing: a tunnel is straight), and its main+0x2e78250 turns his body to that axis every frame
+    // (main+0x9318e0 builds a look matrix from it, main+0x930b60 sets the body's turn toward it). The game has no turn
+    // input, so a downed child crawled only straight on. TurnAxis turns that axis toward the stick (camera-relative,
+    // the screen's sides, CoopEnemyForms::StickOnGround): the game's own step then crawls him and turns his body along it.
+    // The line the stick points along is taken with the sign nearest the axis (stick back = the game's back crawl,
+    // never a half turn), turned at most kCrawlTurnRadPerS; the axis keeps its height part and its length.
+    // Nothing (the axis stays): the stick inside kCrawlTurnDeadZone or not a number, a horizontal axis of no length.
+    // Pure.
+    static std::optional<std::array<float, 3>> TurnedAxis(const std::array<float, 3>& axis, float stick_yaw,
+                                                          float stick_length, double dt_s);
+    // Our design value (no game turn rate exists for a crawl: a tunnel is straight): 120 degrees a second; the body
+    // follows at the game's own turn (main+0x930b60). A step longer than kCrawlTurnMaxStepS (a stall) counts as it.
+    static constexpr float kCrawlTurnRadPerS = 2.0943951f;
+    static constexpr double kCrawlTurnMaxStepS = 1.0 / 15.0;
+    static constexpr float kCrawlTurnDeadZone = 0.25f;  // the stick's length below which the axis stays
+    // The crawl's state that moves (f_71027d2fb0's state 4: Tunnel_Move_F/B; c_229.cpp f_71027d3640).
+    static constexpr std::uint32_t kCrawlMoveState = 4;
+    // A stick noted longer ago than this is not used (the pad stopped: a pause, a load).
+    static constexpr std::uint64_t kCrawlStickFreshUs = 200'000;
+    // Any thread (the downed pad, coop_dbno_game OnPad): our Link's left stick, -1..1 each (y up = forward).
+    void NoteStick(float x, float y, std::uint64_t now_us);
+    struct StickNow {
+        float x = 0;
+        float y = 0;
+    };
+    // The stick noted within kCrawlStickFreshUs of now_us, or nothing.
+    std::optional<StickNow> FreshStick(std::uint64_t now_us) const;
+    // Our Link while the game's own crawl runs on him (a downed child, our Crawl taken, slot 0 the game's crawl),
+    // else 0: the wrap's one compare for every other crawl. Lock-free.
+    std::uint64_t TurnActor() const noexcept { return turn_actor_.load(std::memory_order_acquire); }
+    // The axis to write for the crawl node of `actor` in `state` with `axis` now, or nothing (the game's own axis):
+    // `actor` is our downed child (lying, no event, our Crawl taken, the game's crawl in slot 0), the state is
+    // kCrawlMoveState and `ground` is the stick on the ground (StickOnGround: yaw, length) from a usable camera.
+    struct Ground {
+        float yaw = 0;
+        float length = 0;
+    };
+    std::optional<std::array<float, 3>> TurnAxis(std::uint64_t actor, std::uint32_t state,
+                                                 const std::array<float, 3>& axis, std::optional<Ground> ground,
+                                                 std::uint64_t now_us);
 
     // Ask again at most this often while lying and not known to crawl.
     static constexpr std::uint64_t kAskEveryMs = 500;
@@ -480,6 +524,12 @@ private:
     std::atomic<std::uint64_t> pick_receiver_{0};  // our downed child's attention receiver (StepOffer; 0 when up): PickCrawl
     bool pick_noted_ = false;                   // PickCrawl's first answer of this down noted
     bool pick_none_noted_ = false;              // ... and its first "no Crawl entry in the list"
+    std::atomic<std::uint64_t> turn_actor_{0};  // our Link while the game's crawl runs on him (StepPose): TurnAxis
+    std::atomic<std::uint32_t> stick_x_bits_{0}, stick_y_bits_{0};  // NoteStick's floats
+    std::atomic<std::uint64_t> stick_at_us_{0};                     // ... and when (0: never)
+    std::uint64_t turn_last_us_ = 0;  // TurnAxis's last call that turned or held (0: none this crawl)
+    bool turn_noted_ = false;         // TurnAxis's first turn of this down noted
+    bool turn_camera_noted_ = false;  // ... and its first "no camera"
     // Learnt from our Link's own scheduler requests (Walk / Wait: its main slot).
     std::uint64_t node_ = 0;
     std::int32_t slot_ = 0;
