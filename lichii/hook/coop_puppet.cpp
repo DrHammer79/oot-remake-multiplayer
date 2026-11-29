@@ -2890,6 +2890,11 @@ void Director::Abandon(Slot& slot, Guest& guest, std::uint64_t now_ms, const cha
     if (!alive) {
         return;
     }
+    // Row 11 (B #188 nit): our own Link is never a stray, whatever its class or name (a freed copy's address reused).
+    if (actor == CoopPose::FindPlayer(guest, input_.main_base)) {
+        Say("P" + std::to_string(slot.number) + ": actor " + Hex(actor) + " is our own Link: not a stray, left alone");
+        return;
+    }
     for (const auto& s : slot.strays) {
         if (s.actor == actor) {
             return;
@@ -2906,6 +2911,10 @@ std::string Director::StrayCheck(const Slot::Stray& s, Guest& guest) const {
     std::uint32_t state = 0;
     if (!ReadValue(guest, s.actor, vtable) || vtable != s.vtable) {
         return "freed or reused";
+    }
+    // Row 11 (B #188 nit): by pointer, not by class or name: our own Link is never deleted as a stray.
+    if (s.actor == CoopPose::FindPlayer(guest, input_.main_base)) {
+        return "our own Link now";
     }
     if (!ReadValue(guest, s.actor + addr::kActorState, state)) {
         return "not readable";
