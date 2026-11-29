@@ -88,8 +88,6 @@ struct Spot {
     float x = 0.0f, y = 0.0f;  // the bottom centre of the name, from the top left, y down
     float alpha = 1.0f;
     std::uint32_t rgb = 0xFFFFFF;  // the player's colour
-    // Row 341: after the name, kept whole (coop_talk_marks.h Suffix: " …", " ♪", " ×"; ours, already clean)
-    std::string mark;
 };
 // A scene pixel as a point of the game's layout: centre 0, y up, +-1920 across and +-1080 up (the projection's).
 std::array<float, 2> LayoutPoint(float x, float y, float width, float height);

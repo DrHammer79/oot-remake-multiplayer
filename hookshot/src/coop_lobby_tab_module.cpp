@@ -13,7 +13,6 @@
 #include "coop_colors.h"
 #include "coop_hook.h"
 #include "coop_hookshot.h"
-#include "coop_talk_marks.h"
 #include "coop_hud.h"
 #include "coop_i18n.h"
 #include "coop_lobby_game.h"
@@ -117,10 +116,7 @@ Lobby Read(int max_players) {
         p.colour = ColourWords(s.color);
         p.host_mutes = s.host_mutes;
         p.own_mutes = s.own_mutes;
-        // Row 341: the same held marks as the name tag and the HUD (CoopHookshot::TalkMarks); the summary keeps its words.
-        const std::uint8_t marks = CoopHookshot::TalkMarks(s.number, s.self, s.status, s.host_mutes, s.own_mutes);
-        p.talking = (marks & CoopTalkMarks::kTalking) != 0;
-        p.mark = CoopHookshot::TalkSuffix(marks);   // (letters only: the summary has the words)
+        p.talking = s.self ? CoopVoice::Talking() : CoopVoice::Speaking(s.number);
         if (s.dbno == proto::DbnoState::downed || s.dbno == proto::DbnoState::spectating) {  // spectating: still down
             p.life = Player::Life::downed;
         } else if (s.dbno == proto::DbnoState::out) {

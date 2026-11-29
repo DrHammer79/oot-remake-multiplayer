@@ -139,7 +139,6 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
         PartTag t;
         t.name = Clean(it->name, kNameBytes);
         if (t.name.empty()) continue;
-        t.name += it->mark;   // (after the cut: a long name never loses its mark; Name's slot has room for it)
         t.at = LayoutPoint(it->x, it->y, width, height);
         if (std::fabs(t.at[0]) > addr::kHalfWidth || std::fabs(t.at[1]) > addr::kHalfHeight) continue;
         t.part = addr::kParts - 1 - out.size();

@@ -189,7 +189,7 @@ std::vector<Tab::Line> Tab::Lines() const {
                     ? "Players  " + std::to_string(count) + " / " + std::to_string(lobby_.max_players)
                     : "Players  " + std::to_string(count));
         for (const auto& pl : lobby_.players) {
-            std::string name = (pl.host ? CoopI18n::Tr("Host: ") + pl.name : pl.name) + pl.mark;
+            std::string name = pl.host ? CoopI18n::Tr("Host: ") + pl.name : pl.name;
             if (pl.self) {
                 name += CoopI18n::Tr(" (you)");
             }
