@@ -982,14 +982,12 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
     case Pending::take:
         slot.take = false;
         WriteValue(guest, slot.handle, std::uint64_t{0});  // as the game does
-        if (result == 0 || !ReadValue(guest, result, slot.vtable)) {
+        if (std::uint64_t vtable = 0; result == 0 || !ReadValue(guest, result, vtable)) {
             Say(who + ": request " + Hex(slot.request) + " gave no actor; trying again in 5 s");
             slot.phase = Phase::idle;
             slot.retry_ms = now_ms + 5000;
         } else {
-            slot.taken = result;
-            lift_taken_.insert(slot.actor_name);  // made once: a later drop is a load's, not the pack's
-            carry_made_ = carry_made_ || IsCarryActor(slot.actor_name);
+            TookActor(slot, result, vtable);
             Say(who + ": took actor " + Hex(result) + " from request " + Hex(slot.request));
         }
         break;
@@ -3079,10 +3077,9 @@ void Director::LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::
         slot.handle = 0;
         slot.request = 0;
         slot.take = slot.drop = false;
-        slot.taken = actor;
-        slot.vtable = vtable;
         slot.actor_name = late.name;
         slot.scene = late.scene;
+        TookActor(slot, actor, vtable);   // (the same take as one in time: rc9 review nit, the lift/carry marks)
         slot.phase = Phase::creating;  // the next frame sees it present: live
         slot.since_ms = now_ms;
         slot.since_frame = frames_;
@@ -3095,6 +3092,13 @@ void Director::LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::
     slot.strays.push_back({actor, vtable, late.name, now_ms, 0});
     Say("P" + std::to_string(slot.number) + ": late actor " + Hex(actor) + " (" + late.name +
         ") is a stray (not the copy wanted here now): deleted with the game's call until it is gone");
+}
+
+void Director::TookActor(Slot& slot, std::uint64_t actor, std::uint64_t vtable) {
+    slot.taken = actor;
+    slot.vtable = vtable;
+    lift_taken_.insert(slot.actor_name);  // made once: a later drop is a load's, not the pack's
+    carry_made_ = carry_made_ || IsCarryActor(slot.actor_name);
 }
 
 void Director::Abandon(Slot& slot, Guest& guest, std::uint64_t now_ms, const char* why) {
