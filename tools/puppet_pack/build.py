@@ -38,7 +38,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "puppet_pack"  # noqa: A001
 
-from . import ainb, asb_carry, byml, charsel_ui, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+from . import ainb, asb_carry, byml, charsel_ui, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, nup, pause_menu, rstb, sarc, skin, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -3225,14 +3225,6 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     maps = map_captures.write_table(romfs, os.path.join(mod_dir, "coop_maps.txt"))
     log(f"coop_maps.txt: {maps} maps (players on the minimap and the pause map)")
     manifest["maps"] = maps
-    # Row 341: the typing / talking / muted marks the game's own font can draw (talk_marks.py); the module shows a
-    # mark only when it is listed here (none: the words of before).
-    try:
-        manifest["talk_marks"] = talk_marks.marks(romfs, dicts)
-    except (ValueError, KeyError, IndexError, OSError, struct.error) as e:   # a font not read: no marks
-        log(f"talk marks: the game's fonts not read ({e})")
-        manifest["talk_marks"] = []
-    log(f"talk marks: {', '.join(manifest['talk_marks']) or 'none (the font has none of them)'}")
     manifest["tool_sha256"] = tool_hash()  # the kit compares it with its own tool (Get-PuppetPackHint)
     write(os.path.join(mod_dir, "coop_puppet.json"), json.dumps(manifest, indent=1).encode())
     return manifest
