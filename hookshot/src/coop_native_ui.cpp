@@ -416,6 +416,8 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, co
 }
 
 void ChatFeed::Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
+    // (the replay is what H shows; lines still waiting that it does not bring back are not counted as new: a
+    // "N new messages (H)" after H would name lines H never shows, B #185)
     waiting_.clear();
     busy_until_ = 0;
     for (const auto& line : lines) Queue(line, now_ms);

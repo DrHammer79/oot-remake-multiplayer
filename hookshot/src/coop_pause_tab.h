@@ -469,7 +469,8 @@ private:
 // co-op's menu (Hookshot's menu, over the game's pause menu) on its main page, whose note or help says why.
 // The game has no text entry or keyboard of its own (docs/game-ui.md, "Frames for a text field"), so a code is pasted.
 enum class View { kMain, kPlayers, kLetIn, kJoin, kSession, kPlayer, kPlayerHost, kLan, kLanGame, kPassword, kMenu,
-                  kHost };   // (kHost: the Host a game view, 0.11.9; appended: a view is kept as its number)
+                  kHost,     // (kHost: the Host a game view, 0.11.9; appended: a view is kept as its number)
+                  kChat };   // (row 340: the Chat view, from the Players view's Chat row: quick messages, the chat list)
 // Where B (or Back) goes from a view: a player's host controls to that player, a player to the Players view, a game on
 // this network to the list of them, else the five rows.
 View BackOf(View view);
@@ -548,7 +549,13 @@ enum class RowAction {
                          // Approve joins, PvP, Down but not out), the list holding the pad
     kChatPage,       // the Players view's chat list (row 282): its heading's A or click, the page of older lines (round;
                      // ZL and ZR turn it either way, coop_chat_history.h)
+    kViewChat,       // the Chat view (View::kChat, row 340): the Players view's Chat row, in a session
+    kQuickChat,      // the Chat view's row: its quick message said in the chat (CoopHook::SendChat, as typed with T)
 };
+// The Chat view's quick messages (row 340), one a row above Back: the English words (said in the player's language,
+// CoopI18n::Tr); nullptr for a row without one. The Players view's Chat row (kPlayersRowChat) opens it in a session.
+inline constexpr int kQuickChats = 4, kPlayersRowChat = 3;
+const char* QuickChat(int row);
 // Settings and look's pages by their row (kMenuTabNames): the Co-op settings row and Host settings open kTabSettings
 // (Customize Link is System's own button, kTabCustomize); Local co-op's row shows only when its page is open (its home
 // is the Multiplayer tab's row: one home).
@@ -590,10 +597,12 @@ struct Session {
     int chat_page = -1;     // the Players view's chat list: its page from the oldest, -1 the newest (coop_chat_history.h)
     int player = 0;         // a player's view: 0 that player left, 1 it is us, 2 another player
 };
-// The Players view: which player (an index of the list) a row shows on a page, or -1. Up to four fit; more: three a
-// page and the fourth row turns the page ("More players").
-int PlayerIndex(int listed, int page, int row);
-int PlayerPages(int listed);
+// The Players view: which player (an index of the list) a row shows on a page, or -1. Up to `slots` fit (rows
+// 0..slots-1); more: slots-1 a page and row slots-1 turns the page ("More players"). The game browser keeps four slots;
+// the Players view in a session three (PlayerSlots: its row 3 is Chat, row 340).
+int PlayerIndex(int listed, int page, int row, int slots = kRows - 1);
+int PlayerPages(int listed, int slots = kRows - 1);
+int PlayerSlots(const Session& s);
 RowAction ActionFor(int row, const Session& s);
 // The row of ours a focused button of the pages screen lies under: System's Pa_Button_00..04 (by the name the focus
 // manager's walk gives, CoopModScreens::ButtonName), and the Longshot Settings button (Pa_Button_05: 5); -1 for any

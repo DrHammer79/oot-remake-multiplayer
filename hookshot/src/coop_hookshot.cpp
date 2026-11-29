@@ -1130,6 +1130,14 @@ bool g_box_key_set = false;  // the open key was taken from LICHII_COOP_CHAT_KEY
 constexpr std::uint64_t kNoChatKey = ~std::uint64_t{0};
 std::atomic<std::uint64_t> g_box_key_next{kNoChatKey};
 
+std::uint32_t HistoryKey();   // (below: the chat history key, H)
+// A chat key that is the history key too opens the chat box (it takes the key first): said once in the log
+// (review-c123-25 nit 4).
+void WarnSameAsHistoryKey(std::uint32_t chat_key) {
+    if (chat_key != 0 && chat_key == HistoryKey()) {
+        LOG_WARNING(Core, "coop: the chat key is the chat history key too: it opens the chat box (LICHII_COOP_HISTORY_KEY sets another)");
+    }
+}
 // (under g_box_mutex) "" = T, the box's own default.
 void UseChatKey(const std::string& v) {
     if (v.empty()) {
@@ -1138,6 +1146,7 @@ void UseChatKey(const std::string& v) {
     if (const auto k = CoopChatBox::ParseOpenKey(v)) {
         g_box.SetOpenKey(*k);
         LOG_INFO(Core, "coop: chat box key: {}", *k == 0 ? std::string("off") : v);
+        WarnSameAsHistoryKey(*k);
     } else {
         LOG_WARNING(Core, "coop: LICHII_COOP_CHAT_KEY={} is not a letter, a digit, F1 to F12 or off; T opens the chat box", v);
     }
@@ -1860,10 +1869,12 @@ void NativeStep(void* ctx) {
             }
             last.insert(last.begin(), std::move(c));
         }
-        CutTalk(game, now);
-        g_native.talk_feed.Again(last, now);
-        g_native.missed = 0;   // (seen now)
-        LOG_INFO(Core, "coop: native ui: chat history key: {} line(s) again in the chat window", last.size());
+        if (!last.empty()) {   // (solo or no chat yet: nothing to show, nothing logged per press; review-c123-25 nit 3)
+            CutTalk(game, now);
+            g_native.talk_feed.Again(last, now);
+            g_native.missed = 0;   // (seen now)
+            LOG_INFO(Core, "coop: native ui: chat history key: {} line(s) again in the chat window", last.size());
+        }
     }
     // The held line (down but not out) keeps the banner; a page of ours whose time is over closes. Pages wait
     // meanwhile.
@@ -1887,8 +1898,10 @@ void NativeStep(void* ctx) {
     // is missed silently ("2 new messages (H)").
     g_native.missed += g_native.talk_feed.TakeDropped();
     if (g_native.missed > 0 && window && g_native.talk_feed.waiting() == 0 && HistoryKey() != 0) {
-        const std::string n = std::to_string(g_native.missed);
-        const std::string text = g_native.missed == 1 ? CoopI18n::TrAround("", n, " new message")
+        // (only what H shows: its last kReplay lines; the rest is in the Chat view's list, B #185)
+        const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);
+        const std::string n = std::to_string(shown);
+        const std::string text = shown == 1 ? CoopI18n::TrAround("", n, " new message")
                                                       : CoopI18n::TrAround("", n, " new messages");
         g_native.feed.Update({{text + " (" + HistoryKeyName() + ")", true, 0, 0}}, now);
         g_native.missed = 0;
@@ -2247,6 +2260,7 @@ void SetChatKey(const std::string& key) {
     if (const auto vk = CoopChatBox::ParseOpenKey(k)) {
         g_box_key_next.store(*vk);   // (no g_box_mutex here: see g_box_key_next)
         LOG_INFO(Core, "coop: chat box key: {} (from the Multiplayer tab)", *vk == 0 ? std::string("off") : k);
+        WarnSameAsHistoryKey(*vk);
     } else {
         LOG_WARNING(Core, "coop: chat key {} is not a letter, a digit, F1 to F12 or off; the key stays", k);
     }

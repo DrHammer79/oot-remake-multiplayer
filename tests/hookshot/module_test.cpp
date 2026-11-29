@@ -2117,3 +2117,11 @@ TEST_CASE("hookshot: map-icons-255-4: the bridge's map change warps run with no 
     const std::string bridge = ReadFile(kRepo / "hookshot" / "src" / "coop_playtest.cpp");
     CHECK(bridge.find("if (!CoopTeleport::MapChange(r.scene, r.entrance)) {") != std::string::npos);
 }
+
+TEST_CASE("hookshot: chat-box-340 (B #185): the unread notice counts only the lines H shows again") {
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);") != std::string::npos);
+    CHECK(module.find("const std::string n = std::to_string(g_native.missed);") == std::string::npos);
+    const std::string ui = ReadFile(kRepo / "hookshot" / "src" / "coop_native_ui.cpp");
+    CHECK(ui.find("if (unshown > lines.size()) dropped_") == std::string::npos);   // (H's replay adds no count)
+}
