@@ -2217,7 +2217,9 @@ TEST_CASE("bomb share: a taken unlit bomb gone as the pouch rose by one is a sta
     }
 }
 
-TEST_CASE("bomb share: a lit taken bomb gone early went off (a hit), even with the pouch up") {
+TEST_CASE("bomb share: a lit taken bomb put away before its fuse ran out is a stash (row 308)") {
+    // Every copy carries the owner's fuse once its game has seen one bomb go
+    // off: the put-away of such a bomb is the owner's +1 want, never a blast.
     BombRun run;
     run.sync.SetBombShare(true);
     run.Tick();
@@ -2225,6 +2227,31 @@ TEST_CASE("bomb share: a lit taken bomb gone early went off (a hit), even with t
     run.Tick({BombAt(0x9000, "Lifted")});
     run.sync.Receive(Wire(HandedTo(run.now, 2.5f), 1));
     run.Tick({BombAt(0x9000, "Lifted")});
+    REQUIRE(run.sync.Mine() == 1);
+    run.sync.SetPouch(10, run.now);
+    run.sync.SetPouch(11, run.now + 10 * kMs);
+    run.Tick();
+    run.Tick();
+    auto removes = Of<proto::ObjectRemove>(run.send);
+    REQUIRE(removes.size() == 1);
+    CHECK(removes[0].reason == proto::RemoveReason::picked_up);
+    CHECK(run.sync.BlowOwn().empty());
+}
+
+TEST_CASE("bomb share: a taken bomb whose fuse ran out went off, even with the pouch up") {
+    BombRun run;
+    run.sync.SetBombShare(true);
+    run.Tick();
+    TheirBomb(run);
+    run.Tick({BombAt(0x9000, "Lifted")});
+    run.sync.Receive(Wire(HandedTo(run.now, 0.1f), 1));
+    run.Tick({BombAt(0x9000, "Lifted")});
+    REQUIRE(run.sync.Mine() == 1);
+    const std::uint64_t until = run.now + 500 * kMs;
+    while (run.now < until && run.sync.BlowOwn().empty()) {
+        run.Tick({BombAt(0x9000, "Lifted")});
+    }
+    REQUIRE_FALSE(run.sync.BlowOwn().empty());  // fuse out: blown here (the list holds one tick's)
     run.sync.SetPouch(10, run.now);
     run.sync.SetPouch(11, run.now + 10 * kMs);
     run.Tick();

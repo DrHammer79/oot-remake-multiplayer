@@ -105,7 +105,8 @@ TEST_CASE("bomb share: stash count: a taken unlit bomb that goes as the pouch ri
     CHECK_FALSE(pouch.RoseNear(2'000'000 + kStashWindowUs + 1));
     CHECK(GoneReason(true, false, pouch.RoseNear(2'100'000), proto::RemoveReason::exploded) ==
           proto::RemoveReason::picked_up);
-    // A lit one, one we did not take, or no rise: as the sync judged it.
+    // Row 308: lit does not matter, only a fuse that ran out here (blown).
+    // Blown, one we did not take, or no rise: as the sync judged it.
     CHECK(GoneReason(true, true, true, proto::RemoveReason::exploded) == proto::RemoveReason::exploded);
     CHECK(GoneReason(false, false, true, proto::RemoveReason::exploded) == proto::RemoveReason::exploded);
     CHECK(GoneReason(true, false, false, proto::RemoveReason::gone) == proto::RemoveReason::gone);
