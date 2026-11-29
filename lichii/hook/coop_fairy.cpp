@@ -443,6 +443,7 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 #include "core/core.h"
 #include "core/memory.h"
 #include "coop_emote_game.h"
+#include "coop_form_copies_game.h"
 #include "coop_navi_probe.h"
 #include "coop_core_switches.h"
 #include "coop_svc.h"
@@ -676,6 +677,14 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     }
     glue.main_base.store(main_base);
     auto puppets = glue.planner->Plan(main_base, scene, position, local_event, remotes, now_ms);
+    // Row 342 P3: a player shown as the enemy of their form (coop_form_copies_game.h) has no Link copy too.
+    if (const std::set<std::uint8_t> formed = CoopFormCopiesGame::HideLinkOf(); !formed.empty()) {
+        for (CoopPuppet::Target& p : puppets.targets) {
+            if (formed.contains(CoopPuppet::PlayerOf(p.number))) {
+                p.show = CoopPuppet::Show::hide;
+            }
+        }
+    }
     CoopPuppet::StampDrawing(puppets, now_ms);
     glue.director->SetInput(glue.follower->Follow(puppets, now_ms, CoopPuppet::LivePuppets(), position,
                                                   TheShare().samples.Fresh(SteadyMs())));

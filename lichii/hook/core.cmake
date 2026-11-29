@@ -31,6 +31,8 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_enemy_forms_game.cpp"
     "${_coop_hook}/coop_enemy_forms_unlock.cpp"
     "${_coop_hook}/coop_enemy_forms_ui.cpp"
+    "${_coop_hook}/coop_form_copies.cpp"
+    "${_coop_hook}/coop_form_copies_game.cpp"
     "${_coop_hook}/coop_pvp_game.cpp"
     "${_coop_hook}/coop_lift_player_game.cpp"
     "${_coop_hook}/coop_native_guard.cpp"

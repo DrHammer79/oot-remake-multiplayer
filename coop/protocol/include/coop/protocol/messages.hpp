@@ -220,6 +220,9 @@ enum class MessageType : std::uint16_t {
   navi_sample = 545,  // 545 to 549: the players' fairies (docs/protocol.md, "Navi")
   player_input = 550,  // 550 to 554: a real second Player's input (docs/protocol.md, "Native player input")
   party_wait_mode = 560,  // 560 to 564: wait for the party (docs/party-wait.md, protocol 19)
+  player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 573 and 574 kept)
+  form_moves = 571,
+  kill_credit = 572,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
 };
 
@@ -2439,6 +2442,53 @@ struct PvpNative {
   bool operator==(const PvpNative&) const = default;
 };
 
+// PLAYER_FORM (row 342 P3, docs/enemy-forms.md "Co-op"): the sender's player is in an enemy form (its game's own
+// CoopForm_* actor, its Link hidden on the form's place) or back to Link. `epoch` is the sender's form count, from
+// 1, rising at each form start, so a late or repeated message never brings back an old form. On: `kind` is the
+// game's enemy name (e.g. Enemy_Stalchild) and `scene` the scene the form is in, both 1 to 64 characters. Off: kind
+// empty (scene may be empty). Sent on each change, every kPlayerFormRepeatMs while on, and after a player joins
+// (channel 0, reliable). Same player field rules as PLAYER_STATUS. An older reader skips the type and keeps showing
+// that player's Link copy at the form's place.
+inline constexpr std::uint64_t kPlayerFormRepeatMs = 5000;
+struct PlayerForm {
+  std::uint8_t player_number = kPlayerSelf;
+  std::uint32_t epoch = 0;  // 0 refused
+  bool on = false;
+  std::string kind;
+  std::string scene;
+  bool operator==(const PlayerForm&) const = default;
+};
+
+// FORM_MOVES (row 342 P3): the moves the sender's driver asked its form (the game's request action verb, as
+// OBJECT_SAMPLE component 20's actions), so every other game asks them again on its copy of the form. `seq` counts
+// the moves of this epoch, from 1 (0: none yet); `recent` holds the newest kMaxBossChanges, oldest first, seqs
+// rising, none 0 and none above seq, every float finite. Sent at each new move and about five times a second while
+// the form is on (channel 3, unreliable: a lost message loses no move). Same player field rules.
+struct FormMove {
+  std::uint32_t seq = 0;
+  BossAction action;
+  bool operator==(const FormMove&) const = default;
+};
+struct FormMoves {
+  std::uint8_t player_number = kPlayerSelf;
+  std::uint32_t epoch = 0;  // the PLAYER_FORM epoch these belong to; 0 refused
+  std::uint32_t seq = 0;
+  std::vector<FormMove> recent;
+  bool operator==(const FormMoves&) const = default;
+};
+
+// KILL_CREDIT (row 342 P3, the kill gate's co-op half): the sender's game owns an enemy that another player's hit
+// (their DAMAGE) took from life above 0 to 0, so the death ran in the sender's game and only its own kill record
+// went up. `killer` (1 to kMaxPlayers, not the sender) gets the kill: their game raises its own record for `enemy`
+// (the dead enemy's actor name, 1 to 64 characters; that game folds a variant to the kind it counts). Channel 0;
+// relayed to everyone, read only by the killer's game. Same player field rules. An older reader skips the type.
+struct KillCredit {
+  std::uint8_t player_number = kPlayerSelf;
+  std::uint8_t killer = 0;
+  std::string enemy;
+  bool operator==(const KillCredit&) const = default;
+};
+
 // Split screen (docs/protocol.md, "Local players"): the extra players of one
 // game, seats 1 to kMaxLocalSeats (seat 0 is the connection's own player).
 inline constexpr std::uint8_t kMaxLocalSeats = 3;
@@ -2500,7 +2550,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample,
-                             PlayerInput>;
+                             PlayerInput, PlayerForm, FormMoves, KillCredit>;
 
 MessageType type_of(const Message& message);
 

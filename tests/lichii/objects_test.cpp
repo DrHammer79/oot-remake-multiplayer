@@ -645,6 +645,50 @@ TEST_CASE("objects: the owner writes DAMAGE into its enemy, never below 0") {
     CHECK(Tick(sync, 100 * kMs, {Enemy(0x100, 0x11, 0)}).writes.empty());
 }
 
+TEST_CASE("objects: another player's DAMAGE that kills our enemy sends them KILL_CREDIT, once (row 342 P3)") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, "Enemy_Stalchild_Big")});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 1);
+    proto::Damage d;
+    d.player_number = 2;
+    d.id = id;
+    d.amount = 1;
+    sync.Receive(d);
+    auto step = Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 3, 0.0f, "Enemy_Stalchild_Big")});
+    CHECK(All<proto::KillCredit>(step).empty());  // not dead: no credit
+    d.amount = 5;
+    sync.Receive(d);
+    step = Tick(sync, 20 * kMs, {Enemy(0x100, 0x11, 2, 0.0f, "Enemy_Stalchild_Big")});
+    auto credit = All<proto::KillCredit>(step);
+    REQUIRE(credit.size() == 1);
+    CHECK(credit[0] == proto::KillCredit{proto::kPlayerSelf, 2, "Enemy_Stalchild_Big"});  // the killer's game folds it
+    CHECK(proto::encode(proto::Message{credit[0]}).has_value());
+    // Another hit on the dead one (or the same DAMAGE again): counted once.
+    sync.Receive(d);
+    step = Tick(sync, 30 * kMs, {Enemy(0x100, 0x11, 0, 0.0f, "Enemy_Stalchild_Big")});
+    CHECK(All<proto::KillCredit>(step).empty());
+}
+
+TEST_CASE("objects: our own kill, or a kill of a non-enemy, sends no KILL_CREDIT") {
+    Sync sync;
+    Tick(sync, 0, {Enemy(0x100, 0x11, 1), Enemy(0x200, 0x12, 1, 5.0f, "Obj_Pot")});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 1);
+    // Our own life drop (our hit): the game counts it itself.
+    auto step = Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 0), Enemy(0x200, 0x12, 1, 5.0f, "Obj_Pot")});
+    CHECK(All<proto::KillCredit>(step).empty());
+    if (const auto pot = sync.IdOf(0x200)) {
+        Own(sync, *pot, 1);
+        proto::Damage d;
+        d.player_number = 2;
+        d.id = *pot;
+        d.amount = 5;
+        sync.Receive(d);
+        CHECK(All<proto::KillCredit>(Tick(sync, 20 * kMs, {Enemy(0x200, 0x12, 1, 5.0f, "Obj_Pot")})).empty());
+    }
+}
+
 TEST_CASE("objects: a copy takes the owner's life, but is never healed back up to it (native rule)") {
     Sync sync;
     Tick(sync, 0, {Enemy(0x100, 0x11, 4)});

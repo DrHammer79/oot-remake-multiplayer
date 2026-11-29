@@ -3660,3 +3660,125 @@ TEST_CASE("player sample: row 324's s32 AS variables ride in their own component
   cut.resize(cut.size() - 2);
   CHECK(decode_bytes(cut) != Error::none);
 }
+
+TEST_CASE("player form + form moves: types 570/571, session and samples channels, both ways (row 342 P3)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::player_form) == 570);
+  CHECK(static_cast<std::uint16_t>(MessageType::form_moves) == 571);
+  CHECK(channel_of(MessageType::player_form) == kChannelSession);
+  CHECK(channel_of(MessageType::form_moves) == kChannelPlayerSamples);
+  CHECK(allowed_on_channel(MessageType::player_form, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::player_form, kChannelPlayerSamples));
+  CHECK(allowed_on_channel(MessageType::form_moves, kChannelPlayerSamples));
+  CHECK_FALSE(allowed_on_channel(MessageType::form_moves, kChannelSession));
+  for (MessageType t : {MessageType::player_form, MessageType::form_moves}) {
+    CHECK(may_send(Sender::client, t));
+    CHECK(may_send(Sender::server, t));
+  }
+
+  Message back;
+  const PlayerForm on{0, 3, true, "Enemy_Stalchild", "HyruleField"};
+  const Bytes b = must_encode(Message{on});
+  CHECK(b.size() == 4 + 1 + 4 + 1 + (2 + 15) + (2 + 11));  // type, length; player, epoch, on, two u16-sized strings
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{on});
+  CHECK(check_received(Message{on}, Sender::client, kChannelSession) == Error::none);
+  PlayerForm relayed = on;
+  relayed.player_number = 2;
+  CHECK(check_received(Message{relayed}, Sender::client, kChannelSession) == Error::wrong_sender);
+  CHECK(check_received(Message{relayed}, Sender::server, kChannelSession) == Error::none);
+  const PlayerForm off{2, 3, false, "", ""};
+  REQUIRE(decode(must_encode(Message{off}), back) == Error::none);
+  CHECK(back == Message{off});
+
+  Bytes out;
+  PlayerForm bad = on;
+  bad.epoch = 0;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on;
+  bad.kind.clear();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // on needs a kind
+  bad = on;
+  bad.scene.clear();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // and a scene
+  bad = off;
+  bad.kind = "Enemy_Stalchild";
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // off has no kind
+  bad = on;
+  bad.kind = std::string(kMaxActorNameChars + 1, 'a');
+  CHECK(encode(Message{bad}, out) != Error::none);
+  Bytes on_byte = b;
+  on_byte[4 + 1 + 4] = 2;  // the on byte: 0 or 1 only
+  CHECK(decode(on_byte, back) == Error::bad_value);
+
+  BossAction walk{0x2a, 0, 0x1, {Vec3{1.0f, 2.0f, 3.0f}, std::nullopt, std::nullopt}, std::nullopt, true};
+  BossAction swing{0x2b, 0, 0, {}, std::array<float, 2>{0.5f, -1.0f}, false};
+  const FormMoves moves{0, 3, 9, {FormMove{8, walk}, FormMove{9, swing}}};
+  const Bytes mb = must_encode(Message{moves});
+  // player, epoch, seq, count; per move seq + verb, slot, flags, mask + floats (3 for walk, 2 for swing)
+  CHECK(mb.size() == 4 + 1 + 4 + 4 + 1 + (4 + 4 + 4 + 2 + 1 + 12) + (4 + 4 + 4 + 2 + 1 + 8));
+  REQUIRE(decode(mb, back) == Error::none);
+  CHECK(back == Message{moves});
+  CHECK(check_received(Message{moves}, Sender::client, kChannelPlayerSamples) == Error::none);
+
+  FormMoves bad_moves = moves;
+  bad_moves.epoch = 0;
+  CHECK(encode(Message{bad_moves}, out) == Error::bad_value);
+  bad_moves = moves;
+  bad_moves.recent[1].seq = 8;  // not rising
+  CHECK(encode(Message{bad_moves}, out) == Error::bad_value);
+  bad_moves = moves;
+  bad_moves.seq = 8;  // a move above seq
+  CHECK(encode(Message{bad_moves}, out) == Error::bad_value);
+  bad_moves = moves;
+  bad_moves.recent[0].seq = 0;
+  CHECK(encode(Message{bad_moves}, out) == Error::bad_value);
+  bad_moves = moves;
+  bad_moves.recent[0].action.places[0] = Vec3{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+  CHECK(encode(Message{bad_moves}, out) == Error::bad_value);
+  bad_moves = FormMoves{0, 1, 20, {}};
+  for (std::uint32_t s = 11; s <= 20; ++s) bad_moves.recent.push_back(FormMove{s, walk});
+  CHECK(encode(Message{bad_moves}, out) == Error::bad_value);  // more than kMaxBossChanges
+  Bytes count_byte = mb;
+  count_byte[4 + 1 + 4 + 4] = static_cast<std::uint8_t>(kMaxBossChanges + 1);
+  CHECK(decode(count_byte, back) == Error::bad_value);
+  Bytes short_moves = mb;
+  short_moves.pop_back();
+  CHECK(decode(short_moves, back) != Error::none);
+}
+
+TEST_CASE("kill credit: type 572, session channel, both ways, the killer never the sender (row 342 P3)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::kill_credit) == 572);
+  CHECK(channel_of(MessageType::kill_credit) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::kill_credit, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::kill_credit, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::kill_credit));
+  CHECK(may_send(Sender::server, MessageType::kill_credit));
+
+  Message back;
+  const KillCredit k{0, 2, "Enemy_Stalchild_Big"};
+  const Bytes b = must_encode(Message{k});
+  CHECK(b.size() == 4 + 1 + 1 + 2 + 19);
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{k});
+  CHECK(check_received(Message{k}, Sender::client, kChannelSession) == Error::none);
+  KillCredit relayed = k;
+  relayed.player_number = 3;
+  CHECK(check_received(Message{relayed}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{relayed}, Sender::client, kChannelSession) == Error::wrong_sender);
+
+  Bytes out;
+  KillCredit bad = k;
+  bad.killer = 0;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad.killer = kMaxPlayers + 1;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = relayed;
+  bad.killer = 3;  // itself
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = k;
+  bad.enemy.clear();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  Bytes short_k = b;
+  short_k.pop_back();
+  CHECK(decode(short_k, back) != Error::none);
+}
