@@ -72,7 +72,10 @@ player sends tens of bytes a frame, which is what 16 players need.
 - **Only where the real Player shows them as they are** (`Planner::NativeShows`): no character,
   colour, tunic or look copy of their own, shown and not riding, not in PvP on real bodies, not
   held by our Link, and not in a scene with stealth guards (the quiet copy). Everyone else: the
-  usual puppet.
+  usual puppet. A hold (their cutscene), our cutscene or a ride does not swap it for the usual puppet: the real
+  Player is kept (`Planner::NativeKept`), parked out of sight while their donor shows it, as for an action below
+  (rc4 tour: the swap deleted and made the copy again on every short event, ~20 times at the Kakariko gate). A
+  shown real Player is their shown copy in `LiveMask` (the fairy, the name tag), as a drawn puppet is.
 - **Per-session fallback** (logged once, `coop: native player:`): a create that never came, a
   missing component, the game taking it for its own player, an actor class without the known
   setter, or 90 frames in a row put back on its player's place -> every copy is the usual puppet
