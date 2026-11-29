@@ -470,7 +470,13 @@ class AinbTest(unittest.TestCase):
         n = ainb.oneshot_root(t, "CoopHit_SeedSpark.root", "Hit_AdditionalAttacker", elink=True, slink=False)
         self.assertEqual(ainb.describe(n), ("OneShotXLinkSearchAndEmit", "Hit_AdditionalAttacker", True,
                                             False, "CoopHit_SeedSpark.root"))
-        self.assertEqual(n[0x8C:0x8C + 4 * 0x3C], t[0x8C:0x8C + 4 * 0x3C])  # the nodes stay
+        # Issue 198: the root flag moves with the root (the game's root files all have it on their
+        # command's root node; without it the game dropped every create), all else in the nodes stays.
+        self.assertEqual(ainb.root_flags(t), ({0: True, 1: False, 2: False, 3: False}, 0))
+        self.assertEqual(ainb.root_flags(n), ({0: False, 1: False, 2: True, 3: False}, 2))
+        flags = [0x8C + 0x3C * i + ainb.NODE_FLAGS for i in range(4)]
+        strip = lambda b: bytes(v for a, v in enumerate(b[0x8C:0x8C + 4 * 0x3C], 0x8C) if a not in flags)
+        self.assertEqual(strip(n), strip(t))
         self.assertEqual(n[:len(t)][len(t) - 40:], t[len(t) - 40:])        # the old pool stays
         self.assertTrue(n.endswith(b"CoopHit_SeedSpark.root\0"))
         # A key already in the pool is not added twice.
@@ -1185,7 +1191,8 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual([n for _, n in build.STAND_INS],
                          ["CoopShot_Seed", "CoopShot_Arrow", "CoopShot_Hook", "CoopShot_HookLong",
                           "CoopShot_Lure", "CoopShot_SinkingLure", "CoopShot_Bomb",
-                          "CoopShot_Boomerang", "CoopRide_Epona", "CoopShotFx_Seed", "CoopShotFx_Arrow"])
+                          "CoopShot_Boomerang", "CoopRide_Epona", "CoopShotFx_Seed", "CoopShotFx_Arrow",
+                          "CoopShotTrail_Seed"])
 
     def test_field_stand_in_is_the_fields_effect_user_only(self):
         # Row 343: another player's Din's Fire dome is a stand-in with ExpandFireField's ELink user and its LOD;
@@ -1252,7 +1259,7 @@ class BuildPackTest(unittest.TestCase):
             "Component/SLink/Seed.engine__component__SLinkParam.bgyml": byml.dumps({"UserName": "Shootable_DekuSeed"}),
             "Component/XLink/Seed.engine__component__XLinkParam.bgyml": byml.dumps({}),
         }
-        self.assertEqual(build.STAND_IN_XLINK, ("CoopShotFx_Seed", "CoopShotFx_Arrow"))
+        self.assertEqual(build.STAND_IN_XLINK, ("CoopShotFx_Seed", "CoopShotFx_Arrow", "CoopShotTrail_Seed"))
         pack, ap, names = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShotFx_Seed")
         comps = byml.loads(ap)["Components"]
         for k in ("ModelInfoRef", "ELinkRef", "XLinkRef"):
@@ -1271,7 +1278,7 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(byml.loads(files[build.slink_path("CoopShotFx_Seed")]), {"UserName": "ReactionHit"})
         self.assertFalse([n for n in names if n.startswith("AI/")])
         self.assertEqual(build.STAND_IN_SLINK_USER, {"CoopShotFx_Seed": "ReactionHit",
-                                                     "CoopShotFx_Arrow": "ReactionHit"})
+                                                     "CoopShotFx_Arrow": "ReactionHit", "CoopShotTrail_Seed": "ReactionHit"})
         # The plain stand-in of the same shootable is unchanged: the shared XLink param, no users.
         _, plain, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Seed")
         plain = byml.loads(plain)["Components"]
@@ -1287,35 +1294,51 @@ class BuildPackTest(unittest.TestCase):
         self.assertNotIn("ELinkUserName", build.stand_in_row(source_row, "CoopShot_Seed"))
 
     def test_seed_stand_in_plays_its_tail(self):
-        # Issue 198: with the impacts' AI template the seed stand-in also plays the seed's Tail.
+        # Issue 198 (row 8): with the impacts' AI template the trail stand-in is CoopShotFx_Seed (the seed's
+        # ELink, SLink and XLink, the shared ReactionHit sound user) plus an AI root that plays the seed's Tail.
         from puppet_pack import ainb
         seed = {"Components": {
             "ModelInfoRef": "?Component/ModelInfo/Seed.engine__component__ModelInfo.bgyml",
             "ELinkRef": "?Component/ELink/Seed.engine__component__ELinkParam.bgyml",
+            "SLinkRef": "?Component/SLink/Seed.engine__component__SLinkParam.bgyml",
+            "XLinkRef": "?Component/XLink/Seed.engine__component__XLinkParam.bgyml",
         }}
         members = {
             "Actor/Shootable_DekuSeed.engine__actor__ActorParam.bgyml": byml.dumps(seed),
             "Component/ModelInfo/Seed.engine__component__ModelInfo.bgyml": byml.dumps({"FmdbName": "Seed"}),
         }
-        pack, ap, names = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Seed",
+        self.assertEqual(list(build.STAND_IN_EFFECTS), ["CoopShotTrail_Seed"])
+        pack, ap, names = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShotTrail_Seed",
                                                fake_emit_ainb())
         comps = byml.loads(ap)["Components"]
+        _, fx_ap, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShotFx_Seed", fake_emit_ainb())
+        fx = byml.loads(fx_ap)["Components"]
         self.assertEqual(comps["ModelInfoRef"], seed["Components"]["ModelInfoRef"])
+        self.assertEqual(comps["XLinkRef"], fx["XLinkRef"])
+        self.assertEqual(comps["SLinkRef"], "?" + build.slink_path("CoopShotTrail_Seed"))
         self.assertEqual(comps["ELinkRef"],
-                         "?Component/ELink/CoopShot_Seed.engine__component__ELinkParam.bgyml")
-        self.assertNotIn("SLinkRef", comps)
+                         "?Component/ELink/CoopShotTrail_Seed.engine__component__ELinkParam.bgyml")
         files = sarc.read(pack)
         self.assertEqual(sorted(files), names)
         self.assertEqual(byml.loads(files[comps["ELinkRef"][1:]]), {"UserName": "Shootable_DekuSeed"})
+        self.assertEqual(byml.loads(files[comps["SLinkRef"][1:]]), {"UserName": "ReactionHit"})
         self.assertEqual(byml.loads(files[comps["AIInfoRef"][1:]]),
-                         {"RootAIRef": "Work/AI/Root/CoopShot_Seed.root.ain"})
-        self.assertEqual(ainb.describe(files["AI/CoopShot_Seed.root.ainb"]),
-                         ("OneShotXLinkSearchAndEmit", "Tail", True, False, "CoopShot_Seed.root"))
-        row = build.stand_in_row({"__RowId": "Shootable_DekuSeed", "ELinkUserName": "Shootable_DekuSeed"},
-                                 "CoopShot_Seed", True)
+                         {"RootAIRef": "Work/AI/Root/CoopShotTrail_Seed.root.ain"})
+        root = files["AI/CoopShotTrail_Seed.root.ainb"]
+        self.assertEqual(ainb.describe(root),
+                         ("OneShotXLinkSearchAndEmit", "Tail", True, False, "CoopShotTrail_Seed.root"))
+        flags, at = ainb.root_flags(root)  # the game's root flag on the root node, and only there
+        self.assertEqual([i for i, f in flags.items() if f], [at])
+        row = build.stand_in_row({"__RowId": "Shootable_DekuSeed", "ActorName": "Item_DekuSeed",
+                                  "ELinkUserName": "Shootable_DekuSeed", "SLinkUserName": "Shootable_DekuSeed"},
+                                 "CoopShotTrail_Seed", True)
         self.assertEqual(row["ELinkUserName"], "Shootable_DekuSeed")
-        # Without the template (or for other stand-ins) it stays model-only.
-        _, plain, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Seed")
+        self.assertEqual(row["SLinkUserName"], "ReactionHit")
+        self.assertNotIn("ActorName", row)
+        # The fallbacks stay as they were: no AI on CoopShot_Seed or CoopShotFx_Seed, even with the template.
+        self.assertNotIn("AIInfoRef", fx)
+        _, plain, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Seed", fake_emit_ainb())
+        self.assertNotIn("AIInfoRef", byml.loads(plain)["Components"])
         self.assertNotIn("ELinkRef", byml.loads(plain)["Components"])
         _, arrow, _ = build.build_stand_in(members, "Shootable_DekuSeed", "CoopShot_Arrow", fake_emit_ainb())
         self.assertNotIn("AIInfoRef", byml.loads(arrow)["Components"])
@@ -2588,11 +2611,11 @@ class FullBuildTest(unittest.TestCase):
         self.assertLess(child["size"], 5584 + 0x200)
 
     def test_main_no_seed_trail(self):
-        # Issue 198: the stand-ins are model-only by default (the game dropped every create of the
-        # seed copy with its Tail); --seed-trail asks for the trail, --no-seed-trail still works.
+        # Issue 198 (row 8): the seed trail stand-in is in the pack by default; --no-seed-trail leaves it
+        # out, --seed-trail (the default now) still works.
         from unittest import mock
         mod = os.path.join(self.dir, "mod7")
-        for extra, want in (([], False), (["--no-seed-trail"], False), (["--seed-trail"], True),
+        for extra, want in (([], True), (["--no-seed-trail"], False), (["--seed-trail"], True),
                             (["--seed-trail", "--no-seed-trail"], False)):
             with mock.patch.object(build, "build", return_value={}) as b:
                 build.main(["--romfs", self.romfs, "--mod-dir", mod, "--any-version"] + extra)
