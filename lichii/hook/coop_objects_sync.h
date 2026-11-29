@@ -189,6 +189,11 @@ bool PlaysOver(std::string_view slot_name, std::string_view only_over);
 // slot 0 (PlayWish keep_own_death / keep_own_stun). Not played; the Mover tells Sync of a death (NoteOwnDeath).
 bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name);
 
+// Row 349: whether a hit replayed on a copy holds the owner's animation of that moment back (kReactHoldUs), so the
+// copy's own reaction shows: not when it is a reaction already (a Damage*, stun or death animation), nor when the
+// owner shows none.
+bool HoldsOverReplayedHit(std::string_view owner_animation);
+
 // Row 175: a copy whose death here we read from its own animation, not from a life: a Poe sister's painting
 // (PictureDeathHere) and a lifeless enemy that reacts (LifelessKillHere, issue 133).
 bool DeathReadFromAnimation(std::string_view name, bool reacts, bool life_read);
@@ -1539,6 +1544,7 @@ private:
         bool handed_took = false;
         std::uint64_t react_at = 0;  // our last hit on it, as seen in its life
         std::string react_over;      // the owner's animation at that moment
+        bool replay_react = false;   // row 349: react_at is a hit replayed here (HoldForReplayedHit), not ours
         std::deque<Received> received;  // the owner's samples, oldest first
         // A hurt asked of the game: drops up to this much are not our hits.
         std::int32_t hurt_left = 0;
@@ -1662,6 +1668,10 @@ private:
     // and a part deleted under it is a null write in the boss's own code. Its own death ends it. Returns that boss
     // (nullptr: not held).
     const Object* HeldByItsBoss(const Object& o) const;
+    // Row 349: a hit replayed on a copy (Lower from its owner's sample): the owner's animation of that moment is
+    // not played over the copy's own reaction for kReactHoldUs (HoldsOverReplayedHit), as after our own hit.
+    static void HoldForReplayedHit(Object& o, std::uint64_t now_us);
+    static std::string OwnerAnimationNow(const Object& o);  // its owner's newest sample's animation ("" none)
     void Lower(Object& o, std::int32_t life, std::uint64_t now_us, std::vector<LifeWrite>& writes,
                std::uint8_t hitter,
                const std::optional<coop::protocol::Vec3>& hit_at = std::nullopt,

@@ -197,20 +197,65 @@ Applied ApplyStun(CoopPuppet::Guest& guest, std::uint64_t actor, const Stun& stu
     return Applied::written;
 }
 
-std::size_t StunLooks::Show(CoopPuppet::Guest& guest, const std::vector<Want>& wants,
-                            const std::function<bool(std::uint64_t)>& alive) {
+std::optional<Hurt> ReadHurt(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    const std::uint64_t model = ModelOf(guest, actor);
+    if (model == 0) return std::nullopt;
+    Hurt h;
+    if (!guest.Read(model + addr::kModelColor, h.colour.data(), sizeof(h.colour)) ||
+        !guest.Read(model + addr::kModelDamage, &h.damage, sizeof(h.damage)) ||
+        !guest.Read(model + addr::kModelDamageShown, &h.damage_shown, sizeof(h.damage_shown))) {
+        return std::nullopt;
+    }
+    for (const float v : {h.colour[0], h.colour[1], h.colour[2], h.colour[3], h.damage, h.damage_shown}) {
+        if (!std::isfinite(v)) return std::nullopt;
+    }
+    return h;
+}
+
+Applied ApplyHurt(CoopPuppet::Guest& guest, std::uint64_t actor, const Hurt& hurt) {
+    const std::uint64_t model = ModelOf(guest, actor);
+    if (model == 0) return Applied::no_model;
+    const auto now = ReadHurt(guest, actor);
+    if (now && *now == hurt) return Applied::same;
+    std::uint32_t dirty = 0;
+    if (!guest.Read(model + addr::kModelDirty, &dirty, sizeof(dirty))) return Applied::no_model;
+    if (!now || now->colour != hurt.colour) {
+        guest.Write(model + addr::kModelColor, hurt.colour.data(), sizeof(hurt.colour));
+        dirty |= addr::kDirtyColor;
+    }
+    if (!now || now->damage != hurt.damage || now->damage_shown != hurt.damage_shown) {
+        guest.Write(model + addr::kModelDamage, &hurt.damage, sizeof(hurt.damage));
+        guest.Write(model + addr::kModelDamageShown, &hurt.damage_shown, sizeof(hurt.damage_shown));
+        dirty |= addr::kDirtyDamage;
+    }
+    guest.Write(model + addr::kModelDirty, &dirty, sizeof(dirty));
+    return Applied::written;
+}
+
+namespace {
+Applied ApplyLook(CoopPuppet::Guest& guest, std::uint64_t actor, const Stun& look) {
+    return ApplyStun(guest, actor, look);
+}
+Applied ApplyLook(CoopPuppet::Guest& guest, std::uint64_t actor, const Hurt& look) {
+    return ApplyHurt(guest, actor, look);
+}
+}  // namespace
+
+template <class T>
+std::size_t ModelLooks<T>::Show(CoopPuppet::Guest& guest, const std::vector<Want>& wants,
+                                const std::function<bool(std::uint64_t)>& alive) {
     std::size_t writes = 0;
-    std::map<std::uint64_t, Stun> kept;
+    std::map<std::uint64_t, T> kept;
     for (const Want& w : wants) {
         if (alive && !alive(w.actor)) continue;
         const auto had = written_.find(w.actor);
-        const Stun want = w.stun.value_or(Stun{});
-        if (want == Stun{}) {
-            // Its owner's stun is over (or it is no copy of another player's now): the 0 only where ours was.
-            if (had != written_.end() && ApplyStun(guest, w.actor, Stun{}) == Applied::written) ++writes;
+        const T want = w.look.value_or(T{});
+        if (want == T{}) {
+            // Its owner's look is over (or it is no copy of another player's now): the 0 only where ours was.
+            if (had != written_.end() && ApplyLook(guest, w.actor, T{}) == Applied::written) ++writes;
             continue;
         }
-        const Applied a = ApplyStun(guest, w.actor, want);
+        const Applied a = ApplyLook(guest, w.actor, want);
         if (a == Applied::written) ++writes;
         if (a != Applied::no_model) kept[w.actor] = want;
     }
@@ -218,11 +263,15 @@ std::size_t StunLooks::Show(CoopPuppet::Guest& guest, const std::vector<Want>& w
     return writes;
 }
 
-std::size_t StunLooks::EndAll(CoopPuppet::Guest& guest, const std::function<bool(std::uint64_t)>& alive) {
+template <class T>
+std::size_t ModelLooks<T>::EndAll(CoopPuppet::Guest& guest, const std::function<bool(std::uint64_t)>& alive) {
     std::vector<Want> ends;
-    for (const auto& [actor, stun] : written_) ends.push_back({actor, std::nullopt});
+    for (const auto& [actor, look] : written_) ends.push_back({actor, std::nullopt});
     return Show(guest, ends, alive);
 }
+
+template class ModelLooks<Stun>;
+template class ModelLooks<Hurt>;
 
 std::optional<std::uint32_t> TunicColour(std::string_view suffix) {
     for (const auto& t : kTunics) {

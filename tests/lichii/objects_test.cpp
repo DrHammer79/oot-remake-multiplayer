@@ -921,11 +921,11 @@ TEST_CASE("objects: row 344: the owner's samples carry its model's stun look, an
     Tick(sync, 0, {e});
     Own(sync, *sync.IdOf(0x100), 1);
     Tick(sync, 10 * kMs, {e});
-    e.look = proto::ObjectLook{1.0f, 1.0f};
+    e.look = proto::ObjectLook{1.0f, 1.0f, {}, 0.0f, 0.0f};
     auto samples = All<proto::ObjectSample>(Tick(sync, 110 * kMs, {e}));
     REQUIRE(samples.size() == 1);
     REQUIRE(samples[0].state.look);
-    CHECK(*samples[0].state.look == proto::ObjectLook{1.0f, 1.0f});
+    CHECK(*samples[0].state.look == proto::ObjectLook{1.0f, 1.0f, {}, 0.0f, 0.0f});
     std::vector<Sync::LookWant> looks;
     sync.Looks(120 * kMs, looks);
     REQUIRE(looks.size() == 1);
@@ -953,7 +953,7 @@ TEST_CASE("objects: row 344: the owner's samples carry its model's stun look, an
         s.state.look = look;
         other.Receive(s);
     };
-    sample(1000 * kMs, proto::ObjectLook{0.8f, 0.6f});
+    sample(1000 * kMs, proto::ObjectLook{0.8f, 0.6f, {}, 0.0f, 0.0f});
     sample(1050 * kMs, std::nullopt);
     Tick(other, 1060 * kMs, {Enemy(0x200, 0x11, 2, 50.0f)});
     looks.clear();
@@ -961,7 +961,7 @@ TEST_CASE("objects: row 344: the owner's samples carry its model's stun look, an
     REQUIRE(looks.size() == 1);
     CHECK(looks[0].address == 0x200);
     REQUIRE(looks[0].look);
-    CHECK(*looks[0].look == proto::ObjectLook{0.8f, 0.6f});
+    CHECK(*looks[0].look == proto::ObjectLook{0.8f, 0.6f, {}, 0.0f, 0.0f});
     looks.clear();
     other.Looks(1160 * kMs, looks);  // shows 1060: its stun is over
     REQUIRE(looks.size() == 1);
@@ -9124,4 +9124,79 @@ TEST_CASE("objects: the sync digest lists shared objects only, by id, with the o
     CHECK(entries[1].id.value == 0x22);
     CHECK(field(entries[1], "owner") == "2");
     CHECK(field(entries[1], "life") == "2");
+}
+
+TEST_CASE("objects: row 349: a hit replayed on a copy lets its own reaction show, as our own hit does") {
+    using CoopObjects::HoldsOverReplayedHit;
+    CHECK(HoldsOverReplayedHit("Run"));
+    CHECK(HoldsOverReplayedHit("BasicRoll_L"));
+    CHECK_FALSE(HoldsOverReplayedHit(""));               // the owner shows nothing
+    CHECK_FALSE(HoldsOverReplayedHit("Damage_Back"));    // the owner's own reaction: played as usual
+    CHECK_FALSE(HoldsOverReplayedHit("Damage_Single"));
+    CHECK_FALSE(HoldsOverReplayedHit("Down_Start"));
+    CHECK_FALSE(HoldsOverReplayedHit("Stun_Lp"));
+    CHECK_FALSE(HoldsOverReplayedHit("Dead_Fall"));
+
+    // A copy of player 2's Stalchild; its owner hits it (life 2 -> 1) while it still sends 'Run'.
+    Sync copy;
+    copy.SetHurt(true);  // the hit replay (on in the game: CoopObjects' replay_)
+    Seen c = Enemy(0x200, 0x11, 2);
+    c.animation = proto::Animation{"Run", 0.0f, 1.0f};
+    Tick(copy, 0, {c}, 1);
+    const proto::ObjectId id = *copy.IdOf(0x200);
+    Own(copy, id, 2);
+    proto::ObjectSample s;
+    s.player_number = 2;
+    s.id = id;
+    s.state.time = {1000 * kMs, 1};
+    s.state.position = proto::Vec3{0.0f, 0.0f, 0.0f};
+    s.state.animation = proto::Animation{"Run", 10.0f, 1.0f};
+    s.state.life = proto::ObjectLife{1, 2};
+    copy.Receive(s);
+    auto step = Tick(copy, 1010 * kMs, {c}, 1);
+    REQUIRE(step.writes.size() == 1);
+    CHECK(step.writes[0].hurt == 1);  // the replayed hit (its own game plays the reaction)
+    // Its own game plays 'Damage_Single' now: the owner's 'Run' from before the hit is not put over it.
+    c.animation = proto::Animation{"Damage_Single", 1.0f, 1.0f};
+    Tick(copy, 1030 * kMs, {c}, 1);
+    std::vector<CoopObjects::PlayWish> plays;
+    copy.Plays(1040 * kMs, plays);
+    CHECK(plays.empty());
+    // The owner's own reaction comes: played as usual.
+    s.state.time = {1100 * kMs, 1};
+    s.state.animation = proto::Animation{"Damage_Back", 0.0f, 1.0f};
+    copy.Receive(s);
+    Tick(copy, 1110 * kMs, {c}, 1);
+    plays.clear();
+    copy.Plays(1120 * kMs, plays);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].name == "Damage_Back");
+    // After the hold the owner's 'Run' is played again.
+    s.state.time = {1900 * kMs, 1};
+    s.state.animation = proto::Animation{"Run", 0.0f, 1.0f};
+    copy.Receive(s);
+    Tick(copy, 1910 * kMs, {c}, 1);
+    plays.clear();
+    copy.Plays(1920 * kMs, plays);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].name == "Run");
+
+    // A second Stalchild whose owner's sample already shows its reaction: nothing held, the owner's plays.
+    Sync other;
+    other.SetHurt(true);
+    Seen d = Enemy(0x300, 0x12, 2);
+    Tick(other, 0, {d}, 1);
+    const proto::ObjectId id2 = *other.IdOf(0x300);
+    Own(other, id2, 2);
+    proto::ObjectSample t = s;
+    t.id = id2;
+    t.state.time = {1000 * kMs, 1};
+    t.state.animation = proto::Animation{"Damage_Front", 0.0f, 1.0f};
+    t.state.life = proto::ObjectLife{1, 2};
+    other.Receive(t);
+    REQUIRE(Tick(other, 1010 * kMs, {d}, 1).writes.size() == 1);
+    plays.clear();
+    other.Plays(1020 * kMs, plays);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].name == "Damage_Front");
 }

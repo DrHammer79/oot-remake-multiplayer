@@ -1205,14 +1205,26 @@ KeyedValues MergeKeyed(const KeyedValues* kept, const KeyedValues& in, std::size
 //   StunFxColorHigh/Middle/Low).
 // - bit 1, stun_shown: the value that setter stores at model + 0x9c (the ratio itself, or its curve's value
 //   when the model's + 0x12a bit 6 is set).
+// - bits 2-5, hurt (row 349): the model's hit flash colour, r g b and strength, the four floats at model + 0x20
+//   (the AI node ExecuteSetAndCountModelDamageColor sets them through main+0x2e1d200: (1, 0, 0, 1) the red flash,
+//   0 to end it; dirty bit 0x4). Sent (all four) while one is not 0.
+// - bits 6-7, damage and damage_shown (row 349): the stun look's sibling, the damage look's ratio at model + 0x90
+//   and the value drawn at + 0x98 (setter main+0x6323d0, dirty bit 0x4000). Sent (both) while one is not 0.
+// The stun pair is always sent with the component. All eight bits are used: a further value needs a new component.
 namespace object_look {
 inline constexpr std::uint8_t stun = 1u << 0;
 inline constexpr std::uint8_t stun_shown = 1u << 1;
-inline constexpr std::uint8_t known = stun | stun_shown;
+inline constexpr std::uint8_t hurt = 0x3cu;  // bits 2-5: hurt[0..3]
+inline constexpr std::uint8_t damage = 1u << 6;
+inline constexpr std::uint8_t damage_shown = 1u << 7;
+inline constexpr std::uint8_t known = 0xffu;
 }  // namespace object_look
 struct ObjectLook {
   float stun = 0.0f;
   float stun_shown = 0.0f;
+  std::array<float, 4> hurt{};  // row 349: the hit flash (r, g, b, strength)
+  float damage = 0.0f;          // row 349
+  float damage_shown = 0.0f;    // row 349
   bool operator==(const ObjectLook&) const = default;
 };
 
