@@ -458,7 +458,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                     "Applies at your next Host."
                                   : "Off: a floor switch is held only by your own Link or a block. Applies at your "
                                     "next Host.")});
-    // World runs in menus (row 299, coop_pause_world_mode.h), the same way: off by default; race mode does not
+    // World runs in menus (row 299, coop_pause_world_mode.h), the same way: on by default (owner 2026-11-29); race mode does not
     // change it (each world goes on alone either way).
     const std::string pause_world_now =
         !live ? std::string() : std::string(session_.pause_world ? "This game: On." : "This game: Off.");

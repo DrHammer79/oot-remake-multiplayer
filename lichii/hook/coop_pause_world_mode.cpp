@@ -6,7 +6,7 @@
 
 namespace CoopPauseWorldMode {
 namespace {
-std::atomic<bool> g_choice{false};
+std::atomic<bool> g_choice{true};   // (on unless the host turns it off: owner 2026-11-29)
 std::atomic<bool> g_in_force{false};
 std::atomic<bool> g_told{false};
 }  // namespace
