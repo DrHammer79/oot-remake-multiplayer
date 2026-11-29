@@ -3685,3 +3685,39 @@ TEST_CASE("pause tab: co-op's menu has the on-screen keys on the - menu's tabs t
     CHECK_FALSE(MenuKeysOn(false, mp, 6, true, true));
     CHECK_FALSE(MenuKeysOn(true, none, 0, true, true));
 }
+
+TEST_CASE("pause tab: an empty list's note is the one line the game's message box shows, a list with lines never (row 339b)") {
+    SessionView v;   // (this network, nothing heard yet: "Looking for games..." under the heading)
+    std::vector<ListLine> lines = ListLines(v);
+    CHECK(lines[1].note);
+    CHECK_FALSE(lines[0].note);   // (the heading and its Refresh box stay lines)
+    CHECK(NoteLine(lines) == 1);
+    v.browse_all_out = true;      // (none kept by the search or Show: said in the box too)
+    CHECK(NoteLine(ListLines(v)) == 1);
+    v.browse_all_out = false;
+    v.s.online = true;            // (no relay: A types one on that line, so it stays a line the cursor picks)
+    lines = ListLines(v);
+    CHECK(lines[1].act == RowAction::kTypeRelay);
+    CHECK_FALSE(lines[1].note);
+    CHECK(NoteLine(lines) == -1);
+    v.relay_set = true, v.online_state = "Asking the relay...";
+    CHECK(NoteLine(ListLines(v)) == 1);
+    v.s.online = false;           // (games heard: a list, no note)
+    v.lan_list = {{"Mido's game", "1/4"}};
+    v.s.lan_listed = 1;
+    lines = ListLines(v);
+    CHECK_FALSE(lines[1].note);
+    CHECK(NoteLine(lines) == -1);
+    SessionView pv;               // (the chat page's lines are chat-box-340's (B #184 03:01): never the box)
+    pv.s.in_one = true;
+    CHECK(NoteLine(DetailLines(View::kPlayers, pv)) == -1);
+    // (a note beside another shown line, or one A acts on: a line, never the box)
+    std::vector<ListLine> two(kListRows);
+    two[1].name = "Looking for games...", two[1].note = true;
+    CHECK(NoteLine(two) == 1);
+    two[2].name = "Mido's game";
+    CHECK(NoteLine(two) == -1);
+    two[2].name.clear(), two[1].act = RowAction::kBrowseRefresh;
+    CHECK(NoteLine(two) == -1);
+    CHECK(NoteLine(std::vector<ListLine>(kListRows)) == -1);   // (nothing shown: no box)
+}

@@ -55,6 +55,11 @@ HIDE = ("Pa_Parts_00",) + tuple("N_Info_%02d" % i for i in range(9)) + ("N_Detai
 BACKDROP = "N_IsOpen_01"
 BACKDROP_PICTURE = "P_NotOpen_00"
 BACKDROP_HIDE = ("Pa_Message_00",)
+# Row 339b: that message box (PaMenuMessage_00: the game's MenuMessageBase_00 frame and its T_Message_00 words, the box
+# Key Items shows on a page not open yet) is also our empty list's note (the browser's "Looking for games..."): moved
+# over the list on the right (its centre at the list's x, pause_menu.ROW_X from the page's place; its own y kept) and
+# still stored hidden; the co-op module shows it with the note's words (Coop_Minus_22), else the note stays a line.
+NOTE = "Pa_Message_00"
 # (under the root: a new pane is the last one, and only the root's subtree reaches it (ui_pack's notes), not the guide
 # group's; the co-op module slides the rows in and out on the game's curve with the page's own In and Out)
 PAGE_PARENT = "RootPane"
@@ -120,12 +125,15 @@ def make_layout(source, place, size):
     """CoopMenu_00.buil from Key Items' layout (see the notes); place / size: pause_menu.shown_page."""
     panes, _ = ui_pack.read_layout(source)
     names = {p.name for p in panes}
-    for n in (PAGE_SOURCE, "W_Window_00", BACKDROP_PICTURE):
+    for n in (PAGE_SOURCE, "W_Window_00", BACKDROP_PICTURE, NOTE):
         if n not in names:
             raise CoopMenuError("%s has no %s" % (SOURCE, n))
     if pause_menu.MINUS_PAGE in names:
         raise CoopMenuError("%s has %s already" % (SOURCE, pause_menu.MINUS_PAGE))
     d = hide(hide(rename(source, SCREEN), HIDE + BACKDROP_HIDE), (BACKDROP, BACKDROP_PICTURE), shown=True)
+    nx = ui_pack.frame_offset(d, NOTE, PAGE_PARENT)[0] + struct.unpack_from("<f", d, next(
+        p for p in panes if p.name == NOTE).record + 0x1c)[0]
+    d = ui_pack.move_panes(d, {NOTE: (place[0] + pause_menu.ROW_X - nx, 0.0)})
     sx, sy = struct.unpack_from("<ff", d, next(p for p in panes if p.name == PAGE_SOURCE).record + 0x1c)
     move = (place[0] - sx, place[1] - sy)   # (the copy's translate under the root is the source's plus the move)
     return ui_pack.clone_parts(d, [ui_pack.Copy(PAGE_SOURCE, pause_menu.MINUS_PAGE, move, parent=PAGE_PARENT,
