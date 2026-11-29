@@ -1301,10 +1301,15 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         }
         if (slot.native) {
             // A real Player: the game runs it from its player's input; our only calls are its gravity scale when
-            // it is parked or shown again (row 11 animations) and the setter when it was put back on its
-            // player's place this frame (NewFrame).
+            // it is parked or shown again (row 11 animations), the setter when it was put back on its player's
+            // place this frame (NewFrame), and (looks G3) for another player's real Player their gear. The game
+            // made it wearing OUR save's sword, shield, tunic, boots and gauntlets (its EquipmentUser reads our
+            // PlayerStatus.Equip* once, as a puppet's does); it now wears theirs with the same equip call and
+            // the same rules as its donor, so the two wear the same pieces and CoopNativeLook::Copy matches them
+            // piece for piece. A local co-op player's real Player is the game's own: never equipped by us.
             if (auto c = NativeGravity(slot, guest)) return c;
-            return slot.body_move ? Move(slot, guest) : std::nullopt;
+            if (slot.body_move) return Move(slot, guest);
+            return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
         }
         // A copy with a body: the setter owed for the place written this frame goes before every other call
         // of this slot (a sound, a piece, an animation can wait a frame; a body left a frame behind its
@@ -1837,7 +1842,12 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
                 const bool had_piece = !slot.worn[i].empty();
                 const std::string was = slot.worn[i];
                 slot.worn[i] = *want;  // (kept as theirs, so the slot is not asked again)
-                if (had_piece) {
+                if (had_piece && slot.native) {
+                    // (looks G3: a real Player made again is made wearing our save's gear: never made again for a
+                    // piece. The old one stays; CoopNativeLook::Copy sees the difference and refuses that player.)
+                    Say("P" + std::to_string(slot.number) + " real Player keeps '" + was + "' in " + kGearNames[i] +
+                        ": it is not made again for a piece");
+                } else if (had_piece) {
                     Say("P" + std::to_string(slot.number) + " is made again: '" + was +
                         "' cannot be taken off the slot it keeps");
                     slot.remake = true;
@@ -1871,6 +1881,15 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
                 c.x[2] = 0;
                 pending_ = Pending::unequip;
                 return c;
+            }
+            if (slot.native) {
+                // (looks G3: a sword or shield has no known take-off call, and a real Player made again wears our
+                // save's gear: it keeps the piece. Copy sees the difference from the donor and refuses the player.)
+                Say("P" + std::to_string(slot.number) + " real Player keeps " + kGearNames[i] + " '" + slot.worn[i] +
+                    "': no game call takes it off and it is not made again for a piece");
+                slot.worn[i].clear();   // (not asked again)
+                slot.off_since_ms[i] = 0;
+                continue;
             }
             Say("P" + std::to_string(slot.number) + " takes off " + kGearNames[i] + " '" +
                 slot.worn[i] + "': puppet made again without it");
