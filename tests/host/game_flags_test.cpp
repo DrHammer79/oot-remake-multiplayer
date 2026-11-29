@@ -144,6 +144,17 @@ TEST_CASE("game flags: reads Bool, Int, BoolArray and 64-bit keys from the table
   CHECK_FALSE(f.get_key64(6));
 }
 
+TEST_CASE("game flags: a Bool's live byte address, the one the game's getters read (looks G3)") {
+  auto w = game();
+  GameFlags f(w);
+  CHECK(f.bool_live_address(0x11) == kBoolEntries + 0x16);
+  CHECK(f.bool_live_address(0x18) == kBoolEntries + 0x18 + 0x16);   // entry 1 (probed past 0x11)
+  w.mem.put_u8(kBoolEntries + 0x18 + 0x16, 1);
+  CHECK(f.get_bool(0x18) == true);   // what get_bool reads there
+  CHECK_FALSE(f.bool_live_address(0x25));   // not a flag
+  CHECK_FALSE(f.bool_live_address(0x22));   // an Int
+}
+
 TEST_CASE("game flags: nothing before the manager is up or on bad memory") {
   auto w = game();
   w.mem.put_u64(FakeMemory::kBase + 0x4e842a8, 0);
