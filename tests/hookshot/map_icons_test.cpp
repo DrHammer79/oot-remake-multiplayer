@@ -371,8 +371,15 @@ TEST_CASE("map icons: the pack's turn mark on copy 0 proves kTurnMarkAt, is put 
     CHECK(WordAt(g, CopyZero(g) + M::kTurnMarkAt) == 0);   // the copy keeps no turn of its own
     CHECK(g.shown.empty());                                // nothing shown by the check
     CHECK(g.texts.empty());
-    CHECK(M::TurnPlace("check", proven) == M::kTurnMarkAt);   // (LICHII_COOP_MAP_TURN_AT=check: opt-in)
-    CHECK(M::TurnPlace("", proven) == 0);                     // no env: the v0.12.0 path even when proven
+    CHECK(M::TurnPlace("check", proven) == M::kTurnMarkAt);   // (LICHII_COOP_MAP_TURN_AT=check)
+    CHECK(M::TurnPlace("", proven) == M::kTurnMarkAt);        // no env: the same, on by default (row 311)
+    CHECK(M::TurnPlace("0", proven) == 0);                    // TURN_AT=0: off, the v0.12.0 path even when proven
+    CHECK(M::TurnPlace("off", proven) == 0);                  // (and "off" the same)
+    CHECK(M::TurnChecks(""));
+    CHECK(M::TurnChecks("check"));
+    CHECK_FALSE(M::TurnChecks("0"));
+    CHECK_FALSE(M::TurnChecks("off"));
+    CHECK_FALSE(M::TurnChecks("68"));
     icons.TurnAt(M::TurnPlace("check", proven));
     M::Frame f;
     f.marks = {At(2, 2020, 980, "Saria")};
@@ -406,7 +413,8 @@ TEST_CASE("map icons: no turn mark (an old pack) is the v0.12.0 path: no place, 
     // no place: MapIcons does not step the copies, the overlay's turned arrows stay (as kPaneTurn 0 in v0.12.0)
     CHECK(M::TurnPlace("check", proven) == 0);
     CHECK(M::TurnPlace("check", std::nullopt) == 0);   // (not decided yet: the same)
-    CHECK(M::TurnPlace("", std::nullopt) == 0);        // (no env, the default: never checked, v0.12.0)
+    CHECK(M::TurnPlace("", std::nullopt) == 0);        // (no env, the default: not decided yet, the overlay's arrows)
+    CHECK(M::TurnPlace("", proven) == 0);              // (no env, mark not seen: the overlay's arrows stay)
     // decided once for the boot: a later screen is not read again
     g.Put<std::uint32_t>(CopyZero(g) + M::kTurnMarkAt, M::kTurnMarkBits);
     CHECK(icons.CheckTurn(g) == std::optional<bool>(false));

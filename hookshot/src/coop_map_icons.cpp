@@ -353,9 +353,8 @@ std::optional<bool> Icons::CheckTurn(CoopNativeTags::Game& game) {
 }
 
 std::uint64_t TurnPlace(const std::string& turn_env, std::optional<bool> proven) {
-    if (turn_env == kTurnCheckEnv) return proven.value_or(false) ? kTurnMarkAt : 0;
-    if (!turn_env.empty()) return std::strtoull(turn_env.c_str(), nullptr, 16);
-    return kPaneTurn;
+    if (TurnChecks(turn_env)) return proven.value_or(false) ? kTurnMarkAt : 0;
+    return std::strtoull(turn_env.c_str(), nullptr, 16);   // ("off": no hex digit, 0)
 }
 
 bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
