@@ -64,6 +64,13 @@ std::string Patch() {
     return ReadFile(kRepo / "hookshot" / "patches" / "0001-coop-bridge.patch");
 }
 
+// Where the module's next wrap branch starts after the one at `from` (npos: none): a source check reads only its own
+// branch, whichever branch a later patch puts after it (rows 44 + 337: 0055's branch, with its Write, went between
+// 0051's and 0046's, and 0051's "no Write" check read it).
+std::size_t NextWrapBranch(const std::string& module, std::size_t from) {
+    return from == std::string::npos ? std::string::npos : module.find("\n    if (id == HOS_COOP_WRAP_", from + 1);
+}
+
 // The lines a patch adds to a new file, without their '+'.
 std::string NewFile(const std::string& patch, const std::string& path) {
     const auto start = patch.find("+++ b/" + path + "\n");
@@ -1249,8 +1256,7 @@ TEST_CASE("hookshot: the game's attention pick (patch 0051, row 337 root fix) is
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     const std::size_t from = module.find("if (id == HOS_COOP_WRAP_ATTENTION_PICK && phase == 0) {");
     REQUIRE(from != std::string::npos);
-    // (it sits before 0046's branch)
-    const std::size_t to = module.find("if (id == HOS_COOP_WRAP_CRAWL_ROOM && phase == 0) {", from);
+    const std::size_t to = NextWrapBranch(module, from);  // (the next wrap's branch: only this one is read)
     REQUIRE(to != std::string::npos);
     const std::string branch = module.substr(from, to - from);
     // Every other receiver: one compare and the game's pick (before any read).
@@ -1301,8 +1307,7 @@ TEST_CASE("hookshot: the crawl's move step (patch 0055, rows 44 + 337) is one ro
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     const std::size_t from = module.find("if (id == HOS_COOP_WRAP_CRAWL_TURN && phase == 0) {");
     REQUIRE(from != std::string::npos);
-    // (it sits before 0046's branch)
-    const std::size_t to = module.find("if (id == HOS_COOP_WRAP_CRAWL_ROOM && phase == 0) {", from);
+    const std::size_t to = NextWrapBranch(module, from);  // (the next wrap's branch: only this one is read)
     REQUIRE(to != std::string::npos);
     const std::string branch = module.substr(from, to - from);
     // Every other crawl: one compare and the game's step (before any read); only the axis is written, and the
@@ -1331,8 +1336,7 @@ TEST_CASE("hookshot: the game's mover (patch 0056, rows 44 + 337) is one row aft
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     const std::size_t from = module.find("if (id == HOS_COOP_WRAP_STEER_MOVE && phase == 0) {");
     REQUIRE(from != std::string::npos);
-    // (it sits before 0055's branch)
-    const std::size_t to = module.find("if (id == HOS_COOP_WRAP_CRAWL_TURN && phase == 0) {", from);
+    const std::size_t to = NextWrapBranch(module, from);  // (the next wrap's branch: only this one is read)
     REQUIRE(to != std::string::npos);
     const std::string branch = module.substr(from, to - from);
     // Every other mover: one compare and the game's function (before the clock); nothing is read or written.
