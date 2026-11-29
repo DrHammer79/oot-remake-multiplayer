@@ -40,7 +40,7 @@ constexpr float kAsVarsStep = 0.05f;
 bool as_vars_changed(const std::optional<protocol::AsVars>& a, const std::optional<protocol::AsVars>& b) {
   if (a.has_value() != b.has_value()) return true;
   if (!a) return false;
-  return a->bits != b->bits || std::fabs(a->left_stick_length - b->left_stick_length) > kAsVarsStep ||
+  return a->bits != b->bits || a->ints != b->ints || std::fabs(a->left_stick_length - b->left_stick_length) > kAsVarsStep ||
          std::fabs(a->linear_vel_xz - b->linear_vel_xz) > kAsVarsStep || std::fabs(a->xz_speed - b->xz_speed) > kAsVarsStep;
 }
 
