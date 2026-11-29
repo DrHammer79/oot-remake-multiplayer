@@ -101,6 +101,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_ocarina.cpp"
     "${_coop_hook}/coop_ocarina_sound.cpp"
     "${_coop_hook}/coop_char_colours.cpp"
+    "${_coop_hook}/coop_native_look.cpp"
     "${_coop_hook}/coop_gear_params.cpp"
     "${_coop_hook}/coop_look_share.cpp"
     "${_coop_hook}/coop_voice.cpp"
