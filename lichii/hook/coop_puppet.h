@@ -659,6 +659,14 @@ public:
     static constexpr int kBackstopMisses = 2;
     // A hidden puppet is moved this far down, under the floor.
     static constexpr float kHideDrop = 500.0f;
+    // carry-body-0121-2: a copy with a body shown again after a park owes the game's setter this many frames on
+    // its place (one call a frame, each a teleport to where it already is), so a park teleport the game took
+    // late cannot leave the body and its model at the parked spot (rc3 A: weapons 'left behind 499 m').
+    static constexpr std::uint8_t kBodySettleFrames = 10;
+    // The setter's queue in the game: actor -> [+0x270] -> [+0x50] physics -> [+0x20] controller set; its word
+    // +0x228 & 3 is a teleport still waiting, and the setter DROPS a new one while it waits (main+0x4c6630,
+    // docs/native-puppets.md 'What the game's setter does').
+    static constexpr std::uint64_t kSetQueueWord = 0x228;
     static constexpr std::uint32_t kClothProbeFrames = 60;  // LICHII_COOP_DEBUG_CLOTH: one cloth line a second per copy
     // A worn piece this far from its shown puppet was left behind (made while
     // the puppet was parked under the floor, seen 2026-11-09): worn again.
@@ -796,6 +804,8 @@ private:
         std::uint32_t body_warp = 0;        // frames a place was written and the setter owed
         std::uint32_t body_set = 0;         // setter calls really made
         std::uint32_t body_yield = 0;       // frames the place gave way to our own Link
+        std::uint8_t body_settle = 0;       // shown again after a park: setter calls still owed (kBodySettleFrames)
+        std::uint32_t body_queued = 0;      // frames our setter call waited for a teleport the game still had queued
         bool lift_carried = false;          // N5: last frame's place was carried by one of our lifts
         float body_moved_max = 0.0f;        // the furthest the game had the body from our last place
         std::optional<Vec3> body_last;      // the place last written
@@ -876,6 +886,8 @@ private:
     // The piece a puppet wears for `want`: the 0.12.0 copy for a twin the game refused (twin_refused_).
     std::optional<std::string> Wearable(const std::optional<std::string>& want) const;
     std::optional<Call> Move(Slot& slot, Guest& guest);
+    // Whether the game still has a teleport queued for this actor (kSetQueueWord); false when not readable.
+    bool TeleportQueued(Guest& guest, std::uint64_t actor) const;
     std::optional<Call> SetFrame(Slot& slot, std::uint64_t controller, float frame);
     static std::uint64_t Controller(Guest& guest, std::uint64_t actor);
     static std::optional<float> Frame(Guest& guest, std::uint64_t controller);
