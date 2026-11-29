@@ -392,8 +392,7 @@ Output Machine::Frame(const Input& in) {
             out.events.push_back(Event::went_down);
         } else if (active && dying_since_us_ != 0 &&
                    (in.game_over || (in.life && *in.life <= 0 && in.now_us >= dying_since_us_ + kDyingUs) ||
-                    (!in.life && !in.game_over_known && gone_since_us_ != 0 &&
-                     in.now_us >= gone_since_us_ + kGoneUs))) {
+                    (!in.life && gone_since_us_ != 0 && in.now_us >= gone_since_us_ + kGoneDeadUs))) {
             // The last one standing (the guard was off) or a pit: the game's
             // own death ran and no fairy saved him (its Game Over, or the life
             // stayed 0). Out, so the others know nobody is up. Row 350: a
