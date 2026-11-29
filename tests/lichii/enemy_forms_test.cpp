@@ -599,3 +599,184 @@ TEST_CASE("enemy forms: Link's sensor bodies no-hit by the game's own requester 
     CHECK(s.Count() == 0);
     CHECK_FALSE(s.Ours(0x100));
 }
+
+// P2 kinds (coop_enemy_forms_kinds.h, forms-kinds-342).
+namespace {
+const Kind& Row(std::string_view actor) {
+    const Kind* k = KindOf(actor);
+    REQUIRE(k != nullptr);
+    return *k;
+}
+}  // namespace
+
+TEST_CASE("enemy forms kinds: one row per kind, row 0 is P1's Stalchild, kForms the same rows") {
+    REQUIRE(kKinds.size() == kForms.size());
+    std::set<std::string> actors;
+    for (std::size_t i = 0; i < kKinds.size(); ++i) {
+        const Kind& k = kKinds[i];
+        CHECK(kForms[i].enemy == k.enemy);
+        CHECK(kForms[i].actor == k.actor);
+        // CoopForm_<the enemy's name less Enemy_> (tools/puppet_pack/enemy_forms.py KINDS)
+        REQUIRE(k.enemy.substr(0, 6) == "Enemy_");
+        CHECK(k.actor == "CoopForm_" + std::string(k.enemy.substr(6)));
+        CHECK(actors.insert(std::string(k.actor)).second);
+        CHECK(k.attack != 0);
+        CHECK(k.attack_ms > 0);
+        CHECK(KindOf(k.actor) == &k);
+        CHECK(FormActorFor(k.enemy, {std::string(k.actor)}) == k.actor);
+    }
+    CHECK(KindOf("CoopForm_Nothing") == nullptr);
+    const Kind& s = kKinds[0];
+    CHECK(s.actor == "CoopForm_Stalchild");
+    CHECK(s.age == Age::child);
+    CHECK(s.a_press == APress::hide);
+    CHECK_FALSE(s.places);
+    CHECK(Driver().kind().actor == "CoopForm_Stalchild");
+    // Verbs (the game's enum, coop_enemy_forms_kinds.h top): each is one the enemy's own AI asks.
+    CHECK(KindOf("CoopForm_Moblin_Club") == nullptr);  // none of its AI asks Walk or Run
+    CHECK(s.run == verb::kRun);                         // P1 as shipped (enemy_forms.py P1_KEPT)
+    CHECK(Row("CoopForm_Moblin").attack == 116);       // RushAttack
+    CHECK(Row("CoopForm_Moblin").a_verb == 118);       // DodgeAttack
+    CHECK(Row("CoopForm_Moblin").run == 0);            // no Run asked
+    CHECK(Row("CoopForm_Stalfos").walk == verb::kRun);  // no Walk asked: the stick runs
+    CHECK(Row("CoopForm_Stalfos").run == 0);
+    CHECK(Row("CoopForm_Wolfos").run == verb::kRun);
+    CHECK(Row("CoopForm_Stalfos").a_verb == 13);       // Jump
+    CHECK(Row("CoopForm_Stalfos").r_verb == 9);        // BackStep
+    CHECK(Row("CoopForm_Wolfos").a_verb == 13);        // Jump
+    CHECK(Row("CoopForm_Wolfos").r_verb == 10);        // BackFlip
+}
+
+TEST_CASE("enemy forms kinds: the pack lists only the kinds it made") {
+    const auto in = PackFormsIn(R"({"forms": [{"actor": "CoopForm_Stalfos", "from": "Enemy_Stalfos"}]})");
+    CHECK(in == std::set<std::string>{"CoopForm_Stalfos"});
+    CHECK(FormActorFor("Enemy_Stalfos", in) == std::string_view("CoopForm_Stalfos"));
+    CHECK_FALSE(FormActorFor("Enemy_Wolfos", in));
+    CHECK_FALSE(FormActorFor("Enemy_Stalchild", in));
+}
+
+TEST_CASE("enemy forms kinds: Stalfos: B attacks, A jumps, R steps back, each toward a place ahead") {
+    const Kind& k = Row("CoopForm_Stalfos");
+    Driver d(k);
+    const std::array<float, 3> at{10, 1, 20};
+    Pad p;
+    // No walk yet, the stick let go: aimed along the camera's forward (face_yaw 0 = +Z).
+    p.face_yaw = 0.0f;
+    p.attack = true;
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == 112);
+    REQUIRE(m->place);
+    CHECK((*m->place)[0] == doctest::Approx(10));
+    CHECK((*m->place)[1] == doctest::Approx(1));
+    CHECK((*m->place)[2] == doctest::Approx(20 + k.reach_m));
+    d.Answer(true, 0);
+    p = Pad{};
+    p.sink = true;
+    CHECK_FALSE(d.Step(p, at, k.attack_ms - 1));  // the swing still plays
+    m = d.Step(p, at, k.attack_ms);
+    REQUIRE(m);
+    CHECK(m->verb == 13);
+    CHECK_FALSE(d.Sunk());
+    REQUIRE(m->place);
+    CHECK((*m->place)[2] == doctest::Approx(20));  // no yaw known (no face_yaw, no walk): its own place
+    d.Answer(true, k.attack_ms);
+    CHECK_FALSE(d.Sunk());  // A is a move for the Stalfos, never a sink
+    p = Pad{};
+    p.second = true;
+    p.stick_x = 1;  // the stick out: aimed along it (+X with the camera at 0)
+    m = d.Step(p, at, k.attack_ms + k.a_ms);
+    REQUIRE(m);
+    CHECK(m->verb == 9);
+    REQUIRE(m->place);
+    CHECK((*m->place)[0] == doctest::Approx(10 + k.reach_m));
+    d.Answer(true, k.attack_ms + k.a_ms);
+    p = Pad{};
+    p.stick_y = 0.5f;
+    const std::uint64_t t = k.attack_ms + k.a_ms + k.r_ms;
+    CHECK_FALSE(d.Step(p, at, t - 1));
+    m = d.Step(p, at, t);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kRun);  // (the Stalfos' stick move)
+}
+
+TEST_CASE("enemy forms kinds: the last walk's way aims the next move, a busy move is asked again") {
+    const Kind& k = Row("CoopForm_Wolfos");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.stick_x = 1;  // run to +X
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kRun);
+    d.Answer(true, 0);
+    p = Pad{};
+    p.face_yaw = 0.0f;  // (the camera looks to +Z; the walk's way wins)
+    p.second = true;
+    m = d.Step(p, at, 16);
+    REQUIRE(m);
+    CHECK(m->verb == 10);  // BackFlip
+    REQUIRE(m->place);
+    CHECK((*m->place)[0] == doctest::Approx(k.reach_m));
+    CHECK((*m->place)[2] == doctest::Approx(0).epsilon(1e-4));
+    d.Answer(false, 16);  // busy
+    p = Pad{};
+    m = d.Step(p, at, 32);
+    REQUIRE(m);
+    CHECK(m->verb == 10);
+    d.Answer(true, 32);
+    // The same move again right after: start over.
+    p.second = true;
+    m = d.Step(p, at, 32 + k.r_ms);
+    REQUIRE(m);
+    CHECK(m->verb == 10);
+    CHECK(m->start_over);
+}
+
+TEST_CASE("enemy forms kinds: a kind without an R move ignores R, the Moblin's rush aims farther") {
+    const Kind& club = Row("CoopForm_Stalfos");  // (aims at the default reach)
+    Driver d(Row("CoopForm_Moblin"));
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.second = true;
+    CHECK_FALSE(d.Step(p, at, 0));  // the Moblin has no R move; the stick let go, already waiting
+    const Kind& spear = Row("CoopForm_Moblin");
+    Driver e(spear);
+    p = Pad{};
+    p.attack = true;
+    p.stick_y = 1;
+    auto m = e.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == 116);
+    REQUIRE(m->place);
+    CHECK((*m->place)[2] == doctest::Approx(spear.reach_m));
+    CHECK(spear.reach_m > club.reach_m);
+}
+
+TEST_CASE("enemy forms kinds: adult Link may start a kind for any age, never the Stalchild") {
+    StartWorld s;
+    s.form_in_pack = true;
+    s.link_life = 12;
+    s.child = false;
+    CHECK(CanStart(s) == NoStart::adult);
+    s.adult_ok = Row("CoopForm_Stalfos").age == Age::any;
+    CHECK(CanStart(s) == NoStart::none);
+    CHECK(AgeFits(Row("CoopForm_Wolfos"), false));
+    CHECK_FALSE(AgeFits(kKinds[0], false));
+    CHECK(AgeFits(kKinds[0], true));
+    ArmWorld a;
+    a.form_in_pack = true;
+    a.in_play = true;
+    a.link_known = true;
+    a.child = false;
+    a.link_life = 12;
+    CHECK_FALSE(DownArmed(a));
+    a.adult_ok = true;
+    CHECK(DownArmed(a));
+    a.link_known = false;
+    a.reading_adult = true;
+    a.reading_life = 12;
+    CHECK(DownArmed(a));
+    a.adult_ok = false;
+    CHECK_FALSE(DownArmed(a));
+}

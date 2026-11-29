@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Enemy forms (row 342, docs/enemy-forms.md): the kinds a player can turn into, one row each: the enemy, the pack's
+// form actor made from it (tools/puppet_pack/enemy_forms.py KINDS, the same rows: tests/test_enemy_forms.py checks
+// them against this file) and the driver's verb map, i.e. which of the enemy's own moves the pad asks.
+//
+// Every verb here is one the enemy's own AI asks, proven at pack time from the player's own romfs by
+// enemy_forms.check_form (asked_verbs): an ActionVerb parameter of its AI files (its pack, and the AI.Global files its
+// BSAParam roots and action-sequence containers name: the ask nodes ExecuteBSAInvokeActionVerbWithArgs and its verb
+// checks) or a container ActionSeq's own ActionVerb / ApproachMoveActionVerb (murmur3 of the verb's name). The same
+// check proves its action root (BSAParam ActionSlotMainAin) has a command for each and its fight AI names an ask node;
+// a kind that fails is left out of the pack, so FormActorFor never makes it. Verb numbers: the game's action verb
+// enum (coop_enemy_forms.h top), its names in decompressed main at file offset 0x3eea566: 1 Walk, 3 Strafe, 4 Run,
+// 9 BackStep, 10 BackFlip, 13 Jump, 22 Turn, 40 Wait, 72 LookAround, 95 Appear, 96 Disappear, 112 BasicAttack,
+// 116 RushAttack, 118 DodgeAttack.
+//
+// Each kind's asked verbs (the dump romfs, read 2026-11-29):
+// - Stalchild: 1, 40, 95, 96, 112 (its pack: Enemy_Stalchild_LandBattle.actionseq.root and the RangeKeepMove's
+//   ApproachMoveActionVerb Walk). Run 4 is asked by none of its AI, but row 0 stays exactly as P1 shipped it in
+//   0.13.0 (A #105): its Run is kept (enemy_forms.py P1_KEPT: checked against its action root only).
+// - Moblin (spear): 1, 22, 40, 72, 116, 118 (LandBattle = one ActionSeq_Simple, AI.Global Simple.actionseq.root,
+//   verb murmur3 3836558207 = "RushAttack"; its pack's Enemy_Moblin_Patrol_Turn.actionseq.root 72, 22, 1; 118 in its
+//   AI). No Run: the stick walks only.
+// - Stalfos: 3, 4, 8, 9, 13, 22, 40, 78, 80, 95, 112 (AI.Global Enemy_Stalfos_LandBattle.actionseq.root, 14 ask
+//   nodes). No Walk: the stick runs.
+// - Wolfos: 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, 174, 188, 202 (AI.Global Enemy_Wolfos_LandBattle, 19 nodes).
+// - Not a kind: the Moblin with club (Enemy_Moblin_Club): its AI asks only 40, 73, 112, no Walk or Run.
+// Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
+// moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
+// a place ahead of the form (`places`), where the enemy's AI puts its foe. Variations (SideStep:Left, Jump:ToBehind)
+// are not asked: only verbs with a plain command.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string_view>
+
+namespace CoopEnemyForms {
+
+// Which Link may turn into the kind (the Stalchild: the child's night enemy, P1's rule; the others are met by both).
+enum class Age : std::uint8_t { child, any };
+// What A does: `hide` asks a_verb (sink) and, sunk, a_back (rise), the stick and B doing nothing while sunk (the
+// Stalchild's Disappear/Appear); `move` asks a_verb as one more move, like B.
+enum class APress : std::uint8_t { hide, move };
+
+struct Kind {
+    std::string_view enemy;
+    std::string_view actor;
+    Age age = Age::any;
+    std::int32_t walk = 1;         // stick
+    std::int32_t run = 0;          // stick pushed far (0: `walk` at every length)
+    std::int32_t attack = 0;       // B or Y
+    std::uint64_t attack_ms = 0;   // the stick waits this long after a taken attack (the game's verb ends itself)
+    APress a_press = APress::move;
+    std::int32_t a_verb = 0;       // A (0: nothing)
+    std::int32_t a_back = 0;       // A while sunk (hide only)
+    std::uint64_t a_ms = 0;
+    std::int32_t r_verb = 0;       // R (0: nothing)
+    std::uint64_t r_ms = 0;
+    bool places = true;            // attack, A and R are asked with a place ahead (false: no place, P1's Stalchild)
+    float reach_m = 2.0f;          // ... this far ahead along the stick, else the last walk, else the camera
+    // The museum's framing radius (the kind's Enemy_*_Dictionary EnemyDictionaryParam CharacterBoundingRadius):
+    // the camera distance the design wants for big forms. NOT used yet: no camera distance setter is cited.
+    float camera_radius_m = 0;
+};
+
+// The rows (tools/puppet_pack/enemy_forms.py KINDS). Row 0 is the default kind (P1's Stalchild, unchanged); the
+// others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind, the swap strip's pick).
+inline constexpr std::array<Kind, 4> kKinds{{
+    {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 4,
+     .attack = 112, .attack_ms = 900, .a_press = APress::hide, .a_verb = 96, .a_back = 95, .a_ms = 1200,
+     .r_verb = 0, .r_ms = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f},
+    {.enemy = "Enemy_Moblin", .actor = "CoopForm_Moblin", .age = Age::any, .walk = 1, .run = 0,
+     .attack = 116, .attack_ms = 1500, .a_press = APress::move, .a_verb = 118, .a_back = 0, .a_ms = 1500,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 4.0f, .camera_radius_m = 3.8f},
+    {.enemy = "Enemy_Stalfos", .actor = "CoopForm_Stalfos", .age = Age::any, .walk = 4, .run = 0,
+     .attack = 112, .attack_ms = 1200, .a_press = APress::move, .a_verb = 13, .a_back = 0, .a_ms = 1200,
+     .r_verb = 9, .r_ms = 800, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.5f},
+    {.enemy = "Enemy_Wolfos", .actor = "CoopForm_Wolfos", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 112, .attack_ms = 1000, .a_press = APress::move, .a_verb = 13, .a_back = 0, .a_ms = 1200,
+     .r_verb = 10, .r_ms = 900, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f},
+}};
+
+// The row of form actor `actor` (none: not a kind).
+constexpr const Kind* KindOf(std::string_view actor) {
+    for (const Kind& k : kKinds) {
+        if (k.actor == actor) {
+            return &k;
+        }
+    }
+    return nullptr;
+}
+
+constexpr bool AgeFits(const Kind& k, bool child) { return k.age == Age::any || child; }
+
+}  // namespace CoopEnemyForms

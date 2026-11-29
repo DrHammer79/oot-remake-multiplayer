@@ -60,9 +60,9 @@ bool DownArmed(const ArmWorld& w) {
         return false;
     }
     if (w.link_known) {
-        return w.child && w.link_life && *w.link_life > 0;
+        return (w.child || w.adult_ok) && w.link_life && *w.link_life > 0;
     }
-    return !w.reading_adult.value_or(false) && w.reading_life.value_or(1) > 0;
+    return (w.adult_ok || !w.reading_adult.value_or(false)) && w.reading_life.value_or(1) > 0;
 }
 
 DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
@@ -91,29 +91,63 @@ DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
     return out;
 }
 
+// P1's Stalchild timings are its row's (the tests use the constants).
+static_assert(kKinds[0].attack_ms == Driver::kAttackMs && kKinds[0].a_ms == Driver::kSinkMs);
+static_assert(kKinds[0].attack == verb::kBasicAttack && kKinds[0].a_verb == verb::kDisappear &&
+              kKinds[0].a_back == verb::kAppear && kKinds[0].walk == verb::kWalk && kKinds[0].run == verb::kRun);
+
+std::optional<Move> Driver::Press(std::int32_t v, bool start_over, const std::array<float, 3>& at, const Pad& pad) {
+    Move m;
+    m.verb = v;
+    m.start_over = start_over;
+    if (kind_->places) {
+        // Where the enemy's own AI puts its foe (every ask node's TargetPos): ahead along the stick, else the way
+        // the last walk went, else the camera's forward; none known: its own place (it stays facing as it is).
+        const float length = std::sqrt(pad.stick_x * pad.stick_x + pad.stick_y * pad.stick_y);
+        std::optional<float> yaw;
+        if (length >= kDeadZone) {
+            yaw = pad.camera_yaw + std::atan2(pad.stick_x, pad.stick_y);
+        } else if (last_yaw_) {
+            yaw = last_yaw_;
+        } else {
+            yaw = pad.face_yaw;
+        }
+        const float r = yaw ? kind_->reach_m : 0.0f;
+        const float y = yaw.value_or(0.0f);
+        m.place = std::array<float, 3>{at[0] + r * std::sin(y), at[1], at[2] + r * std::cos(y)};
+    }
+    asked_ = m;
+    return asked_;
+}
+
 std::optional<Move> Driver::Step(const Pad& pad, const std::array<float, 3>& at, std::uint64_t now_ms) {
     if (retry_) {
         asked_ = retry_;
         retry_.reset();
         return asked_;
     }
-    // A or B starts a move even while the stick is held; a move asked while an attack or a sink still plays is
-    // only the next press (the game's own verb ends the swing; kAttackMs keeps a walk from cutting it).
-    if (pad.sink && now_ms >= busy_until_ms_) {
+    const Kind& k = *kind_;
+    // A, B or R starts a move even while the stick is held; a move asked while an attack or a sink still plays is
+    // only the next press (the game's own verb ends the swing; the kind's time keeps a walk from cutting it).
+    if (k.a_press == APress::hide && k.a_verb != 0 && pad.sink && now_ms >= busy_until_ms_) {
         Move m;
-        m.verb = sunk_ ? verb::kAppear : verb::kDisappear;
+        m.verb = sunk_ ? k.a_back : k.a_verb;
         asked_ = m;
         return asked_;
     }
     if (sunk_) {
         return std::nullopt;  // under the ground: only A brings it up (the game's Stalchild walks only above)
     }
-    if (pad.attack && now_ms >= busy_until_ms_) {
-        Move m;
-        m.verb = verb::kBasicAttack;
-        m.start_over = moving_ == verb::kBasicAttack;
-        asked_ = m;
-        return asked_;
+    if (now_ms >= busy_until_ms_) {
+        if (pad.attack && k.attack != 0) {
+            return Press(k.attack, moving_ == k.attack, at, pad);
+        }
+        if (k.a_press == APress::move && pad.sink && k.a_verb != 0) {
+            return Press(k.a_verb, moving_ == k.a_verb, at, pad);
+        }
+        if (pad.second && k.r_verb != 0) {
+            return Press(k.r_verb, moving_ == k.r_verb, at, pad);
+        }
     }
     if (now_ms < busy_until_ms_) {
         return std::nullopt;
@@ -129,7 +163,7 @@ std::optional<Move> Driver::Step(const Pad& pad, const std::array<float, 3>& at,
     // The stick on the camera's ground plane: forward is the camera's yaw, right is a quarter turn clockwise.
     const float yaw = pad.camera_yaw + std::atan2(pad.stick_x, pad.stick_y);
     Move m;
-    m.verb = length >= kRunAt ? verb::kRun : verb::kWalk;
+    m.verb = length >= kRunAt && k.run != 0 ? k.run : k.walk;
     if (moving_ == m.verb && walk_yaw_ && now_ms - walk_at_ms_ < kReaskMs) {
         float turn = std::fabs(yaw - *walk_yaw_);
         turn = std::fmod(turn, 6.2831853f);
@@ -155,18 +189,26 @@ void Driver::Answer(bool taken, std::uint64_t now_ms) {
         asked_.reset();
         return;
     }
-    moving_ = asked_->verb;
-    if (asked_->verb == verb::kWalk || asked_->verb == verb::kRun) {
+    const Kind& k = *kind_;
+    const std::int32_t v = asked_->verb;
+    moving_ = v;
+    const bool walk = v == k.walk || (k.run != 0 && v == k.run);
+    if (walk) {
         walk_yaw_ = asked_yaw_;
         walk_at_ms_ = now_ms;
+        last_yaw_ = asked_yaw_;
     } else {
         walk_yaw_.reset();
     }
-    if (asked_->verb == verb::kBasicAttack) {
-        busy_until_ms_ = now_ms + kAttackMs;
-    } else if (asked_->verb == verb::kDisappear || asked_->verb == verb::kAppear) {
-        sunk_ = asked_->verb == verb::kDisappear;
-        busy_until_ms_ = now_ms + kSinkMs;
+    if (v == k.attack && k.attack != 0) {
+        busy_until_ms_ = now_ms + k.attack_ms;
+    } else if (k.a_press == APress::hide && k.a_verb != 0 && (v == k.a_verb || v == k.a_back)) {
+        sunk_ = v == k.a_verb;
+        busy_until_ms_ = now_ms + k.a_ms;
+    } else if (k.a_press == APress::move && v == k.a_verb && k.a_verb != 0) {
+        busy_until_ms_ = now_ms + k.a_ms;
+    } else if (v == k.r_verb && k.r_verb != 0) {
+        busy_until_ms_ = now_ms + k.r_ms;
     }
     asked_.reset();
 }
@@ -268,7 +310,7 @@ NoStart CanStart(const StartWorld& w) {
     if (!w.on_ground) {
         return NoStart::in_air;
     }
-    if (!w.child) {
+    if (!w.child && !w.adult_ok) {
         return NoStart::adult;
     }
     return NoStart::none;
@@ -282,7 +324,7 @@ std::string_view NoStartName(NoStart n) {
     case NoStart::event: return "an event";
     case NoStart::menu: return "a menu";
     case NoStart::in_air: return "not on the ground";
-    case NoStart::adult: return "adult Link (the Stalchild is the child's form)";
+    case NoStart::adult: return "adult Link (this form is the child's: the Stalchild)";
     case NoStart::dead: return "no life";
     }
     return "?";

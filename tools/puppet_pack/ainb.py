@@ -145,3 +145,26 @@ def describe(data):
 
     return (f.node_names()[root], f.string(value("XLinkKeyName")), bool(value("ELinkCall")),
             bool(value("SLinkCall")), f.string(struct.unpack_from("<I", f.data, 0x08)[0]))
+
+
+def command_names(data):
+    """The names of an AI file's commands (an action root's are the moves it plays: `BasicAttack`, `Jump:ToBehind`)."""
+    f = _File(data)
+    return [f.string(struct.unpack_from("<I", f.data, HEADER + COMMAND * i)[0]) for i in range(f.commands)]
+
+
+def count_nodes(data, name):
+    """How many nodes of an AI file are of type `name` (e.g. `ExecuteBSAInvokeActionVerbWithArgs`)."""
+    return sum(1 for n in _File(data).node_names() if n == name)
+
+
+def int_params(data, name):
+    """The values of every immediate parameter called `name` (e.g. each node's `ActionVerb`, the game's action verb
+    number), as a list."""
+    f = _File(data)
+    offset = f.find_string(name)
+    if offset is None:
+        return []
+    start = HEADER + COMMAND * f.commands + NODE * f.nodes
+    return [struct.unpack_from("<I", f.data, a + 0x0C)[0] for a in range(start, f.pool - 0x0F, 4)
+            if struct.unpack_from("<II", f.data, a) == (offset, 0xFFFF)]
