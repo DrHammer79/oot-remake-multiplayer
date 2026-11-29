@@ -447,11 +447,13 @@ try {
             New-FakeGame
         }
     }
-    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`n"
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`nlocal_split = off`r`n"
     $global:splitLaunches = 0
-    Check ($null -eq (Start-KitLocalSplit $kit $exe1 2 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: off while coop-options.ini has no local_split = on'
+    Check ($null -eq (Start-KitLocalSplit $kit $exe1 2 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: off with coop-options.ini local_split = off'
     Check ($global:splitLaunches -eq 0) 'split screen off: the game is not started for it'
-    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`nlocal_split = on`r`n"
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`n"   # (no line: on by default, DONE MEANS ON)
+    Check (Get-KitLocalSplitWanted $kit) 'split screen: on by default (no local_split line)'
+    Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -notmatch '(?m)^local_split') 'the shipped coop-options.ini does not turn split screen off'
     Check ($null -eq (Start-KitLocalSplit $kit $exe1 1 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: never for one player'
     Write-File $answerFile "failed: an old answer`n"
     $env:LICHII_COOP_PAD = 'kept'
