@@ -204,7 +204,7 @@ std::optional<protocol::AsVars> read_as_vars(GameMemory& memory, std::uint64_t a
     f[i] = *v;
     any = true;
   }
-  protocol::AsVars out{f[0], f[1], f[2], 0};
+  protocol::AsVars out{f[0], f[1], f[2], 0, std::nullopt};  // (ints set below, row 324)
   for (std::size_t i = 0; i < protocol::kAsVarBools.size(); ++i) {
     if (memo.boolean[i] < 0) continue;
     const auto v = as_bool(memory, as, memo.boolean[i]);
