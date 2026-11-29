@@ -1932,6 +1932,28 @@ void Rando::Switch(const Plan& plan) {
         loader_.SetOn(name, true);
         loader_.Move(name, -100000);  // first row: its size table wins
     }
+    // Row 359: switched back to the seed this run plays (it was indexed at the start): nothing to restart for. The
+    // "is ready" note and restart line of the seed taken back are not true any more.
+    bool back_as_started = false;
+    if (!plan.on.empty()) {
+        const std::vector<CoopMods::Row> rows = loader_.Rows();
+        back_as_started = std::all_of(plan.on.begin(), plan.on.end(), [&](const std::string& name) {
+            const CoopMods::Row* row = RowOf(rows, name);
+            return row != nullptr && row->on_now;
+        });
+        if (back_as_started) {
+            loader_.NoteChanged(kFolder, "");
+            bool due = false;
+            {
+                const std::lock_guard lock(mutex_);
+                restart_.clear();
+                due = on_said_ != on_now_;
+            }
+            RestartForHost(due);
+            Say(plan.why + ": the game plays it already");
+            return;
+        }
+    }
     if (!plan.on.empty() || !plan.off.empty()) {
         Say(plan.why + ": start the game again to play it");
         // A seed switched on (or to the first row, where its size table wins) plays only after a restart.
