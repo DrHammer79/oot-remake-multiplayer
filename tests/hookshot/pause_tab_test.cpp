@@ -3973,11 +3973,16 @@ TEST_CASE("pause tab: no heading above the list, only a row (name and value box)
     CHECK(foot.paged);
     CHECK(foot.value == lines[0].value);
     CHECK(foot.act == RowAction::kBrowseRefresh);
-    // (row 370: a line of words alone, no value box, is the banner: never shown, whatever it says. The chat's page
-    // line, a plain title, co-op's menu's count: gone (the ZL / ZR keys still show while the list pages: the module)
+    // (row 370: a line of words alone, no value box, is the banner: never shown, whatever it says. The chat's pages:
+    // a row, "Chat" | "Page 3/3", nothing to pick; a plain title, co-op's menu's count: gone (the ZL / ZR keys still
+    // show while the list pages: the module)
     ListLine chat{"Chat  Page 3/3", ""};
-    chat.paged = true, chat.act = RowAction::kChatPage;
-    CHECK(BottomHeading(chat, false).name.empty());
+    chat.paged = true, chat.act = RowAction::kChatPage, chat.name_tail = "  Page 3/3";
+    CHECK(BottomHeading(chat, false).name == "Chat");
+    CHECK(BottomHeading(chat, false).value == "Page 3/3");
+    CHECK(BottomHeading(chat, false).act == RowAction::kNone);
+    ListLine one_page{"Chat", ""};   // (one page: nothing)
+    CHECK(BottomHeading(one_page, false).name.empty());
     CHECK(BottomHeading(ListLine{"Mods", ""}, false).name.empty());
     ListLine counted{"Motion  < 2 of 5 >", ""};
     counted.counted = true;

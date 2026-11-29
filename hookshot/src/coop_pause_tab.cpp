@@ -2215,16 +2215,30 @@ ListLine BottomHeading(const ListLine& head, bool field) {
         if (out.value.empty()) out.value = " ";
         return out;
     }
-    if (!head.state) return ListLine{};   // (a plain heading, a page or a count alone: the banner, row 370)
+    const auto cut_tail = [&](std::string words) {   // (the name without its page line)
+        if (!head.name_tail.empty() && words.size() >= head.name_tail.size() &&
+            words.compare(words.size() - head.name_tail.size(), head.name_tail.size(), head.name_tail) == 0) {
+            words.erase(words.size() - head.name_tail.size());
+        }
+        return words;
+    };
+    if (!head.state) {
+        // (a list's pages: its name and its page as a row, "Chat" | "Page 3/3", between the ZL / ZR keys; a plain
+        // heading or a count alone is the banner: not shown, row 370)
+        std::string page = head.name_tail;
+        page.erase(0, page.find_first_not_of(' '));
+        if (!head.paged || page.empty()) return ListLine{};
+        ListLine out = head;
+        out.act = RowAction::kNone;
+        out.name = cut_tail(head.name), out.name_tail.clear();
+        out.value = page;
+        return out;
+    }
     ListLine out = head;
     out.act = RowAction::kNone;
     if (!out.value.empty()) return out;   // ("Hosting" | "Online": already a name and its value)
     // (the state's word as the value of a "Co-op" row; the details' page kept after the name)
-    std::string word = !head.state_word.empty() ? head.state_word : head.name;
-    if (head.state_word.empty() && !head.name_tail.empty() && word.size() >= head.name_tail.size() &&
-        word.compare(word.size() - head.name_tail.size(), head.name_tail.size(), head.name_tail) == 0) {
-        word.erase(word.size() - head.name_tail.size());
-    }
+    const std::string word = !head.state_word.empty() ? head.state_word : cut_tail(head.name);
     out.name = head.name_tail.empty() ? CoopI18n::Tr("Co-op") : CoopI18n::Tr("Co-op") + head.name_tail;
     out.value = FitTo(word, kStateValueChars);
     return out;
