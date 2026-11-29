@@ -290,7 +290,8 @@ live co-op fairy). Each actor: `actor`, `number` (a fairy's player, 0 ours), `re
 **`map_native`** (the bridge adds it to `state`; `null` until the module first published it): the
 other players on the game's own map icons (hookshot/src/coop_map_icons.h `State`, #255 item 8). `up` (the pack's
 copies of `Pa_MapIcon_00` found), `why` (what is missing when not), `table` (the map layout's pane table found),
-`turn_at` (the pane word the arrow's turn is written to, kPaneTurn), `game_arrow` and `game_arrow_words` (the game's own
+`turn_at` (the pane word the arrow's turn is written to: kTurnMarkAt once the pack's turn mark is proven, the default;
+0 while not proven or with `LICHII_COOP_MAP_TURN_AT=0`), `game_arrow` and `game_arrow_words` (the game's own
 icon part's arrow `N_PlayerRotate_00`, words +0x60..+0x7c), and `shown`: per copy shown its `copy` number, `x` / `y`
 (the pane's place in the map clip's frame), `turn` (read back from the pane) and `wrote_turn` (what was written),
 `name` and `name_set` (the game's path setter took the label's name). While the copies are not stepped (no turn
