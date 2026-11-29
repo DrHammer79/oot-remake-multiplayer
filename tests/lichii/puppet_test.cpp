@@ -4357,7 +4357,7 @@ TEST_CASE("stall 352b: a request that lands after its timeout is kept as the cop
     std::vector<Call> retry;
     t = RunTo(d, g, t, t + 5500, 33, &retry);            // asked again, in another handle slot
     REQUIRE(Count(retry, kBase + addr::kCreate) == 1);
-    const std::uint64_t h2 = Find(retry, kBase + addr::kCreate)->x[3];
+    const std::uint64_t h2 = Find(retry, addr::kCreate)->x[3];
     CHECK(h2 != h1);
     g.Spawn(h1);                                         // the first one lands after all
     std::vector<Call> landed;
