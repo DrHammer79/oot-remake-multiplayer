@@ -155,6 +155,18 @@ Goal: every boss fight the same in every game, run by the game's own code. Gohma
 
 **Test.** tests/lichii/boss_native_test.cpp (a shot's end near a copy runs its skipped stun late and counts once; far, NaN, old or on an owner's boss: nothing). In game: autotest `hs-boss-stun-gohma` (B, the copy, seeds her eye; screenshots at `b-stunN` must show her stunned in both games; then A, a copy after the hand-over, does the same).
 
+## The non-owner's boss teleports and jumps around (tracker row 347, 0.12.0, branch boss-smooth-347)
+
+**Seen.** The owner on two laptops: in boss fights the player who does not own the boss sees it teleport and jump around (Gohma; every boss assumed).
+
+**Why (root cause).** A boss copy is put at its owner's place every frame, except while it runs its own (`CopiesRunningOwn`: our event and 2 s after it, its stun here, its start, its death, and 2 s after each of our hits or shots that took no life, `NoteOwnHit`), or while our Link is in an event beside it (CoopGuard). Meanwhile its own AI moves it in our game, and when the owner's place came back it was written in one frame (the Follower, coop_follow.h, also takes a gap past 0.75 m at once). The hit rule made this constant on the non-owner: every seed, nut or arrow that ends within 6 m of the boss (`kShotNearBoss`, issue 150), and every guard or weak-point hit, gave the copy 2 s of its own AI and then a snap back. The owner's 11-21 log (Bongo Bongo, a copy): `share placed 3 copies; off from where we put them avg 16.263 max 43.593 over 900; game calls: 0 moves`, then `the copy takes the owner's state again` and the parts were written back 14 to 44 m in one frame; each `its own stun in our game` after it did the same.
+
+**Now** (module only, every boss, mid-boss and part on the native path; `IsBossOrPart`).
+- A hit's or shot's reaction alone keeps the owner's place (`Table::CopiesLeavingPlace`, `Entry::place_until`): the copy's own verbs and animation still run (its stun, the `DAMAGE` of 0 and the hand-over to the stunner as before), but it stays where its owner's boss is. Its stun, once its animation plays (`NoteOwnStun`), our event, its start, its wake and its death still leave the place to its own game (row 130: an event's boss must not be held).
+- A boss copy put again after a frame it was not put (or put for the first time) and more than 0.75 m from its owner's place is eased there over 250 to 700 ms (20 m/s, smoothstep; its turn the short way round), following the owner's boss as it moves (`coop_rejoin_ease.h`); then it is put exactly there again. Never our own boss (row 178's put-back stays one frame), never an asleep copy. Log every 5 s: `share N boss copy put(s) eased back to the owner's place (longest X m, row 347)`.
+- Tested: `tests/lichii/rejoin_ease_test.cpp`, `tests/lichii/boss_native_test.cpp` (row 347 case). Solo play has no copies: nothing changes there.
+- **Not proven in game.** Check (two laptops): the guest (not the boss owner) fights Gohma and shoots seeds and nuts at her; she moves on the guest's screen as on the host's, with no jumps; after a stun or a cutscene she slides back to where the host's Gohma is instead of popping there.
+
 ## A copy Gohma stuck at the intro spot (branch boss-copy, 0.11.2/0.11.3)
 
 LANE1 autotest hs-boss-full (runs 20261115-122137 and -130255): in A's game the copy Gohma played her intro anims (`C01`..`C03-Enemy_DungeonBoss_Gohma-A-0`) at the intro spot for minutes while B owned her; B's own Gohma hung on the ceiling (`Pre_Battle_Ceiling_Turn` "(ours)", 0 brain changes). Likely the player report "Gohma sort of desynced" (#31 row).

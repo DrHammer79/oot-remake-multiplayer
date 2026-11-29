@@ -674,6 +674,13 @@ public:
     // their owner's place, animation or frame on them meanwhile (CoopObjects), so their own game's event or
     // reaction runs to its end. Empty while the native sync is off (the old path: the owner's motion alone).
     std::vector<std::uint64_t> CopiesRunningOwn() const;
+    // Row 347: of those, the copies whose place is their own now too (our event and after it, their stun here,
+    // their start, their wake, their death), by actor; the objects layer puts no owner's place on these. A copy
+    // running its own only for our hit's or shot's reaction (NoteOwnHit: no stun of its own begun) keeps its
+    // owner's place: before, its own AI walked it off for kReactSteps and the owner's place then came back in one
+    // frame (the teleports the owner saw on a non-owner's Gohma, each seed or nut near her). Its stun, once its
+    // animation plays (NoteOwnStun), releases the place as before (Gohma falls from the ceiling here).
+    std::vector<std::uint64_t> CopiesLeavingPlace() const;
 
     // The owner's state to send for one of our bosses; nothing before its
     // first change was seen.
@@ -844,6 +851,9 @@ private:
         std::uint64_t busy_step = ~std::uint64_t{0};
         int busy_asks = 0;
         std::uint64_t react_until = 0;  // (also a new mid-boss copy's start, kStartSteps)
+        // Row 347: until when its place is its own too (CopiesLeavingPlace): every own time but a hit's or shot's
+        // reaction alone (NoteOwnHit), whose copy stays where its owner's boss is.
+        std::uint64_t place_until = 0;
         std::uint64_t seen_since = 0;   // the step it was first seen in our walk (its start's: #238)
         bool held = false;
         // Owner: our event ended: send our brain verb as a change.
