@@ -138,6 +138,7 @@
 #include "coop_room_objects.h"
 #include "coop_switch_share.h"
 #include "coop_logic_probe.h"
+#include "coop_logic_set.h"  // row 362: kInputType
 #include "coop_move_probe.h"
 #include "coop_sensor_claim.h"
 #include "coop_platforms.h"
@@ -2115,7 +2116,8 @@ public:
 
     // The Forest Temple basement's turning floor (coop_pivot.h): found once a second while we are in the temple
     // and it is not known; each scan its yaw and the shared direction go to the follower, whose turns the Mover
-    // drives. On unless LICHII_COOP_PIVOT=0.
+    // drives. On unless LICHII_COOP_PIVOT=0. Row 362: only while co-op shares (sharing_): solo and co-op idle, the
+    // floor is the game's own, as before.
     void Pivot(Core::System& system) {
         static const bool on = EnvOnUnlessZero("LICHII_COOP_PIVOT");
         if (!on || main_ == 0) {
@@ -2129,10 +2131,11 @@ public:
                 pivot_actor_ = 0;
                 pivot_.Reset();
                 pivot_dir_said_.reset();
+                pivot_grab_said_.reset();
                 TheMover().StopFloor();
             }
         };
-        if (!CoopHook::CurrentMapView(pivot_view_) || pivot_view_.scene != "ForestTemple") {
+        if (!sharing_ || !CoopHook::CurrentMapView(pivot_view_) || pivot_view_.scene != "ForestTemple") {
             forget();
             return;
         }
@@ -2178,11 +2181,44 @@ public:
                      dir ? CoopPivot::YawOfDir(*dir) : 0.0f, yaw);
             pivot_dir_said_ = dir;
         }
+        PivotGrabNote(r, memory, now_ms);
         if (const auto t = pivot_.Look(now_ms, yaw, dir)) {
             TheMover().TurnFloor(main_, pivot_actor_, *at, *t);
             LOG_INFO(Core, "coop: pivot: our floor turned from {:.1f} to {:.1f} (direction {}) over {} ms", t->from,
                      t->to, dir.value_or(0), t->ms);
         }
+    }
+
+    // Row 362 (the host had no grab prompt on the bars): the floor's grab is on by its ForceControl input, which its
+    // room graph (Logic/ForestTemple_Level_Room_17_Prefab_60db) feeds from OR(the basement step switch's focus camera,
+    // the saved flag ForestTemple_Room17_Switch_On_01). Only the game whose own Link pressed the switch gets the
+    // camera; every other game needs the shared flag to reach that OR while the room is loaded. Read only, once a
+    // second: said at each change, so a player log shows a game whose flag is on and whose floor's grab is off.
+    void PivotGrabNote(Reader& r, CoopHook::EmulatorMemory& memory, u64 now_ms) {
+        if (now_ms < pivot_grab_ms_) {
+            return;
+        }
+        pivot_grab_ms_ = now_ms + 1000;
+        std::optional<std::uint8_t> grab;
+        if (const auto plugs = CoopLogicProbe::Read([&r](u64 a) { return r.Get<u64>(a); }, pivot_actor_)) {
+            const std::uint32_t key = coop::host::flag_hash(std::string(CoopPivot::kGrabInput)) ^ 7u;
+            for (const auto& p : *plugs) {
+                if (p.key == key && p.type == CoopLogicSet::kInputType) {
+                    grab = p.value;
+                    break;
+                }
+            }
+        }
+        const auto on = coop::host::GameFlags(memory).get_bool(CoopPivot::kSwitchFlagHash);
+        const auto said = std::make_pair(grab ? int{*grab} : -1, on ? int{*on} : -1);
+        if (said == pivot_grab_said_) {
+            return;
+        }
+        pivot_grab_said_ = said;
+        LOG_INFO(Core, "coop: pivot: the floor's {} input reads {}; {} reads {}{}", CoopPivot::kGrabInput,
+                 grab ? std::to_string(*grab) : std::string("nothing"), CoopPivot::kSwitchFlag,
+                 on ? std::to_string(int{*on}) : std::string("nothing"),
+                 on.value_or(false) && grab && *grab == 0 ? " (the switch is on but our bars cannot be grabbed)" : "");
     }
 
     // Present thread, after the session's frame. Not connected, or no scene:
@@ -7165,6 +7201,8 @@ private:
     u64 pivot_actor_ = 0;
     u64 pivot_look_ms_ = 0;
     std::optional<std::int32_t> pivot_dir_said_;
+    u64 pivot_grab_ms_ = 0;                                 // row 362: PivotGrabNote's next read
+    std::optional<std::pair<int, int>> pivot_grab_said_;  // row 362: its last line (grab input, switch flag)
     CoopHook::MapView pivot_view_;
     CoopEvery::Every cheat_every_{CoopEvery::kSecondUs};
     CoopCheatItems::State cheat_state_;
@@ -7421,10 +7459,10 @@ void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<flo
 }
 
 void OnFrame(Core::System& system) {
-    Objects& objects = Instance();
-    if (objects.debug_ || objects.cheat_) {
-        objects.Frame(system);  // the present thread only
-    }
+    // Row 362: every frame, not only with the debug or cheat switch: Frame() also drives the Forest Temple basement's
+    // turning floor (Pivot), which before ran only in debug runs, so in play no game's floor followed another's push.
+    // Frame()'s debug walk and cheat keep their own switches.
+    Instance().Frame(system);  // the present thread only
 }
 
 void Share(Core::System& system, coop::host::Session* session,

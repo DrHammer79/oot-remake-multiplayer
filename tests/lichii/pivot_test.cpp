@@ -2,8 +2,13 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
 
 #include "coop_pivot.h"
+#include "coop/protocol/codec.hpp"
 
 using CoopPivot::Follower;
 
@@ -72,4 +77,53 @@ TEST_CASE("pivot: no direction known, a new room, a broken read") {
     CHECK_FALSE(f.Driving());
     CHECK_FALSE(f.Look(3000, 90.0f, 2));  // the room loaded again at the direction
     CHECK_FALSE(f.Look(4000, 90.0f, 2));
+}
+
+namespace {
+
+std::string ObjectsSource() {
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_objects.cpp",
+                    std::ios::binary);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+
+// The text of the function that starts with `head` up to the closing brace at column 0 (or 4 for a member).
+std::string Body(const std::string& text, const std::string& head, const std::string& end) {
+    const auto at = text.find(head);
+    if (at == std::string::npos) return {};
+    const auto stop = text.find(end, at);
+    return text.substr(at, stop == std::string::npos ? std::string::npos : stop - at);
+}
+
+}  // namespace
+
+TEST_CASE("pivot: row 362: the floor follows in normal play, not only with the debug or cheat switch") {
+    // Before: OnFrame ran Frame() (and so Pivot) only with LICHII_COOP_DEBUG_OBJECTS or LICHII_COOP_OBJECTS_CHEAT,
+    // so in a player's game no floor ever followed another player's push (the host's room stayed still).
+    const std::string text = ObjectsSource();
+    REQUIRE_FALSE(text.empty());
+    const std::string on_frame = Body(text, "void OnFrame(Core::System& system) {", "
+}
+");
+    REQUIRE_FALSE(on_frame.empty());
+    CHECK(on_frame.find(".Frame(system)") != std::string::npos);
+    CHECK(on_frame.find("debug_") == std::string::npos);
+    CHECK(on_frame.find("cheat_") == std::string::npos);
+    const std::string frame = Body(text, "    void Frame(Core::System& system) {", "
+    }
+");
+    CHECK(frame.find("Pivot(system);") != std::string::npos);
+    CHECK(frame.find("if (debug_)") != std::string::npos);  // the debug walk keeps its own switch
+    // Solo and co-op idle: the floor is the game's own.
+    const std::string pivot = Body(text, "    void Pivot(Core::System& system) {", "
+    }
+");
+    CHECK(pivot.find("!sharing_") != std::string::npos);
+}
+
+TEST_CASE("pivot: row 362: the grab note's flag is the one coop_dungeon shares") {
+    CHECK(coop::protocol::flag_hash(CoopPivot::kSwitchFlag) == CoopPivot::kSwitchFlagHash);
+    CHECK(coop::protocol::flag_hash(CoopPivot::kFlag) == CoopPivot::kFlagHash);
 }
