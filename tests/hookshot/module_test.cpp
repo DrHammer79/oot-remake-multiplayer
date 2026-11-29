@@ -1335,24 +1335,31 @@ TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three r
     CHECK(branch.find("table.OnCall(read, kind, x[0], x[1], x[2], t_own_call, &s, write);", guest) != std::string::npos);
     CHECK(branch.find("write", branch.find("&s, write);") + 11) == std::string::npos);  // used once
     // The table uses it only for a copy that has the owner's list (after the owner's and the not-started returns),
-    // only in its own shoot, and only on the shoot params' key, record and place (the owner's shot record).
+    // only in its own prepare (the prepare params' asked record and place: twinrova-286) and its own shoot (the
+    // shoot params' key, record and place: the owner's shot record).
     const std::string table = ReadFile(kRepo / "lichii" / "hook" / "coop_boss_shooter_table.cpp");
     std::vector<std::size_t> writes;
     for (auto at = table.find("write("); at != std::string::npos; at = table.find("write(", at + 1)) {
         writes.push_back(at);
     }
-    REQUIRE(writes.size() == 3);
-    CHECK(starts(table, writes[0], "write(x1 + addr::kShootKey, &f.shot.key, 4)"));
-    CHECK(starts(table, writes[1], "write(x1 + addr::kShootIndex, &index, 4)"));
-    CHECK(starts(table, writes[2], "write(x1 + addr::kShootTail, f.shot.tail.data(), kShootTailSize)"));
+    REQUIRE(writes.size() == 5);
+    CHECK(starts(table, writes[0], "write(x1 + addr::kPrepareIndex, &f.shot.asked, 4)"));
+    CHECK(starts(table, writes[1], "write(x1 + addr::kPrepareTail, f.shot.tail.data(), kPrepareTailSize)"));
+    CHECK(starts(table, writes[2], "write(x1 + addr::kShootKey, &f.shot.key, 4)"));
+    CHECK(starts(table, writes[3], "write(x1 + addr::kShootIndex, &index, 4)"));
+    CHECK(starts(table, writes[4], "write(x1 + addr::kShootTail, f.shot.tail.data(), kShootTailSize)"));
     const std::size_t owner_return = table.find("if (e.member.role == Role::owner) {\n        s.valid = true;");
     const std::size_t not_started = table.find("if (!e.started) {\n        ++counts_.copy_own_ran;", owner_return);
+    const std::size_t own_prepare = table.find("if (kind == Kind::prepare) {", not_started);
     const std::size_t own_shoot = table.find("if (kind == Kind::shoot) {", not_started);
     REQUIRE(owner_return != std::string::npos);
     REQUIRE(not_started != std::string::npos);
+    REQUIRE(own_prepare != std::string::npos);
     REQUIRE(own_shoot != std::string::npos);
-    CHECK(own_shoot < writes[0]);
-    CHECK(writes[2] < table.find("void Table::OnDone("));  // all three in OnCall
+    CHECK(own_prepare < writes[0]);
+    CHECK(writes[1] < own_shoot);
+    CHECK(own_shoot < writes[2]);
+    CHECK(writes[4] < table.find("void Table::OnDone("));  // all five in OnCall
 }
 
 TEST_CASE("hookshot: on Linux the exe exports every function the module finds in it by name") {
