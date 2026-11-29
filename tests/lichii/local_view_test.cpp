@@ -219,3 +219,171 @@ TEST_CASE("local layer: one try, after 5 s in play, and nothing without the call
     CHECK(calls == 0);
     CHECK(second.Layer() == 0);
 }
+
+// ---- Split screen's views at the game's scene set-up (patch 0052, wrap 34) ----
+namespace {
+struct SetUpGame {
+    std::map<std::uint64_t, std::uint8_t> mem;
+    std::uint64_t next_layer = 0xA000000, next_alloc = 0xB000000;
+    std::vector<std::pair<std::uint64_t, std::array<std::uint64_t, 8>>> calls;
+    bool maker_fails = false;
+    std::vector<std::string> log;
+    void Put64(std::uint64_t a, std::uint64_t v) {
+        for (int i = 0; i < 8; i++) mem[a + i] = static_cast<std::uint8_t>(v >> (8 * i));
+    }
+    void Put32(std::uint64_t a, std::uint32_t v) {
+        for (int i = 0; i < 4; i++) mem[a + i] = static_cast<std::uint8_t>(v >> (8 * i));
+    }
+    std::uint64_t Get(std::uint64_t a, int n) const {
+        std::uint64_t v = 0;
+        for (int i = 0; i < n; i++) v |= std::uint64_t(mem.at(a + i)) << (8 * i);
+        return v;
+    }
+    CoopLocalLayer::Game Make() {
+        CoopLocalLayer::Game g;
+        g.main_base = [] { return kBase; };
+        g.read = [this](std::uint64_t a, void* out, std::size_t n) {
+            for (std::size_t i = 0; i < n; i++) {
+                const auto it = mem.find(a + i);
+                if (it == mem.end()) return false;
+                static_cast<std::uint8_t*>(out)[i] = it->second;
+            }
+            return true;
+        };
+        g.write = [this](std::uint64_t a, const void* in, std::size_t n) {
+            for (std::size_t i = 0; i < n; i++) mem[a + i] = static_cast<const std::uint8_t*>(in)[i];
+            return true;
+        };
+        g.call = [this](std::uint64_t f, const std::array<std::uint64_t, 8>& x) -> std::optional<std::uint64_t> {
+            calls.emplace_back(f, x);
+            if (f == kBase + CoopLocalLayer::kMalloc) return next_alloc;
+            if (f == kBase + CoopLocalLayer::kMaker) {
+                if (maker_fails) return std::uint64_t{0};
+                return next_layer += 0x1000;
+            }
+            return std::uint64_t{0};
+        };
+        g.log = [this](const std::string& s) { log.push_back(s); };
+        return g;
+    }
+    // The game's world: the renderer with layer 0 only, the owner and heap globals, a descriptor at `desc`.
+    void World(std::uint64_t desc, std::uint32_t scene = 0, std::uint32_t count = 1) {
+        Put64(kBase + CoopLocalView::kRenderer, kRendererAt);
+        Put64(kRendererAt + CoopLocalView::kLayerArray, kArray);
+        for (int id = 0; id < 5; id++) Put64(kArray + 8 * id, id == 0 ? kLayer : 0);
+        Put64(kBase + CoopLocalLayer::kOwnerSlot, 0xC000000);
+        Put64(0xC000000, 0xC100000);
+        Put64(0xC100000 + 0x38, 0xC200000);   // the owner
+        Put64(kBase + CoopLocalLayer::kHeapSlot, 0xD000000);
+        Put64(0xD000000, 0xD100000);
+        Put64(0xD100000 + 0x200, 0xD200000);  // the heap
+        Put32(desc + CoopLocalLayer::kDescCount, count);
+        Put32(desc + CoopLocalLayer::kDescScene, scene);
+        for (int i = 0; i < 16; i++) Put64(desc + CoopLocalLayer::kDescLayers + 8 * i, i == 0 ? kLayer : 0);
+    }
+};
+constexpr std::uint64_t kDesc = 0xE000000;
+}  // namespace
+
+TEST_CASE("local layers: a 3-player split start puts layers 1 and 2 in Main's set-up list, made the creator's way") {
+    SetUpGame f;
+    f.World(kDesc);
+    CoopLocalLayer::SetUp s(f.Make(), 3);
+    s.AtSetUp(kDesc);
+    REQUIRE(s.Result().state == CoopLocalLayer::SetUpResult::State::On);
+    CHECK(s.Result().views == 3);
+    CHECK(f.Get(kDesc + CoopLocalLayer::kDescCount, 4) == 3);
+    CHECK(f.Get(kDesc + CoopLocalLayer::kDescLayers, 8) == kLayer);   // (the game's own world layer stays first)
+    REQUIRE(s.Result().layers.size() == 2);
+    CHECK(f.Get(kDesc + CoopLocalLayer::kDescLayers + 8, 8) == s.Result().layers[0]);
+    CHECK(f.Get(kDesc + CoopLocalLayer::kDescLayers + 16, 8) == s.Result().layers[1]);
+    // malloc once, then per layer the maker (owner, descriptor) and the creator's follow-up (layer, 0)
+    REQUIRE(f.calls.size() == 5);
+    CHECK(f.calls[0].first == kBase + CoopLocalLayer::kMalloc);
+    CHECK(f.calls[1].first == kBase + CoopLocalLayer::kMaker);
+    CHECK(f.calls[1].second[0] == 0xC200000);
+    CHECK(f.calls[1].second[1] == f.next_alloc);
+    CHECK(f.calls[2].first == kBase + CoopLocalLayer::kSetShown);
+    CHECK(f.calls[2].second[0] == s.Result().layers[0]);
+    // the descriptor the second maker call read: heap, its part, 1, player 3's name ("D_0"), id 2, the scene "Main"
+    CHECK(f.Get(f.next_alloc, 8) == 0xD200000);
+    CHECK(f.Get(f.next_alloc + 8, 8) == f.next_alloc + 0x28);
+    CHECK(f.Get(f.next_alloc + 0x10, 4) == 1);
+    CHECK(f.Get(f.next_alloc + 0x18, 8) == kBase + 0x3f085b0 + 6);
+    CHECK(f.Get(f.next_alloc + 0x20, 1) == 2);
+    CHECK(f.Get(f.next_alloc + 0x28, 8) == kBase + CoopLocalLayer::kSceneMain);
+    CHECK(CoopLocalLayer::ResultLine(s.Result()) == "on 3\n");
+    // once: later calls are left alone
+    s.AtSetUp(kDesc);
+    CHECK(f.calls.size() == 5);
+}
+
+TEST_CASE("local layers: names are tails of the game's Main_3D_0, one per player, never the world layer's") {
+    CHECK(CoopLocalLayer::NameOf(2) == CoopLocalLayer::kName);   // (the 11-14 research's "3D_0")
+    CHECK(CoopLocalLayer::NameOf(3) == 0x3f085b0 + 6);
+    CHECK(CoopLocalLayer::NameOf(4) == 0x3f085b0 + 7);
+}
+
+TEST_CASE("local layers: no split asked (solo, 1 player, 5) touches nothing, not even a read") {
+    for (const std::uint32_t players : {0u, 1u, 5u}) {
+        SetUpGame f;
+        f.World(kDesc);
+        const auto before = f.mem;
+        CoopLocalLayer::SetUp s(f.Make(), players);
+        s.AtSetUp(kDesc);
+        CHECK_FALSE(s.Asked());
+        CHECK(f.calls.empty());
+        CHECK(f.mem == before);
+        CHECK(s.Result().state == CoopLocalLayer::SetUpResult::State::Off);
+        CHECK(CoopLocalLayer::ResultLine(s.Result()).empty());
+    }
+}
+
+TEST_CASE("local layers: UI_3D's set-up is not ours, Main after it still gets its views") {
+    SetUpGame f;
+    f.World(kDesc, 1);
+    CoopLocalLayer::SetUp s(f.Make(), 2);
+    s.AtSetUp(kDesc);
+    CHECK(f.calls.empty());
+    CHECK(s.Result().state == CoopLocalLayer::SetUpResult::State::Off);
+    f.Put32(kDesc + CoopLocalLayer::kDescScene, 0);
+    s.AtSetUp(kDesc);
+    CHECK(s.Result().state == CoopLocalLayer::SetUpResult::State::On);
+}
+
+TEST_CASE("local layers: every failure leaves the game's one view and says why once") {
+    SUBCASE("Main already lists two layers") {
+        SetUpGame f;
+        f.World(kDesc, 0, 2);
+        CoopLocalLayer::SetUp s(f.Make(), 2);
+        s.AtSetUp(kDesc);
+        CHECK(s.Result().state == CoopLocalLayer::SetUpResult::State::Failed);
+        CHECK(f.calls.empty());
+        CHECK(f.Get(kDesc + CoopLocalLayer::kDescCount, 4) == 2);
+    }
+    SUBCASE("layer id 1 is taken") {
+        SetUpGame f;
+        f.World(kDesc);
+        f.Put64(kArray + 8, 0x1234000);
+        CoopLocalLayer::SetUp s(f.Make(), 2);
+        s.AtSetUp(kDesc);
+        CHECK(s.Result().state == CoopLocalLayer::SetUpResult::State::Failed);
+        CHECK(f.calls.empty());
+        CHECK(f.Get(kDesc + CoopLocalLayer::kDescCount, 4) == 1);
+    }
+    SUBCASE("the maker makes nothing") {
+        SetUpGame f;
+        f.World(kDesc);
+        f.maker_fails = true;
+        CoopLocalLayer::SetUp s(f.Make(), 4);
+        s.AtSetUp(kDesc);
+        REQUIRE(s.Result().state == CoopLocalLayer::SetUpResult::State::Failed);
+        CHECK(f.Get(kDesc + CoopLocalLayer::kDescCount, 4) == 1);
+        CHECK(f.Get(kDesc + CoopLocalLayer::kDescLayers + 8, 8) == 0);
+        CHECK(CoopLocalLayer::ResultLine(s.Result()).rfind("failed: ", 0) == 0);
+        REQUIRE(f.log.size() == 1);
+        CHECK(f.log[0].find("own windows") != std::string::npos);
+        s.AtSetUp(kDesc);
+        CHECK(f.log.size() == 1);
+    }
+}
