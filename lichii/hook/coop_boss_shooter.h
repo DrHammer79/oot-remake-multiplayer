@@ -69,16 +69,22 @@ void Add(Shots& mine, Kind kind, std::uint32_t key, std::int32_t asked, std::int
          const std::uint8_t* tail, std::size_t tail_size);
 
 // Which of the owner's shots a copy makes next. `delivered`: the newest seq already made; `started`: false until
-// this copy took a first sample from this owner. A first sample, an owner whose count is behind ours (a new owner)
-// or a gap the list no longer covers: nothing old is made (a shot is a moment, not a state; bullets in flight end in
-// their own game) and the copy goes on from the owner's newest (`delivered` set to it). Else every shot newer than
-// `delivered`, in order.
+// this copy took a first sample from this owner. Started: every shot newer than `delivered`, in order. A first
+// sample or an owner whose count is behind ours (a new owner): its count from 1, all of it when the list still holds
+// its first shot (a new owner's first shots, twinrova-286). Not covered (shots from before we came, or a gap the
+// list no longer covers): no old moment is made (bullets in flight end in their own game), only the owner's open
+// prepares (OpenPrepares: a bullet it holds awake now is state, and its shoot follows), and the copy goes on from
+// the owner's newest (`delivered` set to it).
 struct Planned {
     std::vector<Shot> make;
     std::uint32_t delivered = 0;
     bool restarted = false;
+    std::size_t open = 0;  // of `make`: the owner's open prepares of a list that did not cover (OpenPrepares)
 };
 Planned Plan(const Shots& owner, std::uint32_t delivered, bool started);
+// The prepares of the list's newest whole run that no later shoot or sleep (or prepare of the same record) ended,
+// in order. A shoot or sleep that asked < 0 ends the key's lowest record (as IndexMap::Local's "first").
+std::vector<Shot> OpenPrepares(const std::vector<Shot>& recent);
 
 // What the wrap answers a game's own call (phase 0). A copy's own AI call is not run: prepare answers -1 (what the
 // game answers when no record is free; the node at main+0x28500d0 then fails), shoot and sleep answer false. Our

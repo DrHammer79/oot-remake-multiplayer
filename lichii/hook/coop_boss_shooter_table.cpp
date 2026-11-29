@@ -44,7 +44,7 @@ void Table::Note(std::string text) {
     }
 }
 
-void Table::Restart(Entry& e, Role next) {
+std::vector<Shot> Table::Restart(Entry& e, Role next) {
     // The owner's shots not made yet are of the old count: dropped. What we prepared for it and never shot is put
     // back by the game's own sleep (a shot bullet ends in its own game), except a record our own AI's Prepare node
     // holds when the part is ours from now on: that node waits for it and goes on to shoot it (header).
@@ -58,13 +58,20 @@ void Table::Restart(Entry& e, Role next) {
         e.queue.push_back(t);
     };
     std::set<RecordKey> kept;
-    for (const auto& [record, local] : e.held) {
-        if (next == Role::owner && e.given.contains(local)) {
-            kept.insert({record.first, local});
+    std::vector<Shot> resend;
+    for (const auto& [record, h] : e.held) {
+        if (next == Role::owner && e.given.contains(h.local)) {
+            kept.insert({record.first, h.local});
             ++counts_.kept_given;
+            // Our first list holds its prepare (our record now, the old owner's place): the copies make it, then
+            // our own AI's shoot of it (twinrova-286).
+            Shot p = h.prepare;
+            p.index = h.local;
+            p.asked = p.asked < 0 ? -1 : h.local;
+            resend.push_back(p);
             continue;
         }
-        put_back(record.first, local);
+        put_back(record.first, h.local);
     }
     if (next == Role::copy) {
         // Ours until now: our own AI's open records go back (the new owner's shots are made in their place).
@@ -76,13 +83,25 @@ void Table::Restart(Entry& e, Role next) {
     e.own_open = std::move(kept);
     e.held.clear();
     e.given.clear();
+    e.parked.clear();
     e.shot_for_owner.clear();
     e.records.Clear();
     e.started = false;
     e.planned = 0;
+    return resend;
 }
 
-void Table::Publish(std::span<const Member> members) {
+void Table::EraseHeld(Entry& e, RecordKey record) {
+    // A shoot or sleep that asked < 0 ("the first prepared one") ends the key's lowest record, as IndexMap::Local.
+    auto h = record.second >= 0 ? e.held.find(record) : e.held.lower_bound({record.first, 0});
+    if (h == e.held.end() || h->first.first != record.first) {
+        return;
+    }
+    e.given.erase(h->second.local);
+    e.held.erase(h);
+}
+
+void Table::Publish(std::span<const Member> members, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     if (!on_) {
         return;
@@ -98,7 +117,7 @@ void Table::Publish(std::span<const Member> members) {
                                         : "player " + std::to_string(m.owner) + "'s now: its shots come"));
             const std::uint64_t kept_before = counts_.kept_given;
             const std::uint64_t own_before = counts_.own_put_back;
-            Restart(e, m.role);
+            const std::vector<Shot> resend = Restart(e, m.role);
             if (counts_.kept_given != kept_before || counts_.own_put_back != own_before) {
                 Note(m.name + ": shots: " + std::to_string(counts_.kept_given - kept_before) +
                      " record(s) our own AI holds kept for it, " + std::to_string(counts_.own_put_back - own_before) +
@@ -106,6 +125,15 @@ void Table::Publish(std::span<const Member> members) {
             }
             e.mine = {};
             e.mine_at.clear();
+            for (const Shot& p : resend) {
+                Add(e.mine, Kind::prepare, p.key, p.asked, p.index, p.tail.data(), kPrepareTailSize);
+                e.mine_at.push_back(now_ms);
+                ++counts_.kept_sent;
+            }
+            if (!resend.empty()) {
+                Note(m.name + ": shots: " + std::to_string(resend.size()) +
+                     " kept record(s)' prepare in our first list (the copies make it, then our shoot of it)");
+            }
         }
         e.member = m;
         next.emplace(m.actor, std::move(e));
@@ -172,9 +200,10 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
     // prepared for the owner of this key, each once (the node stores it and goes on to its Shoot node).
     if (kind == Kind::prepare) {
         std::erase_if(e.given, [&e](std::int32_t r) {
-            return std::none_of(e.held.begin(), e.held.end(), [r](const auto& h) { return h.second == r; });
+            return std::none_of(e.held.begin(), e.held.end(), [r](const auto& h) { return h.second.local == r; });
         });
-        for (const auto& [record, local] : e.held) {
+        for (const auto& [record, h] : e.held) {
+            const std::int32_t local = h.local;
             if (record.first == s.key && local >= 0 && !e.given.contains(local)) {
                 e.given.insert(local);
                 if (++counts_.own_given == 1) {
@@ -184,27 +213,61 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
                 return {true, static_cast<std::uint64_t>(static_cast<std::int64_t>(local))};
             }
         }
-    }
-    if (kind == Kind::shoot) {
-        // The owner's next shoot of this key, made in our own AI's call: the owner's key, our record and the
-        // owner's place written into this node's params, then the game's own shoot runs.
+        // None held: the owner's next prepare of this key, made in our own AI's call (twinrova-286): the record the
+        // owner's caller asked and the owner's place written into this node's params, then the game's own prepare
+        // runs and the node holds what it answers. No block is needed for it.
         const bool front_in_flight = pending_ == Pending::call && pending_actor_ == actor;
         if (!e.queue.empty() && write && !front_in_flight) {
             const Todo& f = e.queue.front();
-            if (!f.put_back && f.shot.kind == Kind::shoot && f.shot.key == s.key) {
-                if (const auto local = e.records.Local(f.shot.key, f.shot.asked)) {
-                    const std::int32_t index = *local;
-                    if (write(x1 + addr::kShootKey, &f.shot.key, 4) && write(x1 + addr::kShootIndex, &index, 4) &&
-                        write(x1 + addr::kShootTail, f.shot.tail.data(), kShootTailSize)) {
-                        s.carry = true;
-                        s.owner = f.shot;
-                        s.local = index;
-                        s.valid = true;
-                        e.queue.pop_front();
-                        *seen = s;
-                        return {};
-                    }
+            if (!f.put_back && f.shot.kind == Kind::prepare && f.shot.key == s.key && f.shot.index >= 0 &&
+                write(x1 + addr::kPrepareIndex, &f.shot.asked, 4) &&
+                write(x1 + addr::kPrepareTail, f.shot.tail.data(), kPrepareTailSize)) {
+                s.carry = true;
+                s.owner = f.shot;
+                s.valid = true;
+                e.queue.pop_front();
+                *seen = s;
+                return {};
+            }
+        }
+    }
+    if (kind == Kind::shoot) {
+        // The owner's next shoot of this key, made in our own AI's call: the owner's key, our record and the
+        // owner's place written into this node's params, then the game's own shoot runs. From the queue's front,
+        // else one parked for it (no shoot block here; twinrova-286), of the record our node asks (< 0: any).
+        const bool front_in_flight = pending_ == Pending::call && pending_actor_ == actor;
+        std::deque<Todo>* from = nullptr;
+        std::size_t at = 0;
+        std::optional<std::int32_t> local;
+        if (!e.queue.empty() && !front_in_flight) {
+            const Todo& q = e.queue.front();
+            if (!q.put_back && q.shot.kind == Kind::shoot && q.shot.key == s.key) {
+                local = e.records.Local(q.shot.key, q.shot.asked);
+                from = local ? &e.queue : nullptr;
+            }
+        }
+        for (std::size_t i = 0; from == nullptr && i < e.parked.size(); ++i) {
+            const Todo& q = e.parked[i];
+            if (q.shot.key == s.key && (s.asked < 0 || q.local < 0 || q.local == s.asked)) {
+                local = e.records.Local(q.shot.key, q.shot.asked);
+                if (local) {
+                    from = &e.parked;
+                    at = i;
                 }
+            }
+        }
+        if (from != nullptr && write) {
+            const Todo& f = (*from)[at];
+            const std::int32_t index = *local;
+            if (write(x1 + addr::kShootKey, &f.shot.key, 4) && write(x1 + addr::kShootIndex, &index, 4) &&
+                write(x1 + addr::kShootTail, f.shot.tail.data(), kShootTailSize)) {
+                s.carry = true;
+                s.owner = f.shot;
+                s.local = index;
+                s.valid = true;
+                from->erase(from->begin() + static_cast<std::ptrdiff_t>(at));
+                *seen = s;
+                return {};
             }
         }
         // A record we shot for the owner already: our AI's shoot of it is answered as the game answered ours.
@@ -232,6 +295,25 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
             return;
         }
         Entry& e = it->second;
+        if (seen.kind == Kind::prepare) {
+            // Our own AI's prepare that carried the owner's: the node holds the answer (given), and the owner's
+            // shoot of that record maps to it.
+            if (!Took(Kind::prepare, x0)) {
+                ++counts_.refused;
+                return;
+            }
+            const auto local = static_cast<std::int32_t>(x0);
+            ++counts_.made;
+            if (++counts_.prepare_carried == 1) {
+                Note(e.member.name + ": shots: our own AI's prepare carried the owner's (key " + Hex(seen.owner.key) +
+                     ", owner seq " + std::to_string(seen.owner.seq) + ", our record " + std::to_string(local) + ")");
+            }
+            const RecordKey record{seen.owner.key, seen.owner.index};
+            e.records.Took(record.first, record.second, local);
+            e.held[record] = Held{local, seen.owner};
+            e.given.insert(local);
+            return;
+        }
         const RecordKey record{seen.owner.key, seen.owner.asked};
         if (Took(Kind::shoot, x0)) {
             ++counts_.made;
@@ -242,10 +324,7 @@ void Table::OnDone(const Seen& seen, std::uint64_t x0, std::uint64_t now_ms) {
         } else {
             ++counts_.refused;
         }
-        if (const auto h = e.held.find(record); h != e.held.end()) {
-            e.given.erase(h->second);
-            e.held.erase(h);
-        }
+        EraseHeld(e, record);
         return;
     }
     if (!on_ || it == entries_.end() || it->second.member.role != Role::owner) {
@@ -313,6 +392,13 @@ void Table::Receive(std::uint64_t actor, const Shots& shots) {
     }
     e.started = true;
     e.planned = plan.delivered;
+    if (plan.open > 0) {
+        if (counts_.open_made == 0) {
+            Note(e.member.name + ": shots: started again with " + std::to_string(plan.open) +
+                 " of the owner's open prepare(s): made, so its shoots of them are made too");
+        }
+        counts_.open_made += plan.open;
+    }
     for (const Shot& s : plan.make) {
         Todo t;
         t.shot = s;
@@ -368,14 +454,15 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     if (t.shot.kind == Kind::prepare) {
                         if (took && t.shot.index >= 0) {
                             e.records.Took(record.first, record.second, static_cast<std::int32_t>(result));
-                            e.held[record] = static_cast<std::int32_t>(result);
+                            e.held[record] = Held{static_cast<std::int32_t>(result), t.shot};
                         }
                     } else {
-                        if (const auto h = e.held.find(record); h != e.held.end()) {
-                            e.given.erase(h->second);
-                            e.held.erase(h);
-                        }
+                        EraseHeld(e, record);
                         if (t.shot.kind == Kind::sleep) {
+                            // Slept: a shoot of it parked for our own AI is over too.
+                            std::erase_if(e.parked, [&t](const Todo& p) {
+                                return p.shot.key == t.shot.key && (t.local < 0 || p.local == t.local);
+                            });
                             e.records.Slept(record.first, record.second);
                         } else if (took) {
                             // Our own AI's shoot of this record, when it comes, is answered as ours was.
@@ -400,6 +487,15 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         return std::nullopt;
     }
     for (auto& [actor, e] : entries_) {
+        // A parked shoot our own AI's Shoot node did not carry in kKeepMs: missed (nothing is guessed).
+        const std::size_t parked_before = e.parked.size();
+        std::erase_if(e.parked, [now_ms](const Todo& p) { return now_ms - p.since_ms > kKeepMs; });
+        if (e.parked.size() != parked_before) {
+            counts_.no_template += parked_before - e.parked.size();
+            if (counts_.no_template <= 8) {
+                Note(e.member.name + ": shots: a parked shoot was not carried by our own AI in time: not made");
+            }
+        }
         if (e.queue.empty()) {
             continue;
         }
@@ -410,8 +506,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         if (!guest.Read(actor + addr::kActorComponents, &components, sizeof components) || components == 0 ||
             !guest.Read(components + addr::kComponentShooter, &shooter, sizeof shooter) || shooter == 0 ||
             !guest.Read(shooter + addr::kShooterOwner, &maker, sizeof maker) || maker != actor) {
-            counts_.dropped += e.queue.size();
+            counts_.dropped += e.queue.size() + e.parked.size();
             e.queue.clear();
+            e.parked.clear();
             e.held.clear();
             e.records.Clear();
             continue;
@@ -438,6 +535,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 }
             }
             if (kind == Kind::sleep) {
+                t.local = *local;
                 c.function = main_base + addr::kSleep;
                 c.x[1] = t.shot.key;
                 c.x[2] = static_cast<std::uint64_t>(static_cast<std::int64_t>(*local));
@@ -452,6 +550,22 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     }
                     if (now_ms - t.since_ms < kWaitMs) {
                         continue;  // our own AI may build that key's block yet
+                    }
+                    const auto hb = e.held.lower_bound({t.shot.key, std::max(t.shot.asked, 0)});
+                    const bool ours_held = hb != e.held.end() && hb->first.first == t.shot.key &&
+                                           (t.shot.asked < 0 || hb->first.second == t.shot.asked);
+                    if (kind == Kind::shoot && ours_held && e.parked.size() < kMaxQueued) {
+                        // A record we hold for the owner (our own AI's node may hold it): its Shoot node carries
+                        // it when it comes; the part's next shots are not held up behind it (twinrova-286).
+                        Todo p = t;
+                        p.since_ms = now_ms;
+                        e.parked.push_back(p);
+                        e.queue.pop_front();
+                        if (++counts_.parked == 1) {
+                            Note(e.member.name + ": shots: the owner's shoot of key " + Hex(p.shot.key) +
+                                 " waits for our own AI's shoot (no shoot block here yet)");
+                        }
+                        continue;
                     }
                     if (++counts_.no_template <= 8) {
                         Note(e.member.name + ": shots: no " + Name(kind) + " block of key " + Hex(t.shot.key) +

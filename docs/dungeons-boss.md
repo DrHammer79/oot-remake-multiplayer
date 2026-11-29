@@ -934,8 +934,9 @@ N shoots carried the owner's, N shoots answered as made`. Tests: boss_shooter_ta
 
 Same cause, same fix (every boss part on the native boss list that shoots through its Shooter): Koume's fire beam,
 Kotake's ice beam, fused Twinrova's fire and ice bullets (both read), Phantom Ganon's light ball (the same three verbs; its node order not read), and any other boss whose
-attack has a Prepare node before its Shoot node. Not covered: a shoot the owner made with "the first prepared one"
-(index -1) does not take its record out of the held list (a later hand-over may put a flying bullet back to sleep).
+attack has a Prepare node before its Shoot node. A shoot or sleep the owner made with "the first prepared one"
+(index -1) takes the key's lowest held record out of the held list (twinrova-286; before, it stayed there and a later
+hand-over could put a flying bullet back to sleep).
 
 **At a hand-over, who holds a record decides (twinrova-222, 0.13.0).** Read from main (build e0f3ccfa): the Prepare
 node's enter (vtable main+0x49d66f0 slot 0, main+0x284fb20) sets its record (node+0x20) to -1 and calls
@@ -955,10 +956,32 @@ none free there. Now (`Table::Restart`):
 - a gap in the owner's list or another owner while we stay a copy: as before (all put back); the owner's next move
   starts our node again (native boss sync), which then asks prepare again.
 Same for every player count: each game judges only its own part's role (2 players, 3+, a late joiner, a reconnect).
-The first shot a new owner makes of a kept record is not made in the other copies (they never saw a prepare of it from
-that owner); its next attack is. Log: `<boss>: shots: N record(s) our own AI holds kept for it, M of our own AI's open
+A new owner's first shot of a kept record: see twinrova-286 below. Log: `<boss>: shots: N record(s) our own AI holds kept for it, M of our own AI's open
 records put back`, and the counts line ends `hand-overs: N held records kept for our own AI, M of our own AI's open
 records put back`. Tests: boss_shooter_table_test (twinrova-222 cases).
+
+**Attacks the other players still did not see (twinrova-286, 0.13.0).** Row 286 had cases with no hand-over at all.
+All four come from the copy having no record of its own for the owner's shoot (`not prepared`) or no params block for
+it (`no template`), read from `Plan` and `Table` (coop_boss_shooter.cpp, coop_boss_shooter_table.cpp):
+- A copy that starts again (its first list from an owner, a new owner, or a gap of more than 8 calls or 3 s) made
+  nothing old. But an owner's prepare that no shoot or sleep has ended yet is a bullet the owner holds awake now (a
+  state, not a moment): its shoot follows, found no record here, and that attack was never shown. Now `Plan` makes the
+  owner's open prepares on a restart (`OpenPrepares`, from the list's newest whole run; a shoot or sleep with index -1
+  ends the key's lowest record, as on a copy's map), and a list that still holds the new owner's first shot is made
+  whole. Moments (shoots, sleeps) of a list that does not cover are still never made late.
+- Made ours with a record our own AI holds (twinrova-222): its prepare is put into our first list (our record, the old
+  owner's place), so the copies (the old owner and a third game) make it and then our shoot of it.
+- An owner's prepare whose params block this game's AI had not built yet waited 1.5 s at the queue's front, then was
+  lost, and every later shot of that part waited behind it. Now a copy's own prepare of that key carries the owner's:
+  the owner's asked record and place are written into the node's own params (as the shoot carry), the game's prepare
+  runs, and the node holds the answer.
+- An owner's shoot with no shoot block, of a record we hold: after 1.5 s it waits off the queue (parked, 3 s more) for
+  our own AI's Shoot node to carry it, and the part's next shots go on.
+Counts line: `... N kept prepares sent; started again with N of the owner's open prepares; N own prepares carried the
+owner's, N shoots waited for our own AI's`. Same for every boss part that shoots through its Shooter (Koume, Kotake,
+fused Twinrova, Phantom Ganon, Volvagia or Ganondorf where on the native boss list), and every player count. Not
+covered: a copy's own AI prepare that ran before the owner's first list came (an older owner, or the first frames
+of a late joiner) stays its own. Tests: boss_shooter_test and boss_shooter_table_test (twinrova-286 cases).
 
 ## A boss part another game killed dies in our game too (rows 257/258, Barinade crash, 0.11.12)
 
