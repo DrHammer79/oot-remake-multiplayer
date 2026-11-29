@@ -2117,3 +2117,33 @@ TEST_CASE("hookshot: map-icons-255-4: the bridge's map change warps run with no 
     const std::string bridge = ReadFile(kRepo / "hookshot" / "src" / "coop_playtest.cpp");
     CHECK(bridge.find("if (!CoopTeleport::MapChange(r.scene, r.entrance)) {") != std::string::npos);
 }
+
+TEST_CASE("hookshot: the native guard (patch 0053, row 11 G1) guards the five Player-component contact loads with the module's copy list") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0053-coop-native-guard.patch");
+    CHECK(NewFile(patch, "host/hos_coop_native_guard.h") ==
+          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_native_guard.h"));
+    const std::string py = NewFile(patch, "nx2/coop_native_guard.py");
+    // The sites (dump/main.plain of e0f3ccfa: the load, its register, the word before it), as the header lists them.
+    for (const char* row : {"(0x2aad4d4, 0xf941ad08, 8, 0xb4000748,", "(0x2a0be38, 0xf941ad08, 8, 0xb4000088,",
+                            "(0x2a2c054, 0xf941ad08, 8, 0xb4000088,", "(0x2ac967c, 0xf941ad08, 8, 0xf9413908,",
+                            "(0x2ae9cfc, 0xf941ad09, 9, 0xf9413908,"}) {
+        CHECK_MESSAGE(py.find(row) != std::string::npos, row);
+    }
+    CHECK(py.find("lifter.unless[MAIN + off] = text(off, rt, query)") != std::string::npos);
+    CHECK(py.find("if MAIN + off in lifter.unless:") != std::string::npos);  // never over another guard
+    CHECK(py.find("if build_id != BUILD_ID:") != std::string::npos);
+    // Each load word is `ldr x<rt>, [x8, #0x358]` (base x8, imm12 0x358 / 8).
+    for (const std::uint32_t rt : {8u, 9u}) {
+        const std::uint32_t word = 0xf9400000u | ((0x358u / 8u) << 10) | (8u << 5) | rt;
+        CHECK(word == (rt == 8 ? 0xf941ad08u : 0xf941ad09u));
+    }
+    const std::string c = NewFile(patch, "host/coop_native_guard.c");
+    CHECK(c.find("if (!hos_coop_world_on()) return NULL;") != std::string::npos);  // a refused module is unloaded
+    CHECK(c.find("\"hos_coop_native_copies\"") != std::string::npos);
+    CHECK(c.find("i < HOS_COOP_NATIVE_GUARD_SLOTS") != std::string::npos);
+    CHECK(patch.find("+int hos_coop_world_on(void) { return find(); }") != std::string::npos);
+    CHECK(patch.find("+    import coop_native_guard") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_native_copies(void) {") != std::string::npos);
+    CHECK(module.find("return CoopNativeGuard::Words();") != std::string::npos);
+}
