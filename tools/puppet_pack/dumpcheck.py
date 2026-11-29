@@ -90,6 +90,7 @@ OPTIONAL = (
     "Pack/Actor/InterestSpotActor.pack.zs",
     "Pack/Actor/Npc_Zora_Ruto_Child_001.pack.zs",
     "AS/Player_Child.root.asb.zs",
+    "Model/Npc_Zora_ZU_Ruto_Child.Npc_Zora_ZU_Ruto_Child.bfres.zs",   # (--puppet-carry: asb_carry.RUTO_SKELETON)
     "Pack/Actor/Enemy_Amos.pack.zs",
 )
 

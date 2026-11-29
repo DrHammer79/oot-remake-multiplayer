@@ -540,6 +540,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     TunicFails(slot.actor_name, "not made twice: the puppet pack has no tunic "
                                                 "colours (an older pack? run make-puppet-pack again)");
                 }
+                if (IsCarryActor(slot.actor_name) && ++carry_timeouts_[slot.actor_name] == kCarryTimeouts) {
+                    CarryFails(slot.actor_name, "P" + std::to_string(slot.number),
+                               "not made " + std::to_string(kCarryTimeouts) + "x");
+                }
                 // Its actor may still be loading: made later, it would be a
                 // second puppet of this player beside the next one. Deleted.
                 if (slot.taken != 0) {
@@ -741,6 +745,9 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             slot.retry_ms = now_ms;  // the plain puppet at once
             break;
         }
+        if (slot.refused == kRefusedFast) {
+            CarryFails(slot.actor_name, who, "refused " + std::to_string(kRefusedFast) + "x");
+        }
         if (slot.refused < kRefusedFast) {
             slot.retry_ms = now_ms + kRefusedRetryMs;
             if (slot.refused == 1) {
@@ -766,6 +773,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         } else {
             slot.taken = result;
             lift_taken_.insert(slot.actor_name);  // made once: a later drop is a load's, not the pack's
+            carry_made_ = carry_made_ || IsCarryActor(slot.actor_name);
             Say(who + ": took actor " + Hex(result) + " from request " + Hex(slot.request));
         }
         break;
@@ -774,6 +782,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         WriteValue(guest, slot.handle, std::uint64_t{0});
         Say(who + ": request " + Hex(slot.request) + " dropped (state 4); trying again in 5 s");
         LiftDropped(slot.actor_name, who);
+        CarryFails(slot.actor_name, who, "dropped (state 4)");
         slot.phase = Phase::idle;
         slot.retry_ms = now_ms + 5000;
         break;
@@ -2915,6 +2924,10 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         if (std::find(failed_lifts_.begin(), failed_lifts_.end(), t.actor) != failed_lifts_.end()) {
             t.actor = NoLiftActor(t.actor);  // its lift pieces are dropped here (Director::LiftDropped)
+        } else if (!carry_off_ && !IsNoLiftActor(t.actor) &&
+                   std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(),
+                                      CarryActor(t.actor))) {
+            t.actor = CarryActor(t.actor);  // row 7: Ruto's carried pose (Director::CarryFails: back to the copy)
         }
         if (r.character != 0 && IsCharacterActor(t.actor)) {
             t.custom = (static_cast<std::uint64_t>(r.character) << 32) | (r.custom & 0xFFFFFFu);
@@ -3072,6 +3085,46 @@ std::vector<std::string> PackNoLiftActors(std::string_view manifest) {
         }
         const std::string_view name = manifest.substr(at + 1, end - at - 1);
         if (IsNoLiftActor(name)) {
+            out.emplace_back(name);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+namespace {
+constexpr std::string_view kCarrySuffix = "_Carry";
+}  // namespace
+
+bool IsCarryActor(std::string_view actor) {
+    if (actor.ends_with(kPvpTail)) {
+        actor.remove_suffix(kPvpTail.size());
+    }
+    return actor.size() > kCarrySuffix.size() && actor.ends_with(kCarrySuffix);
+}
+
+std::string CarryActor(std::string_view actor) {
+    if (IsCarryActor(actor)) {
+        return std::string(actor);
+    }
+    if (actor.size() > kPvpTail.size() && actor.ends_with(kPvpTail)) {
+        return std::string(actor.substr(0, actor.size() - kPvpTail.size())) + std::string(kCarrySuffix) +
+               std::string(kPvpTail);
+    }
+    return std::string(actor) + std::string(kCarrySuffix);
+}
+
+std::vector<std::string> PackCarryActors(std::string_view manifest) {
+    std::vector<std::string> out;
+    constexpr std::string_view kHead = "\"CoopPuppet_";
+    for (std::size_t at = manifest.find(kHead); at != std::string_view::npos; at = manifest.find(kHead, at + 1)) {
+        const std::size_t end = manifest.find('"', at + 1);
+        if (end == std::string_view::npos) {
+            break;
+        }
+        const std::string_view name = manifest.substr(at + 1, end - at - 1);
+        if (IsCarryActor(name)) {
             out.emplace_back(name);
         }
     }
@@ -3299,9 +3352,11 @@ bool IsCharacterActor(std::string_view actor) {
         if (rest.size() > 4 && rest.substr(rest.size() - 4) == "_Pvp") {
             rest.remove_suffix(4);
         }
-        // (its no-lift twin, NoLiftActor, too)
+        // (its no-lift twin, NoLiftActor, and its carry twin, CarryActor, too)
         if (rest.size() > kNoLiftSuffix.size() && rest.ends_with(kNoLiftSuffix)) {
             rest.remove_suffix(kNoLiftSuffix.size());
+        } else if (rest.size() > kCarrySuffix.size() && rest.ends_with(kCarrySuffix)) {
+            rest.remove_suffix(kCarrySuffix.size());
         }
         return rest.size() == 5 && rest[0] == '_' && rest[1] == 'C' && rest[2] >= '0' && rest[2] <= '9' &&
                rest[3] >= '0' && rest[3] <= '9' && rest[4] >= '0' && rest[4] <= '9';
@@ -3318,7 +3373,7 @@ std::vector<std::string> PackCharacterActors(std::string_view manifest) {
             break;
         }
         const std::string_view name = manifest.substr(at + 1, end - at - 1);
-        if (IsCharacterActor(name) && !IsNoLiftActor(name)) {  // (a twin is the same character's stand-in)
+        if (IsCharacterActor(name) && !IsNoLiftActor(name) && !IsCarryActor(name)) {  // (a twin: the same character's)
             out.emplace_back(name);
         }
     }
@@ -3493,6 +3548,18 @@ void Director::LiftDropped(const std::string& actor, const std::string& who) {
         Say(who + ": young puppet: lift pieces dropped " + std::to_string(kLiftDropsFallback) + "x -> no-lift twin (" +
             actor + " -> " + NoLiftActor(actor) + "; lifting this player is off for the session)");
     }
+}
+
+// Row 7 (puppet-carry-0121). 0.12.1 rc1 put Ruto's carried pose on every young copy and the game dropped each one's
+// create: its retargeted clips had no skeleton (now in the pack, asb_carry.RUTO_SKELETON). The pose is on twins of
+// their own now, and should the game still not make one (before any was made), every player is shown on the plain
+// copy for the rest of the session: nobody goes missing for it, and a carried Link plays Link's own Eaten.
+void Director::CarryFails(const std::string& actor, const std::string& who, const std::string& why) {
+    if (!IsCarryActor(actor) || carry_made_ || carry_off_.exchange(true)) {
+        return;
+    }
+    Say(who + ": young puppet: carry twin " + actor + " " + why + " -> the plain copies (a carried player plays " +
+        "Link's own Eaten) for the session");
 }
 
 void Director::TunicFails(const std::string& actor, const std::string& why) {
@@ -3702,6 +3769,7 @@ void Configure(PlannerSettings settings, bool verbose, Director::Log log) {
         g_director->SetPerceived(settings.perceived && !settings.quiet_everywhere);
         g_director->SetBodyActors(settings.body_actors);
         g_director->SetNoLiftActors(settings.no_lift_actors);
+        g_director->SetCarryActors(settings.carry_actors);
         // docs/puppet.md, "Colour". LICHII_COOP_PUPPET_TINT: 0 to 1, or off.
         // The model tint darkens the whole Link (reports puppet-colors-2): off
         // unless asked for; the colour is the tunic (PlannerSettings::tunics).
@@ -3875,6 +3943,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             .count());
     g_planner->SetFailedTunics(g_director->FailedTunics());
     g_planner->SetFailedLifts(g_director->FailedLifts());
+    g_planner->SetCarryOff(g_director->CarryOff());
     auto input = g_planner->Plan(main_base, scene, position, local_event, remotes, now_ms, own_gear, own_drawn, own_color);
     if (main_base != 0) CoopLocalGame::AddTargets(input);   // local co-op's players (coop_local_game.h)
     input.made_ms = now_ms;

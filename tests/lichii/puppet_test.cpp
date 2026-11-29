@@ -638,6 +638,107 @@ TEST_CASE("puppet: the planner shows a player whose lifting copy failed on its n
     CHECK(in.targets[0].actor == "CoopPuppet_Child_Red_NoLift");
 }
 
+TEST_CASE("puppet: a carry twin the game drops turns the carried pose off for the session (row 7)") {
+    Game g;
+    Director d;
+    d.SetCarryActors({"CoopPuppet_Child_Red_Carry"});
+    d.SetNoLiftActors({"CoopPuppet_Child_Red_NoLift"});
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red_Carry")}));
+    CHECK_FALSE(d.CarryOff());
+    DropCreate(d, g, Frame(d, g, 0), 100);
+    CHECK(d.CarryOff());                 // the first drop: no carry twin was ever made
+    CHECK(d.FailedLifts().empty());      // ... and it never counts as the lifting copy's drop
+    // A plain copy's drops do not touch the carry switch.
+    Game g2;
+    Director d2;
+    d2.SetCarryActors({"CoopPuppet_Child_Red_Carry"});
+    d2.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}));
+    DropCreate(d2, g2, Frame(d2, g2, 0), 100);
+    CHECK_FALSE(d2.CarryOff());
+}
+
+TEST_CASE("puppet: a carry twin made once never turns the pose off (a later drop is a load's)") {
+    Game g;
+    Director d;
+    d.SetCarryActors({"CoopPuppet_Child_Carry"});
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Carry")}));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    g.guest.Set(kActor, kVtable + 0x100);  // gone (a load) ...
+    calls = Frame(d, g, 20);
+    DropCreate(d, g, calls, 120);         // ... and dropped while it loads
+    CHECK_FALSE(d.CarryOff());
+}
+
+TEST_CASE("puppet: a carry twin the game keeps refusing turns the pose off") {
+    Game g;
+    Director d;
+    d.SetCarryActors({"CoopPuppet_Child_Carry"});
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Carry")}));
+    g.create_result = 0;
+    std::uint64_t t = 0;
+    for (; t < 4000 && !d.CarryOff(); t += 250) Frame(d, g, t);
+    CHECK(d.CarryOff());
+}
+
+TEST_CASE("puppet: the carry twin's name, and the pack's carry twins") {
+    CHECK(CoopPuppet::CarryActor("CoopPuppet_Child") == "CoopPuppet_Child_Carry");
+    CHECK(CoopPuppet::CarryActor("CoopPuppet_ChildQuiet_Red") == "CoopPuppet_ChildQuiet_Red_Carry");
+    CHECK(CoopPuppet::CarryActor("CoopPuppet_Child_Pvp") == "CoopPuppet_Child_Carry_Pvp");  // build.py's order
+    CHECK(CoopPuppet::CarryActor("CoopPuppet_Child_Carry") == "CoopPuppet_Child_Carry");
+    CHECK(CoopPvpNative::PvpActor(CoopPuppet::CarryActor("CoopPuppet_Child_Red")) ==
+          CoopPuppet::CarryActor(CoopPvpNative::PvpActor("CoopPuppet_Child_Red")));
+    CHECK(CoopPvpNative::IsPvpActor(CoopPuppet::CarryActor("CoopPuppet_Child_Pvp")));
+    CHECK(CoopPuppet::IsCarryActor("CoopPuppet_Child_Carry_Pvp"));
+    CHECK_FALSE(CoopPuppet::IsCarryActor("CoopPuppet_Child_Red"));
+    CHECK_FALSE(CoopPuppet::IsCarryActor("CoopPuppet_Child_NoLift"));
+    CHECK_FALSE(CoopPuppet::IsNoLiftActor("CoopPuppet_Child_Carry"));
+    CHECK_FALSE(CoopPuppet::IsCarryActor("_Carry"));
+    CHECK(CoopPuppet::IsCharacterActor("CoopPuppet_Child_C007_Carry"));
+    CHECK(CoopPuppet::IsCharacterActor("CoopPuppet_Child_C007_Carry_Pvp"));
+    const std::string manifest =
+        R"({"actors": [{"actor": "CoopPuppet_Child_Red", "liftable": {}}, {"actor": "CoopPuppet_Child_Red_Carry",)"
+        R"( "carry_of": "CoopPuppet_Child_Red"}, {"actor": "CoopPuppet_Child_C007"},)"
+        R"( {"actor": "CoopPuppet_Child_C007_Carry", "carry_of": "CoopPuppet_Child_C007"}, {"actor": "CoopPuppet_Adult"}]})";
+    CHECK(CoopPuppet::PackCarryActors(manifest) ==
+          std::vector<std::string>{"CoopPuppet_Child_C007_Carry", "CoopPuppet_Child_Red_Carry"});
+    CHECK(CoopPuppet::PackCharacterActors(manifest) == std::vector<std::string>{"CoopPuppet_Child_C007"});
+    CHECK(CoopPuppet::PackNoLiftActors(manifest).empty());
+    CHECK(CoopPuppet::PackCarryActors(R"({"actors": [{"actor": "CoopPuppet_Child"}]})").empty());
+}
+
+TEST_CASE("puppet: the planner shows a young player on the carry twin, the copy once carry is off") {
+    CoopPuppet::PlannerSettings s;
+    s.carry_actors = {"CoopPuppet_Child_Red_Carry"};
+    CoopPuppet::Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].color = 0xFF3030u;
+    auto in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, 1000);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].actor == "CoopPuppet_Child_Red_Carry");
+    p.SetCarryOff(true);
+    in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, 1100);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].actor == "CoopPuppet_Child_Red");
+    // A failed lift wins: the no-lift twin, never a carry twin.
+    p.SetCarryOff(false);
+    p.SetFailedLifts({"CoopPuppet_Child_Red"});
+    in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, 1200);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].actor == "CoopPuppet_Child_Red_NoLift");
+    // An adult player: no carry twin in the pack, the plain copy.
+    remotes[0].adult = true;
+    in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, 1300);
+    REQUIRE(in.targets.size() == 1);
+    CHECK_FALSE(CoopPuppet::IsCarryActor(in.targets[0].actor));
+}
+
 TEST_CASE("puppet: an engine-deleted actor is noticed and created again") {
     Game g;
     Director d;
