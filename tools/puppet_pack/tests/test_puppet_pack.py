@@ -2559,6 +2559,36 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(build.read(os.path.join(self.dir, "mod_pvp_off", "romfs", a["pack"])),
                              build.read(os.path.join(self.dir, "mod_pvp", "romfs", a["pack"])), a["actor"])
 
+    def test_build_liftable_without_carry_by_default(self):
+        # lift-create-0121: 0.12.1 rc1's young copies were never made (state 4) with the carried pose on. By default
+        # (no --puppet-carry) a young copy is liftable (Ruto's LiftableRef, its Lift prompt) but keeps Link's own AS
+        # root and AnimationParam: no carry AS file, no retargeted Ruto animations, in no pack.
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
+        zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
+        self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
+        out = os.path.join(self.dir, "mod_lift_nocarry")
+        m = build.build(self.romfs, out, log=lambda *_: None, look_slots=0, body=True, liftable=True)
+        self.assertFalse(os.path.exists(os.path.join(out, "romfs", asb_carry.CARRY_AS + ".zs")))
+        young = [a for a in m["actors"] if a["from"] == "Player_Child" and not a["skin"]]
+        self.assertTrue(young)
+        dicts = build.zs.Dicts.from_romfs(self.romfs)
+        for a in young:
+            self.assertNotIn("carry", a["liftable"], a["actor"])
+            pack = sarc.read(dicts.decompress(build.read(os.path.join(out, "romfs", a["pack"]))))
+            comps = byml.loads(pack[build.actor_param_path(a["actor"])])["Components"]
+            self.assertEqual(comps["LiftableRef"], "?" + a["liftable"]["param"], a["actor"])
+            self.assertNotEqual(comps["ASRef"], "?" + asb_carry.CARRY_AS, a["actor"])
+            self.assertNotIn(asb_carry.carry_animation_path(a["actor"]), pack, a["actor"])
+            for name, data in pack.items():
+                if "AnimationParam/" in name:
+                    res = byml.loads(data).get("AnimationResources", [])
+                    self.assertFalse([r for r in res if r.get("ModelProjectName") == asb_carry.RUTO_ANIMATION], name)
+
     def test_build_liftable_and_pvp_together(self):
         # --puppet-liftable and --puppet-pvp in one pack: every young puppet and its _Pvp twin are liftable with the
         # carried pose; the adult ones never; every _Pvp twin has its PvP files.
@@ -2572,7 +2602,7 @@ class FullBuildTest(unittest.TestCase):
         zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
         self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
         m = build.build(self.romfs, os.path.join(self.dir, "mod_lift_pvp"), log=lambda *_: None, look_slots=0,
-                        liftable=True, pvp=True)
+                        liftable=True, pvp=True, carry=True)
         self.assertTrue(m["pvp"])
         twins = [a for a in m["actors"] if a["actor"].endswith(build.PVP_SUFFIX)]
         self.assertTrue([a for a in twins if a["from"] == "Player_Child"])

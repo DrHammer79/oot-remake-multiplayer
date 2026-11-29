@@ -287,18 +287,15 @@ Off unless the host turns it on. With PvP on, your sword, arrows, seeds and bomb
 - **Your own game decides whether you are hurt.** A hit that reached you on the other player's screen is checked by your game: nothing while you or the attacker are in a cutscene, a talk, a menu, paused or loading, nothing from a player in another area, and at most one hit every 0.8 s (Link blinks after a hit). So a player who lags cannot hurt you when you got away on your screen.
 - **How much:** a sword hit takes half a heart, a seed or the boomerang a quarter, an arrow (fire and ice too) a heart, a light arrow or a bomb two hearts; a Deku nut stuns nobody and hurts nobody. The chat says who hit whom ("Saria hit you (-1/2 heart)", "you defeated Mido").
 - **Not yet:** the sword is read where the area has the game's grass (outdoor areas); a sword swing indoors is not seen yet. A shot hits only when it ended (hit something or went off) beside the other player. Shown in the debug log as lines with `coop: pvp:`.
-## Lifting a young player (row 317: not in the kit yet)
-
-**Off for now.** In the 0.12.1 test build the lifting pieces in the puppet pack stopped the game from showing other
-players' young Link at all, so the kit makes the pack without them again (and remakes a pack made with them). What
-follows is how it will work once it is back.
+## Lifting a young player (0.12.1, row 317)
 
 Any Link can pick up another player's **young** Link the way Link lifts Ruto: walk up to him and press **A** when
-the game shows **Lift**. You carry him in Ruto's pose and can walk, set him down or throw him; on his screen his Link
+the game shows **Lift**. You carry him as you carry Ruto and can walk, set him down or throw him; on his screen his Link
 rises into your hands and follows you. He breaks free by mashing the stick and buttons, as from an enemy's grab. An
 adult Link is never lifted. **A downed teammate can be carried too** (to safety, or to the others): press A beside
 him to lift him, B to revive him (no revive while you carry him, and a downed player does not struggle free); set
-down, he crawls again where he lands. It needs a pack made with `--puppet-body --puppet-liftable`, which the kit does not make now. To turn it off on your PC, add `LICHII_COOP_LIFT_PLAYER=0` to the game's start
+down, he crawls again where he lands. Nothing to set up: the kit's puppet pack makes the young copies liftable (with their own body), and the game has it
+on. (While carried, his Link plays its own held pose, not Ruto's.) To turn it off on your PC, add `LICHII_COOP_LIFT_PLAYER=0` to the game's start
 environment. Solo and co-op idle: there are no copies, so nothing of it runs.
 
 ## Down but not out
