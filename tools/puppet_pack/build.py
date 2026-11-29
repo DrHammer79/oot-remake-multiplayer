@@ -1914,12 +1914,36 @@ def write_tunics(romfs, out_romfs, dicts, table, colors, log=print, self_dir=Non
     return out
 
 
+def twin_fmdb(project, model_file):
+    """The FmdbName of `Model/<project>.<fmdb>.bfres.zs`."""
+    return model_file[len(project) + 1:-len(".bfres.zs")]
+
+
+def in_project_models(dicts, romfs, members, item, project, models, tag, say):
+    """Row 320: the model files a twin of `item` copies into its own project (look_items.own_fmdbs), or [] when it
+    gets no twins: its AnimationParam names no resources, or a model is missing or cannot take a copy's name (said)."""
+    try:
+        if not look_items.keeps_project(members, item):
+            return []
+        fmdbs = look_items.own_fmdbs(members, item)
+        out = [m for m in models if twin_fmdb(project, m) in fmdbs]
+        if len(out) != len(fmdbs):
+            raise look_items.TunicError(f"not every model ({', '.join(fmdbs)}) in Model/{project}.*")
+        for m in out:
+            look_items.model_in_project(dicts.decompress(read(os.path.join(romfs, "Model", m))), project,
+                                        twin_fmdb(project, m), tag)
+        return out
+    except (look_items.TunicError, ValueError, KeyError) as e:
+        say(e)
+        return []
+
+
 def write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, slots, log=print):
     """The puppets' own copies of the coloured items (puppet_pack.look_items): per slot, each
     item's actor, its models naming the slot's textures, and those textures. Returns (the
     manifest's look_items, new ActorInfo rows, new GameActorInfo rows); an item this romfs lacks
     is left out and said."""
-    made, new_ai, new_gai, files = [], [], [], []
+    made, new_ai, new_gai, files, twins = [], [], [], [], []
     textures = {}  # gear name -> (Tex/ path, raw), read once
     for item in look_items.ITEMS:
         src = os.path.join(romfs, "Pack", "Actor", f"{item}.pack.zs")
@@ -1930,68 +1954,62 @@ def write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, slots, l
             members = sarc.read(dicts.decompress(read(src)))
             _, project, _ = look_items.model_info(members, item)
             info_chain = look_items.model_info_chain(members, item)
-            # (row 320: an item whose clips the game plays keeps its model project; its copies get models of their own in it)
-            in_project = look_items.keeps_project(members, item)
-            fmdbs = look_items.own_fmdbs(members, item) if in_project else []
-            for fm in fmdbs:
-                look_items.copy_fmdb(fm, look_items.look_tag(1))   # (a name it cannot copy: said, left out)
         except (look_items.TunicError, ValueError, KeyError) as e:
             log(f"look items: {item} left out ({e})")
             continue
         models = sorted(f for f in os.listdir(os.path.join(romfs, "Model"))
                         if f.startswith(project + ".") and f.endswith(".bfres.zs"))
-        if in_project:
-            models = [m for m in models if m[len(project) + 1:-len(".bfres.zs")] in fmdbs]
-            if len(models) != len(fmdbs):
-                log(f"look items: not every model of {item} ({', '.join(fmdbs)}) in Model/{project}.*, left out")
-                continue
-            try:   # (every model it copies takes the copy's name, or the item is left out, never half made)
-                for m in models:
-                    look_items.model_in_project(dicts.decompress(read(os.path.join(os.path.join(romfs, "Model"), m))), project,
-                                                m[len(project) + 1:-len(".bfres.zs")], look_items.look_tag(1))
-            except (look_items.TunicError, ValueError) as e:
-                log(f"look items: {item} left out ({e})")
-                continue
         if not models:
             log(f"look items: no Model/{project}.* in this romfs, {item} left out")
             continue
+        # Row 320: an item whose clips the game plays also gets twins in its own model project (look_items.twin_name);
+        # a twin it cannot make is said, and its 0.12.0 copies are made all the same.
+        twin_models = in_project_models(dicts, romfs, members, item, project, models, look_items.look_tag(1),
+                                        lambda e: log(f"look items: {item}: no twins ({e}), its copies as before"))
         # (each slot's two copies, then one more, the neutral copy (row 198): the game's colours, marked, never
         # painted, worn by a puppet with no slot of its own, so it never wears the game's item your colour is drawn on)
         for slot in range(1, slots * look_items.COPIES_PER_SLOT + 2):
-            actor = look_items.actor_name(item, slot)
-            tag = look_items.look_tag(slot) if in_project else None
-            pack, ap, info = look_items.copy_pack_as(members, item, actor, tag=tag)
-            dst = f"Pack/Actor/{actor}.pack.zs"
-            write(os.path.join(out_romfs, dst), dicts.compress(pack, PACK_DICT))
-            table.add_new(strip_zs(dst), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
-            ap_size = table.get(look_items.actor_param_path(item)) or 0
-            table.add_new(look_items.actor_param_path(actor), max(ap_size, len(ap) + PACK_SIZE_MARGIN))
-            table.add_new(look_items.model_info_path(actor), chain_entry(table, info_chain, info))
-            # Row 184: the copy's own AnimationParam (retargeted clips), with room for each IsRetarget it adds
-            # (row 198: sized as the item's, the game refused to make the shield copies).
-            anim = look_items.copy_animation_param(members, item, actor)
-            if anim is not None:
-                anim_size = table.get(look_items.item_animation_param(members, item)[0]) or 0
-                table.add_new(anim[0], look_items.copy_animation_param_entry(members, item, anim_size, anim[1],
-                                                                             PACK_SIZE_MARGIN))
-            new_ai.append(look_items.info_row_as(ai_rows[item], actor, fmdb=look_items.copy_fmdb(fmdbs[0], tag))
-                          if in_project else look_items.info_row(ai_rows[item], item, slot))
-            new_gai.append(dict(gai_rows.get(item, {}), __RowId=actor))
-            paths = [dst]
+            plain = look_items.actor_name(item, slot)
+            kinds = [(plain, None, models)]
+            if twin_models:
+                kinds.append((look_items.twin_name(plain), look_items.look_tag(slot), twin_models))
             named = set()
-            for m in models:
-                m_rel = f"Model/{m}"
-                m_raw = read(os.path.join(romfs, "Model", m))
-                data, names = look_items.model_for(dicts.decompress(m_raw), slot)
-                named.update(names)
-                m_dst = f"Model/{actor}{m[len(project):]}"
-                if in_project:
-                    fm = m[len(project) + 1:-len(".bfres.zs")]
-                    data = look_items.model_in_project(data, project, fm, tag)
-                    m_dst = f"Model/{project}.{look_items.copy_fmdb(fm, tag)}.bfres.zs"
-                write(os.path.join(out_romfs, m_dst), recompress(dicts, m_raw, data, level=3))
-                table.add_new(strip_zs(m_dst), table.get(strip_zs(m_rel)) or len(data) + PACK_SIZE_MARGIN)
-                paths.append(m_dst)
+            paths = []
+            for actor, tag, copy_models in kinds:
+                pack, ap, info = look_items.copy_pack_as(members, item, actor, tag=tag)
+                dst = f"Pack/Actor/{actor}.pack.zs"
+                write(os.path.join(out_romfs, dst), dicts.compress(pack, PACK_DICT))
+                table.add_new(strip_zs(dst), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
+                ap_size = table.get(look_items.actor_param_path(item)) or 0
+                table.add_new(look_items.actor_param_path(actor), max(ap_size, len(ap) + PACK_SIZE_MARGIN))
+                table.add_new(look_items.model_info_path(actor), chain_entry(table, info_chain, info))
+                # Row 184: the copy's own AnimationParam (retargeted clips), with room for each IsRetarget it adds
+                # (row 198: sized as the item's, the game refused to make the shield copies).
+                anim = look_items.copy_animation_param(members, item, actor) if tag is None else None
+                if anim is not None:
+                    anim_size = table.get(look_items.item_animation_param(members, item)[0]) or 0
+                    table.add_new(anim[0], look_items.copy_animation_param_entry(members, item, anim_size, anim[1],
+                                                                                 PACK_SIZE_MARGIN))
+                if tag is None:
+                    new_ai.append(look_items.info_row(ai_rows[item], item, slot))
+                else:
+                    new_ai.append(look_items.info_row_as(ai_rows[item], actor,
+                                                         fmdb=look_items.copy_fmdb(twin_fmdb(project, copy_models[0]), tag)))
+                new_gai.append(dict(gai_rows.get(item, {}), __RowId=actor))
+                paths.append(dst)
+                for m in copy_models:
+                    m_rel = f"Model/{m}"
+                    m_raw = read(os.path.join(romfs, "Model", m))
+                    data, names = look_items.model_for(dicts.decompress(m_raw), slot)
+                    named.update(names)
+                    m_dst = f"Model/{actor}{m[len(project):]}"
+                    if tag is not None:
+                        fm = twin_fmdb(project, m)
+                        data = look_items.model_in_project(data, project, fm, tag)
+                        m_dst = f"Model/{project}.{look_items.copy_fmdb(fm, tag)}.bfres.zs"
+                    write(os.path.join(out_romfs, m_dst), recompress(dicts, m_raw, data, level=3))
+                    table.add_new(strip_zs(m_dst), table.get(strip_zs(m_rel)) or len(data) + PACK_SIZE_MARGIN)
+                    paths.append(m_dst)
             for g in sorted(named):
                 if g not in textures:
                     t_rel = f"Tex/{g}.bntx.zs"
@@ -2006,13 +2024,15 @@ def write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, slots, l
                 table.add_new(strip_zs(t_dst), table.get(strip_zs(t_rel)) or len(data) + PACK_SIZE_MARGIN)
                 paths.append(t_dst)
             files += paths
+        if twin_models:
+            twins.append(item)
         made.append(item)
     if made:
         log(f"look items: {len(made)} items x {slots} slots x {look_items.COPIES_PER_SLOT} copies ({len(files)} files): "
             "puppets in their own gear colours")
     copies = slots * look_items.COPIES_PER_SLOT
-    return ({"slots": slots, "copies": copies, "neutral": copies + 1, "actors": made, "files": files} if made else None,
-            new_ai, new_gai)
+    return ({"slots": slots, "copies": copies, "neutral": copies + 1, "actors": made, "twins": twins, "files": files}
+            if made else None, new_ai, new_gai)
 
 
 def write_blade_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, copies, log=print):
@@ -2020,7 +2040,7 @@ def write_blade_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, copies,
     sets its model's values from its wearer, read from the romfs (look_items.is_wearer_item), once
     per player number; its models once per model project and number, the game's bytes unchanged.
     Returns (the manifest's blade_items, new ActorInfo rows, new GameActorInfo rows)."""
-    made, new_ai, new_gai, files = [], [], [], []
+    made, new_ai, new_gai, files, twins = [], [], [], [], []
     pdir = os.path.join(romfs, "Pack", "Actor")
     mdir = os.path.join(romfs, "Model")
     model_files = sorted(f for f in os.listdir(mdir) if f.endswith(".bfres.zs")) if os.path.isdir(mdir) else []
@@ -2035,11 +2055,6 @@ def write_blade_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, copies,
                 continue
             _, project, _ = look_items.model_info(members, item)
             info_chain = look_items.model_info_chain(members, item)
-            # (row 320: an item whose clips the game plays keeps its model project, as in write_look_items)
-            in_project = look_items.keeps_project(members, item)
-            fmdbs = look_items.own_fmdbs(members, item) if in_project else []
-            for fm in fmdbs:
-                look_items.copy_fmdb(fm, look_items.blade_tag(1))
         except (look_items.TunicError, ValueError, KeyError) as e:
             log(f"wearer copies: {item} left out ({e})")
             continue
@@ -2047,76 +2062,80 @@ def write_blade_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, copies,
             log(f"wearer copies: {item} has no ActorInfo row, left out")
             continue
         models = [m for m in model_files if m.startswith(project + ".")]
-        if in_project:
-            models = [m for m in models if m[len(project) + 1:-len(".bfres.zs")] in fmdbs]
-            if len(models) != len(fmdbs):
-                log(f"wearer copies: not every model of {item} ({', '.join(fmdbs)}) in Model/{project}.*, left out")
-                continue
-            try:   # (every model it copies takes the copy's name, or the item is left out, never half made)
-                for m in models:
-                    look_items.model_in_project(dicts.decompress(read(os.path.join(mdir, m))), project,
-                                                m[len(project) + 1:-len(".bfres.zs")], look_items.blade_tag(1))
-            except (look_items.TunicError, ValueError) as e:
-                log(f"wearer copies: {item} left out ({e})")
-                continue
         if not models:
             log(f"wearer copies: no Model/{project}.* in this romfs, {item} left out")
             continue
+        # Row 320: twins in the item's own model project, as in write_look_items.
+        twin_models = in_project_models(dicts, romfs, members, item, project, models,
+                                        look_items.blade_tag(1),
+                                        lambda e: log(f"wearer copies: {item}: no twins ({e}), its copies as before"))
         for n in range(1, copies + 1):
-            actor = look_items.blade_name(item, n)
+            plain_actor = look_items.blade_name(item, n)
             copy_project = look_items.blade_name(project, n)
-            tag = look_items.blade_tag(n) if in_project else None
-            pack, ap, info = look_items.copy_pack_as(members, item, actor, copy_project, tag=tag)
-            dst = f"Pack/Actor/{actor}.pack.zs"
-            write(os.path.join(out_romfs, dst), dicts.compress(pack, PACK_DICT))
-            table.add_new(strip_zs(dst), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
-            ap_size = table.get(look_items.actor_param_path(item)) or 0
-            table.add_new(look_items.actor_param_path(actor), max(ap_size, len(ap) + PACK_SIZE_MARGIN))
-            table.add_new(look_items.model_info_path(actor), chain_entry(table, info_chain, info))
-            # Row 184: the copy's own AnimationParam (retargeted clips), with room for each IsRetarget it adds
-            # (row 198: sized as the item's, the game refused to make the shield copies).
-            anim = look_items.copy_animation_param(members, item, actor)
-            if anim is not None:
-                anim_size = table.get(look_items.item_animation_param(members, item)[0]) or 0
-                table.add_new(anim[0], look_items.copy_animation_param_entry(members, item, anim_size, anim[1],
-                                                                             PACK_SIZE_MARGIN))
-            new_ai.append(look_items.info_row_as(ai_rows[item], actor, fmdb=look_items.copy_fmdb(fmdbs[0], tag))
-                          if in_project else look_items.info_row_as(ai_rows[item], actor, copy_project))
-            new_gai.append(dict(gai_rows.get(item, {}), __RowId=actor))
-            files.append(dst)
-            if (project, n, tuple(fmdbs)) in projects_done:
-                continue   # (the Giant's Knife on the Biggoron's, a bottle on Item_Bottle's: its models are there already)
-            projects_done.add((project, n, tuple(fmdbs)))
-            named = set()
-            for m in models:
-                raw = read(os.path.join(mdir, m))
-                m_dst = f"Model/{copy_project}{m[len(project):]}"
-                # (row 198: its own gear textures, marked, never the game's that your Link's colour is drawn over)
-                data, names = look_items.blade_model_for(dicts.decompress(raw), n)
-                if in_project:
-                    fm = m[len(project) + 1:-len(".bfres.zs")]
-                    data = look_items.model_in_project(data, project, fm, tag)
-                    m_dst = f"Model/{project}.{look_items.copy_fmdb(fm, tag)}.bfres.zs"
-                named.update(names)
-                write(os.path.join(out_romfs, m_dst), recompress(dicts, raw, data, level=3) if names or in_project else raw)
-                table.add_new(strip_zs(m_dst), table.get(strip_zs(f"Model/{m}")) or len(data))
-                files.append(m_dst)
-            for g in sorted(named):
-                t_rel = f"Tex/{g}.bntx.zs"
-                t_path = os.path.join(romfs, t_rel)
-                if not os.path.isfile(t_path):
-                    continue
-                t_raw = read(t_path)
-                t_data = look_items.blade_texture_for(dicts.decompress(t_raw), g, n)
-                t_dst = f"Tex/{look_items.blade_tex_name(g, n)}.bntx.zs"
-                write(os.path.join(out_romfs, t_dst), recompress(dicts, t_raw, t_data))
-                table.add_new(strip_zs(t_dst), table.get(strip_zs(t_rel)) or len(t_data) + PACK_SIZE_MARGIN)
-                files.append(t_dst)
+            kinds = [(plain_actor, None, models)]
+            if twin_models:
+                kinds.append((look_items.twin_name(plain_actor), look_items.blade_tag(n), twin_models))
+            for actor, tag, copy_models in kinds:
+                pack, ap, info = look_items.copy_pack_as(members, item, actor, copy_project, tag=tag)
+                dst = f"Pack/Actor/{actor}.pack.zs"
+                write(os.path.join(out_romfs, dst), dicts.compress(pack, PACK_DICT))
+                table.add_new(strip_zs(dst), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
+                ap_size = table.get(look_items.actor_param_path(item)) or 0
+                table.add_new(look_items.actor_param_path(actor), max(ap_size, len(ap) + PACK_SIZE_MARGIN))
+                table.add_new(look_items.model_info_path(actor), chain_entry(table, info_chain, info))
+                # Row 184: the copy's own AnimationParam (retargeted clips), with room for each IsRetarget it adds
+                # (row 198: sized as the item's, the game refused to make the shield copies).
+                anim = look_items.copy_animation_param(members, item, actor) if tag is None else None
+                if anim is not None:
+                    anim_size = table.get(look_items.item_animation_param(members, item)[0]) or 0
+                    table.add_new(anim[0], look_items.copy_animation_param_entry(members, item, anim_size, anim[1],
+                                                                                 PACK_SIZE_MARGIN))
+                if tag is None:
+                    new_ai.append(look_items.info_row_as(ai_rows[item], actor, copy_project))
+                else:
+                    new_ai.append(look_items.info_row_as(ai_rows[item], actor,
+                                                         fmdb=look_items.copy_fmdb(twin_fmdb(project, copy_models[0]), tag)))
+                new_gai.append(dict(gai_rows.get(item, {}), __RowId=actor))
+                files.append(dst)
+                key = (project, n) if tag is None else (project, n, tuple(copy_models))
+                if key in projects_done:
+                    continue   # (the Giant's Knife on the Biggoron's, a bottle on Item_Bottle's: its models are there already)
+                projects_done.add(key)
+                named = set()
+                for m in copy_models:
+                    raw = read(os.path.join(mdir, m))
+                    m_dst = f"Model/{copy_project}{m[len(project):]}"
+                    # (row 198: its own gear textures, marked, never the game's that your Link's colour is drawn over)
+                    data, names = look_items.blade_model_for(dicts.decompress(raw), n)
+                    if tag is not None:
+                        fm = twin_fmdb(project, m)
+                        data = look_items.model_in_project(data, project, fm, tag)
+                        m_dst = f"Model/{project}.{look_items.copy_fmdb(fm, tag)}.bfres.zs"
+                    named.update(names)
+                    write(os.path.join(out_romfs, m_dst),
+                          recompress(dicts, raw, data, level=3) if names or tag is not None else raw)
+                    table.add_new(strip_zs(m_dst), table.get(strip_zs(f"Model/{m}")) or len(data))
+                    files.append(m_dst)
+                for g in sorted(named):
+                    t_dst = f"Tex/{look_items.blade_tex_name(g, n)}.bntx.zs"
+                    if t_dst in files:
+                        continue   # (the plain copy's and its twin's: one texture)
+                    t_rel = f"Tex/{g}.bntx.zs"
+                    t_path = os.path.join(romfs, t_rel)
+                    if not os.path.isfile(t_path):
+                        continue
+                    t_raw = read(t_path)
+                    t_data = look_items.blade_texture_for(dicts.decompress(t_raw), g, n)
+                    write(os.path.join(out_romfs, t_dst), recompress(dicts, t_raw, t_data))
+                    table.add_new(strip_zs(t_dst), table.get(strip_zs(t_rel)) or len(t_data) + PACK_SIZE_MARGIN)
+                    files.append(t_dst)
+        if twin_models:
+            twins.append(item)
         made.append(item)
     if made:
         log(f"wearer copies: {len(made)} items ({', '.join(made)}) x {copies} player numbers, "
-            f"{len({p for p, _, _ in projects_done})} model projects ({len(files)} files): every puppet's own")
-    return ({"copies": copies, "actors": made, "files": files} if made else None), new_ai, new_gai
+            f"{len({k[0] for k in projects_done if len(k) == 2})} model projects ({len(files)} files): every puppet's own")
+    return ({"copies": copies, "actors": made, "twins": twins, "files": files} if made else None), new_ai, new_gai
 
 
 class _StagedTable:

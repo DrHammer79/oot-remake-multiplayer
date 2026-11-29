@@ -1511,6 +1511,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
     if (target.show == Show::hide) {
         return std::nullopt;  // parked: a piece made now would stay down there
     }
+    TwinCheck(slot, guest, now_ms);   // (row 320: before LeftBehind, so a refused twin is not said as row 198's)
     if (target.show == Show::show && now_ms >= slot.rewear_ms) {
         LeftBehind(slot, guest, now_ms);
     }
@@ -1541,7 +1542,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         }
     }
     for (std::size_t i = 0; i < target.gear.size(); ++i) {
-        const auto& want = target.gear[i];
+        const std::optional<std::string> want = Wearable(target.gear[i]);
         if (want && !want->empty() && LeftOff(*want)) {
             // Issue 232: the game crashed with this piece on a puppet (the
             // Hookshot, in the held slot) where null reads cannot give 0. It stays
@@ -1633,6 +1634,74 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         return c;
     }
     return std::nullopt;
+}
+
+std::optional<std::string> Director::Wearable(const std::optional<std::string>& want) const {
+    if (want && !twin_refused_.empty() && twin_refused_.count(*want) != 0) {
+        return TwinOf(*want);
+    }
+    return want;
+}
+
+// Row 320: a worn twin (`<copy>_A`, the copy in the item's own model project) is checked against what the game made
+// in its slot: another actor there (the game's item kept from before) or none, on readings kRefusedForMs apart, is
+// a twin the game did not make. Then every puppet wears that twin's copy, as 0.12.0 did (Wearable), for the whole
+// run: the piece is worn again at once. Said once per twin.
+void Director::TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms) {
+    std::uint64_t parts = 0;
+    std::uint64_t eu = 0;
+    bool set_up = false;
+    for (std::size_t i = 0; i < kGearSlots.size(); ++i) {
+        const int s = kGearSlots[i];
+        if (s < 0 || slot.worn[i].empty() || !TwinOf(slot.worn[i])) {
+            slot.twin_since_ms[i] = 0;
+            continue;
+        }
+        if (!set_up) {
+            if (!ReadValue(guest, slot.actor + addr::kActorParts, parts) || parts == 0 ||
+                !ReadValue(guest, parts + addr::kPartsEquipmentUser, eu) || eu == 0) {
+                return;   // not set up (yet): nothing read, nothing judged
+            }
+            set_up = true;
+        }
+        const std::uint64_t link = eu + addr::kEquipSlots + addr::kEquipSlotStride * s;
+        std::uint32_t id = 0xFFFFFFFFu;
+        if (!ReadValue(guest, link + addr::kEquipSlotId, id)) {
+            continue;
+        }
+        std::string made;   // "" none in the slot
+        if (id != 0xFFFFFFFFu) {
+            std::uint64_t holder = 0;
+            std::uint64_t piece = 0;
+            std::uint64_t text = 0;
+            std::array<char, 96> name{};
+            if (!ReadValue(guest, link + addr::kEquipSlotHolder, holder) || holder == 0 ||
+                !ReadValue(guest, holder + addr::kHolderActor, piece) || piece == 0 ||
+                !ReadValue(guest, piece + addr::kActorName, text) || text == 0 ||
+                !guest.Read(text, name.data(), name.size() - 1)) {
+                continue;   // (not read: not judged)
+            }
+            made = name.data();
+        }
+        if (made == slot.worn[i]) {
+            slot.twin_since_ms[i] = 0;
+            continue;
+        }
+        if (slot.twin_since_ms[i] == 0) {
+            slot.twin_since_ms[i] = std::max<std::uint64_t>(now_ms, 1);
+            continue;
+        }
+        if (now_ms - slot.twin_since_ms[i] < kRefusedForMs) {
+            continue;
+        }
+        const std::string twin = slot.worn[i];
+        twin_refused_.insert(twin);
+        Say("P" + std::to_string(slot.number) + " " + kGearNames[i] + " twin '" + twin +
+            "' was not made by the game (its slot holds " + (made.empty() ? std::string("nothing") : "'" + made + "'") +
+            "): puppets wear '" + TwinOf(twin).value_or(std::string()) + "' instead, as 0.12.0 (row 320)");
+        slot.twin_since_ms[i] = 0;
+        slot.worn[i].clear();   // worn again: Equip asks for the copy (Wearable)
+    }
 }
 
 // Row 198: a worn copy the game did not make (CopyRefused): said once per copy,
@@ -2860,6 +2929,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         if (!own_copy && settings_.look_neutral > settings_.look_copies) {
             DressInLook(t.gear, settings_.look_neutral, settings_.look_items);
         }
+        DressInTwins(t.gear, settings_.look_twins, settings_.blade_twins);   // (row 320; the Director may undo it)
         t.drawn = r.drawn;
         t.lit = r.lit;
         t.ocarina = r.ocarina;
@@ -2984,6 +3054,63 @@ void DressInBlades(Gear& gear, std::size_t number, const std::vector<std::string
     }
 }
 
+std::string TwinName(std::string_view copy) { return std::string(copy) + std::string(kTwinSuffix); }
+
+std::optional<std::string> TwinOf(std::string_view name) {
+    if (name.size() <= kTwinSuffix.size() || name.substr(name.size() - kTwinSuffix.size()) != kTwinSuffix) {
+        return std::nullopt;
+    }
+    std::string_view copy = name.substr(0, name.size() - kTwinSuffix.size());
+    std::size_t d = copy.size();
+    while (d > 0 && copy[d - 1] >= '0' && copy[d - 1] <= '9') --d;
+    if (d == copy.size()) return std::nullopt;   // (a copy name ends in its number)
+    const std::string_view head = copy.substr(0, d);
+    for (const std::string_view kind : {std::string_view("_Look"), std::string_view("_Blade")}) {
+        if (head.size() > kind.size() && head.substr(head.size() - kind.size()) == kind) return std::string(copy);
+    }
+    return std::nullopt;
+}
+
+void DressInTwins(Gear& gear, const std::vector<std::string>& look, const std::vector<std::string>& blade) {
+    if (look.empty() && blade.empty()) return;
+    for (auto& piece : gear) {
+        if (!piece || piece->empty() || TwinOf(*piece)) continue;
+        // `<item>_Look<k>` or `<item>_Blade<n>`, its item among the twins of that kind
+        std::size_t d = piece->size();
+        while (d > 0 && (*piece)[d - 1] >= '0' && (*piece)[d - 1] <= '9') --d;
+        if (d == piece->size()) continue;
+        const std::string_view head = std::string_view(*piece).substr(0, d);
+        for (const auto& [kind, items] : {std::pair<std::string_view, const std::vector<std::string>*>{"_Look", &look},
+                                          std::pair<std::string_view, const std::vector<std::string>*>{"_Blade", &blade}}) {
+            if (head.size() <= kind.size() || head.substr(head.size() - kind.size()) != kind) continue;
+            const std::string_view item = head.substr(0, head.size() - kind.size());
+            if (std::find(items->begin(), items->end(), item) != items->end()) {
+                piece = TwinName(*piece);
+            }
+            break;
+        }
+    }
+}
+
+static std::vector<std::string> ManifestList(std::string_view body, std::string_view key) {
+    std::vector<std::string> out;
+    const std::string quoted = "\"" + std::string(key) + "\"";
+    const auto a = body.find(quoted);
+    const auto lb = a == std::string_view::npos ? a : body.find('[', a);
+    const auto rb = lb == std::string_view::npos ? lb : body.find(']', lb);
+    if (rb == std::string_view::npos) return out;
+    std::string_view list = body.substr(lb + 1, rb - lb - 1);
+    while (true) {
+        const auto q0 = list.find('"');
+        if (q0 == std::string_view::npos) break;
+        const auto q1 = list.find('"', q0 + 1);
+        if (q1 == std::string_view::npos) break;
+        if (q1 > q0 + 1) out.emplace_back(list.substr(q0 + 1, q1 - q0 - 1));
+        list.remove_prefix(q1 + 1);
+    }
+    return out;
+}
+
 LookItems PackLookItems(std::string_view manifest, std::string_view key) {
     // "look_items": {"slots": N, "copies": 2N, "actors": ["...", ...], "files": [...]}, as
     // build.py writes it (json.dumps); null for a pack without them. "blade_items" the same,
@@ -3041,6 +3168,11 @@ LookItems PackLookItems(std::string_view manifest, std::string_view key) {
     }
     if (!out.actors.empty()) {
         out.copies = copies;
+        for (auto& twin : ManifestList(body, "twins")) {   // (row 320: only items the pack has copies of)
+            if (std::find(out.actors.begin(), out.actors.end(), twin) != out.actors.end()) {
+                out.twins.push_back(std::move(twin));
+            }
+        }
     }
     return out;
 }

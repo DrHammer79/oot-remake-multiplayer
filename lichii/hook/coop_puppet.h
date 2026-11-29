@@ -679,6 +679,8 @@ private:
         std::array<std::uint8_t, kGearCount> rewear_tries{};   // re-wears since the piece was last near
         std::array<std::uint64_t, kGearCount> refused_since_ms{};  // first reading of a copy not made (CopyRefused)
         std::array<std::string, kGearCount> refused_said{};         // the copy whose refusal was said
+        // Row 320: first reading of a worn twin (TwinName) the game did not make (another actor or none in its slot)
+        std::array<std::uint64_t, kGearCount> twin_since_ms{};
         // A worn piece its player took off: armor (mask, tunic, boots,
         // gauntlets) with the game's own call (addr::kUnequipArmor); a sword
         // or a shield, for which no call is known, or armor the call
@@ -769,6 +771,10 @@ private:
                              std::uint64_t now_ms);
     void LeftBehind(Slot& slot, Guest& guest, std::uint64_t now_ms);
     void RefusedCopy(Slot& slot, Guest& guest, std::size_t i, std::uint64_t piece, std::uint64_t now_ms);
+    // Row 320: a worn twin the game did not make for kRefusedForMs: every puppet wears its 0.12.0 copy instead.
+    void TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms);
+    // The piece a puppet wears for `want`: the 0.12.0 copy for a twin the game refused (twin_refused_).
+    std::optional<std::string> Wearable(const std::optional<std::string>& want) const;
     std::optional<Call> Move(Slot& slot, Guest& guest);
     std::optional<Call> SetFrame(Slot& slot, std::uint64_t controller, float frame);
     static std::uint64_t Controller(Guest& guest, std::uint64_t actor);
@@ -812,6 +818,7 @@ private:
     bool verbose_;
     bool anim_;
     bool pose_copy_ = false;
+    std::set<std::string> twin_refused_;   // row 320: twins the game did not make (TwinCheck), for the whole run
     bool as_vars_probe_on_ = false;
     CoopAsVars::Probe as_vars_probe_;
     bool debug_voice_ = false;  // SetDebugVoice
@@ -951,6 +958,11 @@ struct PlannerSettings {
     // player number. LICHII_COOP_BLADE_COPIES=0: none.
     std::vector<std::string> blade_items;
     std::size_t blade_copies = 0;
+    // Row 320 (coop_puppet.json look_items/blade_items "twins"): the items whose copies have a twin in the item's
+    // own model project (`<copy>_A`, tools/puppet_pack/look_items.py twin_name), so the game's clips move them (the
+    // child's Hylian Shield on the back). A puppet wears the twin; the Director falls back to the copy (TwinCheck).
+    std::vector<std::string> look_twins;
+    std::vector<std::string> blade_twins;
     // Scenes with stealth guards (coop_puppet.json "quiet_scenes",
     // tools/puppet_pack/build.py guard_scenes): there each puppet is its
     // quiet copy (QuietActor), which no perception sees, so a guard of this
@@ -1021,6 +1033,8 @@ struct LookItems {
     // Row 198: the neutral copy's number ("neutral": the game's colours, marked, never painted), worn by a puppet with
     // no slot of its own; 0 for a pack made before it.
     std::size_t neutral = 0;
+    // Row 320: the items whose copies have twins ("twins"; none for a pack made before them).
+    std::vector<std::string> twins;
 };
 // `key`: "look_items", or "blade_items" (the same shape, "copies" per player number).
 LookItems PackLookItems(std::string_view manifest, std::string_view key = "look_items");
@@ -1046,6 +1060,13 @@ std::string BladeItemName(std::string_view item, std::size_t number);
 // Every piece of `gear` that is still one of `items` (a Look copy is left
 // as it is) becomes player `number`'s blade copy, if the pack has that many.
 void DressInBlades(Gear& gear, std::size_t number, const std::vector<std::string>& items, std::size_t copies);
+// Row 320: a copy's twin, "Weapon_Shield_Hylian_Look1" -> "Weapon_Shield_Hylian_Look1_A".
+inline constexpr std::string_view kTwinSuffix = "_A";
+std::string TwinName(std::string_view copy);
+// A twin's copy ("..._Look1_A" -> "..._Look1"); any other name: nothing.
+std::optional<std::string> TwinOf(std::string_view name);
+// Every piece of `gear` that is a Look copy of one of `look` or a blade copy of one of `blade` becomes its twin.
+void DressInTwins(Gear& gear, const std::vector<std::string>& look, const std::vector<std::string>& blade);
 
 // A puppet pack's coop_puppet.json lists both green puppets
 // (CoopPuppet_Child_Green, CoopPuppet_Adult_Green): only then may
