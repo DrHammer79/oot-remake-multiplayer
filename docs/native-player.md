@@ -79,6 +79,72 @@ player sends tens of bytes a frame, which is what 16 players need.
   its body in the viewer's game (pushing a block, stepping on a floor switch, walking over a rupee
   or a heart) is not known.
 
+## World effects (read from the game's code, build e0f3ccfa; not run, no guard built yet)
+
+How the game decides "this actor is the player" in each place a copy could reach, and whether a copy
+(a second real `Player_<Age>`) passes. Read with the tools in `reports/native-player-re-tools/` on
+`dump/main.plain`; addresses are main+.
+
+**1. The player lookup (main+0x37cca0): a copy never passes.** All 15 calls (13 functions) first ask
+an object for the player manager component (a type cast with the type at GOT 0x4c7f8a0), then take
+the handle it keeps at +0x40 or +0x50 (else the empty handle main+0x4e23d08). Those are the preload
+records, so the answer is the local Link only. Known callers: 0x32a4c40 (map/HUD player position,
+docs/addresses.md `kGameUiPosition`); 0x2a38150 / 0x2a38810 / 0x2a38b30 / 0x2a38e50 (the event
+queries `QueryIsPlayerAbyssForEvent`, `...Child`, `...InHidingHole`, `...OnGroundForEvent`,
+`...RagdollStableForEvent`, `...RagollDeadDownForEvent`); 0x37c920 (reads the Player component of the
+answer). Unnamed: 0x71e6d0, 0x944cf0, 0x945220, 0x2728230, 0x282e980, 0x28c2fa0, 0x323c580 (two
+calls), 0x32b32f8. Every one of these sees only our Link, so nothing is needed there.
+
+**2. "Has a Player component": a copy passes.** The Player component sits at component table
+(actor +0x270) +0x358; its type is GOT 0x4c83d50 (its own type test main+0x2e811e0). A puppet has
+no such component, a real Player has. The plain test `[[actor+0x270]+0x358] != 0` appears in 929
+functions, nearly all the Player's own code acting on itself (a copy running its own code is
+wanted). The ones that test ANOTHER actor (the one touching, standing on or hit by the asker) are
+where a copy acts as the player in the viewer's world:
+
+| Where (load) | Game query | What it means for a copy |
+| --- | --- | --- |
+| 0x2aad4d4 in 0x2aad3a0 | `QueryPhysicsContactPlayer` (vtable slot main+0x4ad3fc0) | anything that asks "is the player touching me" fires for a copy |
+| 0x2a0be38 in 0x2a0bcf0 | `QueryGetContactPlayerFallHeight` (+ `QueryGetContactPlayerActor`, 0x2a0bd4c via 0x2d0d540) | the asker gets the copy as "the contacting player" |
+| 0x2a2c054 in 0x2a2bf20 | `QueryIsContactPlayerEquipBoots` | iron/hover boot checks on contact read the copy |
+| 0x2ac967c in 0x2ac9460 | `QueryPotContactRollingPlayer` | a copy rolling into a pot counts |
+| 0x2ae9cfc in 0x2ae9af0 | `QueryStepSwitchIsOnAffectObject`, `...IsOnAmosStatue` | floor/step switches: a copy standing on one presses it |
+
+Each site has the same shape: `ldr x8,[x?,#0x270]` then `ldr Xd,[x8,#0x358]` (Xd = x8, x9). The
+getter main+0xfe4370 (30 callers, 26 of them the small field getters main+0x2d0d4c0..0x2d0d8a0) and
+main+0x2d0d540 cast that component to the Player type for reading its fields.
+
+**3. Physics layer queries: a copy passes if its body is on the player's layer.** main+0x27ddcd0
+sets up a shape query with a layer number in w3; `QueryPhysicsCheckContactPlayer` (0x2aac540) and
+`QueryCrazyFloorTileHitPlayer` ask layer 14. The layer names are in the game's data, not in main,
+so "14 = the player's body layer" is inferred from the query names, not proven.
+
+**4. Not found by reading main.** Exits / loading zones (no query is named for them;
+`IsSceneChangeArea` is a projectile setting), picking up rupees/hearts/items into the save, enemy
+targeting (`PerceptionFilterPlayerOnly` has no code reference: the filter is chosen by data) and
+damage/death. In this engine these are most likely physics sensors filtered by layer (3) plus a
+component test (2), but that is unproven.
+
+### Guard plan (so a copy fails all of the above)
+
+- **G1, per-site guard (covers 2).** At each load in the table, replace `ldr Xd,[x8,#0x358]` with a
+  branch to a cave that does the load and then sets Xd = 0 when x8 is the component table of a
+  native copy (the native player probe reads each copy's table, `Frame::parts` in coop_native_player.h). Needs a
+  claimed patch number (hookshot/patches) and a module list of copy tables the cave reads (one
+  page, written by the Director, at most 16 entries, 0 = end). Module side, unit-testable: the list
+  writer (add on create, remove on destroy/fallback, never a puppet, never our Link) and the site
+  table (address, original word, Xd) with a test that every original word decodes to
+  `ldr Xd,[x8,#0x358]`.
+- **G2, the copy's body off the player layer (covers 3, likely 4).** Move a copy's rigid bodies to a
+  non-player layer that still collides with the ground (which one: not known),
+  through the game's own body layer setter. That setter and the layer numbers are not found yet:
+  the next RE step.
+- **Rejected:** a wrap of the handle-to-actor call main+0x37b420 (118 callers, many legitimate uses
+  of the copy) and nulling the copy's +0x358 around a query (the copy's own code may run at the
+  same time on another thread).
+- **Proof:** only the owner's game test (switch ON by hand): a copy standing on a floor switch, in
+  a loading zone, on a rupee, and next to an enemy must do nothing in the viewer's game.
+
 ## The switch
 
 | Variable | Effect |
