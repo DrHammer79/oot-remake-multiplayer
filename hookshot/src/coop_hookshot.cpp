@@ -3466,7 +3466,25 @@ void NaviGlowFrame() {
     std::size_t count = 0;
     std::size_t glows = 0;
     std::uint32_t first = 0;  // the first glow listed (the log line)
-    const std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
+    std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
+    {   // PROBE (row 358 round 3, not for merge): a `glow RRGGBB` line in LICHII_COOP_NAVI_PROBE's file
+        static const std::string probe = Env("LICHII_COOP_NAVI_PROBE");
+        static std::uint64_t probe_ms = 0;
+        static std::optional<std::uint32_t> probe_glow;
+        const std::uint64_t t = SteadyMs();
+        if (!probe.empty() && t - std::min(t, probe_ms) >= 300) {
+            probe_ms = t;
+            std::ifstream f(probe);
+            std::string w, hex;
+            std::optional<std::uint32_t> g;
+            while (f >> w) {
+                if (w == "glow" && f >> hex) g = static_cast<std::uint32_t>(std::stoul(hex, nullptr, 16));
+            }
+            if (g != probe_glow) LOG_INFO(Core, "coop: navi probe: glow {}", g ? fmt::format("{:06x}", *g) : "file's");
+            probe_glow = g;
+        }
+        if (probe_glow) own_glow = probe_glow;
+    }
     ever = ever || own_glow.has_value();
     if (ever) {
         const std::uint64_t now_ms = SteadyMs();
