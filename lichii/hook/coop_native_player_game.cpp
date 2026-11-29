@@ -153,6 +153,10 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     for (std::uint8_t n = 1; n <= CoopNativeGuard::kSlots; ++n) {
         if (n > CoopPlayerInput::Wraps::kMaxPlayers || actors[n] == 0) CoopNativeGuard::Clear(n);
     }
+    // Row 353: the events a copy asked for that the event-request wrap refused (coop_native_guard.h).
+    for (const std::string& line : CoopNativeGuard::TakeRefusedLines()) {
+        LOG_INFO(Core, "coop: native player: {}", line);
+    }
 
     auto local = g.input.TakeLocal();
     std::optional<proto::PlayerInput> send;
