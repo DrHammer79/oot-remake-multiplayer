@@ -31,6 +31,16 @@ inline constexpr std::uint32_t kKeyBack = 0x08;
 // else (the caller keeps T and says so).
 std::optional<std::uint32_t> ParseOpenKey(std::string_view text);
 
+// The character a press of `vk` types with no Shift (a letter in lower case, a digit, Space), as Windows'
+// TranslateMessage makes it from the press; 0 for a key that types none. The play-test bridge's `key` sends it after
+// the press, as a real key does (row 356: the opening T's character never came, and the box dropped the first 't'
+// typed instead).
+inline std::uint32_t KeyChar(std::uint32_t vk) {
+    if (vk >= 'A' && vk <= 'Z') return vk + ('a' - 'A');
+    if ((vk >= '0' && vk <= '9') || vk == 0x20) return vk;
+    return 0;
+}
+
 // `cp` as UTF-8 ("" for a surrogate or a value past U+10FFFF).
 std::string Utf8(std::uint32_t cp);
 

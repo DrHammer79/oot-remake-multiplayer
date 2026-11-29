@@ -140,3 +140,18 @@ TEST_CASE("chat box: LICHII_COOP_CHAT_KEY picks the key that opens it (T may be 
     CHECK_FALSE(box.Key(0, false));
     CHECK_FALSE(box.open());
 }
+
+TEST_CASE("chat box: T then its own character, then 'typing': all of 'typing' kept (row 356)") {
+    // rc8 15-typing-box-join: the bridge's `key T` sent the press alone; the opening T's character never came, so
+    // the box dropped the first typed 't' ("you: yping_"). A real press (and now the bridge's, KeyChar) brings it.
+    CHECK(CoopChatBox::KeyChar('T') == 't');
+    CHECK(CoopChatBox::KeyChar('7') == '7');
+    CHECK(CoopChatBox::KeyChar(0x20) == ' ');
+    CHECK(CoopChatBox::KeyChar(0x0D) == 0);
+    CHECK(CoopChatBox::KeyChar(0x78) == 0);   // F9 types nothing
+    CoopChatBox::Box box;
+    CHECK(box.Key('T', false));
+    CHECK(box.Char(CoopChatBox::KeyChar('T')));   // the opening key's own character: not typed
+    for (const char c : std::string("typing")) CHECK(box.Char(static_cast<unsigned char>(c)));
+    CHECK(box.text() == "typing");
+}
