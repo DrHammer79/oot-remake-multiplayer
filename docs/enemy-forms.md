@@ -116,6 +116,35 @@ alike (nothing needs Host or Join).
 - Not built: taking Link's body off (no setter of the game's is cited yet; the two may push each other: the owner's
   rc check).
 
+## The kinds (P2, `lichii/hook/coop_enemy_forms_kinds.h`, `tools/puppet_pack/enemy_forms.py` KINDS)
+
+One row per kind, the same in both files (a test checks them against each other). Every move is one the enemy's own
+AI asks (verb numbers from the game's action verb enum, see above), sent with a place ahead of the form, where the
+enemy's AI puts its foe (each ask node's `TargetPos`): along the stick, else the last walk's way, else the camera's
+forward.
+
+| Kind (form actor) | Who | Stick | B / Y | A | R | Verbs its own AI asks (romfs) |
+|---|---|---|---|---|---|---|
+| Stalchild (`CoopForm_Stalchild`) | child | Walk, Run | BasicAttack | Disappear / Appear (sink, rise) | - | 1, 40, 95, 96, 112 |
+| Moblin (`CoopForm_Moblin`) | both | Walk | RushAttack | DodgeAttack | - | 1, 22, 40, 72, 116, 118 |
+| Stalfos (`CoopForm_Stalfos`) | both | Run | BasicAttack | Jump | BackStep | 3, 4, 8, 9, 13, 22, 40, 78, 80, 95, 112 |
+| Wolfos (`CoopForm_Wolfos`) | both | Walk, Run | BasicAttack | Jump | BackFlip | 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, ... |
+
+The Stalchild stays exactly as P1 shipped it: its Run is kept although none of its AI asks Run
+(`enemy_forms.P1_KEPT`, checked against its action root only). The Moblin with club is not a kind: its AI asks only Wait, Search and BasicAttack, so nothing it asks moves it.
+
+Every kind is held in the same fight brain verb (LandBattle, 860217336). The pack makes a kind only when the player's
+own romfs shows it can be driven (`enemy_forms.check_form`):
+- every move (and Wait) is asked by the enemy's own AI (`asked_verbs`: the ActionVerb parameters of its AI files, in
+  its pack or in the newest `Pack/AI.Global.Product.<n>.pack.zs`, and its containers' own verbs);
+- its action root (BSAParam `ActionSlotMainAin`) has a plain command for each;
+- its LandBattle container has an AI with an `ExecuteBSAInvokeActionVerbWithArgs` node.
+
+A kind that fails is left out of the pack, so the hook never makes it. Row 0 (the Stalchild) is the kind made until a
+kind is chosen (`CoopEnemyFormsGame::ChooseKind`, for the swap strip). A chosen kind for both ages arms D-pad Down
+for adult Link too. The museum's framing radius per kind is kept in the table for the camera, but not used yet (no
+camera distance setter is cited). Leave rules are the same for every kind.
+
 ## UNKNOWNs (phase 1 settles each and cites it)
 
 - That a form with no fight container stands still until asked, and walks and attacks when asked.

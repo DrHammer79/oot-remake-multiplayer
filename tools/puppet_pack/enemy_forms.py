@@ -18,15 +18,49 @@ enemy kind they killed. The body is the game's own enemy, made from the player's
   hit enemies, as Link's do.
 - no `ActorGameDataSetting` (never in the save: a game-made actor) and no `DropRef` (a form drops nothing).
 
-No AI file is added (issue 198: actors with a new AI root made by us were refused by the game). Off by default:
-`build.py --enemy-forms`; the default pack is byte-identical. Nothing from the game is in this file.
+No AI file is added (issue 198: actors with a new AI root made by us were refused by the game). Made with
+`build.py --enemy-forms`, which the kit passes (forms are on by default; the hook's LICHII_COOP_ENEMY_FORMS=0 turns
+them off); a pack made without the flag has no form. One form per KINDS row (forms-kinds-342), each checked by
+check_form. Nothing from the game is in this file.
 """
-from . import byml
+import os
 
-# (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h) makes these same ones.
-FORMS = (
-    ("Enemy_Stalchild", "CoopForm_Stalchild"),
+from . import ainb, byml
+from .boss_beaten import murmur3
+
+# The kinds (forms-kinds-342): (the enemy's actor, the form's actor, the moves the hook's driver asks as (the enemy's
+# action-root command, the game's action verb number)). The hook's rows are lichii/hook/coop_enemy_forms_kinds.h
+# kKinds (the same actors, order and verbs: tests/test_enemy_forms.py). check_form proves at pack time, from the
+# player's own romfs, that every move is one the enemy's own AI asks (asked_verbs), that its action root has a command
+# for it and that its fight AI names a node to ask moves with; else the kind is left out of the pack (never made).
+# (Not a kind: the Moblin with club, Enemy_Moblin_Club: none of its AI asks Walk or Run, only Wait 40, Search 73 and
+# BasicAttack 112, so it could not be moved with its own asked moves.)
+KINDS = (
+    ("Enemy_Stalchild", "CoopForm_Stalchild",
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("Disappear", 96), ("Appear", 95))),
+    ("Enemy_Moblin", "CoopForm_Moblin",
+     (("Walk", 1), ("RushAttack", 116), ("DodgeAttack", 118))),
+    ("Enemy_Stalfos", "CoopForm_Stalfos",
+     (("Run", 4), ("BasicAttack", 112), ("Jump", 13), ("BackStep", 9))),
+    ("Enemy_Wolfos", "CoopForm_Wolfos",
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("Jump", 13), ("BackFlip", 10))),
 )
+# (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
+FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
+MOVES = {actor: moves for _, actor, moves in KINDS}
+# Asked of every kind: Wait when the stick is let go (coop_enemy_forms.h verb::kWait, Move's default).
+COMMON_MOVES = (("Wait", 40),)
+# Moves kept exactly as P1 shipped them (0.13.0, A #105 21:57: row 0 stays as it is): checked against the action root
+# only, not by asked_verbs. The Stalchild's Run is asked by none of its AI (dump romfs, 2026-11-29); no game run has
+# shown it either way.
+P1_KEPT = {"CoopForm_Stalchild": ("Run",)}
+# The fight's brain verb (murmur3 "LandBattle", the same for every kind: coop_enemy_forms_game.h kDrivenBrainVerb)
+# and the AI node type that asks a move (its node is the one the hook asks the pad's moves with).
+FIGHT_BRAIN_VERB = 860217336
+ASK_NODE = "ExecuteBSAInvokeActionVerbWithArgs"
+# The game's shared AI pack (Pack/AI.Global.Product.<n>.pack.zs): the Stalfos', Wolfos' and every Simple fight AI
+# are there, not in the enemy's own pack.
+AI_GLOBAL_GLOB = "AI.Global.Product.*.pack.zs"
 # Brain verbs whose action-sequence container the form keeps (murmur3 of the verb names, read from
 # BSA/SchedulerParam/Enemy_Stalchild: 860217336 -> Enemy_Stalchild_LandBattle, the fight, whose AI names the node the
 # hook asks with (coop_enemy_forms_game.h kDrivenBrainVerb); 1811304898 -> EnemyBase_EventAIAndHidden, the container
@@ -100,6 +134,128 @@ def build_form(members, source, name, player_members, player_components, flatten
     comps["BSARef"] = "?" + own_bsa
     files[actor_param_path(name)] = byml.dumps({"Components": comps})
     return files
+
+
+def _ai_member(ain_path):
+    """`Work/AI/Root/[Enemy/]X.ain` (an AI root as the game's params name it) as its file: `AI/X.ainb`."""
+    if not isinstance(ain_path, str) or not ain_path.endswith(".ain"):
+        return None
+    return "AI/" + ain_path.rsplit("/", 1)[-1] + "b"
+
+
+def _ai_file(members, ai_global, ain_path):
+    member = _ai_member(ain_path)
+    if member is None:
+        return None
+    return members.get(member) if member in members else ai_global.get(member)
+
+
+def asked_verbs(members, ai_global, bsa, ref_to_member, names):
+    """The action verbs the enemy's own AI asks: every `ActionVerb` parameter of its AI files (the pack's, and those
+    its BSAParam roots and action-sequence containers name, from its pack or AI.Global: the ask nodes'
+    ExecuteBSAInvokeActionVerbWithArgs and the AI's verb checks), and each container ActionSeq's own ActionVerb /
+    ApproachMoveActionVerb (murmur3 of the verb's name: an ActionSeq_Simple asks it), matched by `names`
+    ({name: number})."""
+    by_hash = {murmur3(n): v for n, v in names.items()}
+    files = {k for k in members if k.endswith(".ainb")}
+    for key in ("ActionSlotMainAin", "BrainAinPath", "UtilityAinPath"):
+        if _ai_member(bsa.get(key)):
+            files.add(_ai_member(bsa.get(key)))
+    out = set()
+    for k, data in members.items():
+        if "ActionSeqContainer/" not in k or not k.endswith(".bgyml"):
+            continue
+        try:
+            seqs = byml.loads(data).get("ActionSeqs") or []
+        except byml.BymlError:
+            continue
+        for seq in seqs:
+            if not isinstance(seq, dict):
+                continue
+            for key in ("ActionVerb", "ApproachMoveActionVerb"):
+                v = by_hash.get(_num(seq.get(key)))
+                if v is not None:
+                    out.add(v)
+            if _ai_member(seq.get("AinPath")):
+                files.add(_ai_member(seq.get("AinPath")))
+    for f in files:
+        data = members.get(f) if f in members else ai_global.get(f)
+        if data:
+            try:
+                out.update(ainb.int_params(data, "ActionVerb"))
+            except ainb.AinbError:
+                pass
+    return out
+
+
+def check_form(members, source, name, ai_global, flatten, ref_to_member):
+    """Raise FormError unless form `name` (made from enemy `source`, its pack `members`) can be driven: the enemy's
+    fight container (FIGHT_BRAIN_VERB) has an AI with an ASK_NODE (else the hook never learns a node: back to Link
+    after Session::kMakeMs + kNodeMs, the 0.13.0 rc2 lesson), and its action root (BSAParam ActionSlotMainAin) has a
+    command for each of the kind's MOVES (else the game has no such move to play). `ai_global` is the game's
+    AI.Global pack ({member: bytes}, empty when the romfs has none)."""
+    moves = MOVES.get(name)
+    if moves is None:
+        raise FormError(f"{name} is not a kind")
+    comps = dict(flatten(members, source))
+    bsa_member = ref_to_member(comps.get("BSARef"))
+    if not bsa_member or bsa_member not in members:
+        raise FormError(f"{source} has no BSAParam in its pack")
+    bsa = byml.loads(members[bsa_member])
+    sched_member = ref_to_member(bsa.get("SchedulerParamPath"))
+    if not sched_member or sched_member not in members:
+        raise FormError(f"{source}'s BSAParam names no SchedulerParam in its pack")
+    sched = byml.loads(members[sched_member])
+    fight = [v for v in sched.get("BrainVerbs") or [] if isinstance(v, dict)
+             and _num(v.get("BrainVerb")) == FIGHT_BRAIN_VERB]
+    if not fight:
+        raise FormError(f"{source} has no LandBattle brain verb")
+    cont_member = ref_to_member(fight[0].get("ActionSeqContainer"))
+    if not cont_member or cont_member not in members:
+        raise FormError(f"{source}'s LandBattle container is not in its pack")
+    asks = 0
+    for seq in byml.loads(members[cont_member]).get("ActionSeqs") or []:
+        data = _ai_file(members, ai_global, seq.get("AinPath")) if isinstance(seq, dict) else None
+        if data:
+            try:
+                asks += ainb.count_nodes(data, ASK_NODE)
+            except ainb.AinbError:
+                pass
+    if asks == 0:
+        raise FormError(f"{source}'s fight AI names no node to ask moves with")
+    root = _ai_file(members, ai_global, bsa.get("ActionSlotMainAin"))
+    if not root:
+        raise FormError(f"{source}'s action root is in neither its pack nor AI.Global")
+    try:
+        commands = set(ainb.command_names(root))
+    except ainb.AinbError as e:
+        raise FormError(f"{source}'s action root: {e}") from None
+    every = tuple(moves) + COMMON_MOVES
+    missing = [c for c, _ in every if c not in commands]
+    if missing:
+        raise FormError(f"{source}'s action root has no {', '.join(missing)} command")
+    asked = asked_verbs(members, ai_global, bsa, ref_to_member, dict(every))
+    unasked = [c for c, v in every if v not in asked and c not in P1_KEPT.get(name, ())]
+    if unasked:
+        raise FormError(f"no AI of {source} asks {', '.join(unasked)}")
+    return asks
+
+
+def read_ai_global(pack_dir, read_pack):
+    """The game's AI.Global pack ({member: bytes}) from `pack_dir` (romfs/Pack); `read_pack(path)` -> {member: bytes}.
+    None there: empty (the kinds whose fight AI is only there are then left out)."""
+    try:
+        names = sorted((_product(n), n) for n in os.listdir(pack_dir) if _product(n) is not None)
+    except OSError:
+        return {}
+    return read_pack(os.path.join(pack_dir, names[-1][1])) if names else {}
+
+
+def _product(n):
+    """The number of an `AI.Global.Product.<n>.pack.zs` name (newest = highest, by number), else None."""
+    head, tail = AI_GLOBAL_GLOB.split("*")
+    mid = n[len(head):len(n) - len(tail)] if n.startswith(head) and n.endswith(tail) else ""
+    return int(mid) if mid.isdigit() else None
 
 
 def form_row(source_row, name, overrides):
