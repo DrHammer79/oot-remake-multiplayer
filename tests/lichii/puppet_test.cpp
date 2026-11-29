@@ -61,6 +61,7 @@ public:
         return true;
     }
     bool Write(std::uint64_t address, const void* in, std::size_t size) override {
+        writes.emplace_back(address, size);
         const auto* p = static_cast<const std::uint8_t*>(in);
         for (std::size_t i = 0; i < size; ++i) {
             const auto it = pages_.find((address + i) & ~0xfffULL);
@@ -81,6 +82,7 @@ public:
     void Set(std::uint64_t address, const T& v) {
         REQUIRE(Write(address, &v, sizeof(T)));
     }
+    std::vector<std::pair<std::uint64_t, std::size_t>> writes;   // every write, the tests' Set too (address, size)
 
 private:
     std::map<std::uint64_t, std::array<std::uint8_t, 0x1000>> pages_;
@@ -2875,7 +2877,8 @@ TEST_CASE("native player: Player_Child is created, then left alone and only watc
     CHECK(Frame(d, g, 210).empty());
     REQUIRE(d.Slots()[0].phase == Phase::live);
 
-    // The other player moves, wears things, plays an animation: no call, no write.
+    // The other player moves, wears things, plays an animation: no call, no write. (Its EquipmentUser is not
+    // there in this fake; with one, their gear is worn: "native look G3" below.)
     Target moved = At(1, 8, 2, -4, "Player_Child");
     moved.anim = CoopPuppet::Anim{};
     moved.anim->name = "Run";
@@ -3305,6 +3308,109 @@ TEST_CASE("native player: a local co-op player's real Player is never checked or
     }
     CHECK(g_native_fails.empty());
     CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+
+    // (looks G3) Its gear is its own save's, the game's: never equipped by us, whatever the target says.
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = 0x510000000;
+    g.guest.Map(kParts, 0x400);
+    g.guest.Map(kEu, 0x1000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    Target geared = At(local, 0, 0, 0, "Player_Child");
+    geared.gear[0] = "Weapon_Sword_Kokiri";
+    geared.gear[1] = "Weapon_Shield_Deku";
+    d.SetInput(Wants({geared}));
+    for (std::uint64_t t = 3000; t < 3500; t += 33) {
+        for (const Call& c : Frame(d, g, t)) CHECK(c.function != kBase + addr::kEquip);
+    }
+}
+
+// Looks G3: another player's real Player was made wearing OUR save's gear and was never equipped, so
+// CoopNativeLook::Copy found a gear mismatch against its donor whenever their gear differed from ours, and the
+// player was the plain copy. It now wears their gear with the puppets' own equip call and rules, and the module
+// writes only the slot's own block (the piece's name and its cell): never anything of our save.
+TEST_CASE("native look G3: another player's real Player wears their gear, with the puppets' equip call only") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    constexpr std::uint64_t kParts = 0x500000000;   // (GiveComponents' table)
+    constexpr std::uint64_t kEu = 0x510000000;
+    g.guest.Map(kEu, 0x1000);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    const std::uint64_t block = d.Slots()[0].block;
+    REQUIRE(block != 0);
+
+    t.gear[0] = "Weapon_Sword_Kokiri";
+    t.gear[1] = "Weapon_Shield_Deku";
+    t.gear[4] = "Armor_Child_Lower_Boots_Iron";
+    d.SetInput(Wants({t}));
+    g.guest.writes.clear();
+    const auto calls = Frame(d, g, 300);
+    REQUIRE(calls.size() == 3);
+    const std::array<std::size_t, 3> pieces{0, 1, 4};
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+        const std::size_t i = pieces[k];
+        CHECK(calls[k].function == kBase + addr::kEquip);
+        CHECK(calls[k].x[0] == kEu);   // the real Player's own EquipmentUser
+        CHECK(calls[k].x[1] == CoopPuppet::kGearKinds[i]);
+        CHECK(calls[k].x[2] == block + block::kGearPtr + 8 * i);
+        std::array<char, block::kGearCapacity> name{};
+        g.guest.Read(g.guest.Get<std::uint64_t>(calls[k].x[2]), name.data(), name.size());
+        CHECK(std::string(name.data()) == *t.gear[i]);
+    }
+    // Every write of the module is in the slot's own block: no GameData, no save, nothing of our Link.
+    REQUIRE_FALSE(g.guest.writes.empty());
+    for (const auto& [at, size] : g.guest.writes) {
+        CHECK(at >= block);
+        CHECK(at + size <= block + block::kSize);
+    }
+    CHECK(Frame(d, g, 333).empty());   // worn: not asked again
+    CHECK(d.Slots()[0].actor == kActor);
+
+    SUBCASE("their gear changes mid-session: only that piece is worn again") {
+        t.gear[1] = "Weapon_Shield_Hylian";
+        d.SetInput(Wants({t}));
+        const auto again = Frame(d, g, 366);
+        REQUIRE(again.size() == 1);
+        CHECK(again[0].function == kBase + addr::kEquip);
+        CHECK(again[0].x[0] == kEu);
+        CHECK(again[0].x[1] == CoopPuppet::kGearKinds[1]);
+    }
+    SUBCASE("their boots taken off: the game's own armor take-off, as on a puppet") {
+        t.gear[4] = "";
+        d.SetInput(Wants({t}));
+        std::vector<Call> off;
+        for (std::uint64_t now = 366; now < 366 + Director::kTakeOffMs + 200; now += 33) {
+            for (const Call& c : Frame(d, g, now)) off.push_back(c);
+        }
+        REQUIRE(off.size() == 1);
+        CHECK(off[0].function == kBase + addr::kUnequipArmor);
+        CHECK(off[0].x[0] == kEu);
+        CHECK(off[0].x[1] == CoopPuppet::kGearKinds[4] - addr::kArmorKindFirst);
+    }
+    SUBCASE("their sword put away for good (no take-off call): the real Player keeps it, never made again") {
+        t.gear[0] = "";
+        d.SetInput(Wants({t}));
+        for (std::uint64_t now = 366; now < 366 + 3 * Director::kTakeOffMs; now += 33) {
+            for (const Call& c : Frame(d, g, now)) {
+                CHECK(c.function != kBase + addr::kRequestDelete);
+                CHECK(c.function != kBase + addr::kCreate);
+                CHECK(c.function != kBase + addr::kEquip);
+            }
+        }
+        CHECK(d.Slots()[0].actor == kActor);
+        CHECK(d.Slots()[0].phase == Phase::live);
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.find("real Player keeps weapon 'Weapon_Sword_Kokiri'") != std::string::npos;
+              }) == 1);
+    }
+    CHECK(g_native_fails.empty());
 }
 
 TEST_CASE("puppet link sound: a sound call the cave did not make does not silence the puppet") {
