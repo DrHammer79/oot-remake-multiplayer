@@ -2626,6 +2626,11 @@ void Frame(void* ctx, int site) {
                                                                std::chrono::steady_clock::now().time_since_epoch())
                                                                .count());
             if (CoopMapRefresh::TheRefresher().Due(now_ms)) CoopMapPage::AskHudRefresh();
+            if (CoopMapRefresh::TheRefresher().TakeCapped()) {   // rows 363 / 360 (map-blink-363)
+                LOG_INFO(Core, "coop: map refresh: {} asked since the last load: no more until the game's own next refresh "
+                               "(a room or scene load, the Map page), so the map does not blink",
+                         CoopMapRefresh::TheRefresher().WindowAsks());
+            }
         }
         RunCalls(ctx);
         RequestHostAutoSave(ctx);   // (only when a guest's ask opened a round: CoopSave::TakeSaveRequest)

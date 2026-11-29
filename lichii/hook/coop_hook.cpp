@@ -1521,10 +1521,11 @@ public:
                          : "no room gimmick flags held");
         }
         if (map_refresh_) {  // another player's map, compass, boss key or floors (also the join snapshot, a reset)
+            // (rows 363 / 360: each item and value once a window, CoopMapRefresh::Refresher; a value traded back
+            // and forth between the games blinked the map with its paper sound in a loop)
             for (const auto& r : report.received) {
                 if (coop::host::is_hud_dungeon_item(r.key)) {
-                    CoopMapRefresh::TheRefresher().Want(SteadyMs());
-                    break;
+                    CoopMapRefresh::TheRefresher().Want(SteadyMs(), r.key.hash, r.after.value);
                 }
             }
         }
