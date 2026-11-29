@@ -579,7 +579,13 @@ bool EnemyBrainSwitch(std::string_view value) {
 static bool LookChanged(const std::optional<proto::ObjectLook>& now, const std::optional<proto::ObjectLook>& sent) {
     if (now.has_value() != sent.has_value()) return true;
     if (!now) return false;
-    return std::fabs(now->stun - sent->stun) >= 0.05f || std::fabs(now->stun_shown - sent->stun_shown) >= 0.05f;
+    // Row 349: the hurt look too (the red hit flash lasts a few frames: its start and end go at once).
+    const auto moved = [](float a, float b) { return std::fabs(a - b) >= 0.05f; };
+    for (std::size_t i = 0; i < now->hurt.size(); ++i) {
+        if (moved(now->hurt[i], sent->hurt[i])) return true;
+    }
+    return moved(now->stun, sent->stun) || moved(now->stun_shown, sent->stun_shown) ||
+           moved(now->damage, sent->damage) || moved(now->damage_shown, sent->damage_shown);
 }
 
 std::uint8_t AttackBits(std::optional<bool> attacking) {
@@ -2538,6 +2544,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 if (!(o.animation && IsStunFor(s.name, o.animation->name))) {
                     own_stun = true;
                     o.react_at = now_us;
+                    o.replay_react = false;
                     o.react_over = owners;
                     // Not when another player's shot copy hit there: that stun is the thrower's (its game asks).
                     // Unless its game's own hit record says the hit was ours (issue 133): then the stun is ours.
@@ -2776,6 +2783,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     }
                     // Its own game is playing the hit reaction now.
                     o.react_at = now_us;
+                    o.replay_react = false;
                     o.react_over = !o.received.empty() && o.received.back().animation
                                        ? o.received.back().animation->name
                                        : std::string{};
@@ -4496,8 +4504,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 if (!record && IsBossOrPart(o->name)) o->boss_stand_in_life = life;
                 // Who hit it is not sent: its owner is the best guess. The hit is the owner's game's own (record);
                 // without one (no new seq: an older game, or a fall with no hit) the stand-in sword hit.
+                const std::size_t asked = writes.size();
                 Lower(*o, life, now_us, writes, sample->player_number, std::nullopt, record);
                 o->fight_until = now_us + kFightUs;
+                if (writes.size() > asked && writes.back().hurt > 0) {
+                    HoldForReplayedHit(*o, now_us);  // row 349: its own reaction to the replayed hit shows
+                }
             } else if (life > have && !holding && have <= 0 && o->killed_at != 0 &&
                        now_us - o->killed_at < kKilledKeepUs && o->dead_at == 0 &&
                        o->resent < kResendMax && !IsBossOrPart(o->name)) {
@@ -4836,6 +4848,35 @@ void Sync::DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,
     notes_.emplace_back(std::string("dead by ") + why + ", said to the others: " + o.name);
 }
 
+void Sync::HoldForReplayedHit(Object& o, std::uint64_t now_us) {
+    // Row 349 (owner, 0.12.0: "hit effects on enemies do not show on the other player's game until the enemy
+    // dies"): the hit replayed on a copy makes its own game play the reaction (its own AI's 'Damage_Single', the
+    // knockback, sound and sparks of that animation), but the owner's animation from before the hit was put
+    // over it the next frame (Plays), so only a death showed (kept since row 175: CoversOwnReaction). As after
+    // our own hit on a copy (Tick's react_at), the owner's animation of that moment waits kReactHoldUs; its next
+    // one (its own reaction) plays as usual. Not for a boss (its flinch is the owner's verbs: docs/objects.md),
+    // and not when the owner's sample already shows its reaction (a hurt, stun or death animation: played).
+    if (!o.reacts || IsBossOrPart(o.name) || !HoldsOverReplayedHit(OwnerAnimationNow(o))) {
+        return;
+    }
+    o.react_at = now_us;
+    o.react_over = OwnerAnimationNow(o);
+    o.replay_react = true;
+}
+
+std::string Sync::OwnerAnimationNow(const Object& o) {
+    return !o.received.empty() && o.received.back().animation ? o.received.back().animation->name : std::string{};
+}
+
+bool HoldsOverReplayedHit(std::string_view owner_animation) {
+    if (owner_animation.empty()) {
+        return false;
+    }
+    const std::string_view base = AnimationBase(owner_animation);
+    return !base.starts_with("Damage") && !coop::protocol::anim::IsStun(base) && !IsStunAnimation(base) &&
+           !IsDeathAnimation(base);
+}
+
 void Sync::Lower(Object& o, std::int32_t life, std::uint64_t now_us,
                  std::vector<LifeWrite>& writes, std::uint8_t hitter,
                  const std::optional<proto::Vec3>& hit_at, const std::optional<proto::HitRecord>& record) {
@@ -4963,6 +5004,14 @@ void Sync::Looks(std::uint64_t now_us, std::vector<LookWant>& out) const {
                 if (r.time <= t) shown = &r;
             }
             w.look = shown->look.value_or(proto::ObjectLook{});
+            if (o.react_at != 0 && !o.replay_react && now_us >= o.react_at &&
+                now_us < o.react_at + AnswerHoldUs(kReactHoldUs, owner->second.player)) {
+                // Row 349: our own hit on it (its own game flashes it now): the owner's flash for that same hit
+                // would come back a round trip later as a second one. Its stun look still shows.
+                w.look->hurt = {};
+                w.look->damage = 0.0f;
+                w.look->damage_shown = 0.0f;
+            }
         }
         out.push_back(w);
     }

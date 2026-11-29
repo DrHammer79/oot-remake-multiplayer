@@ -762,7 +762,12 @@ Error check_object_state(const ObjectState& s) {
       before = o.seq;
     }
   }
-  if (s.look && (!std::isfinite(s.look->stun) || !std::isfinite(s.look->stun_shown))) return Error::bad_value;
+  if (s.look) {
+    const ObjectLook& l = *s.look;
+    for (const float v : {l.stun, l.stun_shown, l.hurt[0], l.hurt[1], l.hurt[2], l.hurt[3], l.damage, l.damage_shown}) {
+      if (!std::isfinite(v)) return Error::bad_value;
+    }
+  }
   if (s.shooter) {
     if (s.shooter->recent.size() > kMaxBossShooterCalls) return Error::bad_value;
     std::uint32_t before = 0;
@@ -944,10 +949,21 @@ void write_object_state(const ObjectState& s, Writer& w) {
     });
   }
   if (s.look) {
-    component(ObjectComponent::look, [&] {  // row 344: both values, as the mask says
-      w.u8(object_look::known);
-      w.f32(s.look->stun);
-      w.f32(s.look->stun_shown);
+    component(ObjectComponent::look, [&] {  // row 344: the stun pair; row 349: the hurt and damage looks when not 0
+      const ObjectLook& l = *s.look;
+      const bool hurt = l.hurt != std::array<float, 4>{};
+      const bool damage = l.damage != 0.0f || l.damage_shown != 0.0f;
+      w.u8(static_cast<std::uint8_t>(object_look::stun | object_look::stun_shown | (hurt ? object_look::hurt : 0) |
+                                     (damage ? object_look::damage | object_look::damage_shown : 0)));
+      w.f32(l.stun);
+      w.f32(l.stun_shown);
+      if (hurt) {
+        for (const float v : l.hurt) w.f32(v);
+      }
+      if (damage) {
+        w.f32(l.damage);
+        w.f32(l.damage_shown);
+      }
     });
   }
 }
@@ -1879,7 +1895,8 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
       return Error::none;
     }
     case ObjectComponent::look: {
-      // Row 344: a u8 mask, one f32 for each bit set (lowest first); bits this build does not know are skipped.
+      // Row 344: a u8 mask, one f32 for each bit set (lowest first). Row 349: bits 2-5 the hurt flash, 6-7 the
+      // damage look (a row-344 build skipped them by their f32s).
       ObjectLook& l = s.look.emplace();
       std::uint8_t mask = 0;
       COOP_READ(c.u8(mask));
@@ -1888,8 +1905,11 @@ Error decode_component(ObjectComponent id, Reader& c, ObjectState& s, bool& know
         float v = 0.0f;
         COOP_READ(c.f32(v));
         if (!std::isfinite(v)) return Error::bad_value;
-        if ((1u << bit) == object_look::stun) l.stun = v;
-        if ((1u << bit) == object_look::stun_shown) l.stun_shown = v;
+        if (bit == 0) l.stun = v;
+        if (bit == 1) l.stun_shown = v;
+        if (bit >= 2 && bit <= 5) l.hurt[bit - 2] = v;
+        if (bit == 6) l.damage = v;
+        if (bit == 7) l.damage_shown = v;
       }
       return Error::none;
     }
