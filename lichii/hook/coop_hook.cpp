@@ -128,6 +128,7 @@
 #include "coop_puppet.h"
 #include "coop_puppet_own.h"
 #include "coop_ride.h"
+#include "coop_enemy_forms_game.h"
 #include "coop_voice.h"
 #include "coop_settings.h"
 #include "coop_spawn.h"
@@ -2019,6 +2020,13 @@ public:
                                        return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
                                    }).state == CoopQuests::EponaHorse::owned;
                         });
+        // Row 342: our enemy form (coop_enemy_forms_game.h), solo too: hold D-pad Down.
+        CoopEnemyFormsGame::Frame(view.game ? base_ : 0, view.scene,
+                                  reading && reading->event_running.value_or(false),
+                                  reading && reading->in_menu.value_or(false),
+                                  static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                                 std::chrono::steady_clock::now().time_since_epoch())
+                                                                 .count()));
         // Race mode (coop/protocol/race.hpp): the world's parts run as alone, so this game owns all its enemies,
         // bosses, drops, spawns and its clock; the players still see each other, chat and talk.
         coop::host::Session* const world = report.connected && !report.race ? session_.get() : nullptr;

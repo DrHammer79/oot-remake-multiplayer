@@ -28,6 +28,7 @@ target_sources(core PRIVATE
     "${_coop_hook}/coop_dbno_game.cpp"
     "${_coop_hook}/coop_dbno_body.cpp"
     "${_coop_hook}/coop_enemy_forms.cpp"
+    "${_coop_hook}/coop_enemy_forms_game.cpp"
     "${_coop_hook}/coop_pvp_game.cpp"
     "${_coop_hook}/coop_lift_player_game.cpp"
     "${_coop_hook}/coop_pvp_native_game.cpp"

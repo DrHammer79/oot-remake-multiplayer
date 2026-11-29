@@ -3403,8 +3403,10 @@ function Get-KitDownloadFailText([string]$File, [string]$Why, [string]$TestUrl, 
 # Without --puppet-carry (lift-create-0121): in 0.12.1 rc1 the carried pose (an AS root of the copy's own, Ruto's
 # animations retargeted onto Link) came with every young copy and the game dropped each one's create (state 4): nobody
 # saw the other player. A carried copy now plays Link's own Eaten. Linux: build.sh's pack line has the same flags.
+# --enemy-forms (row 342): the enemy forms' actors (CoopForm_Stalchild), on by default (LICHII_COOP_ENEMY_FORMS=0 turns
+# the forms off in the module); a romfs without the enemy leaves that form out (a note), never a failed pack.
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod) {
-    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto')
+    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--enemy-forms')
 }
 
 # Row 235: the no-Python start. The puppet pack's menu files (coop_puppet.json "title_menu" and "pause_menu": larger copies
