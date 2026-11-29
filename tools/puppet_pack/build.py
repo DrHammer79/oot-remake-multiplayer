@@ -1279,6 +1279,18 @@ def pvp_name(actor):
     return actor + PVP_SUFFIX
 
 
+# Row 317 safety net (lift-create-0121-2): beside each lifting young copy (LIFTABLE_VARIANTS, --puppet-liftable) a
+# twin `<copy>_NoLift` (before a `_Pvp`: CoopPuppet_Child_NoLift_Pvp) built with liftable=None and no body of its own
+# (a `_Pvp` twin keeps its PvP body): the config of every run that made young puppets (cloth-313, puppet-run-307).
+# In 0.12.1 rc1 the game dropped every create of the young copy with the lift pieces (state 4), so the other player's
+# Link never showed; the hook (coop_puppet.cpp Director::LiftDropped) switches a player to the twin after 3 drops.
+NOLIFT_SUFFIX = "_NoLift"
+
+
+def nolift_name(actor):
+    return actor + NOLIFT_SUFFIX
+
+
 def _client_src(client):
     return f"{ATTENTION_CLIENT_DIR}EnemyCommon_{client}{ATTENTION_CLIENT_SUFFIX}"
 
@@ -2536,6 +2548,10 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     jobs = [(*j, False) for j in jobs]
     if clients:
         jobs = [j for job in jobs for j in (job, (*job[:5], True))]
+    # Each lifting young copy's no-lift twin right after it (NOLIFT_SUFFIX; no lifting: the jobs as before).
+    jobs = [(*j, False) for j in jobs]
+    if lift_param is not None:
+        jobs = [j for job in jobs for j in ((job, (*job[:6], True)) if job[0] in LIFTABLE_VARIANTS else (job,))]
     mod_anims = {}   # variant: the mod's changed AnimationParams for its characters' puppets
     param_entries = {}   # member path: the game's size-table entry of a param the mod changed
 
@@ -2559,7 +2575,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         return mod_anims[v]
 
     any_body = False
-    for v, color, quiet, own_skin, char, pvp_copy in jobs:
+    lifted = set()   # the copies made with the lift pieces (their twin follows them)
+    twins = 0
+    for v, color, quiet, own_skin, char, pvp_copy, nolift in jobs:
         player = f"Player_{v}"
         # A skin job, or (--test-skin) any puppet of an age the tested skin changes.
         wears = own_skin or (worn if worn and v in worn[1] and char is None else None)
@@ -2570,6 +2588,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         else:
             actor = tunic.actor_name(v, color) if color else puppet_name(v)
         actor = quiet_name(actor) if quiet else actor
+        lifting = pvp_name(actor) if pvp_copy else actor   # (a twin: the lifting copy it stands in for)
+        actor = nolift_name(actor) if nolift else actor
         actor = pvp_name(actor) if pvp_copy else actor
         shade = None if wears or char is not None else color or test_tunic
         project = character_project(v, char) if char is not None else (tunic.project_name(v, shade) if shade else None)
@@ -2600,15 +2620,20 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         # Row 317: the kit asks for body="auto" (`--puppet-body=auto`): a puppet whose body cannot be made (the
         # player's files lack a piece puppet_body needs) is built without a body AND without lifting (the lift grabs
         # the body), a note, never a failed pack; `--puppet-body` alone stays strict.
-        has_body = bool(body)
-        if body == "auto" and not pvp_copy:
+        has_body = bool(body) and not nolift
+        if has_body and body == "auto" and not pvp_copy:
             try:
                 puppet_body(members, flatten_actor_param(members, player), actor, cloth_path=cloth_path)
             except BuildError as e:
                 log(f"note: --puppet-body auto: {actor}: {e}: this puppet has no body and is not liftable")
                 has_body = False
         any_body = any_body or has_body or pvp_copy
-        puppet_lift = lift_param if (has_body or body != "auto") else None
+        if nolift:
+            # (a copy whose body could not be made is not liftable: nothing to stand in for)
+            if lifting not in lifted:
+                continue
+            twins += 1
+        puppet_lift = lift_param if (has_body or body != "auto") and not nolift else None
         pack, ap, names, keys = build_pack(members, v, sound, player_footsteps, sound_user, actor, project,
                                            basic_xlink=basic_xlink, perception=None if quiet else seen_by,
                                            as_ref=wears[1][v] if wears else None, body=has_body,
@@ -2727,6 +2752,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             sound_lists[actor] = sound_list
         if lift_file:
             made[-1]["liftable"] = lift_file  # (off: the manifest as before)
+            lifted.add(actor)
+        if nolift:
+            made[-1]["no_lift_of"] = lifting  # the hook's NoLiftActor(lifting) (off: the manifest as before)
         if pvp_copy:
             pvp_files = {}
             for path, (data, src) in puppet_pvp(members, flatten_actor_param(members, player), actor,
@@ -2739,6 +2767,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             made[-1]["pvp"] = pvp_files  # (off: the manifest as before)
         if char is None:
             log(f"{actor}: {len(names)} files, {len(pack)} bytes, {len(keys)} equipment keys -> {dst_rel}")
+    if twins:
+        log(f"{twins} no-lift twins (<copy>{NOLIFT_SUFFIX}: a young copy the game drops 3x is shown without lifting)")
     if characters:
         log(f"characters: {sum(1 for m in made if m['character'] is not None)} puppets for {len(characters['files'])} "
             f"characters of the mod {characters['mod']} (CoopPuppet_<age>_C<file>, the mod's own model files)")
