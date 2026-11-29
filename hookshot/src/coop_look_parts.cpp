@@ -319,6 +319,22 @@ std::size_t PaintMetal(const Metal& metal, const std::string& name, std::vector<
     return set;
 }
 
+bool IsNaviSelfLit(std::string_view texture) {
+    return texture.rfind("Npc_Navi_Body_Alb", 0) == 0 || texture == "Mt_Body_Npc_Navi2_Alb";
+}
+
+std::uint32_t NaviSelfLit(std::uint32_t colour) {
+    const auto channel = [](std::uint32_t c, int shift) {
+        const double v = static_cast<double>(c >> shift & 0xFFu) / 255.0;
+        double lin = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+        lin *= static_cast<double>(kNaviSelfLitScale);
+        const double s = lin <= 0.0031308 ? lin * 12.92 : 1.055 * std::pow(lin, 1.0 / 2.4) - 0.055;
+        const long n = std::lround(std::clamp(s, 0.0, 1.0) * 255.0);
+        return static_cast<std::uint32_t>(n) << shift;
+    };
+    return channel(colour, 16) | channel(colour, 8) | channel(colour, 0);
+}
+
 std::size_t NaviPainted(Format f, std::span<const std::uint8_t> texels, std::span<std::uint8_t> out,
                         std::uint32_t colour) {
     if (f == Format::bc7) {
@@ -345,7 +361,9 @@ CoopLookTunic::Texels Painted(const CoopLookTunic::Texels& gear, const CoopLook:
         // average: Takes::all as the tunic's tile; BC7, the cutscene Navi's body, by the hair rule); unset: the game's.
         if (entry->rules.size() == 1 && CoopLook::IsNaviPart(entry->rules[0].part)) {
             if (const auto& c = look[entry->rules[0].part]) {
-                NaviPainted(entry->format, gear[i].texels, t.texels, *c & 0xFFFFFFu);
+                // Row 358: your own Navi's self-lit body in a dimmed colour, so its glow keeps the hue (header).
+                const std::uint32_t colour = IsNaviSelfLit(t.name) ? NaviSelfLit(*c & 0xFFFFFFu) : (*c & 0xFFFFFFu);
+                NaviPainted(entry->format, gear[i].texels, t.texels, colour);
             }
             continue;
         }
