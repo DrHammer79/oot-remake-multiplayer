@@ -2699,12 +2699,26 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 continue
             twins += 1
         puppet_lift = lift_param if (has_body or body != "auto") and not nolift else None
-        pack, ap, names, keys = build_pack(members, v, sound, player_footsteps, sound_user, actor, project,
-                                           basic_xlink=basic_xlink, perception=None if quiet else seen_by,
-                                           as_ref=wears[1][v] if wears else None, body=has_body,
-                                           liftable=puppet_lift, carry=carry_data is not None and puppet_lift is not None,
-                                           lift_prompt=lift_grab if not pvp_copy and puppet_lift is not None else None,
-                                           pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects)
+        pack_args = dict(basic_xlink=basic_xlink, perception=None if quiet else seen_by,
+                         as_ref=wears[1][v] if wears else None, body=has_body,
+                         liftable=puppet_lift, carry=carry_data is not None and puppet_lift is not None,
+                         lift_prompt=lift_grab if not pvp_copy and puppet_lift is not None else None,
+                         pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects)
+        has_cloth = cloth
+        try:
+            pack, ap, names, keys = build_pack(members, v, sound, player_footsteps, sound_user, actor, project,
+                                               **pack_args)
+        except BuildError as e:
+            # Row 313 fallback: cloth is on by default (the kit never passes --no-cloth). A puppet whose cloth cannot
+            # be made (the player's files lack a cloth key, another mod's Physics clashes with it) is built as the
+            # pack before row 313 (a stiff cap), a note, never a failed pack: a failed pack shows nobody (0.12.1 rc1).
+            # A puppet with a body carries its cloth in the body (puppet_body), so only a body-less one falls back.
+            if not cloth or has_body or pvp_copy:
+                raise
+            pack, ap, names, keys = build_pack(members, v, sound, player_footsteps, sound_user, actor, project,
+                                               **{**pack_args, "cloth": False, "cloth_path": None})
+            has_cloth = False
+            log(f"note: cloth: {actor}: {e}: this puppet has no cloth physics")
         dst_rel = f"Pack/Actor/{actor}.pack.zs"
         write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, PACK_DICT))
         if player not in ai_rows:
@@ -2774,7 +2788,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 table.add_new(path, size)
                 body_files[path] = size
         cloth_files = None
-        if cloth and not (has_body or pvp_copy):
+        if has_cloth and not (has_body or pvp_copy):
             cloth_files = {}
             base = None if quiet or not seen_by else seen_by
             for path, (data, src) in puppet_cloth(members, flatten_actor_param(members, player), actor, base,
@@ -2811,7 +2825,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                      "skin": wears[0].id if wears else None, "pack": dst_rel, "pack_bytes": len(pack),
                      "instance_heap": _num(new_ai[-1].get("InstanceHeapSize", 0)), "param_size": ap_size,
                      "members": names, "equipment_keys": keys, "footstep": footstep, "body": body_files})
-        if cloth:
+        if has_cloth:
             made[-1]["cloth"] = {"files": cloth_files, "path": cloth_path}   # (off: the manifest as before)
         if sound_list:
             sound_lists[actor] = sound_list

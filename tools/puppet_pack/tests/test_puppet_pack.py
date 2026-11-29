@@ -2379,6 +2379,27 @@ class FullBuildTest(unittest.TestCase):
         with self.assertRaises(build.BuildError):
             build.build(self.romfs, os.path.join(self.dir, "mod-strict"), log=lambda *_: None, liftable=True)
 
+    def test_build_cloth_falls_back(self):
+        # Row 313: cloth is on by default; a puppet whose cloth cannot be made is built without it (a note), never a
+        # failed pack (a failed pack shows no other player at all).
+        from unittest import mock
+        real = build.puppet_cloth
+
+        def no_cloth(members, player_components, actor, *a, **k):
+            if actor == "CoopPuppet_Adult":
+                raise build.BuildError("no cloth key")
+            return real(members, player_components, actor, *a, **k)
+        said = []
+        with mock.patch.object(build, "puppet_cloth", no_cloth):
+            build.build(self.romfs, os.path.join(self.dir, "mod-cloth"), log=said.append)
+        self.assertTrue(any("note: cloth: CoopPuppet_Adult" in s and "no cloth physics" in s for s in said), said)
+        self.assertFalse(any("note: cloth: CoopPuppet_Child:" in s for s in said), said)
+
+    def test_cloth_default_on(self):
+        # Row 313 DONE MEANS ON: build() and the command line make cloth unless --no-cloth is given.
+        import inspect
+        self.assertTrue(inspect.signature(build.build).parameters["cloth"].default)
+
     def test_build(self):
         from puppet_pack import zs
         before = {}
