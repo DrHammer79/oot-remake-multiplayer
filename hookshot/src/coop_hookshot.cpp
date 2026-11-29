@@ -150,6 +150,9 @@
 #include "hos_coop_pose_play.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_local_layers.h"
+#include "hos_coop_navi_glow.h"
+#include "coop_navi_glow.h"
+#include "coop_fairy.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_pads.h"
 #include "hos_coop_save_load.h"
@@ -2477,6 +2480,7 @@ bool Start(const HosCoopApi* api) {
 }
 
 void LocalProbe();   // (below)
+void NaviGlowFrame();   // (below)
 void LocalLayer(void* ctx);   // (below)
 void DressCharacters(void* ctx);   // (below)
 
@@ -2546,6 +2550,7 @@ void Frame(void* ctx, int site) {
         CoopPause::Tick();   // the Multiplayer tab's follow-ups, also while the menu is closed
         TestState();         // (LICHII_COOP_TEST_STATE=1 only)
         CoopLook::Frame();   // a look chosen in the pause menu, once it closed
+        NaviGlowFrame();     // (row 316) each Navi's halo in her player's glow, for patch 0054's wrap
         LocalProbe();
         if (ctx != nullptr) LocalLayer(ctx);
         if (ctx != nullptr) DressCharacters(ctx);
@@ -2680,6 +2685,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
             if ((level.wraps >> HOS_COOP_WRAP_SOUND_EMIT & 1) == 0) {
                 LOG_INFO(Core, "coop: this Hookshot has no sound wrap (patch 0014): our Link's sounds are not sent");
+            }
+            if ((level.wraps >> HOS_COOP_WRAP_NAVI_GLOW & 1) == 0) {
+                LOG_INFO(Core, "coop: this Hookshot has no navi glow wrap (patch 0054): every Navi's halo stays the "
+                               "game's colour");
             }
             if (CoopPlaytest::On() && (level.wraps >> HOS_COOP_WRAP_PANE_TEXT & 1) == 0) {
                 LOG_INFO(Core, "coop: playtest: this Hookshot has no pane text wrap (patch 0041): `text` stays empty");
@@ -3077,6 +3086,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         return 0;
     }
+    if (id == HOS_COOP_WRAP_NAVI_GLOW) {
+        // Row 316 (patch 0054): an effect's override on a Navi ELink user gets her player's glow (coop_navi_glow.h).
+        // Phase 0 only; the game's function always runs.
+        if (phase == 0) {
+            CoopNaviGlow::Apply(
+                CoopNaviGlow::TheTable(), x,
+                [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
+                [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); });
+        }
+        return 0;
+    }
     if (id == HOS_COOP_WRAP_EVENT_REQUEST) {
         // The game asks for an event: its name at the request (phase 0: x1 is the request), whether the manager took
         // it after the game's function (phase 1: x0). Both on the same game thread, one after the other.
@@ -3395,6 +3415,69 @@ void DrawWithLook(const HosCoopDraw& d) {
         }
     }
     CoopDraw::Draw(d, DrawScene(), g_look_state.load() == kLookOn ? g_look : CoopDraw::Look{});
+}
+
+// Row 316, Navi's halo (coop_navi_glow.h): every frame, the Navi ELink users this game has with their player's glow
+// colour, for patch 0054's wrap. Our own Npc_Navi (solo too: found again at most every 500 ms while she is not
+// there) in Customize's glow; each live puppet fairy (CoopFairy::FairyActor) in the glow her player's look sent
+// (part navi_glow). A glow left unset keeps the game's halo. Reads only; LICHII_COOP_NAVI_GLOW=0 turns it off.
+void NaviGlowFrame() {
+    static const bool off = Env("LICHII_COOP_NAVI_GLOW") == "0";
+    static std::uint64_t own_navi = 0;
+    static std::uint64_t search_ms = 0;
+    static bool searched = false;
+    static bool said = false;
+    CoopNaviGlow::Table& table = CoopNaviGlow::TheTable();
+    const std::uint64_t base = CoopRuntime::MainBase();
+    if (off || base == 0 || !WrapIn(HOS_COOP_WRAP_NAVI_GLOW)) {
+        table.Set({});
+        return;
+    }
+    BridgeGuest guest;
+    const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+    std::array<CoopNaviGlow::Entry, CoopNaviGlow::kEntries> entries{};
+    std::size_t count = 0;
+    const std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
+    if (own_glow) {
+        const std::uint64_t now_ms = SteadyMs();
+        if (own_navi != 0 && !CoopFairy::ActorNamed(guest, own_navi, "Npc_Navi")) {
+            own_navi = 0;  // a load made a new one (or none)
+        }
+        if (own_navi == 0 && (!searched || now_ms - std::min(now_ms, search_ms) >= 500)) {
+            searched = true;
+            search_ms = now_ms;
+            own_navi = CoopFairy::FindActor(guest, base, "Npc_Navi");
+        }
+        const std::uint64_t user = CoopNaviGlow::UserOf(own_navi, read);
+        if (user != 0) {
+            entries[count++] = {user, *own_glow & 0xFFFFFFu};
+        }
+    }
+    for (std::uint8_t number = 1; number <= coop::protocol::kMaxPlayers && count < entries.size(); ++number) {
+        const std::uint64_t fairy = CoopFairy::FairyActor(number);
+        if (fairy == 0) {
+            continue;
+        }
+        const std::optional<CoopLookShare::Parts> parts = CoopLookShare::Of(number);
+        if (!parts) {
+            continue;
+        }
+        for (const auto& p : *parts) {
+            if (p.part == static_cast<std::uint8_t>(CoopLook::Part::navi_glow)) {
+                const std::uint64_t user = CoopNaviGlow::UserOf(fairy, read);
+                if (user != 0) {
+                    entries[count++] = {user, p.colour & 0xFFFFFFu};
+                }
+                break;
+            }
+        }
+    }
+    table.Set(std::span<const CoopNaviGlow::Entry>(entries.data(), count));
+    if (count != 0 && !said) {
+        said = true;
+        LOG_INFO(Core, "coop: navi glow: {} Navi halo(s) in their player's glow (patch 0054; first {:#08x})", count,
+                 entries[0].rgb);
+    }
 }
 
 // Local co-op's research probe (coop_local_probe.h, LICHII_COOP_LOCAL_PROBE=1): the renderer's layers and the
