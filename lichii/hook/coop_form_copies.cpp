@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_form_copies.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "coop_enemy_forms.h"
@@ -28,6 +29,24 @@ std::set<std::string> PackCopiesIn(std::string_view manifest) {
         }
     }
     return out;
+}
+
+std::vector<std::uint64_t> BodiesToClear(const std::vector<Body>& now) {
+    std::vector<std::uint64_t> out;
+    for (const Body& b : now) {
+        if (b.body != 0 && b.mask != 0 && b.settled && std::find(out.begin(), out.end(), b.body) == out.end()) {
+            out.push_back(b.body);
+        }
+    }
+    return out;
+}
+
+std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,
+                                       const std::function<std::optional<std::uint32_t>(std::string_view)>& counter_of) {
+    if (self == 0 || m.killer != self || m.player_number == self || !counter_of) {
+        return std::nullopt;
+    }
+    return counter_of(m.enemy);
 }
 
 bool WorldVerb(std::int32_t verb) {

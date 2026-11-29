@@ -3593,6 +3593,31 @@ Error decode_body(Reader& r, FormMoves& m) {
   return check_form_moves(m);
 }
 
+// KILL_CREDIT: u8 player, u8 killer (1 to kMaxPlayers, not the player when both are known), enemy (string 1 to 64).
+Error check_kill_credit(const KillCredit& m) {
+  if (!valid_player_or_self(m.player_number) || !valid_player(m.killer) || m.killer == m.player_number ||
+      m.enemy.empty()) {
+    return Error::bad_value;
+  }
+  return check_string(m.enemy, kMaxActorNameChars);
+}
+
+Error encode_body(const KillCredit& m, Writer& w) {
+  COOP_TRY(check_kill_credit(m));
+  w.u8(m.player_number);
+  w.u8(m.killer);
+  w.str(m.enemy);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, KillCredit& m) {
+  m = KillCredit{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.killer));
+  COOP_TRY(r.str(m.enemy, kMaxActorNameChars));
+  return check_kill_credit(m);
+}
+
 Error encode_body(const BombAnswer& m, Writer& w) {
   COOP_TRY(check_object_id(m.id));
   const auto refusal = static_cast<std::uint8_t>(m.refusal);
@@ -4012,7 +4037,7 @@ MessageType type_of(const Message& message) {
       MessageType::party_wait_mode,
       MessageType::navi_sample,
       MessageType::player_input,
-      MessageType::player_form, MessageType::form_moves,
+      MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -4128,6 +4153,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::link_effect:
     case MessageType::emote:
     case MessageType::player_form:
+    case MessageType::kill_credit:
     case MessageType::boss_scene:
     case MessageType::boss_heart:
     case MessageType::join_knock:
@@ -4290,6 +4316,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::pvp_native:
     case MessageType::player_form:
     case MessageType::form_moves:
+    case MessageType::kill_credit:
       return true;
   }
   return false;
@@ -4339,7 +4366,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, LiftAnswer> || std::is_same_v<T, LiftPlace> ||
                       std::is_same_v<T, PvpStrike> || std::is_same_v<T, PvpResult> ||
                       std::is_same_v<T, PvpNative> || std::is_same_v<T, PlayerForm> ||
-                      std::is_same_v<T, FormMoves>) {
+                      std::is_same_v<T, FormMoves> || std::is_same_v<T, KillCredit>) {
           field = &m.player_number;
         }
       },
@@ -4510,6 +4537,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::emote: return decode_as<Emote>(body, out);
     case MessageType::player_form: return decode_as<PlayerForm>(body, out);
     case MessageType::form_moves: return decode_as<FormMoves>(body, out);
+    case MessageType::kill_credit: return decode_as<KillCredit>(body, out);
     case MessageType::drop_spawn: return decode_as<DropSpawn>(body, out);
     case MessageType::drop_take: return decode_as<DropTake>(body, out);
     case MessageType::drop_ask: return decode_as<DropAsk>(body, out);

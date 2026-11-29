@@ -220,8 +220,9 @@ enum class MessageType : std::uint16_t {
   navi_sample = 545,  // 545 to 549: the players' fairies (docs/protocol.md, "Navi")
   player_input = 550,  // 550 to 554: a real second Player's input (docs/protocol.md, "Native player input")
   party_wait_mode = 560,  // 560 to 564: wait for the party (docs/party-wait.md, protocol 19)
-  player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 572 to 574 kept)
+  player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 573 and 574 kept)
   form_moves = 571,
+  kill_credit = 572,
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
 };
 
@@ -2476,6 +2477,18 @@ struct FormMoves {
   bool operator==(const FormMoves&) const = default;
 };
 
+// KILL_CREDIT (row 342 P3, the kill gate's co-op half): the sender's game owns an enemy that another player's hit
+// (their DAMAGE) took from life above 0 to 0, so the death ran in the sender's game and only its own kill record
+// went up. `killer` (1 to kMaxPlayers, not the sender) gets the kill: their game raises its own record for `enemy`
+// (the dead enemy's actor name, 1 to 64 characters; that game folds a variant to the kind it counts). Channel 0;
+// relayed to everyone, read only by the killer's game. Same player field rules. An older reader skips the type.
+struct KillCredit {
+  std::uint8_t player_number = kPlayerSelf;
+  std::uint8_t killer = 0;
+  std::string enemy;
+  bool operator==(const KillCredit&) const = default;
+};
+
 // Split screen (docs/protocol.md, "Local players"): the extra players of one
 // game, seats 1 to kMaxLocalSeats (seat 0 is the connection's own player).
 inline constexpr std::uint8_t kMaxLocalSeats = 3;
@@ -2537,7 +2550,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
                              LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample,
-                             PlayerInput, PlayerForm, FormMoves>;
+                             PlayerInput, PlayerForm, FormMoves, KillCredit>;
 
 MessageType type_of(const Message& message);
 

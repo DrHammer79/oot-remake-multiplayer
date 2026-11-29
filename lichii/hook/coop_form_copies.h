@@ -21,6 +21,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -50,6 +51,27 @@ std::set<std::string> PackCopiesIn(std::string_view manifest);
 // (coop_enemy_forms_game.cpp WorldVerb: Land 32, Fall 33, InterruptSmallHit, InterruptDie). Every other own ask of a
 // copy is answered as taken and never runs: only the sender's moves move it.
 bool WorldVerb(std::int32_t verb);
+
+// The copy pushes nobody and nothing (review-a105-3): every rigid body of its physics lists gets layer mask 0 through
+// the game's own layer-mask setter main+0x15b3a0(body, mask), as the game's ExecutePhysicsChangeRigidBodyEnableLayer-
+// MaskByLayerHitMaskEntity node does it (its enter, main+0xdccd70, reads the mask at body+0x120 only when body+0x68 is
+// 0 and no change is pending: [body+0x60]+0x100 bit 14), walking the lists as OneshotChangeForceNoHitMode main+0x295f0d0
+// does ([[actor+0x270]+0x50]+0x20: entities s32 n +0x18, list +0x20; sensors s32 n +0x38, list +0x40; each entry [+8] a
+// group of s32 n +0x10, 0x18-byte items at +0x18, the body at item +8). Cited in P1 f876719d1 (our Link's bodies then).
+// The copy is never given its masks back (it is deleted, never shown as a body again); with no world contact it is
+// put on its player's sampled place every frame (the anchor Link stands on the form's place on the form's game).
+struct Body {
+    std::uint64_t body = 0;
+    std::uint64_t mask = 0;  // body+0x120
+    bool settled = false;    // no pending change (the node's own read rule)
+};
+// The bodies to set to mask 0 now: each with a layer on and settled, each once; an unsettled one waits a frame.
+std::vector<std::uint64_t> BodiesToClear(const std::vector<Body>& now);
+
+// KILL_CREDIT received: the counter to credit when it is for us (`self`, our player number; 0 not known: none) and
+// `counter_of` names one for the dead enemy (CoopEnemyFormsUnlock::CounterFor: a variant folds to the kind it counts).
+std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,
+                                       const std::function<std::optional<std::uint32_t>(std::string_view)>& counter_of);
 
 // The form's game: what to send.
 class Sender {

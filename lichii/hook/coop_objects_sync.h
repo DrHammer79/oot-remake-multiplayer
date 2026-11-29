@@ -1640,6 +1640,7 @@ private:
         std::int32_t boss_stand_in_life = 0;   // a boss copy: the owner's life its stand-in hit was replayed for (once each)
         std::optional<std::int32_t> owner_life;  // its owner's last life, from the owner's samples (KeepBossLives)
         bool death_given = false;      // a dying copy boss's remaining life went to its own Life step (once)
+        bool kill_credited = false;    // row 342 P3: KILL_CREDIT sent for its death (Sync::CreditKill, once)
         // boss-body-life: a boss part's killing hit its game refused while its owner's still lives here: its own
         // Life step holds a copy at 1 until then (CoopBossNative::HeldLifeStep): not given (said once).
         bool kill_held = false;
@@ -1711,6 +1712,9 @@ private:
     void MarkOwnDeath(Object& o, std::string_view own, std::uint64_t now_us, std::uint8_t self);
     void DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,
                      std::vector<coop::protocol::Message>& send, const char* why);
+    // Row 342 P3: another player's DAMAGE took our enemy `o` to 0 (its death runs here, so only our kill record goes
+    // up): KILL_CREDIT to `killer`, once per object, for an Enemy_ actor only.
+    void CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::vector<coop::protocol::Message>& send);
 
     void Flush(std::uint8_t self, std::uint64_t now_us, std::vector<Object>& gone,
                std::vector<coop::protocol::Message>& send);

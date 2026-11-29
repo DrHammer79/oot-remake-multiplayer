@@ -312,3 +312,22 @@ TEST_CASE("form copies: the pack's copies from its manifest, only kinds the hook
                          "copy_of": "CoopForm_Stalchild"}]})") == std::set<std::string>{"CoopFormCopy_Stalchild"});
     CHECK(PackCopiesIn(R"({"forms": [{"actor": "CoopFormCopy_Octorok"}]})").empty());  // a kind the hook does not know
 }
+
+TEST_CASE("form copies: the copy's bodies all go to layer mask 0, settled ones only, each once") {
+    CHECK(BodiesToClear({}).empty());
+    const std::vector<Body> now{{0x10, 0x5, true}, {0x20, 0, true}, {0x30, 0x9, false}, {0x10, 0x5, true}, {0, 1, true}};
+    CHECK(BodiesToClear(now) == std::vector<std::uint64_t>{0x10});  // 0x20 already off, 0x30 pending, 0x10 once
+    CHECK(BodiesToClear({{0x30, 0x9, true}}) == std::vector<std::uint64_t>{0x30});  // settled a frame later
+}
+
+TEST_CASE("form copies: a kill credit is ours only when we are the killer, then counted through our own table") {
+    const auto table = [](std::string_view enemy) -> std::optional<std::uint32_t> {
+        if (enemy == "Enemy_Stalchild" || enemy == "Enemy_Stalchild_Big") return 0xabcd;  // a variant folds
+        return std::nullopt;
+    };
+    CHECK(CreditFor({3, 2, "Enemy_Stalchild_Big"}, 2, table) == std::optional<std::uint32_t>{0xabcd});
+    CHECK_FALSE(CreditFor({3, 4, "Enemy_Stalchild"}, 2, table));  // another player's kill
+    CHECK_FALSE(CreditFor({3, 2, "Enemy_Stalchild"}, 0, table));  // our number not known yet
+    CHECK_FALSE(CreditFor({3, 2, "Npc_Talon"}, 2, table));        // no counter for it
+    CHECK_FALSE(CreditFor({3, 2, "Enemy_Stalchild"}, 2, nullptr));
+}

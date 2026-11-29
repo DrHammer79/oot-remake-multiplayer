@@ -470,14 +470,15 @@ The other players see every effect the game itself starts on a player's Link, on
 A player in an enemy form ([enemy-forms.md](enemy-forms.md)) is shown on the other games as that enemy: each makes
 its own copy of the form (the pack's `CoopFormCopy_<Enemy>`, harmless there) and asks it the moves the form's game
 asked. No protocol bump: an older game skips both types and keeps showing that player's Link copy at the form's
-place. Types 570 to 574 are kept for forms (572 to 574 unused).
+place. Types 570 to 574 are kept for forms (573 and 574 unused).
 
 | Type | Name | Channel | Body |
 |---|---|---|---|
 | 570 | `PLAYER_FORM` | 0 | `u8` player field, `u32` epoch (the sender's form count, from 1, rising at each form start; 0 refused), `u8` on (0 or 1; others refused), kind (string: the game's enemy name, e.g. `Enemy_Stalchild`), scene (string). On: kind and scene 1 to 64 characters; off: kind empty, scene empty or 1 to 64. Sent on each change, every 5 s while on, and after a player joins |
 | 571 | `FORM_MOVES` | 3 | `u8` player field, `u32` epoch (not 0), `u32` seq (the moves of this epoch so far, the newest one's), `u8` count (0 to 8) of the newest moves, oldest first, each `u32` seq (from 1, rising, none above seq) and the action as in object component 20 (`s32` verb, `s32` slot, `u16` flags, `u8` mask, places, extra pair; floats finite). Sent at each new move and about five times a second while the form is on |
+| 572 | `KILL_CREDIT` | 0 | `u8` player field (the enemy's owner), `u8` killer (1 to 16, not the sender), enemy (string 1 to 64: the dead enemy's actor name). The sender's game owns an enemy that the killer's hit (their `DAMAGE`) took from life above 0 to 0: the death ran there, so only its kill record went up. The killer's game raises its own record for that enemy (the kill gate, [enemy-forms.md](enemy-forms.md)); every other game ignores it |
 
-The server relays both to everyone else with the sender's number and keeps neither. A receiver makes its copy only
+The server relays all three to everyone else with the sender's number and keeps neither. A receiver makes its copy only
 while the sender's latest `PLAYER_FORM` is on, of the newest epoch, in the receiver's own scene, and its pack has the
 copy; it asks each move after its own newest once, in order, and starts from the newest move when it missed more
 than 8 or the epoch changed.

@@ -8,8 +8,9 @@
 //   CoopFormCopy_<X> at that player's sampled place (CoopSpawn::Director::SetFormCopies, the game's own create);
 // - the caller (calc thread, CoopCallerOrders::kFormCopies) holds each live copy in its fight brain verb
 //   (CoopEnemyFormsGame::kDrivenBrainVerb, as our own form) until its own AI names a node, asks it the sender's
-//   moves through the game's request action verb with that node (as boss copies), and puts it back on the player's
-//   place through the game's physics-aware setter when it is more than kSnapM off;
+//   moves through the game's request action verb with that node (as boss copies), sets every rigid body of it to
+//   layer mask 0 by the game's own setter (it pushes nobody: coop_form_copies.h Body) and so puts it on the player's
+//   sampled place every frame through the game's physics-aware setter (it has no world contact of its own);
 // - the action and brain verb wraps (hookshot, any game thread): a copy's own AI's asks are answered as taken (its
 //   node learnt), its own brain changes refused; the world's (fall, land, hit reactions, death) stay the game's;
 // - the puppet glue (coop_fairy.cpp Publish) hides the Link copy of every player whose form copy is live.
@@ -34,9 +35,6 @@ struct Event;
 
 namespace CoopFormCopiesGame {
 
-// How far a copy may be from its player's sampled place before it is put back there (metres): the replayed moves
-// carry it between samples, so a small drift is the root motion of the same move on two games.
-inline constexpr float kSnapM = 1.0f;
 
 // coop_enemy_forms_game.cpp, present thread, each frame: our form now (on: its Session's epoch and enemy kind).
 void SetOurs(bool on, std::uint64_t epoch, std::string_view kind);

@@ -3745,3 +3745,40 @@ TEST_CASE("player form + form moves: types 570/571, session and samples channels
   short_moves.pop_back();
   CHECK(decode(short_moves, back) != Error::none);
 }
+
+TEST_CASE("kill credit: type 572, session channel, both ways, the killer never the sender (row 342 P3)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::kill_credit) == 572);
+  CHECK(channel_of(MessageType::kill_credit) == kChannelSession);
+  CHECK(allowed_on_channel(MessageType::kill_credit, kChannelSession));
+  CHECK_FALSE(allowed_on_channel(MessageType::kill_credit, kChannelPlayerSamples));
+  CHECK(may_send(Sender::client, MessageType::kill_credit));
+  CHECK(may_send(Sender::server, MessageType::kill_credit));
+
+  Message back;
+  const KillCredit k{0, 2, "Enemy_Stalchild_Big"};
+  const Bytes b = must_encode(Message{k});
+  CHECK(b.size() == 4 + 1 + 1 + 2 + 19);
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{k});
+  CHECK(check_received(Message{k}, Sender::client, kChannelSession) == Error::none);
+  KillCredit relayed = k;
+  relayed.player_number = 3;
+  CHECK(check_received(Message{relayed}, Sender::server, kChannelSession) == Error::none);
+  CHECK(check_received(Message{relayed}, Sender::client, kChannelSession) == Error::wrong_sender);
+
+  Bytes out;
+  KillCredit bad = k;
+  bad.killer = 0;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad.killer = kMaxPlayers + 1;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = relayed;
+  bad.killer = 3;  // itself
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = k;
+  bad.enemy.clear();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  Bytes short_k = b;
+  short_k.pop_back();
+  CHECK(decode(short_k, back) != Error::none);
+}
