@@ -406,8 +406,15 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     Note(b.name + ": made a copy during its own start (appear): it runs on, then the owner's state");
                 }
                 e.resumed_at.reset();
+                // Row 361 (3-player Phantom Ganon idle in his phase-2 Fly, no light ball): "its own AI asked that same
+                // move" is its LAST ask in that slot as a copy (own_last_verb), not any ask ever learnt (own_asks
+                // keeps every move it asked in any copy time, for its nodes). A copy's other asks are skipped and
+                // answered as taken, so a brain whose last ask was another move (his 116 or 112 while the owner's Fly
+                // was put in) waits for that move's end, which its body never runs: resumed there, he hovered on.
+                const auto own_last =
+                    e.put_action ? e.own_last_verb.find(e.put_action->slot) : e.own_last_verb.end();
                 const bool own_ask_same =
-                    e.put_action && e.own_asks.contains({e.put_action->slot, e.put_action->verb});
+                    own_last != e.own_last_verb.end() && own_last->second == e.put_action->verb;
                 // Twinrova only (HoldsOwnStarts): its own AI's last ask as a copy in the put move's slot, a start held
                 // now included (answered busy, its AI waits there), named another move.
                 std::optional<std::int32_t> own_other_verb;
@@ -851,11 +858,15 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
         SwitchOwnAsks(*e, *brain);  // (the verb it asks in, also in its own time or before an owner's state)
     }
     LearnOwnAsk(*e, request, plug_name);  // row 177: its node (and plug) of this move, for the owner's (AskFor)
-    if (!e->wanted) {
-        return false;
-    }
     const std::int32_t ask_slot = Get<std::int32_t>(request, addr::kReqSlot);
     const std::int32_t ask_verb = Get<std::int32_t>(request, addr::kReqVerb);
+    if (!e->wanted) {
+        // No owner's state yet: the game runs its ask, so its brain and body are in that move (row 361's resume test).
+        if (node != 0) {
+            e->own_last_verb[ask_slot] = ask_verb;
+        }
+        return false;
+    }
     if (OwnTime(*e)) {
         ++counts_.copy_own_run;
         e->own_action_ran = true;  // its body leaves the owner's move: a resync asks that move again

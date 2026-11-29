@@ -2622,6 +2622,91 @@ TEST_CASE("native boss: boss turns: handed to us between moves, its own brain go
     }
 }
 
+TEST_CASE("native boss: row 361: resumed between moves only when its own AI's LAST ask is the owner's move") {
+    // Row 361 (3-player Phantom Ganon hovering in his phase-2 Fly, no light ball, no turn on): a copy's own asks of
+    // other moves are skipped and answered as taken. Its AI had asked Fly once (learnt), then his spear (116) or ball
+    // (112), while the owner's Fly was put in: made ours there it went on as if in Fly, its brain waiting for the end
+    // of a move its body never ran. Only a last ask of the same move resumes; else its AI chooses again (row 149).
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto fly = ActionFromRequest(GameRequest(7, 0));
+    REQUIRE(fly);
+    fly->flags = 0;
+    const auto put_fly = [&](Table& t, std::uint32_t seq) {
+        t.Receive(kActor, BossBsa{seq, 6, fly, {}});
+        if (seq == 3) {
+            REQUIRE(t.Step(g, false, 0, kMain));  // (the first put: its block is asked first)
+            REQUIRE(t.Step(g, true, kBlock, kMain));
+        } else {
+            (void)t.Step(g, false, 0, kMain);  // (a new owner's same Fly is not asked again: its body runs it)
+        }
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    };
+    const auto made_ours = [&](Table& t) {
+        Boss ours = Phantom(Role::owner);
+        ours.attacking = false;  // Fly: no attack
+        ours.animation = "Fly";
+        t.Publish({ours});
+        return t.Step(g, false, 0, kMain);
+    };
+    const auto rechosen = [&](const std::optional<CoopPuppet::Call>& c) {
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[0] == kBsa);
+        CHECK(c->x[1] == 6u);
+        CHECK(c->x[2] == 1u);
+    };
+    {
+        // 2 players: Fly asked, then his spear asked (skipped) while the owner's Fly runs: chooses again.
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({Phantom(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+        put_fly(t, 3);
+        CHECK(t.OnActionVerb(kBsa, GameRequest(116, kNode), true, false));  // skipped: answered as taken
+        rechosen(made_ours(t));
+        CHECK(t.Totals().owner_restarted == 0);
+    }
+    {
+        // Its spear asked, then Fly asked again (its brain back in the owner's move): it goes on, nothing asked.
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({Phantom(Role::copy)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+        put_fly(t, 3);
+        CHECK(t.OnActionVerb(kBsa, GameRequest(116, kNode), true, false));
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), false, false));  // the owner's Fly on: the game runs it
+        CHECK_FALSE(made_ours(t));
+        CHECK(t.Totals().owner_rechosen == 0);
+    }
+    {
+        // 3 players (turns 1 -> 2 -> 3 -> 1): ours once, then a copy of the next owner and of the one after. It
+        // asked Fly in its first copy time only; in this copy time its AI asked nothing in that slot, or only its
+        // ball (112): the old learnt Fly says nothing of where its brain is now. It chooses again.
+        for (const bool ball : {false, true}) {
+            CAPTURE(ball);
+            Table t;
+            t.SetOn(true, true);
+            t.SetTurns(true);
+            t.Publish({Phantom(Role::copy)});
+            CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+            put_fly(t, 3);
+            CHECK_FALSE(made_ours(t));  // its first turn: last ask Fly, it goes on
+            t.Publish({Phantom(Role::copy, std::nullopt, 3)});  // a turn to player 3
+            put_fly(t, 4);
+            t.Publish({Phantom(Role::copy, std::nullopt, 1)});  // ... and on to player 1
+            put_fly(t, 5);
+            if (ball) {
+                CHECK(t.OnActionVerb(kBsa, GameRequest(112, kNode), true, false));
+            }
+            rechosen(made_ours(t));
+        }
+    }
+}
+
 TEST_CASE("native boss: row 149: resumed between moves, then its old owner's move state differed: it chooses again") {
     // KD proof r2 round 3 (run 20261125-080748): B's game reloaded (a fresh King Dodongo, its own stale corner), was
     // made his owner between moves (its own walk, verb 1: resume) and only then got the old owner's corner put in
