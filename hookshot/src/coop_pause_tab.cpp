@@ -2206,6 +2206,30 @@ std::vector<ListLine> ListLines(const SessionView& v) {
     return lines;
 }
 
+ListLine BottomHeading(const ListLine& head, bool field) {
+    if (head.name.empty()) return ListLine{};
+    if (head.act == RowAction::kBrowseRefresh) return head;   // (its name and its Refresh box: a row, picked)
+    if (field) {   // (the field's name and what is typed: its box shown while nothing is typed yet)
+        ListLine out = head;
+        out.act = RowAction::kNone;
+        if (out.value.empty()) out.value = " ";
+        return out;
+    }
+    if (!head.state) return ListLine{};   // (a plain heading, a page or a count alone: the banner, row 370)
+    ListLine out = head;
+    out.act = RowAction::kNone;
+    if (!out.value.empty()) return out;   // ("Hosting" | "Online": already a name and its value)
+    // (the state's word as the value of a "Co-op" row; the details' page kept after the name)
+    std::string word = !head.state_word.empty() ? head.state_word : head.name;
+    if (head.state_word.empty() && !head.name_tail.empty() && word.size() >= head.name_tail.size() &&
+        word.compare(word.size() - head.name_tail.size(), head.name_tail.size(), head.name_tail) == 0) {
+        word.erase(word.size() - head.name_tail.size());
+    }
+    out.name = head.name_tail.empty() ? CoopI18n::Tr("Co-op") : CoopI18n::Tr("Co-op") + head.name_tail;
+    out.value = FitTo(word, kStateValueChars);
+    return out;
+}
+
 int NoteLine(const std::vector<ListLine>& lines) {
     int note = -1;
     for (std::size_t k = 1; k < lines.size(); ++k) {
@@ -2272,30 +2296,7 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
     const DetailPaging paging = DetailPages(view, v);
     const int detail_pages = paging.pages > 0 ? paging.pages : 1;
     const int detail_page = paging.page;
-    if (detail_page == 1) {
-        using coop::host::TallyGroup;
-        lines[0] = ListLine{CoopListPages::Heading(CoopI18n::Tr("Key items"), CoopListPages::Line(1, 2), kListNameChars),
-                            "", RowAction::kNone};
-        lines[0].paged = true;
-        lines[0].name_tail = CoopListPages::Tail(CoopListPages::Line(1, 2));   // (kept whole by the width fit)
-        for (const TallyGroup g : {TallyGroup::songs, TallyGroup::medallions, TallyGroup::stones, TallyGroup::dungeon_items}) {
-            const auto& n = v.tally.at(g);
-            if (at < lines.size())
-                lines[at++] = ListLine{FitTo(CoopI18n::Tr(std::string(coop::host::tally_group_label(g))), kListNameChars),
-                                       FitTo(std::to_string(n.owned) + CoopI18n::Tr(" of ") + std::to_string(n.total),
-                                             kListValueChars)};
-        }
-        MarkShown(&lines);
-        return lines;
-    }
-    // (each line in the player's language before the cut: the names and the short values are
-    // the table's words, a room's own name comes back as it is)
-    // (`own`: the value is a room's, a host's or a password: shown as it is, never looked up)
-    const auto add = [&](const std::string& name, const std::string& value, bool own = false) {
-        if (at < lines.size())
-            lines[at++] = ListLine{FitTo(CoopI18n::Tr(name), kListNameChars),
-                                   FitTo(own ? value : CoopI18n::Tr(value), kListValueChars)};
-    };
+    // (co-op's state: the details' heading on both pages, row 370)
     // (the release a short value: "Squadala! v0.11.6" is "v0.11.6")
     std::string release = v.version;
     if (const std::string brand = "Squadala! "; release.rfind(brand, 0) == 0) release.erase(0, brand.size());
@@ -2331,8 +2332,35 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
             reach = "Starting...";
         }
     }
+    if (detail_page == 1) {
+        using coop::host::TallyGroup;
+        // (row 370: co-op's state on this page too, its page after it: the - page shows it as a row at the list's
+        // foot, BottomHeading; the key items' lines say what the page is)
+        lines[0] = ListLine{CoopListPages::Heading(CoopI18n::Tr(header), CoopListPages::Line(1, 2), kListNameChars),
+                            FitTo(CoopI18n::Tr(reach), kListValueChars), RowAction::kNone};
+        lines[0].paged = true, lines[0].state = true, lines[0].state_word = CoopI18n::Tr(header);
+        lines[0].name_tail = CoopListPages::Tail(CoopListPages::Line(1, 2));   // (kept whole by the width fit)
+        for (const TallyGroup g : {TallyGroup::songs, TallyGroup::medallions, TallyGroup::stones, TallyGroup::dungeon_items}) {
+            const auto& n = v.tally.at(g);
+            if (at < lines.size())
+                lines[at++] = ListLine{FitTo(CoopI18n::Tr(std::string(coop::host::tally_group_label(g))), kListNameChars),
+                                       FitTo(std::to_string(n.owned) + CoopI18n::Tr(" of ") + std::to_string(n.total),
+                                             kListValueChars)};
+        }
+        MarkShown(&lines);
+        return lines;
+    }
+    // (each line in the player's language before the cut: the names and the short values are
+    // the table's words, a room's own name comes back as it is)
+    // (`own`: the value is a room's, a host's or a password: shown as it is, never looked up)
+    const auto add = [&](const std::string& name, const std::string& value, bool own = false) {
+        if (at < lines.size())
+            lines[at++] = ListLine{FitTo(CoopI18n::Tr(name), kListNameChars),
+                                   FitTo(own ? value : CoopI18n::Tr(value), kListValueChars)};
+    };
     lines[0] = ListLine{FitTo(CoopI18n::Tr(header), kListNameChars), FitTo(CoopI18n::Tr(reach), kListValueChars)};
     lines[0].state = true;   // (row 365: co-op's state, kept at the list's foot: BottomHeading)
+    lines[0].state_word = CoopI18n::Tr(header);   // (row 370: whole, the value of the foot's "Co-op" row)
     // The host's known problems and hints in words of ours, one line each (the Router line above says the port's
     // state): the server's message ("the router did not open the port (UPnP, PCP and NAT-PMP are off on it, or it said
     // no)") cut over three lines read as pieces of a sentence (a tester's screenshot, 2026-11-19). Other messages as
