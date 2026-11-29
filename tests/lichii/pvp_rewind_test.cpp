@@ -490,7 +490,7 @@ TEST_CASE("pvp rewind: a cheating client") {
         REQUIRE(r);
         CHECK(r->result.outcome == proto::PvpOutcome::late);
     }
-    SUBCASE("it says 80 and a kind our tables do not have: our own count, or kept off") {
+    SUBCASE("it says 80 and a kind our tables do not have: our own count, or our ceiling for its weapon") {
         auto s = d.Swing();
         auto r = DecidePathB(s, true, d.view, Kokiri(), t, seq, mercy, d.Now());
         REQUIRE(r);
@@ -500,8 +500,11 @@ TEST_CASE("pvp rewind: a cheating client") {
         s.kind[0] = 0xdeadbeefu;
         r = DecidePathB(s, true, d.view, Kokiri(), t, seq, fresh, d.Now());
         REQUIRE(r);
-        CHECK(r->result.outcome == proto::PvpOutcome::kept_off);
-        CHECK(r->take == 0);
+        // Row 309: a kind no table row names takes the game's count, but never past our ceiling for the weapon
+        // (the Kokiri Sword's BaseAttack 1 x kCountPerAttack): a cheat's 80 is no one-hit kill.
+        CHECK(r->result.outcome == proto::PvpOutcome::taken);
+        CHECK(r->take == kCountPerAttack);
+        CHECK(r->from == CountFrom::capped);
     }
     SUBCASE("a seq at the top locks out only its own later strikes, until it joins again") {
         auto s = d.Swing(0xffffffffu);

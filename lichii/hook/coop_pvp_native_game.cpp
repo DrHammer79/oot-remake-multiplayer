@@ -57,6 +57,9 @@ struct Glue {
     std::deque<proto::PvpResult> results;
     std::deque<CoopPvpNative::CopyHit> copy_hits;
     std::atomic<bool> pack_pvp{false};
+    // Bit n: a strike of player n came in this connection (DropsLegacyMelee). Cleared with the connection and
+    // when n leaves or joins.
+    std::atomic<std::uint32_t> struck_us{0};
     // Present thread only.
     std::uint64_t say_at_us = 0;
     std::uint32_t wants_logged = 0;
@@ -100,8 +103,11 @@ struct Shown {
 
 bool On() {
     static const bool on = [] {
-        const char* v = std::getenv("LICHII_COOP_PVP_NATIVE");
-        return v != nullptr && std::strcmp(v, "1") == 0;
+        const bool glue = CoopPvpNative::GlueOn(std::getenv("LICHII_COOP_PVP_NATIVE"));
+        if (!glue) {
+            LOG_INFO(Core, "coop: pvp native: off (LICHII_COOP_PVP_NATIVE=0): today's PvP only");
+        }
+        return glue;
     }();
     return on;
 }
@@ -118,9 +124,10 @@ bool Wants(std::uint8_t number) {
     return On() && (CoopPuppet::PvpCopies() & Bit(number)) != 0;
 }
 
-bool TakesStrikesFrom(std::uint8_t number) {
+bool DropsLegacyMelee(std::uint8_t number) {
     // The tables are fixed at start (FirstTables), so reading them from any thread is safe.
-    return Wants(number) && CoopPvpNative::PathBLive(TheGlue().tables);
+    return Wants(number) && CoopPvpNative::PathBLive(TheGlue().tables) &&
+           (TheGlue().struck_us.load(std::memory_order_relaxed) & Bit(number)) != 0;
 }
 
 void NoteCopyHit(const CoopPvpNative::CopyHit& hit) {
@@ -142,6 +149,7 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& /*client*/) {
     if (event.kind == EventKind::welcomed || event.kind == EventKind::reconnected ||
         event.kind == EventKind::disconnected) {
         g.native_peers = 0;
+        g.struck_us.store(0, std::memory_order_relaxed);
         g.say_now = true;
         g.reset = true;  // review LOW 1: the seq gate (and the rings, mercy) start again on a new connection
         g.strikes.clear();
@@ -158,8 +166,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& /*client*/) {
         // A player who comes back says PVP_NATIVE again; until then its copy is the plain one. Its game counts
         // its strikes from 1 again (review LOW 1).
         g.native_peers &= ~Bit(left->player_number);
+        g.struck_us.fetch_and(~Bit(left->player_number), std::memory_order_relaxed);
         g.forget |= Bit(left->player_number);
     } else if (const auto* joined = std::get_if<proto::PlayerJoined>(&event.message)) {
+        g.struck_us.fetch_and(~Bit(joined->player_number), std::memory_order_relaxed);
         g.forget |= Bit(joined->player_number);
     } else if (const auto* s = std::get_if<proto::PvpStrike>(&event.message)) {
         Queue(g.strikes, *s);
@@ -393,12 +403,21 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             if (!d) {
                 continue;  // not ours, a repeated seq, PvP off: no answer
             }
+            if (a != 0 && (g.struck_us.fetch_or(Bit(a), std::memory_order_relaxed) & Bit(a)) == 0) {
+                LOG_INFO(Core, "coop: pvp native: P{}'s game hits our copy natively: its sword PVP_HIT is dropped from "
+                               "now on (its shots and magic still hurt by PVP_HIT)", a);
+            }
             if (d->replay) {
                 CoopObjects::HurtOurLinkNative(d->take, s.at, s.from, s.kind);
                 local.life = d->result.life;
             }
-            LOG_INFO(Core, "coop: pvp native: P{}'s strike {}: outcome {}, take {} (attacker said {}), life {}", a,
-                     s.seq, static_cast<int>(d->result.outcome), d->take, s.amount, d->result.life);
+            LOG_INFO(Core, "coop: pvp native: P{}'s strike {}: outcome {}, take {} ({}; attacker's game counted {}), "
+                           "life {}", a, s.seq, static_cast<int>(d->result.outcome), d->take,
+                     d->from == CoopPvpNative::CountFrom::table    ? "our tables"
+                     : d->from == CoopPvpNative::CountFrom::game   ? "the game's count"
+                     : d->from == CoopPvpNative::CountFrom::capped ? "over our ceiling for its weapon: capped"
+                                                                   : "today's sword amount: the game counted 0",
+                     s.amount, d->result.life);
             send.emplace_back(d->result);
             if (d->replay && d->take > 0) {
                 // The chat line (PVP_HURT 243, docs 5.7).

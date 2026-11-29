@@ -258,9 +258,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             local.status |= proto::status::loading;  // no Link to read: a load
         }
         for (const auto& h : hits) {
-            if (CoopPvpNativeGame::TakesStrikesFrom(h.player_number)) {
-                // PvP on real bodies judges this player's hits (PVP_STRIKE): this one would count twice.
-                LOG_INFO(Core, "coop: pvp: hit from P{} dropped: its strikes are judged natively", h.player_number);
+            if (CoopPvpNative::LegacyMelee(h.cause) && CoopPvpNativeGame::DropsLegacyMelee(h.player_number)) {
+                // PvP on real bodies judges this player's melee (PVP_STRIKE): this one would count twice. Its
+                // shots, blasts and magic are not sent as strikes yet, so they still hurt here.
+                LOG_INFO(Core, "coop: pvp: hit from P{} dropped: its sword strikes are judged natively",
+                         h.player_number);
                 continue;
             }
             Hitter who;
