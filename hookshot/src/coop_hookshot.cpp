@@ -3477,6 +3477,9 @@ void LocalSetUp(std::uint64_t desc, void* ctx) {
     setup.AtSetUp(desc);
     const std::string line = CoopLocalLayer::ResultLine(setup.Result());
     if (before || line.empty()) return;   // (once: the answer of the one set-up that was Main's)
+    const CoopLocalLayer::SetUpResult& r = setup.Result();
+    if (r.state == CoopLocalLayer::SetUpResult::State::On)
+        CoopLocalGame::UseSplit(static_cast<int>(r.views), r.layers);   // (the views and seats from the next frame)
     const std::filesystem::path p = CoopRuntime::GameDir() / CoopLocalLayer::kResultFile;
     if (FILE* f = std::fopen(p.string().c_str(), "wb")) {
         std::fwrite(line.data(), 1, line.size(), f);
@@ -3681,6 +3684,9 @@ void UseLocalPads() {
                                           HasWrap(CoopPlayerInput::kWrapInputOff));
     if (const char* slot = std::getenv("LICHII_COOP_LOCAL"); slot && *slot) {
         CoopLocalGame::AutoStart(std::atoi(slot));
+    }
+    if (const char* split = std::getenv("LICHII_COOP_LOCAL_SPLIT"); split && *split) {   // (the kit's split screen)
+        CoopLocalGame::SplitStart(std::atoi(split));
     }
     if (const char* views = std::getenv("LICHII_COOP_LOCAL_VIEWS"); views && *views) {   // (tests: the split alone)
         CoopLocalGame::ForceViews(std::atoi(views));
