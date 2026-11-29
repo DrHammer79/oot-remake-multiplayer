@@ -881,6 +881,9 @@ private:
     // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.
     std::optional<Call> LateStep(Slot& slot, Guest& guest);
     void LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::uint64_t actor, std::uint64_t now_ms);
+    // The one take of an actor as the slot's copy (a create that landed in time, or a late one adopted, LateTaken):
+    // the slot holds it, and the actor counts as made (lift_taken_: a later drop is a load's; carry_made_).
+    void TookActor(Slot& slot, std::uint64_t actor, std::uint64_t vtable);
     // sword-3: once a frame, the game's state of one of the local Link's own
     // slots (CoopPuppetOwn::kSlots, in turn), for the sender (coop_puppet_own.h).
     std::optional<Call> OwnState(Guest& guest);

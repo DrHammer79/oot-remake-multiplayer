@@ -4439,3 +4439,33 @@ TEST_CASE("stall 352b: a new session starts every real Player's create timeouts 
     Frame(d, g, 2 * Director::kCreateTimeoutMs + 6002);
     CHECK(d.NativeTimeouts(1) == 1);
 }
+
+// rc9 review nit (create-stall-0121): a create that lands after its timeout and is adopted as the copy goes through the
+// same take as one in time (Director::TookActor), so it counts as made: a carry twin taken late never turns the pose
+// off on a later drop (a load's), as for a carry twin taken in time.
+TEST_CASE("stall 352b: a carry twin taken late counts as made: a later drop does not turn the pose off") {
+    StallGuardOn guard;
+    Game g;
+    Director d;
+    d.SetCarryActors({"CoopPuppet_Child_Carry"});
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Carry")}));
+    const std::uint64_t h1 = FirstCreate(d, g);
+    g.Request(h1);
+    std::uint64_t t = RunTo(d, g, 0, Director::kCreateTimeoutMs + 300, 33);
+    REQUIRE(d.Slots()[0].phase == Phase::idle);          // timed out, watched as late
+    g.Spawn(h1);                                         // lands after all, before the retry: adopted
+    std::vector<Call> landed;
+    t = RunTo(d, g, t, t + 200, 33, &landed);
+    REQUIRE(Count(landed, kBase + addr::kTakeCreated) == 1);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    REQUIRE(d.Slots()[0].actor == kActor);
+    g.guest.Set(kActor, kVtable + 0x100);                // gone (a load) ...
+    std::vector<Call> calls;                             // ... its next create (within the retry wait) ...
+    for (std::uint64_t until = t + 7000; t < until && Count(calls, kBase + addr::kCreate) == 0;) {
+        t += 33;
+        calls = Frame(d, g, t);
+    }
+    REQUIRE(Count(calls, kBase + addr::kCreate) == 1);
+    DropCreate(d, g, calls, t + 100);                    // ... dropped while it loads
+    CHECK_FALSE(d.CarryOff());
+}
