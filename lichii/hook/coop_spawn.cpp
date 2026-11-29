@@ -641,11 +641,12 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             out.reason = proto::RemoveReason::gone;
         }
         if (m.taken) {
-            // Phase 2: lit, it went off (on the fuse handed to us, or a hit);
-            // unlit with the pouch's count up by one, it was stashed.
+            // Phase 2: gone with the pouch's count up by one before its fuse
+            // ran out here, it was stashed (the game's own put-away, row 308);
+            // otherwise lit, it went off (on the fuse handed to us, or a hit).
             const bool lit = m.blow_at.has_value();
             const auto otherwise = m.blown || lit ? proto::RemoveReason::exploded : out.reason;
-            out.reason = CoopBombShare::GoneReason(true, lit, pouch_.RoseNear(now_us), otherwise);
+            out.reason = CoopBombShare::GoneReason(true, m.blown, pouch_.RoseNear(now_us), otherwise);
             bomb_notes_.push_back("our taken bomb #" + Hex(m.id.value) + " gone, reason " +
                                   std::to_string(static_cast<int>(out.reason)));
         } else if (out.reason == proto::RemoveReason::exploded && CoopProjectiles::Find(m.name)->fused &&
@@ -2552,10 +2553,14 @@ private:
             sync_.Reset();
             sync_.SetSetter(SetterOn());
             sync_.SetShots(ShotSettingsFromEnv());
-            // Native puppets phase 2: a bomb changes hands (off by default).
-            sync_.SetBombShare(Env("LICHII_COOP_BOMB_SHARE").value_or("0") == "1");
+            // Native puppets phase 2: a bomb changes hands. On by default (row
+            // 308, owner want: take another player's bomb, put it away = +1);
+            // LICHII_COOP_BOMB_SHARE=0 turns it off.
+            sync_.SetBombShare(Env("LICHII_COOP_BOMB_SHARE").value_or("1") != "0");
             if (sync_.BombShare()) {
                 LOG_INFO(Core, "coop: bombs: LICHII_COOP_BOMB_SHARE=1: a lifted bomb changes hands");
+            } else {
+                LOG_INFO(Core, "coop: bombs: LICHII_COOP_BOMB_SHARE=0: other players' bombs stay theirs");
             }
             // Issue 166: the hit effect is the copy's own, through the game's
             // emit; the impact actors (never made by the game) only on request.
