@@ -3609,7 +3609,7 @@ void DressGearParams(const CoopCharColours::Game& g, const std::vector<CoopPuppe
     for (const auto& v : views) {
         CoopGearParams::Target t;
         t.actor = v.actor;
-        if (const auto parts = CoopLookShare::Of(v.number)) {
+        if (const auto parts = CoopLookShare::Of(v.player)) {   // (a donor: its player's look)
             for (const auto& p : *parts) {
                 for (std::size_t i = 0; i < CoopGearParams::kPartCount; i++) {
                     if (p.part == CoopGearParams::kParts[i].part) t.colours[i] = p.colour;

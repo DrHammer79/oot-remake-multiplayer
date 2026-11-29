@@ -446,6 +446,13 @@ struct Target {
 // Row 11 looks: the number of player n's parked look donor is kDonorBase + n (no player's: never a bit of a mask,
 // never a protocol number, never a local player's, coop_local_game.h).
 inline constexpr std::uint8_t kDonorBase = 0x40;
+// The player a slot number is for: a donor's (kDonorBase + n) is player n's, any other number its own. Every lookup of
+// a player's look or shown copy by a slot's number goes through it (a donor has no look of its own).
+inline constexpr std::uint8_t PlayerOf(std::uint8_t slot_number) {
+    return slot_number > kDonorBase && slot_number <= kDonorBase + coop::protocol::kMaxPlayers
+               ? static_cast<std::uint8_t>(slot_number - kDonorBase)
+               : slot_number;
+}
 
 struct Input {
     std::uint64_t main_base = 0;  // 0: no game, nothing is done
@@ -559,7 +566,8 @@ public:
     // cells, its player's options (Target::custom, 0 for Link) and whether it is a character's puppet that the
     // mod's own routine dresses (Dress, verified at its place). The calc thread.
     struct DressView {
-        std::uint8_t number = 0;
+        std::uint8_t number = 0;   // the slot's (a donor's: kDonorBase + n)
+        std::uint8_t player = 0;   // PlayerOf(number): whose look it wears
         std::uint64_t actor = 0;
         std::uint64_t cell = 0;
         std::uint32_t custom = 0;   // (CoopCharColours::ForModel: a character puppet's parts as the mod's options)

@@ -204,11 +204,13 @@ std::vector<Director::DressView> Director::DressTargets() const {
     std::vector<DressView> out;
     for (const auto& s : slots_) {
         if (s.phase != Phase::live || s.actor == 0 || s.block == 0) continue;
-        const Target* t = Wanted(s.number);
+        // (a donor, the stand-in or hidden, wears its player's look: its own number has none)
+        const std::uint8_t player = PlayerOf(s.number);
+        const Target* t = Wanted(player);
         const bool character = IsCharacterActor(s.actor_name);
         // (their look as received: a Link puppet takes its eyes and hair parts, a character's puppet its character
         // parts, npc-customize; CoopCharColours::ForModel is the one rule)
-        const auto parts = CoopLookShare::Of(s.number);
+        const auto parts = CoopLookShare::Of(player);
         const auto colours = CoopCharColours::ForModel(
             !character,
             [&parts](std::uint8_t number) -> std::optional<std::uint32_t> {
@@ -221,6 +223,7 @@ std::vector<Director::DressView> Director::DressTargets() const {
             },
             t != nullptr && character ? static_cast<std::uint32_t>(t->custom & 0xFFFFFFu) : 0u);
         out.push_back({.number = s.number,
+                       .player = player,
                        .actor = s.actor,
                        .cell = s.block + block::kDress,
                        .custom = colours.custom,
@@ -823,10 +826,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     slot.shown = t->show;
                 }
                 // Row 11 animations: a drawn stand-in (a donor) is its player's shown copy.
-                const std::uint8_t owner =
-                    slot.number > kDonorBase && slot.number <= kDonorBase + coop::protocol::kMaxPlayers
-                        ? static_cast<std::uint8_t>(slot.number - kDonorBase)
-                        : slot.number;
+                const std::uint8_t owner = PlayerOf(slot.number);
                 if (t->show != Show::hide && owner < 32) {
                     live |= 1u << owner;
                 }
