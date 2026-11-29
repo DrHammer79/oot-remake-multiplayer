@@ -974,3 +974,168 @@ TEST_CASE("native ui: the banner's stats and lines say when the game shut or too
     CHECK(json.find("\"shut_by_game\":") != std::string::npos);
     CHECK(json.find("\"holds\":\"shut\"") != std::string::npos);
 }
+
+namespace {
+// chat-box-340: a game with the banner and the pack's chat window (CoopTalk_00), both shut.
+constexpr std::uint64_t kTalk = 0x99000000, kTalkLayout = 0x99100000;
+constexpr std::uint64_t kMsgPane = 0x99200000, kNamePane = 0x99300000;
+constexpr std::uint64_t kMsgBox = 0x99400000, kNameBox = 0x99500000;
+constexpr std::uint64_t kDialog = 0x99600000;   // the game's own talk window (MessageDialogScreen)
+
+struct TalkWorld : World {
+    TalkWorld() {
+        g.Put<std::uint32_t>(kManager + ui::addr::kUiCount, 4);
+        g.Put<std::uint64_t>(kScreens + 16, kTalk);
+        g.Put<std::uint64_t>(kScreens + 24, kDialog);
+        g.Put<std::uint64_t>(kTalk, At(ui::addr::kInfoVtable));
+        g.Put<std::uint64_t>(kTalk + ui::addr::kScreenLayout, kTalkLayout);
+        g.Put<std::uint64_t>(kTalk + ui::addr::kInfoType, 0);   // (our layout: no Type animation found)
+        TalkShut();
+        g.Put<std::uint64_t>(kDialog, At(ui::kGameTalkVtable));
+        g.Put<std::uint8_t>(kDialog + ui::addr::kScreenState, 0);
+        g.Put<std::int8_t>(kDialog + ui::addr::kScreenRequest, 0);
+        g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;
+        Pane(kTalkLayout, ui::addr::kNameT_Message_00, kMsgPane, kMsgBox);
+        Pane(kTalkLayout, ui::addr::kNameT_Name_00, kNamePane, kNameBox);
+        g.set_box = kMsgBox;   // (the fake setter writes one box: the message's, set last)
+    }
+    void Pane(std::uint64_t layout, std::uint64_t name, std::uint64_t pane, std::uint64_t box) {
+        g.panes[{layout, At(name)}] = pane;
+        g.Put<std::uint32_t>(pane + ui::addr::kPaneFlags, 2u << 22);
+        g.Put<std::uint64_t>(pane + 8, pane + 0x1000);
+        g.Put<std::uint64_t>(pane + 0x1000 + 8, box);
+        const float game[8] = {1, 1, 1, 1, 0.9f, 0.9f, 0.9f, 1};
+        g.Write(box + ui::addr::kBoxColour0, game, sizeof game);
+        g.Put<std::uint64_t>(box + ui::addr::kBoxText, 0);
+    }
+    void TalkUp() {
+        g.Put<std::uint8_t>(kTalk + ui::addr::kScreenState, ui::addr::kStateOpen);
+        g.Put<std::int8_t>(kTalk + ui::addr::kScreenRequest, 1);
+    }
+    void TalkShut() {
+        g.Put<std::uint8_t>(kTalk + ui::addr::kScreenState, 0);
+        g.Put<std::int8_t>(kTalk + ui::addr::kScreenRequest, 0);
+    }
+    std::vector<std::string> TextsOn(std::uint64_t layout, std::uint64_t name) {
+        std::vector<std::string> out;
+        for (const auto& c : g.CallsTo(At(ui::addr::kSetPaneText))) {
+            if (c.x[0] == layout && c.x[1] == At(name)) out.push_back(g.Text(RefAt(c.x[2]).text));
+        }
+        return out;
+    }
+};
+
+std::size_t LinesOf(const std::string& s) {
+    std::size_t n = 1;
+    for (const char c : s) n += c == '\n';
+    return n;
+}
+}  // namespace
+
+TEST_CASE("native ui: chat-box-340: a chat line in the chat window: the name on its plate in their colour, then open") {
+    TalkWorld w;
+    REQUIRE(ui::TalkScreen(w.g) == kTalk);
+    ui::TalkWindow t;
+    CHECK(t.Holding(w.g, w.ring) == ui::Holds::kNothing);
+    REQUIRE(t.Show(w.g, w.ring, Line("Saria", "hi there", 0x30D040), 1000));
+    CHECK(t.showing());
+    CHECK(t.since() == 1000);
+    CHECK(t.until() == 5000);
+    CHECK(w.TextsOn(kTalkLayout, ui::addr::kNameT_Name_00) == std::vector<std::string>{"Saria"});
+    CHECK(w.TextsOn(kTalkLayout, ui::addr::kNameT_Message_00) == std::vector<std::string>{"hi there"});
+    CHECK(w.TextsOn(kLayout, ui::addr::kNameT_Text_00).empty());   // (never the banner)
+    CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).empty());     // (no Type animation on our layout: none reset)
+    const auto opens = w.g.CallsTo(kOpen);
+    REQUIRE(opens.size() == 1);
+    CHECK(opens[0].x[0] == kTalk);
+    CHECK(opens[0].x[1] == ui::addr::kInfoOpenMode);
+    const auto c0 = w.g.CallsTo(At(ui::addr::kSetColour0));
+    REQUIRE(c0.size() == 1);
+    CHECK(c0[0].x[0] == kNameBox);   // the name plate in the speaker's colour, the message in the game's
+    // Up with ours: the next page changes only the texts.
+    w.TalkUp();
+    CHECK(t.Holding(w.g, w.ring) == ui::Holds::kOurs);
+    REQUIRE(t.Show(w.g, w.ring, Line("Saria", "again", 0x30D040), 2000));
+    CHECK(w.g.CallsTo(kOpen).size() == 1);
+    CHECK(t.since() == 1000);
+    CHECK(w.TextsOn(kTalkLayout, ui::addr::kNameT_Message_00).back() == "again");
+    // Its time over: closed (ours), colours back.
+    CHECK(t.Step(w.g, w.ring, 5000));
+    CHECK_FALSE(t.Step(w.g, w.ring, 6000));
+    const auto closes = w.g.CallsTo(kClose);
+    REQUIRE(closes.size() == 1);
+    CHECK(closes[0].x[0] == kTalk);
+    CHECK_FALSE(t.showing());
+}
+
+TEST_CASE("native ui: chat-box-340: the chat window never covers a text not ours, and a shut one is forgotten") {
+    TalkWorld w;
+    ui::TalkWindow t;
+    w.TalkUp();
+    w.g.Put<std::uint64_t>(kMsgBox + ui::addr::kBoxText, 0x12345678);   // a text that is not ours
+    CHECK(t.Holding(w.g, w.ring) == ui::Holds::kGames);
+    CHECK_FALSE(t.Show(w.g, w.ring, Line("Saria", "hi"), 1000));
+    CHECK(w.g.CallsTo(At(ui::addr::kSetPaneText)).empty());
+    CHECK(w.g.CallsTo(kOpen).empty());
+    // Ours, then shut by the game: forgotten, nothing closed.
+    w.TalkShut();
+    w.g.Put<std::uint64_t>(kMsgBox + ui::addr::kBoxText, 0);
+    REQUIRE(t.Show(w.g, w.ring, Line("Saria", "hi"), 1000));
+    w.TalkShut();
+    CHECK_FALSE(t.Step(w.g, w.ring, 1500));
+    CHECK_FALSE(t.showing());
+    t.End(w.g, w.ring);
+    CHECK(w.g.CallsTo(kClose).empty());
+}
+
+TEST_CASE("native ui: chat-box-340: no chat window (an older pack): nothing shown, nothing called") {
+    World w;   // (the banner only)
+    w.g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;
+    REQUIRE(ui::TalkScreen(w.g) == 0);
+    ui::TalkWindow t;
+    CHECK_FALSE(t.Show(w.g, w.ring, Line("Saria", "hi"), 1000));
+    CHECK(w.g.CallsTo(kOpen).empty());
+    CHECK(w.g.CallsTo(At(ui::addr::kSetPaneText)).empty());
+    CHECK_FALSE(t.Step(w.g, w.ring, 2000));
+}
+
+TEST_CASE("native ui: chat-box-340: the game's own talk window and game over are seen while they show") {
+    TalkWorld w;
+    CHECK_FALSE(ui::ScreenShows(w.g, ui::kGameTalkVtable));
+    w.g.Put<std::uint8_t>(kDialog + ui::addr::kScreenState, 1);   // opening
+    CHECK(ui::ScreenShows(w.g, ui::kGameTalkVtable));
+    w.g.Put<std::uint8_t>(kDialog + ui::addr::kScreenState, 3);   // closing
+    CHECK(ui::ScreenShows(w.g, ui::kGameTalkVtable));
+    w.g.Put<std::uint8_t>(kDialog + ui::addr::kScreenState, 0);
+    w.g.Put<std::int8_t>(kDialog + ui::addr::kScreenRequest, 1);  // asked
+    CHECK(ui::ScreenShows(w.g, ui::kGameTalkVtable));
+    CHECK_FALSE(ui::ScreenShows(w.g, ui::kGameOverVtable));      // (none listed)
+}
+
+TEST_CASE("native ui: chat-box-340: talk pages are three lines; the typed line shows its end, the caret, (not sent)") {
+    std::string words;
+    for (int i = 0; i < 60; ++i) words += "word ";
+    const auto pages = ui::TalkPages(ui::Clean(words, ui::kTextBytes));
+    REQUIRE(pages.size() >= 2);
+    for (const auto& p : pages) {
+        CHECK(LinesOf(p) <= ui::kTalkLines);
+        std::size_t at = 0;
+        while (at <= p.size()) {
+            const auto end = std::min(p.find('\n', at), p.size());
+            CHECK(ui::Width(p.substr(at, end - at)) <= ui::kTalkWidth);
+            at = end + 1;
+        }
+    }
+    CHECK(ui::TalkSeconds(10) == doctest::Approx(3.6f));
+    CHECK(ui::TalkSeconds(500) == doctest::Approx(8.0f));
+    const auto t = ui::TalkTypingPage("you", "hello", false);
+    CHECK(t.speaker == "you");
+    CHECK(t.text == "hello_");
+    CHECK(t.colour == 0);
+    const auto f = ui::TalkTypingPage("you", "hello", true);
+    CHECK(f.text == "hello_ (not sent)");
+    CHECK(f.colour == ui::kFailedColour);
+    const auto l = ui::TalkTypingPage("you", words, false);
+    CHECK(LinesOf(l.text) == ui::kTalkLines);
+    CHECK(l.text.back() == '_');   // (its end, where the caret is)
+}

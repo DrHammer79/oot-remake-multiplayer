@@ -913,4 +913,126 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
     return true;
 }
 
+// ---------------------------------------------------------------- the chat window (chat-box-340)
+float TalkSeconds(std::size_t columns) {
+    return std::min(8.0f, 3.0f + 0.06f * static_cast<float>(columns));
+}
+
+std::vector<std::string> TalkPages(std::string_view clean) {
+    return Wrap(clean, kTalkWidth, kTalkLines);
+}
+
+Shown TalkTypingPage(std::string_view speaker, std::string_view typed, bool failed, std::string_view not_sent) {
+    Shown s;
+    s.speaker = CutWidth(Clean(speaker, kSpeakerBytes), kNameWidth);
+    const std::string tail = failed ? "_ " + Clean(not_sent, 64) : "_";   // the caret: the game font's own underscore
+    // Every line of what is typed as the window breaks it; the last kTalkLines show (where the caret is).
+    const auto lines = Wrap(Clean(typed, kTextBytes) + tail, kTalkWidth, 1);
+    const std::size_t from = lines.size() > kTalkLines ? lines.size() - kTalkLines : 0;
+    for (std::size_t k = from; k < lines.size(); ++k) {
+        if (k > from) s.text.push_back('\n');
+        s.text += lines[k];
+    }
+    s.colour = failed ? kFailedColour : 0;
+    s.seconds = kTypingSeconds;
+    return s;
+}
+
+namespace {
+void CloseScreen(Game& game, std::uint64_t screen) {
+    std::uint64_t vtable = 0, close = 0;
+    if (ReadValue(game, screen, vtable) && vtable != 0 && ReadValue(game, vtable + addr::kSlotClose * 8, close) &&
+        close != 0) {
+        game.Call(close, {screen, static_cast<std::uint64_t>(-1), 0, 0, 0});
+    }
+}
+
+// Up (1 opening, 2 open) with no close pending, or an open asked: an open now would replay its "open" (BannerStats).
+bool UpOrAsked(Game& game, std::uint64_t screen) {
+    const auto [state, request] = Look(game, screen);
+    return ((state == 1 || state == addr::kStateOpen) && request >= 0) || (state == 0 && request >= 1);
+}
+}  // namespace
+
+bool ScreenShows(Game& game, std::uint64_t vtable_offset) {
+    const std::uint64_t screen = ScreenByVtable(game, vtable_offset);
+    if (screen == 0) return false;
+    const auto [state, request] = Look(game, screen);
+    return state != 0 || request >= 1;   // (unreadable, -1: counted as showing, never covered)
+}
+
+Holds TalkWindow::Holding(Game& game, const TextRing& ring) {
+    const std::uint64_t screen = TalkScreen(game);
+    if (screen == 0) {
+        ours_ = 0;
+        return Holds::kGames;   // (none: nothing to show on)
+    }
+    const auto [state, request] = Look(game, screen);
+    if (state < 0) return Holds::kGames;
+    if (state == 0 && request < 1) {
+        ours_ = 0;
+        return Holds::kNothing;
+    }
+    const std::uint64_t box = PaneTextBox(game, screen, addr::kNameT_Message_00);
+    std::uint64_t text = 0;
+    if (box == 0 || !ReadValue(game, box + addr::kBoxText, text)) return Holds::kGames;
+    return (text != 0 && (ring.Owns(text) || text == ours_)) ? Holds::kOurs : Holds::kGames;
+}
+
+bool TalkWindow::Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t now_ms) {
+    const Holds holds = Holding(game, ring);
+    if (holds == Holds::kGames) return false;
+    const std::uint64_t screen = TalkScreen(game);
+    if (screen == 0) return false;
+    // A page of ours up already (or opening): only the texts change, nothing replayed.
+    const bool up = page_ && holds == Holds::kOurs && UpOrAsked(game, screen);
+    const std::uint64_t name = ring.Put(game, page.speaker);
+    const std::uint64_t text = ring.Put(game, page.text);
+    if (name == 0 || text == 0) return false;
+    std::uint64_t type = 0;   // (the layout's Type animation, if the screen found one: its ordinary look)
+    if (!up && ReadValue(game, screen + addr::kInfoType, type) && type != 0) {
+        game.Call(game.At(addr::kAnimFirstFrame), {type, 0, 0, 0, 0});
+    }
+    if (!SetPane(game, screen, addr::kNameT_Name_00, name) || !SetPane(game, screen, addr::kNameT_Message_00, text)) {
+        return false;
+    }
+    const std::uint64_t box = PaneTextBox(game, screen, addr::kNameT_Message_00);
+    std::uint64_t shown = 0;
+    ours_ = box != 0 && ReadValue(game, box + addr::kBoxText, shown) ? shown : 0;
+    if (page.colour == 0 || !tint_.Set(game, ring, screen, addr::kNameT_Name_00, page.colour)) tint_.Restore(game, ring);
+    if (!up && !Open(game, screen, addr::kInfoOpenMode)) return false;
+    if (!up) since_ = now_ms;
+    page_ = true;
+    until_ = now_ms + static_cast<std::uint64_t>(page.seconds * 1000.0f);
+    return true;
+}
+
+void TalkWindow::End(Game& game, const TextRing& ring) {
+    if (!page_) return;
+    page_ = false;
+    const std::uint64_t screen = TalkScreen(game);
+    if (screen != 0 && Holding(game, ring) == Holds::kOurs) CloseScreen(game, screen);   // (never a text not ours)
+    ours_ = 0;
+    tint_.Restore(game, ring);
+}
+
+bool TalkWindow::Step(Game& game, TextRing& ring, std::uint64_t now_ms) {
+    if (!page_) return false;
+    if (TalkScreen(game) == 0) {   // (gone: the title, a load)
+        page_ = false;
+        ours_ = 0;
+        return false;
+    }
+    if (Holding(game, ring) != Holds::kOurs) {   // (shut without us, or showing a text not ours)
+        page_ = false;
+        tint_.Restore(game, ring);
+        return false;
+    }
+    if (now_ms >= until_) {
+        End(game, ring);
+        return false;
+    }
+    return true;
+}
+
 }  // namespace CoopNativeUi
