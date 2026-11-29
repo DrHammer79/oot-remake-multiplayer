@@ -563,6 +563,10 @@ public:
 
     static constexpr int kMaxCallsPerFrame = 8;      // the cave allows 16
     static constexpr std::uint64_t kCreateTimeoutMs = 10000;
+    // Row 11: a real Player farther than this from its player's place is put there (the game's own setter);
+    // put back this many frames in a row, it does not follow its player's input: the session's real Players end.
+    static constexpr float kNativeFarM = 1.5f;
+    static constexpr std::uint32_t kNativeFarFrames = 90;
     // A create the game refuses (it returns 0: the scene is still being
     // unloaded or loaded) made nothing; it is asked again after this, not
     // after the create timeout and the 5 s wait.
@@ -661,7 +665,8 @@ private:
         bool meter_skip = false;            // the next read is still the parked spot
         Show shown = Show::show;            // the last `show` acted on (log on change)
         bool model_checked = false;         // a tunic puppet's model (kTunicModelCheckMs)
-        bool native = false;                // a real Player_<Age> (coop_native_player.h): left alone
+        bool native = false;                // a real Player_<Age> (coop_native_player.h): run by the game
+        std::uint32_t native_far = 0;       // its frames in a row put back on its player's place (row 11)
         CoopNativePlayer::Probe probe;      // what the game does with it, for the log
         std::uint64_t frame_set_in = 0;     // the cave frame of the last frame set
         std::string play_name;              // the play being made
@@ -744,6 +749,8 @@ private:
         };
         std::vector<Stray> strays;
     };
+    // Row 11: a session player's real Player (not a local co-op player's: their numbers are past kMaxPlayers).
+    static bool RemoteNative(const Slot& slot);
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold,
         hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var
@@ -1120,8 +1127,14 @@ public:
     // The actor for a player of that age and colour: CoopPuppet_<Age>, or
     // CoopPuppet_<Age>_<Colour> (CoopColors::TunicOf) while tunics are on.
     // `tunic`: the tunic copy given to the player (Remote::tunic_copy); none: the one nearest `color`.
+    // `native` false: never the real Player (the test puppet; a player the real Player cannot show).
     std::string ActorFor(bool adult, std::optional<std::uint32_t> color = {}, std::uint16_t character = 0,
-                         const std::optional<std::string>& tunic = std::nullopt) const;
+                         const std::optional<std::string>& tunic = std::nullopt, bool native = true) const;
+    // Row 11: whether player `r`'s copy may be the real Player_<Age> (with the switch on): NativeAllowed() says
+    // so for that number, and the real Player shows them as they are: Link with the game's own look (no
+    // character, no colour, tunic or look copy of their own), standing in the world (shown, not riding), not in
+    // PvP on real bodies and not held by our Link. Every other case is the plain puppet, as in 0.12.0.
+    static bool NativeShows(const Remote& r, Show show, const char* why);
     void SetTunics(bool on) { settings_.tunics = on; }
     void SetGreenPuppet(bool on) { settings_.green_puppet = on; }
     // Tunic actors that do not work here (Director::FailedTunics): the plain
@@ -1166,6 +1179,13 @@ std::vector<GamePlace> GamePlaces();
 // LICHII_COOP_PVP_NATIVE off) keeps every copy plain. Any thread.
 void SetPvpCopies(std::uint32_t mask);
 std::uint32_t PvpCopies();
+// Row 11 (coop_native_player_game.cpp): bit n set = player n's copy may be the real Player_<Age> now (the input
+// wraps there, no failure this session). Set each present; 0 (the default, the emulator) keeps every copy plain.
+// SetNativeFail: told the first time a real Player fails here (the Director's checks). Any thread.
+void SetNativeAllowed(std::uint32_t mask);
+std::uint32_t NativeAllowed();
+void SetNativeFail(void (*fail)(std::uint8_t number, const std::string& why));
+void NativeFailed(std::uint8_t number, const std::string& why);
 // Any thread: TheDirector's LiveMask(), 0 while the puppets are off.
 std::uint32_t LivePuppets();
 // The calc thread: TheDirector's DressTargets() (co-op's own Customize colours), none while the puppets are off.

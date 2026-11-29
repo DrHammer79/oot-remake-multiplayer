@@ -110,6 +110,7 @@
 #include "coop_lift_player_game.h"
 #include "coop_objects.h"
 #include "coop_local_game.h"
+#include "coop_native_player_game.h"
 #include "coop_local_layer.h"
 #include "coop_local_probe.h"
 #include "coop_player_input.h"
@@ -2996,8 +2997,16 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* /*ctx*/) {
     }
     if (id == CoopPlayerInput::kWrapButtons || id == CoopPlayerInput::kWrapSticks ||
         id == CoopPlayerInput::kWrapInputOff || id == CoopPlayerInput::kWrapControllerGet) {
-        // Local co-op: an extra player's Player reads its own controller. (native-puppets-b2's remote input, once
-        // wired, is a second handler of these ids: both must run, and either may take phase 0.)
+        // Row 11: another player's real Player reads that player's own input (PLAYER_INPUT), and our Link's
+        // reads are kept for the others. Its actors are never a local co-op player's, so when it takes phase 0
+        // (1: the read is skipped) local co-op has nothing to do with that read.
+        if (id != CoopPlayerInput::kWrapControllerGet) {
+            const CoopPlayerInput::Guest guest{
+                [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
+                [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); }};
+            if (CoopNativePlayerGame::Wrap(id, phase, x, guest) != 0) return 1;
+        }
+        // Local co-op: an extra player's Player reads its own controller.
         return CoopLocalGame::Wrap(id, phase, x);
     }
     if (id == HOS_COOP_WRAP_GAME_OVER_SAVE) {
@@ -3618,6 +3627,9 @@ void UseLocalPads() {
     LOG_INFO(Core, "coop: local co-op: {}", info && take ? "this Hookshot gives the module its pads (patch 0016)"
                                                           : "this Hookshot has no pads for local co-op (patch 0016)");
     CoopLocalGame::Install(std::move(deps));
+    CoopNativePlayerGame::SetWrapsPresent(HasWrap(CoopPlayerInput::kWrapButtons) &&
+                                          HasWrap(CoopPlayerInput::kWrapSticks) &&
+                                          HasWrap(CoopPlayerInput::kWrapInputOff));
     if (const char* slot = std::getenv("LICHII_COOP_LOCAL"); slot && *slot) {
         CoopLocalGame::AutoStart(std::atoi(slot));
     }
