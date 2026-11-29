@@ -1361,6 +1361,9 @@ std::optional<CoopPuppet::Call> Director::Step(CoopPuppet::Guest& guest, bool af
                 if (slot.effects) {
                     effect_fails_[slot.copy_of] = 0;
                 }
+                if (slot.trail) {
+                    trail_fails_[slot.copy_of] = 0;
+                }
                 if (slot.stand_in || CoopProjectiles::IsImpact(slot.copy_of)) {
                     stand_in_fails_[slot.copy_of] = 0;
                 }
@@ -1448,6 +1451,10 @@ std::string_view StandIn(std::string_view actor) {
     return {};
 }
 
+std::string_view TrailStandIn(std::string_view actor) {
+    return actor == "Shootable_DekuSeed" ? std::string_view("CoopShotTrail_Seed") : std::string_view{};
+}
+
 std::string_view EffectStandIn(std::string_view actor) {
     if (actor == "Shootable_DekuSeed") {
         return "CoopShotFx_Seed";
@@ -1519,6 +1526,10 @@ std::set<std::string> StandInsIn(std::string_view manifest) {
         const std::string name(EffectStandIn(shared));
         if (manifest.find("\"" + name + "\"") != std::string_view::npos) {
             out.insert(name);
+        }
+        const std::string trail(TrailStandIn(shared));  // issue 198 (row 8)
+        if (!trail.empty() && manifest.find("\"" + trail + "\"") != std::string_view::npos) {
+            out.insert(trail);
         }
     }
     // Row 343: the cast field stand-ins (its "shots").
@@ -1855,6 +1866,8 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         name_cells_.clear();
         effect_fails_.clear();
         no_effects_.clear();
+        trail_fails_.clear();
+        no_trails_.clear();
     }
     std::erase_if(remade_, [this](const auto& e) { return Wanted(e.first) == nullptr; });
     std::map<std::uint64_t, std::uint64_t> live;
@@ -1986,7 +1999,18 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
             }
         }
         if (slot.phase == Phase::done) {
-            if (slot.effects && slot.taken == 0) {
+            if (slot.trail && slot.taken == 0) {
+                // Issue 198 (row 8): the seed copy with its trail never became
+                // an actor: made again, and after kStandInTries in a row as the
+                // EffectStandIn (the copy as before row 8: no trail).
+                started_.erase(slot.key);
+                if (++trail_fails_[slot.copy_of] >= kStandInTries &&
+                    no_trails_.insert(slot.copy_of).second) {
+                    Say(slot.copy_of + ": " + slot.actor + " could not be made " +
+                        std::to_string(kStandInTries) +
+                        " times in a row; the copy without a trail is used (no seed trail this session)");
+                }
+            } else if (slot.effects && slot.taken == 0) {
                 // Issue 166: the stand-in with the shootable's effect users
                 // never became an actor: made again, and after kStandInTries
                 // in a row as the plain stand-in (seen, with no hit effect).
@@ -2175,6 +2199,16 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                 effects = true;
             }
         }
+        // Issue 198 (row 8): before it, the one that also plays the trail.
+        bool trail = false;
+        if (effects && no_trails_.count(copy.actor) == 0) {
+            const std::string_view with_trail = TrailStandIn(copy.actor);
+            std::lock_guard lock(mutex_);
+            if (!with_trail.empty() && stand_ins_.count(std::string(with_trail)) != 0) {
+                stand_in = with_trail;
+                trail = true;
+            }
+        }
         const std::string name = stand_in.empty() ? copy.actor : std::string(stand_in);
         std::array<char, 0x40> text{};
         std::memcpy(text.data(), name.data(), std::min<std::size_t>(name.size(), 0x3f));
@@ -2192,6 +2226,7 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         free->copy_of = copy.actor;
         free->stand_in = !stand_in.empty();
         free->effects = effects;
+        free->trail = trail;
         free->phase = Phase::creating;
         free->since_ms = now_ms;
         CoopPuppet::Call c;

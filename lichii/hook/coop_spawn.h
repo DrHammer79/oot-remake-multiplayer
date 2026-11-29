@@ -540,6 +540,13 @@ Vec3 ShotAxis(const coop::protocol::Quat& rotation, int axis);
 // copy. Asked for first when the pack has it; after kStandInTries failures
 // in a row the plain stand-in is used again. Empty for an actor with none.
 std::string_view EffectStandIn(std::string_view actor);
+// Issue 198 (row 8): the EffectStandIn that also plays the shootable's
+// trail (CoopShotTrail_Seed: the seed's `Tail`, an AI root of one
+// OneShotXLinkSearchAndEmit, tools/puppet_pack STAND_IN_EFFECTS). Asked for
+// before the EffectStandIn when the pack has it; after kStandInTries
+// failures in a row the EffectStandIn (no trail) is used for the session,
+// said once. Empty for an actor with none.
+std::string_view TrailStandIn(std::string_view actor);
 
 // The stand-ins a puppet pack has: the CoopShot_* names its coop_puppet.json
 // lists (build.py writes them under "shots"). A pack built before the
@@ -644,6 +651,7 @@ private:
         // (place and the pending transform), with no setter call.
         bool stand_in = false;
         bool effects = false;   // the EffectStandIn: it has the shootable's ELink user
+        bool trail = false;     // the TrailStandIn (also `effects`)
         bool emitted = false;   // Copy::effect was played (or could not be) once
         bool sounded = false;   // Copy::sound was played (or could not be) once
         std::string copy_of;  // the shared actor's name (Copy::actor)
@@ -711,6 +719,8 @@ private:
     std::size_t sounds_done_ = 0;
     std::map<std::string, int> effect_fails_;  // EffectStandIn failures in a row, by shared actor
     std::set<std::string> no_effects_;         // ... kStandInTries times: the plain stand-in again
+    std::map<std::string, int> trail_fails_;   // TrailStandIn failures in a row, by shared actor
+    std::set<std::string> no_trails_;          // ... kStandInTries times: the EffectStandIn again
     std::size_t emits_done_ = 0;
     std::size_t emit_notes_ = 0;
     std::map<std::string, std::size_t> name_cells_;  // animation name to its cell
