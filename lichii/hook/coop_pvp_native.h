@@ -416,6 +416,49 @@ inline std::optional<std::int32_t> PathBAmount(const Tables& t, std::uint32_t we
     return amount;
 }
 
+// Where a path B take came from (logged with each strike).
+enum class CountFrom : std::uint8_t { table, game, fallback, capped };
+
+struct PathBCount {
+    std::int32_t amount = 0;
+    CountFrom from = CountFrom::game;
+};
+
+// The amount a strike takes (row 309, pvp-finish-309): our own tables' count where they name the attacker's weapon
+// and the kind (PathBAmount; the attacker's number is then only compared), else the count the attacker's GAME made
+// with its own damage step on our copy there (Life +0x228: the copy carries Link's own LifeParam and
+// DamageParameters, every DamageRate 1.0, so that number is what the game deals Link for that weapon and attack:
+// a Strong spin or jump more than a slash, the Master Sword more than the Kokiri Sword, a nut's or the boomerang's
+// stun 0). The probe that would key the tables by the game's kind words (U2/U7) is not run (B #176), so the
+// game's own count is what path B uses until it is. A sword or body strike the game counted 0 for (the copy's
+// invincible Life may count nothing: U1) takes today's sword amount (CoopPvp::AmountOf, the 242 path's), never 0,
+// so a slash between two native games never hurts less than before. A shot or blast keeps its 0: a stun.
+// The attacker's number is a modified game's to choose, so it is held under OUR ceiling (not a game value, an
+// anti-cheat bound set wide so no honest hit reaches it): kCountPerAttack quarter hearts per point of the
+// weapon's BaseAttack as our tables have it (Kokiri Sword 2 hearts, Biggoron's 8), kCountNoWeapon for a strike
+// whose weapon our tables do not name (none equipped, the broken knife). Over it: the ceiling (CountFrom::capped).
+inline constexpr std::int32_t kCountPerAttack = 8;
+inline constexpr std::int32_t kCountNoWeapon = 8;
+inline std::int32_t CountCeiling(const Tables& t, std::uint32_t weapon) {
+    const auto w = t.base_attack.find(weapon);
+    const std::int32_t c = w != t.base_attack.end() && w->second > 0 ? w->second * kCountPerAttack : kCountNoWeapon;
+    return std::clamp<std::int32_t>(c, 0, proto::kMaxPvpLife);
+}
+inline PathBCount CountPathB(const Tables& t, std::uint32_t weapon, const proto::PvpStrike& s) {
+    if (const auto own = PathBAmount(t, weapon, s.kind)) {
+        return {*own, CountFrom::table};
+    }
+    const std::int32_t game = std::clamp<std::int32_t>(s.amount, 0, proto::kMaxPvpLife);
+    if (game == 0 && s.source == proto::PvpSource::sword) {
+        return {CoopPvp::AmountOf(proto::DamageCause::sword), CountFrom::fallback};
+    }
+    const std::int32_t ceiling = CountCeiling(t, weapon);
+    if (game > ceiling) {
+        return {ceiling, CountFrom::capped};
+    }
+    return {game, CountFrom::game};
+}
+
 // Path B's invincible time: today's kMercyUs after a taken strike, until U7
 // shows the life replay sets the game's own (5.5).
 class Mercy {
@@ -440,6 +483,7 @@ struct PathBDecision {
     proto::PvpResult result;      // to send (player field 0)
     std::int32_t take = 0;        // life to take off our Link through the hit replay
     bool replay = false;          // replay the kind on our Link (knockback, hurt reaction)
+    CountFrom from = CountFrom::game;  // where `take` came from (CountPathB)
 };
 
 // Path B: the checks, the guard, the mercy, the amount. Nothing when the
@@ -472,12 +516,9 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
         d.result.outcome = proto::PvpOutcome::invincible;
         return d;
     }
-    const auto amount = PathBAmount(t, in.weapon, s.kind);
-    if (!amount) {
-        d.result.outcome = proto::PvpOutcome::kept_off;
-        return d;
-    }
-    d.take = std::min(*amount, life);
+    const PathBCount count = CountPathB(t, in.weapon, s);
+    d.from = count.from;
+    d.take = std::min(count.amount, life);
     d.replay = true;
     d.result.outcome = in.guarding ? proto::PvpOutcome::guard_broken : proto::PvpOutcome::taken;
     d.result.amount = d.take;
@@ -517,8 +558,8 @@ inline std::uint32_t WeaponOf(std::string_view weapon) {
 
 // Path B's first tables (5.4): the weapons' BaseAttack as docs 5.4 lists them from WeaponParam (Kokiri Sword 1,
 // Master Sword 2, Biggoron / Giant's Knife 4, Megaton Hammer 3, Deku Stick 2). The kinds' multipliers are NOT
-// filled: their keys (the record's kind words) are read by U2/U7, so until then every strike is answered
-// `kept off` and takes nothing (PathBAmount); the broken knife has no BaseAttack read and is kept off too.
+// filled: their keys (the record's kind words) are read by U2/U7; until then a strike takes the count the
+// attacker's game made on our copy (CountPathB), and a multiplier row added later wins over it.
 inline Tables FirstTables() {
     Tables t;
     t.base_attack = {{kWeaponKokiri, 1}, {kWeaponMaster, 2}, {kWeaponBiggoron, 4},
@@ -526,10 +567,28 @@ inline Tables FirstTables() {
     return t;
 }
 
-// Path B can take life only once its tables name a kind: until then the old PVP_HIT (242) path stays the one
-// that hurts, also between two native games (no PvP lost while U2/U7 are open); from then on the victim drops
-// 242 from a native attacker, so a hit never counts twice (proof 9).
-inline bool PathBLive(const Tables& t) { return !t.multiplier.empty() && !t.base_attack.empty(); }
+// Path B takes life once its tables have the weapons (CountPathB: the game's own count where no kind row is
+// named). The victim then drops a native attacker's old sword PVP_HIT (242) once that attacker's strikes are
+// seen (CoopPvpNativeGame::DropsLegacyMelee), so a slash never counts twice (proof 9); shots, blasts and magic
+// keep 242 until native strikes name their made object.
+inline bool PathBLive(const Tables& t) { return !t.base_attack.empty(); }
+
+// The glue's switch (LICHII_COOP_PVP_NATIVE, row 309): on unless set to 0 or off (any case). Before row 309 it was
+// off unless 1; "1" still means on.
+inline bool GlueOn(const char* v) {
+    if (v == nullptr) return true;
+    const std::string_view s(v);
+    if (s == "0") return false;
+    if (s.size() == 3 && (s[0] == 'o' || s[0] == 'O') && (s[1] == 'f' || s[1] == 'F') && (s[2] == 'f' || s[2] == 'F'))
+        return false;
+    return true;
+}
+
+// The old 242 causes a native strike covers (PvpSource::sword: a sword, a stick, the hammer, the body).
+inline bool LegacyMelee(std::uint8_t cause) {
+    return cause == static_cast<std::uint8_t>(proto::DamageCause::sword) ||
+           cause == static_cast<std::uint8_t>(proto::DamageCause::hammer);
+}
 
 // Our Link guards toward the attacker (path B, 5.3): his main AS names a guard one (any case: "guard"; U5 reads
 // the game's names, the glue logs each one once) and the attacker stands within kGuardHalfDeg of his facing.

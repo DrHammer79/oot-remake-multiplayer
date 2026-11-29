@@ -4750,7 +4750,9 @@ private:
                         const u64 now = SteadyNowMs();
                         TheLinkActorAt().store(now == 0 ? 1 : now);
                     }
-                    if (CoopPvpNativeGame::On()) {  // the U5 guard probe (TheLinkGuardWords)
+                    // The U5 guard probe (TheLinkGuardWords): only while PvP is on (the glue is on by default since
+                    // row 309; with PvP off nothing of it is read).
+                    if (CoopPvpNativeGame::On() && CoopPvp::On()) {
                         u64 words = 0;
                         if (const auto table = r.Ptr(a + kActorComponents)) {
                             const auto part = r.Ptr(*table + kGuardPartPlayer);
