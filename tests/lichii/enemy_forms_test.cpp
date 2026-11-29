@@ -518,3 +518,36 @@ TEST_CASE("enemy forms: a hit on the form takes Link's hearts, the form's life i
     o = h.Step(4);
     CHECK(o.write_form);
 }
+
+TEST_CASE("enemy forms: Link's body hidden by the game's model-visible bit, only our bits set again") {
+    BodyHide b;
+    const std::uint32_t shown = 0x1234 | BodyHide::kModelVisibleBit | BodyHide::kShownBit;
+    auto w = b.Hide(shown);
+    REQUIRE(w);
+    CHECK(*w == 0x1234u);  // both bits off, every other bit as it was
+    CHECK(b.Ours() == BodyHide::kBits);
+    CHECK_FALSE(b.Hide(0x1234));  // already hidden: no write
+    w = b.Hide(0x1234 | BodyHide::kModelVisibleBit);  // the game showed him again: hidden again
+    REQUIRE(w);
+    CHECK(*w == 0x1234u);
+    w = b.Show(0x5678);  // leaving: our bits back, the word as it is now
+    REQUIRE(w);
+    CHECK(*w == (0x5678u | BodyHide::kBits));
+    CHECK(b.Ours() == 0u);
+    CHECK_FALSE(b.Show(0x5678));  // nothing of ours left
+
+    // The game had the model hidden itself (an event): only the shown bit is ours, the model bit stays off.
+    BodyHide e;
+    w = e.Hide(0x10 | BodyHide::kShownBit);
+    REQUIRE(w);
+    CHECK(*w == 0x10u);
+    CHECK(e.Ours() == BodyHide::kShownBit);
+    w = e.Show(0x10);
+    REQUIRE(w);
+    CHECK(*w == (0x10u | BodyHide::kShownBit));
+
+    // Solo, no form: nothing hidden, nothing written.
+    BodyHide n;
+    CHECK_FALSE(n.Show(shown));
+    CHECK_FALSE(n.Hide(0x1234));
+}
