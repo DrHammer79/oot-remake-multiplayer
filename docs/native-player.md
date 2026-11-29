@@ -1,6 +1,7 @@
 # The other player's Link as a real second Player
 
-Status: ON by default from 0.12.1 (row 11, never run in a game before the owner's rc test) on Hookshot
+Status: OFF by default (a test switch, `LICHII_COOP_NATIVE_PLAYER=1`): not yet on par with the puppet (no slot
+colour, no sword/roll/item animations: movement only) and never run in a game. When on: Hookshot
 (patch 0017's input wraps), for players with Link's own look only; the puppet from the puppet pack
 (docs/puppet.md) stays for everyone else, on the emulator, and for the whole session after any failure.
 The wider plan (bodies, lifting, bombs changing hands, PvP on real bodies) and how this real-Player
@@ -82,7 +83,7 @@ player sends tens of bytes a frame, which is what 16 players need.
 
 | Variable | Effect |
 |---|---|
-| (not set) | on: as above, on Hookshot only (the emulator has no input wraps) |
-| `LICHII_COOP_NATIVE_PLAYER=0` | every copy is the usual puppet (as 0.12.0) |
+| (not set) or `0` | every copy is the usual puppet (as 0.12.0) |
+| `LICHII_COOP_NATIVE_PLAYER=1` | as above, on Hookshot only (the emulator has no input wraps) |
 
 `LICHII_COOP_PUPPET_ACTOR` still overrides the actor name.

@@ -82,13 +82,12 @@ TEST_CASE("puppet config: actor, test puppet and animation log switches") {
     CHECK_FALSE(From({{"LICHII_COOP_TEST_PUPPET", "0"}}, false).debug);
 }
 
-TEST_CASE("puppet config: the native player is on unless turned off (row 11 P6)") {
-    std::vector<std::string> log;
-    CHECK(From({}, false, &log).native_player);
-    CHECK(log.back().find("native player:") != std::string::npos);
+TEST_CASE("puppet config: the native player is off unless asked for (row 11)") {
+    CHECK_FALSE(From({}, false).native_player);
     CHECK_FALSE(From({{"LICHII_COOP_NATIVE_PLAYER", "0"}}, false).native_player);
-    CHECK_FALSE(From({{"LICHII_COOP_NATIVE_PLAYER", "off"}}, false).native_player);
-    CHECK(From({{"LICHII_COOP_NATIVE_PLAYER", "1"}}, false).native_player);
+    std::vector<std::string> log;
+    CHECK(From({{"LICHII_COOP_NATIVE_PLAYER", "1"}}, false, &log).native_player);
+    CHECK(log.back().find("native player:") != std::string::npos);
 }
 
 TEST_CASE("puppet config: a pack without tunic puppets turns the tunics off (Hookshot proof 3)") {
