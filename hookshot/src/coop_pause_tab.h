@@ -772,6 +772,13 @@ struct ListLine {
 // the heading (line 0), else -1: the module shows it in the game's message box (a list with lines never does).
 int NoteLine(const std::vector<ListLine>& lines);
 
+// Row 339b: the list heading's ornament (pause_menu.py's Pa_CoopDeco_00, the game's own list separator between the
+// heading row and the next) shows while the heading (line 0) shows; not on the Players view's chat page (its look is
+// the chat box's) nor while the list's note is in the game's message box (an empty list: the box alone).
+inline bool HeadingDecoShown(const std::vector<ListLine>& lines, bool chat_page, bool note_boxed) {
+    return !chat_page && !note_boxed && !lines.empty() && !lines[0].name.empty();
+}
+
 // Row 339b: the footer's "A Select" key (the pack's Pa_CoopGuide_00) shows while one of our - tabs is lit on the open
 // - menu (its page has the pad: A is ours there, B the game's own "Back" beside it); never on the Map or the game's
 // other pages, nor while the strip is the + menu's.
