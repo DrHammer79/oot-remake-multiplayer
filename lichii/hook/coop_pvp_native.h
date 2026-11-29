@@ -465,6 +465,11 @@ class Mercy {
 public:
     bool Refuses(std::uint64_t now_us) const { return last_ && now_us < *last_ + CoopPvp::kMercyUs; }
     void Taken(std::uint64_t now_us) { last_ = now_us; }
+    // The other path (today's PVP_HIT) hurt us at `at_us` (CoopPvp::LastHurt, the same server clock): its mercy
+    // holds here too (row 309); an older time changes nothing.
+    void Since(std::uint64_t at_us) {
+        if (at_us != 0 && (!last_ || at_us > *last_)) last_ = at_us;
+    }
     void Reset() { last_.reset(); }
 
 private:
