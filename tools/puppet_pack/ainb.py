@@ -145,3 +145,14 @@ def describe(data):
 
     return (f.node_names()[root], f.string(value("XLinkKeyName")), bool(value("ELinkCall")),
             bool(value("SLinkCall")), f.string(struct.unpack_from("<I", f.data, 0x08)[0]))
+
+
+def command_names(data):
+    """The names of an AI file's commands (an action root's are the moves it plays: `BasicAttack`, `Jump:ToBehind`)."""
+    f = _File(data)
+    return [f.string(struct.unpack_from("<I", f.data, HEADER + COMMAND * i)[0]) for i in range(f.commands)]
+
+
+def count_nodes(data, name):
+    """How many nodes of an AI file are of type `name` (e.g. `ExecuteBSAInvokeActionVerbWithArgs`)."""
+    return sum(1 for n in _File(data).node_names() if n == name)

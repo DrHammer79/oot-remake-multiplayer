@@ -27,6 +27,8 @@
 #include <utility>
 #include <vector>
 
+#include "coop_enemy_forms_kinds.h"
+
 namespace CoopEnemyForms {
 
 // ON by default (owner 2026-11-29, "everything that works on as default"): LICHII_COOP_ENEMY_FORMS=0 turns it off;
@@ -82,7 +84,14 @@ struct Form {
     std::string_view enemy;
     std::string_view actor;
 };
-inline constexpr std::array<Form, 1> kForms{{{"Enemy_Stalchild", "CoopForm_Stalchild"}}};
+// One per kind (coop_enemy_forms_kinds.h kKinds, the same order).
+inline constexpr std::array<Form, kKinds.size()> kForms = [] {
+    std::array<Form, kKinds.size()> out{};
+    for (std::size_t i = 0; i < kKinds.size(); ++i) {
+        out[i] = Form{kKinds[i].enemy, kKinds[i].actor};
+    }
+    return out;
+}();
 // The form actor to make for `enemy`, only when the installed pack has it (coop_puppet.json "forms"); none: the
 // player stays plain Link (an old pack, a pack made with forms off, a kind with no form).
 std::optional<std::string_view> FormActorFor(std::string_view enemy, const std::set<std::string>& pack_forms);
@@ -135,6 +144,7 @@ struct ArmWorld {
     bool menu = false;
     bool link_known = false;
     bool child = false;
+    bool adult_ok = false;  // the chosen kind takes adult Link too (AgeFits)
     std::optional<std::int32_t> link_life;
     // Before the caller knows Link (link_known false): the player reading's age and life, when the module has them.
     std::optional<bool> reading_adult;
@@ -148,7 +158,11 @@ struct Pad {
     float stick_y = 0;  // -1 back .. 1 forward
     bool attack = false;  // B, this frame's press
     bool sink = false;    // A, this frame's press
+    bool second = false;  // R, this frame's press
     float camera_yaw = 0;  // radians: the camera's forward on the ground, 0 = +Z, as atan2(x, z)
+    // The camera's own forward on the ground (as camera_yaw), also with the stick let go: where a kind's move is
+    // aimed when the stick is out and no walk was taken yet (Kind::places). None: no camera.
+    std::optional<float> face_yaw;
 };
 // One move for the form's main action slot.
 struct Move {
@@ -163,6 +177,9 @@ struct Move {
 // is left as it is (the same walk on, an attack still playing).
 class Driver {
 public:
+    // The kind's verb map (coop_enemy_forms_kinds.h); the default is row 0, P1's Stalchild.
+    explicit Driver(const Kind& kind = kKinds[0]) : kind_(&kind) {}
+    const Kind& kind() const { return *kind_; }
     static constexpr float kDeadZone = 0.2f;
     static constexpr float kRunAt = 0.8f;    // stick past this: Run, else Walk
     static constexpr float kStrideM = 2.0f;  // the walk's place: this far ahead along the stick
@@ -172,7 +189,7 @@ public:
     // A taken attack or sink keeps the stick out for kAttackMs / kSinkMs from then.
     void Answer(bool taken, std::uint64_t now_ms);
     bool Sunk() const { return sunk_; }
-    void Reset() { *this = Driver{}; }
+    void Reset() { *this = Driver{*kind_}; }
     // An attack plays this long before the stick moves the form again (the Stalchild's swing; the game's own
     // BasicAttack ends its verb by itself, this only keeps a walk from cutting it).
     static constexpr std::uint64_t kAttackMs = 900;
@@ -183,6 +200,9 @@ public:
     static constexpr float kReaskTurnRad = 0.17f;  // about 10 degrees
 
 private:
+    std::optional<Move> Press(std::int32_t verb, bool start_over, const std::array<float, 3>& at, const Pad& pad);
+    const Kind* kind_;
+    std::optional<float> last_yaw_;       // the last taken walk's yaw (where an idle form faces)
     std::optional<Move> asked_;     // last asked, not answered yet
     std::optional<Move> retry_;     // busy: asked again
     std::int32_t moving_ = verb::kWait;  // what the slot plays now (our last taken move)
@@ -241,6 +261,7 @@ struct StartWorld {
     bool menu = false;
     bool on_ground = true;
     bool child = true;
+    bool adult_ok = false;  // the chosen kind takes adult Link too (AgeFits)
     std::optional<std::int32_t> link_life;
 };
 enum class NoStart : std::uint8_t { none, switch_off, not_in_pack, event, menu, in_air, adult, dead };

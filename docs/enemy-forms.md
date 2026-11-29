@@ -116,6 +116,30 @@ alike (nothing needs Host or Join).
 - Not built: taking Link's body off (no setter of the game's is cited yet; the two may push each other: the owner's
   rc check).
 
+## The kinds (P2, `lichii/hook/coop_enemy_forms_kinds.h`, `tools/puppet_pack/enemy_forms.py` KINDS)
+
+One row per kind, the same in both files (a test checks them against each other). Every move is one the enemy's own
+AI asks (verb numbers from the game's action verb enum, see above), sent with a place ahead of the form, where the
+enemy's AI puts its foe (each ask node's `TargetPos`): along the stick, else the last walk's way, else the camera's
+forward. The Stalchild keeps P1's rules unchanged.
+
+| Kind (form actor) | Who | Stick | B / Y | A | R | Its fight AI (asks) |
+|---|---|---|---|---|---|---|
+| Stalchild (`CoopForm_Stalchild`) | child | Walk, Run | BasicAttack | Disappear / Appear (sink, rise) | - | its pack: 1, 40, 96, 112 |
+| Moblin with club (`CoopForm_Moblin_Club`) | both | Walk, Run | BasicAttack (club) | Search | - | its pack: 40, 73, 112 |
+| Moblin (`CoopForm_Moblin`) | both | Walk, Run | RushAttack | LookAround | - | AI.Global Simple (RushAttack); patrol 72, 22, 1 |
+| Stalfos (`CoopForm_Stalfos`) | both | Walk, Run | BasicAttack | Jump | BackStep | AI.Global: 3, 4, 8, 9, 13, 22, 40, 80, 112 |
+| Wolfos (`CoopForm_Wolfos`) | both | Walk, Run | BasicAttack | Jump | BackFlip | AI.Global: 1, 4, 9, 10, 13, 22, 31, 40, 112, ... |
+
+Every kind is held in the same fight brain verb (LandBattle, 860217336). The pack makes a kind only when the player's
+own romfs shows it can be driven (`enemy_forms.check_form`): its LandBattle container has an AI (in its pack or in
+`Pack/AI.Global.Product.*.pack.zs`) with an `ExecuteBSAInvokeActionVerbWithArgs` node, and its action root
+(BSAParam `ActionSlotMainAin`) has a plain command for each move. A kind that fails is left out of the pack, so the
+hook never makes it. Row 0 (the Stalchild) is the kind made until a kind is chosen (`CoopEnemyFormsGame::ChooseKind`,
+for the swap strip); a chosen kind for both ages arms D-pad Down for adult Link too. The museum's framing radius per
+kind is kept in the table for the camera, not used yet (no camera distance setter cited). Leave rules are the same
+for every kind.
+
 ## UNKNOWNs (phase 1 settles each and cites it)
 
 - That a form with no fight container stands still until asked, and walks and attacks when asked.

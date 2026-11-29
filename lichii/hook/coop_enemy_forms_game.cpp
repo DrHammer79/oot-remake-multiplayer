@@ -110,8 +110,13 @@ struct Shared {
     std::mutex pad_mutex;
     ef::DownButton down;                // (pad_mutex)
     float stick_x = 0, stick_y = 0;     // (pad_mutex) -1..1
-    bool attack = false, sink = false;  // (pad_mutex) presses not yet taken by the caller
-    bool attack_held = false, sink_held = false;  // (pad_mutex)
+    bool attack = false, sink = false, second = false;  // (pad_mutex) presses not yet taken by the caller
+    bool attack_held = false, sink_held = false, second_held = false;  // (pad_mutex)
+
+    // The kind (coop_enemy_forms_kinds.h kKinds row): `chosen` by ChooseKind (any thread), `form_kind` the one the
+    // frame asked the current form copy as (with `key`), read by the caller when the key changes.
+    std::atomic<std::size_t> chosen{0};
+    std::atomic<std::size_t> form_kind{0};
 
     // The frame (present thread) to the caller.
     std::atomic<std::uint64_t> main_base{0};
@@ -159,7 +164,8 @@ public:
                 break;
             case Pending::brain:
                 if (brain_sets_++ < 3) {
-                    Say("its fight brain verb (Enemy_Stalchild_LandBattle) set: waiting for its own AI to ask a move");
+                    Say("its fight brain verb (" + std::string(kind_->enemy) +
+                        "'s LandBattle) set: waiting for its own AI to ask a move");
                 }
                 break;
             case Pending::setter:
@@ -322,7 +328,8 @@ private:
         if (key != key_) {
             // A new form (or none): start its driving afresh.
             key_ = key;
-            driver_.Reset();
+            kind_ = &ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)];
+            driver_ = ef::Driver(*kind_);
             brain_at_ms_.reset();
             brain_sets_ = 0;
             hearts_.Reset();
@@ -348,7 +355,7 @@ private:
         }
         if (form != form_) {
             if (form != 0) {
-                Say("CoopForm_Stalchild is live (actor " + Hex(form) + ", BSA " + Hex(bsa) + ")");
+                Say(std::string(kind_->actor) + " is live (actor " + Hex(form) + ", BSA " + Hex(bsa) + ")");
             }
             form_ = form;
         }
@@ -526,7 +533,13 @@ private:
             std::lock_guard lock(s.pad_mutex);
             p.attack = std::exchange(s.attack, false);
             p.sink = std::exchange(s.sink, false);
+            p.second = std::exchange(s.second, false);
             const auto camera = CoopCamera::Latest();
+            if (camera) {
+                if (const auto ahead = ef::StickOnGround(camera->clip_from_world, 0.0f, 1.0f)) {
+                    p.face_yaw = ahead->yaw;  // (the camera's own forward: where a move aims with no stick)
+                }
+            }
             const auto stick =
                 camera ? ef::StickOnGround(camera->clip_from_world, s.stick_x, s.stick_y) : std::nullopt;
             if (stick) {
@@ -600,6 +613,7 @@ private:
     ef::Hearts hearts_;
     std::uint64_t link_life_at_ = 0;  // our Link's life word (this frame's read), 0 none
     std::int32_t hurt_noted_ = 0;
+    const ef::Kind* kind_ = &ef::kKinds[0];  // the current form's row (Shared::form_kind at its key)
     ef::Driver driver_;
     std::int32_t asked_verb_ = 0;
     int refusals_ = 0;
@@ -639,6 +653,20 @@ FrameSide& TheFrameSide() {
 
 }  // namespace
 
+bool ChooseKind(std::string_view actor) noexcept {
+    for (std::size_t i = 0; i < ef::kKinds.size(); ++i) {
+        if (ef::kKinds[i].actor == actor) {
+            TheShared().chosen.store(i, std::memory_order_release);
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string_view ChosenKind() noexcept {
+    return ef::kKinds[std::min(TheShared().chosen.load(std::memory_order_acquire), ef::kKinds.size() - 1)].actor;
+}
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
     if (!SwitchOnNow() || stick == nullptr) {
         return buttons;
@@ -652,9 +680,10 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     buttons = d.down ? (buttons | pad::down) : (buttons & ~pad::down);
     if (!s.on.load(std::memory_order_acquire)) {
         s.stick_x = s.stick_y = 0;
-        s.attack = s.sink = false;
+        s.attack = s.sink = s.second = false;
         s.attack_held = (buttons & (pad::b | pad::y)) != 0;
         s.sink_held = (buttons & pad::a) != 0;
+        s.second_held = (buttons & pad::r) != 0;
         return buttons;
     }
     // A form is on: the pad is the form's. Link gets only the pause buttons and the camera stick.
@@ -662,10 +691,13 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     s.stick_y = static_cast<float>(stick[1]) / pad::kStickMax;
     const bool attack = (buttons & (pad::b | pad::y)) != 0;
     const bool sink = (buttons & pad::a) != 0;
+    const bool second = (buttons & pad::r) != 0;
     s.attack = s.attack || (attack && !s.attack_held);
     s.sink = s.sink || (sink && !s.sink_held);
+    s.second = s.second || (second && !s.second_held);
     s.attack_held = attack;
     s.sink_held = sink;
+    s.second_held = second;
     stick[0] = stick[1] = 0;
     return buttons & (pad::plus | pad::minus | pad::stick_r_dirs);
 }
@@ -687,7 +719,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         f.pack = InstalledForms();
         Say(f.pack->empty() ? std::string("the puppet pack has no form actor (made before forms, or without "
                                           "--enemy-forms): D-pad Down stays the game's")
-                            : "on: hold D-pad Down for the Stalchild (child Link)");
+                            : "on: hold D-pad Down for the " + std::string(ChosenKind()) +
+                                  " (" + std::to_string(f.pack->size()) + " form(s) in the pack)");
     }
     ef::Session::In in;
     in.toggle = s.toggle.exchange(false, std::memory_order_acq_rel);
@@ -708,7 +741,12 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         in.toggle = true;  // (still unknown: the Session refuses it, with its line)
     }
     in.start.switch_on = main_base != 0;
-    in.start.form_in_pack = ef::FormActorFor(ef::kForms[0].enemy, *f.pack).has_value();
+    // The chosen kind (row 0, the Stalchild, until ChooseKind picks another); kept for the form while it is on.
+    const std::size_t chosen = std::min(s.chosen.load(std::memory_order_acquire), ef::kKinds.size() - 1);
+    const std::size_t kind_at = f.session.On() ? s.form_kind.load(std::memory_order_acquire) : chosen;
+    const ef::Kind& kind = ef::kKinds[kind_at];
+    in.start.form_in_pack = ef::FormActorFor(kind.enemy, *f.pack).has_value();
+    in.start.adult_ok = kind.age == ef::Age::any;
     in.start.event = event;
     in.start.menu = menu;
     in.start.on_ground = true;  // (not read yet: a form made in the air falls, as any actor)
@@ -735,6 +773,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.menu = menu;
         a.link_known = f.caller && in.link_known;
         a.child = in.start.child;
+        a.adult_ok = in.start.adult_ok;
         a.link_life = in.start.link_life;
         a.reading_adult = adult;
         a.reading_life = CoopObjects::OurLinkLife();
@@ -766,13 +805,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     CoopSpawn::Copy c;
     c.key = CoopSpawn::Director::kFormKeyBit | out.epoch;
-    c.actor = std::string(ef::kForms[0].actor);
+    c.actor = std::string(kind.actor);
     c.position = {out.at[0], out.at[1], out.at[2]};
     c.place = false;  // (the driver moves it: the director only makes and deletes it)
     c.real = true;    // the pack's own actor by its name, never a stand-in
     if (!f.drawing || c.key != s.key.load(std::memory_order_relaxed)) {
-        Say("CoopForm_Stalchild asked at our Link's place");
+        Say(c.actor + " asked at our Link's place");
     }
+    s.form_kind.store(kind_at, std::memory_order_release);  // (before the key: the caller reads it on the key change)
     CoopSpawn::TheDirector().SetForms(main_base, {c});
     f.drawing = true;
     s.key.store(c.key, std::memory_order_release);
