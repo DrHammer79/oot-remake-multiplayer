@@ -137,7 +137,7 @@ Types 525 to 529 are kept for it (525 and 526 used).
 
 ### Bomb hand-over (native puppets phase 2, `BOMB_TAKE`, `BOMB_ANSWER`, `BOMB_SHARE`)
 
-A player takes another player's bomb ([native-puppets.md](native-puppets.md), "Lift a bomb, and stash it"). Only games with `LICHII_COOP_BOMB_SHARE=1` send these (off by default); with it off nothing here is sent and the server never asks for a bomb. No protocol bump: a server that does not know these types drops them (counted as unknown), and the asker drops its lift when no answer comes.
+A player takes another player's bomb ([native-puppets.md](native-puppets.md), "Lift a bomb, and stash it"). Only games with the bomb hand-over on send these (on by default since 0.12.1; `LICHII_COOP_BOMB_SHARE=0` turns it off); with it off nothing here is sent and the server never asks for a bomb. No protocol bump: a server that does not know these types drops them (counted as unknown), and the asker drops its lift when no answer comes.
 
 | Type | Name | Sender | Channel | Body |
 |---|---|---|---|---|

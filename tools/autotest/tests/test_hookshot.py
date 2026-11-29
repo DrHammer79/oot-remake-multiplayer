@@ -1840,7 +1840,7 @@ class LaneFilesTest(unittest.TestCase):
             active = self.lf._active(f.read())
         keys = [ln.split("=")[0].strip() for ln in active]
         self.assertEqual(sorted(keys), sorted(["auto_update", "pvp", "LICHII_COOP_PUPPET", "LICHII_COOP_OBJECTS",
-                                               "LICHII_COOP_SPAWN"]))
+                                               "LICHII_COOP_SPAWN", "LICHII_COOP_BOMB_SHARE"]))
 
     def test_run_says_it_per_game(self):
         self.write(os.path.join(self.game, "coop-options.ini"), self.KIT)
