@@ -2097,7 +2097,6 @@ std::optional<Call> Director::Hold(Slot& slot, const Target& target, Guest& gues
 
 // The game's own setter, once a frame, after Pose wrote the transform.
 std::optional<Call> Director::Move(Slot& slot, Guest& guest) {
-    (void)guest;
     if (slot.moved_frame == frames_) {
         return std::nullopt;
     }
@@ -2106,6 +2105,34 @@ std::optional<Call> Director::Move(Slot& slot, Guest& guest) {
     slot.body_move = false;
     if (slot.vtable != input_.main_base + addr::kActorVtable) {
         return std::nullopt;  // not the actor class the setter is known for (a copy: said in its 'body:' line)
+    }
+    const bool queued = TeleportQueued(guest, slot.actor);
+    if (queued && slot.body_queued < kQueueWaitFrames) {
+        // carry-body-0121-2: the game drops a teleport asked for while another waits (the park's, 500 m down,
+        // when the copy is shown again before its physics stepped): ours would be lost and the body and its
+        // model left at the old place. Owed again next frame, once the queue has been taken.
+        // carry-body-0121-3: at most kQueueWaitFrames, so a queue word that never clears cannot stop every
+        // move of this copy for good (frozen body, Navi, native shown-again move).
+        slot.body_move = owed;
+        if (slot.body_queued++ == 0 && owed) {
+            Say("P" + std::to_string(slot.number) + " body: the game still has a teleport queued: ours waits");
+        }
+        return std::nullopt;
+    }
+    if (queued) {
+        // Waited kQueueWaitFrames and still queued: the setter is called anyway, every frame, until it clears.
+        if (!slot.body_queue_capped) {
+            slot.body_queue_capped = true;
+            Say("P" + std::to_string(slot.number) + " body: the game's teleport queue did not clear in " +
+                std::to_string(kQueueWaitFrames) + " frames: called anyway");
+        }
+    } else if (slot.body_queued != 0) {
+        if (slot.body_queued > 1) {
+            Say("P" + std::to_string(slot.number) + " body: our teleport went after " +
+                std::to_string(slot.body_queued) + " frames of the game's queue");
+        }
+        slot.body_queued = 0;
+        slot.body_queue_capped = false;
     }
     if (owed) {
         ++slot.body_set;
@@ -2116,6 +2143,18 @@ std::optional<Call> Director::Move(Slot& slot, Guest& guest) {
     c.x[1] = 0;
     pending_ = Pending::move;
     return c;
+}
+
+bool Director::TeleportQueued(Guest& guest, std::uint64_t actor) const {
+    namespace m = CoopMoveProbe::addr;
+    std::uint64_t p = actor;
+    for (const std::uint64_t offset : {m::kActorComponents, m::kComponentPhysics, m::kPhysicsInner}) {
+        if (p == 0 || !ReadValue(guest, p + offset, p)) {
+            return false;
+        }
+    }
+    std::uint32_t word = 0;
+    return p != 0 && ReadValue(guest, p + kSetQueueWord, word) && (word & 3u) != 0;
 }
 
 // Row 11 animations: the game's own OneShotPhysicsCctSetGravityScale (main+0x29015a0, read in main.flat of build
@@ -2463,6 +2502,9 @@ void Director::ResetBody(Slot& slot) {
     slot.body_said = false;
     slot.body_rotation.reset();
     slot.body_rest = slot.body_warp = slot.body_set = slot.body_yield = 0;
+    slot.body_settle = 0;
+    slot.body_queued = 0;
+    slot.body_queue_capped = false;
     slot.body_moved_max = 0.0f;
     slot.body_last.reset();
     slot.body_parked.reset();
@@ -2763,6 +2805,11 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         // Native puppets phase 1 (coop_puppet_body.h): the copy has a body. At rest nothing is written, so
         // the body stays a still thing our Link can lean and stand on; a move goes through the game's own
         // setter (Director::Move, asked for by body_move), never a bare write the physics undoes.
+        if (slot.body_parked) {
+            // carry-body-0121-2: back from a park: the next kBodySettleFrames frames each owe the setter on its
+            // place, so the last teleport the game takes is this one, never the park's (rc3 A 10452-10818).
+            slot.body_settle = kBodySettleFrames;
+        }
         slot.body_parked.reset();
         if (!slot.body_said) {
             slot.body_said = true;
@@ -2813,6 +2860,10 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             slot.body_last = cmd.place;
             slot.body_rotation = rotation;
             slot.body_move = true;
+        }
+        if (slot.body_settle > 0) {
+            --slot.body_settle;
+            slot.body_move = true;  // the place written last (a warp this frame or before): asked again
         }
         if (slot.body_rest + slot.body_warp >= 300) {
             // 'waited': frames the setter could not be called (the frame's call budget, kMaxCallsPerFrame,

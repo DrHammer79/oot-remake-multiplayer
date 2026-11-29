@@ -111,6 +111,9 @@ void NoteGameSaveLoad(bool start);
 // Game Over saved its last state (its Try Again or its Quit Game: SeqExecuteAutoSaveMgrLastGameOverSave). A save load
 // after it with no title menu between (NoteTitle) is Try Again.
 void NoteGameOverSave();
+// How many times Game Over has saved its last state since boot (NoteGameOverSave), never reset: a reader keeps the
+// last count it saw (row 350: the dbno machine's sign that our Link's death was the game's real one).
+std::uint64_t GameOverSaves();
 // Whether this Hookshot has all four wraps (its hello's bits); false on the emulator.
 void SetNativeSaveLoads(bool on);
 bool NativeSaveLoads();
