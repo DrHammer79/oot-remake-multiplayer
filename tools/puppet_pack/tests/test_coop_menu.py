@@ -260,6 +260,26 @@ class GameFilesTest(unittest.TestCase):
         self.assertIn("T_Message_00", [p.name for p in ui_pack.read_layout(msg)[0]])
         self.assertIn(b"MenuMessageBase_00", msg)
         self.assertGreaterEqual(len([r for r in growth if r[0].startswith("Mals/")]), 1)
+        # row 339b: the footer's A key (pause_menu.GUIDE_KEY) under the real strip's alignment, hidden; its letter is
+        # the game's own A (the System page's label, every language) and its words' label Guide_Select is the game's
+        pfiles, _ = pm.make(ui_pack.PackRun(GAME, _Table({})), dicts, lambda d, raw, data: data, minus_page=False)
+        strip = dict(sarc.read_entries(pfiles[pm.COMMON_ARCHIVE]))[pm.OVERLAY_LAYOUT]
+        spanes = ui_pack.read_layout(strip)[0]
+        key = next(p for p in spanes if p.name == pm.GUIDE_KEY)
+        self.assertEqual(spanes[struct.unpack_from("<I", strip, key.record + 0x28)[0]].name, pm.GUIDE_PARENT)
+        self.assertEqual(struct.unpack_from("<I", strip, key.record + 0x38)[0] & 1, 0)
+        self.assertIn((pm.GUIDE_KEY, "PaGuideKey_00"), ui_pack.part_layouts(strip))
+        text = lambda m, label: m[3][m[2][label]].decode("utf-8").rstrip("\0")
+        langs = 0
+        for rel in sorted(r for r in pfiles if r.startswith("Mals/")):
+            game = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, rel), "rb").read())))
+            ours = dict(sarc.read_entries(pfiles[rel]))
+            want = text(ui_pack.read_msbt(game[pm.GUIDE_ICON_SOURCE[0]]), pm.GUIDE_ICON_SOURCE[1])
+            self.assertEqual(want, "", rel)
+            self.assertEqual(text(ui_pack.read_msbt(ours[pm.OVERLAY_MSG]), pm.GUIDE_ICON_LABEL), want, rel)
+            self.assertIn("Guide_Select", ui_pack.read_msbt(game[pm.OVERLAY_MSG])[2], rel)
+            langs += 1
+        self.assertGreaterEqual(langs, 10)
 
 
 if __name__ == "__main__":
