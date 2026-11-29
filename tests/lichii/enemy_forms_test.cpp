@@ -407,3 +407,64 @@ TEST_CASE("enemy forms: every missing part ends in plain Link") {
         CHECK_FALSE(s.On());
     }
 }
+
+TEST_CASE("enemy forms: D-pad Down is the game's as it comes while unarmed (a menu's held scroll), held too") {
+    DownButton b;
+    for (std::uint64_t t = 0; t <= 2000; t += 16) {
+        const auto o = b.Step(true, t, false);
+        CHECK(o.down);
+        CHECK_FALSE(o.toggle);
+    }
+    CHECK_FALSE(b.Step(false, 2016, false).down);
+    // A hold that began unarmed stays the game's when armed meanwhile, no toggle, no pulse at its release.
+    DownButton c;
+    CHECK(c.Step(true, 0, false).down);
+    int toggles = 0;
+    for (std::uint64_t t = 16; t <= 1500; t += 16) {
+        const auto o = c.Step(true, t, true);
+        CHECK(o.down);
+        toggles += o.toggle;
+    }
+    CHECK(toggles == 0);
+    CHECK_FALSE(c.Step(false, 1516, true).down);
+    // Then a hold that starts armed toggles as usual.
+    for (std::uint64_t t = 2000; t <= 2600; t += 16) {
+        toggles += c.Step(true, t, true).toggle;
+    }
+    CHECK(toggles == 1);
+}
+
+TEST_CASE("enemy forms: D-pad Down is watched only while a form could start or is on") {
+    ArmWorld w;
+    w.form_in_pack = true;
+    w.in_play = true;
+    CHECK(DownArmed(w));  // Link not read yet (before the first hold): armed
+    w.link_known = true;
+    w.child = true;
+    w.link_life = 12;
+    CHECK(DownArmed(w));
+    ArmWorld t = w;
+    t.child = false;
+    CHECK_FALSE(DownArmed(t));  // adult Link
+    t = w;
+    t.link_life = 0;
+    CHECK_FALSE(DownArmed(t));
+    t = w;
+    t.menu = true;
+    CHECK_FALSE(DownArmed(t));
+    t = w;
+    t.event = true;
+    CHECK_FALSE(DownArmed(t));
+    t = w;
+    t.form_in_pack = false;
+    CHECK_FALSE(DownArmed(t));
+    t = w;
+    t.in_play = false;
+    CHECK_FALSE(DownArmed(t));
+    t = w;
+    t.switch_on = false;
+    CHECK_FALSE(DownArmed(t));
+    t.form_on = true;  // a form on: always watched (the hold back to Link)
+    t.menu = true;
+    CHECK(DownArmed(t));
+}
