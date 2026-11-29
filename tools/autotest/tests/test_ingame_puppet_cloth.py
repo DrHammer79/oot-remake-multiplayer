@@ -138,6 +138,7 @@ class PuppetCloth(unittest.TestCase):
         self.assertEqual(win, list(lanes.PACK_TOOL_ARGS))
         for flags in (win, linux):
             self.assertFalse([w for w in flags if w.startswith("--puppet-carry")], flags)
+            self.assertNotIn("--no-cloth", flags)   # row 313: cloth on in the normal kit pack
 
     def test_parse_takes_nan_words(self):
         """A '-nan(ind)' / 'inf' word (Windows CRT %g of game memory) parses as NaN, never raises."""
