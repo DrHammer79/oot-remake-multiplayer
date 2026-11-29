@@ -224,6 +224,38 @@ TEST_CASE("player input: a parked Link gets a still pad, its frames dropped, and
     CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0);
 }
 
+// Row 11 first run: a real Player the wraps know as no player's Link (a stray still being deleted) gets a still
+// pad, never the game's own read of our pad, and its reads are never sent as the local Link's frames.
+TEST_CASE("player input: a still copy never reads the local pad and is never the local Link's frames") {
+    Memory m;
+    Wraps w;
+    w.SetMainBase(kBase);
+    m.Node(kRemoteNode, kRemote);
+    m.Node(kLocalNode, kLocal);
+    const auto never = []() -> std::uint64_t {
+        FAIL("the game's read ran for a still copy");
+        return 0;
+    };
+    w.SetStill({kRemote});
+    m.Zero(kOut, 0x20);
+    m.Set<std::uint16_t>(kOut + addr::kOutHeld, 0xffff);
+    m.Set<std::uint16_t>(kOut + addr::kOutPressed, 0xffff);
+    CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, never) == 1);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0);
+    m.Set(kOut + 0, std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f});
+    CHECK(Call(w, m, CoopPlayerInput::kWrapSticks, kRemoteNode, 0, never) == 1);
+    CHECK((m.Get<std::array<float, 4>>(kOut) == std::array<float, 4>{}));
+    CHECK(Call(w, m, CoopPlayerInput::kWrapInputOff, kRemoteNode, 0, Off) == 0);
+    CHECK(w.TakeLocal().empty());  // nothing of it goes out as our Link's input
+    // The local Link still reads its own pad and is kept.
+    CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kLocalNode, 0, On) == 0);
+    CHECK(w.TakeLocal().size() == 1);
+    // Cleared (gone): an unknown actor is the game's own read again.
+    w.SetStill({});
+    CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, On) == 0);
+}
+
 // B #187 (row 11): no button input ever reaches another player's copy, whatever is handed to Receive: each bit
 // alone as pressed, held and released, and the camera stick, through Receive -> the buttons' and sticks' wraps.
 TEST_CASE("player input: no button and no camera stick reach a copy, whatever Receive is given") {

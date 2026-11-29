@@ -122,24 +122,34 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     CoopPuppet::SetNativeAllowed(session != nullptr && On() ? 0x1fffeu : 0u);
     std::optional<View> view;
     if (const auto cam = CoopCamera::Latest()) view = CoopNativeInput::ViewOf(cam->clip_from_world);
-    // Which actor is each player's real Player here (the Director's live Player_<Age> slots).
+    // Which actor is each player's real Player here: every Player_<Age> slot of the Director that has an actor in
+    // the game (creating, live or deleting), so none of them ever reads our pad (review of the first run: a copy
+    // the wraps did not know got the game's own read, our buttons, and its reads went out as our Link's input).
+    // Only a live one that is not parked, in a session with no failure, gets its player's input; the rest a still
+    // pad. Their strays (still being deleted) a still pad too.
     std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers + 1> actors{};
     std::array<bool, CoopPlayerInput::Wraps::kMaxPlayers + 1> parked{};  // row 11 animations: no input then
-    if (On()) {
-        for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
-            if (slot.number >= 1 && slot.number <= CoopPlayerInput::Wraps::kMaxPlayers &&
-                slot.phase == CoopPuppet::Phase::live && CoopNativePlayer::IsPlayerActor(slot.actor_name)) {
-                actors[slot.number] = slot.actor;
-                parked[slot.number] = slot.parked;
-            }
+    std::vector<std::uint64_t> still;
+    const bool on = On();
+    for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
+        if (slot.number < 1 || slot.number > CoopPlayerInput::Wraps::kMaxPlayers) continue;
+        still.insert(still.end(), slot.stray_players.begin(), slot.stray_players.end());
+        if (slot.actor == 0 || !CoopNativePlayer::IsPlayerActor(slot.actor_name) ||
+            (slot.phase != CoopPuppet::Phase::creating && slot.phase != CoopPuppet::Phase::live &&
+             slot.phase != CoopPuppet::Phase::deleting)) {
+            continue;
         }
+        actors[slot.number] = slot.actor;
+        parked[slot.number] = slot.parked || slot.phase != CoopPuppet::Phase::live || !on;
     }
+    g.input.SetStill(still);
     for (std::uint8_t n = 1; n <= CoopPlayerInput::Wraps::kMaxPlayers; ++n) {
         g.input.SetParked(n, parked[n]);
         g.input.SetRemote(n, actors[n]);
     }
-    // Row 11 G1: a player with no live real Player here has no copy table listed (the Director lists the present
-    // remote ones, coop_puppet.cpp); a copy gone, plain again or failed is never guarded after this frame.
+    // Row 11 G1: a player with no real Player in the game here has no copy table listed (the Director lists the
+    // present remote ones, coop_puppet.cpp); one still being deleted, or of a failed session, stays listed until
+    // its actor is gone, so the game's queries never take it for the player meanwhile.
     for (std::uint8_t n = 1; n <= CoopNativeGuard::kSlots; ++n) {
         if (n > CoopPlayerInput::Wraps::kMaxPlayers || actors[n] == 0) CoopNativeGuard::Clear(n);
     }
