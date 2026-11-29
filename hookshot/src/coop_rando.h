@@ -55,7 +55,7 @@ inline constexpr const char* kTablesFile = "coop-tables.txt";      // in a seed:
 // (the seed file's "settings"). Every build writes both, host and guest alike (each builds the same seed).
 inline constexpr const char* kSpoilerFile = "spoiler.txt";
 inline constexpr const char* kSettingsFile = "settings.txt";
-inline constexpr const char* kPresets[] = {"default", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast"};
+inline constexpr const char* kPresets[] = {"default", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open"};
 // The kit's own presets (rows 250/255): OOTRR's easy and open_world presets ask for settings its build cannot apply
 // (small keys removed, adult start, open bridge: "This build cannot apply these settings yet"), so these two are
 // OOTRR1- settings strings made of only the openness settings it does apply (forest, Kakariko, Zora, Door of Time,
@@ -64,10 +64,15 @@ inline constexpr const char* kPresets[] = {"default", "easy", "open_world", "key
 // ours (OOTRR's own preset id). Both set door_of_time_escape "moat" (row 53: the Ocarina of Time lies in the castle
 // moat from the start, so the two ocarina checks need no Spiritual Stones) and differ only in gerudo_fortress (open
 // / fast): open_fast had door_of_time_condition "vanilla" until 0.12.0 (made again with OOTRR 0.8.2's own encoder,
-// every other setting the same). tools/rando/check_presets.py decodes both with the pinned OOTRR in CI.
+// every other setting the same). full_open (0.12.1, owner 11-29 "Full shuffle (all open)"): every shuffle OOTRR 0.8.2
+// builds (chests, pots, crates, grass, rocks, freestanding items, songs, rewards, Skulltulas, shops, cows, beehives,
+// merchants, frogs, ocarinas, Kokiri Sword, small keys anywhere) with every area open as in open; Silver Rupee shuffle
+// stays off (OOTRR 0.8.2's build fails on it: SeedSilverRupees). Made and built with OOTRR 0.8.2 (the settings
+// coord refs full-shuffle-0121 all.json). tools/rando/check_presets.py decodes every one with the pinned OOTRR in CI.
 inline const char* OwnPresetString(std::string_view name) {
     if (name == "open") return "OOTRR1-AMAQABABAADACAQHAEBA6AIACAAQCEQBAEPACAJGAEASOAIBGMAQCTABAFHACATJAEAG2AIDQ4AQCADGXY";
     if (name == "open_fast") return "OOTRR1-AMAQABABAADACAQHAEAQ6AIACAAQCEQBAEPACAJGAEASOAIBGMAQCTABAFHACATJAEAG2AIDQ4AQCAEDLQ";
+    if (name == "full_open") return "OOTRR1-AMAQABABAADACAQHAEBASAIDBIAQGDABAIHACBQPAEABAAIBCIAQCHQBAETACAJHAEASQAICFYAQCMYBAE2ACARVAEATMAIBHAAQCOQBAVAQCAKCAEAUGAIBJEAQCSQBAFFQCAKMAEAU4AICKMAQCVABAFLACA2XAEBV2AIBLYAQCXYBABQQCA3NAEBYDPI";
     return "";
 }
 inline constexpr const char* kPresetsFile = "presets-ok.txt";   // in kFolder: which presets the installed OOTRR builds
@@ -199,6 +204,13 @@ std::string SeedSettings(std::string_view seed_file_text);
 // Whether a seed file (.ootrr, JSON) places shop items (shopsanity: a top-level "shops" object with an entry). Such a seed
 // sells its one-time shelves once (lichii/hook/coop_shop_sale.h: co-op shares their sold counters).
 bool SeedShops(std::string_view seed_file_text);
+// Whether a seed file (.ootrr, JSON) places Silver Rupees as items ("Silver Rupee (<room>)": OOTRR's
+// shuffle_silver_rupees, on in a pasted settings string). OOTRR 0.8.2 makes such a seed but cannot build it ("chest ...
+// Silver Rupee not found in the scenes"), so the build is not tried and SilverRupeesLine says what to change.
+bool SeedSilverRupees(std::string_view seed_file_text);
+inline constexpr const char* kSilverRupeesLine =
+    "Silver Rupee shuffle (shuffle_silver_rupees) is on in the Settings string, and this OOTRR cannot build it yet: "
+    "turn Silver Rupee shuffle off on OOTRR's page and paste the new string (or pick a preset)";
 // Row 331: whether a seed file (.ootrr, JSON) places a "Gold Skulltula Token" at a location that is not a Gold
 // Skulltula's (its "placements" name has no "GS " and does not end in " GS"): tokens shuffled into chests, pots and rewards (OOTRR
 // shuffle_skulltulas). Co-op's token guard then lets another one-time pickup pay for a token gain

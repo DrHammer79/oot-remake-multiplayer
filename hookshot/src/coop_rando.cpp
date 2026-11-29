@@ -114,15 +114,19 @@ std::string Quote(const std::string& arg) {
 // coop_mod_library.cpp). A preset the installed OOTRR cannot build is not offered, so
 // its line is left out here and the table's line for it is simply unused.
 std::string PresetNames(const std::string& value) {
-    static constexpr const char* kValues[] = {"default", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast"};
-    static constexpr const char* kNames[] = {"Default", "Easy", "Open world", "Keysanity", "Full shuffle", "Open areas", "Open areas, fast fortress"};
-    static constexpr const char* kNamesHans[] = {"默认", "简单", "开放世界", "钥匙乱序", "完全乱序", "区域全开", "区域全开（速通要塞）"};
-    static constexpr const char* kNamesHant[] = {"預設", "簡單", "開放世界", "鑰匙亂序", "完全亂序", "區域全開", "區域全開（速通要塞）"};
-    for (std::size_t i = 0; i < sizeof kValues / sizeof kValues[0]; ++i) {
+    // (nullptr: no zh name; we add no new zh strings, the loader then shows the English one)
+    static constexpr const char* kValues[] = {"default", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open"};
+    static constexpr const char* kNames[] = {"Default", "Easy", "Open world", "Keysanity", "Full shuffle", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)"};
+    static constexpr const char* kNamesHans[] = {"默认", "简单", "开放世界", "钥匙乱序", "完全乱序", "区域全开", "区域全开（速通要塞）", nullptr};
+    static constexpr const char* kNamesHant[] = {"預設", "簡單", "開放世界", "鑰匙亂序", "完全亂序", "區域全開", "區域全開（速通要塞）", nullptr};
+    static_assert(std::size(kValues) == std::size(kPresets) && std::size(kNames) == std::size(kValues) &&
+                  std::size(kNamesHans) == std::size(kValues) && std::size(kNamesHant) == std::size(kValues));
+    for (std::size_t i = 0; i < std::size(kValues); ++i) {
         if (value == kValues[i]) {
-            std::string out = "{\"value\": \"" + value + "\", \"name\": \"" + kNames[i];
-            out += "\", \"name_zh-Hans\": \"" + std::string(kNamesHans[i]);
-            out += "\", \"name_zh-Hant\": \"" + std::string(kNamesHant[i]) + "\"}";
+            std::string out = "{\"value\": \"" + value + "\", \"name\": \"" + kNames[i] + "\"";
+            if (kNamesHans[i]) out += ", \"name_zh-Hans\": \"" + std::string(kNamesHans[i]) + "\"";
+            if (kNamesHant[i]) out += ", \"name_zh-Hant\": \"" + std::string(kNamesHant[i]) + "\"";
+            out += "}";
             return out;
         }
     }
@@ -409,6 +413,13 @@ std::string SeedSettings(std::string_view text) {
     const auto end = text.find('"', at + 1);
     if (end == std::string_view::npos) return {};
     return SettingsString(text.substr(at + 1, end - at - 1));
+}
+
+bool SeedSilverRupees(std::string_view text) {
+    // {"placements": {"Bottom of the Well Basement Silver Rupee Ladders Top": "Silver Rupee (Bottom of the Well
+    // Basement)", ...}}: only shuffle_silver_rupees places the item (a location such as "Shadow Temple Early Silver
+    // Rupee Chest" is in every seed, never inside quotes right after "Silver Rupee (").
+    return text.find("\"Silver Rupee (") != std::string_view::npos;
 }
 
 bool SeedShops(std::string_view text) {
@@ -1273,6 +1284,7 @@ std::string BuildFailureHint(std::string_view out) {
         return "your game files are not version 1.1.1 (co-op's game is update v131072): dump the game with that "
                "update and build the kit's game again (Build-Hookshot-Coop)";
     }
+    if (out.find("Silver Rupee not found in the scenes") != std::string_view::npos) return kSilverRupeesLine;
     return {};
 }
 
@@ -2187,6 +2199,13 @@ void Rando::Build(const Plan& plan, const Want& want) {
         const std::string head = "OOTRR could not make the seed (" + exit_text(made) + ")";
         return ootrr_failed(head, head, read_log());
     }
+    // A pasted Settings string with Silver Rupee shuffle on: OOTRR 0.8.2 makes the seed but its build fails on it
+    // (owner 11-29). Said plainly before a build that cannot work; the seed file goes, so nothing half made stays.
+    if (SeedSilverRupees(ReadAll(seed_file))) {
+        fs::remove(seed_file, ec);
+        fs::remove(spoiler, ec);
+        return fail(std::string(kSilverRupeesLine), "the host's Settings string has Silver Rupee shuffle on");
+    }
     // Built in a stage beside the other mods' size tables (StageSizeTables), then moved in. ('_': Longshot never
     // loads it, if a closed game leaves it behind)
     const fs::path stage = control / "_seed-build";
@@ -2243,7 +2262,8 @@ void Rando::Build(const Plan& plan, const Want& want) {
         const std::string hint = BuildFailureHint(output);
         const std::string head = "OOTRR could not build the seed (" + exit_text(built) + ")";
         if (hint.empty()) return ootrr_failed(head, head, output);
-        return fail(head + ": " + hint, "game files not version 1.1.1");
+        return fail(head + ": " + hint, hint == kSilverRupeesLine ? "the host's Settings string has Silver Rupee shuffle on"
+                                                                  : "game files not version 1.1.1");
     }
     WriteText(target / kPresetFile, (want.preset.empty() ? std::string("default") : want.preset) + "\n");
     WriteText(target / kTablesFile, stamp);
