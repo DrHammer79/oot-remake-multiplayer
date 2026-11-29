@@ -262,9 +262,13 @@ textures in the same handle.
   real Player made again would wear your save's gear again, so it is never made again for a piece), and a piece
   left off puppets (issue 232). What the equip call writes (dump, `f_7102df7b20` and the 236 functions it calls
   directly): only the slot's own block on the module side; in the game, one GameData write, for boots (kind 9,
-  `f_7101013f20`: the saved Bool `0x68a52a09`, a member of the `PlayerStatus` struct, set to 1 when it is 0), which
-  every puppet and donor wearing boots has made since puppets wear gear. `SeqSyncPlayerEquipmentAndGameData` is in
-  no AI of the romfs.
+  `f_7101013f20`: the saved Bool `0x68a52a09`, member `0x8fc90019` of the `PlayerStatus` struct, set to 1 when it is
+  0, whoever wears the boots; its only reader, the armor take-off's `f_71002147a0`, then switches the belt materials
+  `Mt_Belt_C` / `Mt_Belt_A`). Every puppet and donor wearing boots made that write from 0.11 on. Now no co-op copy
+  (puppet, donor, real Player: all through `Director::Equip`) wears boots unless that Bool reads true
+  (`addr::kBootsWriteFlag`, `GameFlags::get_bool`): then the game's get is true and it writes nothing. The other gear
+  calls (`kEquipChangeState`, `kEquipState`, `kUnequipArmor`, `kShowHeadArmor`, `kHeadArmorHairBack`) and the other
+  kinds reach no GameData write. `SeqSyncPlayerEquipmentAndGameData` is in no AI of the romfs.
 - a character picked (another model, not textures) stays the puppet.
 
 **Wired (native-look-0121 2/n; the row 11 switch decides whether any of it runs).**

@@ -110,6 +110,16 @@ inline constexpr std::int32_t kMaxAsSlots = 8;  // slots synced from slot 0
 // 0x200]; 0x2df7b20(eu, kind, &char*, state 2, -1, 1, 0) wears the named
 // piece in a slot kind, as the game's own GameData path does.
 inline constexpr std::uint64_t kEquip = 0x2df7b20;
+// Looks G3 (review-looks-0130): the equip call writes OUR save in one place. For boots (kind 9) its
+// f_7101013f20, after the piece is made, gets the global GameData manager's `PlayerStatus` struct (0x060890b0)
+// member 0x8fc90019, the saved Bool 0x68a52a09 (GameDataList: default true, SaveFileIndex 0), and sets it to
+// true when it is false: whoever wears the boots, a puppet too. Its only reader is the armor take-off's
+// f_71002147a0 (via kUnequipArmor), which then switches the belt materials Mt_Belt_C / Mt_Belt_A. No other kind,
+// and none of the other gear calls (kEquipChangeState, kEquipState, kUnequipArmor, kShowHeadArmor,
+// kHeadArmorHairBack) reach a GameData write. So a co-op actor wears boots only while that Bool reads true: the
+// game's get is then true and it writes nothing.
+inline constexpr std::uint32_t kBootsKind = 9;
+inline constexpr std::uint32_t kBootsWriteFlag = 0x68a52a09;
 inline constexpr std::uint64_t kActorParts = 0x270;
 inline constexpr std::uint64_t kActorName = 0x260;  // -> the actor's name, a C string
 inline constexpr std::uint64_t kPartsEquipmentUser = 0x200;
@@ -810,6 +820,7 @@ private:
         bool remake = false;
         std::array<std::uint64_t, kGearCount> off_since_ms{};  // its player's slot empty since (0: not)
         std::array<bool, kGearCount> unequip_refused{};        // the take-off call returned 0
+        bool boots_held_said = false;   // looks G3: boots not worn while our addr::kBootsWriteFlag is not true
         // The head piece worn and not yet shown (addr::kShowHeadArmor, #91),
         // and the hair to put back after a head piece was taken off.
         bool head_show = false;

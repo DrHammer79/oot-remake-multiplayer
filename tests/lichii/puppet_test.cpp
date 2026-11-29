@@ -107,6 +107,29 @@ struct Game {
         guest.Map(kActor, 0x400);
         guest.Set(kBase + addr::kActorManagerPtr, kManager);
         guest.Set(kBase + addr::kGotCreateDefault, kDefault);
+        BootsFlag(true);   // (the GameDataList default: boots are worn)
+    }
+    // Looks G3: our save's Bool addr::kBootsWriteFlag in a one-entry GameData Bool table (coop/host/game_flags.cpp's
+    // layout: manager at main + 0x4e842a8, table at +0x10), or no GameData manager at all (nullopt).
+    static constexpr std::uint64_t kGameData = 0x600000000;
+    static constexpr std::uint64_t kGameDataPtr = kBase + 0x4e842a8;
+    void BootsFlag(std::optional<bool> v) {
+        guest.Map(kGameDataPtr, 8);
+        if (!v) {
+            guest.Set(kGameDataPtr, std::uint64_t{0});
+            return;
+        }
+        guest.Map(kGameData, 0x3000);
+        guest.Set(kGameDataPtr, kGameData);
+        constexpr std::uint64_t kEntries = kGameData + 0x1000, kSlots = kGameData + 0x2000;
+        constexpr std::uint32_t kCap = 7;
+        guest.Set(kGameData + 0x10, std::uint32_t{1});   // count
+        guest.Set(kGameData + 0x18, kEntries);
+        guest.Set(kGameData + 0x20, kSlots);
+        guest.Set(kGameData + 0x2c, kCap);
+        guest.Set(kSlots + 8 * (addr::kBootsWriteFlag % kCap), addr::kBootsWriteFlag);
+        guest.Set(kSlots + 8 * (addr::kBootsWriteFlag % kCap) + 4, std::uint32_t{0});
+        guest.Set(kEntries + 0x16, static_cast<std::uint8_t>(*v ? 1 : 0));
     }
     // What the manager does: a request in the handle slot at once, loading
     // (state 2); later ready (3) with the actor, which is alive.
@@ -1073,6 +1096,56 @@ TEST_CASE("puppet gear: each known piece worn once, on its own name cell") {
     CHECK(calls[0].x[1] == 6u);
 }
 
+
+// Looks G3 (review-looks-0130): the game's boots equip sets our save's PlayerStatus Bool addr::kBootsWriteFlag when
+// it is false, for any wearer. A co-op copy (puppet, donor, real Player: the same Equip) wears boots only while it
+// reads true, so the game never writes it.
+TEST_CASE("puppet gear: boots only while our save's Bool reads true (the game's boots equip would write it)") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    MakeLive(d, g);
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = kParts + 0x800;
+    g.guest.Map(kParts, 0x1000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    Target t = At(1, 4, 5, 6);
+    t.gear[0] = "Weapon_Sword_Kokiri";
+    t.gear[4] = "Armor_Adult_Lower_Boots_Iron";
+    const auto boots_calls = [](const std::vector<Call>& calls) {
+        return std::count_if(calls.begin(), calls.end(), [](const Call& c) {
+            return c.function == kBase + addr::kEquip && c.x[1] == addr::kBootsKind;
+        });
+    };
+    SUBCASE("false: the sword is worn, the boots are not, said once") {
+        g.BootsFlag(false);
+        d.SetInput(Wants({t}));
+        auto calls = Frame(d, g, 30);
+        REQUIRE(calls.size() == 1);
+        CHECK(calls[0].x[1] == CoopPuppet::kGearKinds[0]);
+        for (std::uint64_t now = 63; now < 1000; now += 33) CHECK(boots_calls(Frame(d, g, now)) == 0);
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.find("boots 'Armor_Adult_Lower_Boots_Iron' not worn") != std::string::npos;
+              }) == 1);
+        // It reads true again (the game set it itself): the boots are worn.
+        g.BootsFlag(true);
+        calls = Frame(d, g, 1000);
+        REQUIRE(calls.size() == 1);
+        CHECK(calls[0].x[1] == addr::kBootsKind);
+    }
+    SUBCASE("unreadable (no GameData manager): no boots either") {
+        g.BootsFlag(std::nullopt);
+        d.SetInput(Wants({t}));
+        const auto calls = Frame(d, g, 30);
+        CHECK(boots_calls(calls) == 0);
+        CHECK(calls.size() == 1);
+    }
+    SUBCASE("true (the default): worn") {
+        d.SetInput(Wants({t}));
+        CHECK(boots_calls(Frame(d, g, 30)) == 1);
+    }
+}
 
 TEST_CASE("puppet gear: a mask is worn in state 1, other pieces in state 2") {
     Game g;
