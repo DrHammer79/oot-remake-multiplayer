@@ -29,6 +29,7 @@
 #include "coop_char_colours.h"
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
+#include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
 #include "coop_fairy.h"
 #include "coop_life_gauge.h"
@@ -41,6 +42,7 @@ namespace CoopEnemyFormsGame {
 namespace {
 
 namespace ef = CoopEnemyForms;
+namespace ui = CoopEnemyFormsUi;
 namespace bn = CoopBossNative;
 
 constexpr std::uint64_t kActorComponents = bn::addr::kActorComponents;  // 0x270
@@ -109,7 +111,16 @@ struct Shared {
     std::atomic<bool> on{false};        // the frame's Session is on: the pad is kept from Link
     std::atomic<bool> armed{false};     // the frame's DownArmed: D-pad Down is watched (else the game's as it comes)
     std::mutex pad_mutex;
-    ef::DownButton down;                // (pad_mutex)
+    ef::DownButton down;                // (pad_mutex) P1's hold toggle: only while the banner cannot show the strip
+    // The swap strip (coop_enemy_forms_ui.h), while the game's banner can show it (`can_show`, from DrawScene).
+    std::atomic<bool> can_show{false};
+    ui::Strip strip;                    // (pad_mutex)
+    std::vector<ui::Entry> entries{ui::Entry{}};  // (pad_mutex) the frame's strip, Link first
+    bool in_form = false;               // (pad_mutex) the frame's Session is on ...
+    std::size_t current = 0;            // (pad_mutex) ... as entries[current] (0: Link, or a form not listed)
+    std::optional<ui::Entry> pick;      // (pad_mutex) the strip's pick, taken by the frame
+    bool strip_open = false;            // (pad_mutex) for StripLine
+    std::size_t strip_cursor = 0;       // (pad_mutex)
     float stick_x = 0, stick_y = 0;     // (pad_mutex) -1..1
     bool attack = false, sink = false, second = false;  // (pad_mutex) presses not yet taken by the caller
     bool attack_held = false, sink_held = false, second_held = false;  // (pad_mutex)
@@ -644,6 +655,7 @@ struct FrameSide {
     std::optional<std::set<std::string>> pack;  // the installed packs' forms (read once)
     bool drawing = false;
     bool caller = false;                 // the calc caller registered (the first hold)
+    bool restart = false;                // a strip pick of another kind while in a form: start it once this one ended
     std::uint64_t toggle_until_ms = 0;   // a hold waiting for the caller's first read of Link
 };
 
@@ -672,17 +684,61 @@ bool SwitchOn() noexcept {
     return SwitchOnNow();
 }
 
+void StripCanShow(bool can) noexcept {
+    TheShared().can_show.store(can && SwitchOnNow(), std::memory_order_release);
+}
+
+std::optional<std::string> StripLine() noexcept {
+    try {
+        Shared& s = TheShared();
+        std::lock_guard lock(s.pad_mutex);
+        if (!s.strip_open || !s.can_show.load(std::memory_order_acquire)) {
+            return std::nullopt;
+        }
+        return ui::BannerLine(s.entries, s.strip_cursor);
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
     if (!SwitchOnNow() || stick == nullptr) {
         return buttons;
     }
     Shared& s = TheShared();
     std::lock_guard lock(s.pad_mutex);
-    const auto d = s.down.Step((buttons & pad::down) != 0, now_ms, s.armed.load(std::memory_order_acquire));
-    if (d.toggle) {
-        s.toggle.store(true, std::memory_order_release);
+    const bool held = (buttons & pad::down) != 0;
+    const bool armed = s.armed.load(std::memory_order_acquire);
+    bool down = held;
+    if (s.can_show.load(std::memory_order_acquire)) {
+        ui::StripPad p;
+        p.down = held;
+        p.left = (buttons & ui::pad::left) != 0;
+        p.right = (buttons & ui::pad::right) != 0;
+        p.cancel = (buttons & ui::pad::b) != 0;
+        p.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
+        const auto o = s.strip.Step(p, now_ms, armed, s.entries.size(), s.in_form, s.current);
+        if (o.pick && *o.pick < s.entries.size()) {
+            s.pick = s.entries[*o.pick];
+        }
+        s.strip_open = o.open;
+        s.strip_cursor = o.cursor;
+        down = o.down_to_game;
+        if (o.eat) {
+            // (the hold is the strip's: its B, D-pad Left (the ocarina) / Right and the left stick are not the game's)
+            buttons &= ~ui::pad::kEatenWhileOpen;
+            stick[0] = stick[1] = 0;
+        }
+        s.down.Step(false, now_ms, false);  // (P1's toggle stays idle meanwhile)
+    } else {
+        const auto d = s.down.Step(held, now_ms, armed);
+        if (d.toggle) {
+            s.toggle.store(true, std::memory_order_release);
+        }
+        down = d.down;
+        s.strip_open = false;
     }
-    buttons = d.down ? (buttons | pad::down) : (buttons & ~pad::down);
+    buttons = down ? (buttons | pad::down) : (buttons & ~pad::down);
     if (!s.on.load(std::memory_order_acquire)) {
         s.stick_x = s.stick_y = 0;
         s.attack = s.sink = s.second = false;
@@ -729,6 +785,27 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     ef::Session::In in;
     in.toggle = s.toggle.exchange(false, std::memory_order_acq_rel);
+    {
+        // The strip's pick: Link ends the form; a kind is chosen (ChooseKind) and started, after the current form
+        // ended when one is on (the next frame, f.restart).
+        std::optional<ui::Entry> pick;
+        {
+            std::lock_guard lock(s.pad_mutex);
+            pick.swap(s.pick);
+        }
+        if (pick) {
+            if (pick->IsLink()) {
+                in.toggle = f.session.On();
+            } else if (ChooseKind(pick->actor)) {
+                in.toggle = true;
+                f.restart = f.session.On();
+            }
+            Say("strip: " + ui::ShownName(*pick) + " picked");
+        } else if (f.restart && !f.session.On()) {
+            f.restart = false;
+            in.toggle = true;
+        }
+    }
     if (in.toggle && !f.caller) {
         // The calc caller (and the copy director) only once a player holds D-pad Down: nobody else runs any of it.
         f.caller = true;
@@ -769,6 +846,29 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     in.form_live = s.form_live.load(std::memory_order_acquire);
     in.node = s.node_known.load(std::memory_order_acquire);
     in.do_action = s.do_action.load(std::memory_order_acquire);
+    std::size_t strip_kinds = 0;
+    {
+        // The strip: Link, then each kind of the pack this Link may be (child-only kinds need a child) that the
+        // player killed on this save (forms-gate-342). Its slot of the form that is on.
+        const bool known = f.caller && in.link_known;
+        const bool child = known ? in.start.child : !adult.value_or(false);
+        std::vector<ui::Entry> kinds;
+        for (const ef::Kind& k : ef::kKinds) {
+            if (child || k.age == ef::Age::any) {
+                kinds.push_back({k.enemy, k.actor});
+            }
+        }
+        auto entries = ui::StripEntries(kinds, *f.pack, [](std::string_view e) {
+            return CoopEnemyFormsUnlock::Unlocked(e);
+        });
+        const std::size_t form_row = std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1);
+        const std::size_t current = f.session.On() ? ui::IndexOf(entries, ef::kKinds[form_row].enemy) : 0;
+        strip_kinds = entries.size() - 1;
+        std::lock_guard lock(s.pad_mutex);
+        s.entries = std::move(entries);
+        s.in_form = f.session.On();
+        s.current = current;
+    }
     {
         ef::ArmWorld a;
         a.form_on = f.session.On();
@@ -784,6 +884,12 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.link_life = in.start.link_life;
         a.reading_adult = adult;
         a.reading_life = CoopObjects::OurLinkLife();
+        if (s.can_show.load(std::memory_order_acquire)) {
+            // (the strip: watched when it has a kind to take; its entries already hold only kinds for this age)
+            a.form_in_pack = strip_kinds > 0;
+            a.killed = true;
+            a.adult_ok = true;
+        }
         s.armed.store(ef::DownArmed(a), std::memory_order_release);
     }
     if (!f.session.On() && !in.toggle) {

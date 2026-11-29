@@ -2005,7 +2005,10 @@ CoopDraw::Scene DrawScene() {
         const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                            std::chrono::steady_clock::now().time_since_epoch())
                                                            .count());
-        if (s.dbno && hold.Want(*s.dbno, now_ms)) {
+        CoopEnemyFormsGame::StripCanShow(true);   // (row 342: the form strip is shown on this banner)
+        if (const auto strip = CoopEnemyFormsGame::StripLine()) {
+            CoopNativeUi::HoldBanner(*strip);
+        } else if (s.dbno && hold.Want(*s.dbno, now_ms)) {
             CoopNativeUi::HoldBanner(CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth));
         } else if (CoopNativeUi::HeldBanner()) {
             CoopNativeUi::EndBanner();
@@ -2014,8 +2017,11 @@ CoopDraw::Scene DrawScene() {
             hold.Reset();
         }
         s.dbno.reset();   // (nothing drawn: the game's banner has it, or had it and let notices go on)
-    } else if (CoopNativeUi::HeldBanner()) {
-        CoopNativeUi::EndBanner();   // (the native UI went: the drawn line takes over)
+    } else {
+        CoopEnemyFormsGame::StripCanShow(false);  // (no banner: no strip, P1's hold toggle)
+        if (CoopNativeUi::HeldBanner()) {
+            CoopNativeUi::EndBanner();   // (the native UI went: the drawn line takes over)
+        }
     }
     bool list = false, panel = false, list_press = false, always = false;
     {

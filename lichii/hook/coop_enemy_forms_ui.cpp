@@ -29,6 +29,36 @@ std::string NameLabel(const Entry& e) {
     return e.IsLink() ? std::string() : std::string(e.enemy) + "_Name";
 }
 
+std::string ShownName(const Entry& e) {
+    if (e.IsLink()) {
+        return "Link";
+    }
+    constexpr std::string_view kPrefix = "CoopForm_";
+    std::string_view a = e.actor.empty() ? e.enemy : e.actor;
+    if (a.substr(0, kPrefix.size()) == kPrefix) {
+        a.remove_prefix(kPrefix.size());
+    } else if (a.substr(0, 6) == "Enemy_") {
+        a.remove_prefix(6);
+    }
+    return std::string(a);
+}
+
+std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor) {
+    if (cursor >= entries.size()) {
+        return {};
+    }
+    std::string line;
+    if (cursor > 0) {
+        line += ShownName(entries[cursor - 1]) + "  ";
+    }
+    line += "[ " + ShownName(entries[cursor]) + " ]";
+    if (cursor + 1 < entries.size()) {
+        line += "  " + ShownName(entries[cursor + 1]);
+    }
+    line += "  " + std::to_string(cursor + 1) + "/" + std::to_string(entries.size());
+    return line;
+}
+
 std::size_t IndexOf(const std::vector<Entry>& entries, std::string_view enemy) {
     if (enemy.empty()) {
         return 0;
@@ -109,12 +139,15 @@ Strip::Out Strip::Step(const StripPad& p, std::uint64_t now_ms, bool armed, std:
             held_dir_ = p.left != p.right ? (p.left ? Dir::left : Dir::right) : Dir::none;
             next_repeat_ms_ = now_ms + kRepeatFirstMs;
             stick_out_ = std::fabs(p.stick_x) >= kStickOn;
+            cancel_held_ = p.cancel;
         } else if (in_form) {
             o.pick = 0;  // in a form with nothing else to take: the hold is back to Link
             ours_ = true;
         }
     }
-    if (open_ && p.cancel) {
+    const bool cancel_press = p.cancel && !cancel_held_;
+    cancel_held_ = p.cancel;
+    if (open_ && cancel_press) {
         Close();
         o.closed = true;
     } else if (open_) {
