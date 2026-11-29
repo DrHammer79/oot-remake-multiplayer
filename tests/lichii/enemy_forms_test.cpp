@@ -492,3 +492,29 @@ TEST_CASE("enemy forms: before Link is read, the player reading's age and life d
         CHECK_FALSE(o.toggle);
     }
 }
+
+TEST_CASE("enemy forms: a hit on the form takes Link's hearts, the form's life is put back") {
+    Hearts h;
+    CHECK_FALSE(h.Step(std::nullopt).write_form);  // not read: nothing
+    auto o = h.Step(4);                             // the Stalchild's own life: raised first
+    REQUIRE(o.write_form);
+    CHECK(*o.write_form == Hearts::kFormLife);
+    CHECK(o.hurt_link == 0);
+    o = h.Step(255);  // the game kept 255 of it (its max): the base, no hurt
+    CHECK_FALSE(o.write_form);
+    CHECK(o.hurt_link == 0);
+    o = h.Step(255);
+    CHECK_FALSE(o.write_form);
+    CHECK(o.hurt_link == 0);
+    o = h.Step(251);  // a hit of 4 (one heart)
+    CHECK(o.hurt_link == 4);
+    REQUIRE(o.write_form);
+    CHECK(*o.write_form == 255);
+    o = h.Step(255);
+    CHECK(o.hurt_link == 0);
+    o = h.Step(-20);  // a hit past its life: all of it to Link, never more than the base
+    CHECK(o.hurt_link == 255);
+    h.Reset();
+    o = h.Step(4);
+    CHECK(o.write_form);
+}

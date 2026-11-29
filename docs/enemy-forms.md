@@ -97,8 +97,12 @@ alike (nothing needs Host or Join).
 - **Back to Link** (Link shown again where the form was): the hold again, a loading zone, an event, Link's death, a
   door/ladder/crawlspace/talk under Link, the form gone, and every missing part: no form actor in the pack, the
   create not done in 4 s, no node from its AI within 3 s more. Each is one `coop: enemy form:` log line.
-- Not in 2b: a hit on the form taking Link's hearts (the hit replay; the form has its own life for now), the form's
-  body vs Link's (Link's body is not taken off: whether the two push each other is the owner's rc check).
+- **Link's hearts** (owner): the form's own Life takes the game's hits (its reactions play); each frame what it lost is
+  taken off Link (in a session as the game's own hit on Link, `HurtOurLink`, so down but not out and PvP see it; solo
+  his life word is written and the HUD refreshed) and the form's life is put back (first raised to 1000, the kept
+  value its base). The form never dies of its own life: Link at 0 ends it and the game's death (or a down) runs.
+- Not built: taking Link's body off (no setter of the game's is cited yet; the two may push each other: the owner's
+  rc check).
 
 ## UNKNOWNs (phase 1 settles each and cites it)
 

@@ -296,6 +296,31 @@ std::string_view NoStartName(NoStart n) {
     return "?";
 }
 
+Hearts::Out Hearts::Step(std::optional<std::int32_t> form_life) {
+    Out out;
+    if (!form_life) {
+        return out;
+    }
+    if (!raised_) {
+        raised_ = true;
+        out.write_form = kFormLife;
+        return out;
+    }
+    if (!base_) {
+        if (*form_life > 0) {
+            base_ = *form_life;  // (what the game kept of kFormLife)
+        }
+        return out;
+    }
+    if (*form_life < *base_) {
+        out.hurt_link = *base_ - std::max(*form_life, std::int32_t{0});
+        out.write_form = *base_;
+    } else if (*form_life > *base_) {
+        base_ = *form_life;
+    }
+    return out;
+}
+
 Session::Out Session::Step(const In& in, std::uint64_t now_ms) {
     Out out;
     bool started = false;
