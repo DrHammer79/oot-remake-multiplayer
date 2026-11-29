@@ -25,6 +25,7 @@
 // makes the game's calls and logs.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -766,18 +767,44 @@ struct ListLine {
     // in the game's own empty-page message box (CoopMenu_00's Pa_Message_00, PaMenuMessage_00, as Key Items' page not
     // open yet) over the list in place of this line; where there is no box (an older pack, the strip's page) the line.
     bool note = false;
+    // A heading whose list scrolls through more rows than it holds (co-op's menu's "Motion  < 2 of 5 >", MenuLines):
+    // it says a page without ZL / ZR keys (the cursor scrolls that list), so BottomHeading keeps it as `paged` does.
+    bool counted = false;
+    // Co-op's state as the details' heading ("Connecting...", "Hosting  Online", "Turned away", "Not in a session",
+    // DetailLines): the player's only view of it, so BottomHeading keeps it, its value too (row 365 review).
+    bool state = false;
 };
 
 // Row 339b: the line of `lines` that is an empty list's note (ListLine::note) when it is the only line shown besides
 // the heading (line 0), else -1: the module shows it in the game's message box (a list with lines never does).
 int NoteLine(const std::vector<ListLine>& lines);
 
-// Row 339b: the list heading's ornament (pause_menu.py's Pa_CoopDeco_00, the game's own list separator between the
-// heading row and the next) shows while the heading (line 0) shows; not on the Players view's chat page (its look is
-// the chat box's) nor while the list's note is in the game's message box (an empty list: the box alone).
-inline bool HeadingDecoShown(const std::vector<ListLine>& lines, bool chat_page, bool note_boxed) {
-    return !chat_page && !note_boxed && !lines.empty() && !lines[0].name.empty();
+// Row 365 (owner, rc13 shots: "Remove that banner thing. It blocks the top row"): the list's heading (line 0) is no
+// longer drawn above the list. The module moves the list's lines up one place (line 1 on the top row) and puts line 0's
+// pane in the bottom place the move freed (LookMinusPage), where it shows only what the player still needs from it:
+// - the page, with the game's ZL / ZR icons beside it (`paged`: "Public games  Page 1/2", "Chat  Page 3/3",
+//   "In a session  Page 1/2"), or a list's own count (`counted`: "Motion  < 2 of 5 >");
+// - co-op's state (`state`: "Connecting...", "Hosting  Online", "Turned away", "Not in a session"), value and all;
+// - a typing field's line (`field`): its name and what is typed so far, the only place that shows them.
+// - the game browser's heading ("This network" / "Public games") with its Refresh box: a line that is picked (A or a
+//   click asks the list again, as Y does), last in the pad's order (FootOrder), so it stays seen (B #196: no loss).
+// Anything else (a plain title the page's own title already says: "Mods", a view's name) is not shown: an empty
+// line, its pane hidden. Other lines shown there are never picked (their act cleared).
+// (pause_menu.py's heading ornament, Pa_CoopDeco_00, sat between the heading and line 1: never shown since.)
+inline ListLine BottomHeading(const ListLine& head, bool field) {
+    const bool refresh = head.act == RowAction::kBrowseRefresh;
+    if (head.name.empty() || (!field && !refresh && !head.state && !head.paged && !head.counted)) return ListLine{};
+    ListLine out = head;
+    if (!refresh) out.act = RowAction::kNone;
+    return out;
 }
+
+// Row 365: the - page's list in the order its lines stand on screen, line 0 (the foot) after all the others: the pad's
+// Up and Down and the first line picked on entering the list follow it. FootOrder: a line's place in that order,
+// FootLine: back; FootOrderMask: a mask of lines (bit k line k) as places.
+inline int FootOrder(int line) { return line == 0 ? 31 : line - 1; }
+inline int FootLine(int place) { return place == 31 ? 0 : place + 1; }
+inline std::uint32_t FootOrderMask(std::uint32_t lines) { return (lines >> 1) | ((lines & 1u) << 31); }
 
 // Row 339b: the list's panel, the System page's own card behind its controller picture (PaSystemController_00's paper
 // window P_BG_00 through its capture C_Base_00 / P_Base_00; our page's copy of that picture sits where the list is)
@@ -1005,6 +1032,33 @@ CoopPauseMenu::Page MenuTabPage(int tab);
 // Its list: seven rows under the header with a pack whose page has the eighth list row (Pa_List_07, as Longshot
 // Settings' seven a page), else six.
 inline constexpr int kMenuMost = kCells + 1;
+
+// Row 365: where the list's line panes go so the heading's pane (0) is at the foot. `ys`: each pane's own y now
+// (the pack's rows go down from the top: a larger y is higher), `have`: bit i set for each pane found. The places are
+// the found panes' y, top first; pane i (1 on) goes to place i - 1, pane 0 to the last, `head_drop` (negative) how
+// far that is below the top place. Not ok (nothing moves): panes missing between found ones, fewer than two, or two
+// at one y. The places are the same whichever pane holds which, so a second call on moved panes gives the same.
+struct ListPlaces {
+    bool ok = false;
+    std::array<float, kMenuMost + 1> y{};
+    float head_drop = 0.0f;
+};
+inline ListPlaces FootHeadingPlaces(const std::array<float, kMenuMost + 1>& ys, std::uint32_t have) {
+    ListPlaces out;
+    int n = 0;
+    while (n < kMenuMost + 1 && ((have >> n) & 1u) != 0) ++n;
+    if (n < 2 || (have >> n) != 0) return out;   // (a gap: not the pack's list)
+    std::array<float, kMenuMost + 1> places = ys;
+    std::sort(places.begin(), places.begin() + n, [](float a, float b) { return a > b; });
+    for (int i = 1; i < n; ++i) {
+        if (!(places[static_cast<std::size_t>(i - 1)] > places[static_cast<std::size_t>(i)])) return out;
+    }
+    for (int i = 1; i < n; ++i) out.y[static_cast<std::size_t>(i)] = places[static_cast<std::size_t>(i - 1)];
+    out.y[0] = places[static_cast<std::size_t>(n - 1)];
+    out.head_drop = places[static_cast<std::size_t>(n - 1)] - places[0];
+    out.ok = true;
+    return out;
+}
 // The list for co-op's menu's page: its header (the page, "< 2 of 5 >" with more rows than the list holds), then
 // `per_page` of its rows from `top` (kept so the selected row shows while the list has the pad). `lines` always
 // kMenuMost + 1 (those past per_page empty). `rows`: the menu's row on each line (-1 none, the header's too);
