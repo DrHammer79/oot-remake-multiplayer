@@ -234,6 +234,13 @@ public:
     // a copy landed, as it reaches the spot. LICHII_COOP_SHOT_IMPACTS=0: none.
     void SetImpacts(bool on) { impacts_on_ = on; }
     std::size_t Impacts() const { return impacts_made_; }
+    // Row 343 (cast fields, CastFieldKey): before each Tick, the cast field actors of our game on the list
+    // (Walk's second list). A new one within kFieldAtLinkM of our Link (SetLink) is our Link's cast (another
+    // player's shows here as its stand-in, another name): its key goes out as our Link's effect start (CoopLinkSound::
+    // NoteOurCastField), and its end when the actor has left the list (or our scene changes).
+    void CastFields(const std::vector<Seen>& fields);
+    // Cast field stand-ins asked for (another player's cast shown here) so far.
+    std::size_t FieldsShown() const { return fields_made_; }
     // Issue 166, the native way: where a copy lands, the shootable's own hit
     // effect is played through the game's own emit (Copy::effect).
     // - copy (the default): on the copy itself, which is the stand-in that
@@ -447,6 +454,20 @@ private:
         std::uint64_t address = 0;  // once the director made it (never taken for a shot of ours)
     };
     std::vector<Carrier> carriers_;
+    // Row 343: our cast fields on the list (address -> key), and the other players' shown here (each made where
+    // their puppet stood at the start, its key played once on it, gone at the caster's end or kFieldLifeUs).
+    std::map<std::uint64_t, std::string> our_fields_;
+    struct Field {
+        std::uint64_t key = 0;
+        std::uint8_t player = 0;
+        std::string cast;  // the xlink key (DinFire)
+        std::string actor;  // its stand-in (CoopFx_DinFire)
+        Vec3 position{};
+        std::uint64_t until_us = 0;
+    };
+    std::vector<Field> fields_;
+    std::size_t fields_made_ = 0;
+    void ShowFieldCasts(std::uint64_t now_us);
     bool impacts_on_ = true;
     HitEffectMode hit_effects_ = HitEffectMode::copy;
     std::size_t hit_effects_asked_ = 0;
@@ -525,6 +546,30 @@ std::string_view EffectStandIn(std::string_view actor);
 // stand-ins lists none, and a name the pack lacks is never asked for: a create
 // request for an actor ActorInfo does not know has never been run.
 std::set<std::string> StandInsIn(std::string_view manifest);
+
+// Row 343 (owner 11-29: "the Great Fairy magic shows nothing but Link's animation on the other screens"): an actor
+// a Link's spell makes as its own, whose effect is that actor's, not the Link's (Din's Fire: the dome is
+// `ExpandFireField`, whose ELink user `ExpandFireField` holds the key `DinFire`; romfs ELink2 table, docs/puppet.md
+// "Link effects"). The Link's own cast keys (DinTrigger_*, NayruLove, FaroreWind_*) go by row 310's LINK_EFFECT.
+// The field goes to the others as its key, a LINK_EFFECT start/end of the caster's (no new message: an older
+// game finds no such key on the puppet's user and plays nothing). There it is shown as its stand-in: the field's
+// ELink user and nothing else (no AI, physics, attack, sensor or chemical: the real ExpandFireField would burn and
+// hit this game's enemies a second time; the caster's game owns every hit, as for shots). Empty: no cast field.
+std::string_view CastFieldKey(std::string_view actor);
+// The stand-in a received cast key is shown as (DinFire: CoopFx_DinFire), empty for any other key.
+std::string_view CastFieldStandIn(std::string_view key);
+inline constexpr std::uint64_t kFieldLifeUs = 5'000'000;  // a lost end (DinFireParam: 20 + 20 + 30 frames)
+inline constexpr std::size_t kMaxFields = 4;
+inline constexpr float kFieldAtLinkM = 3.0f;  // ours when first seen this near our Link (made at its maker)
+// The puppet director's side (any thread): another player's cast key received for their puppet shown at `at`.
+struct FieldCast {
+    std::uint8_t player = 0;
+    std::string key;
+    bool end = false;
+    Vec3 at{};
+};
+void PushFieldCast(FieldCast cast);
+std::vector<FieldCast> TakeFieldCasts();
 
 // The calc thread's side. Same cave contract as CoopPuppet::Director.
 class Director {

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
+#include "coop_link_sound.h"  // row 343: NoteOurCastField
 #include "coop_spawn.h"
 
 namespace proto = coop::protocol;
@@ -2362,4 +2363,73 @@ TEST_CASE("spawn: a bomb flower is shared from our Link's lift until it goes off
     sync.Tick(kScene, 1, now, {Flower(0.0f, "Lifted")}, none, send, copies);
     REQUIRE(Of<proto::ObjectSpawn>(send).size() == 1);
     CHECK(Of<proto::ObjectSpawn>(send)[0].id != id);
+}
+
+// Row 343 (owner 11-29): Din's Fire's dome is its own actor (ExpandFireField), not a key of the Link's user.
+TEST_CASE("spawn: our Din's Fire dome goes out as our Link's DinFire start, and its end when it goes (row 343)") {
+    CHECK(CoopSpawn::CastFieldKey("ExpandFireField") == "DinFire");
+    CHECK(CoopSpawn::CastFieldKey("CoopFx_DinFire").empty());  // another player's dome shown here: never sent back
+    CHECK(CoopSpawn::CastFieldStandIn("DinFire") == "CoopFx_DinFire");
+    CHECK(CoopSpawn::CastFieldStandIn("DinTrigger_00").empty());  // the Link's own keys stay row 310's
+    CHECK_FALSE(CoopSpawn::IsShared("ExpandFireField"));  // never a shot copy (the real field burns and hits)
+    using CoopLinkSound::EffectOut;
+    CoopLinkSound::TakeCaughtEffects();
+    CoopSpawn::Sync sync;
+    sync.CastFields({Made(0x9000, 0.0f, "ExpandFireField")});
+    CHECK(CoopLinkSound::TakeCaughtEffects().empty());  // our Link's place not known: not ours to send
+    sync.SetLink(CoopSpawn::Vec3{0.0f, 1.0f, 2.0f});
+    sync.CastFields({Made(0x9000, 10.0f, "ExpandFireField")});
+    CHECK(CoopLinkSound::TakeCaughtEffects().empty());  // made 10 m from our Link: not our cast
+    sync.CastFields({Made(0x9000, 0.0f, "ExpandFireField")});
+    CHECK(CoopLinkSound::TakeCaughtEffects() == std::vector<EffectOut>{{"DinFire", false, 0}});
+    sync.CastFields({Made(0x9000, 0.5f, "ExpandFireField")});
+    CHECK(CoopLinkSound::TakeCaughtEffects().empty());  // the same one: once
+    sync.CastFields({});
+    CHECK(CoopLinkSound::TakeCaughtEffects() == std::vector<EffectOut>{{"DinFire", true, 0}});
+    sync.CastFields({Made(0x9100, 0.0f, "ExpandFireField")});
+    CoopLinkSound::TakeCaughtEffects();
+    sync.Reset();  // our scene changed: the field went with it
+    CHECK(CoopLinkSound::TakeCaughtEffects() == std::vector<EffectOut>{{"DinFire", true, 0}});
+}
+
+TEST_CASE("spawn: another player's DinFire is shown as the stand-in at their puppet, its key played once (row 343)") {
+    CoopSpawn::TakeFieldCasts();
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    const auto fields = [&copies] {
+        std::vector<Copy> out;
+        for (const Copy& c : copies) {
+            if (c.actor == "CoopFx_DinFire") {
+                out.push_back(c);
+            }
+        }
+        return out;
+    };
+    CoopSpawn::PushFieldCast({3, "DinTrigger_00", false, {1.0f, 2.0f, 3.0f}});  // not a field key: nothing
+    CoopSpawn::PushFieldCast({3, "DinFire", false, {4.0f, 5.0f, 6.0f}});
+    sync.Tick(kScene, 2, 1'000'000, {}, none, send, copies);
+    REQUIRE(fields().size() == 1);
+    CHECK(fields()[0].effect == "DinFire");
+    CHECK_FALSE(fields()[0].place);  // made where the puppet stood, left there
+    CHECK(fields()[0].position == CoopPuppet::Vec3{4.0f, 5.0f, 6.0f});
+    CHECK(sync.FieldsShown() == 1);
+    copies.clear();
+    sync.Tick(kScene, 2, 1'033'000, {}, none, send, copies);
+    REQUIRE(fields().size() == 1);  // kept while the caster's dome lives
+    CoopSpawn::PushFieldCast({3, "DinFire", true, {}});
+    copies.clear();
+    sync.Tick(kScene, 2, 1'066'000, {}, none, send, copies);
+    CHECK(fields().empty());  // the caster's ended: the director deletes it
+    CHECK(send.empty());      // nothing sent for another player's cast
+    CoopSpawn::PushFieldCast({4, "DinFire", false, {0.0f, 0.0f, 0.0f}});
+    copies.clear();
+    sync.Tick(kScene, 2, 2'000'000, {}, none, send, copies);
+    REQUIRE(fields().size() == 1);
+    copies.clear();
+    sync.Tick(kScene, 2, 2'000'000 + CoopSpawn::kFieldLifeUs, {}, none, send, copies);
+    CHECK(fields().empty());  // a lost end: gone after kFieldLifeUs
+    CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopFx_DinFire\"}]}") ==
+          std::set<std::string>{"CoopFx_DinFire"});
 }
