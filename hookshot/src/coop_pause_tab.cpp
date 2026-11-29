@@ -1722,7 +1722,14 @@ std::string MinusHelp(const HelpAt& at, const Session& s) {
     }
     if (at.row < 0) return {};
     const RowAction a = at.view == View::kMain ? ActionFor(at.tab, at.row, s) : ActionFor(at.view, at.row, s);
+    if (at.copied && (a == RowAction::kCopyCode || a == RowAction::kCopyLan || a == RowAction::kCopyVpn))
+        return kCopiedHelp;
     return a == RowAction::kMenuTab ? MenuTabHelp(at.row) : RowHelp(a);
+}
+
+std::string LetInTitle(View view, const SessionView& v) {
+    if (view != View::kLetIn || v.asking.empty() || v.asking.front().empty()) return {};
+    return "Let in " + CoopTextFit::Fit(v.asking.front(), kTitleNameChars);
 }
 
 namespace {
