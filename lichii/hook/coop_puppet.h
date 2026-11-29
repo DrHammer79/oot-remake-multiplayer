@@ -1234,6 +1234,9 @@ public:
     // look not refused (NativeLookRefused: the real Player wears their colours, tunic and look copies by its
     // donor's textures, Target::donor). Every other case is the plain puppet, as in 0.12.0.
     static bool NativeShows(const Remote& r, Show show, const char* why);
+    // rc4 tour: whether player `r` keeps its real Player at all (NativeShows without the show: a hold, our
+    // cutscene or a ride only parks it, their donor stands in; no delete and create for a short event).
+    static bool NativeKept(const Remote& r);
     // Row 11 looks: what the real Player's look of `r` is made from (age, colour, tunic and look copy, gear); a
     // refused look is tried again once this changes.
     static std::uint64_t LookKey(const Remote& r);
