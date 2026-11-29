@@ -412,6 +412,26 @@ TEST_CASE("save transfer: a guest gives up once after its last ask, and Loading 
   CHECK(N::kGaveUp == "The host's save did not come: play on, or join again to get it.");
 }
 
+TEST_CASE("save transfer: a guest keeping its own saves is never told its load came too early once the save is in") {
+  // smoke-load-0130: race mode / LICHII_COOP_TEST_OWN_SAVE: the host's save comes whole but is not written
+  // (coop_save.cpp WriteSlot); the guest then loads its own file: no kTooEarly.
+  using N = save::GuestNotices;
+  N n;
+  CHECK(n.on_in_game(false).empty());
+  const auto parts = save::split(save::pack(Slot(5)), 3, proto::SaveReason::join, 2);
+  REQUIRE(parts.size() > 1);
+  CHECK(n.on_part(parts[0].transfer_id, parts.size()) == N::kLoading);
+  CHECK(n.loading());
+  n.on_kept_own();
+  CHECK_FALSE(n.loading());
+  CHECK(n.on_in_game(true).empty());
+  // before it is in, a load is still too early
+  N early;
+  CHECK(early.on_in_game(false).empty());
+  CHECK(early.on_part(parts[0].transfer_id, parts.size()) == N::kLoading);
+  CHECK(early.on_in_game(true) == N::kTooEarly);
+}
+
 TEST_CASE("save transfer: after giving up, a new transfer from the host can give up again") {
   using N = save::GuestNotices;
   const std::uint64_t s = 1'000'000;

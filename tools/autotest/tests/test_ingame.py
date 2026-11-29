@@ -2417,6 +2417,19 @@ class BootProof(unittest.TestCase):
             self.assertEqual(st[x]["scene"], "KakarikoVillage_Child")
         self.assertTrue(any("B in Graveyard_Child" in n for n in pair.notes), pair.notes)
 
+    def test_a_game_left_at_the_title_by_its_boot_script_is_loaded(self):
+        """smoke-load-0130: rc13 d08907ee1 / rc14 7ed4fd5e3 smoke, B's boot script's last A (Load) did not land and B
+        sat on the Load confirm until the boot proof's 240 s ran out. The proof presses A on that game until it loads;
+        a game in play (A here) is never pressed."""
+        pair = self.lane(BT_FAKE_BOOT_AT_TITLE="B")
+        self.assertIsNone(pair.state("B")["scene"])
+        st = pair.boot_ready("KakarikoVillage_Child")
+        for x in ("A", "B"):
+            self.assertTrue(pair.in_play(st[x]), st[x])
+        self.assertTrue(any("B was left at the title" in n for n in pair.notes), pair.notes)
+        self.assertFalse(any("A was left" in n for n in pair.notes), pair.notes)
+        self.assertIsNone(pair.log["A"].find("fake: A pressed in play"), "A was pressed in play")
+
     def test_a_game_that_stays_in_its_event_is_setup_fail_boot(self):
         pair = self.lane(BT_FAKE_BOOT_STUCK="B")
         with self.assertRaisesRegex(P.SetupFail, r"^boot: .*B"):
