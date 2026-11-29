@@ -182,6 +182,15 @@ inline constexpr std::uint64_t kEquipRecordFlags = 0xa0;  // u32, logged only
 // actor seen has (docs/objects.md). A plain write is undone within a frame.
 inline constexpr std::uint64_t kActorVtable = 0x4b25e18;
 inline constexpr std::uint64_t kSetMatrix = 0x4c6580;
+// Main's segments as loaded (1.1.1, coord refs main-map.md: "text 0x0, rodata 0x3c47000, data 0x484d000"; rodata's
+// start is also CoopSvc::kCaveEnd / CoopGameBuild cave_end; the end is the loaded image's size, 0x4ea0000 bytes of
+// the main.flat dump; the actor vtable above lies in data). A function pointer read from a game object is called
+// only when it is in text and its vtable in data (Director::NativeGravity).
+inline constexpr std::uint64_t kMainTextEnd = 0x3c47000;
+inline constexpr std::uint64_t kMainDataStart = 0x484d000;
+inline constexpr std::uint64_t kMainEnd = 0x4ea0000;
+static_assert(kActorVtable >= kMainDataStart && kActorVtable < kMainEnd);
+static_assert(kSetMatrix < kMainTextEnd);
 }  // namespace addr
 
 // The slot kinds the puppet wears, in Target::gear order: weapon, shield,
