@@ -126,9 +126,16 @@ TEST_CASE("playtest: the hold is told it ended on a step, a stop and the idle ti
         Gate gate(0.05);  // the idle time runs out
         watch(gate);
         FakeGame game(gate);
-        REQUIRE(gate.Pause(2s));
-        std::this_thread::sleep_for(300ms);
-        CHECK_FALSE(gate.Held());
+        // Not Pause's answer: under load the 0.05 s idle time can end the hold before this thread wakes to see it
+        // (Pause then says false, a flake). The hold's own start and end callbacks are waited for instead.
+        (void)gate.Pause(2s);
+        const auto until = std::chrono::steady_clock::now() + 5s;
+        while ((starts.load() == 0 || starts.load() != ends.load() || gate.Held()) &&
+               std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(5ms);
+        }
+        CHECK(starts.load() >= 1);  // it was held
+        CHECK_FALSE(gate.Held());   // and the idle time ended it
         CHECK(starts.load() == ends.load());
     }
 }

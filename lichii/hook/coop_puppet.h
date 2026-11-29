@@ -687,6 +687,16 @@ public:
     // plane, and its area, receipt and attack sensors are NoHit anyway (G2): no loading zone, water, lava or ledge
     // reaches it. (A puppet or donor runs no Player code: it stays under the floor, kHideDrop.)
     static constexpr float kNativeParkLift = 500.0f;
+    // Row 353: and not drawn while parked (NativeHide). The visible bits of actor+0x4ac it clears:
+    static constexpr std::uint32_t kNativeHideBits = 0x800000u | 0x10000u;
+    // And its shadow: alpha 0 as the game's own AI node OneShotGameModelControllerSetShadowAlpha does (execute
+    // main+0x28ddd10: the GameModelController [[actor+0x270]+0x260] (main+0xc71c20), then main+0x2e1d1e0(controller,
+    // s0 alpha), which, when the float at +kShadowAlpha differs, stores it and sets kShadowDirty in the u32 at
+    // +kModelDirty). The alpha it had is kept and given back on show (left alone if the game changed it meanwhile).
+    static constexpr std::uint64_t kModelController = 0x260;  // in the component table
+    static constexpr std::uint64_t kShadowAlpha = 0x84;       // float
+    static constexpr std::uint64_t kModelDirty = 0x120;       // u32
+    static constexpr std::uint32_t kShadowDirty = 0x2000;
     // carry-body-0121-2: a copy with a body shown again after a park owes the game's setter this many frames on
     // its place (one call a frame, each a teleport to where it already is), so a park teleport the game took
     // late cannot leave the body and its model at the parked spot (rc3 A: weapons 'left behind 499 m').
@@ -785,6 +795,7 @@ private:
         std::uint32_t native_hid_bits = 0;  // row 353: the visible bits WE cleared on the parked real Player
         std::vector<CoopCharColours::GearPiece> native_hid_gear;  // row 353: its gear pieces WE hid
         bool native_hid_said = false;       // (said once a park)
+        std::optional<float> native_shadow;  // row 353: the shadow alpha it had before we set 0 (none: not ours)
         CoopNativePlayer::Probe probe;      // what the game does with it, for the log
         std::uint64_t frame_set_in = 0;     // the cave frame of the last frame set
         std::string play_name;              // the play being made
@@ -897,7 +908,6 @@ private:
     // ExecuteModelSetVisible (main+0x2737e50) sets/clears bit 0x800000 of actor+0x4ac, with the shown bit 0x10000
     // (coop_char_colours.h), and its gear pieces by HideGear. Each parked frame (the game may show it again);
     // NativeUnhide sets back only the bits and pieces WE turned off (one the game had off stays so).
-    static constexpr std::uint32_t kNativeHideBits = 0x800000u | 0x10000u;
     void NativeHide(Slot& slot, Guest& guest);
     void NativeUnhide(Slot& slot, Guest& guest);
     enum class Pending {
