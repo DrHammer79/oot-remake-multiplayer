@@ -25,6 +25,11 @@ namespace CoopPivot {
 inline constexpr std::string_view kActor = "Obj_ForestTemple_PivotedFloor_A_01";
 inline constexpr std::string_view kFlag = "ForestTemple_SageOfForest_PivotedFloor_A_01";
 inline constexpr std::uint32_t kFlagHash = 0x4037fff8;
+// Row 362: the floor's grab (its ForceControl input) is fed by OR(the basement step switch's focus camera, this saved
+// flag) in Logic/ForestTemple_Level_Room_17_Prefab_60db; coop_dungeon.cpp shares the flag.
+inline constexpr std::string_view kSwitchFlag = "ForestTemple_Room17_Switch_On_01";
+inline constexpr std::uint32_t kSwitchFlagHash = 0x985d21fd;
+inline constexpr std::string_view kGrabInput = "ForceControl";
 
 inline constexpr float kStepDeg = 45.0f;             // yaw = 45 x direction (st-pivot3: a push to yaw -45, flag 7)
 inline constexpr std::uint64_t kStepMs = 1400;        // one push's turn
