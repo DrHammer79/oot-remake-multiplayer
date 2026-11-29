@@ -3523,14 +3523,15 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
     if (!settings_.actor.empty()) {
         return settings_.actor;
     }
-    if (settings_.native_player && native) {
-        return CoopNativePlayer::ActorFor(adult);
-    }
     // Issue 150: in a scene with stealth guards, the quiet copy (PlannerSettings::quiet_scenes).
     // Everywhere when the runtime cannot make a perceived puppet safe (PlannerSettings::quiet_everywhere).
     const bool quiet = settings_.quiet_everywhere ||
                        std::find(settings_.quiet_scenes.begin(), settings_.quiet_scenes.end(), scene_) !=
                            settings_.quiet_scenes.end();
+    // Row 11: the real Player only where guards cannot see it (a real Player is never a quiet copy).
+    if (settings_.native_player && native && !quiet) {
+        return CoopNativePlayer::ActorFor(adult);
+    }
     const auto named = [quiet](std::string name) { return quiet ? QuietActor(name) : name; };
     const std::string plain = adult ? "CoopPuppet_Adult" : "CoopPuppet_Child";
     const auto works = [this](const std::string& name) {

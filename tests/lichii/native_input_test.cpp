@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <optional>
 
 #include "coop/protocol/codec.hpp"
 #include "coop_native_input.h"
@@ -13,16 +14,20 @@ using namespace CoopNativeInput;
 
 namespace {
 
-Frame Held(std::uint16_t hold, float x = 0.0f, float y = 0.0f) {
+// Each frame is told apart by its move stick x (Id): the copy gets no button (MovementOnly).
+Frame Held(std::uint16_t hold, std::optional<float> x = std::nullopt, float y = 0.0f) {
     Frame f;
-    f.hold = hold;
-    f.sticks = {x, y, 0.5f, -0.5f};
+    f.held = hold;
+    f.sticks = {x ? *x : hold * 0.001f, y, 0.5f, -0.5f};
     return f;
 }
 
+int Id(const Frame& f) { return static_cast<int>(std::lround(f.sticks[0] * 1000.0f)); }
+
 Frame Pressed(std::uint16_t edge) {
     Frame f;
-    f.edge_a = edge;
+    f.pressed = edge;
+    f.sticks[0] = edge * 0.001f;
     return f;
 }
 
@@ -50,8 +55,8 @@ TEST_CASE("native input: every frame arrives once, in order, over repeated and l
     CHECK(m1->sequence == 0);
     auto got = r.Accept(*m1, none);
     REQUIRE(got.size() == 2);
-    CHECK(got[0].hold == 1);
-    CHECK(got[1].edge_a == 4);
+    CHECK(Id(got[0]) == 1);
+    CHECK(Id(got[1]) == 4);
 
     s.Push({Held(2)});
     auto m2 = s.Make(none);
@@ -60,7 +65,7 @@ TEST_CASE("native input: every frame arrives once, in order, over repeated and l
     REQUIRE(Encodes(*m2));
     got = r.Accept(*m2, none);
     REQUIRE(got.size() == 1);  // the press is not given twice
-    CHECK(got[0].hold == 2);
+    CHECK(Id(got[0]) == 2);
     CHECK(r.Accept(*m2, none).empty());  // the same message again: nothing
 
     // m3 is lost; m4 still carries m3's frame.
@@ -72,8 +77,8 @@ TEST_CASE("native input: every frame arrives once, in order, over repeated and l
     REQUIRE(m4);
     got = r.Accept(*m4, none);
     REQUIRE(got.size() == 2);
-    CHECK(got[0].edge_a == 8);
-    CHECK(got[1].hold == 3);
+    CHECK(Id(got[0]) == 8);
+    CHECK(Id(got[1]) == 3);
     CHECK(r.Accept(*m3, none).empty());  // m3 late: already given
     CHECK(r.Next() == 5);
 
@@ -85,8 +90,8 @@ TEST_CASE("native input: every frame arrives once, in order, over repeated and l
     s.Push({Held(6)});
     got = r.Accept(*s.Make(none), none);
     REQUIRE(got.size() == 2);
-    CHECK(got[0].hold == 5);
-    CHECK(got[1].hold == 6);
+    CHECK(Id(got[0]) == 5);
+    CHECK(Id(got[1]) == 6);
 }
 
 TEST_CASE("native input: a stall gives up the oldest frames, never more than one message holds") {
@@ -102,7 +107,7 @@ TEST_CASE("native input: a stall gives up the oldest frames, never more than one
     Receiver r;
     const auto got = r.Accept(*m, View{});
     REQUIRE(got.size() == Sender::kMaxFrames);
-    CHECK(got.back().hold == 99);
+    CHECK(Id(got.back()) == 99);
 }
 
 TEST_CASE("native input: a sender that starts again is followed, not ignored") {
@@ -117,7 +122,7 @@ TEST_CASE("native input: a sender that starts again is followed, not ignored") {
     b.Push({Held(7)});
     const auto got = r.Accept(*b.Make(View{}), View{});
     REQUIRE(got.size() == 1);
-    CHECK(got[0].hold == 7);
+    CHECK(Id(got[0]) == 7);
 }
 
 TEST_CASE("native input: the camera stick never reaches the copy, the move stick keeps its world direction") {
@@ -159,4 +164,57 @@ TEST_CASE("native input: a camera's ground directions from its matrix") {
     down[0] = 1.0f;
     down[13] = 1.0f;  // looking straight down: no forward on the ground
     CHECK_FALSE(ViewOf(down).has_value());
+}
+
+// Row 11 P6: a copy must never open a door, start a talk, play the Ocarina or use an item of this game's save.
+TEST_CASE("native input: a copy gets its move stick only, no button and no camera stick, sent or received") {
+    Frame all;
+    all.pressed = 0xffff;
+    all.held = 0xffff;
+    all.released = 0xff;
+    all.sticks = {0.25f, -0.75f, 1.0f, -1.0f};
+    const Frame m = CoopPlayerInput::MovementOnly(all);
+    CHECK(m.pressed == 0);
+    CHECK(m.held == 0);
+    CHECK(m.released == 0);
+    CHECK((m.sticks == std::array<float, 4>{0.25f, -0.75f, 0.0f, 0.0f}));
+    CHECK(m.Level());
+
+    // Each button bit alone, as pressed, held and released: nothing of it is sent.
+    for (int bit = 0; bit < 16; ++bit) {
+        Sender s;
+        Frame f;
+        f.pressed = static_cast<std::uint16_t>(1u << bit);
+        f.held = static_cast<std::uint16_t>(1u << bit);
+        f.released = bit < 8 ? static_cast<std::uint8_t>(1u << bit) : 0;
+        f.sticks = {0.5f, 0.5f, 0.5f, 0.5f};
+        s.Push({f});
+        const auto msg = s.Make(View{});
+        REQUIRE(msg);
+        const auto sent = CoopPlayerInput::DecodeBatch(msg->frames.data(), msg->frames.size());
+        REQUIRE(sent);
+        REQUIRE(sent->size() == 1);
+        INFO("bit " << bit);
+        CHECK((*sent)[0].pressed == 0);
+        CHECK((*sent)[0].held == 0);
+        CHECK((*sent)[0].released == 0);
+        CHECK((*sent)[0].sticks[2] == 0.0f);
+        CHECK((*sent)[0].sticks[0] == 0.5f);
+    }
+
+    // A message from a game without the mask (an older or changed build): the receiver drops the buttons too.
+    proto::PlayerInput raw;
+    raw.player_number = 2;
+    raw.sequence = 0;
+    raw.frames = CoopPlayerInput::EncodeBatch({all, all});
+    Receiver r;
+    const auto got = r.Accept(raw, View{});
+    REQUIRE(got.size() == 2);
+    for (const Frame& f : got) {
+        CHECK(f.pressed == 0);
+        CHECK(f.held == 0);
+        CHECK(f.released == 0);
+        CHECK(f.sticks[2] == 0.0f);
+        CHECK(f.sticks[3] == 0.0f);
+    }
 }

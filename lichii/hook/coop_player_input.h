@@ -34,10 +34,13 @@ inline constexpr std::uint32_t kWrapInputOff = 18;
 inline constexpr std::uint32_t kWrapControllerGet = 19;
 
 namespace addr {
-// The buttons' out block (0x1d bytes, zeroed by the caller): the read ORs into
-inline constexpr std::uint64_t kOutHold = 0x18;     // u16: buttons held
-inline constexpr std::uint64_t kOutEdgeA = 0x1a;    // u16: from the controller's +0x114 word
-inline constexpr std::uint64_t kOutEdgeB = 0x1c;    // u8: from the controller's +0xc word
+// The buttons' out block (0x1d bytes, zeroed by the caller): the read (main+0x279ce80) ORs into it from the
+// controller's three button words. The controller's words (its update, main+0x3483680 and main+0x36a228:
+// hold at +0x114 is set, then +8 = hold & ~previous, +0xc = previous & ~hold, stored with one stp):
+// +8 the buttons pressed this frame, +0xc those released this frame, +0x114 those held.
+inline constexpr std::uint64_t kOutPressed = 0x18;   // u16: from the controller's +0x8 word (pressed this frame)
+inline constexpr std::uint64_t kOutHeld = 0x1a;      // u16: from its +0x114 word (held)
+inline constexpr std::uint64_t kOutReleased = 0x1c;  // u8: from its +0xc word (released this frame)
 // The sticks' out block: +0 the controller's +0x120 pair (the move stick), +8 its +0x128 pair.
 inline constexpr std::uint64_t kOutSticks = 0x0;
 // An AI node's actor: [[[node+8]+8]+0x1f0] (main+0x973030).
@@ -50,16 +53,34 @@ inline constexpr std::uint64_t kButtonsOffReturn = 0x279cdf8;
 
 // One game frame of a Player's input, as the two reads give it.
 struct Frame {
-    std::uint16_t hold = 0;
-    std::uint16_t edge_a = 0;  // true for one frame: must reach the other game exactly once
-    std::uint8_t edge_b = 0;   // as edge_a
+    std::uint16_t pressed = 0;   // true for one frame: must reach the other game exactly once
+    std::uint16_t held = 0;      // the level part: stays while nothing new comes
+    std::uint8_t released = 0;   // as pressed
     std::array<float, 4> sticks{};  // move stick x, y; the other stick x, y
 
     bool operator==(const Frame& o) const {
-        return hold == o.hold && edge_a == o.edge_a && edge_b == o.edge_b && sticks == o.sticks;
+        return pressed == o.pressed && held == o.held && released == o.released && sticks == o.sticks;
     }
-    bool Level() const { return edge_a == 0 && edge_b == 0; }  // nothing that lasts one frame
+    bool Level() const { return pressed == 0 && released == 0; }  // nothing that lasts one frame
 };
+
+// The out block's bits, as the read builds them (main+0x279cee4..0x279cf68, one tbnz + orr per bit): out bit i
+// of pressed <- controller bit {0, 1, 3, 4, 13, 14, 2, 5, 16, 17, 18, 19, 7, 6}[i]; held the same for bits 0-11;
+// released bit i <- controller bit {4, 13, 14, 5, 16, 17, 18, 19}[i]. Which pad button each controller bit is
+// is NOT proven in a game, so no button is trusted by name (MovementOnly).
+
+// Row 11: what another player's real Player may be given here. Only its move stick: no button at all (pressed,
+// held and released all 0) and never the camera stick. A button could open a door, start a talk, play the
+// Ocarina or use an item from THIS game's save in the viewer's game; the bits' meaning is not proven, so none is
+// let through. Moving, running and the game's own jumps off ledges come from the stick alone.
+inline Frame MovementOnly(Frame f) {
+    f.pressed = 0;
+    f.held = 0;
+    f.released = 0;
+    f.sticks[2] = 0.0f;
+    f.sticks[3] = 0.0f;
+    return f;
+}
 
 // The move stick is read against the camera: the other player pushed it
 // against THEIR camera. Turned by (their camera yaw - ours), the local game
@@ -76,17 +97,17 @@ inline void TurnMoveStick(Frame& f, float radians) {
 inline constexpr std::size_t kFrameBytes = 21;
 
 inline void Encode(const Frame& f, std::uint8_t* out) {
-    std::memcpy(out + 0, &f.hold, 2);
-    std::memcpy(out + 2, &f.edge_a, 2);
-    out[4] = f.edge_b;
+    std::memcpy(out + 0, &f.pressed, 2);
+    std::memcpy(out + 2, &f.held, 2);
+    out[4] = f.released;
     std::memcpy(out + 5, f.sticks.data(), 16);
 }
 
 inline Frame Decode(const std::uint8_t* in) {
     Frame f;
-    std::memcpy(&f.hold, in + 0, 2);
-    std::memcpy(&f.edge_a, in + 2, 2);
-    f.edge_b = in[4];
+    std::memcpy(&f.pressed, in + 0, 2);
+    std::memcpy(&f.held, in + 2, 2);
+    f.released = in[4];
     std::memcpy(f.sticks.data(), in + 5, 16);
     for (float& v : f.sticks) {
         if (!std::isfinite(v)) v = 0.0f;       // never a NaN into the game
@@ -147,8 +168,8 @@ public:
             Frame a = frames_.front();
             frames_.pop_front();
             Frame& b = frames_.front();  // the newer one keeps its level part
-            b.edge_a |= a.edge_a;
-            b.edge_b |= a.edge_b;
+            b.pressed |= a.pressed;
+            b.released |= a.released;
             ++merged_;
         }
     }
@@ -159,8 +180,8 @@ public:
             current_ = frames_.front();
             frames_.pop_front();
         } else {
-            current_.edge_a = 0;
-            current_.edge_b = 0;
+            current_.pressed = 0;
+            current_.released = 0;
             ++repeated_;
         }
         return current_;
@@ -245,9 +266,9 @@ public:
                 x[0] = 0;  // the local game's menu or event does not stop another player's Link
             } else if (id == kWrapButtons) {
                 const Frame f = q.Next();
-                guest.write(x[0] + addr::kOutHold, &f.hold, 2);
-                guest.write(x[0] + addr::kOutEdgeA, &f.edge_a, 2);
-                guest.write(x[0] + addr::kOutEdgeB, &f.edge_b, 1);
+                guest.write(x[0] + addr::kOutPressed, &f.pressed, 2);
+                guest.write(x[0] + addr::kOutHeld, &f.held, 2);
+                guest.write(x[0] + addr::kOutReleased, &f.released, 1);
             } else {
                 const Frame f = q.Current();
                 guest.write(x[0] + addr::kOutSticks, f.sticks.data(), 16);
@@ -284,8 +305,8 @@ public:
             }
         } else {
             Frame f;
-            if (guest.read(out + addr::kOutHold, &f.hold, 2) && guest.read(out + addr::kOutEdgeA, &f.edge_a, 2) &&
-                guest.read(out + addr::kOutEdgeB, &f.edge_b, 1)) {
+            if (guest.read(out + addr::kOutPressed, &f.pressed, 2) && guest.read(out + addr::kOutHeld, &f.held, 2) &&
+                guest.read(out + addr::kOutReleased, &f.released, 1)) {
                 Local(f);
             }
         }
