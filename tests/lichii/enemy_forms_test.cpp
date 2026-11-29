@@ -245,30 +245,40 @@ TEST_CASE("enemy forms: a held walk is asked again only on a turn or after kReas
     CHECK(e.Step(p, at, 16));
 }
 
-TEST_CASE("enemy forms: D-pad Down: the hold never reaches the game, a short press does after it is let go") {
+TEST_CASE("enemy forms: D-pad Down: every press reaches the game at once, only a toggled hold's rest is held back") {
     DownButton b;
-    // A short press: held back while held, then handed on for kPulseReads reads.
-    CHECK_FALSE(b.Step(true, 0).down);
-    CHECK_FALSE(b.Step(true, 100).down);
-    auto o = b.Step(false, 116);
+    // A short tap: the game's the same read it comes and while held, nothing after it is let go (never late).
+    auto o = b.Step(true, 0);
     CHECK(o.down);
     CHECK_FALSE(o.toggle);
-    for (int i = 1; i < DownButton::kPulseReads; ++i) {
-        CHECK(b.Step(false, 116 + 16 * i).down);
-    }
-    CHECK_FALSE(b.Step(false, 1000).down);
-    // A hold: one toggle, nothing for the game, at its release either.
-    int toggles = 0, downs = 0;
+    CHECK(b.Step(true, 100).down);
+    o = b.Step(false, 116);
+    CHECK_FALSE(o.down);
+    CHECK_FALSE(o.toggle);
+    CHECK_FALSE(b.Step(false, 132).down);
+    // A hold: the game's until it lasts kHoldMs, then one toggle and the rest of it kept (the form change).
+    int toggles = 0;
+    std::uint64_t last_down = 0;
     for (std::uint64_t t = 2000; t <= 3000; t += 16) {
         o = b.Step(true, t);
-        toggles += o.toggle, downs += o.down;
-    }
-    for (std::uint64_t t = 3016; t <= 3200; t += 16) {
-        o = b.Step(false, t);
-        toggles += o.toggle, downs += o.down;
+        toggles += o.toggle;
+        if (o.down) {
+            last_down = t;
+        }
+        if (o.toggle) {
+            CHECK_FALSE(o.down);
+        }
     }
     CHECK(toggles == 1);
-    CHECK(downs == 0);
+    CHECK(last_down >= 2000 + HoldToggle::kHoldMs - 16);
+    CHECK(last_down < 2000 + HoldToggle::kHoldMs);
+    for (std::uint64_t t = 3016; t <= 3200; t += 16) {
+        o = b.Step(false, t);
+        CHECK_FALSE(o.down);
+        CHECK_FALSE(o.toggle);
+    }
+    // The next press is the game's again at once.
+    CHECK(b.Step(true, 3300).down);
 }
 
 TEST_CASE("enemy forms: the stick on the ground as the camera sees it (the bridge's MoveAxes axes)") {
@@ -418,7 +428,7 @@ TEST_CASE("enemy forms: D-pad Down is the game's as it comes while unarmed (a me
         CHECK_FALSE(o.toggle);
     }
     CHECK_FALSE(b.Step(false, 2016, false).down);
-    // A hold that began unarmed stays the game's when armed meanwhile, no toggle, no pulse at its release.
+    // A hold that began unarmed stays the game's when armed meanwhile, no toggle, nothing at its release.
     DownButton c;
     CHECK(c.Step(true, 0, false).down);
     int toggles = 0;

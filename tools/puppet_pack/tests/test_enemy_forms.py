@@ -13,6 +13,7 @@ from puppet_pack import build, byml, enemy_forms, rstb  # noqa: E402
 
 LAND = 860217336     # Enemy_Stalchild_LandBattle's brain verb (romfs SchedulerParam)
 EVENT = 1811304898   # EnemyBase_EventAIAndHidden's
+OTHER = 12345        # (a brain verb of another container: left out)
 
 AP = "Actor/Enemy_Stalchild.engine__actor__ActorParam.bgyml"
 BASE = "Actor/EnemyBase.engine__actor__ActorParam.bgyml"
@@ -39,7 +40,9 @@ def enemy_members():
             {"ActionSeqContainer": "Work/Game/BSA/ActionSeqContainer/Enemy_Stalchild_LandBattle.game__bsa__ActionSeqContainer.gyml",
              "BrainVerb": byml.UInt(LAND), "EnterProcs": [], "LeaveProcs": []},
             {"ActionSeqContainer": "Work/Game/BSA/ActionSeqContainer/EnemyBase_EventAIAndHidden.game__bsa__ActionSeqContainer.gyml",
-             "BrainVerb": byml.UInt(EVENT), "EnterProcs": [], "LeaveProcs": []}],
+             "BrainVerb": byml.UInt(EVENT), "EnterProcs": [], "LeaveProcs": []},
+            {"ActionSeqContainer": "Work/Game/BSA/ActionSeqContainer/EnemyBase_Wander.game__bsa__ActionSeqContainer.gyml",
+             "BrainVerb": byml.UInt(OTHER), "EnterProcs": [], "LeaveProcs": []}],
             "UseCustomScheduler": False}),
         AI: b"AIB fake",
         "Component/ModelInfo/Enemy_Stalchild.engine__component__ModelInfo.bgyml": byml.dumps({"FmdbName": "x"}),
@@ -62,7 +65,7 @@ def form(members=None, player_parts=None):
 
 
 class EnemyFormTest(unittest.TestCase):
-    def test_the_form_is_the_enemy_without_its_fight(self):
+    def test_the_form_keeps_its_fight_and_event_containers(self):
         files = form()
         comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
         # Flat (no $parent), the enemy's own components, the player's affiliation, no save and no drops.
@@ -77,7 +80,7 @@ class EnemyFormTest(unittest.TestCase):
                          "Work/BSA/SchedulerParam/CoopForm_Stalchild.game__bsa__SchedulerParam.gyml")
         self.assertEqual(bsa["ActionSlotMainAin"], "Work/AI/Root/Enemy_Stalchild.action.root.ain")  # its own moves
         sched = byml.loads(files["BSA/SchedulerParam/CoopForm_Stalchild.game__bsa__SchedulerParam.bgyml"])
-        self.assertEqual([enemy_forms._num(v["BrainVerb"]) for v in sched["BrainVerbs"]], [EVENT])
+        self.assertEqual([enemy_forms._num(v["BrainVerb"]) for v in sched["BrainVerbs"]], [LAND, EVENT])
         self.assertIs(sched["UseCustomScheduler"], False)
 
     def test_every_enemy_file_is_kept_but_its_actor_param(self):
@@ -114,6 +117,17 @@ class EnemyFormTest(unittest.TestCase):
 
     def test_the_hook_makes_the_same_forms(self):
         self.assertEqual(enemy_forms.FORMS, (("Enemy_Stalchild", "CoopForm_Stalchild"),))
+
+    def test_the_hook_holds_the_form_in_a_kept_brain_verb(self):
+        # 0.12.1 rc2's "back to Link after ~7 s": the hook set a brain verb whose container asks no move (no node).
+        # The verb the hook holds the form in must be one the pack keeps, and the fight's (its AI asks moves).
+        import re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_game.h"), encoding="utf-8") as f:
+            m = re.search(r"kDrivenBrainVerb = (\d+)u;", f.read())
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1)), LAND)
+        self.assertIn(LAND, enemy_forms.FORM_KEEP_BRAIN_VERBS)
 
     def test_write_leaves_out_a_missing_enemy(self):
         with tempfile.TemporaryDirectory() as romfs:

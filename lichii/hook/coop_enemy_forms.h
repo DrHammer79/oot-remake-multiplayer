@@ -89,8 +89,7 @@ std::optional<std::string_view> FormActorFor(std::string_view enemy, const std::
 // The pack's "forms" list from the manifest text (coop_puppet.json); none or not a list of names: empty.
 std::set<std::string> PackFormsIn(std::string_view manifest);
 
-// Hold D-pad Down: one toggle once it has been held kHoldMs; it must be let go before the next one. A short press is
-// left to the game.
+// Hold D-pad Down: one toggle once it has been held kHoldMs; it must be let go before the next one.
 class HoldToggle {
 public:
     static constexpr std::uint64_t kHoldMs = 500;
@@ -104,13 +103,14 @@ private:
     bool fired_ = false;
 };
 
-// D-pad Down as the game gets it. Only while `armed` (DownArmed: a form could start now, or one is on) it is held back
-// while it may still become the hold, so a hold never reaches the game, and a short press is handed on after it is
-// let go, for kPulseReads pad reads (late by its length). Not armed (a menu, an event, adult Link, a pack without
-// the form, forms off): D-pad Down is the game's as it comes, held too (a menu's scroll). One Step per pad read.
+// D-pad Down as the game gets it. Every press reaches the game at once, the same read it comes (the game's HUD has
+// a D-pad Down item slot: layout PlayerStatus_00, Pa_GuideCross_00 N_Down_00, hookshot/src/coop_map_page.h, so the
+// button is the game's too). Only while `armed` (DownArmed: a form could start now, or one is on) a hold is also
+// counted, and the toggle fires once it has lasted HoldToggle::kHoldMs; the rest of that hold (after the toggle) is
+// not handed on, so Link never gets a held D-pad Down when he comes back. Not armed (a menu, an event, adult Link, a
+// pack without the form, forms off): as it comes, held too, never a toggle. One Step per pad read.
 class DownButton {
 public:
-    static constexpr int kPulseReads = 4;
     struct Out {
         bool toggle = false;  // the hold reached HoldToggle::kHoldMs this read
         bool down = false;    // the game gets D-pad Down this read
@@ -119,9 +119,7 @@ public:
 
 private:
     HoldToggle hold_;
-    bool was_held_ = false;
-    bool fired_ = false;  // this hold toggled: nothing for the game at its release
-    int pulse_ = 0;
+    bool fired_ = false;  // this hold toggled (or began unarmed): not counted again until let go
 };
 
 // Whether D-pad Down is ours to watch now (DownButton's `armed`), the module frame's view: a form is on, or one could
