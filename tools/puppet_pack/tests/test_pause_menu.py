@@ -272,7 +272,7 @@ class RowsTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<I", n, panes[-1].record + 0x38)[0] & 1, 0)   # (stored hidden)
         for name in [p[0] for p in SYSTEM]:
             self.assertEqual(pane(n, name)[:3], pane(d, name)[:3], name)   # the page's own panes where they were
-        self.assertEqual(pm._system_layout(system()), pm.add_deco(n))   # (the System layout's edit adds it)
+        self.assertEqual(pm._system_layout(system()), pm.add_title(pm.add_deco(n)))   # (the System layout's edit adds it)
         with self.assertRaises(pm.PauseMenuError):
             pm.add_help(n)   # (twice)
 
@@ -300,6 +300,31 @@ class RowsTest(unittest.TestCase):
             pm.add_deco(n)   # (twice)
         with self.assertRaises(pm.PauseMenuError):
             pm.add_deco(system())   # (no list to go under)
+
+    def test_the_pages_title_the_games_item_name_heading_top_left_over_the_first_rows(self):
+        d = pm.add_deco(pm.add_help(pm.add_system_buttons(pm.add_rows(system()))))
+        n = pm.add_title(d)
+        panes, parts = ui_pack.read_layout(n)
+        self.assertEqual((panes[-1].name, parts[-1].name), (pm.TITLE, pm.TITLE))
+        self.assertEqual(panes[-1].id, ui_pack.part_id(pm.TITLE))
+        x, y, parent, _ = pane(n, pm.TITLE)
+        _, y0, rparent, _ = pane(n, pm.ROW % 0)
+        _, by, _, _ = pane(n, pm.ROW_SOURCE)
+        self.assertEqual((x, y, parent), (pm.TITLE_X, pm.TITLE_Y, rparent))
+        self.assertGreaterEqual(x - pm.TITLE_LINE / 2, pm.SCREEN_LEFT + pm.TITLE_MARGIN)   # (on screen, centred)
+        self.assertLessEqual(x + pm.TITLE_LINE / 2, pm.ROW_X - pm.ROW_SIZE[0] / 2)   # (left of the list's column)
+        self.assertLessEqual(y + pm.TITLE_STACK / 2, pm.TITLE_TOP)   # (under the strip's tabs, the caption shown too)
+        self.assertGreaterEqual(y - pm.TITLE_STACK / 2, y0 + pm.ROW_SIZE[1] / 2)   # (over the list's heading row)
+        self.assertGreaterEqual(y - pm.TITLE_STACK / 2, by + 180.0 / 2)   # (and the first button: 180 high)
+        self.assertEqual(ui_pack._cstr(n, struct.unpack_from("<Q", n, parts[-1].record)[0]), pm.TITLE_LAYOUT)
+        self.assertEqual(struct.unpack_from("<ff", n, panes[-1].record + 0x2c), pm.TITLE_SIZE)
+        self.assertEqual(struct.unpack_from("<I", n, panes[-1].record + 0x38)[0] & 1, 0)   # (stored hidden)
+        for p in ui_pack.read_layout(d)[0]:
+            self.assertEqual(pane(n, p.name)[:3], pane(d, p.name)[:3], p.name)   # (nothing of the page's moved)
+        with self.assertRaises(pm.PauseMenuError):
+            pm.add_title(n)   # (twice)
+        with self.assertRaises(pm.PauseMenuError):
+            pm.add_title(system())   # (no list)
 
     def test_the_help_fits_above_the_screens_bottom_on_the_games_page(self):
         # row 139 (ui-fit-139-2): the caption's lines hang down from the help's y; on the game's own page (Pa_Button_04
@@ -362,7 +387,7 @@ class BuildTest(unittest.TestCase):
         files = {pm.COMMON_ARCHIVE: sarc.write([(pm.OVERLAY_LAYOUT, overlay()), (pm.PAGES_LAYOUT, pages()),
                                                 (pm.SYSTEM_LAYOUT, system()), ("Other_00.buil", b"other"),
                                                 (pm.HELP_LAYOUT + ".buil", b"caption"),   # (the parts' layouts
-                                                (pm.DECO_LAYOUT + ".buil", b"deco"),
+                                                (pm.DECO_LAYOUT + ".buil", b"deco"), (pm.TITLE_LAYOUT + ".buil", b"title"),
                                                 (pm.ROW_LAYOUT + ".buil", b"row")],       # ours add: Common's)
                                                data_align=16)}
         for lang in LANGS:
@@ -441,6 +466,8 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(strip.text("Coop_Minus_21"), ["." * 512])
         # (row 339b: an empty list's note in the message box, Coop_Minus_22: a list line's 64 bytes)
         self.assertEqual(strip.text("Coop_Minus_22"), ["." * 64])
+        # (row 339b: the page's title, Coop_Minus_23: 64 bytes)
+        self.assertEqual(strip.text("Coop_Minus_23"), ["." * 64])
         self.assertTrue(all(sizes[k] > before[k] for k in before
                             if k not in (pm.OVERLAY_LAYOUT, pm.PAGES_LAYOUT, pm.SYSTEM_LAYOUT)))
         self.assertTrue(sizes[pm.SYSTEM_LAYOUT] > before[pm.SYSTEM_LAYOUT])
@@ -467,7 +494,7 @@ class BuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             src = os.path.join(root, "romfs")
             files = {pm.COMMON_ARCHIVE: sarc.write([(pm.OVERLAY_LAYOUT, overlay()), (pm.PAGES_LAYOUT, pages()),
-                                                    (pm.SYSTEM_LAYOUT, system()), (pm.HELP_LAYOUT + ".buil", b"caption"), (pm.DECO_LAYOUT + ".buil", b"deco"),
+                                                    (pm.SYSTEM_LAYOUT, system()), (pm.HELP_LAYOUT + ".buil", b"caption"), (pm.DECO_LAYOUT + ".buil", b"deco"), (pm.TITLE_LAYOUT + ".buil", b"title"),
                                                     (pm.ROW_LAYOUT + ".buil", b"row")], data_align=16),
                      title_menu.TITLE_ARCHIVE: sarc.write([(title_menu.TITLE_LAYOUT, title_layout())], data_align=16),
                      "RSDB/UIScreen.Product.111.rstbl.byml.zs": __import__("puppet_pack.byml", fromlist=["x"]).dumps(
