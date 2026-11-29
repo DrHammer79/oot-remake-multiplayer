@@ -768,10 +768,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         }
                         slot.native_parked = true;
                         slot.native_far = 0;
+                        NativeHide(slot, guest);  // row 353: not drawn up there (no speck, no shadow)
                     } else if (t != nullptr && slot.native_parked) {
                         // Shown again: on their place at once (a show, not a stray).
                         native_live();
                         Say("P" + std::to_string(slot.number) + " real Player shown");
+                        NativeUnhide(slot, guest);  // row 353: drawn again (only what we hid)
                         Pose(slot, guest, t->position, &t->rotation, now_ms);
                         slot.body_move = true;
                         slot.native_parked = false;
@@ -1475,6 +1477,9 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.native_parked = false;
     slot.native_gravity = 1.0f;
     slot.native_no_cct = false;
+    slot.native_hid_bits = 0;  // row 353: a new actor: nothing of it hidden by us
+    slot.native_hid_gear.clear();
+    slot.native_hid_said = false;
     if (slot.native && slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
         native_dressed_[slot.number].store(0, std::memory_order_relaxed);  // (a new actor wears no look yet)
     }
@@ -2194,6 +2199,38 @@ bool Director::TeleportQueued(Guest& guest, std::uint64_t actor) const {
 // (main+0xc70e80: [[actor + 0x270] + 0x50]) and calls [[cct] + 0x1f0] with x0 = cct and the scale in s0
 // (coop_move_probe.h). The game itself puts 1.0 back the same way (main+0x27d443c, +0x27ffd00, +0x2800108,
 // +0x2e70a54, +0x301a37c: fmov s0, #1.0 then that call), so shown = 1.0, parked = 0: no fall under the floor.
+void Director::NativeHide(Slot& slot, Guest& guest) {
+    if (slot.actor == 0) return;
+    std::uint32_t before = 0;
+    if (guest.Fetch32(slot.actor + CoopCharColours::kActorFlags, 0, kNativeHideBits, &before)) {
+        slot.native_hid_bits |= before & kNativeHideBits;
+    }
+    CoopCharColours::Game game;
+    game.read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+    game.write = [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); };
+    CoopCharColours::HideGear(game, slot.actor, slot.native_hid_gear);
+    if (!std::exchange(slot.native_hid_said, true)) {
+        Say("P" + std::to_string(slot.number) + " parked real Player not drawn (visible bits " +
+            Hex(slot.native_hid_bits) + " off, " + std::to_string(slot.native_hid_gear.size()) + " gear pieces)");
+    }
+}
+
+void Director::NativeUnhide(Slot& slot, Guest& guest) {
+    slot.native_hid_said = false;
+    if (slot.actor == 0) {
+        slot.native_hid_bits = 0;
+        slot.native_hid_gear.clear();
+        return;
+    }
+    if (const std::uint32_t back = std::exchange(slot.native_hid_bits, 0u); back != 0) {
+        guest.Fetch32(slot.actor + CoopCharColours::kActorFlags, back, 0, nullptr);
+    }
+    CoopCharColours::Game game;
+    game.read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+    game.write = [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); };
+    CoopCharColours::ShowOurGear(game, slot.actor, slot.native_hid_gear);
+}
+
 std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
     const float want = slot.native_parked ? 0.0f : 1.0f;
     if (slot.native_no_cct || slot.native_gravity == want || slot.vtable != input_.main_base + addr::kActorVtable) {
