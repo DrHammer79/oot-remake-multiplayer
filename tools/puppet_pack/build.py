@@ -1296,6 +1296,52 @@ def pvp_name(actor):
     return actor + PVP_SUFFIX
 
 
+# Row 367 (0.13.0 rc15 crash, reports/crash-pvp-367.md): the `_Pvp` copy had the player's LifeParam as it is. Its
+# DamageParameters says DamageCalculatorExtensionType and GuardCalculatorExtensionType "Player" (murmur3 145979025),
+# its HealParameters HealCalculatorExtensionType "Player". With them the game's Life set-up (main+0x2e44600, its
+# second switch, case 3) makes a Player-only helper (vtable main+0x4b606c0) whose update (main+0x5ede40) reads the
+# actor's Player part ([[actor + 0x270] + 0x358]) with no null check. A puppet has no Player part: on its first calc
+# frame the game read guest 0x1634 and wrote guest 0x1c5f (the owner's log, BaseProcExecutor4). So the copy gets a
+# LifeParam of its own: the player's damage rates (path B counts by them), every calculator extension "None"
+# (murmur3 3069107721, the value of 120 / 228 of the game's own DamageParameters, Fairy's among them), no
+# HealParameters (its one key is the heal extension "Player"; 459 of the game's 478 LifeParams name none), and no
+# save sync (LifeGameDataSyncParam: the player's life would be this game's save hearts, native_copy.LIFE_SYNC_KEY).
+PVP_LIFE_EXTENSIONS = {"DamageParameters": ("DamageCalculatorExtensionType", "GuardCalculatorExtensionType")}
+PVP_LIFE_DROP = {"LifeParameters": (native_copy.LIFE_SYNC_KEY,)}
+PVP_LIFE_UNNAMED = ("HealParameters",)
+EXTENSION_NONE = 3069107721  # murmur3("None")
+
+
+def pvp_life(members, life_src, actor):
+    """The `_Pvp` copy's own LifeParam and the Life params it names: {member path: (bytes, the member it is cut
+    from)}, the LifeParam first (row 367: nothing in it needs a Player part)."""
+    try:
+        life = native_copy._merged(members, life_src)
+        own = {}
+        for key in PVP_LIFE_UNNAMED:
+            life.pop(key, None)
+        for key in ("DamageParameters", "LifeParameters"):
+            src = native_copy._ref(life.get(key))
+            if not src or src not in members:
+                raise BuildError(f"the player's LifeParam {life_src} has no {key} in the pack")
+            doc = native_copy._merged(members, src)
+            for k in PVP_LIFE_EXTENSIONS.get(key, ()):
+                doc[k] = byml.UInt(EXTENSION_NONE)
+            for k in PVP_LIFE_DROP.get(key, ()):
+                doc.pop(k, None)
+            dst = native_copy._own_path(src, actor)
+            own[dst] = (byml.dumps(doc), src)
+            life[key] = native_copy._work(dst)
+    except native_copy.NativeCopyError as e:
+        raise BuildError(str(e)) from e
+    return {pvp_life_path(life_src, actor): (byml.dumps(life), life_src), **own}
+
+
+def pvp_life_path(life_src, actor):
+    """The `_Pvp` copy's own LifeParam member path (Component/LifeParam/<actor>_Player...)."""
+    return native_copy._own_path(life_src, actor)
+
+
 # Row 317 safety net (lift-create-0121-2): beside each lifting young copy (LIFTABLE_VARIANTS, --puppet-liftable) a
 # twin `<copy>_NoLift` (before a `_Pvp`: CoopPuppet_Child_NoLift_Pvp) built with liftable=None and no body of its own
 # (a `_Pvp` twin keeps its PvP body): the config of every run that made young puppets (cloth-313, puppet-run-307).
@@ -1347,13 +1393,17 @@ def puppet_pvp(members, player_components, actor, clients):
     own = {path: (byml.dumps(clients[c]), _client_src(c)) for c, path in client_paths.items()}
     own[sender] = (byml.dumps({"ClientList": [_work_ref(client_paths[c]) for c in ATTENTION_CLIENTS]}),
                    f"{ATTENTION_SENDER_DIR}EnemyCommon{ATTENTION_SENDER_SUFFIX}")
+    own.update(pvp_life(members, ref_to_member(player_components["LifeRef"]), actor))  # row 367
     return own
 
 
 def add_pvp(doc, player_components, members, actor, files, clients):
-    """Gives the `_Pvp` copy's ActorParam `doc` the player's PVP_COMPONENTS, the player's AttackParam rows and
-    an attention sender of its own (puppet_pvp). Returns puppet_pvp's files."""
+    """Gives the `_Pvp` copy's ActorParam `doc` the player's PVP_COMPONENTS (its Life one of its own, pvp_life),
+    the player's AttackParam rows and an attention sender of its own (puppet_pvp). Returns puppet_pvp's files."""
     for k in PVP_COMPONENTS:
+        if k == "LifeRef":
+            doc["Components"][k] = "?" + pvp_life_path(ref_to_member(player_components[k]), actor)  # row 367
+            continue
         doc["Components"][k] = player_components[k]
         files.update(collect_members(members, {k: player_components[k]}))
     for path in sorted(members):
@@ -2973,7 +3023,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                                 clients).items():
                 # Sized as the file it is cut from and every `$parent` merged into it (chain_entry; the
                 # sender is a file of our own beside EnemyCommon's).
-                size = chain_entry(table, client_chains.get(src, [src]), data)
+                size = chain_entry(table, client_chains.get(src) or chain_paths(members, src), data)
                 table.add_new(path, size)
                 pvp_files[path] = size
             made[-1]["pvp"] = pvp_files  # (off: the manifest as before)
