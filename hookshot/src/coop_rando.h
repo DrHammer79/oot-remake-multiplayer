@@ -517,6 +517,9 @@ private:
     bool outside_tell_ = false;       // OutsideTellLine not sent yet (mutex_)
     std::string bad_settings_;        // the "settings" value said to be no settings string (mutex_)
     std::string restart_;             // the restart line until this game restarts (mutex_): empty when none
+    // Row 359: the seed folders Build made in this run (mutex_). One switched off again in the same run was never
+    // played (a seed plays only after a restart): Switch removes it, so a settings change taken back leaves no row.
+    std::vector<std::string> built_now_;
     std::chrono::steady_clock::time_point restart_said_{};  // when it was last put in the chat (mutex_)
     // Hand-put seeds (HandValue, Want::keep): each folder's SeedFilesHash this run ("" none), hashed one at a time on
     // hasher_ (a guest's Check runs again when it ends).

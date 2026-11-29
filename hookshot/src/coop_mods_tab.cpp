@@ -340,7 +340,16 @@ void Tab::Show() {
     Clamp();   // (row 355 (d): the row picked where it is now; the rows may have changed while hidden)
 }
 
+const std::string* Tab::PendingFor(const CoopMods::SettingRow& s) const {
+    if (pending_key_.empty() || pending_mod_ != mod_ || pending_key_ != s.setting.key || s.locked ||
+        pending_base_ != s.value) {
+        return nullptr;  // (the stored value changed meanwhile, as by the host's: the browse is over)
+    }
+    return &pending_value_;
+}
+
 void Tab::Hide() {
+    DropPending();
     typing_ = false;
     typed_.clear();
     paste_wanted_ = false;
@@ -468,17 +477,19 @@ std::vector<Tab::Line> Tab::Lines() const {
         l.act = Act::kSetting;
         l.name = s.setting.key;
         const std::string caption = s.setting.name.empty() ? s.setting.key : s.setting.name;
+        const std::string* pending = PendingFor(s);   // (row 359: browsed, not set yet)
+        const std::string& value = pending != nullptr ? *pending : s.value;
         switch (s.setting.type) {
         case CoopMods::SettingType::Toggle:
             l.row = Make(caption, "", RowKind::kToggle);
             l.row.on = s.value == "1";
             break;
         case CoopMods::SettingType::Choice: {
-            std::string shown = s.value;
+            std::string shown = value;
             std::size_t at = 0;
             for (std::size_t i = 0; i < s.setting.choices.size(); ++i) {
-                if (s.setting.choices[i].first == s.value) {
-                    shown = s.setting.choices[i].second.empty() ? s.value : s.setting.choices[i].second;
+                if (s.setting.choices[i].first == value) {
+                    shown = s.setting.choices[i].second.empty() ? value : s.setting.choices[i].second;
                     at = i;
                 }
             }
@@ -488,8 +499,8 @@ std::vector<Tab::Line> Tab::Lines() const {
             break;
         }
         case CoopMods::SettingType::Number: {
-            l.row = Make(caption, s.value, RowKind::kChoice);
-            const double v = std::atof(s.value.c_str());
+            l.row = Make(caption, value, RowKind::kChoice);
+            const double v = std::atof(value.c_str());
             l.row.left = v > s.setting.min;
             l.row.right = v < s.setting.max;
             break;
@@ -509,6 +520,11 @@ std::vector<Tab::Line> Tab::Lines() const {
         l.own_help = !kit && !s.locked;
         if (s.setting.restart) {
             l.help += (l.help.empty() ? "" : " ") + CoopI18n::Tr("Counts after a restart.");
+        }
+        if (pending != nullptr) {
+            // (row 359: A sets it; the line is already in the player's language, shown as it is)
+            l.help = CoopI18n::Tr("Press again to confirm");
+            l.own_help = true;
         }
         out.push_back(std::move(l));
     }
@@ -562,6 +578,7 @@ void Tab::Clamp() {
 }
 
 void Tab::Move(int step) {
+    DropPending();   // (row 359: a browsed value not confirmed is dropped)
     const std::vector<Line> lines = Lines();
     const auto n = static_cast<std::ptrdiff_t>(lines.size());
     for (std::ptrdiff_t i = static_cast<std::ptrdiff_t>(selected_) + step; i >= 0 && i < n; i += step) {
@@ -597,23 +614,36 @@ void Tab::Change(const Line& l, int step) {
                 problem = "In this co-op game the host sets this.";
                 break;
             }
-            std::string value = s.value;
+            // Row 359: a "restart" choice or number is browsed (pending_*), set by A (Decide) only.
+            const bool browse = s.setting.restart && (s.setting.type == CoopMods::SettingType::Choice ||
+                                                      s.setting.type == CoopMods::SettingType::Number);
+            const std::string* pending = PendingFor(s);
+            const std::string from = pending != nullptr ? *pending : s.value;
+            std::string value = from;
             if (s.setting.type == CoopMods::SettingType::Toggle) {
                 value = step > 0 ? "1" : "0";
             } else if (s.setting.type == CoopMods::SettingType::Choice) {
                 const auto& c = s.setting.choices;
-                auto at = std::find_if(c.begin(), c.end(), [&](const auto& p) { return p.first == s.value; });
+                auto at = std::find_if(c.begin(), c.end(), [&](const auto& p) { return p.first == from; });
                 const std::ptrdiff_t i = at == c.end() ? 0 : (at - c.begin()) + step;
                 if (i < 0 || i >= static_cast<std::ptrdiff_t>(c.size())) break;
                 value = c[static_cast<std::size_t>(i)].first;
             } else if (s.setting.type == CoopMods::SettingType::Number) {
-                const double v = std::clamp(std::atof(s.value.c_str()) + step * s.setting.step, s.setting.min,
+                const double v = std::clamp(std::atof(from.c_str()) + step * s.setting.step, s.setting.min,
                                             s.setting.max);
                 value = NumberText(v);
             } else {
                 break;
             }
-            if (value != s.value) ok = loader.Set(mod_, l.name, value, &problem);
+            if (browse) {
+                if (value == s.value) {
+                    DropPending();   // back on the value set: nothing to confirm
+                } else {
+                    pending_mod_ = mod_, pending_key_ = l.name, pending_value_ = value, pending_base_ = s.value;
+                }
+            } else if (value != s.value) {
+                ok = loader.Set(mod_, l.name, value, &problem);
+            }
         }
         break;
     }
@@ -651,6 +681,17 @@ void Tab::Decide(const Line& l) {
         }
         if (l.row.kind == RowKind::kToggle) {
             Change(l, l.row.on ? -1 : 1);
+        } else if (!pending_key_.empty() && pending_mod_ == mod_ && pending_key_ == l.name) {
+            // Row 359: the browsed value is set now (the one Set: the randomizer builds and shares only this one).
+            for (const CoopMods::SettingRow& s : src_.loader->Settings(mod_)) {
+                if (const std::string* pending = PendingFor(s)) {
+                    const std::string value = *pending;
+                    DropPending();
+                    if (!src_.loader->Set(mod_, l.name, value, &problem)) Say(problem);
+                    return;
+                }
+            }
+            DropPending();   // (its stored value changed meanwhile: nothing set)
         } else if (l.row.kind == RowKind::kAction) {  // text: type it
             for (const CoopMods::SettingRow& s : src_.loader->Settings(mod_)) {
                 if (s.setting.key == l.name) typed_ = s.value;
@@ -700,6 +741,7 @@ bool Tab::Press(Input input) {
         break;
     case Input::kBack:
         if (mod_.empty()) return false;
+        DropPending();
         {
             const std::string was = mod_;
             mod_.clear();
@@ -723,7 +765,10 @@ bool Tab::Press(Input input) {
 void Tab::Select(std::size_t row) {
     if (typing_) return;
     const std::vector<Line> lines = Lines();
-    if (row < lines.size() && Selectable(lines[row])) selected_ = row, Remember(lines);
+    if (row < lines.size() && Selectable(lines[row])) {
+        if (row != selected_) DropPending();
+        selected_ = row, Remember(lines);
+    }
 }
 
 void Tab::Click(std::size_t row, int side) {
