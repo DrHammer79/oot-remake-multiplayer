@@ -806,6 +806,11 @@ bool MapPaneGiveBack(bool was_shown, bool map_type_keyed, bool menu_mode) {
     return was_shown && (!map_type_keyed || menu_mode);
 }
 
+bool MapOldPanesTouched(std::uint64_t known_layout, std::uint64_t layout, bool reopened) {
+    // (a layout change: never; the same layout: only by the reopened look-up's own pane-by-pane rule)
+    return known_layout != 0 && layout == known_layout && reopened;
+}
+
 bool LayoutOwnShown(int* seen, bool shown_now) {
     if (*seen < 0) *seen = shown_now ? 1 : 0;
     return *seen != 0;

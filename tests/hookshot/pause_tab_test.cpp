@@ -4131,6 +4131,16 @@ TEST_CASE("pause tab (row 355 b): a Map pane MapType keys is not shown again onc
     CHECK_FALSE(MapPaneGiveBack(false, true, true));
 }
 
+TEST_CASE("pause tab (row 364): the Map screen made again with another layout: its old panes are never written") {
+    // A scene load from co-op's tab (Join, Resync, Teleport) while ours hid the Map page: the HUD screen is made again;
+    // the old layout's panes went with it, so the give-back must not write to them.
+    CHECK_FALSE(MapOldPanesTouched(0x1000, 0x2000, false));   // (another layout)
+    CHECK_FALSE(MapOldPanesTouched(0x1000, 0x2000, true));    // (another layout, even at an opening)
+    CHECK_FALSE(MapOldPanesTouched(0, 0x2000, false));        // (none known yet)
+    CHECK(MapOldPanesTouched(0x1000, 0x1000, true));          // (the same screen opening again: row 295's look-up)
+    CHECK_FALSE(MapOldPanesTouched(0x1000, 0x1000, false));   // (no change at all: nothing to look up)
+}
+
 TEST_CASE("pause tab (row 355 c): a value box's own bit is the first opening's, not the bit we set later") {
     // rc8 hand shot 16 (join): the Mods tab hid lines 1 and 2's value boxes (lines without a value); at the next
     // opening the page was looked up again and read those hidden bits as the layout's: Join's Host and Players lines
