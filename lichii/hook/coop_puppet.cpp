@@ -702,7 +702,33 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         std::uint64_t local_table = 0;
                         ReadValue(guest, slot.actor + addr::kActorParts, table);
                         if (local_link != 0) ReadValue(guest, local_link + addr::kActorParts, local_table);
-                        CoopNativeGuard::Set(slot.number, table, local_table);
+                        // Row 353: and its starter key, so the game's event manager never takes an event the copy
+                        // asks for (hos_coop_wrap HOS_COOP_WRAP_EVENT_REQUEST, coop_native_guard.h RequestStarter).
+                        // review-c123-29: never with a key equal to our Link's or another copy's (our own events
+                        // would be refused); not listed while our Link's key cannot be read.
+                        std::uint64_t unit = 0, local_unit = 0;
+                        std::uint32_t id = 0, local_id = 0;
+                        auto starter = CoopNativeGuard::Starter::none;
+                        if (CoopNativeGuard::Set(slot.number, table, local_table) && local_link != 0 &&
+                            ReadValue(guest, slot.actor + CoopNativeGuard::kActorUnit, unit) &&
+                            ReadValue(guest, slot.actor + CoopNativeGuard::kActorId, id) &&
+                            ReadValue(guest, local_link + CoopNativeGuard::kActorUnit, local_unit) &&
+                            ReadValue(guest, local_link + CoopNativeGuard::kActorId, local_id)) {
+                            starter = CoopNativeGuard::SetStarter(slot.number, unit, id, local_unit, local_id);
+                        } else {
+                            CoopNativeGuard::SetStarter(slot.number, 0, 0);
+                        }
+                        static std::uint32_t s_key_said = 0;  // bit n: player n's line logged (once a session)
+                        const std::uint32_t bit = slot.number < 32 ? 1u << slot.number : 0u;
+                        if ((starter == CoopNativeGuard::Starter::ours ||
+                             starter == CoopNativeGuard::Starter::shared) &&
+                            (s_key_said & bit) == 0) {
+                            s_key_said |= bit;
+                            Say("P" + std::to_string(slot.number) + " copy's starter key " +
+                                (starter == CoopNativeGuard::Starter::ours ? "equals our Link's"
+                                                                           : "equals another copy's") +
+                                ": not listed (its events are not refused)");
+                        }
                     } else {
                         CoopNativeGuard::Clear(slot.number);
                     }
