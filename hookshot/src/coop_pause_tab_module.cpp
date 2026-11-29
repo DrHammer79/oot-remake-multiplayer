@@ -3491,7 +3491,13 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
     const bool reopened = layout == g_map_layout && LayoutLookAgain(true, g_map_screen, g_map_state, screen, map_state);
     g_map_state = map_state;
     if (layout != g_map_layout || reopened) {
-        if (g_map_hidden && !reopened) give_back();   // (an old layout's: shown back)
+        // (row 364: another layout = the HUD screen made again; its old panes went with it, never written to; only the
+        // reopened look-up below gives panes back, each found at its own address)
+        if (g_map_hidden && !MapOldPanesTouched(g_map_layout, layout, reopened)) {
+            LOG_INFO(Core, "coop: pause tab: the Map screen was made again (layout {:#x} -> {:#x}) while ours hid its "
+                           "page: the old panes are gone with it, not touched",
+                     g_map_layout, layout);
+        }
         // (row 295: L from ours, native, opens the SAME Map screen again; the panes found where they were are the ones
         // we hid or moved, so they are given back here, or the Map page stays blank, its backdrop only, until the
         // menu is opened again. A pane at another address is a new one: never touched)
