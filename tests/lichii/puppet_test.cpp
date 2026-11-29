@@ -2733,6 +2733,194 @@ TEST_CASE("native player: the probe says when the second one moves, with the loc
     CHECK(line->find("THE GAME'S PLAYER IS NOW THE SECOND ONE") != std::string::npos);
 }
 
+// Row 11 (3/n): when a copy may be the real Player, and what ends the session's real Players.
+namespace {
+struct NativeReset {
+    NativeReset() { Clear(); }
+    ~NativeReset() { Clear(); }
+    static void Clear() {
+        CoopPuppet::SetNativeAllowed(0);
+        CoopPuppet::SetNativeFail(nullptr);
+        CoopPuppet::SetPvpCopies(0);
+        CoopPuppet::SetGameHolds(0);
+        CoopPuppet::WatchGamePlaces(false);
+    }
+};
+std::vector<std::pair<int, std::string>> g_native_fails;
+void RecordNativeFail(std::uint8_t number, const std::string& why) { g_native_fails.emplace_back(number, why); }
+
+// A spawned real Player's three components (Player, Life, Physics).
+void GiveComponents(Game& g) {
+    constexpr std::uint64_t kParts = 0x500000000;
+    g.guest.Map(kParts, 0x400);
+    g.guest.Set(kActor + CoopNativePlayer::addr::kActorParts, kParts);
+    g.guest.Set(kParts + CoopNativePlayer::addr::kPartPlayer, std::uint64_t{0x77000});
+    g.guest.Set(kParts + CoopNativePlayer::addr::kPartLife, std::uint64_t{0x78000});
+    g.guest.Set(kParts + CoopNativePlayer::addr::kPartPhysics, std::uint64_t{0x79000});
+}
+
+// Created and taken; `vtable` as the game would leave it.
+void MakeNativeLive(Director& d, Game& g, const Target& t, std::uint64_t vtable, bool components) {
+    d.SetInput(Wants({t}));
+    auto calls = Frame(d, g, 100);
+    REQUIRE(calls.size() == 2);
+    REQUIRE(calls[1].function == kBase + addr::kCreate);
+    g.Spawn(calls[1].x[3]);
+    g.guest.Set(kActor, vtable);
+    if (components) GiveComponents(g);
+    Frame(d, g, 200);  // the take
+    Frame(d, g, 205);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+}
+}  // namespace
+
+TEST_CASE("native player: a copy is the real Player only for a default-look Link standing in the world") {
+    NativeReset reset;
+    using CoopPuppet::Planner;
+    using CoopPuppet::Show;
+    CoopPuppet::Remote r;
+    r.number = 3;
+    CHECK_FALSE(Planner::NativeShows(r, Show::show, nullptr));  // not allowed (no wraps, the emulator)
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    CHECK_FALSE(Planner::NativeShows(r, Show::show, nullptr));  // allowed, but for another number
+    CoopPuppet::SetNativeAllowed(1u << 3);
+    CHECK(Planner::NativeShows(r, Show::show, nullptr));
+    SUBCASE("a look the game's own Link lacks") {
+        CoopPuppet::Remote c = r;
+        c.color = 0xff0000u;
+        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
+        c = r;
+        c.character = 2;
+        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
+        c = r;
+        c.tunic_copy = "CoopPuppet_Child_Red";
+        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
+        c = r;
+        c.look_copy = std::size_t{1};
+        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
+    }
+    SUBCASE("hidden, held or riding") {
+        CHECK_FALSE(Planner::NativeShows(r, Show::hide, nullptr));
+        CHECK_FALSE(Planner::NativeShows(r, Show::hold, nullptr));
+        CHECK_FALSE(Planner::NativeShows(r, Show::show, "riding"));
+        CHECK(Planner::NativeShows(r, Show::show, "near"));  // another reason: still shown
+    }
+    SUBCASE("PvP on real bodies") {
+        CoopPuppet::SetPvpCopies(1u << 3);
+        CHECK_FALSE(Planner::NativeShows(r, Show::show, nullptr));
+        CoopPuppet::SetPvpCopies(1u << 4);
+        CHECK(Planner::NativeShows(r, Show::show, nullptr));
+    }
+    SUBCASE("our Link holds that copy") {
+        CoopPuppet::WatchGamePlaces(true);
+        CoopPuppet::SetGameHolds(3);
+        CHECK_FALSE(Planner::NativeShows(r, Show::show, nullptr));
+        CoopPuppet::SetGameHolds(4);
+        CHECK(Planner::NativeShows(r, Show::show, nullptr));
+    }
+    SUBCASE("numbers outside the mask") {
+        CoopPuppet::SetNativeAllowed(0xffffffffu);
+        CoopPuppet::Remote z = r;
+        z.number = 0;
+        CHECK_FALSE(Planner::NativeShows(z, Show::show, nullptr));
+        z.number = 32;
+        CHECK_FALSE(Planner::NativeShows(z, Show::show, nullptr));
+    }
+    SUBCASE("the actor: Player_<Age> only when it shows, with the switch on") {
+        CoopPuppet::PlannerSettings s;
+        s.native_player = true;
+        CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, true) == "Player_Child");
+        CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, false) != "Player_Child");
+        s.native_player = false;
+        CHECK(Planner(s).ActorFor(true, std::nullopt, 0, std::nullopt, true) != "Player_Adult");
+    }
+}
+
+TEST_CASE("native player: a real Player without its components ends the session's real Players") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, false);
+    for (std::uint64_t t = 240; t < 600; t += 33) Frame(d, g, t);
+    CHECK(CoopPuppet::NativeAllowed() == 0u);  // every copy plain at the next plan
+    REQUIRE_FALSE(g_native_fails.empty());
+    CHECK(g_native_fails[0].first == 1);
+    CHECK(g_native_fails[0].second.find("component") != std::string::npos);
+}
+
+TEST_CASE("native player: an actor class without the known setter ends the session's real Players") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(2, 0, 0, 0, "Player_Child"), kVtable, true);
+    for (std::uint64_t t = 240; t < 600; t += 33) Frame(d, g, t);
+    CHECK(CoopPuppet::NativeAllowed() == 0u);
+    REQUIRE_FALSE(g_native_fails.empty());
+    CHECK(g_native_fails[0].first == 2);
+    CHECK(g_native_fails[0].second.find("setter") != std::string::npos);
+}
+
+TEST_CASE("native player: put back on its player's place with the game's setter, given up after 90 frames") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    for (std::uint64_t t = 240; t < 400; t += 33) {
+        CHECK(Frame(d, g, t).empty());  // on its place: the game runs it, no call of ours
+    }
+    CHECK(g_native_fails.empty());
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+
+    // Its player 1 m away: left alone. 5 m away: put there with the game's setter.
+    d.SetInput(Wants({At(1, 1.0f, 0, 0, "Player_Child")}));
+    CHECK(Frame(d, g, 400).empty());
+    d.SetInput(Wants({At(1, 5.0f, 0, 0, "Player_Child")}));
+    auto calls = Frame(d, g, 433);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kBase + addr::kSetMatrix);
+    CHECK(calls[0].x[0] == kActor);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 5.0f, 0, 0);
+    CHECK(Frame(d, g, 466).empty());  // it stayed there: nothing more
+    CHECK(g_native_fails.empty());
+
+    // It never follows (the game has it back where it was each frame): the session's real Players end.
+    std::uint64_t t = 500;
+    for (std::uint32_t i = 0; i < Director::kNativeFarFrames + 5 && g_native_fails.empty(); ++i, t += 33) {
+        g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{0, 0, 0});
+        Frame(d, g, t);
+    }
+    REQUIRE(g_native_fails.size() == 1);
+    CHECK(g_native_fails[0].first == 1);
+    CHECK(g_native_fails[0].second.find("does not follow") != std::string::npos);
+    CHECK(CoopPuppet::NativeAllowed() == 0u);
+}
+
+TEST_CASE("native player: a local co-op player's real Player is never checked or put back") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    const auto local = static_cast<std::uint8_t>(coop::protocol::kMaxPlayers + 1);
+    MakeNativeLive(d, g, At(local, 0, 0, 0, "Player_Child"), kVtable, false);  // no components, other class
+    d.SetInput(Wants({At(local, 9.0f, 0, 0, "Player_Child")}));
+    for (std::uint64_t t = 240; t < 3000; t += 33) {
+        for (const Call& c : Frame(d, g, t)) CHECK(c.function != kBase + addr::kSetMatrix);
+    }
+    CHECK(g_native_fails.empty());
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+}
+
 TEST_CASE("puppet link sound: a sound call the cave did not make does not silence the puppet") {
     Game g;
     Director d;
