@@ -802,6 +802,15 @@ MapPaneBack MapPaneOnLookAgain(std::uint64_t was_pane, std::uint64_t pane, bool 
     return b;
 }
 
+bool MapPaneGiveBack(bool was_shown, bool map_type_keyed, bool menu_mode) {
+    return was_shown && (!map_type_keyed || menu_mode);
+}
+
+bool LayoutOwnShown(int* seen, bool shown_now) {
+    if (*seen < 0) *seen = shown_now ? 1 : 0;
+    return *seen != 0;
+}
+
 namespace {
 // Whether a code line's mod name (exefs_patches.txt, see ModCodeBuiltIn) is one `take` wants.
 template <class F>
