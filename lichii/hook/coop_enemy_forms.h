@@ -95,11 +95,52 @@ public:
     // True once per hold, at the frame the hold reaches kHoldMs.
     bool Step(bool held, std::uint64_t now_ms);
     void Reset() { since_ms_.reset(), fired_ = false; }
+    bool Started() const { return since_ms_.has_value(); }
 
 private:
     std::optional<std::uint64_t> since_ms_;
     bool fired_ = false;
 };
+
+// D-pad Down as the game gets it. Only while `armed` (DownArmed: a form could start now, or one is on) it is held back
+// while it may still become the hold, so a hold never reaches the game, and a short press is handed on after it is
+// let go, for kPulseReads pad reads (late by its length). Not armed (a menu, an event, adult Link, a pack without
+// the form, forms off): D-pad Down is the game's as it comes, held too (a menu's scroll). One Step per pad read.
+class DownButton {
+public:
+    static constexpr int kPulseReads = 4;
+    struct Out {
+        bool toggle = false;  // the hold reached HoldToggle::kHoldMs this read
+        bool down = false;    // the game gets D-pad Down this read
+    };
+    Out Step(bool held, std::uint64_t now_ms, bool armed = true);
+
+private:
+    HoldToggle hold_;
+    bool was_held_ = false;
+    bool fired_ = false;  // this hold toggled: nothing for the game at its release
+    int pulse_ = 0;
+};
+
+// Whether D-pad Down is ours to watch now (DownButton's `armed`), the module frame's view: a form is on, or one could
+// start (forms on, the pack has the form, in play, no event, no menu, and Link a living child: from the caller's read
+// once it runs, before that from the module's own reading of the player, solo too: its age and, in a session, the
+// objects walk's life; unknown parts arm it, the first hold then reads him).
+struct ArmWorld {
+    bool form_on = false;
+    bool switch_on = true;
+    bool form_in_pack = false;
+    bool in_play = false;
+    bool event = false;
+    bool menu = false;
+    bool link_known = false;
+    bool child = false;
+    std::optional<std::int32_t> link_life;
+    // Before the caller knows Link (link_known false): the player reading's age and life, when the module has them.
+    std::optional<bool> reading_adult;
+    std::optional<std::int32_t> reading_life;
+};
+bool DownArmed(const ArmWorld& w);
 
 // One frame of the pad, as the player's own game reads it.
 struct Pad {
@@ -136,6 +177,10 @@ public:
     // BasicAttack ends its verb by itself, this only keeps a walk from cutting it).
     static constexpr std::uint64_t kAttackMs = 900;
     static constexpr std::uint64_t kSinkMs = 1200;
+    // The same walk (or run) is asked again only when the stick turned more than kReaskTurnRad or kReaskMs went
+    // by (its place is kStrideM ahead: asked again before the form gets there), not every frame.
+    static constexpr std::uint64_t kReaskMs = 300;
+    static constexpr float kReaskTurnRad = 0.17f;  // about 10 degrees
 
 private:
     std::optional<Move> asked_;     // last asked, not answered yet
@@ -143,11 +188,27 @@ private:
     std::int32_t moving_ = verb::kWait;  // what the slot plays now (our last taken move)
     std::uint64_t busy_until_ms_ = 0;
     bool sunk_ = false;
+    float asked_yaw_ = 0;                 // the asked walk's yaw (with asked_)
+    std::optional<float> walk_yaw_;       // the taken walk's yaw
+    std::uint64_t walk_at_ms_ = 0;        // ... and when it was taken
 };
+
+// The stick on the ground as the game's camera sees it: the world yaw (atan2(x, z), as Pad::camera_yaw) the stick
+// points to and its length (0..1). `clip_from_world` is the drawn frame's matrix (CoopCamera::Frame, row-major):
+// forward is where clip w grows (row 3), right where clip x grows (row 0), the same axes the play-test bridge's
+// `move` turns a world yaw into the stick with (hookshot/src/coop_playtest_core.cpp MoveAxes, proven in game), so
+// the stick's sides are the screen's. None: no usable camera.
+struct Stick {
+    float yaw = 0;
+    float length = 0;
+};
+std::optional<Stick> StickOnGround(const std::array<float, 16>& clip_from_world, float stick_x, float stick_y);
 
 // Why a form ends (always back to Link, at the form's place).
 enum class Leave : std::uint8_t {
     none,
+    not_made,     // the form actor was not made in time (Session::kMakeMs), or the game refused it
+    no_driver,    // the form is there but its AI never named a node to ask moves with (Session::kNodeMs)
     button,       // the D-pad Down hold again
     link_dead,    // Link's life 0 (his own death and game over play)
     form_gone,    // the form actor went (deleted by the game, fell out of the world)
@@ -185,5 +246,42 @@ struct StartWorld {
 enum class NoStart : std::uint8_t { none, switch_off, not_in_pack, event, menu, in_air, adult, dead };
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);
+
+// The present thread's rules, one Step a module frame: when the form is wanted (the copy director makes it at Link's
+// place) and when the player is back to Link. Every part missing ends in plain Link: a form not made within kMakeMs,
+// a form whose own AI named no node to ask with within kNodeMs (no move could be asked: the boss copies' rule, a
+// move with no node is dropped), the form gone, the switch off.
+class Session {
+public:
+    static constexpr std::uint64_t kMakeMs = 4000;
+    static constexpr std::uint64_t kNodeMs = 3000;
+    struct In {
+        bool toggle = false;            // DownButton's toggle since the last Step
+        StartWorld start;               // (its link_life, event, menu, child also used to leave)
+        std::optional<std::string> scene;
+        std::array<float, 3> link{};    // Link's place (the form is made there)
+        bool link_known = false;        // Link read this frame (false: a load, the title: nothing starts)
+        bool form_live = false;         // the director made the form and it is on the actor list
+        bool node = false;              // a node of the form's own AI is known
+        std::uint32_t do_action = action::kNone;
+    };
+    struct Out {
+        bool want = false;              // the form copy is wanted (keep it / make it)
+        std::uint64_t epoch = 0;        // a new one for each form made (the copy's key)
+        std::array<float, 3> at{};      // where it is made
+        Leave left = Leave::none;       // this Step ended the form
+        NoStart refused = NoStart::none;  // this Step's toggle was refused
+    };
+    Out Step(const In& in, std::uint64_t now_ms);
+    bool On() const { return state_ != State::off; }
+
+private:
+    enum class State : std::uint8_t { off, making, live };
+    State state_ = State::off;
+    std::uint64_t since_ms_ = 0;
+    std::uint64_t epoch_ = 0;
+    std::array<float, 3> at_{};
+    std::optional<std::string> scene_;
+};
 
 }  // namespace CoopEnemyForms
