@@ -345,6 +345,14 @@ records, and how new parts go after the string pool so nothing moves).
   full-screen `BG_00` (outside its In / Out animations) is inferred to draw over it. The game itself never has two
   pages open (each tab change closes the other's screen first, as Snail's page does). `CoopMenu_00` is at 5001.
   (LANE1 2026-11-22; the fix is to be checked in a run)
+- The - menu pages' own backgrounds (checked in the 1.1.1 layouts): the Map's `BG_00` is an untextured black picture
+  (3840 x 2160). Key Items (`ImportantMenu_01`), Threads of Time (`ChallengeMenu_01`) and the Map each have
+  `P_NotOpen_00`, a full-screen picture of the texture `MenuOpenBg_00` (a brown glow), in Key Items under
+  `N_IsOpen_01` (stored hidden; the `IsOpen` animation shows it on a page not open yet, with the message
+  `Pa_Message_00`). Their content is drawn over that or over the 3D menu scene (Key Items' stones, the tapestry,
+  Characters' Link and his backdrop model). `CoopMenu_00` stores `N_IsOpen_01` and `P_NotOpen_00` shown and
+  `Pa_Message_00` hidden (row 339: 0.12.0's page was the Map's black `BG_00` alone). The + menu's pages draw
+  `MenuBgA_00` (`P_MenuBg_00`) and the System page `SystemMenuBg_00` (`P_SystemBg_00`), all in the Common textures.
 - Still open: what sets `fm+0x22`, and how the game picks the screen that reads the pad. A run would settle it: log
   `fm+0x22`, `mgr+0x20[0..count]` and each open screen's `+0x1a4..+0x1a8` while walking, in the pause menu pressing L
   and R, on the System page's Save (a system window), and in a message dialog.
