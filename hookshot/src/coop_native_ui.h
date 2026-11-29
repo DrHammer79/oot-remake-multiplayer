@@ -390,4 +390,52 @@ private:
     TextTint tint_;
 };
 
+// ---------------------------------------------------------------- the chat window (chat-box-340)
+// Chat in the game's talk window layout (the pack's CoopTalk_00: MessageDialog_00's frame, T_Name_00 plate and
+// T_Message_00 text on a UISimpleInfoScreen, which reads no input; tools/puppet_pack/coop_talk.py). The speaker's
+// name on the plate in their colour, what they said below it, a page of up to kTalkLines lines.
+// Sizes read from 1.1.1's MessageDialog_00.buil (pane record: +0x10 scale, +0x2c / +0x30 size): T_Message_00 is
+// 2150 x 300 at 0.8, the banner's T_Text_00 2100 x 86 at 0.8 (one line of kBannerWidth): so a talk line is at most
+// kBannerWidth too, three of them. T_Name_00 is 1250 at 1.0 (12 em of the banner's), so a kNameWidth name fits.
+// NOT seen on screen yet (the owner's rc check).
+inline constexpr std::size_t kTalkWidth = kBannerWidth, kTalkLines = 3;
+// How long a talk page shows: 3 s and 60 ms a column, at most 8 s.
+float TalkSeconds(std::size_t columns);
+// A chat line's pages for the talk window: kTalkLines lines of kTalkWidth each (the speaker is on its own plate).
+std::vector<std::string> TalkPages(std::string_view clean);
+// The line being typed in the talk window: my name on the plate; the last kTalkLines lines of what is typed, the caret
+// at its end, "(not sent)" after a send that failed (the text in kFailedColour then).
+Shown TalkTypingPage(std::string_view speaker, std::string_view typed, bool failed,
+                     std::string_view not_sent = "(not sent)");
+
+// The game's own screens that must never have our window over or under them: its talk window (MessageDialogScreen,
+// the 1.1.1 vtable as coop_pause_tab.h's blockers) and its game over (UIGameOverScreen).
+inline constexpr std::uint64_t kGameTalkVtable = 0x4be91f8;
+inline constexpr std::uint64_t kGameOverVtable = 0x4be7068;
+// Whether a live screen of that class is opening, open or closing (state != 0, or an open asked). False when none.
+bool ScreenShows(Game& game, std::uint64_t vtable_offset);
+
+// The chat window: every write of ours to CoopTalk_00. As the banner: never covers a text not ours, closes only ours.
+class TalkWindow {
+public:
+    Holds Holding(Game& game, const TextRing& ring);
+    // A page (a chat line's page, or the typed line) for its seconds from `now_ms`: the speaker on T_Name_00 in their
+    // colour, the text on T_Message_00, then open; up with ours already: only the texts change. False when there is
+    // no window or it shows a text not ours.
+    bool Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t now_ms);
+    // Our page ends now: the window closes if it is ours.
+    void End(Game& game, const TextRing& ring);
+    // Each frame: closes a page of ours whose time is over; forgets one the game shut. True while ours is up.
+    bool Step(Game& game, TextRing& ring, std::uint64_t now_ms);
+    bool showing() const { return page_; }
+    std::uint64_t since() const { return since_; }   // when the page now up went up
+    std::uint64_t until() const { return until_; }
+
+private:
+    bool page_ = false;
+    std::uint64_t ours_ = 0;   // T_Message_00's text pointer after our last set
+    std::uint64_t since_ = 0, until_ = 0;
+    TextTint tint_;            // the name plate's colour
+};
+
 }  // namespace CoopNativeUi
