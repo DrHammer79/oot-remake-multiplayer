@@ -1675,6 +1675,24 @@ class BootPlayUi(unittest.TestCase):
         self.assertIn("A: in play with its play UI down: waited ", proof)    # (the boot proof's wait, said)
         self.assertNotIn("B: in play with its play UI down", proof)
 
+    def test_suite_test_pause_presses_again_after_a_plus_that_went_into_an_event(self):
+        """pause-close-0121 (rc4 smoke: B's + landed as the Kakariko soldier's talk event began, the game ignored it,
+        test_pause FAILed twice): the fake's B ignores its first + and runs a 90-frame event (BT_FAKE_PAUSE_EVENT=B).
+        test_pause waits for B in play again, presses again: PASS or NO-REF, the note names the second try. Before the
+        fix: FAIL 'both games in the pause menu' (one + per game, never checked)."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "o")
+        p = pytest_run([".", "--fake", "--out", out, "-q", "-k", "test_pause", "--no-smoke-gate", "--no-rerun"],
+                       env={"BT_FAKE_PAUSE_EVENT": "B"})
+        rows = [r for r in summary(out)["tests"] if r["test"].split("::")[-1] == "test_pause"]
+        self.assertEqual(len(rows), 1, p.stdout[-3000:])
+        self.assertIn(rows[0]["result"], ("PASS", "NO-REF"), (rows[0], p.stdout[-3000:]))
+        notes = rows[0]["notes"]
+        self.assertTrue(any(n.startswith("B: try 1's + went into an event or a load") for n in notes), notes)
+        self.assertIn("B: the menu came up on try 2", notes)
+        self.assertFalse(any(n.startswith("A: try") for n in notes), notes)   # (A's first + opened its menu)
+
     def test_warp_without_the_ui_wait_leaves_the_case_and_until_in_play_waits(self):
         """pause-press-0121-3 (B #158: force the case, do not wait for luck): warp_one(ui_wait=False) returns with A in
         play and its play UI down (the fake's warp: down, up BT_FAKE_UI_LATE frames later); until_in_play then waits
