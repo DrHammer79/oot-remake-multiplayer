@@ -1,4 +1,4 @@
-"""Row 301 (owner, 0.12.1): local co-op windows fill their part of the screen, a half each for 2 players, each game's
+"""Row 301 (owner, 0.13.0): local co-op windows fill their part of the screen, a half each for 2 players, each game's
 picture of its own window's shape (not a 16:9 band, not a tiny picture with bars).
 
 The fix (Hookshot patch 0047 + the kit's tools/release/kit/scripts/local-coop.ps1):

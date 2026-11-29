@@ -396,14 +396,14 @@ public:
     // Any thread (issue 337): our lying child's slot 0 shows the game's own
     // crawl now (CrawlCommand): the pad then gives the game the full stick.
     bool GameCrawl() const noexcept { return game_crawl_.load(std::memory_order_acquire); }
-    // A game thread (patch 0046's wrap of main+0x301ac50, hos_coop_crawl.h; 0.12.1 downed-move): the game's crawl
+    // A game thread (patch 0046's wrap of main+0x301ac50, hos_coop_crawl.h; 0.13.0 downed-move): the game's crawl
     // asks whether `actor` has room to stand up; true would end it (its state 4 -> 5, the get-up). True here = answer
     // "no room" for this call: `actor` is our Link, lying, in no event, a child (the crawl's clips are the child's)
     // and our Crawl taken. So the game's crawl lasts the down where a standing body fits (open ground: it ended at
     // once, and the downed child lay still in kChildLyingPose with no movement and no crawl camera). Up again
     // (revived, bled out, rules off) or any other actor: the game's own check.
     bool NoRoom(std::uint64_t actor);
-    // A game thread (patch 0049's wrap of the game's AS play request main+0x2022a0, hos_coop_pose_play.h; 0.12.1
+    // A game thread (patch 0049's wrap of the game's AS play request main+0x2022a0, hos_coop_pose_play.h; 0.13.0
     // downed-move root fix): the game asks to play `command` on `slot` of `actor`. True here = skip it as played
     // (the request's own "already playing" answer): `actor` is our Link held in a lying pose (an adult's kLyingPose,
     // a child's kChildLyingPose: held_actor_), the slot is 0 and the command is not the held pose itself

@@ -1,4 +1,4 @@
-"""Rows 304-306 (carry-sync-304, B #152 0.12.1): what one player carries is seen in that player's hands on the other
+"""Rows 304-306 (carry-sync-304, B #152 0.13.0): what one player carries is seen in that player's hands on the other
 game. Probe first (worker-rules "root cause PROVEN in game first"): each test lifts ONE thing with A and records, every
 SAMPLE_EVERY frames, where A's own object is and where B's copy of it is, against A's Link; then A walks with it.
 

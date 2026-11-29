@@ -12,7 +12,7 @@ other person's screen perfectly synced; puppet physics sync and Navi physics syn
 can be lifted (any Link may lift him), with Ruto's lift and carry animations.
 
 "Proven in 2 games" means a two-game run judged PASS by state and a screenshot of each game. No item has that yet.
-Every switch is off by default except the bomb hand-over (phase 2, on since 0.12.1, row 308); solo and co-op idle have no copy, so none of this runs there.
+Every switch is off by default except the bomb hand-over (phase 2, on since 0.13.0, row 308); solo and co-op idle have no copy, so none of this runs there.
 
 | Owner item / phase | Built (where) | Proven in 2 games (run) | Missing |
 |---|---|---|---|
@@ -194,7 +194,7 @@ The plan (phase 2):
   rules as pure code, `lichii/hook/coop_bomb_share.h` (lift detection from the copy's own `Lifted`,
   one ask per lift, the fuse moment from the handed state, the owner's answer only when its Link does
   not hold the bomb, the stash from the pouch's "Bomb" count rising by one, the own-bomb registry).
-- **Wired (native-puppets-b-2), host-tested, not yet run in the game:** on by default since 0.12.1 (row 308; the kit's
+- **Wired (native-puppets-b-2), host-tested, not yet run in the game:** on by default since 0.13.0 (row 308; the kit's
   `coop-options.ini` says `LICHII_COOP_BOMB_SHARE=1`, `=0` turns it off: then nothing is sent or taken in, `Sync::SetBombShare`).
   Lifting a copy sends `BOMB_TAKE` and stops the director placing and animating it (row 308: while the
   copy's own slot 0 plays `Lifted` the director already leaves it alone, `Copy::yields_to_lift`, so the
@@ -247,7 +247,7 @@ her param, own file in the puppet pack), and on the owner game a "lifted" state 
 
 ### Phase 3 status (native-puppets-c, branch `native-puppets-lift`)
 
-**Off again (puppets-missing-0121, 0.12.1 rc1).** With the pack built as below, the game dropped every young puppet's
+**Off again (puppets-missing-0121, 0.13.0 rc1).** With the pack built as below, the game dropped every young puppet's
 create request (`dropped (state 4)` every 5 s, no young Link puppet at all: both rc1 games, the rc1 smoke, and row 317's
 own run 0f93b38b; packs without `--puppet-body --puppet-liftable` made it every time). Which of the young copy's new
 pieces the game refuses is not proven in a game. lift-create-0121: two of them have no example among the game's actors:
@@ -273,7 +273,7 @@ Planner shows the `_Carry` twin; while none was ever made, its first state-4 dro
 pose off for the session (`Director::CarryFails`, log `young puppet: carry twin ... -> the plain copies`): the copies
 again, a carried copy plays Link's own Eaten. Kit pack: `--puppet-body=auto --puppet-liftable=auto --puppet-carry`.
 As ab35d44d3
-had it: **Row 317 (0.12.1): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
+had it: **Row 317 (0.13.0): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:
 a game file without Ruto's pieces makes the pack without lifting, a note, never a failed pack), and the hook's
 switch is on unless `LICHII_COOP_LIFT_PLAYER=0`. Not connected (solo, co-op idle) the glue only resets: no place
@@ -467,7 +467,7 @@ screen shows it. No number here is ours where the game has one.
 
 ### 5.0 Switches, and what PvP off means
 
-- **On by default since row 309 (pvp-finish-309, 0.12.1):** the host's `pvp` option is on unless set off
+- **On by default since row 309 (pvp-finish-309, 0.13.0):** the host's `pvp` option is on unless set off
   (coop-options.ini, the Co-op settings PvP row, `/pvp`), the kit's pack asks for `--puppet-pvp=auto`, and the glue
   is on unless `LICHII_COOP_PVP_NATIVE=0`. Path B takes life: a strike takes our own table's count where a row names
   its weapon and kind, else the count the attacker's game made on our copy (Life +0x228, Link's own
@@ -858,7 +858,7 @@ Each fact: **read** (from the code or the game's files, place given), **measured
 |---|---|---|---|---|
 | 0 Facts | no probe job exists | none | nothing | lift grades, that a Free body blocks and carries, stash path, a speed setter |
 | 1 Body | pack: body files, size entries (crash-0116-a), default preset (crash-0116-b); hook: this section | pack `--puppet-body` (each actor's `"body"` files in the manifest, which the hook now reads) | 2026-11-19, proof-0116-5: child x2 and adult x1, no crash, both games show the other's copy (shots). The two crashes before it were ours and are fixed | walk into, stand on, push, jitter: "not judged" (the scenario's walk missed). Nothing with this section's hook rule |
-| 2 Bomb hand-over | protocol 530-532, server rules, `coop_bomb_share.h`, wired in the spawn sync | on by default since 0.12.1 (`LICHII_COOP_BOMB_SHARE=0` turns it off) | one run, FAIL: B never lifted A's lit bomb, no `BOMB_TAKE` (proof-0116, 2026-11-19); cause not found | everything after the lift: hand-over, one explosion, stash |
+| 2 Bomb hand-over | protocol 530-532, server rules, `coop_bomb_share.h`, wired in the spawn sync | on by default since 0.13.0 (`LICHII_COOP_BOMB_SHARE=0` turns it off) | one run, FAIL: B never lifted A's lit bomb, no `BOMB_TAKE` (proof-0116, 2026-11-19); cause not found | everything after the lift: hand-over, one explosion, stash |
 | 3 Lift a young player | pack `LiftableRef` (Ruto's) and carry AS; protocol 535-538; `coop_lift_player*`; young-only gates | pack `--puppet-liftable` + `LICHII_COOP_LIFT_PLAYER=1` (needs `--puppet-body`) | none: the three tries were PACK FAIL (`Npc_Zora_Ruto_Child_001.pack.zs` not in the .nup the kit reads) | all of it, UNKNOWNs 1-8 of section 4 |
 
 ### The facts the rule stands on

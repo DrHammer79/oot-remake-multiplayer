@@ -105,7 +105,7 @@ def carry_animation_path(actor):
 # puppet-carry-0121: the game makes no actor whose AnimationParam has an IsRetarget resource without the skeleton the
 # clips were made on, `Model/<animation project>.Skeleton.bfres` (row 198: every shield copy with an IsRetarget param
 # was refused; docs/puppet.md row 320). The romfs has 55 of them (Player_Child_Demo_Animation, Npc_Zora_ZN_Animation,
-# Animal_Horse_Epona_Adult_Animation for the foal, ...) and none for Ruto's project: so 0.12.1 rc1's carry pieces made
+# Animal_Horse_Epona_Adult_Animation for the foal, ...) and none for Ruto's project: so 0.13.0 rc1's carry pieces made
 # the game drop every young copy. RUTO_SKELETON is made from Ruto's own model file, set as the game's Skeleton files
 # are (read from them): one model named "Skeleton", the file named "<project>.Skeleton", no vertex buffers, shapes or
 # materials (their counts 0; the pointers stay, the file's relocation table relocates them).

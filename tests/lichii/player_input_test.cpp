@@ -288,7 +288,7 @@ TEST_CASE("player input: no button and no camera stick reach a copy, whatever Re
     }
 }
 
-// rc3 smoke (0.12.1): the wraps' verdict comes from Hookshot's world hello, never from the empty mask before it.
+// rc3 smoke (0.13.0): the wraps' verdict comes from Hookshot's world hello, never from the empty mask before it.
 TEST_CASE("player input: the wraps are known from the hello's mask, and the verdict is logged once per change") {
     CHECK(CoopPlayerInput::WrapsIn(0x7ff0f07feull));  // the rc3 smoke's hello (game-out-A.txt:736)
     CHECK_FALSE(CoopPlayerInput::WrapsIn(0));         // the mask before any hello

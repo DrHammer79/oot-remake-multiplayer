@@ -1,4 +1,4 @@
-"""0.12.1 owner issue (docs/known-issues.md "The revive message flickers", revive-flicker-0121): while a player is
+"""0.13.0 owner issue (docs/known-issues.md "The revive message flickers", revive-flicker-0121): while a player is
 being helped up, their message (the game's banner SimpleInfo_00 holding the down-but-not-out line, coop_hookshot.cpp
 DrawScene -> CoopNativeUi::HoldBanner -> Banner::Step) blinks rapidly.
 
@@ -92,7 +92,7 @@ def held_back(pair):
 
 @pytest.mark.budget(600)
 @pytest.mark.look
-@pytest.mark.row("0.12.1 the revive message does not blink for the player being helped up (revive-flicker-0121)")
+@pytest.mark.row("0.13.0 the revive message does not blink for the player being helped up (revive-flicker-0121)")
 def test_revive_banner_steady(pair):
     with dc.restored(pair, {}), held_back(pair):
         with pair.setup():
