@@ -86,6 +86,7 @@ struct Made {
     std::int32_t verb = 0;  // an action request's verb
     std::string as;         // an AS play's command
     float rate = -1.0f;     // ... and rate
+    float s0 = 0.0f;        // the first float argument (patch 0056's move speed)
 };
 
 // An actor's AS controller as the game keeps it (CoopPuppet::addr::kControllerPath; slot 0 only).
@@ -146,6 +147,8 @@ std::vector<Made> RunFrame(Crawl& c, Guest& g, std::uint64_t now_ms, std::uint64
             m.as = name.data();
             CHECK(actor != 0);
             SetAs(g, m.as, m.rate, actor);
+        } else if (m.function == addr::kMoveTurn || m.function == addr::kMoverSet) {
+            m.s0 = call->s0;  // (patch 0056: the game's move + turn, or its mover's stop)
         } else if (m.function == bn::addr::kRequestActionVerb) {
             CHECK_FALSE(call->copy_game);  // our own downed Link: what it makes is ours (#189 is copies only)
             CHECK(m.x0 == kBsa);
@@ -1864,4 +1867,273 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0055): an adult (no game crawl) is ne
     }
     CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, {0, 0, 1}, Crawl::Ground{1.5f, 1}, 1'000'000));
     CHECK_FALSE(c.TurnAxis(kActor, Crawl::kCrawlMoveState, {0, 0, 1}, Crawl::Ground{1.5f, 1}, 1'016'667));
+}
+
+namespace {
+constexpr std::uint64_t kParts = 0x70000;  // our Link's component table [actor+0x270]
+constexpr std::uint64_t kWork = 0x71000;   // ... and its Player work [table+0x358]
+void SetWork(Guest& g, std::uint64_t actor = kActor, std::uint64_t parts = kParts, std::uint64_t work = kWork) {
+    g.Write(actor + addr::kActorComponents, &parts, sizeof parts);
+    g.Write(parts + addr::kComponentWork, &work, sizeof work);
+}
+std::vector<Made> Steers(const std::vector<Made>& made) {
+    std::vector<Made> out;
+    for (const Made& m : made) {
+        if (m.function == addr::kMoveTurn || m.function == addr::kMoverSet) {
+            out.push_back(m);
+        }
+    }
+    return out;
+}
+std::array<float, 3> SteerDir(Guest& g) {
+    std::array<float, 3> d{};
+    g.Read(kBlock + addr::kBlockDir, d.data(), sizeof d);
+    return d;
+}
+// The camera as the module's provider gives it: the stick's yaw (x = sin, z = cos) and length, no camera turn.
+Crawl::GroundOf FlatCamera() {
+    return [](float x, float y) -> std::optional<Crawl::Ground> {
+        return Crawl::Ground{std::atan2(x, y), std::hypot(x, y)};
+    };
+}
+int Lines(Crawl& c, const char* text) {
+    int n = 0;
+    for (const auto& line : c.TakeNotes()) {
+        n += line.find(text) != std::string::npos ? 1 : 0;
+    }
+    return n;
+}
+// An adult laid down and held in kLyingPose (as the patch 0049 test), at t = 1100.
+void AdultHeld(Crawl& c, Guest& g) {
+    MakeAs(g, "Wait", 1.0f);
+    SetWork(g);
+    c.Want(Want(false, false, true, kActor));
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    c.Want(Want(true, false, true, kActor));
+    RunFrame(c, g, 984);
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    REQUIRE(Verbs(RunFrame(c, g, 1000)) == std::vector<std::int32_t>{verb::kCrawl});
+    SetAs(g, "Crouch", 1.0f);
+    REQUIRE(Plays(RunFrame(c, g, 1100)).size() == 1);  // DamageLStand held
+    REQUIRE(c.HeldActor() == kActor);
+}
+}  // namespace
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0056): the stick's move on the ground: direction, speed, dead zone") {
+    CHECK_FALSE(Crawl::SteerFor(0.0f, 0.0f));
+    CHECK_FALSE(Crawl::SteerFor(0.0f, Crawl::kCrawlTurnDeadZone * 0.9f));
+    CHECK_FALSE(Crawl::SteerFor(std::nanf(""), 1.0f));
+    CHECK_FALSE(Crawl::SteerFor(0.0f, std::nanf("")));
+    const auto ahead = Crawl::SteerFor(0.0f, 1.0f);
+    REQUIRE(ahead);
+    CHECK(ahead->dir[0] == doctest::Approx(0.0f));
+    CHECK(ahead->dir[1] == 0.0f);
+    CHECK(ahead->dir[2] == doctest::Approx(1.0f));
+    CHECK(ahead->speed == doctest::Approx(Crawl::kSteerMetresPerS / 60.0f));  // the mover's own x 60
+    const auto right = Crawl::SteerFor(90 * kDeg, 0.5f);
+    REQUIRE(right);
+    CHECK(right->dir[0] == doctest::Approx(1.0f));
+    CHECK(std::abs(right->dir[2]) < 1e-6f);
+    CHECK(right->speed == doctest::Approx(0.5f * Crawl::kSteerMetresPerS / 60.0f));
+    const auto past = Crawl::SteerFor(-90 * kDeg, 1.4f);  // a corner of the stick: never past full speed
+    REQUIRE(past);
+    CHECK(past->dir[0] == doctest::Approx(-1.0f));
+    CHECK(past->speed == doctest::Approx(Crawl::kSteerMetresPerS / 60.0f));
+    // Far under the game's mover cap (main+0x3e41004 = 0.926 a frame): the cap never changes it.
+    CHECK(Crawl::kSteerMetresPerS / 60.0f < 0.926f);
+}
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0056): a downed adult held lying moves and turns along the stick, the game's own mover writes skipped meanwhile") {
+    Guest g;
+    Crawl c;
+    c.SetGroundOf(FlatCamera());
+    c.SetSteerWrapped(true);
+    AdultHeld(c, g);
+    CHECK(c.SteerWork() == 0);  // no stick yet
+    CHECK_FALSE(c.SkipMove(kWork, 0x1234, 1'100'000));
+    c.TakeNotes();
+    std::uint64_t t = 1116;
+    c.NoteStick(1.0f, 0.0f, t * 1000);  // full right
+    auto steers = Steers(RunFrame(c, g, t));
+    REQUIRE(steers.size() == 1);
+    CHECK(steers[0].function == addr::kMoveTurn);
+    CHECK(steers[0].x0 == kWork);
+    CHECK(steers[0].x1 == kBlock + addr::kBlockDir);
+    CHECK(steers[0].s0 == doctest::Approx(Crawl::kSteerMetresPerS / 60.0f));
+    CHECK(SteerDir(g)[0] == doctest::Approx(1.0f));
+    CHECK(SteerDir(g)[1] == 0.0f);
+    CHECK(c.SteerWork() == kWork);
+    CHECK(c.HeldActor() == kActor);  // still held in the pose
+    CHECK(Lines(c, "adult Link held lying moves with the stick") == 1);
+    // The wrap: the game's own writes for his work are skipped; ours (our direction block) and every other mover run.
+    const std::uint64_t us = t * 1000 + 5'000;
+    CHECK(c.SkipMove(kWork, kWork + 448, us));  // the game's stop passes the mover's own direction
+    CHECK(c.SkipMove(kWork, 0x7ff000, us));     // a node's stack direction
+    CHECK_FALSE(c.SkipMove(kWork, kBlock + addr::kBlockDir, us));  // our own call
+    CHECK_FALSE(c.SkipMove(0x72000, 0x7ff000, us));                // another character's mover
+    CHECK_FALSE(c.SkipMove(kWork, 0x7ff000, t * 1000 + Crawl::kSteerFreshUs + 1));  // a steer not renewed
+    // Every frame while the stick is held: once a frame, the note once a down.
+    for (int i = 0; i < 5; ++i) {
+        t += 16;
+        c.NoteStick(0.0f, 0.5f, t * 1000);  // half forward
+        steers = Steers(RunFrame(c, g, t));
+        REQUIRE(steers.size() == 1);
+        CHECK(steers[0].function == addr::kMoveTurn);
+        CHECK(steers[0].s0 == doctest::Approx(0.5f * Crawl::kSteerMetresPerS / 60.0f));
+    }
+    CHECK(SteerDir(g)[2] == doctest::Approx(1.0f));
+    CHECK(c.Totals().steers == 6);
+    CHECK(Lines(c, "held lying moves with the stick") == 0);
+    // The stick in the dead zone: one stop through the game's mover (speed 0), the skip off, then nothing.
+    t += 16;
+    c.NoteStick(0.1f, 0.0f, t * 1000);
+    steers = Steers(RunFrame(c, g, t));
+    REQUIRE(steers.size() == 1);
+    CHECK(steers[0].function == addr::kMoverSet);
+    CHECK(steers[0].x0 == kWork);
+    CHECK(steers[0].x1 == kBlock + addr::kBlockDir);
+    CHECK(steers[0].s0 == 0.0f);
+    CHECK(c.SteerWork() == 0);
+    CHECK_FALSE(c.SkipMove(kWork, kWork + 448, t * 1000));
+    CHECK(c.Totals().steer_stops == 1);
+    t += 16;
+    c.NoteStick(0.1f, 0.0f, t * 1000);
+    CHECK(Steers(RunFrame(c, g, t)).empty());
+    // A stale stick (the pad stopped) is let go too.
+    t += 16;
+    c.NoteStick(-1.0f, 0.0f, t * 1000);
+    REQUIRE(Steers(RunFrame(c, g, t)).size() == 1);
+    t += 300;
+    steers = Steers(RunFrame(c, g, t));
+    REQUIRE(steers.size() == 1);
+    CHECK(steers[0].function == addr::kMoverSet);
+    // An event drives him: stopped, not steered.
+    t += 16;
+    c.NoteStick(-1.0f, 0.0f, t * 1000);
+    REQUIRE(Steers(RunFrame(c, g, t)).size() == 1);
+    c.Want(Want(true, true, true, kActor));
+    t += 16;
+    c.NoteStick(-1.0f, 0.0f, t * 1000);
+    steers = Steers(RunFrame(c, g, t));
+    REQUIRE(steers.size() == 1);
+    CHECK(steers[0].function == addr::kMoverSet);
+    t += 16;
+    c.NoteStick(-1.0f, 0.0f, t * 1000);
+    CHECK(Steers(RunFrame(c, g, t)).empty());
+    CHECK(c.SteerWork() == 0);
+}
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0056): no steer without the wrap, a camera, or our live downed Link") {
+    {
+        // Without patch 0056 the game's stops would cancel it: not asked, noted once.
+        Guest g;
+        Crawl c;
+        c.SetGroundOf(FlatCamera());
+        AdultHeld(c, g);
+        c.TakeNotes();
+        int lines = 0;
+        for (std::uint64_t t = 1116; t < 1116 + 16 * 4; t += 16) {
+            c.NoteStick(1.0f, 0.0f, t * 1000);
+            CHECK(Steers(RunFrame(c, g, t)).empty());
+            lines += Lines(c, "no mover wrap (patch 0056)");
+        }
+        CHECK(lines == 1);
+        CHECK(c.SteerWork() == 0);
+    }
+    {
+        // No camera this frame: not moved, noted once a down.
+        Guest g;
+        Crawl c;
+        c.SetGroundOf([](float, float) { return std::optional<Crawl::Ground>(); });
+        c.SetSteerWrapped(true);
+        AdultHeld(c, g);
+        c.TakeNotes();
+        int lines = 0;
+        for (std::uint64_t t = 1116; t < 1116 + 16 * 4; t += 16) {
+            c.NoteStick(1.0f, 0.0f, t * 1000);
+            CHECK(Steers(RunFrame(c, g, t)).empty());
+            lines += Lines(c, "no camera or stick this frame: he is not moved");
+        }
+        CHECK(lines == 1);
+    }
+    {
+        // A new Link (an age change, a reload) while steered: the old work gets no stop.
+        Guest g;
+        Crawl c;
+        c.SetGroundOf(FlatCamera());
+        c.SetSteerWrapped(true);
+        AdultHeld(c, g);
+        c.NoteStick(1.0f, 0.0f, 1116 * 1000);
+        REQUIRE(Steers(RunFrame(c, g, 1116)).size() == 1);
+        c.Want(Want(true, false, true, kActor2));
+        CHECK(Steers(RunFrame(c, g, 1132)).empty());
+        CHECK(c.SteerWork() == 0);
+        // Up: the game's own again.
+        c.Want(Want(false, false, true, kActor2));
+        c.NoteStick(1.0f, 0.0f, 1148 * 1000);
+        CHECK(Steers(RunFrame(c, g, 1148)).empty());
+    }
+    {
+        // Standing (never downed): nothing, the mover is the game's.
+        Guest g;
+        Crawl c;
+        c.SetGroundOf(FlatCamera());
+        c.SetSteerWrapped(true);
+        MakeAs(g, "Wait", 1.0f);
+        SetWork(g);
+        c.Want(Want(false, false, true, kActor));
+        c.NoteStick(1.0f, 0.0f, 1000 * 1000);
+        CHECK(Steers(RunFrame(c, g, 1000)).empty());
+        CHECK_FALSE(c.SkipMove(kWork, 0x7ff000, 1000 * 1000));
+    }
+}
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0056): a downed child laid down lying (no game crawl) moves along the stick too") {
+    Guest g;
+    Crawl c;
+    c.SetGroundOf(FlatCamera());
+    c.SetSteerWrapped(true);
+    ChildDown(c, g, true, addr::kDoActionCrawl);
+    SetWork(g);
+    std::uint64_t t = 1000;
+    for (int i = 0; i < 40 * Crawl::kCrawlStartReads; ++i) {
+        c.Skip(kBsa, Req(verb::kWait), false);
+        CHECK(Steers(RunFrame(c, g, t += 16)).empty());  // no stick yet
+    }
+    REQUIRE(c.LaidDown());
+    RunFrame(c, g, t += 16);
+    REQUIRE(c.HeldActor() == kActor);
+    c.TakeNotes();
+    t += 16;
+    c.NoteStick(0.0f, 1.0f, t * 1000);
+    const auto steers = Steers(RunFrame(c, g, t));
+    REQUIRE(steers.size() == 1);
+    CHECK(steers[0].function == addr::kMoveTurn);
+    CHECK(steers[0].x0 == kWork);
+    CHECK(Lines(c, "child Link held lying moves with the stick") == 1);
+    SetAnchor(std::nullopt);
+}
+
+TEST_CASE("dbno body (rows 44 + 337, patch 0056): the game's own crawl is never steered by the mover (0055 turns it)") {
+    Guest g;
+    Crawl c;
+    c.SetGroundOf(FlatCamera());
+    c.SetSteerWrapped(true);
+    ChildDown(c, g, true, addr::kDoActionCrawl);
+    SetWork(g);
+    std::uint64_t t = 1000;
+    c.Skip(kBsa, Req(verb::kWait), false);
+    RunFrame(c, g, t += 16);
+    c.Skip(kBsa, Req(verb::kWait), false);
+    REQUIRE(Verbs(RunFrame(c, g, t += 16)) == std::vector<std::int32_t>{verb::kCrawl});
+    SetAs(g, "CrouchLockOnMove", 1.0f);
+    for (int i = 0; i < 5; ++i) {
+        t += 16;
+        c.NoteStick(1.0f, 0.0f, t * 1000);
+        CHECK(Steers(RunFrame(c, g, t)).empty());
+    }
+    REQUIRE(c.GameCrawl());
+    CHECK(c.HeldActor() == 0);
+    CHECK(c.SteerWork() == 0);
+    SetAnchor(std::nullopt);
 }

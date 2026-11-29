@@ -76,7 +76,9 @@
 #include "coop_pvp_game.h"
 #include "coop_pvp_native.h"
 #include "coop_pvp_native_game.h"
+#include "coop_camera.h"
 #include "coop_dbno_body.h"
+#include "coop_enemy_forms.h"
 #include "coop_emote_body.h"
 #include "coop_fairy.h"
 #include "coop_dbno_game.h"
@@ -5576,6 +5578,17 @@ private:
                 }
                 return 0;
             });
+            // Rows 44 + 337 (patch 0056): our Link held lying moves along the stick on the ground, as the camera sees it
+            // (the same camera-to-stick math as the crawl's turn, 0055, and the enemy forms).
+            CoopDbno::Body::TheCrawl().SetGroundOf(
+                [](float x, float y) -> std::optional<CoopDbno::Body::Crawl::Ground> {
+                    const auto camera = CoopCamera::Now();
+                    const auto on = camera ? CoopEnemyForms::StickOnGround(camera->clip_from_world, x, y) : std::nullopt;
+                    if (!on) {
+                        return std::nullopt;
+                    }
+                    return CoopDbno::Body::Crawl::Ground{on->yaw, on->length};
+                });
             CoopSvc::AddCaller(kDbnoBodyCallerOrder, [](CoopPuppet::Guest& guest, bool after_call,
                                                         std::uint64_t result, std::uint64_t now_ms) {
                 return CoopDbno::Body::TheCrawl().Next(guest, after_call, result, now_ms, TheBossMain().load());
