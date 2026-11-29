@@ -608,14 +608,19 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 slot.phase = Phase::live;
                 slot.since_ms = now_ms;
                 slot.shown = Show::show;  // a new actor stands where it was made
+                if (slot.native && RemoteNative(slot)) native_timeouts_[slot.number] = 0;  // (in a row only)
                 slot.model_checked = !IsTunicActor(slot.actor_name);
             } else if (now_ms - slot.since_ms > kCreateTimeoutMs) {
                 Say("P" + std::to_string(slot.number) + " " + slot.actor_name +
                     " not spawned after " + std::to_string(kCreateTimeoutMs) + " ms (actor " +
                     Hex(slot.actor) + ", state " + (have_state ? std::to_string(state) : "-") +
                     "); trying again in 5 s");
-                if (slot.native && RemoteNative(slot)) {
-                    NativeFailed(slot.number, "was not made in " + std::to_string(kCreateTimeoutMs) + " ms");
+                // rc6 smoke (A: the main thread held its core 10.5 s at the warp, every create timed out, the plain
+                // puppet's too): one slow load must not cost the session its real Players (the retry 5 s later
+                // spawns). Only kNativeTimeouts timeouts in a row of the same player's real Player are the fallback.
+                if (slot.native && RemoteNative(slot) && ++native_timeouts_[slot.number] == kNativeTimeouts) {
+                    NativeFailed(slot.number, "was not made in " + std::to_string(kCreateTimeoutMs) + " ms, " +
+                                                  std::to_string(kNativeTimeouts) + "x");
                 }
                 // Twice for the same actor, and only while no tunic puppet has
                 // spawned yet: slow loads in a heavy scene must not cost a
