@@ -218,6 +218,7 @@ enum class MessageType : std::uint16_t {
   pvp_result = 541,
   pvp_native = 542,
   navi_sample = 545,  // 545 to 549: the players' fairies (docs/protocol.md, "Navi")
+  player_input = 550,  // 550 to 554: a real second Player's input (docs/protocol.md, "Native player input")
   party_wait_mode = 560,  // 560 to 564: wait for the party (docs/party-wait.md, protocol 19)
   emote = 615,  // 615 to 619: emotes and pings (docs/protocol.md, "Emotes")
 };
@@ -519,6 +520,24 @@ struct NaviSample {
   Vec3 offset{};
   Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
   bool operator==(const NaviSample&) const = default;
+};
+
+// PLAYER_INPUT (row 11, 0.12.1; docs/native-player.md): the buttons and sticks the sender's own Link read, game
+// frame by game frame, for the others' real Player_<Age> of that player (LICHII_COOP_NATIVE_PLAYER). Samples
+// channel (unreliable): each message repeats the frames of the one before, and `sequence` (the sender's game-frame
+// count of the first frame) lets the reader drop the ones it already gave. `frames` is the batch of
+// lichii/hook/coop_player_input.h (EncodeBatch): [u8 runs, 1 to kMaxPlayerInputRuns] then runs x ([u8 repeat, 1 to
+// 255][21 bytes of one frame]). `view` is the sender's camera on the ground (right x, z; forward x, z; all zero:
+// no camera), so the move stick is put back into the reader's camera. Same player field rules as PLAYER_STATUS.
+// Relayed like NAVI_SAMPLE, never kept; an older reader skips the type.
+inline constexpr std::size_t kMaxPlayerInputRuns = 32;
+inline constexpr std::size_t kPlayerInputFrameBytes = 21;
+struct PlayerInput {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint32_t sequence = 0;
+  std::array<float, 4> view{};
+  std::vector<std::uint8_t> frames;
+  bool operator==(const PlayerInput&) const = default;
 };
 
 // PLAYER_SAMPLE. The time component is always sent; the others only when the
@@ -2468,7 +2487,8 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
-                             LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample>;
+                             LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample,
+                             PlayerInput>;
 
 MessageType type_of(const Message& message);
 

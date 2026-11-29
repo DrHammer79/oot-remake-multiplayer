@@ -1390,6 +1390,43 @@ Error decode_body(Reader& r, NaviSample& m) {
   return check_navi_sample(m);
 }
 
+Error check_player_input(const PlayerInput& m) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  for (float f : m.view) {
+    if (!std::isfinite(f) || std::fabs(f) > 1.5f) return Error::bad_value;  // unit vectors on the ground
+  }
+  const auto& b = m.frames;
+  if (b.empty() || b[0] == 0 || b[0] > kMaxPlayerInputRuns ||
+      b.size() != 1 + std::size_t{b[0]} * (1 + kPlayerInputFrameBytes)) {
+    return Error::bad_value;
+  }
+  for (std::size_t n = 0; n < b[0]; ++n) {
+    if (b[1 + n * (1 + kPlayerInputFrameBytes)] == 0) return Error::bad_value;  // a run of 0 frames
+  }
+  return Error::none;
+}
+
+// PLAYER_INPUT: u8 player, u32 sequence, view 4 x f32, the batch to the end.
+Error encode_body(const PlayerInput& m, Writer& w) {
+  COOP_TRY(check_player_input(m));
+  w.u8(m.player_number);
+  w.u32(m.sequence);
+  for (float f : m.view) w.f32(f);
+  w.bytes(m.frames.data(), m.frames.size());
+  return Error::none;
+}
+
+Error decode_body(Reader& r, PlayerInput& m) {
+  m = PlayerInput{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u32(m.sequence));
+  for (float& f : m.view) COOP_READ(r.f32(f));
+  std::span<const std::uint8_t> rest;
+  r.take(r.left(), rest);
+  m.frames.assign(rest.begin(), rest.end());
+  return check_player_input(m);
+}
+
 Error decode_body(Reader& r, Chat& m) {
   COOP_READ(r.u8(m.player_number));
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
@@ -3876,6 +3913,7 @@ MessageType type_of(const Message& message) {
       MessageType::emote,
       MessageType::party_wait_mode,
       MessageType::navi_sample,
+      MessageType::player_input,
   };
   static_assert(std::size(kTypes) == std::variant_size_v<Message>);
   return kTypes[message.index()];
@@ -3889,6 +3927,7 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::player_input:
     case MessageType::test_payload:
     case MessageType::local_sample:
     case MessageType::lift_place:
@@ -4005,6 +4044,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::player_input:
     case MessageType::local_sample:
     case MessageType::lift_place:
       return channel == kChannelPlayerSamples;
@@ -4088,6 +4128,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::player_input:
     case MessageType::test_payload:
     case MessageType::join_partner:
     case MessageType::flag_set:
@@ -4179,6 +4220,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, PvpHit> || std::is_same_v<T, PvpHurt> ||
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> ||
                       std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> ||
+                      std::is_same_v<T, PlayerInput> ||
                       std::is_same_v<T, OcarinaNote> ||
                       std::is_same_v<T, PlatformClock> ||
                       std::is_same_v<T, PlatformCounter> ||
@@ -4319,6 +4361,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_pose: return decode_as<PlayerPose>(body, out);
     case MessageType::player_ride: return decode_as<PlayerRide>(body, out);
     case MessageType::navi_sample: return decode_as<NaviSample>(body, out);
+    case MessageType::player_input: return decode_as<PlayerInput>(body, out);
     case MessageType::time_of_day: return decode_as<TimeOfDay>(body, out);
     case MessageType::object_group: return decode_as<ObjectGroup>(body, out);
     case MessageType::fish_lure: return decode_as<FishLure>(body, out);
