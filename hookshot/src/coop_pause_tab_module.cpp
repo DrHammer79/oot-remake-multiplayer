@@ -2624,6 +2624,11 @@ constexpr const char* kKeysOthers[] = {"N_CapGuide_00", "N_CapGuideSh_00", "P_Re
                                        "N_R_00", "N_Minus_00", "N_Plus_00", "N_LStick_00", "N_ABXY_00", "N_CrossKey_00",
                                        "N_RStick_00"};
 constexpr const char* kCardPanes[] = {"C_Base_00", "P_Base_00"};
+// tabs-card-0121 (rc4 shots 18 / 34: the controller drawn over our list): the capture C_Base_00 holds, beside the card
+// P_BG_00, the System page's controls guide: its title A_Title_00, the controller picture Pa_Controller_00 and the
+// guide's label lines N_Guide_00 (the game's PaSystemController_00). Ours hides them, so only the card is captured;
+// the System page's own picture is another copy of the part, untouched. Any of them missing: no card (keys alone).
+constexpr const char* kCardOthers[] = {"A_Title_00", "Pa_Controller_00", "N_Guide_00"};
 // The card where the list is: in the game's place (the picture at (540, -146) on the page, PaSystemMenu_00; P_Base_00 at
 // (0, 60) in it, 2560 x 1360) it spans y -766..594, but the list's eight rows (pause_menu.py: ROW_TOP 420, ROW_STEP
 // -172, 126 high) span 483..-847, centre -182. So the picture goes kCardDrop lower (its y kPictureY - kCardDrop): the
@@ -2751,7 +2756,15 @@ void LookMinusKeys(void* ctx, std::uint64_t part) {
     }
     for (const std::uint64_t q : k.hide) SetVisible(ctx, q, false);
     for (std::size_t i = 0; i < 2; ++i) k.card[i] = PaneIn(ctx, inner, kCardPanes[i]);
-    if (k.card[0] == 0 || k.card[1] == 0) {   // (no card: the keys alone, in the game's place)
+    std::vector<std::uint64_t> card_others;
+    for (const char* name : kCardOthers) {
+        if (const std::uint64_t q = PaneIn(ctx, inner, name); q != 0) card_others.push_back(q);
+    }
+    if (card_others.size() == std::size(kCardOthers)) {
+        for (const std::uint64_t q : card_others) k.hide.push_back(q), SetVisible(ctx, q, false);
+    }
+    const bool picture_off = card_others.size() == std::size(kCardOthers);   // (never the card with the picture on it)
+    if (k.card[0] == 0 || k.card[1] == 0 || !picture_off) {   // (no card: the keys alone, in the game's place)
         for (const std::uint64_t q : k.card) {
             if (q != 0) k.hide.push_back(q), SetVisible(ctx, q, false);
         }
@@ -4899,6 +4912,11 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     case CoopPlayersOpen::Step::kTapL: in |= kPadL; break;
                     case CoopPlayersOpen::Step::kTapR: in |= kPadR; break;
                     case CoopPlayersOpen::Step::kShowPlayers:
+                        // tabs-card-0121 (rc4 shots 19-25: F1 logged 'Join view', every page drawn the main one): the
+                        // run's last R moved the tab at an earlier pad and the strip's update had not yet taken that
+                        // change (MinusTabChanged: back to the main view), so it undid the view set here. The run's view
+                        // is the one for the tab it landed on: the change is taken now.
+                        (void)g_page.MinusTabChanged();
                         if (g_players_to_main.load()) {
                             ShowRunPage(g_run_page.exchange(-1));   // (it says which view)
                         } else {

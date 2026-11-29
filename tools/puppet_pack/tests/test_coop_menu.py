@@ -251,6 +251,25 @@ class GameFilesTest(unittest.TestCase):
         self.assertGreater(pm.ROW_X - base_w / 2, system["Pa_Button_00"][0][0] + system["Pa_Button_00"][1][0] / 2)
         self.assertGreater(bottom, pm.SCREEN_BOTTOM)
 
+    def test_the_lists_card_alone_the_controls_guide_in_its_capture_hidden(self):
+        # tabs-card-0121 (rc4 shots 18 / 34: the controller picture over our list): everything the card's capture
+        # C_Base_00 draws but its paper P_BG_00 is in the module's kCardOthers (hidden on our page), and the picture's
+        # other children are kKeysOthers, the keys, the card's two panes or N_Basic_00 (the keys' node)
+        import re
+        from puppet_pack import snail_layout, snail_uiedit, zs
+        dicts = zs.Dicts.from_romfs(GAME)
+        common = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
+        ed = snail_uiedit.Editor(snail_layout.Layout(common["PaSystemController_00.buil"]))
+        names = ed.names()
+        kids = lambda parent: [n for n in names if ed.pane(n).parent == names.index(parent)]
+        src = open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "hookshot", "src", "coop_pause_tab_module.cpp"),
+                   encoding="utf-8").read()
+        table = lambda name: re.findall(r'"(\w+)"', re.search(name + r"\[\] = \{(.*?)\};", src, re.S).group(1))
+        self.assertEqual(sorted(kids("C_Base_00")), sorted(["P_BG_00"] + table("kCardOthers")))
+        self.assertIn("Pa_Controller_00", table("kCardOthers"))
+        top = set(kids("N_All_00"))
+        self.assertTrue(top <= set(table("kKeysOthers")) | set(table("kCardPanes")) | {"N_Basic_00"}, top)
+
     def test_the_buttons_column_panel_a_copy_of_the_system_pages_own_behind_the_buttons(self):
         # row 339b: pause_menu.add_column copies PlusMenu_00's P_SystemBg_00 (texture SystemMenuBg_00) into the System
         # layout, the root's first child, hidden, centred on the buttons' column; its colours and alpha the same values
