@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // PvP on real bodies, the hook's side (coop_pvp_native.h has the rules;
-// docs/native-puppets.md section 5). On by default since row 309 (LICHII_COOP_PVP_NATIVE=0 turns it off;
-// CoopPvpNative::GlueOn); it still does nothing while PvP is off, without a pvp pack, or with an older peer.
+// docs/native-puppets.md section 5). Off unless LICHII_COOP_PVP_NATIVE=1.
 //
 // It says our PVP_NATIVE (glue on and a pvp pack), keeps the other games'
 // PVP_NATIVE, and picks which players' copies are the _Pvp actor (Wants). The
@@ -11,9 +10,8 @@
 // B (coop_pvp_native.h DecidePathB; the game's own hit on our Link through
 // CoopObjects::HurtOurLinkNative, never a life write) and PVP_RESULT. Every
 // other game: a landed result is replayed on its copy of the victim. Path B
-// takes the game's own count (CoopPvpNative::CountPathB); today's sword
-// PVP_HIT from a native attacker is dropped once its strikes are seen
-// (DropsLegacyMelee), its shots and magic still hurt by PVP_HIT.
+// takes life only once its tables name the kinds (U2/U7); until then strikes
+// are answered `kept off` and today's PVP_HIT still hurts (TakesStrikesFrom).
 #pragma once
 
 #include <cstdint>
@@ -33,7 +31,7 @@ struct Event;
 
 namespace CoopPvpNativeGame {
 
-// The glue is on (LICHII_COOP_PVP_NATIVE not 0/off: CoopPvpNative::GlueOn), read once.
+// LICHII_COOP_PVP_NATIVE=1, read once.
 bool On();
 // Once, at configure time: the puppet pack's manifests say "pvp": true.
 void SetPackPvp(bool on);
@@ -44,11 +42,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
            coop::host::Session* session, std::uint64_t server_now_us);
 // Any thread: player `number`'s copy is to be the _Pvp actor now.
 bool Wants(std::uint8_t number);
-// Any thread: today's melee PVP_HIT (242, sword or hammer: CoopPvpNative::LegacyMelee) from player `number` is
-// dropped (coop_pvp_game.cpp) because our game judges that player's melee as strikes: its copy is the _Pvp actor,
-// path B takes life, and a strike of it has come in this connection (its game hits our copy natively; until then
-// 242 keeps hurting, so a game whose copy hits are never seen loses no PvP). A hit never counts twice (proof 9).
-bool DropsLegacyMelee(std::uint8_t number);
+// Any thread: our game judges player `number`'s hits as strikes (path B can take life), so today's PVP_HIT from
+// that player is dropped (coop_pvp_game.cpp): a hit never counts twice (docs 5.9 proof 9).
+bool TakesStrikesFrom(std::uint8_t number);
 // The object walk (coop_objects.cpp ReadPvpCopies): our game's own new hit on a _Pvp copy, for the next Frame.
 void NoteCopyHit(const CoopPvpNative::CopyHit& hit);
 

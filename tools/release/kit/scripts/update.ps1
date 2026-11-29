@@ -329,19 +329,10 @@ function Get-KitAutoUpdate([string]$KitDir) {
 # The player's coop-options.ini lines with every key the new template names and the
 # player's file does not, appended as the template has it (on, or behind '#') with the
 # template's comment above it. The player's own lines stay as they are; nothing is dropped.
-# One-time changes of a player's own line (row 309, B #185: the owner wants everything on): when the new template
-# names the marker 'options_migrated = 0121' and the player's file does not have it yet, a 'pvp = off' line (the
-# old template's default, PvP being off before 0.12.1) becomes 'pvp = on', once; the template's marker line is then
-# added like any new key, so a player who turns PvP off afterwards stays off.
 function Merge-KitOptions([string[]]$Mine, [string[]]$New, [string]$Version) {
     $have = Get-KitOptionNames $Mine
     $out = New-Object System.Collections.Generic.List[string]
-    $marker = '^\s*options_migrated\s*=\s*0121\s*$'   # (a literal: a newer kit's copy of this function runs dot-sourced)
-    $migrate = @($New | Where-Object { $_ -match $marker }).Count -gt 0 -and -not @($Mine | Where-Object { $_ -match $marker }).Count
-    foreach ($l in $Mine) {
-        if ($migrate -and $l -match '^\s*pvp\s*=\s*off\s*$') { $out.Add('pvp = on'); continue }
-        $out.Add($l)
-    }
+    foreach ($l in $Mine) { $out.Add($l) }
     $added = New-Object System.Collections.Generic.List[string]
     $comment = New-Object System.Collections.Generic.List[string]
     foreach ($l in $New) {

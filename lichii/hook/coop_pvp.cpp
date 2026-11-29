@@ -187,7 +187,7 @@ std::vector<proto::PvpHit> Attacker::Shot(proto::DamageCause cause, const Vec3& 
 }
 
 std::optional<Decision> Victim::Hit(const proto::PvpHit& hit, bool pvp_on, const Local& local,
-                                    const Hitter& attacker, std::uint64_t now_us, bool shared_mercy) {
+                                    const Hitter& attacker, std::uint64_t now_us) {
     if (!pvp_on || local.self == 0 || hit.victim != local.self || hit.player_number == local.self ||
         hit.player_number < 1 || hit.player_number > proto::kMaxPlayers) {
         return std::nullopt;
@@ -196,7 +196,7 @@ std::optional<Decision> Victim::Hit(const proto::PvpHit& hit, bool pvp_on, const
     d.hurt.attacker = hit.player_number;
     const std::int32_t life = std::clamp<std::int32_t>(local.life.value_or(0), 0, proto::kMaxPvpLife);
     d.hurt.life = life;
-    const bool mercy = shared_mercy || (last_hurt_us_ && now_us < *last_hurt_us_ + kMercyUs);
+    const bool mercy = last_hurt_us_ && now_us < *last_hurt_us_ + kMercyUs;
     const bool guarded = !local.life || life <= 0 || local.event || Guarded(local.status) ||
                          !local.scene || !attacker.known || Guarded(attacker.status) ||
                          !attacker.scene || !coop::protocol::same_place(*attacker.scene, *local.scene) || mercy;
