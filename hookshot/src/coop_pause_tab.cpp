@@ -1302,6 +1302,13 @@ std::vector<std::string> RowTexts(MinusPage page, const SessionView& v) {
             rows[3] = main[kRowHost];   // ("Your game", "Your game: Saria asks")
         } else if (v.s.in_one || v.s.by_launcher) {
             rows[3] = main[kRowJoin];   // ("Your game", "Turned away", "Copy answer code")
+        } else {
+            // Row 338 (0.12.0 regression): not in a session, Host and Join right here too, as the Lobby tab has them.
+            // F1 in free play lands on this tab (coop_menu_tabs_rule.h) and Longshot's menu has no co-op tab there
+            // since menu-polish-01113, so with these rows only on Lobby a player could not find them mid-game (only
+            // the title's): no hosting while playing, no friend let in mid-match. The same views as the Lobby's.
+            rows[3] = main[kRowHost];   // ("Host a game", "Co-op failed: why")
+            rows[4] = main[kRowJoin];   // ("Join a game", "Connecting...", "Copy answer code")
         }
         break;
     case MinusPage::kMods: break;
@@ -1322,6 +1329,9 @@ RowAction ActionFor(MinusPage page, int row, const Session& s) {
         if (row == 2) return RowAction::kViewLocal;
         if (row == 3 && s.hosting) return ActionFor(kRowHost, s);
         if (row == 3 && (s.in_one || s.by_launcher)) return ActionFor(kRowJoin, s);
+        if (s.hosting || s.in_one || s.by_launcher) return RowAction::kNone;
+        if (row == 3) return ActionFor(kRowHost, s);   // (row 338: not in a session, Host and Join as on the Lobby tab)
+        if (row == 4) return ActionFor(kRowJoin, s);
         return RowAction::kNone;
     case MinusPage::kMods: return RowAction::kNone;
     }

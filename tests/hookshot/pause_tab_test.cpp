@@ -3273,7 +3273,8 @@ TEST_CASE("pause tab (0.11.9): the - menu's Lobby and Multiplayer pages: every r
     SessionView idle;
     CHECK(RowTexts(MinusPage::kLobby, idle) == std::vector<std::string>{"Find a game", "Host a game", "Join a game", "", ""});
     CHECK(RowTexts(MinusPage::kMultiplayer, idle) ==
-          std::vector<std::string>{"Players", "Co-op settings", "Local co-op", "", ""});   // (not in a game: no row 3)
+          std::vector<std::string>{"Players", "Co-op settings", "Local co-op", "Host a game", "Join a game"});
+    // (row 338: not in a game, Host and Join on the Multiplayer tab too, where F1 lands in free play)
     Session s;
     CHECK(ActionFor(MinusPage::kLobby, 0, s) == RowAction::kViewLan);
     CHECK(ActionFor(MinusPage::kLobby, 1, s) == RowAction::kViewHost);
@@ -3282,7 +3283,8 @@ TEST_CASE("pause tab (0.11.9): the - menu's Lobby and Multiplayer pages: every r
     CHECK(ActionFor(MinusPage::kMultiplayer, 0, s) == RowAction::kViewPlayers);
     CHECK(ActionFor(MinusPage::kMultiplayer, 1, s) == RowAction::kViewMenu);
     CHECK(ActionFor(MinusPage::kMultiplayer, 2, s) == RowAction::kViewLocal);
-    CHECK(ActionFor(MinusPage::kMultiplayer, 3, s) == RowAction::kNone);
+    CHECK(ActionFor(MinusPage::kMultiplayer, 3, s) == RowAction::kViewHost);
+    CHECK(ActionFor(MinusPage::kMultiplayer, 4, s) == RowAction::kViewJoin);
     // Hosting: the Multiplayer page has your game (Let in, Stop there); a guest: your session (Leave there).
     SessionView host;
     host.s.hosting = host.s.in_one = true;
@@ -3293,8 +3295,28 @@ TEST_CASE("pause tab (0.11.9): the - menu's Lobby and Multiplayer pages: every r
     guest.s.in_one = true;
     CHECK(RowTexts(MinusPage::kMultiplayer, guest)[3] == "Your game");
     CHECK(ActionFor(MinusPage::kMultiplayer, 3, guest.s) == RowAction::kViewJoin);
+    CHECK(ActionFor(MinusPage::kMultiplayer, 4, host.s) == RowAction::kNone);    // (row 338: in one, no second row)
+    CHECK(ActionFor(MinusPage::kMultiplayer, 4, guest.s) == RowAction::kNone);
+    // Row 338: a join waiting on the host, a failed co-op, co-op from the game's start: row 3 and 4 say what they open.
+    SessionView waiting;
+    waiting.s.wait_host = true;
+    CHECK(RowTexts(MinusPage::kMultiplayer, waiting)[4] == "Copy answer code");
+    CHECK(ActionFor(MinusPage::kMultiplayer, 4, waiting.s) == RowAction::kCopyAnswer);
+    SessionView failed;
+    failed.s.failed = true;
+    CHECK(RowTexts(MinusPage::kMultiplayer, failed)[3] == "Co-op failed: why");
+    CHECK(ActionFor(MinusPage::kMultiplayer, 3, failed.s) == RowAction::kViewSession);
+    SessionView launcher;
+    launcher.s.by_launcher = true;
+    CHECK(RowTexts(MinusPage::kMultiplayer, launcher)[4].empty());
+    CHECK(ActionFor(MinusPage::kMultiplayer, 3, launcher.s) == RowAction::kViewJoin);
+    SessionView starting;   // (hosting, the server still coming: Starting to host... on row 3 only)
+    starting.s.hosting = true;
+    starting.connecting = true;
+    CHECK(RowTexts(MinusPage::kMultiplayer, starting)[4].empty());
+    CHECK(ActionFor(MinusPage::kMultiplayer, 4, starting.s) == RowAction::kNone);
     // Every row with words opens something; every row without opens nothing.
-    for (const SessionView& v : {idle, host, guest}) {
+    for (const SessionView& v : {idle, host, guest, waiting, failed, launcher, starting}) {
         for (MinusPage p : {MinusPage::kLobby, MinusPage::kMultiplayer}) {
             const auto rows = RowTexts(p, v);
             for (int r = 0; r < kRows; ++r) {
