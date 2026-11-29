@@ -50,9 +50,15 @@ ITEMS = (
     "Armor_Adult_Gauntlet_Gold",
     "Armor_Adult_Goron",
     "Armor_Adult_Zora",
+    # Row 316: the puppets' fairy (lichii/hook/coop_fairy.cpp: the cutscene Navi, Dm_Npc_Navi). Her wing textures are
+    # your own Navi's (one texture per name in the game), so your Navi's colours would show on every fairy: each
+    # puppet's fairy wears its player's copy, or the neutral one (the game's colours, marked).
+    "Dm_Npc_Navi",
 )
 
 PREFIX = "Mt_"
+# Row 316: Navi's own textures (Npc_Navi_...): `Npc_` -> `C<k>n_`, as long.
+NAVI_PREFIX = "Npc_"
 
 # Wearer copies (held-piece). The weapon component (an ActorParam's `WeaponRef`; its update
 # f_710093e720, read from the game's code) writes shader values into the item's model by name
@@ -148,10 +154,15 @@ def actor_name(item, slot):
 
 
 def tex_name(name, slot):
-    """The slot's name of a gear texture: `Mt_` -> `C<k>_` (as long)."""
-    if not name.startswith(PREFIX) or not 1 <= slot <= 9:
+    """The slot's name of a gear texture: `Mt_` -> `C<k>_`, `Npc_` -> `C<k>n_` (as long; the module's
+    CoopLookParts::SlotName)."""
+    if not 1 <= slot <= 9:
         raise TunicError(f"{name}: no slot name for slot {slot}")
-    return f"C{slot}_" + name[len(PREFIX):]
+    if name.startswith(PREFIX):
+        return f"C{slot}_" + name[len(PREFIX):]
+    if name.startswith(NAVI_PREFIX):
+        return f"C{slot}n_" + name[len(NAVI_PREFIX):]
+    raise TunicError(f"{name}: no slot name for slot {slot}")
 
 
 def model_for(model, slot):

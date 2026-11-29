@@ -297,6 +297,11 @@ CoopPuppet::LookItems PackLook() {
 
 bool HasPack() { return !PackManifests().empty(); }
 std::vector<std::string> PackManifestTexts() { return PackManifests(); }
+
+CoopPuppet::LookItems LookItems() {
+    const std::string items = Env("LICHII_COOP_LOOK_ITEMS");
+    return items == "0" || items == "off" ? CoopPuppet::LookItems{} : PackLook();
+}
 // The stored character numbers the pack has models for (coop_char_slots.h: a pick outside them is put back).
 std::map<std::uint16_t, std::uint16_t> CharacterFiles() { return PackCharacterFiles(); }
 
