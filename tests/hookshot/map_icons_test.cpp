@@ -37,6 +37,11 @@ struct FakeGame final : T::Game {
     std::vector<std::pair<std::string, std::string>> texts;                 // (path, text) set
     std::map<std::uint64_t, std::uint64_t> tables;                          // layout -> its pane table
     std::vector<std::uint64_t> touched;                                     // panes shown, hidden or marked
+    std::vector<std::uint64_t> opened;                                      // part objects opened (kLayoutOpen)
+    std::map<std::string, std::uint64_t> anims;                             // kAnimFind path -> animation
+    std::vector<std::pair<std::uint64_t, float>> stops;                     // kAnimStopAt (animation, frame)
+    std::vector<std::uint64_t> copy_turns;                                  // each copy's N_PlayerRotate_00
+    bool no_anims = false;                                                  // kAnimFind finds none (a fallback)
     std::uint64_t next = 0xc0000000;
 
     std::uint64_t MainBase() const override { return kBase; }
@@ -74,11 +79,30 @@ struct FakeGame final : T::Game {
         }
         if (f == kBase + T::addr::kPaneShow) shown[x[0]] = static_cast<int>(x[1]);
         if (f == kBase + T::addr::kPaneShow || f == kBase + T::addr::kPaneMarkB) touched.push_back(x[0]);
+        if (f == kBase + T::addr::kLayoutOpen) {
+            opened.push_back(x[0]);
+            Put<std::uint8_t>(x[0] + T::addr::kLayoutState, 2);
+        }
+        if (f == kBase + M::kAnimFind) {
+            const std::string path = Str(x[1]);
+            if (no_anims || path.size() < 26 || path.compare(path.size() - 26, 26, "/Pa_Player_00/PlayerRotate") != 0) return 0;
+            auto& a = anims[path];
+            if (a == 0) {
+                a = next += 0x1000;
+                Put<std::uint64_t>(a + M::kAnimPlayer, next += 0x1000);
+            }
+            return a;
+        }
+        if (f == kBase + M::kAnimLastFrame) return 100;   // (PlayerRotate's in the romfs)
         if (f == kBase + kPathText) {
             std::uint64_t text = 0;
             Read(x[2], &text, 8);
             texts.emplace_back(Str(x[1]), Str(text));
         }
+        return 0;
+    }
+    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
+        if (f == kBase + M::kAnimStopAt) stops.emplace_back(x0, s0);
         return 0;
     }
     template <typename V>
@@ -105,6 +129,7 @@ struct FakeGame final : T::Game {
         Read(table + 0x130, &first, 8);
         Put<std::uint64_t>(node + 8, first);
         Put<std::uint64_t>(table + 0x130, node);
+        Put<std::uint64_t>(node + M::kPartObjectAt, next += 0x1000);   // (its part object: closed, state 0)
         return node;
     }
 };
@@ -132,7 +157,7 @@ void SetUp(FakeGame& g, std::size_t copies, std::uint64_t layout = kLayout) {
         const std::uint64_t icon = g.Part(table, name);
         for (const char* n : {"N_Door_00", "N_Player_00", "N_Entrance_00", "N_Ruto_00"}) g.Pane(icon, n);
         const std::uint64_t player = g.Part(icon, "Pa_Player_00");
-        g.Pane(player, "N_PlayerRotate_00");
+        g.copy_turns.push_back(g.Pane(player, "N_PlayerRotate_00"));
         g.Pane(player, "N_Type_01");
         const std::uint64_t entrance = g.Part(icon, "Pa_Entrance_00");
         g.Pane(entrance, "T_Location_00");
@@ -285,8 +310,9 @@ TEST_CASE("map icons: a game without the pack's copies has nothing touched and s
     CHECK(g.texts.empty());
 }
 
-TEST_CASE("map icons: a facing turns the copy's arrow at kPaneTurn, read back in the state") {
+TEST_CASE("map icons: with no PlayerRotate animation found, a facing turns the copy's arrow at the turn place") {
     FakeGame g;
+    g.no_anims = true;
     SetUp(g, 1);
     M::Icons icons;
     icons.TurnAt(0x68);   // (the value under trial: LICHII_COOP_MAP_TURN_AT=68; kPaneTurn stays 0 until proven)
@@ -333,6 +359,7 @@ std::uint32_t WordAt(FakeGame& g, std::uint64_t a) {
 
 TEST_CASE("map icons: the pack's turn mark on copy 0 proves kTurnMarkAt, is put back to 0, then the arrows turn") {
     FakeGame g;
+    g.no_anims = true;   // (the word fallback; the animation's turn: the PlayerRotate case)
     SetUp(g, 2);
     g.Put<std::uint32_t>(CopyZero(g) + M::kTurnMarkAt, M::kTurnMarkBits);   // (map_icons.py TURN_MARK_BITS at +0x18)
     M::Icons icons;
@@ -502,19 +529,6 @@ void Computed(FakeGame& g, std::uint64_t pane, float x, float y, bool shown = tr
     g.Write(pane + M::kPaneMatrix, m, sizeof m);
 }
 
-std::uint64_t ArrowOf(FakeGame& g, std::size_t copy) {
-    char name[32];
-    std::snprintf(name, sizeof name, M::kCopyName, static_cast<int>(copy));
-    for (const auto& [key, pane] : g.panes) {
-        if (key.second != "N_Player_00") continue;
-        // (the copy's icon layout is the parts-list node named after the copy)
-        std::uint64_t at = 0;
-        g.Read(key.first + 0x148, &at, 8);
-        if (g.Str(at) == name) return pane;
-    }
-    return 0;
-}
-
 }  // namespace
 
 TEST_CASE("map icons: the overlay's arrows stay until the game is seen drawing a copy, then for the boot") {
@@ -526,7 +540,7 @@ TEST_CASE("map icons: the overlay's arrows stay until the game is seen drawing a
     REQUIRE(icons.Step(g, f));
     CHECK(icons.Up());
     CHECK_FALSE(icons.Drawn());   // (found and shown is not drawn: rc1's zero icons)
-    const std::uint64_t c0 = icons.copy(0), arrow = ArrowOf(g, 0);
+    const std::uint64_t c0 = icons.copy(0), arrow = g.copy_turns.at(0);
     REQUIRE(arrow != 0);
     for (int i = 0; i < M::kDrawnChecks; ++i) {
         CHECK_FALSE(icons.Drawn());
@@ -558,7 +572,7 @@ TEST_CASE("map icons: a copy the game never computes, hides again or computes el
         M::Frame f;
         f.marks = {At(2, 2020, 980, "Saria")};
         REQUIRE(icons.Step(g, f));
-        const std::uint64_t c0 = icons.copy(0), arrow = ArrowOf(g, 0);
+        const std::uint64_t c0 = icons.copy(0), arrow = g.copy_turns.at(0);
         REQUIRE(arrow != 0);
         for (int i = 0; i < M::kDrawnGiveUp + 1; ++i) {
             if (k.calc) {
@@ -587,4 +601,52 @@ TEST_CASE("map icons: a copy that cannot be moved is said, not a silent zero ico
     REQUIRE(icons.Step(g, f));
     CHECK(icons.shown() == 0);
     CHECK(icons.why().find("Pa_CoopMapIcon_00: not moved (flags 0x100)") != std::string::npos);
+}
+
+TEST_CASE("map icons: a shown copy's parts are opened (the icon's, the arrow's, the label's), once, as the game's own") {
+    FakeGame g;
+    SetUp(g, 2);
+    M::Icons icons;
+    M::Frame f;
+    f.marks = {At(2, 2020, 980, "Saria")};
+    REQUIRE(icons.Step(g, f));
+    REQUIRE(g.opened.size() == 3);   // (copy 1 unused: not opened)
+    for (const std::uint64_t part : g.opened) CHECK(part >= 0xc0000000);
+    REQUIRE(icons.Step(g, f));
+    CHECK(g.opened.size() == 3);     // (open now: not opened again)
+    // a part the game left open is not opened again either; a new screen (a load) has closed ones again
+    icons.Forget();
+    SetUp(g, 1, kLayout + 0x10000);
+    REQUIRE(icons.Step(g, f));
+    CHECK(g.opened.size() == 6);
+}
+
+TEST_CASE("map icons: the arrow turns by the part's own PlayerRotate animation, the frame a turn's share of its last") {
+    CHECK(M::RotateFrame(0.0f, 100) == doctest::Approx(0.0f));
+    CHECK(M::RotateFrame(1.5707963f, 100) == doctest::Approx(25.0f));
+    CHECK(M::RotateFrame(-1.5707963f, 100) == doctest::Approx(75.0f));
+    CHECK(M::RotateFrame(6.2831853f, 100) < 0.01f);
+    CHECK(M::RotateFrame(1.0f, 0) == 0.0f);
+    FakeGame g;
+    SetUp(g, 1);
+    M::Icons icons;
+    icons.TurnAt(M::kTurnMarkAt);
+    M::Frame f;
+    M::Mark m = At(2, 2020, 980, "Saria");
+    m.angle = 0.0f;   // (facing right on the screen: a quarter turn clockwise from up)
+    f.marks = {m};
+    REQUIRE(icons.Step(g, f));
+    REQUIRE(g.anims.count("Pa_CoopMapIcon_00/Pa_Player_00/PlayerRotate") == 1);
+    REQUIRE(g.stops.size() == 1);
+    CHECK(g.stops[0].first == g.anims["Pa_CoopMapIcon_00/Pa_Player_00/PlayerRotate"]);
+    CHECK(g.stops[0].second == doctest::Approx(75.0f));
+    float word = 0;   // (no pane word written: the animation would write over it)
+    g.Read(g.copy_turns.at(0) + M::kTurnMarkAt, &word, sizeof word);
+    CHECK(word == 0.0f);
+    REQUIRE(icons.Step(g, f));
+    CHECK(g.stops.size() == 1);   // (same frame: not set again)
+    f.marks[0].angle = 1.5707963f;   // (facing down: a half turn)
+    REQUIRE(icons.Step(g, f));
+    REQUIRE(g.stops.size() == 2);
+    CHECK(g.stops[1].second == doctest::Approx(50.0f));
 }
