@@ -96,6 +96,7 @@ struct Shared {
     // The pad (input thread).
     std::atomic<bool> toggle{false};    // DownButton's toggle, taken by the frame
     std::atomic<bool> on{false};        // the frame's Session is on: the pad is kept from Link
+    std::atomic<bool> armed{false};     // the frame's DownArmed: D-pad Down is watched (else the game's as it comes)
     std::mutex pad_mutex;
     ef::DownButton down;                // (pad_mutex)
     float stick_x = 0, stick_y = 0;     // (pad_mutex) -1..1
@@ -471,7 +472,8 @@ struct FrameSide {
     ef::Session session;
     std::optional<std::set<std::string>> pack;  // the installed packs' forms (read once)
     bool drawing = false;
-    std::uint64_t base = 0;
+    bool caller = false;                 // the calc caller registered (the first hold)
+    std::uint64_t toggle_until_ms = 0;   // a hold waiting for the caller's first read of Link
 };
 
 FrameSide& TheFrameSide() {
@@ -487,7 +489,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     }
     Shared& s = TheShared();
     std::lock_guard lock(s.pad_mutex);
-    const auto d = s.down.Step((buttons & pad::down) != 0, now_ms);
+    const auto d = s.down.Step((buttons & pad::down) != 0, now_ms, s.armed.load(std::memory_order_acquire));
     if (d.toggle) {
         s.toggle.store(true, std::memory_order_release);
     }
@@ -524,7 +526,6 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     Shared& s = TheShared();
     FrameSide& f = TheFrameSide();
-    UseCaller();
     s.main_base.store(main_base, std::memory_order_release);
     if (!f.pack) {
         f.pack = InstalledForms();
@@ -534,6 +535,22 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     }
     ef::Session::In in;
     in.toggle = s.toggle.exchange(false, std::memory_order_acq_rel);
+    if (in.toggle && !f.caller) {
+        // The calc caller (and the copy director) only once a player holds D-pad Down: nobody else runs any of it.
+        f.caller = true;
+        UseCaller();
+    }
+    const bool link_known = s.link_known.load(std::memory_order_acquire);
+    if (in.toggle && !link_known && !f.session.On()) {
+        f.toggle_until_ms = now_ms + 1000;  // (its first read of our Link is a frame or two away)
+        in.toggle = false;
+    } else if (!in.toggle && f.toggle_until_ms != 0 && link_known) {
+        in.toggle = now_ms <= f.toggle_until_ms;
+        f.toggle_until_ms = 0;
+    } else if (f.toggle_until_ms != 0 && now_ms > f.toggle_until_ms) {
+        f.toggle_until_ms = 0;
+        in.toggle = true;  // (still unknown: the Session refuses it, with its line)
+    }
     in.start.switch_on = main_base != 0;
     in.start.form_in_pack = ef::FormActorFor(ef::kForms[0].enemy, *f.pack).has_value();
     in.start.event = event;
@@ -552,6 +569,19 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     in.form_live = s.form_live.load(std::memory_order_acquire);
     in.node = s.node_known.load(std::memory_order_acquire);
     in.do_action = s.do_action.load(std::memory_order_acquire);
+    {
+        ef::ArmWorld a;
+        a.form_on = f.session.On();
+        a.switch_on = true;
+        a.form_in_pack = in.start.form_in_pack;
+        a.in_play = main_base != 0;
+        a.event = event;
+        a.menu = menu;
+        a.link_known = f.caller && in.link_known;
+        a.child = in.start.child;
+        a.link_life = in.start.link_life;
+        s.armed.store(ef::DownArmed(a), std::memory_order_release);
+    }
     if (!f.session.On() && !in.toggle) {
         // (nothing to do: no lock, no copy list)
         if (f.drawing) {

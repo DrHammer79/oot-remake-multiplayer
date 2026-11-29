@@ -52,8 +52,32 @@ bool HoldToggle::Step(bool held, std::uint64_t now_ms) {
     return false;
 }
 
-DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms) {
+bool DownArmed(const ArmWorld& w) {
+    if (w.form_on) {
+        return true;
+    }
+    if (!w.switch_on || !w.form_in_pack || !w.in_play || w.event || w.menu) {
+        return false;
+    }
+    return !w.link_known || (w.child && w.link_life && *w.link_life > 0);
+}
+
+DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
     Out out;
+    if (!armed) {
+        // The game's as it comes; a hold under way (or its pulse) is dropped, so arming again starts afresh.
+        hold_.Reset();
+        was_held_ = held;
+        fired_ = held;  // (still held when armed again: that hold is the game's, not a toggle)
+        pulse_ = 0;
+        out.down = held;
+        return out;
+    }
+    if (fired_ && held && !hold_.Started()) {
+        out.down = true;  // (a hold that began unarmed stays the game's until let go)
+        was_held_ = held;
+        return out;
+    }
     out.toggle = hold_.Step(held, now_ms);
     if (out.toggle) {
         fired_ = true;

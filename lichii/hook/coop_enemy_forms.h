@@ -95,15 +95,17 @@ public:
     // True once per hold, at the frame the hold reaches kHoldMs.
     bool Step(bool held, std::uint64_t now_ms);
     void Reset() { since_ms_.reset(), fired_ = false; }
+    bool Started() const { return since_ms_.has_value(); }
 
 private:
     std::optional<std::uint64_t> since_ms_;
     bool fired_ = false;
 };
 
-// D-pad Down as the game gets it: held back while it may still become the hold, so a hold never reaches the game; a
-// short press is handed on after it is let go, for kPulseReads pad reads (the game sees a short press, late by its
-// length). One Step per pad read.
+// D-pad Down as the game gets it. Only while `armed` (DownArmed: a form could start now, or one is on) it is held back
+// while it may still become the hold, so a hold never reaches the game, and a short press is handed on after it is
+// let go, for kPulseReads pad reads (late by its length). Not armed (a menu, an event, adult Link, a pack without
+// the form, forms off): D-pad Down is the game's as it comes, held too (a menu's scroll). One Step per pad read.
 class DownButton {
 public:
     static constexpr int kPulseReads = 4;
@@ -111,7 +113,7 @@ public:
         bool toggle = false;  // the hold reached HoldToggle::kHoldMs this read
         bool down = false;    // the game gets D-pad Down this read
     };
-    Out Step(bool held, std::uint64_t now_ms);
+    Out Step(bool held, std::uint64_t now_ms, bool armed = true);
 
 private:
     HoldToggle hold_;
@@ -119,6 +121,22 @@ private:
     bool fired_ = false;  // this hold toggled: nothing for the game at its release
     int pulse_ = 0;
 };
+
+// Whether D-pad Down is ours to watch now (DownButton's `armed`), the module frame's view: a form is on, or one could
+// start (forms on, the pack has the form, in play, no event, no menu, and Link, when known, a living child; not
+// known yet, before the first hold has made the caller read him: armed, the hold then reads him).
+struct ArmWorld {
+    bool form_on = false;
+    bool switch_on = true;
+    bool form_in_pack = false;
+    bool in_play = false;
+    bool event = false;
+    bool menu = false;
+    bool link_known = false;
+    bool child = false;
+    std::optional<std::int32_t> link_life;
+};
+bool DownArmed(const ArmWorld& w);
 
 // One frame of the pad, as the player's own game reads it.
 struct Pad {
