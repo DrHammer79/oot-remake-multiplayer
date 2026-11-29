@@ -522,11 +522,14 @@ class Pair:
         _wait) stops at the limit: a hung set-up is a SETUP-FAIL after `limit` s, not a FAIL at the test's budget.
         Each warp in it (warp_one, so warp_both counts two) adds SETUP_WARP_S to that limit (never past the test's
         deadline): a warp's wall time is the game's load, measured, not a set-up that hangs (kokiri-band-c124-6
-        20:58: a two-game warp in a set-up cannot fit 30 s; 12+ tests warp in their set-up)."""
+        20:58: a two-game warp in a set-up cannot fit 30 s; 12+ tests warp in their set-up).
+        The event rule's growth in it (until event_frames, _grow_for_event) is added the same way, to the limit AND to
+        the test's deadline: an event's end is the game's time, not a set-up that hangs (smoke-pause-wait-0121, rc8
+        smoke: B's soldier event at test_pause's set-up)."""
         outer = self.deadline
         clock = outer.clock
         self.deadline = Deadline(max(0.0, min(limit, outer.left())), clock=clock)
-        was, ctx = getattr(self, "_setup_ctx", None), {"outer": outer, "warps": 0}
+        was, ctx = getattr(self, "_setup_ctx", None), {"outer": outer, "warps": 0, "event_s": 0.0}
         self._setup_ctx = ctx
         t0 = clock()
         try:
@@ -539,8 +542,10 @@ class Pair:
             self.deadline = outer
             self._setup_ctx = was
         took = clock() - t0
-        bound = limit + ctx["warps"] * SETUP_WARP_S
+        bound = limit + ctx["warps"] * SETUP_WARP_S + ctx["event_s"]
         warps = " incl %d warp(s)" % ctx["warps"] if ctx["warps"] else ""
+        if ctx["event_s"]:
+            warps += " incl %.0f s grown for an event" % ctx["event_s"]
         if took > bound:
             raise SetupFail(self.starved("set-up took %.1f s%s (limit %.0f s)" % (took, warps, bound), slow=True))
         self.notes.append("set-up %.1f s%s" % (took, warps))
@@ -700,6 +705,14 @@ class Pair:
             return
         self.deadline.end += add
         self.deadline.seconds += add
+        ctx = getattr(self, "_setup_ctx", None)
+        if ctx:     # (in a set-up: its time bound and the test's deadline grow by the same, Pair.setup)
+            ctx["event_s"] += add
+            o = ctx["outer"]
+            if o.end < self.deadline.end:
+                grow = self.deadline.end - o.end
+                o.end += grow
+                o.seconds += grow
         g = self.event_growth
         g["games"] = sorted(set(g.get("games", [])) | set(in_event))
         g["s"] = g.get("s", 0.0) + add
