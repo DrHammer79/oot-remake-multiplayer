@@ -100,8 +100,8 @@ const char* Note(Part part) {
     case Part::link_vest: return "Your Link's vest. The other players see it too.";
     case Part::link_leather: return "Your Link's leather and boots. The other players see it too.";
     case Part::link_gear: return "Your Link's sword, shield and other gear shown or hidden.";
-    case Part::navi_body: return "Your Navi's body, the bright ball of light. The other players see it on your fairy too.";
-    case Part::navi_glow: return "The glow of your Navi's wings. The other players see it on your fairy too.";
+    case Part::navi_body: return "Your Navi's body, inside her light. The other players see it on your fairy too.";
+    case Part::navi_glow: return "The colour of your Navi's light. The other players see it on your fairy too.";
     case Part::navi_wings: return "Your Navi's wings. The other players see them on your fairy too.";
     }
     return "";

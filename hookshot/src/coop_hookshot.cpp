@@ -3090,6 +3090,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // Row 316 (patch 0054): an effect's override on a Navi ELink user gets her player's glow (coop_navi_glow.h).
         // Phase 0 only; the game's function always runs.
         if (phase == 0) {
+            // Row 354: every executor is noted (one store), so the frame pass finds a Navi's halo emitted before
+            // her glow was known.
+            CoopNaviGlow::TheSeen().Note(x[0]);
             CoopNaviGlow::Apply(
                 CoopNaviGlow::TheTable(), x,
                 [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
@@ -3420,13 +3423,20 @@ void DrawWithLook(const HosCoopDraw& d) {
 // Row 316, Navi's halo (coop_navi_glow.h): every frame, the Navi ELink users this game has with their player's glow
 // colour, for patch 0054's wrap. Our own Npc_Navi (solo too: found again at most every 500 ms while she is not
 // there) in Customize's glow; each live puppet fairy (CoopFairy::FairyActor) in the glow her player's look sent
-// (part navi_glow). A glow left unset keeps the game's halo. Reads only; LICHII_COOP_NAVI_GLOW=0 turns it off.
+// (part navi_glow). A glow left unset keeps the game's halo. LICHII_COOP_NAVI_GLOW=0 turns it off.
+// Row 354: the halo loops from her actor's start, so the wrap's emit-time tint missed every halo already running (a
+// glow chosen in the menu, a fairy spawned before the frame listed her): the frame pass (CoopNaviGlow::Live) writes
+// the glow into those running halos as the game's own override does. Once a glow was seen, a Navi with none is listed
+// as kNeutral, so a halo tinted before goes back to the game's colour.
 void NaviGlowFrame() {
     static const bool off = Env("LICHII_COOP_NAVI_GLOW") == "0";
     static std::uint64_t own_navi = 0;
     static std::uint64_t search_ms = 0;
     static bool searched = false;
     static bool said = false;
+    static bool said_live = false;
+    static bool ever = false;  // a glow was seen (ours or another player's) this session
+    static CoopNaviGlow::Live live;
     CoopNaviGlow::Table& table = CoopNaviGlow::TheTable();
     const std::uint64_t base = CoopRuntime::MainBase();
     if (off || base == 0 || !WrapIn(HOS_COOP_WRAP_NAVI_GLOW)) {
@@ -3435,10 +3445,14 @@ void NaviGlowFrame() {
     }
     BridgeGuest guest;
     const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+    const auto write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
     std::array<CoopNaviGlow::Entry, CoopNaviGlow::kEntries> entries{};
     std::size_t count = 0;
+    std::size_t glows = 0;
+    std::uint32_t first = 0;  // the first glow listed (the log line)
     const std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
-    if (own_glow) {
+    ever = ever || own_glow.has_value();
+    if (ever) {
         const std::uint64_t now_ms = SteadyMs();
         if (own_navi != 0 && !CoopFairy::ActorNamed(guest, own_navi, "Npc_Navi")) {
             own_navi = 0;  // a load made a new one (or none)
@@ -3450,7 +3464,9 @@ void NaviGlowFrame() {
         }
         const std::uint64_t user = CoopNaviGlow::UserOf(own_navi, read);
         if (user != 0) {
-            entries[count++] = {user, *own_glow & 0xFFFFFFu};
+            entries[count++] = {user, own_glow ? (*own_glow & 0xFFFFFFu) : CoopNaviGlow::kNeutral};
+            glows += own_glow ? 1 : 0;
+            first = own_glow ? (*own_glow & 0xFFFFFFu) : first;
         }
     }
     for (std::uint8_t number = 1; number <= coop::protocol::kMaxPlayers && count < entries.size(); ++number) {
@@ -3458,25 +3474,38 @@ void NaviGlowFrame() {
         if (fairy == 0) {
             continue;
         }
-        const std::optional<CoopLookShare::Parts> parts = CoopLookShare::Of(number);
-        if (!parts) {
-            continue;
-        }
-        for (const auto& p : *parts) {
-            if (p.part == static_cast<std::uint8_t>(CoopLook::Part::navi_glow)) {
-                const std::uint64_t user = CoopNaviGlow::UserOf(fairy, read);
-                if (user != 0) {
-                    entries[count++] = {user, p.colour & 0xFFFFFFu};
+        std::optional<std::uint32_t> glow;
+        if (const std::optional<CoopLookShare::Parts> parts = CoopLookShare::Of(number)) {
+            for (const auto& p : *parts) {
+                if (p.part == static_cast<std::uint8_t>(CoopLook::Part::navi_glow)) {
+                    glow = p.colour & 0xFFFFFFu;
+                    break;
                 }
-                break;
             }
         }
+        ever = ever || glow.has_value();
+        if (!glow && !ever) {
+            continue;
+        }
+        const std::uint64_t user = CoopNaviGlow::UserOf(fairy, read);
+        if (user != 0) {
+            entries[count++] = {user, glow ? *glow : CoopNaviGlow::kNeutral};
+            first = (glow && glows == 0) ? *glow : first;
+            glows += glow ? 1 : 0;
+        }
     }
-    table.Set(std::span<const CoopNaviGlow::Entry>(entries.data(), count));
-    if (count != 0 && !said) {
+    const std::span<const CoopNaviGlow::Entry> listed(entries.data(), count);
+    table.Set(listed);
+    const CoopNaviGlow::Live::Counts c = live.Frame(listed, CoopNaviGlow::TheSeen(), read, write);
+    if (glows != 0 && !said) {
         said = true;
-        LOG_INFO(Core, "coop: navi glow: {} Navi halo(s) in their player's glow (patch 0054; first {:#08x})", count,
-                 entries[0].rgb);
+        LOG_INFO(Core, "coop: navi glow: {} Navi halo(s) in their player's glow (patch 0054; first {:#08x})", glows,
+                 first);
+    }
+    if (c.tinted != 0 && !said_live) {
+        said_live = true;
+        LOG_INFO(Core, "coop: navi glow: {} running halo effect(s) tinted in their player's glow ({} kept)", c.tinted,
+                 c.kept);
     }
 }
 

@@ -81,7 +81,8 @@ enum class Part : std::uint8_t {
     // Row 316 (owner 2026-11-27: Navi customization, a 'dark Navi' among it): your Navi's colours, on your own Navi
     // (solo too) and on her copy by your puppet in the others' games. Painted on the game's textures as your gear is
     // (coop_look_parts.cpp): the body on Npc_Navi_Body_Alb.00/.01 (and the cutscene Navi's Mt_Hair_Dm_Npc_Navi_Alb),
-    // the glow on the wings' emission (Npc_Navi_Wings_Emc.00/.01), the wings on Npc_Navi_Wings_Alb/Gn0. Unset: the
+    // the wings on Npc_Navi_Wings_Alb/Emc/Gn0 (row 354: the emission too). The glow is her halo, an effect (patch 0054,
+    // coop_navi_glow.h), not a texture. Unset: the
     // game's own. A kit before it passes 30 to 32 over (her game colours).
     navi_body = 30,
     navi_glow = 31,
@@ -92,10 +93,14 @@ inline constexpr std::size_t kParts = 33;
 inline constexpr bool IsNaviPart(Part p) {
     return p == Part::navi_body || p == Part::navi_glow || p == Part::navi_wings;
 }
-// Row 316, the owner's 'dark Navi' preset (reports/navi-sync-316.md D2): a deep indigo body, a red-magenta glow,
-// pale blue-grey wings. One press on the Navi page's Preset row sets all three.
+// Row 316, the owner's 'dark Navi' preset (reports/navi-sync-316.md D2): a deep indigo body, a dim violet glow,
+// pale blue-grey wings. Row 354 (owner's spec: dim violet/indigo glow, pale wings, never black): the glow was
+// red-magenta E0206A (pink in game); the halo is additive and multiplied by the game's light cyan, so 6A40C0 shows
+// as a dim violet light. One press on the Navi page's Preset row sets all three.
 inline constexpr std::uint32_t kDarkNaviBody = 0x2A1050;
-inline constexpr std::uint32_t kDarkNaviGlow = 0xE0206A;
+inline constexpr std::uint32_t kDarkNaviGlow = 0x6A40C0;
+// The rc kits' (never released) Dark glow: a saved Dark preset with it reads back as today's Dark (ReadParts).
+inline constexpr std::uint32_t kDarkNaviGlowRc = 0xE0206A;
 inline constexpr std::uint32_t kDarkNaviWings = 0xB8C4D8;
 // char_gear's value when the equipment is hidden (any set value hides it; the settings say "hidden").
 inline constexpr std::uint32_t kGearHidden = 1;

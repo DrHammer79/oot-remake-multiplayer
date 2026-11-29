@@ -222,6 +222,11 @@ Look ReadParts(std::string_view text, std::vector<std::string>* errors) {
             errors->push_back(key + " = " + *value + " is not a colour (a name such as red, or #RRGGBB)");
         }
     }
+    // Row 354: the rc kits' Dark preset (its pink glow) is today's Dark.
+    if (look[Part::navi_body] == kDarkNaviBody && look[Part::navi_glow] == kDarkNaviGlowRc &&
+        look[Part::navi_wings] == kDarkNaviWings) {
+        look[Part::navi_glow] = kDarkNaviGlow;
+    }
     return look;
 }
 
