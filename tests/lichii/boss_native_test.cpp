@@ -3829,3 +3829,43 @@ TEST_CASE("native boss: Twinrova hand-over, a held start its AI left is no hold 
         CHECK(t.Totals().own_start_holds_capped == 0);
     }
 }
+
+TEST_CASE("native boss: our hit's reaction keeps the owner's place, a stun, our event and a death leave it (row 347)") {
+    using V = std::vector<std::uint64_t>;
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    FakeGuest g;
+    const std::int32_t at = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    CHECK(t.CopiesLeavingPlace().empty());
+    // A seed or nut near her, or a hit that took no life: her own reaction runs, her place stays her owner's.
+    t.NoteOwnHit(kActor, true);
+    CHECK(t.CopiesRunningOwn() == V{kActor});
+    CHECK(t.CopiesLeavingPlace().empty());
+    // Her stun begins here (its animation read): her place is her own too (she falls from the ceiling here).
+    t.NoteOwnStun(kActor);
+    CHECK(t.CopiesLeavingPlace() == V{kActor});
+    for (std::uint64_t i = 0; i <= Table::kReactSteps; ++i) {
+        (void)t.Step(g, false, 0, kMain);
+    }
+    CHECK(t.CopiesRunningOwn().empty());
+    CHECK(t.CopiesLeavingPlace().empty());
+    // Our event: both, and for its short time after.
+    t.SetEvent(true);
+    CHECK(t.CopiesLeavingPlace() == V{kActor});
+    t.SetEvent(false);
+    CHECK(t.CopiesLeavingPlace() == V{kActor});
+    for (std::uint64_t i = 0; i <= Table::kAfterEventSteps; ++i) {
+        (void)t.Step(g, false, 0, kMain);
+    }
+    CHECK(t.CopiesLeavingPlace().empty());
+    // Our own boss is never named; nor anything while the native sync is off.
+    Table mine;
+    mine.SetOn(true, true);
+    mine.Publish({Gohma(Role::owner)});
+    mine.NoteOwnStun(kActor);
+    CHECK(mine.CopiesLeavingPlace().empty());
+}

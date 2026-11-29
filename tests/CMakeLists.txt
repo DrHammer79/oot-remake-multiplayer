@@ -85,6 +85,7 @@ add_executable(coop_tests
   lichii/snap_test.cpp
   lichii/puppet_body_test.cpp
   lichii/follow_test.cpp
+  lichii/rejoin_ease_test.cpp
   lichii/scrub_talk_test.cpp
   lichii/scrub_sale_test.cpp
   lichii/shop_sale_test.cpp
