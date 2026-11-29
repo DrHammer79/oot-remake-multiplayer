@@ -254,8 +254,24 @@ textures in the same handle.
 **What stops it** (the caller shows the puppet for that player, logged once with `Result::why`):
 - `body_mismatch`: another unit, material or sampler count (for example a kit whose `Player_<Age>` is Snail's model
   against the pack's copies of the game's model, if their layouts differ: unknown until the owner's log).
-- `gear_mismatch`: a piece in a handle on one side only, or another item there (the real Player wears YOUR save's
-  sword, shield, tunic kind and boots: which reads choose them is native-player-0121-3's world-guard trace).
+- `gear_mismatch`: a piece in a handle on one side only, or another item there. The game makes the real Player
+  wearing YOUR save's sword, shield, tunic, boots and gauntlets (its EquipmentUser reads `PlayerStatus.Equip*` once,
+  as a puppet's does). Since looks G3 the Director equips another player's real Player with their gear
+  (`Director::Equip`, the same call `0x2df7b20` and rules as its donor; never a local co-op player's), so the two
+  wear the same pieces. Left as a mismatch: a sword or shield they no longer wear (no game call takes it off, and a
+  real Player made again would wear your save's gear again, so it is never made again for a piece), and a piece
+  left off puppets (issue 232). What the equip call writes (dump, `f_7102df7b20` and the 236 functions it calls
+  directly): only the slot's own block on the module side; in the game, one GameData write, for boots (kind 9,
+  `f_7101013f20`: the saved Bool `0x68a52a09`, member `0x8fc90019` of the `PlayerStatus` struct, set to 1 when it is
+  0, whoever wears the boots; its only reader, the armor take-off's `f_71002147a0`, then switches the belt materials
+  `Mt_Belt_C` / `Mt_Belt_A`). Every puppet and donor wearing boots made that write from 0.11 on. Now, for every co-op copy
+  (puppet, donor, real Player: all through `Director::Equip`), the game's get there (`f_7100179f70`, the entry's live
+  byte +0x16 only) reads 1 while the call runs: the call carries that byte as `Call::hold_one`, and the runtime's
+  `CoopCallers::Invoke` (Hookshot's RunCalls, directly around `g_api->call`) writes 1 when it is not 1 and writes
+  back the value it read when the call returns, fails or throws; a call not made never sets it. The set (`f_7100608a10`, a push into the Bool queue) is then never made; the
+  saved copy, the save-file mask and the queue are never touched, and their boots are worn whatever our flag is. The other gear
+  calls (`kEquipChangeState`, `kEquipState`, `kUnequipArmor`, `kShowHeadArmor`, `kHeadArmorHairBack`) and the other
+  kinds reach no GameData write. `SeqSyncPlayerEquipmentAndGameData` is in no AI of the romfs.
 - a character picked (another model, not textures) stays the puppet.
 
 **Wired (native-look-0121 2/n; the row 11 switch decides whether any of it runs).**

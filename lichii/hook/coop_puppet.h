@@ -111,6 +111,20 @@ inline constexpr std::int32_t kMaxAsSlots = 8;  // slots synced from slot 0
 // 0x200]; 0x2df7b20(eu, kind, &char*, state 2, -1, 1, 0) wears the named
 // piece in a slot kind, as the game's own GameData path does.
 inline constexpr std::uint64_t kEquip = 0x2df7b20;
+// Looks G3 (review-looks-0130): the equip call writes OUR save in one place. For boots (kind 9) its
+// f_7101013f20, after the piece is made, gets the global GameData manager's `PlayerStatus` struct (0x060890b0)
+// member 0x8fc90019, the saved Bool 0x68a52a09 (GameDataList: default true, SaveFileIndex 0), and sets it to
+// true when it is false: whoever wears the boots, a puppet too. Its only reader is the armor take-off's
+// f_71002147a0 (via kUnequipArmor), which then switches the belt materials Mt_Belt_C / Mt_Belt_A. No other kind,
+// and none of the other gear calls (kEquipChangeState, kEquipState, kUnequipArmor, kShowHeadArmor,
+// kHeadArmorHairBack) reach a GameData write. The game's get there (f_7100179f70) reads only the entry's live byte
+// (+0x16), and the set is a push into the Bool queue (f_7100608a10, M + 0x30/0x38/0x40). So for a co-op actor's
+// boots the Director's call carries that live byte as Call::hold_one: the runtime makes it read 1 around the game
+// call itself and puts back the value it read right after (CoopCallers::HoldOne): the game's get is true, nothing
+// is queued, and the saved copy (+0x17, the byte the save takes: docs/flags.md "Functions") and the save-file mask
+// are never touched. Their boots are worn whatever our flag is.
+inline constexpr std::uint32_t kBootsKind = 9;
+inline constexpr std::uint32_t kBootsWriteFlag = 0x68a52a09;
 inline constexpr std::uint64_t kActorParts = 0x270;
 inline constexpr std::uint64_t kActorName = 0x260;  // -> the actor's name, a C string
 inline constexpr std::uint64_t kPartsEquipmentUser = 0x200;
@@ -372,6 +386,9 @@ struct Call {
     // creates or deletes inside it is the game's own doing, judged as any (a copy enemy's own shot or minion is
     // stopped), not the module's own (CoopActorEvents::Ours).
     bool copy_game = false;
+    // Looks G3: a guest byte that must read 1 while this call runs, put back to what it was as soon as it returns
+    // (CoopCallers::HoldOne, around the game call itself). 0: none.
+    std::uint64_t hold_one = 0;
 };
 
 // A remote player's animation, as PLAYER_SAMPLE field 7 carries it.
@@ -832,6 +849,7 @@ private:
         bool remake = false;
         std::array<std::uint64_t, kGearCount> off_since_ms{};  // its player's slot empty since (0: not)
         std::array<bool, kGearCount> unequip_refused{};        // the take-off call returned 0
+        bool boots_held_said = false;   // looks G3: boots not worn while our addr::kBootsWriteFlag is not found
         // The head piece worn and not yet shown (addr::kShowHeadArmor, #91),
         // and the hair to put back after a head piece was taken off.
         bool head_show = false;

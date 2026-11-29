@@ -861,22 +861,25 @@ void NativeTags(void* ctx) {
 
 void RunCalls(void* ctx) {
     BridgeGuest guest;
-    CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx](const CoopPuppet::Call& c) {
+    CoopCallers::RunFrame(guest, SteadyMs(), CoopSvc::kCallsPerFrame, [ctx, &guest](const CoopPuppet::Call& c) {
         if (Refused(c)) {
             return std::optional<std::uint64_t>(0);  // as the game refusing it: asked again later
         }
-        HosCoopCall k{};
-        k.function = c.function;
-        std::memcpy(k.x, c.x.data(), sizeof k.x);
-        std::memcpy(k.stack, c.stack.data(), sizeof k.stack);
-        k.s0 = c.s0;
-        std::uint64_t x0 = 0;
-        const OwnCall own(c.copy_game);  // (what the game asks inside it is our own asking: World())
-        if (!g_api->call(ctx, &k, &x0)) {
-            LOG_WARNING(Core, "coop: no game function at {:#x}", c.function);
-            return std::optional<std::uint64_t>();
-        }
-        return std::optional<std::uint64_t>(x0);
+        // (looks G3: a co-op boots equip's Call::hold_one byte reads 1 around this game call only, CoopCallers::HoldOne)
+        return CoopCallers::Invoke(guest, c, [ctx](const CoopPuppet::Call& call) {
+            HosCoopCall k{};
+            k.function = call.function;
+            std::memcpy(k.x, call.x.data(), sizeof k.x);
+            std::memcpy(k.stack, call.stack.data(), sizeof k.stack);
+            k.s0 = call.s0;
+            std::uint64_t x0 = 0;
+            const OwnCall own(call.copy_game);  // (what the game asks inside it is our own asking: World())
+            if (!g_api->call(ctx, &k, &x0)) {
+                LOG_WARNING(Core, "coop: no game function at {:#x}", call.function);
+                return std::optional<std::uint64_t>();
+            }
+            return std::optional<std::uint64_t>(x0);
+        });
     });
 }
 

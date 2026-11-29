@@ -255,7 +255,12 @@ bool Call(Core::System& system, std::uint32_t imm, std::array<std::uint64_t, 8>&
             .count());
     const std::uint64_t buffer = args[0];
     // The puppet director, then the others by order (coop_callers.h).
-    const auto call = CoopCallers::Next(guest, args[2] != 0, args[1], now_ms);
+    auto call = CoopCallers::Next(guest, args[2] != 0, args[1], now_ms);
+    // Looks G3: a call with Call::hold_one needs its byte held around the game call itself (CoopCallers::HoldOne),
+    // which this cave makes after we return: it is answered as the game refusing it (x0 0), never made here.
+    while (call && call->hold_one != 0) {
+        call = CoopCallers::Next(guest, true, 0, now_ms);
+    }
     if (!call) {
         args[0] = 0;
         return true;
