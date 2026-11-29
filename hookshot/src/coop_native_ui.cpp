@@ -416,6 +416,11 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, co
 }
 
 void ChatFeed::Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
+    // (lines still waiting that the replay does not bring back: counted as missed, review-c123-25 nit 2; the replay
+    // is the history's newest lines, so the waiting ones past its count are the older unshown ones)
+    std::size_t unshown = 0;
+    for (const Shown& w : waiting_) unshown += w.first ? 1 : 0;
+    if (unshown > lines.size()) dropped_ += static_cast<int>(unshown - lines.size());
     waiting_.clear();
     busy_until_ = 0;
     for (const auto& line : lines) Queue(line, now_ms);

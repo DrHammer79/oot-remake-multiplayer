@@ -932,7 +932,8 @@ SessionView ViewNow(View view) {
     v.players = seen.connected ? static_cast<int>(seen.players.size()) : 0;
     v.s.listed = v.players;
     v.s.page = g_players_page.load();
-    if (view == View::kPlayers && v.s.in_one) {   // (the session's chat to look back at, row 282: as the banner words it)
+    if ((view == View::kPlayers || view == View::kChat) && v.s.in_one) {   // (the session's chat to look back at, row 282;
+                                                                          // the Chat view's too, row 340)
         v.s.chat_page = g_chat_page.load();
         for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) {   // ("12:03 Saria: hi", chat-box-340)
             v.chat.push_back(CoopChatHistory::Stamped(l.age_ms, l.notice ? CoopI18n::Tr(l.text) : l.text));
@@ -3050,7 +3051,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_page.SetMinusRawBack(raw_back);
     if (mods_read) g_mods_reading.Fill(mods_sent, std::move(mods_pickable), mods_selected);
     g_page.SetMinusPageable(!mods && ((view == View::kLan && CellPages(BrowseListed(v.s)) > 1) ||
-                                      (view == View::kPlayers && lines[0].paged) ||   // (row 282: the chat list's pages)
+                                      ((view == View::kPlayers || view == View::kChat) && lines[0].paged) ||   // (row 282)
                                        ((view == View::kMain || view == View::kSession) && v.tally_ok)));
     for (int i = 0; i < kLinePanes; ++i) g_minus_lines[static_cast<std::size_t>(i)] = lines[static_cast<std::size_t>(i)];
     // (the cursor's part of what was read: the frames and the alphas from it at each update, ApplyMinusPage)
@@ -3591,7 +3592,9 @@ void SetView(View v) {
     if (const int was = g_view.exchange(static_cast<int>(v)); was != static_cast<int>(v)) {
         g_live_poke = true;       // (its rows and list at the next update: the list's place too)
         // (the Players view opens its chat on the newest page; back from a player's view it stays where it was)
-        if (v == View::kPlayers && was != static_cast<int>(View::kPlayer) && was != static_cast<int>(View::kPlayerHost)) {
+        // (and the Chat view on the newest page, where a quick message just said shows; back from it, the newest too)
+        if ((v == View::kPlayers && was != static_cast<int>(View::kPlayer) && was != static_cast<int>(View::kPlayerHost)) ||
+            v == View::kChat) {
             g_chat_page = CoopChatHistory::kNewest;
         }
         g_view_ms = NowMs();
@@ -3780,14 +3783,23 @@ void Act(int row, int line = -1, bool clicked = false, RowAction forced = RowAct
         break;
     case RowAction::kViewPlayer: {
         const CoopLobby::Seen seen = CoopLobby::Now();
-        const int i = PlayerIndex(static_cast<int>(seen.players.size()), v.s.page, row);
+        const int i = PlayerIndex(static_cast<int>(seen.players.size()), v.s.page, row, PlayerSlots(v.s));
         if (seen.connected && i >= 0 && i < static_cast<int>(seen.players.size())) {
             g_player = seen.players[static_cast<std::size_t>(i)].number;
             SetView(View::kPlayer);
         }
         break;
     }
-    case RowAction::kMorePlayers: g_players_page = (v.s.page + 1) % PlayerPages(v.s.listed); break;
+    case RowAction::kMorePlayers: g_players_page = (v.s.page + 1) % PlayerPages(v.s.listed, PlayerSlots(v.s)); break;
+    case RowAction::kViewChat: SetView(View::kChat); break;   // (row 340)
+    case RowAction::kQuickChat:
+        if (const char* said = QuickChat(row)) {   // (said in the player's language, as typed with T: one path)
+            const bool sent = CoopHook::SendChat(CoopI18n::Tr(said));
+            LOG_INFO(Core, "coop: multiplayer tab: quick chat {}{}", said, sent ? "" : " (not sent)");
+            g_chat_page = CoopChatHistory::kNewest;   // (the list shows it)
+            g_live_poke = true;
+        }
+        break;
     case RowAction::kChatPage:   // (the chat list's heading: older lines, round)
         g_chat_page = CoopChatHistory::Step(v.s.chat_page, ChatPages(v), -1);
         g_live_poke = true;
@@ -5294,8 +5306,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     g_live_poke = true;
                 }
             }
-            if (minus_page_step != 0 && view == View::kPlayers) {   // (ZL / ZR: the chat list's older / newer page)
-                const SessionView players = ViewNow(View::kPlayers);
+            if (minus_page_step != 0 && (view == View::kPlayers || view == View::kChat)) {   // (ZL / ZR: the chat list's
+                const SessionView players = ViewNow(view);                                     // older / newer page)
                 if (const int pages = ChatPages(players); pages > 1) {
                     g_chat_page = CoopChatHistory::Step(players.s.chat_page, pages, minus_page_step);
                     g_live_poke = true;
