@@ -1904,7 +1904,28 @@ std::string Rando::CurrentTables() const {
     return TablesStamp(loader_.Root(), OtherSizeTables(loader_.Root(), loader_.Rows()));
 }
 
-void Rando::Switch(const Plan& plan) {
+void Rando::Switch(const Plan& plan_in) {
+    Plan plan = plan_in;
+    // Row 359: a seed this run built, switched off again before any restart (a preset tried and taken back, the
+    // host's included): never played, so it is removed, not left as an Off row (nor remembered for later).
+    std::vector<std::string> drop;
+    {
+        const std::vector<CoopMods::Row> rows = loader_.Rows();
+        const std::lock_guard lock(mutex_);
+        for (const std::string& name : plan.off) {
+            const CoopMods::Row* row = RowOf(rows, name);
+            const auto built = std::find_if(built_now_.begin(), built_now_.end(),
+                                            [&](const std::string& b) { return CoopMods::NameSame(b, name); });
+            if (built != built_now_.end() && row != nullptr && !row->on_now) {
+                drop.push_back(name);
+                built_now_.erase(built);
+            }
+        }
+    }
+    const auto dropped = [&](const std::string& n) {
+        return std::any_of(drop.begin(), drop.end(), [&](const std::string& d) { return CoopMods::NameSame(d, n); });
+    };
+    plan.remember.erase(std::remove_if(plan.remember.begin(), plan.remember.end(), dropped), plan.remember.end());
     const fs::path host_off = loader_.Root() / kFolder / kHostOffFile;
     if (!plan.remember.empty()) {
         std::string text = ReadFileText(host_off);
@@ -1931,6 +1952,39 @@ void Rando::Switch(const Plan& plan) {
     for (const std::string& name : plan.on) {
         loader_.SetOn(name, true);
         loader_.Move(name, -100000);  // first row: its size table wins
+    }
+    if (!drop.empty()) {
+        for (const std::string& name : drop) {
+            std::error_code ec;
+            fs::remove_all(loader_.Root() / CoopMods::FromUtf8(name), ec);
+            if (hooks_.log) {
+                hooks_.log("randomizer: " + name + " was built in this run and is switched off again: removed" +
+                           (ec ? " (failed: " + ec.message() + ")" : std::string()));
+            }
+        }
+        loader_.Refresh();
+    }
+    // Row 359: switched back to the seed this run plays (it was indexed at the start): nothing to restart for. The
+    // "is ready" note and restart line of the seed taken back are not true any more.
+    bool back_as_started = false;
+    if (!plan.on.empty()) {
+        const std::vector<CoopMods::Row> rows = loader_.Rows();
+        back_as_started = std::all_of(plan.on.begin(), plan.on.end(), [&](const std::string& name) {
+            const CoopMods::Row* row = RowOf(rows, name);
+            return row != nullptr && row->on_now;
+        });
+        if (back_as_started) {
+            loader_.NoteChanged(kFolder, "");
+            bool due = false;
+            {
+                const std::lock_guard lock(mutex_);
+                restart_.clear();
+                due = on_said_ != on_now_;
+            }
+            RestartForHost(due);
+            Say(plan.why + ": the game plays it already");
+            return;
+        }
     }
     if (!plan.on.empty() || !plan.off.empty()) {
         Say(plan.why + ": start the game again to play it");
@@ -2289,6 +2343,10 @@ void Rando::Build(const Plan& plan, const Want& want) {
         tell_.clear();  // built after all: a line not sent yet is not true any more
     }
     if (!refresh) {
+        {
+            const std::lock_guard lock(mutex_);
+            built_now_.push_back(plan.folder);   // (row 359: removed again when switched off in this run)
+        }
         loader_.NoteChanged(kFolder,
                             "Randomizer seed " + SeedWord(want.seed) + " is ready: start the game again to play it.");
         SayRestart(ReadyLine(want.seed));

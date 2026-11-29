@@ -655,6 +655,74 @@ TEST_CASE("rando: a guest of a host without the randomizer plays without it") {
     CHECK(On(loader, "randomizer-MINE1"));
 }
 
+// Row 359 (rc11 hand shots): a preset tried and taken back in a run that plays the default seed left the tried seed's
+// folder as an Off row and "Randomizer seed ... is ready" as a restart reason, on the host and on the guest.
+TEST_CASE("rando: row 359 - a preset taken back leaves no seed row and no restart, alone and as a guest") {
+    for (const bool guest : {false, true}) {
+        CAPTURE(guest);
+        World w;
+        std::string seed;
+        {   // Run 1: switched on, the default seed built.
+            CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+            loader.Start();
+            Rando rando(loader, w.Hooks());
+            rando.Start();
+            w.Settings(loader);
+            REQUIRE(loader.Set(kFolder, "on", "1"));
+            rando.Wait();
+            seed = loader.Value(kId, "seed");
+        }
+        const std::string folder = FolderFor(seed, "default");
+        REQUIRE(fs::exists(w.mods / folder));
+        {   // Run 2: the game started with it (Hookshot indexed it).
+            char line[400];
+            hos_coop_mods_applied_head(line, sizeof line, 2);
+            std::string text = line;
+            hos_coop_mods_applied_row(line, sizeof line, folder.c_str(), 1);
+            text += line;
+            Put(w.mods / HOS_COOP_MODS_APPLIED_FILE, text);
+        }
+        CoopMods::Loader loader(w.mods, {nullptr, 2, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        rando.TakeLines();
+        CHECK_FALSE(loader.RestartNeeded().needed);
+        const std::size_t runs = w.runs.size();
+        const auto set_preset = [&](const std::string& p) {
+            if (guest) {
+                loader.SetHostValues(std::vector<CoopMods::SharedValue>{
+                    {kId, "on", "1"}, {kId, "seed", seed}, {kId, "preset", p}});
+                rando.Recheck();
+            } else {
+                REQUIRE(loader.Set(kFolder, "preset", p));
+            }
+            rando.Wait();
+        };
+        set_preset("keysanity");
+        const std::string tried = FolderFor(seed, "keysanity");
+        CHECK(w.runs.size() == runs + 2);  // built (a real confirm still builds)
+        CHECK(On(loader, tried));
+        CHECK(loader.RestartNeeded().needed);
+        set_preset("default");
+        CHECK(w.runs.size() == runs + 2);  // nothing built again
+        CHECK(On(loader, folder));
+        CHECK_FALSE(fs::exists(w.mods / tried));  // never played: removed, no Off row left
+        bool row = false;
+        for (const auto& r : loader.Rows()) row = row || r.name == tried;
+        CHECK_FALSE(row);
+        const auto why = loader.RestartNeeded().why;
+        for (const std::string& l : why) CHECK(l.find("is ready") == std::string::npos);
+        CHECK_FALSE(loader.RestartNeeded().needed);
+        // (the restart line is not said again)
+        rando.TakeLines();
+        rando.Recheck();
+        rando.Wait();
+        for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+    }
+}
+
 TEST_CASE("rando: a guest restarted on the host's seed is not told to restart again") {
     World w;
     {   // Run 1: joins a host with the randomizer on; the seed is built and the guest is told to restart.
