@@ -435,6 +435,11 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         pending_ = Pending::none;  // not made: asked again this frame
     }
     first_slot_ = slots_.empty() ? 0 : (first_slot_ + 1) % slots_.size();
+    if (const std::uint32_t reset = native_reset_.exchange(0, std::memory_order_relaxed); reset != 0) {
+        for (std::size_t n = 0; n < native_timeouts_.size() && n < 32; ++n) {
+            if ((reset & (1u << n)) != 0) native_timeouts_[n] = 0;   // a new session (ResetNativeTimeouts)
+        }
+    }
     if (pending_ == Pending::dress && ++dress_not_made_ >= kDressNotMade && character_apply_state_ == 1) {
         character_apply_state_ = 2;
         Say("characters: the Character Select mod's colour routine at main+" + Hex(character_apply_) +
@@ -447,8 +452,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.phase = Phase::no_block;
         } else if (pending_ == Pending::create) {
             slot.phase = Phase::idle;
-        } else if (pending_ == Pending::take || pending_ == Pending::drop) {
-            // Still creating with the flag set: asked again.
+        } else if (pending_ == Pending::take || pending_ == Pending::drop || pending_ == Pending::late_take ||
+                   pending_ == Pending::late_drop) {
+            // Still creating with the flag set, or a late create still in its handle slot: asked again.
         } else if (pending_ == Pending::stray) {
             // Its next delete is due in kStrayDeleteMs anyway.
         } else {
@@ -610,7 +616,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 slot.shown = Show::show;  // a new actor stands where it was made
                 if (slot.native && RemoteNative(slot)) native_timeouts_[slot.number] = 0;  // (in a row only)
                 slot.model_checked = !IsTunicActor(slot.actor_name);
-            } else if (now_ms - slot.since_ms > kCreateTimeoutMs) {
+            } else if (now_ms - slot.since_ms > kCreateTimeoutMs &&
+                       (!stall_guard_ || frames_ - slot.since_frame >= kCreateTimeoutFrames)) {
                 Say("P" + std::to_string(slot.number) + " " + slot.actor_name +
                     " not spawned after " + std::to_string(kCreateTimeoutMs) + " ms (actor " +
                     Hex(slot.actor) + ", state " + (have_state ? std::to_string(state) : "-") +
@@ -638,9 +645,21 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 // second puppet of this player beside the next one. Deleted.
                 if (slot.taken != 0) {
                     Abandon(slot, guest, now_ms, "its create timed out");
-                } else if (slot.request != 0) {
-                    Say("P" + std::to_string(slot.number) + ": request " + Hex(slot.request) +
-                        " timed out before it gave an actor (not taken: left to the game)");
+                } else if (slot.handle != 0) {
+                    // Not taken: the game may still make it. Watched (LateStep): kept or deleted when it lands.
+                    if (slot.late.size() + 1 >= block::kHandleCount) {
+                        Say("P" + std::to_string(slot.number) + ": late request in handle slot " +
+                            Hex(slot.late.front().handle) + " no longer watched (" +
+                            std::to_string(block::kHandleCount) + " handle slots)");
+                        slot.late.erase(slot.late.begin());
+                    }
+                    slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+                    Say("P" + std::to_string(slot.number) + ": request " + Hex(slot.request) + " in handle slot " +
+                        Hex(slot.handle) + " timed out before it gave an actor (" +
+                        std::to_string(frames_ - slot.since_frame) +
+                        " game frames): watched, kept or deleted if it still lands");
+                    slot.handle = 0;
+                    slot.request = 0;
                 }
                 slot.phase = Phase::idle;
                 slot.retry_ms = now_ms + 5000;
@@ -986,6 +1005,23 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
     case Pending::remove:
         Say(who + ": delete requested (returned " + Hex(result & 0xff) + ")");
         break;
+    case Pending::late_take:
+    case Pending::late_drop:
+        if (late_index_ < slot.late.size()) {
+            const Slot::Late l = slot.late[late_index_];
+            slot.late.erase(slot.late.begin() + static_cast<std::ptrdiff_t>(late_index_));
+            WriteValue(guest, l.handle, std::uint64_t{0});  // as the game does
+            if (pending_ == Pending::late_drop) {
+                Say(who + ": late request " + Hex(l.request) + " dropped (state 4)");
+            } else if (result == 0) {
+                Say(who + ": late request " + Hex(l.request) + " gave no actor");
+            } else {
+                Say(who + ": late request " + Hex(l.request) + " (" + l.name + ") landed " +
+                    std::to_string(now_ms - l.since_ms) + " ms after its timeout: actor " + Hex(result));
+                LateTaken(slot, guest, l, result, now_ms);
+            }
+        }
+        break;
     case Pending::stray:
         for (const auto& s : slot.strays) {
             if (s.actor == stray_actor_ && (s.deletes == 1 || s.deletes % 30 == 0)) {
@@ -1181,6 +1217,9 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         if (auto c = DeleteStray(slot, guest, now_ms)) {
             return c;  // before anything else: never two of one player
         }
+        if (auto c = LateStep(slot, guest)) {
+            return c;  // a late create landed: taken (then kept or deleted) or dropped
+        }
     }
     switch (slot.phase) {
     case Phase::no_block:
@@ -1211,6 +1250,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             auto c = Create(slot, *t, guest);
             if (c) {
                 slot.since_ms = now_ms;
+                slot.since_frame = frames_;
                 slot.wait_said = false;
             }
             return c;
@@ -1455,6 +1495,14 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     WriteValue(guest, b + block::kName + 8, std::uint64_t{block::kNameCapacity});
 
     // A fresh handle slot each time, in case the manager still holds the last one.
+    // Never a handle slot a late create still holds (Slot::Late).
+    for (std::uint64_t i = 0; i < block::kHandleCount; ++i) {
+        const std::uint64_t h = b + block::kHandles + 8 * slot.handle_index;
+        if (std::none_of(slot.late.begin(), slot.late.end(), [&](const Slot::Late& l) { return l.handle == h; })) {
+            break;
+        }
+        slot.handle_index = (slot.handle_index + 1) % block::kHandleCount;
+    }
     slot.handle = b + block::kHandles + 8 * slot.handle_index;
     slot.handle_index = (slot.handle_index + 1) % block::kHandleCount;
     WriteValue(guest, slot.handle, std::uint64_t{0});
@@ -2967,6 +3015,88 @@ void Director::Pose(Slot& slot, Guest& guest, const Vec3& position, const Mat3* 
 // The slot's taken actor becomes a stray: no longer the puppet, deleted until gone.
 // Only while it is still that actor (Resolve: the vtable it was taken with) and not
 // being deleted already (state 7-11): a freed or reused address is only let go.
+std::optional<Call> Director::LateStep(Slot& slot, Guest& guest) {
+    for (std::size_t i = 0; i < slot.late.size(); ++i) {
+        Slot::Late& l = slot.late[i];
+        if (input_.scene.empty()) {
+            continue;  // no scene read this frame (a load or a teleport): wait and see
+        }
+        if (input_.scene != l.scene) {
+            // A load or another scene: the game's load ends its requests and actors (as a puppet's); a freed
+            // request's memory is never read as one again.
+            WriteValue(guest, l.handle, std::uint64_t{0});
+            Say("P" + std::to_string(slot.number) + ": late request " + Hex(l.request) + " (" + l.name +
+                ") forgotten: the scene changed");
+            slot.late.erase(slot.late.begin() + static_cast<std::ptrdiff_t>(i));
+            return std::nullopt;
+        }
+        std::uint64_t request = 0;
+        if (!ReadValue(guest, l.handle, request) || request == 0) {
+            continue;  // nothing queued (yet): watched on
+        }
+        l.request = request;
+        std::uint32_t word = 0;
+        if (!ReadValue(guest, request, word)) continue;
+        const std::uint32_t state = word & 0xffff;
+        if (state == 5 || state == 6) {
+            WriteValue(guest, l.handle, std::uint64_t{0});
+            Say("P" + std::to_string(slot.number) + ": late request " + Hex(request) + " failed (state " +
+                std::to_string(state) + "): forgotten");
+            slot.late.erase(slot.late.begin() + static_cast<std::ptrdiff_t>(i));
+            return std::nullopt;
+        }
+        if (state != addr::kRequestReady && state != addr::kRequestDrop) continue;
+        Call c;
+        c.x[0] = request;
+        if (state == addr::kRequestReady) {
+            c.function = input_.main_base + addr::kTakeCreated;
+            c.x[1] = 1;
+            pending_ = Pending::late_take;
+        } else {
+            c.function = input_.main_base + addr::kDropCreate;
+            pending_ = Pending::late_drop;
+        }
+        late_index_ = i;
+        return c;
+    }
+    return std::nullopt;
+}
+
+// A late create's actor (Slot::Late) is this slot's copy when the slot has none taken and it is still the actor wanted
+// here; the slot's own newer create, if any, is then the late one (deleted if it lands). Else it is a stray.
+void Director::LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::uint64_t actor,
+                         std::uint64_t now_ms) {
+    std::uint64_t vtable = 0;
+    if (!ReadValue(guest, actor, vtable)) return;
+    const Target* t = Wanted(slot.number);
+    const bool free = slot.taken == 0 && (slot.phase == Phase::idle || slot.phase == Phase::creating);
+    if (free && t != nullptr && t->actor == late.name && input_.scene == late.scene) {
+        if (slot.phase == Phase::creating && slot.handle != 0) {
+            slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+            Say("P" + std::to_string(slot.number) + ": its newer request in handle slot " + Hex(slot.handle) +
+                " is the late one now (deleted if it lands)");
+        }
+        slot.handle = 0;
+        slot.request = 0;
+        slot.take = slot.drop = false;
+        slot.taken = actor;
+        slot.vtable = vtable;
+        slot.actor_name = late.name;
+        slot.scene = late.scene;
+        slot.phase = Phase::creating;  // the next frame sees it present: live
+        slot.since_ms = now_ms;
+        slot.since_frame = frames_;
+        Say("P" + std::to_string(slot.number) + ": late actor " + Hex(actor) + " kept as its copy");
+        return;
+    }
+    for (const auto& s : slot.strays) {
+        if (s.actor == actor) return;
+    }
+    slot.strays.push_back({actor, vtable, late.name, now_ms, 0});
+    Say("P" + std::to_string(slot.number) + ": late actor " + Hex(actor) + " (" + late.name +
+        ") is a stray (not the copy wanted here now): deleted with the game's call until it is gone");
+}
+
 void Director::Abandon(Slot& slot, Guest& guest, std::uint64_t now_ms, const char* why) {
     const std::uint64_t actor = slot.taken;
     if (actor == 0 || slot.vtable == 0) {
@@ -4029,6 +4159,13 @@ void OnEvent(const coop::net::Event& event) {
         return;
     }
     using coop::net::EventKind;
+    if (g_director && (event.kind == EventKind::disconnected || event.kind == EventKind::welcomed ||
+                       event.kind == EventKind::reconnected)) {
+        g_director->ResetNativeTimeouts(~0u);   // a new session: every player's count from 0
+    } else if (g_director && (event.kind == EventKind::player_joined || event.kind == EventKind::player_left) &&
+               event.player < 32) {
+        g_director->ResetNativeTimeouts(1u << event.player);   // that player's session starts again
+    }
     if (event.kind == EventKind::disconnected) {
         std::lock_guard lock(g_anim_mutex);
         g_anims = {};
