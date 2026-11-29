@@ -136,7 +136,7 @@ TEST_CASE("forms gate: a kind with no counter (a boss, a typo) is never unlocked
     CHECK_FALSE(b.Read({"Enemy_Stalchild"}, nullptr));  // no reader: nothing
 }
 
-TEST_CASE("forms gate: another game's kill for us adds 1 to our counter the game's own way") {
+TEST_CASE("forms gate: another game's kill for us sets our counter 0 -> 1 once, the game's own way") {
     Save save;
     const std::uint32_t stal = Hash("Enemy_Stalchild");
     save.ints = {{stal, 0}};
@@ -149,9 +149,21 @@ TEST_CASE("forms gate: another game's kill for us adds 1 to our counter the game
     CHECK(c.Apply(save.Reader(), save.Writer()).empty());
     CHECK(c.Waiting() == 2);
     save.full = false;
-    CHECK(c.Apply(save.Reader(), save.Writer()).size() == 2);
-    CHECK(save.ints[stal] == 2);  // (the second on the first, not both on the old value)
+    CHECK(c.Apply(save.Reader(), save.Writer()).size() == 1);  // two credits of one counter at 0: one write of 1
+    CHECK(save.ints[stal] == 1);
     CHECK(c.Waiting() == 0);
+    SUBCASE("already counted (a copy's own death here, or an earlier credit): no write") {
+        save.ints[stal] = 3;
+        CHECK(c.Add(stal));
+        CHECK(c.Apply(save.Reader(), save.Writer()).empty());
+        CHECK(save.ints[stal] == 3);
+        CHECK(c.Waiting() == 0);
+    }
+    SUBCASE("the save left: waiting credits are dropped") {
+        CHECK(c.Add(stal));
+        c.Clear();
+        CHECK(c.Waiting() == 0);
+    }
     SUBCASE("no save (no read): it waits") {
         CHECK(c.Add(stal));
         CHECK(c.Apply([](std::uint32_t) { return std::optional<std::int32_t>{}; }, save.Writer()).empty());
@@ -194,8 +206,17 @@ TEST_CASE("forms gate: Frame reads every kReadMs, nothing with forms off or no s
     // A credit is written in the next frame and read back at once.
     CHECK(Credit(stal));
     CHECK_FALSE(Credit(12345u));
-    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000 + kReadMs + 1).size() == 1);
-    CHECK(save.ints[stal] == 2);
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000 + kReadMs + 1).empty());  // counted already: no write
+    CHECK(save.ints[stal] == 1);
+    // A credit waiting when the save leaves is not written into the next save.
+    save.ints[stal] = 0;
+    CHECK(Credit(stal));
+    CHECK(Frame(true, false, kinds, read, save.Writer(), 2000).size() == 2);  // (locked + dropped)
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 2001).empty());
+    CHECK(save.ints[stal] == 0);
+    CHECK(Credit(stal));  // in play: 0 -> 1
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 2002).size() == 2);  // (credited + unlocked)
+    CHECK(save.ints[stal] == 1);
     // Forms off again: nothing unlocked.
     CHECK(Frame(false, true, kinds, read, save.Writer(), 5000).size() == 1);
     CHECK_FALSE(Unlocked("Enemy_Stalchild"));

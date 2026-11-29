@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <mutex>
+#include <string>
 #include <utility>
 
 namespace CoopEnemyFormsUnlock {
@@ -128,19 +129,25 @@ bool Credits::Add(std::uint32_t hash) {
 std::vector<std::uint32_t> Credits::Apply(const ReadInt& read, const WriteInt& write) {
     std::vector<std::uint32_t> done;
     std::deque<std::uint32_t> keep;
-    std::map<std::uint32_t, std::int32_t> written;  // (two credits of one counter in one call: the second on the first)
+    std::map<std::uint32_t, bool> written;  // (two credits of one counter in one call: one write)
     for (const auto hash : waiting_) {
-        std::optional<std::int32_t> n;
-        if (const auto it = written.find(hash); it != written.end()) {
-            n = it->second;
-        } else if (read) {
-            n = read(hash);
+        if (written.count(hash) != 0) {
+            continue;
         }
-        if (!n || !write || !write(hash, *n + 1)) {
+        const auto n = read ? read(hash) : std::nullopt;
+        if (!n) {
             keep.push_back(hash);
             continue;
         }
-        written[hash] = *n + 1;
+        if (*n > 0) {
+            written[hash] = false;  // already counted (the game's own death here, or an earlier credit): no write
+            continue;
+        }
+        if (!write || !write(hash, 1)) {
+            keep.push_back(hash);
+            continue;
+        }
+        written[hash] = true;
         done.push_back(hash);
     }
     waiting_ = std::move(keep);
@@ -156,6 +163,11 @@ std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<s
         if (s.book.Clear()) {
             lines.push_back("no save in play: no kind unlocked");
         }
+        if (s.credits.Waiting() != 0) {
+            lines.push_back("no save in play: " + std::to_string(s.credits.Waiting()) +
+                            " waiting kill credit(s) dropped (they were for the save that left)");
+            s.credits.Clear();
+        }
         s.next_read_ms = 0;
         return lines;
     }
@@ -167,7 +179,7 @@ std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<s
                 break;
             }
         }
-        lines.push_back("another game's kill credited to us: DefeatedEnemyNum." + std::string(name) + " +1");
+        lines.push_back("another game's kill credited to us: DefeatedEnemyNum." + std::string(name) + " 0 -> 1");
         s.next_read_ms = 0;  // (read it back at once)
     }
     if (now_ms < s.next_read_ms) {
