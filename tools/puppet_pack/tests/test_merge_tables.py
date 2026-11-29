@@ -1883,6 +1883,39 @@ class MergeMembersTest(unittest.TestCase):
         self.merge()
         self.assertEqual(read(os.path.join(self.mod, "romfs", *MALS.split("/"))), self.mod_raw)
 
+    def test_the_layout_category_the_mod_wins_gets_co_ops_chat_window(self):
+        # Row 356 (rc8): the pack's CoopTalk_00 (coop_talk.py) under Common was lost to Character Select's category
+        # table (his four layouts): 'chat window: none (no CoopTalk_00 in the pack)', chat on the banner.
+        cat = mt.CATEGORY_FILE
+        screens = "RSDB/UIScreen.Product.111.rstbl.byml.zs"
+
+        def table(d):
+            return zstandard.ZstdCompressor(write_content_size=True).compress(byml.dumps(d))
+        game = {"Common": ["ActionGuide_00", "MessageDialog_00", "SimpleInfo_00"], "Title": ["Title_00"]}
+        self.put(os.path.join(self.romfs, *cat.split("/")), table(game))
+        self.put(os.path.join(self.pack, "romfs", *cat.split("/")), table(
+            {"Common": ["ActionGuide_00", "CoopTalk_00", "MessageDialog_00", "SimpleInfo_00"], "Title": ["Title_00"]}))
+        his = {"Common": ["ActionGuide_00", "CharacterMenu_00", "MessageDialog_00", "SimpleInfo_00"],
+               "Title": ["Title_00"]}
+        his_raw = table(his)
+        self.put(os.path.join(self.mod, "romfs", *cat.split("/")), his_raw)
+        self.put(os.path.join(self.pack, "romfs", *screens.split("/")), table([{"Name": "CoopTalk_00"}]))
+        self.put(os.path.join(self.mod, "romfs", *screens.split("/")), table([{"Name": "CharacterMenu_00"}]))
+        self.put(os.path.join(self.pack, "coop_puppet.json"),
+                 b'{"pause_menu": ["%s", "%s", "%s"]}' % (MALS.encode(), screens.encode(), cat.encode()))
+        failed, _ = self.merge()
+        self.assertEqual(failed, 0)   # (UIScreen is merge_rows' by row, not taken here as an archive)
+        raw = read(os.path.join(self.mod, "romfs", *cat.split("/")))
+        got = byml.loads(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+        self.assertEqual(got["Common"], ["ActionGuide_00", "CharacterMenu_00", "CoopTalk_00", "MessageDialog_00",
+                                         "SimpleInfo_00"])   # his kept, ours added in name order
+        self.assertEqual(got["Title"], ["Title_00"])
+        self.assertIn("Common/CoopTalk_00", next(l for l in self.lines if cat in l))
+        self.merge()                                         # the next start: nothing new
+        self.assertIn("already", next(l for l in self.lines if cat in l))
+        mt.undo(self.mods, say=self.lines.append)            # --undo: his own table back
+        self.assertEqual(read(os.path.join(self.mod, "romfs", *cat.split("/"))), his_raw)
+
     def test_the_pack_that_wins_gets_the_mods_members(self):
         os.rename(self.mod, os.path.join(self.mods, "a-menu-mod"))
         with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
