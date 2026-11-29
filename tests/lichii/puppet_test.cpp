@@ -4192,6 +4192,7 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     g.guest.Set(kPhysics + 0x20, kCct + 0x280);         // inner
     g.guest.Set(kCct + 0x280 + 0x10, kCct + 0x300);     // holder
     g.guest.Set(kCct + 0x300 + 8, kCct);                // the cct
+    g.guest.Set(kActor + 0x4AC, std::uint32_t{0x00810001u});   // row 353: drawn (model-visible + shown bits)
     g.guest.Set(kCct, kCctVtable);
     g.guest.Set(kCctVtable + 0x1f0, kGravityFn);
     std::vector<float> gravity;   // every scale given, in order
@@ -4219,6 +4220,9 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     float y = 0;
     REQUIRE(g.guest.Read(kActor + addr::kActorPosition + 4, &y, 4));
     CHECK(y > Director::kNativeParkLift - 1.0f);   // row 353: parked ABOVE their place (under it: a void-out)
+    std::uint32_t flags = 0;   // row 353: parked: not drawn (ExecuteModelSetVisible's bit and the shown bit off)
+    REQUIRE(g.guest.Read(kActor + 0x4AC, &flags, 4));
+    CHECK(flags == 0x00000001u);
     d.SetNativeDressed(1, kActor2);          // (another actor's word: not this real Player's)
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK(player().parked);
@@ -4235,6 +4239,12 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK_FALSE(player().parked);
     CHECK((gravity == std::vector<float>{0.0f, 0.0f, 1.0f}));   // shown: the game's own 1.0 back
+    std::uint32_t shown_flags = 0;   // row 353: drawn again, only the bits we turned off back (0x1 the game's own)
+    REQUIRE(g.guest.Read(kActor + 0x4AC, &shown_flags, 4));
+    CHECK(shown_flags == 0x00810001u);
+    CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) {
+        return l.find("P1 parked real Player not drawn (visible bits 0x810000 off") != std::string::npos;
+    }));
     CHECK(d.LiveMask() == (1u << 1));   // rc4 tour: the shown real Player is their shown copy (the fairy, the tag)
     CHECK(std::any_of(log.begin(), log.end(),
                       [](const std::string& l) { return l.find("P1 real Player shown") != std::string::npos; }));

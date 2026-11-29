@@ -29,6 +29,7 @@
 #include "coop/host/as_vars.hpp"
 #include "coop/protocol/messages.hpp"
 #include "coop_as_vars.h"
+#include "coop_char_colours.h"  // row 353: GearPiece (a parked real Player's hidden gear)
 #include "coop_native_player.h"
 #include "coop_ocarina.h"
 #include "coop_follow.h"
@@ -760,6 +761,9 @@ private:
         static constexpr float kGravityUnknown = -1.0f;  // (no scale wanted is negative: given again)
         bool native_no_cct = false;
         bool native_drift_said = false;     // a parked real Player found off its spot (said once a park)
+        std::uint32_t native_hid_bits = 0;  // row 353: the visible bits WE cleared on the parked real Player
+        std::vector<CoopCharColours::GearPiece> native_hid_gear;  // row 353: its gear pieces WE hid
+        bool native_hid_said = false;       // (said once a park)
         CoopNativePlayer::Probe probe;      // what the game does with it, for the log
         std::uint64_t frame_set_in = 0;     // the cave frame of the last frame set
         std::string play_name;              // the play being made
@@ -855,6 +859,14 @@ private:
     bool NativeReady(std::uint8_t number) const;
     // Row 11 animations: whether a remote real Player is shown for `t` (else parked out of sight, no input).
     bool NativeShown(const Target& t) const;
+    // Row 353: a parked real Player is not drawn (500 m up it was a speck in the sky and its shadow on open
+    // ground), by the game's own visibility switch, as our Link under an enemy form (coop_enemy_forms.h BodyHide):
+    // ExecuteModelSetVisible (main+0x2737e50) sets/clears bit 0x800000 of actor+0x4ac, with the shown bit 0x10000
+    // (coop_char_colours.h), and its gear pieces by HideGear. Each parked frame (the game may show it again);
+    // NativeUnhide sets back only the bits and pieces WE turned off (one the game had off stays so).
+    static constexpr std::uint32_t kNativeHideBits = 0x800000u | 0x10000u;
+    void NativeHide(Slot& slot, Guest& guest);
+    void NativeUnhide(Slot& slot, Guest& guest);
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var
