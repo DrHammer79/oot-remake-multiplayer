@@ -28,7 +28,7 @@ namespace proto = coop::protocol;
 using CoopNativeInput::View;
 
 struct Glue {
-    std::atomic<bool> wraps{false};
+    CoopPlayerInput::WrapsVerdict wraps;  // from Hookshot's world hello (SetWrapsPresent)
     std::atomic<bool> failed{false};   // this session
     CoopPlayerInput::Wraps input;
     std::mutex mutex;                  // the senders and receivers, and the view below
@@ -56,16 +56,20 @@ bool Switch() {
 }
 
 void SetWrapsPresent(bool present) {
-    TheGlue().wraps.store(present);
     CoopPuppet::SetNativeFail(&Fail);
-    if (Switch() && !present) {
-        LOG_INFO(Core, "coop: native player: this game has no input wraps (patch 0017): every copy is the plain puppet");
+    if (TheGlue().wraps.Set(present) && Switch()) {  // once per verdict, every world hello may call it
+        if (present) {
+            LOG_INFO(Core, "coop: native player: this game has the input wraps (patch 0017): a Link with the game's "
+                           "own look moves as the game's own Link");
+        } else {
+            LOG_INFO(Core, "coop: native player: this game has no input wraps (patch 0017): every copy is the plain puppet");
+        }
     }
 }
 
 bool On() {
     Glue& g = TheGlue();
-    return Switch() && g.wraps.load(std::memory_order_relaxed) && !g.failed.load(std::memory_order_relaxed);
+    return Switch() && g.wraps.Present() && !g.failed.load(std::memory_order_relaxed);
 }
 
 bool Allowed(std::uint8_t number) {
@@ -82,7 +86,7 @@ void Fail(std::uint8_t number, const std::string& why) {
 
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const CoopPlayerInput::Guest& guest) {
     Glue& g = TheGlue();
-    if (!g.wraps.load(std::memory_order_relaxed) || !Switch()) return 0;
+    if (!g.wraps.Present() || !Switch()) return 0;
     return g.input.Wrap(id, phase, x, guest);
 }
 
@@ -108,7 +112,7 @@ void OnEvent(const coop::net::Event& event) {
 
 void Frame(coop::host::Session* session, std::uint64_t main_base) {
     Glue& g = TheGlue();
-    if (!Switch() || !g.wraps.load(std::memory_order_relaxed)) {
+    if (!Switch() || !g.wraps.Present()) {
         CoopPuppet::SetNativeAllowed(0);
         CoopNativeGuard::ClearAll();  // no copies: the game's contact queries see only Link (patch 0053)
         return;
