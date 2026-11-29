@@ -434,6 +434,12 @@ TEST_CASE("mods: the kit's merge runs at a restart or a start without the kit (h
     CHECK(run(nullptr, nullptr, nullptr, 0) == def);
     CHECK(run("", nullptr, nullptr, 0) == def);
     CHECK(run("0", nullptr, "1", 0) == HOS_COOP_MODS_MERGE_NO);
+    // Row 345: on by default. The kit sets no switch, so Longshot's Restart now after a seed was made in the Mods tab
+    // (the marker inherited, the restart variable set) must merge, or the seed's menu archives win without co-op's
+    // title rows, Characters tab and pause tabs.
+    CHECK(HOS_COOP_MODS_START_MERGE_DEFAULT == 1);
+    CHECK(run(nullptr, "1", "1", 0) == HOS_COOP_MODS_MERGE_RESTART);
+    CHECK(run(nullptr, "1", nullptr, 0) == HOS_COOP_MODS_MERGE_NO);   // (the kit's own start merged already)
     // A start without the kit's marker (longshot.exe by hand, Nucleus Co-op): merged.
     CHECK(run("1", nullptr, nullptr, 0) == HOS_COOP_MODS_MERGE_DIRECT);
     CHECK(run("1", "", nullptr, 0) == HOS_COOP_MODS_MERGE_DIRECT);

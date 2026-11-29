@@ -23,14 +23,14 @@ The randomizer is **off** until the host turns it on. Each game builds the seed 
      - OOTRR's own **easy**, **open_world** and **full_shuffle** presets are not offered: OOTRR 0.8.x cannot build them yet (they ask for settings its build cannot apply). The two Open presets are made only of the opening settings it does build.
    - Or **Settings string**: copy a string from OOTRR's page (it starts with `OOTRR1-`), select the **Settings string** row, and press **Left** or **Right** on a pad (the hint at the bottom says **Paste**) or click the sides of the row. The row takes the whole clipboard at once (line breaks and spaces at the ends are dropped; a string longer than the row takes is refused, never cut). On a keyboard you can also press Enter on the row and **Ctrl+V** (or Shift+Insert) while typing. A long string shows its start and its end (`OOTRR1-EYAQ...HIHE`); while typing it shows the end and a line under it counts the characters, so you can check it. It replaces Settings.
 4. The chat says "Randomizer on: keep the game open until this chat says the seed is ready ...". **Keep the game open** for about a minute.
-5. The chat says "Randomizer seed X is ready: RESTART the game now and start a NEW save". Close the game and start it again.
+5. The chat says "Randomizer seed X is ready: RESTART the game now and start a NEW save". Close the game and start it again with Start Squadala, or use the Restart button in the Insert menu's Mods tab (from 0.12.1 that restart keeps the co-op menus: on 0.12.0 it came up without the title's co-op rows, the Characters tab and the co-op pause tabs, player report 345; Start Squadala brings them back).
 6. Host the session (Multiplayer tab), then start a **New Game**. An old save plays on, but its chests are not this seed's.
 
 ## Each guest
 
 1. Start the game fresh and **join from the title screen**. Do not load a save yet.
 2. The host's switch and seed reach your game by themselves; there is nothing to set. The chat says "Randomizer on: keep the game open ...". Stay on the title for about a minute while your game builds the seed.
-3. The chat says "Randomizer seed X is ready: RESTART the game now ...". Close the game and start it again.
+3. The chat says "Randomizer seed X is ready: RESTART the game now ...". Close the game and start it again (Start Squadala, or the Restart button in the Insert menu's Mods tab).
 4. Join again from the title. Wait for "Success, load any save.", then load any save: you play the host's file.
 
 Guests can join one after another. Each one waits for its own build and restarts once. A seed is built once and kept, so a guest who built it before skips the wait.
