@@ -143,6 +143,18 @@ std::optional<AsSlot> ReadSlot0(CoopPuppet::Guest& guest, std::uint64_t actor) {
     return out;
 }
 
+namespace {
+// Our Link's Player work [[actor+0x270]+0x358] (the x0 of the game's move + turn, main+0x2e78250), or 0.
+std::uint64_t ReadWork(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t parts = 0, work = 0;
+    if (actor == 0 || !guest.Read(actor + addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + addr::kComponentWork, &work, sizeof work)) {
+        return 0;
+    }
+    return work;
+}
+}  // namespace
+
 std::optional<std::uint32_t> ReadDoAction(CoopPuppet::Guest& guest, std::uint64_t actor) {
     std::uint64_t parts = 0, work = 0;
     std::uint32_t action = 0;
@@ -329,6 +341,7 @@ void Crawl::Want(const Wanted& w) {
         pick_receiver_.store(0, std::memory_order_release);  // (the game's own pick from this frame on: its get-up)
         turn_actor_.store(0, std::memory_order_release);  // (the game's own axis from this frame on)
         turn_noted_ = turn_camera_noted_ = false;
+        steer_noted_ = steer_camera_noted_ = false;
         turn_last_us_ = 0;
     }
     want_ = w;
@@ -363,6 +376,90 @@ std::optional<std::string> UnseenWhy(bool downed_or_spectating, std::uint8_t sta
 void Crawl::SetPuppetActor(PuppetActor find) {
     std::lock_guard lock(mutex_);
     puppet_actor_ = std::move(find);
+}
+
+void Crawl::SetGroundOf(GroundOf ground) {
+    std::lock_guard lock(mutex_);
+    ground_of_ = std::move(ground);
+}
+
+std::optional<Crawl::Steer> Crawl::SteerFor(float stick_yaw, float stick_length) {
+    if (!std::isfinite(stick_yaw) || !std::isfinite(stick_length) || !(stick_length >= kCrawlTurnDeadZone)) {
+        return std::nullopt;
+    }
+    // (yaw as Pad::camera_yaw and TurnedAxis: x = sin, z = cos; the mover normalises it again)
+    Steer s;
+    s.dir = {std::sin(stick_yaw), 0.0f, std::cos(stick_yaw)};
+    s.speed = kSteerMetresPerS * std::min(stick_length, 1.0f) / 60.0f;
+    return s;
+}
+
+std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                                 std::uint64_t now_us) {
+    // (the lock is held; the block exists) Rows 44 + 337, patch 0056: our Link held lying is moved and turned along
+    // the stick by the game's own main+0x2e78250, once a frame; the wrap skips the game's own mover writes for him
+    // meanwhile (SkipMove), and a steer's end is one stop (the mover, speed 0).
+    if (steer_tried_) {
+        return std::nullopt;
+    }
+    steer_tried_ = true;
+    const std::uint64_t held = held_actor_.load(std::memory_order_acquire);
+    const std::uint64_t was = steer_work_.load(std::memory_order_acquire);
+    const bool on = held != 0 && held == want_.actor && want_.lying && !want_.event && !riding_;
+    std::optional<Steer> move;
+    if (on && !steer_wrapped_.load(std::memory_order_acquire)) {
+        if (!std::exchange(steer_unwrapped_noted_, true)) {
+            Note("our downed Link held lying: this Hookshot has no mover wrap (patch 0056): he is not moved by the stick");
+        }
+    } else if (on) {
+        if (const auto stick = FreshStick(now_us)) {
+            const std::optional<Ground> ground = ground_of_ ? ground_of_(stick->x, stick->y) : std::nullopt;
+            if (ground) {
+                move = SteerFor(ground->yaw, ground->length);
+            } else if (!std::exchange(steer_camera_noted_, true)) {  // (once a down)
+                Note("our downed Link held lying: no camera or stick this frame: he is not moved");
+            }
+        }
+    }
+    const std::uint64_t dir_at = block_ + addr::kBlockDir;
+    const std::uint64_t work = move ? ReadWork(guest, held) : 0;
+    if (move && work != 0 && guest.Write(dir_at, move->dir.data(), sizeof move->dir)) {
+        steer_dir_.store(dir_at, std::memory_order_release);
+        steer_at_us_.store(now_us == 0 ? 1 : now_us, std::memory_order_release);
+        steer_work_.store(work, std::memory_order_release);
+        steer_actor_ = held;
+        ++counts_.steers;
+        if (!std::exchange(steer_noted_, true)) {  // (once a down)
+            Note(std::string("our downed ") + (want_.adult ? "adult" : "child") +
+                 " Link held lying moves with the stick (the game's move + turn, main+0x2e78250; its own mover writes "
+                 "for him skipped while steered, patch 0056)");
+        }
+        CoopPuppet::Call c;
+        c.function = main_base + addr::kMoveTurn;
+        c.x[0] = work;
+        c.x[1] = dir_at;
+        c.s0 = move->speed;
+        pending_ = Pending::steer;
+        return c;
+    }
+    steer_work_.store(0, std::memory_order_release);
+    if (was == 0) {
+        return std::nullopt;
+    }
+    // The steer ended (stick let go, up, an event, a horse): one stop through the game's mover, along our last
+    // direction (as the game's own stop passes the mover's own, f_71026b20d0), only on the same live Link.
+    const std::uint64_t actor = std::exchange(steer_actor_, 0);
+    if (actor == 0 || actor != want_.actor || ReadWork(guest, actor) != was) {
+        return std::nullopt;  // (another Link, or none: his own mover is the game's)
+    }
+    ++counts_.steer_stops;
+    CoopPuppet::Call c;
+    c.function = main_base + addr::kMoverSet;
+    c.x[0] = was;
+    c.x[1] = dir_at;
+    c.s0 = 0.0f;
+    pending_ = Pending::steer;
+    return c;
 }
 
 bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool own) {
@@ -864,6 +961,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         held_back_ = std::exchange(slot_taken_, false);
         shield_.tried = false;
         pose_tried_ = false;
+        steer_tried_ = false;
         unseen_.tried = false;
         for (auto& [n, h] : puppets_) {
             h.tried = false;
@@ -975,6 +1073,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
             }
             return std::nullopt;  // (one action ask a frame)
         }
+        case Pending::steer:  // (the game's move: no result)
         case Pending::none:
             break;
         }
@@ -1012,6 +1111,9 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         return c;
     }
     if (auto c = StepPose(guest, main_base)) {
+        return c;
+    }
+    if (auto c = StepSteer(guest, main_base, now_ms * 1000)) {
         return c;
     }
 

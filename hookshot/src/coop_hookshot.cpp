@@ -151,6 +151,7 @@
 #include "hos_coop_pose_play.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
+#include "hos_coop_steer_move.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -2690,6 +2691,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             LOG_INFO(Core, "coop: down but not out: the game's crawl move step {}",
                      WrapIn(HOS_COOP_WRAP_CRAWL_TURN) ? "wrapped (a downed child's crawl turns with the stick)"
                                                       : "not wrapped in this hookshot.exe (patch 0055)");
+            CoopDbno::Body::TheCrawl().SetSteerWrapped(WrapIn(HOS_COOP_WRAP_STEER_MOVE));
+            LOG_INFO(Core, "coop: down but not out: the game's mover {}",
+                     WrapIn(HOS_COOP_WRAP_STEER_MOVE) ? "wrapped (a downed Link held lying moves with the stick)"
+                                                      : "not wrapped in this hookshot.exe (patch 0056)");
             LOG_INFO(Core, "coop: down but not out: the game's play request {}",
                      WrapIn(HOS_COOP_WRAP_POSE_PLAY) ? "wrapped (a downed Link's lying pose is held)"
                                                      : "not wrapped in this hookshot.exe (patch 0049)");
@@ -3213,6 +3218,20 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             return 1;
         }
         return 0;
+    }
+    if (id == HOS_COOP_WRAP_STEER_MOVE && phase == 0) {
+        // Rows 44 + 337 (patch 0056, hos_coop_steer_move.h): a character's wanted move (x0 the work, x1 the direction,
+        // s0 the speed). While the dbno body steers our downed Link held lying (the game's main+0x2e78250 with our
+        // direction block), the game's own writes for his work (its stops among them) are skipped, so they cannot
+        // cancel the steer in any frame order; ours run. Fast: one compare for every other mover.
+        const std::uint64_t ours = CoopDbno::Body::TheCrawl().SteerWork();
+        if (ours == 0 || x[0] != ours) {
+            return 0;
+        }
+        const std::uint64_t now_us = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
+        return CoopDbno::Body::TheCrawl().SkipMove(x[0], x[1], now_us) ? 1 : 0;
     }
     if (id == HOS_COOP_WRAP_CRAWL_TURN && phase == 0) {
         // Rows 44 + 337 (patch 0055, hos_coop_crawl_turn.h): the crawl's move step (x0 the crawl node). The game's
