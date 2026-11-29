@@ -337,6 +337,7 @@ void Tab::Say(std::string line) {
 void Tab::Show() {
     if (src_.loader != nullptr) src_.loader->Refresh();
     note_.clear();
+    Sync(Lines());   // (row 355 (d): the row picked where it is now; the rows may have changed while hidden)
     Clamp();
 }
 
@@ -519,26 +520,44 @@ bool Tab::Selectable(const Line& l) {
     return l.row.kind != RowKind::kHeading && l.row.kind != RowKind::kNote;
 }
 
+namespace {
+// The row that can be picked nearest `from` in `lines` (at it, else the first after it, else the last before it).
+template <class L, class Pick>
+std::size_t NearestPickable(const std::vector<L>& lines, std::size_t from, Pick pick) {
+    if (lines.empty()) return 0;
+    from = std::min(from, lines.size() - 1);
+    if (pick(lines[from])) return from;
+    for (std::size_t i = from; i < lines.size(); ++i) {
+        if (pick(lines[i])) return i;
+    }
+    for (std::size_t i = from; i-- > 0;) {
+        if (pick(lines[i])) return i;
+    }
+    return from;
+}
+}  // namespace
+
+std::size_t Tab::Resolve(const std::vector<Line>& lines) const {
+    if (picked_known_) {
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            const Line& l = lines[i];
+            if (Selectable(l) && l.act == picked_act_ && l.name == picked_name_ && l.row.name == picked_caption_) return i;
+        }
+    }
+    return NearestPickable(lines, selected_, &Tab::Selectable);
+}
+
+void Tab::Remember(const std::vector<Line>& lines) {
+    picked_known_ = selected_ < lines.size() && Selectable(lines[selected_]);
+    if (!picked_known_) return;
+    const Line& l = lines[selected_];
+    picked_act_ = l.act, picked_name_ = l.name, picked_caption_ = l.row.name;
+}
+
 void Tab::Clamp() {
     const std::vector<Line> lines = Lines();
-    if (lines.empty()) {
-        selected_ = 0;
-        return;
-    }
-    selected_ = std::min(selected_, lines.size() - 1);
-    if (Selectable(lines[selected_])) return;
-    for (std::size_t i = selected_; i < lines.size(); ++i) {
-        if (Selectable(lines[i])) {
-            selected_ = i;
-            return;
-        }
-    }
-    for (std::size_t i = selected_; i-- > 0;) {
-        if (Selectable(lines[i])) {
-            selected_ = i;
-            return;
-        }
-    }
+    selected_ = NearestPickable(lines, selected_, &Tab::Selectable);
+    Remember(lines);
 }
 
 void Tab::Move(int step) {
@@ -646,6 +665,7 @@ void Tab::Decide(const Line& l) {
 bool Tab::Press(Input input) {
     if (src_.loader == nullptr) return false;
     const std::vector<Line> lines = Lines();
+    Sync(lines);   // (row 355 (d): the press is for the row the player sees picked)
     if (typing_) {
         if (input == Input::kErase) {
             EraseUtf8(typed_);
@@ -690,7 +710,7 @@ bool Tab::Press(Input input) {
 void Tab::Select(std::size_t row) {
     if (typing_) return;
     const std::vector<Line> lines = Lines();
-    if (row < lines.size() && Selectable(lines[row])) selected_ = row;
+    if (row < lines.size() && Selectable(lines[row])) selected_ = row, Remember(lines);
 }
 
 void Tab::Click(std::size_t row, int side) {
@@ -737,6 +757,7 @@ bool Tab::TakePasteRequest() {
 void Tab::Paste(const std::optional<std::string>& clip, bool into_typing) {
     if (src_.loader == nullptr) return;
     const std::vector<Line> lines = Lines();
+    Sync(lines);   // (row 355 (d))
     if (selected_ >= lines.size() || !IsText(lines[selected_])) return;
     const Line& l = lines[selected_];
     if (into_typing ? !typing_ : (typing_ || paste_for_ != mod_ + "\n" + l.name)) {
@@ -776,6 +797,7 @@ bool Tab::Char(std::uint32_t cp) {
     if (!typing_) return false;
     if (cp < 0x20 || cp == 0x7F || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) return true;
     const std::vector<Line> lines = Lines();
+    Sync(lines);   // (row 355 (d))
     const std::size_t max = selected_ < lines.size() ? MaxLength(lines[selected_].name) : CoopMods::kMaxSettingValue;
     std::string one;
     AppendUtf8(one, cp);
@@ -787,14 +809,16 @@ CoopPauseMenu::View Tab::view() const {
     CoopPauseMenu::View v;
     const std::vector<Line> lines = Lines();
     for (const Line& l : lines) v.rows.push_back(l.row);
-    if (selected_ < lines.size() && Selectable(lines[selected_])) {
-        v.selected = static_cast<int>(selected_);
-        const Line& l = lines[selected_];
+    // (row 355 (d): the row picked where it is now, not the place it had: a note above it may have come or gone)
+    const std::size_t selected = Resolve(lines);
+    if (selected < lines.size() && Selectable(lines[selected])) {
+        v.selected = static_cast<int>(selected);
+        const Line& l = lines[selected];
         // (a mod's title, caption and help are its author's own text: not looked up in the table)
         v.help_title = l.row.own_name ? l.row.name : CoopI18n::Tr(l.row.name);
         v.help = l.own_help ? l.help : CoopI18n::Tr(l.help);
         if (typing_) {
-            v.rows[selected_].value = TailShown(typed_) + "_";   // (the end: where the next character goes)
+            v.rows[selected].value = TailShown(typed_) + "_";   // (the end: where the next character goes)
             v.typing = true;
             v.help = CoopI18n::Tr("Type or Ctrl+V, then Enter. Esc: as it was.");   // (a line of the table: keep it whole)
             // (the module's split shape reads "12 characters (34 of 64 bytes)" whole)
@@ -808,7 +832,7 @@ CoopPauseMenu::View Tab::view() const {
     } else if (src_.loader != nullptr && src_.loader->RestartNeeded().needed) {
         v.gold = CoopI18n::Tr("Restart the game to use the changes.");
     }
-    const bool on_text = !typing_ && selected_ < lines.size() && IsText(lines[selected_]) && !lines[selected_].row.fixed;
+    const bool on_text = !typing_ && selected < lines.size() && IsText(lines[selected]) && !lines[selected].row.fixed;
     v.change = typing_ ? "" : CoopI18n::Tr(on_text ? "Paste" : "Switch");
     v.confirm = typing_ ? CoopI18n::Tr("Done") : CoopI18n::Tr(mod_.empty() ? "Open" : "Choose");
     v.back = CoopI18n::Tr(mod_.empty() && !typing_ ? "Close" : "Back");

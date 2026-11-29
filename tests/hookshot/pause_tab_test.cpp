@@ -4113,3 +4113,25 @@ TEST_CASE("pause tab (row 339b, 2b): a heart beside each Players row that names 
                              View::kLan, View::kSession, View::kMenu})
         CHECK(PlayerHearts(other, v) == H{});
 }
+
+TEST_CASE("pause tab (row 355 b): a Map pane MapType keys is not shown again once the Map is the HUD's minimap") {
+    // rc8 hand shot 12: the - menu closed from co-op's tab with B; the Map had become the minimap (MapType hid its
+    // N_LocalMap_00 and BG_00) before our give-back showed the parchment again over play, until MINUS.
+    CHECK(MapPaneGiveBack(true, false, false));    // (not MapType's: back as it was)
+    CHECK(MapPaneGiveBack(true, true, true));      // (MapType's, the Map still the pause page: back)
+    CHECK_FALSE(MapPaneGiveBack(true, true, false));   // (MapType's, the minimap now: left to the game)
+    CHECK_FALSE(MapPaneGiveBack(false, false, true));  // (hidden before ours: stays hidden)
+    CHECK_FALSE(MapPaneGiveBack(false, true, true));
+}
+
+TEST_CASE("pause tab (row 355 c): a value box's own bit is the first opening's, not the bit we set later") {
+    // rc8 hand shot 16 (join): the Mods tab hid lines 1 and 2's value boxes (lines without a value); at the next
+    // opening the page was looked up again and read those hidden bits as the layout's: Join's Host and Players lines
+    // never showed their values.
+    auto seen = NoneSeen<2>();
+    CHECK(seen[1][0] == -1);
+    CHECK(LayoutOwnShown(&seen[1][0], true));    // (first opening: the layout shows it)
+    CHECK(LayoutOwnShown(&seen[1][0], false));   // (later: hidden by us, still the layout's own "shown")
+    CHECK_FALSE(LayoutOwnShown(&seen[1][1], false));   // (a box the layout hides stays the layout's "hidden")
+    CHECK_FALSE(LayoutOwnShown(&seen[1][1], true));
+}
