@@ -139,6 +139,8 @@ struct ArmWorld {
     bool form_on = false;
     bool switch_on = true;
     bool form_in_pack = false;
+    // forms-gate-342: the player killed one of this kind on this save (CoopEnemyFormsUnlock::Unlocked).
+    bool killed = true;
     bool in_play = false;
     bool event = false;
     bool menu = false;
@@ -257,6 +259,8 @@ Leave LeaveFor(const World& w);
 struct StartWorld {
     bool switch_on = true;
     bool form_in_pack = false;
+    // forms-gate-342: the player killed one of this kind on this save (the game's DefeatedEnemyNum.<kind> above 0).
+    bool killed = true;
     bool event = false;
     bool menu = false;
     bool on_ground = true;
@@ -264,7 +268,7 @@ struct StartWorld {
     bool adult_ok = false;  // the chosen kind takes adult Link too (AgeFits)
     std::optional<std::int32_t> link_life;
 };
-enum class NoStart : std::uint8_t { none, switch_off, not_in_pack, event, menu, in_air, adult, dead };
+enum class NoStart : std::uint8_t { none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead };
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);
 
