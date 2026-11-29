@@ -9282,6 +9282,13 @@ TEST_CASE("objects: an enemy a game makes during play is shared, made in every g
     CHECK(All<proto::ObjectSpawn>(Tick(e, 35000 * kMs, {placed, own_late}, 2)).empty());
     CHECK(e.Removes() == std::vector<std::uint64_t>{0x700});
     CHECK_FALSE(e.IdOf(0x700));
+    // Review c123-28 nit: it left the walk (deleted); a later one of ours that the game puts at the same address is
+    // a new enemy: shared, not deleted (A's spawn stood for one only).
+    Tick(e, 35100 * kMs, {placed}, 2);
+    const auto reused = All<proto::ObjectSpawn>(Tick(e, 60000 * kMs, {placed, Enemy(0x700, ~0ULL, 2, 5.0f, wolfos)}, 2));
+    REQUIRE(reused.size() == 1);
+    CHECK(reused[0].id.maker == 2);
+    CHECK(e.Removes().empty());
 
     // Both games make it at once and each shares its own: the lower number's is the one.
     Sync c;  // player 2

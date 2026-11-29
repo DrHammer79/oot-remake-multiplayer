@@ -1752,11 +1752,12 @@ private:
         bool dead = false;
         // Row 348: our own spawn of the same name that this one stands for (deleted here), at most one, and
         // where its maker made it (position moves with the copy).
-        std::uint64_t twin = 0;
+        std::uint64_t twin = 0;  // kTwinRetired once that actor left our walk (the game may reuse the address)
         coop::protocol::Vec3 spawned_at{};
     };
     // Row 348: another game's spawn stands for our fresh one `s` (IsRunTimeSpawn): true, and it is taken.
     bool SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us);
+    static constexpr std::uint64_t kTwinRetired = ~std::uint64_t{0};
     std::uint8_t DeciderOf(std::uint8_t self, std::uint64_t now_us) const;
     // The game that keeps a roll that rose at `at`: the lowest player number in
     // our scene whose Link is within kRollNearM of it (or whose place we do not
