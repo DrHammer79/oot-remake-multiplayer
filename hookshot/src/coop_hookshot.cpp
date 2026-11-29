@@ -43,6 +43,7 @@
 #include "coop_cheats_panel.h"
 #include "coop_debug_panels.h"
 #include "coop_playtest.h"
+#include "coop_talk_marks.h"
 #include "coop_talk_text.h"
 #include "coop_char_colours.h"
 #include "coop_gear_params.h"
@@ -803,11 +804,18 @@ void NativeTags(void* ctx) {
         for (const auto& row : rows) {
             if (row.self) self = row.number;
         }
+        const CoopLobby::Seen seen = CoopLobby::Now();   // row 341: typing / talking / muted after the name
         for (const auto& m : markers->items) {
             if (m.edge || m.self || m.tag.empty() || !m.tag_head) continue;
             CoopNativeTags::Spot s{m.tag, m.tag_x, m.tag_y, m.alpha, 0xFFFFFF};
             for (const auto& row : rows) {
                 if (row.number != 0 && row.name == m.tag) s.rgb = CoopDraw::Lifted(CoopPuppet::NameColor(row.number, self));
+            }
+            for (const auto& p : seen.players) {
+                if (!p.self && p.number != 0 && p.name == m.tag) {
+                    s.mark = CoopHookshot::TalkSuffix(
+                        CoopHookshot::TalkMarks(p.number, false, p.status, p.host_mutes, p.own_mutes));
+                }
             }
             spots.push_back(std::move(s));
         }
@@ -1837,17 +1845,18 @@ CoopDraw::Scene DrawScene() {
             }
         }
     }
-    // The voice states after the names, as words (docs/voice.md, "Who is talking"): only while voice chat is on here.
+    // The voice states after the names (docs/voice.md, "Who is talking"): only while voice chat is on here. Row 341:
+    // with typing, as the game font's letters (CoopHookshot::TalkMarks / TalkSuffix), the words where it has none.
     const bool voice_on = game && CoopVoice::Available() && CoopVoice::Get().mode != coop::voice::Mode::off;
-    const CoopLobby::Seen seen = voice_on ? CoopLobby::Now() : CoopLobby::Seen{};
-    const auto voice_muted = [&](std::uint8_t number) {
+    const CoopLobby::Seen seen = game ? CoopLobby::Now() : CoopLobby::Seen{};
+    const auto marks_of = [&](const CoopHook::PlayerRow& row) {
         for (const auto& p : seen.players) {
-            if (p.number == number) {
-                return ((p.host_mutes | (p.self ? 0 : p.own_mutes)) & coop::protocol::lobby_mute::voice) != 0;
-            }
+            if (p.number == row.number) return CoopHookshot::TalkMarks(p.number, row.self, p.status, p.host_mutes, p.own_mutes);
         }
-        return false;
+        return CoopHookshot::TalkMarks(row.number, row.self, row.status.value_or(0), 0, 0);
     };
+    const std::string talking_word = CoopDraw::VoiceWords(CoopVoice::Icon::talking);
+    const std::string muted_word = CoopDraw::VoiceWords(CoopVoice::Icon::muted);
     // Each block's dim look held steady (coop_hud_dim.h): no flashing while a slow game's samples come a second apart.
     static std::mutex dim_mutex;
     static CoopHudDim::Hold dim_hold;
@@ -1871,15 +1880,14 @@ CoopDraw::Scene DrawScene() {
     std::string own;
     for (const auto& row : game ? rows : std::vector<CoopHook::PlayerRow>{}) {
         if (row.self) {   // our own line over the blocks: "You" and our voice state
-            const auto icon = CoopVoice::IconFor(voice_on, CoopVoice::Get().muted || voice_muted(row.number),
-                                                 CoopVoice::Talking(), true);
-            if (icon != CoopVoice::Icon::none) own = CoopI18n::Tr("You") + CoopDraw::VoiceWords(icon);
+            const std::uint8_t marks = marks_of(row);   // (our own microphone: talking or muted; no typing)
+            if (voice_on) own = CoopI18n::Tr("You") + CoopHookshot::TalkSuffix(marks, talking_word, muted_word);
             continue;
         }
         if (game_menu_up) continue;
         CoopPartyHud::Block b;
-        const auto voice = CoopVoice::IconFor(voice_on, voice_muted(row.number), CoopVoice::Speaking(row.number), false);
-        b.text = (row.name.empty() ? "Player " + std::to_string(row.number) : row.name) + CoopDraw::VoiceWords(voice);
+        b.text = (row.name.empty() ? "Player " + std::to_string(row.number) : row.name) +
+                 CoopHookshot::TalkSuffix(marks_of(row), talking_word, muted_word);
         if (row.scene && !row.scene->empty()) {
             // The place names are the game's own (places.json): the table has them
             // for the languages it carries, and a name it does not know stays as it is.
@@ -3944,6 +3952,42 @@ COOP_HOOKSHOT_EXPORT void hos_coop_draw2(const HosCoopDraw* d) {
     });
 }
 }
+
+namespace CoopHookshot {
+
+std::uint8_t TalkMarks(std::uint8_t number, bool self, std::uint8_t status, std::uint8_t host_mutes,
+                       std::uint8_t own_mutes) {
+    static std::mutex mutex;
+    static CoopTalkMarks::Players players;
+    namespace mute = coop::protocol::lobby_mute;
+    const bool voice_on = CoopVoice::Available() && CoopVoice::Get().mode != coop::voice::Mode::off;
+    CoopTalkMarks::In in;
+    in.voice_on = voice_on;
+    in.speaking = voice_on && (self ? CoopVoice::Talking() : CoopVoice::Speaking(number));
+    in.voice_muted = self ? (CoopVoice::Get().muted || (host_mutes & mute::voice) != 0)
+                          : ((host_mutes | own_mutes) & mute::voice) != 0;
+    in.typing = !self && (status & coop::protocol::status::typing) != 0;   // (ours is the banner's typed line)
+    in.chat_muted = ((host_mutes | (self ? 0 : own_mutes)) & mute::chat) != 0;
+    const auto now = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+    std::lock_guard lock(mutex);
+    return players.Step(number, in, now);
+}
+
+std::string TalkSuffix(std::uint8_t marks, const std::string& talking_word, const std::string& muted_word) {
+    // The pack's list, read once (coop_puppet.json "talk_marks", tools/puppet_pack/talk_marks.py).
+    static const std::uint8_t font = [] {
+        std::uint8_t f = 0;
+        for (const auto& text : CoopPuppetConfig::PackManifestTexts()) f |= CoopTalkMarks::PackMarks(text);
+        LOG_INFO(Core, "coop: talk marks from the game's font: typing {} talking {} muted {}",
+                 (f & CoopTalkMarks::kTyping) != 0, (f & CoopTalkMarks::kTalking) != 0, (f & CoopTalkMarks::kMuted) != 0);
+        return f;
+    }();
+    return CoopTalkMarks::Suffix(marks, font, {talking_word, muted_word, ""});
+}
+
+}  // namespace CoopHookshot
 
 namespace CoopHookshot {
 // (port-g7: f1-event C3-1 as a bridge test; B #137: any host key) The play-test bridge's `key`: the steps of the
