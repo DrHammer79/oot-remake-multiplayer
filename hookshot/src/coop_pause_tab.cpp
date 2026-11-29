@@ -2384,6 +2384,18 @@ std::string MenuHeadingOf(const CoopPauseMenu::View& menu, int row) {
     return "";
 }
 
+bool ArrowsFit(const CoopPauseMenu::Row& r, bool typing) {
+    if (typing || r.kind != CoopPauseMenu::RowKind::kChoice || !r.left || !r.right) return false;
+    const std::string bare = r.own_value ? r.value : CoopI18n::Tr(r.value);
+    return !bare.empty() && bare.size() <= kArrowValueChars;
+}
+
+void TypedArrows(ListLine* line) {
+    if (!line->arrows) return;
+    line->arrows = false;
+    if (std::string typed = "< " + line->value + " >"; typed.size() <= kListValueChars) line->value = std::move(typed);
+}
+
 MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list, int per_page) {
     using CoopPauseMenu::RowKind;
     const int cells = std::clamp(per_page, 1, kMenuMost);
@@ -2425,9 +2437,15 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
         if (tr.kind == RowKind::kNote && name.empty()) {   // (a note's words, whichever holds them)
             name = tr.own_value ? tr.value : CoopI18n::Tr(tr.value);
         }
-        const std::string value = tr.kind == RowKind::kNote ? std::string() : MenuValue(tr, typing);
+        std::string value = tr.kind == RowKind::kNote ? std::string() : MenuValue(tr, typing);
+        // (row 339b, plan 2e: a choice that goes both ways shows its value between the Options row's own arrows
+        // (N_Content_00's Pa_ArrowL_00 / Pa_ArrowR_00, where a click already turns it), not typed "< >"; a value too
+        // wide for the space between them, or a choice at an end, keeps the typed form: never less than before)
+        const bool arrows = ArrowsFit(tr, typing);
+        if (arrows) value = tr.own_value ? tr.value : CoopI18n::Tr(tr.value);
         out.lines[k] = ListLine{FitTo(name.empty() ? std::string(" ") : name, value.empty() ? kListLineChars : kListNameChars),
                                 FitTo(value, kListValueChars)};
+        out.lines[k].arrows = arrows;
         out.rows[k] = i;
         out.selectable[k] = tr.kind != RowKind::kHeading && tr.kind != RowKind::kNote;
         if (list && i == sel) out.picked = c;
