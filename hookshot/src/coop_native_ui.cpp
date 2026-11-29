@@ -587,6 +587,33 @@ std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset) {
     return 0;
 }
 
+std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset, std::uint64_t pane_name) {
+    if (PlayUiDown()) return 0;
+    const std::uint64_t vtable = game.At(vtable_offset);
+    std::uint64_t got = 0, manager = 0, screens = 0;
+    std::uint32_t count = 0;
+    if (!ReadValue(game, game.At(addr::kUiManagerGot), got) || got == 0 || !ReadValue(game, got, manager) ||
+        manager == 0 || !ReadValue(game, manager + addr::kUiCount, count) ||
+        !ReadValue(game, manager + addr::kUiScreens, screens) || screens == 0 || count > 512) {
+        return 0;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint64_t screen = 0, vt = 0;
+        if (!ReadValue(game, screens + i * 8ull, screen) || screen == 0 || !ReadValue(game, screen, vt) ||
+            vt != vtable || !ScreenLive(screen)) {
+            continue;
+        }
+        const std::uint64_t layout = ScreenLayout(game, screen);
+        if (layout == 0) continue;
+        const auto pane = game.Call(game.At(addr::kPaneByName), {layout, game.At(pane_name), 0, 0, 0});
+        if (pane && *pane != 0) return screen;
+    }
+    return 0;
+}
+
+std::uint64_t BannerScreen(Game& game) { return ScreenByVtable(game, addr::kInfoVtable, addr::kNameT_Text_00); }
+std::uint64_t TalkScreen(Game& game) { return ScreenByVtable(game, addr::kInfoVtable, addr::kNameT_Message_00); }
+
 bool TextTint::Colours(Game& game, const TextRing& ring, const float (&rgba)[8]) {
     const std::uint64_t scratch = ring.Scratch();
     if (scratch == 0 || box_ == 0 || !game.Write(scratch, rgba, sizeof rgba)) return false;
@@ -630,7 +657,7 @@ bool TextTint::Restore(Game& game, const TextRing& ring) {
 }
 
 Holds Banner::Holding(Game& game, const TextRing& ring) {
-    const std::uint64_t screen = ScreenByVtable(game, addr::kInfoVtable);
+    const std::uint64_t screen = BannerScreen(game);
     if (screen == 0) {
         ours_ = 0;   // (gone: whatever comes next is not ours)
         return Holds::kGames;  // (none: nothing to show on)
@@ -784,7 +811,7 @@ bool Banner::Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t n
     if (up_) return false;  // the held line has the banner
     const Holds holds = Holding(game, ring);
     if (holds == Holds::kGames) return false;  // the game's own banner (or none): the page waits
-    const std::uint64_t screen = ScreenByVtable(game, addr::kInfoVtable);
+    const std::uint64_t screen = BannerScreen(game);
     const std::uint64_t ref = ring.Put(game, BannerText(page));
     // (a page of ours up already, or a banner of ours that shows: only the text changes, typing-blink-0121)
     const bool reopen = !(page_ && holds == Holds::kOurs) && !(screen != 0 && KeptUp(game, screen));
@@ -803,7 +830,7 @@ bool Banner::Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t n
 void Banner::End(Game& game, const TextRing& ring) {
     if (!page_) return;
     page_ = false;
-    const std::uint64_t screen = ScreenByVtable(game, addr::kInfoVtable);
+    const std::uint64_t screen = BannerScreen(game);
     if (screen != 0 && Holding(game, ring) == Holds::kOurs) Close(game, screen);  // (never the game's own)
     ours_ = 0;
     tint_.Restore(game, ring);
@@ -830,7 +857,7 @@ std::optional<std::string> HeldBanner() {
 }
 
 bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& held, std::uint64_t now_ms) {
-    const std::uint64_t screen = ScreenByVtable(game, addr::kInfoVtable);
+    const std::uint64_t screen = BannerScreen(game);
     if (screen == 0) {
         {
             std::lock_guard lock(g_stats_mutex);
