@@ -1635,6 +1635,68 @@ TEST_CASE("puppet body: shown after a park, the setter waits while the game has 
     for (int i = 0; i < 5; ++i) CHECK(setters(Frame(d, g, now += 10)) == 0);
 }
 
+TEST_CASE("puppet body: a teleport queue word that never clears holds the setter at most kQueueWaitFrames, then it is called anyway (carry-body-0121-3)") {
+    constexpr std::uint64_t kParts = 0x400010000;
+    constexpr std::uint64_t kPhysics = 0x400011000;
+    constexpr std::uint64_t kSet = 0x400012000;
+    namespace m = CoopMoveProbe::addr;
+    Game g;
+    g.guest.Map(kParts, 0x100);
+    g.guest.Map(kPhysics, 0x100);
+    g.guest.Map(kSet, 0x400);
+    g.guest.Set(kActor + m::kActorComponents, kParts);
+    g.guest.Set(kParts + m::kComponentPhysics, kPhysics);
+    g.guest.Set(kPhysics + m::kPhysicsInner, kSet);
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    d.SetBodyActors({"Animal_Cow_LinkHouse"});
+    Target t = At(1, 4, 5, 6);
+    d.SetInput(Wants({t}));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    g.guest.Set(kActor, kBase + addr::kActorVtable);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    const auto setters = [](const std::vector<Call>& cs) {
+        return std::count_if(cs.begin(), cs.end(), [](const Call& c) { return c.function == kBase + addr::kSetMatrix; });
+    };
+    const auto said = [&](const char* what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    std::uint64_t now = 20;
+    for (int i = 0; i < 20; ++i) Frame(d, g, now += 10);  // at rest on its place
+
+    // Parked, then shown again while the game's queue word reads 'waiting' and never clears.
+    t.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({t}));
+    CHECK(setters(Frame(d, g, now += 10)) == 1);
+    g.guest.Set(kSet + Director::kSetQueueWord, std::uint32_t{1});
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    for (std::uint32_t i = 0; i < Director::kQueueWaitFrames; ++i) {
+        INFO("waited frame " << i);
+        CHECK(setters(Frame(d, g, now += 10)) == 0);
+    }
+    CHECK(said("did not clear") == 0);
+    // The cap: the setter is called anyway on the shown place, and that is said once.
+    CHECK(setters(Frame(d, g, now += 10)) == 1);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    CHECK(said("queue did not clear in 30 frames: called anyway") == 1);
+    // Still stuck: the line is not said again.
+    for (int i = 0; i < 20; ++i) Frame(d, g, now += 10);
+    CHECK(said("did not clear") == 1);
+    // A move while it is still stuck is not held either.
+    t = At(1, 9, 5, 6);
+    d.SetInput(Wants({t}));
+    int moved = 0;
+    for (int i = 0; i < 3; ++i) moved += static_cast<int>(setters(Frame(d, g, now += 10)));
+    CHECK(moved >= 1);
+    CHECK(said("ours waits") == 1);
+}
+
 TEST_CASE("puppet: parking a hidden puppet takes its held pieces with it") {
     // A held piece is an actor of its own, and the game keeps stepping it. Parked with
     // the puppet left behind, the game follows a piece whose owner is 500 m below it;

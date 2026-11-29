@@ -667,6 +667,9 @@ public:
     // +0x228 & 3 is a teleport still waiting, and the setter DROPS a new one while it waits (main+0x4c6630,
     // docs/native-puppets.md 'What the game's setter does').
     static constexpr std::uint64_t kSetQueueWord = 0x228;
+    // carry-body-0121-3: the longest Move waits on that queue; then the setter is called anyway (a word that
+    // never clears must not stop the copy's moves for good).
+    static constexpr std::uint32_t kQueueWaitFrames = 30;
     static constexpr std::uint32_t kClothProbeFrames = 60;  // LICHII_COOP_DEBUG_CLOTH: one cloth line a second per copy
     // A worn piece this far from its shown puppet was left behind (made while
     // the puppet was parked under the floor, seen 2026-11-09): worn again.
@@ -806,6 +809,7 @@ private:
         std::uint32_t body_yield = 0;       // frames the place gave way to our own Link
         std::uint8_t body_settle = 0;       // shown again after a park: setter calls still owed (kBodySettleFrames)
         std::uint32_t body_queued = 0;      // frames our setter call waited for a teleport the game still had queued
+        bool body_queue_capped = false;     // waited kQueueWaitFrames and called anyway ('did not clear' said)
         bool lift_carried = false;          // N5: last frame's place was carried by one of our lifts
         float body_moved_max = 0.0f;        // the furthest the game had the body from our last place
         std::optional<Vec3> body_last;      // the place last written

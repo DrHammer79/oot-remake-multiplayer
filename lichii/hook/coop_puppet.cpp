@@ -2098,22 +2098,33 @@ std::optional<Call> Director::Move(Slot& slot, Guest& guest) {
     if (slot.vtable != input_.main_base + addr::kActorVtable) {
         return std::nullopt;  // not the actor class the setter is known for (a copy: said in its 'body:' line)
     }
-    if (TeleportQueued(guest, slot.actor)) {
+    const bool queued = TeleportQueued(guest, slot.actor);
+    if (queued && slot.body_queued < kQueueWaitFrames) {
         // carry-body-0121-2: the game drops a teleport asked for while another waits (the park's, 500 m down,
         // when the copy is shown again before its physics stepped): ours would be lost and the body and its
         // model left at the old place. Owed again next frame, once the queue has been taken.
+        // carry-body-0121-3: at most kQueueWaitFrames, so a queue word that never clears cannot stop every
+        // move of this copy for good (frozen body, Navi, native shown-again move).
         slot.body_move = owed;
-        if (owed && slot.body_queued++ == 0) {
+        if (slot.body_queued++ == 0 && owed) {
             Say("P" + std::to_string(slot.number) + " body: the game still has a teleport queued: ours waits");
         }
         return std::nullopt;
     }
-    if (slot.body_queued != 0) {
+    if (queued) {
+        // Waited kQueueWaitFrames and still queued: the setter is called anyway, every frame, until it clears.
+        if (!slot.body_queue_capped) {
+            slot.body_queue_capped = true;
+            Say("P" + std::to_string(slot.number) + " body: the game's teleport queue did not clear in " +
+                std::to_string(kQueueWaitFrames) + " frames: called anyway");
+        }
+    } else if (slot.body_queued != 0) {
         if (slot.body_queued > 1) {
             Say("P" + std::to_string(slot.number) + " body: our teleport went after " +
                 std::to_string(slot.body_queued) + " frames of the game's queue");
         }
         slot.body_queued = 0;
+        slot.body_queue_capped = false;
     }
     if (owed) {
         ++slot.body_set;
@@ -2485,6 +2496,7 @@ void Director::ResetBody(Slot& slot) {
     slot.body_rest = slot.body_warp = slot.body_set = slot.body_yield = 0;
     slot.body_settle = 0;
     slot.body_queued = 0;
+    slot.body_queue_capped = false;
     slot.body_moved_max = 0.0f;
     slot.body_last.reset();
     slot.body_parked.reset();
