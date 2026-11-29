@@ -881,9 +881,7 @@ class Pair:
         play, no event, in `scene`. Anything else raises SetupFail('boot: ...') naming each game, so every test of
         the lane is SETUP-FAIL boot and nothing runs on a pair that is not where the tests assume."""
         try:
-            self.until("both games out of the boot's load",
-                       lambda: all(_loaded(self.state(x)) for x in self.c),
-                       max_frames)
+            self._boot_load(max_frames)
             for x in self.c:
                 have = (self.state(x).get("scene") or "")
                 if scene and have.lower() != scene.lower():
@@ -901,6 +899,45 @@ class Pair:
         if wrong:
             raise SetupFail("boot: not in the boot's scene %s: %s" % (scene, "; ".join(wrong)))
         return {x: self.state(x) for x in self.c}
+
+    # A game the boot script left at the title or its file select (no scene, no load running, the title's line in its
+    # log): smoke-load-0130. The boot scripts (scenarios/live-*.B.txt) press A four times on fixed frame counts, open
+    # loop; on rc13 d08907ee1 and rc14 7ed4fd5e3 B's last A (the Load confirm's Load) did not land, B sat on that
+    # confirm (end-B.png) and the boot proof stepped it for 240 s: SETUP-FAIL boot. The runner's own load (to_play,
+    # hookshot.py: A every 2 s until play) is off for these boots (--no-load), so the proof finishes the load itself.
+    BOOT_TITLE = r"coop: live events: the title: "
+
+    def _boot_at_title(self, x, st):
+        return not st.get("scene") and not st.get("loading") and self.log[x].find(self.BOOT_TITLE, pos=0) is not None
+
+    def _boot_load(self, max_frames):
+        """Until both games are out of the boot's load (scene, no load). A game at the title / file select gets A for 8
+        frames, then 52 frames run (load_both's cadence, the runner's to_play in frames); a game loading is only
+        stepped. AssertionError after max_frames, as until's."""
+        ran, pressed = 0, set()
+        while True:
+            st = {x: self.state(x) for x in self.c}
+            if all(_loaded(st[x]) for x in self.c):
+                for x in sorted(pressed):
+                    self.notes.append("boot: %s was left at the title / file select by its boot script: A pressed until "
+                                      "its save loaded (smoke-load-0130)" % x)
+                return st
+            if ran >= max_frames:
+                raise AssertionError("both games out of the boot's load: not after %d frames (~%d s of game)%s" % (
+                    ran, ran // FPS, "; A pressed at the title on %s" % ",".join(sorted(pressed)) if pressed else ""))
+            press = [x for x in self.c if self._boot_at_title(x, st[x])]
+            if not press:
+                self.step_both(CHUNK)
+                ran += CHUNK
+                continue
+            for x in press:
+                self.call(x, "input", buttons=["A"], frames=8)
+                pressed.add(x)
+            for x in self.c:
+                if x not in press:
+                    self.call(x, "step", frames=8)
+            self.step_both(52)
+            ran += 60
 
     def _until_boot_play(self, max_frames, event_frames=None):
         """The boot proof's in-play wait: until_in_play (its rule of 'in play', stepping and messages) with until's
