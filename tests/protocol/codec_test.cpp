@@ -1429,7 +1429,7 @@ TEST_CASE("row 344: object samples carry the owner's model stun look, component 
   CHECK(static_cast<int>(ObjectComponent::look) == 31);
   ObjectSample s{0, test::kPlacedId, 3, {}};
   s.state.time = {100, 1};
-  s.state.look = ObjectLook{0.75f, 0.5f};
+  s.state.look = ObjectLook{0.75f, 0.5f, {}, 0.0f, 0.0f};
   const Bytes b = must_encode(s);
   Message back;
   REQUIRE(decode(b, back) == Error::none);
@@ -1440,7 +1440,7 @@ TEST_CASE("row 344: object samples carry the owner's model stun look, component 
   CHECK(b.size() == none.size() + 4 + 1 + 2 * 4);  // id, length; mask; two f32s
   REQUIRE(decode(none, back) == Error::none);
   CHECK_FALSE(std::get<ObjectSample>(back).state.look);
-  // A later build's look: a value this build does not know (bit 2) is skipped by its f32, the known ones kept.
+  // Row 349: bit 2 (the hurt flash's red) read by its f32, the others of the hurt group left 0.
   Bytes later = none;
   put_u16(later, 31);
   put_u16(later, 1 + 3 * 4);
@@ -1453,10 +1453,47 @@ TEST_CASE("row 344: object samples carry the owner's model stun look, component 
   fix_length(later);
   REQUIRE(decode(later, back) == Error::none);
   REQUIRE(std::get<ObjectSample>(back).state.look);
-  CHECK(*std::get<ObjectSample>(back).state.look == ObjectLook{0.25f, 0.125f});
+  CHECK(*std::get<ObjectSample>(back).state.look == ObjectLook{0.25f, 0.125f, {9.0f, 0.0f, 0.0f, 0.0f}, 0.0f, 0.0f});
   // Refused: a value that is not finite.
   Bytes out;
   s.state.look->stun = std::numeric_limits<float>::infinity();
+  CHECK(encode(s, out) == Error::bad_value);
+}
+
+TEST_CASE("row 349: the look component carries the owner's hit flash and damage look, each group when not 0") {
+  ObjectSample plain{0, test::kPlacedId, 3, {}};
+  plain.state.time = {100, 1};
+  const Bytes none = must_encode(plain);
+  ObjectSample s = plain;
+  // The red flash only: the stun pair (always) and the four colour floats.
+  s.state.look = ObjectLook{0.0f, 0.0f, {1.0f, 0.0f, 0.0f, 1.0f}, 0.0f, 0.0f};
+  Bytes b = must_encode(s);
+  CHECK(b.size() == none.size() + 4 + 1 + 6 * 4);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  // Everything: eight floats.
+  s.state.look = ObjectLook{0.5f, 0.25f, {1.0f, 0.0f, 0.0f, 0.25f}, 0.75f, 0.5f};
+  b = must_encode(s);
+  CHECK(b.size() == none.size() + 4 + 1 + 8 * 4);
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  // The damage look alone: the stun pair and the damage pair.
+  s.state.look = ObjectLook{0.0f, 0.0f, {}, 0.75f, 0.5f};
+  b = must_encode(s);
+  CHECK(b.size() == none.size() + 4 + 1 + 4 * 4);
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<ObjectSample>(back) == s);
+  // A stun-only look is the row-344 bytes (mask 0x03, two floats): older 0.12.1 builds read it the same.
+  s.state.look = ObjectLook{0.5f, 0.5f, {}, 0.0f, 0.0f};
+  b = must_encode(s);
+  CHECK(b.size() == none.size() + 4 + 1 + 2 * 4);
+  // Refused: a flash value that is not finite.
+  Bytes out;
+  s.state.look->hurt[3] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(encode(s, out) == Error::bad_value);
+  s.state.look->hurt[3] = 0.0f;
+  s.state.look->damage_shown = std::numeric_limits<float>::infinity();
   CHECK(encode(s, out) == Error::bad_value);
 }
 
