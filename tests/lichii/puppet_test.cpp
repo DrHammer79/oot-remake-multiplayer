@@ -2831,6 +2831,9 @@ TEST_CASE("native player: a copy is the real Player only for a default-look Link
         s.native_player = true;
         CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, true) == "Player_Child");
         CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, false) != "Player_Child");
+        s.quiet_everywhere = true;  // guards: always the quiet copy, never the real Player
+        CHECK(Planner(s).ActorFor(false, std::nullopt, 0, std::nullopt, true) != "Player_Child");
+        s.quiet_everywhere = false;
         s.native_player = false;
         CHECK(Planner(s).ActorFor(true, std::nullopt, 0, std::nullopt, true) != "Player_Adult");
     }
