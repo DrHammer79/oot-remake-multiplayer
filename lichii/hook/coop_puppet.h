@@ -550,6 +550,9 @@ public:
         std::string anim_name;  // what was last played on it
         std::size_t strays = 0; // actors of its player still being deleted
         bool parked = false;    // row 11 animations: a real Player parked out of sight (its input: none)
+        // Row 11 first run: its strays that are real Players (CoopNative_<Age>) still in the game: until gone they
+        // get a still pad (CoopPlayerInput::Wraps::SetStill), never the local pad.
+        std::vector<std::uint64_t> stray_players;
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
     // Every live puppet, for co-op's own Customize colours (coop_char_colours.h): its actor, its block's dress

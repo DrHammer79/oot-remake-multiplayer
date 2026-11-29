@@ -193,6 +193,9 @@ std::vector<Director::SlotView> Director::Slots() const {
     std::vector<SlotView> out;
     for (const auto& s : slots_) {
         out.push_back({s.number, s.phase, s.block, s.actor, s.actor_name, s.anim_name, s.strays.size(), s.native_parked});
+        for (const auto& stray : s.strays) {
+            if (stray.actor != 0 && CoopNativePlayer::IsPlayerActor(stray.name)) out.back().stray_players.push_back(stray.actor);
+        }
     }
     return out;
 }
@@ -574,6 +577,21 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             }
         }
         slot.actor = Resolve(slot, guest);
+        // Row 11 first run: a real Player has the game's Player class, so Resolve's vtable check also passes when the
+        // copy was freed (a load) and our own new Link was made at its address. That actor is never this slot's:
+        // forgotten at once, never called on, deleted or given another player's input (Frame lists slot actors).
+        if (slot.native && slot.actor != 0 && slot.actor == CoopPose::FindPlayer(guest, input_.main_base)) {
+            Say("P" + std::to_string(slot.number) + " " + slot.actor_name + " at " + Hex(slot.actor) +
+                " is now our own Link (freed and its address reused): forgotten, never called on");
+            slot.phase = Phase::idle;
+            slot.actor = 0;
+            slot.taken = 0;
+            slot.request = 0;
+            slot.take = slot.drop = false;
+            slot.ocarina_hand = {};
+            slot.lost_ms = now_ms;
+            continue;
+        }
         std::uint32_t state = 0;
         const bool have_state =
             slot.actor != 0 && ReadValue(guest, slot.actor + addr::kActorState, state);
