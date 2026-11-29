@@ -60,6 +60,7 @@
 #include "coop_every.h"
 #include "coop_event_result.h"
 #include "coop_cheat_items.h"
+#include "coop_colors.h"
 #include "coop_flags.h"
 #include "coop_hold.h"
 #include "coop_actor_events.h"
@@ -823,6 +824,19 @@ public:
         want_ms_ = CoopFrameClock::PresentAgeUs() != 0 ? CoopFrameClock::PresentAtMs() : SteadyMs();
     }
 
+    // Row 344: the copies' stun looks (CoopColors::StunLooks), written at the start of each game frame on the calc
+    // thread: plain stores, as the game's setter 0x2e1e970 makes them, so the dirty bits are not raced.
+    void WantStuns(std::vector<CoopColors::StunLooks::Want> wants) {
+        std::lock_guard lock(mutex_);
+        stun_wants_ = std::move(wants);
+    }
+    // Sharing stopped: the next game frame ends every look we wrote (on copies still alive), then writes none.
+    void EndStuns() {
+        std::lock_guard lock(mutex_);
+        stun_wants_.clear();
+        stun_end_ = true;
+    }
+
     // The basement's turning floor (coop_pivot.h): turned to `t` from the next game frame on, one write a frame
     // through the game's set-matrix call (its collision turns with it) until the turn is done.
     void TurnFloor(u64 main, u64 actor, const std::array<float, 3>& at, const CoopPivot::Turn& t) {
@@ -1019,6 +1033,13 @@ public:
             }
             if (holding_) {
                 WriteHolds(guest);
+            }
+            {  // row 344: the copies' stun looks, only on actors still alive (asleep ones too)
+                const auto alive = [&](std::uint64_t a) { return Alive(guest, a, true); };
+                if (std::exchange(stun_end_, false)) {
+                    stun_looks_.EndAll(guest, alive);
+                }
+                stun_looks_.Show(guest, stun_wants_, alive);
             }
             work_ = poses_;
             floor_due_ = floor_.has_value();
@@ -1648,6 +1669,9 @@ private:
     CoopHitReplay::Replayer replayer_;  // the hit replay: its own locks (Step runs it under mutex_)
     u64 main_ = 0;
     std::vector<Pose> poses_;
+    std::vector<CoopColors::StunLooks::Want> stun_wants_;  // row 344: the latest (WantStuns)
+    CoopColors::StunLooks stun_looks_;                     // row 344: the looks we wrote (calc thread)
+    bool stun_end_ = false;                                // row 344: EndStuns asked
     struct FloorTurn {
         u64 actor = 0;
         std::array<float, 3> at{};
@@ -2196,6 +2220,7 @@ public:
                 CoopBossShooter::TheTable().Publish({});  // rows 222, 286: our bosses' AI shoots again
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopShooterProbe::TheProbe().Publish({});
+                TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
                 sharing_ = false;
             }
             if (CoopWorldSnapshot::TheStore().Enabled() && scene && !scene->empty() && Ready(system)) {
@@ -5006,6 +5031,14 @@ private:
                 s.animation = PlaysByFrame(s.name)
                                   ? AnimationAt(r, a, 0, false, CoopNpcAnim::kSlotPlayFrame)
                                   : Animation(r, a);
+                // Row 344: its model's stun look (a nut's, the boomerang's, the hookshot's blue), sent while not 0.
+                {
+                    ReaderGuest g(r);
+                    if (const auto stun = CoopColors::ReadStun(g, a);
+                        stun && (stun->ratio != 0.0f || stun->shown != 0.0f)) {
+                        s.look = coop::protocol::ObjectLook{stun->ratio, stun->shown};
+                    }
+                }
                 // Its life, read between two reads of its hit id (NewHits).
                 const auto life_value = LifeValue(r, a);
                 std::optional<s32> life_read;
@@ -6543,6 +6576,22 @@ private:
             placed.emplace(w.address, w.position);
         }
         placed_ = std::move(placed);
+        // Row 344: each copy of another player's enemy drawn with its owner's stun look (the blue), ended with it.
+        {
+            std::vector<Sync::LookWant> looks;
+            sync_.Looks(now_us, looks);
+            std::vector<CoopColors::StunLooks::Want> wants;
+            wants.reserve(looks.size());
+            for (const Sync::LookWant& l : looks) {
+                CoopColors::StunLooks::Want w;
+                w.actor = l.address;
+                if (l.look) {
+                    w.stun = CoopColors::Stun{l.look->stun, l.look->stun_shown};
+                }
+                wants.push_back(w);
+            }
+            TheMover().WantStuns(std::move(wants));  // written on the calc thread (the model's dirty bits)
+        }
         std::vector<PlayWish> plays;
         sync_.Plays(now_us, plays);
         if (ai_hold_ != 0) {
