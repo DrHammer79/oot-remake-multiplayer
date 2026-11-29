@@ -1114,6 +1114,7 @@ const char* ViewWord(View view) {
     case View::kPassword: return "password";
     case View::kMenu: return "menu";
     case View::kHost: return "host";
+    case View::kChat: return "chat";
     }
     return "unknown";
 }
@@ -1124,21 +1125,34 @@ View BackOf(View view) {
     case View::kPlayer: return View::kPlayers;
     case View::kLanGame: return View::kLan;
     case View::kPassword: return View::kSession;
+    case View::kChat: return View::kPlayers;
     default: return View::kMain;
     }
 }
 
-int PlayerPages(int listed) {
-    return listed <= kRows - 1 ? 1 : (listed + kRows - 3) / (kRows - 2);
+int PlayerPages(int listed, int slots) {
+    slots = std::clamp(slots, 2, kRows - 1);
+    return listed <= slots ? 1 : (listed + slots - 2) / (slots - 1);
 }
 
-int PlayerIndex(int listed, int page, int row) {
-    if (row < 0 || row >= kRows - 1 || listed <= 0) return -1;
-    if (listed <= kRows - 1) return row < listed ? row : -1;
-    if (row == kRows - 2) return -1;   // (the page's turn)
-    const int pages = PlayerPages(listed);
-    const int i = ((page % pages + pages) % pages) * (kRows - 2) + row;
+int PlayerIndex(int listed, int page, int row, int slots) {
+    slots = std::clamp(slots, 2, kRows - 1);
+    if (row < 0 || row >= slots || listed <= 0) return -1;
+    if (listed <= slots) return row < listed ? row : -1;
+    if (row == slots - 1) return -1;   // (the page's turn)
+    const int pages = PlayerPages(listed, slots);
+    const int i = ((page % pages + pages) % pages) * (slots - 1) + row;
     return i < listed ? i : -1;
+}
+
+int PlayerSlots(const Session& s) {
+    return s.in_one ? kPlayersRowChat : kRows - 1;   // (in a session row 3 is Chat: three players, or two and the turn)
+}
+
+const char* QuickChat(int row) {
+    // (row 340: short, friendly, what players say most while playing together; T types anything else)
+    static constexpr const char* kSaid[kQuickChats] = {"Hi!", "Follow me!", "Wait for me!", "Thanks!"};
+    return row >= 0 && row < kQuickChats ? kSaid[row] : nullptr;
 }
 
 RowAction ActionFor(View view, int row, const Session& s) {
@@ -1147,10 +1161,15 @@ RowAction ActionFor(View view, int row, const Session& s) {
     if (row == kRows - 1) return RowAction::kBack;
     switch (view) {
     case View::kMain: break;
-    case View::kPlayers:
-        if (s.listed > kRows - 1 && row == kRows - 2) return RowAction::kMorePlayers;
-        if (const int i = PlayerIndex(s.listed, s.page, row); i >= 0 && i != s.self) return RowAction::kViewPlayer;
+    case View::kPlayers: {
+        const int slots = PlayerSlots(s);
+        if (s.in_one && row == kPlayersRowChat) return RowAction::kViewChat;   // (row 340)
+        if (s.listed > slots && row == slots - 1) return RowAction::kMorePlayers;
+        if (const int i = PlayerIndex(s.listed, s.page, row, slots); i >= 0 && i != s.self) return RowAction::kViewPlayer;
         return RowAction::kNone;   // (our own row: nothing to do to ourselves)
+    }
+    case View::kChat:
+        return s.in_one && QuickChat(row) ? RowAction::kQuickChat : RowAction::kNone;
     case View::kPlayer:
         if (s.player != 2) return RowAction::kNone;   // (us, or they left: nothing to do to them)
         if (row == 0) return RowAction::kTeleport;
@@ -1395,21 +1414,32 @@ std::vector<std::string> RowTexts(View view, const SessionView& v) {
     case View::kMain: break;
     case View::kPlayers: {
         const int listed = static_cast<int>(v.names.size());
+        const int slots = PlayerSlots(v.s);
         if (listed == 0) rows[0] = v.s.in_one ? "Players: coming..." : "Not in a session";
-        for (int r = 0; r < kRows - 1; ++r) {
-            const int i = PlayerIndex(listed, v.s.page, r);
+        for (int r = 0; r < slots; ++r) {
+            const int i = PlayerIndex(listed, v.s.page, r, slots);
             if (i >= 0) {
                 rows[static_cast<std::size_t>(r)] = v.names[static_cast<std::size_t>(i)];
                 how[static_cast<std::size_t>(r)] = 1;
             }
         }
-        if (listed > kRows - 1) {
-            const int pages = PlayerPages(listed);
-            rows[kRows - 2] = "More players (" + std::to_string((v.s.page % pages + pages) % pages + 1) + "/" +
-                              std::to_string(pages) + ")";
+        if (listed > slots) {
+            const int pages = PlayerPages(listed, slots);
+            rows[static_cast<std::size_t>(slots - 1)] = "More players (" +
+                                                        std::to_string((v.s.page % pages + pages) % pages + 1) + "/" +
+                                                        std::to_string(pages) + ")";
         }
+        if (v.s.in_one) rows[kPlayersRowChat] = "Chat";   // (row 340: the Chat view, quick messages)
         break;
     }
+    case View::kChat:
+        // (row 340: a quick message a row, A says it in the chat; the chat itself on the list on the right)
+        if (!v.s.in_one) {
+            rows[0] = "Not in a session";
+            break;
+        }
+        for (int r = 0; r < kQuickChats; ++r) rows[static_cast<std::size_t>(r)] = QuickChat(r);
+        break;
     case View::kLan: {
         if (v.s.in_one || v.s.by_launcher) {
             rows[0] = v.s.by_launcher ? "Co-op is on" : "In a session already";
@@ -1655,6 +1685,8 @@ const char* RowHelp(RowAction a) {
     case RowAction::kBrowseOnline: return "Lists the public rooms online.";
     case RowAction::kBrowsePage: return "The next page of games.";
     case RowAction::kChatPage: return "Older chat lines (ZL and ZR turn the pages).";
+    case RowAction::kViewChat: return "The chat: say a quick message, and read what everyone said.";
+    case RowAction::kQuickChat: return "Says this in the chat. Press T to type your own.";
     case RowAction::kBrowseRefresh: return "Looks for games again.";
     case RowAction::kListRoom: return "When on, your game's room is listed online while you host, so anyone can find it.";
     case RowAction::kBrowseList: return "Switches between the public rooms online and the games on your network.";
@@ -1852,6 +1884,8 @@ const char* ActionWords(RowAction a) {
     case RowAction::kBrowseOnline: return "the browser lists the relay's public rooms";
     case RowAction::kBrowsePage: return "the browser's next page of games";
     case RowAction::kChatPage: return "the chat list's page of older lines";
+    case RowAction::kViewChat: return "the Chat view";
+    case RowAction::kQuickChat: return "a quick message said in the chat";
     case RowAction::kBrowseRefresh: return "the browser's list asked again";
     case RowAction::kListRoom: return "this game's room listed online when it hosts, on or off (saved)";
     case RowAction::kTypePassword: return "the join password typed on its row";
@@ -2158,7 +2192,7 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
     // (menu-parity-0119, a lane shot: co-op that came with the game's start left the Lobby's Host and Join views with
     // one row and an empty right half: they say there why nothing starts or stops here)
     const bool launcher_view = v.s.by_launcher && (view == View::kHost || view == View::kJoin);
-    if (view == View::kPlayers) return ChatHistoryLines(v);
+    if (view == View::kPlayers || view == View::kChat) return ChatHistoryLines(v);
     if (view != View::kMain && view != View::kSession && view != View::kPassword && !launcher_view) return lines;
     std::size_t at = 1;
     // Row 223: the details list's pages (ZL / ZR), on the Main and Session views only: page 1 is the session's lines
