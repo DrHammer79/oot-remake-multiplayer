@@ -64,6 +64,128 @@ def form(members=None, player_parts=None):
                                   build.actor_param_path)
 
 
+def hook_kinds():
+    """The rows of lichii/hook/coop_enemy_forms_kinds.h kKinds: (enemy, actor, {nonzero verbs})."""
+    import re
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+    with open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_kinds.h"), encoding="utf-8") as f:
+        text = f.read()
+    table = text[text.index("kKinds{{"):text.index("}};", text.index("kKinds{{"))]
+    rows = []
+    for m in re.finditer(r'\{\.enemy = "(\w+)", \.actor = "(\w+)",(.*?)\}', table, re.S):
+        fields = dict(re.findall(r"\.(\w+) = (-?\d+)\b(?![.f])", m.group(3)))
+        verbs = {int(fields[k]) for k in ("walk", "run", "attack", "a_verb", "a_back", "r_verb") if int(fields[k])}
+        rows.append((m.group(1), m.group(2), verbs))
+    return rows
+
+
+def fake_ainb(commands=(), nodes=()):
+    """A minimal AI file as ainb.py reads one: commands (names) and nodes (type names), the string pool last."""
+    import struct
+    strings = b""
+    offsets = {}
+    for n in list(commands) + list(nodes):
+        if n not in offsets:
+            offsets[n] = len(strings)
+            strings += n.encode() + b"\0"
+    head = bytearray(0x74)
+    head[0:4] = b"AIB "
+    pool = 0x74 + 0x18 * len(commands) + 0x3C * len(nodes)
+    struct.pack_into("<IIII", head, 4, 0x408, 0, len(commands), len(nodes))
+    struct.pack_into("<I", head, 0x24, pool)
+    body = bytearray()
+    for c in commands:
+        e = bytearray(0x18)
+        struct.pack_into("<I", e, 0, offsets[c])
+        body += e
+    for n in nodes:
+        e = bytearray(0x3C)
+        struct.pack_into("<I", e, 8, offsets[n])
+        body += e
+    return bytes(head + body + strings)
+
+
+CONT = "Game/BSA/ActionSeqContainer/Enemy_Stalchild_LandBattle.game__bsa__ActionSeqContainer.bgyml"
+FIGHT_AI = "AI/Enemy_Stalchild_LandBattle.actionseq.root.ainb"
+STALCHILD_MOVES = ["Walk", "Run", "BasicAttack", "Disappear", "Appear", "Wait"]
+
+
+def checked_members(fight_nodes=("ExecuteBSAInvokeActionVerbWithArgs",), commands=STALCHILD_MOVES, fight_in_pack=True):
+    m = enemy_members()
+    m[AI] = fake_ainb(commands=commands, nodes=("ExecuteGenericDummyAction",))
+    m[CONT] = byml.dumps({"ActionSeqs": [
+        {"$type": "game__bsa__ActionSeq_Simple", "AinPath": "Work/AI/Root/Simple.actionseq.root.ain"},
+        {"$type": "game__bsa__ActionSeq_RangeKeepMove",
+         "AinPath": "Work/AI/Root/Enemy_Stalchild_LandBattle.actionseq.root.ain"}]})
+    fight = fake_ainb(nodes=("QueryBSAGetActionVerb",) + tuple(fight_nodes))
+    gai = {}
+    (m if fight_in_pack else gai)[FIGHT_AI] = fight
+    return m, gai
+
+
+def check(members, gai, name="CoopForm_Stalchild"):
+    return enemy_forms.check_form(members, "Enemy_Stalchild", name, gai, build.flatten_actor_param,
+                                  build.ref_to_member)
+
+
+class CheckFormTest(unittest.TestCase):
+    """A kind is made only when the game can drive it (forms-kinds-342): its fight AI names an ask node and its
+    action root plays every move the hook asks."""
+
+    def test_a_drivable_kind_passes(self):
+        m, gai = checked_members()
+        self.assertEqual(check(m, gai), 1)
+
+    def test_a_fight_ai_without_an_ask_node_is_left_out(self):
+        # (0.13.0 rc2's 7 s drop back: a container whose AI asks no move names no node)
+        m, gai = checked_members(fight_nodes=())
+        with self.assertRaisesRegex(enemy_forms.FormError, "names no node"):
+            check(m, gai)
+
+    def test_a_fight_ai_in_ai_global_counts_only_with_it(self):
+        m, gai = checked_members(fight_in_pack=False)
+        self.assertEqual(check(m, gai), 1)
+        with self.assertRaises(enemy_forms.FormError):
+            check(m, {})
+
+    def test_a_move_the_action_root_lacks_is_left_out(self):
+        m, gai = checked_members(commands=["Walk", "Run", "BasicAttack", "Disappear", "Appear:Fast", "Wait"])
+        with self.assertRaisesRegex(enemy_forms.FormError, "no Appear command"):
+            check(m, gai)  # (a variation is not the plain command the hook asks)
+
+    def test_no_fight_container_or_unknown_kind(self):
+        m, gai = checked_members()
+        sched = byml.loads(m[SCHED])
+        sched["BrainVerbs"] = [v for v in sched["BrainVerbs"] if enemy_forms._num(v["BrainVerb"]) != LAND]
+        m[SCHED] = byml.dumps(sched)
+        with self.assertRaisesRegex(enemy_forms.FormError, "no LandBattle"):
+            check(m, gai)
+        with self.assertRaisesRegex(enemy_forms.FormError, "not a kind"):
+            check(*checked_members(), name="CoopForm_Nothing")
+        m, gai = checked_members()
+        del m[CONT]
+        with self.assertRaises(enemy_forms.FormError):
+            check(m, gai)
+
+    def test_ai_global_is_the_newest_product_pack(self):
+        with tempfile.TemporaryDirectory() as pack:
+            self.assertEqual(enemy_forms.read_ai_global(os.path.join(pack, "none"), None), {})
+            self.assertEqual(enemy_forms.read_ai_global(pack, None), {})
+            for n in ("AI.Global.Product.110.pack.zs", "AI.Global.Product.111.pack.zs", "AIScheduleParam.pack.zs"):
+                open(os.path.join(pack, n), "wb").close()
+            seen = []
+            self.assertEqual(enemy_forms.read_ai_global(pack, lambda p: seen.append(os.path.basename(p)) or {"a": b""}),
+                             {"a": b""})
+            self.assertEqual(seen, ["AI.Global.Product.111.pack.zs"])
+
+    def test_ainb_readers(self):
+        from puppet_pack import ainb
+        data = fake_ainb(commands=["BasicAttack", "Jump:ToBehind"], nodes=["A", "B", "A"])
+        self.assertEqual(ainb.command_names(data), ["BasicAttack", "Jump:ToBehind"])
+        self.assertEqual(ainb.count_nodes(data, "A"), 2)
+        self.assertEqual(ainb.count_nodes(data, "C"), 0)
+
+
 class EnemyFormTest(unittest.TestCase):
     def test_the_form_keeps_its_fight_and_event_containers(self):
         files = form()
@@ -116,7 +238,19 @@ class EnemyFormTest(unittest.TestCase):
         self.assertEqual(row["CalcRadius"], 100000.0)
 
     def test_the_hook_makes_the_same_forms(self):
-        self.assertEqual(enemy_forms.FORMS, (("Enemy_Stalchild", "CoopForm_Stalchild"),))
+        # The hook's rows (coop_enemy_forms_kinds.h kKinds): the same actors in the same order (row 0 the Stalchild,
+        # the default), and the same verbs as the moves the pack checks (one source: each verb's command name here).
+        rows = hook_kinds()
+        self.assertEqual([(e, a) for e, a, _ in rows], list(enemy_forms.FORMS))
+        self.assertEqual(enemy_forms.FORMS[0], ("Enemy_Stalchild", "CoopForm_Stalchild"))
+        for enemy, actor, verbs in rows:
+            with self.subTest(actor=actor):
+                self.assertEqual(actor, "CoopForm_" + enemy[len("Enemy_"):])
+                self.assertEqual(verbs, {v for _, v in enemy_forms.MOVES[actor]})
+
+    def test_every_kind_is_held_in_the_fight_verb_the_pack_keeps(self):
+        self.assertEqual(enemy_forms.FIGHT_BRAIN_VERB, LAND)
+        self.assertIn(enemy_forms.FIGHT_BRAIN_VERB, enemy_forms.FORM_KEEP_BRAIN_VERBS)
 
     def test_the_hook_holds_the_form_in_a_kept_brain_verb(self):
         # 0.13.0 rc2's "back to Link after ~7 s": the hook set a brain verb whose container asks no move (no node).

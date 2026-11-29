@@ -2453,6 +2453,8 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
         raise BuildError(f"missing {rel(romfs, src)}")
     player_members = sarc.read(dicts.decompress(read(src)))
     player_components = flatten_actor_param(player_members, "Player_Child")
+    ai_global = enemy_forms.read_ai_global(os.path.join(romfs, "Pack"),
+                                           lambda path: sarc.read(dicts.decompress(read(path))))
     out = []
     for source, name in enemy_forms.FORMS:
         src = os.path.join(romfs, "Pack", "Actor", f"{source}.pack.zs")
@@ -2461,6 +2463,7 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             continue
         members = sarc.read(dicts.decompress(read(src)))
         try:
+            asks = enemy_forms.check_form(members, source, name, ai_global, flatten_actor_param, ref_to_member)
             files = enemy_forms.build_form(members, source, name, player_members, player_components,
                                            flatten_actor_param, collect_members, ref_to_member, actor_param_path)
         except (enemy_forms.FormError, BuildError, byml.BymlError) as e:
@@ -2480,7 +2483,7 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(path, len(files[path]) + PACK_SIZE_MARGIN)
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
-        log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel}")
+        log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({asks} ask nodes in its fight AI)")
     return out
 
 
