@@ -53,6 +53,14 @@ TEST_CASE("title menu: names and join passwords as the server takes them") {
     CHECK_FALSE(PasswordOk(std::string(129, 'a')));
 }
 
+TEST_CASE("title menu: row 309: PvP is on without a pvp line, a line says on or off") {
+    CHECK(Options::Read("", "").pvp);
+    CHECK(Options::Read("", "# pvp = off\r\n").pvp);
+    CHECK(Options::Read("", "pvp = on\r\n").pvp);
+    CHECK_FALSE(Options::Read("", "pvp = off\r\n").pvp);
+    CHECK(Options{}.pvp);
+}
+
 TEST_CASE("title menu: settings read from and written to the two files") {
     const std::string coop = "server = 1.2.3.4\r\nname = Saria\r\n";
     const std::string options = "# color = blue\r\npvp = off\r\nLICHII_COOP_PUPPET=1\r\n# LICHII_COOP_TUNICS=0\r\n";
@@ -105,7 +113,7 @@ TEST_CASE("title menu: settings read from and written to the two files") {
     CHECK_FALSE(IniGet(o2, "color").has_value());
     CHECK_FALSE(IniGet(o2, "LICHII_COOP_TUNICS").has_value());
     CHECK_FALSE(IniGet(o2, "server_password").has_value());
-    CHECK(IniGet(o2, "pvp") == "off");
+    CHECK(IniGet(o2, "pvp") == "on");   // (row 309: PvP is on by default)
 }
 
 TEST_CASE("title menu: unknown values in the files read as the defaults") {
