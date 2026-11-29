@@ -142,3 +142,21 @@ textures in the same handle.
   which ends them all). Eyes, hair parameters and the grip: the real Player is already one of the wardrobe's and
   the gear parameters' targets (`DressTargets` lists every live slot).
 - Until the first copy (a frame or a few after the real Player is made) it shows your look.
+
+**Animations (native-look-0121 3/n).** The real Player is given only the move stick (above), so it shows by itself
+only what the stick makes: standing and moving. `Planner::NativeMoves` takes the sender's AS command (PLAYER_SAMPLE
+field 7): "Wait", "Walk", "Run" (the slot-0 names seen in a game, `coop/host/scene.hpp`) or none yet = the real
+Player; any other command = their puppet, which shows it as in 0.12.0 (AS command played, gear and items in hand,
+Ocarina notes, sounds). That covers sword swings, rolls, jumps, items and the Ocarina, Z-targeting and the shield,
+the crawl when downed, emotes, idle animations (row 324), carrying and lifting, swimming, climbing; riding and PvP
+were already the puppet (`NativeShows`). A pose copied onto the real Player's own AS was not taken: the game's Player
+code picks its animation every frame from its own state, so a played command would be replaced on the next frame
+(not proven either way without a game run), and a button given to it would act in the viewer's world.
+- To the puppet at once (the action is never missed); back to the real Player once they have moved for
+  `kNativeBackMs` (0.5 s) without another action.
+- No gap (`Director::HandOver`): to the puppet, the live donor slot takes the player's number (it is that puppet:
+  same actor, already made, parked) and the real Player is deleted at once. Back, the puppet slot becomes the donor
+  and stays drawn as a stand-in (its target is a copy of the player's) until the new real Player is live, then it is
+  parked as the donor. A slot still deleting when its number is handed on takes `kLeavingBase` + n.
+- Each hand-over is logged: `Pn: their puppet shows it ('<command>')` / `Pn: the real Player again ...`. A command
+  the real Player could show by itself (a jump off a ledge, a landing) joins the list once its name is seen there.
