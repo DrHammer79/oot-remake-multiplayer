@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The real second Player, the hook's side (coop_native_player_game.h).
+
+#include "coop_native_player_game.h"
+
+#include <array>
+#include <atomic>
+#include <cstdlib>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+#include "common/logging.h"
+#include "coop/host/session.hpp"
+#include "coop/net/client.hpp"
+#include "coop_camera.h"
+#include "coop_native_input.h"
+#include "coop_native_player.h"
+#include "coop_puppet.h"
+
+namespace CoopNativePlayerGame {
+namespace {
+
+namespace proto = coop::protocol;
+using CoopNativeInput::View;
+
+struct Glue {
+    std::atomic<bool> wraps{false};
+    std::atomic<bool> failed{false};   // this session
+    CoopPlayerInput::Wraps input;
+    std::mutex mutex;                  // the senders and receivers, and the view below
+    CoopNativeInput::Sender sender;
+    std::array<CoopNativeInput::Receiver, CoopPlayerInput::Wraps::kMaxPlayers + 1> receivers;
+    View ours{};                       // our camera on the ground (present thread writes; network thread reads)
+    bool connected = false;
+};
+
+Glue& TheGlue() {
+    static Glue glue;
+    return glue;
+}
+
+}  // namespace
+
+bool Switch() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_NATIVE_PLAYER");
+        if (v == nullptr) return false;  // (row 11 P6 flips this to on)
+        const std::string_view s(v);
+        return !(s.empty() || s == "0" || s == "off" || s == "OFF" || s == "Off");
+    }();
+    return on;
+}
+
+void SetWrapsPresent(bool present) {
+    TheGlue().wraps.store(present);
+    CoopPuppet::SetNativeFail(&Fail);
+    if (Switch() && !present) {
+        LOG_INFO(Core, "coop: native player: this game has no input wraps (patch 0017): every copy is the plain puppet");
+    }
+}
+
+bool On() {
+    Glue& g = TheGlue();
+    return Switch() && g.wraps.load(std::memory_order_relaxed) && !g.failed.load(std::memory_order_relaxed);
+}
+
+bool Allowed(std::uint8_t number) {
+    return number >= 1 && number <= CoopPlayerInput::Wraps::kMaxPlayers && On();
+}
+
+void Fail(std::uint8_t number, const std::string& why) {
+    if (!TheGlue().failed.exchange(true)) {
+        LOG_WARNING(Core, "coop: native player: P{}'s real Player {}: every copy is the plain puppet until the next "
+                          "session",
+                    number, why);
+    }
+}
+
+int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const CoopPlayerInput::Guest& guest) {
+    Glue& g = TheGlue();
+    if (!g.wraps.load(std::memory_order_relaxed) || !Switch()) return 0;
+    return g.input.Wrap(id, phase, x, guest);
+}
+
+void OnEvent(const coop::net::Event& event) {
+    Glue& g = TheGlue();
+    if (!Switch()) return;
+    using coop::net::EventKind;
+    if (event.kind == EventKind::player_left) {
+        std::lock_guard lock(g.mutex);
+        if (event.player <= CoopPlayerInput::Wraps::kMaxPlayers) g.receivers[event.player].Reset();
+        return;
+    }
+    if (event.kind != EventKind::message) return;
+    const auto* m = std::get_if<proto::PlayerInput>(&event.message);
+    if (m == nullptr || m->player_number < 1 || m->player_number > CoopPlayerInput::Wraps::kMaxPlayers) return;
+    std::vector<CoopPlayerInput::Frame> frames;
+    {
+        std::lock_guard lock(g.mutex);
+        frames = g.receivers[m->player_number].Accept(*m, g.ours);
+    }
+    if (!frames.empty()) g.input.Receive(m->player_number, frames);
+}
+
+void Frame(coop::host::Session* session, std::uint64_t main_base) {
+    Glue& g = TheGlue();
+    if (!Switch() || !g.wraps.load(std::memory_order_relaxed)) {
+        CoopPuppet::SetNativeAllowed(0);
+        return;
+    }
+    g.input.SetMainBase(main_base);
+    // Players 1 to 16 may get the real Player while connected (Planner::NativeShows decides per player).
+    CoopPuppet::SetNativeAllowed(session != nullptr && On() ? 0x1fffeu : 0u);
+    std::optional<View> view;
+    if (const auto cam = CoopCamera::Latest()) view = CoopNativeInput::ViewOf(cam->clip_from_world);
+    // Which actor is each player's real Player here (the Director's live Player_<Age> slots).
+    std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers + 1> actors{};
+    if (On()) {
+        for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
+            if (slot.number >= 1 && slot.number <= CoopPlayerInput::Wraps::kMaxPlayers &&
+                slot.phase == CoopPuppet::Phase::live && CoopNativePlayer::IsPlayerActor(slot.actor_name)) {
+                actors[slot.number] = slot.actor;
+            }
+        }
+    }
+    for (std::uint8_t n = 1; n <= CoopPlayerInput::Wraps::kMaxPlayers; ++n) g.input.SetRemote(n, actors[n]);
+
+    auto local = g.input.TakeLocal();
+    std::optional<proto::PlayerInput> send;
+    {
+        std::lock_guard lock(g.mutex);
+        g.ours = view.value_or(View{});
+        if (session == nullptr) {
+            if (g.connected) {
+                g.sender.Reset();
+                for (auto& r : g.receivers) r.Reset();
+                g.failed.store(false);  // the next session tries the real Player again
+            }
+            g.connected = false;
+            return;
+        }
+        g.connected = true;
+        g.sender.Push(local);
+        send = g.sender.Make(g.ours);
+    }
+    if (send) {
+        session->with_client([&](coop::net::Client& client) { client.send(*send); });
+    }
+}
+
+}  // namespace CoopNativePlayerGame

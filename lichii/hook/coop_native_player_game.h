@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The real second Player, the hook's side (docs/native-player.md; coop_native_input.h has the wire rules,
+// coop_player_input.h the wraps, coop_native_player.h the probe).
+//
+// Only where the game has the Player's input wraps (Hookshot, patch 0017: SetWrapsPresent); never in the
+// emulator. With LICHII_COOP_NATIVE_PLAYER on and the wraps there, each connected game sends its Link's input
+// (PLAYER_INPUT) and gives each other player's real Player its own; the puppet planner makes a real Player only
+// for a player Allowed() says yes to. The first failure in a session (Fail: a create that never came, a missing
+// component, the game taking the copy for its player, the copy reading our pad, no setter for it) gives every
+// player their plain puppet for the rest of that session, logged once.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "coop_player_input.h"
+
+namespace coop::host {
+class Session;
+}
+namespace coop::net {
+struct Event;
+class Client;
+}  // namespace coop::net
+
+namespace CoopNativePlayerGame {
+
+// The switch (coop_puppet_config.cpp reads it the same way): on unless LICHII_COOP_NATIVE_PLAYER is 0/off.
+bool Switch();
+// Hookshot at module start: whether the four input wraps (ids 16-19) are in this game.
+void SetWrapsPresent(bool present);
+// The switch on, the wraps there, and no failure in this session. Any thread.
+bool On();
+// Whether player `number`'s copy may be the real Player now (On() and that player not refused). Any thread.
+bool Allowed(std::uint8_t number);
+// The first failure of this session: every copy goes back to the plain puppet. Logged once. Any thread.
+void Fail(std::uint8_t number, const std::string& why);
+// The wraps' handler (ids 16-18). Returns 1 when the game's read must not run. Any game thread.
+int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const CoopPlayerInput::Guest& guest);
+// The session's events (network thread).
+void OnEvent(const coop::net::Event& event);
+// Once a present: sends our Link's input while connected, says which actor is each player's real Player.
+// `session` null: not connected (nothing sent; a new session starts with no failure).
+void Frame(coop::host::Session* session, std::uint64_t main_base);
+
+}  // namespace CoopNativePlayerGame

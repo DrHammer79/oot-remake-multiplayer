@@ -120,6 +120,10 @@ public:
     static constexpr float kMovedM = 0.05f;
 
     void Reset() { *this = Probe(); }
+    // Row 11: why this real Player must not stay (empty: none). A missing component at the first look; the
+    // game taking it for its player. (One reading our pad strays from its player's place: the Director's
+    // kNativeFarFrames.)
+    const std::string& Failed() const { return failed_; }
 
     // `local`: the local Link's actor now (0: not found). The first call
     // keeps where both stood and who the local Link was.
@@ -127,6 +131,12 @@ public:
                                     std::uint64_t second, std::uint64_t local,
                                     std::uint64_t now_ms) {
         const Facts f = Look(read, main_base, second, local);
+        if (!started_ && (f.player == 0 || f.life == 0 || f.physics == 0)) {
+            failed_ = "has no Player, Life or Physics component";
+        }
+        if (f.second != 0 && f.local == f.second) {
+            failed_ = "was taken by the game for its own player";
+        }
         if (!started_) {
             started_ = true;
             first_ = f;
@@ -186,6 +196,7 @@ public:
     }
 
 private:
+    std::string failed_;
     bool started_ = false;
     Facts first_;
     Facts last_;
