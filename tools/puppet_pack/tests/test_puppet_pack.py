@@ -2559,6 +2559,36 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(build.read(os.path.join(self.dir, "mod_pvp_off", "romfs", a["pack"])),
                              build.read(os.path.join(self.dir, "mod_pvp", "romfs", a["pack"])), a["actor"])
 
+    def test_build_liftable_without_carry_by_default(self):
+        # lift-create-0121: 0.12.1 rc1's young copies were never made (state 4) with the carried pose on. By default
+        # (no --puppet-carry) a young copy is liftable (Ruto's LiftableRef, its Lift prompt) but keeps Link's own AS
+        # root and AnimationParam: no carry AS file, no retargeted Ruto animations, in no pack.
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
+        zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
+        self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
+        out = os.path.join(self.dir, "mod_lift_nocarry")
+        m = build.build(self.romfs, out, log=lambda *_: None, look_slots=0, body=True, liftable=True)
+        self.assertFalse(os.path.exists(os.path.join(out, "romfs", asb_carry.CARRY_AS + ".zs")))
+        young = [a for a in m["actors"] if a["from"] == "Player_Child" and not a["skin"] and "no_lift_of" not in a]
+        self.assertTrue(young)
+        dicts = build.zs.Dicts.from_romfs(self.romfs)
+        for a in young:
+            self.assertNotIn("carry", a["liftable"], a["actor"])
+            pack = sarc.read(dicts.decompress(build.read(os.path.join(out, "romfs", a["pack"]))))
+            comps = byml.loads(pack[build.actor_param_path(a["actor"])])["Components"]
+            self.assertEqual(comps["LiftableRef"], "?" + a["liftable"]["param"], a["actor"])
+            self.assertNotEqual(comps["ASRef"], "?" + asb_carry.CARRY_AS, a["actor"])
+            self.assertNotIn(asb_carry.carry_animation_path(a["actor"]), pack, a["actor"])
+            for name, data in pack.items():
+                if "AnimationParam/" in name:
+                    res = byml.loads(data).get("AnimationResources", [])
+                    self.assertFalse([r for r in res if r.get("ModelProjectName") == asb_carry.RUTO_ANIMATION], name)
+
     def test_build_liftable_and_pvp_together(self):
         # --puppet-liftable and --puppet-pvp in one pack: every young puppet and its _Pvp twin are liftable with the
         # carried pose; the adult ones never; every _Pvp twin has its PvP files.
@@ -2572,13 +2602,15 @@ class FullBuildTest(unittest.TestCase):
         zd = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic[build.CARRY_AS_DICT]))
         self.write(f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs", zd.compress(fake_asb()))
         m = build.build(self.romfs, os.path.join(self.dir, "mod_lift_pvp"), log=lambda *_: None, look_slots=0,
-                        liftable=True, pvp=True)
+                        liftable=True, pvp=True, carry=True)
         self.assertTrue(m["pvp"])
         twins = [a for a in m["actors"] if a["actor"].endswith(build.PVP_SUFFIX)]
         self.assertTrue([a for a in twins if a["from"] == "Player_Child"])
         self.assertTrue([a for a in twins if a["from"] == "Player_Adult"])
         for a in m["actors"]:
-            if a["from"] == "Player_Child" and not a["skin"]:
+            if "no_lift_of" in a:   # (lift-create-0121-2: the no-lift twins, test_build_no_lift_twins)
+                self.assertNotIn("liftable", a, a["actor"])
+            elif a["from"] == "Player_Child" and not a["skin"]:
                 self.assertEqual(a["liftable"]["carry"]["as"], asb_carry.CARRY_AS, a["actor"])
                 pack = sarc.read(build.zs.Dicts.from_romfs(self.romfs).decompress(
                     build.read(os.path.join(self.dir, "mod_lift_pvp", "romfs", a["pack"]))))
@@ -2599,6 +2631,58 @@ class FullBuildTest(unittest.TestCase):
                 self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values()]), a["actor"])
             else:
                 self.assertNotIn("pvp", a)
+
+    def test_build_no_lift_twins(self):
+        # lift-create-0121-2 (row 317 safety net): beside every lifting young copy (and its _Pvp twin) a no-lift twin
+        # `<copy>_NoLift` (before `_Pvp`, as the hook's NoLiftActor) built with liftable=None and no body of its own
+        # (the _Pvp twin keeps its PvP body): no LiftableRef, no Lift prompt, no carry, its own ActorInfo row. The
+        # hook switches a player to it after the game drops the lifting copy's create 3x. No twins without lifting.
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
+        self.write(f"Pack/Actor/{build.LIFTABLE_SOURCE}.pack.zs", z.compress(sarc.write(fake_ruto_pack())))
+        out = os.path.join(self.dir, "mod_lift_twins")
+        said = []
+        m = build.build(self.romfs, out, log=said.append, look_slots=0, body=True, liftable=True, pvp=True)
+        by_name = {a["actor"]: a for a in m["actors"]}
+        lifting = [a for a in m["actors"] if "liftable" in a]
+        twins = [a for a in m["actors"] if "no_lift_of" in a]
+        self.assertTrue([a for a in lifting if not a["actor"].endswith(build.PVP_SUFFIX)])
+        self.assertTrue([a for a in lifting if a["actor"].endswith(build.PVP_SUFFIX)])
+        self.assertEqual(len(twins), len(lifting))
+        self.assertTrue(any(f"{len(twins)} no-lift twins" in s for s in said), said)
+        rows = {r["__RowId"] for r in byml.loads(build.zs.Dicts.from_romfs(self.romfs).decompress(build.read(
+            os.path.join(out, "romfs", "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
+        dicts = build.zs.Dicts.from_romfs(self.romfs)
+        for a in lifting:
+            name = a["actor"]
+            pvp = name.endswith(build.PVP_SUFFIX)
+            twin = (build.pvp_name(build.nolift_name(name[:-len(build.PVP_SUFFIX)])) if pvp
+                    else build.nolift_name(name))
+            self.assertIn(twin, by_name, name)
+            t = by_name[twin]
+            self.assertEqual(t["no_lift_of"], name)
+            self.assertEqual(t["from"], "Player_Child")
+            self.assertIn(twin, rows)
+            self.assertNotIn("liftable", t, twin)
+            pack = sarc.read(dicts.decompress(build.read(os.path.join(out, "romfs", t["pack"]))))
+            comps = byml.loads(pack[build.actor_param_path(twin)])["Components"]
+            self.assertNotIn("LiftableRef", comps, twin)
+            self.assertNotIn(build.lift_prompt_paths(twin)[1], pack, twin)
+            if pvp:   # the _Pvp twin keeps its PvP body and files
+                self.assertEqual(sorted(t["body"]), sorted(build.body_paths(twin)), twin)
+                self.assertTrue(t["pvp"], twin)
+            else:     # the config of the runs that made young puppets: no body
+                self.assertIsNone(t["body"], twin)
+        self.assertFalse([a for a in twins if a["from"] != "Player_Child"])
+        # No lifting: no twins (the pack as before).
+        off = build.build(self.romfs, os.path.join(self.dir, "mod_lift_twins_off"), log=lambda *_: None,
+                          look_slots=0, body=True, pvp=True)
+        self.assertFalse([a for a in off["actors"] if "no_lift_of" in a or build.NOLIFT_SUFFIX in a["actor"]])
+        self.assertEqual(build.nolift_name("CoopPuppet_ChildQuiet_Red"), "CoopPuppet_ChildQuiet_Red_NoLift")
 
     def test_quiet_name(self):
         self.assertEqual(build.quiet_name("CoopPuppet_Child"), "CoopPuppet_ChildQuiet")

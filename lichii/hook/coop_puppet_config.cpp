@@ -259,6 +259,19 @@ std::vector<std::string> PackBodyActors() {
     return out;
 }
 
+// Every pack's no-lift twins (build.py, beside each lifting young copy; row 317's safety net), sorted.
+std::vector<std::string> PackNoLiftActors() {
+    std::vector<std::string> out;
+    for (const auto& text : PackManifests()) {
+        for (auto& name : CoopPuppet::PackNoLiftActors(text)) {
+            out.push_back(std::move(name));
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 // The first manifest with blade copies.
 CoopPuppet::LookItems PackBlades() {
     for (const auto& text : PackManifests()) {
@@ -387,6 +400,11 @@ void Configure(bool perceived_safe) {
             lines.push_back("coop: puppets are seen by enemies; quiet puppets (no guard sees them) in " + names);
         }
         settings.body_actors = PackBodyActors();
+        settings.no_lift_actors = PackNoLiftActors();
+        if (!settings.no_lift_actors.empty()) {
+            lines.push_back("coop: the puppet pack has " + std::to_string(settings.no_lift_actors.size()) +
+                            " no-lift twins (a young copy the game drops 3x is shown without lifting)");
+        }
         settings.perceived = PackPerceived();  // row 177: a hit's attacker may be the hitter's puppet
         if (!perceived_safe && PackPerceived()) {
             settings.quiet_everywhere = true;
