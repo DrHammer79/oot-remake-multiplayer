@@ -333,9 +333,14 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
     }
     if (!Ready(game, 0)) return up_ = false;   // (copy 0 missing: no pack; the rest are made with it)
     up_ = true;
+    CheckDrawn(game, m);   // (what the game made of the copies placed on the steps before)
+    std::string miss;      // (a copy that could not be used: said, never a silent zero icons)
     std::vector<std::size_t> now;
     for (const Slot& s : Plan(frame, *inverse)) {
-        if (!Ready(game, s.copy)) continue;
+        if (!Ready(game, s.copy)) {
+            if (miss.empty()) miss = why_;
+            continue;
+        }
         Copy& c = copies_[s.copy];
         const std::string text = s.name_shown ? CoopNativeTags::Clean(s.name, kPathAt - sizeof(Ref) - 1) : "";
         if (c.named != text) {
@@ -378,15 +383,80 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
         }
         if (CoopNativeTags::MovePane(game, c.pane, s.at)) {
             Show(game, c.pane, true);
+            c.placed_before = c.placed;
+            c.placed = s.at;
             now.push_back(s.copy);
+        } else if (miss.empty()) {
+            std::uint32_t flags = 0;
+            ReadValue(game, c.pane + addr::kPaneFlags, flags);
+            miss = Text("%s: not moved (flags %#x)", CopyName(s.copy).c_str(), flags);
         }
     }
     for (const std::size_t old : shown_) {
-        if (std::find(now.begin(), now.end(), old) == now.end()) Show(game, copies_[old].pane, false);
+        if (std::find(now.begin(), now.end(), old) == now.end()) {
+            Show(game, copies_[old].pane, false);
+            copies_[old].placed.reset();
+            copies_[old].placed_before.reset();
+        }
     }
     shown_ = std::move(now);
-    why_.clear();
+    why_ = miss;
     return true;
+}
+
+void Icons::CheckDrawn(CoopNativeTags::Game& game, const float clip[12]) {
+    if (drawn_) return;
+    // (a shown copy's place as the game computed it: the clip's matrix applied to a spot we wrote)
+    auto near = [&](const float m[12], const std::array<float, 2>& at) {
+        const float x = clip[0] * at[0] + clip[3] * at[1] + clip[9], y = clip[1] * at[0] + clip[4] * at[1] + clip[10];
+        return std::fabs(m[9] - x) <= kDrawnNear && std::fabs(m[10] - y) <= kDrawnNear;
+    };
+    auto real = [](const float m[12]) {
+        for (const int i : {0, 1, 3, 4, 9, 10}) {
+            if (!std::isfinite(m[i])) return false;
+        }
+        return std::fabs(m[0] * m[4] - m[3] * m[1]) > 1e-6f;
+    };
+    // One pane's flags, alpha with its parents' and global matrix; false when not readable.
+    auto read = [&](std::uint64_t pane, std::uint32_t& flags, float& alpha, float m[12]) {
+        return pane != 0 && ReadValue(game, pane + addr::kPaneFlags, flags) &&
+               game.Read(pane + kPaneGlobalAlpha, &alpha, sizeof alpha) && game.Read(pane + kPaneMatrix, m, 12 * 4);
+    };
+    std::string failed;
+    bool any = false, all = true;
+    for (const std::size_t i : shown_) {
+        const Copy& c = copies_[i];
+        if (!c.placed || !c.arrow_shown || c.arrow == 0) continue;   // (the arrow is the proof: another floor has none)
+        any = true;
+        std::uint32_t flags = 0, arrow_flags = 0;
+        float alpha = 0, arrow_alpha = 0, m[12] = {}, a[12] = {};
+        const bool got = read(c.pane, flags, alpha, m) && read(c.arrow, arrow_flags, arrow_alpha, a);
+        const bool placed = got && real(m) && (near(m, *c.placed) || (c.placed_before && near(m, *c.placed_before)));
+        const bool arrow = got && real(a) && std::hypot(a[9] - m[9], a[10] - m[10]) <= kOverlap;
+        const bool ok = got && (flags & 1u) != 0 && (arrow_flags & 1u) != 0 && std::isfinite(alpha) &&
+                        alpha > kDrawnAlpha && std::isfinite(arrow_alpha) && arrow_alpha > kDrawnAlpha && placed && arrow;
+        if (!ok && failed.empty()) {
+            const float x = clip[0] * (*c.placed)[0] + clip[3] * (*c.placed)[1] + clip[9];
+            const float y = clip[1] * (*c.placed)[0] + clip[4] * (*c.placed)[1] + clip[10];
+            failed = Text("%s not drawn: shown %u alpha %.2f at (%.1f, %.1f) for (%.1f, %.1f); arrow shown %u alpha %.2f "
+                          "at (%.1f, %.1f); clip (%.3f %.3f %.3f %.3f | %.1f, %.1f)",
+                          CopyName(i).c_str(), flags & 1u, static_cast<double>(alpha), static_cast<double>(m[9]),
+                          static_cast<double>(m[10]), static_cast<double>(x), static_cast<double>(y),
+                          arrow_flags & 1u, static_cast<double>(arrow_alpha), static_cast<double>(a[9]),
+                          static_cast<double>(a[10]), static_cast<double>(clip[0]), static_cast<double>(clip[1]),
+                          static_cast<double>(clip[3]), static_cast<double>(clip[4]), static_cast<double>(clip[9]),
+                          static_cast<double>(clip[10]));
+        }
+        all = all && ok;
+    }
+    if (!any) return;   // (nothing to judge this step: the count waits)
+    if (all) {
+        drawn_missed_ = 0;
+        if (++drawn_seen_ >= kDrawnChecks) drawn_ = true, draw_why_.clear();
+        return;
+    }
+    drawn_seen_ = 0;
+    if (++drawn_missed_ == kDrawnGiveUp) draw_why_ = failed;
 }
 
 std::uint64_t Icons::ArrowTurnPane(CoopNativeTags::Game& game, std::uint64_t table) {
