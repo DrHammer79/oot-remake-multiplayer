@@ -2593,6 +2593,53 @@ TEST_CASE("pause tab: Settings and look shows co-op's own menu's pages on the li
     look.left = look.right = true;
     CHECK(MenuValue(look, false) == "By player number");
 
+    // Row 339b (2e): a choice that goes both ways shows its value between the Options row's own arrows, not typed;
+    // at an end, too wide for the space between the arrows, or typed into: the typed form as before.
+    {
+        CoopPauseMenu::View c;
+        Row both{"Kokiri Tunic", "Red", RowKind::kChoice};
+        both.left = both.right = true;
+        Row end{"Goron Tunic", "Red", RowKind::kChoice};
+        end.right = true;
+        Row wide = look;   // ("By player number": 16, wider than kArrowValueChars)
+        Row fixed{"Hearts", "3", RowKind::kChoice};   // (fixed by the host: neither way)
+        Row sw{"Voice", "", RowKind::kToggle};
+        c.rows = {both, end, wide, fixed, sw};
+        MenuList al = MenuLines(c, 0, 0, false, kMenuMost);
+        CHECK(al.lines[1].value == "Red");
+        CHECK(al.lines[1].arrows);
+        CHECK(al.lines[2].value == "Red >");
+        CHECK_FALSE(al.lines[2].arrows);
+        CHECK(al.lines[3].value == "By player number");
+        CHECK_FALSE(al.lines[3].arrows);
+        CHECK(al.lines[4].value == "3");
+        CHECK_FALSE(al.lines[4].arrows);
+        CHECK_FALSE(al.lines[5].arrows);
+        CHECK_FALSE(al.lines[0].arrows);   // (the heading)
+        Row edge{"Part", std::string(kArrowValueChars, 'x'), RowKind::kChoice};
+        edge.left = edge.right = true;
+        CHECK(ArrowsFit(edge, false));
+        CHECK_FALSE(ArrowsFit(edge, true));   // (typed into: the typed field)
+        edge.value += "x";
+        CHECK_FALSE(ArrowsFit(edge, false));
+        Row empty{"Part", "", RowKind::kChoice};
+        empty.left = empty.right = true;
+        CHECK_FALSE(ArrowsFit(empty, false));
+        // No arrows in the row (an older pack): typed back as before; a line without arrows untouched.
+        ListLine l = al.lines[1];
+        TypedArrows(&l);
+        CHECK(l.value == "< Red >");
+        CHECK_FALSE(l.arrows);
+        ListLine full{"Part", std::string(kArrowValueChars, 'x')};
+        full.arrows = true;
+        TypedArrows(&full);
+        CHECK(full.value == std::string(kArrowValueChars, 'x'));   // ("< " + 13 + " >" is 17: the value alone, as MenuValue)
+        CHECK_FALSE(full.arrows);
+        ListLine plain = al.lines[2];
+        TypedArrows(&plain);
+        CHECK(plain.value == "Red >");
+    }
+
     // The heading a row is under (Link turns his back for a shield's part).
     CHECK(MenuHeadingOf(m, 5) == "Tunic");
     CoopPauseMenu::View parts;

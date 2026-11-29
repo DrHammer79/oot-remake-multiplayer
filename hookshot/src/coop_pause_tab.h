@@ -1018,6 +1018,15 @@ struct MenuList {
     int picked = -1;
 };
 MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list, int per_page = kCells);
+// Row 339b (plan 2e): a choice row's value is shown between the Options row's own arrows (ListLine::arrows) instead of
+// typed "< >" when it can go both ways, is not being typed, and its words (bytes, in the player's language) fit the
+// space between the arrows: kArrowValueChars (PaOptionBtnLevel_00: the arrows at 140 and 860, 102 wide, leave 618 of
+// the value's 682 units; kListValueChars 16 fill 682, so 14 would touch them). Else MenuValue's typed form, as before.
+inline constexpr std::size_t kArrowValueChars = 13;
+bool ArrowsFit(const CoopPauseMenu::Row& r, bool typing);
+// The line's arrows typed back into its value ("< Red >", as before 339b) when the row has no arrows to show
+// (N_Content_00 not found: an older or changed pack), so no choice loses its arrows; a line without arrows as it is.
+void TypedArrows(ListLine* line);
 // --- The selected row's help (0.11.10, help-lines; the owner: co-op's rows show their help as the game's own pages do) ---
 // The - page shows the help of what is selected in the game's own description text (the Items page's caption, the
 // pack's Pa_CoopHelp_00 under the rows): a row's, a line's of the list on the right, co-op's menu's or the Mods tab's.
