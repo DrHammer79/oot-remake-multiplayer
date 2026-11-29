@@ -279,16 +279,70 @@ TEST_CASE("pvp native: path B guards, guard breaks, mercy and drops") {
     REQUIRE(d);
     CHECK(d->result.outcome == proto::PvpOutcome::late);
     CHECK_FALSE(DecidePathB(late, true, sc.view, PathBInput{11}, t, seq, mercy, kNow));
-    // A kind our tables do not name: kept off.
+    // A kind our tables do not name (row 309): the count the attacker's game made on our copy.
     Scene fresh;
     SeqGate seq2;
     Mercy mercy2;
     auto odd = Strike(8);
     odd.kind[1] = 9;
+    odd.amount = 3;
     d = DecidePathB(odd, true, fresh.view, PathBInput{11}, t, seq2, mercy2, kNow);
     REQUIRE(d);
-    CHECK(d->result.outcome == proto::PvpOutcome::kept_off);
-    CHECK(d->take == 0);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(d->take == 3);
+    CHECK(d->from == CountFrom::game);
+}
+
+TEST_CASE("pvp native: row 309 count: own table, else the game's count, a 0 sword gets today's amount") {
+    const Tables t = KokiriTables();
+    auto s = Strike();
+    s.amount = 6;
+    // The table names the weapon and the kind: ours wins, the attacker's 6 is only compared.
+    auto c = CountPathB(t, 11, s);
+    CHECK(c.amount == 1);
+    CHECK(c.from == CountFrom::table);
+    // A weapon the table does not name (the broken knife, none read): the game's count.
+    c = CountPathB(t, 99, s);
+    CHECK(c.amount == 6);
+    CHECK(c.from == CountFrom::game);
+    // Over our ceiling (a modified game's number): the ceiling, per weapon.
+    s.amount = 1000;
+    c = CountPathB(t, 99, s);
+    CHECK(c.amount == kCountNoWeapon);
+    CHECK(c.from == CountFrom::capped);
+    auto other = s;
+    other.kind[1] = 9;  // a kind the table does not name, with the Master Sword (BaseAttack 2)
+    CHECK(CountPathB(t, 12, other).amount == 2 * kCountPerAttack);
+    other.amount = 5;
+    CHECK(CountPathB(t, 12, other).amount == 5);
+    s.amount = -5;
+    // A sword the game counted 0 for (the copy's invincible Life, U1): today's sword amount, never less than 242.
+    c = CountPathB(t, 99, s);
+    CHECK(c.amount == CoopPvp::AmountOf(proto::DamageCause::sword));
+    CHECK(c.from == CountFrom::fallback);
+    // A shot or blast at 0 stays 0: a stun (a nut, the boomerang), the no-life hit.
+    s.amount = 0;
+    s.source = proto::PvpSource::shot;
+    c = CountPathB(t, 99, s);
+    CHECK(c.amount == 0);
+    CHECK(c.from == CountFrom::game);
+}
+
+TEST_CASE("pvp native: row 309 switch: the glue is on by default, 0 or off turns it off") {
+    CHECK(GlueOn(nullptr));
+    CHECK(GlueOn("1"));
+    CHECK(GlueOn(""));
+    CHECK_FALSE(GlueOn("0"));
+    CHECK_FALSE(GlueOn("off"));
+    CHECK_FALSE(GlueOn("OFF"));
+    // Only melee 242 is covered by a native strike: shots, blasts and magic keep the old path.
+    CHECK(LegacyMelee(static_cast<std::uint8_t>(proto::DamageCause::sword)));
+    CHECK(LegacyMelee(static_cast<std::uint8_t>(proto::DamageCause::hammer)));
+    for (const auto cause : {proto::DamageCause::arrow, proto::DamageCause::fire_arrow, proto::DamageCause::bomb,
+                             proto::DamageCause::magic, proto::DamageCause::hookshot, proto::DamageCause::boomerang,
+                             proto::DamageCause::nut, proto::DamageCause::seed}) {
+        CHECK_FALSE(LegacyMelee(static_cast<std::uint8_t>(cause)));
+    }
 }
 
 TEST_CASE("pvp native: life never goes under zero on path B") {
@@ -344,19 +398,22 @@ TEST_CASE("pvp native: the weapon from PLAYER_EQUIP's name, and the first tables
     CHECK(t.base_attack.at(kWeaponHammer) == 3);
     CHECK(t.base_attack.at(kWeaponStick) == 2);
     CHECK(t.base_attack.count(kWeaponBroken) == 0);
-    // No kind is named until U2/U7: path B is not live, every strike is kept off and takes nothing.
-    CHECK_FALSE(PathBLive(t));
+    // No kind is named until U2/U7, but path B is live (row 309): a strike takes the game's own count.
+    CHECK(PathBLive(t));
     CHECK(PathBLive(KokiriTables()));
+    CHECK_FALSE(PathBLive(Tables{}));
     Scene sc;
     SeqGate seq;
     Mercy mercy;
     PathBInput in;
     in.weapon = kWeaponKokiri;
-    const auto d = DecidePathB(Strike(), true, sc.view, in, t, seq, mercy, kNow);
+    auto s = Strike();
+    s.amount = 2;
+    const auto d = DecidePathB(s, true, sc.view, in, t, seq, mercy, kNow);
     REQUIRE(d);
-    CHECK(d->result.outcome == proto::PvpOutcome::kept_off);
-    CHECK(d->take == 0);
-    CHECK_FALSE(d->replay);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(d->take == 2);
+    CHECK(d->replay);
 }
 
 TEST_CASE("pvp native: guarding is a guard animation facing the attacker") {

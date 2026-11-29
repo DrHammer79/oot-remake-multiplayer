@@ -213,7 +213,7 @@ function Read-KitOptions([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $values }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         $t = $line.Trim()
-        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|pvp|character_select)\s*=') { continue }
+        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|pvp|character_select|options_migrated)\s*=') { continue }
         if ($t -match '^color\s*=\s*(.*?)\s*$') {
             $c = $Matches[1] -replace '\s+[#;].*$', ''  # a comment after it: 'color = blue  # mine'
             if (-not $c) { continue }  # none chosen: the player number's colour
@@ -277,7 +277,8 @@ function Read-KitHostSession([string]$Kit, $Servers) {
 # no), Stun (stun_servers), Relay (relay = address[:port]), RelayKey (relay_key) and RelayRoom (relay_room, a
 # room name on the relay) are the router forward, the invite code and the relay (docs/play-online.md). ApproveJoins:
 # $true for 'approve_joins = on': each new player waits for the host's /allow or /deny (issue 261). Pvp: $true
-# only for 'pvp = on' (or yes, 1, true); anything else, or no line, is off. Relay: the project's own
+# without a pvp line (row 309: PvP is on by default, as the game's own Host) or for 'pvp = on' (or yes, 1, true);
+# any other value on a pvp line is off. Relay: the project's own
 # ($script:KitDefaultRelay, as the game's CoopTitleMenu::kDefaultRelay) without a relay line, or with an empty one: it is
 # never removed. SameNetworkOpen: players on this network join without the password, unless 'same_network_password =
 # on' (docs/protocol.md, "Same network").
@@ -297,7 +298,7 @@ function Get-KitPublicRoom($Access, [string]$Override = '') {
     return '{0}-{1}' -f ($words | Get-Random), (Get-Random -Minimum 1000 -Maximum 10000)
 }
 function Read-KitServerAccess([string]$Path) {
-    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; Pvp = $false; SameNetworkOpen = $true; PublicGame = $false }
+    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; Pvp = $true; SameNetworkOpen = $true; PublicGame = $false }
     if (-not (Test-Path -LiteralPath $Path)) { return $access }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         if ($line -match '^\s*server_allow\s*=\s*(.*?)\s*$') { $access.Allow = $Matches[1] }
@@ -3404,7 +3405,7 @@ function Get-KitDownloadFailText([string]$File, [string]$Why, [string]$TestUrl, 
 # animations retargeted onto Link) came with every young copy and the game dropped each one's create (state 4): nobody
 # saw the other player. A carried copy now plays Link's own Eaten. Linux: build.sh's pack line has the same flags.
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod) {
-    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto')
+    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto')
 }
 
 # Row 235: the no-Python start. The puppet pack's menu files (coop_puppet.json "title_menu" and "pause_menu": larger copies
