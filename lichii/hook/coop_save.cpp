@@ -692,6 +692,7 @@ std::atomic<unsigned> g_load_starts{0};
 std::atomic<std::uint64_t> g_load_starts_ever{0};   // (SaveLoadStarts: never taken back)
 std::atomic<long long> g_load_start_ms{0};
 std::atomic<unsigned> g_loads{0};
+std::atomic<std::uint64_t> g_game_over_saves{0};  // GameOverSaves: never taken back
 std::atomic<long long> g_game_over_ms{0};  // NoteGameOverSave; 0: none, or the title came since
 std::atomic<bool> g_load_retry{false};     // the last save in came after a fresh Game Over mark
 std::atomic<bool> g_keeper_load{false};
@@ -958,6 +959,11 @@ void NoteGameSaveLoad(bool start) {
 
 void NoteGameOverSave() {
     g_game_over_ms.store(NowMs(), std::memory_order_relaxed);
+    g_game_over_saves.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::uint64_t GameOverSaves() {
+    return g_game_over_saves.load(std::memory_order_relaxed);
 }
 
 void SetNativeSaveLoads(bool on) {

@@ -15,6 +15,7 @@
 #include "coop/host/player_reader.hpp"
 #include "coop_fairy.h"
 #include "coop_lift_player.h"
+#include "coop_move_probe.h"
 #include "coop_puppet.h"
 #include "coop_puppet_own.h"
 #include "coop_pvp_native.h"
@@ -1580,6 +1581,121 @@ TEST_CASE("puppet move: the game's setter once a frame when asked for") {
     CheckPosition(g2.guest, kActor + addr::kActorPosition, 4, 5, 6);
 }
 
+
+TEST_CASE("puppet body: shown after a park, the setter waits while the game has a teleport queued, then goes on its place (carry-body-0121-2)") {
+    // The setter's queue: actor +0x270 -> components, +0x50 -> physics, +0x20 -> controller set, +0x228 & 3 waiting.
+    constexpr std::uint64_t kParts = 0x400010000;
+    constexpr std::uint64_t kPhysics = 0x400011000;
+    constexpr std::uint64_t kSet = 0x400012000;
+    namespace m = CoopMoveProbe::addr;
+    Game g;
+    g.guest.Map(kParts, 0x100);
+    g.guest.Map(kPhysics, 0x100);
+    g.guest.Map(kSet, 0x400);
+    g.guest.Set(kActor + m::kActorComponents, kParts);
+    g.guest.Set(kParts + m::kComponentPhysics, kPhysics);
+    g.guest.Set(kPhysics + m::kPhysicsInner, kSet);
+    Director d;
+    d.SetBodyActors({"Animal_Cow_LinkHouse"});
+    Target t = At(1, 4, 5, 6);
+    d.SetInput(Wants({t}));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    g.guest.Set(kActor, kBase + addr::kActorVtable);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    const auto setters = [](const std::vector<Call>& cs) {
+        return std::count_if(cs.begin(), cs.end(), [](const Call& c) { return c.function == kBase + addr::kSetMatrix; });
+    };
+    std::uint64_t now = 20;
+    for (int i = 0; i < 20; ++i) Frame(d, g, now += 10);  // at rest on its place
+
+    // Hidden: parked 500 m down through the setter, once.
+    t.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({t}));
+    CHECK(setters(Frame(d, g, now += 10)) == 1);
+    CHECK(setters(Frame(d, g, now += 10)) == 0);
+    // The game has not taken the park's teleport yet when the copy is shown again: ours is not asked (the game
+    // would drop it), and the park's place must not be the last one the game takes.
+    g.guest.Set(kSet + Director::kSetQueueWord, std::uint32_t{3});
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    for (int i = 0; i < 3; ++i) CHECK(setters(Frame(d, g, now += 10)) == 0);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);  // the place is written, the setter owed
+    // The queue is taken: the setter goes on the place, and again for the settle frames.
+    g.guest.Set(kSet + Director::kSetQueueWord, std::uint32_t{0});
+    int after = 0;
+    for (int i = 0; i < 30; ++i) after += static_cast<int>(setters(Frame(d, g, now += 10)));
+    CHECK(after >= 2);
+    CHECK(after <= Director::kBodySettleFrames + 1);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    // Then at rest again: no more calls.
+    for (int i = 0; i < 5; ++i) CHECK(setters(Frame(d, g, now += 10)) == 0);
+}
+
+TEST_CASE("puppet body: a teleport queue word that never clears holds the setter at most kQueueWaitFrames, then it is called anyway (carry-body-0121-3)") {
+    constexpr std::uint64_t kParts = 0x400010000;
+    constexpr std::uint64_t kPhysics = 0x400011000;
+    constexpr std::uint64_t kSet = 0x400012000;
+    namespace m = CoopMoveProbe::addr;
+    Game g;
+    g.guest.Map(kParts, 0x100);
+    g.guest.Map(kPhysics, 0x100);
+    g.guest.Map(kSet, 0x400);
+    g.guest.Set(kActor + m::kActorComponents, kParts);
+    g.guest.Set(kParts + m::kComponentPhysics, kPhysics);
+    g.guest.Set(kPhysics + m::kPhysicsInner, kSet);
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    d.SetBodyActors({"Animal_Cow_LinkHouse"});
+    Target t = At(1, 4, 5, 6);
+    d.SetInput(Wants({t}));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    g.Spawn(calls[1].x[3]);
+    g.guest.Set(kActor, kBase + addr::kActorVtable);
+    Frame(d, g, 10);
+    Frame(d, g, 15);
+    REQUIRE(d.Slots()[0].phase == Phase::live);
+    const auto setters = [](const std::vector<Call>& cs) {
+        return std::count_if(cs.begin(), cs.end(), [](const Call& c) { return c.function == kBase + addr::kSetMatrix; });
+    };
+    const auto said = [&](const char* what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    std::uint64_t now = 20;
+    for (int i = 0; i < 20; ++i) Frame(d, g, now += 10);  // at rest on its place
+
+    // Parked, then shown again while the game's queue word reads 'waiting' and never clears.
+    t.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({t}));
+    CHECK(setters(Frame(d, g, now += 10)) == 1);
+    g.guest.Set(kSet + Director::kSetQueueWord, std::uint32_t{1});
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    for (std::uint32_t i = 0; i < Director::kQueueWaitFrames; ++i) {
+        INFO("waited frame " << i);
+        CHECK(setters(Frame(d, g, now += 10)) == 0);
+    }
+    CHECK(said("did not clear") == 0);
+    // The cap: the setter is called anyway on the shown place, and that is said once.
+    CHECK(setters(Frame(d, g, now += 10)) == 1);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    CHECK(said("queue did not clear in 30 frames: called anyway") == 1);
+    // Still stuck: the line is not said again.
+    for (int i = 0; i < 20; ++i) Frame(d, g, now += 10);
+    CHECK(said("did not clear") == 1);
+    // A move while it is still stuck is not held either.
+    t = At(1, 9, 5, 6);
+    d.SetInput(Wants({t}));
+    int moved = 0;
+    for (int i = 0; i < 3; ++i) moved += static_cast<int>(setters(Frame(d, g, now += 10)));
+    CHECK(moved >= 1);
+    CHECK(said("ours waits") == 1);
+}
 
 TEST_CASE("puppet: parking a hidden puppet takes its held pieces with it") {
     // A held piece is an actor of its own, and the game keeps stepping it. Parked with
