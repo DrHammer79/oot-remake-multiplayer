@@ -762,6 +762,11 @@ struct ListLine {
 // the heading (line 0), else -1: the module shows it in the game's message box (a list with lines never does).
 int NoteLine(const std::vector<ListLine>& lines);
 
+// Row 339b: the footer's "A Select" key (the pack's Pa_CoopGuide_00) shows while one of our - tabs is lit on the open
+// - menu (its page has the pad: A is ours there, B the game's own "Back" beside it); never on the Map or the game's
+// other pages, nor while the strip is the + menu's.
+inline bool MinusGuideKeyShown(bool minus_shown, int minus_lit) { return minus_shown && minus_lit >= 0; }
+
 // --- Typing with a pad: the list's rows are the keys ---
 // The game has no text entry and no keyboard of its own (docs/game-ui.md, "Frames for a text field"; a grid of its
 // buttons would take some 70 copies of PaCommonBtnThin_00), so while a field is typed into the list on the right, the
