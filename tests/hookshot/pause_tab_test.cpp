@@ -3736,6 +3736,25 @@ TEST_CASE("pause tab: the list heading's ornament shows with the heading, not on
     CHECK(HeadingDecoShown(DetailLines(View::kSession, d), false, false));
 }
 
+TEST_CASE("pause tab: the list's card shows while any line shows, not on the chat page nor behind the note box (row 339b)") {
+    SessionView v;
+    v.lan_list = {{"Mido's game", "1/4"}};
+    v.s.lan_listed = 1;
+    const std::vector<ListLine> lines = ListLines(v);
+    CHECK(ListCardShown(lines, false, false));
+    CHECK_FALSE(ListCardShown(lines, true, false));    // (the Players view's chat page: the chat box's look)
+    CHECK_FALSE(ListCardShown(lines, false, true));    // (an empty list: the game's message box alone)
+    std::vector<ListLine> none(kListRows);             // (nothing shown: no card on the bare backdrop)
+    CHECK_FALSE(ListCardShown(none, false, false));
+    CHECK_FALSE(ListCardShown({}, false, false));
+    std::vector<ListLine> later(kListRows);            // (a line under an unset heading still has its card)
+    later[3].name = "Saria";
+    CHECK(ListCardShown(later, false, false));
+    SessionView d;   // (the Session view's details)
+    d.s.in_one = true, d.s.hosting = true;
+    CHECK(ListCardShown(DetailLines(View::kSession, d), false, false));
+}
+
 TEST_CASE("pause tab: an empty list's note is the one line the game's message box shows, a list with lines never (row 339b)") {
     SessionView v;   // (this network, nothing heard yet: "Looking for games..." under the heading)
     std::vector<ListLine> lines = ListLines(v);

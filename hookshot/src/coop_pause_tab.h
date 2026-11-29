@@ -770,6 +770,18 @@ inline bool HeadingDecoShown(const std::vector<ListLine>& lines, bool chat_page,
     return !chat_page && !note_boxed && !lines.empty() && !lines[0].name.empty();
 }
 
+// Row 339b: the list's panel, the System page's own card behind its controller picture (PaSystemController_00's paper
+// window P_BG_00 through its capture C_Base_00 / P_Base_00; our page's copy of that picture sits where the list is)
+// shows while any line of the list shows, as the System page's card does behind its picture; not on the Players view's
+// chat page (the chat box's look) nor while the list's note is in the game's message box (an empty list: the box alone).
+inline bool ListCardShown(const std::vector<ListLine>& lines, bool chat_page, bool note_boxed) {
+    if (chat_page || note_boxed) return false;
+    for (const ListLine& l : lines) {
+        if (!l.name.empty()) return true;
+    }
+    return false;
+}
+
 // Row 339b: the footer's "A Select" key (the pack's Pa_CoopGuide_00) shows while one of our - tabs is lit on the open
 // - menu (its page has the pad: A is ours there, B the game's own "Back" beside it); never on the Map or the game's
 // other pages, nor while the strip is the + menu's.
