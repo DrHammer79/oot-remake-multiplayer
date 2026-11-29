@@ -4,8 +4,8 @@ Player report 299 (a suggestion, 0.12.0): in co-op, opening the pause menu shoul
 the reporter also thinks pausing causes desync. The owner wants it (2026-11-27). Design first, a probe before any
 build; then a **host option**, solo never changed.
 
-Status: **phase 0 (probe) run in a game: PASS (2026-11-27).** No option exists yet. Verdict below: option A, with two
-things phase 1 must add and prove.
+Status: phase 0 (probe) run in a game: PASS (2026-11-27). Phase 1 (the host option) built. **Phase 2: on by default**
+(owner 2026-11-29), with every failure falling back to 0.12.0's menu pause; see "Phase 2" at the end.
 
 ## How the pause works today
 
@@ -117,8 +117,8 @@ and co-op idle unchanged (nothing released).
 
 ## Phase 1: the host option (design, B #158 GO 2026-11-27)
 
-Branch `pause-world-299-p1` off integrate-0121. Default **off**: no session, or the option off, nothing is released and
-nothing changes (solo, co-op idle and today's co-op pause stay exactly as they are).
+Branch `pause-world-299-p1` off integrate-0121. Default **off** (phase 2 turned it on): no session, or the option off,
+nothing is released and nothing changes (solo, co-op idle and today's co-op pause stay exactly as they are).
 
 1. **The setting** (`lichii/hook/coop_pause_world_mode.{h,cpp}`, made as `coop_switch_stand_mode.h`): the host's choice
    in coop-options.ini (`pause_world = on`; no line: off), sent in the host's `MOD_SETTINGS` (491) as mod id `coop`, key
@@ -179,3 +179,38 @@ snapshot fresh, a Stalfos moved, B reads A's status without in_menu/paused, Link
 each game); the - menu with the option on: world runs, Map, R Multiplayer, L Map, MINUS shuts (`menu_up` false).
 `act menu world off`: the + menu holds the world again. State it reads: `pause_world` {in_force, world_runs,
 menu_up}, `coop.players[].status` (the other player's last PLAYER_STATUS bits, docs/playtest.md).
+
+## Phase 2: on by default (owner 2026-11-29, branch `defaults-298-299`)
+
+The owner: rows 298 and 299 must be on by default, the host can still turn each off on the Settings tab.
+
+- **The default.** `coop-options.ini` with no `pause_world` line is on; the host's off is `pause_world = off` (an rc's
+  `pause_world = on` line still reads on). `CoopPauseWorldMode`'s choice starts on too. In force only in a session, from
+  the host's `MOD_SETTINGS`: solo and co-op idle pause exactly as before, and a guest under a host that sends no entry
+  stays off. A 0.12.0 game is protocol 18 and cannot join a 0.12.1 (protocol 19) session, so no old peer meets it.
+- **What "pausing still exists" meant** (the 11-29 audit): (1) the option was off unless the host found it: every menu
+  stopped the world and handed things over (the fix: on by default); (2) the quick-switch item menu (UIShortCutScreen)
+  was never a "menu up" for the release, so if it takes one of the menu's holds the world ran under it with our Link's
+  input not held off and the others told we are paused; now it counts as a menu in front (`coop_hookshot.cpp`
+  hos_coop_game_screen), the same test PLAYER_STATUS's in_menu uses; (3) the host's clock was told "paused" in a menu
+  even with the world running (`coop_hook.cpp` CoopTime::Frame): harmless (the catch-up only counts reads where the
+  clock stood) but wrong, now not while the world runs.
+- **What still pauses, by design:** an event (cutscene), Game Over, an item get or text box: their holds are not the
+  menu's and are never touched. The quick-switch menu, if it takes a hold that is not in `kMenuHolds`: read from main
+  (build of `dump/main.plain`, 2026-11-29): the PauseMgr Request (there main+0xafba80, key in w0) has only four
+  callers: the menu's three states (0x2d6994 0xba597383, 0x33eb548 0xb584333e, 0x33eca7c 0x90ddf88b) and one
+  config-gated handler (0xb731d8, key 0x95dfb2f7, no Release caller: not a menu). So no other screen asks this
+  manager for a hold through that path; whether the quick-switch stops the world through the menu's keys or another way
+  (the Sequence graph's SeqOneShotRequestPause) is not proven without a game: if it is another way, it pauses as in
+  0.12.0 (nothing is let go, `WorldFree` false, the others see it paused).
+- **Fallbacks, each to 0.12.0's pause, logged once a session** (`CoopPauseWorld::PlanFor`, `coop_pause_world_module.cpp`):
+  the exe cannot call the game's release (no call/cas in its API); the pause manager cannot be read; a release failed
+  (no notify function, the holds unreadable, the notify call failed, or an exception): then nothing more is released
+  until the session ends. Log `coop: pause world: <why>: menus pause the world as in 0.12.0 (fallback; said once a
+  session)`. A release now reads the notify function before it lets the count down, so a failure never leaves a count
+  at 0 with the hold's bit still set (the world paused after the menu). The first release of a session is logged in
+  full, the rest are quiet.
+- **Stale state:** `WorldRuns` (our Link's input off, PLAYER_STATUS without in_menu) is true only while screen updates
+  keep coming (`Fresh`, 250 ms): with no screen update after a menu went, our Link is never left without input.
+- Tests: `tests/hookshot/pause_world_test.cpp` (PlanFor, Fresh), `tests/hookshot/pause_menu_test.cpp` (the rows on by
+  default, the ini lines), `tests/lichii/pause_world_mode_test.cpp` (the default choice in force when we host).

@@ -109,3 +109,33 @@ TEST_CASE("pause world: only the menu's own holds are let go, and the world is f
     CHECK(P::WorldFree(P::Take(m.Reader(), kBase)));
     CHECK_FALSE(P::WorldFree(P::Snapshot{}));   // (not read: not free)
 }
+
+TEST_CASE("pause world: on by default, so every failure falls back to 0.12.0's pause and nothing half-runs") {
+    Memory m;
+    m.Manager({0, 1});
+    m.Put32(kArray + P::kHoldSize * 1 + P::kHoldKey, 0xba597383u);
+    const P::Snapshot held = P::Take(m.Reader(), kBase);
+    REQUIRE(held.ok);
+    // Not in force (the host turned it off, solo, co-op idle): nothing, whatever else is true.
+    CHECK(P::PlanFor(false, true, false, held) == P::Plan::kIdle);
+    CHECK(P::PlanFor(false, false, true, P::Snapshot{}) == P::Plan::kIdle);
+    // In force: the menu's hold is let go.
+    CHECK(P::PlanFor(true, true, false, held) == P::Plan::kRelease);
+    // The fallbacks: an exe with no call/cas, a release that failed this session, a manager not read.
+    CHECK(P::PlanFor(true, false, false, held) == P::Plan::kFallback);
+    CHECK(P::PlanFor(true, true, true, held) == P::Plan::kFallback);
+    CHECK(P::PlanFor(true, true, false, P::Take(Memory{}.Reader(), kBase)) == P::Plan::kFallback);
+    // Nothing of the menu's held (free play, or only an event's hold): wait, release nothing.
+    m.Put32(kArray + P::kHoldSize * 1 + P::kHoldCount, 0);
+    CHECK(P::PlanFor(true, true, false, P::Take(m.Reader(), kBase)) == P::Plan::kWait);
+    m.Put32(kArray + P::kHoldCount, 1);   // (hold 0, key 0x100: not the menu's)
+    CHECK(P::PlanFor(true, true, false, P::Take(m.Reader(), kBase)) == P::Plan::kWait);
+}
+
+TEST_CASE("pause world: the world runs only while screen updates keep coming") {
+    CHECK_FALSE(P::Fresh(0, 1000));   // (never updated)
+    CHECK(P::Fresh(1000, 1000));
+    CHECK(P::Fresh(1000, 1000 + P::kFreshUs));
+    CHECK_FALSE(P::Fresh(1000, 1001 + P::kFreshUs));   // (the screens stopped: our Link's input is not kept off)
+    CHECK_FALSE(P::Fresh(2000, 1000));   // (a clock that went back: not fresh)
+}
