@@ -230,10 +230,12 @@ public:
             }
         }
     }
-    // That player's frames, from the network thread.
+    // That player's frames, from the network thread. The only way into a copy's queue, so MovementOnly here is
+    // the last guard (B #187): whatever a caller passes, no button and no camera stick ever reaches a copy.
     void Receive(std::uint8_t number, const std::vector<Frame>& frames, float turn_radians = 0.0f) {
         if (number < 1 || number > kMaxPlayers) return;
         for (Frame f : frames) {
+            f = MovementOnly(f);
             if (turn_radians != 0.0f) TurnMoveStick(f, turn_radians);
             queues_[number].Push(f);
         }

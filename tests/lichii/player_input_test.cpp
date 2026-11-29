@@ -155,18 +155,20 @@ TEST_CASE("player input: another player's Link gets that player's frames in plac
     CHECK(w.Wrap(CoopPlayerInput::kWrapInputOff, 0, x, m.Guest()) == 1);
     CHECK(x[0] == 0);
 
+    // Its buttons never reach it (MovementOnly in Receive, B #187): the out block gets 0, the game's read is skipped.
     m.Zero(kOut, 0x20);
+    m.Set<std::uint16_t>(kOut + addr::kOutHeld, 0xffff);  // whatever was there is overwritten
     CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, never) == 1);
-    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0x0101);
-    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0x0100);
-    CHECK(m.Get<std::uint8_t>(kOut + addr::kOutReleased) == 0x01);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0);
+    CHECK(m.Get<std::uint8_t>(kOut + addr::kOutReleased) == 0);
     CHECK(Call(w, m, CoopPlayerInput::kWrapSticks, kRemoteNode, 0, never) == 1);
     CHECK((m.Get<std::array<float, 4>>(kOut) == a.sticks));
 
-    // Nothing new arrived (their game is slower): what is held stays held, nothing is pressed again.
+    // Nothing new arrived (their game is slower): the last frame stays, nothing is pressed again.
     m.Zero(kOut, 0x20);
     CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, never) == 1);
-    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0x0101);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0);
     CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0);
     CHECK(m.Get<std::uint8_t>(kOut + addr::kOutReleased) == 0);
     CHECK(w.QueueOf(2).repeated() == 1);
@@ -185,6 +187,38 @@ TEST_CASE("player input: another player's Link gets that player's frames in plac
     w.Receive(0, {a});
     w.Receive(200, {a});
     CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kLocalNode, 0, On) == 0);
+}
+
+// B #187 (row 11): no button input ever reaches another player's copy, whatever is handed to Receive: each bit
+// alone as pressed, held and released, and the camera stick, through Receive -> the buttons' and sticks' wraps.
+TEST_CASE("player input: no button and no camera stick reach a copy, whatever Receive is given") {
+    for (int bit = 0; bit < 16; ++bit) {
+        INFO("bit " << bit);
+        Memory m;
+        Wraps w;
+        w.SetMainBase(kBase);
+        m.Node(kRemoteNode, kRemote);
+        w.SetRemote(3, kRemote);
+        Frame f;
+        f.pressed = static_cast<std::uint16_t>(1u << bit);
+        f.held = static_cast<std::uint16_t>(1u << bit);
+        f.released = bit < 8 ? static_cast<std::uint8_t>(1u << bit) : 0;
+        f.sticks = {0.5f, -0.5f, 1.0f, -1.0f};
+        w.Receive(3, {f, f});
+        const auto never = []() -> std::uint64_t {
+            FAIL("the game's read ran for another player's Link");
+            return 0;
+        };
+        for (int frame = 0; frame < 3; ++frame) {
+            m.Zero(kOut, 0x20);
+            CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, never) == 1);
+            CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0);
+            CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0);
+            CHECK(m.Get<std::uint8_t>(kOut + addr::kOutReleased) == 0);
+            CHECK(Call(w, m, CoopPlayerInput::kWrapSticks, kRemoteNode, 0, never) == 1);
+            CHECK((m.Get<std::array<float, 4>>(kOut) == std::array<float, 4>{0.5f, -0.5f, 0.0f, 0.0f}));
+        }
+    }
 }
 
 TEST_CASE("player input: a faster sender's frames are merged, and no press is lost") {

@@ -62,7 +62,8 @@ player sends tens of bytes a frame, which is what 16 players need.
   +8), out+0x1a those **held** (from +0x114), out+0x1c those **released** (from +0xc). The bit
   order is in `coop_player_input.h`; which pad button each bit is was not proven in a game, so no
   button is passed on: pressed, held and released are 0 for a copy, sent and received
-  (`CoopPlayerInput::MovementOnly`, `tests/lichii/native_input_test.cpp`). A copy can therefore not
+  (`CoopPlayerInput::MovementOnly`, `tests/lichii/native_input_test.cpp`); `Wraps::Receive`, the only way into a
+  copy's queue, applies it again as the last guard (`tests/lichii/player_input_test.cpp`: every bit, through the wraps). A copy can therefore not
   open a door, start a talk, play the Ocarina or use an item of the viewer's save. It walks, runs,
   and jumps off ledges by itself (the game's own jumps come from the stick); sword swings, rolls,
   items and targeting are not shown on it yet.
