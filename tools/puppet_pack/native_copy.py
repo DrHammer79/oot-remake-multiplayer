@@ -18,9 +18,23 @@ the `$parent` chain merged, so the same class, AI, AS, model, equipment and comp
   LayerHitMask `NoHit` (LayerHitMaskSensorCollection: MaskValue 0), so the copy's own code collects no contact.
 - **Body entities that are not its ground body** (RigidBodyEntityNamePathAry): `Player_ElasticBody*` (hands and
   feet: grass, cloth, small objects), `Player_ReflectShield` (reflects beams) and `Player_RideAstride` (riding)
-  are copies on the entity layer `NoHit` (LayerEntityCollection[14]). The matter bodies (MatterRigidBodyNamePathAry,
-  the body that stands on the ground) and the liftable sweep (`Object`) stay the player's: without them the copy
-  falls through the floor (G1, patch 0053, keeps the step switches and pots from taking it for the player).
+  are copies on the entity layer `NoHit` (LayerEntityCollection[14]). The liftable sweep (`Object`) stays the
+  player's (G1, patch 0053, keeps the step switches and pots from taking it for the player).
+- **Matter bodies** (G3, MatterRigidBodyNamePathAry, all three LayerEntity `Player`): `MainMatterRigidBody` is the
+  pack puppet's body (build.npc_matter_body: Npc_Default, LayerEntity Character / SubLayer NPC, Mass 60, with
+  Link's own shapes and water values), so this game's Link bumps into the copy as into the puppet and the
+  entity-layer queries for `Player` never find it. `ClimbMatterRigidBody` (SubLayer ClimbingPlayer) and
+  `WeightBody` (Mass 90: what weighs scales and platforms down) are copies on `NoHit`: the copy's own Player code
+  turns them on when it climbs or stands on something, and in this game they would press, tilt or count as the
+  player. The character controller (its preset `Player` with the ragdoll it is built for) stays the player's.
+- **Damage** (G3, LifeParam DamageParameters): a copy of the player's with every damage amount 0 (DamageRates,
+  the internal burn/fall/lava/frozen/poison/scorching/underwater/electric amounts) and IsForbidInstaKill, so
+  nothing in this game, nor its own falls, takes the copy's hearts (the puppet has none to take).
+- **Death** (G3, DeathRef): the player's DeathParam with its own DeathProcedures table,
+  `System/CombinationDataTableData/CoopNative_Player_game__death__DeathReasonProcedures...` (a loose romfs file as
+  the game's own): the player's rows (Player_game__death__DeathReasonProcedures) with every reason ignored and no
+  procedure. The player's table runs procedure 1645062411 (used by no other actor's table: its game over) on
+  LifeDepleted, SideCrushed and UpperCrushed; the copy never dies on its own, as the puppet.
 - **Life** (LifeRef -> LifeParameters): the player's `LifeGameDataSyncParam` (GameData hashes 833312128 / 4225768865:
   the save's current and max hearts) is dropped, so the copy's life is its own and never this game's save.
 - **Perception** (PerceptionEmitterRef), as the pack puppet's (build.py puppet_emitter / add_perception, on since
@@ -47,7 +61,13 @@ HIT_MASK_KEYS = ("EnableLayerHitMask", "EnableSubLayerHitMask", "BlockableLayerH
 # in MatterRigidBodyNamePathAry, not here).
 PLAYER_ENTITY = "Player"
 LIFE_SYNC_KEY = "LifeGameDataSyncParam"
-EMITTER_DROP = ("AdvancedEmitters",)   # build.EMITTER_DROP: the puppet's emitter is the player's without these
+# Damage (G3): every damage amount in the copy's DamageParameters is 0; heights and angles stay.
+DAMAGE_KEEP_SUFFIXES = ("Height", "Start", "Deg", "DegForToggle")
+DEATH_TABLE_DIR = "System/CombinationDataTableData/"
+DEATH_TABLE_SUFFIX = "_game__death__DeathReasonProcedures.pp__CombinationDataTableData.bgyml"
+PLAYER_DEATH_TABLE = DEATH_TABLE_DIR + "Player" + DEATH_TABLE_SUFFIX
+NATIVE_DEATH_TABLE = DEATH_TABLE_DIR + NATIVE_PREFIX + "Player" + DEATH_TABLE_SUFFIX
+DEATH_CELL_DROP = ("DeathProcedure",)
 
 PHYSICS_SUFFIX = ".engine__component__PhysicsParam.bgyml"
 CONTROLLER_SET_SUFFIX = ".phive__ControllerSetParam.bgyml"
@@ -171,9 +191,15 @@ def native_controller_set(members, cs_src, actor, files):
 
 
 def native_life(members, life_src, actor, files):
-    """The player's LifeParam (merged) whose LifeParameters is a copy without the save sync. Returns the
-    LifeParam document."""
+    """The player's LifeParam (merged) whose LifeParameters is a copy without the save sync and whose
+    DamageParameters takes no hearts (native_damage). Returns the LifeParam document."""
     life = _merged(members, life_src)
+    dmg_src = _ref(life.get("DamageParameters"))
+    if not dmg_src or dmg_src not in members:
+        raise NativeCopyError(f"the player's LifeParam {life_src} has no DamageParameters in the pack")
+    dmg_dst = _own_path(dmg_src, actor)
+    files[dmg_dst] = byml.dumps(native_damage(_merged(members, dmg_src)))
+    life["DamageParameters"] = _work(dmg_dst)
     params_src = _ref(life.get("LifeParameters"))
     if not params_src or params_src not in members:
         raise NativeCopyError(f"the player's LifeParam {life_src} has no LifeParameters in the pack")
@@ -186,8 +212,69 @@ def native_life(members, life_src, actor, files):
 
 
 def native_emitter(members, src):
-    """The puppet's emitter (build.puppet_emitter): the player's without EMITTER_DROP."""
+    """The puppet's emitter (build.puppet_emitter): the player's without build.EMITTER_DROP."""
+    from .build import EMITTER_DROP  # build imports this module: its table at call time, never a copy
     return {k: v for k, v in _merged(members, src).items() if k not in EMITTER_DROP}
+
+
+def native_matter(members, entries, actor, files):
+    """The ControllerSet's MatterRigidBodyNamePathAry for the copy: the main body is the puppet's
+    (build.npc_matter_body), every other one (climb, weight) a NoHit copy. Returns (new list, changed names)."""
+    from .build import MATTER_MAIN, npc_matter_body
+    out, changed = [], []
+    for e in entries or ():
+        src = _ref(e.get("FilePath")) if isinstance(e, dict) else None
+        if not src:
+            out.append(e)
+            continue
+        if src not in members:
+            raise NativeCopyError(f"{e['FilePath']} is not in the pack")
+        doc = _merged(members, src)
+        made = npc_matter_body(doc) if e.get("Name") == MATTER_MAIN else _entity(doc)
+        dst = _own_path(src, actor)
+        files[dst] = byml.dumps(made)
+        out.append({**e, "FilePath": _work(dst)})
+        changed.append(e.get("Name"))
+    if MATTER_MAIN not in changed:
+        raise NativeCopyError(f"the player's ControllerSet has no {MATTER_MAIN}")
+    return out, changed
+
+
+def _no_damage(value, key=""):
+    """`value` with every plain number > 0 set to 0, except under a key ending in DAMAGE_KEEP_SUFFIXES. A dict keeps
+    its type (byml.Hash32: DamageRates' hash keys); typed numbers (byml.UInt: hashes) and bools stay."""
+    if isinstance(value, dict):
+        return type(value)({k: _no_damage(v, str(k)) for k, v in value.items()})
+    if type(value) not in (int, float) or key.endswith(DAMAGE_KEEP_SUFFIXES):
+        return value
+    return type(value)(0) if value > 0 else value
+
+
+def native_damage(params):
+    """The player's merged DamageParameters with every damage amount 0 (rates, the internal amounts; a negative
+    value such as FallDamageInstaKillHeight -1 = off stays) and insta-kills forbidden."""
+    out = dict(params)
+    for key in ("ExternalDamageParameters", "InternalDamageParameters"):
+        if isinstance(out.get(key), dict):
+            out[key] = _no_damage(out[key])
+    ext = dict(out.get("ExternalDamageParameters") or {})
+    ext["IsForbidInstaKill"] = True
+    out["ExternalDamageParameters"] = ext
+    return out
+
+
+def native_death_table(table):
+    """The copy's DeathReasonProcedures table from the player's: every row's reason ignored, no procedure."""
+    out = dict(table)
+    cells = {}
+    for key, cell in (table.get("CellList") or {}).items():
+        c = {k: v for k, v in cell.items() if k not in DEATH_CELL_DROP}
+        c["IsIgnoreThisDeathReason"] = True
+        cells[key] = c
+    if not cells:
+        raise NativeCopyError("the player's death table has no rows")
+    out["CellList"] = cells
+    return out
 
 
 def _put(files, src, actor, doc):
@@ -204,7 +291,7 @@ def build_native_copy(members, age, collect, flatten):
         raise NativeCopyError(f"no such age {age!r}")
     actor = native_name(age)
     comps = dict(flatten(members, f"Player_{age}"))
-    for key in ("PhysicsRef", "LifeRef", "PerceptionEmitterRef", "AffiliationRef"):
+    for key in ("PhysicsRef", "LifeRef", "PerceptionEmitterRef", "AffiliationRef", "DeathRef"):
         if not _ref(comps.get(key)) or _ref(comps[key]) not in members:
             raise NativeCopyError(f"Player_{age}'s ActorParam has no {key} in the pack")
     doc = {"Components": comps}
@@ -217,6 +304,8 @@ def build_native_copy(members, age, collect, flatten):
     if not cs_src or cs_src not in members:
         raise NativeCopyError(f"the player's physics param {phys_src} has no ControllerSet in the pack")
     cs, report = native_controller_set(members, cs_src, actor, files)
+    cs["MatterRigidBodyNamePathAry"], report["matter"] = native_matter(
+        members, cs.get("MatterRigidBodyNamePathAry"), actor, files)
     cs_dst = _own_path(cs_src, actor)
     files[cs_dst] = byml.dumps(cs)
     phys["ControllerSetPath"] = _work(cs_dst)
@@ -226,7 +315,13 @@ def build_native_copy(members, age, collect, flatten):
     comps["LifeRef"] = _put(files, life_src, actor, native_life(members, life_src, actor, files))
     em_src = _ref(comps["PerceptionEmitterRef"])
     comps["PerceptionEmitterRef"] = _put(files, em_src, actor, native_emitter(members, em_src))
-    report["components"] = ["PhysicsRef", "LifeRef", "PerceptionEmitterRef"]
+    death_src = _ref(comps["DeathRef"])
+    death = _merged(members, death_src)
+    if _ref(death.get("DeathProcedures")) != PLAYER_DEATH_TABLE:
+        raise NativeCopyError(f"the player's DeathParam {death_src} does not name {PLAYER_DEATH_TABLE}")
+    death["DeathProcedures"] = _work(NATIVE_DEATH_TABLE)
+    comps["DeathRef"] = _put(files, death_src, actor, death)
+    report["components"] = ["PhysicsRef", "LifeRef", "PerceptionEmitterRef", "DeathRef"]
     return files, doc, report
 
 
@@ -250,6 +345,13 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
     import os
     from . import build as b
     out = []
+    table_src = os.path.join(romfs, *PLAYER_DEATH_TABLE.split("/"))
+    if not os.path.isfile(table_src):
+        log(f"{NATIVE_DEATH_TABLE}: no {PLAYER_DEATH_TABLE} in this romfs; native copies left out")
+        return out
+    death = byml.dumps(native_death_table(byml.loads(b.read(table_src))))
+    b.write(os.path.join(out_romfs, *NATIVE_DEATH_TABLE.split("/")), death)
+    table.add_new(NATIVE_DEATH_TABLE, _entry(table, None, [PLAYER_DEATH_TABLE], death, b.PACK_SIZE_MARGIN))
     for age in AGES:
         player = f"Player_{age}"
         src = os.path.join(romfs, "Pack", "Actor", f"{player}.pack.zs")
@@ -281,5 +383,6 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
         out.append({"actor": name, "from": player, "pack": dst_rel, "pack_bytes": len(pack), "changed": changed})
         log(f"{name}: {len(files)} files, {len(pack)} bytes -> {dst_rel} (sensors, contact collections and "
-            f"non-ground bodies on NoHit, life off the save, perceived as the puppet)")
+            f"non-ground bodies on NoHit, the puppet's ground body, life off the save, no damage or death, "
+            f"perceived as the puppet)")
     return out
