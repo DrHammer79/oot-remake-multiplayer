@@ -294,6 +294,21 @@ TEST_CASE("hookshot: the null page is armed before the first puppet create reach
     CHECK(src.find("CoopPuppetConfig::Configure(PerceivedSafe())") != std::string::npos);
 }
 
+// rc3 smoke (0.12.1): SetWrapsPresent at the module's start read g_world_wraps before the world hello had set it,
+// so every game logged "no input wraps" and the native player never ran. It is set from the hello, after the mask.
+TEST_CASE("hookshot: the native player's wraps are set from the world hello, after its mask") {
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::string call = "CoopNativePlayerGame::SetWrapsPresent(CoopPlayerInput::WrapsIn(level.wraps));";
+    const auto store = src.find("g_world_wraps.store(level.wraps);");
+    const auto set = src.find(call);
+    REQUIRE(store != std::string::npos);
+    REQUIRE(set != std::string::npos);
+    CHECK(store < set);
+    CHECK(set - store < 400);  // in the same hello case
+    CHECK(src.find("SetWrapsPresent(", set + call.size()) == std::string::npos);  // the only call
+    CHECK(src.find("SetWrapsPresent(") == set + std::string("CoopNativePlayerGame::").size());
+}
+
 TEST_CASE("hookshot: the module refuses puppet creates before they reach the game") {
     const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     const auto refused = src.find("if (Refused(c))");
