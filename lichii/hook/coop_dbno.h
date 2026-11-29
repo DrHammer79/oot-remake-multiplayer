@@ -225,6 +225,11 @@ inline constexpr std::int32_t kRespawnLife = 12;
 // gone (the Game Over screen, a reload) or the life stays 0 this long: a
 // fallback only (the Game Over screen is the game's own sign); the bottle
 // fairy's revive is to be measured in the research run (must be shorter).
+// Row 350: a frame with no life to read (an event such as the bottle fairy's
+// revive, a load, a teleport that makes the Link again) is never a death: the
+// Link is out only on the game's Game Over (Input::game_over), on a life read
+// at 0 kDyingUs after the first, or, where the game gives no Game Over sign,
+// once no Link has been read for kGoneUs after the life read 0.
 inline constexpr std::uint64_t kDyingUs = 8'000'000;
 // The respawn's move (the /teleport trip, then the entrance) that has not
 // answered in this long counts as failed.
@@ -289,6 +294,11 @@ struct Input {
     bool bottled_fairy = false;
     // Row 330: downed, A held this frame (our own pad, before DownedPad takes it).
     bool give_up = false;
+    // Row 350: the game's Game Over saved its last state this frame (CoopSave::GameOverSaves went up): the
+    // game's own sign that our Link's death was real. game_over_known: this game gives that sign (Hookshot's
+    // save wraps, CoopSave::NativeSaveLoads); without it (the emulator) a Link gone kGoneUs after a death stands in.
+    bool game_over = false;
+    bool game_over_known = false;
 };
 
 enum class Event : std::uint8_t {

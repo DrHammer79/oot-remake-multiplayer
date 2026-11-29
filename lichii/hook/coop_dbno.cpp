@@ -391,10 +391,13 @@ Output Machine::Frame(const Input& in) {
             left_us_ = in.rules.BleedUs();
             out.events.push_back(Event::went_down);
         } else if (active && dying_since_us_ != 0 &&
-                   (!in.life || (*in.life <= 0 && in.now_us >= dying_since_us_ + kDyingUs))) {
+                   (in.game_over || (in.life && *in.life <= 0 && in.now_us >= dying_since_us_ + kDyingUs) ||
+                    (!in.life && !in.game_over_known && gone_since_us_ != 0 &&
+                     in.now_us >= gone_since_us_ + kGoneUs))) {
             // The last one standing (the guard was off) or a pit: the game's
-            // own death ran and no fairy saved him (the Game Over took the
-            // Link, or the life stayed 0). Out, so the others know nobody is up.
+            // own death ran and no fairy saved him (its Game Over, or the life
+            // stayed 0). Out, so the others know nobody is up. Row 350: a
+            // moment with no life (the fairy's revive is an event) is not it.
             Enter(State::out, in.now_us);
             out_seen_dead_ = true;
             out_alone_ = someone_up;  // row 330: the others play on; back beside one of them
