@@ -3952,13 +3952,16 @@ TEST_CASE("pause tab: the page's title is the tab's name, and the view's in a vi
 }
 
 TEST_CASE("pause tab: no heading above the list, only a page or a field's words at its foot, never picked (row 365)") {
-    SessionView v;   // (this network, one page: "This network" with Refresh: not shown, Y refreshes)
+    SessionView v;   // (this network, one page: "This network" with its Refresh box, a line to pick at the foot)
     v.lan_list = {{"Mido's game", "1/4"}};
     v.s.lan_listed = 1;
     std::vector<ListLine> lines = ListLines(v);
     REQUIRE_FALSE(lines[0].name.empty());
-    CHECK(BottomHeading(lines[0], false).name.empty());
-    // (more games than a page: the page and the ZL / ZR keys at the foot; no Refresh box, nothing to pick)
+    const ListLine refresh = BottomHeading(lines[0], false);
+    CHECK(refresh.name == lines[0].name);
+    CHECK_FALSE(refresh.value.empty());   // ("Refresh": B #196, the player still sees how to ask again)
+    CHECK(refresh.act == RowAction::kBrowseRefresh);
+    // (more games than a page: the page and the ZL / ZR keys at the foot, the Refresh box kept)
     for (int i = 0; i < 3 * kCells; ++i) v.lan_list.push_back({"Game " + std::to_string(i), "1/4"});
     v.s.lan_listed = static_cast<int>(v.lan_list.size());
     lines = ListLines(v);
@@ -3966,12 +3969,36 @@ TEST_CASE("pause tab: no heading above the list, only a page or a field's words 
     const ListLine foot = BottomHeading(lines[0], false);
     CHECK(foot.name == lines[0].name);
     CHECK(foot.paged);
-    CHECK(foot.value.empty());
-    CHECK(foot.act == RowAction::kNone);
-    // (the Multiplayer page's details: "In a session" alone is not shown; "In a session  Page 1/2" is, at the foot)
+    CHECK(foot.value == lines[0].value);
+    CHECK(foot.act == RowAction::kBrowseRefresh);
+    // (the chat's page line: ZL / ZR turn it, nothing to pick)
+    ListLine chat{"Chat  Page 3/3", ""};
+    chat.paged = true, chat.act = RowAction::kChatPage;
+    CHECK(BottomHeading(chat, false).act == RowAction::kNone);
+    // (the Multiplayer page's details: co-op's state is kept at the foot, its value too (row 365 review))
+    const auto state = [](const SessionView& sv) { return BottomHeading(DetailLines(View::kMain, sv)[0], false); };
     SessionView d;
     d.s.in_one = true;
-    CHECK(BottomHeading(DetailLines(View::kMain, d)[0], false).name.empty());
+    CHECK(state(d).name == "In a session");
+    SessionView solo;   // (solo: no session)
+    CHECK(state(solo).name == "Not in a session");
+    SessionView connecting;
+    connecting.connecting = true;
+    CHECK(state(connecting).name == "Connecting...");
+    SessionView hosting;
+    hosting.s.hosting = true, hosting.s.in_one = true, hosting.port_open = true;
+    CHECK(state(hosting).name == "Hosting");
+    CHECK(state(hosting).value == "Online");
+    SessionView turned;
+    turned.turned_away = "The host said no";
+    CHECK(state(turned).name == "Turned away");
+    SessionView says;
+    says.says = "port in use";
+    CHECK(state(says).name == "Could not start");
+    SessionView failed;
+    failed.s.failed = true;
+    CHECK(state(failed).name == "Co-op failed");
+    CHECK(state(failed).act == RowAction::kNone);
     ListLine paged{"In a session  Page 1/2", ""};
     paged.paged = true;
     CHECK(BottomHeading(paged, false).name == "In a session  Page 1/2");
@@ -3986,6 +4013,38 @@ TEST_CASE("pause tab: no heading above the list, only a page or a field's words 
     CHECK(field.name == "Room name");
     CHECK(field.value == "Mido");
     CHECK(BottomHeading(ListLine{}, true).name.empty());
+}
+
+TEST_CASE("pause tab: the - page's list: line 0 at the foot is last for the pad (row 365)") {
+    CHECK(FootOrder(0) == 31);
+    CHECK(FootOrder(3) == 2);
+    CHECK(FootLine(FootOrder(0)) == 0);
+    CHECK(FootLine(FootOrder(5)) == 5);
+    CHECK(FootOrderMask(0b1011u) == ((0b101u) | (1u << 31)));
+    std::uint64_t now = 1000;
+    Page p = MinusPageOn(now);
+    p.SetMinusRows(0b111);
+    p.SetMinusInView(true);
+    // (Find a game: the Refresh line 0 at the foot, games on lines 1 and 2): Right goes onto the top game, not Refresh
+    p.SetMinusLines(0b111, false);
+    p.OnPad(kPadRight, now + 10), p.OnPad(0, now + 12);
+    REQUIRE(p.MinusInList());
+    CHECK(p.MinusLine() == 1);
+    p.OnPad(kPadUp, now + 14), p.OnPad(0, now + 16);
+    CHECK(p.MinusLine() == 1);   // (the top: no wrap to the foot)
+    p.OnPad(kPadDown, now + 18), p.OnPad(0, now + 20);
+    CHECK(p.MinusLine() == 2);
+    p.OnPad(kPadDown, now + 22), p.OnPad(0, now + 24);
+    CHECK(p.MinusLine() == 0);   // (under the last game: Refresh)
+    p.OnPad(kPadDown, now + 26), p.OnPad(0, now + 28);
+    CHECK(p.MinusLine() == 0);
+    p.OnPad(kPadUp, now + 30), p.OnPad(0, now + 32);
+    CHECK(p.MinusLine() == 2);
+    // (no games: Refresh alone is picked)
+    p.SetMinusLines(0b1, false);
+    CHECK(p.MinusLine() == 0);
+    CHECK(p.OnPad(kPadA, now + 34) == 0);
+    CHECK(p.TakeMinusLineDecide() == 0);
 }
 
 TEST_CASE("pause tab: co-op's menu's list says its count when it scrolls (row 365)") {

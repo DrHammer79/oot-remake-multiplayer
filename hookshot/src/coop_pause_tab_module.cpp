@@ -3276,10 +3276,10 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         g_minus_drawn = std::move(drawn);
     }
     lines.resize(kLinePanes);
-    // (row 365: no heading above the list: line 0 is the list's foot, shown only with a page or a field's words, and
-    // never picked)
+    // (row 365: no heading above the list: line 0 is the list's foot, shown only with a page, a field's words or the
+    // browser's Refresh, and picked only for that Refresh (last in the pad's order: Page's FootOrder))
     lines[0] = CoopPauseTab::BottomHeading(lines[0], !mods && !v.typing_lines.empty());
-    pickable &= ~1u;
+    if (lines[0].act != RowAction::kBrowseRefresh) pickable &= ~1u;
     // (the help of what is selected: a row's, the list's line's, co-op's menu's or the Mods tab's; CoopPauseTab::MinusHelp)
     HelpAt at;
     at.view = view, at.tab = static_cast<MinusPage>(tab), at.list = in_list, at.typing = !v.typing_lines.empty();
