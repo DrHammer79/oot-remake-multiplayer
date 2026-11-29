@@ -3003,6 +3003,40 @@ TEST_CASE("native player: a real Player without its components ends the session'
     CHECK(g_native_fails[0].second.find("component") != std::string::npos);
 }
 
+// Row 11 first run: after a load the copy's actor is freed and our own new Link may be made at its address (the
+// same Player class, so Resolve's vtable check passes): the slot forgets it, never deletes or poses it.
+TEST_CASE("native player: our own Link at a freed copy's address is never taken for the copy") {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    constexpr std::uint64_t kScene = 0x500000000;
+    // CoopPose::FindPlayer's chain (as the own-drawn test): ... -> holder -> actor = the copy's address.
+    g.guest.Map(kBase + 0x4e97648, 8);
+    g.guest.Map(kScene, 0x1000);
+    g.guest.Set(kBase + 0x4e97648, kScene);
+    g.guest.Set(kScene + 0x1f0, kScene + 0x100);
+    g.guest.Set(kScene + 0x100 + 0x50, std::uint32_t{0x20});
+    g.guest.Set(kScene + 0x100 + 0x58, kScene + 0x200);
+    g.guest.Set(kScene + 0x200 + 0x78, kScene + 0x300);
+    g.guest.Set(kScene + 0x300 + 0x30, std::uint64_t{1});
+    g.guest.Set(kScene + 0x300 + 0x40, kScene + 0x400);
+    g.guest.Set(kScene + 0x400 + 0x10, std::uint32_t{7});
+    g.guest.Set(kScene + 0x400 + 0x8, kScene + 0x500);
+    g.guest.Set(kScene + 0x500 + 0x48, std::uint32_t{7});
+    g.guest.Set(kScene + 0x500 + 0x40, kActor);
+    // The copy is now wanted as something else (a plain puppet): the old code would delete kActor = our Link.
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
+    for (std::uint64_t t = 240; t < 600; t += 33) {
+        for (const auto& c : Frame(d, g, t)) {
+            CHECK_FALSE((c.function == kBase + addr::kRequestDelete && c.x[0] == kActor));
+            for (int i = 0; i < 8; ++i) CHECK_FALSE((c.function != kBase + addr::kCreate && c.x[i] == kActor));
+        }
+    }
+    CHECK(d.Slots()[0].actor != kActor);
+}
+
 TEST_CASE("native player: an actor class without the known setter ends the session's real Players") {
     NativeReset reset;
     g_native_fails.clear();

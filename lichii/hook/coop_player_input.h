@@ -257,6 +257,14 @@ public:
     void SetParked(std::uint8_t number, bool parked) {
         if (number >= 1 && number <= kMaxPlayers) parked_[number].store(parked, std::memory_order_relaxed);
     }
+    // Row 11 first run: other players' real Players in the game that are no player's Link here now (a stray still
+    // being deleted): a still pad, and their reads are never the local Link's frames. Unknown actors otherwise
+    // get the game's own read (the local Link). Up to kMaxStill; the calc thread.
+    void SetStill(const std::vector<std::uint64_t>& actors) {
+        std::size_t i = 0;
+        for (; i < actors.size() && i < kMaxStill; ++i) still_[i].store(actors[i], std::memory_order_relaxed);
+        for (; i < kMaxStill; ++i) still_[i].store(0, std::memory_order_relaxed);
+    }
     // That player's frames, from the network thread. The only way into a copy's queue, so MovementOnly here is
     // the last guard (B #187): whatever a caller passes, no button and no camera stick ever reaches a copy.
     void Receive(std::uint8_t number, const std::vector<Frame>& frames, float turn_radians = 0.0f) {
@@ -285,8 +293,21 @@ public:
         }
         const std::uint64_t actor = ActorOf(x[19], guest);
         const int remote = actor != 0 ? RemoteOf(actor) : 0;
+        const bool still = remote == 0 && IsStill(actor);
         if (phase == 0) {
             if (id != kWrapInputOff) Out(id) = x[0];
+            if (still) {
+                if (id == kWrapInputOff) return 0;  // (its own menu/event rule: it gets nothing either way)
+                const Frame f{};
+                if (id == kWrapButtons) {
+                    guest.write(x[0] + addr::kOutPressed, &f.pressed, 2);
+                    guest.write(x[0] + addr::kOutHeld, &f.held, 2);
+                    guest.write(x[0] + addr::kOutReleased, &f.released, 1);
+                } else {
+                    guest.write(x[0] + addr::kOutSticks, f.sticks.data(), 16);
+                }
+                return 1;
+            }
             if (remote == 0) {
                 return 0;  // the local Link (or not known): the game's own read
             }
@@ -316,7 +337,7 @@ public:
             }
             return 1;
         }
-        if (remote != 0 || actor == 0) {
+        if (remote != 0 || actor == 0 || still) {
             return 0;
         }
         // Phase 1, the local Link: keep what the game read.
@@ -366,6 +387,13 @@ public:
     }
 
 private:
+    bool IsStill(std::uint64_t actor) const {
+        if (actor == 0) return false;
+        for (const auto& a : still_) {
+            if (a.load(std::memory_order_relaxed) == actor) return true;
+        }
+        return false;
+    }
     int RemoteOf(std::uint64_t actor) const {
         for (std::size_t n = 1; n <= kMaxPlayers; ++n) {
             if (actors_[n].load(std::memory_order_relaxed) == actor) return static_cast<int>(n);
@@ -388,6 +416,8 @@ private:
     static constexpr std::size_t kLocalMax = 512;  // nobody takes them (not connected): no growth
     std::array<std::atomic<std::uint64_t>, kMaxPlayers + 1> actors_{};
     std::array<std::atomic<bool>, kMaxPlayers + 1> parked_{};
+    static constexpr std::size_t kMaxStill = 32;
+    std::array<std::atomic<std::uint64_t>, kMaxStill> still_{};
     std::array<Queue, kMaxPlayers + 1> queues_;
     std::mutex local_mutex_;
     std::vector<Frame> local_;
