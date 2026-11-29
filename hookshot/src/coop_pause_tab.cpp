@@ -1727,6 +1727,17 @@ std::string MinusHelp(const HelpAt& at, const Session& s) {
     return a == RowAction::kMenuTab ? MenuTabHelp(at.row) : RowHelp(a);
 }
 
+std::array<bool, kHeartRows> PlayerHearts(View view, const SessionView& v) {
+    static_assert(kHeartRows == kRows - 1, "a heart beside each row but Back");
+    std::array<bool, kHeartRows> on{};
+    if (view != View::kPlayers) return on;
+    const int listed = static_cast<int>(v.names.size());
+    for (int r = 0; r < kHeartRows; ++r) {
+        on[static_cast<std::size_t>(r)] = PlayerIndex(listed, v.s.page, r) >= 0;
+    }
+    return on;
+}
+
 std::string LetInTitle(View view, const SessionView& v) {
     if (view != View::kLetIn || v.asking.empty() || v.asking.front().empty()) return {};
     return "Let in " + CoopTextFit::Fit(v.asking.front(), kTitleNameChars);

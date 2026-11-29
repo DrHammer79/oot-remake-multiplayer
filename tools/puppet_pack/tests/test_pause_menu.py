@@ -272,7 +272,7 @@ class RowsTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<I", n, panes[-1].record + 0x38)[0] & 1, 0)   # (stored hidden)
         for name in [p[0] for p in SYSTEM]:
             self.assertEqual(pane(n, name)[:3], pane(d, name)[:3], name)   # the page's own panes where they were
-        self.assertEqual(pm._system_layout(system()), pm.add_title(pm.add_deco(n)))   # (the System layout's edit adds it)
+        self.assertEqual(pm._system_layout(system()), pm.add_hearts(pm.add_title(pm.add_deco(n))))   # (the System layout's edit adds it)
         with self.assertRaises(pm.PauseMenuError):
             pm.add_help(n)   # (twice)
 
@@ -300,6 +300,32 @@ class RowsTest(unittest.TestCase):
             pm.add_deco(n)   # (twice)
         with self.assertRaises(pm.PauseMenuError):
             pm.add_deco(system())   # (no list to go under)
+
+    def test_the_players_hearts_the_games_file_select_heart_left_of_each_button(self):
+        d = pm.add_title(pm.add_deco(pm.add_help(pm.add_system_buttons(pm.add_rows(system())))))
+        n = pm.add_hearts(d)
+        panes, parts = ui_pack.read_layout(n)
+        self.assertEqual([p.name for p in panes[-pm.HEARTS:]], [pm.HEART % i for i in range(pm.HEARTS)])
+        self.assertEqual([p.name for p in parts[-pm.HEARTS:]], [pm.HEART % i for i in range(pm.HEARTS)])
+        for i in range(pm.HEARTS):
+            name = pm.HEART % i
+            rec = next(p for p in panes if p.name == name)
+            self.assertEqual(rec.id, ui_pack.part_id(name))
+            x, y, parent, _ = pane(n, name)
+            bx, by, bparent, _ = pane(n, "Pa_Button_%02d" % i)
+            self.assertEqual((y, parent), (by, bparent))   # (beside its row)
+            self.assertAlmostEqual(x, bx + pm.HEART_DX, places=3)
+            self.assertLessEqual(x + pm.HEART_GLOW / 2, bx - pm.BUTTON_WIDTH / 2)   # (outside the button's frame)
+            self.assertGreaterEqual(x - pm.HEART_GLOW / 2, pm.SCREEN_LEFT)          # (on screen)
+            self.assertLessEqual(pm.HEART_GLOW, 180.0)   # (inside the row's height)
+            prec = next(p for p in parts if p.name == name)
+            self.assertEqual(ui_pack._cstr(n, struct.unpack_from("<Q", n, prec.record)[0]), pm.HEART_LAYOUT)
+            self.assertEqual(struct.unpack_from("<ff", n, rec.record + 0x2c), pm.HEART_SIZE)
+            self.assertEqual(struct.unpack_from("<I", n, rec.record + 0x38)[0] & 1, 0)   # (stored hidden)
+        for p in ui_pack.read_layout(d)[0]:
+            self.assertEqual(pane(n, p.name)[:3], pane(d, p.name)[:3], p.name)   # (nothing of the page's moved)
+        with self.assertRaises(pm.PauseMenuError):
+            pm.add_hearts(n)   # (twice)
 
     def test_the_pages_title_the_games_item_name_heading_top_left_over_the_first_rows(self):
         d = pm.add_deco(pm.add_help(pm.add_system_buttons(pm.add_rows(system()))))
@@ -387,7 +413,7 @@ class BuildTest(unittest.TestCase):
         files = {pm.COMMON_ARCHIVE: sarc.write([(pm.OVERLAY_LAYOUT, overlay()), (pm.PAGES_LAYOUT, pages()),
                                                 (pm.SYSTEM_LAYOUT, system()), ("Other_00.buil", b"other"),
                                                 (pm.HELP_LAYOUT + ".buil", b"caption"),   # (the parts' layouts
-                                                (pm.DECO_LAYOUT + ".buil", b"deco"), (pm.TITLE_LAYOUT + ".buil", b"title"),
+                                                (pm.DECO_LAYOUT + ".buil", b"deco"), (pm.TITLE_LAYOUT + ".buil", b"title"), (pm.HEART_LAYOUT + ".buil", b"heart"),
                                                 (pm.ROW_LAYOUT + ".buil", b"row")],       # ours add: Common's)
                                                data_align=16)}
         for lang in LANGS:
@@ -494,7 +520,7 @@ class BuildTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             src = os.path.join(root, "romfs")
             files = {pm.COMMON_ARCHIVE: sarc.write([(pm.OVERLAY_LAYOUT, overlay()), (pm.PAGES_LAYOUT, pages()),
-                                                    (pm.SYSTEM_LAYOUT, system()), (pm.HELP_LAYOUT + ".buil", b"caption"), (pm.DECO_LAYOUT + ".buil", b"deco"), (pm.TITLE_LAYOUT + ".buil", b"title"),
+                                                    (pm.SYSTEM_LAYOUT, system()), (pm.HELP_LAYOUT + ".buil", b"caption"), (pm.DECO_LAYOUT + ".buil", b"deco"), (pm.TITLE_LAYOUT + ".buil", b"title"), (pm.HEART_LAYOUT + ".buil", b"heart"),
                                                     (pm.ROW_LAYOUT + ".buil", b"row")], data_align=16),
                      title_menu.TITLE_ARCHIVE: sarc.write([(title_menu.TITLE_LAYOUT, title_layout())], data_align=16),
                      "RSDB/UIScreen.Product.111.rstbl.byml.zs": __import__("puppet_pack.byml", fromlist=["x"]).dumps(

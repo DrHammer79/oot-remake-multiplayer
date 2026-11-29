@@ -368,6 +368,24 @@ class GameFilesTest(unittest.TestCase):
         self.assertIn(("Pa_Info_00", pm.TITLE_LAYOUT), ui_pack.part_layouts(option["PaItemMenu_00.buil"]))
         self.assertEqual(sorted(n for n, _ in ui_pack.part_layouts(info)), ["Pa_Caption_00", "Pa_Name_00"])
         text = lambda m, label: m[3][m[2][label]].decode("utf-8").rstrip("\0")
+        # row 339b (2b): the Players rows' hearts, hidden parts of the game's file-select heart (PaDataFileBtn_00's) in
+        # the System layout, left of the buttons; that layout's sizes as pause_menu counts them, the whole heart and the
+        # node over it stored hidden (the module shows them), no button pane
+        for i in range(pm.HEARTS):
+            heart = next(p for p in ui_pack.read_layout(system)[0] if p.name == pm.HEART % i)
+            self.assertEqual(struct.unpack_from("<I", system, heart.record + 0x38)[0] & 1, 0)
+            self.assertIn((pm.HEART % i, pm.HEART_LAYOUT), ui_pack.part_layouts(system))
+        hl = common[pm.HEART_LAYOUT + ".buil"]
+        hpanes = {p.name: p for p in ui_pack.read_layout(hl)[0]}
+        self.assertEqual(struct.unpack_from("<ff", hl, hpanes["N_InOut_00"].record + 0x2c), pm.HEART_SIZE)
+        glow = hpanes["P_BaseGlow_00"]
+        self.assertAlmostEqual(struct.unpack_from("<f", hl, glow.record + 0x2c)[0] *
+                               struct.unpack_from("<f", hl, glow.record + 0x10)[0], pm.HEART_GLOW, places=3)
+        for n in ("N_InOut_00", "P_HeartNormal_00"):
+            self.assertEqual(struct.unpack_from("<I", hl, hpanes[n].record + 0x38)[0] & 1, 0, n)
+        self.assertIn(b"HeartW_00_ASTC4x4", hl)
+        self.assertFalse([n for n in hpanes if n.startswith("B_")])
+        self.assertIn(("Pa_Heart_00", pm.HEART_LAYOUT), ui_pack.part_layouts(option["PaDataFileBtn_00.buil"]))
         langs = 0
         for rel in sorted(r for r in pfiles if r.startswith("Mals/")):
             game = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, rel), "rb").read())))
