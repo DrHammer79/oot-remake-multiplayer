@@ -7,6 +7,7 @@
 #include "coop_emote.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
+#include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
 #include "coop_look_share.h"
 #include "coop_pose.h"
 #include "coop_lift_player.h"
@@ -690,6 +691,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             CoopNativePlayer::Distance(at, parked) > kNativeFarM) {
                             if (!slot.native_parked) {
                                 Say("P" + std::to_string(slot.number) + " real Player parked (" + t->why + ")");
+                                slot.native_drift_said = false;
+                            } else if (!slot.native_drift_said) {
+                                // (gravity scale 0 should keep it still: a drift is logged once a park)
+                                Say("P" + std::to_string(slot.number) + " parked real Player moved off its spot to " +
+                                    VecText(at) + ": put back");
+                                slot.native_drift_said = true;
                             }
                             Pose(slot, guest, parked, &t->rotation, now_ms);
                             slot.body_move = true;
@@ -1024,6 +1031,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         break;
     }
     case Pending::move:
+    case Pending::gravity:
         break;
     case Pending::sound:
         CoopPuppetSound::Finish(slot.sound, result, who, [this](const std::string& line) { Say(line); });
@@ -1181,8 +1189,10 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             return c;
         }
         if (slot.native) {
-            // A real Player: the game runs it from its player's input; our only call is the setter when it was
-            // put back on its player's place this frame (NewFrame).
+            // A real Player: the game runs it from its player's input; our only calls are its gravity scale when
+            // it is parked or shown again (row 11 animations) and the setter when it was put back on its
+            // player's place this frame (NewFrame).
+            if (auto c = NativeGravity(slot, guest)) return c;
             return slot.body_move ? Move(slot, guest) : std::nullopt;
         }
         // A copy with a body: the setter owed for the place written this frame goes before every other call
@@ -1391,6 +1401,8 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.actor_name = target.actor;
     slot.native = CoopNativePlayer::IsPlayerActor(target.actor);
     slot.native_parked = false;
+    slot.native_gravity = 1.0f;
+    slot.native_no_cct = false;
     if (slot.native && slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
         native_dressed_[slot.number].store(0, std::memory_order_relaxed);  // (a new actor wears no look yet)
     }
@@ -2063,6 +2075,40 @@ std::optional<Call> Director::Move(Slot& slot, Guest& guest) {
     c.x[0] = slot.actor;
     c.x[1] = 0;
     pending_ = Pending::move;
+    return c;
+}
+
+// Row 11 animations: the game's own OneShotPhysicsCctSetGravityScale (main+0x29015a0, read in main.flat of build
+// e0f3cc) finds any actor's character controller as cct = [[[[[actor + 0x270] + 0x50] + 0x20] + 0x10] + 8]
+// (main+0xc70e80: [[actor + 0x270] + 0x50]) and calls [[cct] + 0x1f0] with x0 = cct and the scale in s0
+// (coop_move_probe.h). The game itself puts 1.0 back the same way (main+0x27d443c, +0x27ffd00, +0x2800108,
+// +0x2e70a54, +0x301a37c: fmov s0, #1.0 then that call), so shown = 1.0, parked = 0: no fall under the floor.
+std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
+    const float want = slot.native_parked ? 0.0f : 1.0f;
+    if (slot.native_no_cct || slot.native_gravity == want || slot.vtable != input_.main_base + addr::kActorVtable) {
+        return std::nullopt;
+    }
+    namespace m = CoopMoveProbe::addr;
+    std::uint64_t p = slot.actor;
+    for (const std::uint64_t offset : {m::kActorComponents, m::kComponentPhysics, m::kPhysicsInner, m::kInnerHolder,
+                                       m::kHolderCct}) {
+        if (p == 0 || !ReadValue(guest, p + offset, p)) p = 0;
+    }
+    std::uint64_t vtable = 0;
+    std::uint64_t function = 0;
+    if (p == 0 || !ReadValue(guest, p, vtable) || vtable == 0 ||
+        !ReadValue(guest, vtable + m::kSlotSetGravityScale, function) || function == 0) {
+        slot.native_no_cct = true;
+        Say("P" + std::to_string(slot.number) + " real Player: no character controller found: parked by re-pose only");
+        return std::nullopt;
+    }
+    Call c;
+    c.function = function;
+    c.x[0] = p;
+    c.s0 = want;
+    slot.native_gravity = want;
+    pending_ = Pending::gravity;
+    Say("P" + std::to_string(slot.number) + " real Player gravity scale " + (want == 0.0f ? "0 (parked)" : "1 (shown)"));
     return c;
 }
 

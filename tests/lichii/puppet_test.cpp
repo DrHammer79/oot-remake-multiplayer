@@ -3731,7 +3731,26 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
         }
     }
     REQUIRE(creates == 2);
-    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);   // (both live)
+    // Its character controller, as the game's OneShotPhysicsCctSetGravityScale finds it (NativeGravity).
+    constexpr std::uint64_t kCct = 0x600000000, kCctVtable = 0x600001000, kGravityFn = kBase + 0x1234560;
+    g.guest.Map(kCct, 0x400);
+    g.guest.Map(kCctVtable, 0x400);
+    constexpr std::uint64_t kPhysics = 0x79000;          // (GiveComponents: [[actor + 0x270] + 0x50])
+    g.guest.Map(kPhysics, 0x100);
+    g.guest.Set(kPhysics + 0x20, kCct + 0x280);         // inner
+    g.guest.Set(kCct + 0x280 + 0x10, kCct + 0x300);     // holder
+    g.guest.Set(kCct + 0x300 + 8, kCct);                // the cct
+    g.guest.Set(kCct, kCctVtable);
+    g.guest.Set(kCctVtable + 0x1f0, kGravityFn);
+    std::vector<float> gravity;   // every scale given, in order
+    const auto take = [&](const std::vector<Call>& calls) {
+        for (const auto& c : calls) {
+            if (c.function != kGravityFn) continue;
+            CHECK(c.x[0] == kCct);
+            gravity.push_back(c.s0);
+        }
+    };
+    for (int i = 0; i < 4; ++i, now += 33) take(FrameBlocks(d, g, now, heaps));   // (both live)
     const auto player = [&d]() {
         for (const auto& s : d.Slots()) {
             if (s.number == 1) return s;
@@ -3741,7 +3760,7 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     };
     // Not wearing their look yet: never shown; their donor stands in, drawn (player 1's shown copy).
     for (int i = 0; i < 6; ++i, now += 33) {
-        FrameBlocks(d, g, now, heaps);
+        take(FrameBlocks(d, g, now, heaps));
         CHECK(player().parked);
         CHECK(d.LiveMask() == (1u << 1));
     }
@@ -3749,11 +3768,13 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     REQUIRE(g.guest.Read(kActor + addr::kActorPosition + 4, &y, 4));
     CHECK(y < -Director::kHideDrop + 1.0f);   // parked under their place
     d.SetNativeDressed(1, kActor2);          // (another actor's word: not this real Player's)
-    FrameBlocks(d, g, now += 33, heaps);
+    take(FrameBlocks(d, g, now += 33, heaps));
     CHECK(player().parked);
+    CHECK((gravity == std::vector<float>{0.0f}));   // parked: no gravity, once (it does not fall under the floor)
     d.SetNativeDressed(1, kActor);           // dressed: shown, the donor hidden again
-    FrameBlocks(d, g, now += 33, heaps);
+    take(FrameBlocks(d, g, now += 33, heaps));
     CHECK_FALSE(player().parked);
+    CHECK((gravity == std::vector<float>{0.0f, 1.0f}));   // shown: the game's own 1.0 back
     CHECK((d.LiveMask() & (1u << 1)) == 0u);
     CHECK(std::any_of(log.begin(), log.end(),
                       [](const std::string& l) { return l.find("P1 real Player shown") != std::string::npos; }));
@@ -3763,10 +3784,12 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     swing.native_parked = true;
     swing.anim = CoopPuppet::Anim{"SwordSwingA"};
     int creates_after = 0, deletes_after = 0;
+    gravity.clear();
     for (int n = 0; n < 20; ++n) {
         d.SetInput(Wants({swing}));
         for (int i = 0; i < 3; ++i, now += 33) {
             const auto calls = FrameBlocks(d, g, now, heaps);
+            take(calls);
             for (const auto& c : calls) creates_after += c.function == kBase + addr::kCreate;
             deletes_after += Deletes(calls, kActor) + Deletes(calls, kActor2);
             CHECK(player().parked);                    // the frame it swings: parked
@@ -3775,6 +3798,7 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
         d.SetInput(Wants({t}));
         for (int i = 0; i < 3; ++i, now += 33) {
             const auto calls = FrameBlocks(d, g, now, heaps);
+            take(calls);
             for (const auto& c : calls) creates_after += c.function == kBase + addr::kCreate;
             deletes_after += Deletes(calls, kActor) + Deletes(calls, kActor2);
             CHECK_FALSE(player().parked);
@@ -3783,6 +3807,9 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     }
     CHECK(creates_after == 0);
     CHECK(deletes_after == 0);
+    // One scale a swap, never one a frame: 0 at each park, 1 at each show.
+    REQUIRE(gravity.size() == 40);
+    for (std::size_t i = 0; i < gravity.size(); ++i) CHECK(gravity[i] == (i % 2 == 0 ? 0.0f : 1.0f));
     const auto slots = d.Slots();
     REQUIRE(slots.size() == 2);
     CHECK(player().actor == kActor);
