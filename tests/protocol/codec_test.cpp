@@ -2829,6 +2829,59 @@ TEST_CASE("navi sample: type 545, samples channel, offset and turn in its Link's
   CHECK(stage0_decode(b, old) == Error::unknown_type);
 }
 
+TEST_CASE("player input: type 550, samples channel, a frame batch with its sequence and view, both ways (row 11)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::player_input) == 550);
+  CHECK(channel_of(MessageType::player_input) == kChannelPlayerSamples);
+  CHECK(allowed_on_channel(MessageType::player_input, kChannelPlayerSamples));
+  CHECK_FALSE(allowed_on_channel(MessageType::player_input, kChannelSession));
+  CHECK(may_send(Sender::client, MessageType::player_input));
+  CHECK(may_send(Sender::server, MessageType::player_input));
+
+  // Two runs: 3 frames of one (held B), 1 frame of another (A pressed).
+  std::vector<std::uint8_t> batch(1 + 2 * (1 + kPlayerInputFrameBytes), 0);
+  batch[0] = 2;
+  batch[1] = 3;
+  batch[2] = 0x02;
+  batch[1 + 22] = 1;
+  batch[1 + 22 + 1] = 0x01;
+  batch[1 + 22 + 3] = 0x01;
+  Message back;
+  const PlayerInput input{2, 1234, {1.0f, 0.0f, 0.0f, 1.0f}, batch};
+  const Bytes b = must_encode(Message{input});
+  CHECK(b.size() == 4 + 1 + 4 + 16 + batch.size());  // type, length; u8 player, u32 sequence, 4 floats, the batch
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{input});
+  CHECK(sender_of(back) == std::optional<std::uint8_t>{2});
+  PlayerInput own = input;
+  own.player_number = 0;
+  CHECK(check_received(Message{own}, Sender::client, kChannelPlayerSamples) == Error::none);
+  CHECK(check_received(Message{input}, Sender::client, kChannelPlayerSamples) == Error::wrong_sender);
+  CHECK(check_received(Message{input}, Sender::server, kChannelPlayerSamples) == Error::none);
+
+  Bytes out;
+  PlayerInput bad = input;
+  bad.frames.clear();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // no frame
+  bad = input;
+  bad.frames.pop_back();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // not whole frames
+  bad = input;
+  bad.frames[1] = 0;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // a run of 0
+  bad = input;
+  bad.frames[0] = 0;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad.frames.assign(1 + (kMaxPlayerInputRuns + 1) * (1 + kPlayerInputFrameBytes), 1);
+  bad.frames[0] = static_cast<std::uint8_t>(kMaxPlayerInputRuns + 1);
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // too many runs
+  bad = input;
+  bad.view[2] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = input;
+  bad.view[0] = 3.0f;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // not a direction
+}
+
 TEST_CASE("platform clock: type 400, object samples channel, checked keys and floats (platforms-b)") {
   CHECK(static_cast<int>(MessageType::platform_clock) == 400);
   CHECK(channel_of(MessageType::platform_clock) == kChannelObjectSamples);
