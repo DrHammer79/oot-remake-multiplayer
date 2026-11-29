@@ -37,6 +37,7 @@ struct FakeGame {
     };
     std::vector<Tex> textures;
     std::size_t calls = 0;
+    bool set_writes = false;   // the set call writes the material's value (NaviBody reads it back)
 
     void W64(std::uint64_t a, std::uint64_t v) {
         for (int i = 0; i < 8; i++) mem[a + i] = static_cast<std::uint8_t>(v >> (8 * i));
@@ -148,6 +149,7 @@ struct FakeGame {
                     std::memcpy(&v[i], &b, 4);
                 }
                 sets.push_back({static_cast<std::int64_t>(x[1]), x[2], v});
+                if (set_writes) W(Rec(x[1]) + 0xA00 + 16 * x[2], v.data(), 16);   // (the game's set: the value is in)
                 return 0;
             }
             if (f == kMain + kSetTexture) {
@@ -837,4 +839,69 @@ TEST_CASE("char colours: your own model after a pick switch at the same address 
     CHECK(w.Frame(g, {own(8)}, 1200, {}) > 0);    // (another pick, same actor address: looked up and dressed at once)
     CHECK(f.calls - looked > 1);
     CHECK(f.sets.size() == 1);
+}
+
+// Row 358: our own Navi's body colour (NaviBody): ns_param_color1 of Mt_Body and Mt_Body_AlphaMask only, only while
+// a colour is chosen; Default touches nothing; taken off: the file's values back; a reload: set again.
+TEST_CASE("NaviBody: the body colour on Mt_Body and Mt_Body_AlphaMask, Default untouched, the file's values back") {
+    FakeGame f({
+        {"Mt_Wing", 1, 1, {"ns_param_color0", "ns_param_color1"}},
+        {"Mt_Body", 1, 1, {"ns_param_color0", "ns_param_color1"}},
+        {"Mt_Body_AlphaMask", 1, 1, {"ns_param_color0", "ns_param_color1"}},
+    });
+    f.set_writes = true;
+    const Game g = f.AsGame();
+    NaviBody n;
+    // Default: no call at all, nothing read into a set
+    CHECK(n.Frame(g, FakeGame::kActor, FakeGame::kCell, std::nullopt) == 0);
+    CHECK(f.calls == 0);
+    CHECK_FALSE(n.Active());
+    // the Dark preset's body 2A1050
+    n.Frame(g, FakeGame::kActor, FakeGame::kCell, 0x2A1050u);
+    REQUIRE(f.sets.size() == 2);
+    for (std::size_t i = 0; i < 2; i++) {
+        CHECK(f.sets[i].mat == static_cast<std::int64_t>(i + 1));   // Mt_Body, Mt_Body_AlphaMask; never Mt_Wing
+        CHECK(f.sets[i].param == 1);                                // ns_param_color1
+        CHECK(f.sets[i].f[0] == doctest::Approx(0x2A / 255.0));
+        CHECK(f.sets[i].f[1] == doctest::Approx(0x10 / 255.0));
+        CHECK(f.sets[i].f[2] == doctest::Approx(0x50 / 255.0));
+        CHECK(f.sets[i].f[3] == doctest::Approx(0.75));              // the file's fourth kept
+    }
+    CHECK(n.Active());
+    // steady: reads only
+    const std::size_t calls = f.calls;
+    CHECK(n.Frame(g, FakeGame::kActor, FakeGame::kCell, 0x2A1050u) == 0);
+    CHECK(f.calls == calls);
+    // a reload: the model has the file's values again -> set again at once
+    const std::array<float, 4> file{0.2f, 0.2f, 0.3f, 0.75f};
+    f.W(FakeGame::Rec(1) + 0xA00 + 16, file.data(), 16);
+    n.Frame(g, FakeGame::kActor, FakeGame::kCell, 0x2A1050u);
+    REQUIRE(f.sets.size() == 3);
+    CHECK(f.sets[2].mat == 1);
+    CHECK(f.sets[2].f[2] == doctest::Approx(0x50 / 255.0));
+    // the colour taken off (Default again): the file's own values back on both, then nothing more
+    n.Frame(g, FakeGame::kActor, FakeGame::kCell, std::nullopt);
+    REQUIRE(f.sets.size() == 5);
+    for (std::size_t i = 3; i < 5; i++) {
+        CHECK(f.sets[i].f[0] == doctest::Approx(0.2));
+        CHECK(f.sets[i].f[1] == doctest::Approx(0.2));
+        CHECK(f.sets[i].f[2] == doctest::Approx(0.3));
+        CHECK(f.sets[i].f[3] == doctest::Approx(0.75));
+    }
+    n.Frame(g, FakeGame::kActor, FakeGame::kCell, std::nullopt);
+    CHECK_FALSE(n.Active());
+    const std::size_t after = f.calls;
+    CHECK(n.Frame(g, FakeGame::kActor, FakeGame::kCell, std::nullopt) == 0);
+    CHECK(f.calls == after);
+}
+
+TEST_CASE("NaviBody: a model without the body materials gets no set") {
+    FakeGame f({{"Mt_Other", 1, 1, {"ns_param_color1"}}});
+    f.set_writes = true;
+    NaviBody n;
+    n.Frame(f.AsGame(), FakeGame::kActor, FakeGame::kCell, 0x2A1050u);
+    CHECK(f.sets.empty());
+    CHECK(NaviBodyParam(0xFF8000u)[0] == doctest::Approx(1.0));
+    CHECK(NaviBodyParam(0xFF8000u)[1] == doctest::Approx(128 / 255.0));
+    CHECK(NaviBodyParam(0xFF8000u)[2] == doctest::Approx(0.0));
 }

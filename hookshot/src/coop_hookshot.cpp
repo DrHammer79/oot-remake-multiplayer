@@ -20,8 +20,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdio>
-#include <set>
-#include <sstream>
 #include <atomic>
 #include <mutex>
 #include <chrono>
@@ -3466,25 +3464,7 @@ void NaviGlowFrame() {
     std::size_t count = 0;
     std::size_t glows = 0;
     std::uint32_t first = 0;  // the first glow listed (the log line)
-    std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
-    {   // PROBE (row 358 round 3, not for merge): a `glow RRGGBB` line in LICHII_COOP_NAVI_PROBE's file
-        static const std::string probe = Env("LICHII_COOP_NAVI_PROBE");
-        static std::uint64_t probe_ms = 0;
-        static std::optional<std::uint32_t> probe_glow;
-        const std::uint64_t t = SteadyMs();
-        if (!probe.empty() && t - std::min(t, probe_ms) >= 300) {
-            probe_ms = t;
-            std::ifstream f(probe);
-            std::string w, hex;
-            std::optional<std::uint32_t> g;
-            while (f >> w) {
-                if (w == "glow" && f >> hex) g = static_cast<std::uint32_t>(std::stoul(hex, nullptr, 16));
-            }
-            if (g != probe_glow) LOG_INFO(Core, "coop: navi probe: glow {}", g ? fmt::format("{:06x}", *g) : "file's");
-            probe_glow = g;
-        }
-        if (probe_glow) own_glow = probe_glow;
-    }
+    const std::optional<std::uint32_t> own_glow = CoopLook::Worn()[CoopLook::Part::navi_glow];
     ever = ever || own_glow.has_value();
     if (ever) {
         const std::uint64_t now_ms = SteadyMs();
@@ -3704,129 +3684,6 @@ void CopyNativeLooks(const CoopCharColours::Game& g) {
     for (const auto& v : looks) CoopPuppet::NativeDressed(v.number, dresser.Dressed(v.number));
 }
 
-// PROBE (row 358 round 3, not for merge): LICHII_COOP_NAVI_PROBE=<file>. Every 300 ms the file's lines
-// `set|poke MATERIAL PARAM f0 [f1 f2 f3]` go on our own Npc_Navi's model (set: the unit's +0x158 call, 4 floats;
-// poke: a direct write of the floats given into the material's value buffer); a param no longer listed gets its first
-// read value back. A changed file logs every listed param's values first (`dump MATERIAL PARAM` lines only log).
-void NaviMaterialProbe(const CoopCharColours::Game& g, void* ctx) {
-    static const std::string path = Env("LICHII_COOP_NAVI_PROBE");
-    if (path.empty()) return;
-    static std::uint64_t cell = 0, last_ms = 0, navi = 0;
-    static std::string last_text;
-    static std::map<std::string, std::array<float, 4>> originals;   // "unit/mat/param" -> first read
-    const std::uint64_t now = SteadyMs();
-    if (now - std::min(now, last_ms) < 300) return;
-    last_ms = now;
-    const auto r64 = [&](std::uint64_t a) { std::uint64_t v = 0; g.read(a, &v, 8); return v; };
-    if (cell == 0) {
-        HosCoopCall k{};
-        k.function = g.main_base + CoopPuppet::addr::kMalloc;
-        k.x[0] = 0x100;
-        std::uint64_t x0 = 0;
-        if (!g_api->call(ctx, &k, &x0) || x0 == 0) return;
-        cell = x0;
-    }
-    BridgeGuest guest;
-    if (navi != 0 && !CoopFairy::ActorNamed(guest, navi, "Npc_Navi")) navi = 0;
-    if (navi == 0) navi = CoopFairy::FindActor(guest, g.main_base, "Npc_Navi");
-    if (navi == 0) return;
-    std::ifstream f(path);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    const std::string text = ss.str();
-    const bool changed = text != last_text;
-    last_text = text;
-    const std::uint64_t component = r64(r64(navi + 0x270) + 8);
-    const std::uint64_t model = component ? r64(component + 0x18) : 0;
-    std::int32_t count = 0;
-    if (model) g.read(model + 0x20, &count, 4);
-    const std::uint64_t list = model ? r64(model + 0x28) : 0;
-    if (changed) LOG_INFO(Core, "coop: navi probe: actor {:#x} component {:#x} model {:#x} units {}", navi, component, model, count);
-    if (list == 0 || count <= 0 || count > 16) return;
-    const auto by_name = [&](std::uint64_t unit, std::uint64_t off, const std::string& name, std::int64_t mat) -> std::int64_t {
-        char buf[0x40] = {};
-        std::memcpy(buf, name.data(), std::min<std::size_t>(name.size(), 0x3f));
-        const std::uint64_t ptr = cell;
-        g.write(cell, buf, sizeof buf);
-        g.write(cell + 0xc0, &ptr, 8);
-        std::array<std::uint64_t, 8> x{unit};
-        if (mat >= 0) { x[1] = static_cast<std::uint64_t>(mat); x[2] = cell + 0xc0; } else { x[1] = cell + 0xc0; }
-        const auto v = g.call(r64(r64(unit) + off), x);
-        return v ? static_cast<std::int16_t>(*v & 0xFFFF) : -1;
-    };
-    struct Line { std::string op, mat, param; std::vector<float> f; };
-    std::vector<Line> lines;
-    {
-        std::istringstream in(text);
-        std::string l;
-        while (std::getline(in, l)) {
-            std::istringstream ls(l);
-            Line x;
-            if (!(ls >> x.op >> x.mat >> x.param)) continue;
-            float v;
-            while (ls >> v) x.f.push_back(v);
-            lines.push_back(x);
-        }
-    }
-    std::set<std::string> listed;
-    for (std::int32_t u = 0; u < count; u++) {
-        const std::uint64_t p = r64(list + 8 * static_cast<std::uint64_t>(u));
-        const std::uint64_t unit = p ? r64(p) : 0;
-        if (unit == 0 || r64(unit) == 0) continue;
-        const auto value_at = [&](std::int64_t mat, std::int64_t param) -> std::uint64_t {
-            const std::uint64_t ptrs = r64(unit + 0x110);
-            const std::uint64_t object = ptrs ? r64(ptrs + 8 * static_cast<std::uint64_t>(mat)) : r64(unit + 0x108) + 0x80 * static_cast<std::uint64_t>(mat);
-            const std::uint64_t m = r64(object);
-            const std::uint64_t info = r64(r64(r64(m + 0x10)) + 0x20);
-            const std::uint64_t values = r64(m + 0x58);
-            if (m == 0 || info == 0 || values == 0) return 0;
-            std::uint16_t off = 0;
-            g.read(info + 0x18 * static_cast<std::uint64_t>(param) + 0x10, &off, 2);
-            return values + off;
-        };
-        for (const auto& l : lines) {
-            const std::int64_t mat = by_name(unit, 0xd0, l.mat, -1);
-            if (mat < 0) { if (changed) LOG_INFO(Core, "coop: navi probe: unit {} no material {}", u, l.mat); continue; }
-            const std::int64_t param = by_name(unit, 0xe0, l.param, mat);
-            if (param < 0) { if (changed) LOG_INFO(Core, "coop: navi probe: unit {} {} no param {}", u, l.mat, l.param); continue; }
-            const std::uint64_t at = value_at(mat, param);
-            if (at == 0) continue;
-            const std::string key = fmt::format("{}/{}/{}", u, mat, param);
-            std::array<float, 4> cur{};
-            g.read(at, cur.data(), 16);
-            if (!originals.count(key)) originals[key] = cur;
-            if (changed) LOG_INFO(Core, "coop: navi probe: unit {} {}#{} {}#{} now {} {} {} {} (first {} {} {} {})", u, l.mat, mat,
-                                  l.param, param, cur[0], cur[1], cur[2], cur[3], originals[key][0], originals[key][1],
-                                  originals[key][2], originals[key][3]);
-            if (l.op == "dump" || l.f.empty()) continue;
-            listed.insert(key);
-            std::array<float, 4> want = originals[key];
-            for (std::size_t i = 0; i < l.f.size() && i < 4; i++) want[i] = l.f[i];
-            if (l.op == "poke") {
-                g.write(at, want.data(), 4 * std::min<std::size_t>(l.f.size(), 4));
-            } else {
-                g.write(cell + 0xd0, want.data(), 16);
-                g.call(r64(r64(unit) + 0x158), {unit, static_cast<std::uint64_t>(mat), static_cast<std::uint64_t>(param), cell + 0xd0});
-            }
-        }
-    }
-    // (params no longer listed: their first values back, once)
-    static std::set<std::string> was_listed;
-    for (const auto& key : was_listed) {
-        if (listed.count(key)) continue;
-        unsigned u = 0; long long mat = 0, param = 0;
-        if (std::sscanf(key.c_str(), "%u/%lld/%lld", &u, &mat, &param) != 3) continue;
-        const std::uint64_t p = r64(list + 8 * u);
-        const std::uint64_t unit = p ? r64(p) : 0;
-        if (unit == 0) continue;
-        const auto& o = originals[key];
-        g.write(cell + 0xd0, o.data(), 16);
-        g.call(r64(r64(unit) + 0x158), {unit, static_cast<std::uint64_t>(mat), static_cast<std::uint64_t>(param), cell + 0xd0});
-        LOG_INFO(Core, "coop: navi probe: {} put back", key);
-    }
-    was_listed = listed;
-}
-
 // Character Select's Customize options on the puppets, co-op's own (coop_char_colours.h): each frame, the game's own
 // model calls for each live puppet that is due. Solo nothing is live, so nothing is done.
 void DressCharacters(void* ctx) {
@@ -3864,8 +3721,8 @@ void DressCharacters(void* ctx) {
     // is a model of the menu's own, so the eyes chosen showed on your Link in the field but not in the picture,
     // lane-0119 13:03. Your Link there: an actor of the field player's own actor name, while you are Link; never the
     // picker's other characters (review). Each its own cell: 0 your Link's, 1..4 the menu's slots)
-    static std::array<std::uint64_t, 6> cells{};   // (5: the gear parameters' dresser, below)
-    static std::array<bool, 6> cells_asked{};
+    static std::array<std::uint64_t, 7> cells{};   // (5: the gear parameters' dresser, 6: our Navi's body, below)
+    static std::array<bool, 7> cells_asked{};
     const auto cell = [&](std::size_t i) {
         if (cells[i] == 0 && !cells_asked[i]) {
             cells_asked[i] = true;
@@ -3934,8 +3791,26 @@ void DressCharacters(void* ctx) {
             }
         }
     }
-    NaviMaterialProbe(g, ctx);
     DressGearParams(g, views, shown, [&] { return cell(5); });
+    // Row 358: our own Navi's body colour on her body materials (CoopCharColours::NaviBody; Default: nothing done).
+    // Her actor found again at most every 500 ms while it is not there (a load makes a new one), as NaviGlowFrame.
+    {
+        const std::optional<std::uint32_t> body = shown[CoopLook::Part::navi_body];
+        CoopCharColours::NaviBody& navi_body = CoopCharColours::TheNaviBody();
+        if (body || navi_body.Active()) {
+            static std::uint64_t navi = 0, navi_search_ms = 0;
+            static bool navi_searched = false;
+            BridgeGuest guest;
+            if (navi != 0 && !CoopFairy::ActorNamed(guest, navi, "Npc_Navi")) navi = 0;
+            const std::uint64_t now_ms = SteadyMs();
+            if (navi == 0 && (!navi_searched || now_ms - std::min(now_ms, navi_search_ms) >= 500)) {
+                navi_searched = true;
+                navi_search_ms = now_ms;
+                navi = CoopFairy::FindActor(guest, g.main_base, "Npc_Navi");
+            }
+            if (navi != 0) navi_body.Frame(g, navi, cell(6), body ? std::optional<std::uint32_t>(*body & 0xFFFFFFu) : std::nullopt);
+        }
+    }
     if (targets.empty()) return;
     CoopCharColours::TheWardrobe().Frame(g, targets, SteadyMs(),
                                          [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });

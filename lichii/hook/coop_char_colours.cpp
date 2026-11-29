@@ -332,6 +332,109 @@ Wardrobe& TheWardrobe() {
     return w;
 }
 
+std::array<float, 3> NaviBodyParam(std::uint32_t rgb) {
+    return Floats({static_cast<std::uint8_t>(rgb >> 16 & 0xFF), static_cast<std::uint8_t>(rgb >> 8 & 0xFF),
+                   static_cast<std::uint8_t>(rgb & 0xFF)});
+}
+
+std::size_t NaviBody::Frame(const Game& g, std::uint64_t actor, std::uint64_t cell, std::optional<std::uint32_t> rgb) {
+    if (!rgb && !ours_) return 0;   // Default: the game's own, untouched
+    if (actor == 0 || cell == 0 || !g.read || !g.write || !g.call) return 0;
+    const auto r64 = [&g](std::uint64_t a) {
+        std::uint64_t v = 0;
+        return a != 0 && g.read(a, &v, sizeof v) ? v : 0;
+    };
+    const std::uint64_t component = r64(r64(actor + kActorComponents) + 8);
+    const std::uint64_t model = r64(component + 0x18);
+    std::int32_t units = 0;
+    if (model == 0 || !g.read(model + 0x20, &units, sizeof units) || units <= 0 || units > 64) return 0;
+    const std::uint64_t first = r64(r64(model + 0x28));
+    const std::uint64_t unit = first != 0 ? r64(first) : 0;
+    if (unit == 0 || r64(unit) == 0) return 0;
+    if (unit != unit_ || cell != cell_) {   // another Navi (a load) or cell: look up again; the file's values stay
+        unit_ = unit;
+        looked_up_ = false;
+        names_written_ = names_written_ && cell == cell_;
+        cell_ = cell;
+    }
+    std::size_t calls = 0;
+    const auto call = [&](std::uint64_t f, const std::array<std::uint64_t, 8>& x) -> std::optional<std::uint64_t> {
+        if (f == 0) return std::nullopt;
+        calls++;
+        return g.call(f, x);
+    };
+    const auto method = [&](std::uint64_t offset) { return r64(r64(unit) + offset); };
+    if (!names_written_) {
+        std::array<char, kNaviNameSlot * 3> names{};
+        const auto put = [&names](std::size_t slot, const char* s) {
+            std::memcpy(&names[kNaviNameSlot * slot], s, std::min<std::size_t>(std::strlen(s), kNaviNameSlot - 1));
+        };
+        put(0, kNaviBodyMaterials[0]);
+        put(1, kNaviBodyMaterials[1]);
+        put(2, kNaviBodyParam);
+        if (!g.write(cell + kCellNames, names.data(), names.size())) return calls;
+        names_written_ = true;
+    }
+    if (!looked_up_) {
+        const auto count = call(method(kUnitMaterialCount), {unit});
+        if (!count) return calls;
+        const std::uint64_t materials = std::min<std::uint64_t>(*count & 0xFFFFFFFFu, 256);
+        const auto by_name = [&](std::uint64_t offset, std::size_t name, std::int16_t mat) -> std::int16_t {
+            const std::uint64_t ptr = cell + kCellNames + kNaviNameSlot * name;
+            if (!g.write(cell + kCellName, &ptr, sizeof ptr)) return -1;
+            std::array<std::uint64_t, 8> x{unit};
+            if (mat >= 0) {
+                x[1] = static_cast<std::uint64_t>(static_cast<std::int64_t>(mat)), x[2] = cell + kCellName;
+            } else {
+                x[1] = cell + kCellName;
+            }
+            const auto v = call(method(offset), x);
+            return v ? static_cast<std::int16_t>(*v & 0xFFFF) : static_cast<std::int16_t>(-1);
+        };
+        for (std::size_t i = 0; i < mat_.size(); i++) {
+            mat_[i] = by_name(kUnitMaterialByName, i, -1);
+            if (mat_[i] >= 0 && static_cast<std::uint64_t>(mat_[i]) >= materials) mat_[i] = -1;
+            param_[i] = mat_[i] >= 0 ? by_name(kUnitParamByName, 2, mat_[i]) : static_cast<std::int16_t>(-1);
+        }
+        looked_up_ = true;
+    }
+    bool all_file = true;
+    for (std::size_t i = 0; i < mat_.size(); i++) {
+        if (mat_[i] < 0 || param_[i] < 0) continue;
+        // (the material's live values: as Dresser::SetFloats reads them)
+        const std::uint64_t ptrs = r64(unit + 0x110);
+        const std::uint64_t index = static_cast<std::uint64_t>(mat_[i]);
+        const std::uint64_t object = ptrs != 0 ? r64(ptrs + 8 * index) : (r64(unit + 0x108) != 0 ? r64(unit + 0x108) + 0x80 * index : 0);
+        const std::uint64_t m = r64(object);
+        const std::uint64_t info = r64(r64(r64(m + 0x10)) + 0x20);
+        const std::uint64_t values = r64(m + 0x58);
+        if (m == 0 || info == 0 || values == 0) continue;
+        std::uint16_t offset = 0;
+        if (!g.read(info + 0x18 * static_cast<std::uint64_t>(param_[i]) + 0x10, &offset, sizeof offset)) continue;
+        std::array<float, 4> now{};
+        if (!g.read(values + offset, now.data(), sizeof now)) continue;
+        if (!file_[i]) file_[i] = now;   // (before our first set: the file's own)
+        std::array<float, 4> want = *file_[i];
+        if (rgb) {
+            const auto c = NaviBodyParam(*rgb);
+            std::copy(c.begin(), c.end(), want.begin());
+        }
+        if (now == want) continue;
+        all_file = false;
+        if (!g.write(cell + kCellFloats, want.data(), sizeof want)) continue;
+        call(method(kUnitSetFloats), {unit, static_cast<std::uint64_t>(static_cast<std::int64_t>(mat_[i])),
+                                      static_cast<std::uint64_t>(static_cast<std::int64_t>(param_[i])), cell + kCellFloats});
+    }
+    // (a colour on: ours; none and both back at the file's values: done, nothing more until a colour is chosen)
+    ours_ = rgb.has_value() || !all_file;
+    return calls;
+}
+
+NaviBody& TheNaviBody() {
+    static NaviBody n;
+    return n;
+}
+
 Result Dress(const Game& game, State& state, std::uint32_t custom, bool put_back, int iris_shift,
              std::size_t max_calls) {
     Result r;

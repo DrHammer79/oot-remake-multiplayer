@@ -68,12 +68,12 @@ CoopLookTunic::Texels Painted(const CoopLookTunic::Texels& gear, const CoopLook:
 std::size_t NaviPainted(CoopLookPaint::Format f, std::span<const std::uint8_t> texels, std::span<std::uint8_t> out,
                         std::uint32_t colour);
 // Row 358: your own Navi's body (Npc_Navi.Npc_Navi Mt_Body / Mt_Body_AlphaMask: Npc_Navi_Body_Alb.00/.01,
-// Mt_Body_Npc_Navi2_Alb, all sRGB) is self-lit: the game draws it many times brighter than its texture (its
-// material's ns_param_color0 = 100, read from the romfs), so the body's centre clips past the tone curve and any
-// colour but a very dark one shows WHITE there with only a thin rim in its hue (rc11/rc13 hand shots: the Dark
-// preset's 2A1050 body read white with a violet rim). Its texture is painted at kNaviSelfLitScale of the chosen
-// colour in linear light (sRGB decoded, scaled, encoded again), so the glow it draws holds the hue. The puppets'
-// fairy body (BC7 Mt_Hair_Dm_Npc_Navi_Alb, another material) reads in its colour already and is painted as chosen.
+// Mt_Body_Npc_Navi2_Alb, all sRGB) is painted at kNaviSelfLitScale of the chosen colour in linear light (sRGB decoded,
+// scaled, encoded again). Round 2 thought the white body came from this texture; the rc14 hand shots showed it did
+// not: the white is her materials' ns_param_color1 (the file's cream), which round 3 sets to the chosen colour
+// (CoopCharColours::NaviBody, proven on lane 1). This dim paint stays: the lane-1 proof shots were taken with it
+// (body dim violet, never white). The puppets' fairy body (BC7 Mt_Hair_Dm_Npc_Navi_Alb, another material) reads in
+// its colour already and is painted as chosen.
 inline constexpr float kNaviSelfLitScale = 0.1f;
 bool IsNaviSelfLit(std::string_view texture);
 std::uint32_t NaviSelfLit(std::uint32_t colour);
