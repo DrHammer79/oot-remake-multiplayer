@@ -381,6 +381,28 @@ PVP_REFS = {
 }
 PVP_ATTACK = "GameBalance/AttackParam/Player.game__gamebalance__AttackParam.bgyml"
 PVP_DAMAGE = "GameParameter/DamageParameters/Player.game__DamageParameters.bgyml"
+# The player's Life params as the game's Player_Child / Player_Adult packs have them (dump romfs, row 367): the
+# LifeParam (its $parent outside the pack) names three params; every calculator extension is "Player".
+PVP_LIFE = {
+    "DamageParameters": "Life/DamageParameters/Player.game__life__DamageParameters.bgyml",
+    "HealParameters": "Life/HealParameters/Player.game__life__HealParameters.bgyml",
+    "LifeParameters": "Life/LifeParameters/Player.game__life__LifeParameters.bgyml",
+}
+PVP_LIFE_SYNC = "Life/LifeGameDataSyncParam/Player.game__life__LifeGameDataSyncParam.bgyml"
+EXT_PLAYER = 145979025  # murmur3("Player")
+
+
+def pvp_life_files(actor):
+    """The `_Pvp` copy's own Life files (row 367): its LifeParam and the three params it names."""
+    return [build.pvp_life_path(PVP_REFS["LifeRef"][1:], actor),
+            *(build.native_copy._own_path(PVP_LIFE[k], actor) for k in ("DamageParameters", "LifeParameters"))]
+
+
+def pvp_ref(k, actor):
+    """The `_Pvp` copy's ref for PVP_REFS key `k`: the player's, but its Life is its own (row 367)."""
+    if k == "LifeRef":
+        return "?" + build.pvp_life_path(PVP_REFS["LifeRef"][1:], actor)
+    return PVP_REFS[k]
 
 
 def with_pvp(members, variant="Child"):
@@ -416,7 +438,17 @@ def with_pvp(members, variant="Child"):
     actor["Components"].update(PVP_REFS)
     out[ap] = byml.dumps(actor)
     out[PVP_REFS["SensorHitRef"][1:]] = byml.dumps({"TgHitInfoBufferSize": 8, "IsThroughSameAffiliation": False})
-    out[PVP_REFS["LifeRef"][1:]] = byml.dumps({"DamageParam": "Work/" + PVP_DAMAGE[:-len(".bgyml")] + ".gyml"})
+    out[PVP_REFS["LifeRef"][1:]] = byml.dumps({
+        "$parent": "Work/Component/LifeParam/Default.game__component__LifeParam.gyml",
+        **{k: build._work_ref(v) for k, v in PVP_LIFE.items()}})
+    out[PVP_LIFE["DamageParameters"]] = byml.dumps({
+        "DamageCalculatorExtensionType": byml.UInt(EXT_PLAYER), "GuardCalculatorExtensionType": byml.UInt(EXT_PLAYER),
+        "ExternalDamageParameters": {"IsForbidInstaKill": False}, "InternalDamageParameters": {"FallDamage": 2}})
+    out[PVP_LIFE["HealParameters"]] = byml.dumps({"HealCalculatorExtensionType": byml.UInt(EXT_PLAYER)})
+    out[PVP_LIFE["LifeParameters"]] = byml.dumps({"LifeGameDataSyncParam": build._work_ref(PVP_LIFE_SYNC),
+                                                  "MaxLife": 12, "MaxLifeAlternateSettings": {}})
+    out[PVP_LIFE_SYNC] = byml.dumps({"LifeGameDataHash": byml.UInt(833312128),
+                                     "MaxLifeGameDataHash": byml.UInt(4225768865)})
     out[PVP_REFS["ReactionRef"][1:]] = byml.dumps({"R": 1})
     out[PVP_REFS["TargetRef"][1:]] = byml.dumps({"T": 1})
     return out
@@ -803,10 +835,28 @@ class BuildPackTest(unittest.TestCase):
         pack, ap, names, _ = build.build_pack(members, "Child", actor=actor, pvp=clients)
         out = sarc.read(pack)
         comps = byml.loads(ap)["Components"]
-        for k, ref in PVP_REFS.items():
-            self.assertEqual(comps[k], ref)
-            self.assertIn(ref[1:], names)
-        self.assertIn(PVP_DAMAGE, names)  # what the Life param names comes along
+        for k in PVP_REFS:
+            self.assertEqual(comps[k], pvp_ref(k, actor))
+            self.assertIn(pvp_ref(k, actor)[1:], names)
+        # Row 367: the copy's own Life, nothing in it needs a Player part (the game's Player life helper read
+        # [[actor + 0x270] + 0x358] on a puppet and crashed), the damage rates the player's, no save sync.
+        life = byml.loads(out[pvp_ref("LifeRef", actor)[1:]])
+        self.assertEqual(life["$parent"], "Work/Component/LifeParam/Default.game__component__LifeParam.gyml")
+        none = byml.UInt(build.EXTENSION_NONE)
+        dmg = byml.loads(out[build.ref_to_member(life["DamageParameters"])])
+        self.assertEqual(dmg["DamageCalculatorExtensionType"], none)
+        self.assertEqual(dmg["GuardCalculatorExtensionType"], none)
+        self.assertEqual(dmg["InternalDamageParameters"], {"FallDamage": 2})   # the player's rates, kept
+        self.assertNotIn("HealParameters", life)   # (its one key was the heal extension "Player")
+        params = byml.loads(out[build.ref_to_member(life["LifeParameters"])])
+        self.assertNotIn("LifeGameDataSyncParam", params)
+        self.assertEqual(params["MaxLife"], 12)
+        for path in (*PVP_LIFE.values(), PVP_LIFE_SYNC, PVP_REFS["LifeRef"][1:]):
+            self.assertNotIn(path, names)   # never the player's own Life files
+        for path in out:
+            if path.startswith(("Life/", "Component/LifeParam/")):
+                doc = byml.loads(out[path])
+                self.assertNotIn(byml.UInt(EXT_PLAYER), list(doc.values()), path)
         self.assertIn(PVP_ATTACK, names)  # option i: the player's AttackParam rows
         sender, client_paths = build.attention_paths(actor)
         self.assertEqual(comps["AttentionSenderRef"], "?" + sender)
@@ -976,8 +1026,8 @@ class BuildPackTest(unittest.TestCase):
         self.assertIn(own, names)
         self.assertEqual(comps["ASRef"], "?" + asb_carry.CARRY_AS)
         self.assertEqual(comps["AnimationRef"], "?" + asb_carry.carry_animation_path(actor))
-        for k, ref in PVP_REFS.items():
-            self.assertEqual(comps[k], ref)
+        for k in PVP_REFS:
+            self.assertEqual(comps[k], pvp_ref(k, actor))
         self.assertEqual(comps["AttentionSenderRef"], "?" + build.attention_paths(actor)[0])
         self.assertIn(PVP_ATTACK, names)
         cs = byml.loads(out[build.body_paths(actor)[1]])
@@ -998,8 +1048,8 @@ class BuildPackTest(unittest.TestCase):
         a_comps = byml.loads(both[1])["Components"]
         self.assertNotIn("LiftableRef", a_comps)
         self.assertNotEqual(a_comps.get("ASRef"), "?" + asb_carry.CARRY_AS)
-        for k, ref in PVP_REFS.items():
-            self.assertEqual(a_comps[k], ref)
+        for k in PVP_REFS:
+            self.assertEqual(a_comps[k], pvp_ref(k, a_actor))
 
     def test_puppet_body_checks(self):
         pc = {"PhysicsRef": "?Component/Physics/P.engine__component__PhysicsParam.bgyml"}
@@ -2860,7 +2910,8 @@ class FullBuildTest(unittest.TestCase):
         for a in m["actors"]:
             if a["actor"].endswith(build.PVP_SUFFIX):
                 sender, clients = build.attention_paths(a["actor"])
-                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values()]), a["actor"])
+                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"])]),
+                                 a["actor"])
                 self.assertTrue(all(size >= build.PACK_SIZE_MARGIN for size in a["pvp"].values()))
                 self.assertEqual(sorted(a["body"]), sorted(build.body_paths(a["actor"])))
             else:
@@ -2982,7 +3033,7 @@ class FullBuildTest(unittest.TestCase):
                 self.assertNotIn("liftable", a, a["actor"])
             if a in twins:
                 sender, clients = build.attention_paths(a["actor"])
-                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values()]), a["actor"])
+                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"])]), a["actor"])
             else:
                 self.assertNotIn("pvp", a)
 
