@@ -1045,6 +1045,11 @@ inline bool NoteSaysCopied(const std::string& note) { return note.rfind("Copied 
 // "" when nobody asks or on another view (PageTitle's words then).
 inline constexpr std::size_t kTitleNameChars = 16;
 std::string LetInTitle(View view, const SessionView& v);
+// Row 339b (2b): the Players view's hearts (pause_menu.py's Pa_CoopHeart_00..03, the game's file-select heart left of
+// the page's buttons): one beside each row that names a player (RowTexts' names: PlayerIndex on the page shown), none
+// beside "More players" or Back, none on another view or with nobody listed.
+inline constexpr int kHeartRows = 4;   // (kRows - 1: the rows a player can be on)
+std::array<bool, kHeartRows> PlayerHearts(View view, const SessionView& v);
 // The help as the game's own captions are (a few short lines): broken at spaces (Chinese anywhere) into lines of at most
 // `width_max` (CoopNativeUi::Width, hundredths of an em in the game's font), at most `lines` of them, the last cut with
 // "..." when the help is longer. The caption's pane (PaActorCaption_00's T_Caption_00) is 1120 wide and its words are 60

@@ -2684,6 +2684,12 @@ std::uint64_t g_minus_deco = 0;     // its pane in our page's part (LookMinusPag
 bool g_minus_deco_want = false;     // MinusWords' last say. g_mutex
 bool g_minus_card_want = false;     // row 339b: the list's card (MinusKeys) as MinusWords last said. g_mutex
 int g_minus_deco_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+// Row 339b (2b): the Players rows' hearts (pause_menu.py's Pa_CoopHeart_00..03, parts of the game's file-select heart,
+// stored hidden; inside each, the whole heart and its node shown once found); shown as CoopPauseTab::PlayerHearts says.
+// 0: an older pack, none (0.12.0's rows).
+std::array<std::uint64_t, CoopPauseTab::kHeartRows> g_minus_hearts{};   // g_mutex
+std::array<bool, CoopPauseTab::kHeartRows> g_minus_hearts_want{};       // MinusWords' last say. g_mutex
+std::array<int, CoopPauseTab::kHeartRows> g_minus_hearts_vis{};         // shown (1) or not (0) as last set; -1 not set
 // Row 339b: the buttons' column's panel (pause_menu.py's P_CoopColumn_00, a copy of the System page's own P_SystemBg_00
 // behind its buttons), stored hidden; shown while any of the page's rows shows. 0: an older pack, none.
 std::uint64_t g_minus_column = 0;   // its pane in our page's part (LookMinusPage). g_mutex
@@ -2859,6 +2865,30 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     g_minus_card_want = false;
     if (!IsPart(g_minus_deco)) g_minus_deco = 0;
     if (g_minus_deco != 0) SetVisible(ctx, g_minus_deco, false), g_minus_deco_vis = 0;
+    // (row 339b, 2b: the Players rows' hearts; the heart inside each is stored hidden in the game's layout: shown here
+    // once, the part itself hidden until a row names a player)
+    int hearts = 0;
+    g_minus_hearts_want = {}, g_minus_hearts_vis.fill(-1);
+    for (int i = 0; i < CoopPauseTab::kHeartRows; ++i) {
+        char name[24];
+        std::snprintf(name, sizeof name, "Pa_CoopHeart_%02d", i);
+        std::uint64_t& h = g_minus_hearts[static_cast<std::size_t>(i)];
+        h = PaneIn(ctx, part, name);
+        if (!IsPart(h)) h = 0;
+        if (h == 0) continue;
+        const std::uint64_t inner = PartLayout(part, name);
+        const std::uint64_t node = PaneIn(ctx, inner, "N_InOut_00"), whole = PaneIn(ctx, inner, "P_HeartNormal_00");
+        if (node == 0 || whole == 0) {
+            h = 0;   // (not the heart this was made for: none, as an older pack)
+            continue;
+        }
+        SetVisible(ctx, node, true), SetVisible(ctx, whole, true);
+        SetVisible(ctx, h, false), g_minus_hearts_vis[static_cast<std::size_t>(i)] = 0;
+        ++hearts;
+    }
+    if (hearts != CoopPauseTab::kHeartRows) g_minus_hearts.fill(0);   // (all or none: never a heart on some rows only)
+    LOG_INFO(Core, "coop: pause tab: the - menu's page: the Players rows' hearts {}",
+             hearts == CoopPauseTab::kHeartRows ? "found" : "not in the pack (or not whole)");
     // (row 339b: the page's title, the game's item-name heading; its caption under the name is not ours: hidden for
     // good, so the heading's alignment stacks the name and its underline alone. Hidden until its words are set)
     g_minus_title = PaneIn(ctx, part, "Pa_CoopTitle_00"), g_minus_title_text.clear(), g_minus_title_vis = -1;
@@ -3044,6 +3074,13 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     // (row 339b: the heading's ornament under it, as MinusWords said)
     if (const int deco = g_minus_deco_want ? 1 : 0; g_minus_deco != 0 && deco != g_minus_deco_vis) {
         SetVisible(ctx, g_minus_deco, deco != 0), g_minus_deco_vis = deco;
+    }
+    // (row 339b, 2b: a heart beside each Players row that names a player)
+    for (std::size_t i = 0; i < g_minus_hearts.size(); ++i) {
+        const int want = g_minus_hearts_want[i] ? 1 : 0;
+        if (g_minus_hearts[i] != 0 && want != g_minus_hearts_vis[i]) {
+            SetVisible(ctx, g_minus_hearts[i], want != 0), g_minus_hearts_vis[i] = want;
+        }
     }
     // (the heading's ZL and ZR icons beside it while its list has pages)
     // (and the list's card behind it while any line shows, ListCardShown)
@@ -3267,6 +3304,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_minus_note_text = note;
     g_minus_title_text = title;
     g_minus_deco_want = CoopPauseTab::HeadingDecoShown(lines, !mods && view == View::kPlayers, !note.empty());
+    g_minus_hearts_want = mods ? std::array<bool, CoopPauseTab::kHeartRows>{} : CoopPauseTab::PlayerHearts(view, v);
     g_minus_card_want = CoopPauseTab::ListCardShown(lines, !mods && view == View::kPlayers, !note.empty());
     g_page.SetMinusInView(!mods && view != View::kMain);
     g_page.SetMinusLines(pickable, raw);
