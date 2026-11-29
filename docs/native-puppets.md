@@ -453,11 +453,20 @@ screen shows it. No number here is ours where the game has one.
 
 ### 5.0 Switches, and what PvP off means
 
-- Session value: `PVP_MODE` (241, host only, off at every start), as today.
+- **On by default since row 309 (pvp-finish-309, 0.12.1):** the host's `pvp` option is on unless set off
+  (coop-options.ini, the Co-op settings PvP row, `/pvp`), the kit's pack asks for `--puppet-pvp=auto`, and the glue
+  is on unless `LICHII_COOP_PVP_NATIVE=0`. Path B takes life: a strike takes our own table's count where a row names
+  its weapon and kind, else the count the attacker's game made on our copy (Life +0x228, Link's own
+  DamageParameters), held under our per-weapon ceiling (`CountPathB`, 8 quarters per BaseAttack point); a sword
+  counted 0 takes today's sword amount. Only melee `PVP_HIT` (sword, hammer) from a native attacker is dropped, and
+  only once a strike of it has come (`DropsLegacyMelee`): shots, blasts and magic keep 242 until native strikes name
+  their made object. A 0.12.0 peer never says `PVP_NATIVE`: its copy is the plain one and 242/243 both ways.
+- Session value: `PVP_MODE` (241, host only; the host's option at every start).
 - Pack `--puppet-pvp` (implies `--puppet-body`): the copy gets the pieces in 5.1. Without it the pack is byte for
-  byte as before (the pack test checks it).
-- Glue `LICHII_COOP_PVP_NATIVE=1` (off by default) in the module; the game says so with `PVP_NATIVE` (542).
-  Off: today's PvP (242/243) is untouched.
+  byte as before (the pack test checks it). `--puppet-pvp=auto` (the kit's): a missing piece makes the pack with no
+  "pvp" in its manifest (no `_Pvp` copy is ever asked for), a note, never a failed pack.
+- Glue `LICHII_COOP_PVP_NATIVE` (on by default; `0` or `off`: off) in the module; the game says so with
+  `PVP_NATIVE` (542). Off: today's PvP (242/243) is untouched.
 - **PvP off: the copy has no sensors at all** (review r1, B). The pack makes two actors per puppet: today's
   `CoopPuppet_*` (unchanged, no sensor, no Life, no attention sender) and `CoopPuppet_*_Pvp` (the pieces in 5.1).
   The director makes the plain one while PvP is off and the `_Pvp` one only while it is on and both games are
