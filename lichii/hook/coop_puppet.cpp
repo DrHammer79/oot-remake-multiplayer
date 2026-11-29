@@ -3321,6 +3321,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
     if (in.scene != scene_) {
         scene_ = in.scene;
         scene_since_ms_ = now_ms;
+        if (!in.scene.empty()) NativeLookSceneLoaded();   // (a donor or model that came too late: tried again)
         debug_spot_.reset();
     }
     if (in.scene.empty()) {
@@ -4360,15 +4361,31 @@ void NativeFailed(std::uint8_t number, const std::string& why) {
 // Row 11 looks: per player, the look the real Player could not wear (0: none refused). Each its own atomic: the
 // planner reads them on its thread, the copier writes them on the calc thread.
 std::array<std::atomic<std::uint64_t>, 32> g_look_refused{};
+// The same for a wait that ran out (transient): cleared on our next scene load too.
+std::array<std::atomic<std::uint64_t>, 32> g_look_waited{};
 
-void NativeLookFailed(std::uint8_t number, std::uint64_t look_key) {
+void NativeLookFailed(std::uint8_t number, std::uint64_t look_key, bool transient) {
     // (not SetNativeFail's routine: that one ends every player's real Player for the session)
     if (number < 1 || number >= g_look_refused.size()) return;
-    g_look_refused[number].store(look_key, std::memory_order_relaxed);
+    (transient ? g_look_waited : g_look_refused)[number].store(look_key, std::memory_order_relaxed);
+}
+
+void ForgetNative(std::uint8_t number) {
+    if (number < 1 || number >= g_look_refused.size()) return;
+    g_look_refused[number].store(0, std::memory_order_relaxed);
+    g_look_waited[number].store(0, std::memory_order_relaxed);
+}
+
+void NativeLookSceneLoaded() {
+    for (auto& waited : g_look_waited) waited.store(0, std::memory_order_relaxed);
 }
 
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key) {
     if (number < 1 || number >= g_look_refused.size()) return false;
+    if (std::uint64_t waited = g_look_waited[number].load(std::memory_order_relaxed); waited != 0) {
+        if (waited == look_key) return true;
+        g_look_waited[number].compare_exchange_strong(waited, 0, std::memory_order_relaxed);   // (another look)
+    }
     std::uint64_t refused = g_look_refused[number].load(std::memory_order_relaxed);
     if (refused == 0) return false;
     if (refused == look_key) return true;
