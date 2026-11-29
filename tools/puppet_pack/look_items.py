@@ -2,20 +2,21 @@
 
 A puppet's shield, sword, boots and gauntlets are the game's own item actors, and every Link on
 screen draws the same item with the same textures. So colouring one player's shield would colour
-everyone's. The pack therefore makes SLOTS copies of each coloured item, each with textures of its
-own:
+everyone's. The pack therefore makes COPIES copies of each coloured item (a pool: one per other player of a
+full game), and one more, the neutral copy, each with textures of its own:
 
-- the actor `<item>_Look<k>` (k = 1..SLOTS): the game's pack of the item with its ActorParam under
+- the actor `<item>_Look<k>` (k = 1..COPIES + 1): the game's pack of the item with its ActorParam under
   the new name and a ModelInfo naming the model project `<item>_Look<k>`; its ActorInfo and
   GameActorInfo rows are the item's, renamed;
 - that project's models: the item's model files with every gear texture name (look_live.GEAR)
-  changed to the slot's (`Mt_...` -> `C<k>_...`, as long, so nothing in the file moves);
-- the slot's textures `Tex/C<k>_....bntx`: the game's texture under the slot's name, the game's own
+  changed to the copy's (`Mt_...` -> `C<k>_...`, <k> one character of COPY_CHARS, as long, so nothing in the
+  file moves);
+- the copy's textures `Tex/C<k>_....bntx`: the game's texture under the copy's name, the game's own
   texels.
 
-Each slot has two copies (COPIES_PER_SLOT; copy k = 2 * slot - 1 or 2 * slot). A player who colours
-a part gets a slot (lichii/hook/coop_look_share.h); the co-op module paints the slot's copy that is
-not worn in their look and Longshot's texture overrides (patch 0020) draw that copy's textures in
+Every player whose look arrives gets a copy of the pool (lichii/hook/coop_look_share.h); a new look is
+painted into a second, free copy while the puppet keeps its own (the neutral copy meanwhile only when
+every copy is worn). The co-op module paints the copy in their look and Longshot's texture overrides (patch 0020) draw that copy's textures in
 it (hookshot/src/coop_look_live.cpp, nothing of the game is written); then their puppet wears
 that copy (lichii/hook/coop_puppet.cpp).
 Nothing from the game is kept in the tool: everything is made from the user's own romfs.
@@ -26,9 +27,12 @@ from . import byml, sarc
 from .look_live import GEAR, mark_bntx
 from .tunic import COLORS, TunicError, rename, renamed_bntx
 
-SLOTS = 4
-COPIES_PER_SLOT = 2
-MAX_SLOTS = 4  # copies 1..8: the texture prefix C<k>_ has one digit
+# G5 (0.13.0): 15 copies, one per other player of a full game (coop::protocol::kMaxPlayers 16), then the neutral
+# copy. 0.12.x had 4 slots of 2 (8 copies + the neutral 9th). A copy's name has one character for its number
+# (`C<k>_`, `C<k>n_`, `L<k>`: as long as the game's names), from COPY_CHARS (CoopLookParts::kCopyChars).
+COPIES = 15
+MAX_COPIES = 15
+COPY_CHARS = "123456789abcdefg"  # copy k = COPY_CHARS[k - 1]: the pool's 15, the neutral 16th
 
 # The coloured items (hookshot/src/coop_look_parts.cpp names their textures). The Kokiri boots are
 # in the player's own model, not an item: see BODY_BOOTS.
@@ -154,14 +158,13 @@ def actor_name(item, slot):
 
 
 def tex_name(name, slot):
-    """The slot's name of a gear texture: `Mt_` -> `C<k>_`, `Npc_` -> `C<k>n_` (as long; the module's
+    """Copy `slot`'s name of a gear texture: `Mt_` -> `C<k>_`, `Npc_` -> `C<k>n_` (as long; the module's
     CoopLookParts::SlotName)."""
-    if not 1 <= slot <= 9:
-        raise TunicError(f"{name}: no slot name for slot {slot}")
+    k = copy_char(slot)
     if name.startswith(PREFIX):
-        return f"C{slot}_" + name[len(PREFIX):]
+        return f"C{k}_" + name[len(PREFIX):]
     if name.startswith(NAVI_PREFIX):
-        return f"C{slot}n_" + name[len(NAVI_PREFIX):]
+        return f"C{k}n_" + name[len(NAVI_PREFIX):]
     raise TunicError(f"{name}: no slot name for slot {slot}")
 
 
@@ -302,10 +305,15 @@ def keeps_project(members, item):
     return isinstance(res, list) and any(isinstance(r, dict) for r in res)
 
 
+def copy_char(copy):
+    """Copy `copy`'s one character (1..16)."""
+    if not isinstance(copy, int) or not 1 <= copy <= len(COPY_CHARS):
+        raise TunicError(f"no copy name for copy {copy}")
+    return COPY_CHARS[copy - 1]
+
+
 def look_tag(slot):
-    if not 1 <= slot <= 9:
-        raise TunicError(f"no copy tag for slot {slot}")
-    return f"L{slot}"
+    return f"L{copy_char(slot)}"
 
 
 def blade_tag(number):
