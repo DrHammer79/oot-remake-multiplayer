@@ -86,27 +86,8 @@ inline std::vector<std::uint8_t> BindDescriptor(std::uint64_t at) {
     return b;
 }
 
-struct Vec3 {
-    double x = 0, y = 0, z = 0;
-};
-
-// A view matrix (3 rows of 4 floats: right, up, back; translation -axis.eye) for a camera at `eye` looking at
-// `target`, as Hookshot's free view builds it.
-inline std::array<float, 12> LookAt(const Vec3& eye, const Vec3& target) {
-    const double dx = eye.x - target.x, dy = eye.y - target.y, dz = eye.z - target.z;
-    const double yaw = std::atan2(dx, dz), pitch = std::atan2(dy, std::hypot(dx, dz));
-    const double sy = std::sin(yaw), cy = std::cos(yaw), sp = std::sin(pitch), cp = std::cos(pitch);
-    const double axes[3][3] = {{cy, 0, -sy}, {-sp * sy, cp, -sp * cy}, {cp * sy, sp, cp * cy}};
-    std::array<float, 12> m{};
-    for (int r = 0; r < 3; r++) {
-        const double* a = axes[r];
-        m[r * 4 + 0] = static_cast<float>(a[0]);
-        m[r * 4 + 1] = static_cast<float>(a[1]);
-        m[r * 4 + 2] = static_cast<float>(a[2]);
-        m[r * 4 + 3] = static_cast<float>(-(a[0] * eye.x + a[1] * eye.y + a[2] * eye.z));
-    }
-    return m;
-}
+using CoopLocalView::LookAt;
+using CoopLocalView::Vec3;
 
 struct Game {
     std::function<std::uint64_t()> main_base;
@@ -209,7 +190,9 @@ private:
     void Follow(const std::array<float, 3>& p) {
         CoopLocalView::Rect whole{};
         const std::uint64_t first = LayerAt(0);
-        if (!first || !g_.read(first + 0x58, &whole, sizeof whole) || !CoopLocalView::Usable(whole)) return;
+        if (!first || !g_.read(first + CoopLocalView::kLayerWhole, &whole, sizeof whole) ||
+            !CoopLocalView::Usable(whole))
+            return;
         const float half = whole.min_x + whole.W() / 2.0f;
         const CoopLocalView::Rect right{half, whole.min_y, whole.max_x, whole.max_y};
         g_.write(layer_ + CoopLocalView::kLayerRect, &right, sizeof right);
@@ -276,9 +259,10 @@ public:
     // Phase 0 of wrap 34 (x1 = `desc`), with a call() that may run game functions now. Acts once, for Main only; on
     // any failure the list is left as the game made it (one view) and Result() says why.
     void AtSetUp(std::uint64_t desc) {
-        if (players_ == 0 || done_ || desc == 0 || !g_.call) return;
+        if (players_ == 0 || desc == 0 || !g_.call) return;
         std::uint32_t scene = 0, count = 0;
         if (!g_.read(desc + kDescScene, &scene, 4) || scene != 0) return;   // (UI_3D and others: not ours)
+        if (done_) return Again(desc);
         done_ = true;
         if (!g_.read(desc + kDescCount, &count, 4) || count != 1)
             return Fail("the game's Main scene lists " + std::to_string(count) + " layers, not 1");
@@ -320,6 +304,26 @@ public:
     bool Asked() const { return players_ != 0; }
 
 private:
+    // A later set-up of a Main scene (the game made its scene again): the same layers go into its list again, while the
+    // renderer still holds them under their ids. Nothing is made again; anything else keeps the game's one view.
+    void Again(std::uint64_t desc) {
+        if (r_.state != SetUpResult::State::On) return;
+        std::uint32_t count = 0;
+        if (!g_.read(desc + kDescCount, &count, 4) || count != 1 || R64(desc + kDescLayers) == 0) return;
+        for (std::size_t i = 0; i < r_.layers.size(); i++) {
+            if (LayerAt(static_cast<std::uint32_t>(i + 1)) != r_.layers[i]) {
+                if (!again_failed_said_)
+                    Say("split screen: a new Main scene, but the other players' layers are gone: one view");
+                again_failed_said_ = true;
+                return;
+            }
+        }
+        for (std::size_t i = 0; i < r_.layers.size(); i++)
+            if (!g_.write(desc + kDescLayers + 8 * (i + 1), &r_.layers[i], 8)) return;
+        const std::uint32_t views = r_.views;
+        if (!g_.write(desc + kDescCount, &views, 4)) return;
+        if (++agains_ <= 3) Say("split screen: a new Main scene set up with " + std::to_string(views) + " views again");
+    }
     void Fail(const std::string& why) {
         r_ = SetUpResult{};
         r_.state = SetUpResult::State::Failed;
@@ -346,6 +350,8 @@ private:
     Game g_;
     std::uint32_t players_ = 0;
     bool done_ = false;
+    bool again_failed_said_ = false;
+    int agains_ = 0;
     SetUpResult r_;
 };
 
