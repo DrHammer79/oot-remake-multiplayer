@@ -113,6 +113,8 @@ struct Game {
     // layout: manager at main + 0x4e842a8, table at +0x10), or no GameData manager at all (nullopt).
     static constexpr std::uint64_t kGameData = 0x600000000;
     static constexpr std::uint64_t kGameDataPtr = kBase + 0x4e842a8;
+    static constexpr std::uint64_t kEntries = kGameData + 0x1000, kSlots = kGameData + 0x2000;
+    static constexpr std::uint64_t kBootsLive = kEntries + 0x16;   // its live byte (+0x17 the saved copy)
     void BootsFlag(std::optional<bool> v) {
         guest.Map(kGameDataPtr, 8);
         if (!v) {
@@ -121,7 +123,6 @@ struct Game {
         }
         guest.Map(kGameData, 0x3000);
         guest.Set(kGameDataPtr, kGameData);
-        constexpr std::uint64_t kEntries = kGameData + 0x1000, kSlots = kGameData + 0x2000;
         constexpr std::uint32_t kCap = 7;
         guest.Set(kGameData + 0x10, std::uint32_t{1});   // count
         guest.Set(kGameData + 0x18, kEntries);
@@ -129,7 +130,8 @@ struct Game {
         guest.Set(kGameData + 0x2c, kCap);
         guest.Set(kSlots + 8 * (addr::kBootsWriteFlag % kCap), addr::kBootsWriteFlag);
         guest.Set(kSlots + 8 * (addr::kBootsWriteFlag % kCap) + 4, std::uint32_t{0});
-        guest.Set(kEntries + 0x16, static_cast<std::uint8_t>(*v ? 1 : 0));
+        guest.Set(kBootsLive, static_cast<std::uint8_t>(*v ? 1 : 0));
+        guest.Set(kBootsLive + 1, static_cast<std::uint8_t>(*v ? 1 : 0));
     }
     // What the manager does: a request in the handle slot at once, loading
     // (state 2); later ready (3) with the actor, which is alive.
@@ -1097,10 +1099,11 @@ TEST_CASE("puppet gear: each known piece worn once, on its own name cell") {
 }
 
 
-// Looks G3 (review-looks-0130): the game's boots equip sets our save's PlayerStatus Bool addr::kBootsWriteFlag when
-// it is false, for any wearer. A co-op copy (puppet, donor, real Player: the same Equip) wears boots only while it
-// reads true, so the game never writes it.
-TEST_CASE("puppet gear: boots only while our save's Bool reads true (the game's boots equip would write it)") {
+// Looks G3 (review-looks-0130, A #105): the game's boots equip sets our save's PlayerStatus Bool
+// addr::kBootsWriteFlag (its get reads the live byte; 0 -> a push into the Bool queue) whoever wears the boots. A
+// co-op copy (puppet, donor, real Player: the same Equip) still wears their boots, and the game never writes: the
+// live byte reads 1 while the call runs and is 0 again at once. The fake below does what the game's call does.
+TEST_CASE("puppet gear: a friend's boots are worn and our save's Bool is never written (the game's boots equip)") {
     Game g;
     std::vector<std::string> log;
     Director d([&](const std::string& line) { log.push_back(line); });
@@ -1113,37 +1116,72 @@ TEST_CASE("puppet gear: boots only while our save's Bool reads true (the game's 
     Target t = At(1, 4, 5, 6);
     t.gear[0] = "Weapon_Sword_Kokiri";
     t.gear[4] = "Armor_Adult_Lower_Boots_Iron";
+    // One frame with the game's equip as f_7101013f20 has it for kind 9: the live byte 0 -> "set true" (counted).
+    int game_writes = 0;
+    std::vector<std::uint8_t> live_at_boots;
+    const auto frame = [&](std::uint64_t now) {
+        std::vector<Call> calls;
+        auto call = d.Step(g.guest, false, 0, now);
+        while (call) {
+            calls.push_back(*call);
+            if (call->function == kBase + addr::kEquip && call->x[1] == addr::kBootsKind) {
+                const auto live = g.guest.Get<std::uint8_t>(Game::kBootsLive);
+                live_at_boots.push_back(live);
+                if (live == 0) ++game_writes;
+            }
+            call = d.Step(g.guest, true, 1, now);
+            REQUIRE(calls.size() < 16);
+        }
+        return calls;
+    };
     const auto boots_calls = [](const std::vector<Call>& calls) {
         return std::count_if(calls.begin(), calls.end(), [](const Call& c) {
             return c.function == kBase + addr::kEquip && c.x[1] == addr::kBootsKind;
         });
     };
-    SUBCASE("false: the sword is worn, the boots are not, said once") {
+    SUBCASE("our Bool false (we never wore boots): their boots are worn, the game writes nothing, ours stays false") {
         g.BootsFlag(false);
         d.SetInput(Wants({t}));
-        auto calls = Frame(d, g, 30);
-        REQUIRE(calls.size() == 1);
-        CHECK(calls[0].x[1] == CoopPuppet::kGearKinds[0]);
-        for (std::uint64_t now = 63; now < 1000; now += 33) CHECK(boots_calls(Frame(d, g, now)) == 0);
-        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
-                  return l.find("boots 'Armor_Adult_Lower_Boots_Iron' not worn") != std::string::npos;
-              }) == 1);
-        // It reads true again (the game set it itself): the boots are worn.
-        g.BootsFlag(true);
-        calls = Frame(d, g, 1000);
-        REQUIRE(calls.size() == 1);
-        CHECK(calls[0].x[1] == addr::kBootsKind);
+        g.guest.writes.clear();
+        const auto calls = frame(30);
+        CHECK(calls.size() == 2);
+        CHECK(boots_calls(calls) == 1);
+        REQUIRE(live_at_boots.size() == 1);
+        CHECK(live_at_boots[0] == 1);
+        CHECK(game_writes == 0);
+        CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive) == 0);       // back at once
+        CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive + 1) == 0);   // the saved copy: never touched
+        for (const auto& [at, size] : g.guest.writes) {
+            // Of the GameData only the live byte (no saved copy, no queue, no mask, no change ring).
+            const bool game_data = at + size > Game::kGameData && at < Game::kGameData + 0x3000;
+            CHECK((!game_data || (at == Game::kBootsLive && size == 1)));
+        }
+        for (std::uint64_t now = 63; now < 1000; now += 33) CHECK(frame(now).empty());   // worn: not again
+        CHECK(game_writes == 0);
+        CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive) == 0);
     }
-    SUBCASE("unreadable (no GameData manager): no boots either") {
+    SUBCASE("our Bool true: worn, the live byte left alone") {
+        d.SetInput(Wants({t}));
+        g.guest.writes.clear();
+        CHECK(boots_calls(frame(30)) == 1);
+        CHECK(game_writes == 0);
+        CHECK(std::none_of(g.guest.writes.begin(), g.guest.writes.end(),
+                           [](const auto& w) { return w.first == Game::kBootsLive; }));
+        CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive) == 1);
+    }
+    SUBCASE("no GameData manager (the Bool not found): no boots yet, said once, the sword worn") {
         g.BootsFlag(std::nullopt);
         d.SetInput(Wants({t}));
-        const auto calls = Frame(d, g, 30);
-        CHECK(boots_calls(calls) == 0);
+        const auto calls = frame(30);
         CHECK(calls.size() == 1);
-    }
-    SUBCASE("true (the default): worn") {
-        d.SetInput(Wants({t}));
-        CHECK(boots_calls(Frame(d, g, 30)) == 1);
+        CHECK(boots_calls(calls) == 0);
+        frame(63);
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.find("boots 'Armor_Adult_Lower_Boots_Iron' not worn yet") != std::string::npos;
+              }) == 1);
+        g.BootsFlag(false);   // found again: worn, no write
+        CHECK(boots_calls(frame(96)) == 1);
+        CHECK(game_writes == 0);
     }
 }
 

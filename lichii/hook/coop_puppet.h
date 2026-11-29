@@ -116,8 +116,11 @@ inline constexpr std::uint64_t kEquip = 0x2df7b20;
 // true when it is false: whoever wears the boots, a puppet too. Its only reader is the armor take-off's
 // f_71002147a0 (via kUnequipArmor), which then switches the belt materials Mt_Belt_C / Mt_Belt_A. No other kind,
 // and none of the other gear calls (kEquipChangeState, kEquipState, kUnequipArmor, kShowHeadArmor,
-// kHeadArmorHairBack) reach a GameData write. So a co-op actor wears boots only while that Bool reads true: the
-// game's get is then true and it writes nothing.
+// kHeadArmorHairBack) reach a GameData write. The game's get there (f_7100179f70) reads only the entry's live byte
+// (+0x16), and the set is a push into the Bool queue (f_7100608a10, M + 0x30/0x38/0x40). So for a co-op actor's
+// boots the Director makes that live byte 1 for the length of the call when it is 0, and puts 0 back first thing
+// in the next Step (Director::RestoreBoots): the game's get is true, nothing is queued, and the saved copy (+0x17)
+// and the save-file mask are never touched. Their boots are worn whatever our flag is.
 inline constexpr std::uint32_t kBootsKind = 9;
 inline constexpr std::uint32_t kBootsWriteFlag = 0x68a52a09;
 inline constexpr std::uint64_t kActorParts = 0x270;
@@ -820,7 +823,7 @@ private:
         bool remake = false;
         std::array<std::uint64_t, kGearCount> off_since_ms{};  // its player's slot empty since (0: not)
         std::array<bool, kGearCount> unequip_refused{};        // the take-off call returned 0
-        bool boots_held_said = false;   // looks G3: boots not worn while our addr::kBootsWriteFlag is not true
+        bool boots_held_said = false;   // looks G3: boots not worn while our addr::kBootsWriteFlag is not found
         // The head piece worn and not yet shown (addr::kShowHeadArmor, #91),
         // and the hair to put back after a head piece was taken off.
         bool head_show = false;
@@ -937,6 +940,7 @@ private:
     void TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms);
     // The piece a puppet wears for `want`: the 0.12.0 copy for a twin the game refused (twin_refused_).
     std::optional<std::string> Wearable(const std::optional<std::string>& want) const;
+    void RestoreBoots(Guest& guest);   // looks G3: the boots equip's live byte back to 0
     std::optional<Call> Move(Slot& slot, Guest& guest);
     // Whether the game still has a teleport queued for this actor (kSetQueueWord); false when not readable.
     bool TeleportQueued(Guest& guest, std::uint64_t actor) const;
@@ -1040,6 +1044,7 @@ private:
     CoopLinkSound::Budget effect_budget_;  // every puppet's effect starts together (row 310)
     std::uint64_t our_user_named_ = 0;    // debug: our Link's sound user last logged (row 319)
     Pending pending_ = Pending::none;
+    std::uint64_t boots_restore_ = 0;   // looks G3: a live byte Equip set to 1 for one boots equip call
     std::uint8_t pending_slot_ = 0;
     std::uint64_t stray_actor_ = 0;  // the stray a Pending::stray call deletes
     std::uint64_t stray_frame_ = ~std::uint64_t{0};  // the frame of the last stray delete

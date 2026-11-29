@@ -295,6 +295,7 @@ Director::Slot& Director::SlotFor(std::uint8_t number) {
 
 std::optional<Call> Director::Step(Guest& guest, bool after_call, std::uint64_t result,
                                    std::uint64_t now_ms) {
+    RestoreBoots(guest);   // (looks G3: before anything else, the equip call that needed it has returned)
     if (!after_call) {
         NewFrame(guest, now_ms);
         PoseFrame(guest, now_ms);
@@ -1577,9 +1578,9 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
 }
 
 namespace {
-// Looks G3: our save's Bool that the game's boots equip sets when it is false (addr::kBootsWriteFlag). nullopt
-// when it cannot be read (no manager yet, a loading save): then no co-op boots either.
-std::optional<bool> BootsWriteFlag(Guest& guest, std::uint64_t main_base) {
+// Looks G3: where the live byte of our save's Bool that the game's boots equip sets when it is false is
+// (addr::kBootsWriteFlag). nullopt when it cannot be found (no manager yet): then no co-op boots.
+std::optional<std::uint64_t> BootsLiveByte(Guest& guest, std::uint64_t main_base) {
     struct GuestMemory final : coop::host::GameMemory {
         Guest& g;
         std::uint64_t base;
@@ -1589,7 +1590,7 @@ std::optional<bool> BootsWriteFlag(Guest& guest, std::uint64_t main_base) {
             return g.Read(address, out.data(), out.size());
         }
     } memory(guest, main_base);
-    return coop::host::GameFlags(memory).get_bool(addr::kBootsWriteFlag);
+    return coop::host::GameFlags(memory).bool_live_address(addr::kBootsWriteFlag);
 }
 
 // The state the equip call is given (issue 91, puppet-looks): 2 (worn put
@@ -1918,16 +1919,23 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
             want->size() >= block::kGearCapacity) {
             continue;
         }
-        if (GearKind(i, *want) == addr::kBootsKind && BootsWriteFlag(guest, input_.main_base) != true) {
-            // Looks G3: the game's boots equip would set this Bool of OUR save (addr::kBootsWriteFlag). Not worn
-            // until it reads true; the copy keeps the boots it has (the donor and the real Player alike).
-            if (!slot.boots_held_said) {
-                slot.boots_held_said = true;
-                Say("P" + std::to_string(slot.number) + " boots '" + *want +
-                    "' not worn: the game's equip would write our save (PlayerStatus Bool " +
-                    Hex(addr::kBootsWriteFlag) + " is not true)");
+        // Looks G3: the game's boots equip sets OUR save's Bool addr::kBootsWriteFlag when its get (the live byte)
+        // reads 0. So while the call runs that byte reads 1 (written here, put back first thing in the next Step,
+        // RestoreBoots): the game's get is true, nothing is queued, the saved copy and the save-file mask are never
+        // touched. Not found (no GameData manager): no boots, said once.
+        std::uint64_t boots_live = 0;
+        if (GearKind(i, *want) == addr::kBootsKind) {
+            const auto at = BootsLiveByte(guest, input_.main_base);
+            std::uint8_t live = 0;
+            if (!at || !ReadValue(guest, *at, live)) {
+                if (!slot.boots_held_said) {
+                    slot.boots_held_said = true;
+                    Say("P" + std::to_string(slot.number) + " boots '" + *want + "' not worn yet: our save's Bool " +
+                        Hex(addr::kBootsWriteFlag) + " (which the game's boots equip sets) is not found");
+                }
+                continue;
             }
-            continue;
+            if (live == 0) boots_live = *at;
         }
         std::uint64_t parts = 0;
         std::uint64_t eu = 0;
@@ -1953,10 +1961,25 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         c.x[4] = 0xFFFFFFFF;
         c.x[5] = 1;
         c.x[6] = 0;
+        if (boots_live != 0) {
+            if (!WriteValue(guest, boots_live, std::uint8_t{1})) return std::nullopt;
+            boots_restore_ = boots_live;   // (RestoreBoots: 0 again before anything else runs)
+        }
         pending_ = Pending::equip;
         return c;
     }
     return std::nullopt;
+}
+
+// Looks G3: the live byte Equip set to 1 for a boots equip call goes back to 0 as soon as the call returned.
+void Director::RestoreBoots(Guest& guest) {
+    if (boots_restore_ == 0) return;
+    const std::uint64_t at = boots_restore_;
+    boots_restore_ = 0;
+    if (!WriteValue(guest, at, std::uint8_t{0})) {
+        Say("our save's Bool " + Hex(addr::kBootsWriteFlag) + ": its live byte at " + Hex(at) +
+            " could not be put back to 0 (the saved copy was never changed)");
+    }
 }
 
 std::optional<std::string> Director::Wearable(const std::optional<std::string>& want) const {
