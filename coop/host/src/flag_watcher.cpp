@@ -650,6 +650,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
     window_keep_ = false;
     keep_decided_ = false;
     window_new_game_ = false;
+    window_same_play_.reset();
     moved_ = false;
     window_title_ = false;
     back_keys_.clear();
@@ -683,6 +684,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
     native_loading_ = false;
     ++stats_.native_loads;
     window_new_game_ = std::exchange(native_fresh_, false);
+    window_same_play_ = std::exchange(native_same_play_, std::nullopt);
     if (std::exchange(native_retry_, false)) {
       window_retry_ = true;
       ++stats_.retry_loads;
@@ -1104,9 +1106,24 @@ void FlagWatcher::decide_keep(FlagStore& store) {
   // mid-session: the host's first load of a session (on the title, or before any play as host) still decides.
   // A new file (the title's New Game) is the host's to start: it decides too.
   if (role_ != FlagRole::host || window_retry_ || window_new_game_ || !host_played_) return;
-  // A save of this play from before now is behind the group in every value that only goes up for the group: an
-  // item (the any and max rules) and an up-only story gate. One ahead in any of them is another save (another
-  // file, or one made in another session): the host's save decides, as before (FLAG_RESET).
+  // The hook knows the slot's playthrough (CoopGoldMode::Playthroughs: an id per slot that follows the game's saves,
+  // a fresh one for a New Game): a save of another play decides, one of this play is kept. A file merely behind the
+  // group is no proof of the same play (review-a105-2: another file behind it would take the group's progress).
+  if (window_same_play_.has_value()) {
+    if (!*window_same_play_) {
+      ++stats_.other_play_loads;
+      map_drop_log().note("our save load mid-session: a save of another playthrough: it decides (FLAG_RESET)");
+      return;
+    }
+    window_keep_ = true;
+    ++stats_.kept_loads;
+    map_drop_log().note("our save load mid-session: a save of our playthrough: the group's progress kept (row 360)");
+    return;
+  }
+  // Not known (the slot not read in the load, the emulator): a save of this play from before now is behind the group
+  // in every value that only goes up for the group: an item (the any and max rules) and an up-only story gate. One
+  // ahead in any of them is another save (another file, or one made in another session): the host's save decides, as
+  // before (FLAG_RESET).
   for (const FlagKey key : shared_.keys()) {
     if (one_way_.contains(key)) continue;
     bool monotone = up_only_.contains(key);

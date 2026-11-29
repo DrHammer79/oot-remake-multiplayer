@@ -87,7 +87,7 @@ struct FlagStats {
   std::uint64_t native_timeouts = 0;   // a load node's start with no save in after kNativeLoadMaxFrames
   std::uint64_t retry_loads = 0;       // of native_loads: Game Over's Try Again (the group's values back, no reset)
   std::uint64_t kept_loads = 0;        // host: a save behind the group loaded mid-session, the group's progress kept (row 360)
-  std::uint64_t other_play_loads = 0;  // host: a save loaded mid-session that is ahead of the group: it decides (row 360)
+  std::uint64_t other_play_loads = 0;  // host: a save loaded mid-session of another play: it decides (row 360)
   std::uint64_t offline_loads = 0;     // player: the title was up while not connected, our changes put back (#96)
   std::uint64_t one_way_restores = 0;  // a one-way Bool (map, compass) back to 0: written back
   std::uint64_t down_only_kept = 0;    // a group's 1 not written over our 0 (share_down_only)
@@ -515,8 +515,11 @@ class FlagWatcher {
   // `retry`: Game Over's Try Again (patch 0024's Game Over mark, no title since). Not a save the player chose: as
   // host too, the group's values go back into our game and no FLAG_RESET goes out, so a host's death never takes
   // the group's unsaved progress (coordinator A's decision, 2026-11-16). A guest's load does that anyway.
-  void note_save_loaded(bool retry = false) {
+  // `same_play` (row 360, the host): whether the slot loaded is a save of the playthrough the host played until now
+  // (CoopGoldMode::Playthroughs, the slot's id against the one in force); nullopt: not known (decide_keep's own check).
+  void note_save_loaded(bool retry = false, std::optional<bool> same_play = std::nullopt) {
     if (!native_loading_) native_fresh_ = true;  // row 360: no load start before it: the title's New Game
+    native_same_play_ = same_play;
     native_loaded_ = true;
     native_retry_ = native_retry_ || retry;
   }
@@ -846,6 +849,8 @@ class FlagWatcher {
   bool native_retry_ = false;    // note_save_loaded(true), taken with it
   bool native_fresh_ = false;    // note_save_loaded with no note_save_load_start (New Game), taken with it
   bool window_new_game_ = false;  // row 360: this window's save is a new file: the host's, not kept
+  std::optional<bool> native_same_play_;  // note_save_loaded's same_play, taken with it
+  std::optional<bool> window_same_play_;  // row 360: this window's save is of the host's play (or another), if known
   bool window_retry_ = false;    // this window's save load is Game Over's Try Again
   // Row 360: host, this window's save load is behind the group (no item or up-only gate ahead of it) after the
   // host played in this session: the group's progress goes back into our game, only what the save is ahead in
