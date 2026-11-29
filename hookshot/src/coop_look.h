@@ -78,8 +78,25 @@ enum class Part : std::uint8_t {
     link_vest = 27,       // the vest's colour (unset: the tunic's, as 0.11.12)
     link_leather = 28,    // the leather and the boots' colour (unset: as 0.11.12)
     link_gear = 29,       // the equipment shown (unset) or hidden (kGearHidden)
+    // Row 316 (owner 2026-11-27: Navi customization, a 'dark Navi' among it): your Navi's colours, on your own Navi
+    // (solo too) and on her copy by your puppet in the others' games. Painted on the game's textures as your gear is
+    // (coop_look_parts.cpp): the body on Npc_Navi_Body_Alb.00/.01 (and the cutscene Navi's Mt_Hair_Dm_Npc_Navi_Alb),
+    // the glow on the wings' emission (Npc_Navi_Wings_Emc.00/.01), the wings on Npc_Navi_Wings_Alb/Gn0. Unset: the
+    // game's own. A kit before it passes 30 to 32 over (her game colours).
+    navi_body = 30,
+    navi_glow = 31,
+    navi_wings = 32,
 };
-inline constexpr std::size_t kParts = 30;
+inline constexpr std::size_t kParts = 33;
+// Row 316: a Navi part (the Navi page; on every character, Link or not: Navi is always yours).
+inline constexpr bool IsNaviPart(Part p) {
+    return p == Part::navi_body || p == Part::navi_glow || p == Part::navi_wings;
+}
+// Row 316, the owner's 'dark Navi' preset (reports/navi-sync-316.md D2): a deep indigo body, a red-magenta glow,
+// pale blue-grey wings. One press on the Navi page's Preset row sets all three.
+inline constexpr std::uint32_t kDarkNaviBody = 0x2A1050;
+inline constexpr std::uint32_t kDarkNaviGlow = 0xE0206A;
+inline constexpr std::uint32_t kDarkNaviWings = 0xB8C4D8;
 // char_gear's value when the equipment is hidden (any set value hides it; the settings say "hidden").
 inline constexpr std::uint32_t kGearHidden = 1;
 // cap_trim_hoods' value when it is on (any set value is on; the settings say "on").
