@@ -4235,6 +4235,10 @@ std::uint32_t LivePuppets() {
     return g_configured && g_director ? g_director->LiveMask() : 0;
 }
 
+bool PuppetsOn() {
+    return g_configured && g_director;
+}
+
 std::vector<Director::DressView> DressTargets() {
     return g_configured && g_director ? g_director->DressTargets() : std::vector<Director::DressView>{};
 }
