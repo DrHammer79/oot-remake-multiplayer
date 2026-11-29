@@ -934,7 +934,9 @@ SessionView ViewNow(View view) {
     v.s.page = g_players_page.load();
     if (view == View::kPlayers && v.s.in_one) {   // (the session's chat to look back at, row 282: as the banner words it)
         v.s.chat_page = g_chat_page.load();
-        for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) v.chat.push_back(l.notice ? CoopI18n::Tr(l.text) : l.text);
+        for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) {   // ("12:03 Saria: hi", chat-box-340)
+            v.chat.push_back(CoopChatHistory::Stamped(l.age_ms, l.notice ? CoopI18n::Tr(l.text) : l.text));
+        }
     }
     if (seen.connected) {
         for (const CoopLobby::PlayerSeen& p : seen.players) {

@@ -1198,3 +1198,22 @@ TEST_CASE("native ui: chat-box-340: lines never shown (stale, too many) are coun
     CHECK(talk.waiting() == ui::ChatFeed::kWaiting);
     CHECK(talk.TakeDropped() == 4);
 }
+
+TEST_CASE("native ui: chat-box-340: H: the last lines again, in place of what waits, seen or not, never stale") {
+    ui::ChatFeed talk(true);
+    talk.Update({}, 1000);
+    talk.Update({{"Saria: one", false, 0, 0}}, 2000);
+    REQUIRE(talk.Next(2000));
+    talk.Update({{"Mido: waits", false, 0, 0}}, 3000);
+    talk.Again({{"Saria: one", false, 0, 0x30D040}, {"Ruto: two", false, 0, 0}}, 60000);
+    REQUIRE(talk.waiting() == 2);
+    const auto a = talk.Next(60000);
+    REQUIRE(a);
+    CHECK(a->speaker == "Saria");
+    CHECK(a->text == "one");
+    CHECK(a->colour == 0x30D040);
+    const auto b = talk.Next(60000 + 9000);
+    REQUIRE(b);
+    CHECK(b->speaker == "Ruto");
+    CHECK(talk.TakeDropped() == 0);
+}
