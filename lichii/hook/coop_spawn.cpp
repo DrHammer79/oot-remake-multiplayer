@@ -1200,6 +1200,12 @@ void Director::SetForms(std::uint64_t main_base, std::vector<Copy> copies) {
     next_forms_ = std::move(copies);
 }
 
+void Director::SetFormCopies(std::uint64_t main_base, std::vector<Copy> copies) {
+    std::lock_guard lock(mutex_);
+    next_form_copy_base_ = main_base;
+    next_form_copies_ = std::move(copies);
+}
+
 void Director::SetDoomed(std::vector<Doomed> doomed) {
     if (doomed.empty()) {
         return;
@@ -1859,12 +1865,14 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                : next_enemy_base_ != 0 ? next_enemy_base_
                : next_drop_base_ != 0  ? next_drop_base_
                : next_ride_base_ != 0  ? next_ride_base_
-                                       : next_form_base_;
+               : next_form_base_ != 0  ? next_form_base_
+                                       : next_form_copy_base_;
         copies_ = next_;
         copies_.insert(copies_.end(), next_enemies_.begin(), next_enemies_.end());
         copies_.insert(copies_.end(), next_drops_.begin(), next_drops_.end());
         copies_.insert(copies_.end(), next_rides_.begin(), next_rides_.end());
         copies_.insert(copies_.end(), next_forms_.begin(), next_forms_.end());
+        copies_.insert(copies_.end(), next_form_copies_.begin(), next_form_copies_.end());
     }
     if (base != base_) {
         // A new game (or none): nothing we had is ours any more.

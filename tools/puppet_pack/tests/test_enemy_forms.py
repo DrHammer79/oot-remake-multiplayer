@@ -304,5 +304,45 @@ class EnemyFormTest(unittest.TestCase):
                 build.write_enemy_forms(romfs, romfs, None, rstb.Rstb(), {}, [], [], log=lambda *_: None)
 
 
+class FormCopyTest(unittest.TestCase):
+    """Row 342 P3: the other games' copy of a form (enemy_forms.make_copy_variant)."""
+
+    def with_sensor(self):
+        m = enemy_members()
+        base = byml.loads(m[BASE])
+        base["Components"]["SensorHitRef"] = "?Component/SensorHitParam/Enemy.game__component__SensorHitParam.bgyml"
+        m[BASE] = byml.dumps(base)
+        return m
+
+    def test_the_copy_gives_and_takes_no_hit_but_is_the_form_otherwise(self):
+        files = form(self.with_sensor())
+        form_comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        self.assertIn("SensorHitRef", form_comps)  # the player's own form fights
+        name, copy = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        self.assertEqual(name, "CoopFormCopy_Stalchild")
+        comps = byml.loads(copy["Actor/CoopFormCopy_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        self.assertNotIn("SensorHitRef", comps)
+        self.assertEqual({k: v for k, v in form_comps.items() if k != "SensorHitRef"}, comps)
+        self.assertNotIn("Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml", copy)
+        for k, v in files.items():  # every other file is the form's own (its BSA, scheduler, AI, model)
+            if k != "Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml":
+                self.assertEqual(copy[k], v)
+
+    def test_copy_name_errors(self):
+        with self.assertRaises(enemy_forms.FormError):
+            enemy_forms.copy_name("Enemy_Stalchild")
+        with self.assertRaises(enemy_forms.FormError):
+            enemy_forms.make_copy_variant({}, "CoopForm_Stalchild", build.actor_param_path)
+
+    def test_the_hook_makes_the_same_copy_names(self):
+        import re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(root, "lichii", "hook", "coop_form_copies.h"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIsNotNone(re.search(r'kCopyPrefix = "CoopFormCopy_";', text))
+        self.assertIsNotNone(re.search(r'kFormPrefix = "CoopForm_";', text))
+        self.assertTrue(enemy_forms.COPY_VARIANT)
+
+
 if __name__ == "__main__":
     unittest.main()

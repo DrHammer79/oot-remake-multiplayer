@@ -132,6 +132,7 @@
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_enemy_forms_unlock.h"
+#include "coop_form_copies_game.h"
 #include "coop_voice.h"
 #include "coop_settings.h"
 #include "coop_spawn.h"
@@ -926,6 +927,7 @@ public:
         }
         CoopRide::OnEvent(event);  // their horses (PLAYER_RIDE, issue 199)
         CoopFairy::OnEvent(event);  // their Navis (NAVI_SAMPLE, row 316)
+        CoopFormCopiesGame::OnEvent(event);  // their enemy forms (PLAYER_FORM, FORM_MOVES, row 342 P3)
         CoopLobby::OnEvent(event, client);  // the Lobby's mutes and the host's actions
         // Their voices (VOICE_FRAME, docs/voice.md), but one we muted ourselves (the Lobby).
         if (const auto* v = event.kind == coop::net::EventKind::message
@@ -2018,6 +2020,10 @@ public:
                              static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                             std::chrono::steady_clock::now().time_since_epoch())
                                                             .count()));
+        // Row 342 P3: our form said to the others, their forms' copies made (before the puppets: a formed
+        // player's Link copy is hidden, coop_form_copies_game.h).
+        CoopFormCopiesGame::Frame(view.game ? base_ : 0, view.scene, report.connected ? session_.get() : nullptr,
+                                  report.server_now_us);
         CoopFairy::Publish(view.game ? base_ : 0, view.scene, view.position, event,
                            report.connected ? session_.get() : nullptr, report.server_now_us);
         // Row 316: our own Navi's place, for the others' fairies of us (coop_fairy.h ShareNavi).

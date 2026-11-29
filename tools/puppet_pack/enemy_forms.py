@@ -265,3 +265,39 @@ def form_row(source_row, name, overrides):
     row.update(overrides)
     row["__RowId"] = name
     return row
+
+
+# Row 342 P3 (forms-sync-342): the other games' copy of a player's form. Every other game makes `CoopFormCopy_<X>`
+# where that player's form is and asks it the moves the form's game asked (lichii/hook/coop_form_copies.h), so the
+# others see the real enemy with its own animations. It must not fight on their game: the form's game already
+# landed every hit (on its own enemies natively, on another game's as DAMAGE to their owner), and hits on the form
+# are its own game's (P1: Link's hearts). So the copy is the form without `SensorHitRef`: the SensorHit component
+# holds both the hits an actor gives and the hits it takes (SensorHitParam: AtHitInfoBufferSize and
+# TgHitInfoBufferSize, docs/native-puppets.md "Being hit, guarding"); the puppets have none either. Its body,
+# model, animations, AI, effects and sounds are the form's.
+COPY_VARIANT = True
+COPY_DROP_COMPONENTS = ("SensorHitRef",)
+
+
+def copy_name(form_name):
+    """CoopForm_<X> -> CoopFormCopy_<X> (the hook's CoopFormCopies::CopyActorFor makes the same name)."""
+    prefix = "CoopForm_"
+    if not form_name.startswith(prefix):
+        raise FormError(f"{form_name} is not a form actor name")
+    return "CoopFormCopy_" + form_name[len(prefix):]
+
+
+def make_copy_variant(files, form_name, actor_param_path):
+    """{member path: bytes} of the copy of form `form_name` from the form's own pack `files` (build_form's
+    answer): the same files, its ActorParam under the copy's name, without COPY_DROP_COMPONENTS."""
+    name = copy_name(form_name)
+    form_ap = actor_param_path(form_name)
+    if form_ap not in files:
+        raise FormError(f"{form_name} has no ActorParam")
+    doc = byml.loads(files[form_ap])
+    comps = dict(doc.get("Components") or {})
+    for k in COPY_DROP_COMPONENTS:
+        comps.pop(k, None)
+    out = {k: v for k, v in files.items() if k != form_ap}
+    out[actor_param_path(name)] = byml.dumps({"Components": comps})
+    return name, out
