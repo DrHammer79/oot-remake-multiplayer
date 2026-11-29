@@ -32,12 +32,44 @@ using ReadFn = std::function<bool(std::uint64_t address, void* out, std::size_t 
 inline constexpr std::string_view kChild = "Player_Child";
 inline constexpr std::string_view kAdult = "Player_Adult";
 
+// Row 11 G2 (tools/puppet_pack/native_copy.py): a remote player's copy is the pack's CoopNative_<Age>, the
+// game's Player_<Age> in everything but its sensors, contact collections and non-ground bodies (Phive layer
+// NoHit), its life (not synced to the save) and its perception emitter (silent): no exits, areas, pickups,
+// hits or enemy sight in the viewer's game. Only in a pack that lists them ("native_copies").
+inline constexpr std::string_view kNativeChild = "CoopNative_Child";
+inline constexpr std::string_view kNativeAdult = "CoopNative_Adult";
+
+// The game's own player actors or the pack's native copies of them: a real Player, run by the game.
 inline bool IsPlayerActor(std::string_view actor) {
-    return actor == kChild || actor == kAdult;
+    return actor == kChild || actor == kAdult || actor == kNativeChild || actor == kNativeAdult;
 }
 
+// The game's own Player_<Age> (a local co-op player: it is a player of this game).
 inline std::string ActorFor(bool adult) {
     return std::string(adult ? kAdult : kChild);
+}
+
+// A remote player's copy: never the plain Player_<Age> (it would act as this game's Link).
+inline std::string RemoteActorFor(bool adult) {
+    return std::string(adult ? kNativeAdult : kNativeChild);
+}
+
+// The pack's "native_copies": ["CoopNative_Adult", ...] (build.py, json.dumps) lists both ages.
+inline bool PackNativeCopies(std::string_view manifest) {
+    const auto at = manifest.find("\"native_copies\"");
+    if (at == std::string_view::npos) {
+        return false;
+    }
+    const auto lb = manifest.find('[', at);
+    const auto rb = lb == std::string_view::npos ? lb : manifest.find(']', lb);
+    if (rb == std::string_view::npos) {
+        return false;
+    }
+    const auto list = manifest.substr(lb, rb - lb);
+    const auto has = [list](std::string_view name) {
+        return list.find("\"" + std::string(name) + "\"") != std::string_view::npos;
+    };
+    return has(kNativeChild) && has(kNativeAdult);
 }
 
 namespace addr {

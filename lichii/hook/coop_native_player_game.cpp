@@ -16,6 +16,7 @@
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_camera.h"
+#include "coop_native_guard.h"
 #include "coop_native_input.h"
 #include "coop_native_player.h"
 #include "coop_puppet.h"
@@ -109,6 +110,7 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     Glue& g = TheGlue();
     if (!Switch() || !g.wraps.load(std::memory_order_relaxed)) {
         CoopPuppet::SetNativeAllowed(0);
+        CoopNativeGuard::ClearAll();  // no copies: the game's contact queries see only Link (patch 0053)
         return;
     }
     g.input.SetMainBase(main_base);
@@ -127,6 +129,11 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
         }
     }
     for (std::uint8_t n = 1; n <= CoopPlayerInput::Wraps::kMaxPlayers; ++n) g.input.SetRemote(n, actors[n]);
+    // Row 11 G1: a player with no live real Player here has no copy table listed (the Director lists the present
+    // remote ones, coop_puppet.cpp); a copy gone, plain again or failed is never guarded after this frame.
+    for (std::uint8_t n = 1; n <= CoopNativeGuard::kSlots; ++n) {
+        if (n > CoopPlayerInput::Wraps::kMaxPlayers || actors[n] == 0) CoopNativeGuard::Clear(n);
+    }
 
     auto local = g.input.TakeLocal();
     std::optional<proto::PlayerInput> send;

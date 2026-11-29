@@ -79,6 +79,100 @@ player sends tens of bytes a frame, which is what 16 players need.
   its body in the viewer's game (pushing a block, stepping on a floor switch, walking over a rupee
   or a heart) is not known.
 
+## World effects (read from the game's code, build e0f3ccfa; not run in a game)
+
+How the game decides "this actor is the player" in each place a copy could reach, and whether a copy
+(a second real `Player_<Age>`) passes. Read with the tools in `reports/native-player-re-tools/` on
+`dump/main.plain`; addresses are main+.
+
+**1. The player lookup (main+0x37cca0): a copy never passes.** All 15 calls (13 functions) first ask
+an object for the player manager component (a type cast with the type at GOT 0x4c7f8a0), then take
+the handle it keeps at +0x40 or +0x50 (else the empty handle main+0x4e23d08). Those are the preload
+records, so the answer is the local Link only. Known callers: 0x32a4c40 (map/HUD player position,
+docs/addresses.md `kGameUiPosition`); 0x2a38150 / 0x2a38810 / 0x2a38b30 / 0x2a38e50 (the event
+queries `QueryIsPlayerAbyssForEvent`, `...Child`, `...InHidingHole`, `...OnGroundForEvent`,
+`...RagdollStableForEvent`, `...RagollDeadDownForEvent`); 0x37c920 (reads the Player component of the
+answer). Unnamed: 0x71e6d0, 0x944cf0, 0x945220, 0x2728230, 0x282e980, 0x28c2fa0, 0x323c580 (two
+calls), 0x32b32f8. Every one of these sees only our Link, so nothing is needed there.
+
+**2. "Has a Player component": a copy passes.** The Player component sits at component table
+(actor +0x270) +0x358; its type is GOT 0x4c83d50 (its own type test main+0x2e811e0). A puppet has
+no such component, a real Player has. The plain test `[[actor+0x270]+0x358] != 0` appears in 929
+functions, nearly all the Player's own code acting on itself (a copy running its own code is
+wanted). The ones that test ANOTHER actor (the one touching, standing on or hit by the asker) are
+where a copy acts as the player in the viewer's world:
+
+| Where (load) | Game query | What it means for a copy |
+| --- | --- | --- |
+| 0x2aad4d4 in 0x2aad3a0 | `QueryPhysicsContactPlayer` (vtable slot main+0x4ad3fc0) | anything that asks "is the player touching me" fires for a copy |
+| 0x2a0be38 in 0x2a0bcf0 | `QueryGetContactPlayerFallHeight` (+ `QueryGetContactPlayerActor`, 0x2a0bd4c via 0x2d0d540) | the asker gets the copy as "the contacting player" |
+| 0x2a2c054 in 0x2a2bf20 | `QueryIsContactPlayerEquipBoots` | iron/hover boot checks on contact read the copy |
+| 0x2ac967c in 0x2ac9460 | `QueryPotContactRollingPlayer` | a copy rolling into a pot counts |
+| 0x2ae9cfc in 0x2ae9af0 | `QueryStepSwitchIsOnAffectObject`, `...IsOnAmosStatue` | floor/step switches: a copy standing on one presses it |
+
+Each site has the same shape: `ldr x8,[x?,#0x270]` then `ldr Xd,[x8,#0x358]` (Xd = x8, x9). The
+getter main+0xfe4370 (30 callers, 26 of them the small field getters main+0x2d0d4c0..0x2d0d8a0) and
+main+0x2d0d540 cast that component to the Player type for reading its fields.
+
+**3. Physics layer queries: a copy passes if its body is on the player's layer.** main+0x27ddcd0
+sets up a shape query with a layer number in w3; `QueryPhysicsCheckContactPlayer` (0x2aac540) and
+`QueryCrazyFloorTileHitPlayer` ask layer 14. The layer names are in the game's data, not in main,
+so "14 = the player's body layer" is inferred from the query names, not proven.
+
+**4. Not found by reading main.** Exits / loading zones (no query is named for them;
+`IsSceneChangeArea` is a projectile setting), picking up rupees/hearts/items into the save, enemy
+targeting (`PerceptionFilterPlayerOnly` has no code reference: the filter is chosen by data) and
+damage/death. In this engine these are most likely physics sensors filtered by layer (3) plus a
+component test (2), but that is unproven.
+
+### Guard plan (so a copy fails all of the above)
+
+- **G1, per-site guard (covers 2): built (patch 0053).** `nx2/coop_native_guard.py` puts Lifter.unless
+  (patch 0023's mechanism) on the five `ldr Xd,[x8,#0x358]` loads (words + the word before each + build id
+  checked): with a real base the load gives 0 when `host/coop_native_guard.c`'s `hos_coop_native_copy`
+  finds x8 in the module's list, else the game's word. The list (`lichii/hook/coop_native_guard.h`, export
+  `hos_coop_native_copies`, `hos_coop_native_guard.h`): one word per player 1-16, a remote copy's component
+  table, set by the Director while the copy is present (never a local co-op player's copy, never our
+  Link's table), cleared by the native player's frame for every player with no live copy and all at once
+  when the switch is off. Tests: tests/lichii/native_guard_test.cpp (the list), module_test (the patch),
+  tools/hookshot/tests/test_native_guard.py (install rules, the words, the guard's C compiled).
+  Not covered by G1: QueryStepSwitchIsOnAmosStatue's second test, `[x8,#0x380]` (slot 112, read right
+  after the guarded load): a copy counts there only if Player_<Age> has that component (not read).
+- **G2, the copy is its own actor, `CoopNative_<Age>`: built (tools/puppet_pack/native_copy.py).** The pack
+  builder makes it from the romfs's own `Player_<Age>.pack.zs`: the player's ActorParam with its `$parent` chain
+  merged (same class, AI, AS, model, equipment, components), own ActorInfo row (the player's, own id) and size
+  entries (the sum of the game files each was made from), manifest `"native_copies"`. What differs (values from
+  Player_Base/Player_<Age> and Bootup `Phive/Config/PhiveConfig.byml`):
+  - every RigidBodySensorParam of its ControllerSet (`Player_ForArea`, `_ForArea_Horse`: LayerSensor `Player` +
+    `HitToArea`, the area and loading-zone triggers; `Player_Tgt_Body`: `Player` + `PlayerTgt`, what attacks,
+    pickups and contact triggers hit; `Player_Atk_AtkPlayerBody/_Punch/_Elbow`: `PlayerAttack`;
+    `Player_Chemical_Body`: `ChemicalObject`) is a copy on LayerSensor `NoHit` (LayerSensorCollection[18]; its row
+    and column of LayerSensorFilterTable are all 0), hit masks dropped, same shape names (the Player's code finds
+    them by name, e.g. main+0x2e788d0 looks up "Player_ForArea" via main+0x837be0);
+  - its contact collections (`PlayerReceipt`, `PlayerAttackReceipt`, LayerHitMask `PlayerReceipt` = 42487745) are
+    copies with LayerHitMask `NoHit` (LayerHitMaskSensorCollection: 0): its own code collects no contact;
+  - the entity bodies on LayerEntity `Player` that are not its ground body (`Player_ElasticBody*`,
+    `Player_ReflectShield`, `Player_RideAstride`) are on `NoHit` (LayerEntityCollection[14], filter row/column 0);
+    the matter bodies (it stands on the ground) and the `Object` liftable sweep stay the player's;
+  - its LifeParameters lose `LifeGameDataSyncParam` (GameData 833312128 / 4225768865: the save's hearts and max
+    hearts): its life is its own;
+  - perception as the pack puppet's (build.py `puppet_emitter` / `add_perception`, B #187: puppet parity): the
+    player's emitter (resident, SubLayerSensor `PerceptionPlayer`) without `AdvancedEmitters` (AimTerror), the
+    player's AffiliationRef. Enemies see, turn to and swing at it as at the puppet; the swings pass through (Tgt on
+    NoHit) and never reach the save. Stealth-guard scenes get the quiet puppet, never a real Player.
+  The module makes a remote copy only as `CoopNative_<Age>` (`CoopNativePlayer::RemoteActorFor`); a pack without
+  both copies turns the native player off (log line), so a plain `Player_<Age>` is never a remote copy. A local
+  co-op player stays the game's own `Player_<Age>`. Tests: tools/puppet_pack/tests/test_native_copy.py,
+  tests/lichii/puppet_test.cpp (names, manifest).
+  Not covered by G2 (next): the copy's weapons, bombs, arrows and other actors it makes (their own sensors, e.g.
+  the sword's attack); its main matter body is still LayerEntity `Player` (entity-layer queries, item 3); damage
+  its own code gives itself (falls, lava, drowning) and what the game does when a copy's life reaches 0.
+- **Rejected:** a wrap of the handle-to-actor call main+0x37b420 (118 callers, many legitimate uses
+  of the copy) and nulling the copy's +0x358 around a query (the copy's own code may run at the
+  same time on another thread).
+- **Proof:** only the owner's game test (switch ON by hand): a copy standing on a floor switch, in
+  a loading zone, on a rupee, and next to an enemy must do nothing in the viewer's game.
+
 ## The switch
 
 | Variable | Effect |
