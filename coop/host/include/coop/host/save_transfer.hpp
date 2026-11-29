@@ -514,6 +514,10 @@ class GuestNotices {
   // the folder switch failed): no Loading any more (the caller says what happened), no kTooEarly.
   void on_no_save() { loading_ = false; }
   void on_failed() { loading_ = false; }
+  // The save came whole but this guest keeps its own saves (race mode, LICHII_COOP_TEST_OWN_SAVE): nothing is
+  // written, so no Success line; Loading is over, and a save loaded from now on is never kTooEarly (smoke-load-0130:
+  // the rc11 smoke's B said kTooEarly after 'the host's save is in').
+  void on_kept_own() { loading_ = false; }
   // The guest stopped asking (give_up_due): no Loading any more, no kTooEarly; kGaveUp.
   std::string on_gave_up();
   // The save is written and played from: kSuccessTitle when Link is not in the game, else kSuccessPlaying.
