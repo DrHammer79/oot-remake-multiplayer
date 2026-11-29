@@ -259,8 +259,44 @@ bool Icons::Ready(CoopNativeTags::Game& game, std::size_t i) {
     Show(game, Own(game, c.icon, "N_Entrance_00"), true);
     Show(game, c.arrow, true);
     c.arrow_shown = true;
+    // The parts' own layout objects (opened when shown: Open) and the arrow's turn animation, found by its path on the
+    // map layout (written into the copy's slot where the label's path goes later: Step writes that one again).
+    const std::uint64_t nodes[3] = {c.icon, c.player, c.entrance};
+    for (std::size_t k = 0; k < 3; ++k) {
+        if (!ReadValue(game, nodes[k] + kPartObjectAt, c.parts[k]) || c.parts[k] < 0x80000000ull) c.parts[k] = 0;
+    }
+    const std::uint64_t slot = block_ + kNames * kNameBytes + i * kSlotBytes;
+    const std::string anim = CopyName(i) + "/Pa_Player_00/" + kRotateAnim;
+    if (anim.size() < 64 && game.Write(slot + kPathAt, anim.c_str(), anim.size() + 1)) {
+        const auto a = game.Call(game.MainBase() + kAnimFind, {layout_, slot + kPathAt, 0, 0, 0});
+        c.rotate = a ? *a : 0;
+        std::uint64_t player = 0;
+        if (c.rotate != 0 && ReadValue(game, c.rotate + kAnimPlayer, player) && player != 0) {
+            const auto last = game.Call(game.MainBase() + kAnimLastFrame, {player, 0, 0, 0, 0});
+            c.rotate_last = last ? static_cast<std::int32_t>(static_cast<std::uint32_t>(*last)) : 0;
+        }
+    }
     c.ready = true;
     return true;
+}
+
+void Icons::Open(CoopNativeTags::Game& game, const Copy& c) {
+    for (const std::uint64_t part : c.parts) {
+        std::uint8_t state = 0;
+        if (part == 0 || !ReadValue(game, part + addr::kLayoutState, state) || state != 0) continue;
+        std::uint64_t open_arg = 0;   // (as CoopNativeTags::OpenPart: the balloon step's own call)
+        ReadValue(game, part + addr::kLayoutOpenArg, open_arg);
+        game.Call(game.MainBase() + addr::kLayoutOpen, {part, 0, 0, 1, open_arg != 0 ? 1u : 0u});
+    }
+}
+
+float RotateFrame(float turn, std::int32_t last) {
+    constexpr float kTwoPi = 6.28318530718f;
+    if (last <= 0 || !std::isfinite(turn)) return 0.0f;
+    float t = std::fmod(turn, kTwoPi);
+    if (t < 0) t += kTwoPi;
+    const float f = t / kTwoPi * static_cast<float>(last);
+    return f >= static_cast<float>(last) ? 0.0f : f;
 }
 
 std::uint64_t Icons::Own(CoopNativeTags::Game& game, std::uint64_t table, const char* name) {
@@ -374,7 +410,13 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
             c.arrow_shown = s.arrow;
         }
         c.turned.reset();
-        if (turn_at_ != 0 && c.turn != 0 && s.turn) {
+        if (s.turn && c.rotate != 0 && c.rotate_last > 0) {   // (the game's own way: its PlayerRotate animation)
+            const float frame = RotateFrame(*s.turn, c.rotate_last);
+            if (c.rotate_frame != frame &&
+                game.CallFloat(game.MainBase() + kAnimStopAt, c.rotate, frame).has_value()) {
+                c.rotate_frame = frame;
+            }
+        } else if (turn_at_ != 0 && c.turn != 0 && s.turn) {
             const float turn = *s.turn;
             if (game.Write(c.turn + turn_at_, &turn, sizeof turn)) {
                 CoopNativeTags::MarkPaneMoved(game, c.turn);
@@ -383,6 +425,7 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
         }
         if (CoopNativeTags::MovePane(game, c.pane, s.at)) {
             Show(game, c.pane, true);
+            Open(game, c);   // (a closed part is never seen: map-icons-0121)
             c.placed_before = c.placed;
             c.placed = s.at;
             now.push_back(s.copy);
@@ -430,7 +473,10 @@ void Icons::CheckDrawn(CoopNativeTags::Game& game, const float clip[12]) {
         any = true;
         std::uint32_t flags = 0, arrow_flags = 0;
         float alpha = 0, arrow_alpha = 0, m[12] = {}, a[12] = {};
-        const bool got = read(c.pane, flags, alpha, m) && read(c.arrow, arrow_flags, arrow_alpha, a);
+        // (the arrow's N_PlayerRotate_00 when found: it sits under N_InOut_00, whose alpha the part's In / AlphaOut
+        // drive, so a closed arrow part reads 0 there; N_Player_00 sits above it)
+        const std::uint64_t arrow_pane = c.turn != 0 ? c.turn : c.arrow;
+        const bool got = read(c.pane, flags, alpha, m) && read(arrow_pane, arrow_flags, arrow_alpha, a);
         const bool placed = got && real(m) && (near(m, *c.placed) || (c.placed_before && near(m, *c.placed_before)));
         const bool arrow = got && real(a) && std::hypot(a[9] - m[9], a[10] - m[10]) <= kOverlap;
         const bool ok = got && (flags & 1u) != 0 && (arrow_flags & 1u) != 0 && std::isfinite(alpha) &&
