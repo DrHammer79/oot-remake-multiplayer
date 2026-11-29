@@ -630,6 +630,18 @@ public:
 
     static constexpr int kMaxCallsPerFrame = 8;      // the cave allows 16
     static constexpr std::uint64_t kCreateTimeoutMs = 10000;
+    // rc8 smoke/tours: a create's timeout also needs this many of the game's frames since the create, so a stall
+    // (the game's main thread holding its core 10-12 s at a teleport or at the first real Player's load: 5-13 frames
+    // in 10 s) does not drop a request the game is still making; a real failure with the game running still times
+    // out after kCreateTimeoutMs. SetStallGuard(false): wall time only (tests that stand 10 s for one frame).
+    static constexpr std::uint64_t kCreateTimeoutFrames = 150;
+    void SetStallGuard(bool on) { stall_guard_ = on; }
+    // A new session (any thread): every player's real Player create timeouts in a row start again from 0 (rc8 audit:
+    // a count left from the last session made the first timeout of the next one the fallback). Bit n: player n.
+    void ResetNativeTimeouts(std::uint32_t mask) { native_reset_.fetch_or(mask, std::memory_order_relaxed); }
+    int NativeTimeouts(std::uint8_t number) const {
+        return number < native_timeouts_.size() ? native_timeouts_[number] : 0;
+    }
     // Row 11: a real Player farther than this from its player's place is put there (the game's own setter);
     // put back this many frames in a row, it does not follow its player's input: the session's real Players end.
     static constexpr float kNativeFarM = 1.5f;
@@ -711,6 +723,7 @@ private:
         std::string actor_name;     // what was created
         std::string scene;          // where it was created
         std::uint64_t since_ms = 0; // when the phase began
+        std::uint64_t since_frame = 0;  // Director frame then (kCreateTimeoutFrames)
         std::uint64_t retry_ms = 0; // no new malloc or create before this
         std::uint64_t missing_ms = 0; // when its player left the plan; 0 wanted
         std::uint64_t lost_ms = 0;    // when the engine deleted it (a load, often)
@@ -837,6 +850,18 @@ private:
             int deletes = 0;
         };
         std::vector<Stray> strays;
+        // A create that timed out before the game gave its actor (stall 352b): its handle slot still holds the request
+        // and the game may still make it. Watched until it is gone: taken when ready, then this slot's copy again when
+        // it is still the one wanted here (adopted), else a stray (deleted); dropped or failed: forgotten. Its handle
+        // slot is not used for a new create meanwhile. Never a second copy of one player, never one left in the game.
+        struct Late {
+            std::uint64_t handle = 0;
+            std::uint64_t request = 0;  // last seen in the handle slot; 0 none yet
+            std::string name;           // the actor asked for
+            std::string scene;          // where
+            std::uint64_t since_ms = 0;
+        };
+        std::vector<Late> late;
     };
     // Row 11: a session player's real Player (not a local co-op player's: their numbers are past kMaxPlayers).
     static bool RemoteNative(const Slot& slot);
@@ -850,8 +875,12 @@ private:
     bool NativeShown(const Target& t) const;
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
-        hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var
+        hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var,
+        late_take, late_drop
     };
+    // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.
+    std::optional<Call> LateStep(Slot& slot, Guest& guest);
+    void LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::uint64_t actor, std::uint64_t now_ms);
     // sword-3: once a frame, the game's state of one of the local Link's own
     // slots (CoopPuppetOwn::kSlots, in turn), for the sender (coop_puppet_own.h).
     std::optional<Call> OwnState(Guest& guest);
@@ -965,6 +994,9 @@ private:
     bool tunic_proven_ = false;  // a tunic puppet spawned with its model: the pack has them
     // Per player number: their real Player's create timeouts in a row (reset when it spawns; kNativeTimeouts).
     std::array<int, coop::protocol::kMaxPlayers + 1> native_timeouts_{};
+    std::atomic<std::uint32_t> native_reset_{0};   // ResetNativeTimeouts: taken by the next frame
+    bool stall_guard_ = true;                      // SetStallGuard
+    std::size_t late_index_ = 0;                   // the Slot::late entry a Pending::late_take/late_drop is for
     static constexpr int kNativeTimeouts = 2;
     void TunicFails(const std::string& actor, const std::string& why);
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
