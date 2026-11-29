@@ -145,6 +145,10 @@ class Sampler {
     if (color) by_number_ = false;
     settings_.color = color;
   }
+  // Row 341: the chat box is open with text in it (protocol::status::typing). The next frame() sends the status
+  // when this changes it.
+  void set_typing(bool typing) { typing_ = typing; }
+
   // This player's number from the last WELCOME (0 before): the slot colour
   // sent after set_color went back to unset.
   void set_player_number(std::uint8_t number) { player_number_ = number; }
@@ -161,6 +165,7 @@ class Sampler {
 
   SamplerSettings settings_;
   bool by_number_ = false;           // set_color went back to unset after a colour
+  bool typing_ = false;              // set_typing's
   std::uint8_t player_number_ = 0;   // set_player_number's
   std::uint32_t sequence_ = 0;
   std::uint8_t flags_ = 0;

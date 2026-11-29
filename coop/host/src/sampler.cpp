@@ -165,7 +165,9 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     }
   }
   std::vector<Outgoing> out;
-  const std::uint8_t flags = status_bits(flags_, reading, title_up);
+  std::uint8_t flags = status_bits(flags_, reading, title_up);
+  flags = static_cast<std::uint8_t>(typing_ ? (flags | protocol::status::typing)
+                                            : (flags & ~protocol::status::typing));
   if (!status_sent_ || flags != flags_) {
     flags_ = flags;
     status_sent_ = true;
