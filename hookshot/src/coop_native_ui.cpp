@@ -392,7 +392,7 @@ std::size_t TextWidth(std::string_view speaker) {
 }
 }  // namespace
 
-void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
+void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, const Take& take) {
     for (const auto& line : lines) {
         const std::uint64_t came = now_ms >= line.age_ms ? now_ms - line.age_ms : 0;
         // Two looks at one line can differ by a frame in age: the step absorbs it, and the step either side is
@@ -404,6 +404,7 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
         }
         seen_.insert({line.text, step});
         if (!primed_) continue;  // there before co-op's UI was
+        if (take && !take(line)) continue;   // (another feed's: seen here too, so never queued twice)
         std::string speaker, text;
         if (line.notice) {
             text = Clean(line.text, kTextBytes);
@@ -412,7 +413,8 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
             speaker = CutWidth(Clean(said.speaker, kSpeakerBytes), kNameWidth);
             text = Clean(said.text, kTextBytes);
         }
-        const auto pages = BannerPages(text, TextWidth(speaker));   // (kBannerLines: one)
+        // The banner: one line after "speaker: " (kBannerLines); the chat window: three under the name plate.
+        const auto pages = talk_ ? TalkPages(text) : BannerPages(text, TextWidth(speaker));
         for (std::size_t k = 0; k < pages.size(); ++k) {
             Shown shown;
             shown.notice = line.notice;
@@ -420,12 +422,13 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
             shown.speaker = speaker;
             shown.text = pages[k];
             shown.colour = line.notice ? 0 : line.colour;
-            shown.seconds = Seconds(Columns(BannerText(shown)));
+            shown.seconds = talk_ ? TalkSeconds(Columns(shown.text)) : Seconds(Columns(BannerText(shown)));
             shown.came_ms = came;
             waiting_.push_back(std::move(shown));
         }
         // Too many waiting: the oldest line goes, all of it (never half a line).
         while (waiting_.size() > kWaiting) {
+            if (waiting_.front().first) ++dropped_;
             waiting_.pop_front();
             while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
         }
@@ -450,6 +453,7 @@ std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms) {
         waiting_.pop_front();
         if (w.first && now_ms > w.came_ms + kStaleMs) {
             // Stale before it began: the whole line goes.
+            ++dropped_;
             while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
             continue;
         }

@@ -1139,3 +1139,62 @@ TEST_CASE("native ui: chat-box-340: talk pages are three lines, the typed line s
     CHECK(LinesOf(l.text) == ui::kTalkLines);
     CHECK(l.text.back() == '_');   // (its end, where the caret is)
 }
+
+TEST_CASE("native ui: chat-box-340: chat to the chat window, notices to the banner, each line queued once") {
+    ui::ChatFeed banner, talk(true);
+    const auto to_banner = [](const ui::ChatIn& c) { return c.notice; };
+    const auto to_talk = [](const ui::ChatIn& c) { return !c.notice; };
+    banner.Update({}, 1000, to_banner);
+    talk.Update({}, 1000, to_talk);   // (both primed)
+    const std::vector<ui::ChatIn> in = {{"Saria: hi", false, 0, 0x30D040}, {"Ruto joined", true, 0, 0}};
+    banner.Update(in, 1100, to_banner);
+    talk.Update(in, 1100, to_talk);
+    banner.Update(in, 1120, to_banner);   // (the same lines a frame later)
+    talk.Update(in, 1120, to_talk);
+    REQUIRE(banner.waiting() == 1);
+    REQUIRE(talk.waiting() == 1);
+    const auto n = banner.Next(1200);
+    REQUIRE(n);
+    CHECK(n->notice);
+    CHECK(n->text == "Ruto joined");
+    const auto c = talk.Next(1200);
+    REQUIRE(c);
+    CHECK(c->speaker == "Saria");
+    CHECK(c->text == "hi");
+    CHECK(c->colour == 0x30D040);
+    CHECK(c->seconds == doctest::Approx(ui::TalkSeconds(2)));
+    // A long line: pages of up to three window lines, the speaker on each (its plate), the line's whole text kept.
+    std::string words;
+    for (int i = 0; i < 40; ++i) words += "word ";
+    talk.Update({{"Mido: " + words, false, 0, 0}}, 5000, to_talk);
+    std::string all;
+    std::size_t pages = 0;
+    for (std::uint64_t t = 5000; auto p = talk.Next(t); t += 9000, ++pages) {
+        CHECK(p->speaker == "Mido");
+        CHECK(p->first == (pages == 0));
+        CHECK(LinesOf(p->text) <= ui::kTalkLines);
+        for (char ch : p->text) all.push_back(ch == '\n' ? ' ' : ch);
+        all.push_back(' ');
+    }
+    CHECK(pages == 2);   // (the banner needs 7 for the same line)
+    CHECK(all.find("word word") != std::string::npos);
+    std::size_t count = 0;
+    for (std::size_t at = all.find("word"); at != std::string::npos; at = all.find("word", at + 1)) ++count;
+    CHECK(count == 40);
+}
+
+TEST_CASE("native ui: chat-box-340: lines never shown (stale, too many) are counted for the unread notice") {
+    ui::ChatFeed talk(true);
+    talk.Update({}, 1000);
+    CHECK(talk.TakeDropped() == 0);
+    talk.Update({{"Saria: one", false, 0, 0}, {"Saria: two", false, 0, 0}}, 2000);
+    // A long cutscene: their turn comes after kStaleMs.
+    CHECK_FALSE(talk.Next(2000 + ui::ChatFeed::kStaleMs + 1));
+    CHECK(talk.TakeDropped() == 2);
+    CHECK(talk.TakeDropped() == 0);
+    std::vector<ui::ChatIn> burst;
+    for (int i = 0; i < 20; ++i) burst.push_back({"Saria: line " + std::to_string(i), false, 0, 0});
+    talk.Update(burst, 30000);
+    CHECK(talk.waiting() == ui::ChatFeed::kWaiting);
+    CHECK(talk.TakeDropped() == 4);
+}
