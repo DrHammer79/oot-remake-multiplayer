@@ -402,6 +402,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     // #238: ours was handed over during its own start: the start runs on here, then the owner's
                     // state (taking its verbs now skipped the appear and left it unseen).
                     e.react_until = std::max(e.react_until, steps_ + kStartSteps);
+                    e.place_until = std::max(e.place_until, e.react_until);  // row 347: its place is its own too
                     Note(b.name + ": made a copy during its own start (appear): it runs on, then the owner's state");
                 }
                 e.resumed_at.reset();
@@ -539,6 +540,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 // verbs at once, its own appear was skipped and it stayed
                 // unseen. Its own start runs first; then the owner's state.
                 e.react_until = steps_ + kStartSteps;
+                e.place_until = std::max(e.place_until, e.react_until);  // row 347: its place is its own too
                 Note(b.name + ": a new copy: its own start (appear) runs first, then the owner's state");
             }
         }
@@ -549,6 +551,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 Note(b.name + ": its start (appear) still plays: its own start runs on");
             }
             e.react_until = std::min(e.seen_since + kStartMaxSteps, steps_ + kStartSteps);
+            e.place_until = std::max(e.place_until, e.react_until);  // row 347: its place is its own too
         }
         e.role = b.role;
         e.name = b.name;
@@ -586,6 +589,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
             } else if (was_dying && !e.dying && b.role == Role::copy) {
                 e.react_until = std::max(e.react_until, steps_ + kAfterEventSteps);  // (a part back from life 0)
+                e.place_until = std::max(e.place_until, e.react_until);  // row 347: its place is its own too
             }
             if (b.role == Role::owner) {
                 Hold(e, b);
@@ -1072,6 +1076,7 @@ void Table::SetDying(std::vector<std::string> bodies) {
             Note(e.name + ": its death has begun: the copy runs all its own from now on (its Life not held)");
         } else {
             e.react_until = std::max(e.react_until, steps_ + kAfterEventSteps);
+            e.place_until = std::max(e.place_until, e.react_until);  // row 347: its place is its own too
         }
     }
 }
@@ -1105,6 +1110,7 @@ void Table::SetEvent(bool running) {
             }
             if (!running) {
                 e.react_until = std::max(e.react_until, steps_ + kAfterEventSteps);
+                e.place_until = std::max(e.place_until, e.react_until);  // row 347: its place is its own too
             }
             Note(e.name + (running ? ": our event: the copy runs its own (the owner's wait)"
                                    : ": our event is over (its own still runs for a moment)"));
@@ -1144,6 +1150,7 @@ void Table::NoteOwnStun(std::uint64_t actor) {
         Note(e->name + ": its own stun in our game (the owner's is not stunned): the copy runs its own");
     }
     e->react_until = std::max(e->react_until, steps_ + kReactSteps);
+    e->place_until = std::max(e->place_until, e->react_until);  // row 347: its place is its own too
 }
 
 void Table::NoteOwnDamage(std::uint64_t actor) {
@@ -1197,6 +1204,7 @@ void Table::NoteOwnWake(std::uint64_t actor) {
         Note(e->name + ": its own wake for our Link: the copy's own brain runs for a moment");
     }
     e->react_until = std::max(e->react_until, steps_ + kWakeSteps);
+    e->place_until = std::max(e->place_until, e->react_until);  // row 347: its place is its own too
 }
 
 bool Table::RunsOwnMoveWhenOurs(std::uint64_t actor) const {
@@ -1407,6 +1415,20 @@ std::vector<std::uint64_t> Table::CopiesRunningOwn() const {
     }
     for (const auto& [bsa, e] : by_bsa_) {
         if (e.role == Role::copy && OwnTime(e)) {
+            out.push_back(e.actor);
+        }
+    }
+    return out;
+}
+
+std::vector<std::uint64_t> Table::CopiesLeavingPlace() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::uint64_t> out;
+    if (!brain_on_) {
+        return out;
+    }
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.role == Role::copy && (event_ || e.dying || steps_ < e.place_until)) {
             out.push_back(e.actor);
         }
     }
