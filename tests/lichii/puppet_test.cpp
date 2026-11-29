@@ -2988,7 +2988,7 @@ struct NativeReset {
         CoopPuppet::SetPvpCopies(0);
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::WatchGamePlaces(false);
-        for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::NativeLookFailed(n, 0);
+        for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::ForgetNative(n);
     }
 };
 std::vector<std::pair<int, std::string>> g_native_fails;
@@ -3961,6 +3961,33 @@ TEST_CASE("native look: the planner names the donor of a real Player, with the p
         REQUIRE(in.targets.size() == 1);
         CHECK_FALSE(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
         CHECK(in.targets[0].donor.empty());
+        SUBCASE("a mismatch stays refused over a scene load") {
+            in = p.Plan(kBase, std::string("Kakariko"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1200);
+            CHECK(CoopPuppet::NativeLookRefused(2, CoopPuppet::Planner::LookKey(remotes[0])));
+        }
+        SUBCASE("they leave (or a new session): ForgetNative, the real Player again") {
+            CoopPuppet::ForgetNative(2);
+            CHECK_FALSE(CoopPuppet::NativeLookRefused(2, CoopPuppet::Planner::LookKey(remotes[0])));
+            in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1200);
+            REQUIRE(in.targets.size() == 1);
+            CHECK(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
+        }
+    }
+    SUBCASE("a wait ran out (transient): the plain copy until our next scene load, then the real Player") {
+        const std::uint64_t key = CoopPuppet::Planner::LookKey(remotes[0]);
+        CoopPuppet::NativeLookFailed(2, key, true);
+        CHECK(CoopPuppet::NativeLookRefused(2, key));
+        in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
+        REQUIRE(in.targets.size() == 1);
+        CHECK_FALSE(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
+        CHECK(CoopPuppet::NativeLookRefused(2, key));   // (the same scene: still)
+        in = p.Plan(kBase, std::string("Kakariko"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1200);
+        CHECK_FALSE(CoopPuppet::NativeLookRefused(2, key));
+        SUBCASE("ForgetNative clears it too") {
+            CoopPuppet::NativeLookFailed(2, key, true);
+            CoopPuppet::ForgetNative(2);
+            CHECK_FALSE(CoopPuppet::NativeLookRefused(2, key));
+        }
     }
 }
 

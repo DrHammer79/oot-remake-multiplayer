@@ -1374,8 +1374,15 @@ void NativeFailed(std::uint8_t number, const std::string& why);
 // layout, another item worn, no donor made): only that player is the plain copy again, until their look changes
 // (LookKey: age, colour, tunic and look copy, gear). The caller logs why (CoopNativeLook::Dresser). Key 0: none
 // refused. Any thread.
-void NativeLookFailed(std::uint8_t number, std::uint64_t look_key);
+// `transient` (a wait that ran out, CoopNativeLook::Dresser::Fail): refused only until the next scene load
+// (NativeLookSceneLoaded), not for the look.
+void NativeLookFailed(std::uint8_t number, std::uint64_t look_key, bool transient = false);
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key);
+// Player `number` left, or a new session (welcomed: every number): no refusal of theirs is kept for whoever has the
+// number next. Any thread.
+void ForgetNative(std::uint8_t number);
+// Our scene loaded (Planner::Plan): every transient refusal is tried again.
+void NativeLookSceneLoaded();
 // The calc thread: TheDirector's NativeLooks(), none while the puppets are off.
 std::vector<Director::LookView> NativeLooks();
 // The calc thread: TheDirector's SetNativeDressed (nothing while the puppets are off).
