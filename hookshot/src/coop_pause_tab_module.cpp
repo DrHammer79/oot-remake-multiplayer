@@ -1261,6 +1261,9 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
     MenuList ml;
     if (menu) {   // (co-op's menu's page: its rows; the lines' menu rows kept for the pad and the mouse)
         ml = MenuLines(v.menu, v.menu_tab, v.menu_top, v.s.menu_list, g_menu_per_page.load());
+        for (std::size_t k = 0; k < ml.lines.size() && k < static_cast<std::size_t>(kLinePanes); ++k) {
+            if (g_list_arrows[k] == 0) TypedArrows(&ml.lines[k]);   // (no arrows in the row: typed, as before)
+        }
         // (kept within the rows, or with the selected row in view; not over a header click made since the view was
         // read: a review's lost update)
         int was = v.menu_top;
@@ -3142,6 +3145,9 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     const int per_page = g_minus_lists[kLinePanes - 1].pane != 0 ? kMenuMost : kCells;
     const auto menu_list = [&](const CoopPauseMenu::View& mv, int menu_tab, int* top, const std::string& head) {
         MenuList ml = MenuLines(mv, menu_tab, *top, in_list, per_page);
+        for (std::size_t k = 0; k < ml.lines.size() && k < static_cast<std::size_t>(kLinePanes); ++k) {
+            if (g_minus_lists[k].arrows == 0) TypedArrows(&ml.lines[k]);   // (no arrows in the row: typed, as before)
+        }
         *top = ml.top;
         if (!head.empty()) ml.lines[0].name = CoopI18n::Tr(head);
         lines = ml.lines;
