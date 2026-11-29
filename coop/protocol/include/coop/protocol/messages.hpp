@@ -232,6 +232,7 @@ enum class SampleComponent : std::uint16_t {
   age = 6,
   animation = 7,
   as_vars = 8,  // row 307: AsVars (older builds skip it as unknown)
+  as_ints = 9,  // row 324: AsVars::ints, s32 each (older builds skip it as unknown)
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -552,11 +553,18 @@ inline constexpr std::array<AsVarBool, 8> kAsVarBools{{{"IsLeftStickInput", kAsV
                                                        {"IsCautionLife", kAsVarCautionLife},
                                                        {"IsInHotPlace", kAsVarInHotPlace},
                                                        {"IsInRain", kAsVarInRain}}};
+// Row 324: the s32 AS variables, in this order (main's s32 name table: AS/Player_Child.root.asb variable 16).
+// WaitServiceType picks which idle fidget the 'Wait' blend plays (Wait_Service_LookAround, _Stretch, _TapFloor,
+// _Rain, _Hot, _Cold, _SwordSpin, _RetightBelt clips in the player's AS); only the player's own code sets it, so a
+// puppet without it stands in the plain wait. Sent as component as_ints: one s32 per name; a receiver reads the
+// names it knows and skips any more (a newer build's), and a sample without it leaves the puppet's values alone.
+inline constexpr std::array<std::string_view, 1> kAsVarIntNames{"WaitServiceType"};
 struct AsVars {
   float left_stick_length = 0.0f;  // LeftStickLength
   float linear_vel_xz = 0.0f;      // LinearVelXZ
   float xz_speed = 0.0f;           // XZSpeed
   std::uint8_t bits = 0;
+  std::optional<std::array<std::int32_t, kAsVarIntNames.size()>> ints;  // row 324; nothing: an older sender
   bool operator==(const AsVars&) const = default;
 };
 
