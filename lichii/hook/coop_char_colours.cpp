@@ -386,7 +386,7 @@ void ForEachGearPiece(const Game& game, std::uint64_t actor, Fn&& fn) {
         const std::uint64_t piece = r64(link + 0x40);
         if (piece == 0 || !r32(piece + 0x2c, state) || state - 7u < 5u) continue;
         if (!r32(piece + kActorFlags, flags)) continue;
-        fn(GearPiece{piece, id}, flags);
+        fn(GearPiece{piece, id}, flags, k);
     }
 }
 bool WriteFlags(const Game& game, std::uint64_t piece, std::uint32_t flags) {
@@ -396,7 +396,7 @@ bool WriteFlags(const Game& game, std::uint64_t piece, std::uint32_t flags) {
 
 std::size_t SetGearShown(const Game& game, std::uint64_t actor, bool shown) {
     std::size_t changed = 0;
-    ForEachGearPiece(game, actor, [&](const GearPiece& p, std::uint32_t flags) {
+    ForEachGearPiece(game, actor, [&](const GearPiece& p, std::uint32_t flags, std::uint32_t) {
         const std::uint32_t want = shown ? (flags | kShownBit) : (flags & ~kShownBit);
         if (want != flags && WriteFlags(game, p.piece, want)) changed++;
     });
@@ -406,7 +406,7 @@ std::size_t SetGearShown(const Game& game, std::uint64_t actor, bool shown) {
 std::size_t HideGear(const Game& game, std::uint64_t actor, std::vector<GearPiece>& ours) {
     std::vector<GearPiece> worn;
     std::size_t hidden = 0;
-    ForEachGearPiece(game, actor, [&](const GearPiece& p, std::uint32_t flags) {
+    ForEachGearPiece(game, actor, [&](const GearPiece& p, std::uint32_t flags, std::uint32_t) {
         const bool was_ours = std::find(ours.begin(), ours.end(), p) != ours.end();
         if ((flags & kShownBit) != 0) {
             if (!WriteFlags(game, p.piece, flags & ~kShownBit)) return;
@@ -420,10 +420,18 @@ std::size_t HideGear(const Game& game, std::uint64_t actor, std::vector<GearPiec
     return hidden;
 }
 
+std::vector<WornPiece> Worn(const Game& game, std::uint64_t actor) {
+    std::vector<WornPiece> out;
+    ForEachGearPiece(game, actor, [&](const GearPiece& p, std::uint32_t, std::uint32_t handle) {
+        out.push_back(WornPiece{handle, p});
+    });
+    return out;
+}
+
 std::size_t ShowOurGear(const Game& game, std::uint64_t actor, std::vector<GearPiece>& ours) {
     std::size_t shown = 0;
     if (!ours.empty()) {
-        ForEachGearPiece(game, actor, [&](const GearPiece& p, std::uint32_t flags) {
+        ForEachGearPiece(game, actor, [&](const GearPiece& p, std::uint32_t flags, std::uint32_t) {
             if ((flags & kShownBit) != 0 || std::find(ours.begin(), ours.end(), p) == ours.end()) return;
             if (WriteFlags(game, p.piece, flags | kShownBit)) shown++;
         });
