@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -174,13 +175,21 @@ public:
     static constexpr std::uint64_t kSameMs = 500;
     static constexpr std::uint64_t kStaleMs = 20000;
 
-    void Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms);
+    ChatFeed() = default;
+    // chat-box-340: `talk`: pages for the chat window (TalkPages: the speaker on its own plate; TalkSeconds).
+    explicit ChatFeed(bool talk) : talk_(talk) {}
+    // Which new lines this feed queues (none given: all). Every line, taken or not, is seen once by every feed that
+    // is updated with it, so a line goes to one feed only, decided when it first comes.
+    using Take = std::function<bool(const ChatIn&)>;
+    void Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, const Take& take = {});
     // The next page to show once the banner is free at `now_ms`; it is then busy for that page's seconds.
     std::optional<Shown> Next(std::uint64_t now_ms);
     // A page Next gave that could not be shown yet: first again, and the banner not busy.
     void PutBack(Shown line);
     bool Busy(std::uint64_t now_ms) const { return now_ms < busy_until_; }
     std::size_t waiting() const { return waiting_.size(); }
+    // Lines dropped since the last call (too many waiting, or stale when their turn came): never shown, history only.
+    std::size_t TakeDropped() { return std::exchange(dropped_, 0); }
 
     // How long a page shows: 3 s and 60 ms a column, at most 6 s.
     static float Seconds(std::size_t columns);
@@ -190,6 +199,8 @@ private:
     std::deque<Shown> waiting_;
     std::uint64_t busy_until_ = 0;
     bool primed_ = false;  // the lines there before the first Update are not shown again
+    bool talk_ = false;
+    std::size_t dropped_ = 0;
 };
 
 // The line being typed as the banner shows it: the speaker, then the end of the typed text that fits the line after
