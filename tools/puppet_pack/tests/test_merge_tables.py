@@ -1820,6 +1820,29 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(got["Seed.buil"], b"seed only")
         line = next(l for l in self.lines if common in l and self.HAND in l)
         self.assertIn("Both changed MenuOverlay_00.buil: co-op's part made on", line)
+        # A kit merged before this fix (stamp 'coop-members 2', his strip alone served) merges again once.
+        stamp = os.path.join(self.mods, self.HAND, mt.MEMBERS_KEEP, *common.split("/")) + ".txt"
+        text = read(stamp).decode("utf-8")
+        self.assertTrue(text.startswith("coop-members 3\n"))
+        old = sarc.write([(n, d) for n, d in sorted(dict(got, **{"MenuOverlay_00.buil": b"his strip"}).items())],
+                         data_align=16)
+        old_raw = zstandard.ZstdCompressor().compress(old)
+        self.put(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")), old_raw)
+        rel = os.path.relpath(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")), self.mods)
+        lines = text.split("\n")
+        lines[0] = "coop-members 2"
+        lines[1] = f"out {rel.replace(os.sep, '/')} {len(old_raw)} {mt.fnv64_bytes(old_raw)}"
+        with open(stamp, "wb") as f:
+            f.write("\n".join(lines).encode("utf-8"))
+        self.lines.clear()
+        with mock.patch.object(mt.pause_menu, "shown_page", lambda pages: ((pages, 1.0), (2.0, 3.0))), \
+                mock.patch.object(mt.pause_menu, "add_tab", lambda d: d + b"+tabs"), \
+                mock.patch.object(mt.pause_menu, "add_minus_page", lambda d, place, size: d + b"+page"):
+            self.merge()
+        self.assertFalse(any(common in l and "already" in l for l in self.lines))
+        raw = read(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")))
+        got = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+        self.assertEqual(got["MenuOverlay_00.buil"], b"his strip+tabs+page")
 
     def test_two_mods_without_the_pack_are_merged_too(self):
         self.put_seed()
