@@ -2863,7 +2863,12 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* /*ctx*/) {
     if (id == HOS_COOP_WRAP_BRAIN_VERB && phase == 0) {
         // Native boss sync: a boss's brain verb change (x0 BSA, w1 verb, w2 force). A copy's own is skipped
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
-        // no caller reads one).
+        // no caller reads one). Row 342: our enemy form's own brain never changes its brain verb (it stays in the
+        // fight whose AI names the node the pad's moves are asked with: coop_enemy_forms_game.h OnBrainVerb).
+        if (CoopEnemyFormsGame::OnBrainVerb(x[0], t_own_call)) {
+            x[0] = 0;
+            return 1;
+        }
         if (!CoopBossNative::TheTable().OnBrainVerb(x[0], static_cast<std::int32_t>(x[1]), (x[2] & 1) != 0,
                                                     t_own_call)) {
             return 0;
