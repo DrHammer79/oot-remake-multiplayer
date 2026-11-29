@@ -23,8 +23,15 @@ Sources of every value (worker-rules "no guessed values"):
   party-hud-bridge-ece368dd-2, ~2 s after the title came up: game-out-A.txt :6784 'loading -> menu' to :6829 CRASH).
 - CRASH_LINE: bt_plugin.CRASH_LINE (the module's crash handler line).
 - TITLE_HOLD 600 frames (~20 s at pair.FPS = 30) at the title: 10x that crash's ~2 s.
+- NATIVE_FALLBACKS (row 11, the native player ON by default): the module's three lines that say a remote player is
+  the plain puppet instead of the game's own Player: lichii/hook/coop_native_player_game.cpp:62 (no input wraps,
+  LOG_INFO) and :77 (Fail: "P<n>'s real Player <why>", LOG_WARNING), lichii/hook/coop_puppet_config.cpp:436 (the pack
+  has no CoopNative copies). B #187: a smoke where one is in a log is a native FAIL, not a SETUP-FAIL. The present-line
+  is NOT asserted yet: no real log has shown it; the test prints every "native player:" line of both logs into the
+  report notes until it is pinned.
 """
 import os
+import re
 
 import pytest
 
@@ -40,6 +47,12 @@ TO_TITLE_GAVE_UP = r"coop: pause tab: back to the title: given up"
 AT_TITLE = r"coop: live events: the title: "
 TITLE_FRAMES = 1500   # 50 s of game for the menu's way back (its own give-up is 25 s of wall clock: kToTitleMs)
 WARP_TO = "KakarikoVillage_Child"
+NATIVE_LINE = r"coop: native player:"
+NATIVE_FALLBACKS = (
+    (r"coop: native player: this game has no input wraps", "no input wraps (patch 0017)"),
+    (r"coop: native player: P\d+'s real Player", "a real Player failed, every copy is the plain puppet"),
+    (r"coop: native player: the puppet pack has no CoopNative copies", "the pack has no CoopNative copies"),
+)
 TITLE_UP = r"coop: native ui: the title's menu is up: no play scene"
 MAP_TITLE = r"coop: map: the title is up: the panes found are forgotten"
 TITLE_HOLD = 600
@@ -92,6 +105,24 @@ def test_warp(pair):
     for x, s in st.items():
         assert pair.in_play(s), "%s after the warp: not in play (%s)" % (x, s.get("not_ready"))
         assert (s.get("scene") or "").lower() == WARP_TO.lower(), "%s is in %s, not %s" % (x, s.get("scene"), WARP_TO)
+
+
+@pytest.mark.budget(30)
+@pytest.mark.row("smoke: native player (no fallback to the plain puppet)")
+def test_native_player(pair):
+    """Row 11 (the native player ON by default): after the warp neither game's log says a remote player is the plain
+    puppet. Every 'coop: native player:' line of both logs goes into the report notes (nothing asserted on them yet:
+    the present-line is pinned once a real log shows it). A hit is a native FAIL (B #187), never a SETUP-FAIL."""
+    hits = []
+    for x in ("A", "B"):
+        for ln in pair.log[x].since(0):
+            if not re.search(NATIVE_LINE, ln):
+                continue
+            pair.notes.append("%s: %s" % (x, ln.strip()))
+            for rx, what in NATIVE_FALLBACKS:
+                if re.search(rx, ln):
+                    hits.append("%s: %s (%s)" % (x, what, ln.strip()[:120]))
+    assert not hits, "native FAIL (the real Player did not stay): " + "; ".join(hits)
 
 
 @pytest.mark.budget(90)
