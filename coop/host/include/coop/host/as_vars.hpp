@@ -27,6 +27,20 @@ inline constexpr std::uint64_t kBoolHandleTable = 0x37bdbd0;  // the resource's 
 inline constexpr std::uint64_t kF32Address = 0x37ba6f0;
 inline constexpr std::uint64_t kBoolAddress = 0x37ba7a0;
 inline constexpr std::uint64_t kF32Get = 0x37bb3e0;
+// Row 324, the s32 ones (read from dump/main.plain, where file offset = main + 0x100; the AS vtable is the one above):
+// vt+0x2f0 = 0x37b9b70 (ldr x0,[x0,#0xf0]; then the resource's vt+0xf0, default 0x37bd6c0: the name table's s32
+// group, u16 count at +0x10, first at +0x12); vt+0x130 = 0x37ba6e0 (-> 0x37b82b0: link [AS+0x80], bound [AS+0xb0],
+// own [AS+0x20], no source step); vt+0x1d8 = 0x37bb3b0 (get: ldr w0 of that address); vt+0x78 = 0x37b9ab0 (set:
+// w1 handle, w2 value into [AS+0x20], counter [AS+0x50]).
+inline constexpr std::uint64_t kS32Handle = 0x37b9b70;
+inline constexpr std::uint64_t kS32HandleTable = 0x37bd6c0;  // the resource's vt+0xf0 default
+inline constexpr std::uint64_t kS32Address = 0x37ba6e0;
+inline constexpr std::uint64_t kS32Get = 0x37bb3b0;
+inline constexpr std::uint64_t kVtS32Set = 0x78;
+inline constexpr std::uint64_t kVtS32Address = 0x130;
+inline constexpr std::uint64_t kVtS32Get = 0x1d8;
+inline constexpr std::uint64_t kVtS32Handle = 0x2f0;
+inline constexpr std::uint64_t kResourceVtS32Table = 0xf0;
 inline constexpr std::uint64_t kBoolGet = 0x37bb4c0;
 // AS vtable slots (the call sites: 0x2e72e20 name lookups, 0x2e7584c f32 set, 0x2e763b0 bool set,
 // 0x2e73684 f32 get, 0x2e75fc8 bool get).
@@ -52,11 +66,19 @@ struct AsVarsMemo {
   std::uint64_t resource = 0;  // and its resource ([AS + 0xf0], whose name table they index)
   std::array<std::int32_t, protocol::kAsVarFloatNames.size()> f32{-1, -1, -1};
   std::array<std::int32_t, protocol::kAsVarBools.size()> boolean{-1, -1, -1, -1, -1, -1, -1, -1};
+  std::array<std::int32_t, protocol::kAsVarIntNames.size()> s32{-1};  // row 324 (-2: no lookup possible)
 };
+
+// Row 324: the AS variable kinds the game's lookups know.
+enum class AsVarKind { f32, boolean, s32 };
 
 // The handle the game's vt+0x2f8 (floats) or vt+0x300 (bools) would give for `name`; -1: not in the table.
 // Nothing: a read failed, or the AS's class overrides the lookup.
 std::optional<std::int32_t> as_var_handle(GameMemory& memory, std::uint64_t as, std::string_view name, bool boolean);
+// The same for any kind; AsVarKind::s32 is the game's vt+0x2f0 (row 324).
+std::optional<std::int32_t> as_var_handle(GameMemory& memory, std::uint64_t as, std::string_view name, AsVarKind kind);
+// The value vt+0x1d8 would give for an s32 handle (>= 0). Nothing: a read failed or an override.
+std::optional<std::int32_t> as_s32(GameMemory& memory, std::uint64_t as, std::int32_t handle);
 // The value vt+0x1e0 / vt+0x1e8 would give for a handle (>= 0). Nothing: a read failed or an override.
 std::optional<float> as_f32(GameMemory& memory, std::uint64_t as, std::int32_t handle);
 std::optional<bool> as_bool(GameMemory& memory, std::uint64_t as, std::int32_t handle);
