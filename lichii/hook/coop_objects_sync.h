@@ -501,6 +501,19 @@ bool IsAnnounced(std::string_view name);
 bool IsLateEncounter(std::string_view name);
 inline constexpr float kEncounterNearM = 40.0f;
 inline constexpr std::uint64_t kEncounterWaitUs = 1'500'000;
+
+// Row 348 (owner, 0.12.0): an enemy the game makes during play (a spawner, a summon, an enemy our actions call up)
+// that no rule above takes. It has no placement hash, so it went by its order in the scene (SceneSpawnId), which
+// names the same enemy on two games only when both made the same ones: one made in one game only was never seen
+// anywhere else. Now such an enemy (with a life, first seen kLateUs or more after the scene's first walk; the ones a
+// scene makes as it loads keep their order ids) is shared as a made id (OBJECT_SPAWN), and the other games make
+// it (the spawn director), as a rolled Stalchild. Ours is deleted only when another game's spawn of the same name,
+// within kSpawnTwinReachM and kSpawnTwinUs, stands for it (each of theirs for one of ours), so no enemy is lost;
+// two spawns shared at once keep the lower player number's. Not bosses, their parts or battle managers (the boss
+// sync), the named kinds above, enemy shots, puzzles, picture book actors.
+bool IsRunTimeSpawn(std::string_view name);
+inline constexpr float kSpawnTwinReachM = 20.0f;
+inline constexpr std::uint64_t kSpawnTwinUs = 5'000'000;
 // Player report 200 (Gerudo Fortress): an encounter is the game's whose logic made it. A copy of it in another game
 // stands for the owner's enemy; its death there runs that game's own consequences of an encounter that game never
 // began. The jail guard (Enemy_MiddleBoss_GerudoThief*) is the case: the cell's logic
@@ -1588,6 +1601,7 @@ private:
         std::uint64_t sensor_until = 0;         // claimed by our Link in its area until then (row 138(8))
         std::uint64_t own_ai_at = 0;            // its own AI's play put back last (NoteTakeover, any kind)
         coop::protocol::Vec3 first_position{};  // where it was first seen
+        std::uint64_t spawned_us = 0;           // row 348: when we shared it as our run-time spawn (0: never)
         int missed = 0;                         // walks in a row without it
         std::uint64_t deleted_until = 0;        // GameDeleted: gone at the first miss until then
         bool game_deleted = false;              // ... and the game's own request, not one of ours (Left)
@@ -1725,7 +1739,11 @@ private:
         // Our copy left the walk dead (life 0 or a death animation): the
         // director must not make it again (issue 124).
         bool dead = false;
+        // Row 348: our own spawn of the same name that this one stands for (deleted here), at most one.
+        std::uint64_t twin = 0;
     };
+    // Row 348: another game's spawn stands for our fresh one `s` (IsRunTimeSpawn): true, and it is taken.
+    bool SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us);
     std::uint8_t DeciderOf(std::uint8_t self, std::uint64_t now_us) const;
     // The game that keeps a roll that rose at `at`: the lowest player number in
     // our scene whose Link is within kRollNearM of it (or whose place we do not
