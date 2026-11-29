@@ -256,6 +256,26 @@ TEST_CASE("player input: no button and no camera stick reach a copy, whatever Re
     }
 }
 
+// rc3 smoke (0.12.1): the wraps' verdict comes from Hookshot's world hello, never from the empty mask before it.
+TEST_CASE("player input: the wraps are known from the hello's mask, and the verdict is logged once per change") {
+    CHECK(CoopPlayerInput::WrapsIn(0x7ff0f07feull));  // the rc3 smoke's hello (game-out-A.txt:736)
+    CHECK_FALSE(CoopPlayerInput::WrapsIn(0));         // the mask before any hello
+    CHECK_FALSE(CoopPlayerInput::WrapsIn((1ull << 16) | (1ull << 17)));  // input-off wrap missing
+    CHECK_FALSE(CoopPlayerInput::WrapsIn((1ull << 17) | (1ull << 18)));
+    CHECK(CoopPlayerInput::WrapsIn((1ull << 16) | (1ull << 17) | (1ull << 18)));
+
+    CoopPlayerInput::WrapsVerdict v;
+    CHECK_FALSE(v.Known());
+    CHECK_FALSE(v.Present());  // no hello yet: off, and nothing logged
+    CHECK(v.Set(CoopPlayerInput::WrapsIn(0x7ff0f07feull)));  // the hello: changed -> one log line
+    CHECK(v.Known());
+    CHECK(v.Present());
+    CHECK_FALSE(v.Set(true));  // a second hello with the same mask: no second line
+    CHECK(v.Set(false));       // a hello without them
+    CHECK_FALSE(v.Present());
+    CHECK_FALSE(v.Set(false));
+}
+
 TEST_CASE("player input: a faster sender's frames are merged, and no press is lost") {
     Queue q;
     for (int i = 0; i < 10; ++i) {

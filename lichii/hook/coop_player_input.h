@@ -33,6 +33,27 @@ inline constexpr std::uint32_t kWrapSticks = 17;
 inline constexpr std::uint32_t kWrapInputOff = 18;
 inline constexpr std::uint32_t kWrapControllerGet = 19;
 
+// Whether Hookshot's wrap mask (its world hello: one bit per wrap id) has the three a copy's input needs.
+inline bool WrapsIn(std::uint64_t mask) {
+    return ((mask >> kWrapButtons) & 1) != 0 && ((mask >> kWrapSticks) & 1) != 0 && ((mask >> kWrapInputOff) & 1) != 0;
+}
+
+// Whether the game has the wraps, as far as is known (rc3 smoke, 0.12.1: the module decided at its start, before
+// Hookshot's world hello had given the mask, so every game read as "no wraps"). Not known until the hello's mask
+// is set; Set returns true when the verdict changed (the caller logs it, once per change). Any thread.
+class WrapsVerdict {
+public:
+    bool Set(bool present) {
+        const int v = present ? 1 : 0;
+        return state_.exchange(v, std::memory_order_acq_rel) != v;
+    }
+    bool Known() const { return state_.load(std::memory_order_acquire) >= 0; }
+    bool Present() const { return state_.load(std::memory_order_acquire) == 1; }
+
+private:
+    std::atomic<int> state_{-1};  // -1 not known yet, 0 no, 1 yes
+};
+
 namespace addr {
 // The buttons' out block (0x1d bytes, zeroed by the caller): the read (main+0x279ce80) ORs into it from the
 // controller's three button words. The controller's words (its update, main+0x3483680 and main+0x36a228:
