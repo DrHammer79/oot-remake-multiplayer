@@ -171,6 +171,59 @@ Applied Apply(CoopPuppet::Guest& guest, std::uint64_t actor, const Rgba& tint) {
     return Applied::written;
 }
 
+std::optional<Stun> ReadStun(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    const std::uint64_t model = ModelOf(guest, actor);
+    if (model == 0) return std::nullopt;
+    Stun s;
+    if (!guest.Read(model + addr::kModelStun, &s.ratio, sizeof(s.ratio)) ||
+        !guest.Read(model + addr::kModelStunShown, &s.shown, sizeof(s.shown))) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(s.ratio) || !std::isfinite(s.shown)) return std::nullopt;
+    return s;
+}
+
+Applied ApplyStun(CoopPuppet::Guest& guest, std::uint64_t actor, const Stun& stun) {
+    const std::uint64_t model = ModelOf(guest, actor);
+    if (model == 0) return Applied::no_model;
+    const auto now = ReadStun(guest, actor);
+    if (now && *now == stun) return Applied::same;
+    std::uint32_t dirty = 0;
+    if (!guest.Read(model + addr::kModelDirty, &dirty, sizeof(dirty))) return Applied::no_model;
+    guest.Write(model + addr::kModelStun, &stun.ratio, sizeof(stun.ratio));
+    guest.Write(model + addr::kModelStunShown, &stun.shown, sizeof(stun.shown));
+    dirty |= addr::kDirtyStun;
+    guest.Write(model + addr::kModelDirty, &dirty, sizeof(dirty));
+    return Applied::written;
+}
+
+std::size_t StunLooks::Show(CoopPuppet::Guest& guest, const std::vector<Want>& wants,
+                            const std::function<bool(std::uint64_t)>& alive) {
+    std::size_t writes = 0;
+    std::map<std::uint64_t, Stun> kept;
+    for (const Want& w : wants) {
+        if (alive && !alive(w.actor)) continue;
+        const auto had = written_.find(w.actor);
+        const Stun want = w.stun.value_or(Stun{});
+        if (want == Stun{}) {
+            // Its owner's stun is over (or it is no copy of another player's now): the 0 only where ours was.
+            if (had != written_.end() && ApplyStun(guest, w.actor, Stun{}) == Applied::written) ++writes;
+            continue;
+        }
+        const Applied a = ApplyStun(guest, w.actor, want);
+        if (a == Applied::written) ++writes;
+        if (a != Applied::no_model) kept[w.actor] = want;
+    }
+    written_ = std::move(kept);
+    return writes;
+}
+
+std::size_t StunLooks::EndAll(CoopPuppet::Guest& guest, const std::function<bool(std::uint64_t)>& alive) {
+    std::vector<Want> ends;
+    for (const auto& [actor, stun] : written_) ends.push_back({actor, std::nullopt});
+    return Show(guest, ends, alive);
+}
+
 std::optional<std::uint32_t> TunicColour(std::string_view suffix) {
     for (const auto& t : kTunics) {
         if (!suffix.empty() && t.suffix == suffix) return t.rgb;
