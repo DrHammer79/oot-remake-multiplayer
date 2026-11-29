@@ -104,22 +104,16 @@ TEST_CASE("pivot: row 362: the floor follows in normal play, not only with the d
     // so in a player's game no floor ever followed another player's push (the host's room stayed still).
     const std::string text = ObjectsSource();
     REQUIRE_FALSE(text.empty());
-    const std::string on_frame = Body(text, "void OnFrame(Core::System& system) {", "
-}
-");
+    const std::string on_frame = Body(text, "void OnFrame(Core::System& system) {", "\n}\n");
     REQUIRE_FALSE(on_frame.empty());
     CHECK(on_frame.find(".Frame(system)") != std::string::npos);
     CHECK(on_frame.find("debug_") == std::string::npos);
     CHECK(on_frame.find("cheat_") == std::string::npos);
-    const std::string frame = Body(text, "    void Frame(Core::System& system) {", "
-    }
-");
+    const std::string frame = Body(text, "    void Frame(Core::System& system) {", "\n    }\n");
     CHECK(frame.find("Pivot(system);") != std::string::npos);
     CHECK(frame.find("if (debug_)") != std::string::npos);  // the debug walk keeps its own switch
     // Solo and co-op idle: the floor is the game's own.
-    const std::string pivot = Body(text, "    void Pivot(Core::System& system) {", "
-    }
-");
+    const std::string pivot = Body(text, "    void Pivot(Core::System& system) {", "\n    }\n");
     CHECK(pivot.find("!sharing_") != std::string::npos);
 }
 
