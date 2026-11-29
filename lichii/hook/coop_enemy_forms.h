@@ -123,8 +123,9 @@ private:
 };
 
 // Whether D-pad Down is ours to watch now (DownButton's `armed`), the module frame's view: a form is on, or one could
-// start (forms on, the pack has the form, in play, no event, no menu, and Link, when known, a living child; not
-// known yet, before the first hold has made the caller read him: armed, the hold then reads him).
+// start (forms on, the pack has the form, in play, no event, no menu, and Link a living child: from the caller's read
+// once it runs, before that from the module's own reading of the player, solo too: its age and, in a session, the
+// objects walk's life; unknown parts arm it, the first hold then reads him).
 struct ArmWorld {
     bool form_on = false;
     bool switch_on = true;
@@ -135,6 +136,9 @@ struct ArmWorld {
     bool link_known = false;
     bool child = false;
     std::optional<std::int32_t> link_life;
+    // Before the caller knows Link (link_known false): the player reading's age and life, when the module has them.
+    std::optional<bool> reading_adult;
+    std::optional<std::int32_t> reading_life;
 };
 bool DownArmed(const ArmWorld& w);
 

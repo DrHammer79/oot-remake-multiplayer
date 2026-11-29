@@ -59,7 +59,10 @@ bool DownArmed(const ArmWorld& w) {
     if (!w.switch_on || !w.form_in_pack || !w.in_play || w.event || w.menu) {
         return false;
     }
-    return !w.link_known || (w.child && w.link_life && *w.link_life > 0);
+    if (w.link_known) {
+        return w.child && w.link_life && *w.link_life > 0;
+    }
+    return !w.reading_adult.value_or(false) && w.reading_life.value_or(1) > 0;
 }
 
 DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
