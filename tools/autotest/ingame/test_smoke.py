@@ -36,7 +36,7 @@ import re
 import pytest
 
 from bt_plugin import CRASH_LINE, DEFAULT_BOOT, boot_scene
-from pair import READY_FRAMES
+from pair import READY_FRAMES, TestTimeout
 
 pytestmark = pytest.mark.smoke
 
@@ -125,35 +125,112 @@ def test_native_player(pair):
     assert not hits, "native FAIL (the real Player did not stay): " + "; ".join(hits)
 
 
-@pytest.mark.budget(90)
+# pause-close-0121 (rc4 smoke rc0121-48acee02-smoke, test_pause FAIL twice): the + of each game is pressed on its own,
+# right after THAT game is in play, and its menu is confirmed before the other's. At the boot's warp spot
+# (KakarikoVillage_Child, start -) the soldier Npc_Hylia_Soldier_001 starts a talk event with a Link that stands near
+# him, again and again (every smoke: rc2 game-out-B.txt 4 events; rc4 B :4948 'the actors our event is with:
+# Npc_Hylia_Soldier_001', :6353 began at try 1's press, :7692 began before try 2's press). The game ignores + in an
+# event, so B never opened a menu. A + that went into an event or a load is pressed again (PRESS_TRIES); a + pressed
+# in play that opens nothing is the FAIL. A game whose menu is already up is never pressed (+ would close it: the
+# rerun closed A's menu that try 1 had left open, A :7375 PlusMenu_00 state 3); the set-up closes such a menu first.
+# Longshot's 'control: state play -> menu / menu -> play' lines are its draw count, not the menu: with row 299 the
+# world draws under the menu (A's menu was up from :6011 to :7375 while that line said 'play').
+PRESS_TRIES = 3
+OPEN_FRAMES = 60      # a + in play shows its menu (pause_world.menu_up) within a few frames; 2 s of game
+
+
+@pytest.mark.budget(180)   # (+90 s: up to PRESS_TRIES waits for the soldier's event to end, at a lane's 4-11 fps)
 @pytest.mark.look
 @pytest.mark.row("smoke: pause menu open / close (pause page shot on each game)")
 def test_pause(pair):
     with pair.setup():
+        for x in ("A", "B"):
+            if _menu_up(pair.state(x)):      # (a menu a failed try left open: its + closes it, never the test's)
+                pair.notes.append("%s: a menu was up at the set-up (%s): closed with + first" % (x, pair.why_not(x)))
+                pair.press(x, ["PLUS"], frames=4)
+        pair.until("no menu up before the pause", lambda: not any(_menu_up(pair.state(x)) for x in ("A", "B")),
+                   max_frames=120)
         pair.until_in_play("both games in play before the pause", max_frames=READY_FRAMES)
-    for x in ("A", "B"):
-        pair.press(x, ["PLUS"], frames=4)
-    # Row 299 is on by default since 2026-11-29: in a session the world runs under the menu (Link's update goes on, so
-    # no stale sample); the module says so in state pause_world.world_runs (coop_pause_world_module.cpp StateJson,
-    # true only with a game menu up and its hold let go). Either is the menu open; a fake or solo boot pauses.
-    pair.until("both games in the pause menu (no fresh Link sample, or the world runs under it)",
-               lambda: all(_menu_open(pair.state(x)) for x in ("A", "B")), max_frames=120)
-    pair.step_both(30)                     # (the page's open animation; the shot is the open page)
+    since = {x: pair.log[x].mark() for x in ("A", "B")}
+    before = {}
+    try:
+        for x in ("A", "B"):
+            before[x] = _pause_snap(x, pair.state(x))
+            _open_menu(pair, x)
+        # Row 299 is on by default since 2026-11-29: in a session the world runs under the menu (Link's update goes
+        # on, so no stale sample); the module says so in state pause_world.world_runs / menu_up
+        # (coop_pause_world_module.cpp StateJson). A fake or solo boot pauses (no fresh Link sample).
+        pair.until("both games in the pause menu at once",
+                   lambda: all(_menu_up(pair.state(x)) for x in ("A", "B")), max_frames=120)
+    except AssertionError:
+        # rc4 diag (B #189, smoke-pause-diag-0121 623864bcb): each game's state now and the control-state /
+        # pause-world / pause-tab / event lines since the first + (the report notes; the pass path adds none of them)
+        for x in ("A", "B"):
+            if x in before:
+                pair.notes.append("diag before its +: " + before[x])
+            try:
+                pair.notes.append("diag at the FAIL: " + _pause_snap(x, pair.state(x)))
+            except AssertionError:
+                pass
+            for ln in pair.log[x].since(since[x]):
+                if any(k in ln for k in ("control: state", "pause world:", "pause tab:", "event: our Link's event")):
+                    pair.notes.append("diag %s log: %s" % (x, ln.strip()[:200]))
+        raise
+    pair.step_both(30)                    # (the page's open animation; the shot is the open page)
     for x in ("A", "B"):
         pair.check_shot(x, "smoke-pause", tolerance=0.90, box=PAUSE_PAGE_BOX)
     for x in ("A", "B"):
         pair.press(x, ["PLUS"], frames=4)
     pair.until("both games back in play after the second +",
-               lambda: all(pair.in_play(pair.state(x)) and not _world_runs(pair.state(x)) for x in ("A", "B")),
+               lambda: all(pair.in_play(pair.state(x)) and not _menu_up(pair.state(x)) for x in ("A", "B")),
                max_frames=300)
+
+
+def _open_menu(pair, x):
+    """Game x's + until its menu is up: in play first, then +; a + that went into an event or a load (the game
+    ignores it there) is pressed again, at most PRESS_TRIES times. A + in play that opens nothing FAILs."""
+    for n in range(1, PRESS_TRIES + 1):
+        if _menu_up(pair.state(x)):
+            return
+        pair.until_in_play("%s in play before its + (try %d)" % (x, n), games=(x,), max_frames=READY_FRAMES)
+        pair.press(x, ["PLUS"], frames=4)
+        try:
+            pair.until("%s: its pause menu up after its + (try %d)" % (x, n), lambda: _menu_up(pair.state(x)),
+                       max_frames=OPEN_FRAMES)
+            if n > 1:
+                pair.notes.append("%s: the menu came up on try %d" % (x, n))
+            return
+        except TestTimeout:
+            raise
+        except AssertionError:
+            st = pair.state(x)
+            if not (st.get("event") or st.get("loading")):
+                raise AssertionError("%s: + pressed in play, no pause menu after %d frames (%s)" % (
+                    x, OPEN_FRAMES, pair.why_not(x, st)))
+            pair.notes.append("%s: try %d's + went into an event or a load (%s): pressed again" % (
+                x, n, pair.why_not(x, st)))
+    raise AssertionError("%s: no pause menu after %d tries, each + went into an event or a load (%s)" % (
+        x, PRESS_TRIES, pair.why_now(x)))
+
+
+def _pause_snap(x, st):
+    pw = st.get("pause_world") or {}
+    return "%s scene=%s loading=%s event=%s not_ready=%s menu_up=%s world_runs=%s in_force=%s" % (
+        x, st.get("scene"), st.get("loading"), st.get("event"), st.get("not_ready"), pw.get("menu_up"),
+        pw.get("world_runs"), pw.get("in_force"))
 
 
 def _world_runs(st):
     return (st.get("pause_world") or {}).get("world_runs") is True
 
 
-def _menu_open(st):
-    return st.get("not_ready") is not None or _world_runs(st)
+def _menu_up(st):
+    """A game menu in front: the module's pause_world.menu_up (the game's menu screens, coop_hookshot.cpp
+    hos_coop_game_screen), or the world running under it, or a held menu's stale sample (no fresh Link sample) that is
+    not a load or an event (a fake or an older module has no menu_up)."""
+    if (st.get("pause_world") or {}).get("menu_up") is True or _world_runs(st):
+        return True
+    return st.get("not_ready") is not None and not st.get("loading") and not st.get("event")
 
 
 @pytest.mark.budget(330)   # (+30 s: TITLE_HOLD, ~20 s at the title)
