@@ -29,11 +29,9 @@ struct Layout {
   std::uint64_t bound;     // B = [AS + bound]
   std::uint64_t own;       // [AS + own]: u32 count, then the values
   std::uint64_t stride;    // bytes a value
-  bool source = true;      // row 324: the s32 lookup (0x37b82b0) has no source step
 };
 constexpr Layout kF32{as_addr::kVtF32Address, as_addr::kF32Address, 0xd8, 0xe0, 0xc8, 0xd0, 0x88, 0xb8, 0x28, 4};
 constexpr Layout kBool{as_addr::kVtBoolAddress, as_addr::kBoolAddress, 0x108, 0x110, 0xf8, 0x100, 0x90, 0xc0, 0x30, 1};
-constexpr Layout kS32{as_addr::kVtS32Address, as_addr::kS32Address, 0, 0, 0, 0, 0x80, 0xb0, 0x20, 4, false};
 constexpr std::uint64_t kSource = 0xf8;
 constexpr std::uint64_t kLinkedAs = 0xd0;  // 4 linked AS pointers
 constexpr int kMaxLinks = 8;               // the game follows links without a limit; a loop gives nothing here
@@ -43,7 +41,7 @@ std::optional<std::uint64_t> value_address(GameMemory& memory, std::uint64_t as,
                                            const Layout& l) {
   for (int hop = 0; hop <= kMaxLinks; ++hop) {
     if (!vt_is(memory, as, l.vt_slot, l.function)) return std::nullopt;
-    const auto source = l.source ? read_u64(memory, as + kSource) : std::optional<std::uint64_t>(0);
+    const auto source = read_u64(memory, as + kSource);
     if (!source) return std::nullopt;
     if (*source != 0) {
       const auto n = read_u32(memory, *source + l.source_flag_count);
@@ -101,32 +99,25 @@ std::optional<std::uint64_t> value_address(GameMemory& memory, std::uint64_t as,
 }  // namespace
 
 std::optional<std::int32_t> as_var_handle(GameMemory& memory, std::uint64_t as, std::string_view name, bool boolean) {
-  return as_var_handle(memory, as, name, boolean ? AsVarKind::boolean : AsVarKind::f32);
-}
-
-std::optional<std::int32_t> as_var_handle(GameMemory& memory, std::uint64_t as, std::string_view name, AsVarKind kind) {
-  // 0x37b9e80 (floats) / 0x37ba140 (bools) / 0x37b9b70 (s32, row 324).
-  struct Kind {
-    std::uint64_t vt_slot, function, resource_slot, resource_function, count_at;
-  };
-  const Kind k = kind == AsVarKind::boolean ? Kind{as_addr::kVtBoolHandle, as_addr::kBoolHandle,
-                                                   as_addr::kResourceVtBoolTable, as_addr::kBoolHandleTable, 0x20}
-                 : kind == AsVarKind::s32   ? Kind{as_addr::kVtS32Handle, as_addr::kS32Handle,
-                                                 as_addr::kResourceVtS32Table, as_addr::kS32HandleTable, 0x10}
-                                            : Kind{as_addr::kVtF32Handle, as_addr::kF32Handle,
-                                                   as_addr::kResourceVtF32Table, as_addr::kF32HandleTable, 0x18};
-  if (!vt_is(memory, as, k.vt_slot, k.function)) return std::nullopt;
+  // 0x37b9e80 (floats) / 0x37ba140 (bools).
+  if (!vt_is(memory, as, boolean ? as_addr::kVtBoolHandle : as_addr::kVtF32Handle,
+             boolean ? as_addr::kBoolHandle : as_addr::kF32Handle)) {
+    return std::nullopt;
+  }
   const auto resource = read_ptr(memory, as + 0xf0);
   if (!resource) return std::nullopt;
-  if (!vt_is(memory, *resource, k.resource_slot, k.resource_function)) return std::nullopt;
+  if (!vt_is(memory, *resource, boolean ? as_addr::kResourceVtBoolTable : as_addr::kResourceVtF32Table,
+             boolean ? as_addr::kBoolHandleTable : as_addr::kF32HandleTable)) {
+    return std::nullopt;
+  }
   const auto file = read_ptr(memory, *resource + 0x10);
   if (!file) return std::nullopt;
   const auto table = read_ptr(memory, *file + 0x20);
   if (!table) return std::nullopt;
-  const auto n = read_u16(memory, *table + k.count_at);
+  const auto n = read_u16(memory, *table + (boolean ? 0x20 : 0x18));
   if (!n) return std::nullopt;
   if (*n == 0) return -1;
-  const auto first = read_u16(memory, *table + k.count_at + 2);
+  const auto first = read_u16(memory, *table + (boolean ? 0x22 : 0x1a));
   const auto base = read_ptr(memory, *file + 0x8);
   if (!first || !base) return std::nullopt;
   const auto strings_at = read_u32(memory, *base + 0x3c);
@@ -161,15 +152,6 @@ std::optional<bool> as_bool(GameMemory& memory, std::uint64_t as, std::int32_t h
   return (*byte & 1) != 0;  // the getter's callers test bit 0 (0x2e75fc8)
 }
 
-std::optional<std::int32_t> as_s32(GameMemory& memory, std::uint64_t as, std::int32_t handle) {
-  if (handle < 0 || !vt_is(memory, as, as_addr::kVtS32Get, as_addr::kS32Get)) return std::nullopt;
-  const auto at = value_address(memory, as, static_cast<std::uint32_t>(handle), kS32);
-  if (!at) return std::nullopt;
-  const auto v = read_u32(memory, *at);
-  if (!v) return std::nullopt;
-  return static_cast<std::int32_t>(*v);
-}
-
 std::optional<protocol::AsVars> read_as_vars(GameMemory& memory, std::uint64_t as, AsVarsMemo& memo) {
   if (as == 0) return std::nullopt;
   const auto resource = read_ptr(memory, as + 0xf0);
@@ -185,11 +167,6 @@ std::optional<protocol::AsVars> read_as_vars(GameMemory& memory, std::uint64_t a
       const auto h = as_var_handle(memory, as, protocol::kAsVarBools[i].name, true);
       if (!h) return std::nullopt;
       fresh.boolean[i] = *h;
-    }
-    for (std::size_t i = 0; i < protocol::kAsVarIntNames.size(); ++i) {
-      // Row 324: an AS class that overrides the s32 lookup gives none (-1); the floats and bools still go.
-      // -2: the lookup could not be made (an override, a failed read): no s32 values are sent then.
-      fresh.s32[i] = as_var_handle(memory, as, protocol::kAsVarIntNames[i], AsVarKind::s32).value_or(-2);
     }
     fresh.as = as;
     fresh.resource = *resource;
@@ -212,24 +189,6 @@ std::optional<protocol::AsVars> read_as_vars(GameMemory& memory, std::uint64_t a
     if (*v) out.bits |= protocol::kAsVarBools[i].bit;
     any = true;
   }
-  // Row 324: the s32 ones (a missing name sends 0; a failed read sends none, so the receiver keeps its own).
-  std::array<std::int32_t, protocol::kAsVarIntNames.size()> ints{};
-  bool ints_ok = true;
-  for (std::size_t i = 0; i < ints.size(); ++i) {
-    if (memo.s32[i] == -2) {
-      ints_ok = false;
-      break;
-    }
-    if (memo.s32[i] < 0) continue;
-    const auto v = as_s32(memory, as, memo.s32[i]);
-    if (!v) {
-      ints_ok = false;
-      break;
-    }
-    ints[i] = *v;
-    any = true;
-  }
-  if (ints_ok) out.ints = ints;
   if (!any) return std::nullopt;
   return out;
 }
