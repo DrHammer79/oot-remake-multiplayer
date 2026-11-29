@@ -417,7 +417,7 @@ inline constexpr std::uint8_t loading = 1u << 1;
 inline constexpr std::uint8_t in_cutscene = 1u << 2;
 inline constexpr std::uint8_t in_menu = 1u << 3;
 inline constexpr std::uint8_t dead = 1u << 4;
-// Row 341 (0.12.1): the player has the chat box open with text in it. Shown to the others as a typing mark (name
+// Row 341 (0.13.0): the player has the chat box open with text in it. Shown to the others as a typing mark (name
 // tag, party HUD, Players page); never part of `away`. A 0.12.0 game or server keeps and relays the bit unread
 // (every reader masks the bits it names), so it just shows nothing there.
 inline constexpr std::uint8_t typing = 1u << 5;
@@ -505,7 +505,7 @@ struct PlayerRide {
   bool operator==(const PlayerRide&) const = default;
 };
 
-// NAVI_SAMPLE (row 316, 0.12.1): where a player's own fairy (its game's Npc_Navi) is, sent with its samples
+// NAVI_SAMPLE (row 316, 0.13.0): where a player's own fairy (its game's Npc_Navi) is, sent with its samples
 // (channel 3, unreliable) about 30 times a second while she moves, about 7 while she sits still. The others put
 // their copy of that player's fairy at the player's puppet plus `offset` (her place minus her Link's, metres,
 // turned back by her Link's turn: her Link's own frame), turned `rotation` (her turn relative to her Link's).
@@ -522,7 +522,7 @@ struct NaviSample {
   bool operator==(const NaviSample&) const = default;
 };
 
-// PLAYER_INPUT (row 11, 0.12.1; docs/native-player.md): the buttons and sticks the sender's own Link read, game
+// PLAYER_INPUT (row 11, 0.13.0; docs/native-player.md): the buttons and sticks the sender's own Link read, game
 // frame by game frame, for the others' real Player_<Age> of that player (LICHII_COOP_NATIVE_PLAYER). Samples
 // channel (unreliable): each message repeats the frames of the one before, and `sequence` (the sender's game-frame
 // count of the first frame) lets the reader drop the ones it already gave. `frames` is the batch of

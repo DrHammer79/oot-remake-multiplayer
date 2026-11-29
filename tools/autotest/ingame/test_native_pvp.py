@@ -1,4 +1,4 @@
-"""True PvP (owner 2026-11-27, 0.12.1; docs/native-puppets.md section 5, plan N3/N4) as bridge tests. With PvP on and
+"""True PvP (owner 2026-11-27, 0.13.0; docs/native-puppets.md section 5, plan N3/N4) as bridge tests. With PvP on and
 both games native (LICHII_COOP_PVP_NATIVE=1, a pack built --puppet-body --puppet-pvp: packs/native.py with
 NATIVE_PUPPETS=body,pvp), A's own weapons hit B's `_Pvp` copy through the game's own hit path; A's game reads the
 copy's hit record and sends a strike (PVP_STRIKE 540); B's game judges it (path B, coop_pvp_native.h DecidePathB)

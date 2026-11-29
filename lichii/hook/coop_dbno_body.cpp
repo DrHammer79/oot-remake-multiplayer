@@ -438,7 +438,7 @@ bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool
         return false;
     }
     if (ground && our_slot && (want_.adult || lie_)) {
-        // 0.12.1 downed-move: a Link held in a lying pose (an adult's kLyingPose, a child's kChildLyingPose once the
+        // 0.13.0 downed-move: a Link held in a lying pose (an adult's kLyingPose, a child's kChildLyingPose once the
         // game's crawl could not go on) has no crawl to move him: with the game's Walk / Wait skipped too, nothing
         // read the stick and he lay still. The game's own ground move runs (the pad's slow stick); its plays of
         // Wait / Walk / Run on slot 0 are skipped (SkipPlay, patch 0049), so he moves in the held pose. (Before,

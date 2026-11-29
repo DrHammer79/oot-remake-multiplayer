@@ -708,7 +708,7 @@ std::optional<std::size_t> BossPartRoot(std::string_view part, const coop::proto
 // published (a part with none follows its root as before).
 bool OnBrainPath(std::string_view name);
 // LICHII_COOP_ENEMY_BRAIN's text (empty when unset): the brain path is on unless "0" or "off" (defaults-sweep-0121,
-// OWNER 2026-11-29: "everything should be on"); "0" leaves every plain enemy on the old path (opt-in before 0.12.1).
+// OWNER 2026-11-29: "everything should be on"); "0" leaves every plain enemy on the old path (opt-in before 0.13.0).
 bool EnemyBrainSwitch(std::string_view value);
 
 // enemy-anim-b: an actor whose slot 0 is sent and set by its playing frame

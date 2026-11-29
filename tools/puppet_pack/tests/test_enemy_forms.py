@@ -119,7 +119,7 @@ class EnemyFormTest(unittest.TestCase):
         self.assertEqual(enemy_forms.FORMS, (("Enemy_Stalchild", "CoopForm_Stalchild"),))
 
     def test_the_hook_holds_the_form_in_a_kept_brain_verb(self):
-        # 0.12.1 rc2's "back to Link after ~7 s": the hook set a brain verb whose container asks no move (no node).
+        # 0.13.0 rc2's "back to Link after ~7 s": the hook set a brain verb whose container asks no move (no node).
         # The verb the hook holds the form in must be one the pack keeps, and the fight's (its AI asks moves).
         import re
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))

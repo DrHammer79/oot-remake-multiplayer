@@ -92,7 +92,7 @@ alike (nothing needs Host or Join).
   and the brain verb wrap refuses the form's own brain changing it (its brain would go to Wait or ReturnToHome, which
   have no container); the action verb wrap learns the node from the fight AI's first ask (as a boss copy's own last
   ask) and answers every one of its own asks as taken, never run (falls, landings, hit reactions and death still
-  run). Before 0.12.1 rc3 the event container was the one set: its only AI
+  run). Before 0.13.0 rc3 the event container was the one set: its only AI
   (`EnemyCommon.Brain.EventAIAndHidden.module.ainb`) asks no move, so no node came and every form went back to Link
   after 4 s + 3 s. The pad's moves (stick: Walk/Run toward 2 m ahead on the
   camera's ground, the stick's sides from the drawn frame's camera as the bridge's `move`; B or Y: BasicAttack;

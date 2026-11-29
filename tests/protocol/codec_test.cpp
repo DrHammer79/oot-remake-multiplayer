@@ -1484,7 +1484,7 @@ TEST_CASE("row 349: the look component carries the owner's hit flash and damage 
   CHECK(b.size() == none.size() + 4 + 1 + 4 * 4);
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<ObjectSample>(back) == s);
-  // A stun-only look is the row-344 bytes (mask 0x03, two floats): older 0.12.1 builds read it the same.
+  // A stun-only look is the row-344 bytes (mask 0x03, two floats): older 0.13.0 builds read it the same.
   s.state.look = ObjectLook{0.5f, 0.5f, {}, 0.0f, 0.0f};
   b = must_encode(s);
   CHECK(b.size() == none.size() + 4 + 1 + 2 * 4);

@@ -2556,7 +2556,7 @@ TEST_CASE("pause tab: Settings: Shared floor switches, on unless turned off, kep
 
 TEST_CASE("pause tab: Settings: World runs in menus, on unless turned off, kept in coop-options.ini") {
     CHECK(CoopTitleMenu::Options::Read("", "").pause_world);   // (no line: on, owner 2026-11-29)
-    CHECK(CoopTitleMenu::Options::Read("", "pause_world = on\n").pause_world);   // (a 0.12.1 rc's line: still on)
+    CHECK(CoopTitleMenu::Options::Read("", "pause_world = on\n").pause_world);   // (a 0.13.0 rc's line: still on)
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     CHECK(m.options().pause_world);
@@ -2599,7 +2599,7 @@ TEST_CASE("pause tab: Settings: World runs in menus, on unless turned off, kept 
 
 TEST_CASE("pause tab: Settings: Wait for the party, on unless turned off, kept in coop-options.ini") {
     CHECK(CoopTitleMenu::Options::Read("", "").party_wait);   // (no line: on, owner 2026-11-29)
-    CHECK(CoopTitleMenu::Options::Read("", "party_wait = on\n").party_wait);   // (a 0.12.1 rc's line: still on)
+    CHECK(CoopTitleMenu::Options::Read("", "party_wait = on\n").party_wait);   // (a 0.13.0 rc's line: still on)
     CHECK_FALSE(CoopTitleMenu::Options::Read("", "party_wait = off\n").party_wait);
     CoopTitleMenu::Options o;
     CHECK(o.party_wait);

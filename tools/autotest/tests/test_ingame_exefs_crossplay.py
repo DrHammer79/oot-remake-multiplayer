@@ -15,8 +15,8 @@ from pair import SetupFail   # noqa: E402
 # lines as the real programs write them (server/session.cpp:553, switch/proto/main.cpp:288/190/232,
 # switch/net/coop_join.cpp:245/253/261)
 SERVER = ["listening on port 27520",
-          "player 1 joined: A (client: hookshot 0.12.1)",
-          "player 2 joined: B (client: hookshot 0.12.1)",
+          "player 1 joined: A (client: hookshot 0.13.0)",
+          "player 2 joined: B (client: hookshot 0.13.0)",
           "player 3 joined: emulator (client: exefs-proto subsdk1 (Fritchii))"]
 MODULE = ["[ 1.0] Debug.Emulated <Info> coop-proto: hello from subsdk1 (ExeFS prototype)",
           "[ 1.1] Debug.Emulated <Info> coop-proto: hook 0: frame hook in at main+0x1234",

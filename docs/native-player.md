@@ -1,6 +1,6 @@
 # The other player's Link as a real second Player
 
-Status: ON by default since 0.12.1 (owner 11-29: every working feature ships on; `LICHII_COOP_NATIVE_PLAYER=0`
+Status: ON by default since 0.13.0 (owner 11-29: every working feature ships on; `LICHII_COOP_NATIVE_PLAYER=0`
 in coop-options.ini turns it off). Movement only (no button reaches a copy; sword, items and shots are shown by
 the puppet it hands over to: native-look-0121). Where it runs: Hookshot
 (patch 0017's input wraps), for players with Link's own look only; the puppet from the puppet pack

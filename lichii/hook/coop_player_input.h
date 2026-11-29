@@ -38,7 +38,7 @@ inline bool WrapsIn(std::uint64_t mask) {
     return ((mask >> kWrapButtons) & 1) != 0 && ((mask >> kWrapSticks) & 1) != 0 && ((mask >> kWrapInputOff) & 1) != 0;
 }
 
-// Whether the game has the wraps, as far as is known (rc3 smoke, 0.12.1: the module decided at its start, before
+// Whether the game has the wraps, as far as is known (rc3 smoke, 0.13.0: the module decided at its start, before
 // Hookshot's world hello had given the mask, so every game read as "no wraps"). Not known until the hello's mask
 // is set; Set returns true when the verdict changed (the caller logs it, once per change). Any thread.
 class WrapsVerdict {

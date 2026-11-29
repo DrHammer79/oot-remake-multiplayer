@@ -2898,7 +2898,7 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(a["pack_bytes"], b["pack_bytes"], a["actor"])
 
     def test_build_liftable_without_carry_by_default(self):
-        # lift-create-0121: 0.12.1 rc1's young copies were never made (state 4) with the carried pose on. By default
+        # lift-create-0121: 0.13.0 rc1's young copies were never made (state 4) with the carried pose on. By default
         # (no --puppet-carry) a young copy is liftable (Ruto's LiftableRef, its Lift prompt) but keeps Link's own AS
         # root and AnimationParam: no carry AS file, no retargeted Ruto animations, in no pack.
         zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
@@ -2978,7 +2978,7 @@ class FullBuildTest(unittest.TestCase):
         # puppet-carry-0121 (row 7): with --puppet-carry every lifting young copy (and its _Pvp copy) gets a carry
         # twin `<copy>_Carry` (before `_Pvp`, as the hook's CarryActor) with the carried pose: the carry AS root, the
         # AnimationParam retargeting Ruto's clips, and Ruto's skeleton file beside them. The copies themselves are
-        # byte for byte the packs made without --puppet-carry (0.12.1 rc2's, whose Links were seen). Without Ruto's
+        # byte for byte the packs made without --puppet-carry (0.13.0 rc2's, whose Links were seen). Without Ruto's
         # model in the romfs: no skeleton, no carry twins (a note), the copies as before.
         zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
         z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
@@ -3004,7 +3004,7 @@ class FullBuildTest(unittest.TestCase):
         carry = [a for a in m["actors"] if "carry_of" in a]
         self.assertTrue(carry)
         self.assertTrue(any(f"{len(carry)} carry twins" in s for s in said), said)
-        # The copies (and the no-lift twins) are 0.12.1 rc2's, byte for byte; only the carry twins are added.
+        # The copies (and the no-lift twins) are 0.13.0 rc2's, byte for byte; only the carry twins are added.
         self.assertEqual([a["actor"] for a in m["actors"] if "carry_of" not in a], [a["actor"] for a in off["actors"]])
         for a in off["actors"]:
             self.assertEqual(build.read(os.path.join(out, "romfs", a["pack"])),

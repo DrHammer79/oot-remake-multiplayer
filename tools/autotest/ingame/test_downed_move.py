@@ -1,4 +1,4 @@
-"""0.12.1 owner issue (docs/known-issues.md "To be fixed in 0.12.1"): a downed player plays the crawl animation but
+"""0.13.0 owner issue (docs/known-issues.md "To be fixed in 0.13.0"): a downed player plays the crawl animation but
 cannot move, and the view does not go first person. The fix under test: downed-move-0121 89133f1ee (patch 0046 wrap 31
 = the crawl's room-to-stand check, hookshot/src/coop_hookshot.cpp WrapCall HOS_COOP_WRAP_CRAWL_ROOM ->
 lichii/hook/coop_dbno_body.cpp Crawl::NoRoom; Crawl::Skip lets the game's Walk / Wait through for a Link held lying),
@@ -156,7 +156,7 @@ def probe(pair, name, fwd_m, frames):
 
 @pytest.mark.budget(420)
 @pytest.mark.look
-@pytest.mark.row("0.12.1 a downed child moves under the stick, crawl camera, turning probe, revived by A")
+@pytest.mark.row("0.13.0 a downed child moves under the stick, crawl camera, turning probe, revived by A")
 def test_downed_child_moves(pair):
     with dc.restored(pair, {}):
         with pair.setup():
@@ -218,7 +218,7 @@ def test_downed_child_moves(pair):
 
 @pytest.mark.budget(420)
 @pytest.mark.look
-@pytest.mark.row("0.12.1 a downed adult moves lying under the stick, revived by A")
+@pytest.mark.row("0.13.0 a downed adult moves lying under the stick, revived by A")
 def test_downed_adult_moves(pair):
     with dc.restored(pair, {}):
         with pair.setup():

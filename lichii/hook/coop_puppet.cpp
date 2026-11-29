@@ -3882,7 +3882,7 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
     return named(plain);
 }
 
-// Row 317 safety net (lift-create-0121-2). 0.12.1 rc1: every create of a young copy with the lift pieces was
+// Row 317 safety net (lift-create-0121-2). 0.13.0 rc1: every create of a young copy with the lift pieces was
 // dropped by the game (state 4, reports/puppets-missing-0121.md), so the other player's Link never showed. Should a
 // pack's lifting copy still be dropped, its no-lift twin (built beside it with liftable=None) is used after
 // kLiftDropsFallback drops in a row, before the actor was ever taken: other players' Links never go missing for it.
@@ -3905,7 +3905,7 @@ void Director::LiftDropped(const std::string& actor, const std::string& who) {
     }
 }
 
-// Row 7 (puppet-carry-0121). 0.12.1 rc1 put Ruto's carried pose on every young copy and the game dropped each one's
+// Row 7 (puppet-carry-0121). 0.13.0 rc1 put Ruto's carried pose on every young copy and the game dropped each one's
 // create: its retargeted clips had no skeleton (now in the pack, asb_carry.RUTO_SKELETON). The pose is on twins of
 // their own now, and should the game still not make one (before any was made), every player is shown on the plain
 // copy for the rest of the session: nobody goes missing for it, and a carried Link plays Link's own Eaten.
