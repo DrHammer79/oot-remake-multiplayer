@@ -405,6 +405,26 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, co
         seen_.insert({line.text, step});
         if (!primed_) continue;  // there before co-op's UI was
         if (take && !take(line)) continue;   // (another feed's: seen here too, so never queued twice)
+        Queue(line, came);
+    }
+    primed_ = true;
+    // Forget what can no longer come back (the hook keeps a few lines only).
+    const std::uint64_t keep_from = now_ms > 10 * kStaleMs ? (now_ms - 10 * kStaleMs) / kSameMs : 0;
+    for (auto it = seen_.begin(); it != seen_.end();) {
+        it = it->second < keep_from ? seen_.erase(it) : std::next(it);
+    }
+}
+
+void ChatFeed::Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
+    // (the replay is what H shows; lines still waiting that it does not bring back are not counted as new: a
+    // "N new messages (H)" after H would name lines H never shows, B #185)
+    waiting_.clear();
+    busy_until_ = 0;
+    for (const auto& line : lines) Queue(line, now_ms);
+}
+
+void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
+    {
         std::string speaker, text;
         if (line.notice) {
             text = Clean(line.text, kTextBytes);
@@ -432,12 +452,6 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, co
             waiting_.pop_front();
             while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
         }
-    }
-    primed_ = true;
-    // Forget what can no longer come back (the hook keeps a few lines only).
-    const std::uint64_t keep_from = now_ms > 10 * kStaleMs ? (now_ms - 10 * kStaleMs) / kSameMs : 0;
-    for (auto it = seen_.begin(); it != seen_.end();) {
-        it = it->second < keep_from ? seen_.erase(it) : std::next(it);
     }
 }
 

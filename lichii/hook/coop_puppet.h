@@ -557,6 +557,13 @@ public:
         return {lift_failed_.begin(), lift_failed_.end()};
     }
     static constexpr int kLiftDropsFallback = 3;
+    // Row 7 (puppet-carry-0121): the pack's carry twins (PlannerSettings::carry_actors, PackCarryActors), the young
+    // copies with Ruto's carried pose. While no carry twin was ever made, the first state-4 drop of one, its
+    // kCarryTimeouts-th create timeout or kRefusedFast-th refusal turns the pose off for the session (CarryOff): the
+    // Planner shows the plain copies again (a carried Link plays Link's own Eaten, as 0.12.1 rc2). One log line.
+    void SetCarryActors(std::vector<std::string> actors) { carry_actors_ = std::move(actors); }
+    bool CarryOff() const { return carry_off_.load(); }
+    static constexpr int kCarryTimeouts = 2;
     static_assert(coop::protocol::kMaxPlayers < 32, "LiveMask has one bit per player number");
     std::uint64_t Frames() const { return frames_; }
     void Note(const std::string& text) const { Say(text); }  // any thread
@@ -870,6 +877,11 @@ private:
     std::map<std::string, int> lift_drops_;        // by actor name: state-4 drops before it was ever taken
     std::set<std::string> lift_taken_;             // actors taken once: their drops are a load's, never the pack's
     void LiftDropped(const std::string& actor, const std::string& who);
+    std::vector<std::string> carry_actors_;        // SetCarryActors (sorted)
+    std::atomic<bool> carry_off_{false};
+    bool carry_made_ = false;                      // a carry twin was taken once: the game makes them
+    std::map<std::string, int> carry_timeouts_;    // by actor name: create timeouts before one was made
+    void CarryFails(const std::string& actor, const std::string& who, const std::string& why);
 
     mutable std::mutex input_mutex_;
     Input next_input_;  // guarded
@@ -1018,6 +1030,8 @@ struct PlannerSettings {
     std::vector<std::string> body_actors;
     // The pack's no-lift twins (PackNoLiftActors, sorted): Director::SetNoLiftActors.
     std::vector<std::string> no_lift_actors;
+    // The pack's carry twins (PackCarryActors, sorted): the Planner's carried pose, Director::SetCarryActors.
+    std::vector<std::string> carry_actors;
 };
 
 // Character Select (github.com/snaildev99/OoT-Character-Select): a player there
@@ -1081,6 +1095,13 @@ std::string NoLiftActor(std::string_view actor);
 bool IsNoLiftActor(std::string_view actor);
 // The no-lift twins a manifest names (build.py "actors" entries), sorted.
 std::vector<std::string> PackNoLiftActors(std::string_view manifest);
+// Row 7: a lifting young copy's carry twin (build.py carry_name, Ruto's carried pose): "_Carry" before a trailing
+// "_Pvp", else at the end: CoopPuppet_Child_Red -> CoopPuppet_Child_Red_Carry, CoopPuppet_Child_Pvp ->
+// CoopPuppet_Child_Carry_Pvp. A twin's name as it is.
+std::string CarryActor(std::string_view actor);
+bool IsCarryActor(std::string_view actor);
+// The carry twins a manifest names (build.py "actors" entries), sorted.
+std::vector<std::string> PackCarryActors(std::string_view manifest);
 
 // A copy of an item: "Weapon_Shield_Hylian", 2 -> "..._Look2".
 std::string LookItemName(std::string_view item, std::size_t copy);
@@ -1142,12 +1163,15 @@ public:
     void SetFailedTunics(std::vector<std::string> names) { failed_tunics_ = std::move(names); }
     // Lifting actors whose creates the game drops (Director::FailedLifts): their no-lift twin (NoLiftActor).
     void SetFailedLifts(std::vector<std::string> names) { failed_lifts_ = std::move(names); }
+    // Row 7: the carry twins do not work here (Director::CarryOff): the plain copies.
+    void SetCarryOff(bool off) { carry_off_ = off; }
     const PlannerSettings& settings() const { return settings_; }
 
 private:
     PlannerSettings settings_;
     std::vector<std::string> failed_tunics_;
     std::vector<std::string> failed_lifts_;
+    bool carry_off_ = false;
     std::string scene_;
     std::uint64_t scene_since_ms_ = 0;
     std::optional<Vec3> debug_spot_;

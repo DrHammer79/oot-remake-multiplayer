@@ -932,9 +932,12 @@ SessionView ViewNow(View view) {
     v.players = seen.connected ? static_cast<int>(seen.players.size()) : 0;
     v.s.listed = v.players;
     v.s.page = g_players_page.load();
-    if (view == View::kPlayers && v.s.in_one) {   // (the session's chat to look back at, row 282: as the banner words it)
+    if ((view == View::kPlayers || view == View::kChat) && v.s.in_one) {   // (the session's chat to look back at, row 282;
+                                                                          // the Chat view's too, row 340)
         v.s.chat_page = g_chat_page.load();
-        for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) v.chat.push_back(l.notice ? CoopI18n::Tr(l.text) : l.text);
+        for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) {   // ("12:03 Saria: hi", chat-box-340)
+            v.chat.push_back(CoopChatHistory::Stamped(l.age_ms, l.notice ? CoopI18n::Tr(l.text) : l.text));
+        }
     }
     if (seen.connected) {
         for (const CoopLobby::PlayerSeen& p : seen.players) {
@@ -2244,11 +2247,12 @@ bool g_guide_logged = false;
 std::uint64_t g_coop_guide = 0, g_coop_guide_layout = 0;
 int g_coop_guide_on = -1;
 bool g_coop_guide_texts = false;
+int g_coop_guide_frames = 0;   // strip updates it has been shown (CoopGuideFits judges it at kGuideCheckFrames)
 constexpr const char* kCoopGuide = "Pa_CoopGuide_00";
 
 void CoopGuideLookUp(void* ctx, std::uint64_t layout) {
     g_coop_guide = FindOwnPane(ctx, layout, kCoopGuide);
-    g_coop_guide_layout = layout, g_coop_guide_on = -1, g_coop_guide_texts = false;
+    g_coop_guide_layout = layout, g_coop_guide_on = -1, g_coop_guide_texts = false, g_coop_guide_frames = 0;
     if (g_coop_guide == 0) {
         LOG_INFO(Core, "coop: pause tab: no footer A key in this strip (an older pack): the game's guide alone");
         return;
@@ -2259,8 +2263,43 @@ void CoopGuideLookUp(void* ctx, std::uint64_t layout) {
 
 // Shown while one of our tabs is lit (CoopPauseTab::MinusGuideKeyShown); only a change is written. Its letter and
 // words are set before it first shows; when either is not set it stays hidden for this strip (said once).
+// Whether the game laid our shown key clear of its own shown keys ("Back"; CoopPauseTab::FooterKeysClash): each
+// shown Pa_Guide_00..04's global matrix against ours and our size. False, with the reason logged, on a clash or a read
+// that failed.
+bool CoopGuideFits() {
+    float m[12] = {};
+    const float w = Read<float>(g_coop_guide + 0x58), h = Read<float>(g_coop_guide + 0x5c);
+    if (!CoopRuntime::Read(g_coop_guide + 0x28, m, sizeof m)) {
+        LOG_INFO(Core, "coop: pause tab: footer A key: its place not readable: hidden, the game's guide alone");
+        return false;
+    }
+    for (int i = 0; i < kGuideParts; ++i) {
+        const std::uint64_t part = g_guide[static_cast<std::size_t>(i)].part;
+        if (part == 0 || part == g_coop_guide || (Read<std::uint32_t>(part + 0xa8) & 1u) == 0) continue;
+        float g[12] = {};
+        const bool read = CoopRuntime::Read(part + 0x28, g, sizeof g);
+        if (read && !FooterKeysClash(m, w, h, g)) continue;
+        LOG_INFO(Core, "coop: pause tab: footer A key at ({:.0f}, {:.0f}) {:.0f} x {:.0f} on the game's guide {} at "
+                       "({:.0f}, {:.0f}){}: hidden, the game's guide alone",
+                 m[9], m[10], w, h, i, read ? g[9] : 0.0f, read ? g[10] : 0.0f, read ? "" : " (not readable)");
+        return false;
+    }
+    LOG_INFO(Core, "coop: pause tab: footer A key at ({:.0f}, {:.0f}) {:.0f} x {:.0f}: clear of the game's keys", m[9],
+             m[10], w, h);
+    return true;
+}
+
 void CoopGuideShow(void* ctx, bool want) {
-    if (g_coop_guide == 0 || g_coop_guide_on == (want ? 1 : 0)) return;
+    if (g_coop_guide == 0) return;
+    if (want && g_coop_guide_on == 1) {
+        // (a few updates shown: where the game laid it, once per strip; on "Back" it goes for this strip)
+        if (g_coop_guide_frames < kGuideCheckFrames && ++g_coop_guide_frames == kGuideCheckFrames && !CoopGuideFits()) {
+            SetVisible(ctx, g_coop_guide, false);
+            g_coop_guide = 0;
+        }
+        return;
+    }
+    if (g_coop_guide_on == (want ? 1 : 0)) return;
     if (want && !g_coop_guide_texts) {
         const std::string part = kCoopGuide;
         const auto icon = SetTextCount(ctx, g_coop_guide_layout, part + "/T_Icon_00", "LayoutMsg/MenuOverlay_00",
@@ -2560,23 +2599,36 @@ std::array<MinusList, kLinePanes> g_minus_lists{};
 // the heading has pages the picture shows with only those two keys, their labels hidden, each key's icon the game's own
 // GuideKeyIcon message (Longshot points those letters at the player's own controls), one left and one right of the
 // heading row, as the strip's L and R stand either side of its tabs. Looked up with the page (LookMinusPage).
+// Row 339b: the same picture's card (its paper window P_BG_00, drawn through its capture C_Base_00 into P_Base_00: the
+// System page's own dark burnt-paper card behind its controller picture) is the list's panel (ListCardShown): the
+// picture then shows with the card alone, or with the card and the keys.
 struct MinusKeys {
     std::uint64_t picture = 0;              // Pa_SystemController_00's pane (0: not found, the heading alone)
     std::array<std::uint64_t, 2> keys{};    // its Pa_BtnZL_00, Pa_BtnZR_00
+    std::array<std::uint64_t, 2> card{};    // its C_Base_00, P_Base_00 (0: not found, no card)
     std::vector<std::uint64_t> hide;        // the picture's other panes, and the two keys' labels
-    int vis = -1;                           // shown (1) or not (0) as last set; -1 not set
+    int vis = -1;                           // what shows as last set (bit 0 the keys, bit 1 the card); -1 not set
     float alpha = -1.0f;
     bool icons_said = false;
 };
 MinusKeys g_minus_keys;
-// The picture's panes other than the ZL and ZR keys (PaSystemController_00: N_All_00's and N_Basic_00's children).
-constexpr const char* kKeysOthers[] = {"N_CapGuide_00", "N_CapGuideSh_00", "C_Base_00", "P_Base_00", "P_ReCapGuide_00",
-                                       "P_Guide_00", "N_L_00", "N_R_00", "N_Minus_00", "N_Plus_00", "N_LStick_00",
-                                       "N_ABXY_00", "N_CrossKey_00", "N_RStick_00"};
-// Each key's part in its own N_ZL_00 / N_ZR_00 (the game's at (-+268, 0)): the picture at (540, -146) on the page,
-// N_Basic_00 at (0, 230) in it, N_ZL_00 / N_ZR_00 at (-+580, 210), each key's icon 213.28 inward of its part and 8 up;
-// so the ZL icon's centre stands at (-490, 420) and ZR's at (1570, 420): level with the heading row (pause_menu.py: the
-// rows at x 540, 1880 wide, the heading at y 420), 90 outside its ends. ZL's x is -kKeyX, ZR's kKeyX.
+// The picture's panes other than the ZL and ZR keys and the card (PaSystemController_00: N_All_00's and N_Basic_00's
+// children).
+constexpr const char* kKeysOthers[] = {"N_CapGuide_00", "N_CapGuideSh_00", "P_ReCapGuide_00", "P_Guide_00", "N_L_00",
+                                       "N_R_00", "N_Minus_00", "N_Plus_00", "N_LStick_00", "N_ABXY_00", "N_CrossKey_00",
+                                       "N_RStick_00"};
+constexpr const char* kCardPanes[] = {"C_Base_00", "P_Base_00"};
+// The card where the list is: in the game's place (the picture at (540, -146) on the page, PaSystemMenu_00; P_Base_00 at
+// (0, 60) in it, 2560 x 1360) it spans y -766..594, but the list's eight rows (pause_menu.py: ROW_TOP 420, ROW_STEP
+// -172, 126 high) span 483..-847, centre -182. So the picture goes kCardDrop lower (its y kPictureY - kCardDrop): the
+// card centred on the rows, -862..498 (15 to spare each end; x -740..1820 around the rows' -420..1500, clear of the
+// buttons' column at -1690..-970 and of the title's shown name and underline, whose bottom is near 570).
+constexpr float kPictureY = -146.0f, kCardDrop = 96.0f;
+// Each key's part in its own N_ZL_00 / N_ZR_00 (the game's at (-+268, 0)): the picture at (540, -146 - kCardDrop) on
+// the page, N_Basic_00 at (0, 230) in it, N_ZL_00 / N_ZR_00 at (-+580, 210), each key's icon 213.28 inward of its part
+// and 8 up; so with the key at y kKeyY + kCardDrop the ZL icon's centre stands at (-490, 420) and ZR's at (1570, 420):
+// level with the heading row (pause_menu.py: the rows at x 540, 1880 wide, the heading at y 420), 90 outside its ends.
+// ZL's x is -kKeyX, ZR's kKeyX.
 constexpr float kKeyX = 663.0f, kKeyY = 118.0f;
 // The keys' icons: the game's own messages (StaticMsg/GuideKeyIcon's ZL and ZR), or the System page's own texts for
 // them (LayoutMsg/PlusMenu_00) when that file is not loaded.
@@ -2614,7 +2666,12 @@ constexpr const char* kMinusHelpPath = "Pa_CoopMinus_00/Pa_CoopHelp_00/T_Caption
 // page, an older pack) or its words not set, the note stays the list's line as before.
 constexpr int kMinusNoteSlot = kMinusSlots + 1;
 constexpr const char* kMinusNotePath = "Pa_Message_00/T_Message_00";
-std::array<LiveSlot, kMinusSlots + 2> g_minus_live{};
+// Row 339b: the page's title (CoopPauseTab::PageTitle) in the game's item-name heading top-left of the page (pause_menu.py's
+// Pa_CoopTitle_00, a part of PaActorInfo_00: its name PaActorName_00's T_Name_00 over its underline), its words through
+// Coop_Minus_23. An older pack (no title): none, as 0.12.0.
+constexpr int kMinusTitleSlot = kMinusSlots + 2;
+constexpr const char* kMinusTitlePath = "Pa_CoopMinus_00/Pa_CoopTitle_00/Pa_Name_00/T_Name_00";
+std::array<LiveSlot, kMinusSlots + 3> g_minus_live{};
 std::uint64_t g_minus_help = 0;     // Pa_CoopHelp_00's pane (LookMinusPage; 0: an older pack). g_mutex
 std::string g_minus_help_text;      // the help shown ("" none: hidden), MinusWords. g_mutex
 int g_minus_help_vis = -1;          // shown (1) or not (0) as last set; -1 not set
@@ -2622,6 +2679,15 @@ std::uint64_t g_minus_note = 0;     // Pa_Message_00's pane (LookMinusPage, co-o
 float g_minus_note_x = 0.0f;        // its own x as the pack placed it (the page's slide added, as the rows')
 std::string g_minus_note_text;      // the note shown in it ("" none: hidden), MinusWords. g_mutex
 int g_minus_note_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+// Row 339b: the list heading's ornament (pause_menu.py's Pa_CoopDeco_00, the game's list separator under the heading
+// row), stored hidden in the pack; shown while CoopPauseTab::HeadingDecoShown (MinusWords). 0: an older pack, none.
+std::uint64_t g_minus_deco = 0;     // its pane in our page's part (LookMinusPage). g_mutex
+bool g_minus_deco_want = false;     // MinusWords' last say. g_mutex
+bool g_minus_card_want = false;     // row 339b: the list's card (MinusKeys) as MinusWords last said. g_mutex
+int g_minus_deco_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+std::uint64_t g_minus_title = 0;    // Pa_CoopTitle_00's pane in our page's part (LookMinusPage; 0: an older pack). g_mutex
+std::string g_minus_title_text;     // its words shown ("" none: hidden), MinusWords. g_mutex
+int g_minus_title_vis = -1;         // shown (1) or not (0) as last set; -1 not set
 std::atomic<bool> g_map_hide{false};                    // the Map page under ours to be hidden
 std::atomic<bool> g_minus_on{false};                    // our page shown, its slide out back to the Map included
 std::uint64_t g_map_layout = 0, g_map_screen = 0;   // the Map screen its panes were looked up in
@@ -2668,9 +2734,19 @@ void LookMinusKeys(void* ctx, std::uint64_t part) {
         return;
     }
     for (const std::uint64_t q : k.hide) SetVisible(ctx, q, false);
+    for (std::size_t i = 0; i < 2; ++i) k.card[i] = PaneIn(ctx, inner, kCardPanes[i]);
+    if (k.card[0] == 0 || k.card[1] == 0) {   // (no card: the keys alone, in the game's place)
+        for (const std::uint64_t q : k.card) {
+            if (q != 0) k.hide.push_back(q), SetVisible(ctx, q, false);
+        }
+        k.card = {};
+        LOG_INFO(Core, "coop: pause tab: the - menu's page: no card in its controller picture: the list on the backdrop");
+    }
+    const float drop = k.card[0] != 0 ? kCardDrop : 0.0f;   // (the card centred on the rows: kCardDrop)
+    PlacePaneY(ctx, picture, kPictureY - drop);
     for (std::size_t i = 0; i < 2; ++i) {
         PlacePane(ctx, k.keys[i], i == 0 ? -kKeyX : kKeyX);
-        PlacePaneY(ctx, k.keys[i], kKeyY);
+        PlacePaneY(ctx, k.keys[i], kKeyY + drop);
     }
     k.picture = picture;
     std::erase(g_minus_hide, picture);   // (shown with the keys alone: ApplyMinusKeys)
@@ -2679,13 +2755,21 @@ void LookMinusKeys(void* ctx, std::uint64_t part) {
 }
 
 // The keys shown while `paged` (the list's heading has pages, the page shown), at the heading's alpha; their icons set
-// each time they show (a new opening's panes). g_mutex.
-void ApplyMinusKeys(void* ctx, bool paged, float alpha) {
+// each time they show (a new opening's panes). The card shown while `card` (ListCardShown), at full alpha. g_mutex.
+void ApplyMinusKeys(void* ctx, bool paged, bool card, float alpha) {
     MinusKeys& k = g_minus_keys;
     if (k.picture == 0) return;
-    if (k.vis != (paged ? 1 : 0)) {
-        if (paged) {
+    card = card && k.card[0] != 0;
+    const int vis = (paged ? 1 : 0) | (card ? 2 : 0);
+    if (k.vis != vis) {
+        if (paged || card) {
             for (const std::uint64_t q : k.hide) SetVisible(ctx, q, false);   // (the part's own animations may show them)
+        }
+        for (const std::uint64_t q : k.keys) SetVisible(ctx, q, paged);
+        for (const std::uint64_t q : k.card) {
+            if (q != 0) SetVisible(ctx, q, card);
+        }
+        if (paged && (k.vis < 0 || (k.vis & 1) == 0)) {   // (their icons each time they show)
             std::string why;
             for (std::size_t i = 0; i < 2; ++i) {
                 if (GameMessageIn(ctx, g_minus_layout, kKeyIconPaths[i], "StaticMsg/GuideKeyIcon", kKeyIconLabels[i]) ||
@@ -2700,10 +2784,14 @@ void ApplyMinusKeys(void* ctx, bool paged, float alpha) {
                          why.empty() ? std::string("set") : why);
             }
         }
-        SetVisible(ctx, k.picture, paged);
-        k.vis = paged ? 1 : 0, k.alpha = -1.0f;
+        SetVisible(ctx, k.picture, paged || card);
+        if (paged || card) CallAlpha(ctx, k.picture, 1.0f);   // (the card at full alpha; the keys at the heading's)
+        k.vis = vis, k.alpha = -1.0f;
     }
-    if (paged && k.alpha != alpha) CallAlpha(ctx, k.picture, alpha), k.alpha = alpha;
+    if (paged && k.alpha != alpha) {
+        for (const std::uint64_t q : k.keys) CallAlpha(ctx, q, alpha);
+        k.alpha = alpha;
+    }
 }
 
 void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
@@ -2763,6 +2851,21 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     if (found == kRows) g_minus_page = page, g_minus_part = part, g_minus_page_x = Read<float>(page + 0x6c);
     g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = -1;
     if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis = 0;   // (shown with a help: ApplyMinusPage)
+    // (row 339b: the heading's ornament, a part of the game's list separator; hidden until a heading shows)
+    g_minus_deco = PaneIn(ctx, part, "Pa_CoopDeco_00"), g_minus_deco_want = false, g_minus_deco_vis = -1;
+    g_minus_card_want = false;
+    if (!IsPart(g_minus_deco)) g_minus_deco = 0;
+    if (g_minus_deco != 0) SetVisible(ctx, g_minus_deco, false), g_minus_deco_vis = 0;
+    // (row 339b: the page's title, the game's item-name heading; its caption under the name is not ours: hidden for
+    // good, so the heading's alignment stacks the name and its underline alone. Hidden until its words are set)
+    g_minus_title = PaneIn(ctx, part, "Pa_CoopTitle_00"), g_minus_title_text.clear(), g_minus_title_vis = -1;
+    if (!IsPart(g_minus_title)) g_minus_title = 0;
+    if (g_minus_title != 0) {
+        if (const std::uint64_t cap = PaneIn(ctx, PartLayout(part, "Pa_CoopTitle_00"), "Pa_Caption_00"); cap != 0) {
+            SetVisible(ctx, cap, false);
+        }
+        SetVisible(ctx, g_minus_title, false), g_minus_title_vis = 0;
+    }
     // (row 339b: the empty-page message box, only in co-op's own screen's layout: the strip's is the game's own)
     g_minus_note = g_minus_native ? FindOwnPane(ctx, layout, "Pa_Message_00") : 0;
     if (!IsPart(g_minus_note)) g_minus_note = 0;
@@ -2775,10 +2878,12 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     for (const FocusFrame& q : g_minus_row_frames) frames += q.select != 0 ? 1 : 0, anims += q.anim != 0 ? 1 : 0;
     for (const FocusFrame& q : g_minus_line_frames) line_frames += q.select != 0 ? 1 : 0, line_anims += q.anim != 0 ? 1 : 0;
     LOG_INFO(Core, "coop: pause tab: the - menu's page (Pa_CoopMinus_00): {} of {} buttons, {} focus frames (W_Select_00, "
-                   "{} Select animations), {} list rows ({} frames, {} Select animations), {}, {}{}",
+                   "{} Select animations), {} list rows ({} frames, {} Select animations), {}, {}, {}{}{}",
              found, kRows, frames, anims, lists, line_frames, line_anims,
              g_minus_help != 0 ? "the help's caption" : "no help caption (an older pack)",
              g_minus_note != 0 ? "the empty list's message box" : "no message box (an empty list's note on its line)",
+             g_minus_deco != 0 ? "the heading's ornament" : "no heading ornament (an older pack)",
+             g_minus_title != 0 ? ", the page's title" : ", no page title (an older pack)",
              found == kRows ? "" : " (not used)");
 }
 
@@ -2841,11 +2946,15 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     if (tab != g_minus_page_tab) {   // (another tab: its rows read again before they show)
         g_minus_page_tab = tab, g_minus_rows_ms = 0, g_minus_shown_rows = ~0u, g_minus_cursor_set = false;
         g_minus_pickable = 0, g_minus_words_picked = -1, g_minus_raw = false;   // (the last tab's pick not this one's cursor)
-        g_minus_texts = {}, g_minus_help_text.clear(), g_minus_note_text.clear();
+        g_minus_texts = {}, g_minus_help_text.clear(), g_minus_note_text.clear(), g_minus_title_text.clear();
     }
     if (const int note = g_minus_note_text.empty() ? 0 : 1; g_minus_note != 0 && note != g_minus_note_vis) {
         if (note != 0) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
         SetVisible(ctx, g_minus_note, note != 0), g_minus_note_vis = note;
+    }
+    // (row 339b: the page's title, shown once MinusWords set its words)
+    if (const int title = g_minus_title_text.empty() ? 0 : 1; g_minus_title != 0 && title != g_minus_title_vis) {
+        SetVisible(ctx, g_minus_title, title != 0), g_minus_title_vis = title;
     }
     // (the help: shown while what is selected has one, its words set by MinusWords)
     if (const int help = g_minus_help_text.empty() ? 0 : 1; g_minus_help != 0 && help != g_minus_help_vis) {
@@ -2922,8 +3031,14 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
         }
         if (l.alpha != g_minus_line_alpha[k]) CallAlpha(ctx, l.pane, g_minus_line_alpha[k]), l.alpha = g_minus_line_alpha[k];
     }
+    // (row 339b: the heading's ornament under it, as MinusWords said)
+    if (const int deco = g_minus_deco_want ? 1 : 0; g_minus_deco != 0 && deco != g_minus_deco_vis) {
+        SetVisible(ctx, g_minus_deco, deco != 0), g_minus_deco_vis = deco;
+    }
     // (the heading's ZL and ZR icons beside it while its list has pages)
+    // (and the list's card behind it while any line shows, ListCardShown)
     ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_lines[0].paged && !g_minus_lines[0].name.empty(),
+                   g_minus_card_want,
                    g_minus_line_alpha[0]);
     // (the rows: the framed one bright, the others a little dim, all dimmed while the list has the pad)
     for (int r = 0; r < kRows; ++r) {
@@ -3069,10 +3184,15 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     std::array<std::string, kRows> texts{};
     for (std::size_t k = 0; k < texts.size(); ++k) texts[k] = rows[k];
     std::string note;   // (row 339b: the note shown in the message box, "" none)
-    bool note_box = false;
+    bool note_box = false, title_pane = false;
     {
         std::lock_guard lock(g_mutex);
-        note_box = g_minus_note != 0;
+        note_box = g_minus_note != 0, title_pane = g_minus_title != 0;
+    }
+    std::string title;   // (row 339b: the page's title, its words translated one by one; "" none)
+    if (const CoopPauseTab::PageTitleWords t = CoopPauseTab::PageTitle(tab, view); title_pane && t.tab != nullptr) {
+        title = CoopI18n::Tr(t.tab);
+        if (t.view != nullptr) title += " - " + CoopI18n::Tr(t.view);
     }
     {
         std::lock_guard lock(g_live_mutex);
@@ -3123,6 +3243,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             const bool valued = fit_put(kRows + 2 * i + 1, path, line.value.empty() ? std::string(" ") : line.value);
             if (!named || !valued) line.name.clear(), pickable &= ~(1u << i);   // (a line without its words: not shown)
         }
+        if (!title.empty() && !fit_put(kMinusTitleSlot, kMinusTitlePath, title)) title.clear();   // (not set: hidden)
         g_minus_live[kMinusHelpSlot].room = kHelpPlaceholder;
         if (!help.empty() && !put(kMinusHelpSlot, kMinusHelpPath, help)) help.clear();   // (no caption: none shown)
     }
@@ -3131,12 +3252,15 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_minus_texts = texts, g_minus_rows_ms = NowMs();
     g_minus_help_text = help;
     g_minus_note_text = note;
+    g_minus_title_text = title;
+    g_minus_deco_want = CoopPauseTab::HeadingDecoShown(lines, !mods && view == View::kPlayers, !note.empty());
+    g_minus_card_want = CoopPauseTab::ListCardShown(lines, !mods && view == View::kPlayers, !note.empty());
     g_page.SetMinusInView(!mods && view != View::kMain);
     g_page.SetMinusLines(pickable, raw);
     g_page.SetMinusRawBack(raw_back);
     if (mods_read) g_mods_reading.Fill(mods_sent, std::move(mods_pickable), mods_selected);
     g_page.SetMinusPageable(!mods && ((view == View::kLan && CellPages(BrowseListed(v.s)) > 1) ||
-                                      (view == View::kPlayers && lines[0].paged) ||   // (row 282: the chat list's pages)
+                                      ((view == View::kPlayers || view == View::kChat) && lines[0].paged) ||   // (row 282)
                                        ((view == View::kMain || view == View::kSession) && v.tally_ok)));
     for (int i = 0; i < kLinePanes; ++i) g_minus_lines[static_cast<std::size_t>(i)] = lines[static_cast<std::size_t>(i)];
     // (the cursor's part of what was read: the frames and the alphas from it at each update, ApplyMinusPage)
@@ -3348,6 +3472,7 @@ void ForgetCoopMenu(const char* why) {
     g_minus_keys = MinusKeys{};
     g_minus_help = 0, g_minus_vis = -1, g_minus_page_tab = -1, g_minus_cursor_set = false;
     g_minus_note = 0, g_minus_note_text.clear(), g_minus_note_vis = -1;
+    g_minus_title = 0, g_minus_title_text.clear(), g_minus_title_vis = -1;
     g_map_hide = false, g_minus_on = false, g_coop_open_ms = 0;
     LOG_INFO(Core, "coop: pause tab: CoopMenu_00 {}: its page forgotten", why);
 }
@@ -3678,7 +3803,9 @@ void SetView(View v) {
     if (const int was = g_view.exchange(static_cast<int>(v)); was != static_cast<int>(v)) {
         g_live_poke = true;       // (its rows and list at the next update: the list's place too)
         // (the Players view opens its chat on the newest page; back from a player's view it stays where it was)
-        if (v == View::kPlayers && was != static_cast<int>(View::kPlayer) && was != static_cast<int>(View::kPlayerHost)) {
+        // (and the Chat view on the newest page, where a quick message just said shows; back from it, the newest too)
+        if ((v == View::kPlayers && was != static_cast<int>(View::kPlayer) && was != static_cast<int>(View::kPlayerHost)) ||
+            v == View::kChat) {
             g_chat_page = CoopChatHistory::kNewest;
         }
         g_view_ms = NowMs();
@@ -3867,14 +3994,23 @@ void Act(int row, int line = -1, bool clicked = false, RowAction forced = RowAct
         break;
     case RowAction::kViewPlayer: {
         const CoopLobby::Seen seen = CoopLobby::Now();
-        const int i = PlayerIndex(static_cast<int>(seen.players.size()), v.s.page, row);
+        const int i = PlayerIndex(static_cast<int>(seen.players.size()), v.s.page, row, PlayerSlots(v.s));
         if (seen.connected && i >= 0 && i < static_cast<int>(seen.players.size())) {
             g_player = seen.players[static_cast<std::size_t>(i)].number;
             SetView(View::kPlayer);
         }
         break;
     }
-    case RowAction::kMorePlayers: g_players_page = (v.s.page + 1) % PlayerPages(v.s.listed); break;
+    case RowAction::kMorePlayers: g_players_page = (v.s.page + 1) % PlayerPages(v.s.listed, PlayerSlots(v.s)); break;
+    case RowAction::kViewChat: SetView(View::kChat); break;   // (row 340)
+    case RowAction::kQuickChat:
+        if (const char* said = QuickChat(row)) {   // (said in the player's language, as typed with T: one path)
+            const bool sent = CoopHook::SendChat(CoopI18n::Tr(said));
+            LOG_INFO(Core, "coop: multiplayer tab: quick chat {}{}", said, sent ? "" : " (not sent)");
+            g_chat_page = CoopChatHistory::kNewest;   // (the list shows it)
+            g_live_poke = true;
+        }
+        break;
     case RowAction::kChatPage:   // (the chat list's heading: older lines, round)
         g_chat_page = CoopChatHistory::Step(v.s.chat_page, ChatPages(v), -1);
         g_live_poke = true;
@@ -5381,8 +5517,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     g_live_poke = true;
                 }
             }
-            if (minus_page_step != 0 && view == View::kPlayers) {   // (ZL / ZR: the chat list's older / newer page)
-                const SessionView players = ViewNow(View::kPlayers);
+            if (minus_page_step != 0 && (view == View::kPlayers || view == View::kChat)) {   // (ZL / ZR: the chat list's
+                const SessionView players = ViewNow(view);                                     // older / newer page)
                 if (const int pages = ChatPages(players); pages > 1) {
                     g_chat_page = CoopChatHistory::Step(players.s.chat_page, pages, minus_page_step);
                     g_live_poke = true;

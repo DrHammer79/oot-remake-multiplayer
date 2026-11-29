@@ -58,6 +58,54 @@ keyboard gets a matching key).
 | 3 | Co-op: the others see the real enemy (the owner's moves asked again on their copy, as boss copies), its shots and effects, kill credit to the killer; older games see Link | two games: one player is a Moblin, the other sees the Moblin swing with the same animation |
 | 4 | More families: flying, water, turrets, wall walkers; then mini-bosses | each new one in the strip |
 
+## The game's numbers the form uses (read from the game's main and romfs, P1 step 2)
+
+- **Action verbs are one enum for every actor** (282 verbs). Their names, in enum order, are a run of strings in the
+  game's main (decompressed main, file offset 0x3eea566: `None`, `Walk`, `WalkBackwards`, ...). Checked against every
+  verb our merged code already proved in a game: Walk 1, Land 32, Fall 33, Wait 40, Swim 84, BasicAttack 112,
+  InterruptSmallHit 134, InterruptDie 141, Crawl 234. The Stalchild's: Walk 1, Run 4, Turn 22, Wait 40, Appear 95,
+  Disappear 96, BasicAttack 112 (its own fight AI asks 1, 40, 96 and 112). (An actor's own action root lists its
+  commands in another order: the Stalchild's starts BasicAttack, Appear, Disappear; that order is not the verb.)
+- **What A would do** (the player work's do action, `kWorkDoAction`) is the attention ActionType enum, whose names
+  follow in the same main: Talk 1, OpenDoor 4, OpenShutter 5, Crawl 14 (issue 337's proven value), OpenForEvent 20,
+  TalkOnRide 29, Climb 30, Open 33. While Link is carried under the form, any of these sends the player back to Link.
+- **D-pad Down** is the hold (0.5 s) that turns into the form and back; a short press stays the game's. The game's HUD
+  has a bottom slot in its d-pad guide (`Pa_GuideCross_00`, `N_Down_00`); what the game does with a short press there
+  is not proven yet (owner's rc check).
+- The pure part (switch, numbers, hold, pad-to-move, back-to-Link rules) is `lichii/hook/coop_enemy_forms.h`, tested
+  in `tests/lichii/enemy_forms_test.cpp`. Forms are ON by default (`LICHII_COOP_ENEMY_FORMS=0`
+  turns them off); a pack without the form actor keeps plain Link.
+
+## How it runs (P1 step 2b, `lichii/hook/coop_enemy_forms_game.h`)
+
+On by default: the kit's pack is made with `--enemy-forms` (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's build.sh,
+the emulator's puppet-pack.ps1); `LICHII_COOP_ENEMY_FORMS=0` turns the forms off in the module. Solo and in a session
+alike (nothing needs Host or Join).
+
+- **D-pad Down** (the pad hook, after down but not out): held 0.5 s turns into the Stalchild and back. The hold never
+  reaches the game; a shorter press is handed to the game once it is let go (late by its length).
+- **The form** is made by the copy director (`SetForms`, key bit 59) as the game's own actor of the pack's
+  `CoopForm_Stalchild`, at Link's place; the director deletes it when the player is back to Link.
+- **Its moves**: its kept brain verb (`EnemyBase_EventAIAndHidden`) is set once so its own AI asks a move; the action
+  verb wrap learns that node (as a boss copy's own last ask) and then answers the form's own AI's other asks as taken
+  (falls, landings, hit reactions and death still run). The pad's moves (stick: Walk/Run toward 2 m ahead on the
+  camera's ground, the stick's sides from the drawn frame's camera as the bridge's `move`; B or Y: BasicAttack;
+  A: Disappear/Appear) go through the game's request action verb with that node.
+- **Link**: hidden (his body by the bit the game's own AI setter ExecuteModelSetVisible changes, actor+0x4ac 0x800000
+  (main+0x2737e50), with his shown bit; his gear pieces as Equipment Hidden does; on leave only the bits we cleared
+  are set again), his pad kept from him (only the pause
+  buttons and the camera stick), and put on the form's place each frame by the physics-aware setter, so the camera,
+  loading zones and his do action follow the form.
+- **Back to Link** (Link shown again where the form was): the hold again, a loading zone, an event, Link's death, a
+  door/ladder/crawlspace/talk under Link, the form gone, and every missing part: no form actor in the pack, the
+  create not done in 4 s, no node from its AI within 3 s more. Each is one `coop: enemy form:` log line.
+- **Link's hearts** (owner): the form's own Life takes the game's hits (its reactions play); each frame what it lost is
+  taken off Link (in a session as the game's own hit on Link, `HurtOurLink`, so down but not out and PvP see it; solo
+  his life word is written and the HUD refreshed) and the form's life is put back (first raised to 1000, the kept
+  value its base). The form never dies of its own life: Link at 0 ends it and the game's death (or a down) runs.
+- Not built: taking Link's body off (no setter of the game's is cited yet; the two may push each other: the owner's
+  rc check).
+
 ## UNKNOWNs (phase 1 settles each and cites it)
 
 - That a form with no fight container stands still until asked, and walks and attacks when asked.
@@ -65,4 +113,4 @@ keyboard gets a matching key).
   `ExecutePhysicsSetCharacterMoveStateFree`, our spectate code's model switch).
 - Whether a form far from its home is deleted (`SweepOutRef`, `GameLifeCondition`).
 - The camera distance for a big form; whether a kill by a form counts as the Player's for rewards checked by killer.
-- That D-pad Down is free (the game's controller table, `UI/CtrlGuideSetTable`).
+- What a short D-pad Down press does in the game (the hold is ours; `UI/CtrlGuideSetTable` is the menus' button guide only).

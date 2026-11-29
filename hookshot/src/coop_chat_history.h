@@ -13,6 +13,9 @@
 #pragma once
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -22,6 +25,32 @@
 namespace CoopChatHistory {
 
 inline constexpr int kRows = 6;   // the list's rows under its heading (coop_pause_tab.h kCells)
+
+// chat-box-340: each line says when it came, on the player's own clock: "12:03 Saria: hi" (24-hour, as the game's
+// own clock texts; the time zone is the PC's). Clock: the hour and minute as that text; Stamp: a line `age_ms` old.
+inline std::string Clock(int hour, int minute) {
+    hour = std::clamp(hour, 0, 23);
+    minute = std::clamp(minute, 0, 59);
+    std::string s;
+    s.push_back(static_cast<char>('0' + hour / 10));
+    s.push_back(static_cast<char>('0' + hour % 10));
+    s.push_back(':');
+    s.push_back(static_cast<char>('0' + minute / 10));
+    s.push_back(static_cast<char>('0' + minute % 10));
+    return s;
+}
+inline std::string Stamp(std::uint64_t age_ms) {
+    const auto at = std::chrono::system_clock::now() - std::chrono::milliseconds(age_ms);
+    const std::time_t t = std::chrono::system_clock::to_time_t(at);
+    std::tm local{};
+#ifdef _WIN32
+    if (localtime_s(&local, &t) != 0) return "--:--";
+#else
+    if (localtime_r(&t, &local) == nullptr) return "--:--";
+#endif
+    return Clock(local.tm_hour, local.tm_min);
+}
+inline std::string Stamped(std::uint64_t age_ms, const std::string& line) { return Stamp(age_ms) + " " + line; }
 
 // The lines as rows of at most `n` letters (CoopTextFit's widths and bytes): a long line on over the next rows at
 // whole words, its later rows after two spaces. An empty line: an empty row.

@@ -2,9 +2,9 @@
 //
 // Native puppets phase 2: a bomb changes hands (docs/native-puppets.md, "Lift
 // a bomb, and stash it"; docs/protocol.md, "Bomb hand-over"). The rules the
-// spawn sync (coop_spawn.h) follows when LICHII_COOP_BOMB_SHARE=1
-// (docs/native-puppets.md "Phase 2 status"); off by default, and with no
-// session nothing here runs. No emulator code: tested in
+// spawn sync (coop_spawn.h) follows; on by default (row 308),
+// LICHII_COOP_BOMB_SHARE=0 turns it off (docs/native-puppets.md "Phase 2
+// status"), and with no session nothing here runs. No emulator code: tested in
 // tests/lichii/bomb_share_test.cpp, the wiring in spawn_test.cpp.
 //
 // - Our Link lifts the copy of another player's bomb (the game's own lift on
@@ -21,8 +21,8 @@
 //   unless our Link holds it (no answer: the server keeps it ours).
 // - OBJECT_OWNER naming another player for one of our bombs: our actor is
 //   deleted (no explosion) and the new owner's samples make the copy.
-// - An unlit bomb we took that goes while the pouch's "Bomb" count rose by
-//   one: stashed through the game's own pick-up; OBJECT_REMOVE picked up, so
+// - A bomb we took that goes before its fuse ran out while the pouch's
+//   "Bomb" count rose by one (the game's own put-away): stashed through the game's own pick-up; OBJECT_REMOVE picked up, so
 //   every other game deletes its copy, no explosion.
 #pragma once
 
@@ -220,11 +220,15 @@ private:
     std::optional<std::uint64_t> rose_at_;
 };
 
-// Why our taken bomb went: stashed (picked up) when it was unlit and the
-// pouch count rose by one around then; otherwise as the sync judged it.
-inline proto::RemoveReason GoneReason(bool taken, bool lit, bool pouch_rose,
+// Why our taken bomb went: stashed (picked up) when the pouch count rose by
+// one around then and its fuse had not run out here (`blown`: the director
+// set its life to 0); otherwise as the sync judged it. Row 308: lit or not
+// does not decide it: every copy carries the owner's fuse once the owner's
+// game has seen one of its bombs go off (CoopProjectiles' fuse clock), so an
+// "unlit only" rule sent every put-away bomb as exploded.
+inline proto::RemoveReason GoneReason(bool taken, bool blown, bool pouch_rose,
                                       proto::RemoveReason otherwise) {
-    if (taken && !lit && pouch_rose) {
+    if (taken && !blown && pouch_rose) {
         return proto::RemoveReason::picked_up;
     }
     return otherwise;

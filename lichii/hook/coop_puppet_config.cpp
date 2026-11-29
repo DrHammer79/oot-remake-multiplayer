@@ -263,6 +263,19 @@ std::vector<std::string> PackBodyActors() {
 }
 
 // Every pack's no-lift twins (build.py, beside each lifting young copy; row 317's safety net), sorted.
+// Every pack's carry twins (build.py --puppet-carry, beside each lifting young copy; row 7), sorted.
+std::vector<std::string> PackCarryActors() {
+    std::vector<std::string> out;
+    for (const auto& text : PackManifests()) {
+        for (auto& name : CoopPuppet::PackCarryActors(text)) {
+            out.push_back(std::move(name));
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 std::vector<std::string> PackNoLiftActors() {
     std::vector<std::string> out;
     for (const auto& text : PackManifests()) {
@@ -299,6 +312,11 @@ CoopPuppet::LookItems PackLook() {
 
 bool HasPack() { return !PackManifests().empty(); }
 std::vector<std::string> PackManifestTexts() { return PackManifests(); }
+
+CoopPuppet::LookItems LookItems() {
+    const std::string items = Env("LICHII_COOP_LOOK_ITEMS");
+    return items == "0" || items == "off" ? CoopPuppet::LookItems{} : PackLook();
+}
 // The stored character numbers the pack has models for (coop_char_slots.h: a pick outside them is put back).
 std::map<std::uint16_t, std::uint16_t> CharacterFiles() { return PackCharacterFiles(); }
 
@@ -426,6 +444,12 @@ void Configure(bool perceived_safe) {
         if (!settings.no_lift_actors.empty()) {
             lines.push_back("coop: the puppet pack has " + std::to_string(settings.no_lift_actors.size()) +
                             " no-lift twins (a young copy the game drops 3x is shown without lifting)");
+        }
+        settings.carry_actors = PackCarryActors();
+        if (!settings.carry_actors.empty()) {
+            lines.push_back("coop: the puppet pack has " + std::to_string(settings.carry_actors.size()) +
+                            " carry twins (a carried young player in Ruto's carried pose; one the game does not make "
+                            "-> the plain copies)");
         }
         settings.perceived = PackPerceived();  // row 177: a hit's attacker may be the hitter's puppet
         if (!perceived_safe && PackPerceived()) {

@@ -729,9 +729,10 @@ TEST_CASE("objects: animals and townspeople are shared too (hits on a cucco)") {
     CHECK_FALSE(CoopObjects::IsShared("Npc_Invisible_Hylia_Dampe_001"));
 }
 
-TEST_CASE("objects: the enemies' brain path is opt-in: unset, empty or 0 is off (g4-enemies)") {
-    // The first g4-enemies probe ran the path in its switch-off runs too: the switch read as on-unless-0.
-    CHECK_FALSE(CoopObjects::EnemyBrainSwitch(""));
+TEST_CASE("objects: the enemies' brain path is on unless 0 or off (defaults-sweep-0121)") {
+    CHECK(CoopObjects::EnemyBrainSwitch(""));   // unset: on (OWNER 2026-11-29)
+    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("off"));
+    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("Off"));
     CHECK_FALSE(CoopObjects::EnemyBrainSwitch("0"));
     CHECK(CoopObjects::EnemyBrainSwitch("1"));
 }
@@ -911,6 +912,65 @@ TEST_CASE("objects: the owner's samples carry rotation and velocity") {
     // Turning on the spot is a change too.
     e.rotation = CoopObjects::Mat3{1, 0, 0, 0, 1, 0, 0, 0, 1};
     CHECK(All<proto::ObjectSample>(Tick(sync, 170 * kMs, {e})).size() == 1);
+}
+
+TEST_CASE("objects: row 344: the owner's samples carry its model's stun look, and copies show it") {
+    // Ours: a look read in the walk goes out in the sample, none when it is over.
+    Sync sync;
+    Seen e = Enemy(0x100, 0x11, 2, 0.0f);
+    Tick(sync, 0, {e});
+    Own(sync, *sync.IdOf(0x100), 1);
+    Tick(sync, 10 * kMs, {e});
+    e.look = proto::ObjectLook{1.0f, 1.0f};
+    auto samples = All<proto::ObjectSample>(Tick(sync, 110 * kMs, {e}));
+    REQUIRE(samples.size() == 1);
+    REQUIRE(samples[0].state.look);
+    CHECK(*samples[0].state.look == proto::ObjectLook{1.0f, 1.0f});
+    std::vector<Sync::LookWant> looks;
+    sync.Looks(120 * kMs, looks);
+    REQUIRE(looks.size() == 1);
+    CHECK_FALSE(looks[0].look);  // ours: our game draws it
+    e.look.reset();
+    samples = All<proto::ObjectSample>(Tick(sync, 220 * kMs, {e}));
+    REQUIRE(samples.size() == 1);
+    CHECK_FALSE(samples[0].state.look);
+
+    // A copy: the look of the sample shown now (100 ms late, as its pose), 0 once its samples have none.
+    Sync other;
+    Tick(other, 0, {Enemy(0x200, 0x11, 2, 50.0f)});
+    const proto::ObjectId id = *other.IdOf(0x200);
+    looks.clear();
+    other.Looks(10 * kMs, looks);
+    REQUIRE(looks.size() == 1);
+    CHECK_FALSE(looks[0].look);  // no owner
+    Own(other, id, 2);
+    const auto sample = [&](std::uint64_t t, std::optional<proto::ObjectLook> look) {
+        proto::ObjectSample s;
+        s.player_number = 2;
+        s.id = id;
+        s.state.time = {t, 0};
+        s.state.position = proto::Vec3{0.0f, 0.0f, 0.0f};
+        s.state.look = look;
+        other.Receive(s);
+    };
+    sample(1000 * kMs, proto::ObjectLook{0.8f, 0.6f});
+    sample(1050 * kMs, std::nullopt);
+    Tick(other, 1060 * kMs, {Enemy(0x200, 0x11, 2, 50.0f)});
+    looks.clear();
+    other.Looks(1125 * kMs, looks);  // shows 1025: the stunned sample
+    REQUIRE(looks.size() == 1);
+    CHECK(looks[0].address == 0x200);
+    REQUIRE(looks[0].look);
+    CHECK(*looks[0].look == proto::ObjectLook{0.8f, 0.6f});
+    looks.clear();
+    other.Looks(1160 * kMs, looks);  // shows 1060: its stun is over
+    REQUIRE(looks.size() == 1);
+    REQUIRE(looks[0].look);
+    CHECK(*looks[0].look == proto::ObjectLook{});
+    looks.clear();
+    other.Looks(5000 * kMs, looks);  // long silence: left to itself
+    REQUIRE(looks.size() == 1);
+    CHECK_FALSE(looks[0].look);
 }
 
 TEST_CASE("objects: a copy is placed where the owner's enemy was 100 ms ago") {

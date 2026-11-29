@@ -213,7 +213,7 @@ function Read-KitOptions([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $values }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         $t = $line.Trim()
-        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|pvp|character_select)\s*=') { continue }
+        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|pvp|character_select|options_migrated)\s*=') { continue }
         if ($t -match '^color\s*=\s*(.*?)\s*$') {
             $c = $Matches[1] -replace '\s+[#;].*$', ''  # a comment after it: 'color = blue  # mine'
             if (-not $c) { continue }  # none chosen: the player number's colour
@@ -277,7 +277,8 @@ function Read-KitHostSession([string]$Kit, $Servers) {
 # no), Stun (stun_servers), Relay (relay = address[:port]), RelayKey (relay_key) and RelayRoom (relay_room, a
 # room name on the relay) are the router forward, the invite code and the relay (docs/play-online.md). ApproveJoins:
 # $true for 'approve_joins = on': each new player waits for the host's /allow or /deny (issue 261). Pvp: $true
-# only for 'pvp = on' (or yes, 1, true); anything else, or no line, is off. Relay: the project's own
+# without a pvp line (row 309: PvP is on by default, as the game's own Host) or for 'pvp = on' (or yes, 1, true);
+# any other value on a pvp line is off. Relay: the project's own
 # ($script:KitDefaultRelay, as the game's CoopTitleMenu::kDefaultRelay) without a relay line, or with an empty one: it is
 # never removed. SameNetworkOpen: players on this network join without the password, unless 'same_network_password =
 # on' (docs/protocol.md, "Same network").
@@ -297,7 +298,7 @@ function Get-KitPublicRoom($Access, [string]$Override = '') {
     return '{0}-{1}' -f ($words | Get-Random), (Get-Random -Minimum 1000 -Maximum 10000)
 }
 function Read-KitServerAccess([string]$Path) {
-    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; Pvp = $false; SameNetworkOpen = $true; PublicGame = $false }
+    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; Pvp = $true; SameNetworkOpen = $true; PublicGame = $false }
     if (-not (Test-Path -LiteralPath $Path)) { return $access }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         if ($line -match '^\s*server_allow\s*=\s*(.*?)\s*$') { $access.Allow = $Matches[1] }
@@ -3400,11 +3401,18 @@ function Get-KitDownloadFailText([string]$File, [string]$Why, [string]$TestUrl, 
 # game at boot in 0.11.5's test (the old pack left in mods\contents as coop-puppet.old-b26; its table won).
 # --puppet-body=auto --puppet-liftable=auto (row 317): lifting a young player, on by default; the lift needs the copy's
 # body (docs/native-puppets.md phase 3); each 'auto' makes the pack without that piece (a note), never a failed pack.
-# Without --puppet-carry (lift-create-0121): in 0.12.1 rc1 the carried pose (an AS root of the copy's own, Ruto's
+# History (lift-create-0121, before puppet-carry-0121 brought the flag back on twins): without --puppet-carry, in 0.12.1 rc1 the carried pose (an AS root of the copy's own, Ruto's
 # animations retargeted onto Link) came with every young copy and the game dropped each one's create (state 4): nobody
 # saw the other player. A carried copy now plays Link's own Eaten. Linux: build.sh's pack line has the same flags.
+# --enemy-forms (row 342): the enemy forms' actors (CoopForm_Stalchild), on by default (LICHII_COOP_ENEMY_FORMS=0 turns
+# the forms off in the module); a romfs without the enemy leaves that form out (a note), never a failed pack.
+# --puppet-carry (row 7, puppet-carry-0121): a carried young player plays Ruto's carried pose. In 0.12.1 rc1 it came
+# with every young copy and the game dropped each one's create (state 4): the retargeted clips had no skeleton
+# (Model/<project>.Skeleton.bfres, now made from Ruto's model). It is now on a twin of its own (<copy>_Carry); the hook
+# goes back to the plain copy (Link's own Eaten) for the session if the game drops a twin. Linux: build.sh's pack line
+# has the same flags.
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod) {
-    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto')
+    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--enemy-forms', '--puppet-carry')
 }
 
 # Row 235: the no-Python start. The puppet pack's menu files (coop_puppet.json "title_menu" and "pause_menu": larger copies

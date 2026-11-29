@@ -123,14 +123,16 @@ try {
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`n")
     $a = Read-KitServerAccess $opt
     Check ($a.Allow -eq '' -and $a.Bind -eq '') 'server_allow behind # is off'
-    Check (-not $a.Pvp) 'no pvp line: PvP is off'
+    Check ($a.Pvp) 'no pvp line: PvP is on (row 309: on by default)'
     # pvp (the host's server only): read for the server, never set for the emulator.
     [System.IO.File]::WriteAllText($opt, "pvp = on`r`nLICHII_COOP_PUPPET=1`r`n")
     $said = Read-KitOptions $opt 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }
     $o = Read-KitOptions $opt 6>$null
     Check ((($o.Keys) -join ',') -eq 'LICHII_COOP_PUPPET' -and -not $said) 'pvp is not an emulator switch and is not warned about'
     Check ((Read-KitServerAccess $opt).Pvp) 'pvp = on is read'
-    foreach ($off in 'pvp = off', '# pvp = on', 'pvp = maybe', 'pvp =') {
+    [System.IO.File]::WriteAllText($opt, "# pvp = off`r`n")
+    Check ((Read-KitServerAccess $opt).Pvp) "'# pvp = off' (no line): PvP is on"
+    foreach ($off in 'pvp = off', 'pvp = maybe', 'pvp =') {
         [System.IO.File]::WriteAllText($opt, "$off`r`n")
         Check (-not (Read-KitServerAccess $opt).Pvp) "'$off': PvP is off"
     }
@@ -210,7 +212,7 @@ try {
     Check ($null -eq (Get-PuppetPackHint $man (Join-Path $ph 'no-tool'))) 'no tool folder: nothing said'
     # puppets-missing-0121: 0.12.1 rc1's pack (made with --puppet-liftable) showed no young Link of the others: made again
     # while the kit's command does not ask for lifting; and the kit's command asks for neither body nor lifting.
-    Check (-not (@(Get-KitPackArgs '' '' '') -like '--puppet-carry*')) 'the kit''s pack command: no --puppet-carry (lift-create-0121)'
+    Check (@(Get-KitPackArgs '' '' '') -contains '--puppet-carry') 'the kit''s pack command: --puppet-carry (row 7, puppet-carry-0121: the pose on <copy>_Carry twins)'
     Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`", `"liftable`": true}"
     Check ($null -eq (Get-PuppetPackHint $man $tool)) 'a lifting pack while the kit asks for lifting: nothing said (lift-create-0121)'
     Write-File $man '{"actors": [], "sound": true, "tunics": {"Red": ["x"]}}'

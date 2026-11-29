@@ -233,6 +233,7 @@ enum class SampleComponent : std::uint16_t {
   age = 6,
   animation = 7,
   as_vars = 8,  // row 307: AsVars (older builds skip it as unknown)
+  as_ints = 9,  // row 324: AsVars::ints, s32 each (older builds skip it as unknown)
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -571,11 +572,18 @@ inline constexpr std::array<AsVarBool, 8> kAsVarBools{{{"IsLeftStickInput", kAsV
                                                        {"IsCautionLife", kAsVarCautionLife},
                                                        {"IsInHotPlace", kAsVarInHotPlace},
                                                        {"IsInRain", kAsVarInRain}}};
+// Row 324: the s32 AS variables, in this order (main's s32 name table: AS/Player_Child.root.asb variable 16).
+// WaitServiceType picks which idle fidget the 'Wait' blend plays (Wait_Service_LookAround, _Stretch, _TapFloor,
+// _Rain, _Hot, _Cold, _SwordSpin, _RetightBelt clips in the player's AS); only the player's own code sets it, so a
+// puppet without it stands in the plain wait. Sent as component as_ints: one s32 per name; a receiver reads the
+// names it knows and skips any more (a newer build's), and a sample without it leaves the puppet's values alone.
+inline constexpr std::array<std::string_view, 1> kAsVarIntNames{"WaitServiceType"};
 struct AsVars {
   float left_stick_length = 0.0f;  // LeftStickLength
   float linear_vel_xz = 0.0f;      // LinearVelXZ
   float xz_speed = 0.0f;           // XZSpeed
   std::uint8_t bits = 0;
+  std::optional<std::array<std::int32_t, kAsVarIntNames.size()>> ints;  // row 324; nothing: an older sender
   bool operator==(const AsVars&) const = default;
 };
 
@@ -966,6 +974,7 @@ enum class ObjectComponent : std::uint16_t {
   events = 28,  // a room's running gimmick events, with their start time (sync plan S4/S6)
   // 29: the outside PR #335 (boss shots it counts).
   shooter = 30,  // rows 222, 286: the calls a boss part's Shooter took on its owner's game (BossShooterCalls below)
+  look = 31,     // row 344: how the owner's game draws its model now (ObjectLook below)
 };
 
 struct ObjectLife {
@@ -1187,6 +1196,26 @@ struct KeyedValues {
 // and counted in dropped.
 KeyedValues MergeKeyed(const KeyedValues* kept, const KeyedValues& in, std::size_t& dropped);
 
+// Row 344: how the owner's game draws the actor's model now, so the copies are drawn the same. Sent only while
+// one value is not 0 (no component: all 0). On the wire: a u8 mask, then one f32 for each bit set, lowest bit
+// first; a reader keeps the bits it knows and skips the others' f32s, so a later build can add values.
+// - bit 0, stun: the model's stun look (the blue of a Deku Nut, boomerang or hookshot stun), the ratio the game's
+//   own setter main+0x2e1e970 stores at model + 0x94 (the AI node ExecuteModelStunRatio sets it, fading it out
+//   over the enemy's EnemyParam StunColorFadeTime by its StunColorIntensityCurve; its colour is SpecialFxParam's
+//   StunFxColorHigh/Middle/Low).
+// - bit 1, stun_shown: the value that setter stores at model + 0x9c (the ratio itself, or its curve's value
+//   when the model's + 0x12a bit 6 is set).
+namespace object_look {
+inline constexpr std::uint8_t stun = 1u << 0;
+inline constexpr std::uint8_t stun_shown = 1u << 1;
+inline constexpr std::uint8_t known = stun | stun_shown;
+}  // namespace object_look
+struct ObjectLook {
+  float stun = 0.0f;
+  float stun_shown = 0.0f;
+  bool operator==(const ObjectLook&) const = default;
+};
+
 // The components of OBJECT_SAMPLE, OBJECT_SPAWN and HANDOVER_STATE. time is
 // always sent; the others when the sender has them. Floats must be finite.
 struct ObjectState {
@@ -1209,6 +1238,7 @@ struct ObjectState {
   std::optional<KeyedValues> clocks;
   std::optional<KeyedValues> events;
   std::optional<BossShooterCalls> shooter;          // rows 222, 286: its Shooter's calls (component 30)
+  std::optional<ObjectLook> look;                   // row 344: its model's stun look (component 31)
   bool operator==(const ObjectState&) const = default;
 };
 // The server's keep rule for components 25-28: each of s's keyed lists merged onto kept's (MergeKeyed); a list s

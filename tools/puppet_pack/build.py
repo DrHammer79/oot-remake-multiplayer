@@ -206,19 +206,24 @@ STAND_INS = (
     # lands; no AI and no extra actor. A game that will not make one gets the plain stand-in above.
     ("Shootable_DekuSeed", "CoopShotFx_Seed"),
     ("NormalArrow", "CoopShotFx_Arrow"),
+    # Issue 198 (row 8): the seed once more, as CoopShotFx_Seed plus the seed's Tail trail (an AI root,
+    # STAND_IN_EFFECTS). The hook asks for it before CoopShotFx_Seed; a game that drops it 3 times in a
+    # row gets CoopShotFx_Seed (the copy without a trail) for the session.
+    ("Shootable_DekuSeed", "CoopShotTrail_Seed"),
 )
 STAND_IN_COMPONENTS = ("ModelInfoRef", "LODRef")
 # Issue 166: these keep the shootable's ELink, SLink and XLink params (in place of the shared
 # ActorBasic XLink param) and its ELinkUserName / SLinkUserName in the ActorInfo row, as the puppet
 # keeps the player's for its sounds. Still no physics, sensor, attack or AI: nothing plays by
 # itself; the hook's CoopSpawn::EffectStandIn has the same names.
-STAND_IN_XLINK = ("CoopShotFx_Seed", "CoopShotFx_Arrow")
+STAND_IN_XLINK = ("CoopShotFx_Seed", "CoopShotFx_Arrow", "CoopShotTrail_Seed")
 STAND_IN_XLINK_COMPONENTS = ("ELinkRef", "SLinkRef", "XLinkRef")
 # Issue 166: their sound user is the shared `ReactionHit` (not the shootable's, which has only
 # `Shoot` for the seed): its `Hit_SlingShot_Bullet` / `Hit_Bow_Arrow` are the sounds the shootable's
 # own hit code plays where it lands. The hook plays that key on the copy with the game's own SLink
 # emit (CoopProjectiles::HitSound). The copy never shoots, so the `Shoot` key is not missed.
-STAND_IN_SLINK_USER = {"CoopShotFx_Seed": "ReactionHit", "CoopShotFx_Arrow": "ReactionHit"}
+STAND_IN_SLINK_USER = {"CoopShotFx_Seed": "ReactionHit", "CoopShotFx_Arrow": "ReactionHit",
+                       "CoopShotTrail_Seed": "ReactionHit"}
 # Components some stand-ins keep beyond the model (by stand-in name): the animation set, so the
 # hook can play the owner's animation on it (the bomb's Bomb_Blink; the hookshot tip's chain, whose
 # length is its animation set's ChainExtend, issue 85).
@@ -229,6 +234,7 @@ STAND_IN_EXTRA_COMPONENTS = {
     "CoopRide_Epona": ("ASRef", "ASInfoRef", "AnimationRef"),
     "CoopShotFx_Seed": STAND_IN_XLINK_COMPONENTS,
     "CoopShotFx_Arrow": STAND_IN_XLINK_COMPONENTS,
+    "CoopShotTrail_Seed": STAND_IN_XLINK_COMPONENTS,
 }
 # ActorInfo fields of the shootable that a model-only actor must not take over.
 STAND_IN_DROP_INFO = ("ActorName", "ELinkUserName", "SLinkUserName")
@@ -236,9 +242,11 @@ STAND_IN_DROP_INFO = ("ActorName", "ELinkUserName", "SLinkUserName")
 # like the impact actors' (below), once when the copy is made. A seed copy is a few pixels for the
 # ~0.1 s it flies; the shooter's own seed draws its `Tail` (a trail; key from the seed's ELink user
 # table, shot-impacts). The copy is made as the seed is nocked, so the trail runs from then on and
-# draws where the copy moves. (stand-in name: (ELink user, xlink key))
+# draws where the copy moves. Only these stand-ins get it (CoopShot_Seed and CoopShotFx_Seed stay as
+# they were: the fallbacks). Every one is left out of a pack built without stand_in_effects.
+# (stand-in name: (ELink user, xlink key))
 STAND_IN_EFFECTS = {
-    "CoopShot_Seed": ("Shootable_DekuSeed", "Tail"),
+    "CoopShotTrail_Seed": ("Shootable_DekuSeed", "Tail"),
 }
 
 
@@ -1298,6 +1306,18 @@ NOLIFT_SUFFIX = "_NoLift"
 
 def nolift_name(actor):
     return actor + NOLIFT_SUFFIX
+
+
+# puppet-carry-0121 (row 7): Ruto's carried pose (asb_carry: the carry AS root, the AnimationParam retargeting Ruto's
+# clips, and her animation project's skeleton RUTO_SKELETON) goes on a twin of its own beside each lifting young copy,
+# `<copy>_Carry` (before a `_Pvp`), never on the copy itself: the copy stays as 0.12.1 rc2 made it (its Links were
+# seen). The hook (coop_puppet.cpp Director::CarryDropped) shows the twin and goes back to the copy for the session the
+# first time the game drops a twin it never made: a carried copy then plays Link's own Eaten, as before.
+CARRY_SUFFIX = "_Carry"
+
+
+def carry_name(actor):
+    return actor + CARRY_SUFFIX
 
 
 def _client_src(client):
@@ -2466,7 +2486,7 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
 
 
 def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=False, sound_user=None,
-          tunics=(), test_tunic=None, stand_in_effects=False, basic_xlink=False, title_rows=False, pause_tab=False,
+          tunics=(), test_tunic=None, stand_in_effects=True, basic_xlink=False, title_rows=False, pause_tab=False,
           look_slots=look_items.SLOTS, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
@@ -2563,23 +2583,48 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         carry_src = f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb"
         carry_path = os.path.join(romfs, carry_src + ".zs")
         carry_data = asb_carry.carry_as(dicts.decompress(read(carry_path))) if os.path.isfile(carry_path) else None
+        skeleton_src = os.path.join(romfs, asb_carry.RUTO_MODEL + ".zs")
+        skeleton = None
         if carry_data is None:
             log(f"note: --puppet-liftable: no carry AS from {carry_src}: a carried copy plays Link's own Eaten")
-        else:
+        elif not os.path.isfile(skeleton_src) or (skeleton := asb_carry.retarget_skeleton(
+                dicts.decompress(read(skeleton_src)))) is None:
+            # Without the skeleton the game refuses the retargeted AnimationParam (asb_carry.RUTO_SKELETON).
+            log(f"note: --puppet-carry: no {asb_carry.RUTO_SKELETON} from {asb_carry.RUTO_MODEL}: a carried copy "
+                "plays Link's own Eaten")
+            carry_data = None
+        if carry_data is not None:
+            write(os.path.join(out_romfs, asb_carry.RUTO_SKELETON + ".zs"),
+                  recompress(dicts, read(skeleton_src), skeleton, level=3))
+            # Sized as Ruto's model file it is made from (the same bytes, only names and counts changed).
+            table.add_new(asb_carry.RUTO_SKELETON,
+                          max(table.get(asb_carry.RUTO_MODEL) or 0, len(skeleton)) + PACK_SIZE_MARGIN)
+            log(f"{asb_carry.RUTO_SKELETON}: the skeleton of Ruto's clips, from {asb_carry.RUTO_MODEL}")
             write(os.path.join(out_romfs, asb_carry.CARRY_AS + ".zs"), dicts.compress(carry_data, CARRY_AS_DICT))
             table.add_new(asb_carry.CARRY_AS, max(table.get(carry_src) or 0, len(carry_data)) + PACK_SIZE_MARGIN)
             log(f"{asb_carry.CARRY_AS}: {carry_src} with Eaten's clips on Ruto's {asb_carry.RUTO_CLIP}")
     clients = None
     client_chains = {}
+    pvp_failed = []   # pvp="auto": the _Pvp copies that could not be made (then the pack says no "pvp")
     if pvp:
+        # Row 309 (0.12.1): the kit asks for pvp="auto" (`--puppet-pvp=auto`, true PvP on by default): a romfs
+        # without the pieces makes the pack without _Pvp copies (a note; the game keeps today's PvP), never a failed
+        # pack; `--puppet-pvp` alone stays strict.
+        def pvp_missing(msg):
+            if pvp == "auto":
+                log(f"note: --puppet-pvp auto: {msg}: no _Pvp copies in this pack (today's PvP)")
+                return
+            raise BuildError(f"--puppet-pvp: {msg}")
         src = os.path.join(romfs, "Pack", "Actor", f"{ATTENTION_SOURCE}.pack.zs")
         if not os.path.isfile(src):
-            raise BuildError(f"--puppet-pvp: missing {rel(romfs, src)}")
-        amos = sarc.read(dicts.decompress(read(src)))
-        clients = attention_clients(amos)
-        client_chains = {_client_src(c): chain_paths(amos, _client_src(c)) for c in ATTENTION_CLIENTS}
-        if clients is None:
-            raise BuildError(f"--puppet-pvp: {ATTENTION_SOURCE} has no EnemyCommon LockOn/AutoAim clients")
+            pvp_missing(f"missing {rel(romfs, src)}")
+        else:
+            amos = sarc.read(dicts.decompress(read(src)))
+            clients = attention_clients(amos)
+            client_chains = {_client_src(c): chain_paths(amos, _client_src(c)) for c in ATTENTION_CLIENTS}
+            if clients is None:
+                client_chains = {}
+                pvp_missing(f"{ATTENTION_SOURCE} has no EnemyCommon LockOn/AutoAim clients")
     if perception:
         src = os.path.join(romfs, "Pack", "Actor", f"{PERCEPTION_SOURCE}.pack.zs")
         seen_by = perception_members(sarc.read(dicts.decompress(read(src)))) if os.path.isfile(src) else None
@@ -2678,10 +2723,13 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     jobs = [(*j, False) for j in jobs]
     if clients:
         jobs = [j for job in jobs for j in (job, (*job[:5], True))]
-    # Each lifting young copy's no-lift twin right after it (NOLIFT_SUFFIX; no lifting: the jobs as before).
-    jobs = [(*j, False) for j in jobs]
+    # Each lifting young copy's twins right after it: its carry twin (CARRY_SUFFIX, with --puppet-carry and the carry
+    # files made) and its no-lift twin (NOLIFT_SUFFIX); no lifting: the jobs as before.
+    jobs = [(*j, None) for j in jobs]
     if lift_param is not None:
-        jobs = [j for job in jobs for j in ((job, (*job[:6], True)) if job[0] in LIFTABLE_VARIANTS else (job,))]
+        kinds = ("carry", "nolift") if carry_data is not None else ("nolift",)
+        jobs = [j for job in jobs
+                for j in ((job, *((*job[:6], k) for k in kinds)) if job[0] in LIFTABLE_VARIANTS else (job,))]
     mod_anims = {}   # variant: the mod's changed AnimationParams for its characters' puppets
     param_entries = {}   # member path: the game's size-table entry of a param the mod changed
 
@@ -2707,7 +2755,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     any_body = False
     lifted = set()   # the copies made with the lift pieces (their twin follows them)
     twins = 0
-    for v, color, quiet, own_skin, char, pvp_copy, nolift in jobs:
+    carry_twins = 0
+    for v, color, quiet, own_skin, char, pvp_copy, twin in jobs:
+        nolift, carry_twin = twin == "nolift", twin == "carry"
         player = f"Player_{v}"
         # A skin job, or (--test-skin) any puppet of an age the tested skin changes.
         wears = own_skin or (worn if worn and v in worn[1] and char is None else None)
@@ -2719,7 +2769,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             actor = tunic.actor_name(v, color) if color else puppet_name(v)
         actor = quiet_name(actor) if quiet else actor
         lifting = pvp_name(actor) if pvp_copy else actor   # (a twin: the lifting copy it stands in for)
-        actor = nolift_name(actor) if nolift else actor
+        actor = nolift_name(actor) if nolift else carry_name(actor) if carry_twin else actor
         actor = pvp_name(actor) if pvp_copy else actor
         shade = None if wears or char is not None else color or test_tunic
         project = character_project(v, char) if char is not None else (tunic.project_name(v, shade) if shade else None)
@@ -2757,16 +2807,33 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             except BuildError as e:
                 log(f"note: --puppet-body auto: {actor}: {e}: this puppet has no body and is not liftable")
                 has_body = False
+        if pvp_copy and pvp == "auto":
+            # Row 309: a _Pvp copy whose body or PvP pieces cannot be cut is left out (before anything of it is
+            # written), and the whole pack then says no "pvp": the game asks for no _Pvp copy at all, so it never
+            # makes an actor that is not there (CoopPuppet makes `<puppet>_Pvp` by name).
+            try:
+                flat = flatten_actor_param(members, player)
+                puppet_body(members, flat, actor, sensors=True, cloth_path=cloth_path)
+                puppet_pvp(members, flat, actor, clients)
+            except BuildError as e:
+                log(f"note: --puppet-pvp auto: {actor}: {e}: no _Pvp copies in this pack (today's PvP)")
+                pvp_failed.append(actor)
+                continue
         any_body = any_body or has_body or pvp_copy
         if nolift:
             # (a copy whose body could not be made is not liftable: nothing to stand in for)
             if lifting not in lifted:
                 continue
             twins += 1
+        if carry_twin:
+            # (only a lifting copy is carried; a skin's own AS wins over the carry AS: no pose to add there)
+            if lifting not in lifted or wears:
+                continue
+            carry_twins += 1
         puppet_lift = lift_param if (has_body or body != "auto") and not nolift else None
         pack_args = dict(basic_xlink=basic_xlink, perception=None if quiet else seen_by,
                          as_ref=wears[1][v] if wears else None, body=has_body,
-                         liftable=puppet_lift, carry=carry_data is not None and puppet_lift is not None,
+                         liftable=puppet_lift, carry=carry_twin and puppet_lift is not None,
                          lift_prompt=lift_grab if not pvp_copy and puppet_lift is not None else None,
                          pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects)
         has_cloth = cloth
@@ -2897,6 +2964,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         if lift_file:
             made[-1]["liftable"] = lift_file  # (off: the manifest as before)
             lifted.add(actor)
+        if carry_twin:
+            made[-1]["carry_of"] = lifting  # the hook's CarryActor(lifting) (off: the manifest as before)
         if nolift:
             made[-1]["no_lift_of"] = lifting  # the hook's NoLiftActor(lifting) (off: the manifest as before)
         if pvp_copy:
@@ -2911,6 +2980,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             made[-1]["pvp"] = pvp_files  # (off: the manifest as before)
         if char is None:
             log(f"{actor}: {len(names)} files, {len(pack)} bytes, {len(keys)} equipment keys -> {dst_rel}")
+    if carry_twins:
+        log(f"{carry_twins} carry twins (<copy>{CARRY_SUFFIX}: Ruto's carried pose; a twin the game drops is "
+            "replaced by its copy for the session)")
     if twins:
         log(f"{twins} no-lift twins (<copy>{NOLIFT_SUFFIX}: a young copy the game drops 3x is shown without lifting)")
     if characters:
@@ -2925,15 +2997,18 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         log(f"impacts: no {IMPACT_TEMPLATE} in this romfs, left out")
 
     shots = []
-    # Stand-ins are model-only unless stand_in_effects (--seed-trail). With the seed's Tail effect
-    # (an AI root and AIInfo from the impacts' template) the game dropped every create of
-    # CoopShot_Seed ("request dropped", issue 198, every run from 2026-11-12 on; the model-only one
-    # was made in every run before), as it drops the impact actors built the same way. Off until an
-    # effect actor is seen made in a game.
+    # The trail stand-ins (STAND_IN_EFFECTS: an AI root and AIInfo from the impacts' template) unless
+    # --no-seed-trail. Issue 198: the game dropped every create of such an actor ("request dropped",
+    # every run from 2026-11-12 on) while our AI roots lacked the root node flag (ainb.ROOT_FLAG,
+    # fixed in ainb.oneshot_root 2026-11-29); the hook falls back to CoopShotFx_Seed if it still does.
     fx_template = template if stand_in_effects else None
-    if template is not None and not stand_in_effects:
-        log("stand-in effects (seed trail): left out (--seed-trail to try them)")
+    if not stand_in_effects:
+        log("stand-in effects (seed trail): left out (--no-seed-trail)")
+    elif template is None:
+        log("stand-in effects (seed trail): left out (no AI template in this romfs)")
     for source, name in STAND_INS:
+        if name in STAND_IN_EFFECTS and fx_template is None:
+            continue  # (the trail stand-in is only ever the trail one; the hook needs no plain copy of it)
         src = os.path.join(romfs, "Pack", "Actor", f"{source}.pack.zs")
         if not os.path.isfile(src) or source not in ai_rows:
             log(f"{name}: no {source} in this romfs, left out")
@@ -3198,8 +3273,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     }
     if lift_param:
         manifest["liftable"] = True  # --puppet-liftable (off: the manifest as before)
-    if clients:
-        manifest["pvp"] = True  # --puppet-pvp (off: the manifest as before)
+    if clients and not pvp_failed:
+        manifest["pvp"] = True  # --puppet-pvp (off, or an auto pack missing a copy: the manifest as before)
     scenes, rooms, points = dungeon_rooms.write_table(romfs, os.path.join(mod_dir, "coop_rooms.txt"), dicts)
     log(f"coop_rooms.txt: {points} placements in {rooms} rooms of {scenes} dungeons")
     manifest["rooms"] = {"scenes": scenes, "rooms": rooms, "placements": points}
@@ -3286,20 +3361,24 @@ def main(argv=None):
                     help="with --puppet-liftable: the young puppets' carried pose is Ruto's (asb_carry: an AS root of "
                          "their own and Ruto's animations retargeted onto Link). Off by default (lift-create-0121: "
                          "suspected of the young copy's dropped create in 0.12.1 rc1); off: Link's own Eaten")
-    ap.add_argument("--puppet-pvp", action="store_true",
-                    help="native puppets phase 4 test (docs/native-puppets.md section 5): every puppet gets a _Pvp "
+    ap.add_argument("--puppet-pvp", nargs="?", const=True, default=False, choices=[True, "auto"],
+                    type=lambda v: "auto" if v == "auto" else v,
+                    help="native puppets phase 4 (docs/native-puppets.md section 5): every puppet gets a _Pvp "
                          "copy (a body with Link's Tgt sensor, his SensorHit/Life/Reaction/Target params, a LockOn "
-                         "and AutoAim attention sender), used with LICHII_COOP_PVP_NATIVE=1; off by default")
+                         "and AutoAim attention sender), used while PvP is on (the module's glue is on by default). "
+                         "'--puppet-pvp=auto' (the kit's pack, row 309): the same, or no _Pvp copies (a note) when "
+                         "the romfs lacks a piece; off by default")
     ap.add_argument("--no-effects", action="store_true",
                     help="build the puppets without Link's ELink user (the pack before row 310: no other "
                          "player's effects shown on their puppet)")
     ap.add_argument("--no-sound", action="store_true",
                     help="build the puppets without Link's sounds (the pack before issue 131)")
     ap.add_argument("--seed-trail", action="store_true",
-                    help="test switch: the seed stand-in also plays the seed's Tail trail (issue 198; the "
-                         "game dropped every such create so far, so off by default)")
+                    help="the default now (issue 198: CoopShotTrail_Seed, the seed copy with the seed's Tail "
+                         "trail); kept so older commands still work")
     ap.add_argument("--no-seed-trail", action="store_true",
-                    help="the default now (stand-ins model-only); kept so older commands still work")
+                    help="build the pack without the seed trail stand-in (the pack before row 8: seed copies "
+                         "without a trail)")
     ap.add_argument("--player-footsteps", action="store_true",
                     help="test switch: the puppets keep the player's footstep param (the older pack)")
     ap.add_argument("--sound-user", metavar="NAME",
@@ -3398,7 +3477,7 @@ def _main_build(a, romfs, hud_reader=None):
         build(romfs, mod_dir, heaps=heaps, sound=not a.no_sound, effects=not a.no_effects,
               player_footsteps=a.player_footsteps,
               sound_user=a.sound_user, tunics=tunics, test_tunic=a.test_tunic,
-              stand_in_effects=a.seed_trail and not a.no_seed_trail, basic_xlink=a.basic_xlink,
+              stand_in_effects=not a.no_seed_trail, basic_xlink=a.basic_xlink,
               title_rows=a.title_rows, pause_tab=a.pause_tab, look_slots=max(0, min(a.look_slots, look_items.MAX_SLOTS)),
               perception=not a.no_perception,
               blade_copies=max(0, min(a.blade_copies, look_items.BLADE_COPIES)), skins=skins, test_skin=a.test_skin,

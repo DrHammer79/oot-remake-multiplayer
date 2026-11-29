@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -713,12 +714,15 @@ TEST_CASE("pause tab: the rows' own views: Players, Let in and Join on the same 
     SessionView pv;
     pv.s.in_one = true;
     pv.names = {"dauro (you)", "Saria (host)"};
-    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"dauro (you)", "Saria (host)", "", "", "Back"});
-    pv.names = {"a", "b", "c", "d", "e", "f"};
-    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"a", "b", "c", "More players (1/2)", "Back"});
+    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"dauro (you)", "Saria (host)", "", "Chat", "Back"});
+    pv.names = {"a", "b", "c", "d", "e", "f"};   // (in a session row 3 is Chat: two a page and the turn, row 340)
+    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"a", "b", "More players (1/3)", "Chat", "Back"});
     SessionView none;
     CHECK(RowTexts(View::kPlayers, none)[0] == "Not in a session");
-    for (int r = 0; r < kRows - 1; ++r) CHECK(ActionFor(View::kPlayers, r, host) == RowAction::kNone);
+    CHECK(RowTexts(View::kPlayers, none)[kPlayersRowChat].empty());   // (solo: no Chat row)
+    for (int r = 0; r < kRows - 1; ++r) CHECK(ActionFor(View::kPlayers, r, idle) == RowAction::kNone);
+    for (int r = 0; r < kPlayersRowChat; ++r) CHECK(ActionFor(View::kPlayers, r, host) == RowAction::kNone);
+    CHECK(ActionFor(View::kPlayers, kPlayersRowChat, host) == RowAction::kViewChat);
     CHECK(ActionFor(View::kPlayers, kRows - 1, host) == RowAction::kBack);
     // Let in: the oldest who asks, Let in (/allow) or Refuse (/deny); nobody: nothing to press.
     CHECK(ActionFor(View::kLetIn, 0, host) == RowAction::kNone);
@@ -1164,21 +1168,37 @@ TEST_CASE("pause tab: the Players view's pages and a player's view, with the hos
     CHECK(PlayerIndex(5, 1, 2) == -1);
     CHECK(PlayerIndex(5, 2, 0) == 0);    // (past the last page: the first again)
     CHECK(PlayerIndex(5, 0, kRows - 1) == -1);
+    // In a session (row 340) three slots: up to three a page; more: two a page, the third row turns it, row 3 Chat.
+    CHECK(PlayerPages(3, 3) == 1);
+    CHECK(PlayerPages(4, 3) == 2);
+    CHECK(PlayerPages(5, 3) == 3);
+    CHECK(PlayerPages(16, 3) == 8);
+    CHECK(PlayerIndex(3, 0, 2, 3) == 2);
+    CHECK(PlayerIndex(3, 0, 3, 3) == -1);   // (Chat's row)
+    CHECK(PlayerIndex(5, 0, 2, 3) == -1);   // (the page's turn)
+    CHECK(PlayerIndex(5, 1, 0, 3) == 2);
+    CHECK(PlayerIndex(5, 2, 0, 3) == 4);
+    CHECK(PlayerIndex(5, 2, 1, 3) == -1);
+    CHECK(PlayerIndex(5, 3, 0, 3) == 0);    // (past the last page: the first again)
+    Session solo;
+    CHECK(PlayerSlots(solo) == kRows - 1);
     Session list;
     list.in_one = true;
     list.listed = 5;
+    CHECK(PlayerSlots(list) == 3);
     CHECK(ActionFor(View::kPlayers, 0, list) == RowAction::kViewPlayer);
-    CHECK(ActionFor(View::kPlayers, 3, list) == RowAction::kMorePlayers);
+    CHECK(ActionFor(View::kPlayers, 2, list) == RowAction::kMorePlayers);
+    CHECK(ActionFor(View::kPlayers, 3, list) == RowAction::kViewChat);
     list.self = 1;   // (our own row: nothing to do to ourselves)
     CHECK(ActionFor(View::kPlayers, 1, list) == RowAction::kNone);
-    CHECK(ActionFor(View::kPlayers, 2, list) == RowAction::kViewPlayer);
+    CHECK(ActionFor(View::kPlayers, 0, list) == RowAction::kViewPlayer);
     list.self = -1;
-    list.page = 1;
-    CHECK(ActionFor(View::kPlayers, 2, list) == RowAction::kNone);
+    list.page = 2;
+    CHECK(ActionFor(View::kPlayers, 1, list) == RowAction::kNone);
     SessionView lv;
     lv.s = list;
     lv.names = {"a", "b", "c", "d", "e"};
-    CHECK(RowTexts(View::kPlayers, lv) == std::vector<std::string>{"d", "e", "", "More players (2/2)", "Back"});
+    CHECK(RowTexts(View::kPlayers, lv) == std::vector<std::string>{"e", "", "More players (3/3)", "Chat", "Back"});
 
     // Another player, as a guest: teleport and our own mutes; nothing more.
     Session other;
@@ -1238,15 +1258,49 @@ TEST_CASE("pause tab: the Players view's pages and a player's view, with the hos
     // Back (and B): the host's controls to the player, the player to the list, the rest to the five rows.
     CHECK(BackOf(View::kPlayerHost) == View::kPlayer);
     CHECK(BackOf(View::kPlayer) == View::kPlayers);
+    CHECK(BackOf(View::kChat) == View::kPlayers);
     for (View w : {View::kPlayers, View::kLetIn, View::kJoin, View::kSession, View::kMain}) {
         CHECK(BackOf(w) == View::kMain);
     }
     for (RowAction a : {RowAction::kViewSession, RowAction::kCopyLan, RowAction::kCopyVpn, RowAction::kResync,
                         RowAction::kViewPlayer, RowAction::kMorePlayers, RowAction::kHostControls,
                         RowAction::kTeleport, RowAction::kOwnVoice, RowAction::kOwnChat, RowAction::kHostVoice,
-                        RowAction::kHostChat, RowAction::kKick, RowAction::kBan}) {
+                        RowAction::kHostChat, RowAction::kKick, RowAction::kBan, RowAction::kViewChat,
+                        RowAction::kQuickChat}) {
         CHECK(std::string(ActionWords(a)).size() > 3);
     }
+}
+
+TEST_CASE("pause tab: chat-box-340 5/5: the Chat view, quick messages a row, the chat list on the right, Back") {
+    Session in;
+    in.in_one = true;
+    SessionView cv;
+    cv.s = in;
+    CHECK(RowTexts(View::kChat, cv) ==
+          std::vector<std::string>{"Hi!", "Follow me!", "Wait for me!", "Thanks!", "Back"});
+    for (int r = 0; r < kQuickChats; ++r) {
+        CHECK(ActionFor(View::kChat, r, in) == RowAction::kQuickChat);
+        REQUIRE(QuickChat(r) != nullptr);
+        CHECK(std::string(RowHelp(RowAction::kQuickChat)).size() > 3);
+    }
+    CHECK(QuickChat(kQuickChats) == nullptr);
+    CHECK(QuickChat(-1) == nullptr);
+    CHECK(ActionFor(View::kChat, kRows - 1, in) == RowAction::kBack);
+    CHECK(std::string(ViewWord(View::kChat)) == "chat");
+    // Out of a session (it ended while open): nothing to say, nothing sent; Back stays.
+    Session out;
+    SessionView ov;
+    CHECK(RowTexts(View::kChat, ov)[0] == "Not in a session");
+    for (int r = 0; r < kQuickChats; ++r) CHECK(ActionFor(View::kChat, r, out) == RowAction::kNone);
+    CHECK(ActionFor(View::kChat, kRows - 1, out) == RowAction::kBack);
+    // The chat list on the right, as the Players view's (times, newest page).
+    cv.chat = {"12:03 Saria: hi", "12:04 dauro: Hi!"};
+    const std::vector<ListLine> d = DetailLines(View::kChat, cv);
+    CHECK(d[1].name == "12:03 Saria: hi");
+    CHECK(d[2].name == "12:04 dauro: Hi!");
+    for (const ListLine& l : DetailLines(View::kChat, ov)) CHECK(l.name.empty());
+    // Every row fits its button.
+    for (const std::string& r : RowTexts(View::kChat, cv)) CHECK(r.size() <= kRowChars);
 }
 
 TEST_CASE("pause tab: a room name typed with a pad: Up and Down cycle a letter, Left and Right move, Y deletes") {
@@ -3713,6 +3767,70 @@ TEST_CASE("pause tab: co-op's menu has the on-screen keys on the - menu's tabs t
     CHECK_FALSE(MenuKeysOn(true, none, 0, true, true));
 }
 
+TEST_CASE("pause tab: the page's title is the tab's name, and the view's in a view (row 339b)") {
+    const auto words = [](int tab, View view) {
+        const PageTitleWords t = PageTitle(tab, view);
+        return std::string(t.tab ? t.tab : "-") + "|" + (t.view ? t.view : "");
+    };
+    CHECK(words(0, View::kMain) == "Multiplayer|");
+    CHECK(words(1, View::kMain) == "Lobby|");
+    CHECK(words(2, View::kMain) == "Mods|");
+    CHECK(words(2, View::kJoin) == "Mods|");   // (the Mods tab has no views)
+    CHECK(words(0, View::kJoin) == "Multiplayer|Join");
+    CHECK(words(0, View::kHost) == "Multiplayer|Host a game");
+    CHECK(words(0, View::kLan) == "Multiplayer|Find a game");
+    CHECK(words(0, View::kLanGame) == "Multiplayer|Find a game");
+    CHECK(words(0, View::kMenu) == "Multiplayer|Co-op settings");
+    CHECK(words(1, View::kPlayers) == "Lobby|Players");
+    CHECK(words(1, View::kLetIn) == "Lobby|Players");
+    CHECK(words(0, View::kPlayerHost) == "Multiplayer|Players");
+    CHECK(words(0, View::kSession) == "Multiplayer|Session");
+    CHECK(words(0, View::kPassword) == "Multiplayer|Password");
+    CHECK(words(0, View::kChat) == "Multiplayer|Chat");   // (row 340: the Chat view has its word, -Wswitch)
+    CHECK(words(-1, View::kMain) == "-|");
+    CHECK(words(kMinusTabs, View::kMain) == "-|");
+    // (every view has its word: none falls through to the tab's name alone but the main view)
+    for (int v = 0; v <= static_cast<int>(View::kChat); ++v) {
+        if (static_cast<View>(v) != View::kMain) CHECK(PageTitle(0, static_cast<View>(v)).view != nullptr);
+    }
+}
+
+TEST_CASE("pause tab: the list heading's ornament shows with the heading, not on the chat page nor over the note box (row 339b)") {
+    SessionView v;   // (this network: "This network" with Refresh, the heading has a value and is still a heading)
+    v.lan_list = {{"Mido's game", "1/4"}};
+    v.s.lan_listed = 1;
+    const std::vector<ListLine> lines = ListLines(v);
+    CHECK_FALSE(lines[0].value.empty());
+    CHECK(HeadingDecoShown(lines, false, false));
+    CHECK_FALSE(HeadingDecoShown(lines, true, false));    // (the Players view's chat page: the chat box's look)
+    CHECK_FALSE(HeadingDecoShown(lines, false, true));    // (an empty list: the game's message box alone)
+    std::vector<ListLine> none(kListRows);                // (no heading shown, or its words not set: none)
+    CHECK_FALSE(HeadingDecoShown(none, false, false));
+    CHECK_FALSE(HeadingDecoShown({}, false, false));
+    SessionView d;   // (the Session view's details, its "Session" heading)
+    d.s.in_one = true, d.s.hosting = true;
+    CHECK(HeadingDecoShown(DetailLines(View::kSession, d), false, false));
+}
+
+TEST_CASE("pause tab: the list's card shows while any line shows, not on the chat page nor behind the note box (row 339b)") {
+    SessionView v;
+    v.lan_list = {{"Mido's game", "1/4"}};
+    v.s.lan_listed = 1;
+    const std::vector<ListLine> lines = ListLines(v);
+    CHECK(ListCardShown(lines, false, false));
+    CHECK_FALSE(ListCardShown(lines, true, false));    // (the Players view's chat page: the chat box's look)
+    CHECK_FALSE(ListCardShown(lines, false, true));    // (an empty list: the game's message box alone)
+    std::vector<ListLine> none(kListRows);             // (nothing shown: no card on the bare backdrop)
+    CHECK_FALSE(ListCardShown(none, false, false));
+    CHECK_FALSE(ListCardShown({}, false, false));
+    std::vector<ListLine> later(kListRows);            // (a line under an unset heading still has its card)
+    later[3].name = "Saria";
+    CHECK(ListCardShown(later, false, false));
+    SessionView d;   // (the Session view's details)
+    d.s.in_one = true, d.s.hosting = true;
+    CHECK(ListCardShown(DetailLines(View::kSession, d), false, false));
+}
+
 TEST_CASE("pause tab: an empty list's note is the one line the game's message box shows, a list with lines never (row 339b)") {
     SessionView v;   // (this network, nothing heard yet: "Looking for games..." under the heading)
     std::vector<ListLine> lines = ListLines(v);
@@ -3747,4 +3865,27 @@ TEST_CASE("pause tab: an empty list's note is the one line the game's message bo
     two[2].name.clear(), two[1].act = RowAction::kBrowseRefresh;
     CHECK(NoteLine(two) == -1);
     CHECK(NoteLine(std::vector<ListLine>(kListRows)) == -1);   // (nothing shown: no box)
+}
+
+TEST_CASE("pause tab: the footer's A key hides when the game lays it on a shown key of its own (row 339b safety)") {
+    // (global matrices, 3 x 4 by column: scales at [0] / [4], place at [9] / [10]; our key 120 x 40 at scale 1)
+    auto at = [](float x, float y, float s = 1.0f) {
+        std::array<float, 12> m{};
+        m[0] = s, m[4] = s, m[8] = 1.0f, m[9] = x, m[10] = y;
+        return m;
+    };
+    const auto ours = at(400, -300);
+    CHECK_FALSE(FooterKeysClash(ours.data(), 120, 40, at(250, -300).data()));   // (beside "Back": 150 apart)
+    CHECK_FALSE(FooterKeysClash(ours.data(), 120, 40, at(400, -200).data()));   // (another row)
+    CHECK(FooterKeysClash(ours.data(), 120, 40, at(400, -300).data()));         // (on it: the same place)
+    CHECK(FooterKeysClash(ours.data(), 120, 40, at(300, -310).data()));         // (within its width)
+    // (scaled: the width is the drawn one)
+    CHECK(FooterKeysClash(at(400, -300, 2.0f).data(), 120, 40, at(250, -300).data()));
+    // Not trusted (no size, no scale, not finite): hidden, 0.12.0's footer.
+    CHECK(FooterKeysClash(ours.data(), 0, 40, at(250, -300).data()));
+    CHECK(FooterKeysClash(ours.data(), 120, 40, at(250, -300, 0.0f).data()));
+    auto bad = at(250, -300);
+    bad[9] = std::nanf("");
+    CHECK(FooterKeysClash(ours.data(), 120, 40, bad.data()));
+    CHECK(kGuideCheckFrames >= 2);
 }

@@ -275,7 +275,10 @@ TEST_CASE("look: every part has its number, a key and a row, and the numbers nev
     CHECK(CoopCharColours::kLinkVestPart == static_cast<int>(Part::link_vest));   // (look-link-cs)
     CHECK(CoopCharColours::kLinkLeatherPart == static_cast<int>(Part::link_leather));
     CHECK(CoopCharColours::kLinkGearPart == static_cast<int>(Part::link_gear));
-    CHECK(CoopLook::kParts == 30);
+    CHECK(static_cast<int>(Part::navi_body) == 30);   // (row 316)
+    CHECK(static_cast<int>(Part::navi_glow) == 31);
+    CHECK(static_cast<int>(Part::navi_wings) == 32);
+    CHECK(CoopLook::kParts == 33);
 }
 
 TEST_CASE("look (look-link-cs): Link's vest, leather and equipment are saved and read back") {
@@ -295,6 +298,25 @@ TEST_CASE("look (look-link-cs): Link's vest, leather and equipment are saved and
     CHECK(back[Part::link_gear] == CoopLook::kGearHidden);
     CHECK(CoopLook::ReadParts("look_link_gear = maybe\n", &errors)[Part::link_gear] == std::nullopt);
     CHECK_FALSE(errors.empty());
+}
+
+TEST_CASE("look (row 316): Navi's three parts are saved and read back, the Dark preset's colours among them") {
+    Look look;
+    look[Part::navi_body] = CoopLook::kDarkNaviBody;
+    look[Part::navi_glow] = CoopLook::kDarkNaviGlow;
+    look[Part::navi_wings] = CoopLook::kDarkNaviWings;
+    std::string ini;
+    CHECK(CoopLook::WriteSettings(look, ini, nullptr));
+    CHECK(ini.find("look_navi_body") != std::string::npos);
+    CHECK(ini.find("look_navi_glow") != std::string::npos);
+    CHECK(ini.find("look_navi_wings") != std::string::npos);
+    std::vector<std::string> errors;
+    const Look back = CoopLook::ReadParts(ini, &errors);
+    CHECK(errors.empty());
+    CHECK(back == look);
+    CHECK(CoopLook::IsNaviPart(Part::navi_glow));
+    CHECK_FALSE(CoopLook::IsNaviPart(Part::link_gear));
+    CHECK_FALSE(CoopLook::IsCharacterPart(Part::navi_body));   // (on every character's Customize: Navi is yours)
 }
 
 TEST_CASE("look (npc-customize): a character's parts are saved, read back and sent like the others") {
@@ -993,13 +1015,16 @@ TEST_CASE("look parts: every gear part has a texture, every texture once") {
                 CHECK(std::string(g.name) == CoopLookParts::kHairTexture);
                 CHECK(g.format == CoopLookPaint::Format::bc7);
                 CHECK(CoopLookParts::OwnerOf(g.name) == Part::hair);
+            } else if (CoopLook::IsNaviPart(r.part)) {   // row 316: Navi's textures, painted whole (NaviPainted)
+                CHECK(r.tones == 0);
+                CHECK(g.rules.size() == 1);
             } else {
                 CHECK(r.tones != 0);
             }
             parts.insert(r.part);
         }
     }
-    CHECK(parts.size() == CoopLook::kParts - 12);   // (and a character's six: CoopCharColours, no texture of ours; Cap trim on hoods: a switch;
+    CHECK(parts.size() == CoopLook::kParts - 12);   // (row 316: the three Navi parts have texture rows)   // (and a character's six: CoopCharColours, no texture of ours; Cap trim on hoods: a switch;
                                                     //  look-link-cs: Link's vest (tunic textures: vest-link) and equipment (a switch); leather-link: the leather has its own)
                                                     //  hair-link: the hair has its texture row, Mt_Hairs_Player_Adult_Alb;
                                                     //  both in: vest + equipment are the 2 new parts with no row of ours, -13 + 1)
@@ -1381,6 +1406,72 @@ TEST_CASE("look parts: a copy's texture name never names another folder") {
     CHECK(CoopLookParts::SlotName("Mt_a\\b", 1).empty());
     CHECK(CoopLookParts::SlotName("Mt_C:x", 1).empty());
     CHECK(CoopLookParts::SlotName("Mt_Weapon_Sword_Biggoron_Alb.01", 2) == "C2_Weapon_Sword_Biggoron_Alb.01");
+    CHECK(CoopLookParts::SlotName("Npc_../x", 1).empty());
+    CHECK(CoopLookParts::SlotName("Npc_a/b", 1).empty());
+    CHECK(CoopLookParts::SlotName("Other_Navi_Alb", 1).empty());
+}
+
+TEST_CASE("look parts: row 316, your Navi painted whole, her copies named Npc_ -> C<k>n_, her name last") {
+    // The table: every Navi texture after the hair (gear.bin keeps every older texture's place), one part each.
+    const auto& gear_table = CoopLookParts::Gear();
+    std::size_t hair = gear_table.size();
+    std::set<Part> navi;
+    for (std::size_t i = 0; i < gear_table.size(); ++i) {
+        if (std::string(gear_table[i].name) == CoopLookParts::kHairTexture) hair = i;
+        for (const auto& r : gear_table[i].rules) {
+            if (CoopLook::IsNaviPart(r.part)) {
+                CHECK(i > hair);
+                navi.insert(r.part);
+            }
+        }
+    }
+    CHECK(navi.size() == 3);
+    CHECK(CoopLookParts::SlotName("Npc_Navi_Wings_Alb.00", 3) == "C3n_Navi_Wings_Alb.00");
+    CHECK(CoopLookParts::SlotName("Mt_Hair_Dm_Npc_Navi_Alb", 2) == "C2_Hair_Dm_Npc_Navi_Alb");
+
+    // The name: Navi last, only when set, so a look without her keeps its name.
+    Look look;
+    look[Part::hylian_face] = 0x20A040u;
+    const std::string before = CoopLookParts::Name(look);
+    CHECK(before.find(".navi") == std::string::npos);
+    look[Part::navi_body] = CoopLook::kDarkNaviBody;
+    CHECK(CoopLookParts::Name(look) == before + ".navi-2A1050.-.-");
+    Look only_navi;
+    only_navi[Part::navi_wings] = CoopLook::kDarkNaviWings;
+    CHECK(CoopLookParts::AnyGear(only_navi));
+    CHECK(CoopLookParts::Name(only_navi).ends_with(".navi--.-.B8C4D8"));
+
+    // The paint: the wings' texture whole in her colour; unset, as the game's; other textures as they are.
+    const auto gear = Colour({{"Npc_Navi_Wings_Alb.00", Shield()}, {kHylian, Shield()}});
+    CHECK(CoopLookParts::Painted(*gear, Look{})[0].texels == Shield());
+    const auto painted = CoopLookParts::Painted(*gear, only_navi);
+    REQUIRE(painted.size() == 2);
+    CHECK(painted[1].texels == Shield());   // the shield: none of its parts set
+    CHECK(painted[0].texels != Shield());
+    CHECK(painted[0].texels.size() == Shield().size());
+    for (std::size_t at = 0; at + 8 <= painted[0].texels.size(); at += 8) {
+        for (const auto& e : CoopLookPaint::Ends(CoopLookPaint::Format::bc1,
+                                                 std::span<const std::uint8_t>(painted[0].texels.data() + at, 8))) {
+            CHECK(e[2] >= e[0]);   // every end of every block takes the pale blue-grey (blue at least red)
+        }
+    }
+    Look body;
+    body[Part::navi_body] = CoopLook::kDarkNaviBody;
+    CHECK(CoopLookParts::Painted(*gear, body)[0].texels == Shield());   // the body's colour is not the wings'
+
+    // The fairy's copy: her player's look under the copy's names, marked; the neutral copy the game's, marked.
+    const auto copy = CoopLookParts::CopyTexels(*gear, 2, only_navi);
+    REQUIRE(copy.size() == 2);
+    CHECK(copy[0].name == "C2n_Navi_Wings_Alb.00");
+    CHECK(copy[0].texels == Marked(painted[0].texels, 2));
+    const auto neutral = CoopLookParts::CopyTexels(*gear, 9, std::nullopt);
+    REQUIRE(neutral.size() == 2);
+    CHECK(neutral[0].name == "C9n_Navi_Wings_Alb.00");
+    CHECK(neutral[0].texels == Marked(Shield(), 9));
+    // A name for the copies' painting says her colours too.
+    CoopLookParts::CopyLooks looks(4);
+    looks[0] = only_navi;
+    CHECK(CoopLookParts::CopiesName(looks) != CoopLookParts::kCopiesBase);
 }
 
 TEST_CASE("look parts: the boots in Link's own model get a copy per tunic colour, painted for its wearer") {

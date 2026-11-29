@@ -1273,6 +1273,54 @@ TEST_CASE("spawn: an effect stand-in the game will not make gives way to the pla
     }));
 }
 
+// Issue 198 (row 8): the seed copy with its trail is asked for first; a game that will not make it
+// gets the copy as before row 8 (CoopShotFx_Seed, still with its hit effect), said once.
+TEST_CASE("spawn: a trail stand-in the game will not make gives way to the effect stand-in") {
+    using R = StandInRig;
+    namespace addr = CoopPuppet::addr;
+    CHECK(std::string(CoopSpawn::TrailStandIn("Shootable_DekuSeed")) == "CoopShotTrail_Seed");
+    CHECK(CoopSpawn::TrailStandIn("NormalArrow").empty());
+    CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopShotFx_Seed\"}, {\"actor\": \"CoopShotTrail_Seed\"}]}")
+              .count("CoopShotTrail_Seed") == 1);
+    CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopShotFx_Seed\"}]}").count("CoopShotTrail_Seed") == 0);
+    StandInRig rig;
+    constexpr std::uint64_t failed = 0x51000000;
+    rig.guest.Map(failed, 0x10);
+    rig.guest.Set(failed, std::uint32_t{5});
+    std::vector<std::string> said;
+    CoopSpawn::Director d([&](const std::string& s) { said.push_back(s); });
+    d.SetStandIns({"CoopShot_Seed", "CoopShotFx_Seed", "CoopShotTrail_Seed"});
+    Copy copy;
+    copy.key = 1;
+    copy.actor = "Shootable_DekuSeed";
+    d.SetInput(R::base, {copy});
+    REQUIRE(d.Step(rig.guest, false, 0, 0));  // malloc
+    auto c = d.Step(rig.guest, true, R::block, 0);
+    std::uint64_t now = 0;
+    std::vector<std::string> asked;
+    for (int round = 0; round < 5 && c && c->function == R::base + addr::kCreate; ++round) {
+        asked.push_back(rig.Name(*c));
+        const std::uint64_t handle = c->x[3];
+        d.Step(rig.guest, true, 0, now);
+        now += 16;
+        rig.guest.Set(handle, failed);         // create failed
+        c = d.Step(rig.guest, false, 0, now);  // seen, made again at once
+        now += 16;
+    }
+    REQUIRE(asked.size() == 5);
+    CHECK(asked[0] == "CoopShotTrail_Seed");
+    CHECK(asked[1] == "CoopShotTrail_Seed");
+    CHECK(asked[2] == "CoopShotTrail_Seed");
+    CHECK(asked[3] == "CoopShotFx_Seed");  // the copy as before: hit effect, no trail
+    CHECK(asked[4] == "CoopShotFx_Seed");  // (its own failures count from 0)
+    CHECK(std::count_if(said.begin(), said.end(), [](const std::string& s) {
+              return s.find("no seed trail this session") != std::string::npos;
+          }) == 1);
+    CHECK(std::none_of(said.begin(), said.end(), [](const std::string& s) {
+        return s.find("the plain stand-in is used") != std::string::npos;
+    }));
+}
+
 // Issue 166, the test route (LICHII_COOP_SHOT_EFFECTS=real): where a seed copy lands, the game's own seed is made there
 // (Copy::real: never the pack's stand-in) and the game's own search and emit play the
 // seed's hit effect on it. Nothing from the puppet pack.
@@ -2217,7 +2265,9 @@ TEST_CASE("bomb share: a taken unlit bomb gone as the pouch rose by one is a sta
     }
 }
 
-TEST_CASE("bomb share: a lit taken bomb gone early went off (a hit), even with the pouch up") {
+TEST_CASE("bomb share: a lit taken bomb put away before its fuse ran out is a stash (row 308)") {
+    // Every copy carries the owner's fuse once its game has seen one bomb go
+    // off: the put-away of such a bomb is the owner's +1 want, never a blast.
     BombRun run;
     run.sync.SetBombShare(true);
     run.Tick();
@@ -2225,6 +2275,31 @@ TEST_CASE("bomb share: a lit taken bomb gone early went off (a hit), even with t
     run.Tick({BombAt(0x9000, "Lifted")});
     run.sync.Receive(Wire(HandedTo(run.now, 2.5f), 1));
     run.Tick({BombAt(0x9000, "Lifted")});
+    REQUIRE(run.sync.Mine() == 1);
+    run.sync.SetPouch(10, run.now);
+    run.sync.SetPouch(11, run.now + 10 * kMs);
+    run.Tick();
+    run.Tick();
+    auto removes = Of<proto::ObjectRemove>(run.send);
+    REQUIRE(removes.size() == 1);
+    CHECK(removes[0].reason == proto::RemoveReason::picked_up);
+    CHECK(run.sync.BlowOwn().empty());
+}
+
+TEST_CASE("bomb share: a taken bomb whose fuse ran out went off, even with the pouch up") {
+    BombRun run;
+    run.sync.SetBombShare(true);
+    run.Tick();
+    TheirBomb(run);
+    run.Tick({BombAt(0x9000, "Lifted")});
+    run.sync.Receive(Wire(HandedTo(run.now, 0.1f), 1));
+    run.Tick({BombAt(0x9000, "Lifted")});
+    REQUIRE(run.sync.Mine() == 1);
+    const std::uint64_t until = run.now + 500 * kMs;
+    while (run.now < until && run.sync.BlowOwn().empty()) {
+        run.Tick({BombAt(0x9000, "Lifted")});
+    }
+    REQUIRE_FALSE(run.sync.BlowOwn().empty());  // fuse out: blown here (the list holds one tick's)
     run.sync.SetPouch(10, run.now);
     run.sync.SetPouch(11, run.now + 10 * kMs);
     run.Tick();

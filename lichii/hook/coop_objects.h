@@ -31,7 +31,7 @@ namespace CoopObjects {
 // Called once per presented frame, before the co-op session's frame.
 void OnFrame(Core::System& system);
 
-// LICHII_COOP_OBJECTS=1: shares the enemies. Present thread, once per frame
+// LICHII_COOP_OBJECTS (on unless =0, coop_core_switches.h): shares the enemies. Present thread, once per frame
 // after the session's frame; `session` is null when not connected.
 void Share(Core::System& system, coop::host::Session* session,
            const std::optional<std::string>& scene, std::uint64_t server_now_us);

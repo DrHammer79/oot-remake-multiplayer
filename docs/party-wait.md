@@ -10,9 +10,11 @@ designed below but not built: they need the probe in "Not proven" (2) first.
 ## The setting
 
 - **Wait for the party** on the Host settings page (the pause menu's co-op Host settings, a Toggle row beside PvP,
-  `coop_pause_menu.cpp`), **off by default**. Saved with the other host options in `coop-options.ini`
-  (`party_wait = on|off`, as `pvp`), sent at Host in `HosCoopHostOptions` (the byte that was `reserved2`; every older
-  caller wrote 0 there: off).
+  `coop_pause_menu.cpp`), **on by default** (owner 2026-11-29; it was off until then). Saved with the other host options
+  in `coop-options.ini`: no line is on, `party_wait = off` is the host's off (an rc's `party_wait = on` line still reads
+  on); sent at Host in `HosCoopHostOptions` (the byte that was `reserved2`; every older caller wrote 0 there: off). The
+  server's own start value (`SessionConfig::party_wait`, a bare `coop_server` with no game hosting) stays off: the
+  game's Host always sends its choice.
 - The session's value is the server's: `PARTY_WAIT_MODE` (message type 560, protocol 19), the same shape and rules
   as `PVP_MODE` (protocol.md, "PvP"): from the server to each player when it joins and to everyone on a change; the
   host asks for a change (from anyone else it is ignored). Chat: `/wait` says it, `/wait on` and `/wait off` (host only)

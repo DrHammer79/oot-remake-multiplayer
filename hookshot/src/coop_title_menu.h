@@ -96,13 +96,13 @@ struct Options {
     bool hud = true;               // LICHII_COOP_HUD (0: the plain look)
     std::string chat_key = "T";    // LICHII_COOP_CHAT_KEY
     bool show_players = false;     // LICHII_COOP_SHOW_PLAYERS (the list always shown)
-    bool pvp = false;              // pvp (the host's)
-    bool party_wait = false;       // party_wait (the host's: wait for the party, docs/party-wait.md; no line: off)
+    bool pvp = true;               // pvp (the host's; no line: on, row 309)
+    bool party_wait = true;        // party_wait = off (the host's: wait for the party, docs/party-wait.md; no line: on)
     bool approve_joins = false;    // approve_joins (the host's: each new player waits for /allow or /deny); read only
     bool gold_own = false;         // gold_skulltulas = own (the host's: Gold Skulltulas not shared; no line: shared)
     bool race = false;             // race = on (the host's race mode, coop_race_mode.h; no line: off)
     bool floor_switches = true;    // floor_switches = off (the host's: coop_switch_stand_mode.h; no line: on)
-    bool pause_world = false;      // pause_world = on (the host's: coop_pause_world_mode.h; no line: off)
+    bool pause_world = true;       // pause_world = off (the host's: coop_pause_world_mode.h; no line: on)
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without
                                       // the join password; off (same_network_password = on), they need it too
     bool auto_rejoin = false;      // auto_rejoin (join the last friend's game again by itself: coop_auto_rejoin.h)
@@ -118,7 +118,7 @@ struct Options {
     bool cheats = false;           // LICHII_COOP_CHEATS
     int max_players = 4;           // max_players (the host's: 2 to kMaxPlayers)
     std::uint16_t host_port = kDefaultPort;  // server_port (the host's: 1 to 65535)
-    bool voice = false;            // LICHII_COOP_VOICE (open or ptt: proximity voice chat; unset, the default: off)
+    bool voice = true;             // LICHII_COOP_VOICE (open or ptt: proximity voice chat; unset, the default: open mic in a session; off)
     bool voice_ptt = false;        // push to talk: LICHII_COOP_VOICE=ptt (or an older on, 1); open: open mic, the menu's default
     std::string voice_key = "V";   // LICHII_COOP_VOICE_KEY as the Voice mode row names it (read only)
     std::string voice_mic;         // LICHII_COOP_VOICE_MIC: the voice's microphone by its name ("": the game's)

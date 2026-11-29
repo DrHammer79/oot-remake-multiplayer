@@ -32,7 +32,7 @@ TEST_CASE("snail customize: his six options show co-op's parts, ZL / ZR step the
     d.Open(start, 0);
     REQUIRE(d.Active());
     auto t = d.Shown();
-    CHECK(t.title == "Link (page 1 of 5)  Y: page  A: Fine-tune");
+    CHECK(t.title == "Link (page 1 of 6)  Y: page  A: Fine-tune");
     CHECK(t.labels[0] == "Eye Colour");
     CHECK(t.labels[1] == "Kokiri Tunic");
     CHECK(t.labels[2] == "Cap Trim");
@@ -55,14 +55,14 @@ TEST_CASE("snail customize: his six options show co-op's parts, ZL / ZR step the
     // Y: Link's page of Character Select's options (look-link-cs), then the Shields page, the same six places.
     CHECK(d.Pad(kY) == 0);
     t = d.Shown();
-    CHECK(t.title == "Hair and clothes (page 2 of 5)  Y: page  A: Fine-tune");
+    CHECK(t.title == "Hair and clothes (page 2 of 6)  Y: page  A: Fine-tune");
     CHECK(t.labels[0] == "Hair Colour");
     CHECK(t.labels[1] == "Vest Colour");
     CHECK(t.labels[2] == "Leather and Boots Colour");
     CHECK(t.labels[3] == "Equipment");
     CHECK(d.Pad(kY) == 0);
     t = d.Shown();
-    CHECK(t.title == "Shields (page 3 of 5)  Y: page  A: Fine-tune");
+    CHECK(t.title == "Shields (page 3 of 6)  Y: page  A: Fine-tune");
     CHECK(t.labels[0] == "Hylian Shield Frame");
     CHECK(t.labels[5] == "Deku Shield");
     // B and -: his (back to his picker).
@@ -145,7 +145,7 @@ TEST_CASE("snail customize (npc-customize): a character's screen shows its model
     CHECK(t.values[0] == "Shown");
     CHECK(t.labels[1].empty());   // (the rest empty: the screen's write gives them a space, PaneText)
     CHECK(PaneText(t.labels[1]) == " ");
-    CHECK(t.title.find("Y:") == std::string::npos);   // (one page)
+    CHECK(t.title.find("Y:") != std::string::npos);   // (row 316: two pages, its own and Navi's)
     d.Pad(kZR);
     const auto change = d.TakeChange();
     REQUIRE(change);
@@ -215,7 +215,7 @@ TEST_CASE("snail customize: his screen's texts in the game's language, as co-op'
     CHECK(t.values[3] == CoopI18n::Tr(hans, "Off"));   // (C4-4's switch: its value in the table)
     CHECK(t.values[4] == d.Shown(nullptr).values[4]);   // (#123456 stays)
     // English (no table): the same texts as before.
-    CHECK(d.Shown(nullptr).title == "Link (page 1 of 5)  Y: page  A: Fine-tune");
+    CHECK(d.Shown(nullptr).title == "Link (page 1 of 6)  Y: page  A: Fine-tune");
     CHECK(d.Shown(nullptr).values[5] == "Red");
 }
 
@@ -265,11 +265,11 @@ TEST_CASE("snail customize: Y and A as the game's guide keys (menu-customize-011
     CHECK(d.KeysNow() == Driver::Keys{});
     CHECK(d.Pad(kB) == 0);
     CHECK(d.KeysNow() == Driver::Keys{true, true});
-    // A character with one page (the equipment only): no page key, the mix key stays.
+    // A character (the equipment only): its page and Navi's (row 316), so the page key, and the mix key.
     Driver c;
     c.Open(Look{}, 9);
     c.SetRows(32 | 0x80);
-    CHECK(c.KeysNow() == Driver::Keys{false, true});
+    CHECK(c.KeysNow() == Driver::Keys{true, true});
     c.Close();
     CHECK(c.KeysNow() == Driver::Keys{});
 }
