@@ -28,6 +28,7 @@
 #include <string_view>
 
 #include "coop/host/as_vars.hpp"
+#include "coop/host/game_flags.hpp"
 #include "coop/host/scene.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -1564,6 +1565,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.remake = false;
     slot.off_since_ms = {};
     slot.unequip_refused = {};
+    slot.boots_held_said = false;
     slot.head_show = false;
     slot.head_shown = false;
     slot.head_hair_back = false;
@@ -1575,6 +1577,21 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
 }
 
 namespace {
+// Looks G3: our save's Bool that the game's boots equip sets when it is false (addr::kBootsWriteFlag). nullopt
+// when it cannot be read (no manager yet, a loading save): then no co-op boots either.
+std::optional<bool> BootsWriteFlag(Guest& guest, std::uint64_t main_base) {
+    struct GuestMemory final : coop::host::GameMemory {
+        Guest& g;
+        std::uint64_t base;
+        GuestMemory(Guest& guest_in, std::uint64_t base_in) : g(guest_in), base(base_in) {}
+        std::uint64_t main_base() const override { return base; }
+        bool read(std::uint64_t address, std::span<std::uint8_t> out) override {
+            return g.Read(address, out.data(), out.size());
+        }
+    } memory(guest, main_base);
+    return coop::host::GameFlags(memory).get_bool(addr::kBootsWriteFlag);
+}
+
 // The state the equip call is given (issue 91, puppet-looks): 2 (worn put
 // away, as the GameData path wears a sword or a tunic) for every piece but
 // the mask, which gets 1. Through the GameData path (state 2) the game drew
@@ -1899,6 +1916,17 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         slot.off_since_ms[i] = 0;
         if (!want || want->empty() || *want == slot.worn[i] ||
             want->size() >= block::kGearCapacity) {
+            continue;
+        }
+        if (GearKind(i, *want) == addr::kBootsKind && BootsWriteFlag(guest, input_.main_base) != true) {
+            // Looks G3: the game's boots equip would set this Bool of OUR save (addr::kBootsWriteFlag). Not worn
+            // until it reads true; the copy keeps the boots it has (the donor and the real Player alike).
+            if (!slot.boots_held_said) {
+                slot.boots_held_said = true;
+                Say("P" + std::to_string(slot.number) + " boots '" + *want +
+                    "' not worn: the game's equip would write our save (PlayerStatus Bool " +
+                    Hex(addr::kBootsWriteFlag) + " is not true)");
+            }
             continue;
         }
         std::uint64_t parts = 0;
