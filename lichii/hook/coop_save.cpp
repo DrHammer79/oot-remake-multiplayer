@@ -938,8 +938,10 @@ std::optional<bool> LoadedSlotSamePlay() {
     if (!g_played.slot() || g_played.source() != save::PlayedSlot::Source::load_read) return std::nullopt;
     const auto& slots = g_playthroughs->Slots();
     const auto it = slots.find(g_played.slot()->filename().string());
-    // A slot with no id yet was never played or saved with co-op: not this play (OnSlot gives it a fresh id).
-    const bool same = it != slots.end() && it->second == g_playthroughs->Current();
+    // A slot with no id: not known (review-a105-2). Ids are recorded only while hosting, so an older save of the
+    // same play written in solo play has none; the group check (FlagWatcher::decide_keep) decides then.
+    if (it == slots.end() || it->second.empty()) return std::nullopt;
+    const bool same = it->second == g_playthroughs->Current();
     LOG_INFO(Core, "coop: save: the save loaded ({}) is {} playthrough (row 360)", g_played.slot()->filename().string(),
              same ? "of our" : "another");
     return same;
