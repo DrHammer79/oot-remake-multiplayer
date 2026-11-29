@@ -407,6 +407,13 @@ class FakeGame:
         o, me = self.other, 1 if self.tag == "A" else 2
         if "PLUS" in buttons and self.ui_down:
             self.say("fake: + refused: the play UI is down")    # (the real game's refusal, crawl-337-12)
+        elif "PLUS" in buttons and not self.menu_pause and self.tag in os.environ.get("BT_FAKE_PAUSE_EVENT", "") and \
+                not getattr(self, "pause_event_done", False):
+            # (BT_FAKE_PAUSE_EVENT=B: B's first + lands as a game event begins, the game ignores it and the event runs
+            # 90 frames: the soldier's talk at the Kakariko warp spot, rc4 smoke rc0121-48acee02 B :6353 / :7692)
+            self.pause_event_done, self.event = True, True
+            self.say("fake: + ignored: an event began")
+            self.later(90, lambda: setattr(self, "event", False))
         elif "PLUS" in buttons:
             # (BT_FAKE_PAUSE_STUCK=B: B's pause page opens and never closes again, the game a test left on a pause page,
             # tb-gate-ui-f9f3b9c2 test_pause FAIL; only a relaunch brings it back: Pair.recover, crawl-337-11)

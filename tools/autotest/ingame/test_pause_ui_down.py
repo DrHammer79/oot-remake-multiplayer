@@ -30,6 +30,7 @@ import pytest
 
 import pair as P
 from bt_plugin import DEFAULT_BOOT, boot_scene
+from test_smoke import _menu_up, _open_menu   # (pause-close-0121: + per game, confirmed; row 299's menu)
 
 BOOT_SCENE = boot_scene(DEFAULT_BOOT)
 ENTRANCE = "Kakariko_WellSide"
@@ -75,9 +76,9 @@ def test_pause_after_play_ui_down(pair, request):
     assert waited, "until_in_play did not wait for A's play UI (no '%s...' note): %s" % (WAITED, pair.notes)
     at = {x: pair.log[x].size() for x in ("A", "B")}
     for x in ("A", "B"):
-        pair.press(x, ["PLUS"], frames=4)
-    pair.until("both games paused (no fresh Link sample)",
-               lambda: all(pair.state(x).get("not_ready") is not None for x in ("A", "B")), max_frames=120)
+        _open_menu(pair, x)   # (a + that went into an event or a load is pressed again; one refused in play FAILs)
+    pair.until("both games in the pause menu (row 299: the world may run under it)",
+               lambda: all(_menu_up(pair.state(x)) for x in ("A", "B")), max_frames=120)
     if not request.config.getoption("fake"):     # (the fake games write no PlusMenu_00 line: state only there)
         pair.until("both games show their pause page (PlusMenu_00 lines)",
                    lambda: all(_pages(pair, x, at[x]) > 0 for x in ("A", "B")), max_frames=120)
@@ -86,4 +87,5 @@ def test_pause_after_play_ui_down(pair, request):
     for x in ("A", "B"):
         pair.press(x, ["PLUS"], frames=4)
     pair.until("both games back in play after the second +",
-               lambda: all(pair.in_play(pair.state(x)) for x in ("A", "B")), max_frames=300)
+               lambda: all(pair.in_play(pair.state(x)) and not _menu_up(pair.state(x)) for x in ("A", "B")),
+               max_frames=300)
