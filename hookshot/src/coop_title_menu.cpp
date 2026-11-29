@@ -380,9 +380,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini) {
         o.chat_key = std::find(list.begin(), list.end(), k) != list.end() ? k : "T";
     }
     o.show_players = On(IniGet(options_ini, "LICHII_COOP_SHOW_PLAYERS"));
-    // Row 309: PvP is on by default (no pvp line: on, as the kit's Read-KitServerAccess); a line says on or off.
-    const auto pvp_line = IniGet(options_ini, "pvp");
-    o.pvp = !pvp_line || On(pvp_line);
+    o.pvp = On(IniGet(options_ini, "pvp"));
     o.party_wait = !Off(IniGet(options_ini, "party_wait"));   // (on unless turned off: owner 2026-11-29)
     o.approve_joins = On(IniGet(options_ini, "approve_joins"));
     o.gold_own = IniGet(options_ini, "gold_skulltulas").value_or("") == "own";
