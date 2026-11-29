@@ -2658,6 +2658,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         // (the first patch 0005 sent a = 0: level 1, with the flag applier's wrap)
         const WorldLevel level = HelloLevel(a, b);
         g_world_wraps.store(level.wraps);
+        // Row 11: the native player's wraps are known only now (this hello, a module worker thread); a verdict at
+        // the module's start read an empty mask and turned it off in every game (rc3 smoke, 0.12.1).
+        CoopNativePlayerGame::SetWrapsPresent(CoopPlayerInput::WrapsIn(level.wraps));
         SetBossNative();
         SetBossOrders();
         SetBossShooter();
@@ -3708,9 +3711,6 @@ void UseLocalPads() {
     LOG_INFO(Core, "coop: local co-op: {}", info && take ? "this Hookshot gives the module its pads (patch 0016)"
                                                           : "this Hookshot has no pads for local co-op (patch 0016)");
     CoopLocalGame::Install(std::move(deps));
-    CoopNativePlayerGame::SetWrapsPresent(HasWrap(CoopPlayerInput::kWrapButtons) &&
-                                          HasWrap(CoopPlayerInput::kWrapSticks) &&
-                                          HasWrap(CoopPlayerInput::kWrapInputOff));
     if (const char* slot = std::getenv("LICHII_COOP_LOCAL"); slot && *slot) {
         CoopLocalGame::AutoStart(std::atoi(slot));
     }
