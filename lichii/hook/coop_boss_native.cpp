@@ -422,9 +422,18 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 const bool own_ask_other = own_other_verb.has_value();
                 const bool in_ride = RideStartsInOwnGame(b.name, b.animation);
+                const bool in_roll = RollsOnToItsWall(b.name, b.animation);
                 const MadeOurs plan = PlanMadeOurs(turns_, b.attacking, actions_on_ && e.put_action.has_value(),
-                                                   own_ask_same, e.own_node != 0, own_ask_other, in_ride);
+                                                   own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll);
                 if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) &&
+                    plan == MadeOurs::roll_on) {
+                    // Row 361: its old owner left, loaded or was handed past mid-roll: the roll goes on here to the
+                    // place it was heading for (carried, put in first), nothing chosen again or started over.
+                    ++counts_.made_ours_mid_roll;
+                    Note(b.name + ": made ours mid-roll ('" + b.animation + "', verb " +
+                         std::to_string(e.put_action->verb) +
+                         "): its roll goes on to its old owner's target place, nothing chosen again (row 361)");
+                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) &&
                     plan == MadeOurs::resume && own_ask_other &&
                     !(turns_ && b.attacking.has_value() && !*b.attacking)) {
                     // Twinrova hand-over (NEXT49 A 9588): its own AI had left the owner's move: it goes on.

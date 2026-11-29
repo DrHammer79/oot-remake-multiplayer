@@ -2533,14 +2533,16 @@ bool Session::owner_in_own_cutscene(ConnectionId owner, const Connection& c, con
   return true;
 }
 
-bool Session::keeps_roll(Object& o, const Connection& owner, std::uint64_t now_us) {
+bool Session::keeps_roll(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us) {
   if (!o.boss || o.root || config_.boss_roll_hold_max_us == 0 || o.roll_since == 0 ||
       now_us - o.roll_since >= config_.boss_roll_hold_max_us) {
     return false;
   }
   // Only a game that still runs the roll to its wall: not one loading (its boss is gone), not a paused one (its
-  // boss stands still), never one that left (drop_presence gives it on: nobody else runs it then).
-  if ((owner.status & status::loading) != 0 || owner.paused_since != 0) return false;
+  // boss stands still), not one held in a cutscene of its own (owner_in_own_cutscene: its boss's samples have
+  // stood still, its AI stands in the event), never one that left (drop_presence gives it on: nobody else runs it
+  // then). Those hand it over at once; the new owner's roll goes on to the carried target place (row 361, hook).
+  if ((owner.status & status::loading) != 0 || owner.paused_since != 0 || owner_cut) return false;
   if (!o.roll_hold_said) {
     o.roll_hold_said = true;
     log("boss roll: " + (o.actor.empty() ? std::string("a boss") : o.actor) + " of player " +
@@ -3219,7 +3221,7 @@ void Session::run_ownership(std::uint64_t now_us) {
     // A boss also leaves an owner held in a cutscene of its own game (row 164 follow-up), for a game in none.
     const bool owner_cut = owner_in_own_cutscene(owner, oc, o, now_us);
     if (unfit_owner(oc, now_us) || ((o.boss || in_fight(o, now_us)) && unfit_fight_owner(oc, now_us)) || owner_cut) {
-      if (keeps_roll(o, oc, now_us)) {
+      if (keeps_roll(o, oc, owner_cut, now_us)) {
         ++stats_.boss_kept_mid_roll;
         o.candidate.reset();
         continue;

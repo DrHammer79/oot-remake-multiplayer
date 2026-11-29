@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -264,7 +265,7 @@ TEST_CASE("row 149: keys are named on the wire by the hash of their name, and Ki
         }
     }
     const std::vector<Key> king = KeysOf(kKing);
-    REQUIRE(king.size() == 4);  // (his three and every actor's CCT move state, row 287)
+    REQUIRE(king.size() == 7);  // (his three, his roll's target place (row 361) and every actor's CCT move state, row 287)
     const auto kind_of = [&king](std::string_view name) -> std::optional<Kind> {
         for (const Key& k : king) {
             if (k.name == name) return k.kind;
@@ -274,6 +275,9 @@ TEST_CASE("row 149: keys are named on the wire by the hash of their name, and Ki
     CHECK(kind_of(kCorner) == Kind::s32);
     CHECK(kind_of(kReverse) == Kind::boolean);
     CHECK(kind_of(kSpawn) == Kind::boolean);
+    CHECK(kind_of("Coop_RollTargetPosX") == Kind::target_x);
+    CHECK(kind_of("Coop_RollTargetPosY") == Kind::target_y);
+    CHECK(kind_of("Coop_RollTargetPosZ") == Kind::target_z);
     // Every boss whose AI keeps move state in its blackboard (Twinrova's is carried as orders, row 222).
     for (const char* boss : {"Enemy_DungeonBoss_Volvagia", "Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_PhantomGanon",
                              "Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Morpha",
@@ -398,6 +402,101 @@ TEST_CASE("row 149: King Dodongo made ours rolls on from his old owner's corner,
     CHECK(Frame(t, g).empty());
     CHECK(g.S32(kBoard, 2) == 3);
     CHECK(t.GetCounts().handed == 1);
+}
+
+namespace {
+// Row 361: King Dodongo's Target slot 1 (his roll's place) as the game lays it out: [[actor + 0x270] + 0x418], slots of
+// 0x130 from +0x28, the place at +0xe0, the flags at +0x120 (bit 1: a place).
+constexpr std::uint64_t kTarget = 0x4000000;
+std::uint64_t RollTargetAt() { return kTarget + addr::kTargetSlots + kRollTargetSlot * addr::kTargetSlotSize; }
+void RollTarget(FakeGuest& g, float x, float y, float z, bool has_pos = true) {
+    g.Put<std::uint64_t>(g.Get<std::uint64_t>(kDodongo + addr::kActorComponents) + addr::kComponentTarget, kTarget);
+    g.Put<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags, has_pos ? addr::kTargetHasPos | 1 : 1);
+    g.Put<float>(RollTargetAt() + addr::kTargetSlotPos, x);
+    g.Put<float>(RollTargetAt() + addr::kTargetSlotPos + 4, y);
+    g.Put<float>(RollTargetAt() + addr::kTargetSlotPos + 8, z);
+}
+std::int32_t Bits(float f) { return std::bit_cast<std::int32_t>(f); }
+std::vector<BrainValue> Place(float x, float y, float z) {
+    return {{KeyId("Coop_RollTargetPosX"), Bits(x)}, {KeyId("Coop_RollTargetPosY"), Bits(y)},
+            {KeyId("Coop_RollTargetPosZ"), Bits(z)}};
+}
+BrainState With(std::vector<BrainValue> values, const std::vector<BrainValue>& more) {
+    values.insert(values.end(), more.begin(), more.end());
+    return State(std::move(values));
+}
+}  // namespace
+
+TEST_CASE("row 361: King Dodongo's roll target place goes with him: a game made his owner mid-roll rolls on to it") {
+    Table t;
+    FakeGuest g;
+    // Our copy's own roll leg aimed at our stale corner (9.2, 73.4, -77.6); the owner's at (38, 73.4, -48.2).
+    King(g, 2, true);
+    RollTarget(g, 9.2f, 73.4f, -77.6f);
+    // The owner's game sends its place in its samples, with his corner.
+    {
+        Table owner;
+        FakeGuest og;
+        King(og, 3, true);
+        RollTarget(og, 38.0f, 73.4f, -48.2f);
+        Publish(owner, Ours());
+        (void)Frame(owner, og);
+        CHECK(owner.OwnerBoard(kDodongo) == With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        // No place in its slot (bit 1 off): none sent.
+        RollTarget(og, 1.0f, 2.0f, 3.0f, false);
+        (void)Frame(owner, og);
+        CHECK(owner.OwnerBoard(kDodongo) == State({C(3), R(1), S(0)}));
+    }
+    Publish(t, Theirs());
+    t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+    CHECK(Frame(t, g).size() == 1);  // (the block; a copy writes nothing of its own game)
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 9.2f);
+    // Made ours (its old owner loaded, left or was handed past mid-roll): the place is in our slot in the frame of
+    // the hand-over, before any call (the corner goes in through the setter as before).
+    Publish(t, Ours());
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kMain + addr::kSetS32);
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 38.0f);
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos + 4) == 73.4f);
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos + 8) == -48.2f);
+    CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == (addr::kTargetHasPos | 1));  // (untouched)
+    CHECK(g.S32(kBoard, 2) == 3);
+    const Counts c = t.GetCounts();
+    CHECK(c.targets == 2);  // (x and z differed; y the same)
+    CHECK(c.put == 3);
+    // Ours from here: read each frame, nothing put in again.
+    CHECK(Frame(t, g).empty());
+    CHECK(t.OwnerBoard(kDodongo) == With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+    CHECK(t.TakeChanged() == std::vector<std::uint64_t>{kDodongo});  // (the corner changed; the place alone would not)
+}
+
+TEST_CASE("row 361: a slot with no place of ours is never turned on, and the place alone names no changed move") {
+    Table t;
+    FakeGuest g;
+    King(g, 3, true);
+    SUBCASE("our slot holds no place: nothing written") {
+        RollTarget(g, 0.0f, 0.0f, 0.0f, false);
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        Publish(t, Ours());
+        CHECK(Frame(t, g).empty());
+        CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 0.0f);
+        CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == 1u);
+        CHECK(t.GetCounts().targets == 0);
+    }
+    SUBCASE("only the place differs: written, no re-choice asked (TakeChanged empty)") {
+        RollTarget(g, 9.2f, 73.4f, -77.6f);
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        Publish(t, Ours());
+        CHECK(Frame(t, g).empty());
+        CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 38.0f);
+        CHECK(t.GetCounts().targets == 2);
+        CHECK(t.TakeChanged().empty());
+    }
 }
 
 TEST_CASE("row 149: a hand-over that changed a value names its boss once (its resumed move chooses again)") {

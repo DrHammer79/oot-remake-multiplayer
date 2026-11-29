@@ -7603,6 +7603,17 @@ void row361_rolling_boss(bool three) {
     CHECK(h.asks() == 1);
     CHECK(h.session.stats().boss_kept_mid_roll == 0);
   }
+  SUBCASE("held in a cutscene of its own mid-roll: its boss stands in the event: asked over as before, not held") {
+    // (review-a105-1: owner_in_own_cutscene fires only once the boss's samples stood fight_owner_cutscene_us; held
+    // on, he would stand still on every screen up to boss_roll_hold_max_us)
+    h.receive(1, PlayerStatus{0, status::in_cutscene}, kChannelSession);
+    h.run(2 * kSecond);
+    CHECK(h.asks() == 0);  // (a short event keeps it, as for any boss)
+    h.run(2 * kSecond);
+    CHECK(h.asks() == 1);
+    CHECK(h.session.stats().boss_kept_mid_roll == 0);
+    CHECK(said() == 0);
+  }
   SUBCASE("a roll that never ends is held at most boss_roll_hold_max_us") {
     h.receive(1, DbnoStatus{0, DbnoState::downed, 400, 0, 0}, kChannelSession);
     h.run(10 * kSecond);
