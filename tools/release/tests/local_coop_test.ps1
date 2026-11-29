@@ -425,6 +425,56 @@ try {
     Check (-not [KitLocalWin32]::FillsScreen([IntPtr]::Zero)) 'from the game: no window is not a full-screen one (game 1''s window is placed only when not full screen)'
     Check ((Read-File (Join-Path $scripts 'collect-logs.ps1')).Contains("local-players")) 'collect-logs takes the local players'' logs'
     Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s*local_fps') 'coop-options.ini explains local_fps'
+    # Split screen: one game for every player (Start-KitLocalSplit), else one window each.
+    $exe1 = Join-Path $game 'longshot.exe'
+    $answerFile = Join-Path $game 'coop-local-split.txt'
+    # (globals: the scriptblocks run inside Start-KitLocalSplit)
+    $global:splitSeen = @{}
+    $global:splitLaunches = 0
+    $global:splitAnswerFile = $answerFile
+    function global:New-FakeGame { [pscustomobject]@{ HasExited = $false; Closed = 0 } }
+    $close = { param($g) $g.Closed++; $g.HasExited = $true }
+    $launchWith = {
+        param([string]$Write)
+        $global:splitWrite = $Write
+        {
+            $global:splitLaunches++
+            foreach ($k in @('LICHII_COOP_LOCAL_SPLIT', 'HOS_FOV_DEFAULT', 'LICHII_COOP_PAD', 'OOT_COOP_LOCAL_HOST', 'HOS_FULLSCREEN')) {
+                $global:splitSeen[$k] = [Environment]::GetEnvironmentVariable($k)
+            }
+            $global:splitStale = Test-Path -LiteralPath $global:splitAnswerFile
+            if ($global:splitWrite) { [System.IO.File]::WriteAllText($global:splitAnswerFile, $global:splitWrite) }
+            New-FakeGame
+        }
+    }
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`n"
+    $global:splitLaunches = 0
+    Check ($null -eq (Start-KitLocalSplit $kit $exe1 2 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: off while coop-options.ini has no local_split = on'
+    Check ($global:splitLaunches -eq 0) 'split screen off: the game is not started for it'
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`nlocal_split = on`r`n"
+    Check ($null -eq (Start-KitLocalSplit $kit $exe1 1 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: never for one player'
+    Write-File $answerFile "failed: an old answer`n"
+    $env:LICHII_COOP_PAD = 'kept'
+    $env:LICHII_COOP_LOCAL_SPLIT = $null
+    $g = Start-KitLocalSplit $kit $exe1 3 -PollMs 10 -Launch (& $launchWith "on 3`n") -Close $close
+    Check ($null -ne $g -and $g.Closed -eq 0) 'split screen: "on 3" from the game: that one game plays, not closed'
+    Check (-not $global:splitStale) 'split screen: an earlier start''s answer is taken away before the game starts'
+    Check ($global:splitSeen['LICHII_COOP_LOCAL_SPLIT'] -eq '3') 'split screen: the game starts with LICHII_COOP_LOCAL_SPLIT=3'
+    Check ($global:splitSeen['HOS_FOV_DEFAULT'] -eq '150') 'split screen: Field of view 150% (row 325)'
+    Check (-not $global:splitSeen['LICHII_COOP_PAD'] -and -not $global:splitSeen['OOT_COOP_LOCAL_HOST'] -and -not $global:splitSeen['HOS_FULLSCREEN']) 'split screen: every controller, no session hosted, the player''s own full screen'
+    Check ($env:LICHII_COOP_PAD -eq 'kept' -and -not $env:LICHII_COOP_LOCAL_SPLIT) 'split screen: the variables are put back after the start'
+    $env:LICHII_COOP_PAD = $null
+    Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+    $g = $null
+    $fallback = Start-KitLocalSplit $kit $exe1 2 -PollMs 10 -Launch { $global:failedGame = New-FakeGame; [System.IO.File]::WriteAllText($answerFile, "failed: the maker made 0 of 1 layers`n"); $global:failedGame } -Close $close
+    Check ($null -eq $fallback -and $global:failedGame.Closed -eq 1) 'split screen: "failed" from the game: it is closed, one window each instead'
+    Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+    $fallback = Start-KitLocalSplit $kit $exe1 2 -WaitSeconds 1 -PollMs 50 -Launch { $global:silentGame = New-FakeGame; $global:silentGame } -Close $close
+    Check ($null -eq $fallback -and $global:silentGame.Closed -eq 1) 'split screen: no answer (the module was not loaded at the set-up): closed, one window each'
+    $fallback = Start-KitLocalSplit $kit $exe1 2 -WaitSeconds 5 -PollMs 10 -Launch { $global:goneGame = New-FakeGame; $global:goneGame.HasExited = $true; $global:goneGame } -Close $close
+    Check ($null -eq $fallback -and $global:goneGame.Closed -eq 0) 'split screen: the game closed by itself: one window each, nothing to close'
+    Check ((Read-KitLocalSplitAnswer $answerFile).State -eq 'none') 'split screen: no file is no answer'
+    Check ((Read-File (Join-Path $scripts 'local-coop.ps1')) -match 'Start-KitLocalSplit \$Kit \$Exe \$Players') 'Start-KitLocalCoop tries split screen first'
 } finally {
     if (Test-Path -LiteralPath $root) {
         # (the junctions first: removing a junction leaves what it names)
