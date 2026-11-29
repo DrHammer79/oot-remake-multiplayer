@@ -140,6 +140,15 @@ TEST_CASE("native tags: the nearest get the last parts first, at most 15, the un
     CHECK(T::PlanParts(far_to_near, 0, 720).empty());
 }
 
+TEST_CASE("native tags: row 341, the typing / talking mark goes after the name, kept whole after the cut") {
+    std::vector<T::Spot> spots{{std::string(80, 'W'), 100.0f, 100.0f, 1.0f, 0x112233, " … ♪"},
+                               {"Zelda", 120.0f, 100.0f, 1.0f, 0x112233, ""}};
+    const auto plan = T::PlanParts(spots, 1280, 720);
+    REQUIRE(plan.size() == 2);
+    CHECK(plan[0].name == "Zelda");   // no mark: as before
+    CHECK(plan[1].name == std::string(T::kNameBytes, 'W') + " … ♪");
+}
+
 TEST_CASE("native tags: the balloon screen found by its vtable among the UI manager's screens") {
     FakeGame g;
     CHECK(T::ScreenByVtable(g, T::addr::kBalloonVtable) == 0);   // no manager yet
