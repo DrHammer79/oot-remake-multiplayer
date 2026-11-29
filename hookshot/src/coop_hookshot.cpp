@@ -1885,8 +1885,10 @@ void NativeStep(void* ctx) {
     // is missed silently ("2 new messages (H)").
     g_native.missed += g_native.talk_feed.TakeDropped();
     if (g_native.missed > 0 && window && g_native.talk_feed.waiting() == 0 && HistoryKey() != 0) {
-        const std::string n = std::to_string(g_native.missed);
-        const std::string text = g_native.missed == 1 ? CoopI18n::TrAround("", n, " new message")
+        // (only what H shows: its last kReplay lines; the rest is in the Chat view's list, B #185)
+        const std::size_t shown = std::min<std::size_t>(g_native.missed, kReplay);
+        const std::string n = std::to_string(shown);
+        const std::string text = shown == 1 ? CoopI18n::TrAround("", n, " new message")
                                                       : CoopI18n::TrAround("", n, " new messages");
         g_native.feed.Update({{text + " (" + HistoryKeyName() + ")", true, 0, 0}}, now);
         g_native.missed = 0;
