@@ -85,7 +85,9 @@ MENU_KEEP = "_coop-menus"     # the pack's menu files while the table the game r
 MEMBERS_KEEP = "_coop-archives"   # a mod's own copies of archives the pack's members were merged into (merge_members)
 # (2: menu-customize-01113, Character Select's picker names made readable (add_snail_placeholders' tidy_picker): a
 # kit merged before re-merges once from its kept copies)
-MEMBERS_HEAD = "coop-members 2"
+# (3: row 346, the pack's pause-strip edit made on a nearer mod's copy too (a seed over Character Select): a kit merged
+# before served his strip without co-op's tabs and its stamp still held, so it re-merges once from its kept copies)
+MEMBERS_HEAD = "coop-members 3"
 
 
 class MergeError(Exception):
@@ -645,7 +647,7 @@ def merge_members(root, romfs, say=print):
     pack's members (its texts, MenuOverlay_00, PlusMenu_00) were lost. The winner's copy gets every member the pack
     changed from the game's own archive (romfs) where the winner left that member as the game has it; a member both
     changed stays the winner's and is named (a decision for the two mods: the pause header). Its own copy is kept in
-    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 2` / `out <the file written>` / `in <the pack's
+    `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 3` / `out <the file written>` / `in <the pack's
     copy>` / `fit <size path> <size>`), so the next start merges again only when one of them changed, from the kept
     copy; --undo puts it back. Needs the game's romfs (to tell which member changed); without it nothing is merged.
 
