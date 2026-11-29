@@ -319,7 +319,7 @@ def add_help(d):
 # puts between its buttons, as a part layout of Common's), which SystemOption_00 shows between its option rows
 # (Pa_Separator_00, 1920 x 118). A part of it in the list's column, centred in the gap between the heading row
 # (Pa_List_00) and the first line under it, small enough to fit that gap (the rows are ROW_SIZE high, ROW_STEP apart)
-# and stored hidden: the module shows it on the - page while line 0 is a heading (CoopPauseTab::HeadingDecoShown).
+# and stored hidden. Row 365: the - page has no heading above its list any more, so the module keeps it hidden.
 # The rows do not move. A part with no button pane (B_*), so the System page's own code makes no button of it.
 DECO = "Pa_CoopDeco_00"
 DECO_LAYOUT = "PaSlideListSeparator_00"

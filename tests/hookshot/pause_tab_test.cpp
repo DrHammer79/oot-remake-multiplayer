@@ -3951,21 +3951,139 @@ TEST_CASE("pause tab: the page's title is the tab's name, and the view's in a vi
     }
 }
 
-TEST_CASE("pause tab: the list heading's ornament shows with the heading, not on the chat page nor over the note box (row 339b)") {
-    SessionView v;   // (this network: "This network" with Refresh, the heading has a value and is still a heading)
+TEST_CASE("pause tab: no heading above the list, only a page or a field's words at its foot, never picked (row 365)") {
+    SessionView v;   // (this network, one page: "This network" with its Refresh box, a line to pick at the foot)
     v.lan_list = {{"Mido's game", "1/4"}};
     v.s.lan_listed = 1;
-    const std::vector<ListLine> lines = ListLines(v);
-    CHECK_FALSE(lines[0].value.empty());
-    CHECK(HeadingDecoShown(lines, false, false));
-    CHECK_FALSE(HeadingDecoShown(lines, true, false));    // (the Players view's chat page: the chat box's look)
-    CHECK_FALSE(HeadingDecoShown(lines, false, true));    // (an empty list: the game's message box alone)
-    std::vector<ListLine> none(kListRows);                // (no heading shown, or its words not set: none)
-    CHECK_FALSE(HeadingDecoShown(none, false, false));
-    CHECK_FALSE(HeadingDecoShown({}, false, false));
-    SessionView d;   // (the Session view's details, its "Session" heading)
-    d.s.in_one = true, d.s.hosting = true;
-    CHECK(HeadingDecoShown(DetailLines(View::kSession, d), false, false));
+    std::vector<ListLine> lines = ListLines(v);
+    REQUIRE_FALSE(lines[0].name.empty());
+    const ListLine refresh = BottomHeading(lines[0], false);
+    CHECK(refresh.name == lines[0].name);
+    CHECK_FALSE(refresh.value.empty());   // ("Refresh": B #196, the player still sees how to ask again)
+    CHECK(refresh.act == RowAction::kBrowseRefresh);
+    // (more games than a page: the page and the ZL / ZR keys at the foot, the Refresh box kept)
+    for (int i = 0; i < 3 * kCells; ++i) v.lan_list.push_back({"Game " + std::to_string(i), "1/4"});
+    v.s.lan_listed = static_cast<int>(v.lan_list.size());
+    lines = ListLines(v);
+    REQUIRE(lines[0].paged);
+    const ListLine foot = BottomHeading(lines[0], false);
+    CHECK(foot.name == lines[0].name);
+    CHECK(foot.paged);
+    CHECK(foot.value == lines[0].value);
+    CHECK(foot.act == RowAction::kBrowseRefresh);
+    // (the chat's page line: ZL / ZR turn it, nothing to pick)
+    ListLine chat{"Chat  Page 3/3", ""};
+    chat.paged = true, chat.act = RowAction::kChatPage;
+    CHECK(BottomHeading(chat, false).act == RowAction::kNone);
+    // (the Multiplayer page's details: co-op's state is kept at the foot, its value too (row 365 review))
+    const auto state = [](const SessionView& sv) { return BottomHeading(DetailLines(View::kMain, sv)[0], false); };
+    SessionView d;
+    d.s.in_one = true;
+    CHECK(state(d).name == "In a session");
+    SessionView solo;   // (solo: no session)
+    CHECK(state(solo).name == "Not in a session");
+    SessionView connecting;
+    connecting.connecting = true;
+    CHECK(state(connecting).name == "Connecting...");
+    SessionView hosting;
+    hosting.s.hosting = true, hosting.s.in_one = true, hosting.port_open = true;
+    CHECK(state(hosting).name == "Hosting");
+    CHECK(state(hosting).value == "Online");
+    SessionView turned;
+    turned.turned_away = "The host said no";
+    CHECK(state(turned).name == "Turned away");
+    SessionView says;
+    says.says = "port in use";
+    CHECK(state(says).name == "Could not start");
+    SessionView failed;
+    failed.s.failed = true;
+    CHECK(state(failed).name == "Co-op failed");
+    CHECK(state(failed).act == RowAction::kNone);
+    ListLine paged{"In a session  Page 1/2", ""};
+    paged.paged = true;
+    CHECK(BottomHeading(paged, false).name == "In a session  Page 1/2");
+    // (the Mods tab's "Mods" and a plain heading: gone; co-op's menu's count: kept, no keys)
+    CHECK(BottomHeading(ListLine{"Mods", ""}, false).name.empty());
+    ListLine counted{"Motion  < 2 of 5 >", ""};
+    counted.counted = true;
+    CHECK(BottomHeading(counted, false).name == "Motion  < 2 of 5 >");
+    CHECK_FALSE(BottomHeading(counted, false).paged);
+    // (a typing field: its name and what is typed, the only place that shows them)
+    const ListLine field = BottomHeading(ListLine{"Room name", "Mido"}, true);
+    CHECK(field.name == "Room name");
+    CHECK(field.value == "Mido");
+    CHECK(BottomHeading(ListLine{}, true).name.empty());
+}
+
+TEST_CASE("pause tab: the - page's list: line 0 at the foot is last for the pad (row 365)") {
+    CHECK(FootOrder(0) == 31);
+    CHECK(FootOrder(3) == 2);
+    CHECK(FootLine(FootOrder(0)) == 0);
+    CHECK(FootLine(FootOrder(5)) == 5);
+    CHECK(FootOrderMask(0b1011u) == ((0b101u) | (1u << 31)));
+    std::uint64_t now = 1000;
+    Page p = MinusPageOn(now);
+    p.SetMinusRows(0b111);
+    p.SetMinusInView(true);
+    // (Find a game: the Refresh line 0 at the foot, games on lines 1 and 2): Right goes onto the top game, not Refresh
+    p.SetMinusLines(0b111, false);
+    p.OnPad(kPadRight, now + 10), p.OnPad(0, now + 12);
+    REQUIRE(p.MinusInList());
+    CHECK(p.MinusLine() == 1);
+    p.OnPad(kPadUp, now + 14), p.OnPad(0, now + 16);
+    CHECK(p.MinusLine() == 1);   // (the top: no wrap to the foot)
+    p.OnPad(kPadDown, now + 18), p.OnPad(0, now + 20);
+    CHECK(p.MinusLine() == 2);
+    p.OnPad(kPadDown, now + 22), p.OnPad(0, now + 24);
+    CHECK(p.MinusLine() == 0);   // (under the last game: Refresh)
+    p.OnPad(kPadDown, now + 26), p.OnPad(0, now + 28);
+    CHECK(p.MinusLine() == 0);
+    p.OnPad(kPadUp, now + 30), p.OnPad(0, now + 32);
+    CHECK(p.MinusLine() == 2);
+    // (no games: Refresh alone is picked)
+    p.SetMinusLines(0b1, false);
+    CHECK(p.MinusLine() == 0);
+    CHECK(p.OnPad(kPadA, now + 34) == 0);
+    CHECK(p.TakeMinusLineDecide() == 0);
+}
+
+TEST_CASE("pause tab: co-op's menu's list says its count when it scrolls (row 365)") {
+    using CoopPauseMenu::Row;
+    using CoopPauseMenu::RowKind;
+    CoopPauseMenu::View m;
+    for (int i = 0; i < 3; ++i) m.rows.push_back(Row{"Part " + std::to_string(i), "Default", RowKind::kChoice});
+    CHECK_FALSE(MenuLines(m, 0, 0, false).lines[0].counted);
+    for (int i = 3; i < 20; ++i) m.rows.push_back(Row{"Part " + std::to_string(i), "Default", RowKind::kChoice});
+    CHECK(MenuLines(m, 0, 0, false).lines[0].counted);
+}
+
+TEST_CASE("pause tab: the list's lines move up one place and the heading's pane to the foot (row 365)") {
+    // (pause_menu.py: the rows ROW_STEP -172 apart from ROW_TOP 420, eight panes)
+    std::array<float, kMenuMost + 1> ys{};
+    for (int i = 0; i <= kMenuMost; ++i) ys[static_cast<std::size_t>(i)] = 420.0f - 172.0f * static_cast<float>(i);
+    const std::uint32_t all = (1u << (kMenuMost + 1)) - 1u;
+    const ListPlaces p = FootHeadingPlaces(ys, all);
+    REQUIRE(p.ok);
+    CHECK(p.y[1] == 420.0f);                                    // (line 1 on the top row)
+    CHECK(p.y[2] == 420.0f - 172.0f);
+    CHECK(p.y[0] == 420.0f - 172.0f * kMenuMost);               // (the heading's pane at the foot)
+    CHECK(p.head_drop == -172.0f * kMenuMost);
+    // (a layout opened again: the panes where the first call put them; the same places again)
+    const ListPlaces again = FootHeadingPlaces(p.y, all);
+    REQUIRE(again.ok);
+    CHECK(again.y == p.y);
+    CHECK(again.head_drop == p.head_drop);
+    // (seven panes, no Pa_List_07: the seventh place is the foot)
+    const ListPlaces seven = FootHeadingPlaces(ys, all >> 1);
+    REQUIRE(seven.ok);
+    CHECK(seven.y[0] == 420.0f - 172.0f * (kMenuMost - 1));
+    CHECK(seven.y[kMenuMost] == 0.0f);
+    // (a gap, one pane, or two panes at one y: left as they are)
+    CHECK_FALSE(FootHeadingPlaces(ys, all & ~2u).ok);
+    CHECK_FALSE(FootHeadingPlaces(ys, 1u).ok);
+    std::array<float, kMenuMost + 1> same = ys;
+    same[1] = same[0];
+    CHECK_FALSE(FootHeadingPlaces(same, all).ok);
 }
 
 TEST_CASE("pause tab: the list's card shows while any line shows, not on the chat page nor behind the note box (row 339b)") {

@@ -2695,11 +2695,13 @@ float g_minus_note_x = 0.0f;        // its own x as the pack placed it (the page
 std::string g_minus_note_text;      // the note shown in it ("" none: hidden), MinusWords. g_mutex
 int g_minus_note_vis = -1;          // shown (1) or not (0) as last set; -1 not set
 // Row 339b: the list heading's ornament (pause_menu.py's Pa_CoopDeco_00, the game's list separator under the heading
-// row), stored hidden in the pack; shown while CoopPauseTab::HeadingDecoShown (MinusWords). 0: an older pack, none.
+// row), stored hidden in the pack. Row 365: no heading above the list any more (CoopPauseTab::BottomHeading), so it
+// is kept hidden (LookMinusPage). 0: an older pack, none.
 std::uint64_t g_minus_deco = 0;     // its pane in our page's part (LookMinusPage). g_mutex
-bool g_minus_deco_want = false;     // MinusWords' last say. g_mutex
 bool g_minus_card_want = false;     // row 339b: the list's card (MinusKeys) as MinusWords last said. g_mutex
-int g_minus_deco_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+// Row 365: how far line 0's pane went down, from the top place to the bottom one (LookMinusPage, ListPlaces); the
+// ZL / ZR keys go down as far, so they stay level with it. g_mutex
+float g_minus_head_drop = 0.0f;
 // Row 339b (2b): the Players rows' hearts (pause_menu.py's Pa_CoopHeart_00..03, parts of the game's file-select heart,
 // stored hidden; inside each, the whole heart and its node shown once found); shown as CoopPauseTab::PlayerHearts says.
 // 0: an older pack, none (0.12.0's rows).
@@ -2796,9 +2798,9 @@ void LookMinusKeys(void* ctx, std::uint64_t part) {
     }
     const float drop = k.card[0] != 0 ? kCardDrop : 0.0f;   // (the card centred on the rows: kCardDrop)
     PlacePaneY(ctx, picture, kPictureY - drop);
-    for (std::size_t i = 0; i < 2; ++i) {
+    for (std::size_t i = 0; i < 2; ++i) {   // (row 365: level with line 0's pane, at the list's foot)
         PlacePane(ctx, k.keys[i], i == 0 ? -kKeyX : kKeyX);
-        PlacePaneY(ctx, k.keys[i], kKeyY + drop);
+        PlacePaneY(ctx, k.keys[i], kKeyY + drop + g_minus_head_drop);
     }
     k.picture = picture;
     std::erase(g_minus_hide, picture);   // (shown with the keys alone: ApplyMinusKeys)
@@ -2901,16 +2903,36 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
         std::snprintf(anim, sizeof anim, "Pa_CoopMinus_00/Pa_List_%02d/Select", i);
         g_minus_line_frames[static_cast<std::size_t>(i)] = LookFrame(ctx, part, name, layout, anim);
     }
+    // Row 365: the lines moved up one place, line 0's pane to the bottom place (CoopPauseTab::BottomHeading). The
+    // places are the panes' own y as the pack laid them, whichever pane holds which now (a layout opened again keeps
+    // where this put them), so the move is the same every time.
+    {
+        std::array<float, kLinePanes> ys{};
+        for (int i = 0; i < kLinePanes; ++i) {
+            const std::uint64_t q = g_minus_lists[static_cast<std::size_t>(i)].pane;
+            ys[static_cast<std::size_t>(i)] = q != 0 ? Read<float>(q + kPaneOwnY) : 0.0f;
+        }
+        std::uint32_t have = 0;
+        for (int i = 0; i < kLinePanes; ++i) have |= g_minus_lists[static_cast<std::size_t>(i)].pane != 0 ? 1u << i : 0u;
+        const CoopPauseTab::ListPlaces places = CoopPauseTab::FootHeadingPlaces(ys, have);
+        g_minus_head_drop = places.ok ? places.head_drop : 0.0f;
+        for (int i = 0; i < kLinePanes && places.ok; ++i) {
+            PlacePaneY(ctx, g_minus_lists[static_cast<std::size_t>(i)].pane, places.y[static_cast<std::size_t>(i)]);
+        }
+        LOG_INFO(Core, "coop: pause tab: the - menu's list: {}",
+                 places.ok ? "line 1 on the top row, the heading's pane at the foot (row 365)"
+                           : "lines not as the pack lays them: left in place");
+    }
     g_minus_lines = {}, g_minus_line_alpha.fill(1.0f), g_minus_rows_set.fill(-1.0f);
     LookMinusKeys(ctx, part);
     if (found == kRows) g_minus_page = page, g_minus_part = part, g_minus_page_x = Read<float>(page + 0x6c);
     g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = -1;
     if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis = 0;   // (shown with a help: ApplyMinusPage)
     // (row 339b: the heading's ornament, a part of the game's list separator; hidden until a heading shows)
-    g_minus_deco = PaneIn(ctx, part, "Pa_CoopDeco_00"), g_minus_deco_want = false, g_minus_deco_vis = -1;
+    g_minus_deco = PaneIn(ctx, part, "Pa_CoopDeco_00");
     g_minus_card_want = false;
     if (!IsPart(g_minus_deco)) g_minus_deco = 0;
-    if (g_minus_deco != 0) SetVisible(ctx, g_minus_deco, false), g_minus_deco_vis = 0;
+    if (g_minus_deco != 0) SetVisible(ctx, g_minus_deco, false);   // (row 365: never shown, no heading above the list)
     // (row 339b, 2b: the Players rows' hearts; the heart inside each is stored hidden in the game's layout: shown here
     // once, the part itself hidden until a row names a player)
     int hearts = 0;
@@ -2964,7 +2986,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
              found, kRows, frames, anims, lists, line_frames, line_anims,
              g_minus_help != 0 ? "the help's caption" : "no help caption (an older pack)",
              g_minus_note != 0 ? "the empty list's message box" : "no message box (an empty list's note on its line)",
-             g_minus_deco != 0 ? "the heading's ornament" : "no heading ornament (an older pack)",
+             g_minus_deco != 0 ? "the heading's ornament (kept hidden)" : "no heading ornament (an older pack)",
              g_minus_title != 0 ? ", the page's title" : ", no page title (an older pack)",
              found == kRows ? "" : " (not used)");
 }
@@ -3117,10 +3139,6 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
         }
         if (l.alpha != g_minus_line_alpha[k]) CallAlpha(ctx, l.pane, g_minus_line_alpha[k]), l.alpha = g_minus_line_alpha[k];
     }
-    // (row 339b: the heading's ornament under it, as MinusWords said)
-    if (const int deco = g_minus_deco_want ? 1 : 0; g_minus_deco != 0 && deco != g_minus_deco_vis) {
-        SetVisible(ctx, g_minus_deco, deco != 0), g_minus_deco_vis = deco;
-    }
     // (row 339b, 2b: a heart beside each Players row that names a player)
     for (std::size_t i = 0; i < g_minus_hearts.size(); ++i) {
         const int want = g_minus_hearts_want[i] ? 1 : 0;
@@ -3258,6 +3276,10 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         g_minus_drawn = std::move(drawn);
     }
     lines.resize(kLinePanes);
+    // (row 365: no heading above the list: line 0 is the list's foot, shown only with a page, a field's words or the
+    // browser's Refresh, and picked only for that Refresh (last in the pad's order: Page's FootOrder))
+    lines[0] = CoopPauseTab::BottomHeading(lines[0], !mods && !v.typing_lines.empty());
+    if (lines[0].act != RowAction::kBrowseRefresh) pickable &= ~1u;
     // (the help of what is selected: a row's, the list's line's, co-op's menu's or the Mods tab's; CoopPauseTab::MinusHelp)
     HelpAt at;
     at.view = view, at.tab = static_cast<MinusPage>(tab), at.list = in_list, at.typing = !v.typing_lines.empty();
@@ -3352,7 +3374,6 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_minus_help_text = help;
     g_minus_note_text = note;
     g_minus_title_text = title;
-    g_minus_deco_want = CoopPauseTab::HeadingDecoShown(lines, !mods && view == View::kPlayers, !note.empty());
     g_minus_hearts_want = mods ? std::array<bool, CoopPauseTab::kHeartRows>{} : CoopPauseTab::PlayerHearts(view, v);
     g_minus_card_want = CoopPauseTab::ListCardShown(lines, !mods && view == View::kPlayers, !note.empty());
     g_page.SetMinusInView(!mods && view != View::kMain);
