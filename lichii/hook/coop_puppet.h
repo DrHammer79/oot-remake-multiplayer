@@ -712,6 +712,7 @@ private:
         // 0 while parked (it stays where it is put), 1 shown (the value the game's own resets give it); a new actor
         // starts at 1. `native_no_cct`: its controller was not found (said once; parked by re-pose only then).
         float native_gravity = 1.0f;
+        static constexpr float kGravityUnknown = -1.0f;  // (no scale wanted is negative: given again)
         bool native_no_cct = false;
         bool native_drift_said = false;     // a parked real Player found off its spot (said once a park)
         CoopNativePlayer::Probe probe;      // what the game does with it, for the log
