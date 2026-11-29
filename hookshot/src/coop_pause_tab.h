@@ -1220,6 +1220,12 @@ MapPaneBack MapPaneOnLookAgain(std::uint64_t was_pane, std::uint64_t pane, bool 
 // (`menu_mode`: its BG_00 shown). Closing the - menu from our tab with B switched the Map to the minimap before our
 // give-back; showing N_LocalMap_00 then left a blank parchment over play (rc8 hand shot 12) until MINUS.
 bool MapPaneGiveBack(bool was_shown, bool map_type_keyed, bool menu_mode);
+// Row 364: the Map screen's update found another layout than the one its panes were looked up in (`known_layout`; 0
+// none yet): the HUD screen was made again (a scene load: Join, Resync, Teleport from our tab while ours hid the Map
+// page). The old layout's panes are gone with their screen (one HUD screen at a time), so nothing of ours is given
+// back to them: a write there lands in freed memory or in another object's. The same layout at the same screen opening
+// again (`reopened`, row 295) is not a layout change: its panes are looked at one by one (MapPaneOnLookAgain).
+bool MapOldPanesTouched(std::uint64_t known_layout, std::uint64_t layout, bool reopened);
 // Row 355 (a)/(c): a pane's own shown bit "as the layout has it", read once per (list, line, pane) slot: the first
 // reading is kept (`*seen` -1: none yet), as our page's panes live on across openings with the shown bits we set
 // (a value box we hid on the Mods tab read as "the layout hides it" at the next opening: no value on Join's lines).
