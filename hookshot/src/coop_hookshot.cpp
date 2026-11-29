@@ -144,6 +144,7 @@
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
 #include "hos_coop_attention_pick.h"
+#include "hos_coop_local_layers.h"
 #include "hos_coop_pads.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
@@ -2891,8 +2892,17 @@ bool KeyItemTallyNow(coop::host::KeyItemTally& out) {
 }
 
 // The wrapped game functions (patch 0005, nx2/coop_world_wraps.py). The game's function always runs (0 at phase 0).
-int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* /*ctx*/) {
+void LocalSetUp(std::uint64_t desc, void* ctx);   // (below)
+
+int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_LOCAL_LAYERS) {
+        // Split screen's views (patch 0052, coop_local_layer.h SetUp): the game's scene set-up, once at boot. Only a
+        // split-screen start (LICHII_COOP_LOCAL_SPLIT=2..4) adds the other players' layers to Main's list; the
+        // game's set-up then runs as always (return 0).
+        if (phase == 0 && ctx != nullptr) LocalSetUp(x[1], ctx);
         return 0;
     }
     if (id == CoopPlayerInput::kWrapInputOff) {
@@ -3344,6 +3354,45 @@ void LocalLayer(void* ctx) {
     std::optional<std::array<float, 3>> first;
     if (const auto p = CoopLocalGame::FirstLink()) first = std::array<float, 3>{(*p)[0], (*p)[1], (*p)[2]};
     second.Step(first);
+}
+
+// Split screen's views at the game's scene set-up (patch 0052's wrap 34, coop_local_layer.h SetUp): with
+// LICHII_COOP_LOCAL_SPLIT=2..4 (the kit's split-screen start) the other players' world layers go into Main's list, so
+// the game makes one view per player. Its answer goes to the log and to coop-local-split.txt beside the game (the
+// kit's launcher falls back to one window per player on "failed" or no answer). Unset: nothing at all.
+void LocalSetUp(std::uint64_t desc, void* ctx) {
+    static const std::uint32_t players = [] {
+        const char* v = std::getenv("LICHII_COOP_LOCAL_SPLIT");
+        return (v != nullptr && v[0] >= '2' && v[0] <= '4' && v[1] == 0) ? static_cast<std::uint32_t>(v[0] - '0') : 0u;
+    }();
+    if (players == 0 || g_api == nullptr || g_api->call == nullptr) return;
+    static void* call_ctx = nullptr;
+    call_ctx = ctx;
+    static CoopLocalLayer::SetUp setup{[] {
+        CoopLocalLayer::Game g;
+        g.main_base = [] { return CoopRuntime::MainBase(); };
+        g.read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+        g.write = [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); };
+        g.call = [](std::uint64_t f, const std::array<std::uint64_t, 8>& x) -> std::optional<std::uint64_t> {
+            HosCoopCall k{};
+            k.function = f;
+            for (std::size_t i = 0; i < 8; i++) k.x[i] = x[i];
+            std::uint64_t x0 = 0;
+            if (!g_api->call(call_ctx, &k, &x0)) return std::nullopt;
+            return x0;
+        };
+        g.log = [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); };
+        return g;
+    }(), players};
+    const bool before = setup.Result().state != CoopLocalLayer::SetUpResult::State::Off;
+    setup.AtSetUp(desc);
+    const std::string line = CoopLocalLayer::ResultLine(setup.Result());
+    if (before || line.empty()) return;   // (once: the answer of the one set-up that was Main's)
+    const std::filesystem::path p = CoopRuntime::GameDir() / CoopLocalLayer::kResultFile;
+    if (FILE* f = std::fopen(p.string().c_str(), "wb")) {
+        std::fwrite(line.data(), 1, line.size(), f);
+        std::fclose(f);
+    }
 }
 
 // Row 277: the gear parts that are a material's parameter (coop_gear_params.h: the Master Sword's hilt), on your Link's
