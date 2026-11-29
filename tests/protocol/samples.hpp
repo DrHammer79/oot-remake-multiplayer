@@ -200,6 +200,8 @@ inline std::vector<Message> every_message() {
     BossAction swing{0x2b, 0, 0, {}, std::array<float, 2>{0.5f, -1.0f}, false};
     all.push_back(FormMoves{0, 3, 9, {FormMove{8, walk}, FormMove{9, swing}}});
     all.push_back(FormMoves{2, 1, 0, {}});
+    all.push_back(KillCredit{0, 2, "Enemy_Stalchild"});
+    all.push_back(KillCredit{3, 1, "Enemy_Moblin"});
   }
   for (Message& m : object_messages()) all.push_back(std::move(m));
   all.push_back(Refused{RefuseReason::kicked});

@@ -25,6 +25,7 @@
 #include "coop_caller_orders.h"
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_enemy_forms_unlock.h"
 #include "coop_fairy.h"
 #include "coop_form_copies.h"
 #include "coop_puppet.h"
@@ -41,6 +42,58 @@ namespace proto = coop::protocol;
 constexpr std::uint64_t kActorComponents = bn::addr::kActorComponents;      // 0x270
 constexpr std::uint64_t kActorPosition = CoopPuppet::addr::kActorPosition;  // 0x31c
 constexpr std::uint64_t kBlockSize = bn::addr::kRequestSize;
+// The copy's bodies and the game's layer-mask setter (fc::Body has the citations).
+constexpr std::uint64_t kLayerMaskSetter = 0x15b3a0;  // (body, u64 mask)
+constexpr std::uint64_t kComponentPhysics = 0x50;     // [actor+0x270]+0x50
+constexpr std::uint64_t kPhysicsBodies = 0x20;        // -> the body lists
+constexpr std::uint64_t kBodyMask = 0x120, kBodyPendingA = 0x68, kBodyPendingB = 0x60, kPendingFlags = 0x100;
+constexpr std::uint64_t kPendingBit = 1ull << 14;
+constexpr std::int32_t kMaxBodyList = 64;  // (a sanity bound for the read)
+constexpr float kPlaceM = 0.01f;           // put on its player's place when farther than this (every frame, moving)
+
+// The copy's bodies as the game's OneshotChangeForceNoHitMode walks them (fc::Body). A part unread: skipped.
+std::vector<fc::Body> ReadBodies(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::vector<fc::Body> out;
+    std::uint64_t table = 0, physics = 0, lists = 0;
+    if (actor == 0 || !guest.Read(actor + kActorComponents, &table, sizeof table) || table == 0 ||
+        !guest.Read(table + kComponentPhysics, &physics, sizeof physics) || physics == 0 ||
+        !guest.Read(physics + kPhysicsBodies, &lists, sizeof lists) || lists == 0) {
+        return out;
+    }
+    constexpr std::array<std::pair<std::uint64_t, std::uint64_t>, 2> kLists{{{0x18, 0x20}, {0x38, 0x40}}};
+    for (const auto& [count_at, list_at] : kLists) {
+        std::int32_t n = 0;
+        std::uint64_t list = 0;
+        if (!guest.Read(lists + count_at, &n, sizeof n) || n <= 0 || n > kMaxBodyList ||
+            !guest.Read(lists + list_at, &list, sizeof list) || list == 0) {
+            continue;
+        }
+        for (std::int32_t i = 0; i < n; ++i) {
+            std::uint64_t entry = 0, group = 0, items = 0;
+            std::int32_t m = 0;
+            if (!guest.Read(list + 8 * static_cast<std::uint64_t>(i), &entry, sizeof entry) || entry == 0 ||
+                !guest.Read(entry + 8, &group, sizeof group) || group == 0 ||
+                !guest.Read(group + 0x10, &m, sizeof m) || m <= 0 || m > kMaxBodyList ||
+                !guest.Read(group + 0x18, &items, sizeof items) || items == 0) {
+                continue;
+            }
+            for (std::int32_t j = 0; j < m; ++j) {
+                fc::Body b;
+                std::uint64_t a = 0, pending = 0, flags = 0;
+                if (!guest.Read(items + 0x18 * static_cast<std::uint64_t>(j) + 8, &b.body, sizeof b.body) ||
+                    b.body == 0 || !guest.Read(b.body + kBodyMask, &b.mask, sizeof b.mask) ||
+                    !guest.Read(b.body + kBodyPendingA, &a, sizeof a) ||
+                    !guest.Read(b.body + kBodyPendingB, &pending, sizeof pending)) {
+                    continue;
+                }
+                b.settled = a == 0 && (pending == 0 || (guest.Read(pending + kPendingFlags, &flags, sizeof flags) &&
+                                                        (flags & kPendingBit) == 0));
+                out.push_back(b);
+            }
+        }
+    }
+    return out;
+}
 
 std::uint64_t SteadyMs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -103,6 +156,7 @@ struct Shared {
     fc::Copies copies;
     fc::Sender sender;
     bool resend = false;  // a player joined
+    std::uint8_t self = 0;  // our player number (the session's client), 0 not known
     bool ours_on = false;
     std::uint32_t ours_epoch = 0;
     std::string ours_kind;
@@ -170,6 +224,17 @@ public:
                     node = it->second;
                 }
             }
+            if (!st.clear.empty()) {
+                // Pushes nothing: each of its bodies to layer mask 0, through the game's own setter.
+                const std::uint64_t body = st.clear.back();
+                st.clear.pop_back();
+                CoopPuppet::Call c;
+                c.function = main_ + kLayerMaskSetter;
+                c.x[0] = body;
+                c.x[1] = 0;
+                pending_ = Pending::layer;
+                return c;
+            }
             if (!node && !st.brain_done && (!st.brain_at_ms || now_ms - *st.brain_at_ms >= CoopEnemyFormsGame::kBrainReaskMs)) {
                 // Held in the fight brain verb (as our own form) until its own fight AI asks a move: that names the
                 // node the sender's moves are asked with.
@@ -188,7 +253,7 @@ public:
             if (!st.snap_done && st.target_known) {
                 st.snap_done = true;
                 const float dx = st.at[0] - st.target[0], dy = st.at[1] - st.target[1], dz = st.at[2] - st.target[2];
-                if (std::sqrt(dx * dx + dy * dy + dz * dz) > kSnapM &&
+                if (std::sqrt(dx * dx + dy * dy + dz * dz) > kPlaceM &&
                     guest.Write(st.actor + kActorPosition, st.target.data(), sizeof st.target)) {
                     // On the player's place through the game's own physics-aware setter (as our form's Link).
                     st.at = st.target;
@@ -211,7 +276,7 @@ public:
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, brain, setter, move };
+    enum class Pending : std::uint8_t { none, malloc, brain, setter, layer, move };
     struct State {
         std::uint8_t player = 0;
         std::uint32_t epoch = 0;
@@ -222,6 +287,7 @@ private:
         bool target_known = false;
         std::optional<std::uint64_t> brain_at_ms;
         std::uint32_t done = 0;  // the seq of the newest move asked (fc::Copies::After)
+        std::vector<std::uint64_t> clear;  // bodies still to set to layer mask 0 this frame
         // This frame's:
         bool brain_done = false;
         bool snap_done = false;
@@ -259,6 +325,7 @@ private:
         }
         case Pending::brain:
         case Pending::setter:
+        case Pending::layer:
         case Pending::none:
             break;
         }
@@ -316,6 +383,7 @@ private:
             }
             st.actor = actor;
             st.bsa = bsa;
+            st.clear = actor != 0 ? fc::BodiesToClear(ReadBodies(guest, actor)) : std::vector<std::uint64_t>{};
             if (actor != 0) {
                 live_keys.insert(t.key);
             }
@@ -468,6 +536,22 @@ void OnEvent(const coop::net::Event& event) {
     } else if (const auto* moves = std::get_if<proto::FormMoves>(&event.message)) {
         std::lock_guard lock(s.mutex);
         s.copies.Moves(*moves);
+    } else if (const auto* kill = std::get_if<proto::KillCredit>(&event.message)) {
+        std::uint8_t self = 0;
+        {
+            std::lock_guard lock(s.mutex);
+            self = s.self;
+        }
+        if (const auto hash = fc::CreditFor(*kill, self, [](std::string_view enemy) -> std::optional<std::uint32_t> {
+                if (const auto c = CoopEnemyFormsUnlock::CounterFor(enemy)) {
+                    return c->hash;
+                }
+                return std::nullopt;
+            })) {
+            const bool added = CoopEnemyFormsUnlock::Credit(*hash);
+            Say("player " + std::to_string(kill->player_number) + "'s game: our hit killed its " + kill->enemy +
+                (added ? ": counted for our kill record" : ": not counted (dropped)"));
+        }
     }
 }
 
@@ -503,6 +587,15 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, coo
     }
     if (out.moves) {
         session->with_client([&](coop::net::Client& c) { return c.send(*out.moves); });
+    }
+    {
+        std::uint8_t self = 0;
+        session->with_client([&](coop::net::Client& c) {
+            self = c.player_number();
+            return true;
+        });
+        std::lock_guard lock(s.mutex);
+        s.self = self;
     }
 
     // Theirs.

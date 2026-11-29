@@ -4673,6 +4673,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                     const auto own = owners_.find(o->id);
                     DeadByWrite(*o, own != owners_.end() ? own->second.epoch : 0, now_us, send,
                                 "its copy's death in the hitter's game (no life to read)");
+                    CreditKill(*o, damage->player_number, self, send);
                 }
                 continue;
             }
@@ -4728,6 +4729,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             Lower(*o, std::max(0, have - amount), now_us, writes, damage->player_number, damage->hit_at,
                   damage->hit_record);
             o->fight_until = now_us + kFightUs;
+            if (have > 0 && have - amount <= 0) {
+                CreditKill(*o, damage->player_number, self, send);  // row 342 P3: their hit killed it here
+            }
             if (!hurt_ && have - amount <= 0) {
                 // Hurt off: the life was written, not given as a hit.
                 const auto own = owners_.find(o->id);
@@ -4944,6 +4948,15 @@ void Sync::NoteBroodDeaths(const std::map<std::uint64_t, const Seen*>& now_seen)
             if (b.members.contains(o.id)) b.dead.insert(o.id);
         }
     }
+}
+
+void Sync::CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::vector<proto::Message>& send) {
+    if (o.kill_credited || killer == 0 || killer == self || killer > proto::kMaxPlayers || !o.name.starts_with("Enemy_") ||
+        o.name.size() > proto::kMaxActorNameChars) {
+        return;
+    }
+    o.kill_credited = true;
+    send.push_back(proto::KillCredit{proto::kPlayerSelf, killer, o.name});
 }
 
 void Sync::DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,

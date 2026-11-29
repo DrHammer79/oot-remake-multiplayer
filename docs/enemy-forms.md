@@ -182,7 +182,12 @@ camera distance setter is cited). Leave rules are the same for every kind.
   until its own AI asks a move, which names the node; then each of their moves after its newest is asked once, in
   order, through the game's request action verb with that node (as boss copies). A copy that starts or missed more
   than 8 starts from the newest move. Its own AI's other asks are answered as taken; the world's (fall, land, its hit
-  reactions, death) stay the game's. More than 1 m from their sampled place, it is put back by the game's setter.
+  reactions, death) stay the game's. It pushes nobody: every rigid body of it gets layer mask 0 through the
+  game's own layer-mask setter (main+0x15b3a0, as the game's ExecutePhysicsChangeRigidBodyEnableLayerMask... node),
+  so with no world contact of its own it is put on their sampled place every frame by the game's setter.
+- **Kills.** An enemy one game owns, killed by another player's hit (their `DAMAGE` takes it from above 0 to 0), dies
+  in the owner's game, so only that game's kill record goes up: it sends `KILL_CREDIT` (the enemy's name) and the
+  killer's game raises its own record for that kind (CoopEnemyFormsUnlock::Credit, 0 -> 1 only), once per enemy.
 - **Their Link copy** is hidden (parked, as a downed player's) only while their copy is live, so nobody is ever shown
   as nothing. A copy not made within 4 s is given up for that form (said in the log): their Link copy stays.
 - **Older games** know neither type and keep showing that player's Link copy, at the form's place (the form's game
