@@ -2686,7 +2686,7 @@ public:
                                                                              : CoopBossShooter::Role::copy,
                                        b.owner, b.name});
                 }
-                shooter.Publish(members);
+                shooter.Publish(members, SteadyNowMs());
                 for (const auto& [address, state] : sync_.BossShooterIn()) {
                     shooter.Receive(address, state);
                 }
