@@ -69,6 +69,7 @@
 #include "coop_pvp_game.h"
 #include "coop_party_wait_game.h"
 #include "coop_lift_player_game.h"
+#include "coop_native_player_game.h"
 #include "coop_pvp_native_game.h"
 #include "coop_lobby_game.h"
 #include "coop_dbno_game.h"
@@ -887,6 +888,7 @@ public:
         CoopPvp::OnEvent(event, client);  // PvP (docs/play-online.md "PvP")
         CoopPartyWait::OnEvent(event, client);  // wait for the party (docs/party-wait.md)
         CoopLiftPlayerGame::OnEvent(event, client);  // native puppets phase 3 (on unless LICHII_COOP_LIFT_PLAYER=0)
+        CoopNativePlayerGame::OnEvent(event);  // row 11: the real second Player's input (PLAYER_INPUT)
         CoopPvpNativeGame::OnEvent(event, client);  // native puppets phase 4 (LICHII_COOP_PVP_NATIVE=1)
         CoopDbno::OnEvent(event, client);  // down but not out (docs/play-online.md)
         CoopDifficulty::OnEvent(event, client);  // docs/play-online.md "Difficulty"
@@ -2103,6 +2105,9 @@ public:
         // LICHII_COOP_LIFT_PLAYER=0 (then nothing runs here); not connected, it only resets.
         CoopLiftPlayerGame::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
                                   report.server_now_us);
+        // Row 11, the real second Player (docs/native-player.md): only with the input wraps (Hookshot patch 0017);
+        // sends our Link's input while connected, says which actor is each player's real Player.
+        CoopNativePlayerGame::Frame(report.connected ? session_.get() : nullptr, view.game ? base_ : 0);
         // Native puppets phase 4, PvP on real bodies (docs/native-puppets.md section 5): off unless
         // LICHII_COOP_PVP_NATIVE=1 (then nothing runs here).
         CoopPvpNativeGame::Frame(view.scene, reading, report.connected ? session_.get() : nullptr,
