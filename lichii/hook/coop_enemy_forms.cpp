@@ -4,6 +4,7 @@
 
 #include "coop_enemy_forms.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace CoopEnemyForms {
@@ -51,6 +52,53 @@ bool HoldToggle::Step(bool held, std::uint64_t now_ms) {
     return false;
 }
 
+bool DownArmed(const ArmWorld& w) {
+    if (w.form_on) {
+        return true;
+    }
+    if (!w.switch_on || !w.form_in_pack || !w.in_play || w.event || w.menu) {
+        return false;
+    }
+    if (w.link_known) {
+        return w.child && w.link_life && *w.link_life > 0;
+    }
+    return !w.reading_adult.value_or(false) && w.reading_life.value_or(1) > 0;
+}
+
+DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
+    Out out;
+    if (!armed) {
+        // The game's as it comes; a hold under way (or its pulse) is dropped, so arming again starts afresh.
+        hold_.Reset();
+        was_held_ = held;
+        fired_ = held;  // (still held when armed again: that hold is the game's, not a toggle)
+        pulse_ = 0;
+        out.down = held;
+        return out;
+    }
+    if (fired_ && held && !hold_.Started()) {
+        out.down = true;  // (a hold that began unarmed stays the game's until let go)
+        was_held_ = held;
+        return out;
+    }
+    out.toggle = hold_.Step(held, now_ms);
+    if (out.toggle) {
+        fired_ = true;
+    }
+    if (!held && was_held_) {
+        if (!fired_) {
+            pulse_ = kPulseReads;  // a short press: the game's, now
+        }
+        fired_ = false;
+    }
+    was_held_ = held;
+    if (pulse_ > 0) {
+        --pulse_;
+        out.down = true;
+    }
+    return out;
+}
+
 std::optional<Move> Driver::Step(const Pad& pad, const std::array<float, 3>& at, std::uint64_t now_ms) {
     if (retry_) {
         asked_ = retry_;
@@ -90,8 +138,19 @@ std::optional<Move> Driver::Step(const Pad& pad, const std::array<float, 3>& at,
     const float yaw = pad.camera_yaw + std::atan2(pad.stick_x, pad.stick_y);
     Move m;
     m.verb = length >= kRunAt ? verb::kRun : verb::kWalk;
+    if (moving_ == m.verb && walk_yaw_ && now_ms - walk_at_ms_ < kReaskMs) {
+        float turn = std::fabs(yaw - *walk_yaw_);
+        turn = std::fmod(turn, 6.2831853f);
+        if (turn > 3.1415927f) {
+            turn = 6.2831853f - turn;
+        }
+        if (turn < kReaskTurnRad) {
+            return std::nullopt;  // the same walk goes on (see kReaskMs)
+        }
+    }
     m.place = std::array<float, 3>{at[0] + kStrideM * std::sin(yaw), at[1], at[2] + kStrideM * std::cos(yaw)};
     asked_ = m;
+    asked_yaw_ = yaw;
     return asked_;
 }
 
@@ -105,6 +164,12 @@ void Driver::Answer(bool taken, std::uint64_t now_ms) {
         return;
     }
     moving_ = asked_->verb;
+    if (asked_->verb == verb::kWalk || asked_->verb == verb::kRun) {
+        walk_yaw_ = asked_yaw_;
+        walk_at_ms_ = now_ms;
+    } else {
+        walk_yaw_.reset();
+    }
     if (asked_->verb == verb::kBasicAttack) {
         busy_until_ms_ = now_ms + kAttackMs;
     } else if (asked_->verb == verb::kDisappear || asked_->verb == verb::kAppear) {
@@ -114,9 +179,43 @@ void Driver::Answer(bool taken, std::uint64_t now_ms) {
     asked_.reset();
 }
 
+std::optional<Stick> StickOnGround(const std::array<float, 16>& m, float stick_x, float stick_y) {
+    for (const float v : m) {
+        if (!std::isfinite(v)) {
+            return std::nullopt;
+        }
+    }
+    if (!std::isfinite(stick_x) || !std::isfinite(stick_y)) {
+        return std::nullopt;
+    }
+    // (As MoveAxes: forward from the w row, right from the x row less its part along forward.)
+    double fx = m[12], fz = m[14];
+    const double fl = std::hypot(fx, fz);
+    if (!(fl > 1e-6)) {
+        return std::nullopt;
+    }
+    fx /= fl, fz /= fl;
+    double rx = m[0], rz = m[2];
+    const double along = rx * fx + rz * fz;
+    rx -= along * fx, rz -= along * fz;
+    const double rl = std::hypot(rx, rz);
+    if (!(rl > 1e-6 * std::max(1.0, std::hypot(static_cast<double>(m[0]), static_cast<double>(m[2]))))) {
+        return std::nullopt;
+    }
+    rx /= rl, rz /= rl;
+    const double length = std::min(1.0, std::hypot(static_cast<double>(stick_x), static_cast<double>(stick_y)));
+    Stick s;
+    s.length = static_cast<float>(length);
+    const double dx = stick_x * rx + stick_y * fx, dz = stick_x * rz + stick_y * fz;
+    s.yaw = static_cast<float>(std::hypot(dx, dz) > 1e-9 ? std::atan2(dx, dz) : std::atan2(fx, fz));
+    return s;
+}
+
 std::string_view LeaveName(Leave l) {
     switch (l) {
     case Leave::none: return "none";
+    case Leave::not_made: return "the form actor was not made";
+    case Leave::no_driver: return "the form's AI named no node to ask moves with";
     case Leave::button: return "the form button";
     case Leave::link_dead: return "Link's life ran out";
     case Leave::form_gone: return "the form's actor went";
@@ -195,6 +294,55 @@ std::string_view NoStartName(NoStart n) {
     case NoStart::dead: return "no life";
     }
     return "?";
+}
+
+Session::Out Session::Step(const In& in, std::uint64_t now_ms) {
+    Out out;
+    bool started = false;
+    if (state_ == State::off) {
+        if (in.toggle) {
+            started = true;
+            const NoStart why = in.link_known ? CanStart(in.start) : NoStart::event;
+            if (why != NoStart::none) {
+                out.refused = why;
+                return out;
+            }
+            state_ = State::making;
+            since_ms_ = now_ms;
+            at_ = in.link;
+            scene_ = in.scene;
+            ++epoch_;
+        } else {
+            return out;
+        }
+    }
+    World w;
+    w.toggle = in.toggle && !started;  // (a second hold while it is being made: back to Link too)
+    w.link_life = in.start.link_life;
+    w.form_live = state_ == State::making || in.form_live;
+    w.do_action = state_ == State::live ? in.do_action : action::kNone;
+    w.event = in.start.event;
+    w.scene_changed = in.scene != scene_;
+    w.switch_on = in.start.switch_on;
+    Leave left = LeaveFor(w);
+    if (left == Leave::none && state_ == State::making) {
+        if (in.form_live && in.node) {
+            state_ = State::live;
+        } else if (in.form_live && now_ms - since_ms_ >= kMakeMs + kNodeMs) {
+            left = Leave::no_driver;
+        } else if (!in.form_live && now_ms - since_ms_ >= kMakeMs) {
+            left = Leave::not_made;
+        }
+    }
+    if (left != Leave::none) {
+        state_ = State::off;
+        out.left = left;
+        return out;
+    }
+    out.want = true;
+    out.epoch = epoch_;
+    out.at = at_;
+    return out;
 }
 
 }  // namespace CoopEnemyForms
