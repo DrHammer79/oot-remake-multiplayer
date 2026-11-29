@@ -16,7 +16,8 @@
 //
 // Each kind's asked verbs (the dump romfs, read 2026-11-29):
 // - Stalchild: 1, 40, 95, 96, 112 (its pack: Enemy_Stalchild_LandBattle.actionseq.root and the RangeKeepMove's
-//   ApproachMoveActionVerb Walk). Run 4 is asked by none of its AI: the stick walks only.
+//   ApproachMoveActionVerb Walk). Run 4 is asked by none of its AI, but row 0 stays exactly as P1 shipped it in
+//   0.13.0 (A #105): its Run is kept (enemy_forms.py P1_KEPT: checked against its action root only).
 // - Moblin (spear): 1, 22, 40, 72, 116, 118 (LandBattle = one ActionSeq_Simple, AI.Global Simple.actionseq.root,
 //   verb murmur3 3836558207 = "RushAttack"; its pack's Enemy_Moblin_Patrol_Turn.actionseq.root 72, 22, 1; 118 in its
 //   AI). No Run: the stick walks only.
@@ -66,7 +67,7 @@ struct Kind {
 // The rows (tools/puppet_pack/enemy_forms.py KINDS). Row 0 is the default kind (P1's Stalchild, unchanged); the
 // others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind, the swap strip's pick).
 inline constexpr std::array<Kind, 4> kKinds{{
-    {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 0,
+    {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 4,
      .attack = 112, .attack_ms = 900, .a_press = APress::hide, .a_verb = 96, .a_back = 95, .a_ms = 1200,
      .r_verb = 0, .r_ms = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f},
     {.enemy = "Enemy_Moblin", .actor = "CoopForm_Moblin", .age = Age::any, .walk = 1, .run = 0,

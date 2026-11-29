@@ -37,7 +37,7 @@ from .boss_beaten import murmur3
 # BasicAttack 112, so it could not be moved with its own asked moves.)
 KINDS = (
     ("Enemy_Stalchild", "CoopForm_Stalchild",
-     (("Walk", 1), ("BasicAttack", 112), ("Disappear", 96), ("Appear", 95))),
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("Disappear", 96), ("Appear", 95))),
     ("Enemy_Moblin", "CoopForm_Moblin",
      (("Walk", 1), ("RushAttack", 116), ("DodgeAttack", 118))),
     ("Enemy_Stalfos", "CoopForm_Stalfos",
@@ -50,6 +50,10 @@ FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
 MOVES = {actor: moves for _, actor, moves in KINDS}
 # Asked of every kind: Wait when the stick is let go (coop_enemy_forms.h verb::kWait, Move's default).
 COMMON_MOVES = (("Wait", 40),)
+# Moves kept exactly as P1 shipped them (0.13.0, A #105 21:57: row 0 stays as it is): checked against the action root
+# only, not by asked_verbs. The Stalchild's Run is asked by none of its AI (dump romfs, 2026-11-29); no game run has
+# shown it either way.
+P1_KEPT = {"CoopForm_Stalchild": ("Run",)}
 # The fight's brain verb (murmur3 "LandBattle", the same for every kind: coop_enemy_forms_game.h kDrivenBrainVerb)
 # and the AI node type that asks a move (its node is the one the hook asks the pad's moves with).
 FIGHT_BRAIN_VERB = 860217336
@@ -231,7 +235,7 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
     if missing:
         raise FormError(f"{source}'s action root has no {', '.join(missing)} command")
     asked = asked_verbs(members, ai_global, bsa, ref_to_member, dict(every))
-    unasked = [c for c, v in every if v not in asked]
+    unasked = [c for c, v in every if v not in asked and c not in P1_KEPT.get(name, ())]
     if unasked:
         raise FormError(f"no AI of {source} asks {', '.join(unasked)}")
     return asks

@@ -188,6 +188,16 @@ class CheckFormTest(unittest.TestCase):
         self.assertEqual(enemy_forms.asked_verbs(m, gai, byml.loads(m[BSA]), build.ref_to_member, {"Appear": 95}),
                          {1, 40, 95, 96, 112})
 
+    def test_only_p1s_stalchild_run_is_kept_unasked(self):
+        # Row 0 stays as P1 shipped it (A #105 21:57): its Run is not asked by its AI but is kept; no other kind's.
+        self.assertEqual(enemy_forms.P1_KEPT, {"CoopForm_Stalchild": ("Run",)})
+        self.assertIn(("Run", 4), enemy_forms.MOVES["CoopForm_Stalchild"])
+        m, gai = checked_members()  # (STALCHILD_ASKS has no Run 4)
+        self.assertEqual(check(m, gai), 1)
+        m, gai = checked_members(commands=["Walk", "BasicAttack", "Disappear", "Appear", "Wait"])
+        with self.assertRaisesRegex(enemy_forms.FormError, "no Run command"):
+            check(m, gai)  # (still checked against the action root)
+
     def test_ai_global_is_the_newest_product_pack(self):
         with tempfile.TemporaryDirectory() as pack:
             self.assertEqual(enemy_forms.read_ai_global(os.path.join(pack, "none"), None), {})
