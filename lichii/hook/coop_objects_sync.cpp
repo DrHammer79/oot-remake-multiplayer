@@ -2992,6 +2992,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             owners_.erase(o.id);
         }
     }
+    for (auto& [key, d] : decided_) {
+        // Row 348 (review c123-28): our deleted twin left the walk. The record stays used (it stood for one), but no
+        // longer names that address: a later actor of ours there is a new one.
+        if (d.twin != 0 && d.twin != kTwinRetired && !now_seen.contains(d.twin)) {
+            d.twin = kTwinRetired;
+        }
+    }
     for (auto it = decided_.begin(); it != decided_.end();) {
         // A copy removed by its maker and no longer on our list is done.
         const bool left = it->second.address == 0 || !now_seen.contains(it->second.address);
