@@ -30,6 +30,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -89,5 +90,49 @@ Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor
 // Only the model's textures (no gear walk): one actor's model to another's (the body, or one gear piece).
 Result CopyModel(const CoopCharColours::Game& game, std::uint64_t cell, Model& donor, Model& target,
                  std::size_t max_calls = 64);
+
+}  // namespace CoopNativeLook
+
+namespace CoopNativeLook {
+
+// The Director's side of it (coop_puppet.h Director::NativeLooks): each frame, every remote player's real Player
+// takes its donor's look; a look that cannot be shown makes only that player the plain copy again.
+struct Wearer {
+    std::uint8_t number = 0;
+    std::uint64_t actor = 0;        // the real Player
+    std::uint64_t donor = 0;        // its player's parked puppet; 0 not live yet
+    std::uint64_t cell = 0;         // kCellBytes of guest memory (the real Player's block)
+    std::string donor_name;         // another donor actor: the copy starts anew
+    std::uint64_t look_key = 0;     // passed to `fail`
+};
+
+class Dresser {
+public:
+    // A donor not live, or a model not there, this long after the real Player came: that player is refused.
+    static constexpr std::uint64_t kWaitMs = 15000;
+    // A mismatch seen this long without a break (a donor still putting its gear on): refused.
+    static constexpr std::uint64_t kMismatchMs = 3000;
+    static constexpr std::size_t kCallsPerFrame = 192, kCallsPerWearer = 64;
+    using Fail = std::function<void(std::uint8_t number, std::uint64_t look_key, const std::string& why)>;
+    using Say = std::function<void(const std::string&)>;
+    // Returns the game calls made.
+    std::size_t Frame(const CoopCharColours::Game& game, const std::vector<Wearer>& wearers, std::uint64_t now_ms,
+                      const Fail& fail, const Say& say);
+
+private:
+    struct Kept {
+        std::uint8_t number = 0;
+        std::uint64_t actor = 0;
+        std::string donor_name;
+        State state;
+        std::uint64_t since_ms = 0;       // this real Player with this donor
+        std::uint64_t mismatch_ms = 0;    // the mismatch seen since; 0 none
+        bool dressed = false;             // matched once (said)
+        bool refused = false;             // failed (said once)
+        bool said_failed = false;         // a failed read/call said once
+    };
+    std::vector<Kept> kept_;
+    std::size_t first_ = 0;   // the wearer started first: one further each frame (the budget)
+};
 
 }  // namespace CoopNativeLook

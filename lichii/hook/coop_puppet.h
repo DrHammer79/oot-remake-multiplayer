@@ -299,9 +299,11 @@ inline constexpr std::array<int, kGearCount> kGearSlots{0, 4, -1, -1, -1, 3, -1,
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0x980;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces')
+inline constexpr std::uint64_t kSize = 0x990;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
+// Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
+inline constexpr std::uint64_t kNativeLook = 0x980;
 inline constexpr std::uint64_t kCreateArg = 0x000;  // 0x100 bytes
 inline constexpr std::uint64_t kName = 0x100;       // {char*, u32 capacity}
 inline constexpr std::uint64_t kHandles = 0x110;    // kHandleCount slots of 8 bytes
@@ -405,7 +407,15 @@ struct Target {
     // LINK_SOUNDs received since the last frame, near enough to hear
     // (coop_link_sound.h): the director takes each one once.
     std::vector<CoopLinkSound::Sound> sounds;
+    // Row 11 looks (coop_native_look.h): while `actor` is the real Player_<Age>, the copy the player would have
+    // without it (their tunic copy, look copy, slot colour): the Director keeps it made and parked out of sight as
+    // number kDonorBase + `number`, and the real Player wears its textures. Empty: none.
+    std::string donor;
+    std::uint64_t look_key = 0;   // Planner::LookKey of the player, with `donor` (NativeLookFailed)
 };
+// Row 11 looks: the number of player n's parked look donor is kDonorBase + n (no player's: never a bit of a mask,
+// never a protocol number, never a local player's, coop_local_game.h).
+inline constexpr std::uint8_t kDonorBase = 0x40;
 
 struct Input {
     std::uint64_t main_base = 0;  // 0: no game, nothing is done
@@ -526,6 +536,17 @@ public:
         std::optional<std::uint32_t> hair{};   // the player's hair colour (ForModel: part 19 Link, 20 a character)
     };
     std::vector<DressView> DressTargets() const;
+    // Row 11 looks: each live real Player of a remote player with its look donor (Target::donor), for
+    // CoopNativeLook::Copy. `donor` 0 while the donor is not live yet; `cell` the real Player's block's kNativeLook.
+    struct LookView {
+        std::uint8_t number = 0;
+        std::uint64_t actor = 0;
+        std::uint64_t donor = 0;
+        std::uint64_t cell = 0;
+        std::string donor_name;   // (another donor actor starts the copy anew)
+        std::uint64_t look_key = 0;   // Target::look_key
+    };
+    std::vector<LookView> NativeLooks() const;
     // Any thread: bit n set while puppet n's actor is live in this scene and
     // shown or held (not parked for a hide), as of the last calc frame. The
     // fairies follow it, so a Navi never shows without her puppet (issue 145).
@@ -1131,10 +1152,14 @@ public:
     std::string ActorFor(bool adult, std::optional<std::uint32_t> color = {}, std::uint16_t character = 0,
                          const std::optional<std::string>& tunic = std::nullopt, bool native = true) const;
     // Row 11: whether player `r`'s copy may be the real Player_<Age> (with the switch on): NativeAllowed() says
-    // so for that number, and the real Player shows them as they are: Link with the game's own look (no
-    // character, no colour, tunic or look copy of their own), standing in the world (shown, not riding), not in
-    // PvP on real bodies and not held by our Link. Every other case is the plain puppet, as in 0.12.0.
+    // so for that number, and the real Player shows them as they are: Link (no character of their own: another
+    // mesh), standing in the world (shown, not riding), not in PvP on real bodies, not held by our Link, and their
+    // look not refused (NativeLookRefused: the real Player wears their colours, tunic and look copies by its
+    // donor's textures, Target::donor). Every other case is the plain puppet, as in 0.12.0.
     static bool NativeShows(const Remote& r, Show show, const char* why);
+    // Row 11 looks: what the real Player's look of `r` is made from (age, colour, tunic and look copy, gear); a
+    // refused look is tried again once this changes.
+    static std::uint64_t LookKey(const Remote& r);
     void SetTunics(bool on) { settings_.tunics = on; }
     void SetGreenPuppet(bool on) { settings_.green_puppet = on; }
     // Tunic actors that do not work here (Director::FailedTunics): the plain
@@ -1186,6 +1211,14 @@ void SetNativeAllowed(std::uint32_t mask);
 std::uint32_t NativeAllowed();
 void SetNativeFail(void (*fail)(std::uint8_t number, const std::string& why));
 void NativeFailed(std::uint8_t number, const std::string& why);
+// Row 11 looks: player `number`'s real Player cannot wear their look (CoopNativeLook::Result::why: another body
+// layout, another item worn, no donor made): only that player is the plain copy again, until their look changes
+// (LookKey: age, colour, tunic and look copy, gear). The caller logs why (CoopNativeLook::Dresser). Key 0: none
+// refused. Any thread.
+void NativeLookFailed(std::uint8_t number, std::uint64_t look_key);
+bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key);
+// The calc thread: TheDirector's NativeLooks(), none while the puppets are off.
+std::vector<Director::LookView> NativeLooks();
 // Any thread: TheDirector's LiveMask(), 0 while the puppets are off.
 std::uint32_t LivePuppets();
 // The calc thread: TheDirector's DressTargets() (co-op's own Customize colours), none while the puppets are off.

@@ -2744,6 +2744,7 @@ struct NativeReset {
         CoopPuppet::SetPvpCopies(0);
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::WatchGamePlaces(false);
+        for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::NativeLookFailed(n, 0);
     }
 };
 std::vector<std::pair<int, std::string>> g_native_fails;
@@ -2774,7 +2775,7 @@ void MakeNativeLive(Director& d, Game& g, const Target& t, std::uint64_t vtable,
 }
 }  // namespace
 
-TEST_CASE("native player: a copy is the real Player only for a default-look Link standing in the world") {
+TEST_CASE("native player: a copy is the real Player only for Link (any colour or tunic) standing in the world") {
     NativeReset reset;
     using CoopPuppet::Planner;
     using CoopPuppet::Show;
@@ -2785,19 +2786,51 @@ TEST_CASE("native player: a copy is the real Player only for a default-look Link
     CHECK_FALSE(Planner::NativeShows(r, Show::show, nullptr));  // allowed, but for another number
     CoopPuppet::SetNativeAllowed(1u << 3);
     CHECK(Planner::NativeShows(r, Show::show, nullptr));
-    SUBCASE("a look the game's own Link lacks") {
+    SUBCASE("row 11 looks: colours, tunic and look copies are worn by the real Player, a character is not") {
         CoopPuppet::Remote c = r;
         c.color = 0xff0000u;
-        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
-        c = r;
-        c.character = 2;
-        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
-        c = r;
+        CHECK(Planner::NativeShows(c, Show::show, nullptr));
         c.tunic_copy = "CoopPuppet_Child_Red";
-        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
-        c = r;
+        CHECK(Planner::NativeShows(c, Show::show, nullptr));
         c.look_copy = std::size_t{1};
+        CHECK(Planner::NativeShows(c, Show::show, nullptr));
+        c = r;
+        c.character = 2;  // another mesh
         CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
+    }
+    SUBCASE("row 11 looks: a refused look is the plain copy for that player only, until the look changes") {
+        CoopPuppet::Remote c = r;
+        c.color = 0xff0000u;
+        CoopPuppet::Remote other = r;
+        other.number = 4;
+        CoopPuppet::SetNativeAllowed((1u << 3) | (1u << 4));
+        CoopPuppet::NativeLookFailed(3, Planner::LookKey(c));
+        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
+        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));  // still the same look
+        CHECK(Planner::NativeShows(other, Show::show, nullptr));     // another player: still the real Player
+        CHECK(CoopPuppet::NativeAllowed() == ((1u << 3) | (1u << 4)));  // the session's real Players go on
+        c.gear[0] = "Sword_Master";  // another sword: tried again
+        CHECK(Planner::NativeShows(c, Show::show, nullptr));
+        CHECK(Planner::NativeShows(c, Show::show, nullptr));
+    }
+    SUBCASE("row 11 looks: the look key follows each part of the look") {
+        CoopPuppet::Remote c = r;
+        const auto k = Planner::LookKey(c);
+        CHECK(Planner::LookKey(c) == k);
+        c.adult = true;
+        CHECK(Planner::LookKey(c) != k);
+        c = r;
+        c.color = 0x00ff00u;
+        CHECK(Planner::LookKey(c) != k);
+        c = r;
+        c.tunic_copy = "CoopPuppet_Child_C001";
+        CHECK(Planner::LookKey(c) != k);
+        c = r;
+        c.look_copy = std::size_t{0};
+        CHECK(Planner::LookKey(c) != k);
+        c = r;
+        c.gear[3] = "";
+        CHECK(Planner::LookKey(c) != k);
     }
     SUBCASE("hidden, held or riding") {
         CHECK_FALSE(Planner::NativeShows(r, Show::hide, nullptr));
@@ -3476,4 +3509,132 @@ TEST_CASE("puppet characters: a colour routine that cannot be called gives the p
               return l.find("could not be called") != std::string::npos;
           }) == 1);
     CHECK(Dresses(Frame(d, g, now + 20 + kAgainMs)) == 0);   // never asked of it again
+}
+
+// Row 11 looks (native-look-0121 2/n): the real Player's look donor.
+namespace {
+constexpr std::uint64_t kHeap2 = 0x210000000;
+
+// Frame, with each malloc its own block (the real Player and its donor are two slots).
+std::vector<Call> FrameBlocks(Director& d, Game& g, std::uint64_t now_ms, std::vector<std::uint64_t>& heaps) {
+    std::vector<Call> calls;
+    auto call = d.Step(g.guest, false, 0, now_ms);
+    while (call) {
+        calls.push_back(*call);
+        std::uint64_t result = 0;
+        if (call->function == kBase + addr::kMalloc) {
+            result = heaps.size() == 0 ? kHeap : kHeap2 + 0x1000 * heaps.size();
+            g.guest.Map(result, block::kSize);
+            heaps.push_back(result);
+        } else if (call->function == kBase + addr::kCreate) {
+            result = g.create_result;
+        } else if (call->function == kBase + addr::kRequestDelete) {
+            result = 1;
+        } else if (call->function == kBase + addr::kTakeCreated) {
+            REQUIRE(g.guest.Read(call->x[0] + addr::kRequestActor, &result, 8));
+        } else if (call->function == kBase + addr::kEquipState) {
+            calls.pop_back();
+        }
+        call = d.Step(g.guest, true, result, now_ms);
+        REQUIRE(calls.size() < 32);
+    }
+    return calls;
+}
+}  // namespace
+
+TEST_CASE("native look: the planner names the donor of a real Player, with the player's look key") {
+    NativeReset reset;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    s.tunics = true;
+    CoopPuppet::Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].color = 0xff0000u;
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1000);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].actor == "Player_Child");
+    CHECK(in.targets[0].donor == p.ActorFor(false, 0xff0000u, 0, std::nullopt, false));
+    CHECK(in.targets[0].donor.rfind("CoopPuppet_Child", 0) == 0);
+    CHECK(in.targets[0].look_key == CoopPuppet::Planner::LookKey(remotes[0]));
+    SUBCASE("not the real Player: no donor") {
+        CoopPuppet::SetNativeAllowed(0);
+        in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor != "Player_Child");
+        CHECK(in.targets[0].donor.empty());
+    }
+    SUBCASE("its look refused: the plain copy, no donor") {
+        CoopPuppet::NativeLookFailed(2, CoopPuppet::Planner::LookKey(remotes[0]));
+        in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor != "Player_Child");
+        CHECK(in.targets[0].donor.empty());
+    }
+}
+
+TEST_CASE("native look: the Director keeps the donor made and parked, and lets it go with its real Player") {
+    NativeReset reset;
+    Game g;
+    g.guest.Map(kActor2, 0x400);
+    g.guest.Map(kRequest2, 0x30);
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    Target t = At(1, 3, 0, 0, "Player_Child");
+    t.donor = "CoopPuppet_Child_Red";
+    t.look_key = 77;
+    d.SetInput(Wants({t}));
+    std::vector<std::uint64_t> heaps;
+    int creates = 0;
+    std::uint64_t now = 100;
+    for (; now < 2000 && creates < 2; now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) {
+            if (c.function != kBase + addr::kCreate) continue;
+            if (creates++ == 0) {
+                g.Spawn(c.x[3]);
+                g.guest.Set(kActor, kBase + addr::kActorVtable);
+                GiveComponents(g);
+            } else {
+                SpawnSecond(g, c.x[3]);
+            }
+        }
+    }
+    REQUIRE(creates == 2);
+    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    const auto slots = d.Slots();
+    REQUIRE(slots.size() == 2);
+    CHECK(slots[1].number == CoopPuppet::kDonorBase + 1);
+    CHECK(slots[1].actor_name == "CoopPuppet_Child_Red");
+    CHECK(slots[1].phase == Phase::live);
+    CHECK((d.LiveMask() & ~(1u << 1)) == 0u);   // the donor is never a shown copy
+    const auto looks = d.NativeLooks();
+    REQUIRE(looks.size() == 1);
+    CHECK(looks[0].number == 1);
+    CHECK(looks[0].actor == kActor);
+    CHECK(looks[0].donor == kActor2);
+    CHECK(looks[0].cell == slots[0].block + block::kNativeLook);
+    CHECK(looks[0].donor_name == "CoopPuppet_Child_Red");
+    CHECK(looks[0].look_key == 77u);
+
+    SUBCASE("the donor's actor changes (their colour): NativeLooks waits for the new one") {
+        t.donor = "CoopPuppet_Child_Blue";
+        d.SetInput(Wants({t}));
+        FrameBlocks(d, g, now, heaps);
+        const auto again = d.NativeLooks();
+        REQUIRE(again.size() == 1);
+        CHECK(again[0].donor == 0u);
+        CHECK(again[0].donor_name == "CoopPuppet_Child_Blue");
+    }
+    SUBCASE("the plain copy again: the donor is deleted") {
+        Target plain = At(1, 3, 0, 0, "CoopPuppet_Child_Red");
+        d.SetInput(Wants({plain}));
+        int deletes = 0;
+        for (std::uint64_t end = now + CoopPuppet::Director::kLeaveGraceMs + 500; now < end; now += 33) {
+            deletes += Deletes(FrameBlocks(d, g, now, heaps), kActor2);
+        }
+        CHECK(deletes == 1);
+        CHECK(d.NativeLooks().empty());
+    }
 }

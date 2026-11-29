@@ -206,3 +206,79 @@ Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor
 }
 
 }  // namespace CoopNativeLook
+
+namespace CoopNativeLook {
+
+std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<Wearer>& wearers,
+                           std::uint64_t now_ms, const Fail& fail, const Say& say) {
+    // Kept only for this frame's wearers; a new real Player or another donor actor starts anew.
+    std::vector<Kept> kept;
+    kept.reserve(wearers.size());
+    for (const auto& w : wearers) {
+        Kept k;
+        for (auto& old : kept_) {
+            if (old.number == w.number && old.actor == w.actor && old.donor_name == w.donor_name) {
+                k = std::move(old);
+                break;
+            }
+        }
+        if (k.actor == 0) {
+            k.number = w.number;
+            k.actor = w.actor;
+            k.donor_name = w.donor_name;
+            k.since_ms = now_ms;
+        }
+        k.state.cell = w.cell;
+        kept.push_back(std::move(k));
+    }
+    kept_ = std::move(kept);
+    std::size_t calls = 0;
+    const std::size_t n = wearers.size();
+    if (n == 0) return 0;
+    first_ = (first_ + 1) % n;
+    for (std::size_t j = 0; j < n && calls < kCallsPerFrame; ++j) {
+        const std::size_t i = (first_ + j) % n;
+        const Wearer& w = wearers[i];
+        Kept& k = kept_[i];
+        const std::string p = "P" + std::to_string(w.number);
+        if (k.refused) continue;
+        const auto refuse = [&](const std::string& why) {
+            k.refused = true;
+            if (say) say("native look: " + p + " " + why + ": the plain copy instead");
+            if (fail) fail(w.number, w.look_key, why);
+        };
+        if (w.donor == 0) {
+            if (now_ms - k.since_ms >= kWaitMs) {
+                refuse("no look donor (" + w.donor_name + ") made in " + std::to_string(kWaitMs / 1000) + " s");
+            }
+            continue;
+        }
+        const Result r = Copy(game, k.state, w.donor, w.actor, std::min(kCallsPerWearer, kCallsPerFrame - calls));
+        calls += r.calls;
+        if (r.body_mismatch || r.gear_mismatch) {
+            if (k.mismatch_ms == 0) k.mismatch_ms = now_ms;
+            if (now_ms - k.mismatch_ms >= kMismatchMs) refuse(r.why);
+            continue;
+        }
+        k.mismatch_ms = 0;
+        if (r.failed) {
+            if (!k.said_failed && say) say("native look: " + p + ": a read or call failed (trying again)");
+            k.said_failed = true;
+            continue;
+        }
+        if (r.waiting) {
+            if (now_ms - k.since_ms >= kWaitMs) refuse("its model was not there in " + std::to_string(kWaitMs / 1000) + " s");
+            continue;
+        }
+        if (r.Matches() && !k.dressed) {
+            k.dressed = true;
+            if (say) {
+                say("native look: " + p + " wears its player's look (" + w.donor_name + ", " + std::to_string(r.set + r.same) +
+                    " textures, " + std::to_string(k.state.pieces.size()) + " gear pieces)");
+            }
+        }
+    }
+    return calls;
+}
+
+}  // namespace CoopNativeLook
