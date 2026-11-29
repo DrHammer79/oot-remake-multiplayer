@@ -793,10 +793,11 @@ int NoteLine(const std::vector<ListLine>& lines);
 //   "Co-op" | the state ("In a session", "Not in a session", "Connecting...", "Turned away", "Could not start", ...),
 //   the details' page kept after the name ("Co-op  Page 1/2");
 // - a typing field's line (`field`): its name and what is typed so far, the only place that shows them (its box shown
-//   while nothing is typed yet).
-// Anything else (a plain title the page's title already says: "Mods", "Chat  Page 3/3", co-op's menu's
-// "Motion  < 2 of 5 >") is not shown: an empty line, its pane hidden. The ZL / ZR keys show while the list pages,
-// whatever this keeps (the module reads `paged` before this). Other lines kept are never picked (their act cleared).
+//   while nothing is typed yet);
+// - another list's pages (`paged`, its page line in `name_tail`): "Chat" | "Page 3/3".
+// Anything else (a plain title the page's title already says: "Mods", co-op's menu's "Motion  < 2 of 5 >") is not
+// shown: an empty line, its pane hidden. The ZL / ZR keys show while the list pages, whatever this keeps (the module
+// reads `paged` before this). Other lines kept are never picked (their act cleared).
 // (pause_menu.py's heading ornament, Pa_CoopDeco_00, sat between the heading and line 1: never shown since.)
 ListLine BottomHeading(const ListLine& head, bool field);
 // Row 370: a state's words as a value ("Started with the game", 21 letters): the row's value box is 682 units to the
