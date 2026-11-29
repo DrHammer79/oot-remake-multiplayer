@@ -50,15 +50,18 @@ inline constexpr std::uint64_t kPaneTurn = 0;
 // +0x18; the game's own panes keep 0 there). When the game's loaded pane holds exactly that word at kTurnMarkAt, the
 // layout's rotation is stored there (proven, per boot, by the game's own load): the word is put back to 0 and the
 // copies turn their arrows at kTurnMarkAt. Any other word (an old pack, another layout) leaves the v0.12.0 path: the
-// copies stay down and the overlay keeps drawing the turned arrows. OPT-IN ONLY (B #178 HOLD, review-rows-c130-13: the
-// mark proves where the word is kept, not that the map's draw reads it): the check runs only with
-// LICHII_COOP_MAP_TURN_AT=check; with no env the module is the exact v0.12.0 path (no mark read, no copy stepped).
+// copies stay down and the overlay keeps drawing the turned arrows. ON BY DEFAULT (row 311, DONE MEANS ON; was opt-in
+// under B #178): the check runs with LICHII_COOP_MAP_TURN_AT unset or =check. An unproven mark falls back to the
+// overlay's arrows, so the default can never show an unturned arrow. LICHII_COOP_MAP_TURN_AT=0 (or off) switches it off:
+// no mark read, no copy stepped (the exact v0.12.0 path).
 inline constexpr std::uint64_t kTurnMarkAt = 0x68;
-inline constexpr char kTurnCheckEnv[] = "check";   // LICHII_COOP_MAP_TURN_AT=check: the mark-proven path
+inline constexpr char kTurnCheckEnv[] = "check";   // LICHII_COOP_MAP_TURN_AT=check (or unset): the mark-proven path
+// True when LICHII_COOP_MAP_TURN_AT asks for the mark check: unset (the default, row 311) or "check".
+inline bool TurnChecks(const std::string& turn_env) { return turn_env.empty() || turn_env == kTurnCheckEnv; }
 inline constexpr std::uint32_t kTurnMarkBits = 0x3F9E0651;   // 1.2345678f: an exact word, no layout turn
-// The turn place MapIcons uses from LICHII_COOP_MAP_TURN_AT: "check" -> kTurnMarkAt only once the mark was seen
-// (`proven` true), else 0; another value -> that hex place (the trial, "0" = not turned); unset -> kPaneTurn (0: the
-// v0.12.0 path, no copies stepped).
+// The turn place MapIcons uses from LICHII_COOP_MAP_TURN_AT: unset or "check" -> kTurnMarkAt only once the mark was
+// seen (`proven` true), else 0 (the overlay's arrows); another value -> that hex place (the trial; "0" or "off" = not
+// turned, the v0.12.0 path, no copies stepped).
 std::uint64_t TurnPlace(const std::string& turn_env, std::optional<bool> proven);
 
 // map-icons-0121 (owner rc1: no icon of the other player at all): the copies are shown, moved and named without one

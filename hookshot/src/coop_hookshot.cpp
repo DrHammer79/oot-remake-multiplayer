@@ -712,7 +712,7 @@ void MapProbe(void* ctx) {
 
 void MapIcons(void* ctx) {
     static const bool on = Env("LICHII_COOP_MAP_NATIVE") != "0";
-    // (set, 0 included: 0 = not turned, the escape from the inferred kPaneTurn without a rebuild)
+    // (unset or check: the mark-proven path, row 311 on by default; 0 or off = not turned; another hex = a trial place)
     static const std::string turn_env = Env("LICHII_COOP_MAP_TURN_AT");
     static std::string said;
     static std::uint32_t check_tick = 0;
@@ -724,13 +724,13 @@ void MapIcons(void* ctx) {
         return;
     }
     const auto frame = CoopMapIcons::Taken();
-    // The turn place (CoopMapIcons::TurnPlace). Only with LICHII_COOP_MAP_TURN_AT=check (opt-in, B #178) is the pack's
-    // turn mark on copy 0 read on the game's own loaded pane (CheckTurn, every 30 frames while someone is on the map
-    // and it is not decided); mark seen: the copies turn their arrows at kTurnMarkAt. No env (the default), mark not
-    // seen, or TURN_AT=0: no place, the game's copies would show the others' arrows unturned, so they stay down and the
-    // overlay keeps drawing the turned arrows (the v0.12.0 path; G2a, no loss against 0.11.12).
+    // The turn place (CoopMapIcons::TurnPlace). By default (LICHII_COOP_MAP_TURN_AT unset or =check, row 311: DONE
+    // MEANS ON) the pack's turn mark on copy 0 is read on the game's own loaded pane (CheckTurn, every 30 frames while
+    // someone is on the map and it is not decided); mark seen: the copies turn their arrows at kTurnMarkAt. Mark not
+    // seen, or TURN_AT=0/off: no place, the game's copies would show the others' arrows unturned, so they stay down and
+    // the overlay keeps drawing the turned arrows (the v0.12.0 path; G2a, no loss against 0.11.12).
     std::optional<bool> proven = g_map_icons.TurnProven();
-    if (turn_env == CoopMapIcons::kTurnCheckEnv && !proven && !frame.marks.empty() && ++check_tick % 30 == 0) {
+    if (CoopMapIcons::TurnChecks(turn_env) && !proven && !frame.marks.empty() && ++check_tick % 30 == 0) {
         TagsGame game(ctx);
         proven = g_map_icons.CheckTurn(game);
         if (proven) {
