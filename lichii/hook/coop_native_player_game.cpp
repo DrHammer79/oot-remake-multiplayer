@@ -47,9 +47,9 @@ Glue& TheGlue() {
 bool Switch() {
     static const bool on = [] {
         const char* v = std::getenv("LICHII_COOP_NATIVE_PLAYER");
-        if (v == nullptr) return false;  // (row 11 P6 flips this to on)
+        if (v == nullptr) return false;  // row 11: off until on par with the puppet (colour, animations) and run once
         const std::string_view s(v);
-        return !(s.empty() || s == "0" || s == "off" || s == "OFF" || s == "Off");
+        return !(s == "0" || s == "off" || s == "OFF" || s == "Off");
     }();
     return on;
 }

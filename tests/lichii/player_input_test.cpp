@@ -96,9 +96,9 @@ TEST_CASE("player input: the local Link's reads run as the game's and are kept, 
         return std::uint64_t{0x1234};  // x0 is not the out block any more
     };
     const auto buttons = [&] {
-        m.Set(kOut + addr::kOutHold, std::uint16_t{0x0005});
-        m.Set(kOut + addr::kOutEdgeA, std::uint16_t{0x0002});
-        m.Set(kOut + addr::kOutEdgeB, std::uint8_t{0x80});
+        m.Set(kOut + addr::kOutHeld, std::uint16_t{0x0005});
+        m.Set(kOut + addr::kOutPressed, std::uint16_t{0x0002});
+        m.Set(kOut + addr::kOutReleased, std::uint8_t{0x80});
         return std::uint64_t{0x1234};
     };
     const std::uint64_t from_sticks = kBase + 0x279e244, from_buttons = kBase + addr::kButtonsOffReturn;
@@ -108,9 +108,9 @@ TEST_CASE("player input: the local Link's reads run as the game's and are kept, 
     CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kLocalNode, 0, buttons) == 0);
     auto frames = w.TakeLocal();
     REQUIRE(frames.size() == 1);
-    CHECK(frames[0].hold == 0x0005);
-    CHECK(frames[0].edge_a == 0x0002);
-    CHECK(frames[0].edge_b == 0x80);
+    CHECK(frames[0].held == 0x0005);
+    CHECK(frames[0].pressed == 0x0002);
+    CHECK(frames[0].released == 0x80);
     CHECK((frames[0].sticks == std::array<float, 4>{0.5f, -1.0f, 0.25f, 0.0f}));
     CHECK(w.TakeLocal().empty());
 
@@ -138,9 +138,9 @@ TEST_CASE("player input: another player's Link gets that player's frames in plac
     m.Node(kRemoteNode, kRemote);
     w.SetRemote(2, kRemote);
     Frame a;
-    a.hold = 0x0101;
-    a.edge_a = 0x0100;
-    a.edge_b = 0x01;
+    a.held = 0x0101;
+    a.pressed = 0x0100;
+    a.released = 0x01;
     a.sticks = {0.0f, 1.0f, 0.0f, 0.0f};
     w.Receive(2, {a});
 
@@ -157,18 +157,18 @@ TEST_CASE("player input: another player's Link gets that player's frames in plac
 
     m.Zero(kOut, 0x20);
     CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, never) == 1);
-    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHold) == 0x0101);
-    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutEdgeA) == 0x0100);
-    CHECK(m.Get<std::uint8_t>(kOut + addr::kOutEdgeB) == 0x01);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0x0101);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0x0100);
+    CHECK(m.Get<std::uint8_t>(kOut + addr::kOutReleased) == 0x01);
     CHECK(Call(w, m, CoopPlayerInput::kWrapSticks, kRemoteNode, 0, never) == 1);
     CHECK((m.Get<std::array<float, 4>>(kOut) == a.sticks));
 
-    // Nothing new arrived (their game is slower): held stays held, nothing is pressed again.
+    // Nothing new arrived (their game is slower): what is held stays held, nothing is pressed again.
     m.Zero(kOut, 0x20);
     CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, never) == 1);
-    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHold) == 0x0101);
-    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutEdgeA) == 0);
-    CHECK(m.Get<std::uint8_t>(kOut + addr::kOutEdgeB) == 0);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0x0101);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0);
+    CHECK(m.Get<std::uint8_t>(kOut + addr::kOutReleased) == 0);
     CHECK(w.QueueOf(2).repeated() == 1);
 
     // Nothing of it is sent on as our own input.
@@ -191,29 +191,29 @@ TEST_CASE("player input: a faster sender's frames are merged, and no press is lo
     Queue q;
     for (int i = 0; i < 10; ++i) {
         Frame f;
-        f.hold = static_cast<std::uint16_t>(i);
-        f.edge_b = i == 2 ? 0x04 : 0;  // one press, early
-        f.edge_a = i == 3 ? 0x10 : 0;
+        f.held = static_cast<std::uint16_t>(i);
+        f.released = i == 2 ? 0x04 : 0;  // one press, early
+        f.pressed = i == 3 ? 0x10 : 0;
         q.Push(f);
     }
     CHECK(q.Waiting() == Queue::kMaxWaiting);
     CHECK(q.merged() == 6);
     const Frame first = q.Next();
-    CHECK(first.hold == 6);       // the oldest kept frame's level
-    CHECK(first.edge_b == 0x04);  // with every edge that was merged into it
-    CHECK(first.edge_a == 0x10);
-    CHECK(q.Next().edge_b == 0);
-    CHECK(q.Current().hold == 7);
+    CHECK(first.held == 6);       // the oldest kept frame's level
+    CHECK(first.released == 0x04);  // with every edge that was merged into it
+    CHECK(first.pressed == 0x10);
+    CHECK(q.Next().released == 0);
+    CHECK(q.Current().held == 7);
 }
 
 TEST_CASE("player input: frames survive the wire, and runs of a level frame are one entry") {
     std::vector<Frame> frames;
     Frame run;
-    run.hold = 0x2001;
+    run.held = 0x2001;
     run.sticks = {0.25f, -0.75f, 1.0f, -1.0f};
     for (int i = 0; i < 40; ++i) frames.push_back(run);
     Frame press = run;
-    press.edge_b = 0x02;
+    press.released = 0x02;
     frames.push_back(press);
     frames.push_back(press);  // an edge frame is never folded into a run
     frames.push_back(run);

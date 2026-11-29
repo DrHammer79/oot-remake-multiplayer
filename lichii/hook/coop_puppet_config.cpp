@@ -26,6 +26,8 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
     if (auto actor = env("LICHII_COOP_PUPPET_ACTOR"); !actor.empty()) {
         settings.actor = std::move(actor);
     }
+    // Row 11: off unless asked for (=1). Only where the game has the input wraps (Hookshot) and only for a Link
+    // with the game's own look (Planner::NativeShows); every other copy is the usual puppet.
     settings.native_player = On(env("LICHII_COOP_NATIVE_PLAYER"));
     bool pack_plain = false;
     if (const auto tunics = env("LICHII_COOP_TUNICS"); tunics == "0" || tunics == "off") {
@@ -79,8 +81,8 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
                         : pack_plain     ? ", tunics off (the pack has none)"
                                          : ", tunics off (LICHII_COOP_TUNICS=0)") +
                        (settings.native_player && settings.actor.empty()
-                            ? ", NATIVE PLAYER TEST (LICHII_COOP_NATIVE_PLAYER): the game's own "
-                              "Player_<Age>, left alone"
+                            ? ", native player: a Link with the game's own look moves as the game's own Link "
+                              "where the game has the input wraps (LICHII_COOP_NATIVE_PLAYER, a test)"
                             : "") +
                        (settings.debug ? ", test puppet beside you" : ""));
     }
@@ -411,7 +413,7 @@ void Configure(bool perceived_safe) {
                             "as that character");
         }
     }
-    if (settings.actor.empty() && !settings.native_player) {
+    if (settings.actor.empty()) {  // (row 11: also with the real Player on: it is per player, the rest plain)
         settings.quiet_scenes = PackQuiet();
         if (!settings.quiet_scenes.empty()) {
             std::string names;
