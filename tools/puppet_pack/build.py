@@ -3160,11 +3160,12 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 IndexError, struct.error) as e:
             log(f"map icons: left out ({e}); the maps show no other players")
     # Co-op's chat window (coop_talk.py, row 340): the talk window's layout on a screen of the banner's class, for chat
-    # in the game's own talk window. Like co-op's - menu screen only with co-op's own Characters tab (with the
-    # Character Select mod his layout category and screens table win). Left out on any trouble: chat stays on the
-    # banner (the module finds no CoopTalk_00 screen).
+    # in the game's own talk window. Row 356: with the Character Select mod too (its layout category, screens table,
+    # Common and Mals win; the kit's start merges our row, layout name, layout and messages into his copies:
+    # merge_tables merge_rows / merge_members). It was made only with co-op's own Characters tab, so a kit with his
+    # mod had chat on the banner. Left out on any trouble: chat stays on the banner (the module finds no CoopTalk_00).
     talk_window = False
-    if pause_tab and charsel_native:
+    if pause_tab:
         try:
             pause_files += coop_talk.build(romfs, out_romfs, dicts, table,
                                            lambda root, r, data: write(os.path.join(root, r), data), recompress,

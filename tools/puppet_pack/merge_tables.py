@@ -88,6 +88,11 @@ MEMBERS_KEEP = "_coop-archives"   # a mod's own copies of archives the pack's me
 # (3: row 346, the pack's pause-strip edit made on a nearer mod's copy too (a seed over Character Select): a kit merged
 # before served his strip without co-op's tabs and its stamp still held, so it re-merges once from its kept copies)
 MEMBERS_HEAD = "coop-members 3"
+# Row 356: the game's layout category table (which archive holds each layout). The pack adds co-op's chat window
+# (coop_talk.py: CoopTalk_00 under Common); the Character Select mod ships his own copy (his four layouts under
+# Common) and wins it, so the game never loaded CoopTalk_00 and chat stayed on the banner. merge_members merges it like
+# an archive: every name a lower mod or the pack added to a category (told from the game's own) goes into the winner's.
+CATEGORY_FILE = "UI/LayoutArchiveCategory.Product.100.byml.zs"   # (coop_menu.CATEGORY)
 
 
 class MergeError(Exception):
@@ -631,6 +636,37 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     return (f"table {fname} {fnv64_bytes(data)} {fnv64_bytes(pack_raw)}" if pack_path else None), need
 
 
+def merge_category(win, game, theirs):
+    """Row 356: the layout category table (CATEGORY_FILE: {category: [layout name]}) the winner ships, with every name
+    another copy (theirs, the nearer mod first, the pack last) added to a category the game's own lacks, placed as
+    coop_talk.add_category places one (before the first greater name, case ignored). Returns (bytes, [added
+    "category/name"]); the winner's bytes as they are when nothing is added."""
+    w, g = byml.loads(win), byml.loads(game)
+    if not isinstance(w, dict) or not isinstance(g, dict):
+        raise MergeError("the layout category table is not a table of names")
+    added = []
+    for data in theirs:
+        t = byml.loads(data)
+        if not isinstance(t, dict):
+            raise MergeError("the layout category table is not a table of names")
+        for cat, names in t.items():
+            if not isinstance(names, list):
+                continue
+            had = set(g.get(cat) or [])
+            mine = w.setdefault(cat, [])
+            if not isinstance(mine, list):
+                raise MergeError(f"the winner's {cat} is not a list of names")
+            for n in names:
+                if n in had or n in mine:
+                    continue
+                at = next((i for i, m in enumerate(mine) if str(m).lower() > str(n).lower()), len(mine))
+                mine.insert(at, n)
+                added.append(f"{cat}/{n}")
+    if not added:
+        return win, []
+    return byml.dumps(w, big=win[:2] == b"BY"), added
+
+
 def _members(data):
     """{name: [bytes, ...]} of a SARC (a name more than once kept in order), and its entries in order."""
     entries = sarc.read_entries(data)
@@ -654,10 +690,16 @@ def merge_members(root, romfs, say=print):
     Returns (archives not merged, {size path: the size the merged file needs})."""
     order = load_order(root)
     pack_path = next((p for n, p in order if fold(n) == PACK), None)
+    # (the pack's menu lists also hold RSDB/UIScreen, which merge_rows merges by row: archives and the layout
+    # category table only here)
     files = [rel for rel in menu_files(pack_path)
-             if os.path.isfile(os.path.join(pack_path, "romfs", *rel.split("/")))] if pack_path else []
+             if (rel.endswith(ARCHIVE_TAILS) or rel == CATEGORY_FILE)
+             and os.path.isfile(os.path.join(pack_path, "romfs", *rel.split("/")))] if pack_path else []
     # The archives two other mods share too (SHARED_NOTE: a seed's and the Character Select mod's messages).
     files += sorted({rel for _, p in order for rel in archives_of(p)} - set(files))
+    if CATEGORY_FILE not in files and any(os.path.isfile(os.path.join(p, "romfs", *CATEGORY_FILE.split("/")))
+                                          for _, p in order):
+        files.append(CATEGORY_FILE)
     codec = Codec(romfs)
     failed, fit = 0, {}
     touched = set()
@@ -1027,6 +1069,27 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     with open(game, "rb") as f:
         game_raw = f.read()
     win_data, game_data = codec.unpack(orig_raw), codec.unpack(game_raw)
+    if rel == CATEGORY_FILE:   # (row 356: a byml table of names, not an archive)
+        datas, lengths = [], []
+        for mod_path, file in list(reversed([(p, t) for (_, p), t in zip(others, more)])) + (
+                [(pack_path, pack_file)] if pack_file else []):
+            with open(file, "rb") as f:
+                d = codec.unpack(f.read())
+            datas.append(d)
+            lengths.append((mod_path, len(d)))
+        new_data, added = merge_category(win_data, game_data, datas)
+        data = codec.pack(new_data, orig_raw) if added else orig_raw
+        key = rel[:-3]
+        need = size_needed(root, codec, key, len(new_data), lengths + [(win_path, len(win_data))])
+        stamp = f"{MEMBERS_HEAD}\nout {os.path.relpath(path, root).replace(os.sep, '/')} {len(data)} {fnv64_bytes(data)}\n{ins}"
+        if need:
+            stamp += f"fit {key} {need}\n"
+        stamp += prev_line(root, path, ours)
+        write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
+        write_atomic(path, data)
+        say(f"Menus: the game reads {win_name}'s {rel}; merged in {whose} layouts ({len(added)}: "
+            f"{', '.join(added) or 'none'}). Its own copy is kept in {win_name}/{MEMBERS_KEEP}.")
+        return need
     theirs, entries = _members(win_data)
     games, _ = _members(game_data)
     # The other mods, the one nearer the winner first (SHARED_NOTE), then the pack (under the mods the list names):
