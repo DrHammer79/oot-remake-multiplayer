@@ -36,6 +36,7 @@
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
 #include "hos_coop_attention_pick.h"
+#include "hos_coop_navi_glow.h"
 #include "coop_boss_orders.h"
 #include "coop_shooter_probe.h"
 #include "coop_svc.h"
@@ -1240,6 +1241,33 @@ TEST_CASE("hookshot: the game's attention pick (patch 0051, row 337 root fix) is
     CHECK(branch.find("x[0] = *entry;") != std::string::npos);
     CHECK(branch.find("Write(") == std::string::npos);  // no guest memory written
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_ATTENTION_PICK)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: Navi's halo (patch 0054, row 316) is one row after 0052's, tinting only Navi users at phase 0") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0054-coop-navi-glow.patch");
+    CHECK(NewFile(patch, "host/hos_coop_navi_glow.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_navi_glow.h"));
+    // The row, with the function's first words (read from the game's main at main+0x105f60: pacibsp; sub sp, sp,
+    // #0x50; stp x29, x30, [sp, #0x10]; stp x24, x23, [sp, #0x20]; stp x22, x21, [sp, #0x30]; stp x20, x19,
+    // [sp, #0x40]), right after 0052's row.
+    CHECK(patch.find("+    (35, 0x105f60, (0xd503237f, 0xd10143ff, 0xa9017bfd, 0xa9025ff8, 0xa90357f6, 0xa9044ff4)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (34, 0xc5aa20,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_NAVI_GLOW == 35);  // the next id after 0052's 34; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_NAVI_GLOW) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = module.find("return 0;", from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Phase 0 only, through the one table (coop_navi_glow.h Apply: only a listed Navi user, never a game colour);
+    // the game's function always runs.
+    CHECK(branch.find("if (phase == 0) {") != std::string::npos);
+    CHECK(branch.find("CoopNaviGlow::Apply(") != std::string::npos);
+    CHECK(branch.find("return 1") == std::string::npos);
+    // The table is filled every frame, on unless LICHII_COOP_NAVI_GLOW=0, and empty without the wrap.
+    CHECK(module.find("NaviGlowFrame();") != std::string::npos);
+    CHECK(module.find("!WrapIn(HOS_COOP_WRAP_NAVI_GLOW)") != std::string::npos);
+    CHECK(module.find("Env(\"LICHII_COOP_NAVI_GLOW\") == \"0\"") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three rows at the table's end, the probe reads only, rows 222/286's table answers a copy's own call") {
