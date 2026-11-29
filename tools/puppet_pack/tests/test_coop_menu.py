@@ -12,16 +12,27 @@ from puppet_pack import byml, charsel_ui, coop_menu as cm, pause_menu as pm, sar
 from test_ui_pack import make_layout, make_msbt  # noqa: E402
 from test_pause_menu import _Plain, _Table, pages, system  # noqa: E402
 
-# Shaped as Key Items' layout (ImportantMenu_01): the vignette window and the guide group with the ring of items, the
-# detail box, the demo message.
-KEY_ITEMS = [("RootPane", -1), ("N_All_00", 0), ("N_IsOpen_00", 1), ("W_Window_00", 2), ("N_GuideIn_00", 2),
-             ("N_IsGuide_00", 4), ("Pa_Parts_00", 5)] + [("N_Info_%02d" % i, 5) for i in range(9)] + \
-            [("N_DetailIn_00", 2), ("T_Name_00", 16), ("N_DemoMessage", 0), ("T_Message_00", 18)]
-KEY_ITEMS_PARTS = {"Pa_Parts_00": ("PaImportantInfo_00", [])}
+# Shaped as Key Items' layout (ImportantMenu_01): the not-open group (its backdrop and message), the vignette window
+# and the guide group with the ring of items, the detail box, the demo message.
+KEY_ITEMS = [("RootPane", -1), ("N_All_00", 0), ("N_IsOpen_01", 1), ("P_NotOpen_00", 2), ("Pa_Message_00", 2),
+             ("N_IsOpen_00", 1), ("W_Window_00", 5), ("N_GuideIn_00", 5),
+             ("N_IsGuide_00", 7), ("Pa_Parts_00", 8)] + [("N_Info_%02d" % i, 8) for i in range(9)] + \
+            [("N_DetailIn_00", 5), ("T_Name_00", 19), ("N_DemoMessage", 0), ("T_Message_00", 21)]
+KEY_ITEMS_PARTS = {"Pa_Parts_00": ("PaImportantInfo_00", []), "Pa_Message_00": ("PaMenuMessage_00", [])}
+
+
+def set_shown(d, name, on):
+    out = bytearray(d)
+    panes, _ = ui_pack.read_layout(d)
+    rec = next(p for p in panes if p.name == name).record
+    word = struct.unpack_from("<I", out, rec + 0x38)[0]
+    struct.pack_into("<I", out, rec + 0x38, (word | 1) if on else (word & ~1))
+    return bytes(out)
 
 
 def key_items():
-    return make_layout(KEY_ITEMS, KEY_ITEMS_PARTS)
+    # (the game stores the not-open group hidden: its IsOpen animation shows it on a page not open yet)
+    return set_shown(make_layout(KEY_ITEMS, KEY_ITEMS_PARTS), "N_IsOpen_01", False)
 
 
 def shown(d, name):
@@ -50,6 +61,15 @@ class LayoutTest(unittest.TestCase):
             self.assertFalse(shown(d, n), n)
         for n in ("W_Window_00", "N_IsGuide_00", "N_All_00"):
             self.assertTrue(shown(d, n), n)
+        # row 339: the - menu pages' own backdrop shown under the vignette, its "not open" message not
+        self.assertFalse(shown(key_items(), cm.BACKDROP))
+        for n in (cm.BACKDROP, cm.BACKDROP_PICTURE):
+            self.assertTrue(shown(d, n), n)
+        for n in cm.BACKDROP_HIDE:
+            self.assertFalse(shown(d, n), n)
+        names = [p.name for p in ui_pack.read_layout(d)[0]]
+        self.assertLess(names.index(cm.BACKDROP_PICTURE), names.index("W_Window_00"))   # (drawn first: under it)
+        self.assertLess(names.index(cm.BACKDROP_PICTURE), names.index(pm.MINUS_PAGE))
         self.assertEqual(parent_of(d, pm.MINUS_PAGE), cm.PAGE_PARENT)
         self.assertFalse(shown(d, pm.MINUS_PAGE))   # (the module shows it with its words)
         x, y = ui_pack.frame_offset(d, pm.MINUS_PAGE, "RootPane")
@@ -61,6 +81,10 @@ class LayoutTest(unittest.TestCase):
     def test_layout_refused(self):
         with self.assertRaises(cm.CoopMenuError):
             cm.make_layout(make_layout([("RootPane", -1), ("N_All_00", 0)], {}), (0, 0), (1, 1))
+        # (no not-open backdrop: refused, as any other missing pane of Key Items')
+        no_bg = [(n, p if p < 3 else p - 1) for n, p in KEY_ITEMS if n != "P_NotOpen_00"]
+        with self.assertRaises(cm.CoopMenuError):
+            cm.make_layout(make_layout(no_bg, KEY_ITEMS_PARTS), (0, 0), (1, 1))
         with self.assertRaises(cm.CoopMenuError):   # (ours already there)
             cm.make_layout(cm.make_layout(key_items(), (0, 0), (1, 1)), (0, 0), (1, 1))
 
@@ -211,6 +235,9 @@ class GameFilesTest(unittest.TestCase):
         names = [p.name for p in ui_pack.read_layout(lay)[0]]
         self.assertIn(pm.MINUS_PAGE, names)
         self.assertEqual(cm.layout_name(lay), cm.SCREEN)
+        for n in (cm.BACKDROP, cm.BACKDROP_PICTURE):   # (row 339: the game's own not-open backdrop shown)
+            self.assertTrue(shown(lay, n), n)
+        self.assertIn(b"MenuOpenBg_00", lay)
         self.assertGreaterEqual(len([r for r in growth if r[0].startswith("Mals/")]), 1)
 
 
