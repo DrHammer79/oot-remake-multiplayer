@@ -792,7 +792,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off u
     CHECK_FALSE(v.rows[12].on);   // (Race mode: off unless chosen)
     CHECK(v.rows[13].on);         // (Shared floor switches: on unless turned off)
     CHECK_FALSE(v.rows[14].on);   // (World runs in menus: off unless turned on, row 299)
-    CHECK_FALSE(v.rows[15].on);   // (PvP too)
+    CHECK(v.rows[15].on);         // (PvP: on unless turned off, row 309)
     CHECK_FALSE(v.rows[16].on);   // (Wait for the party too)
     CHECK(v.rows[17].fixed);      // (Down but not out: the session's, so not in one it waits, dimmed)
     CHECK(v.rows[19].kind == RowKind::kToggle);
