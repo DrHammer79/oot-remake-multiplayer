@@ -158,6 +158,13 @@ struct GearPiece {
 std::size_t HideGear(const Game& game, std::uint64_t actor, std::vector<GearPiece>& ours);
 // Shows again only the pieces in `ours` the actor still wears (the same id) and empties `ours`; the count shown.
 std::size_t ShowOurGear(const Game& game, std::uint64_t actor, std::vector<GearPiece>& ours);
+// Row 11 looks (coop_native_look.h): the pieces the actor wears in kGearHandles, each with its handle (0..20), in
+// handle order; the same pieces SetGearShown changes.
+struct WornPiece {
+    std::uint32_t handle = 0;
+    GearPiece piece;
+};
+std::vector<WornPiece> Worn(const Game& game, std::uint64_t actor);
 
 // Puts `custom`'s colours on the actor's model. put_back: an option at 0 sets the file's own values again (after
 // another hand changed them: the mod's own per-frame code with the viewer's options). `iris_shift` as EyeColour.
