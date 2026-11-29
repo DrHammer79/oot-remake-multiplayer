@@ -3726,8 +3726,8 @@ void DressCharacters(void* ctx) {
     // is a model of the menu's own, so the eyes chosen showed on your Link in the field but not in the picture,
     // lane-0119 13:03. Your Link there: an actor of the field player's own actor name, while you are Link; never the
     // picker's other characters (review). Each its own cell: 0 your Link's, 1..4 the menu's slots)
-    static std::array<std::uint64_t, 6> cells{};   // (5: the gear parameters' dresser, below)
-    static std::array<bool, 6> cells_asked{};
+    static std::array<std::uint64_t, 7> cells{};   // (5: the gear parameters' dresser, 6: our Navi's body, below)
+    static std::array<bool, 7> cells_asked{};
     const auto cell = [&](std::size_t i) {
         if (cells[i] == 0 && !cells_asked[i]) {
             cells_asked[i] = true;
@@ -3797,6 +3797,25 @@ void DressCharacters(void* ctx) {
         }
     }
     DressGearParams(g, views, shown, [&] { return cell(5); });
+    // Row 358: our own Navi's body colour on her body materials (CoopCharColours::NaviBody; Default: nothing done).
+    // Her actor found again at most every 500 ms while it is not there (a load makes a new one), as NaviGlowFrame.
+    {
+        const std::optional<std::uint32_t> body = shown[CoopLook::Part::navi_body];
+        CoopCharColours::NaviBody& navi_body = CoopCharColours::TheNaviBody();
+        if (body || navi_body.Active()) {
+            static std::uint64_t navi = 0, navi_search_ms = 0;
+            static bool navi_searched = false;
+            BridgeGuest guest;
+            if (navi != 0 && !CoopFairy::ActorNamed(guest, navi, "Npc_Navi")) navi = 0;
+            const std::uint64_t now_ms = SteadyMs();
+            if (navi == 0 && (!navi_searched || now_ms - std::min(now_ms, navi_search_ms) >= 500)) {
+                navi_searched = true;
+                navi_search_ms = now_ms;
+                navi = CoopFairy::FindActor(guest, g.main_base, "Npc_Navi");
+            }
+            if (navi != 0) navi_body.Frame(g, navi, cell(6), body ? std::optional<std::uint32_t>(*body & 0xFFFFFFu) : std::nullopt);
+        }
+    }
     if (targets.empty()) return;
     CoopCharColours::TheWardrobe().Frame(g, targets, SteadyMs(),
                                          [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
