@@ -1795,6 +1795,32 @@ class MergeMembersTest(unittest.TestCase):
         mt.undo(self.mods, say=self.lines.append)
         self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", *MALS.split("/"))), seed)
 
+    def test_a_seed_that_wins_common_keeps_co_ops_tabs_on_the_character_mods_strip(self):
+        # Row 346 (owner 11-29, 0.12.0): a Mods-tab seed wins UI/Layout2Archive/Common with the Character Select mod
+        # under it; both that mod and the pack change MenuOverlay_00.buil. The mod's strip alone was served (its
+        # Characters tab, none of co-op's tabs), even after the kit's start.
+        from unittest import mock
+        common = mt.pause_menu.COMMON_ARCHIVE
+        game = {"PlusMenu_00.buil": b"game pages", "MenuOverlay_00.buil": b"game strip", "Y.buil": b"game Y"}
+        self.put(os.path.join(self.romfs, *common.split("/")), self.archive(game))
+        self.put(os.path.join(self.pack, "romfs", *common.split("/")), self.archive(
+            dict(game, **{"MenuOverlay_00.buil": b"pack strip", "Y.buil": b"pack Y"})))
+        self.put(os.path.join(self.mod, "romfs", *common.split("/")), self.archive(
+            dict(game, **{"MenuOverlay_00.buil": b"his strip", "Y.buil": b"his Y"})))
+        self.put(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")), self.archive(
+            dict(game, **{"Seed.buil": b"seed only"})))
+        with mock.patch.object(mt.pause_menu, "shown_page", lambda pages: ((pages, 1.0), (2.0, 3.0))), \
+                mock.patch.object(mt.pause_menu, "add_tab", lambda d: d + b"+tabs"), \
+                mock.patch.object(mt.pause_menu, "add_minus_page", lambda d, place, size: d + b"+page"):
+            self.merge()
+        raw = read(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")))
+        got = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+        self.assertEqual(got["MenuOverlay_00.buil"], b"his strip+tabs+page")   # his strip, then co-op's tabs
+        self.assertEqual(got["Y.buil"], b"his Y")                              # no co-op edit of it: the nearer mod's
+        self.assertEqual(got["Seed.buil"], b"seed only")
+        line = next(l for l in self.lines if common in l and self.HAND in l)
+        self.assertIn("Both changed MenuOverlay_00.buil: co-op's part made on", line)
+
     def test_two_mods_without_the_pack_are_merged_too(self):
         self.put_seed()
         shutil.rmtree(self.pack)

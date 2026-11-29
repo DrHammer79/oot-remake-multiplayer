@@ -1057,6 +1057,22 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
                         take[name] = [made]
                     labels_kept.extend(f"{name} {label}" for label in clash)
                     continue
+            if mod_path == pack_path and (name in take or name in both):
+                # Row 346: a mod between the winner and the pack changed it too (a Mods-tab seed wins Common, the
+                # Character Select mod under it changed MenuOverlay_00): the pack's change is made again on the copy
+                # served (that mod's, or the winner's), as when that mod wins. Before, the nearer mod's copy alone
+                # was kept: Character Select's - menu strip without co-op's tabs, even after the kit's start.
+                made = None
+                try:
+                    made = pack_edit(rel, name, {**games, **theirs, **take})
+                except (ui_pack.UiPackError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
+                    say(f"Menus: co-op's {name} could not be made on {win_name}'s ({e}).")
+                if made is not None:
+                    take[name] = made
+                    ontop.append(name)
+                    if name in both:
+                        both.remove(name)
+                continue
             if name in take:
                 continue   # (a mod before gave it)
             if theirs.get(name, games.get(name)) == games.get(name):
