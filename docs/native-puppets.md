@@ -253,7 +253,12 @@ the carry AS root (Eaten's clips naming Ruto's clip) and the AnimationParam reta
 Link (all 15 of the game's IsRetarget resources are the same kind of body). LiftableRef, the Lift attention sender
 and a body are as on the game's 142 liftable actors. So the carried pose is now `--puppet-carry` (off by default) and
 the kit's pack is back to `--puppet-body=auto --puppet-liftable=auto`: liftable, a carried copy plays Link's own
-Eaten. The owner's rc play is the check (`took actor` for `CoopPuppet_Child*`, no `dropped (state 4)`). As ab35d44d3
+Eaten. The owner's rc play is the check (`took actor` for `CoopPuppet_Child*`, no `dropped (state 4)`).
+Safety net (lift-create-0121-2): beside every lifting young copy the pack has a no-lift twin `<copy>_NoLift` (before
+`_Pvp`: `CoopPuppet_Child_NoLift_Pvp`; manifest `no_lift_of`), built with no LiftableRef, no Lift prompt and no body
+of its own (a `_Pvp` twin keeps its PvP body). Should the game still drop a lifting copy's create 3 times in a row
+before that actor was ever taken (coop_puppet.cpp `Director::LiftDropped`), that player is shown on the twin for the
+session, log `young puppet: lift pieces dropped 3x -> no-lift twin`: the Link shows, only lifting him is off. As ab35d44d3
 had it: **Row 317 (0.12.1): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:
 a game file without Ruto's pieces makes the pack without lifting, a note, never a failed pack), and the hook's

@@ -547,6 +547,16 @@ public:
     // and the `_Pvp` copies of --puppet-pvp): a player's copy made from one of them is moved by
     // CoopPuppetBody::Drive. None (the default): every copy is placed as before.
     void SetBodyActors(std::vector<std::string> actors) { body_actors_ = std::move(actors); }
+    // Row 317 safety net (lift-create-0121-2): the pack's no-lift twins (PlannerSettings::no_lift_actors,
+    // PackNoLiftActors). A young lifting copy whose create the game drops (state 4) kLiftDropsFallback times,
+    // before that actor was ever taken, gets its twin from then on (FailedLifts). None: never switched.
+    void SetNoLiftActors(std::vector<std::string> actors) { no_lift_actors_ = std::move(actors); }
+    // Lifting actors that do not work here (their twin is used instead); any thread.
+    std::vector<std::string> FailedLifts() const {
+        std::lock_guard lock(tunic_mutex_);
+        return {lift_failed_.begin(), lift_failed_.end()};
+    }
+    static constexpr int kLiftDropsFallback = 3;
     static_assert(coop::protocol::kMaxPlayers < 32, "LiveMask has one bit per player number");
     std::uint64_t Frames() const { return frames_; }
     void Note(const std::string& text) const { Say(text); }  // any thread
@@ -841,6 +851,11 @@ private:
     std::map<std::string, int> tunic_timeouts_;    // by actor name
     bool tunic_proven_ = false;  // a tunic puppet spawned with its model: the pack has them
     void TunicFails(const std::string& actor, const std::string& why);
+    std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
+    std::set<std::string> lift_failed_;            // guarded by tunic_mutex_
+    std::map<std::string, int> lift_drops_;        // by actor name: state-4 drops before it was ever taken
+    std::set<std::string> lift_taken_;             // actors taken once: their drops are a load's, never the pack's
+    void LiftDropped(const std::string& actor, const std::string& who);
 
     mutable std::mutex input_mutex_;
     Input next_input_;  // guarded
@@ -982,6 +997,8 @@ struct PlannerSettings {
     bool perceived = false;
     // The pack's actors with a body (CoopPuppetBody::PackBodyActors): native puppets phase 1.
     std::vector<std::string> body_actors;
+    // The pack's no-lift twins (PackNoLiftActors, sorted): Director::SetNoLiftActors.
+    std::vector<std::string> no_lift_actors;
 };
 
 // Character Select (github.com/snaildev99/OoT-Character-Select): a player there
@@ -1036,6 +1053,13 @@ bool SeenPuppetActor(std::string_view actor, bool perceived);
 // A puppet's quiet copy: CoopPuppet_Child -> CoopPuppet_ChildQuiet,
 // CoopPuppet_Adult_Red -> CoopPuppet_AdultQuiet_Red; any other name as it is.
 std::string QuietActor(std::string_view actor);
+// A lifting young copy's no-lift twin (build.py nolift_name, liftable=None): "_NoLift" before a trailing "_Pvp",
+// else at the end: CoopPuppet_Child_Red -> CoopPuppet_Child_Red_NoLift, CoopPuppet_Child_Pvp ->
+// CoopPuppet_Child_NoLift_Pvp. A twin's name as it is.
+std::string NoLiftActor(std::string_view actor);
+bool IsNoLiftActor(std::string_view actor);
+// The no-lift twins a manifest names (build.py "actors" entries), sorted.
+std::vector<std::string> PackNoLiftActors(std::string_view manifest);
 
 // A copy of an item: "Weapon_Shield_Hylian", 2 -> "..._Look2".
 std::string LookItemName(std::string_view item, std::size_t copy);
@@ -1082,11 +1106,14 @@ public:
     // Tunic actors that do not work here (Director::FailedTunics): the plain
     // puppet for them.
     void SetFailedTunics(std::vector<std::string> names) { failed_tunics_ = std::move(names); }
+    // Lifting actors whose creates the game drops (Director::FailedLifts): their no-lift twin (NoLiftActor).
+    void SetFailedLifts(std::vector<std::string> names) { failed_lifts_ = std::move(names); }
     const PlannerSettings& settings() const { return settings_; }
 
 private:
     PlannerSettings settings_;
     std::vector<std::string> failed_tunics_;
+    std::vector<std::string> failed_lifts_;
     std::string scene_;
     std::uint64_t scene_since_ms_ = 0;
     std::optional<Vec3> debug_spot_;

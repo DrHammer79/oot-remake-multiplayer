@@ -17,6 +17,7 @@
 #include "coop_lift_player.h"
 #include "coop_puppet.h"
 #include "coop_puppet_own.h"
+#include "coop_pvp_native.h"
 #include "coop_sites.h"
 #include "coop_svc.h"
 
@@ -522,6 +523,119 @@ TEST_CASE("puppet: refusals do not cost the plain puppet or a tunic one that is 
         CHECK(d.FailedTunics().empty());
         CHECK(d.Slots()[0].actor_name == "CoopPuppet_Child_Blue");
     }
+}
+
+namespace {
+// The create just asked for (its handle) is dropped by the game (state 4) at `t`; the next create comes 5 s later.
+void DropCreate(Director& d, Game& g, const std::vector<Call>& calls, std::uint64_t t) {
+    std::uint64_t handle = 0;
+    for (const auto& c : calls) {
+        if (c.function == kBase + addr::kCreate) handle = c.x[3];
+    }
+    REQUIRE(handle != 0);
+    g.Request(handle);
+    g.guest.Set(kRequest, std::uint32_t{addr::kRequestDrop});
+    const auto dropped = Frame(d, g, t);
+    REQUIRE(dropped.size() == 1);
+    CHECK(dropped[0].function == kBase + addr::kDropCreate);
+}
+}  // namespace
+
+TEST_CASE("puppet: a young lifting copy the game drops 3x switches to its no-lift twin (lift-create-0121-2)") {
+    Game g;
+    Director d;
+    d.SetNoLiftActors({"CoopPuppet_Child_Red_NoLift"});
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}));
+    std::uint64_t t = 0;
+    for (int drop = 1; drop <= Director::kLiftDropsFallback; ++drop) {
+        CHECK(d.FailedLifts().empty());
+        DropCreate(d, g, Frame(d, g, t), t + 100);
+        t += 5200;
+    }
+    CHECK(d.FailedLifts() == std::vector<std::string>{"CoopPuppet_Child_Red"});
+    // The planner then asks for the twin (the next create is CoopPuppet_Child_Red_NoLift).
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopPuppet::NoLiftActor("CoopPuppet_Child_Red"))}));
+    const auto calls = Frame(d, g, t);
+    REQUIRE(!calls.empty());
+    CHECK(d.Slots()[0].actor_name == "CoopPuppet_Child_Red_NoLift");
+    // The twin's own drops never count (nothing to fall back to: it keeps asking).
+    DropCreate(d, g, calls, t + 100);
+    CHECK(d.FailedLifts() == std::vector<std::string>{"CoopPuppet_Child_Red"});
+}
+
+TEST_CASE("puppet: no switch without a twin in the pack, or for an actor that was made once") {
+    {
+        Game g;
+        Director d;  // a pack without twins (lifting off, or an older pack)
+        d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child_Red")}));
+        std::uint64_t t = 0;
+        for (int drop = 0; drop < 2 * Director::kLiftDropsFallback; ++drop, t += 5200) {
+            DropCreate(d, g, Frame(d, g, t), t + 100);
+        }
+        CHECK(d.FailedLifts().empty());
+    }
+    {
+        Game g;
+        Director d;
+        d.SetNoLiftActors({"CoopPuppet_Child_NoLift"});
+        d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
+        auto calls = Frame(d, g, 0);
+        REQUIRE(calls.size() == 2);
+        g.Spawn(calls[1].x[3]);
+        Frame(d, g, 10);
+        Frame(d, g, 15);
+        REQUIRE(d.Slots()[0].phase == Phase::live);  // taken: the pack's lifting copy works
+        g.guest.Set(kActor, kVtable + 0x100);         // gone (a load) ...
+        calls = Frame(d, g, 20);
+        std::uint64_t t = 20;
+        for (int drop = 0; drop < 2 * Director::kLiftDropsFallback; ++drop) {  // ... and dropped while it loads
+            DropCreate(d, g, calls, t + 100);
+            t += 5200;
+            calls = Frame(d, g, t);
+        }
+        CHECK(d.FailedLifts().empty());
+    }
+}
+
+TEST_CASE("puppet: the no-lift twin's name, and the pack's twins") {
+    CHECK(CoopPuppet::NoLiftActor("CoopPuppet_Child") == "CoopPuppet_Child_NoLift");
+    CHECK(CoopPuppet::NoLiftActor("CoopPuppet_ChildQuiet_Red") == "CoopPuppet_ChildQuiet_Red_NoLift");
+    CHECK(CoopPuppet::NoLiftActor("CoopPuppet_Child_C007") == "CoopPuppet_Child_C007_NoLift");
+    CHECK(CoopPuppet::NoLiftActor("CoopPuppet_Child_Pvp") == "CoopPuppet_Child_NoLift_Pvp");  // build.py's order
+    CHECK(CoopPuppet::NoLiftActor("CoopPuppet_Child_NoLift") == "CoopPuppet_Child_NoLift");
+    CHECK(CoopPvpNative::PvpActor(CoopPuppet::NoLiftActor("CoopPuppet_Child_Red")) ==
+          CoopPuppet::NoLiftActor(CoopPvpNative::PvpActor("CoopPuppet_Child_Red")));
+    CHECK(CoopPvpNative::IsPvpActor(CoopPuppet::NoLiftActor("CoopPuppet_Child_Pvp")));
+    CHECK(CoopPuppet::IsNoLiftActor("CoopPuppet_Child_NoLift_Pvp"));
+    CHECK_FALSE(CoopPuppet::IsNoLiftActor("CoopPuppet_Child_Red"));
+    CHECK_FALSE(CoopPuppet::IsNoLiftActor("_NoLift"));
+    // A character's twin is the same character (its look), never a character of its own in the pack's list.
+    CHECK(CoopPuppet::IsCharacterActor("CoopPuppet_Child_C007_NoLift"));
+    CHECK(CoopPuppet::IsCharacterActor("CoopPuppet_Child_C007_NoLift_Pvp"));
+    const std::string manifest =
+        R"({"actors": [{"actor": "CoopPuppet_Child_Red", "liftable": {}}, {"actor": "CoopPuppet_Child_Red_NoLift",)"
+        R"( "no_lift_of": "CoopPuppet_Child_Red"}, {"actor": "CoopPuppet_Child_C007"},)"
+        R"( {"actor": "CoopPuppet_Child_C007_NoLift", "no_lift_of": "CoopPuppet_Child_C007"}, {"actor": "CoopPuppet_Adult"}]})";
+    CHECK(CoopPuppet::PackNoLiftActors(manifest) ==
+          std::vector<std::string>{"CoopPuppet_Child_C007_NoLift", "CoopPuppet_Child_Red_NoLift"});
+    CHECK(CoopPuppet::PackCharacterActors(manifest) == std::vector<std::string>{"CoopPuppet_Child_C007"});
+    CHECK(CoopPuppet::PackNoLiftActors(R"({"actors": [{"actor": "CoopPuppet_Child"}]})").empty());
+}
+
+TEST_CASE("puppet: the planner shows a player whose lifting copy failed on its no-lift twin") {
+    CoopPuppet::Planner p;
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].color = 0xFF3030u;
+    auto in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, 1000);
+    REQUIRE(in.targets.size() == 1);
+    const std::string lifting = in.targets[0].actor;
+    CHECK(lifting == "CoopPuppet_Child_Red");
+    p.SetFailedLifts({lifting});
+    in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{0, 0, 0}, false, remotes, 1100);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].actor == "CoopPuppet_Child_Red_NoLift");
 }
 
 TEST_CASE("puppet: an engine-deleted actor is noticed and created again") {
