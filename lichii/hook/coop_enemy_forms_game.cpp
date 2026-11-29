@@ -29,6 +29,7 @@
 #include "coop_char_colours.h"
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
+#include "coop_enemy_forms_unlock.h"
 #include "coop_fairy.h"
 #include "coop_life_gauge.h"
 #include "coop_objects.h"
@@ -667,6 +668,10 @@ std::string_view ChosenKind() noexcept {
     return ef::kKinds[std::min(TheShared().chosen.load(std::memory_order_acquire), ef::kKinds.size() - 1)].actor;
 }
 
+bool SwitchOn() noexcept {
+    return SwitchOnNow();
+}
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
     if (!SwitchOnNow() || stick == nullptr) {
         return buttons;
@@ -747,6 +752,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     const ef::Kind& kind = ef::kKinds[kind_at];
     in.start.form_in_pack = ef::FormActorFor(kind.enemy, *f.pack).has_value();
     in.start.adult_ok = kind.age == ef::Age::any;
+    in.start.killed = CoopEnemyFormsUnlock::Unlocked(kind.enemy);  // (forms-gate-342: killed on this save)
     in.start.event = event;
     in.start.menu = menu;
     in.start.on_ground = true;  // (not read yet: a form made in the air falls, as any actor)
@@ -768,6 +774,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.form_on = f.session.On();
         a.switch_on = true;
         a.form_in_pack = in.start.form_in_pack;
+        a.killed = in.start.killed;
         a.in_play = main_base != 0;
         a.event = event;
         a.menu = menu;

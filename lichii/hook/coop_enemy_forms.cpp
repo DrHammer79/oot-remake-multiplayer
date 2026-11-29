@@ -56,7 +56,7 @@ bool DownArmed(const ArmWorld& w) {
     if (w.form_on) {
         return true;
     }
-    if (!w.switch_on || !w.form_in_pack || !w.in_play || w.event || w.menu) {
+    if (!w.switch_on || !w.form_in_pack || !w.killed || !w.in_play || w.event || w.menu) {
         return false;
     }
     if (w.link_known) {
@@ -298,6 +298,9 @@ NoStart CanStart(const StartWorld& w) {
     if (!w.form_in_pack) {
         return NoStart::not_in_pack;
     }
+    if (!w.killed) {
+        return NoStart::not_killed;
+    }
     if (!w.link_life || *w.link_life <= 0) {
         return NoStart::dead;
     }
@@ -321,6 +324,7 @@ std::string_view NoStartName(NoStart n) {
     case NoStart::none: return "none";
     case NoStart::switch_off: return "forms are off";
     case NoStart::not_in_pack: return "the puppet pack has no form actor (made before forms, or with them off)";
+    case NoStart::not_killed: return "no enemy of this kind killed on this save yet";
     case NoStart::event: return "an event";
     case NoStart::menu: return "a menu";
     case NoStart::in_air: return "not on the ground";

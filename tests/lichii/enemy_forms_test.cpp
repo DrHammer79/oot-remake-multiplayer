@@ -215,6 +215,12 @@ TEST_CASE("enemy forms: a form starts only from plain play, as a child, with the
     t = s;
     t.switch_on = false;
     CHECK(CanStart(t) == NoStart::switch_off);
+    t = s;
+    t.killed = false;  // forms-gate-342: no enemy of this kind killed on this save
+    CHECK(CanStart(t) == NoStart::not_killed);
+    CHECK(NoStartName(NoStart::not_killed) != "?");
+    t.form_in_pack = false;  // (the pack's actor is checked first)
+    CHECK(CanStart(t) == NoStart::not_in_pack);
 }
 
 TEST_CASE("enemy forms: a held walk is asked again only on a turn or after kReaskMs") {
@@ -473,6 +479,11 @@ TEST_CASE("enemy forms: D-pad Down is watched only while a form could start or i
     t = w;
     t.in_play = false;
     CHECK_FALSE(DownArmed(t));
+    t = w;
+    t.killed = false;  // forms-gate-342: none of the kind killed on this save: D-pad Down stays the game's
+    CHECK_FALSE(DownArmed(t));
+    t.form_on = true;  // (a form already on is still watched: the hold back to Link)
+    CHECK(DownArmed(t));
     t = w;
     t.switch_on = false;
     CHECK_FALSE(DownArmed(t));
