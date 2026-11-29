@@ -939,6 +939,26 @@ bool IsLateEncounter(std::string_view name) {
     return name != "Enemy_KotakeKoumeBattleManager";
 }
 
+bool IsRunTimeSpawn(std::string_view name) {
+    if (!name.starts_with("Enemy_") || name.find("_Dictionary") != std::string_view::npos) return false;
+    // The boss sync's own: bosses, mini-bosses, their parts and battle managers.
+    if (name.starts_with("Enemy_DungeonBoss_") || name.starts_with("Enemy_MiddleBoss_") || IsBossOrPart(name) ||
+        IsBattleManager(name) || InBossRoomTable(name)) {
+        return false;
+    }
+    // Kinds with a rule of their own.
+    if (IsRolled(name) || IsHatchingEgg(name) || IsHatchling(name) || IsSplitPart(name) || !MinionMaker(name).empty() ||
+        IsAnnounced(name) || IsOwnPuzzle(name) || CoopEnemyShots::IsEnemyShot(name)) {
+        return false;
+    }
+    // A group's part is made with its root (Attention actors, a flock, a magic field), each game its own; only
+    // what an enemy summons in a fight is a spawn: the Peahat's larvae.
+    if (PartOf(name) != nullptr) {
+        return name == "Enemy_Peahat_Larva";
+    }
+    return true;
+}
+
 bool CopyGoesWithoutDeath(std::string_view name, bool dungeon) {
     return !dungeon && IsLateEncounter(name);  // (a dungeon's rooms count their own kills: as before)
 }
@@ -1457,6 +1477,35 @@ std::uint8_t Sync::DeciderOf(std::uint8_t self, std::uint64_t now_us) const {
         }
     }
     return decider;
+}
+
+bool Sync::SpawnTwin(std::uint8_t self, const Seen& s, std::uint64_t now_us) {
+    Decided* best = nullptr;
+    float best_d = kSpawnTwinReachM;
+    for (auto& [key, d] : decided_) {
+        if (d.removed || d.dead || d.name != s.name || d.id.kind != proto::ObjectKind::made || d.id.maker == self ||
+            d.id.maker == 0) {
+            continue;
+        }
+        if (d.twin == s.address) {
+            return true;  // ours, still being deleted
+        }
+        if (d.twin != 0) {
+            continue;
+        }
+        // No time limit (review c123-28): our own Link sets off the same spawner later (we walked over) while
+        // the maker's one, made here, still fights; matched by where it was made or where it is now.
+        const float dist = std::min(Distance(d.spawned_at, s.position), Distance(d.position, s.position));
+        if (dist < best_d) {
+            best_d = dist;
+            best = &d;
+        }
+    }
+    if (best == nullptr) {
+        return false;
+    }
+    best->twin = s.address;
+    return true;
 }
 
 std::uint8_t Sync::MinionOwner(std::string_view maker, const proto::Vec3& at) const {
@@ -3160,6 +3209,27 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // copy's entry, and the director made it again after each kill (a Gold Skulltula three times, four
             // players, 2026-11-20).
             continue;
+        } else if (now_us - scene_since_ >= kLateUs && IsRunTimeSpawn(s->name) && s->life && s->life->max > 0 &&
+                   !s->event_member.value_or(false) && !OwnLogicEncounter(s->name, scene_)) {
+            // Row 348: an enemy our game made during play. Another game's spawn of it already here: ours goes.
+            if (SpawnTwin(self, *s, now_us)) {
+                if (!refused_.contains(s->address)) {
+                    ++refused_count_;
+                    notes_.emplace_back("spawned here too, another player's spawn is the one: ours deleted: " +
+                                        s->name);
+                }
+                refused.insert(s->address);
+                continue;
+            }
+            o.id = {proto::ObjectKind::made, self, ++made_counter_};
+            o.spawned_us = now_us;
+            owners_[o.id] = {self, 0};
+            proto::ObjectSpawn spawn;
+            spawn.id = o.id;
+            spawn.actor = o.name;
+            spawn.state = StateOf(o, now_us);
+            send.emplace_back(std::move(spawn));
+            notes_.emplace_back("spawned here: shared " + s->name);
         } else {
             o.id = {proto::ObjectKind::placed, 0, SceneSpawnId(scene_, s->name, order_[s->name]++)};
             if (IsHatchling(s->name) && CopyHatch(self, *s, now_us)) {
@@ -4114,8 +4184,46 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             if (made && (spawn->id.maker == self || spawn->id.maker == 0 ||
                          !(IsRolled(spawn->actor) || IsHatchling(spawn->actor) || IsSplitPart(spawn->actor) ||
-                           !MinionMaker(spawn->actor).empty()))) {
+                           !MinionMaker(spawn->actor).empty() || IsRunTimeSpawn(spawn->actor)))) {
                 continue;
+            }
+            if (made && IsRunTimeSpawn(spawn->actor) && find(spawn->id) == nullptr) {
+                // Row 348: two games made the same enemy at once and each shared its own (a wave both games'
+                // Links set off). The lower player number's is the one: a higher one's is not made here (it
+                // deletes its own when ours reaches it); ours goes for a lower one's (OBJECT_REMOVE gone), one
+                // of ours for each of theirs. Seen again, ours is refused (SpawnTwin: this spawn stands for it).
+                auto twin = objects_.end();
+                float best = kSpawnTwinReachM;
+                for (auto it = objects_.begin(); it != objects_.end(); ++it) {
+                    const Object& o = it->second;
+                    if (o.id.kind != proto::ObjectKind::made || o.id.maker != self || o.spawned_us == 0 ||
+                        o.name != spawn->actor || o.dead_at != 0 || now_us - o.spawned_us > kSpawnTwinUs) {
+                        continue;
+                    }
+                    const float d = Distance(o.first_position, *spawn->state.position);
+                    if (d < best) {
+                        best = d;
+                        twin = it;
+                    }
+                }
+                if (twin != objects_.end()) {
+                    if (spawn->id.maker > self) {
+                        twin->second.spawned_us = 0;  // matched: it stands for theirs, not for another one
+                        continue;
+                    }
+                    proto::ObjectRemove r;
+                    r.id = twin->second.id;
+                    if (const auto owner = owners_.find(r.id); owner != owners_.end()) {
+                        r.epoch = owner->second.epoch;
+                        owners_.erase(owner);
+                    }
+                    r.reason = proto::RemoveReason::gone;
+                    r.position = twin->second.position;
+                    send.emplace_back(r);
+                    notes_.emplace_back("spawned by player " + std::to_string(spawn->id.maker) +
+                                        " too (the lower number's is the one): ours deleted: " + twin->second.name);
+                    objects_.erase(twin);
+                }
             }
             if (made && IsSplitPart(spawn->actor)) {
                 // Row 172: two games split the same Floormaster at once (each shared its brood). The lower player
@@ -4207,6 +4315,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             d.id = spawn->id;
             d.name = spawn->actor;
             d.position = *spawn->state.position;
+            d.spawned_at = d.position;
             d.got_us = now_us;
             decided_.emplace(next_key_++, std::move(d));
             if (made) {
