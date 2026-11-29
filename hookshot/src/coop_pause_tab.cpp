@@ -1732,8 +1732,9 @@ std::array<bool, kHeartRows> PlayerHearts(View view, const SessionView& v) {
     std::array<bool, kHeartRows> on{};
     if (view != View::kPlayers) return on;
     const int listed = static_cast<int>(v.names.size());
+    const int slots = PlayerSlots(v.s);   // (RowTexts' own: in a session row 3 is Chat, row 340)
     for (int r = 0; r < kHeartRows; ++r) {
-        on[static_cast<std::size_t>(r)] = PlayerIndex(listed, v.s.page, r) >= 0;
+        on[static_cast<std::size_t>(r)] = PlayerIndex(listed, v.s.page, r, slots) >= 0;
     }
     return on;
 }
