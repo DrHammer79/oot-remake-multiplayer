@@ -58,6 +58,20 @@ MINUS_TABS = [TAB % (GAME_TABS + i) for i in range(3)]
 MINUS_SOURCE = TAB % (GAME_TABS - 1)
 TAB_ROOT = "RootPane"
 L_LABEL, R_LABEL = "T_BtnL_00", "T_BtnR_00"
+# Row 339b: the footer's "A Select" key on our - pages (the game's own page guide said only "Back" there). A copy of
+# the strip's last guide key (Pa_Guide_04, a PaGuideKey_00 part: T_Icon_00 the button letter, T_Guide_00 the words)
+# under the same pane, the footer's alignment pane A_FirstGuide_00, which lays out the keys it shows (the game's own
+# five sit at 0, 0 under it): so the key goes on the footer's line beside "Back" without a place of ours. Stored
+# hidden; the co-op module sets its letter (GUIDE_ICON_LABEL, strings/en.txt) and the game's own words (Guide_Select)
+# and shows it only while our page shows.
+GUIDE_KEY = "Pa_CoopGuide_00"
+GUIDE_SOURCE = "Pa_Guide_04"
+GUIDE_PARENT = "A_FirstGuide_00"
+GUIDE_ICON_LABEL = GUIDE_KEY + "-T_Icon_00"
+# (the A button's letter as the game's own System page writes it: LayoutMsg/PlusMenu_00's
+# Pa_System_00-Pa_SystemController_00-Pa_BtnA_00-T_IconR_00, U+E040 in the game's External_00 font, every language;
+# test_coop_menu's real-romfs test reads it)
+GUIDE_ICON_SOURCE = ("LayoutMsg/PlusMenu_00.msbt", "Pa_System_00-Pa_SystemController_00-Pa_BtnA_00-T_IconR_00")
 SYSTEM_PAGE = "Pa_System_00"
 SETTINGS_PAGE = "Pa_Settings_00"
 PAGE_PARENT = "N_InOut_00"
@@ -115,6 +129,31 @@ def add_tab(d):
     return ui_pack.clone_parts(d, [ui_pack.Copy(MINUS_SOURCE, name, ((i + 1) * step + src_off[0], src_off[1]),
                                                 parent=TAB_ROOT, hidden=True) for i, name in enumerate(MINUS_TABS)],
                                new_id=_new_id)
+
+
+def add_guide_key(d, log=print):
+    """MenuOverlay_00.buil with GUIDE_KEY, a copy of GUIDE_SOURCE under its own parent GUIDE_PARENT (whose subtree ends
+    before the last pane: the copy is its child by its parent index, as party_hud's hearts), stored hidden. A strip
+    without them (another mod's), or one that has the key already, is given back as it is: the page keeps the game's
+    guide alone, as 0.12.0 (said once in the pack's log)."""
+    try:
+        panes, _ = ui_pack.read_layout(d)
+    except (ui_pack.UiPackError, struct.error, IndexError, ValueError) as e:
+        log("pause menu: the strip is not read as a layout (%s): our pages keep the game's own guide" % e)
+        return bytes(d)
+    names = {p.name for p in panes}
+    if GUIDE_KEY in names:
+        return bytes(d)
+    up = {p.name: struct.unpack_from("<I", d, p.record + 0x28)[0] for p in panes}.get(GUIDE_SOURCE, len(panes))
+    if up >= len(panes) or panes[up].name != GUIDE_PARENT:
+        log("pause menu: the strip has no %s under %s: our pages keep the game's own guide" % (GUIDE_SOURCE, GUIDE_PARENT))
+        return bytes(d)
+    try:
+        return ui_pack.clone_parts(d, [ui_pack.Copy(GUIDE_SOURCE, GUIDE_KEY, hidden=True)], new_id=_new_id,
+                                   out_of_order=True)
+    except ui_pack.UiPackError as e:   # (a mod's key with overrides, say: the strip as it is, never the edit lost)
+        log("pause menu: no footer A key (%s): our pages keep the game's own guide" % e)
+        return bytes(d)
 
 
 MINUS_PAGE = "Pa_CoopMinus_00"   # the - menu's page of ours (CoopPauseTab: Multiplayer and Lobby's rows)
@@ -322,7 +361,8 @@ def make(reader, dicts, recompress, strings=ui_pack.STRINGS, minus_page=True):
         raise PauseMenuError("%s has no %s" % (COMMON_ARCHIVE, PAGES_LAYOUT))
     read = entries
     place, size = shown_page(pages[0])
-    overlay = (lambda d: add_minus_page(add_tab(d), place, size)) if minus_page else add_tab
+    overlay = (lambda d: add_guide_key(add_minus_page(add_tab(d), place, size))) if minus_page \
+        else (lambda d: add_guide_key(add_tab(d)))   # (row 339b: the footer's A key last, found by name)
     for layout, edit in ((OVERLAY_LAYOUT, overlay), (PAGES_LAYOUT, add_page), (SYSTEM_LAYOUT, _system_layout)):
         olds = [data for name, data in entries if name == layout]
         if not olds:

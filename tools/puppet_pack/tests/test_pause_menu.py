@@ -113,6 +113,41 @@ class TabTest(unittest.TestCase):
             pm.add_tab(make_layout(uneven, OVERLAY_PARTS))
 
 
+class GuideKeyTest(unittest.TestCase):
+    """Row 339b: the footer's A key of our - pages, a copy of the strip's last guide key under the footer's alignment."""
+    # (as the game's strip: the footer's alignment pane A_FirstGuide_00 with its five keys, then the header's tabs after)
+    STRIP = [("RootPane", -1), ("N_Footer_00", 0), ("A_FirstGuide_00", 1)] + \
+        [("Pa_Guide_%02d" % i, 2) for i in range(5)] + [("N_Header_00", 0), ("Pa_Category_00", 8)]
+    PARTS = {"Pa_Guide_%02d" % i: ("PaGuideKey_00", []) for i in range(5)}
+    PARTS["Pa_Category_00"] = ("PaMenuCategory_00", [])
+
+    def test_the_key_a_hidden_guide_key_under_the_footers_alignment(self):
+        d = make_layout(self.STRIP, self.PARTS)
+        n = pm.add_guide_key(d, log=lambda *_: None)
+        panes, parts = ui_pack.read_layout(n)
+        self.assertEqual(panes[-1].name, pm.GUIDE_KEY)
+        self.assertEqual(panes[-1].id, ui_pack.part_id(pm.GUIDE_KEY))
+        self.assertEqual(pane(n, pm.GUIDE_KEY)[:3], (pane(d, "Pa_Guide_04")[0], pane(d, "Pa_Guide_04")[1],
+                                                      "A_FirstGuide_00"))
+        self.assertEqual(struct.unpack_from("<I", n, panes[-1].record + 0x38)[0] & 1, 0)   # (stored hidden)
+        self.assertEqual((parts[-1].name, ui_pack._cstr(n, struct.unpack_from("<Q", n, parts[-1].record)[0])),
+                         (pm.GUIDE_KEY, "PaGuideKey_00"))
+        for name in [p for p, _ in self.STRIP]:   # (the game's panes where they were)
+            self.assertEqual(pane(n, name)[:3], pane(d, name)[:3], name)
+        self.assertEqual(pm.add_guide_key(n), n)   # (a strip that has it: as it is)
+        self.assertEqual(pm.GUIDE_ICON_LABEL, pm.GUIDE_KEY + "-T_Icon_00")
+        self.assertEqual(ui_pack.load_strings("en")[pm.OVERLAY_MSG][pm.GUIDE_ICON_LABEL], "")
+
+    def test_a_strip_without_the_footer_keeps_the_games_guide(self):
+        said = []
+        for strip, parts in ((OVERLAY, OVERLAY_PARTS),   # (a key, but under the footer itself: not the alignment)
+                             ([p for p in self.STRIP if p[0] != "Pa_Guide_04"][:-2], self.PARTS)):
+            d = make_layout(strip, {k: v for k, v in parts.items() if k in {p for p, _ in strip}})
+            self.assertEqual(pm.add_guide_key(d, log=said.append), d)
+        self.assertEqual(len(said), 2)
+        self.assertIn("keep the game's own guide", said[0])
+
+
 class MinusPageTest(unittest.TestCase):
     def test_the_minus_page_a_system_layout_part_where_a_shown_page_sits(self):
         p = pages()
