@@ -416,6 +416,9 @@ struct Target {
 // Row 11 looks: the number of player n's parked look donor is kDonorBase + n (no player's: never a bit of a mask,
 // never a protocol number, never a local player's, coop_local_game.h).
 inline constexpr std::uint8_t kDonorBase = 0x40;
+// Row 11 animations: a slot still deleting its actor when its number is handed on (Director::HandOver) takes
+// kLeavingBase + n: no target has it, so it is let go as any copy without a player.
+inline constexpr std::uint8_t kLeavingBase = 0x80;
 
 struct Input {
     std::uint64_t main_base = 0;  // 0: no game, nothing is done
@@ -772,6 +775,10 @@ private:
     };
     // Row 11: a session player's real Player (not a local co-op player's: their numbers are past kMaxPlayers).
     static bool RemoteNative(const Slot& slot);
+    // Row 11 animations: player `number`'s slot is a live real Player.
+    bool NativeLive(std::uint8_t number) const;
+    // Row 11 animations: the slot swap between a player's real Player and its donor puppet (each frame's input).
+    void HandOver(std::uint64_t now_ms);
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold,
         hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var
@@ -1160,6 +1167,15 @@ public:
     // Row 11 looks: what the real Player's look of `r` is made from (age, colour, tunic and look copy, gear); a
     // refused look is tried again once this changes.
     static std::uint64_t LookKey(const Remote& r);
+    // Row 11 animations: whether the real Player shows what player `r` does by itself. It is given only their move
+    // stick (docs/native-player.md "What a copy is given": no button), so only standing and moving: their AS
+    // command is one the game's Player plays from the stick ("Wait", "Walk", "Run": the slot-0 names seen in a game,
+    // coop/host/scene.hpp). Any other command (a sword swing, a roll, an item, the Ocarina, Z-targeting, the shield,
+    // a crawl, an emote, an idle animation, carrying, swimming, climbing...) is shown by their puppet: the player is
+    // handed to it at once and back once they have been moving for kNativeBackMs (Plan; no flicker, Director's
+    // swap keeps the copy drawn). No animation known yet: moves.
+    static bool NativeMoves(const Remote& r);
+    static constexpr std::uint64_t kNativeBackMs = 500;
     void SetTunics(bool on) { settings_.tunics = on; }
     void SetGreenPuppet(bool on) { settings_.green_puppet = on; }
     // Tunic actors that do not work here (Director::FailedTunics): the plain
@@ -1176,6 +1192,14 @@ private:
     std::string scene_;
     std::uint64_t scene_since_ms_ = 0;
     std::optional<Vec3> debug_spot_;
+    // Row 11 animations: per player, whether its real Player may show its moves now (NativeMoves, held), and since
+    // when that was last seen different (0: never).
+    struct MovesHold {
+        bool native = false;
+        bool seen = false;
+        std::uint64_t moving_since_ms = 0;
+    };
+    std::map<std::uint8_t, MovesHold> moves_hold_;
 };
 
 // The process-wide pair the hook and the SVC handler share.

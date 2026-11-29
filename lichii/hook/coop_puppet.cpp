@@ -228,6 +228,51 @@ std::vector<Director::DressView> Director::DressTargets() const {
     return out;
 }
 
+bool Director::NativeLive(std::uint8_t number) const {
+    for (const auto& s : slots_) {
+        if (s.number == number) return s.native && s.phase == Phase::live && s.actor != 0;
+    }
+    return false;
+}
+
+void Director::HandOver(std::uint64_t now_ms) {
+    (void)now_ms;
+    for (const auto& t : input_.targets) {
+        if (t.number < 1 || t.number > coop::protocol::kMaxPlayers) continue;
+        const auto donor_number = static_cast<std::uint8_t>(kDonorBase + t.number);
+        Slot* player = nullptr;
+        Slot* donor = nullptr;
+        for (auto& s : slots_) {
+            if (s.number == t.number) player = &s;
+            if (s.number == donor_number) donor = &s;
+        }
+        const auto swap = [&](const char* what) {
+            // (a donor slot still deleting its old actor leaves under a number no target has)
+            if (donor != nullptr) {
+                donor->number = donor->phase == Phase::idle || donor->phase == Phase::live
+                                    ? t.number
+                                    : static_cast<std::uint8_t>(kLeavingBase + t.number);
+            }
+            if (player != nullptr) player->number = donor_number;
+            Say("P" + std::to_string(t.number) + ": " + what +
+                (t.anim ? " ('" + t.anim->name + "')" : std::string()));
+        };
+        if (!CoopNativePlayer::IsPlayerActor(t.actor)) {
+            // Their puppet now: the live donor is it (no create, no gap); the real Player goes (no target).
+            if (donor != nullptr && donor->phase == Phase::live && donor->actor_name == t.actor &&
+                (player == nullptr || player->native)) {
+                swap("their puppet shows it");
+            }
+        } else if (!t.donor.empty()) {
+            // The real Player again: the puppet stays drawn as the donor until the new real Player is live.
+            if (player != nullptr && !player->native && player->phase == Phase::live && player->actor_name == t.donor &&
+                (donor == nullptr || donor->phase != Phase::live)) {
+                swap("the real Player again, their puppet stands in until it is made");
+            }
+        }
+    }
+}
+
 std::vector<Director::LookView> Director::NativeLooks() const {
     std::vector<LookView> out;
     for (const auto& s : slots_) {
@@ -454,20 +499,32 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             t.sounds.clear();  // each received sound is taken once
         }
     }
+    // Row 11 animations: a player handed between its real Player and its puppet (Planner::NativeMoves) keeps a copy
+    // drawn: the live donor becomes the puppet at once, and the puppet stays as the donor, drawn, until the new
+    // real Player is live.
+    HandOver(now_ms);
     // Row 11 looks: each real Player's donor, made and parked like a hidden puppet of its own number (no tag, Navi,
-    // map icon, sound, lift or PvP: every one of those goes by a player number or a shown copy).
+    // map icon, sound, lift or PvP: every one of those goes by a player number or a shown copy). Until the real
+    // Player is live it stands in for it: drawn as their puppet would be.
     for (std::size_t i = 0, n = input_.targets.size(); i < n; ++i) {
         const Target& t = input_.targets[i];
         if (t.donor.empty() || t.number < 1 || t.number > coop::protocol::kMaxPlayers) continue;
         Target d;
+        if (!NativeLive(t.number)) {
+            d = t;  // (a copy of its target: drawn, animated and equipped as their puppet)
+            d.sounds.clear();
+            d.why = "stand-in for the real Player";
+        } else {
+            d.position = t.position;
+            d.rotation = t.rotation;
+            d.show = Show::hide;
+            d.why = "look donor";
+            d.gear = t.gear;  // its worn pieces are the real Player's gear textures
+            d.color = t.color;
+        }
         d.number = static_cast<std::uint8_t>(kDonorBase + t.number);
         d.actor = t.donor;
-        d.position = t.position;
-        d.rotation = t.rotation;
-        d.show = Show::hide;
-        d.why = "look donor";
-        d.gear = t.gear;  // its worn pieces are the real Player's gear textures
-        d.color = t.color;
+        d.donor.clear();
         input_.targets.push_back(std::move(d));
     }
     for (auto& t : input_.targets) {
@@ -1093,7 +1150,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (slot.missing_ms == 0) {
                 slot.missing_ms = now_ms;
             }
-            if (now_ms - slot.missing_ms < kLeaveGraceMs) {
+            if (now_ms - slot.missing_ms < kLeaveGraceMs && slot.number < kDonorBase) {
                 return std::nullopt;  // maybe a hiccup: keep it a moment
             }
         }
@@ -2972,7 +3029,23 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         Target t;
         t.number = r.number;
         t.color = r.color ? r.color : coop::protocol::slot_color(r.number);
-        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, NativeShows(r, show, why));
+        // Row 11 animations: the real Player only while they move (NativeMoves); back to it after kNativeBackMs.
+        bool native = NativeShows(r, show, why);
+        if (r.number >= 1 && r.number < 32) {
+            MovesHold& h = moves_hold_[r.number];
+            if (!NativeMoves(r)) {
+                h.native = false;
+                h.moving_since_ms = 0;
+            } else if (!h.native && !h.seen) {
+                h.native = true;  // (the first plan of a player: nothing to hand over)
+            } else if (!h.native) {
+                if (h.moving_since_ms == 0) h.moving_since_ms = now_ms;
+                h.native = now_ms - h.moving_since_ms >= kNativeBackMs;
+            }
+            h.seen = true;
+            native = native && h.native;
+        }
+        t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, native);
         if (CoopNativePlayer::IsPlayerActor(t.actor)) {
             t.donor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, false);  // row 11 looks
             t.look_key = LookKey(r);
@@ -3502,6 +3575,12 @@ bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
         return false;  // our Link holds that copy (phase 3)
     }
     return true;
+}
+
+bool Planner::NativeMoves(const Remote& r) {
+    if (!r.anim) return true;
+    const std::string_view a = r.anim->name;
+    return a.empty() || a == "Wait" || a == "Walk" || a == "Run";
 }
 
 std::uint64_t Planner::LookKey(const Remote& r) {
