@@ -1480,6 +1480,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.native_hid_bits = 0;  // row 353: a new actor: nothing of it hidden by us
     slot.native_hid_gear.clear();
     slot.native_hid_said = false;
+    slot.native_shadow.reset();
     if (slot.native && slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
         native_dressed_[slot.number].store(0, std::memory_order_relaxed);  // (a new actor wears no look yet)
     }
@@ -2209,9 +2210,24 @@ void Director::NativeHide(Slot& slot, Guest& guest) {
     game.read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
     game.write = [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); };
     CoopCharColours::HideGear(game, slot.actor, slot.native_hid_gear);
+    // Its shadow: alpha 0, as the game's own setter writes it (kShadowAlpha, then kShadowDirty).
+    std::uint64_t table = 0, controller = 0;
+    float alpha = 0.0f;
+    if (ReadValue(guest, slot.actor + addr::kActorParts, table) && table != 0 &&
+        ReadValue(guest, table + kModelController, controller) && controller != 0 &&
+        ReadValue(guest, controller + kShadowAlpha, alpha) && alpha != 0.0f) {
+        const float zero = 0.0f;
+        if (guest.Write(controller + kShadowAlpha, &zero, sizeof zero)) {
+            if (!slot.native_shadow) slot.native_shadow = alpha;
+            guest.Fetch32(controller + kModelDirty, kShadowDirty, 0, nullptr);
+        }
+    }
     if (!std::exchange(slot.native_hid_said, true)) {
         Say("P" + std::to_string(slot.number) + " parked real Player not drawn (visible bits " +
-            Hex(slot.native_hid_bits) + " off, " + std::to_string(slot.native_hid_gear.size()) + " gear pieces)");
+            Hex(slot.native_hid_bits) + " off, " + std::to_string(slot.native_hid_gear.size()) + " gear pieces, " +
+            (slot.native_shadow ? "shadow alpha " + std::to_string(*slot.native_shadow) + " -> 0"
+                                : std::string("no shadow alpha read")) +
+            ")");
     }
 }
 
@@ -2220,7 +2236,19 @@ void Director::NativeUnhide(Slot& slot, Guest& guest) {
     if (slot.actor == 0) {
         slot.native_hid_bits = 0;
         slot.native_hid_gear.clear();
+        slot.native_shadow.reset();
         return;
+    }
+    // Its shadow back: the alpha it had, only while it is still our 0 (one the game set meanwhile stays).
+    if (const std::optional<float> was = std::exchange(slot.native_shadow, std::nullopt)) {
+        std::uint64_t table = 0, controller = 0;
+        float alpha = 1.0f;
+        if (ReadValue(guest, slot.actor + addr::kActorParts, table) && table != 0 &&
+            ReadValue(guest, table + kModelController, controller) && controller != 0 &&
+            ReadValue(guest, controller + kShadowAlpha, alpha) && alpha == 0.0f &&
+            guest.Write(controller + kShadowAlpha, &*was, sizeof *was)) {
+            guest.Fetch32(controller + kModelDirty, kShadowDirty, 0, nullptr);
+        }
     }
     if (const std::uint32_t back = std::exchange(slot.native_hid_bits, 0u); back != 0) {
         guest.Fetch32(slot.actor + CoopCharColours::kActorFlags, back, 0, nullptr);

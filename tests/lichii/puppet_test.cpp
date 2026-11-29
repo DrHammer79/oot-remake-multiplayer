@@ -4193,6 +4193,12 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     g.guest.Set(kCct + 0x280 + 0x10, kCct + 0x300);     // holder
     g.guest.Set(kCct + 0x300 + 8, kCct);                // the cct
     g.guest.Set(kActor + 0x4AC, std::uint32_t{0x00810001u});   // row 353: drawn (model-visible + shown bits)
+    // Row 353: its GameModelController ([[actor + 0x270] + 0x260]) with the shadow alpha the game gave it.
+    constexpr std::uint64_t kController = 0x7a000;
+    g.guest.Map(kController, 0x200);
+    g.guest.Set(std::uint64_t{0x500000000} + Director::kModelController, kController);   // (GiveComponents' table)
+    g.guest.Set(kController + Director::kShadowAlpha, 0.75f);
+    g.guest.Set(kController + Director::kModelDirty, std::uint32_t{0x1u});
     g.guest.Set(kCct, kCctVtable);
     g.guest.Set(kCctVtable + 0x1f0, kGravityFn);
     std::vector<float> gravity;   // every scale given, in order
@@ -4223,6 +4229,13 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     std::uint32_t flags = 0;   // row 353: parked: not drawn (ExecuteModelSetVisible's bit and the shown bit off)
     REQUIRE(g.guest.Read(kActor + 0x4AC, &flags, 4));
     CHECK(flags == 0x00000001u);
+    float shadow = -1.0f;   // and no shadow: alpha 0, the setter's dirty bit given (the game's 0x1 kept)
+    std::uint32_t dirty = 0;
+    REQUIRE(g.guest.Read(kController + Director::kShadowAlpha, &shadow, 4));
+    REQUIRE(g.guest.Read(kController + Director::kModelDirty, &dirty, 4));
+    CHECK(shadow == 0.0f);
+    CHECK(dirty == (0x1u | Director::kShadowDirty));
+    g.guest.Set(kController + Director::kModelDirty, std::uint32_t{0x1u});   // (the game took it)
     d.SetNativeDressed(1, kActor2);          // (another actor's word: not this real Player's)
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK(player().parked);
@@ -4242,6 +4255,12 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     std::uint32_t shown_flags = 0;   // row 353: drawn again, only the bits we turned off back (0x1 the game's own)
     REQUIRE(g.guest.Read(kActor + 0x4AC, &shown_flags, 4));
     CHECK(shown_flags == 0x00810001u);
+    float shown_shadow = -1.0f;   // its shadow back: the alpha it had, dirty again
+    std::uint32_t shown_dirty = 0;
+    REQUIRE(g.guest.Read(kController + Director::kShadowAlpha, &shown_shadow, 4));
+    REQUIRE(g.guest.Read(kController + Director::kModelDirty, &shown_dirty, 4));
+    CHECK(shown_shadow == 0.75f);
+    CHECK((shown_dirty & Director::kShadowDirty) != 0);
     CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) {
         return l.find("P1 parked real Player not drawn (visible bits 0x810000 off") != std::string::npos;
     }));
