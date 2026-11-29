@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Row 11 looks: the real Player wears its player's puppet's textures (coop_native_look.h).
+#include "coop_native_look.h"
+
+#include <algorithm>
+#include <array>
+#include <optional>
+
+namespace CoopNativeLook {
+namespace {
+
+class Copier {
+public:
+    Copier(const CoopCharColours::Game& g, std::uint64_t cell, std::size_t max_calls, Result& r)
+        : g_(g), cell_(cell), max_(max_calls), r_(r) {}
+
+    std::uint64_t R64(std::uint64_t a) const {
+        std::uint64_t v = 0;
+        return a != 0 && g_.read(a, &v, sizeof v) ? v : 0;
+    }
+    std::uint8_t R8(std::uint64_t a) const {
+        std::uint8_t v = 0;
+        return a != 0 && g_.read(a, &v, sizeof v) ? v : 0;
+    }
+    bool Stopped() const { return r_.failed || r_.cut || r_.body_mismatch; }
+
+    std::optional<std::uint64_t> Call(std::uint64_t f, const std::array<std::uint64_t, 8>& x) {
+        if (Stopped() || f == 0) return std::nullopt;
+        if (r_.calls >= max_) {
+            r_.cut = true;
+            return std::nullopt;
+        }
+        r_.calls++;
+        auto v = g_.call(f, x);
+        if (!v) r_.failed = true;
+        return v;
+    }
+
+    // The model's units (component table +8, the model +0x18: count +0x20, list +0x28), as CoopCharColours reads
+    // them. A unit pointer that changed starts its look-up anew. False: no model yet.
+    bool Units(Model& m, std::uint64_t actor) {
+        if (m.actor != actor) m = Model{actor, {}};
+        const std::uint64_t component = R64(R64(actor + CoopCharColours::kActorComponents) + 8);
+        const std::uint64_t model = R64(component + 0x18);
+        std::int32_t count = 0;
+        if (component == 0 || model == 0 || !g_.read(model + 0x20, &count, sizeof count)) return false;
+        const std::uint64_t list = R64(model + 0x28);
+        if (list == 0 || count <= 0 || count > static_cast<std::int32_t>(kMaxUnits)) return false;
+        m.units.resize(static_cast<std::size_t>(count));
+        for (std::size_t i = 0; i < m.units.size(); i++) {
+            const std::uint64_t p = R64(list + 8 * i);
+            const std::uint64_t unit = p != 0 ? R64(p) : 0;
+            if (m.units[i].unit != unit) m.units[i] = Model::Unit{unit, -1};
+            if (unit == 0 || R64(unit) == 0) return false;   // (a unit being made: next frame)
+        }
+        return true;
+    }
+
+    // The unit's material count, asked once (its +0xc8 virtual).
+    bool Materials(Model::Unit& u) {
+        if (u.materials >= 0) return true;
+        const auto v = Call(R64(R64(u.unit) + CoopCharColours::kUnitMaterialCount), {u.unit});
+        if (!v) return false;
+        u.materials = static_cast<std::int64_t>(static_cast<std::int32_t>(*v & 0xFFFFFFFFu));
+        if (u.materials < 0 || u.materials > static_cast<std::int64_t>(kMaxMaterials)) u.materials = 0;
+        return true;
+    }
+
+    // coop_char_colours.cpp MaterialObject: [unit + 0x110][i], else unit + 0x108 + 0x80 * i.
+    std::uint64_t Object(std::uint64_t unit, std::int64_t i) const {
+        const std::uint64_t ptrs = R64(unit + 0x110);
+        if (ptrs != 0) return R64(ptrs + 8 * static_cast<std::uint64_t>(i));
+        const std::uint64_t base = R64(unit + 0x108);
+        return base != 0 ? base + 0x80 * static_cast<std::uint64_t>(i) : 0;
+    }
+
+    void Mismatch(bool gear, const std::string& why) {
+        (gear ? r_.gear_mismatch : r_.body_mismatch) = true;
+        if (r_.why.empty()) r_.why = why;
+    }
+
+    // Every drawn place (< the material's samplers) of the target's material objects gets the donor's texture.
+    void Model2(Model& donor, Model& target, std::uint64_t donor_actor, std::uint64_t target_actor, bool gear,
+                const std::string& what) {
+        const bool d = Units(donor, donor_actor), t = Units(target, target_actor);
+        if (!d || !t) {
+            r_.waiting = true;
+            return;
+        }
+        if (donor.units.size() != target.units.size()) {
+            Mismatch(gear, what + ": " + std::to_string(target.units.size()) + " model unit(s), the puppet's " +
+                               std::to_string(donor.units.size()));
+            return;
+        }
+        for (std::size_t u = 0; u < target.units.size() && !Stopped(); u++) {
+            Model::Unit &du = donor.units[u], &tu = target.units[u];
+            if (!Materials(du) || !Materials(tu)) return;
+            if (du.materials != tu.materials) {
+                Mismatch(gear, what + ": unit " + std::to_string(u) + " has " + std::to_string(tu.materials) +
+                                   " material(s), the puppet's " + std::to_string(du.materials));
+                return;
+            }
+            for (std::int64_t m = 0; m < tu.materials && !Stopped(); m++) {
+                const std::uint64_t dobj = Object(du.unit, m), tobj = Object(tu.unit, m);
+                const std::uint64_t dres = R64(dobj), tres = R64(tobj);
+                if (dobj == 0 || tobj == 0 || dres == 0 || tres == 0) {
+                    r_.waiting = true;
+                    continue;
+                }
+                const std::uint8_t samplers = R8(tres + kResSamplers);
+                if (R8(dres + kResSamplers) != samplers) {
+                    Mismatch(gear, what + ": unit " + std::to_string(u) + " material " + std::to_string(m) +
+                                       " samples " + std::to_string(samplers) + " texture(s), the puppet's " +
+                                       std::to_string(R8(dres + kResSamplers)));
+                    return;
+                }
+                // (palette entries past the samplers, Character Select's, are never drawn: left alone)
+                const std::uint64_t dtex = R64(dobj + kObjTextures), dslot = R64(dobj + kObjSlots);
+                const std::uint64_t ttex = R64(tobj + kObjTextures), tslot = R64(tobj + kObjSlots);
+                if (dtex == 0 || dslot == 0 || ttex == 0 || tslot == 0) {
+                    r_.waiting = true;
+                    continue;
+                }
+                for (std::uint8_t p = 0; p < samplers && !Stopped(); p++) {
+                    const std::array<std::uint64_t, 2> want{R64(dtex + 8u * p), R64(dslot + 8u * p)};
+                    if (want[0] == 0) {
+                        r_.waiting = true;   // the puppet's texture not bound yet
+                        continue;
+                    }
+                    if (R64(ttex + 8u * p) == want[0] && R64(tslot + 8u * p) == want[1]) {
+                        r_.same++;
+                        continue;
+                    }
+                    if (!g_.write(cell_, want.data(), sizeof want)) {
+                        r_.failed = true;
+                        return;
+                    }
+                    if (Call(g_.main_base + kSetTexture, {tobj, p, cell_})) r_.set++;
+                }
+            }
+        }
+    }
+
+private:
+    const CoopCharColours::Game& g_;
+    std::uint64_t cell_;
+    std::size_t max_;
+    Result& r_;
+};
+
+bool Usable(const CoopCharColours::Game& game, std::uint64_t cell) {
+    return cell != 0 && game.read && game.write && game.call && game.main_base != 0;
+}
+
+}  // namespace
+
+Result CopyModel(const CoopCharColours::Game& game, std::uint64_t cell, Model& donor, Model& target,
+                 std::size_t max_calls) {
+    Result r;
+    if (!Usable(game, cell) || donor.actor == 0 || target.actor == 0) {
+        r.failed = true;
+        return r;
+    }
+    Copier c(game, cell, max_calls, r);
+    c.Model2(donor, target, donor.actor, target.actor, false, "the model");
+    return r;
+}
+
+Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor, std::uint64_t target,
+            std::size_t max_calls) {
+    Result r;
+    if (!Usable(game, state.cell) || donor == 0 || target == 0) {
+        r.failed = true;
+        return r;
+    }
+    if (state.body_donor.actor != donor || state.body.actor != target) state.pieces.clear();
+    Copier c(game, state.cell, max_calls, r);
+    c.Model2(state.body_donor, state.body, donor, target, false, "the body");
+    if (c.Stopped()) return r;
+    // The gear: piece by handle. One side wearing a piece the other does not is a gear mismatch (the real Player
+    // shows your save's item there, or none).
+    const auto dw = CoopCharColours::Worn(game, donor), tw = CoopCharColours::Worn(game, target);
+    std::vector<State::Piece> kept;
+    for (const auto& t : tw) {
+        const auto d = std::find_if(dw.begin(), dw.end(), [&](const auto& w) { return w.handle == t.handle; });
+        if (d == dw.end()) {
+            c.Mismatch(true, "gear handle " + std::to_string(t.handle) + ": worn by the real Player, not the puppet");
+            continue;
+        }
+        auto old = std::find_if(state.pieces.begin(), state.pieces.end(),
+                                [&](const State::Piece& p) { return p.handle == t.handle; });
+        State::Piece piece = old != state.pieces.end() ? *old : State::Piece{t.handle, {}, {}};
+        if (!c.Stopped()) {
+            c.Model2(piece.donor, piece.target, d->piece.piece, t.piece.piece, true,
+                     "gear handle " + std::to_string(t.handle));
+        }
+        kept.push_back(std::move(piece));
+    }
+    for (const auto& d : dw) {
+        if (std::none_of(tw.begin(), tw.end(), [&](const auto& w) { return w.handle == d.handle; })) {
+            c.Mismatch(true, "gear handle " + std::to_string(d.handle) + ": worn by the puppet, not the real Player");
+        }
+    }
+    state.pieces = std::move(kept);
+    return r;
+}
+
+}  // namespace CoopNativeLook
