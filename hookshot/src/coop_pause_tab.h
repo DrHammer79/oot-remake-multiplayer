@@ -1208,6 +1208,22 @@ struct MapPaneBack {
     bool place = false;
 };
 MapPaneBack MapPaneOnLookAgain(std::uint64_t was_pane, std::uint64_t pane, bool hidden, bool was_shown, bool sliding);
+// Row 355 (b): MapMenu_00 is also the HUD's minimap in play: its MapType animation shows N_LocalMap_00, BG_00 and the
+// other panes it keys for the pause Map and hides them for the minimap. A content pane we hid under ours is shown again
+// only if it was shown (`was_shown`), and one MapType keys (`map_type_keyed`) only while the Map is still the menu's
+// (`menu_mode`: its BG_00 shown). Closing the - menu from our tab with B switched the Map to the minimap before our
+// give-back; showing N_LocalMap_00 then left a blank parchment over play (rc8 hand shot 12) until MINUS.
+bool MapPaneGiveBack(bool was_shown, bool map_type_keyed, bool menu_mode);
+// Row 355 (a)/(c): a pane's own shown bit "as the layout has it", read once per (list, line, pane) slot: the first
+// reading is kept (`*seen` -1: none yet), as our page's panes live on across openings with the shown bits we set
+// (a value box we hid on the Mods tab read as "the layout hides it" at the next opening: no value on Join's lines).
+bool LayoutOwnShown(int* seen, bool shown_now);
+template <std::size_t N>
+std::array<std::array<int, 2>, N> NoneSeen() {   // (LayoutOwnShown's slots, none read yet)
+    std::array<std::array<int, 2>, N> a{};
+    for (auto& r : a) r.fill(-1);
+    return a;
+}
 
 // The - strip's game tabs shown (3, or 4 with slot 3). The game's own code fills three - tabs; a fourth (Character
 // Select's Characters, in slot 0, his others after it) is filled only by his code patch, built into the game

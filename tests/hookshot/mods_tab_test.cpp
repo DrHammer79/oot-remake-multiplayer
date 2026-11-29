@@ -498,3 +498,47 @@ TEST_CASE("mods tab: a mod's title, settings and text are its author's own words
     CHECK(caption);
     CHECK(text);
 }
+
+TEST_CASE("mods tab (row 355 d): the row picked stays picked when the randomizer's note comes above it") {
+    // rc8 hand shot 10: on the randomizer's page the player picked a setting; the seed was built, its status note
+    // ("Randomizer: seed ... is built") came above, and the picked place then held the Settings heading: no row showed
+    // the cursor and A did nothing. The row picked is kept by what it is, wherever it moves.
+    Mods m;
+    Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+    m.loader->Refresh();
+    std::string status;   // (no note yet)
+    Tab tab({m.loader.get(), nullptr, [&status] { return status; }});
+    tab.Show();
+    auto v = tab.view();
+    const int row = RowNamed(v, "OoT Remake Randomizer");
+    REQUIRE(row >= 0);
+    tab.Select(static_cast<std::size_t>(row));
+    REQUIRE(tab.Press(Input::kDecide));
+    REQUIRE(tab.on_mod_page());
+    v = tab.view();
+    const int sw = RowNamed(v, "Randomizer");
+    REQUIRE(sw > 0);
+    tab.Select(static_cast<std::size_t>(sw));
+    CHECK(tab.view().selected == sw);
+    status = "seed JQT2YXCT (default) is built now";   // (the note comes, above the rows)
+    v = tab.view();
+    REQUIRE(RowNamed(v, "Randomizer: seed JQT2YXCT (default) is built now") > 0);
+    const int moved = RowNamed(v, "Randomizer");
+    CHECK(moved == sw + 1);
+    CHECK(v.selected == moved);   // (the cursor on it, not on the row now at its old place)
+    const auto switch_value = [&] {   // (the "Randomizer" row: the setting "on" of its folder)
+        for (const auto& s : m.loader->Settings(CoopRando::kFolder)) {
+            if (s.setting.key == "on") return s.value;
+        }
+        return std::string("?");
+    };
+    const std::string was = switch_value();
+    CHECK(tab.Press(Input::kDecide));   // A: the row the player sees picked
+    CHECK(switch_value() != was);
+    status.clear();   // (the note goes again: still the same row)
+    v = tab.view();
+    CHECK(v.selected == RowNamed(v, "Randomizer"));
+    CHECK(tab.Press(Input::kDown));   // (Down from it: the next row below it, as shown)
+    v = tab.view();
+    CHECK(v.selected > RowNamed(v, "Randomizer"));
+}
