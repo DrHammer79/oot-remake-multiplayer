@@ -228,6 +228,24 @@ std::vector<Director::DressView> Director::DressTargets() const {
     return out;
 }
 
+std::vector<Director::LookView> Director::NativeLooks() const {
+    std::vector<LookView> out;
+    for (const auto& s : slots_) {
+        if (!RemoteNative(s) || s.phase != Phase::live || s.actor == 0 || s.block == 0) continue;
+        const Target* t = Wanted(s.number);
+        if (t == nullptr || t->donor.empty() || t->actor != s.actor_name) continue;
+        LookView v{.number = s.number, .actor = s.actor, .donor = 0, .cell = s.block + block::kNativeLook, .donor_name = t->donor,
+                   .look_key = t->look_key};
+        for (const auto& d : slots_) {
+            if (d.number == kDonorBase + s.number && d.phase == Phase::live && d.actor_name == t->donor) {
+                v.donor = d.actor;
+            }
+        }
+        out.push_back(std::move(v));
+    }
+    return out;
+}
+
 const Target* Director::Wanted(std::uint8_t number) const {
     for (const auto& t : input_.targets) {
         if (t.number == number) {
@@ -435,6 +453,22 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         for (auto& t : next_input_.targets) {
             t.sounds.clear();  // each received sound is taken once
         }
+    }
+    // Row 11 looks: each real Player's donor, made and parked like a hidden puppet of its own number (no tag, Navi,
+    // map icon, sound, lift or PvP: every one of those goes by a player number or a shown copy).
+    for (std::size_t i = 0, n = input_.targets.size(); i < n; ++i) {
+        const Target& t = input_.targets[i];
+        if (t.donor.empty() || t.number < 1 || t.number > coop::protocol::kMaxPlayers) continue;
+        Target d;
+        d.number = static_cast<std::uint8_t>(kDonorBase + t.number);
+        d.actor = t.donor;
+        d.position = t.position;
+        d.rotation = t.rotation;
+        d.show = Show::hide;
+        d.why = "look donor";
+        d.gear = t.gear;  // its worn pieces are the real Player's gear textures
+        d.color = t.color;
+        input_.targets.push_back(std::move(d));
     }
     for (auto& t : input_.targets) {
         for (auto& slot : slots_) {
@@ -1544,9 +1578,11 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
                 "): " + SlotsText(guest, player, std::nullopt));
         }
     }
-    if (target.show == Show::hide) {
+    if (target.show == Show::hide && slot.number < kDonorBase) {
         return std::nullopt;  // parked: a piece made now would stay down there
     }
+    // (row 11 looks: a donor is never shown; it wears its player's pieces under the floor, so the real Player
+    // can take their gear textures, CoopNativeLook::Copy)
     TwinCheck(slot, guest, now_ms);   // (row 320: before LeftBehind, so a refused twin is not said as row 198's)
     if (target.show == Show::show && now_ms >= slot.rewear_ms) {
         LeftBehind(slot, guest, now_ms);
@@ -2937,6 +2973,10 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         t.number = r.number;
         t.color = r.color ? r.color : coop::protocol::slot_color(r.number);
         t.actor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, NativeShows(r, show, why));
+        if (CoopNativePlayer::IsPlayerActor(t.actor)) {
+            t.donor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, false);  // row 11 looks
+            t.look_key = LookKey(r);
+        }
         if (r.number >= 1 && r.number < 32 && (PvpCopies() & (1u << r.number)) != 0) {
             t.actor = CoopPvpNative::PvpActor(t.actor);  // PvP on real bodies (phase 4)
         }
@@ -3453,7 +3493,8 @@ bool Director::RemoteNative(const Slot& slot) {
 
 bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
     if (r.number < 1 || r.number >= 32 || (NativeAllowed() & (1u << r.number)) == 0) return false;
-    if (r.character != 0 || r.color || r.tunic_copy || r.look_copy) return false;  // a look the game's Link lacks
+    if (r.character != 0) return false;  // another mesh: the real Player cannot wear it
+    if (NativeLookRefused(r.number, LookKey(r))) return false;  // this look did not fit the real Player
     if (show != Show::show || (why != nullptr && std::string_view(why) == "riding")) return false;
     if ((PvpCopies() & (1u << r.number)) != 0) return false;                       // PvP on real bodies
     if (g_watch_places.load(std::memory_order_relaxed) &&
@@ -3461,6 +3502,26 @@ bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
         return false;  // our Link holds that copy (phase 3)
     }
     return true;
+}
+
+std::uint64_t Planner::LookKey(const Remote& r) {
+    std::uint64_t h = 1469598103934665603ull;  // FNV-1a
+    const auto byte = [&h](std::uint8_t b) { h = (h ^ b) * 1099511628211ull; };
+    const auto text = [&](const std::optional<std::string>& s) {
+        byte(s ? 1 : 0);
+        if (s) {
+            for (char c : *s) byte(static_cast<std::uint8_t>(c));
+            byte(0);
+        }
+    };
+    byte(r.adult ? 1 : 0);
+    byte(r.color ? 1 : 0);
+    for (int i = 0; i < 4; ++i) byte(static_cast<std::uint8_t>(r.color.value_or(0) >> (8 * i)));
+    text(r.tunic_copy);
+    byte(r.look_copy ? 1 : 0);
+    for (int i = 0; i < 8; ++i) byte(static_cast<std::uint8_t>(r.look_copy.value_or(0) >> (8 * i)));
+    for (const auto& g : r.gear) text(g);
+    return h;
 }
 
 std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, std::uint16_t character,
@@ -3810,6 +3871,26 @@ void NativeFailed(std::uint8_t number, const std::string& why) {
     if (auto* fail = g_native_fail.load()) fail(number, why);
 }
 
+// Row 11 looks: per player, the look the real Player could not wear (0: none refused). Each its own atomic: the
+// planner reads them on its thread, the copier writes them on the calc thread.
+std::array<std::atomic<std::uint64_t>, 32> g_look_refused{};
+
+void NativeLookFailed(std::uint8_t number, std::uint64_t look_key) {
+    // (not SetNativeFail's routine: that one ends every player's real Player for the session)
+    if (number < 1 || number >= g_look_refused.size()) return;
+    g_look_refused[number].store(look_key, std::memory_order_relaxed);
+}
+
+bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key) {
+    if (number < 1 || number >= g_look_refused.size()) return false;
+    std::uint64_t refused = g_look_refused[number].load(std::memory_order_relaxed);
+    if (refused == 0) return false;
+    if (refused == look_key) return true;
+    // Their look changed: the real Player is tried with it (once more per look).
+    g_look_refused[number].compare_exchange_strong(refused, 0, std::memory_order_relaxed);
+    return false;
+}
+
 std::vector<GamePlace> GamePlaces() {
     std::vector<GamePlace> out;
     if (!g_watch_places.load()) {
@@ -3833,6 +3914,10 @@ std::uint32_t LivePuppets() {
 
 std::vector<Director::DressView> DressTargets() {
     return g_configured && g_director ? g_director->DressTargets() : std::vector<Director::DressView>{};
+}
+
+std::vector<Director::LookView> NativeLooks() {
+    return g_configured && g_director ? g_director->NativeLooks() : std::vector<Director::LookView>{};
 }
 
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us) {

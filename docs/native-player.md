@@ -126,7 +126,19 @@ textures in the same handle.
   sword, shield, tunic kind and boots: which reads choose them is native-player-0121-3's world-guard trace).
 - a character picked (another model, not textures) stays the puppet.
 
-**Still to wire (next steps).** (1) Director: for a native slot, keep its puppet as a second, parked actor (the donor)
-and run `Copy` each calc frame after the real Player is live, the eyes/hair parameters through the same
-`CoopCharColours::Wardrobe` targets as a puppet; (2) Planner::NativeShows: drop the colour / tunic copy / look copy
-rule once `Copy` matches, keep the character and gear rules until the gear follows the player's equipment.
+**Wired (native-look-0121 2/n; the row 11 switch decides whether any of it runs).**
+- Planner: a real Player's target names its donor (`Target::donor`: the actor the plain copy would be, with their
+  tunic copy and colour) and the player's `Planner::LookKey` (age, colour, tunic copy, look copy, gear).
+  `NativeShows` no longer refuses a colour, tunic copy or look copy; a character still stays the puppet.
+- Director: each donor is a target of its own, number `kDonorBase` (0x40) + n, `Show::hide`: made, parked under the
+  floor and deleted by the same code as a hidden puppet, so no tag, Navi, map icon, sound, lift or PvP goes with it
+  (all of those go by a player number below 32 or a shown copy). It wears its player's gear while parked (only a
+  donor: `Equip` still skips hidden puppets), so the real Player can take the gear textures. `NativeLooks()` lists
+  each live real Player with its live donor and its block's `kNativeLook` cell.
+- Hookshot (`coop_hookshot.cpp` `CopyNativeLooks`, each frame before the wardrobe): `CoopNativeLook::Dresser` runs
+  `Copy` for each (64 calls each, 192 a frame), says once when a player wears their look, and refuses a player
+  (`CoopPuppet::NativeLookFailed`) after a mismatch seen for 3 s without a break or no donor/model in 15 s. A refused
+  player is the plain copy until their LookKey changes; the other players' real Players go on (not `NativeFailed`,
+  which ends them all). Eyes, hair parameters and the grip: the real Player is already one of the wardrobe's and
+  the gear parameters' targets (`DressTargets` lists every live slot).
+- Until the first copy (a frame or a few after the real Player is made) it shows your look.

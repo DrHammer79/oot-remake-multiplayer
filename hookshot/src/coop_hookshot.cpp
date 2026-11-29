@@ -109,6 +109,7 @@
 #include "coop_objects.h"
 #include "coop_local_game.h"
 #include "coop_native_player_game.h"
+#include "coop_native_look.h"
 #include "coop_local_layer.h"
 #include "coop_local_probe.h"
 #include "coop_player_input.h"
@@ -3393,6 +3394,24 @@ void DressGearParams(const CoopCharColours::Game& g, const std::vector<CoopPuppe
     dresser.Frame(g, at, targets, SteadyMs(), [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
 }
 
+// Row 11 looks (coop_native_look.h): each remote player's real Player wears its parked donor's textures; a look it
+// cannot wear makes only that player the plain copy (CoopPuppet::NativeLookFailed). No real Player: nothing done.
+void CopyNativeLooks(const CoopCharColours::Game& g) {
+    const auto looks = CoopPuppet::NativeLooks();
+    if (looks.empty()) return;
+    static CoopNativeLook::Dresser dresser;
+    std::vector<CoopNativeLook::Wearer> wearers;
+    wearers.reserve(looks.size());
+    for (const auto& v : looks) {
+        wearers.push_back({.number = v.number, .actor = v.actor, .donor = v.donor, .cell = v.cell,
+                           .donor_name = v.donor_name, .look_key = v.look_key});
+    }
+    dresser.Frame(
+        g, wearers, SteadyMs(),
+        [](std::uint8_t number, std::uint64_t key, const std::string&) { CoopPuppet::NativeLookFailed(number, key); },
+        [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
+}
+
 // Character Select's Customize options on the puppets, co-op's own (coop_char_colours.h): each frame, the game's own
 // model calls for each live puppet that is due. Solo nothing is live, so nothing is done.
 void DressCharacters(void* ctx) {
@@ -3416,6 +3435,7 @@ void DressCharacters(void* ctx) {
     }();
     CoopCharColours::Game g = game;
     g.main_base = CoopRuntime::MainBase();
+    CopyNativeLooks(g);
     std::vector<CoopCharColours::Target> targets;
     targets.reserve(views.size() + 1);
     for (const auto& v : views) {
