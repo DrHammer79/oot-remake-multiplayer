@@ -292,33 +292,30 @@ private:
     std::uint32_t ours_ = 0;
 };
 
-// Link's body (collision) off while in a form, as the game's own ExecutePhysicsChangeRigidBodyEnableLayerMask-
-// ByLayerHitMaskEntity node does it (string main+0x3da2fd0, GetName main+0x278c990, vtable main+0x49b9408): its
-// enter (slot 10, main+0xdccd70) keeps the body's current layer mask (u64 body+0x120, read so only when body+0x68 is 0
-// and no pending change: [body+0x60]+0x100 bit 14) and calls the game's layer-mask setter main+0x15b3a0(body, mask);
-// its leave (slot 12, main+0xc64250) calls the setter with the kept mask. We set mask 0 (no layer) on every body of
-// Link's physics lists (as the game's OneshotChangeForceNoHitMode, main+0x295f0d0, walks them: [[actor+0x270]+0x50]
-// +0x20: entities s32 n +0x18, list +0x20; sensors s32 n +0x38, list +0x40; each entry [+8] a group of s32 n at +0x10,
-// 0x18-byte items at +0x18, the body at item +8) and on leave give each body still Link's its kept mask back.
-class BodyOff {
+// Link's own actor takes no hit while in a form (only the form's loss reaches his hearts, ef::Hearts), by the game's
+// own no-hit state of a body. main+0x158d40(body, flag) sets a body's no-hit flag (body+0x70 bit 11, under the body's
+// lock +0x38). Each actor keeps a map of its bodies, [[actor+0x270]+0x240] (CoopBossNative::addr kComponentNoHit: u64
+// keys +0x20, u32 values +0x28, s32 slots +0x34), whose value is a set of requester bits: OneshotChangeForceNoHitMode
+// (main+0x295f0d0) uses bit 0, the Life component's own invincibility after a hit (main+0x8d72c0) bit 1 on the bodies
+// of the sensor list ([[[actor+0x270]+0x50]+0x20]: s32 n +0x38, list +0x40; each entry [+8] a group of s32 n at
+// +0x10, 0x18-byte items at +0x18, the body at item +8). Both call main+0x158d40(body, 1) when a value leaves 0 and
+// (body, 0) when it comes back to 0. We do the same with our own bit on every body of Link's sensor list, as the
+// game's invincibility does (a player still takes loading zones and doors then: his layers and contacts are kept).
+class NoHit {
 public:
-    struct Body {
-        std::uint64_t body = 0;
-        std::uint64_t mask = 0;  // body+0x120
-        bool settled = false;    // no pending change (the node's own read rule)
-    };
-    using Set = std::pair<std::uint64_t, std::uint64_t>;  // (body, mask): one setter call
-    // A frame in the form: Link's bodies read now; the setter calls to make now (each body with a layer on: kept and
-    // set to 0; a body the game turned on again in between keeps its newer mask as the one given back).
-    std::vector<Set> Off(const std::vector<Body>& now);
-    // Leaving: Link's bodies read now; the calls giving back each kept mask to a body still listed and still at 0
-    // (one the game set itself in between keeps the game's). Nothing kept afterwards.
-    std::vector<Set> Back(const std::vector<Body>& now);
-    std::size_t Kept() const { return kept_.size(); }
-    void Reset() { kept_.clear(); }
+    static constexpr std::uint32_t kOurBit = 0x80000000u;  // (the game's requesters: bit 0, bit 1)
+    // Our bit was just set on the body's value; `before` is the value before. True: the value left 0, call
+    // main+0x158d40(body, 1) now, as the game does.
+    bool Marked(std::uint64_t body, std::uint32_t before);
+    bool Ours(std::uint64_t body) const;
+    // Our bit was just cleared; `before` is the value before. True: our bit was all that held it, call
+    // main+0x158d40(body, 0) now.
+    static bool Unmarked(std::uint32_t before) { return (before & kOurBit) != 0 && (before & ~kOurBit) == 0; }
+    std::size_t Count() const { return ours_.size(); }
+    void Reset() { ours_.clear(); }
 
 private:
-    std::vector<Set> kept_;
+    std::vector<std::uint64_t> ours_;
 };
 
 // The present thread's rules, one Step a module frame: when the form is wanted (the copy director makes it at Link's

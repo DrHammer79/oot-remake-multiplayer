@@ -370,33 +370,15 @@ Session::Out Session::Step(const In& in, std::uint64_t now_ms) {
     return out;
 }
 
-std::vector<BodyOff::Set> BodyOff::Off(const std::vector<Body>& now) {
-    std::vector<Set> calls;
-    for (const Body& b : now) {
-        if (b.body == 0 || !b.settled || b.mask == 0) {
-            continue;  // (not read as the node reads it, or no layer on: nothing to do)
-        }
-        auto it = std::find_if(kept_.begin(), kept_.end(), [&](const Set& k) { return k.first == b.body; });
-        if (it == kept_.end()) {
-            kept_.emplace_back(b.body, b.mask);
-        } else {
-            it->second = b.mask;  // the game turned it on again: its newer mask is the one given back
-        }
-        calls.emplace_back(b.body, 0);
+bool NoHit::Marked(std::uint64_t body, std::uint32_t before) {
+    if (!Ours(body)) {
+        ours_.push_back(body);
     }
-    return calls;
+    return before == 0;
 }
 
-std::vector<BodyOff::Set> BodyOff::Back(const std::vector<Body>& now) {
-    std::vector<Set> calls;
-    for (const Set& k : kept_) {
-        const auto it = std::find_if(now.begin(), now.end(), [&](const Body& b) { return b.body == k.first; });
-        if (it != now.end() && it->mask == 0) {
-            calls.push_back(k);
-        }
-    }
-    kept_.clear();
-    return calls;
+bool NoHit::Ours(std::uint64_t body) const {
+    return std::find(ours_.begin(), ours_.end(), body) != ours_.end();
 }
 
 }  // namespace CoopEnemyForms
