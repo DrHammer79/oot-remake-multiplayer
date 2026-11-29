@@ -1994,8 +1994,8 @@ def in_project_models(dicts, romfs, members, item, project, models, tag, say):
         return []
 
 
-def write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, slots, log=print):
-    """The puppets' own copies of the coloured items (puppet_pack.look_items): per slot, each
+def write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, copies, log=print):
+    """The puppets' own copies of the coloured items (puppet_pack.look_items): per copy, each
     item's actor, its models naming the slot's textures, and those textures. Returns (the
     manifest's look_items, new ActorInfo rows, new GameActorInfo rows); an item this romfs lacks
     is left out and said."""
@@ -2022,9 +2022,9 @@ def write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, slots, l
         # a twin it cannot make is said, and its 0.12.0 copies are made all the same.
         twin_models = in_project_models(dicts, romfs, members, item, project, models, look_items.look_tag(1),
                                         lambda e: log(f"look items: {item}: no twins ({e}), its copies as before"))
-        # (each slot's two copies, then one more, the neutral copy (row 198): the game's colours, marked, never
-        # painted, worn by a puppet with no slot of its own, so it never wears the game's item your colour is drawn on)
-        for slot in range(1, slots * look_items.COPIES_PER_SLOT + 2):
+        # (the pool's copies, then one more, the neutral copy (row 198): the game's colours, marked, never
+        # painted, worn by a puppet with no copy of its own, so it never wears the game's item your colour is drawn on)
+        for slot in range(1, copies + 2):
             plain = look_items.actor_name(item, slot)
             kinds = [(plain, None, models)]
             if twin_models:
@@ -2084,10 +2084,9 @@ def write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, slots, l
             twins.append(item)
         made.append(item)
     if made:
-        log(f"look items: {len(made)} items x {slots} slots x {look_items.COPIES_PER_SLOT} copies ({len(files)} files): "
+        log(f"look items: {len(made)} items x {copies} copies + the neutral one ({len(files)} files): "
             "puppets in their own gear colours")
-    copies = slots * look_items.COPIES_PER_SLOT
-    return ({"slots": slots, "copies": copies, "neutral": copies + 1, "actors": made, "twins": twins, "files": files}
+    return ({"copies": copies, "neutral": copies + 1, "actors": made, "twins": twins, "files": files}
             if made else None, new_ai, new_gai)
 
 
@@ -2487,7 +2486,7 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
 
 def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=False, sound_user=None,
           tunics=(), test_tunic=None, stand_in_effects=True, basic_xlink=False, title_rows=False, pause_tab=False,
-          look_slots=look_items.SLOTS, perception=True, blade_copies=look_items.BLADE_COPIES,
+          look_copies=look_items.COPIES, perception=True, blade_copies=look_items.BLADE_COPIES,
           skins=(), test_skin=None, game_has=None, game_read=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
           enemy_forms_on=False):
@@ -2501,8 +2500,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     `sound`: False builds the puppets without Link's sounds (issue 131). `player_footsteps`: keep
     the player's footstep param instead of the puppet's own (FOOTSTEP_OVERRIDES). `sound_user`: another
     SLink user for the puppets' sounds (SLINK_DIR). `basic_xlink`: the shared ActorBasic XLink param
-    instead of the player's (test switch, the pack before puppet-looks). `look_slots`: how many
-    players' puppets can wear gear colours of their own (puppet_pack.look_items; 0: none).
+    instead of the player's (test switch, the pack before puppet-looks). `look_copies`: how many
+    players' puppets can wear gear colours of their own (puppet_pack.look_items, a pool; 0: none).
     `perception`: True makes the puppets a target of the game's perception (PERCEPTION_SOURCE), each with a
     quiet copy (quiet_name) for the scenes with stealth guards (guard_scenes); on by default (PERCEPTION_SOURCE).
     `skins`: [(id, mod folder)] character model mods to make puppets of (skin.py; each a puppet per
@@ -2681,11 +2680,11 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 write(os.path.join(mod_dir, look_live.DIR, look_cap.FILE), cap_blob)
                 look_files["cap"] = f"{look_live.DIR}/{look_cap.FILE}"
     look_item_files = None
-    look_slots = max(0, min(look_slots, look_items.MAX_SLOTS))
-    if tunics and look_slots > 0:
+    look_copies = max(0, min(look_copies, look_items.MAX_COPIES))
+    if tunics and look_copies > 0:
         gai_rows = {r["__RowId"]: r for r in gai}
         look_item_files, rows, grows = write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows,
-                                                        look_slots, log)
+                                                        look_copies, log)
         new_ai += rows
         new_gai += grows
     blade_files = None
@@ -3403,8 +3402,9 @@ def main(argv=None):
                          "(and every sword with that effect), worn or not, solo too")
     ap.add_argument("--test-skin", metavar="ID",
                     help="test switch: every puppet wears the --skin of this id (a hook that knows no skins)")
-    ap.add_argument("--look-slots", type=int, default=look_items.SLOTS, metavar="N",
-                    help="how many players' puppets wear gear colours of their own (look_items.py; 0 to 4, 0: none)")
+    ap.add_argument("--look-copies", type=int, default=look_items.COPIES, metavar="N",
+                    help="how many players' puppets wear gear colours of their own (look_items.py, a pool of "
+                         f"copies; 0 to {look_items.MAX_COPIES}, 0: none)")
     ap.add_argument("--blade-copies", type=int, default=look_items.BLADE_COPIES, metavar="N",
                     help="copies of each sword per player number, so every puppet's blade is its own "
                          "(look_items.is_wearer_item; 0: none, puppets wear the game's items)")
@@ -3479,7 +3479,7 @@ def _main_build(a, romfs, hud_reader=None):
               player_footsteps=a.player_footsteps,
               sound_user=a.sound_user, tunics=tunics, test_tunic=a.test_tunic,
               stand_in_effects=not a.no_seed_trail, basic_xlink=a.basic_xlink,
-              title_rows=a.title_rows, pause_tab=a.pause_tab, look_slots=max(0, min(a.look_slots, look_items.MAX_SLOTS)),
+              title_rows=a.title_rows, pause_tab=a.pause_tab, look_copies=max(0, min(a.look_copies, look_items.MAX_COPIES)),
               perception=not a.no_perception,
               blade_copies=max(0, min(a.blade_copies, look_items.BLADE_COPIES)), skins=skins, test_skin=a.test_skin,
               skin_effects=a.skin_effects,
