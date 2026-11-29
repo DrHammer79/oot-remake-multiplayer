@@ -2244,11 +2244,12 @@ bool g_guide_logged = false;
 std::uint64_t g_coop_guide = 0, g_coop_guide_layout = 0;
 int g_coop_guide_on = -1;
 bool g_coop_guide_texts = false;
+int g_coop_guide_frames = 0;   // strip updates it has been shown (CoopGuideFits judges it at kGuideCheckFrames)
 constexpr const char* kCoopGuide = "Pa_CoopGuide_00";
 
 void CoopGuideLookUp(void* ctx, std::uint64_t layout) {
     g_coop_guide = FindOwnPane(ctx, layout, kCoopGuide);
-    g_coop_guide_layout = layout, g_coop_guide_on = -1, g_coop_guide_texts = false;
+    g_coop_guide_layout = layout, g_coop_guide_on = -1, g_coop_guide_texts = false, g_coop_guide_frames = 0;
     if (g_coop_guide == 0) {
         LOG_INFO(Core, "coop: pause tab: no footer A key in this strip (an older pack): the game's guide alone");
         return;
@@ -2259,8 +2260,43 @@ void CoopGuideLookUp(void* ctx, std::uint64_t layout) {
 
 // Shown while one of our tabs is lit (CoopPauseTab::MinusGuideKeyShown); only a change is written. Its letter and
 // words are set before it first shows; when either is not set it stays hidden for this strip (said once).
+// Whether the game laid our shown key clear of its own shown keys ("Back"; CoopPauseTab::FooterKeysClash): each
+// shown Pa_Guide_00..04's global matrix against ours and our size. False, with the reason logged, on a clash or a read
+// that failed.
+bool CoopGuideFits() {
+    float m[12] = {};
+    const float w = Read<float>(g_coop_guide + 0x58), h = Read<float>(g_coop_guide + 0x5c);
+    if (!CoopRuntime::Read(g_coop_guide + 0x28, m, sizeof m)) {
+        LOG_INFO(Core, "coop: pause tab: footer A key: its place not readable: hidden, the game's guide alone");
+        return false;
+    }
+    for (int i = 0; i < kGuideParts; ++i) {
+        const std::uint64_t part = g_guide[static_cast<std::size_t>(i)].part;
+        if (part == 0 || part == g_coop_guide || (Read<std::uint32_t>(part + 0xa8) & 1u) == 0) continue;
+        float g[12] = {};
+        const bool read = CoopRuntime::Read(part + 0x28, g, sizeof g);
+        if (read && !FooterKeysClash(m, w, h, g)) continue;
+        LOG_INFO(Core, "coop: pause tab: footer A key at ({:.0f}, {:.0f}) {:.0f} x {:.0f} on the game's guide {} at "
+                       "({:.0f}, {:.0f}){}: hidden, the game's guide alone",
+                 m[9], m[10], w, h, i, read ? g[9] : 0.0f, read ? g[10] : 0.0f, read ? "" : " (not readable)");
+        return false;
+    }
+    LOG_INFO(Core, "coop: pause tab: footer A key at ({:.0f}, {:.0f}) {:.0f} x {:.0f}: clear of the game's keys", m[9],
+             m[10], w, h);
+    return true;
+}
+
 void CoopGuideShow(void* ctx, bool want) {
-    if (g_coop_guide == 0 || g_coop_guide_on == (want ? 1 : 0)) return;
+    if (g_coop_guide == 0) return;
+    if (want && g_coop_guide_on == 1) {
+        // (a few updates shown: where the game laid it, once per strip; on "Back" it goes for this strip)
+        if (g_coop_guide_frames < kGuideCheckFrames && ++g_coop_guide_frames == kGuideCheckFrames && !CoopGuideFits()) {
+            SetVisible(ctx, g_coop_guide, false);
+            g_coop_guide = 0;
+        }
+        return;
+    }
+    if (g_coop_guide_on == (want ? 1 : 0)) return;
     if (want && !g_coop_guide_texts) {
         const std::string part = kCoopGuide;
         const auto icon = SetTextCount(ctx, g_coop_guide_layout, part + "/T_Icon_00", "LayoutMsg/MenuOverlay_00",

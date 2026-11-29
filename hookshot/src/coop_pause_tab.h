@@ -26,6 +26,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -766,6 +767,25 @@ int NoteLine(const std::vector<ListLine>& lines);
 // - menu (its page has the pad: A is ours there, B the game's own "Back" beside it); never on the Map or the game's
 // other pages, nor while the strip is the + menu's.
 inline bool MinusGuideKeyShown(bool minus_shown, int minus_lit) { return minus_shown && minus_lit >= 0; }
+
+// Row 339b safety (review-c123-24 03:24): that the footer's alignment pane lays our out-of-order key out beside the
+// game's "Back" is not proven, so once it has been shown a few strip updates (kGuideCheckFrames: the game lays the
+// footer out on its own steps, as map-icons CheckDrawn judges the copies placed on the steps before) the module reads
+// both keys' global matrices (pane+0x28: scales at [0] / [4], place at [9] / [10]) and our key's own size (pane+0x58 /
+// +0x5c, docs/game-ui.md) and hides ours for this strip when a shown key of the game's sits within our key's width
+// (and height) of it. A matrix or size it cannot trust (not finite, no scale, no size) counts as a clash: hidden is
+// 0.12.0's footer, never one on top of "Back".
+inline constexpr int kGuideCheckFrames = 3;
+inline bool FooterKeysClash(const float ours[12], float ours_w, float ours_h, const float game[12]) {
+    for (const int i : {0, 4, 9, 10}) {
+        if (!std::isfinite(ours[i]) || !std::isfinite(game[i])) return true;
+    }
+    const float w = ours_w * std::fabs(ours[0]), h = ours_h * std::fabs(ours[4]);
+    if (!std::isfinite(w) || !std::isfinite(h) || !(w > 1.0f) || !(h > 1.0f) || !(std::fabs(game[0]) > 1e-3f) ||
+        !(std::fabs(game[4]) > 1e-3f))
+        return true;
+    return std::fabs(ours[9] - game[9]) < w && std::fabs(ours[10] - game[10]) < h;
+}
 
 // --- Typing with a pad: the list's rows are the keys ---
 // The game has no text entry and no keyboard of its own (docs/game-ui.md, "Frames for a text field"; a grid of its
