@@ -1287,7 +1287,7 @@ public:
             session_->set_color(*color);
         }
         const auto report = session_->frame(reading, hold ? &*hold : nullptr);
-        CoopMapRefresh::TheRefresher().SetInPlay(reading.has_value());  // rows 63/76: no refresh off play (session)
+        CoopMapRefresh::TheRefresher().SetInPlay(reading.has_value(), SteadyMs());  // rows 63/76: no refresh off play (session)
         CoopLifeGauge::TheRefresher().SetInPlay(reading.has_value());  // row 238: nor of the HUD gauges
         if (memory) {  // minimap-b: the current dungeon's map or compass going 1 -> 0, logged with its context
             WatchMapDrops(*memory, reading.has_value(),
@@ -1521,10 +1521,11 @@ public:
                          : "no room gimmick flags held");
         }
         if (map_refresh_) {  // another player's map, compass, boss key or floors (also the join snapshot, a reset)
+            // (rows 363 / 360: each item and value once a window, CoopMapRefresh::Refresher; a value traded back
+            // and forth between the games blinked the map with its paper sound in a loop)
             for (const auto& r : report.received) {
                 if (coop::host::is_hud_dungeon_item(r.key)) {
-                    CoopMapRefresh::TheRefresher().Want(SteadyMs());
-                    break;
+                    CoopMapRefresh::TheRefresher().Want(SteadyMs(), r.key.hash, r.after.value);
                 }
             }
         }
@@ -4067,7 +4068,7 @@ void LocalFrameOff(Core::System& system, bool writes) {
         }
         WatchMapDrops(memory, facts.position.has_value(), scene, facts.position);
         KeepMapsAlone(memory, facts.position.has_value(), scene);
-        CoopMapRefresh::TheRefresher().SetInPlay(facts.position.has_value());  // rows 63/76: no refresh off play (alone)
+        CoopMapRefresh::TheRefresher().SetInPlay(facts.position.has_value(), SteadyMs());  // rows 63/76: no refresh off play (alone)
         CoopLifeGauge::TheRefresher().SetInPlay(facts.position.has_value());  // row 238: nor of the HUD gauges
         CoopLifeGauge::TheRefresher().SetSettled(true);  // (the flag is not read alone)
         static MendClocks mend_since_us{};
