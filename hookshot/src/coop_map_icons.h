@@ -61,6 +61,20 @@ inline constexpr std::uint32_t kTurnMarkBits = 0x3F9E0651;   // 1.2345678f: an e
 // v0.12.0 path, no copies stepped).
 std::uint64_t TurnPlace(const std::string& turn_env, std::optional<bool> proven);
 
+// map-icons-0121 (owner rc1: no icon of the other player at all): the copies are shown, moved and named without one
+// failed call, yet none was seen, and the overlay's arrows were off from the moment copy 0 was found (Up). So the
+// overlay now stays on until the game itself proves a copy drawn (Icons::Drawn): a shown copy, on a frame after it was
+// placed, read back as the game's layout computed it: still shown (flags bit 0), its alpha with its parents' (+0x78,
+// CoopMapPage kPaneAlpha) above kDrawnAlpha, a real global matrix (+0x28, not all zeros) whose place is the clip's
+// matrix applied to the spot we wrote (within kDrawnNear), and the copy's arrow N_Player_00 the same (shown, alpha,
+// its place within kOverlap of the copy's: the part's own layout computed too). kDrawnChecks such checks in a row
+// prove it for the boot; kDrawnGiveUp failed ones put what failed into DrawWhy (one log line), the overlay staying.
+inline constexpr float kDrawnNear = 2.0f;       // layout units
+inline constexpr float kDrawnAlpha = 0.05f;
+inline constexpr int kDrawnChecks = 3;
+inline constexpr int kDrawnGiveUp = 120;        // about 2 s of map shown with someone on it
+inline constexpr std::uint64_t kPaneGlobalAlpha = 0x78;   // pane+: f32 its alpha with its parents' (coop_map_page.h)
+
 // One other player on the map shown, in the layout's units (3840 x 2160, x right, y down from the top left).
 struct Mark {
     std::uint8_t number = 0;
@@ -131,7 +145,7 @@ std::string StateJson();               // the bridge's thread: "null" before the
 class Icons {
 public:
     // False when the map screen, its clip or the copies are not there (no pack, the title, a load): the module then
-    // draws nothing on the maps either (CoopHookshot: the overlay's map names only while Up() was never true).
+    // draws nothing on the maps either (CoopHookshot: the overlay's map arrows and names stay until Drawn()).
     bool Step(CoopNativeTags::Game& game, const Frame& frame);
     void HideAll(CoopNativeTags::Game& game);
     // A scene load (or a new map screen): every pane known is dropped, with no game call (they may be freed).
@@ -144,6 +158,11 @@ public:
     std::optional<bool> TurnProven() const { return turn_proven_; }
     std::uint32_t TurnMarkSeen() const { return turn_seen_; }   // the word CheckTurn read (for the log)
     const std::string& why() const { return why_; }
+    // True once the game was seen drawing a shown copy (kDrawnChecks in a row; for the boot, not reset by Forget):
+    // only then may the overlay leave the others' arrows to the copies (coop_hookshot.cpp MapIcons, g_map_native).
+    bool Drawn() const { return drawn_; }
+    // What the last failed draw check read, once kDrawnGiveUp checks failed in a row (empty before, and once drawn).
+    const std::string& DrawWhy() const { return draw_why_; }
     // The rotation-offset probe: an icon layout's (a PaMapIcon_00 the map screen holds) arrow N_PlayerRotate_00; 0
     // when not found.
     // `table`: the map layout's pane table.
@@ -174,6 +193,8 @@ private:
         bool arrow_shown = false;
         bool ready = false, name_set = false;
         bool mark_checked = false;   // copy 0: its pane's turn mark read (and cleared) on this screen
+        // the spots written on the last two steps (the game may have computed the frame with either): the draw check
+        std::optional<std::array<float, 2>> placed, placed_before;
         std::optional<float> turned;
         std::string named;
         std::uint32_t rgb = 0;
@@ -187,6 +208,8 @@ private:
     bool Screen(CoopNativeTags::Game& game);      // the map screen and its layout (a new one: Forget); false: none
     bool TurnMark(CoopNativeTags::Game& game);    // copy 0's mark read + cleared once per screen; false: not yet
     void Show(CoopNativeTags::Game& game, std::uint64_t pane, bool shown);
+    // The draw check over the copies shown on the last step, `clip` the clip's global matrix read now.
+    void CheckDrawn(CoopNativeTags::Game& game, const float clip[12]);
 
     std::uint64_t screen_ = 0, layout_ = 0, clip_ = 0, table_ = 0;
     std::uint64_t block_ = 0;
@@ -195,6 +218,9 @@ private:
     std::optional<bool> turn_proven_;   // (not reset by Forget: the pack is the same all boot)
     std::uint32_t turn_seen_ = 0;
     std::string why_;
+    bool drawn_ = false;   // (not reset by Forget: the pack and the game are the same all boot)
+    int drawn_seen_ = 0, drawn_missed_ = 0;
+    std::string draw_why_;
     std::vector<std::string> names_;
     std::array<Copy, kCopies> copies_{};
     std::vector<std::size_t> shown_;

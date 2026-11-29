@@ -652,7 +652,7 @@ private:
 std::atomic<bool> g_tags_drawn{false};   // true: the overlay draws the name text (native off or failed)
 CoopNativeTags::Balloons g_balloons;     // the game's thread only
 // The others on the maps as the game's own map icons (coop_map_icons.h, item 8 / #255). LICHII_COOP_MAP_NATIVE=0: the
-// overlay's map names instead. g_map_native: the copies were found (the pack has them): the overlay draws none.
+// overlay's map names instead. g_map_native: the game was seen drawing the copies (Icons::Drawn): the overlay draws none.
 CoopMapIcons::Icons g_map_icons;         // the game's thread only
 std::atomic<bool> g_map_native{false};
 
@@ -739,7 +739,18 @@ void MapIcons(void* ctx) {
     g_map_icons.TurnAt(place);
     g_map_icons.Step(game, frame);
     if (CoopPlaytest::On()) CoopMapIcons::PublishState(CoopMapIcons::Json(g_map_icons.Snapshot(game)));   // (test-only)
-    if (g_map_icons.Up()) g_map_native.store(true);
+    // The overlay's arrows go off only once the game was seen drawing a copy (Icons::Drawn, map-icons-0121: copies
+    // found, shown and moved, yet none seen in the owner's rc1 game while Up() had switched the overlay off).
+    static bool said_drawn = false, said_draw_why = false;
+    if (g_map_icons.Drawn()) g_map_native.store(true);
+    if (g_map_icons.Drawn() && !said_drawn) {
+        said_drawn = true;
+        LOG_INFO(Core, "coop: map icons: drawn by the game ({} shown): the overlay's arrows are off", g_map_icons.shown());
+    }
+    if (!g_map_icons.DrawWhy().empty() && !said_draw_why) {
+        said_draw_why = true;
+        LOG_INFO(Core, "coop: map icons: {}: the overlay's arrows stay", g_map_icons.DrawWhy());
+    }
     if (g_map_icons.why() != said) {
         said = g_map_icons.why();
         LOG_INFO(Core, "coop: map icons: {}", said.empty() ? fmt::format("on the game's map icons ({} shown)", g_map_icons.shown()) : said);
