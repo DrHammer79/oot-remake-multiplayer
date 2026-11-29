@@ -384,6 +384,16 @@ std::optional<std::int32_t> GameFlags::get_int_live(std::uint32_t hash) {
   return static_cast<std::int32_t>(*v);
 }
 
+std::optional<std::uint64_t> GameFlags::bool_live_address(std::uint32_t hash) {
+  const auto mgr = manager(memory_);
+  if (!mgr) return std::nullopt;
+  const auto index = find(memory_, *mgr, kBool, hash);
+  if (!index) return std::nullopt;
+  const auto entries = read_ptr(memory_, *mgr + kBool.entries);
+  if (!entries) return std::nullopt;
+  return *entries + kBool.stride * *index + kBool.value;
+}
+
 std::optional<float> GameFlags::get_float(std::uint32_t hash) {
   const auto mgr = manager(memory_);
   if (!mgr) return std::nullopt;

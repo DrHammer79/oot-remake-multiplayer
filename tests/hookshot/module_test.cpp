@@ -320,6 +320,20 @@ TEST_CASE("hookshot: the module refuses puppet creates before they reach the gam
     CHECK(src.find("LICHII_COOP_HOOKSHOT_LINK_PUPPETS") != std::string::npos);
 }
 
+// Looks G3: a call's hold_one byte is held by CoopCallers::Invoke around the game call itself, after the refusal.
+TEST_CASE("hookshot: every game call goes through CoopCallers::Invoke, directly around g_api->call") {
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const auto refused = src.find("if (Refused(c))");
+    const auto invoke = src.find("return CoopCallers::Invoke(guest, c, [ctx](const CoopPuppet::Call& call) {");
+    const auto call = src.find("g_api->call(ctx, &k, &x0)");
+    REQUIRE(refused != std::string::npos);
+    REQUIRE(invoke != std::string::npos);
+    REQUIRE(call != std::string::npos);
+    CHECK(refused < invoke);
+    CHECK(invoke < call);
+    CHECK(call - invoke < 700);   // in that lambda
+}
+
 TEST_CASE("hookshot: the module builds every hook file the emulator builds, but the cave") {
     const std::string cmake = ReadFile(kRepo / "hookshot" / "CMakeLists.txt");
     CHECK(cmake.find("lichii/hook/core.cmake") != std::string::npos);

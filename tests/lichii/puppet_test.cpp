@@ -19,6 +19,7 @@
 #include "coop_fairy.h"
 #include "coop_lift_player.h"
 #include "coop_move_probe.h"
+#include "coop_callers.h"
 #include "coop_puppet.h"
 #include "coop_puppet_own.h"
 #include "coop_pvp_native.h"
@@ -61,6 +62,7 @@ public:
         return true;
     }
     bool Write(std::uint64_t address, const void* in, std::size_t size) override {
+        writes.emplace_back(address, size);
         const auto* p = static_cast<const std::uint8_t*>(in);
         for (std::size_t i = 0; i < size; ++i) {
             const auto it = pages_.find((address + i) & ~0xfffULL);
@@ -81,6 +83,7 @@ public:
     void Set(std::uint64_t address, const T& v) {
         REQUIRE(Write(address, &v, sizeof(T)));
     }
+    std::vector<std::pair<std::uint64_t, std::size_t>> writes;   // every write, the tests' Set too (address, size)
 
 private:
     std::map<std::uint64_t, std::array<std::uint8_t, 0x1000>> pages_;
@@ -105,6 +108,31 @@ struct Game {
         guest.Map(kActor, 0x400);
         guest.Set(kBase + addr::kActorManagerPtr, kManager);
         guest.Set(kBase + addr::kGotCreateDefault, kDefault);
+        BootsFlag(true);   // (the GameDataList default: boots are worn)
+    }
+    // Looks G3: our save's Bool addr::kBootsWriteFlag in a one-entry GameData Bool table (coop/host/game_flags.cpp's
+    // layout: manager at main + 0x4e842a8, table at +0x10), or no GameData manager at all (nullopt).
+    static constexpr std::uint64_t kGameData = 0x600000000;
+    static constexpr std::uint64_t kGameDataPtr = kBase + 0x4e842a8;
+    static constexpr std::uint64_t kEntries = kGameData + 0x1000, kSlots = kGameData + 0x2000;
+    static constexpr std::uint64_t kBootsLive = kEntries + 0x16;   // its live byte (+0x17 the saved copy)
+    void BootsFlag(std::optional<bool> v) {
+        guest.Map(kGameDataPtr, 8);
+        if (!v) {
+            guest.Set(kGameDataPtr, std::uint64_t{0});
+            return;
+        }
+        guest.Map(kGameData, 0x3000);
+        guest.Set(kGameDataPtr, kGameData);
+        constexpr std::uint32_t kCap = 7;
+        guest.Set(kGameData + 0x10, std::uint32_t{1});   // count
+        guest.Set(kGameData + 0x18, kEntries);
+        guest.Set(kGameData + 0x20, kSlots);
+        guest.Set(kGameData + 0x2c, kCap);
+        guest.Set(kSlots + 8 * (addr::kBootsWriteFlag % kCap), addr::kBootsWriteFlag);
+        guest.Set(kSlots + 8 * (addr::kBootsWriteFlag % kCap) + 4, std::uint32_t{0});
+        guest.Set(kBootsLive, static_cast<std::uint8_t>(*v ? 1 : 0));
+        guest.Set(kBootsLive + 1, static_cast<std::uint8_t>(*v ? 1 : 0));
     }
     // What the manager does: a request in the handle slot at once, loading
     // (state 2); later ready (3) with the actor, which is alive.
@@ -1071,6 +1099,110 @@ TEST_CASE("puppet gear: each known piece worn once, on its own name cell") {
     CHECK(calls[0].x[1] == 6u);
 }
 
+
+// Looks G3 (review-looks-0130, A #105): the game's boots equip sets our save's PlayerStatus Bool
+// addr::kBootsWriteFlag (its get reads the live byte; 0 -> a push into the Bool queue) whoever wears the boots. A
+// co-op copy (puppet, donor, real Player: the same Equip) still wears their boots, and the game never writes: the
+// call carries that live byte as hold_one, and the runtime's guard (CoopCallers::Invoke, as Hookshot's RunCalls
+// makes every call) makes it read 1 around the game call alone. The fake below does what the game's call does.
+TEST_CASE("puppet gear: a friend's boots are worn and our save's Bool is never written (the game's boots equip)") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    MakeLive(d, g);
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = kParts + 0x800;
+    g.guest.Map(kParts, 0x1000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    Target t = At(1, 4, 5, 6);
+    t.gear[0] = "Weapon_Sword_Kokiri";
+    t.gear[4] = "Armor_Adult_Lower_Boots_Iron";
+    // One frame with the game's equip as f_7101013f20 has it for kind 9: the live byte 0 -> "set true" (counted).
+    int game_writes = 0;
+    std::vector<std::uint8_t> live_at_boots;
+    const auto game = [&](const Call& c) {
+        if (c.function == kBase + addr::kEquip && c.x[1] == addr::kBootsKind) {
+            const auto live = g.guest.Get<std::uint8_t>(Game::kBootsLive);
+            live_at_boots.push_back(live);
+            if (live == 0) ++game_writes;
+        }
+        return std::optional<std::uint64_t>(1);
+    };
+    const auto frame = [&](std::uint64_t now) {
+        std::vector<Call> calls;
+        auto call = d.Step(g.guest, false, 0, now);
+        while (call) {
+            calls.push_back(*call);
+            const bool boots = call->function == kBase + addr::kEquip && call->x[1] == addr::kBootsKind;
+            CHECK(call->hold_one == (boots ? Game::kBootsLive : 0u));
+            const auto x0 = CoopCallers::Invoke(g.guest, *call, game);
+            REQUIRE(x0);
+            call = d.Step(g.guest, true, *x0, now);
+            REQUIRE(calls.size() < 16);
+        }
+        return calls;
+    };
+    const auto boots_calls = [](const std::vector<Call>& calls) {
+        return std::count_if(calls.begin(), calls.end(), [](const Call& c) {
+            return c.function == kBase + addr::kEquip && c.x[1] == addr::kBootsKind;
+        });
+    };
+    SUBCASE("our Bool false (we never wore boots): their boots are worn, the game writes nothing, ours stays false") {
+        g.BootsFlag(false);
+        d.SetInput(Wants({t}));
+        g.guest.writes.clear();
+        const auto calls = frame(30);
+        CHECK(calls.size() == 2);
+        CHECK(boots_calls(calls) == 1);
+        REQUIRE(live_at_boots.size() == 1);
+        CHECK(live_at_boots[0] == 1);
+        CHECK(game_writes == 0);
+        CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive) == 0);       // back at once
+        CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive + 1) == 0);   // the saved copy: never touched
+        for (const auto& [at, size] : g.guest.writes) {
+            // Of the GameData only the live byte (no saved copy, no queue, no mask, no change ring).
+            const bool game_data = at + size > Game::kGameData && at < Game::kGameData + 0x3000;
+            CHECK((!game_data || (at == Game::kBootsLive && size == 1)));
+        }
+        for (std::uint64_t now = 63; now < 1000; now += 33) CHECK(frame(now).empty());   // worn: not again
+        CHECK(game_writes == 0);
+        CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive) == 0);
+    }
+    SUBCASE("our Bool false, the call made the old way (no guard): the fake counts the game's write") {
+        g.BootsFlag(false);   // (what be9fe1b36 did for every puppet and donor with boots)
+        d.SetInput(Wants({t}));
+        auto call = d.Step(g.guest, false, 0, 30);
+        while (call) {
+            game(*call);
+            call = d.Step(g.guest, true, 1, 30);
+        }
+        CHECK(game_writes == 1);
+    }
+    SUBCASE("our Bool true: worn, the live byte left alone") {
+        d.SetInput(Wants({t}));
+        g.guest.writes.clear();
+        CHECK(boots_calls(frame(30)) == 1);
+        CHECK(game_writes == 0);
+        CHECK(std::none_of(g.guest.writes.begin(), g.guest.writes.end(),
+                           [](const auto& w) { return w.first == Game::kBootsLive; }));
+        CHECK(g.guest.Get<std::uint8_t>(Game::kBootsLive) == 1);
+    }
+    SUBCASE("no GameData manager (the Bool not found): no boots yet, said once, the sword worn") {
+        g.BootsFlag(std::nullopt);
+        d.SetInput(Wants({t}));
+        const auto calls = frame(30);
+        CHECK(calls.size() == 1);
+        CHECK(boots_calls(calls) == 0);
+        frame(63);
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.find("boots 'Armor_Adult_Lower_Boots_Iron' not worn yet") != std::string::npos;
+              }) == 1);
+        g.BootsFlag(false);   // found again: worn, no write
+        CHECK(boots_calls(frame(96)) == 1);
+        CHECK(game_writes == 0);
+    }
+}
 
 TEST_CASE("puppet gear: a mask is worn in state 1, other pieces in state 2") {
     Game g;
@@ -2875,7 +3007,8 @@ TEST_CASE("native player: Player_Child is created, then left alone and only watc
     CHECK(Frame(d, g, 210).empty());
     REQUIRE(d.Slots()[0].phase == Phase::live);
 
-    // The other player moves, wears things, plays an animation: no call, no write.
+    // The other player moves, wears things, plays an animation: no call, no write. (Its EquipmentUser is not
+    // there in this fake; with one, their gear is worn: "native look G3" below.)
     Target moved = At(1, 8, 2, -4, "Player_Child");
     moved.anim = CoopPuppet::Anim{};
     moved.anim->name = "Run";
@@ -3305,6 +3438,109 @@ TEST_CASE("native player: a local co-op player's real Player is never checked or
     }
     CHECK(g_native_fails.empty());
     CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+
+    // (looks G3) Its gear is its own save's, the game's: never equipped by us, whatever the target says.
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = 0x510000000;
+    g.guest.Map(kParts, 0x400);
+    g.guest.Map(kEu, 0x1000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    Target geared = At(local, 0, 0, 0, "Player_Child");
+    geared.gear[0] = "Weapon_Sword_Kokiri";
+    geared.gear[1] = "Weapon_Shield_Deku";
+    d.SetInput(Wants({geared}));
+    for (std::uint64_t t = 3000; t < 3500; t += 33) {
+        for (const Call& c : Frame(d, g, t)) CHECK(c.function != kBase + addr::kEquip);
+    }
+}
+
+// Looks G3: another player's real Player was made wearing OUR save's gear and was never equipped, so
+// CoopNativeLook::Copy found a gear mismatch against its donor whenever their gear differed from ours, and the
+// player was the plain copy. It now wears their gear with the puppets' own equip call and rules, and the module
+// writes only the slot's own block (the piece's name and its cell): never anything of our save.
+TEST_CASE("native look G3: another player's real Player wears their gear, with the puppets' equip call only") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    constexpr std::uint64_t kParts = 0x500000000;   // (GiveComponents' table)
+    constexpr std::uint64_t kEu = 0x510000000;
+    g.guest.Map(kEu, 0x1000);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    const std::uint64_t block = d.Slots()[0].block;
+    REQUIRE(block != 0);
+
+    t.gear[0] = "Weapon_Sword_Kokiri";
+    t.gear[1] = "Weapon_Shield_Deku";
+    t.gear[4] = "Armor_Child_Lower_Boots_Iron";
+    d.SetInput(Wants({t}));
+    g.guest.writes.clear();
+    const auto calls = Frame(d, g, 300);
+    REQUIRE(calls.size() == 3);
+    const std::array<std::size_t, 3> pieces{0, 1, 4};
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+        const std::size_t i = pieces[k];
+        CHECK(calls[k].function == kBase + addr::kEquip);
+        CHECK(calls[k].x[0] == kEu);   // the real Player's own EquipmentUser
+        CHECK(calls[k].x[1] == CoopPuppet::kGearKinds[i]);
+        CHECK(calls[k].x[2] == block + block::kGearPtr + 8 * i);
+        std::array<char, block::kGearCapacity> name{};
+        g.guest.Read(g.guest.Get<std::uint64_t>(calls[k].x[2]), name.data(), name.size());
+        CHECK(std::string(name.data()) == *t.gear[i]);
+    }
+    // Every write of the module is in the slot's own block: no GameData, no save, nothing of our Link.
+    REQUIRE_FALSE(g.guest.writes.empty());
+    for (const auto& [at, size] : g.guest.writes) {
+        CHECK(at >= block);
+        CHECK(at + size <= block + block::kSize);
+    }
+    CHECK(Frame(d, g, 333).empty());   // worn: not asked again
+    CHECK(d.Slots()[0].actor == kActor);
+
+    SUBCASE("their gear changes mid-session: only that piece is worn again") {
+        t.gear[1] = "Weapon_Shield_Hylian";
+        d.SetInput(Wants({t}));
+        const auto again = Frame(d, g, 366);
+        REQUIRE(again.size() == 1);
+        CHECK(again[0].function == kBase + addr::kEquip);
+        CHECK(again[0].x[0] == kEu);
+        CHECK(again[0].x[1] == CoopPuppet::kGearKinds[1]);
+    }
+    SUBCASE("their boots taken off: the game's own armor take-off, as on a puppet") {
+        t.gear[4] = "";
+        d.SetInput(Wants({t}));
+        std::vector<Call> off;
+        for (std::uint64_t now = 366; now < 366 + Director::kTakeOffMs + 200; now += 33) {
+            for (const Call& c : Frame(d, g, now)) off.push_back(c);
+        }
+        REQUIRE(off.size() == 1);
+        CHECK(off[0].function == kBase + addr::kUnequipArmor);
+        CHECK(off[0].x[0] == kEu);
+        CHECK(off[0].x[1] == CoopPuppet::kGearKinds[4] - addr::kArmorKindFirst);
+    }
+    SUBCASE("their sword put away for good (no take-off call): the real Player keeps it, never made again") {
+        t.gear[0] = "";
+        d.SetInput(Wants({t}));
+        for (std::uint64_t now = 366; now < 366 + 3 * Director::kTakeOffMs; now += 33) {
+            for (const Call& c : Frame(d, g, now)) {
+                CHECK(c.function != kBase + addr::kRequestDelete);
+                CHECK(c.function != kBase + addr::kCreate);
+                CHECK(c.function != kBase + addr::kEquip);
+            }
+        }
+        CHECK(d.Slots()[0].actor == kActor);
+        CHECK(d.Slots()[0].phase == Phase::live);
+        CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+                  return l.find("real Player keeps weapon 'Weapon_Sword_Kokiri'") != std::string::npos;
+              }) == 1);
+    }
+    CHECK(g_native_fails.empty());
 }
 
 TEST_CASE("puppet link sound: a sound call the cave did not make does not silence the puppet") {

@@ -28,6 +28,7 @@
 #include <string_view>
 
 #include "coop/host/as_vars.hpp"
+#include "coop/host/game_flags.hpp"
 #include "coop/host/scene.hpp"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
@@ -1302,10 +1303,15 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         }
         if (slot.native) {
             // A real Player: the game runs it from its player's input; our only calls are its gravity scale when
-            // it is parked or shown again (row 11 animations) and the setter when it was put back on its
-            // player's place this frame (NewFrame).
+            // it is parked or shown again (row 11 animations), the setter when it was put back on its player's
+            // place this frame (NewFrame), and (looks G3) for another player's real Player their gear. The game
+            // made it wearing OUR save's sword, shield, tunic, boots and gauntlets (its EquipmentUser reads our
+            // PlayerStatus.Equip* once, as a puppet's does); it now wears theirs with the same equip call and
+            // the same rules as its donor, so the two wear the same pieces and CoopNativeLook::Copy matches them
+            // piece for piece. A local co-op player's real Player is the game's own: never equipped by us.
             if (auto c = NativeGravity(slot, guest)) return c;
-            return slot.body_move ? Move(slot, guest) : std::nullopt;
+            if (slot.body_move) return Move(slot, guest);
+            return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
         }
         // A copy with a body: the setter owed for the place written this frame goes before every other call
         // of this slot (a sound, a piece, an animation can wait a frame; a body left a frame behind its
@@ -1564,6 +1570,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.remake = false;
     slot.off_since_ms = {};
     slot.unequip_refused = {};
+    slot.boots_held_said = false;
     slot.head_show = false;
     slot.head_shown = false;
     slot.head_hair_back = false;
@@ -1575,6 +1582,21 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
 }
 
 namespace {
+// Looks G3: where the live byte of our save's Bool that the game's boots equip sets when it is false is
+// (addr::kBootsWriteFlag). nullopt when it cannot be found (no manager yet): then no co-op boots.
+std::optional<std::uint64_t> BootsLiveByte(Guest& guest, std::uint64_t main_base) {
+    struct GuestMemory final : coop::host::GameMemory {
+        Guest& g;
+        std::uint64_t base;
+        GuestMemory(Guest& guest_in, std::uint64_t base_in) : g(guest_in), base(base_in) {}
+        std::uint64_t main_base() const override { return base; }
+        bool read(std::uint64_t address, std::span<std::uint8_t> out) override {
+            return g.Read(address, out.data(), out.size());
+        }
+    } memory(guest, main_base);
+    return coop::host::GameFlags(memory).bool_live_address(addr::kBootsWriteFlag);
+}
+
 // The state the equip call is given (issue 91, puppet-looks): 2 (worn put
 // away, as the GameData path wears a sword or a tunic) for every piece but
 // the mask, which gets 1. Through the GameData path (state 2) the game drew
@@ -1842,7 +1864,12 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
                 const bool had_piece = !slot.worn[i].empty();
                 const std::string was = slot.worn[i];
                 slot.worn[i] = *want;  // (kept as theirs, so the slot is not asked again)
-                if (had_piece) {
+                if (had_piece && slot.native) {
+                    // (looks G3: a real Player made again is made wearing our save's gear: never made again for a
+                    // piece. The old one stays; CoopNativeLook::Copy sees the difference and refuses that player.)
+                    Say("P" + std::to_string(slot.number) + " real Player keeps '" + was + "' in " + kGearNames[i] +
+                        ": it is not made again for a piece");
+                } else if (had_piece) {
                     Say("P" + std::to_string(slot.number) + " is made again: '" + was +
                         "' cannot be taken off the slot it keeps");
                     slot.remake = true;
@@ -1877,6 +1904,15 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
                 pending_ = Pending::unequip;
                 return c;
             }
+            if (slot.native) {
+                // (looks G3: a sword or shield has no known take-off call, and a real Player made again wears our
+                // save's gear: it keeps the piece. Copy sees the difference from the donor and refuses the player.)
+                Say("P" + std::to_string(slot.number) + " real Player keeps " + kGearNames[i] + " '" + slot.worn[i] +
+                    "': no game call takes it off and it is not made again for a piece");
+                slot.worn[i].clear();   // (not asked again)
+                slot.off_since_ms[i] = 0;
+                continue;
+            }
             Say("P" + std::to_string(slot.number) + " takes off " + kGearNames[i] + " '" +
                 slot.worn[i] + "': puppet made again without it");
             slot.remake = true;
@@ -1886,6 +1922,25 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         if (!want || want->empty() || *want == slot.worn[i] ||
             want->size() >= block::kGearCapacity) {
             continue;
+        }
+        // Looks G3: the game's boots equip sets OUR save's Bool addr::kBootsWriteFlag when its get (the live byte)
+        // reads 0. So the call carries that byte as `hold_one`: the runtime makes it read 1 for the call alone and
+        // puts back what it read (CoopCallers::HoldOne, around the game call): the game's get is true, nothing is
+        // queued, the saved copy and the save-file mask are never touched. Not found (no GameData manager): no
+        // boots, said once.
+        std::uint64_t boots_live = 0;
+        if (GearKind(i, *want) == addr::kBootsKind) {
+            const auto at = BootsLiveByte(guest, input_.main_base);
+            std::uint8_t live = 0;
+            if (!at || !ReadValue(guest, *at, live)) {
+                if (!slot.boots_held_said) {
+                    slot.boots_held_said = true;
+                    Say("P" + std::to_string(slot.number) + " boots '" + *want + "' not worn yet: our save's Bool " +
+                        Hex(addr::kBootsWriteFlag) + " (which the game's boots equip sets) is not found");
+                }
+                continue;
+            }
+            boots_live = *at;
         }
         std::uint64_t parts = 0;
         std::uint64_t eu = 0;
@@ -1911,6 +1966,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
         c.x[4] = 0xFFFFFFFF;
         c.x[5] = 1;
         c.x[6] = 0;
+        c.hold_one = boots_live;
         pending_ = Pending::equip;
         return c;
     }
