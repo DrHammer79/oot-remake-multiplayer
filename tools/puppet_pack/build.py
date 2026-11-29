@@ -38,7 +38,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "puppet_pack"  # noqa: A001
 
-from . import ainb, asb_carry, byml, charsel_ui, coop_menu, dumpcheck, dungeon_rooms, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, nup, pause_menu, rstb, sarc, skin, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+from . import ainb, asb_carry, byml, charsel_ui, coop_menu, coop_talk, dumpcheck, dungeon_rooms, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, nup, pause_menu, rstb, sarc, skin, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -1634,7 +1634,7 @@ def nup_menu_files(n):
         if lang not in newest or _product(rel) > _product(newest[lang]):
             newest[lang] = rel
     out += [newest[lang] for lang in sorted(newest)]
-    for rel in charsel_ui.sources() + coop_menu.sources():   # (the Characters tab's and co-op's screen's files)
+    for rel in charsel_ui.sources() + coop_menu.sources() + coop_talk.sources():   # (the Characters tab's and co-op's screen's files)
         if rel not in out and n.glob(rel):
             out.append(rel)
     return out
@@ -2974,6 +2974,20 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         except (map_icons.MapIconsError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
                 IndexError, struct.error) as e:
             log(f"map icons: left out ({e}); the maps show no other players")
+    # Co-op's chat window (coop_talk.py, row 340): the talk window's layout on a screen of the banner's class, for chat
+    # in the game's own talk window. Like co-op's - menu screen only with co-op's own Characters tab (with the
+    # Character Select mod his layout category and screens table win). Left out on any trouble: chat stays on the
+    # banner (the module finds no CoopTalk_00 screen).
+    talk_window = False
+    if pause_tab and charsel_native:
+        try:
+            pause_files += coop_talk.build(romfs, out_romfs, dicts, table,
+                                           lambda root, r, data: write(os.path.join(root, r), data), recompress,
+                                           log, run=ui_run)
+            talk_window = True
+        except (coop_talk.CoopTalkError, ui_pack.UiPackError, sarc.SarcError, OSError, ValueError, KeyError,
+                IndexError, struct.error) as e:
+            log(f"co-op's chat window: left out ({e}); chat stays on the banner")
 
     if characters:
         # The mod's own rows first, the pack's own over them, then the player's own Link's heaps (as the mod alone).
@@ -3064,6 +3078,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         "title_menu": title_files,
         "pause_menu": pause_files,
         "coop_screen": coop_screen,   # (co-op's own - menu screen CoopMenu_00 made: coop_menu.py)
+        "talk_window": talk_window,   # (co-op's chat window CoopTalk_00 made: coop_talk.py)
         "charsel_native": charsel_files,   # (co-op's own Characters tab: its files; [] with Character Select's own)
         "menu_keys": list(ui_pack.MENU_KEYS),   # (the lists above kept aside together: merge_tables, the kit's start)
         "source_sha256": {rel(romfs, p): hashlib.sha256(read(p)).hexdigest()
