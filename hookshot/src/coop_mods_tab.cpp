@@ -337,8 +337,7 @@ void Tab::Say(std::string line) {
 void Tab::Show() {
     if (src_.loader != nullptr) src_.loader->Refresh();
     note_.clear();
-    Sync(Lines());   // (row 355 (d): the row picked where it is now; the rows may have changed while hidden)
-    Clamp();
+    Clamp();   // (row 355 (d): the row picked where it is now; the rows may have changed while hidden)
 }
 
 void Tab::Hide() {
@@ -555,8 +554,10 @@ void Tab::Remember(const std::vector<Line>& lines) {
 }
 
 void Tab::Clamp() {
+    // (row 355 (d): by the row's identity first: a press may itself add or take away a note line above it, e.g. a
+    // mod switched on the list brings the "Restart needed" note; by place only for a row that is gone)
     const std::vector<Line> lines = Lines();
-    selected_ = NearestPickable(lines, selected_, &Tab::Selectable);
+    selected_ = Resolve(lines);
     Remember(lines);
 }
 
@@ -566,6 +567,7 @@ void Tab::Move(int step) {
     for (std::ptrdiff_t i = static_cast<std::ptrdiff_t>(selected_) + step; i >= 0 && i < n; i += step) {
         if (Selectable(lines[static_cast<std::size_t>(i)])) {
             selected_ = static_cast<std::size_t>(i);
+            Remember(lines);   // (row 355 (d): the row moved to, by identity)
             return;
         }
     }
@@ -629,6 +631,7 @@ void Tab::Decide(const Line& l) {
         mod_ = l.name;
         about_page_ = 0;
         selected_ = 0;
+        picked_known_ = false;   // (row 355 (d): the page's first row that can be picked)
         Clamp();
         return;
     case Act::kOn:
@@ -697,9 +700,19 @@ bool Tab::Press(Input input) {
         break;
     case Input::kBack:
         if (mod_.empty()) return false;
-        mod_.clear();
-        about_page_ = 0;
-        selected_ = list_selected_;
+        {
+            const std::string was = mod_;
+            mod_.clear();
+            about_page_ = 0;
+            selected_ = list_selected_;
+            picked_known_ = false;
+            // (row 355 (d): back on the row of the mod whose page it was, wherever the list has it now)
+            const std::vector<Line> list = Lines();
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                if (list[i].act == Act::kMod && list[i].name == was) selected_ = i;
+            }
+            Remember(list);
+        }
         break;
     case Input::kErase: break;
     }

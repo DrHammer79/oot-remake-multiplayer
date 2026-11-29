@@ -542,3 +542,31 @@ TEST_CASE("mods tab (row 355 d): the row picked stays picked when the randomizer
     v = tab.view();
     CHECK(v.selected > RowNamed(v, "Randomizer"));
 }
+
+TEST_CASE("mods tab (row 355 d, review): a press that brings a note above the row keeps that row picked") {
+    // Left on a mod's switch on the list: the "Restart needed: ..." note comes on top, above every mod. The row the
+    // player switched stays picked (it was the place that was kept, so the cursor went down onto another row).
+    Mods m;
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    tab.Show();
+    auto v = tab.view();
+    REQUIRE(v.selected == RowNamed(v, "Big HUD 2"));
+    CHECK(tab.Press(Input::kLeft));   // switched off: a restart is needed now
+    v = tab.view();
+    REQUIRE(v.rows[0].kind == RowKind::kNote);
+    CHECK(v.selected == RowNamed(v, "Big HUD 2"));
+    CHECK_FALSE(v.rows[RowNamed(v, "Big HUD 2")].on);
+    CHECK(tab.Press(Input::kRight));   // the same row switched back on, not the one under it
+    v = tab.view();
+    CHECK(v.rows[RowNamed(v, "Big HUD 2")].on);
+    CHECK(v.selected == RowNamed(v, "Big HUD 2"));
+    // Down then Up: by the rows as shown; a mod's page and Back land on the mod's own row.
+    CHECK(tab.Press(Input::kDown));
+    v = tab.view();
+    const int other = v.selected;
+    CHECK(other != RowNamed(v, "Big HUD 2"));
+    CHECK(tab.Press(Input::kDecide));
+    CHECK(tab.on_mod_page());
+    CHECK(tab.Press(Input::kBack));
+    CHECK(tab.view().selected == other);
+}
