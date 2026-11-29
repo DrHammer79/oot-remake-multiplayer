@@ -482,11 +482,11 @@ TEST_CASE("playtest: bad requests are refused with a reason, never acted on") {
     // key: F1 to F12, A to Z, 0 to 9 only (the pad is `input`, text is `act chat`)
     CHECK(ParseError(R"({"cmd":"key"})").find("key") != std::string::npos);
     for (const char* bad : {"f1", "F0", "F01", "F13", "TAB", "t", "", "F1 "}) {
-        CHECK(ParseError(std::string(R"({"cmd":"key","key":")") + bad + "\"}").find("F1 to F12") != std::string::npos);
+        CHECK(ParseError(std::string("{\"cmd\":\"key\",\"key\":\"") + bad + "\"}").find("F1 to F12") != std::string::npos);
     }
     CHECK(ParseError(R"({"cmd":"key","text":""})").find("printable") != std::string::npos);
     CHECK(ParseError(R"({"cmd":"key","text":"tab\there"})").find("printable") != std::string::npos);
-    CHECK(ParseError(std::string(R"({"cmd":"key","text":")") + std::string(65, 'a') + "\"}").find("64") !=
+    CHECK(ParseError(std::string("{\"cmd\":\"key\",\"text\":\"") + std::string(65, 'a') + "\"}").find("64") !=
           std::string::npos);
     CHECK(ParseError(R"({"cmd":"key","key":"T","text":"x"})").find("not both") != std::string::npos);
     CHECK_FALSE(ValidTag(std::string(65, 'a')));
