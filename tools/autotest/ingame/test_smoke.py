@@ -131,13 +131,36 @@ def test_native_player(pair):
 def test_pause(pair):
     with pair.setup():
         pair.until_in_play("both games in play before the pause", max_frames=READY_FRAMES)
+    # rc4 diag (B #189): what each game said when + was pressed (an event or a load running swallows the press), and
+    # at every poll after it; written into the report notes only when the wait fails (the pass path is unchanged).
+    since = {x: pair.log[x].mark() for x in ("A", "B")}
+    pre = {x: pair.state(x) for x in ("A", "B")}
+    for x in ("A", "B"):
+        pair.notes.append("diag before +: " + _pause_snap(x, pre[x]))
+        if pre[x].get("event") or pre[x].get("loading"):
+            pair.notes.append("diag: %s is in an event or a load when + is pressed" % x)
+    polls = []
     for x in ("A", "B"):
         pair.press(x, ["PLUS"], frames=4)
     # Row 299 is on by default since 2026-11-29: in a session the world runs under the menu (Link's update goes on, so
     # no stale sample); the module says so in state pause_world.world_runs (coop_pause_world_module.cpp StateJson,
     # true only with a game menu up and its hold let go). Either is the menu open; a fake or solo boot pauses.
-    pair.until("both games in the pause menu (no fresh Link sample, or the world runs under it)",
-               lambda: all(_menu_open(pair.state(x)) for x in ("A", "B")), max_frames=120)
+    def both_open():
+        sts = {x: pair.state(x) for x in ("A", "B")}
+        polls.append(" | ".join(_pause_snap(x, sts[x]) for x in ("A", "B")))
+        return all(_menu_open(sts[x]) for x in ("A", "B"))
+
+    try:
+        pair.until("both games in the pause menu (no fresh Link sample, or the world runs under it)", both_open,
+                   max_frames=120)
+    except AssertionError:
+        for i, line in enumerate(polls[-40:]):
+            pair.notes.append("diag poll %d: %s" % (i, line))
+        for x in ("A", "B"):
+            for ln in pair.log[x].since(since[x]):
+                if "control: state" in ln or "pause world:" in ln or "pause tab:" in ln:
+                    pair.notes.append("diag %s log: %s" % (x, ln.strip()[:200]))
+        raise
     pair.step_both(30)                     # (the page's open animation; the shot is the open page)
     for x in ("A", "B"):
         pair.check_shot(x, "smoke-pause", tolerance=0.90, box=PAUSE_PAGE_BOX)
@@ -146,6 +169,13 @@ def test_pause(pair):
     pair.until("both games back in play after the second +",
                lambda: all(pair.in_play(pair.state(x)) and not _world_runs(pair.state(x)) for x in ("A", "B")),
                max_frames=300)
+
+
+def _pause_snap(x, st):
+    pw = st.get("pause_world") or {}
+    return "%s scene=%s loading=%s event=%s not_ready=%s menu_up=%s world_runs=%s in_force=%s" % (
+        x, st.get("scene"), st.get("loading"), st.get("event"), st.get("not_ready"), pw.get("menu_up"),
+        pw.get("world_runs"), pw.get("in_force"))
 
 
 def _world_runs(st):
