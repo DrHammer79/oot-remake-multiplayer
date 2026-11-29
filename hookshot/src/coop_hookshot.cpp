@@ -4413,7 +4413,18 @@ namespace CoopHookshot {
 // chat key). Not hos_coop_key itself: that marks its thread as SDL's on Linux, and this is the bridge's thread.
 bool BridgeKey(std::uint32_t vk) {
     static CoopBoundary::Site site{"bridge_key"};
-    return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int { return KeyPress(vk, false); }) != 0;
+    const bool taken =
+        CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int { return KeyPress(vk, false); }) != 0;
+    // Row 356 (rc8 15-typing-box-join: T, then "typing" showed "you: yping_"): a real letter or digit press is
+    // followed by its character (Windows' TranslateMessage makes WM_CHAR from the WM_KEYDOWN even when co-op took it;
+    // SDL sends its text event), and the chat box drops the opening key's own character (CoopChatBox::Box::Char).
+    // The bridge sent the press alone, so that drop waited and ate the first typed 't'. Its character as the window
+    // gets it (no Shift: lower case).
+    if (const std::uint32_t ch = CoopChatBox::KeyChar(vk); ch != 0) {
+        static CoopBoundary::Site char_site{"bridge_key_char"};
+        CoopExportGuard::Guard(char_site, static_cast<int>(0), [&]() -> int { return TypeChar(ch) ? 1 : 0; });
+    }
+    return taken;
 }
 std::size_t BridgeChars(std::string_view text) {
     static CoopBoundary::Site site{"bridge_chars"};
