@@ -74,6 +74,7 @@
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
 #include "coop_dbno_game.h"
+#include "coop_enemy_forms_game.h"
 #include "coop_enemy_shots.h"
 #include "coop_mod_api.h"
 #include "coop_menu_tabs_rule.h"
@@ -3014,12 +3015,18 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* /*ctx*/) {
         // Native boss sync: a boss's action verb request (x0 BSA, x1 the request in guest memory).
         CoopBossNative::Table& t = CoopBossNative::TheTable();
         CoopDbno::Body::Crawl& crawl = CoopDbno::Body::TheCrawl();
-        if (x[1] == 0 || (!t.ActionsOn() && !crawl.IsOurs(x[0]))) {
+        if (x[1] == 0 || (!t.ActionsOn() && !crawl.IsOurs(x[0]) && !CoopEnemyFormsGame::IsForm(x[0]))) {
             return 0;
         }
         CoopBossNative::Request r{};
         if (!CoopRuntime::Read(x[1], r.data(), r.size())) {
             return 0;
+        }
+        // Row 342: our enemy form's own AI (coop_enemy_forms_game.h): its node is learnt; driven by the pad, its own
+        // other asks are answered as taken.
+        if (std::uint64_t form_answer = 0; CoopEnemyFormsGame::OnRequest(x[0], r, t_own_call, &form_answer)) {
+            x[0] = form_answer;
+            return 1;
         }
         // Down but not out (coop_dbno_body.h): while our Link is down it stays in the game's Crawl; the
         // game's other actions for it (a hit's reaction, walk, items) are skipped, answered as taken.
@@ -3825,7 +3832,9 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
                 }
-                return pad.buttons;
+                // Row 342: holding D-pad Down turns into the enemy form and back; while it is on the pad is the
+                // form's (coop_enemy_forms_game.h).
+                return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)
         if (came != 0) CoopHookshot::g_test_pad_came = came, CoopHookshot::g_test_pad_got = got;

@@ -214,3 +214,196 @@ TEST_CASE("enemy forms: a form starts only from plain play, as a child, with the
     t.switch_on = false;
     CHECK(CanStart(t) == NoStart::switch_off);
 }
+
+TEST_CASE("enemy forms: a held walk is asked again only on a turn or after kReaskMs") {
+    Driver d;
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.stick_y = 0.5f;
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    d.Answer(true, 0);
+    CHECK_FALSE(d.Step(p, at, 16));                       // the same walk goes on
+    CHECK_FALSE(d.Step(p, at, Driver::kReaskMs - 1));
+    p.stick_x = 0.5f;                                      // a 45 degree turn: asked at once
+    m = d.Step(p, at, 32);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWalk);
+    d.Answer(true, 32);
+    CHECK_FALSE(d.Step(p, at, 48));
+    m = d.Step(p, at, 32 + Driver::kReaskMs);              // its place is near: asked again
+    REQUIRE(m);
+    d.Answer(true, 32 + Driver::kReaskMs);
+    // A walk the game answered busy is asked again the next frame, throttle or not.
+    Driver e;
+    p = Pad{};
+    p.stick_y = 0.5f;
+    REQUIRE(e.Step(p, at, 0));
+    e.Answer(false, 0);
+    CHECK(e.Step(p, at, 16));
+}
+
+TEST_CASE("enemy forms: D-pad Down: the hold never reaches the game, a short press does after it is let go") {
+    DownButton b;
+    // A short press: held back while held, then handed on for kPulseReads reads.
+    CHECK_FALSE(b.Step(true, 0).down);
+    CHECK_FALSE(b.Step(true, 100).down);
+    auto o = b.Step(false, 116);
+    CHECK(o.down);
+    CHECK_FALSE(o.toggle);
+    for (int i = 1; i < DownButton::kPulseReads; ++i) {
+        CHECK(b.Step(false, 116 + 16 * i).down);
+    }
+    CHECK_FALSE(b.Step(false, 1000).down);
+    // A hold: one toggle, nothing for the game, at its release either.
+    int toggles = 0, downs = 0;
+    for (std::uint64_t t = 2000; t <= 3000; t += 16) {
+        o = b.Step(true, t);
+        toggles += o.toggle, downs += o.down;
+    }
+    for (std::uint64_t t = 3016; t <= 3200; t += 16) {
+        o = b.Step(false, t);
+        toggles += o.toggle, downs += o.down;
+    }
+    CHECK(toggles == 1);
+    CHECK(downs == 0);
+}
+
+TEST_CASE("enemy forms: the stick on the ground as the camera sees it (the bridge's MoveAxes axes)") {
+    // A camera looking along +Z with +X to the right: w row (12..15) = (0,0,1,0), x row (0..3) = (1,0,0,0).
+    std::array<float, 16> m{};
+    m[0] = 1;
+    m[14] = 1;
+    auto s = StickOnGround(m, 0, 1);
+    REQUIRE(s);
+    CHECK(s->yaw == doctest::Approx(0));
+    CHECK(s->length == doctest::Approx(1));
+    s = StickOnGround(m, 1, 0);  // right on the screen = +X
+    REQUIRE(s);
+    CHECK(s->yaw == doctest::Approx(1.5707963f));
+    // The same camera mirrored (right = -X): the stick's right follows the screen, not a fixed handedness.
+    m[0] = -1;
+    s = StickOnGround(m, 1, 0);
+    REQUIRE(s);
+    CHECK(s->yaw == doctest::Approx(-1.5707963f));
+    s = StickOnGround(m, 0.3f, 0.4f);
+    REQUIRE(s);
+    CHECK(s->length == doctest::Approx(0.5f));
+    std::array<float, 16> none{};
+    CHECK_FALSE(StickOnGround(none, 0, 1));
+    m[3] = NAN;
+    CHECK_FALSE(StickOnGround(m, 0, 1));
+}
+
+namespace {
+Session::In PlainIn() {
+    Session::In in;
+    in.start.form_in_pack = true;
+    in.start.link_life = 12;
+    in.scene = std::string("Field");
+    in.link = {1, 2, 3};
+    in.link_known = true;
+    return in;
+}
+}  // namespace
+
+TEST_CASE("enemy forms: the session makes the form at Link's place and drives it once its AI names a node") {
+    Session s;
+    Session::In in = PlainIn();
+    CHECK_FALSE(s.Step(in, 0).want);  // no hold: nothing
+    in.toggle = true;
+    auto o = s.Step(in, 10);
+    CHECK(o.want);
+    CHECK(o.epoch == 1);
+    CHECK(o.at == std::array<float, 3>{1, 2, 3});
+    in.toggle = false;
+    in.link = {9, 9, 9};  // Link moves (carried): the form's place is where it was made
+    o = s.Step(in, 20);
+    CHECK(o.want);
+    CHECK(o.at == std::array<float, 3>{1, 2, 3});
+    in.form_live = true;
+    in.node = true;
+    o = s.Step(in, 30);
+    CHECK(o.want);
+    // The hold again: back to Link.
+    in.toggle = true;
+    o = s.Step(in, 40);
+    CHECK_FALSE(o.want);
+    CHECK(o.left == Leave::button);
+    CHECK_FALSE(s.On());
+    // The next form is a new copy.
+    o = s.Step(in, 50);
+    CHECK(o.want);
+    CHECK(o.epoch == 2);
+}
+
+TEST_CASE("enemy forms: every missing part ends in plain Link") {
+    Session::In in = PlainIn();
+    {
+        Session s;  // the form never made
+        in.toggle = true;
+        REQUIRE(s.Step(in, 0).want);
+        in.toggle = false;
+        CHECK(s.Step(in, Session::kMakeMs - 1).want);
+        const auto o = s.Step(in, Session::kMakeMs);
+        CHECK_FALSE(o.want);
+        CHECK(o.left == Leave::not_made);
+    }
+    {
+        Session s;  // made, but its AI never named a node
+        in.toggle = true;
+        REQUIRE(s.Step(in, 0).want);
+        in.toggle = false;
+        in.form_live = true;
+        CHECK(s.Step(in, Session::kMakeMs + Session::kNodeMs - 1).want);
+        CHECK(s.Step(in, Session::kMakeMs + Session::kNodeMs).left == Leave::no_driver);
+    }
+    {
+        Session s;  // driven, then the form went
+        in.toggle = true;
+        in.form_live = false;
+        REQUIRE(s.Step(in, 0).want);
+        in.toggle = false;
+        in.form_live = true;
+        in.node = true;
+        REQUIRE(s.Step(in, 10).want);
+        in.form_live = false;
+        CHECK(s.Step(in, 20).left == Leave::form_gone);
+    }
+    {
+        Session s;  // a loading zone, a door, an event, Link's death
+        for (int k = 0; k < 4; ++k) {
+            Session::In i = PlainIn();
+            i.toggle = true;
+            REQUIRE(s.Step(i, 0).want);
+            i.toggle = false;
+            i.form_live = i.node = true;
+            REQUIRE(s.Step(i, 10).want);
+            Leave want = Leave::none;
+            if (k == 0) i.scene = std::string("LonLon"), want = Leave::scene;
+            if (k == 1) i.do_action = action::kOpenDoor, want = Leave::do_action;
+            if (k == 2) i.start.event = true, want = Leave::event;
+            if (k == 3) i.start.link_life = 0, want = Leave::link_dead;
+            CHECK(s.Step(i, 20).left == want);
+            CHECK_FALSE(s.On());
+        }
+    }
+    {
+        Session s;  // refused: adult, no form in the pack, Link not read (a load)
+        Session::In i = PlainIn();
+        i.toggle = true;
+        i.start.child = false;
+        auto o = s.Step(i, 0);
+        CHECK_FALSE(o.want);
+        CHECK(o.refused == NoStart::adult);
+        i = PlainIn();
+        i.toggle = true;
+        i.start.form_in_pack = false;
+        CHECK(s.Step(i, 0).refused == NoStart::not_in_pack);
+        i = PlainIn();
+        i.toggle = true;
+        i.link_known = false;
+        CHECK_FALSE(s.Step(i, 0).want);
+        CHECK_FALSE(s.On());
+    }
+}

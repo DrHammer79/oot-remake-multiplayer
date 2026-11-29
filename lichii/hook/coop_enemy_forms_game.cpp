@@ -1,0 +1,632 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Enemy forms, the game's side (coop_enemy_forms_game.h; the rules: coop_enemy_forms.h).
+
+#include "coop_enemy_forms_game.h"
+
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <mutex>
+#include <set>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "common/fs/path_util.h"
+#include "common/logging.h"
+#include "coop_caller_orders.h"
+#include "coop_camera.h"
+#include "coop_char_colours.h"
+#include "coop_dbno_body.h"
+#include "coop_enemy_forms.h"
+#include "coop_fairy.h"
+#include "coop_puppet.h"
+#include "coop_spawn.h"
+#include "coop_svc.h"
+
+namespace CoopEnemyFormsGame {
+namespace {
+
+namespace ef = CoopEnemyForms;
+namespace bn = CoopBossNative;
+
+constexpr std::uint64_t kActorComponents = bn::addr::kActorComponents;  // 0x270
+constexpr std::uint64_t kComponentLife = bn::addr::kComponentLife;      // 0x2b8
+constexpr std::uint64_t kLifeValue = 0x1c10;  // the Life component's value entry, the life at its +8 (coop_spawn.cpp)
+constexpr std::uint64_t kActorPosition = CoopPuppet::addr::kActorPosition;  // 0x31c
+constexpr std::uint64_t kActorFlags = CoopCharColours::kActorFlags;        // 0x4ac, kShownBit
+constexpr std::uint32_t kShownBit = CoopCharColours::kShownBit;
+constexpr std::uint64_t kBlockSize = bn::addr::kRequestSize;
+constexpr std::uint64_t kFindEveryFrames = 30;  // our Link found again on the actor list this often (or when he went)
+
+// The form's own AI's asks the driver leaves to the game (the world's): falling, landing, the hit reactions, death.
+constexpr bool WorldVerb(std::int32_t v) {
+    return v == 32 /* Land */ || v == 33 /* Fall */ || v == ef::verb::kInterruptSmallHit ||
+           v == ef::verb::kInterruptDie;
+}
+
+std::set<std::string> InstalledForms() {
+    // Every mod folder's coop_puppet.json under LoadDir/<title id>, as coop_spawn's PackStandIns reads them.
+    std::set<std::string> forms;
+    std::error_code ec;
+    const auto title = Common::FS::GetEdenPath(Common::FS::EdenPath::LoadDir) / "0400486024DEC000";
+    for (const auto& mod : std::filesystem::directory_iterator(title, ec)) {
+        std::ifstream in(mod.path() / "coop_puppet.json", std::ios::binary);
+        if (!in) {
+            continue;
+        }
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        forms.merge(ef::PackFormsIn(text));
+    }
+    return forms;
+}
+
+bool SwitchOnNow() {
+    static const bool on = [] {
+#ifdef _WIN32
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "LICHII_COOP_ENEMY_FORMS") != 0 || value == nullptr) {
+            return ef::SwitchOn(nullptr);
+        }
+        const bool v = ef::SwitchOn(value);
+        std::free(value);
+        return v;
+#else
+        return ef::SwitchOn(std::getenv("LICHII_COOP_ENEMY_FORMS"));
+#endif
+    }();
+    return on;
+}
+
+void Say(const std::string& text) {
+    LOG_INFO(Core, "coop: enemy form: {}", text);
+}
+
+// What the threads share.
+struct Shared {
+    // The pad (input thread).
+    std::atomic<bool> toggle{false};    // DownButton's toggle, taken by the frame
+    std::atomic<bool> on{false};        // the frame's Session is on: the pad is kept from Link
+    std::mutex pad_mutex;
+    ef::DownButton down;                // (pad_mutex)
+    float stick_x = 0, stick_y = 0;     // (pad_mutex) -1..1
+    bool attack = false, sink = false;  // (pad_mutex) presses not yet taken by the caller
+    bool attack_held = false, sink_held = false;  // (pad_mutex)
+
+    // The frame (present thread) to the caller.
+    std::atomic<std::uint64_t> main_base{0};
+    std::atomic<std::uint64_t> key{0};  // the form copy's key while wanted (0 none)
+
+    // The caller (calc thread) to the frame and the wrap.
+    std::atomic<std::uint64_t> link{0};
+    std::atomic<bool> link_child{false};
+    std::atomic<bool> link_known{false};
+    std::atomic<std::int32_t> link_life{-1};  // -1: not read
+    std::atomic<std::uint32_t> do_action{0};
+    std::mutex place_mutex;
+    std::array<float, 3> link_at{};     // (place_mutex)
+    std::atomic<bool> form_live{false};
+    std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
+
+    // The wrap (any game thread) to the caller.
+    std::mutex node_mutex;
+    std::uint64_t node = 0;             // (node_mutex) the form's own AI node that asked last
+    std::int32_t slot = 0;              // (node_mutex) ... its slot
+    std::uint16_t flags = 0;            // (node_mutex) ... its flags
+    std::atomic<bool> node_known{false};
+};
+
+Shared& TheShared() {
+    static Shared s;
+    return s;
+}
+
+// The caller: the calc thread's side, one game call at a time.
+class Caller {
+public:
+    std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                         std::uint64_t now_ms) {
+        Shared& s = TheShared();
+        const std::uint64_t main = s.main_base.load(std::memory_order_acquire);
+        if (after_call) {
+            const Pending was = std::exchange(pending_, Pending::none);
+            switch (was) {
+            case Pending::malloc:
+                block_ = result;
+                if (block_ == 0) {
+                    Say("no memory for the request block from the game: asked again next frame");
+                }
+                break;
+            case Pending::brain:
+                Say("its kept brain verb (EnemyBase_EventAIAndHidden) set: waiting for its own AI to ask a move");
+                break;
+            case Pending::setter:
+                break;
+            case Pending::move: {
+                const bool taken = result == bn::addr::kActionTaken;
+                driver_.Answer(taken, now_ms);
+                if (!taken && result != bn::addr::kActionSlotBusy && refusals_++ < 3) {
+                    Say("the game refused verb " + std::to_string(asked_verb_) + " (" + std::to_string(result) + ")");
+                } else if (taken && taken_noted_++ < 4) {
+                    Say("verb " + std::to_string(asked_verb_) + " asked and taken");
+                }
+                return std::nullopt;  // (one move a frame)
+            }
+            case Pending::none:
+                return std::nullopt;
+            }
+        } else {
+            frame_ = {};
+            NewFrame(guest, main);
+        }
+        if (main == 0) {
+            return std::nullopt;
+        }
+        const std::uint64_t key = s.key.load(std::memory_order_acquire);
+        if (key == 0 || form_ == 0 || link_ == 0) {
+            return std::nullopt;
+        }
+        if (block_ == 0) {
+            if (frame_.malloc_tried) {
+                return std::nullopt;
+            }
+            frame_.malloc_tried = true;
+            CoopPuppet::Call c;
+            c.function = main + bn::addr::kMalloc;
+            c.x[0] = kBlockSize;
+            pending_ = Pending::malloc;
+            return c;
+        }
+        if (!brain_set_ && !s.node_known.load(std::memory_order_acquire)) {
+            brain_set_ = true;
+            CoopPuppet::Call c;
+            c.function = main + bn::addr::kSetBrainVerb;
+            c.x[0] = bsa_;
+            c.x[1] = kKeptBrainVerb;
+            c.x[2] = 1;  // force
+            c.x[3] = 0;  // (the asking node: not read by the function)
+            c.copy_game = true;
+            pending_ = Pending::brain;
+            return c;
+        }
+        if (!frame_.setter_done) {
+            frame_.setter_done = true;
+            // Our Link on the form's place, through the game's own setter (as ExecuteActorForceSetMtx): he keeps
+            // the camera, the loading zones and the attention (his do action) where the form is.
+            if (guest.Write(link_ + kActorPosition, form_at_.data(), sizeof form_at_)) {
+                CoopPuppet::Call c;
+                c.function = main + CoopPuppet::addr::kSetMatrix;
+                c.x[0] = link_;
+                c.x[1] = 0;
+                pending_ = Pending::setter;
+                return c;
+            }
+        }
+        if (!frame_.move_done && s.node_known.load(std::memory_order_acquire)) {
+            frame_.move_done = true;
+            return Move(guest, main, now_ms);
+        }
+        return std::nullopt;
+    }
+
+private:
+    enum class Pending : std::uint8_t { none, malloc, brain, setter, move };
+    struct Frame {
+        bool malloc_tried = false;
+        bool setter_done = false;
+        bool move_done = false;
+    };
+
+    void NewFrame(CoopPuppet::Guest& guest, std::uint64_t main) {
+        Shared& s = TheShared();
+        if (main == 0) {
+            ShowLink(guest);
+            link_ = 0;
+            s.link_known.store(false, std::memory_order_release);
+            return;
+        }
+        // Our Link (solo too: a walk of the actor list of our own, no session's object walk needed).
+        if (link_ != 0 && !CoopFairy::ActorPresent(guest, link_)) {
+            link_ = 0;
+        }
+        // (At most every kFindEveryFrames frames, also while none is found: the title, a load.)
+        if (++frames_ % kFindEveryFrames == 1 || (link_ == 0 && s.key.load(std::memory_order_acquire) != 0)) {
+            std::uint64_t found = CoopFairy::FindActor(guest, main, "Player_Child");
+            bool child = found != 0;
+            if (found == 0) {
+                found = CoopFairy::FindActor(guest, main, "Player_Adult");
+            }
+            if (found != link_) {
+                hidden_ = false;  // (another Link: nothing of ours on him)
+                gear_.clear();
+            }
+            link_ = found;
+            child_ = child;
+        }
+        s.link.store(link_, std::memory_order_release);
+        s.link_child.store(child_, std::memory_order_release);
+        s.link_known.store(link_ != 0, std::memory_order_release);
+        if (link_ == 0) {
+            return;
+        }
+        std::array<float, 3> at{};
+        if (guest.Read(link_ + kActorPosition, at.data(), sizeof at)) {
+            std::lock_guard lock(s.place_mutex);
+            s.link_at = at;
+        }
+        std::uint64_t parts = 0, life = 0, value = 0;
+        std::int32_t hearts = -1;
+        if (guest.Read(link_ + kActorComponents, &parts, sizeof parts) && parts != 0 &&
+            guest.Read(parts + kComponentLife, &life, sizeof life) && life != 0 &&
+            guest.Read(life + kLifeValue, &value, sizeof value) && value != 0 &&
+            guest.Read(value + 8, &hearts, sizeof hearts)) {
+            s.link_life.store(hearts, std::memory_order_release);
+        } else {
+            s.link_life.store(-1, std::memory_order_release);
+        }
+        s.do_action.store(CoopDbno::Body::ReadDoAction(guest, link_).value_or(ef::action::kNone),
+                          std::memory_order_release);
+
+        // The form.
+        const std::uint64_t key = s.key.load(std::memory_order_acquire);
+        std::uint64_t form = 0;
+        if (key != 0) {
+            const auto live = CoopSpawn::TheDirector().Live();
+            if (const auto it = live.find(key); it != live.end()) {
+                form = it->second;
+            }
+        }
+        if (key != key_) {
+            // A new form (or none): start its driving afresh.
+            key_ = key;
+            driver_.Reset();
+            brain_set_ = false;
+            refusals_ = 0;
+            taken_noted_ = 0;
+            {
+                std::lock_guard lock(s.node_mutex);
+                s.node = 0;
+                s.slot = 0;
+                s.flags = 0;
+            }
+            s.node_known.store(false, std::memory_order_release);
+        }
+        std::uint64_t bsa = 0;
+        if (form != 0) {
+            std::uint64_t table = 0;
+            if (!guest.Read(form + kActorComponents, &table, sizeof table) || table == 0 ||
+                !guest.Read(table + bn::addr::kComponentBsa, &bsa, sizeof bsa) || bsa == 0 ||
+                !guest.Read(form + kActorPosition, form_at_.data(), sizeof form_at_)) {
+                form = 0;
+                bsa = 0;
+            }
+        }
+        if (form != form_) {
+            if (form != 0) {
+                Say("CoopForm_Stalchild is live (actor " + Hex(form) + ", BSA " + Hex(bsa) + ")");
+            }
+            form_ = form;
+        }
+        bsa_ = bsa;
+        s.form_bsa.store(bsa, std::memory_order_release);
+        s.form_live.store(form != 0, std::memory_order_release);
+        if (form != 0) {
+            HideLink(guest);
+        } else {
+            ShowLink(guest);
+        }
+    }
+
+    CoopCharColours::Game GameOf(CoopPuppet::Guest& guest) {
+        CoopCharColours::Game g;
+        g.read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+        g.write = [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); };
+        return g;
+    }
+
+    // Our Link hidden while the form is on: the actor's shown bit (the word the game's set-visible changes) and his
+    // gear pieces (coop_char_colours.h HideGear: only the pieces we hid are shown again). Written each frame: the
+    // game may show him again itself.
+    void HideLink(CoopPuppet::Guest& guest) {
+        std::uint32_t flags = 0;
+        if (link_ == 0 || !guest.Read(link_ + kActorFlags, &flags, sizeof flags)) {
+            return;
+        }
+        if ((flags & kShownBit) != 0) {
+            const std::uint32_t off = flags & ~kShownBit;
+            guest.Write(link_ + kActorFlags, &off, sizeof off);
+        }
+        CoopCharColours::HideGear(GameOf(guest), link_, gear_);
+        if (!std::exchange(hidden_, true)) {
+            Say("our Link hidden under the form (shown bit off, " + std::to_string(gear_.size()) + " gear pieces)");
+        }
+    }
+
+    void ShowLink(CoopPuppet::Guest& guest) {
+        if (!hidden_) {
+            return;
+        }
+        hidden_ = false;
+        if (link_ == 0) {
+            gear_.clear();
+            return;
+        }
+        std::uint32_t flags = 0;
+        if (guest.Read(link_ + kActorFlags, &flags, sizeof flags) && (flags & kShownBit) == 0) {
+            const std::uint32_t on = flags | kShownBit;
+            guest.Write(link_ + kActorFlags, &on, sizeof on);
+        }
+        const std::size_t shown = CoopCharColours::ShowOurGear(GameOf(guest), link_, gear_);
+        Say("our Link shown again (" + std::to_string(shown) + " gear pieces)");
+    }
+
+    std::optional<CoopPuppet::Call> Move(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t now_ms) {
+        Shared& s = TheShared();
+        ef::Pad p;
+        {
+            std::lock_guard lock(s.pad_mutex);
+            p.attack = std::exchange(s.attack, false);
+            p.sink = std::exchange(s.sink, false);
+            const auto camera = CoopCamera::Latest();
+            const auto stick =
+                camera ? ef::StickOnGround(camera->clip_from_world, s.stick_x, s.stick_y) : std::nullopt;
+            if (stick) {
+                // The stick already turned onto the ground by the camera: forward along it at its length.
+                p.stick_y = stick->length;
+                p.camera_yaw = stick->yaw;
+            }
+        }
+        const auto move = driver_.Step(p, form_at_, now_ms);
+        if (!move) {
+            return std::nullopt;
+        }
+        coop::protocol::BossAction a;
+        std::uint64_t node = 0;
+        {
+            std::lock_guard lock(s.node_mutex);
+            node = s.node;
+            a.slot = s.slot;
+            a.flags = s.flags;
+        }
+        if (node == 0) {
+            driver_.Answer(false, now_ms);  // (asked again once a node is known)
+            return std::nullopt;
+        }
+        a.verb = move->verb;
+        if (move->start_over) {
+            a.flags |= bn::addr::kReqStartOver;
+        }
+        if (move->place) {
+            a.places[0] = coop::protocol::Vec3{(*move->place)[0], (*move->place)[1], (*move->place)[2]};
+        }
+        a.changed = true;
+        const bn::Request r = bn::RequestFromAction(a, node);
+        if (!guest.Write(block_, r.data(), r.size())) {
+            driver_.Answer(false, now_ms);
+            return std::nullopt;
+        }
+        CoopPuppet::Call c;
+        c.function = main + bn::addr::kRequestActionVerb;
+        c.x[0] = bsa_;
+        c.x[1] = block_;
+        c.x[2] = 1;  // the verb changed
+        pending_ = Pending::move;
+        asked_verb_ = a.verb;
+        return c;
+    }
+
+    static std::string Hex(std::uint64_t v) {
+        char text[24];
+        std::snprintf(text, sizeof text, "%#llx", static_cast<unsigned long long>(v));
+        return text;
+    }
+
+    Pending pending_ = Pending::none;
+    Frame frame_;
+    std::uint64_t block_ = 0;
+    std::uint64_t frames_ = 0;
+    std::uint64_t link_ = 0;
+    bool child_ = false;
+    bool hidden_ = false;
+    std::vector<CoopCharColours::GearPiece> gear_;
+    std::uint64_t key_ = 0;
+    std::uint64_t form_ = 0;
+    std::uint64_t bsa_ = 0;
+    std::array<float, 3> form_at_{};
+    bool brain_set_ = false;
+    ef::Driver driver_;
+    std::int32_t asked_verb_ = 0;
+    int refusals_ = 0;
+    int taken_noted_ = 0;
+};
+
+Caller& TheCaller() {
+    static Caller c;
+    return c;
+}
+
+void UseCaller() {
+    static const bool registered = [] {
+        CoopSpawn::UseDirector();  // (the form is made by the copy director, solo too)
+        CoopSvc::AddCaller(CoopCallerOrders::kEnemyForms, [](CoopPuppet::Guest& guest, bool after_call,
+                                                             std::uint64_t result, std::uint64_t now_ms) {
+            return TheCaller().Next(guest, after_call, result, now_ms);
+        });
+        return true;
+    }();
+    (void)registered;
+}
+
+// The present thread's side.
+struct FrameSide {
+    ef::Session session;
+    std::optional<std::set<std::string>> pack;  // the installed packs' forms (read once)
+    bool drawing = false;
+    std::uint64_t base = 0;
+};
+
+FrameSide& TheFrameSide() {
+    static FrameSide f;
+    return f;
+}
+
+}  // namespace
+
+std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
+    if (!SwitchOnNow() || stick == nullptr) {
+        return buttons;
+    }
+    Shared& s = TheShared();
+    std::lock_guard lock(s.pad_mutex);
+    const auto d = s.down.Step((buttons & pad::down) != 0, now_ms);
+    if (d.toggle) {
+        s.toggle.store(true, std::memory_order_release);
+    }
+    buttons = d.down ? (buttons | pad::down) : (buttons & ~pad::down);
+    if (!s.on.load(std::memory_order_acquire)) {
+        s.stick_x = s.stick_y = 0;
+        s.attack = s.sink = false;
+        s.attack_held = (buttons & (pad::b | pad::y)) != 0;
+        s.sink_held = (buttons & pad::a) != 0;
+        return buttons;
+    }
+    // A form is on: the pad is the form's. Link gets only the pause buttons and the camera stick.
+    s.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
+    s.stick_y = static_cast<float>(stick[1]) / pad::kStickMax;
+    const bool attack = (buttons & (pad::b | pad::y)) != 0;
+    const bool sink = (buttons & pad::a) != 0;
+    s.attack = s.attack || (attack && !s.attack_held);
+    s.sink = s.sink || (sink && !s.sink_held);
+    s.attack_held = attack;
+    s.sink_held = sink;
+    stick[0] = stick[1] = 0;
+    return buttons & (pad::plus | pad::minus | pad::stick_r_dirs);
+}
+
+void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
+           std::uint64_t now_ms) {
+    if (!SwitchOnNow()) {
+        static const bool said = [] {
+            Say("off (LICHII_COOP_ENEMY_FORMS=0): D-pad Down stays the game's");
+            return true;
+        }();
+        (void)said;
+        return;
+    }
+    Shared& s = TheShared();
+    FrameSide& f = TheFrameSide();
+    UseCaller();
+    s.main_base.store(main_base, std::memory_order_release);
+    if (!f.pack) {
+        f.pack = InstalledForms();
+        Say(f.pack->empty() ? std::string("the puppet pack has no form actor (made before forms, or without "
+                                          "--enemy-forms): D-pad Down stays the game's")
+                            : "on: hold D-pad Down for the Stalchild (child Link)");
+    }
+    ef::Session::In in;
+    in.toggle = s.toggle.exchange(false, std::memory_order_acq_rel);
+    in.start.switch_on = main_base != 0;
+    in.start.form_in_pack = ef::FormActorFor(ef::kForms[0].enemy, *f.pack).has_value();
+    in.start.event = event;
+    in.start.menu = menu;
+    in.start.on_ground = true;  // (not read yet: a form made in the air falls, as any actor)
+    in.start.child = s.link_child.load(std::memory_order_acquire);
+    if (const std::int32_t life = s.link_life.load(std::memory_order_acquire); life >= 0) {
+        in.start.link_life = life;
+    }
+    in.scene = scene;
+    in.link_known = s.link_known.load(std::memory_order_acquire);
+    {
+        std::lock_guard lock(s.place_mutex);
+        in.link = s.link_at;
+    }
+    in.form_live = s.form_live.load(std::memory_order_acquire);
+    in.node = s.node_known.load(std::memory_order_acquire);
+    in.do_action = s.do_action.load(std::memory_order_acquire);
+    if (!f.session.On() && !in.toggle) {
+        // (nothing to do: no lock, no copy list)
+        if (f.drawing) {
+            CoopSpawn::TheDirector().SetForms(0, {});
+            f.drawing = false;
+        }
+        s.key.store(0, std::memory_order_release);
+        s.on.store(false, std::memory_order_release);
+        return;
+    }
+    const auto out = f.session.Step(in, now_ms);
+    if (out.refused != ef::NoStart::none) {
+        Say("not now: " + std::string(ef::NoStartName(out.refused)));
+    }
+    if (out.left != ef::Leave::none) {
+        Say("back to Link: " + std::string(ef::LeaveName(out.left)));
+    }
+    if (!out.want) {
+        CoopSpawn::TheDirector().SetForms(0, {});
+        f.drawing = false;
+        s.key.store(0, std::memory_order_release);
+        s.on.store(false, std::memory_order_release);
+        return;
+    }
+    CoopSpawn::Copy c;
+    c.key = CoopSpawn::Director::kFormKeyBit | out.epoch;
+    c.actor = std::string(ef::kForms[0].actor);
+    c.position = {out.at[0], out.at[1], out.at[2]};
+    c.place = false;  // (the driver moves it: the director only makes and deletes it)
+    c.real = true;    // the pack's own actor by its name, never a stand-in
+    if (!f.drawing || c.key != s.key.load(std::memory_order_relaxed)) {
+        Say("CoopForm_Stalchild asked at our Link's place");
+    }
+    CoopSpawn::TheDirector().SetForms(main_base, {c});
+    f.drawing = true;
+    s.key.store(c.key, std::memory_order_release);
+    s.on.store(true, std::memory_order_release);
+}
+
+bool IsForm(std::uint64_t bsa) noexcept {
+    return bsa != 0 && bsa == TheShared().form_bsa.load(std::memory_order_acquire);
+}
+
+bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer) {
+    if (!IsForm(bsa) || own) {
+        return false;  // (every other actor's, and our caller's own asks: the game's)
+    }
+    Shared& s = TheShared();
+    const auto a = bn::ActionFromRequest(request);
+    if (!a) {
+        return false;
+    }
+    std::uint64_t node = 0;
+    std::memcpy(&node, request.data() + bn::addr::kReqNode, sizeof node);
+    if (node != 0) {
+        bool first = false;
+        {
+            std::lock_guard lock(s.node_mutex);
+            first = s.node == 0;
+            s.node = node;  // (as the boss copies' own last ask: CoopBossNative AskRule::last)
+            s.slot = a->slot;
+            s.flags = a->flags;
+        }
+        s.node_known.store(true, std::memory_order_release);
+        if (first) {
+            Say("its own AI asked verb " + std::to_string(a->verb) + " on slot " + std::to_string(a->slot) +
+                ": node learnt, the pad drives it now");
+        }
+    }
+    if (WorldVerb(a->verb) || !s.on.load(std::memory_order_acquire)) {
+        return false;
+    }
+    // Driven by the pad: its own AI's other asks are answered as taken (as a boss copy's own are skipped).
+    *answer = bn::addr::kActionTaken;
+    return true;
+}
+
+}  // namespace CoopEnemyFormsGame

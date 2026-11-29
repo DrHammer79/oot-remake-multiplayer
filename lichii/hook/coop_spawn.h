@@ -556,6 +556,10 @@ public:
     // Present thread: the horses other players ride (coop_ride.h, issue
     // 199), each made as its stand-in only (StandInOnly). Keys have bit 61 set.
     void SetRides(std::uint64_t main_base, std::vector<Copy> copies);
+    // Present thread (row 342, coop_enemy_forms_game.h): our own enemy form, the game's own actor of the pack's
+    // CoopForm_* (Copy::real), solo too. Keys have bit 59 set (kFormKeyBit).
+    static constexpr std::uint64_t kFormKeyBit = 1ull << 59;
+    void SetForms(std::uint64_t main_base, std::vector<Copy> copies);
     // Present thread: enemy shots of copy enemies to delete (Sync::Doom).
     // Each is deleted once, with the game's delete request, only if it is
     // still on the actor list with the same vtable and is none of ours.
@@ -639,6 +643,8 @@ private:
     std::vector<Copy> next_drops_;       // guarded
     std::uint64_t next_ride_base_ = 0;   // guarded
     std::vector<Copy> next_rides_;       // guarded
+    std::uint64_t next_form_base_ = 0;   // guarded
+    std::vector<Copy> next_forms_;       // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
 
     std::uint64_t base_ = 0;

@@ -95,6 +95,7 @@ if ($longest.Length -gt 259) {
 }
 
 Write-Host "Building the puppet packs into $loadDir ..."
-& $exe @pre -I $tool --romfs $Romfs --user-dir $user
+# --enemy-forms (row 342): the enemy forms' actors, on by default (kit-paths.ps1 Get-KitPackArgs has it too).
+& $exe @pre -I $tool --romfs $Romfs --user-dir $user --enemy-forms
 if ($LASTEXITCODE -ne 0) { Write-Host "The pack build failed ($LASTEXITCODE)."; exit 1 }
 Write-Host 'Done. Start Host.bat or Join.bat; the emulator log shows "LayeredFS patches applied" when it loads the game.'

@@ -73,8 +73,32 @@ keyboard gets a matching key).
   has a bottom slot in its d-pad guide (`Pa_GuideCross_00`, `N_Down_00`); what the game does with a short press there
   is not proven yet (owner's rc check).
 - The pure part (switch, numbers, hold, pad-to-move, back-to-Link rules) is `lichii/hook/coop_enemy_forms.h`, tested
-  in `tests/lichii/enemy_forms_test.cpp`. Forms are ON by default once the glue lands (`LICHII_COOP_ENEMY_FORMS=0`
+  in `tests/lichii/enemy_forms_test.cpp`. Forms are ON by default (`LICHII_COOP_ENEMY_FORMS=0`
   turns them off); a pack without the form actor keeps plain Link.
+
+## How it runs (P1 step 2b, `lichii/hook/coop_enemy_forms_game.h`)
+
+On by default: the kit's pack is made with `--enemy-forms` (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's build.sh,
+the emulator's puppet-pack.ps1); `LICHII_COOP_ENEMY_FORMS=0` turns the forms off in the module. Solo and in a session
+alike (nothing needs Host or Join).
+
+- **D-pad Down** (the pad hook, after down but not out): held 0.5 s turns into the Stalchild and back. The hold never
+  reaches the game; a shorter press is handed to the game once it is let go (late by its length).
+- **The form** is made by the copy director (`SetForms`, key bit 59) as the game's own actor of the pack's
+  `CoopForm_Stalchild`, at Link's place; the director deletes it when the player is back to Link.
+- **Its moves**: its kept brain verb (`EnemyBase_EventAIAndHidden`) is set once so its own AI asks a move; the action
+  verb wrap learns that node (as a boss copy's own last ask) and then answers the form's own AI's other asks as taken
+  (falls, landings, hit reactions and death still run). The pad's moves (stick: Walk/Run toward 2 m ahead on the
+  camera's ground, the stick's sides from the drawn frame's camera as the bridge's `move`; B or Y: BasicAttack;
+  A: Disappear/Appear) go through the game's request action verb with that node.
+- **Link**: hidden (his shown bit and gear pieces, as Equipment Hidden does), his pad kept from him (only the pause
+  buttons and the camera stick), and put on the form's place each frame by the physics-aware setter, so the camera,
+  loading zones and his do action follow the form.
+- **Back to Link** (Link shown again where the form was): the hold again, a loading zone, an event, Link's death, a
+  door/ladder/crawlspace/talk under Link, the form gone, and every missing part: no form actor in the pack, the
+  create not done in 4 s, no node from its AI within 3 s more. Each is one `coop: enemy form:` log line.
+- Not in 2b: a hit on the form taking Link's hearts (the hit replay; the form has its own life for now), the form's
+  body vs Link's (Link's body is not taken off: whether the two push each other is the owner's rc check).
 
 ## UNKNOWNs (phase 1 settles each and cites it)
 
