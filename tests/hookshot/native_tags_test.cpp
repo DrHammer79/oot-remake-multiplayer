@@ -126,7 +126,7 @@ TEST_CASE("native tags: a scene pixel as the layout's point (3840 x 2160 canvas,
 
 TEST_CASE("native tags: the nearest get the last parts first, at most 15, the unnamed and faded left out") {
     std::vector<T::Spot> far_to_near;
-    for (int i = 0; i < 20; ++i) far_to_near.push_back({"P" + std::to_string(i), 100.0f, 100.0f, 1.0f, 0x112233});
+    for (int i = 0; i < 20; ++i) far_to_near.push_back({"P" + std::to_string(i), 100.0f, 100.0f, 1.0f, 0x112233, ""});
     far_to_near[19].alpha = 0;        // the nearest: faded out
     far_to_near[18].name = "\x0E";    // nothing left once cleaned
     far_to_near[17].x = 5000.0f;      // off the canvas
@@ -191,7 +191,7 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     FakeGame g;
     T::Balloons b;
     // Solo or before a load: no screen, nothing touched, no memory asked.
-    CHECK_FALSE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000}}, 1280, 720));
+    CHECK_FALSE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, ""}}, 1280, 720));
     CHECK(g.Count(T::addr::kMalloc) == 0);
     SetUp(g);
     // No tags: no memory asked either.
@@ -203,7 +203,7 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     g.Put<std::uint32_t>(text + T::addr::kPaneFlags, 2u << 22);   // a text pane
     g.Put<std::uint64_t>(text + 8, text + 0x100);
     g.Put<std::uint64_t>(text + 0x108, 0xd0001000);               // its text box
-    REQUIRE(b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00}, {"Saria", 640, 300, 1.0f, 0xFF0000}}, 1280, 720));
+    REQUIRE(b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}, {"Saria", 640, 300, 1.0f, 0xFF0000, ""}}, 1280, 720));
     CHECK(g.Count(T::addr::kMalloc) == 1);
     CHECK(b.shown() == 2);
     // Saria (the nearest) on part 15: her name from the block's slot 15, as the game's text setter takes it.
@@ -249,7 +249,7 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
 
     // Next frame, only Mido: he takes part 15 (renamed), part 14 is hidden; nothing new asked of the game's memory.
     g.calls.clear();
-    REQUIRE(b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00}}, 1280, 720));
+    REQUIRE(b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}}, 1280, 720));
     CHECK(g.Count(T::addr::kMalloc) == 0);
     CHECK(b.shown() == 1);
     CHECK(g.Str(slot + 24) == "Mido");
@@ -262,11 +262,11 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     CHECK(g.Count(T::addr::kLayoutOpen) == 0);
     // The game hid the screen's root (its NPC behind the camera): shown again while ours are up.
     g.Put<std::uint32_t>(kLayout + 0x1000 + T::addr::kPaneFlags, 0);
-    b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00}}, 1280, 720);
+    b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}}, 1280, 720);
     CHECK(b.seen().screen_root);
     // The same again: no new name and no new colour.
     g.calls.clear();
-    b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00}}, 1280, 720);
+    b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}}, 1280, 720);
     CHECK(g.Count(T::addr::kSetPaneText) == 0);
     CHECK(g.Count(T::addr::kTextColour0) == 0);
     b.HideAll(g);
@@ -283,7 +283,7 @@ TEST_CASE("native tags: a part with animations: opened by the game's call, its r
     g.Put<std::uint64_t>(PartObj(15) + T::addr::kLayoutOpenArg, 0xe0001000);
     g.Put<std::uint32_t>(kLayout + 0x1000 + T::addr::kPaneFlags, 1u);      // an NPC balloon showed the screen root
     T::Balloons b;
-    REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000}}, 1280, 720));
+    REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, ""}}, 1280, 720));
     bool opened = false;
     for (const auto& c : g.calls) opened |= c.f == kBase + T::addr::kLayoutOpen && c.x[0] == PartObj(15) && c.x[4] == 1;
     CHECK(opened);
@@ -299,7 +299,7 @@ TEST_CASE("native tags: no colour on a pane that is not a text pane, no memory: 
     SetUp(g);
     g.text_pane = 0xd0000000;   // flags 0: a null pane
     T::Balloons b;
-    REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000}}, 1280, 720));
+    REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, ""}}, 1280, 720));
     CHECK(g.Count(T::addr::kTextColour0) == 0);
     CHECK(b.shown() == 1);
 
@@ -307,7 +307,7 @@ TEST_CASE("native tags: no colour on a pane that is not a text pane, no memory: 
     SetUp(h);
     h.malloc_ok = false;
     T::Balloons c;
-    CHECK_FALSE(c.Step(h, {{"Saria", 640, 300, 1.0f, 0xFF0000}}, 1280, 720));
+    CHECK_FALSE(c.Step(h, {{"Saria", 640, 300, 1.0f, 0xFF0000, ""}}, 1280, 720));
     CHECK(c.no_memory());
     CHECK(c.shown() == 0);
     CHECK(h.Count(T::addr::kSetPaneText) == 0);

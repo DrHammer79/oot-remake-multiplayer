@@ -808,7 +808,7 @@ void NativeTags(void* ctx) {
         const CoopLobby::Seen seen = CoopLobby::Now();   // row 341: typing / talking / muted after the name
         for (const auto& m : markers->items) {
             if (m.edge || m.self || m.tag.empty() || !m.tag_head) continue;
-            CoopNativeTags::Spot s{m.tag, m.tag_x, m.tag_y, m.alpha, 0xFFFFFF};
+            CoopNativeTags::Spot s{m.tag, m.tag_x, m.tag_y, m.alpha, 0xFFFFFF, ""};
             for (const auto& row : rows) {
                 if (row.number != 0 && row.name == m.tag) s.rgb = CoopDraw::Lifted(CoopPuppet::NameColor(row.number, self));
             }
