@@ -9125,3 +9125,87 @@ TEST_CASE("objects: the sync digest lists shared objects only, by id, with the o
     CHECK(field(entries[1], "owner") == "2");
     CHECK(field(entries[1], "life") == "2");
 }
+
+TEST_CASE("objects: an enemy a game makes during play is shared, made in every game, never twice (row 348)") {
+    using CoopObjects::IsRunTimeSpawn;
+    CHECK(IsRunTimeSpawn("Enemy_Wolfos"));
+    CHECK(IsRunTimeSpawn("Enemy_Keese"));
+    CHECK(IsRunTimeSpawn("Enemy_Peahat_Larva"));        // summoned by the Peahat in a fight
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_Gohma_Larva"));   // the hatch rules (gohma-larva, boss-larva-0116)
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_Stalchild"));     // rolled: its own rule
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_Poe"));
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_Gohma_Egg"));
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_Floormaster_Little"));
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_BabyDodongo"));   // a boss minion: MinionMaker
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_DungeonBoss_Gohma"));
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_DungeonBoss_Morpha_Tentacle"));
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_MiddleBoss_DarkLink"));
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_Dodongo_Attention"));  // a part made with its root
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_Wolfos_Dictionary"));
+    CHECK_FALSE(IsRunTimeSpawn("Enemy_Skulltula_Gold"));
+    CHECK_FALSE(IsRunTimeSpawn("Obj_Pot"));
+
+    const std::string wolfos = "Enemy_Wolfos";
+    const Seen placed = Enemy(0x10, 0x77, 2, 50.0f, wolfos);
+
+    // A (player 1): a hashless one there as the scene loads keeps its order id; one made later is shared.
+    Sync a;
+    CHECK(All<proto::ObjectSpawn>(Tick(a, 0, {placed, Enemy(0x20, ~0ULL, 2, 60.0f, wolfos)}, 1)).empty());
+    CHECK(a.IdOf(0x20)->kind == proto::ObjectKind::placed);
+    const Seen made_a = Enemy(0x100, ~0ULL, 2, 5.0f, wolfos);
+    const auto from_a = All<proto::ObjectSpawn>(Tick(a, 5000 * kMs, {placed, made_a}, 1));
+    REQUIRE(from_a.size() == 1);
+    CHECK(from_a[0].id.kind == proto::ObjectKind::made);
+    CHECK(from_a[0].id.maker == 1);
+    CHECK(from_a[0].actor == wolfos);
+    CHECK(a.OwnerOf(from_a[0].id) == 1);
+    CHECK(a.Removes().empty());
+    // No life: a helper actor, not shared as a spawn.
+    Seen helper = Enemy(0x180, ~0ULL, 0, 9.0f, "Enemy_Wolfos_Helper");
+    helper.life.reset();
+    CHECK(All<proto::ObjectSpawn>(Tick(a, 5100 * kMs, {placed, made_a, helper}, 1)).empty());
+
+    // B (player 2) never made it: it is made here, A's to own.
+    Sync b;
+    Tick(b, 0, {placed}, 2);
+    b.Receive(from_a[0]);
+    Tick(b, 5100 * kMs, {placed}, 2);
+    const auto creates = b.Creates();
+    REQUIRE(creates.size() == 1);
+    CHECK(creates[0].name == wolfos);
+    CHECK(b.OwnerOf(from_a[0].id) == 1);
+    // B's own game then makes the same one there too: waited for (it may be A's copy being bound), then deleted.
+    const Seen own_b = Enemy(0x500, ~0ULL, 2, 6.0f, wolfos);
+    CHECK(All<proto::ObjectSpawn>(Tick(b, 5200 * kMs, {placed, own_b}, 2)).empty());
+    CHECK(All<proto::ObjectSpawn>(Tick(b, 8300 * kMs, {placed, own_b}, 2)).empty());
+    CHECK(b.Removes() == std::vector<std::uint64_t>{0x500});
+    // A second one of B's own near: A's one spawn stood for one only, so this one is B's to share.
+    const auto second = All<proto::ObjectSpawn>(Tick(b, 8400 * kMs, {placed, own_b, Enemy(0x510, ~0ULL, 2, 7.0f, wolfos)}, 2));
+    REQUIRE(second.size() == 1);
+    CHECK(second[0].id.maker == 2);
+    // Far from A's spawn: B's own, shared.
+    const auto far = All<proto::ObjectSpawn>(
+        Tick(b, 8500 * kMs, {placed, own_b, Enemy(0x510, ~0ULL, 2, 7.0f, wolfos), Enemy(0x520, ~0ULL, 2, 200.0f, wolfos)}, 2));
+    REQUIRE(far.size() == 1);
+    CHECK(far[0].id.maker == 2);
+
+    // Both games make it at once and each shares its own: the lower number's is the one.
+    Sync c;  // player 2
+    Tick(c, 0, {placed}, 2);
+    const auto from_c = All<proto::ObjectSpawn>(Tick(c, 5000 * kMs, {placed, Enemy(0x300, ~0ULL, 2, 5.5f, wolfos)}, 2));
+    REQUIRE(from_c.size() == 1);
+    CHECK(from_c[0].id.maker == 2);
+    a.Receive(from_c[0]);
+    const Step a_after = Tick(a, 5300 * kMs, {placed, made_a}, 1);
+    CHECK(All<proto::ObjectRemove>(a_after).empty());  // A keeps its own
+    CHECK(a.Creates().empty());                          // and makes none of player 2's
+    c.Receive(from_a[0]);
+    const Step c_after = Tick(c, 5300 * kMs, {placed, Enemy(0x300, ~0ULL, 2, 5.5f, wolfos)}, 2);
+    const auto gone = All<proto::ObjectRemove>(c_after);
+    REQUIRE(gone.size() == 1);
+    CHECK(gone[0].reason == proto::RemoveReason::gone);
+    CHECK(gone[0].id == from_c[0].id);
+    CHECK(c.Creates().size() == 1);  // A's
+    Tick(c, 8400 * kMs, {placed, Enemy(0x300, ~0ULL, 2, 5.5f, wolfos)}, 2);
+    CHECK(c.Removes() == std::vector<std::uint64_t>{0x300});
+}
