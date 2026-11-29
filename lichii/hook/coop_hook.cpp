@@ -790,7 +790,7 @@ public:
                     return call;
                 });
             }
-            LOG_INFO(Core, "coop: dungeon: eye switches by FirstOn {} (LICHII_COOP_EYE_SWITCH=1)",
+            LOG_INFO(Core, "coop: dungeon: eye switches by FirstOn {} (off with LICHII_COOP_EYE_SWITCH=0)",
                      eye_switch_on_ ? "on" : "off");
         }
         // Shared story cutscenes: they start by the live-event requester.

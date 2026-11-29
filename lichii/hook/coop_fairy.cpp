@@ -429,6 +429,7 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 #include "core/memory.h"
 #include "coop_emote_game.h"
 #include "coop_navi_probe.h"
+#include "coop_core_switches.h"
 #include "coop_svc.h"
 
 namespace CoopFairy {
@@ -530,7 +531,7 @@ struct Glue {
 
     Glue() {
         // The cave is there only with the puppets; the fairy follows them.
-        const bool puppets = EnvOn("LICHII_COOP_PUPPET") || EnvOn("LICHII_COOP_DEBUG_PUPPET");
+        const bool puppets = CoopCoreSwitches::Puppets() || EnvOn("LICHII_COOP_DEBUG_PUPPET");
         if (!puppets || Env("LICHII_COOP_FAIRY") == "0") {
             LOG_INFO(Core, "coop: fairies off");
             return;

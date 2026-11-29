@@ -118,7 +118,7 @@ struct Options {
     bool cheats = false;           // LICHII_COOP_CHEATS
     int max_players = 4;           // max_players (the host's: 2 to kMaxPlayers)
     std::uint16_t host_port = kDefaultPort;  // server_port (the host's: 1 to 65535)
-    bool voice = false;            // LICHII_COOP_VOICE (open or ptt: proximity voice chat; unset, the default: off)
+    bool voice = true;             // LICHII_COOP_VOICE (open or ptt: proximity voice chat; unset, the default: open mic in a session; off)
     bool voice_ptt = false;        // push to talk: LICHII_COOP_VOICE=ptt (or an older on, 1); open: open mic, the menu's default
     std::string voice_key = "V";   // LICHII_COOP_VOICE_KEY as the Voice mode row names it (read only)
     std::string voice_mic;         // LICHII_COOP_VOICE_MIC: the voice's microphone by its name ("": the game's)
