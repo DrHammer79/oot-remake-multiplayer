@@ -1823,7 +1823,9 @@ class FullBuildTest(unittest.TestCase):
             t.set(anim, anim_entry)
             self.write("System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs", plain.compress(t.dumps()))
         self.write(f"Pack/Actor/{item}.pack.zs", plain.compress(sarc.write(members)))
-        model = b"FRES" + bytes(12) + b"\x1b\x00Mt_Weapon_Shield_Hylian_Alb\x00" + f"{item}\x00".encode()
+        # (its strings as the game's: a u16 length, the name, a NUL; the model's name, then the file's)
+        model = (b"FRES" + bytes(12) + b"\x1b\x00Mt_Weapon_Shield_Hylian_Alb\x00" + struct.pack("<H", len(item)) +
+                 f"{item}\x00".encode() + struct.pack("<H", 2 * len(item) + 1) + f"{item}.{item}\x00".encode())
         self.write(f"Model/{item}.{item}.bfres.zs", plain.compress(model))
         tex = fake_bntx("Mt_Weapon_Shield_Hylian_Alb", [bc1_block(1, 2)], fmt=0x1A)
         self.write("Tex/Mt_Weapon_Shield_Hylian_Alb.bntx.zs", plain.compress(tex))
@@ -2075,6 +2077,140 @@ class FullBuildTest(unittest.TestCase):
             comps = byml.loads(files[look_items.actor_param_path(actor)])["Components"]
             self.assertEqual(comps["AnimationRef"], item_ref, actor)
             self.assertNotIn(b"IsRetarget", b"".join(v for n, v in files.items() if "AnimationParam" in n), actor)
+
+    def test_animated_look_copy_keeps_the_model_project(self):
+        # Row 320 (the row 184 back-hang, seen as "a Deku Shield": the child's Hylian Shield copy hung turned on a
+        # puppet's back, its wooden back face out): the game plays an item's clips on the model project they were
+        # made for, and a retargeted copy is refused (row 198). So a copy of an item whose AnimationParam names
+        # resources keeps the item's model project, with a model of its own in it (as the game's own doors and
+        # masks): FmdbName `L<k>_` + the item's [3:], as long, the same dictionary bit; the model's name and file
+        # name changed to it, its gear textures the slot's as before. The AnimationParam stays the item's.
+        from puppet_pack import look_items, tunic, zs
+        item, model, _ = self.add_hylian_shield(anim_entry=5344)
+        mod = os.path.join(self.dir, "mod")
+        said = []
+        m = build.build(self.romfs, mod, log=said.append, tunics=("red",), look_slots=2)
+        self.assertEqual(m["look_items"]["actors"], [item], said)
+        d = zs.Dicts.from_romfs(self.romfs)
+        out = os.path.join(mod, "romfs")
+        rows = {r["__RowId"]: r for r in byml.loads(d.decompress(build.read(
+            os.path.join(out, "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
+        t = rstb.Rstb.loads(d.decompress(build.read(os.path.join(
+            out, "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
+        game = sarc.read(d.decompress(build.read(os.path.join(self.romfs, f"Pack/Actor/{item}.pack.zs"))))
+        item_ref = byml.loads(game[look_items.actor_param_path(item)])["Components"]["AnimationRef"]
+        for k in range(1, m["look_items"]["neutral"] + 1):
+            actor = look_items.actor_name(item, k)
+            fm = f"L{k}_pon_Shield_Hylian"
+            self.assertEqual(look_items.copy_fmdb(item, look_items.look_tag(k)), fm)
+            self.assertEqual((len(fm), tunic._dict_bit(fm)), (len(item), tunic._dict_bit(item)))
+            self.assertEqual(rows[actor]["ModelProjectName"], item)   # the item's: its clips play on it
+            self.assertEqual(rows[actor]["FmdbName"], fm)
+            self.assertEqual(rows[actor]["ActorName"], actor)
+            files = sarc.read(d.decompress(build.read(os.path.join(out, f"Pack/Actor/{actor}.pack.zs"))))
+            comps = byml.loads(files[look_items.actor_param_path(actor)])["Components"]
+            self.assertEqual(byml.loads(files[comps["ModelInfoRef"][1:]]), {"FmdbName": fm, "ModelProjectName": item})
+            self.assertEqual(comps["AnimationRef"], item_ref)
+            self.assertNotIn(look_items.animation_param_path(actor), files)
+            m_rel = f"Model/{item}.{fm}.bfres"
+            got = d.decompress(build.read(os.path.join(out, m_rel + ".zs")))
+            self.assertEqual(len(got), len(model))
+            self.assertIn(struct.pack("<H", len(fm)) + fm.encode() + b"\x00", got)            # the model's name
+            self.assertIn(f"{item}.{fm}\x00".encode(), got)                                   # the file's
+            self.assertNotIn(struct.pack("<H", len(item)) + f"{item}\x00".encode(), got)
+            self.assertIn(f"C{k}_Weapon_Shield_Hylian_Alb\x00".encode(), got)                  # the slot's texture
+            self.assertIn(m_rel + ".zs", m["look_items"]["files"])
+            self.assertGreater(t.get(m_rel) or 0, 0)
+            self.assertFalse(os.path.exists(os.path.join(out, f"Model/{actor}.{item}.bfres.zs")))   # no own project
+        # The game's own model and pack are not in the pack.
+        self.assertFalse(os.path.exists(os.path.join(out, f"Model/{item}.{item}.bfres.zs")))
+        self.assertFalse(os.path.exists(os.path.join(out, f"Pack/Actor/{item}.pack.zs")))
+        # A model whose name is not there once: the item is left out and said, the rest of the pack is made.
+        self.write(f"Model/{item}.{item}.bfres.zs", zstandard.ZstdCompressor().compress(b"FRES" + bytes(12)))
+        said = []
+        m = build.build(self.romfs, os.path.join(self.dir, "mod2"), log=said.append, tunics=("red",), look_slots=2)
+        self.assertIsNone(m["look_items"])
+        self.assertTrue(any(item in line and "left out" in line for line in said), said)
+
+    def test_animated_blade_copies_keep_the_model_project(self):
+        # Row 320, the wearer copies the same way: a held item whose AnimationParam names resources (the Deku Stick,
+        # the bottles, the fishing rod) keeps its model project; one model per number in it (`B<letter>_`), shared
+        # by the items on that model.
+        from puppet_pack import look_items, zs
+        plain = zstandard.ZstdCompressor()
+        d = zs.Dicts.from_romfs(self.romfs)
+        ai = byml.loads(d.decompress(build.read(os.path.join(self.romfs, "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))
+        project = "Item_DekuStick"
+        an = "Component/AnimationParam/Item_DekuStick.engine__component__AnimationParam.bgyml"
+        for name in ("Weapon_DekuStick", "Weapon_DekuStickTwin"):
+            info = f"Component/ModelInfo/{name}.engine__component__ModelInfo.bgyml"
+            members = {info: byml.dumps({"FmdbName": project, "ModelProjectName": project}),
+                       an: byml.dumps({"AnimationResources": [{"ModelProjectName": "Item_DekuStick_Animation"}]}),
+                       f"Actor/{name}.engine__actor__ActorParam.bgyml": byml.dumps(
+                           {"Components": {"WeaponRef": "?W", "ModelInfoRef": "?" + info, "AnimationRef": "?" + an}})}
+            self.write(f"Pack/Actor/{name}.pack.zs", plain.compress(sarc.write(members)))
+            ai.append({"__RowId": name, "ActorName": name, "FmdbName": project, "ModelProjectName": project})
+        model = b"FRES" + bytes(12) + struct.pack("<H", len(project)) + f"{project}\x00".encode()
+        self.write(f"Model/{project}.{project}.bfres.zs", plain.compress(model))
+        self.write(f"Model/{project}.{project}_Small.bfres.zs", plain.compress(model))   # (not its ModelInfo's)
+        self.write("RSDB/ActorInfo.Product.999.rstbl.byml.zs", plain.compress(byml.dumps(ai)))
+        self.write("RSDB/GameActorInfo.Product.999.rstbl.byml.zs",
+                   plain.compress(byml.dumps([{"__RowId": r["__RowId"]} for r in ai])))
+        mod = os.path.join(self.dir, "modd")
+        said = []
+        m = build.build(self.romfs, mod, log=said.append, tunics=(), look_slots=0, blade_copies=2)
+        out = os.path.join(mod, "romfs")
+        self.assertEqual(m["blade_items"]["actors"], ["Weapon_DekuStick", "Weapon_DekuStickTwin"], said)
+        rows = {r["__RowId"]: r for r in byml.loads(d.decompress(build.read(
+            os.path.join(out, "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
+        self.assertEqual(sorted(f for f in m["blade_items"]["files"] if f.startswith("Model/")),
+                         [f"Model/{project}.Ba_m_DekuStick.bfres.zs", f"Model/{project}.Bb_m_DekuStick.bfres.zs"])
+        for n, fm in ((1, "Ba_m_DekuStick"), (2, "Bb_m_DekuStick")):
+            for name in ("Weapon_DekuStick", "Weapon_DekuStickTwin"):
+                actor = look_items.blade_name(name, n)
+                self.assertEqual((rows[actor]["ModelProjectName"], rows[actor]["FmdbName"]), (project, fm))
+                files = sarc.read(d.decompress(build.read(os.path.join(out, f"Pack/Actor/{actor}.pack.zs"))))
+                comps = byml.loads(files[f"Actor/{actor}.engine__actor__ActorParam.bgyml"])["Components"]
+                self.assertEqual(byml.loads(files[comps["ModelInfoRef"][1:]]), {"FmdbName": fm, "ModelProjectName": project})
+                self.assertEqual(comps["AnimationRef"], "?" + an)
+            got = d.decompress(build.read(os.path.join(out, f"Model/{project}.{fm}.bfres.zs")))
+            self.assertIn(struct.pack("<H", len(fm)) + f"{fm}\x00".encode(), got)
+            self.assertFalse(os.path.exists(os.path.join(out, f"Model/{project}_Blade{n}.{project}.bfres.zs")))
+
+    def test_copy_fmdb_names(self):
+        # Row 320: a copy's FmdbName in the item's project, and what is refused rather than guessed.
+        from puppet_pack import look_items
+        self.assertEqual(look_items.copy_fmdb("Item_DekuStick", look_items.blade_tag(1)), "Ba_m_DekuStick")
+        self.assertEqual(look_items.copy_fmdb("Armor_Adult_Goron", look_items.look_tag(9)), "L9_or_Adult_Goron")
+        self.assertEqual(look_items.blade_tag(16), "Bp")
+        for bad in (lambda: look_items.copy_fmdb("Abc", "L1"), lambda: look_items.copy_fmdb("Abcd", "L"),
+                    lambda: look_items.copy_fmdb("L1_x", "L1"), lambda: look_items.look_tag(10),
+                    lambda: look_items.blade_tag(17)):
+            with self.assertRaises(look_items.TunicError):
+                bad()
+        # The model's name must be there exactly once (u16 length + name + NUL); the file's name is changed with it.
+        model = b"FRES" + struct.pack("<H", 6) + b"Item_A\x00" + struct.pack("<H", 13) + b"Item_A.Item_A\x00"
+        got = look_items.model_in_project(model, "Item_A", "Item_A", "Bc")
+        self.assertEqual(got, b"FRES" + struct.pack("<H", 6) + b"Bc_m_A\x00" + struct.pack("<H", 13) + b"Item_A.Bc_m_A\x00")
+        for bad in (b"FRES", model + struct.pack("<H", 6) + b"Item_A\x00"):
+            with self.assertRaises(look_items.TunicError):
+                look_items.model_in_project(bad, "Item_A", "Item_A", "Bc")
+
+    def test_animated_items_keep_project_only_with_resources(self):
+        from puppet_pack import look_items
+        ap = "Actor/{}.engine__actor__ActorParam.bgyml"
+        an = "Component/AnimationParam/{}.engine__component__AnimationParam.bgyml"
+
+        def members(res):
+            m = {ap.format("X"): byml.dumps({"Components": {"AnimationRef": "?" + an.format("X")}})}
+            m[an.format("X")] = byml.dumps({"AnimationResources": res} if res is not None else {})
+            return m
+        self.assertTrue(look_items.keeps_project(members([{"ModelProjectName": "X_Animation"}]), "X"))
+        self.assertFalse(look_items.keeps_project(members([]), "X"))      # the swords' (no clips of their own)
+        self.assertFalse(look_items.keeps_project(members(None), "X"))
+        self.assertFalse(look_items.keeps_project({ap.format("X"): byml.dumps({"Components": {}})}, "X"))
+        self.retarget_on()   # (row 184's switch: the retargeted param instead)
+        self.assertFalse(look_items.keeps_project(members([{"ModelProjectName": "X_Animation"}]), "X"))
 
     def test_look_copy_retargets_its_animations(self):
         # Row 184: a copy names a model project of its own, so the item's animation project plays on it
