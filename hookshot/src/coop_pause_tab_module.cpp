@@ -952,7 +952,8 @@ SessionView ViewNow(View view) {
         v.own_mutes = p->own_mutes;
         v.host_mutes = p->host_mutes;
     }
-    if (view == View::kMain && !v.s.in_one && !v.s.by_launcher) {
+    // (row 339b: the Host and Join views show the status card too, with these settings on it: DetailLines)
+    if ((view == View::kMain || view == View::kHost || view == View::kJoin) && !v.s.in_one && !v.s.by_launcher) {
         v.room_name = CoopPause::RoomName();
         v.s.list_room = CoopPause::ListRoom();
         v.s.auto_rejoin = CoopPause::AutoRejoin();
@@ -999,7 +1000,8 @@ SessionView ViewNow(View view) {
         v.s.rejoin = CoopPause::Rejoin(&v.rejoin_host);
         v.relay_set = CoopPause::RelaySet();   // (co-op's own lock: before ours, never inside it)
     }
-    if (view == View::kSession || view == View::kMain || view == View::kPassword) {   // (the details list)
+    if (view == View::kSession || view == View::kMain || view == View::kPassword ||
+        view == View::kHost) {   // (the details list; row 339b: the Host view's card)
         v.s.has_password = v.s.hosting && st.password[0] != 0;
         v.s.password_shown = v.s.has_password && g_show_password.load();
         if (v.s.password_shown) v.host_password.assign(st.password, strnlen(st.password, sizeof st.password));
