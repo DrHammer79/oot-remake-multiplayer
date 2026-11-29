@@ -66,14 +66,35 @@ std::uint64_t TurnPlace(const std::string& turn_env, std::optional<bool> proven)
 // overlay now stays on until the game itself proves a copy drawn (Icons::Drawn): a shown copy, on a frame after it was
 // placed, read back as the game's layout computed it: still shown (flags bit 0), its alpha with its parents' (+0x78,
 // CoopMapPage kPaneAlpha) above kDrawnAlpha, a real global matrix (+0x28, not all zeros) whose place is the clip's
-// matrix applied to the spot we wrote (within kDrawnNear), and the copy's arrow N_Player_00 the same (shown, alpha,
-// its place within kOverlap of the copy's: the part's own layout computed too). kDrawnChecks such checks in a row
+// matrix applied to the spot we wrote (within kDrawnNear), and the copy's arrow N_PlayerRotate_00 the same (shown,
+// alpha, its place within kOverlap of the copy's: the part's own layout computed, and open: it sits under the arrow
+// part's N_InOut_00, whose alpha its In / AlphaOut animations drive). kDrawnChecks such checks in a row
 // prove it for the boot; kDrawnGiveUp failed ones put what failed into DrawWhy (one log line), the overlay staying.
 inline constexpr float kDrawnNear = 2.0f;       // layout units
 inline constexpr float kDrawnAlpha = 0.05f;
 inline constexpr int kDrawnChecks = 3;
 inline constexpr int kDrawnGiveUp = 120;        // about 2 s of map shown with someone on it
 inline constexpr std::uint64_t kPaneGlobalAlpha = 0x78;   // pane+: f32 its alpha with its parents' (coop_map_page.h)
+
+// map-icons-0121, the cause (read from the game's code and the romfs, no run): the copies' parts were never OPENED.
+// PaMapIcon_00, PaMapIconPlayer_00 and PaMapIconEntrance_00 are parts with an "In" animation (PaMapIconPlayer_00 also
+// "AlphaOut": N_InOut_00's alpha 1 -> 0 over 16 frames), as PaBalloonMessage_00 (nametags-300: a part only shown,
+// never opened, stays closed and is not seen); the heart parts the party HUD shows have none. A part's own layout
+// object is [node + kPartObjectAt] of its parts-list node (the game's path walk f_8045c4a0: f_8045b1e0(node) =
+// node + 0x10, then +0xa0), the object CoopNativeTags::addr::kLayoutOpen / kLayoutState work on. Step opens each
+// shown copy's three parts (outer first) while closed, as the balloon step does.
+inline constexpr std::uint64_t kPartObjectAt = 0xb0;
+// The arrow's turn is PaMapIconPlayer_00's "PlayerRotate" animation (100 frames, N_PlayerRotate_00 and _01's z turn
+// 0 -> 2 pi, linear: the romfs), which the layout applies every frame over any word written into the pane (why no
+// pane word ever followed the facing, map-icons-255-*). So a copy's arrow is turned by stopping that animation at
+// turn / 2 pi of its last frame (kAnimFind / kAnimLastFrame / kAnimStopAt, coop_party_hud.h's route).
+inline constexpr char kRotateAnim[] = "PlayerRotate";
+inline constexpr std::uint64_t kAnimFind = 0x43d870;       // (layout, "part/part/animation") -> animation, 0 none
+inline constexpr std::uint64_t kAnimPlayer = 0x20;         // animation+: its player
+inline constexpr std::uint64_t kAnimLastFrame = 0x2d1340;  // (player) -> s32 its last frame
+inline constexpr std::uint64_t kAnimStopAt = 0x2d2d90;     // (animation, s0 frame): stopped at that frame
+// The frame of a turn (radians counter-clockwise from up) on an animation of `last` frames: [0, last).
+float RotateFrame(float turn, std::int32_t last);
 
 // One other player on the map shown, in the layout's units (3840 x 2160, x right, y down from the top left).
 struct Mark {
@@ -190,6 +211,10 @@ private:
         std::uint64_t icon = 0, entrance = 0, player = 0;   // the part layouts inside it
         std::uint64_t turn = 0, label = 0;                  // N_PlayerRotate_00, T_Location_00
         std::uint64_t arrow = 0;                            // the icon's N_Player_00
+        std::uint64_t parts[3] = {};                        // the icon's, the arrow's, the label's part objects
+        std::uint64_t rotate = 0;                           // the arrow's PlayerRotate animation
+        std::int32_t rotate_last = 0;
+        std::optional<float> rotate_frame;
         bool arrow_shown = false;
         bool ready = false, name_set = false;
         bool mark_checked = false;   // copy 0: its pane's turn mark read (and cleared) on this screen
@@ -208,6 +233,7 @@ private:
     bool Screen(CoopNativeTags::Game& game);      // the map screen and its layout (a new one: Forget); false: none
     bool TurnMark(CoopNativeTags::Game& game);    // copy 0's mark read + cleared once per screen; false: not yet
     void Show(CoopNativeTags::Game& game, std::uint64_t pane, bool shown);
+    void Open(CoopNativeTags::Game& game, const Copy& c);   // its closed parts opened (outer first)
     // The draw check over the copies shown on the last step, `clip` the clip's global matrix read now.
     void CheckDrawn(CoopNativeTags::Game& game, const float clip[12]);
 

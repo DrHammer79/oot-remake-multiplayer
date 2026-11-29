@@ -71,6 +71,10 @@ public:
     virtual bool Write(std::uint64_t address, const void* in, std::size_t size) = 0;
     // x0..x4; nothing when there is no function there.
     virtual std::optional<std::uint64_t> Call(std::uint64_t function, const std::array<std::uint64_t, 5>& x) = 0;
+    // x0 and a float in s0 (an animation stopped at a frame: coop_map_icons.cpp); nothing by default.
+    virtual std::optional<std::uint64_t> CallFloat(std::uint64_t /*function*/, std::uint64_t /*x0*/, float /*s0*/) {
+        return std::nullopt;
+    }
 };
 
 // A player's name as a game text may hold it: every byte below 0x20 (the game's tag byte 0x0E included) and DEL
