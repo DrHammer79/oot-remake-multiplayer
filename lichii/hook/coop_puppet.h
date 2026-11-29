@@ -723,6 +723,12 @@ private:
         bool native = false;                // a real Player_<Age> (coop_native_player.h): run by the game
         std::uint32_t native_far = 0;       // its frames in a row put back on its player's place (row 11)
         bool native_parked = false;         // row 11 animations: a real Player parked out of sight (NativeShown)
+        // Row 11 animations: the gravity scale last given to the real Player's character controller (NativeGravity):
+        // 0 while parked (it stays where it is put), 1 shown (the value the game's own resets give it); a new actor
+        // starts at 1. `native_no_cct`: its controller was not found (said once; parked by re-pose only then).
+        float native_gravity = 1.0f;
+        bool native_no_cct = false;
+        bool native_drift_said = false;     // a parked real Player found off its spot (said once a park)
         CoopNativePlayer::Probe probe;      // what the game does with it, for the log
         std::uint64_t frame_set_in = 0;     // the cave frame of the last frame set
         std::string play_name;              // the play being made
@@ -807,13 +813,16 @@ private:
     };
     // Row 11: a session player's real Player (not a local co-op player's: their numbers are past kMaxPlayers).
     static bool RemoteNative(const Slot& slot);
+    // Row 11 animations: the call that gives a real Player's character controller the gravity scale it wants now
+    // (0 parked, 1 shown), when it differs from the one last given (Slot::native_gravity).
+    std::optional<Call> NativeGravity(Slot& slot, Guest& guest);
     // Row 11 animations: player `number`'s real Player is live and wears its player's look (NativeDressed), so it
     // may be shown; until then their donor stands in, drawn as their puppet.
     bool NativeReady(std::uint8_t number) const;
     // Row 11 animations: whether a remote real Player is shown for `t` (else parked out of sight, no input).
     bool NativeShown(const Target& t) const;
     enum class Pending {
-        none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold,
+        none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var
     };
     // sword-3: once a frame, the game's state of one of the local Link's own
