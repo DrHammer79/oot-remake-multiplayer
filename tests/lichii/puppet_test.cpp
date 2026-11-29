@@ -136,7 +136,16 @@ CoopPuppet::Input Wants(std::vector<Target> targets, std::string scene = "Kokiri
 
 // Runs the cave's loop for one frame as the cave would, with the game's
 // functions faked. Returns the calls made.
+// Most tests stand 10 s for one frame (a jump of now_ms): the create timeout on wall time only. The stall tests
+// (stall 352b) turn the game-frame floor on (StallGuardOn).
+bool g_stall_guard = false;
+struct StallGuardOn {
+    StallGuardOn() { g_stall_guard = true; }
+    ~StallGuardOn() { g_stall_guard = false; }
+};
+
 std::vector<Call> Frame(Director& d, Game& g, std::uint64_t now_ms) {
+    d.SetStallGuard(g_stall_guard);
     std::vector<Call> calls;
     auto call = d.Step(g.guest, false, 0, now_ms);
     while (call) {
@@ -3893,6 +3902,7 @@ constexpr std::uint64_t kHeap2 = 0x210000000;
 
 // Frame, with each malloc its own block (the real Player and its donor are two slots).
 std::vector<Call> FrameBlocks(Director& d, Game& g, std::uint64_t now_ms, std::vector<std::uint64_t>& heaps) {
+    d.SetStallGuard(g_stall_guard);
     std::vector<Call> calls;
     auto call = d.Step(g.guest, false, 0, now_ms);
     while (call) {
@@ -4274,4 +4284,158 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     REQUIRE(slots.size() == 2);
     CHECK(player().actor == kActor);
     CHECK(player().phase == Phase::live);
+}
+
+// ---- stall 352b (rc8 smoke and tours 2/3): every first real Player create timed out because the 10 s ran while the
+// game stalled (a teleport, the first Player model load: 5-13 frames in 10 s); a create the game makes after its
+// timeout; a new session's count of real Player timeouts.
+namespace {
+std::uint64_t RunTo(Director& d, Game& g, std::uint64_t from, std::uint64_t to, std::uint64_t step,
+                    std::vector<Call>* all = nullptr) {
+    std::uint64_t t = from;
+    while (t + step <= to) {
+        t += step;
+        auto calls = Frame(d, g, t);
+        if (all != nullptr) all->insert(all->end(), calls.begin(), calls.end());
+    }
+    return t;
+}
+
+int Count(const std::vector<Call>& calls, std::uint64_t function) {
+    int n = 0;
+    for (const auto& c : calls) n += c.function == function;
+    return n;
+}
+
+// The create's handle slot from a first frame (malloc, then create).
+std::uint64_t FirstCreate(Director& d, Game& g) {
+    const auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);
+    REQUIRE(calls[1].function == kBase + addr::kCreate);
+    return calls[1].x[3];
+}
+}  // namespace
+
+TEST_CASE("stall 352b: a create while the game stalls (a frame every 2.5 s) is not timed out, it lands and is the copy") {
+    StallGuardOn guard;
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    const std::uint64_t h = FirstCreate(d, g);
+    g.Request(h);                                        // loading (state 2)
+    std::vector<Call> all;
+    std::uint64_t t = RunTo(d, g, 0, 12500, 2500, &all);  // 12.5 s, 5 game frames
+    CHECK(d.Slots()[0].phase == Phase::creating);        // still waited for
+    g.Spawn(h);                                          // made once the stall ends
+    RunTo(d, g, t, t + 200, 33, &all);
+    CHECK(d.Slots()[0].phase == Phase::live);
+    CHECK(d.Slots()[0].actor == kActor);
+    CHECK(Count(all, kBase + addr::kCreate) == 0);       // never asked again
+}
+
+TEST_CASE("stall 352b: with the game running, a create the game never makes still times out after 10 s") {
+    StallGuardOn guard;
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    g.Request(FirstCreate(d, g));
+    RunTo(d, g, 0, Director::kCreateTimeoutMs - 100, 33);
+    CHECK(d.Slots()[0].phase == Phase::creating);
+    RunTo(d, g, Director::kCreateTimeoutMs - 100, Director::kCreateTimeoutMs + 200, 33);
+    CHECK(d.Slots()[0].phase == Phase::idle);            // timed out: asked again 5 s later
+}
+
+TEST_CASE("stall 352b: a request that lands after its timeout is kept as the copy, the newer one is deleted when it lands") {
+    StallGuardOn guard;
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    const std::uint64_t h1 = FirstCreate(d, g);
+    g.Request(h1);
+    std::uint64_t t = RunTo(d, g, 0, Director::kCreateTimeoutMs + 300, 33);
+    REQUIRE(d.Slots()[0].phase == Phase::idle);
+    std::vector<Call> retry;
+    t = RunTo(d, g, t, t + 5500, 33, &retry);            // asked again, in another handle slot
+    REQUIRE(Count(retry, kBase + addr::kCreate) == 1);
+    const std::uint64_t h2 = Find(retry, addr::kCreate)->x[3];
+    CHECK(h2 != h1);
+    g.Spawn(h1);                                         // the first one lands after all
+    std::vector<Call> landed;
+    t = RunTo(d, g, t, t + 200, 33, &landed);
+    CHECK(Count(landed, kBase + addr::kTakeCreated) == 1);
+    CHECK(Deletes(landed, kActor) == 0);
+    CHECK(d.Slots()[0].phase == Phase::live);
+    CHECK(d.Slots()[0].actor == kActor);
+    CHECK(g.guest.Get<std::uint64_t>(h1) == 0);          // its handle slot freed, as the game does
+    SpawnSecond(g, h2);                                  // and the newer one too: taken and deleted
+    std::vector<Call> second;
+    RunTo(d, g, t, t + 400, 33, &second);
+    CHECK(Count(second, kBase + addr::kTakeCreated) == 1);
+    CHECK(Deletes(second, kActor2) >= 1);
+    CHECK(Deletes(second, kActor) == 0);
+    CHECK(d.Slots()[0].actor == kActor);                 // one copy of the player, never two
+    CHECK(d.Slots()[0].phase == Phase::live);
+}
+
+TEST_CASE("stall 352b: a request that lands after its player left is taken and deleted, never left in the game") {
+    StallGuardOn guard;
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    const std::uint64_t h1 = FirstCreate(d, g);
+    g.Request(h1);
+    std::uint64_t t = RunTo(d, g, 0, Director::kCreateTimeoutMs + 300, 33);
+    REQUIRE(d.Slots()[0].phase == Phase::idle);
+    d.SetInput(Wants({}));                               // they left
+    g.Spawn(h1);
+    std::vector<Call> landed;
+    RunTo(d, g, t, t + 400, 33, &landed);
+    CHECK(Count(landed, kBase + addr::kTakeCreated) == 1);
+    CHECK(Deletes(landed, kActor) >= 1);
+    CHECK(d.Slots()[0].phase != Phase::live);
+    CHECK(Count(landed, kBase + addr::kCreate) == 0);
+}
+
+TEST_CASE("stall 352b: a request dropped by the game after its timeout is dropped and forgotten") {
+    StallGuardOn guard;
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0)}));
+    const std::uint64_t h1 = FirstCreate(d, g);
+    g.Request(h1);
+    std::uint64_t t = RunTo(d, g, 0, Director::kCreateTimeoutMs + 300, 33);
+    REQUIRE(d.Slots()[0].phase == Phase::idle);
+    g.guest.Set(kRequest, std::uint32_t{addr::kRequestDrop});
+    std::vector<Call> dropped;
+    RunTo(d, g, t, t + 200, 33, &dropped);
+    CHECK(Count(dropped, kBase + addr::kDropCreate) == 1);
+    CHECK(g.guest.Get<std::uint64_t>(h1) == 0);
+}
+
+// rc8 audit (B #191 nit): a count of real Player create timeouts left from the last session made the first timeout of
+// the next session the fallback to plain copies.
+TEST_CASE("stall 352b: a new session starts every real Player's create timeouts from 0") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, CoopNativePlayer::RemoteActorFor(false))}));
+    Frame(d, g, 0);
+    Frame(d, g, Director::kCreateTimeoutMs + 1);            // timeout 1 (the last session)
+    CHECK(d.NativeTimeouts(1) == 1);
+    d.ResetNativeTimeouts(~0u);                             // the session ended; a new one
+    Frame(d, g, Director::kCreateTimeoutMs + 2);
+    CHECK(d.NativeTimeouts(1) == 0);
+    const auto again = Frame(d, g, Director::kCreateTimeoutMs + 6000);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].function == kBase + addr::kCreate);
+    Frame(d, g, 2 * Director::kCreateTimeoutMs + 6001);     // the new session's first timeout: not the fallback
+    CHECK(d.NativeTimeouts(1) == 1);
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
+    CHECK(g_native_fails.empty());
+    d.ResetNativeTimeouts(1u << 2);                         // another player's (re)join leaves player 1's count
+    Frame(d, g, 2 * Director::kCreateTimeoutMs + 6002);
+    CHECK(d.NativeTimeouts(1) == 1);
 }
