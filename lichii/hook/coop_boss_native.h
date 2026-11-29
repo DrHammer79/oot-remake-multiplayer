@@ -34,6 +34,8 @@
 // change once the event is over.
 #pragma once
 
+#include "coop/protocol/animation_words.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -376,6 +378,7 @@ enum class MadeOurs : std::uint8_t {
     resume,        // its own AI goes on: nothing asked again (a turn between moves)
     restart_move,  // its move starts over as ours (row 178: made ours mid-move)
     rechoose,      // its brain verb is set again (row 149: its AI never ran its body as a copy)
+    roll_on,       // row 361: made ours mid-roll: its roll goes on to its old owner's target place (carried)
 };
 // `turns`: the switch; `attacking`: the move its body runs is an attack in our game (nothing: not read);
 // `put_action`: the owner's move was put into it; `own_ask_same`: its own AI asked that same move itself (slot and
@@ -392,8 +395,17 @@ enum class MadeOurs : std::uint8_t {
 // shot). Its own AI goes on instead (resume): its next ask is the move it is in.
 // Row 287 (painting ride): `in_ride` (RideStartsInOwnGame): made ours in his ride's own steps, it never goes on: its
 // AI chooses again, so the ride starts in our own game.
+// Row 361 (`in_roll`, RollsOnToItsWall): made ours mid-roll (the owner's move put in, his body in it), it never
+// chooses again nor starts over: a roll chosen or begun anew from mid-arena aims from there (at its own Link, or at
+// the corner after the one the leg was heading for) and can cross the lava pit, where no wall ends it. Its roll goes
+// on instead, to the place its old owner's roll was heading for (CoopBrainState: put into our Target slot in the
+// frame of the hand-over, before this table's caller); the next leg goes on from the carried corner.
 constexpr MadeOurs PlanMadeOurs(bool turns, std::optional<bool> attacking, bool put_action, bool own_ask_same,
-                                bool own_node, bool own_ask_other = false, bool in_ride = false) {
+                                bool own_node, bool own_ask_other = false, bool in_ride = false,
+                                bool in_roll = false) {
+    if (put_action && in_roll) {
+        return MadeOurs::roll_on;
+    }
     if (turns && attacking.has_value() && !*attacking && put_action) {
         return own_ask_same && !in_ride ? MadeOurs::resume : MadeOurs::rechoose;
     }
@@ -412,6 +424,11 @@ constexpr MadeOurs PlanMadeOurs(bool turns, std::optional<bool> attacking, bool 
 // other game, made ours the same way, went on only because a blackboard value differed (row 149 re-choice:
 // game-out-B.txt:6450-6476, its own 96 for 29 frames, then 'Run' ended after 261 at :6631). True: its AI must choose
 // again, never go on.
+// Row 361: a boss whose roll rolls straight to the place its own game set and ends at a wall (King Dodongo).
+constexpr bool RollsOnToItsWall(std::string_view name, std::string_view animation) {
+    return name == "Enemy_DungeonBoss_Dodongo" && coop::protocol::anim::IsRoll(animation);
+}
+
 constexpr bool RideStartsInOwnGame(std::string_view name, std::string_view animation) {
     return name == "Enemy_DungeonBoss_PhantomGanon" && (animation == "RideJumpAttack_End" || animation == "Run");
 }
@@ -481,6 +498,8 @@ struct Counts {
     std::uint64_t own_start_holds_met = 0;
     // Made ours mid-move whose own AI's last ask as a copy was another move: its AI goes on (PlanMadeOurs).
     std::uint64_t made_ours_own_other = 0;
+    // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
+    std::uint64_t made_ours_mid_roll = 0;
 };
 
 class Table {

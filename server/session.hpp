@@ -325,11 +325,12 @@ struct SessionConfig {
   // saying "attacking" is not held for good. 0: off.
   std::uint64_t attack_hold_max_us = 8'000'000;
   // Row 361 (King Dodongo rolling forever in the lava pit, 3 players): a boss whose owner's samples show a roll
-  // (anim::IsRoll) stays with an owner whose game still runs it (downed, dead, or held in a cutscene of its own:
-  // not loading, not paused, not gone) until the roll ends, for at most this long from the roll's start. Handed over
+  // (anim::IsRoll) stays with an owner whose game still runs it (downed or dead; not loading, not paused, not held
+  // in a cutscene of its own, not gone) until the roll ends, for at most this long from the roll's start. Handed over
   // mid-roll, the new owner's AI chose again from where he was (row 325's re-choice) and rolled toward its own Link,
   // across the pit; his roll downs Links, so an owner going down mid-roll was the common way in, and with more
-  // players more often. 0: off.
+  // players more often. An owner that cannot keep it (loading, paused, cutscene, gone) hands it over at once: the
+  // new owner's roll goes on to the carried target place (hook: CoopBrainState, MadeOurs::roll_on). 0: off.
   std::uint64_t boss_roll_hold_max_us = 15'000'000;
   // Row 149 (King Dodongo rolling forever): a boss (a group's root) whose
   // owner's samples keep one animation, one action verb and one life this
@@ -1183,8 +1184,9 @@ class Session {
                         std::uint64_t now_us) const;
   bool unfit_owner(const Connection& c, std::uint64_t now_us) const;
   // Row 361: a rolling boss (anim::IsRoll in its owner's samples) stays with an unfit owner whose game still runs
-  // the roll (not loading, not paused), up to boss_roll_hold_max_us from the roll's start; logs the hold once a roll.
-  bool keeps_roll(Object& o, const Connection& owner, std::uint64_t now_us);
+  // the roll (not loading, not paused, not in a cutscene of its own: owner_cut), up to boss_roll_hold_max_us from the
+  // roll's start; logs the hold once a roll.
+  bool keeps_roll(Object& o, const Connection& owner, bool owner_cut, std::uint64_t now_us);
   // The same for the owner of a boss or of an enemy in its fight, sooner (fight_owner_dead_us, fight_owner_paused_us).
   // Row 222 (option C): a boss group's root that a game says is a battle manager (object_presence::battle_manager:
   // Twinrova's KotakeKoumeBattleManager), with no root of its own. It changes owner only when its owner is
