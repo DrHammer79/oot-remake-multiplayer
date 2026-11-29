@@ -221,6 +221,36 @@ GAME = os.environ.get("COOP_TEST_ROMFS", "")
 
 @unittest.skipUnless(GAME and os.path.isdir(GAME), "COOP_TEST_ROMFS: the game's romfs (read only), for the real files")
 class GameFilesTest(unittest.TestCase):
+    def test_the_lists_card_the_system_pages_own_controller_card_around_the_rows(self):
+        # row 339b: the module (coop_pause_tab_module.cpp kPictureY, kCardDrop, kCardPanes) shows the System page's own
+        # controller card (PaSystemController_00's paper window P_BG_00 under its capture C_Base_00, drawn by P_Base_00)
+        # behind our list, the picture kCardDrop below its own place: the values it relies on, from the game's files
+        from puppet_pack import zs
+        dicts = zs.Dicts.from_romfs(GAME)
+        common = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
+        def panes(name):
+            d = common[name + ".buil"]
+            return {p.name: (struct.unpack_from("<ff", d, p.record + 0x1c), struct.unpack_from("<ff", d, p.record + 0x2c))
+                    for p in ui_pack.read_layout(d)[0]}
+        system = panes("PaSystemMenu_00")
+        picture_y, card_drop = -146.0, 96.0
+        self.assertEqual(system["Pa_SystemController_00"][0], (pm.ROW_X, picture_y))
+        self.assertIn(("Pa_SystemController_00", "PaSystemController_00"),
+                      ui_pack.part_layouts(common["PaSystemMenu_00.buil"]))
+        card = panes("PaSystemController_00")
+        for n in ("C_Base_00", "P_BG_00", "P_Base_00"):
+            self.assertIn(n, card)
+        (_, base_y), (base_w, base_h) = card["P_Base_00"]
+        self.assertEqual((base_w, base_h), (2560.0, 1360.0))
+        top, bottom = picture_y - card_drop + base_y + base_h / 2, picture_y - card_drop + base_y - base_h / 2
+        rows_top = pm.ROW_TOP + pm.ROW_SIZE[1] / 2
+        rows_bottom = pm.ROW_TOP + pm.ROW_STEP * (pm.ROWS - 1) - pm.ROW_SIZE[1] / 2
+        self.assertGreater(top, rows_top)            # (every row on the card)
+        self.assertLess(bottom, rows_bottom)
+        self.assertLess(top, pm.TITLE_TOP)          # (under the strip's tabs; clear of the buttons' column in x)
+        self.assertGreater(pm.ROW_X - base_w / 2, system["Pa_Button_00"][0][0] + system["Pa_Button_00"][1][0] / 2)
+        self.assertGreater(bottom, pm.SCREEN_BOTTOM)
+
     def test_real_files(self):
         from puppet_pack import zs
         dicts = zs.Dicts.from_romfs(GAME)
