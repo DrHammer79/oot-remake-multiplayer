@@ -73,7 +73,13 @@ TEST_CASE("chat history: chat-box-340: each line with the time it came, 24-hour,
     CHECK(row[2] == ':');
     CHECK(row.substr(5) == " Saria: hi");
     // A line an hour old says an hour earlier (mod 24 h).
-    const std::string now = CoopChatHistory::Stamp(0), before = CoopChatHistory::Stamp(3600000);
+    // (read again while the clock turned an hour between the two reads; review-c123-25 nit 5. A DST change in that
+    // hour may still show 0 or 2: CI runs on UTC)
+    std::string now, before;
+    for (int tries = 0; tries < 3; ++tries) {
+        now = CoopChatHistory::Stamp(0), before = CoopChatHistory::Stamp(3600000);
+        if (CoopChatHistory::Stamp(0).substr(0, 2) == now.substr(0, 2)) break;
+    }
     const int h_now = std::stoi(now.substr(0, 2)), h_before = std::stoi(before.substr(0, 2));
     CHECK((h_now - h_before + 24) % 24 == 1);
 }

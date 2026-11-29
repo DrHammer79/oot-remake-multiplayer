@@ -713,12 +713,15 @@ TEST_CASE("pause tab: the rows' own views: Players, Let in and Join on the same 
     SessionView pv;
     pv.s.in_one = true;
     pv.names = {"dauro (you)", "Saria (host)"};
-    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"dauro (you)", "Saria (host)", "", "", "Back"});
-    pv.names = {"a", "b", "c", "d", "e", "f"};
-    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"a", "b", "c", "More players (1/2)", "Back"});
+    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"dauro (you)", "Saria (host)", "", "Chat", "Back"});
+    pv.names = {"a", "b", "c", "d", "e", "f"};   // (in a session row 3 is Chat: two a page and the turn, row 340)
+    CHECK(RowTexts(View::kPlayers, pv) == std::vector<std::string>{"a", "b", "More players (1/3)", "Chat", "Back"});
     SessionView none;
     CHECK(RowTexts(View::kPlayers, none)[0] == "Not in a session");
-    for (int r = 0; r < kRows - 1; ++r) CHECK(ActionFor(View::kPlayers, r, host) == RowAction::kNone);
+    CHECK(RowTexts(View::kPlayers, none)[kPlayersRowChat].empty());   // (solo: no Chat row)
+    for (int r = 0; r < kRows - 1; ++r) CHECK(ActionFor(View::kPlayers, r, idle) == RowAction::kNone);
+    for (int r = 0; r < kPlayersRowChat; ++r) CHECK(ActionFor(View::kPlayers, r, host) == RowAction::kNone);
+    CHECK(ActionFor(View::kPlayers, kPlayersRowChat, host) == RowAction::kViewChat);
     CHECK(ActionFor(View::kPlayers, kRows - 1, host) == RowAction::kBack);
     // Let in: the oldest who asks, Let in (/allow) or Refuse (/deny); nobody: nothing to press.
     CHECK(ActionFor(View::kLetIn, 0, host) == RowAction::kNone);
@@ -1164,21 +1167,37 @@ TEST_CASE("pause tab: the Players view's pages and a player's view, with the hos
     CHECK(PlayerIndex(5, 1, 2) == -1);
     CHECK(PlayerIndex(5, 2, 0) == 0);    // (past the last page: the first again)
     CHECK(PlayerIndex(5, 0, kRows - 1) == -1);
+    // In a session (row 340) three slots: up to three a page; more: two a page, the third row turns it, row 3 Chat.
+    CHECK(PlayerPages(3, 3) == 1);
+    CHECK(PlayerPages(4, 3) == 2);
+    CHECK(PlayerPages(5, 3) == 3);
+    CHECK(PlayerPages(16, 3) == 8);
+    CHECK(PlayerIndex(3, 0, 2, 3) == 2);
+    CHECK(PlayerIndex(3, 0, 3, 3) == -1);   // (Chat's row)
+    CHECK(PlayerIndex(5, 0, 2, 3) == -1);   // (the page's turn)
+    CHECK(PlayerIndex(5, 1, 0, 3) == 2);
+    CHECK(PlayerIndex(5, 2, 0, 3) == 4);
+    CHECK(PlayerIndex(5, 2, 1, 3) == -1);
+    CHECK(PlayerIndex(5, 3, 0, 3) == 0);    // (past the last page: the first again)
+    Session solo;
+    CHECK(PlayerSlots(solo) == kRows - 1);
     Session list;
     list.in_one = true;
     list.listed = 5;
+    CHECK(PlayerSlots(list) == 3);
     CHECK(ActionFor(View::kPlayers, 0, list) == RowAction::kViewPlayer);
-    CHECK(ActionFor(View::kPlayers, 3, list) == RowAction::kMorePlayers);
+    CHECK(ActionFor(View::kPlayers, 2, list) == RowAction::kMorePlayers);
+    CHECK(ActionFor(View::kPlayers, 3, list) == RowAction::kViewChat);
     list.self = 1;   // (our own row: nothing to do to ourselves)
     CHECK(ActionFor(View::kPlayers, 1, list) == RowAction::kNone);
-    CHECK(ActionFor(View::kPlayers, 2, list) == RowAction::kViewPlayer);
+    CHECK(ActionFor(View::kPlayers, 0, list) == RowAction::kViewPlayer);
     list.self = -1;
-    list.page = 1;
-    CHECK(ActionFor(View::kPlayers, 2, list) == RowAction::kNone);
+    list.page = 2;
+    CHECK(ActionFor(View::kPlayers, 1, list) == RowAction::kNone);
     SessionView lv;
     lv.s = list;
     lv.names = {"a", "b", "c", "d", "e"};
-    CHECK(RowTexts(View::kPlayers, lv) == std::vector<std::string>{"d", "e", "", "More players (2/2)", "Back"});
+    CHECK(RowTexts(View::kPlayers, lv) == std::vector<std::string>{"e", "", "More players (3/3)", "Chat", "Back"});
 
     // Another player, as a guest: teleport and our own mutes; nothing more.
     Session other;
@@ -1238,15 +1257,49 @@ TEST_CASE("pause tab: the Players view's pages and a player's view, with the hos
     // Back (and B): the host's controls to the player, the player to the list, the rest to the five rows.
     CHECK(BackOf(View::kPlayerHost) == View::kPlayer);
     CHECK(BackOf(View::kPlayer) == View::kPlayers);
+    CHECK(BackOf(View::kChat) == View::kPlayers);
     for (View w : {View::kPlayers, View::kLetIn, View::kJoin, View::kSession, View::kMain}) {
         CHECK(BackOf(w) == View::kMain);
     }
     for (RowAction a : {RowAction::kViewSession, RowAction::kCopyLan, RowAction::kCopyVpn, RowAction::kResync,
                         RowAction::kViewPlayer, RowAction::kMorePlayers, RowAction::kHostControls,
                         RowAction::kTeleport, RowAction::kOwnVoice, RowAction::kOwnChat, RowAction::kHostVoice,
-                        RowAction::kHostChat, RowAction::kKick, RowAction::kBan}) {
+                        RowAction::kHostChat, RowAction::kKick, RowAction::kBan, RowAction::kViewChat,
+                        RowAction::kQuickChat}) {
         CHECK(std::string(ActionWords(a)).size() > 3);
     }
+}
+
+TEST_CASE("pause tab: chat-box-340 5/5: the Chat view, quick messages a row, the chat list on the right, Back") {
+    Session in;
+    in.in_one = true;
+    SessionView cv;
+    cv.s = in;
+    CHECK(RowTexts(View::kChat, cv) ==
+          std::vector<std::string>{"Hi!", "Follow me!", "Wait for me!", "Thanks!", "Back"});
+    for (int r = 0; r < kQuickChats; ++r) {
+        CHECK(ActionFor(View::kChat, r, in) == RowAction::kQuickChat);
+        REQUIRE(QuickChat(r) != nullptr);
+        CHECK(std::string(RowHelp(RowAction::kQuickChat)).size() > 3);
+    }
+    CHECK(QuickChat(kQuickChats) == nullptr);
+    CHECK(QuickChat(-1) == nullptr);
+    CHECK(ActionFor(View::kChat, kRows - 1, in) == RowAction::kBack);
+    CHECK(std::string(ViewWord(View::kChat)) == "chat");
+    // Out of a session (it ended while open): nothing to say, nothing sent; Back stays.
+    Session out;
+    SessionView ov;
+    CHECK(RowTexts(View::kChat, ov)[0] == "Not in a session");
+    for (int r = 0; r < kQuickChats; ++r) CHECK(ActionFor(View::kChat, r, out) == RowAction::kNone);
+    CHECK(ActionFor(View::kChat, kRows - 1, out) == RowAction::kBack);
+    // The chat list on the right, as the Players view's (times, newest page).
+    cv.chat = {"12:03 Saria: hi", "12:04 dauro: Hi!"};
+    const std::vector<ListLine> d = DetailLines(View::kChat, cv);
+    CHECK(d[1].name == "12:03 Saria: hi");
+    CHECK(d[2].name == "12:04 dauro: Hi!");
+    for (const ListLine& l : DetailLines(View::kChat, ov)) CHECK(l.name.empty());
+    // Every row fits its button.
+    for (const std::string& r : RowTexts(View::kChat, cv)) CHECK(r.size() <= kRowChars);
 }
 
 TEST_CASE("pause tab: a room name typed with a pad: Up and Down cycle a letter, Left and Right move, Y deletes") {
