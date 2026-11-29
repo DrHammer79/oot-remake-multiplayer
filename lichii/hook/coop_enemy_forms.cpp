@@ -68,33 +68,25 @@ bool DownArmed(const ArmWorld& w) {
 DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
     Out out;
     if (!armed) {
-        // The game's as it comes; a hold under way (or its pulse) is dropped, so arming again starts afresh.
+        // The game's as it comes; a hold under way is dropped, so arming again starts afresh.
         hold_.Reset();
-        was_held_ = held;
         fired_ = held;  // (still held when armed again: that hold is the game's, not a toggle)
-        pulse_ = 0;
         out.down = held;
         return out;
     }
     if (fired_ && held && !hold_.Started()) {
         out.down = true;  // (a hold that began unarmed stays the game's until let go)
-        was_held_ = held;
         return out;
     }
     out.toggle = hold_.Step(held, now_ms);
     if (out.toggle) {
         fired_ = true;
     }
-    if (!held && was_held_) {
-        if (!fired_) {
-            pulse_ = kPulseReads;  // a short press: the game's, now
-        }
+    // Every press is the game's at once (a short tap the same read it comes); only the rest of a hold that toggled
+    // (the form change itself) is not, so leaving the form never hands Link a held D-pad Down.
+    out.down = held && !fired_;
+    if (!held) {
         fired_ = false;
-    }
-    was_held_ = held;
-    if (pulse_ > 0) {
-        --pulse_;
-        out.down = true;
     }
     return out;
 }

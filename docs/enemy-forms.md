@@ -35,8 +35,9 @@ keyboard gets a matching key).
 ## The plan: the real enemy body, Link kept as the anchor
 
 1. **The form actor** (`tools/puppet_pack/enemy_forms.py`, `build.py --enemy-forms`, off by default):
-   `CoopForm_<Enemy>` is the enemy's own pack with its ActorParam merged and: its scheduler's fight container left
-   out (only `EnemyBase_EventAIAndHidden`, brain verb 1811304898, kept), so its own brain never asks for a move;
+   `CoopForm_<Enemy>` is the enemy's own pack with its ActorParam merged and: its scheduler keeps the fight
+   (`Enemy_Stalchild_LandBattle`, brain verb 860217336) and event (`EnemyBase_EventAIAndHidden`, 1811304898)
+   containers; the fight's AI names the node our moves are asked with, and none of its own moves ever runs;
    the player's affiliation (enemies take it for a foe, its attacks hit enemies); no `ActorGameDataSetting` (never
    in the save) and no `DropRef`. No AI file of ours (issue 198: actors with an AI root we made were refused).
 2. **The driver** (module): each frame, the pad to one action request through main+0xc08f0, the request the
@@ -69,9 +70,9 @@ keyboard gets a matching key).
 - **What A would do** (the player work's do action, `kWorkDoAction`) is the attention ActionType enum, whose names
   follow in the same main: Talk 1, OpenDoor 4, OpenShutter 5, Crawl 14 (issue 337's proven value), OpenForEvent 20,
   TalkOnRide 29, Climb 30, Open 33. While Link is carried under the form, any of these sends the player back to Link.
-- **D-pad Down** is the hold (0.5 s) that turns into the form and back; a short press stays the game's. The game's HUD
-  has a bottom slot in its d-pad guide (`Pa_GuideCross_00`, `N_Down_00`); what the game does with a short press there
-  is not proven yet (owner's rc check).
+- **D-pad Down** is the hold (0.5 s) that turns into the form and back. The game's HUD has a bottom slot in its d-pad
+  guide (`Pa_GuideCross_00`, `N_Down_00`), so the button is the game's too: every press reaches the game at once (a
+  short tap the same read), and only the rest of a hold that turned into the form (or back) is kept from it.
 - The pure part (switch, numbers, hold, pad-to-move, back-to-Link rules) is `lichii/hook/coop_enemy_forms.h`, tested
   in `tests/lichii/enemy_forms_test.cpp`. Forms are ON by default (`LICHII_COOP_ENEMY_FORMS=0`
   turns them off); a pack without the form actor keeps plain Link.
@@ -82,13 +83,18 @@ On by default: the kit's pack is made with `--enemy-forms` (kit-paths.ps1 `Get-K
 the emulator's puppet-pack.ps1); `LICHII_COOP_ENEMY_FORMS=0` turns the forms off in the module. Solo and in a session
 alike (nothing needs Host or Join).
 
-- **D-pad Down** (the pad hook, after down but not out): held 0.5 s turns into the Stalchild and back. The hold never
-  reaches the game; a shorter press is handed to the game once it is let go (late by its length).
+- **D-pad Down** (the pad hook, after down but not out): held 0.5 s turns into the Stalchild and back. Every press is
+  the game's at once, also the first 0.5 s of a hold; once the hold has turned the player, the rest of it is not handed
+  on (so Link, back, never gets a held D-pad Down). A menu, an event, adult Link: D-pad Down only the game's.
 - **The form** is made by the copy director (`SetForms`, key bit 59) as the game's own actor of the pack's
   `CoopForm_Stalchild`, at Link's place; the director deletes it when the player is back to Link.
-- **Its moves**: its kept brain verb (`EnemyBase_EventAIAndHidden`) is set once so its own AI asks a move; the action
-  verb wrap learns that node (as a boss copy's own last ask) and then answers the form's own AI's other asks as taken
-  (falls, landings, hit reactions and death still run). The pad's moves (stick: Walk/Run toward 2 m ahead on the
+- **Its moves**: its fight brain verb (`Enemy_Stalchild_LandBattle`) is set (again each second until a node is known)
+  and the brain verb wrap refuses the form's own brain changing it (its brain would go to Wait or ReturnToHome, which
+  have no container); the action verb wrap learns the node from the fight AI's first ask (as a boss copy's own last
+  ask) and answers every one of its own asks as taken, never run (falls, landings, hit reactions and death still
+  run). Before 0.12.1 rc3 the event container was the one set: its only AI
+  (`EnemyCommon.Brain.EventAIAndHidden.module.ainb`) asks no move, so no node came and every form went back to Link
+  after 4 s + 3 s. The pad's moves (stick: Walk/Run toward 2 m ahead on the
   camera's ground, the stick's sides from the drawn frame's camera as the bridge's `move`; B or Y: BasicAttack;
   A: Disappear/Appear) go through the game's request action verb with that node.
 - **Link**: hidden (his body by the bit the game's own AI setter ExecuteModelSetVisible changes, actor+0x4ac 0x800000
@@ -117,4 +123,7 @@ alike (nothing needs Host or Join).
   `ExecutePhysicsSetCharacterMoveStateFree`, our spectate code's model switch).
 - Whether a form far from its home is deleted (`SweepOutRef`, `GameLifeCondition`).
 - The camera distance for a big form; whether a kill by a form counts as the Player's for rewards checked by killer.
-- What a short D-pad Down press does in the game (the hold is ours; `UI/CtrlGuideSetTable` is the menus' button guide only).
+- Which item or action the game gives the d-pad's bottom slot (`N_Down_00`); every press reaches it at once, so a hold
+  that turns the player also does that once at its start.
+- That the fight AI asks a move with no foe in sight (its node is learnt at its first ask; none within 7 s: back to Link
+  with `the form's AI named no node`).

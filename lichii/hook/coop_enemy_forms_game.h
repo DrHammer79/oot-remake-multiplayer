@@ -9,8 +9,8 @@
 //   dropped (the director's delete) when the player is back to Link;
 // - the caller (calc thread, CoopCallerOrders::kEnemyForms) finds our Link, reads his life and do action, hides him
 //   (the actor's shown bit and his gear pieces, as coop_char_colours.h), puts him on the form's place each frame with
-//   the game's physics-aware setter (CoopPuppet::addr::kSetMatrix), sets the form's kept brain verb once (its own
-//   event-and-hidden AI, so it names a node), and asks the driver's moves through the game's request action verb
+//   the game's physics-aware setter (CoopPuppet::addr::kSetMatrix), sets the form's fight brain verb (kDrivenBrainVerb:
+//   its own fight AI asks, so it names a node), and asks the driver's moves through the game's request action verb
 //   (CoopBossNative::addr::kRequestActionVerb) with that node;
 // - the action verb wrap (hookshot, any game thread) learns the form's own AI node and, once the form is driven,
 //   answers its own AI's other asks as taken (the world's falls, landings, hit reactions and death still run).
@@ -25,9 +25,14 @@
 
 namespace CoopEnemyFormsGame {
 
-// The SchedulerParam brain verb the form keeps (tools/puppet_pack/enemy_forms.py FORM_KEEP_BRAIN_VERBS: murmur3 of
-// the verb's name, BSA/SchedulerParam/Enemy_Stalchild -> EnemyBase_EventAIAndHidden).
-inline constexpr std::uint32_t kKeptBrainVerb = 1811304898u;
+// The brain verb the form is held in (tools/puppet_pack/enemy_forms.py FORM_KEEP_BRAIN_VERBS: murmur3 of the verb's
+// name, BSA/SchedulerParam/Enemy_Stalchild -> Enemy_Stalchild_LandBattle): its fight AI asks moves through
+// ExecuteBSAInvokeActionVerbWithArgs, so it names the node our moves are asked with; each of its own asks is answered
+// as taken and never runs. (Not EnemyBase_EventAIAndHidden, 1811304898: its only AI, AI.Global
+// EnemyCommon.Brain.EventAIAndHidden.module.ainb, asks no move at all, so no node was ever learnt and every form went
+// back to Link after Session::kMakeMs + kNodeMs, 0.12.1 rc2.) Set again every kBrainReaskMs until a node is known.
+inline constexpr std::uint32_t kDrivenBrainVerb = 860217336u;
+inline constexpr std::uint64_t kBrainReaskMs = 1000;
 
 // The pad's buttons as the hook gets them (hookshot/src/coop_pause_tab.h kPad*, coop_dbno.h pad::).
 namespace pad {
@@ -54,5 +59,9 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
 // without the game (the form is driven by the pad).
 bool IsForm(std::uint64_t bsa) noexcept;
 bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer);
+// The brain verb wrap (any game thread): true when the change is the form's own brain's (not our caller's) and is
+// refused, so the form stays in kDrivenBrainVerb (its brain would go to Wait or ReturnToHome, which have no
+// container: no ask, no node). The form leaves at any event (Leave::event), so the game's event verb is not needed.
+bool OnBrainVerb(std::uint64_t bsa, bool own) noexcept;
 
 }  // namespace CoopEnemyFormsGame
