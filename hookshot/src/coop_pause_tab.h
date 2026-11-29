@@ -1021,8 +1021,14 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
 // Row 339b (plan 2e): a choice row's value is shown between the Options row's own arrows (ListLine::arrows) instead of
 // typed "< >" when it can go both ways, is not being typed, and its words (bytes, in the player's language) fit the
 // space between the arrows: kArrowValueChars (PaOptionBtnLevel_00: the arrows at 140 and 860, 102 wide, leave 618 of
-// the value's 682 units; kListValueChars 16 fill 682, so 14 would touch them). Else MenuValue's typed form, as before.
-inline constexpr std::size_t kArrowValueChars = 13;
+// the value's 682 units). Else MenuValue's typed form, as before.
+// Row 357 (rc11 hand shots 09: "< Full shuffl...", "Open areas,..."): 13 here and 16 for a menu value were about half of
+// what the game's font draws in those widths (the shot: about 7 px a letter at 1280, the box 268 px, the space between
+// the arrows 237 px). A menu list's value (co-op's menu, the Mods tab) now takes kMenuValueChars, the arrows'
+// space kArrowValueChars; the module's width fit (FitPut: the width the game drew, cut with "..." at the next pass)
+// still holds anything wider than its pane.
+inline constexpr std::size_t kArrowValueChars = 26;
+inline constexpr std::size_t kMenuValueChars = 30;
 bool ArrowsFit(const CoopPauseMenu::Row& r, bool typing);
 // The line's arrows typed back into its value ("< Red >", as before 339b) when the row has no arrows to show
 // (N_Content_00 not found: an older or changed pack), so no choice loses its arrows; a line without arrows as it is.

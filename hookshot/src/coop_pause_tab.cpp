@@ -872,8 +872,15 @@ std::vector<float> TabRowX(float first, float step, int game, const std::vector<
         any = true;
     }
     gap = std::clamp(gap, step / 10.0f, step);
+    // (row 357: the lit tab's backing box is one step wide, centred on its tab: a neighbour's word never runs under it,
+    // whichever of the two is lit. rc11: "Threads of Time" ran under the lit Map tab's box, 128 px from it, the box's
+    // half 77 and the word's 75)
+    const float clear = step / 40.0f;
     for (int i = 1; i < n; ++i) {
-        const float apart = any && known(i - 1) && known(i) ? (w(i - 1) + w(i)) / 2.0f + gap : step;
+        float apart = step;
+        if (any && known(i - 1) && known(i)) {
+            apart = std::max((w(i - 1) + w(i)) / 2.0f + gap, step / 2.0f + std::max(w(i - 1), w(i)) / 2.0f + clear);
+        }
         x[static_cast<std::size_t>(i)] = x[static_cast<std::size_t>(i - 1)] + apart;
     }
     // (centred where the game's shown tabs were)
@@ -2442,7 +2449,7 @@ std::string MenuValue(const CoopPauseMenu::Row& r, bool typing) {
         const std::string bare = said(r.value);
         std::string v = std::string(r.left ? "< " : "") + bare + (r.right ? " >" : "");
         // (with its arrows it would be cut: "< 按玩家编..."; the value alone when that fits)
-        return v.size() > kListValueChars && bare.size() <= kListValueChars ? bare : v;
+        return v.size() > kMenuValueChars && bare.size() <= kMenuValueChars ? bare : v;
     }
     case RowKind::kHeading:
     case RowKind::kNote: return "";
@@ -2469,7 +2476,7 @@ bool ArrowsFit(const CoopPauseMenu::Row& r, bool typing) {
 void TypedArrows(ListLine* line) {
     if (!line->arrows) return;
     line->arrows = false;
-    if (std::string typed = "< " + line->value + " >"; typed.size() <= kListValueChars) line->value = std::move(typed);
+    if (std::string typed = "< " + line->value + " >"; typed.size() <= kMenuValueChars) line->value = std::move(typed);
 }
 
 MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list, int per_page) {
@@ -2520,7 +2527,7 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
         const bool arrows = ArrowsFit(tr, typing);
         if (arrows) value = tr.own_value ? tr.value : CoopI18n::Tr(tr.value);
         out.lines[k] = ListLine{FitTo(name.empty() ? std::string(" ") : name, value.empty() ? kListLineChars : kListNameChars),
-                                FitTo(value, kListValueChars)};
+                                FitTo(value, kMenuValueChars)};   // (row 357: a menu value's own budget)
         out.lines[k].arrows = arrows;
         out.rows[k] = i;
         out.selectable[k] = tr.kind != RowKind::kHeading && tr.kind != RowKind::kNote;
