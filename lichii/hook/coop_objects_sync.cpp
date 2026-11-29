@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_objects_sync.h"
 #include "coop/protocol/animation_words.hpp"
+#include "coop_core_switches.h"
 #include "coop_sensor_claim.h"
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
@@ -570,7 +571,7 @@ bool OnBrainPath(std::string_view name) {
 }
 
 bool EnemyBrainSwitch(std::string_view value) {
-    return value != "0" && value != "off";   // on by default since defaults-sweep-0121 (OWNER 2026-11-29)
+    return CoopCoreSwitches::OnUnlessOff(value);   // on by default since defaults-sweep-0121 (OWNER 2026-11-29)
 }
 
 std::uint8_t AttackBits(std::optional<bool> attacking) {

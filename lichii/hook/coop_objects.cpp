@@ -20,12 +20,12 @@
 // the local player's pouch, topped up once a second through the game's own
 // flag write queue (docs/items.md hashes). It touches nothing else.
 //
-// LICHII_COOP_OBJECTS=1 shares enemies with the other games (Share and
-// OnEvent below; the rules are in coop_objects_sync.h). Off by default until
-// the two-game test passes. With it:
+// LICHII_COOP_OBJECTS (on unless =0, coop_core_switches.h) shares enemies with
+// the other games (Share and OnEvent below; the rules are in
+// coop_objects_sync.h). With it:
 // - copies we do not own are placed every game frame where the owner's enemy
 //   was, by the game's own setter on its calc thread (Mover; needs the svc
-//   cave, so LICHII_COOP_PUPPET=1 or LICHII_COOP_SPAWN=1);
+//   cave, so LICHII_COOP_PUPPET or LICHII_COOP_SPAWN on, the default);
 //   LICHII_COOP_OBJECTS_POSE=0 stops it;
 // - a pickup another game took (a key64 flag set to 1) is deleted here;
 // - a life a copy must lose is given to the game as damage (added to the s32
@@ -5032,7 +5032,7 @@ private:
                     }
                 }
                 // One model for every enemy (fable-g4-enemies), on by default since defaults-sweep-0121 (=0 turns it off):
-                // LICHII_COOP_ENEMY_BRAIN=1 puts every plain Enemy_ on the bosses' native path (the owner's brain
+                // LICHII_COOP_ENEMY_BRAIN (on unless =0) puts every plain Enemy_ on the bosses' native path (the owner's brain
                 // and action verbs through the game's own two functions, the copy's own brain's changes skipped),
                 // so a copy's own AI no longer moves it against the owner's place. A plain one's Life is not held
                 // and its death, own hit and own wake run its own brain (CoopBossNative, Boss::plain). Its

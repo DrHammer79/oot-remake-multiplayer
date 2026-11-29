@@ -732,6 +732,7 @@ TEST_CASE("objects: animals and townspeople are shared too (hits on a cucco)") {
 TEST_CASE("objects: the enemies' brain path is on unless 0 or off (defaults-sweep-0121)") {
     CHECK(CoopObjects::EnemyBrainSwitch(""));   // unset: on (OWNER 2026-11-29)
     CHECK_FALSE(CoopObjects::EnemyBrainSwitch("off"));
+    CHECK_FALSE(CoopObjects::EnemyBrainSwitch("Off"));
     CHECK_FALSE(CoopObjects::EnemyBrainSwitch("0"));
     CHECK(CoopObjects::EnemyBrainSwitch("1"));
 }

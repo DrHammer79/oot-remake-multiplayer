@@ -345,6 +345,7 @@ Settings g_settings;
 bool g_settings_read = false;
 bool g_camera_known = false;
 bool g_mic_on = false;
+std::atomic<bool> g_mic_open{false};   // g_mic_on for any thread (MicOpen: our own HUD line's "mic on")
 std::atomic<bool> g_host_muted{false};   // the host muted our voice (SetHostMuted)
 bool g_tip_given = false;   // the turned-on tip: once a run
 std::string g_notice;       // for the chat (TakeNotice)
@@ -456,7 +457,7 @@ void SetBackend(Backend backend) {
     } else {
         LOG_INFO(Core, "coop: voice: on ({}, key {:#x}, range {} m, volume {}%)", ModeName(g_settings.mode),
                  g_settings.key, g_settings.range_m, static_cast<int>(g_settings.volume * 100.0f));
-        TipOnce();
+        // (the tip waits for a session: Frame, the first time we can send; on by default, a solo game never says it)
     }
 }
 
@@ -670,11 +671,15 @@ void Frame(const std::optional<std::array<float, 3>>& our_feet,
         }
         const bool can_send = session != nullptr && our_feet.has_value() && g_backend.mic_start &&
                               g_backend.mic_read;
+        if (can_send) {
+            TipOnce();   // in a session, voice on: the chat says once that the microphone is on and how to change it
+        }
         const bool key = g_settings.mode == coop::voice::Mode::push_to_talk && g_backend.key_down &&
                          g_backend.key_down(g_settings.key);
         const bool want = MicWanted(g_settings, can_send, key, e->talking(), g_host_muted.load());
         if (want && !g_mic_on) {
             g_mic_on = g_backend.mic_start();
+            g_mic_open.store(g_mic_on);
             g_start_failed = !g_mic_on;
             if (g_mic_on) {
                 g_watch.open(Now());
@@ -692,6 +697,7 @@ void Frame(const std::optional<std::array<float, 3>>& our_feet,
                 g_backend.mic_stop();
             }
             g_mic_on = false;
+            g_mic_open.store(false);
             g_watch.close();
         }
         if (g_mic_on) {
@@ -752,6 +758,8 @@ bool Talking() {
     auto* e = g_engine.load();
     return e != nullptr && e->talking();
 }
+
+bool MicOpen() { return g_mic_open.load(); }
 
 } // namespace CoopVoice
 

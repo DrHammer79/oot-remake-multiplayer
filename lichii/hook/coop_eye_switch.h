@@ -28,8 +28,9 @@
 // CoopLiveEvents::SpansRooms), the Forest Temple's room spins (silver eyes' isHit; their flags are not shared, they
 // are rides: coop_dungeon.cpp), and events with no live place (not shared or not startable).
 //
-// OFF unless LICHII_COOP_EYE_SWITCH=1 until the probe run (scenario hs-eye-probe) shows FirstOn's key on the eye,
-// whether it latches, and that the asker's trigger follows it. No emulator code (tests/lichii/eye_switch_test.cpp).
+// On by default since defaults-sweep-0121 (OWNER 2026-11-29: "everything should be on"); LICHII_COOP_EYE_SWITCH=0
+// turns it off. The probe run (scenario hs-eye-probe) shows FirstOn's key on the eye, whether it latches, and that the
+// asker's trigger follows it. No emulator code (tests/lichii/eye_switch_test.cpp).
 #pragma once
 
 #include <array>
@@ -42,6 +43,8 @@
 #include <string>
 #include <string_view>
 #include <utility>
+
+#include "coop_core_switches.h"
 #include <vector>
 
 #include "coop_puppet.h"
@@ -145,7 +148,7 @@ inline constexpr float kEyeAtM = 1.5f;
 inline constexpr std::uint64_t kTryMs = 2000;
 
 // LICHII_COOP_EYE_SWITCH: on unless "0" or "off" (on by default since defaults-sweep-0121, OWNER 2026-11-29: "everything should be on").
-inline bool OnFromEnv(std::string_view value) { return value != "0" && value != "off"; }
+inline bool OnFromEnv(std::string_view value) { return CoopCoreSwitches::OnUnlessOff(value); }
 
 // The present actors named one of `names` within `max_m` of `at` (x, height, z), nearest first. The calc thread.
 using Finder = std::function<std::vector<std::uint64_t>(CoopPuppet::Guest&, std::uint64_t main,

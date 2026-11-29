@@ -13,13 +13,13 @@
 
 namespace CoopCoreSwitches {
 
-// A switch's value (nullptr when unset): on unless "0" or "off". An empty value (an unset line) is the default.
-constexpr bool OnUnlessOff(const char* value) {
-    if (value == nullptr) {
-        return true;
-    }
-    const std::string_view v(value);
+// A switch's text (empty when unset): on unless "0", "off", "OFF" or "Off". Empty is the default: on.
+constexpr bool OnUnlessOff(std::string_view v) {
     return v != "0" && v != "off" && v != "OFF" && v != "Off";
+}
+// The same for a getenv value (nullptr when unset).
+constexpr bool OnUnlessOff(const char* value) {
+    return value == nullptr || OnUnlessOff(std::string_view(value));
 }
 
 inline bool EnvOnUnlessOff(const char* name) {

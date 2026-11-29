@@ -170,6 +170,7 @@ TEST_CASE("eye switch: the table, its places and FirstOn's key") {
     CHECK(CoopEyeSwitch::OnFromEnv("1"));
     CHECK(CoopEyeSwitch::OnFromEnv(""));   // unset: on (defaults-sweep-0121)
     CHECK_FALSE(CoopEyeSwitch::OnFromEnv("off"));
+    CHECK_FALSE(CoopEyeSwitch::OnFromEnv("OFF"));
     CHECK_FALSE(CoopEyeSwitch::OnFromEnv("0"));
 }
 
