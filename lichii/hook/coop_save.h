@@ -166,8 +166,10 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client);
 
 // Emulator thread, each frame, with the client under the session's lock:
 // `host_reset` is FrameReport::host_reset (on the host: its own save load).
+// `host_kept` (row 360): the host loaded a save behind the group mid-session (FrameReport::save_load_kept): the
+// group's progress went back into its game, so the guests get the host's next save, not the older file on disk.
 // Sends what the host owes, a part a frame.
-void OnFrame(coop::net::Client& client, bool host_reset);
+void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept = false);
 
 // One line for the log and chat when something happened (a save written, a
 // transfer refused), or "".

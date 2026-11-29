@@ -1248,7 +1248,7 @@ void PlaythroughLocked(bool new_game) {
 }
 }  // namespace
 
-void OnFrame(coop::net::Client& client, bool host_reset) {
+void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
     std::lock_guard lock(g_mutex);
     SwitchFrame(client);
     const bool connected = client.state() == coop::net::State::connected && client.host_number() != 0;
@@ -1296,13 +1296,18 @@ void OnFrame(coop::net::Client& client, bool host_reset) {
         }
         return;
     }
-    if (host_reset) {
+    if (host_reset || host_kept) {
         const auto before = g_played.slot();
         g_played.on_load_seen();
         LogPlayed(before);
         const bool known = g_played.slot().has_value();
-        g_planner.on_host_load(fs::file_time_type::clock::now(), known);
-        if (known) {
+        // Row 360: after a kept load the file on disk is older than our game (the group's progress went back in):
+        // every guest gets the game's next save instead (a door or a save point), as for a slot not known.
+        g_planner.on_host_load(fs::file_time_type::clock::now(), known && !host_kept);
+        if (host_kept) {
+            LOG_INFO(Core, "coop: save: we loaded a save behind the group: every guest gets our game's next save "
+                           "(the group's progress in it), not that file (row 360)");
+        } else if (known) {
             LOG_INFO(Core, "coop: save: we loaded {}: every guest gets it now", g_played.slot()->filename().string());
         } else {
             LOG_INFO(Core, "coop: save: we loaded a save (which slot is not known here): a guest that asks gets our "

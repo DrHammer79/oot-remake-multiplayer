@@ -113,6 +113,7 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
       report.save_load_frames = seen->frames;
       report.save_load_native = seen->native;
       report.save_load_retry = seen->retry;
+      report.save_load_kept = seen->kept;
     }
     if (race_) {  // no snapshot comes in race mode: the game is never held for one
       report.holding = false;
