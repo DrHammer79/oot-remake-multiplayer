@@ -1178,6 +1178,26 @@ bool FreePlayFresh(bool free_play, std::uint64_t made_ms, std::uint64_t now_ms, 
 inline constexpr std::uint64_t kMapUnderAfterMs = 450;
 bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t open_ms, std::uint64_t seen_ms,
                     std::uint64_t now_ms);
+// The same with the present counts when CoopMenu_00 was seen and now (menu-tab-0121): its updates still come unless
+// kMenuUpMs old by the wall clock AND presents went on without one (CoopFresh::Stale), so a held or hitching game keeps
+// the Map's content hidden under ours.
+bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t open_ms, std::uint64_t seen_ms,
+                    std::uint64_t now_ms, std::uint64_t seen_present, std::uint64_t now_present);
+// CoopMenu_00 (co-op's own - menu screen, native tabs): menu-tab-0121 (rc3 tour, lane 2 A's game-out 9297-12506). Its
+// page was looked up again at every update more than kCoopMenuGapMs after the one before, and the strip gave our tab up
+// for the Map (MinusToMap) when that screen's update had not come for kCoopMenuWaitMs after R, both by the wall clock
+// alone. A game the play-test bridge holds between steps, or one in a long hitch (a slow PC, the first opening's
+// texture loads), runs no update in that time although the screen is open: the page was forgotten and looked up again
+// 210 times, and the strip went back to the Map with CoopMenu_00 still drawn, a blank page with no tab lit. Now each
+// counts only when that much wall time AND game presents went by:
+//  - a new opening: none known, another screen/layout/strip opening, or its last update stale (CoopFresh::Stale);
+//  - given up (the Map again): ours lit for kCoopMenuWaitMs and kCoopMenuWaitPresents presents, and CoopMenu_00's
+//    last update (0: none) stale by kCoopMenuWaitMs.
+inline constexpr std::uint64_t kCoopMenuGapMs = 200, kCoopMenuWaitMs = 1000, kCoopMenuWaitPresents = 30;
+bool CoopMenuNewOpening(bool known, bool same, std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t seen_present,
+                        std::uint64_t now_present);
+bool CoopMenuGivenUp(std::uint64_t ours_ms, std::uint64_t ours_present, std::uint64_t seen_ms, std::uint64_t seen_present,
+                     std::uint64_t now_ms, std::uint64_t now_present);
 // Row 295: what the Map page's content pane i gets back when its panes are looked up again (FollowMapUnder: the Map
 // screen opening again at the same addresses). L from co-op's page with the tabs native closes CoopMenu_00 and the
 // Map sequence opens the SAME Map screen again (state 1): its panes, hidden or moved by us, are the same ones. Found at
