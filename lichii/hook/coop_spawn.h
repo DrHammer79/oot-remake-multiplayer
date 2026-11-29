@@ -612,6 +612,10 @@ public:
     // CoopForm_* (Copy::real), solo too. Keys have bit 59 set (kFormKeyBit).
     static constexpr std::uint64_t kFormKeyBit = 1ull << 59;
     void SetForms(std::uint64_t main_base, std::vector<Copy> copies);
+    // Present thread (row 342 P3, coop_form_copies_game.h): the copies of the other players' forms, the pack's
+    // CoopFormCopy_* (Copy::real). Keys have bit 58 set (kFormCopyKeyBit).
+    static constexpr std::uint64_t kFormCopyKeyBit = 1ull << 58;
+    void SetFormCopies(std::uint64_t main_base, std::vector<Copy> copies);
     // Present thread: enemy shots of copy enemies to delete (Sync::Doom).
     // Each is deleted once, with the game's delete request, only if it is
     // still on the actor list with the same vtable and is none of ours.
@@ -698,6 +702,8 @@ private:
     std::vector<Copy> next_rides_;       // guarded
     std::uint64_t next_form_base_ = 0;   // guarded
     std::vector<Copy> next_forms_;       // guarded
+    std::uint64_t next_form_copy_base_ = 0;  // guarded
+    std::vector<Copy> next_form_copies_;     // guarded
     std::map<std::uint64_t, std::uint64_t> live_;  // guarded
 
     std::uint64_t base_ = 0;

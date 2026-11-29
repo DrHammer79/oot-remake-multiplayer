@@ -2484,6 +2484,24 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
         log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({asks} ask nodes in its fight AI)")
+        if enemy_forms.COPY_VARIANT:
+            # Row 342 P3: the other games' copy of this form (enemy_forms.make_copy_variant: no hits given or taken).
+            try:
+                copy, copy_files = enemy_forms.make_copy_variant(files, name, actor_param_path)
+            except (enemy_forms.FormError, byml.BymlError) as e:
+                log(f"{name}: no copy for the other games: {e}")
+                continue
+            copy_pack = sarc.write(copy_files)
+            copy_rel = f"Pack/Actor/{copy}.pack.zs"
+            write(os.path.join(out_romfs, copy_rel), dicts.compress(copy_pack, PACK_DICT))
+            new_ai.append(enemy_forms.form_row(ai_rows[source], copy, INFO_OVERRIDES))
+            new_gai.append({"__RowId": copy})
+            table.add_new(strip_zs(copy_rel), ((len(copy_pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
+            copy_ap = copy_files[actor_param_path(copy)]
+            table.add_new(actor_param_path(copy), max(chain_ap, len(copy_ap) + PACK_SIZE_MARGIN))
+            out.append({"actor": copy, "from": source, "copy_of": name, "pack": copy_rel,
+                        "pack_bytes": len(copy_pack), "members": sorted(copy_files)})
+            log(f"{copy}: the others' copy of {name}, {len(copy_pack)} bytes -> {copy_rel}")
     return out
 
 
