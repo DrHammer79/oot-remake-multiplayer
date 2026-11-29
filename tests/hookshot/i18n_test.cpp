@@ -927,6 +927,17 @@ TEST_CASE("coop i18n (own text): the menu's text fields keep what the player typ
     choice.kind = CoopPauseMenu::RowKind::kChoice;
     choice.left = choice.right = true;
     CHECK(CoopPauseTab::MenuValue(choice, false) == "< On >");   // (a mod's own choice word)
+    {   // (row 339b, 2e: between the row's own arrows the choice's word is in the player's language, a mod's own as it is)
+        CoopPauseMenu::Row ours{"Some row", "On", CoopPauseMenu::RowKind::kChoice};
+        ours.left = ours.right = true;
+        CoopPauseMenu::View cv;
+        cv.rows = {ours, choice};
+        const CoopPauseTab::MenuList cl = CoopPauseTab::MenuLines(cv, 0, 0, false, 8);
+        CHECK(cl.lines[1].value == "开启");
+        CHECK(cl.lines[1].arrows);
+        CHECK(cl.lines[2].value == (choice.own_value ? "On" : "开启"));
+        CHECK(cl.lines[2].arrows);
+    }
 
     CoopPauseMenu::View v;
     v.rows = {Field("Your name", "Link"), Field("Room name", "On"), Field("Port", "Off")};
