@@ -406,6 +406,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     Note(b.name + ": made a copy during its own start (appear): it runs on, then the owner's state");
                 }
                 e.resumed_at.reset();
+                e.roll_rechoose = false;
                 // Row 361 (3-player Phantom Ganon idle in his phase-2 Fly, no light ball): "its own AI asked that same
                 // move" is its LAST ask in that slot as a copy (own_last_verb), not any ask ever learnt (own_asks
                 // keeps every move it asked in any copy time, for its nodes). A copy's other asks are skipped and
@@ -429,9 +430,24 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 }
                 const bool own_ask_other = own_other_verb.has_value();
                 const bool in_ride = RideStartsInOwnGame(b.name, b.animation);
+                const bool in_roll = RollsOnToItsWall(b.name, b.animation);
                 const MadeOurs plan = PlanMadeOurs(turns_, b.attacking, actions_on_ && e.put_action.has_value(),
-                                                   own_ask_same, e.own_node != 0, own_ask_other, in_ride);
+                                                   own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll);
                 if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) &&
+                    plan == MadeOurs::roll_on) {
+                    // Row 361: its old owner left, loaded or was handed past mid-roll: the roll goes on here to the
+                    // place it was heading for (carried, put in first), nothing chosen again or started over.
+                    ++counts_.made_ours_mid_roll;
+                    // Its brain is in the roll only if its own AI's last ask in that slot was the roll; else (another
+                    // move, skipped and answered as taken, or none) it may wait for a move its body never ran (row
+                    // 149's cause): it chooses again at the roll's end, from the wall.
+                    const auto last = e.own_last_verb.find(e.put_action->slot);
+                    e.roll_rechoose = last == e.own_last_verb.end() || last->second != e.put_action->verb;
+                    Note(b.name + ": made ours mid-roll ('" + b.animation + "', verb " +
+                         std::to_string(e.put_action->verb) +
+                         "): its roll goes on to its old owner's target place, nothing chosen again (row 361)" +
+                         (e.roll_rechoose ? "; its AI chooses again at the roll's end" : ""));
+                } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e) &&
                     plan == MadeOurs::resume && own_ask_other &&
                     !(turns_ && b.attacking.has_value() && !*b.attacking)) {
                     // Twinrova hand-over (NEXT49 A 9588): its own AI had left the owner's move: it goes on.
@@ -605,6 +621,16 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.restart_action.reset();
             }
             Fall(e, b);
+        }
+        if (e.roll_rechoose && (b.role != Role::owner || e.dying || e.plain)) {
+            e.roll_rechoose = false;  // (a copy again, or its death: nothing of ours to choose)
+        } else if (e.roll_rechoose && !RollsOnToItsWall(b.name, b.animation)) {
+            // Row 361: the roll carried on as ours is over (at its wall): its AI chooses from there.
+            e.roll_rechoose = false;
+            e.rechoose = true;
+            ++counts_.mid_roll_rechosen;
+            Note(b.name + ": its roll as ours is over ('" + b.animation +
+                 "'): its AI chooses again from there (row 361)");
         }
         next.emplace(b.bsa, std::move(e));
     }

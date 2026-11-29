@@ -1139,6 +1139,42 @@ from our stale state, its AI chooses again (row 149)`. Every boss with carried k
 (attack) and a re-choice already decide after the values. Tests: `boss_native_test` (row 149 resumed then
 differed), `brain_state_test` (a hand-over that changed a value names its boss once).
 
+## King Dodongo handed over mid-roll rolls on to his old owner's target (tracker row 361, 0.12.1)
+
+**Seen.** meeshmouse, 3 players: King Dodongo stuck rolling in the lava pit, never came out; all three reloaded. No logs.
+
+**Why (root cause, read).** His roll (`AI/DungeonBossDodongo.action.spinattack.module.ainb`) rolls straight to the
+place its `OneShotTargetSetFromPosAndRot` node (main+0x891a00) puts in his Target slot 1 at a leg's start
+(`TargetSlot` 1, `TargetPos` = `QueryDungeonBossDodongoGetCornerPosFromNumber` of `CurrentTargetCornerNum`; then
+`ExecuteBlackboardSetS32` sets `CurrentTargetCornerNum` to the next corner) and ends only where his body hits a wall
+(`QueryPhysicsCctCheckWallHit`). That place is his owner's game's alone: row 149 carries the corner number, which by
+then names the corner after the one the leg is heading for. A game made his owner mid-roll (its old owner downed,
+dead, loading after a lava void-out, paused, in a cutscene or gone) chose again from mid-arena (row 325's re-choice):
+its roll aimed from there and could cross the pit, where no wall ends it. The answer to row 149's open question
+(a roll started over mid-leg) is: to the corner after the one it was heading for, so a start-over is no fix either.
+
+**Now.**
+- Server (`Session::keeps_roll`): a rolling boss stays with a downed or dead owner whose game still rolls him, until
+  the roll ends (at most `boss_roll_hold_max_us`, 15 s) ([boss-multiplayer.md](boss-multiplayer.md)). Loading,
+  paused, own-cutscene and gone owners hand him over at once.
+- Hook, move state (`coop_brain_state.h`): his Target slot 1 place goes with him as three carried values
+  (`Coop_RollTargetPosX/Y/Z`, float bits, read only while the slot holds a place: flags +0x120 bit 1). A game made
+  his owner writes them into its own slot 1 (+0xe0) in the frame of the hand-over, before the boss table's caller;
+  a slot that holds no place is never turned on. Counted in `put` and `targets`; the place alone asks no re-choice.
+- Hook, boss table (`PlanMadeOurs`, `MadeOurs::roll_on`, `RollsOnToItsWall`): made ours mid-roll (his animation
+  `Rolling*`, the owner's move put in) nothing is chosen again or started over: his roll goes on to that place and
+  ends at its wall; the next leg goes on from the carried corner. Log: `<boss>: made ours mid-roll ('<anim>', verb
+  N): its roll goes on to its old owner's target place, nothing chosen again (row 361)`; count
+  `made_ours_mid_roll`. Row 149's stall check (3 re-choices of a held move) still frees a roll that does not end.
+
+**Tests.** `session_test` (row 361), `brain_state_test` (row 361: the owner sends the place, a copy made ours has it
+in its slot, a slot with no place is left alone), `boss_native_test` (row 361: the plan, the roll goes on with no
+call, a later move-state change asks nothing). **Not proven in game**: that the Target layout (reports/native-bosses.md)
+and slot 1 are right in this build, that his own spinattack module, running in the copy, goes on as ours with the
+written place. Check: 3 players at King Dodongo; the owner quits or voids out in the lava mid-roll: on the others'
+screens he rolls on to the wall, the log shows `made ours mid-roll ... (row 361)` and `blackboard: put in:
+...Coop_RollTargetPos...`, no roll into the pit.
+
 ## Gohma stuck on the ceiling: only her owner's Link could start her fight (tracker row 303, 0.13.0)
 
 **Seen.** Owner, 0.12.0: "There are still bugs with bosses like gohma getting stuck." The lane logs had it since

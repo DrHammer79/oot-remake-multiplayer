@@ -91,12 +91,25 @@ inline constexpr std::size_t kNodeAt = kValueBytes;
 inline constexpr std::size_t kBlockSize = kValueBytes + CoopMoveState::kBlockBytes;
 // A group with more names than this is not read (a wrong pointer).
 inline constexpr std::int32_t kMaxNames = 1024;
+// Row 361: an actor's Target component, [[actor + 0x270] + 0x418]: 16 slots of 0x130 bytes from +0x28; a slot's
+// position at +0xe0 (3 floats), its flags at +0x120 (bit 1: it has a position). Read from the game's own slot set,
+// OneShotTargetSetFromPosAndRot main+0x891a00 (reports/native-bosses.md, the native bosses' component map).
+inline constexpr std::uint64_t kComponentTarget = 0x418;
+inline constexpr std::uint64_t kTargetSlots = 0x28;
+inline constexpr std::uint64_t kTargetSlotSize = 0x130;
+inline constexpr std::uint64_t kTargetSlotPos = 0xe0;
+inline constexpr std::uint64_t kTargetSlotFlags = 0x120;
+inline constexpr std::uint32_t kTargetHasPos = 0x2;
+inline constexpr std::uint32_t kTargetSlotCount = 16;
 }  // namespace addr
 
 // The kinds carried now (all go as the wire's s32). cct_move (row 287) is no blackboard key: the index of the move
 // state the actor's physics character controller is in (coop_move_probe.h's chain), put in through the game's own
 // change (coop_move_state.h).
-enum class Kind : std::uint8_t { s32, boolean, cct_move };
+// Row 361: target_x/_y/_z are no blackboard key either: one axis of the place in the actor's Target slot
+// (RollTargetSlot) its own move set at its start, as float bits.
+enum class Kind : std::uint8_t { s32, boolean, cct_move, target_x, target_y, target_z };
+constexpr bool IsTarget(Kind k) { return k == Kind::target_x || k == Kind::target_y || k == Kind::target_z; }
 
 // A key's number on the wire (a keyed value's name): Murmur3 (x86_32, seed 0) of its name.
 constexpr std::uint32_t KeyId(std::string_view name) {
@@ -160,6 +173,13 @@ constexpr Key MakeKey(std::string_view actor, std::string_view name, Kind kind) 
 // blackboard key's; an older build passes the value over (Plan: no key of its own has that number).
 inline constexpr Key kCctMoveKey = MakeKey("", "Coop_PhysicsCctMoveState", Kind::cct_move);
 
+// Row 361: King Dodongo's roll (AI/DungeonBossDodongo.action.spinattack.module.ainb) rolls straight to the place its
+// OneShotTargetSetFromPosAndRot node puts in Target slot 1 (its TargetSlot input; TargetPos = the corner's place,
+// QueryDungeonBossDodongoGetCornerPosFromNumber of CurrentTargetCornerNum) at a leg's start, and ends where his body
+// hits a wall. That place is the old owner's game's alone: carried (its three axes), a game made his owner mid-roll
+// has it put into its own slot, so his roll goes on to where it was heading (CoopBossNative MadeOurs::roll_on).
+inline constexpr std::uint32_t kRollTargetSlot = 1;
+
 // What a boss chooses its next move from: counters, indexes, the way round, a phase, a forced next move. Not the
 // one-frame triggers its actions raise from its own contacts, not what follows from its place or animation (those
 // are the copy's own, from the owner's place and verbs), no actor or perception ids (each game's own).
@@ -168,6 +188,10 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Dodongo", "DungeonBossDodongo_CurrentTargetCornerNum", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Dodongo", "DungeonBossDodongo_IsReverse", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Dodongo", "DungeonBossDodongo_IsAfterRollingSpawn", Kind::boolean),
+    // Row 361: the place his roll goes to (RollTargetSlot), so a game made his owner mid-roll rolls on to it.
+    MakeKey("Enemy_DungeonBoss_Dodongo", "Coop_RollTargetPosX", Kind::target_x),
+    MakeKey("Enemy_DungeonBoss_Dodongo", "Coop_RollTargetPosY", Kind::target_y),
+    MakeKey("Enemy_DungeonBoss_Dodongo", "Coop_RollTargetPosZ", Kind::target_z),
     // Volvagia: the battle state, the hole it holds, its ground moves in a row, the forced sky attack, the turn.
     MakeKey("Enemy_DungeonBoss_Volvagia", "DungeonBossVolvagia_BattleState", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Volvagia", "DungeonBossVolvagia_ContinuousGroundActionNum", Kind::s32),
@@ -285,6 +309,7 @@ struct Counts {
     std::uint64_t refused = 0;   // values the game's setter left alone (a locked key)
     std::uint64_t unread = 0;    // a boss whose blackboard or keys were not found
     std::uint64_t moves = 0;     // row 287: CCT move states put in through the game's change (counted in `put` too)
+    std::uint64_t targets = 0;   // row 361: target place axes written into our Target slot (counted in `put` too)
 };
 
 class Table {
@@ -352,6 +377,8 @@ private:
     // The index of the move state the actor's CCT is in (nothing: no CCT, or a link of its chain is not there).
     static std::optional<std::int32_t> MoveOf(CoopPuppet::Guest& guest, std::uint64_t actor);
     static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e);
+    // Row 361: where the actor's Target slot kRollTargetSlot holds its place (0: no component, or no place in it).
+    static std::uint64_t TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor);
 
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> entries_;  // by actor
