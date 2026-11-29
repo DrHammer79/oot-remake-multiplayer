@@ -412,13 +412,14 @@ struct Target {
     // number kDonorBase + `number`, and the real Player wears its textures. Empty: none.
     std::string donor;
     std::uint64_t look_key = 0;   // Planner::LookKey of the player, with `donor` (NativeLookFailed)
+    // Row 11 animations (Planner::NativeMoves): with `donor`, the player does what only their puppet shows (a sword
+    // swing, a roll, an item...): their real Player is kept, parked out of sight with no input, and the donor is
+    // drawn as their puppet. Back to the real Player = show/hide only: the real Player is never deleted for it.
+    bool native_parked = false;
 };
 // Row 11 looks: the number of player n's parked look donor is kDonorBase + n (no player's: never a bit of a mask,
 // never a protocol number, never a local player's, coop_local_game.h).
 inline constexpr std::uint8_t kDonorBase = 0x40;
-// Row 11 animations: a slot still deleting its actor when its number is handed on (Director::HandOver) takes
-// kLeavingBase + n: no target has it, so it is let go as any copy without a player.
-inline constexpr std::uint8_t kLeavingBase = 0x80;
 
 struct Input {
     std::uint64_t main_base = 0;  // 0: no game, nothing is done
@@ -522,6 +523,7 @@ public:
         std::string actor_name;
         std::string anim_name;  // what was last played on it
         std::size_t strays = 0; // actors of its player still being deleted
+        bool parked = false;    // row 11 animations: a real Player parked out of sight (its input: none)
     };
     std::vector<SlotView> Slots() const;  // the calc thread, or tests
     // Every live puppet, for co-op's own Customize colours (coop_char_colours.h): its actor, its block's dress
@@ -550,6 +552,11 @@ public:
         std::uint64_t look_key = 0;   // Target::look_key
     };
     std::vector<LookView> NativeLooks() const;
+    // Row 11 animations: the look Dresser's word (CoopNativeLook::Dresser::Dressed): player `number`'s real Player
+    // `actor` wears its player's look (0: none does). Any thread; read by the next calc frame.
+    void SetNativeDressed(std::uint8_t number, std::uint64_t actor) {
+        if (number >= 1 && number <= coop::protocol::kMaxPlayers) native_dressed_[number].store(actor, std::memory_order_relaxed);
+    }
     // Any thread: bit n set while puppet n's actor is live in this scene and
     // shown or held (not parked for a hide), as of the last calc frame. The
     // fairies follow it, so a Navi never shows without her puppet (issue 145).
@@ -691,6 +698,7 @@ private:
         bool model_checked = false;         // a tunic puppet's model (kTunicModelCheckMs)
         bool native = false;                // a real Player_<Age> (coop_native_player.h): run by the game
         std::uint32_t native_far = 0;       // its frames in a row put back on its player's place (row 11)
+        bool native_parked = false;         // row 11 animations: a real Player parked out of sight (NativeShown)
         CoopNativePlayer::Probe probe;      // what the game does with it, for the log
         std::uint64_t frame_set_in = 0;     // the cave frame of the last frame set
         std::string play_name;              // the play being made
@@ -775,10 +783,11 @@ private:
     };
     // Row 11: a session player's real Player (not a local co-op player's: their numbers are past kMaxPlayers).
     static bool RemoteNative(const Slot& slot);
-    // Row 11 animations: player `number`'s slot is a live real Player.
-    bool NativeLive(std::uint8_t number) const;
-    // Row 11 animations: the slot swap between a player's real Player and its donor puppet (each frame's input).
-    void HandOver(std::uint64_t now_ms);
+    // Row 11 animations: player `number`'s real Player is live and wears its player's look (NativeDressed), so it
+    // may be shown; until then their donor stands in, drawn as their puppet.
+    bool NativeReady(std::uint8_t number) const;
+    // Row 11 animations: whether a remote real Player is shown for `t` (else parked out of sight, no input).
+    bool NativeShown(const Target& t) const;
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold,
         hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var
@@ -920,6 +929,7 @@ private:
     std::size_t first_slot_ = 0;  // where this frame's Step starts (round robin)
     std::uint64_t frames_ = 0;
     std::atomic<std::uint32_t> live_mask_{0};  // LiveMask(); written by the calc thread
+    std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> native_dressed_{};  // SetNativeDressed
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_actor_{};  // LivePvpActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
     std::atomic<bool> perceived_{false};  // SetPerceived
@@ -1243,6 +1253,8 @@ void NativeLookFailed(std::uint8_t number, std::uint64_t look_key);
 bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key);
 // The calc thread: TheDirector's NativeLooks(), none while the puppets are off.
 std::vector<Director::LookView> NativeLooks();
+// The calc thread: TheDirector's SetNativeDressed (nothing while the puppets are off).
+void NativeDressed(std::uint8_t number, std::uint64_t actor);
 // Any thread: TheDirector's LiveMask(), 0 while the puppets are off.
 std::uint32_t LivePuppets();
 // The calc thread: TheDirector's DressTargets() (co-op's own Customize colours), none while the puppets are off.

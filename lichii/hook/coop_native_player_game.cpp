@@ -120,15 +120,20 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     if (const auto cam = CoopCamera::Latest()) view = CoopNativeInput::ViewOf(cam->clip_from_world);
     // Which actor is each player's real Player here (the Director's live Player_<Age> slots).
     std::array<std::uint64_t, CoopPlayerInput::Wraps::kMaxPlayers + 1> actors{};
+    std::array<bool, CoopPlayerInput::Wraps::kMaxPlayers + 1> parked{};  // row 11 animations: no input then
     if (On()) {
         for (const auto& slot : CoopPuppet::TheDirector().Slots()) {
             if (slot.number >= 1 && slot.number <= CoopPlayerInput::Wraps::kMaxPlayers &&
                 slot.phase == CoopPuppet::Phase::live && CoopNativePlayer::IsPlayerActor(slot.actor_name)) {
                 actors[slot.number] = slot.actor;
+                parked[slot.number] = slot.parked;
             }
         }
     }
-    for (std::uint8_t n = 1; n <= CoopPlayerInput::Wraps::kMaxPlayers; ++n) g.input.SetRemote(n, actors[n]);
+    for (std::uint8_t n = 1; n <= CoopPlayerInput::Wraps::kMaxPlayers; ++n) {
+        g.input.SetParked(n, parked[n]);
+        g.input.SetRemote(n, actors[n]);
+    }
     // Row 11 G1: a player with no live real Player here has no copy table listed (the Director lists the present
     // remote ones, coop_puppet.cpp); a copy gone, plain again or failed is never guarded after this frame.
     for (std::uint8_t n = 1; n <= CoopNativeGuard::kSlots; ++n) {

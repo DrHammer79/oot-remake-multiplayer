@@ -3570,7 +3570,7 @@ TEST_CASE("native look: the planner names the donor of a real Player, with the p
     CoopPuppet::SetNativeAllowed(1u << 2);
     auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1000);
     REQUIRE(in.targets.size() == 1);
-    CHECK(in.targets[0].actor == "Player_Child");
+    CHECK(in.targets[0].actor == CoopNativePlayer::RemoteActorFor(false));   // (984a43963: the pack's CoopNative_Child)
     CHECK(in.targets[0].donor == p.ActorFor(false, 0xff0000u, 0, std::nullopt, false));
     CHECK(in.targets[0].donor.rfind("CoopPuppet_Child", 0) == 0);
     CHECK(in.targets[0].look_key == CoopPuppet::Planner::LookKey(remotes[0]));
@@ -3578,14 +3578,14 @@ TEST_CASE("native look: the planner names the donor of a real Player, with the p
         CoopPuppet::SetNativeAllowed(0);
         in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
         REQUIRE(in.targets.size() == 1);
-        CHECK(in.targets[0].actor != "Player_Child");
+        CHECK_FALSE(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
         CHECK(in.targets[0].donor.empty());
     }
     SUBCASE("its look refused: the plain copy, no donor") {
         CoopPuppet::NativeLookFailed(2, CoopPuppet::Planner::LookKey(remotes[0]));
         in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
         REQUIRE(in.targets.size() == 1);
-        CHECK(in.targets[0].actor != "Player_Child");
+        CHECK_FALSE(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
         CHECK(in.targets[0].donor.empty());
     }
 }
@@ -3597,7 +3597,7 @@ TEST_CASE("native look: the Director keeps the donor made and parked, and lets i
     g.guest.Map(kRequest2, 0x30);
     std::vector<std::string> log;
     Director d([&](const std::string& line) { log.push_back(line); });
-    Target t = At(1, 3, 0, 0, "Player_Child");
+    Target t = At(1, 3, 0, 0, CoopNativePlayer::RemoteActorFor(false));
     t.donor = "CoopPuppet_Child_Red";
     t.look_key = 77;
     d.SetInput(Wants({t}));
@@ -3671,7 +3671,7 @@ TEST_CASE("native moves: the real Player shows standing and moving, the puppet e
     }
 }
 
-TEST_CASE("native moves: the planner hands a player to its puppet at once and back after kNativeBackMs") {
+TEST_CASE("native moves: the planner parks the real Player at once and shows it again after kNativeBackMs") {
     NativeReset reset;
     CoopPuppet::PlannerSettings s;
     s.native_player = true;
@@ -3681,34 +3681,38 @@ TEST_CASE("native moves: the planner hands a player to its puppet at once and ba
     remotes[0].scene = "Kokiri";
     remotes[0].anim = CoopPuppet::Anim{"Run"};
     CoopPuppet::SetNativeAllowed(1u << 2);
-    const auto actor = [&](std::uint64_t now) {
+    const std::string native = CoopNativePlayer::RemoteActorFor(false);
+    const auto plan = [&](std::uint64_t now) {
         auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, now);
         REQUIRE(in.targets.size() == 1);
+        // Always the same real Player (never deleted for an action) with its donor.
+        CHECK(in.targets[0].actor == native);
+        CHECK_FALSE(in.targets[0].donor.empty());
         return in.targets[0];
     };
-    CHECK(actor(1000).actor == "Player_Child");   // first plan, moving: at once
+    CHECK_FALSE(plan(1000).native_parked);   // first plan, moving: shown at once
     remotes[0].anim = CoopPuppet::Anim{"SwordSwingA"};
-    const auto t = actor(1033);
-    CHECK(t.actor != "Player_Child");              // the swing: their puppet, at once
-    CHECK(t.donor.empty());
+    CHECK(plan(1033).native_parked);         // the swing: parked, their puppet shows it, at once
     remotes[0].anim = CoopPuppet::Anim{"Wait"};
-    CHECK(actor(1066).actor != "Player_Child");    // still held
-    CHECK(actor(1066 + CoopPuppet::Planner::kNativeBackMs - 1).actor != "Player_Child");
+    CHECK(plan(1066).native_parked);         // still held
+    CHECK(plan(1066 + CoopPuppet::Planner::kNativeBackMs - 1).native_parked);
     remotes[0].anim = CoopPuppet::Anim{"Roll"};    // another action within the hold: starts again
-    CHECK(actor(1300).actor != "Player_Child");
+    CHECK(plan(1300).native_parked);
     remotes[0].anim = CoopPuppet::Anim{"Walk"};
-    CHECK(actor(1400).actor != "Player_Child");
-    CHECK(actor(1400 + CoopPuppet::Planner::kNativeBackMs).actor == "Player_Child");
+    CHECK(plan(1400).native_parked);
+    CHECK_FALSE(plan(1400 + CoopPuppet::Planner::kNativeBackMs).native_parked);
 }
 
-TEST_CASE("native moves: the Director swaps the real Player and its donor puppet, a copy always drawn") {
+// review-c123-27 on df80c980e: the real Player was deleted on each action and made again after it (churn, and each
+// new one shown before it wore their look). Now it is made once and only parked/shown.
+TEST_CASE("native moves: the real Player is kept and parked while their puppet shows, no create or delete over many swaps") {
     NativeReset reset;
     Game g;
     g.guest.Map(kActor2, 0x400);
     g.guest.Map(kRequest2, 0x30);
     std::vector<std::string> log;
     Director d([&](const std::string& line) { log.push_back(line); });
-    Target t = At(1, 3, 0, 0, "Player_Child");
+    Target t = At(1, 3, 0, 0, CoopNativePlayer::RemoteActorFor(false));
     t.donor = "CoopPuppet_Child_Red";
     d.SetInput(Wants({t}));
     std::vector<std::uint64_t> heaps;
@@ -3727,44 +3731,60 @@ TEST_CASE("native moves: the Director swaps the real Player and its donor puppet
         }
     }
     REQUIRE(creates == 2);
-    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);
-    REQUIRE(d.NativeLooks().size() == 1);
-    // A sword swing: their puppet (the donor, live) is player 1's at once; the real Player is deleted, no grace.
-    Target swing = At(1, 3, 0, 0, "CoopPuppet_Child_Red");
-    swing.anim = CoopPuppet::Anim{"SwordSwingA"};
-    d.SetInput(Wants({swing}));
-    auto calls = FrameBlocks(d, g, now, heaps);
-    int creates_after = 0;
-    for (const auto& c : calls) creates_after += c.function == kBase + addr::kCreate;
-    CHECK(creates_after == 0);
-    CHECK(Deletes(calls, kActor) == 1);
-    bool shown = false;
-    for (const auto& s : d.Slots()) {
-        if (s.number == 1) {
-            CHECK(s.actor == kActor2);
-            CHECK(s.phase == Phase::live);
-            shown = true;
-        }
-    }
-    CHECK(shown);
-    CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) {
-        return l.find("P1: their puppet shows it ('SwordSwingA')") != std::string::npos;
-    }));
-    SUBCASE("back to the real Player: the puppet stands in, drawn, as the donor") {
-        for (int i = 0; i < 3; ++i, now += 33) FrameBlocks(d, g, now, heaps);
-        d.SetInput(Wants({t}));
-        FrameBlocks(d, g, now += 33, heaps);
-        bool stand_in = false;
+    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);   // (both live)
+    const auto player = [&d]() {
         for (const auto& s : d.Slots()) {
-            if (s.number == CoopPuppet::kDonorBase + 1) {
-                CHECK(s.actor == kActor2);
-                stand_in = s.phase == Phase::live;
-            }
+            if (s.number == 1) return s;
         }
-        CHECK(stand_in);
-        CHECK(d.LiveMask() == 0u);   // (the stand-in's number is no player's bit)
-        CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) {
-            return l.find("the real Player again") != std::string::npos;
-        }));
+        FAIL("no slot of player 1");
+        return Director::SlotView{};
+    };
+    // Not wearing their look yet: never shown; their donor stands in, drawn (player 1's shown copy).
+    for (int i = 0; i < 6; ++i, now += 33) {
+        FrameBlocks(d, g, now, heaps);
+        CHECK(player().parked);
+        CHECK(d.LiveMask() == (1u << 1));
     }
+    float y = 0;
+    REQUIRE(g.guest.Read(kActor + addr::kActorPosition + 4, &y, 4));
+    CHECK(y < -Director::kHideDrop + 1.0f);   // parked under their place
+    d.SetNativeDressed(1, kActor2);          // (another actor's word: not this real Player's)
+    FrameBlocks(d, g, now += 33, heaps);
+    CHECK(player().parked);
+    d.SetNativeDressed(1, kActor);           // dressed: shown, the donor hidden again
+    FrameBlocks(d, g, now += 33, heaps);
+    CHECK_FALSE(player().parked);
+    CHECK((d.LiveMask() & (1u << 1)) == 0u);
+    CHECK(std::any_of(log.begin(), log.end(),
+                      [](const std::string& l) { return l.find("P1 real Player shown") != std::string::npos; }));
+
+    // Twenty sword swings and walks: show/hide only, the same two actors throughout.
+    Target swing = t;
+    swing.native_parked = true;
+    swing.anim = CoopPuppet::Anim{"SwordSwingA"};
+    int creates_after = 0, deletes_after = 0;
+    for (int n = 0; n < 20; ++n) {
+        d.SetInput(Wants({swing}));
+        for (int i = 0; i < 3; ++i, now += 33) {
+            const auto calls = FrameBlocks(d, g, now, heaps);
+            for (const auto& c : calls) creates_after += c.function == kBase + addr::kCreate;
+            deletes_after += Deletes(calls, kActor) + Deletes(calls, kActor2);
+            CHECK(player().parked);                    // the frame it swings: parked
+            CHECK(d.LiveMask() == (1u << 1));          // and their puppet drawn, that same frame
+        }
+        d.SetInput(Wants({t}));
+        for (int i = 0; i < 3; ++i, now += 33) {
+            const auto calls = FrameBlocks(d, g, now, heaps);
+            for (const auto& c : calls) creates_after += c.function == kBase + addr::kCreate;
+            deletes_after += Deletes(calls, kActor) + Deletes(calls, kActor2);
+            CHECK_FALSE(player().parked);
+            CHECK((d.LiveMask() & (1u << 1)) == 0u);
+        }
+    }
+    CHECK(creates_after == 0);
+    CHECK(deletes_after == 0);
+    const auto slots = d.Slots();
+    REQUIRE(slots.size() == 2);
+    CHECK(player().actor == kActor);
+    CHECK(player().phase == Phase::live);
 }

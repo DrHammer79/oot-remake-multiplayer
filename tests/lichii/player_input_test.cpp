@@ -187,6 +187,40 @@ TEST_CASE("player input: another player's Link gets that player's frames in plac
     CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kLocalNode, 0, On) == 0);
 }
 
+// Row 11 animations: a parked real Player (their puppet shows a sword swing) stands still under the floor.
+TEST_CASE("player input: a parked Link gets a still pad, its frames dropped, and theirs again when shown") {
+    Memory m;
+    Wraps w;
+    w.SetMainBase(kBase);
+    m.Node(kRemoteNode, kRemote);
+    w.SetRemote(2, kRemote);
+    Frame a;
+    a.held = 0x0101;
+    a.pressed = 0x0100;
+    a.sticks = {0.0f, 1.0f, 0.0f, 0.0f};
+    const auto never = []() -> std::uint64_t {
+        FAIL("the game's read ran for another player's Link");
+        return 0;
+    };
+    w.SetParked(2, true);
+    w.Receive(2, {a});
+    m.Zero(kOut, 0x20);
+    m.Set<std::uint16_t>(kOut + addr::kOutHeld, 0xffff);
+    CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, never) == 1);   // never the local pad
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutPressed) == 0);
+    CHECK(Call(w, m, CoopPlayerInput::kWrapSticks, kRemoteNode, 0, never) == 1);
+    CHECK((m.Get<std::array<float, 4>>(kOut) == std::array<float, 4>{}));
+    CHECK(w.QueueOf(2).Waiting() == 0);   // dropped: not replayed when shown
+    CHECK(w.TakeLocal().empty());
+
+    w.SetParked(2, false);
+    w.Receive(2, {a});
+    m.Zero(kOut, 0x20);
+    CHECK(Call(w, m, CoopPlayerInput::kWrapButtons, kRemoteNode, 0, never) == 1);
+    CHECK(m.Get<std::uint16_t>(kOut + addr::kOutHeld) == 0x0101);
+}
+
 TEST_CASE("player input: a faster sender's frames are merged, and no press is lost") {
     Queue q;
     for (int i = 0; i < 10; ++i) {
