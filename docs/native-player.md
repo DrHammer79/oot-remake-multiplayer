@@ -1,7 +1,8 @@
 # The other player's Link as a real second Player
 
-Status: OFF by default (a test switch, `LICHII_COOP_NATIVE_PLAYER=1`): not yet on par with the puppet (no slot
-colour, no sword/roll/item animations: movement only) and never run in a game. When on: Hookshot
+Status: ON by default since 0.12.1 (owner 11-29: every working feature ships on; `LICHII_COOP_NATIVE_PLAYER=0`
+in coop-options.ini turns it off). Movement only (no button reaches a copy; sword, items and shots are shown by
+the puppet it hands over to: native-look-0121). Where it runs: Hookshot
 (patch 0017's input wraps), for players with Link's own look only; the puppet from the puppet pack
 (docs/puppet.md) stays for everyone else, on the emulator, and for the whole session after any failure.
 The wider plan (bodies, lifting, bombs changing hands, PvP on real bodies) and how this real-Player
@@ -194,8 +195,12 @@ component test (2), but that is unproven.
 
 | Variable | Effect |
 |---|---|
-| (not set) or `0` | every copy is the usual puppet (as 0.12.0) |
-| `LICHII_COOP_NATIVE_PLAYER=1` | as above, on Hookshot only (the emulator has no input wraps) |
+| (not set) or `LICHII_COOP_NATIVE_PLAYER=1` (the kit's line) | a Link with the game's own look is the real Player, on Hookshot only (the emulator has no input wraps); a pack without the CoopNative copies keeps it off |
+| `0` / `off` | every copy is the usual puppet (as 0.12.0) |
+
+Updating from an older kit: Update.bat adds the kit's `LICHII_COOP_NATIVE_PLAYER=1` line; a player's own
+`LICHII_COOP_NATIVE_PLAYER=0`/`off` line written before the `options_migrated = 0121` marker becomes `=1` once
+(as `pvp = off`), so turning it off again afterwards stays off.
 
 `LICHII_COOP_PUPPET_ACTOR` still overrides the actor name.
 
