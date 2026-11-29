@@ -1112,7 +1112,7 @@ TEST_CASE("native ui: chat-box-340: the game's own talk window and game over are
     CHECK_FALSE(ui::ScreenShows(w.g, ui::kGameOverVtable));      // (none listed)
 }
 
-TEST_CASE("native ui: chat-box-340: talk pages are three lines; the typed line shows its end, the caret, (not sent)") {
+TEST_CASE("native ui: chat-box-340: talk pages are three lines, the typed line shows its end, the caret, (not sent)") {
     std::string words;
     for (int i = 0; i < 60; ++i) words += "word ";
     const auto pages = ui::TalkPages(ui::Clean(words, ui::kTextBytes));
