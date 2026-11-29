@@ -3107,6 +3107,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             named = x[1] != 0 && CoopRuntime::Read(x[1] + CoopLiveEvents::addr::kArgName, &text, sizeof text) &&
                     text != 0 && CoopRuntime::Read(text, name, sizeof name - 1);
             name[sizeof name - 1] = 0;
+            // Row 353: another player's real Player (a remote native copy, parked or shown) never starts an event in
+            // our game: its own Player code asked for the void-out scene while parked under the floor (rc8: both
+            // Links held in its wake-up, every ~4 s), and would ask for talks, signs, chests and doors with its
+            // player's input. x0 0 is the manager's own "not taken"; the copy's asker sees a refusal.
+            if (const std::uint8_t copy = CoopNativeGuard::RequestStarter(
+                    [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); }, x[1])) {
+                CoopNativeGuard::NoteRefused(copy, named ? std::string_view(name) : std::string_view{});
+                named = false;  // (not one of our game's events: no request line for it)
+                x[0] = 0;
+                return 1;
+            }
             // One death cutscene per game (coop_boss_scenes.h refuse_deaths): a boss's death asked again after it
             // played here is not run; x0 0 is the manager's own "not taken" (phase 1 still reports it).
             if (named && CoopBossScenes::RefuseAsk(name)) {
