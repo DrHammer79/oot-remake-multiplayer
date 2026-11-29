@@ -702,7 +702,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         std::uint64_t local_table = 0;
                         ReadValue(guest, slot.actor + addr::kActorParts, table);
                         if (local_link != 0) ReadValue(guest, local_link + addr::kActorParts, local_table);
-                        CoopNativeGuard::Set(slot.number, table, local_table);
+                        // Row 353: and its starter key, so the game's event manager never takes an event the copy
+                        // asks for (hos_coop_wrap HOS_COOP_WRAP_EVENT_REQUEST, coop_native_guard.h RequestStarter).
+                        std::uint64_t unit = 0;
+                        std::uint32_t id = 0;
+                        if (CoopNativeGuard::Set(slot.number, table, local_table) &&
+                            ReadValue(guest, slot.actor + CoopNativeGuard::kActorUnit, unit) &&
+                            ReadValue(guest, slot.actor + CoopNativeGuard::kActorId, id)) {
+                            CoopNativeGuard::SetStarter(slot.number, unit, id);
+                        } else {
+                            CoopNativeGuard::SetStarter(slot.number, 0, 0);
+                        }
                     } else {
                         CoopNativeGuard::Clear(slot.number);
                     }

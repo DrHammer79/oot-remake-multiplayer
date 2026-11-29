@@ -188,6 +188,19 @@ component test (2), but that is unproven.
   Not covered yet: the copy's weapons, bombs, arrows and other actors it makes (their own sensors, e.g. the
   sword's attack); a void-out (FallIntoAbyss is ignored by the player's table already: the Player's own code
   handles it).
+- **G4, a copy never starts an event (row 353): built (module only, wrap 3 of patch 0005).** rc8 (Kakariko, both
+  Links in one scene): the parked copy (500 m under, gravity 0) ran the Player's own fall-out code and asked for the
+  game's void-out scene `DmF_SY_FallDown` (its EventMember's request state 1, then 3) in the viewer's game. That
+  scene holds the viewer's Link in its wake-up pose; the other game saw that player "in their cutscene", parked its
+  own copy, which asked for the same there: both games looped every ~4 s. A shown copy would ask the same way for
+  talks, signs, chests and doors with its player's input. Every event request goes through the manager's request
+  main+0xd7a820 (`HOS_COOP_WRAP_EVENT_REQUEST`), and every asker links its own actor as the starter with
+  main+0x2bc440 at arg +0x1950 (the component asker main+0xfe40f0 also at +0x1968); a link keeps the actor's unit
+  `[actor+0x1b0]` at +8 and its id `[actor+0x18]` at +0x10. The Director lists each remote copy's unit and id with
+  its table (`CoopNativeGuard::SetStarter`), and the wrap answers "not taken" (x0 0, as the boss-death refusal) to
+  a request a listed copy starts (`RequestStarter`), logged `coop: native player: Pn's copy asked for the event
+  <name>: refused`. Events of our game that merely include a copy (none seen) are not refused; NPCs find "the
+  player" through the player lookup (item 1), which never gives a copy. Tests: tests/lichii/native_guard_test.cpp.
 - **Rejected:** a wrap of the handle-to-actor call main+0x37b420 (118 callers, many legitimate uses
   of the copy) and nulling the copy's +0x358 around a query (the copy's own code may run at the
   same time on another thread).
