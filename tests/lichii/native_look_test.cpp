@@ -2,6 +2,7 @@
 // Row 11 looks: the real Player takes its player's puppet's textures (lichii/hook/coop_native_look.h).
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <map>
@@ -291,5 +292,78 @@ TEST_CASE("native look: gear pieces by handle, another item or one side only is 
         const Result r = Copy(game, s, donor.actor, target.actor, 1000);
         CHECK(r.gear_mismatch);
         CHECK(r.why == "gear handle 4: worn by the real Player, not the puppet");
+    }
+}
+
+TEST_CASE("native look dresser: each real Player takes its donor's look, a lasting mismatch refuses that player only") {
+    Guest g;
+    const auto game = g.Game();
+    const auto donor1 = g.Model(kBody, 0xD0000000), target1 = g.Model(kBody, 0xE0000000);
+    const auto donor2 = g.Model(kBody, 0xC0000000), target2 = g.Model({{3, 2}, {4}}, 0xB0000000);   // another layout
+    std::vector<std::pair<int, std::uint64_t>> refused;
+    std::vector<std::string> said;
+    const Dresser::Fail fail = [&](std::uint8_t n, std::uint64_t key, const std::string&) { refused.emplace_back(n, key); };
+    const Dresser::Say say = [&](const std::string& line) { said.push_back(line); };
+    Dresser d;
+    std::vector<Wearer> w = {{.number = 1, .actor = target1.actor, .donor = donor1.actor, .cell = Guest::kCell,
+                              .donor_name = "CoopPuppet_Child_Red", .look_key = 11},
+                             {.number = 2, .actor = target2.actor, .donor = donor2.actor, .cell = Guest::kCell + 0x100,
+                              .donor_name = "CoopPuppet_Child_Blue", .look_key = 22}};
+    std::uint64_t now = 1000;
+    for (; now < 1000 + Dresser::kMismatchMs - 100; now += 100) d.Frame(game, w, now, fail, say);
+    CHECK(g.Bound(target1.objects[2][2], 1) == g.Bound(donor1.objects[2][2], 1));   // player 1 wears it
+    CHECK(refused.empty());                                                         // player 2 not yet
+    for (; now < 1000 + Dresser::kMismatchMs + 200; now += 100) d.Frame(game, w, now, fail, say);
+    REQUIRE(refused.size() == 1);
+    CHECK(refused[0] == std::pair<int, std::uint64_t>{2, 22});
+    CHECK(std::count_if(said.begin(), said.end(), [](const std::string& l) {
+              return l.find("P1 wears its player's look (CoopPuppet_Child_Red, 13 textures") != std::string::npos;
+          }) == 1);   // said once
+    for (int i = 0; i < 5; ++i, now += 100) d.Frame(game, w, now, fail, say);
+    CHECK(refused.size() == 1);   // refused once
+    SUBCASE("player 1's game binds its own texture again: put back") {
+        g.W64(g.R64(target1.objects[0][1] + kObjTextures) + 8, 0x1234);
+        d.Frame(game, w, now, fail, say);
+        CHECK(g.Bound(target1.objects[0][1], 1) == g.Bound(donor1.objects[0][1], 1));
+    }
+}
+
+TEST_CASE("native look dresser: no donor made, or a mismatch that goes (gear still being put on)") {
+    Guest g;
+    const auto game = g.Game();
+    const auto donor = g.Model(kBody, 0xD0000000), target = g.Model(kBody, 0xE0000000);
+    std::vector<std::uint8_t> refused;
+    const Dresser::Fail fail = [&](std::uint8_t n, std::uint64_t, const std::string&) { refused.push_back(n); };
+    Dresser d;
+    SUBCASE("no donor in kWaitMs: refused") {
+        std::vector<Wearer> w = {{.number = 3, .actor = target.actor, .donor = 0, .cell = Guest::kCell,
+                                  .donor_name = "CoopPuppet_Adult_C002", .look_key = 5}};
+        d.Frame(game, w, 0, fail, nullptr);
+        d.Frame(game, w, Dresser::kWaitMs - 1, fail, nullptr);
+        CHECK(refused.empty());
+        d.Frame(game, w, Dresser::kWaitMs, fail, nullptr);
+        CHECK(refused == std::vector<std::uint8_t>{3});
+        SUBCASE("a new real Player (made again): starts anew") {
+            w[0].actor = donor.actor + 0x10;   // (another actor)
+            d.Frame(game, w, Dresser::kWaitMs + 100, fail, nullptr);
+            CHECK(refused.size() == 1);
+        }
+    }
+    SUBCASE("the donor's shield comes a second later: no refusal") {
+        const auto shield_d = g.Model({{3}}, 0xD2000000), shield_t = g.Model({{3}}, 0xE2000000);
+        g.Wear(target.actor, 3, shield_t.actor, 12);
+        std::vector<Wearer> w = {{.number = 1, .actor = target.actor, .donor = donor.actor, .cell = Guest::kCell,
+                                  .donor_name = "CoopPuppet_Child", .look_key = 5}};
+        d.Frame(game, w, 0, fail, nullptr);
+        d.Frame(game, w, 1000, fail, nullptr);
+        g.Wear(donor.actor, 3, shield_d.actor, 11);
+        d.Frame(game, w, 1100, fail, nullptr);
+        d.Frame(game, w, 1000 + Dresser::kMismatchMs + 100, fail, nullptr);
+        CHECK(refused.empty());
+        CHECK(g.Bound(shield_t.objects[0][0], 2) == 0xD2000002);
+    }
+    SUBCASE("no wearers: nothing read or called") {
+        CHECK(d.Frame(game, {}, 0, fail, nullptr) == 0);
+        CHECK(g.set_calls + g.count_calls == 0);
     }
 }
