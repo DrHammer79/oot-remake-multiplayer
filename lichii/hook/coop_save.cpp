@@ -931,6 +931,22 @@ void PollSlotOpens() {
     LogPlayed(before);
 }
 
+std::optional<bool> LoadedSlotSamePlay() {
+    PollSlotOpens();   // the load's own read (its window marks), before PlaythroughLocked takes the slot
+    std::lock_guard lock(g_mutex);
+    if (!g_playthroughs || g_playthroughs->Current().empty()) return std::nullopt;
+    if (!g_played.slot() || g_played.source() != save::PlayedSlot::Source::load_read) return std::nullopt;
+    const auto& slots = g_playthroughs->Slots();
+    const auto it = slots.find(g_played.slot()->filename().string());
+    // A slot with no id: not known (review-a105-2). Ids are recorded only while hosting, so an older save of the
+    // same play written in solo play has none; the group check (FlagWatcher::decide_keep) decides then.
+    if (it == slots.end() || it->second.empty()) return std::nullopt;
+    const bool same = it->second == g_playthroughs->Current();
+    LOG_INFO(Core, "coop: save: the save loaded ({}) is {} playthrough (row 360)", g_played.slot()->filename().string(),
+             same ? "of our" : "another");
+    return same;
+}
+
 void RequestResync() {
     std::lock_guard lock(g_mutex);
     g_resync = true;
@@ -1248,7 +1264,7 @@ void PlaythroughLocked(bool new_game) {
 }
 }  // namespace
 
-void OnFrame(coop::net::Client& client, bool host_reset) {
+void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
     std::lock_guard lock(g_mutex);
     SwitchFrame(client);
     const bool connected = client.state() == coop::net::State::connected && client.host_number() != 0;
@@ -1296,13 +1312,18 @@ void OnFrame(coop::net::Client& client, bool host_reset) {
         }
         return;
     }
-    if (host_reset) {
+    if (host_reset || host_kept) {
         const auto before = g_played.slot();
         g_played.on_load_seen();
         LogPlayed(before);
         const bool known = g_played.slot().has_value();
-        g_planner.on_host_load(fs::file_time_type::clock::now(), known);
-        if (known) {
+        // Row 360: after a kept load the file on disk is older than our game (the group's progress went back in):
+        // every guest gets the game's next save instead (a door or a save point), as for a slot not known.
+        g_planner.on_host_load(fs::file_time_type::clock::now(), known && !host_kept);
+        if (host_kept) {
+            LOG_INFO(Core, "coop: save: we loaded a save behind the group: every guest gets our game's next save "
+                           "(the group's progress in it), not that file (row 360)");
+        } else if (known) {
             LOG_INFO(Core, "coop: save: we loaded {}: every guest gets it now", g_played.slot()->filename().string());
         } else {
             LOG_INFO(Core, "coop: save: we loaded a save (which slot is not known here): a guest that asks gets our "

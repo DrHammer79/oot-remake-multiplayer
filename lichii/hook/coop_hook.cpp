@@ -1273,7 +1273,10 @@ public:
                 session_->note_save_load_start();
             }
             if (loads.loads != 0) {
-                session_->note_save_loaded(loads.retry);
+                // Row 360: the host's own load of a save of its playthrough keeps the group's progress.
+                // (A guest's answer is not used: FlagWatcher::decide_keep is the host's.)
+                session_->note_save_loaded(loads.retry,
+                                           loads.retry ? std::nullopt : CoopSave::LoadedSlotSamePlay());
             }
             LOG_INFO(Core, "coop: save: the game {}",
                      loads.loads == 0 ? "starts loading a save (its own load node)"
@@ -1346,6 +1349,10 @@ public:
             LOG_INFO(Core, "coop: flags: save load seen ({} flags back, {} frames without a scene; {})",
                      report.save_load_flags, report.save_load_frames,
                      report.save_load_native ? "the game's own load nodes" : "the old signs");
+            if (report.save_load_kept) {
+                LOG_INFO(Core, "coop: flags: we loaded a save behind the group mid-session: the group's progress "
+                               "goes back into our game, nothing of it is reset (row 360)");
+            }
             CoopTime::SaveLoaded(report.server_now_us);  // issue 159
             // Row 63: a loaded race save gets our race back, then keeps it. Another save (the player's own, still
             // in the game at the title) is never read into the race.
@@ -1587,7 +1594,9 @@ public:
             boss_beaten_.HostReset(CoopQuests::On());  // row 138 (4): a boss alive in that save, its own Bools back
             lent_keys_.forget();              // the host's save has its own key counts
         }
-        if (report.hosting && (report.host_reset || report.save_load) && !report.save_load_retry) {
+        // Row 360: a kept load (a save behind the group mid-session) keeps the group's state as Try Again does.
+        const bool group_kept = report.save_load_retry || report.save_load_kept;
+        if (report.hosting && (report.host_reset || report.save_load) && !group_kept) {
             // Row 159: our own save load (not Game Over's Try Again): which bosses it holds alive goes to the
             // guests once our game reads the quests again (BOSS_ALIVE, after the FLAG_RESET). Also with no flag
             // changed: a boss whose quest is each game's own changes no shared flag.
@@ -1597,7 +1606,7 @@ public:
             // in between Apply gave our game the group's beaten set, so the host's save took a boss the group beat
             // after it (Gohma's Bools written into the host, then its quest put the boss back: the warp and Gohma).
             // Not Game Over's Try Again: the group's values come back then, the record with them.
-            if (CoopBossBeaten::OwnLoadClears(report.hosting, report.save_load, report.save_load_retry)) {
+            if (CoopBossBeaten::OwnLoadClears(report.hosting, report.save_load, group_kept)) {
                 CoopBossBeaten::TheRecord().Clear();
                 LOG_INFO(Core, "coop: boss: our own save load (host): bosses the group beat this session are not "
                                "given to it (the save decides)");
@@ -1607,7 +1616,7 @@ public:
         // once, the host sends its newest save a part a frame, and again to
         // everyone after its own save load.
         session_->with_client([&](coop::net::Client& c) {
-            CoopSave::OnFrame(c, report.host_reset);
+            CoopSave::OnFrame(c, report.host_reset, report.hosting && report.save_load_kept);
             return 0;
         });
         if (auto line = CoopSave::TakeNotice(); !line.empty()) {
