@@ -2102,6 +2102,16 @@ std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
         Say("P" + std::to_string(slot.number) + " real Player: no character controller found: parked by re-pose only");
         return std::nullopt;
     }
+    // Only a vtable in main's data and a function in main's text is called (never a pointer of a freed or other
+    // object: a wrong chain is left alone, the re-pose keeps it parked).
+    const std::uint64_t b = input_.main_base;
+    if (vtable < b + addr::kMainDataStart || vtable >= b + addr::kMainEnd || function < b ||
+        function >= b + addr::kMainTextEnd || (function & 3) != 0) {
+        slot.native_no_cct = true;
+        Say("P" + std::to_string(slot.number) + " real Player: its character controller's vtable " + Hex(vtable) +
+            " / gravity call " + Hex(function) + " is not main's data / text: not called, parked by re-pose only");
+        return std::nullopt;
+    }
     Call c;
     c.function = function;
     c.x[0] = p;
