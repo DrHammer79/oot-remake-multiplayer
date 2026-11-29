@@ -252,6 +252,18 @@ std::vector<EffectOut> TakeCaughtEffects() {
     return std::exchange(CaughtEffects(), {});
 }
 
+bool NoteOurCastField(std::string name, bool end) {
+    if (!coop::protocol::valid_link_sound_name(name)) {
+        return false;
+    }
+    std::lock_guard lock(CaughtMutex());
+    if (CaughtEffects().size() >= kCaughtMax) {
+        return false;
+    }
+    CaughtEffects().push_back(EffectOut{std::move(name), end, 0});
+    return true;
+}
+
 void TrackOurEffects(std::string_view playing, std::uint64_t now_ms, std::uint8_t piece) {
     if (piece > kPieces) {
         return;

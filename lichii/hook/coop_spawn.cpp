@@ -9,6 +9,7 @@
 #include "coop_caller_orders.h"
 
 #include "coop_every.h"
+#include "coop_link_sound.h"  // row 343: NoteOurCastField
 #include "coop_objects_sync.h"  // QuatOf
 #include "coop_shot_reflect.h"
 
@@ -188,6 +189,11 @@ void Sync::Reset() {
     local_.clear();
     impacts_.clear();  // issue 166: the old scene's sparks
     carriers_.clear();
+    for (auto& [address, key] : our_fields_) {  // row 343: our casts went with the scene
+        CoopLinkSound::NoteOurCastField(key, true);
+    }
+    our_fields_.clear();
+    fields_.clear();
     takes_.Clear();
     releasing_.clear();
     blow_own_.clear();
@@ -836,6 +842,63 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         c.place = false;
         copies.push_back(std::move(c));
     }
+    // Row 343: the other players' casts, made where they are (no place written), the key played once on each.
+    ShowFieldCasts(now_us);
+    for (const Field& f : fields_) {
+        Copy c;
+        c.key = f.key;
+        c.actor = f.actor;
+        c.position = f.position;
+        c.place = false;
+        c.effect = f.cast;
+        copies.push_back(std::move(c));
+    }
+}
+
+void Sync::CastFields(const std::vector<Seen>& fields) {
+    std::map<std::uint64_t, std::string> now;
+    for (const Seen& s : fields) {
+        const std::string_view key = CastFieldKey(s.name);
+        if (key.empty()) {
+            continue;
+        }
+        if (our_fields_.count(s.address) == 0) {
+            // New: our Link's cast only when it is made at our Link (its AI keeps it on its maker); one made by
+            // anything else in our game is not ours to show at our puppet.
+            if (!link_ || !Finite(s.position) || Distance(*link_, s.position) > kFieldAtLinkM) {
+                continue;
+            }
+            CoopLinkSound::NoteOurCastField(std::string(key), false);
+        }
+        now.emplace(s.address, std::string(key));
+    }
+    for (const auto& [address, key] : our_fields_) {
+        if (now.count(address) == 0) {
+            CoopLinkSound::NoteOurCastField(key, true);
+        }
+    }
+    our_fields_ = std::move(now);
+}
+
+void Sync::ShowFieldCasts(std::uint64_t now_us) {
+    for (FieldCast& cast : TakeFieldCasts()) {
+        const std::string_view actor = CastFieldStandIn(cast.key);
+        if (actor.empty() || cast.player == 0) {
+            continue;
+        }
+        // One shown per player and key: a new start (a cast again) or the end takes the old one away.
+        std::erase_if(fields_, [&cast](const Field& f) { return f.player == cast.player && f.cast == cast.key; });
+        if (cast.end || !Finite(cast.at)) {
+            continue;
+        }
+        fields_.push_back({next_key_++, cast.player, std::move(cast.key), std::string(actor), cast.at,
+                           now_us + kFieldLifeUs});
+        ++fields_made_;
+        if (fields_.size() > kMaxFields) {
+            fields_.erase(fields_.begin());  // the oldest goes (the director deletes it)
+        }
+    }
+    std::erase_if(fields_, [now_us](const Field& f) { return now_us >= f.until_us; });
 }
 
 std::optional<float> Sync::FuseOf(const Own& m, std::uint64_t now_us) const {
@@ -1405,6 +1468,39 @@ std::string_view HeldStandIn(std::string_view actor) {
     return actor == "Item_Bomb" ? std::string_view("CoopShot_Bomb") : std::string_view{};
 }
 
+std::string_view CastFieldKey(std::string_view actor) {
+    return actor == "ExpandFireField" ? std::string_view("DinFire") : std::string_view{};
+}
+
+std::string_view CastFieldStandIn(std::string_view key) {
+    return key == "DinFire" ? std::string_view("CoopFx_DinFire") : std::string_view{};
+}
+
+namespace {
+std::mutex& FieldCastMutex() {
+    static std::mutex m;
+    return m;
+}
+std::vector<FieldCast>& FieldCastInbox() {  // under FieldCastMutex
+    static std::vector<FieldCast> v;
+    return v;
+}
+} // namespace
+
+void PushFieldCast(FieldCast cast) {
+    std::lock_guard lock(FieldCastMutex());
+    auto& inbox = FieldCastInbox();
+    if (inbox.size() >= 4 * kMaxFields) {
+        inbox.erase(inbox.begin());  // (not taken for a while: the oldest go)
+    }
+    inbox.push_back(std::move(cast));
+}
+
+std::vector<FieldCast> TakeFieldCasts() {
+    std::lock_guard lock(FieldCastMutex());
+    return std::exchange(FieldCastInbox(), {});
+}
+
 std::set<std::string> StandInsIn(std::string_view manifest) {
     std::set<std::string> out;
     for (const std::string_view shared :
@@ -1421,6 +1517,13 @@ std::set<std::string> StandInsIn(std::string_view manifest) {
     }
     for (const std::string_view shared : {"Shootable_DekuSeed", "NormalArrow"}) {  // issue 166
         const std::string name(EffectStandIn(shared));
+        if (manifest.find("\"" + name + "\"") != std::string_view::npos) {
+            out.insert(name);
+        }
+    }
+    // Row 343: the cast field stand-ins (its "shots").
+    for (const std::string_view key : {"DinFire"}) {
+        const std::string name(CastFieldStandIn(key));
         if (manifest.find("\"" + name + "\"") != std::string_view::npos) {
             out.insert(name);
         }
@@ -2007,8 +2110,9 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         if (!Due(copy, now_ms)) {
             continue;
         }
-        if (CoopProjectiles::IsImpact(copy.actor)) {
-            // Issue 166: ours only; a pack without them never gets the create.
+        if (CoopProjectiles::IsImpact(copy.actor) || copy.actor == CastFieldStandIn("DinFire")) {
+            // Issue 166: ours only; a pack without them never gets the create (row 343: nor the cast fields',
+            // never the game's own ExpandFireField, which would burn and hit here).
             std::lock_guard lock(mutex_);
             // Not after kStandInTries drops in a row either (issue 198: the game
             // dropped every create of the impact actors so far).
@@ -2192,7 +2296,8 @@ public:
         }
         auto& memory = system.ApplicationMemory();
         std::vector<Seen> seen;
-        if (!Walk(memory, seen)) {
+        std::vector<Seen> fields;  // row 343
+        if (!Walk(memory, seen, fields)) {
             return;  // the list changed under us
         }
         const u8 self =
@@ -2220,6 +2325,7 @@ public:
         // Enemy shots: who owns the enemies (coop_objects' last walk).
         sync_.SetShooters(CoopEnemyShots::Shooters(now_us));
         sync_.SetHide(CoopEnemyShots::HideOn());
+        sync_.CastFields(fields);  // row 343: our Link's casts, before Tick (a scene change ends them there)
         sync_.Tick(*scene, self, now_us, seen, TheDirector().Live(), send, copies);
         // Row 177 (coop_shot_reflect.h): shots sent back. Ours in another game: the game's own call here (the
         // caller below); another player's sent back by our Link here: told to its owner.
@@ -2543,7 +2649,7 @@ private:
     }
 
     // The shared made actors on the list. False when the list changed under us.
-    bool Walk(Core::Memory::Memory& memory, std::vector<Seen>& out) {
+    bool Walk(Core::Memory::Memory& memory, std::vector<Seen>& out, std::vector<Seen>& fields) {
         const auto manager = Get<u64>(memory, main_ + CoopPuppet::addr::kActorManagerPtr);
         const auto lists =
             manager && *manager != 0 ? Get<u64>(memory, *manager + kManagerLists) : std::nullopt;
@@ -2566,7 +2672,16 @@ private:
                 auto it = names_.find(a);
                 std::string name = it != names_.end() ? it->second : Name(memory, a);
                 const bool flower = IsBombFlower(name);
-                if (IsShared(name) || flower) {
+                if (!CastFieldKey(name).empty()) {  // row 343: our Link's cast (Sync::CastFields)
+                    Seen f;
+                    f.address = a;
+                    f.name = name;
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        f.position[i] =
+                            Get<float>(memory, a + CoopPuppet::addr::kActorPosition + 4 * i).value_or(0.0f);
+                    }
+                    fields.push_back(std::move(f));
+                } else if (IsShared(name) || flower) {
                     Seen s;
                     s.address = a;
                     s.name = flower ? std::string("Item_Bomb") : name;  // row 332: shared as a bomb

@@ -258,6 +258,15 @@ IMPACTS = (
     ("CoopHit_ArrowSound", None, "ReactionHit", "Hit_Bow_Arrow"),
 )
 # Where the AI template comes from, and the row the impacts' rows start from (AI, ELink and SLink).
+# Row 343: another player's Din's Fire dome. The cast makes its own actor, `ExpandFireField` (romfs pack: AI that
+# grows its attack sphere and follows its maker, physics, `SensorHitRef`, `ChemicalRef` fire, `ShootableRef`); the
+# dome is that actor's ELink user `ExpandFireField`'s key `DinFire` (ELink2 table, docs/puppet.md "Link effects").
+# The game's own one made here would burn and hit this game's enemies a second time, so the copy is a stand-in with
+# the field's ELink param and its LOD only (no model: the field has none), the shared defaults, and the field's
+# ActorInfo row less its model and name fields (as the impacts'). No AI: the hook plays `DinFire` on it with the
+# game's own search and emit, once (CoopSpawn::CastFieldStandIn, Copy::effect). (stand-in name, source actor)
+FIELD_STAND_INS = (("CoopFx_DinFire", "ExpandFireField"),)
+FIELD_COMPONENTS = ("ELinkRef", "LODRef")
 IMPACT_SOURCE = "Shootable_ScrubBusinessSees"
 IMPACT_TEMPLATE = "AI/Shootable_ScrubBusinessSees_PostUpdateMatrix.root.ainb"
 ELINK_DIR = "Component/ELink/"
@@ -1490,6 +1499,21 @@ def build_stand_in(members, source, name, template=None):
         path = slink_path(name)
         files[path] = byml.dumps({"UserName": sound_user})
         doc["Components"]["SLinkRef"] = "?" + path
+    ap = byml.dumps(doc)
+    files[actor_param_path(name)] = ap
+    return sarc.write(files), ap, sorted(files)
+
+
+def build_field_stand_in(members, source, name):
+    """(pack bytes, actor param bytes, member list) of a cast field's stand-in (FIELD_STAND_INS): the field's
+    ELink param and LOD with the shared defaults; nothing that acts."""
+    components = flatten_actor_param(members, source)
+    if "ELinkRef" not in components:
+        raise BuildError(f"{source}'s ActorParam has no ELinkRef")
+    comps = {k: components[k] for k in FIELD_COMPONENTS if k in components}
+    comps.update(FIXED_COMPONENTS)
+    doc = {"Components": comps}
+    files = collect_members(members, doc)
     ap = byml.dumps(doc)
     files[actor_param_path(name)] = ap
     return sarc.write(files), ap, sorted(files)
@@ -2879,6 +2903,30 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                       "param_size": ap_size, "members": names,
                       "effect": STAND_IN_EFFECTS[name][1] if effect else None})
         log(f"{name}: {len(names)} files, {len(pack)} bytes -> {dst_rel}")
+
+    for name, source in FIELD_STAND_INS:  # row 343 (listed with the shots: the hook's StandInsIn reads them there)
+        src = os.path.join(romfs, "Pack", "Actor", f"{source}.pack.zs")
+        if not os.path.isfile(src) or source not in ai_rows:
+            log(f"{name}: no {source} in this romfs, left out")
+            continue
+        members = sarc.read(dicts.decompress(read(src)))
+        try:
+            pack, ap, names = build_field_stand_in(members, source, name)
+        except BuildError as e:
+            log(f"{name}: {e}; left out")
+            continue
+        user = byml.loads(members[ref_to_member(flatten_actor_param(members, source)["ELinkRef"])])["UserName"]
+        dst_rel = f"Pack/Actor/{name}.pack.zs"
+        write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, PACK_DICT))
+        new_ai.append(impact_row(ai_rows[source], name, user, None))
+        new_gai.append({"__RowId": name})
+        table.add_new(strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
+        chain_ap = sum(table.get(path) or 0 for path, _ in actor_param_chain(members, source))
+        ap_size = max(chain_ap, len(ap) + PACK_SIZE_MARGIN)
+        table.add_new(actor_param_path(name), ap_size)
+        shots.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
+                      "param_size": ap_size, "members": names, "effect": None, "elink": user})
+        log(f"{name}: {len(names)} files, {len(pack)} bytes -> {dst_rel} (ELink user {user})")
 
     impacts = []
     for name, elink_user, slink_user, key in IMPACTS if template is not None else ():
