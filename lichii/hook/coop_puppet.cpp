@@ -692,7 +692,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             if (!slot.native_parked) {
                                 Say("P" + std::to_string(slot.number) + " real Player parked (" + t->why + ")");
                                 slot.native_drift_said = false;
-                            } else if (!slot.native_drift_said) {
+                            } else {
+                                // review-c123-27 nit: moved although parked (the game may have set its own scale
+                                // again): gravity 0 is given again with this re-pose (NativeGravity; one call a drift).
+                                slot.native_gravity = Slot::kGravityUnknown;
+                            }
+                            if (slot.native_parked && !slot.native_drift_said) {
                                 // (gravity scale 0 should keep it still: a drift is logged once a park)
                                 Say("P" + std::to_string(slot.number) + " parked real Player moved off its spot to " +
                                     VecText(at) + ": put back");
