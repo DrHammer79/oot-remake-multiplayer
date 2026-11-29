@@ -442,7 +442,7 @@ TEST_CASE("twinrova-222: made ours, the record our own AI holds stays with it, t
     REQUIRE(t.Step(g, false, 0, kMain, 1000));
     REQUIRE_FALSE(t.Step(g, true, 8, kMain, 1000));  // record 8
     REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);  // our node holds 7
-    t.Publish(Part(Role::owner, 1));  // a stun by our Link: ours now
+    t.Publish(Part(Role::owner, 1), 1100);  // a stun by our Link: ours now
     auto call = t.Step(g, false, 0, kMain, 1100);
     REQUIRE(call);
     CHECK(call->function == kMain + addr::kSleep);
@@ -458,9 +458,17 @@ TEST_CASE("twinrova-222: made ours, the record our own AI holds stays with it, t
     t.OnDone(seen, 1, 1200);
     const auto mine = t.OwnerShots(kBoss, 1200);
     REQUIRE(mine);
-    REQUIRE(mine->recent.size() == 1);
-    CHECK(mine->recent[0].kind == Kind::shoot);
-    CHECK(mine->recent[0].asked == 7);
+    // twinrova-286: our first list holds the kept record's prepare (ours: 7, the old owner's place), then its shoot.
+    REQUIRE(mine->recent.size() == 2);
+    CHECK(mine->recent[0].kind == Kind::prepare);
+    CHECK(mine->recent[0].index == 7);
+    CHECK(mine->recent[0].asked == -1);
+    float x = 0;
+    std::memcpy(&x, mine->recent[0].tail.data(), sizeof x);
+    CHECK(x == 3.25f);
+    CHECK(mine->recent[1].kind == Kind::shoot);
+    CHECK(mine->recent[1].asked == 7);
+    CHECK(t.GetCounts().kept_sent == 1);
     // Shot: handed on again, nothing of ours is left to put back.
     t.Publish(Part(Role::copy, 3));
     CHECK_FALSE(t.Step(g, false, 0, kMain, 1300));
@@ -525,4 +533,193 @@ TEST_CASE("twinrova-222: a gap in the owner's list (still a copy) puts back even
     CHECK(call->function == kMain + addr::kSleep);  // the owner's next move re-enters our node (native sync)
     CHECK(static_cast<std::int32_t>(call->x[2]) == 7);
     CHECK(t.GetCounts().kept_given == 0);
+}
+
+// twinrova-286 (row 286 rest): attacks not seen on a copy with no hand-over, and a new owner's first shot of a kept
+// record. Each case fails on 0d0ce2a17.
+namespace {
+
+// A copy with the key's prepare block, started on an empty list at seq `seq`.
+void StartedCopy(Table& t, FakeGuest& g, std::uint32_t seq) {
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::copy));
+    OwnPrepare(t, g, kLightBall, 0, 100);
+    t.Receive(kBoss, List(seq, {}));
+}
+
+// Our caller's next call, run by the game with `result` (the malloc first, when asked).
+std::optional<CoopPuppet::Call> RunNext(Table& t, FakeGuest& g, std::uint64_t result, std::uint64_t now_ms) {
+    auto call = t.Step(g, false, 0, kMain, now_ms);
+    if (call && call->function == kMain + addr::kMalloc) {
+        call = t.Step(g, true, kBlock, kMain, now_ms);
+    }
+    if (call) {
+        t.Step(g, true, result, kMain, now_ms);
+    }
+    return call;
+}
+
+}  // namespace
+
+TEST_CASE("twinrova-286: a copy that comes while the owner holds a bullet awake makes it, then its shoot") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::copy));
+    OwnPrepare(t, g, kLightBall, 0, 100);
+    // The owner's first list here: its prepare of record 2 (seq 4, still open), before it an older shot.
+    t.Receive(kBoss, List(4, {ShootShot(3, kOther, 0), PrepareShot(4, kLightBall, 2)}));
+    auto call = RunNext(t, g, 7, 1000);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kPrepare);  // made: our record 7
+    CHECK(t.GetCounts().open_made == 1);
+    // Its shoot of record 2 now finds ours.
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    {
+        Seen own;
+        t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &own);  // this game's shoot block
+    }
+    t.Receive(kBoss, List(5, {ShootShot(3, kOther, 0), PrepareShot(4, kLightBall, 2), ShootShot(5, kLightBall, 2)}));
+    call = RunNext(t, g, 1, 1100);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kShoot);
+    CHECK(g.Get<std::int32_t>(kBlock + addr::kPrepareSize + addr::kShootIndex) == 7);
+    CHECK(t.GetCounts().made == 2);
+    CHECK(t.GetCounts().not_prepared == 0);
+}
+
+TEST_CASE("twinrova-286: a new owner's first shot of a kept record is made on the copies") {
+    // The new owner: our AI held record 7 (the old owner's 2) when the part was made ours; it shoots it.
+    Table owner;
+    owner.SetOn(true);
+    FakeGuest og;
+    CopyWithPrepared(owner, og);
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(owner, og, kLightBall, 0, 1010).x0) == 7);
+    owner.Publish(Part(Role::owner, 1), 1100);
+    og.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    og.Put<std::int32_t>(kParams + addr::kShootIndex, 7);
+    Seen seen;
+    owner.OnCall(ReaderOf(og), Kind::shoot, kShooter, kParams, 0, false, &seen);
+    owner.OnDone(seen, 1, 1200);
+    const auto list = owner.OwnerShots(kBoss, 1200);
+    REQUIRE(list);
+    // A third game (or the old owner): a copy of player 1 from now on, its first list from player 1.
+    Table copy;
+    copy.SetOn(true);
+    FakeGuest cg;
+    StartedCopy(copy, cg, 0);
+    {
+        Seen own;
+        cg.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+        copy.OnCall(ReaderOf(cg), Kind::shoot, kShooter, kParams, 0, false, &own);  // its shoot block
+    }
+    copy.Publish(Part(Role::copy, 1));  // the owner is player 1 now
+    copy.Receive(kBoss, *list);
+    auto call = RunNext(copy, cg, 5, 1300);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kPrepare);
+    CHECK(cg.Get<float>(kBlock + addr::kPrepareTail) == 3.25f);  // the old owner's place
+    call = RunNext(copy, cg, 1, 1300);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kShoot);
+    CHECK(cg.Get<std::int32_t>(kBlock + addr::kPrepareSize + addr::kShootIndex) == 5);  // our record for its 7
+    CHECK(copy.GetCounts().made == 2);
+    CHECK(copy.GetCounts().not_prepared == 0);
+}
+
+TEST_CASE("twinrova-286: a copy's own prepare carries the owner's, with no prepare block here") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    g.Boss(kBoss, kShooter);
+    t.Publish(Part(Role::copy));
+    t.Receive(kBoss, List(1, {}));
+    t.Receive(kBoss, List(2, {PrepareShot(2, kLightBall, 4)}));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1000));  // no block: our caller cannot make it
+    // This game's AI reaches its Prepare node: its own params carry the owner's asked record and place.
+    g.Prepare(kParams, kLightBall, 3, 8.5f);
+    Seen seen;
+    const Answer a = t.OnCall(ReaderOf(g), Kind::prepare, kShooter, kParams, 0, false, &seen, WriterOf(g));
+    CHECK_FALSE(a.skip);  // the game's own prepare runs
+    CHECK(seen.carry);
+    CHECK(g.Get<std::int32_t>(kParams + addr::kPrepareIndex) == -1);  // what the owner's caller asked
+    CHECK(g.Get<float>(kParams + addr::kPrepareTail) == 3.25f);       // the owner's place
+    t.OnDone(seen, 9, 1010);                                           // the node holds record 9
+    CHECK(t.GetCounts().prepare_carried == 1);
+    CHECK(t.GetCounts().made == 1);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1000 + Table::kWaitMs + 1));  // nothing left: no "no template"
+    CHECK(t.GetCounts().no_template == 0);
+    // The owner's shoot of its 4 is ours, 9, carried by the node's own shoot.
+    t.Receive(kBoss, List(3, {PrepareShot(2, kLightBall, 4), ShootShot(3, kLightBall, 4)}));
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 9);
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    CHECK(seen.carry);
+    CHECK(g.Get<std::int32_t>(kParams + addr::kShootIndex) == 9);
+    t.OnDone(seen, 1, 1100);
+    CHECK(t.GetCounts().own_carried == 1);
+    CHECK(t.GetCounts().made == 2);
+    // Not given twice: the node holds it already.
+    CHECK(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1200).x0) == -1);
+}
+
+TEST_CASE("twinrova-286: a shoot with no block waits off the queue for our own AI, the next prepare goes on") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);  // our 7 for the owner's 2; no shoot block here
+    t.Receive(kBoss,
+              List(7, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2), PrepareShot(7, kLightBall, 3)}));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));  // waits for a block
+    // After kWaitMs it is parked (we hold its record), and the owner's next prepare is made.
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100 + Table::kWaitMs));
+    CHECK(t.GetCounts().parked == 1);
+    auto call = RunNext(t, g, 8, 1100 + Table::kWaitMs);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kPrepare);
+    CHECK(t.GetCounts().no_template == 0);
+    // Our own AI, given 7, reaches its Shoot node: it carries the parked shoot.
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 2700).x0) == 7);
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 7);
+    Seen seen;
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    REQUIRE(seen.carry);
+    CHECK(seen.owner.seq == 6);
+    t.OnDone(seen, 1, 2800);
+    CHECK(t.GetCounts().own_carried == 1);
+    CHECK(t.GetCounts().made == 3);
+}
+
+TEST_CASE("twinrova-286: a parked shoot not carried in kKeepMs counts as no template") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    t.Receive(kBoss, List(6, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, 2)}));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100 + Table::kWaitMs));  // parked
+    CHECK(t.GetCounts().parked == 1);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100 + Table::kWaitMs + Table::kKeepMs));
+    CHECK(t.GetCounts().no_template == 0);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100 + Table::kWaitMs + Table::kKeepMs + 1));
+    CHECK(t.GetCounts().no_template == 1);
+}
+
+TEST_CASE("twinrova-286: a shoot that asks the first record ends the record we hold for it") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);  // our 7 for the owner's 2
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    {
+        Seen own;
+        t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &own);  // the shoot block
+    }
+    t.Receive(kBoss, List(6, {PrepareShot(5, kLightBall, 2), ShootShot(6, kLightBall, -1)}));
+    REQUIRE(RunNext(t, g, 1, 1100));
+    CHECK(t.GetCounts().made == 2);
+    // 7 is shot: our own AI's next prepare is not given it.
+    CHECK(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1200).x0) == -1);
 }

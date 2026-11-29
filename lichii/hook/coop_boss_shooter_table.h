@@ -27,6 +27,17 @@
 //   after a hand-over), and is then counted as our own. Ours handed to another player: what our own AI
 //   prepared and did not shoot or sleep is put back (the new owner decides now; kept awake, they used up the
 //   part's records, so the owner's prepares found none free later).
+// - Twinrova-286 (attacks not seen on a copy, with or without a hand-over):
+//   - A copy that starts again (its first list, a new owner, a gap) makes the owner's open prepares (Plan): the
+//     owner's next shoot is of a record held awake since before, and without our prepare of it that shoot found no
+//     record here (not prepared) and was never shown. A new owner's list from its first shot on is made whole.
+//   - Made ours with a record our own AI holds: the old owner's prepare of it goes into our first list (our record,
+//     the old owner's place), so the copies make it and our own AI's shoot of it is shown there too.
+//   - A copy's own prepare carries the owner's queued prepare of that key (the owner's asked record and place
+//     written into the node's own params, the game's prepare runs, the node holds the answer): no block needed, and
+//     the queue is not held up kWaitMs behind it.
+//   - An owner's shoot with no shoot block here, of a record we hold: after kWaitMs it waits off the queue (parked,
+//     kKeepMs more) for our own AI's Shoot node to carry it, so later shots of the part are not held up behind it.
 // Solo, or a maker that is no synced boss part: nothing is read, kept or skipped.
 #pragma once
 
@@ -88,6 +99,10 @@ struct Counts {
     std::uint64_t own_shot = 0;       // a copy's own shoot answered true: we shot that record for the owner
     std::uint64_t kept_given = 0;     // made ours: a record our own AI holds kept for it, not put back
     std::uint64_t own_put_back = 0;   // handed on: our own AI's prepared, never shot records put back
+    std::uint64_t open_made = 0;      // started again: the owner's open prepares queued (twinrova-286)
+    std::uint64_t kept_sent = 0;      // made ours: a kept record's prepare put in our first list
+    std::uint64_t prepare_carried = 0;  // a copy's own prepare that carried the owner's (taken by the game)
+    std::uint64_t parked = 0;         // an owner's shoot with no block here waiting for our own AI's shoot
 };
 
 // A game's own call as phase 0 saw it, for phase 1 (same thread).
@@ -114,7 +129,8 @@ public:
     void SetOn(bool on);
     bool On() const;
 
-    void Publish(std::span<const Member> members);
+    // now_ms: when (a kept record's prepare put in our first list is timed by it).
+    void Publish(std::span<const Member> members, std::uint64_t now_ms = 0);
 
     // The wrap, phase 0, of prepare (x1 the params), shoot (x1 the params) and sleep (x1 the key, x2 the index):
     // x0 is the shooter. `module_call`: the thread runs one of the module's game calls. skip: the game's function
@@ -150,6 +166,10 @@ private:
         std::uint64_t shooter = 0;  // the shooter it was built for
     };
     using RecordKey = std::pair<std::uint32_t, std::int32_t>;  // key, the owner's index
+    struct Held {
+        std::int32_t local = -1;  // our record
+        Shot prepare{};           // the owner's prepare of it (its place: sent again if the part is made ours)
+    };
     struct Entry {
         Member member;
         Shots mine;                           // ours
@@ -157,16 +177,19 @@ private:
         bool started = false;                 // a copy: the owner's list has come
         std::uint32_t planned = 0;            // a copy: the newest owner seq queued
         std::deque<Todo> queue;
+        std::deque<Todo> parked;              // a copy: owner's shoots waiting for our own AI's shoot to carry them
         IndexMap records;                     // a copy: the owner's records -> ours
-        std::map<RecordKey, std::int32_t> held;  // prepared for the owner and not shot yet -> our record
+        std::map<RecordKey, Held> held;       // prepared for the owner and not shot yet -> our record
         std::set<std::int32_t> given;         // records of `held` already answered to our own AI's prepare
         std::set<RecordKey> own_open;         // ours: (key, record) our own AI prepared and has not shot or slept
         std::map<std::pair<std::uint32_t, std::int32_t>, std::uint64_t> shot_for_owner;  // (key, our record) -> ms
         std::map<std::pair<Kind, std::uint32_t>, Kept> templates;  // by kind and key, the newest
     };
     void Note(std::string text);   // (mutex_ held)
-    // `next`: the part's role from now on (a gap in the owner's list: still a copy).
-    void Restart(Entry& e, Role next);  // (mutex_ held)
+    // `next`: the part's role from now on (a gap in the owner's list: still a copy). Made ours: the kept records'
+    // prepares, for our first list (Publish adds them after the list is emptied).
+    std::vector<Shot> Restart(Entry& e, Role next);  // (mutex_ held)
+    void EraseHeld(Entry& e, RecordKey record);      // shot or slept (mutex_ held)
     void DropGame();               // (mutex_ held)
 
     mutable std::mutex mutex_;
