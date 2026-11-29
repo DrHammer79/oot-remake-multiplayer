@@ -3692,6 +3692,23 @@ TEST_CASE("pause tab: co-op's menu has the on-screen keys on the - menu's tabs t
     CHECK_FALSE(MenuKeysOn(true, none, 0, true, true));
 }
 
+TEST_CASE("pause tab: the list heading's ornament shows with the heading, not on the chat page nor over the note box (row 339b)") {
+    SessionView v;   // (this network: "This network" with Refresh, the heading has a value and is still a heading)
+    v.lan_list = {{"Mido's game", "1/4"}};
+    v.s.lan_listed = 1;
+    const std::vector<ListLine> lines = ListLines(v);
+    CHECK_FALSE(lines[0].value.empty());
+    CHECK(HeadingDecoShown(lines, false, false));
+    CHECK_FALSE(HeadingDecoShown(lines, true, false));    // (the Players view's chat page: the chat box's look)
+    CHECK_FALSE(HeadingDecoShown(lines, false, true));    // (an empty list: the game's message box alone)
+    std::vector<ListLine> none(kListRows);                // (no heading shown, or its words not set: none)
+    CHECK_FALSE(HeadingDecoShown(none, false, false));
+    CHECK_FALSE(HeadingDecoShown({}, false, false));
+    SessionView d;   // (the Session view's details, its "Session" heading)
+    d.s.in_one = true, d.s.hosting = true;
+    CHECK(HeadingDecoShown(DetailLines(View::kSession, d), false, false));
+}
+
 TEST_CASE("pause tab: an empty list's note is the one line the game's message box shows, a list with lines never (row 339b)") {
     SessionView v;   // (this network, nothing heard yet: "Looking for games..." under the heading)
     std::vector<ListLine> lines = ListLines(v);
