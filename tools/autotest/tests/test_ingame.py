@@ -1711,6 +1711,35 @@ class BootPlayUi(unittest.TestCase):
         self.assertIn("B: the menu came up on try 2", notes)
         self.assertFalse(any(n.startswith("A: ") and "event" in n for n in notes), notes)
 
+    def test_an_event_wait_in_a_set_up_grows_its_limit_and_the_test_deadline(self):
+        """smoke-pause-wait-0121 (B #192, related case: test_pause's set-up wait): the event rule inside Pair.setup.
+        B's event runs 600 frames, one wall second per 10-frame step (60 s: past SETUP_LIMIT_S 30). The set-up ends
+        normally, its note names the growth, the test's deadline grew too. Before: SetupFail 'set-up took 60.0 s'."""
+        from unittest import mock
+        env = {"BT_FAKE_PAUSE_EVENT": "B", "BT_FAKE_PAUSE_EVENT_FRAMES": "600"}
+        patch = mock.patch.dict(os.environ, env)      # (the fake reads these at the press, not at its start)
+        patch.start()
+        self.addCleanup(patch.stop)
+        clock = SetupLimit.Clock()
+        pair = self.lane(**env)
+        pair.until_in_play("both", max_frames=P.READY_FRAMES)
+        pair.press("B", ["PLUS"], frames=4)                       # (the fake's B: an event begins, + ignored)
+        self.assertTrue(pair.state("B").get("event"))
+        step = pair.step_both
+
+        def timed(n):
+            clock.t += n / 10.0
+            return step(n)
+        pair.step_both = timed
+        pair.deadline = P.Deadline(50, clock=clock)            # (50 s: the 60 s event must grow it too)
+        end0 = pair.deadline.end
+        with pair.setup():
+            pair.until_in_play("both before", max_frames=P.READY_FRAMES, event_frames=1800, cap=end0 + 240)
+        self.assertEqual(pair.event_growth.get("games"), ["B"])
+        self.assertTrue(any(n.startswith("set-up 6") and "grown for an event" in n for n in pair.notes), pair.notes)
+        self.assertGreater(pair.deadline.end, end0)
+        self.assertLessEqual(pair.deadline.end, end0 + 240 + 1e-6)
+
     def test_warp_without_the_ui_wait_leaves_the_case_and_until_in_play_waits(self):
         """pause-press-0121-3 (B #158: force the case, do not wait for luck): warp_one(ui_wait=False) returns with A in
         play and its play UI down (the fake's warp: down, up BT_FAKE_UI_LATE frames later); until_in_play then waits
