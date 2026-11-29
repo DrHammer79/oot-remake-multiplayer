@@ -15,7 +15,8 @@ Writes into the puppet mod's romfs:
           game browser's list (a header, then six games), and the settings' list; and Pa_Button_05
           a copy of Pa_Button_03 below Pa_Button_04: System's Longshot Settings button; Pa_CoopHelp_00 the
           game's caption text (PaActorCaption_00) below the rows: the - page's help (add_help); Pa_CoopDeco_00 the game's list separator
-          (PaSlideListSeparator_00) under the list's heading (add_deco). Stored hidden, so the System page never shows them; the module
+          (PaSlideListSeparator_00) under the list's heading (add_deco); P_CoopColumn_00 a copy of PlusMenu_00's P_SystemBg_00,
+          the System page's column panel, behind the buttons (add_column, optional). Stored hidden, so the System page never shows them; the module
           shows the list on ours (its copy of the controller picture is hidden) and the buttons on
           System's
   Mals/<language>.Product.110.sarc.zs
@@ -379,6 +380,67 @@ def add_title(d):
                                                 part_layout=TITLE_LAYOUT, size=TITLE_SIZE)], new_id=_new_id)
 
 
+COLUMN = "P_CoopColumn_00"       # row 339b: the buttons' column's panel on our - page
+COLUMN_SOURCE = "P_SystemBg_00"  # (PlusMenu_00's: the System page's own column panel behind its buttons, 1080 x 2200,
+                                 # texture SystemMenuBg_00; Common has no part layout with it, so the pane itself is
+                                 # copied: snail_uiedit's clone of the pane with its material and passes)
+
+
+def _global_xy(layout, name):
+    off = ui_pack.frame_offset(layout, name, TAB_ROOT)
+    x, y = _xy(layout, name)
+    return off[0] + x, off[1] + y
+
+
+def add_column(d, pages):
+    """PaSystemMenu_00.buil with COLUMN: a copy of the System page's own column panel (pages: PlusMenu_00.buil's
+    COLUMN_SOURCE) where it stands on the System page (its place on the + pages' strip less the System page's), the
+    RootPane's first child (drawn first: behind the buttons), stored hidden: the System page has its own behind it,
+    so only the module shows ours (on our - page). The pane's colours and alpha are indices into its layout's own
+    tables (root +0x1c8, +0x1e8): each is given the index of the same value in this layout's tables (none: refused)."""
+    from . import snail_layout, snail_uiedit
+    src = snail_uiedit.Editor(snail_layout.Layout(bytes(pages)))
+    dst = snail_uiedit.Editor(snail_layout.Layout(bytes(d)))
+    for name in (COLUMN_SOURCE, SYSTEM_PAGE):
+        if name not in src.names():
+            raise PauseMenuError("the pages' layout has no %s" % name)
+    if COLUMN in dst.names():
+        raise PauseMenuError("the layout has %s already" % COLUMN)
+    new = src.clone(COLUMN_SOURCE, COLUMN)
+    if new.material is None or new.typed is None or new.ext is not None:
+        raise PauseMenuError("%s is not a picture pane with a material" % COLUMN_SOURCE)
+    have, want = snail_uiedit.palette(dst.lay), snail_uiedit.palette(src.lay)
+    colours = []
+    for i in new.material.get("<6I", 0x18):
+        if i >= len(want) or want[i] not in have:
+            raise PauseMenuError("%s's colour %d is not in the layout's palette" % (COLUMN_SOURCE, i))
+        colours.append(have.index(want[i]))
+    new.material.set("<6I", 0x18, *colours)
+    alphas = [bytes(x.buf[:20]) for x in dst.lay.root.ptr[0x1E8].items]   # (5 floats; the last one padded to 8)
+    view = new.view
+    a = view.alpha_index
+    theirs = src.lay.root.ptr[0x1E8].items
+    if a >= len(theirs) or bytes(theirs[a].buf[:20]) not in alphas:
+        raise PauseMenuError("%s's alpha %d is not in the layout's table" % (COLUMN_SOURCE, a))
+    view.alpha_index = alphas.index(bytes(theirs[a].buf[:20]))
+    bx, by = _global_xy(pages, COLUMN_SOURCE)
+    px, py = _global_xy(pages, SYSTEM_PAGE)
+    view.pos = (bx - px, by - py)
+    view.visible = False
+    dst.insert(TAB_ROOT, [new], at=1)
+    return snail_layout.build(dst.lay)
+
+
+def with_column(d, pages, log=print):
+    """d with the buttons' column's panel (add_column) when it can be made, else d as it is (0.12.0's page, said once):
+    the panel is a look only, never a reason for the pack to fail."""
+    try:
+        return add_column(d, pages)
+    except (PauseMenuError, AssertionError, KeyError, IndexError, ValueError, struct.error) as e:
+        log("pause menu: the - page's buttons stand on the backdrop, no column panel (%s: %s)" % (type(e).__name__, e))
+        return d
+
+
 def _system_layout(d):
     """The System page's own layout with the browser's list, our System button, the - page's help, the list
     heading's ornament and the page's title."""
@@ -432,7 +494,8 @@ def make(reader, dicts, recompress, strings=ui_pack.STRINGS, minus_page=True):
     place, size = shown_page(pages[0])
     overlay = (lambda d: add_guide_key(add_minus_page(add_tab(d), place, size))) if minus_page \
         else (lambda d: add_guide_key(add_tab(d)))   # (row 339b: the footer's A key last, found by name)
-    for layout, edit in ((OVERLAY_LAYOUT, overlay), (PAGES_LAYOUT, add_page), (SYSTEM_LAYOUT, _system_layout)):
+    system = lambda d: with_column(_system_layout(d), pages[0])
+    for layout, edit in ((OVERLAY_LAYOUT, overlay), (PAGES_LAYOUT, add_page), (SYSTEM_LAYOUT, system)):
         olds = [data for name, data in entries if name == layout]
         if not olds:
             raise PauseMenuError("%s has no %s" % (COMMON_ARCHIVE, layout))
