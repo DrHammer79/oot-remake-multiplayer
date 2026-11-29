@@ -24,6 +24,8 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace CoopEnemyForms {
 
@@ -272,21 +274,48 @@ private:
 // (main+0x2737e50; its twin main+0x28ddf10) takes the node's actor [[[node+8]+8]+0x1f0] and, for its input IsVisible
 // (string main+0x3d7070b, the node's only input), ldset (true) / ldclr (false) 0x800000 on the word actor+0x4ac. The
 // old shown bit 0x10000 (proven on gear pieces, coop_char_colours.h) is cleared with it. Only the bits WE cleared are
-// set again on leave: a bit the game itself had off (an event hid him) stays as the game left it.
+// set again on leave: a bit the game itself had off (an event hid him) stays as the game left it. The word is changed
+// with an atomic set/clear (Guest::Fetch32), as the game's ldset/ldclr, so a game bit set in between is never lost.
 class BodyHide {
 public:
     static constexpr std::uint32_t kModelVisibleBit = 0x800000;  // ExecuteModelSetVisible's IsVisible
     static constexpr std::uint32_t kShownBit = 0x10000;          // CoopCharColours::kShownBit
     static constexpr std::uint32_t kBits = kModelVisibleBit | kShownBit;
-    // One frame of hiding: the word read now; the word to write (none: nothing to change).
-    std::optional<std::uint32_t> Hide(std::uint32_t flags);
-    // Leaving: the word read now; the word to write with only our bits set again (none: nothing of ours).
-    std::optional<std::uint32_t> Show(std::uint32_t flags);
+    // Each frame of hiding kBits are cleared; `before` is the word just before that clear (our bits: those it had on).
+    void Hidden(std::uint32_t before) { ours_ |= before & kBits; }
+    // Leaving: the bits to set again (only ours), and nothing of ours left.
+    std::uint32_t Back() { return std::exchange(ours_, 0u); }
     std::uint32_t Ours() const { return ours_; }
     void Reset() { ours_ = 0; }
 
 private:
     std::uint32_t ours_ = 0;
+};
+
+// Link's own actor takes no hit while in a form (only the form's loss reaches his hearts, ef::Hearts), by the game's
+// own no-hit state of a body. main+0x158d40(body, flag) sets a body's no-hit flag (body+0x70 bit 11, under the body's
+// lock +0x38). Each actor keeps a map of its bodies, [[actor+0x270]+0x240] (CoopBossNative::addr kComponentNoHit: u64
+// keys +0x20, u32 values +0x28, s32 slots +0x34), whose value is a set of requester bits: OneshotChangeForceNoHitMode
+// (main+0x295f0d0) uses bit 0, the Life component's own invincibility after a hit (main+0x8d72c0) bit 1 on the bodies
+// of the sensor list ([[[actor+0x270]+0x50]+0x20]: s32 n +0x38, list +0x40; each entry [+8] a group of s32 n at
+// +0x10, 0x18-byte items at +0x18, the body at item +8). Both call main+0x158d40(body, 1) when a value leaves 0 and
+// (body, 0) when it comes back to 0. We do the same with our own bit on every body of Link's sensor list, as the
+// game's invincibility does (a player still takes loading zones and doors then: his layers and contacts are kept).
+class NoHit {
+public:
+    static constexpr std::uint32_t kOurBit = 0x80000000u;  // (the game's requesters: bit 0, bit 1)
+    // Our bit was just set on the body's value; `before` is the value before. True: the value left 0, call
+    // main+0x158d40(body, 1) now, as the game does.
+    bool Marked(std::uint64_t body, std::uint32_t before);
+    bool Ours(std::uint64_t body) const;
+    // Our bit was just cleared; `before` is the value before. True: our bit was all that held it, call
+    // main+0x158d40(body, 0) now.
+    static bool Unmarked(std::uint32_t before) { return (before & kOurBit) != 0 && (before & ~kOurBit) == 0; }
+    std::size_t Count() const { return ours_.size(); }
+    void Reset() { ours_.clear(); }
+
+private:
+    std::vector<std::uint64_t> ours_;
 };
 
 // The present thread's rules, one Step a module frame: when the form is wanted (the copy director makes it at Link's

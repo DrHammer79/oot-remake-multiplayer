@@ -48,6 +48,12 @@ constexpr std::uint64_t kLifeValue = 0x1c10;  // the Life component's value entr
 constexpr std::uint64_t kActorPosition = CoopPuppet::addr::kActorPosition;  // 0x31c
 constexpr std::uint64_t kActorFlags = CoopCharColours::kActorFlags;        // 0x4ac (ef::BodyHide bits)
 static_assert(CoopEnemyForms::BodyHide::kShownBit == CoopCharColours::kShownBit);
+// Link's sensor bodies and the game's no-hit setter (ef::NoHit has the citations).
+constexpr std::uint64_t kNoHitSetter = 0x158d40;  // (body, flag)
+constexpr std::uint64_t kComponentPhysics = 0x50;  // [actor+0x270]+0x50 (coop_move_probe.h)
+constexpr std::uint64_t kPhysicsBodies = 0x20;     // -> the body lists
+constexpr std::uint64_t kSensorCount = 0x38, kSensorList = 0x40;
+constexpr std::int32_t kMaxBodyList = 64;  // (a sanity bound for the read)
 constexpr std::uint64_t kBlockSize = bn::addr::kRequestSize;
 constexpr std::uint64_t kFindEveryFrames = 30;  // our Link found again on the actor list this often (or when he went)
 
@@ -155,6 +161,7 @@ public:
                 Say("its kept brain verb (EnemyBase_EventAIAndHidden) set: waiting for its own AI to ask a move");
                 break;
             case Pending::setter:
+            case Pending::no_hit:
                 break;
             case Pending::move: {
                 const bool taken = result == bn::addr::kActionTaken;
@@ -175,6 +182,17 @@ public:
         }
         if (main == 0) {
             return std::nullopt;
+        }
+        if (!no_hit_calls_.empty() && link_ != 0) {
+            // Link's sensor bodies' no-hit flag on (in the form) or off (leaving), through the game's own setter.
+            const auto [body, flag] = no_hit_calls_.front();
+            no_hit_calls_.erase(no_hit_calls_.begin());
+            CoopPuppet::Call c;
+            c.function = main + kNoHitSetter;
+            c.x[0] = body;
+            c.x[1] = flag;
+            pending_ = Pending::no_hit;
+            return c;
         }
         const std::uint64_t key = s.key.load(std::memory_order_acquire);
         if (key == 0 || form_ == 0 || link_ == 0) {
@@ -224,7 +242,7 @@ public:
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, brain, setter, move };
+    enum class Pending : std::uint8_t { none, malloc, brain, setter, no_hit, move };
     struct Frame {
         bool malloc_tried = false;
         bool setter_done = false;
@@ -235,6 +253,7 @@ private:
         Shared& s = TheShared();
         if (main == 0) {
             ShowLink(guest);
+            DropBodies();
             link_ = 0;
             s.link_known.store(false, std::memory_order_release);
             return;
@@ -242,6 +261,7 @@ private:
         // Our Link (solo too: a walk of the actor list of our own, no session's object walk needed).
         if (link_ != 0 && !CoopFairy::ActorPresent(guest, link_)) {
             link_ = 0;
+            DropBodies();  // (his bodies went with him: never a call on them)
         }
         // (At most every kFindEveryFrames frames, also while none is found: the title, a load.)
         if (++frames_ % kFindEveryFrames == 1 || (link_ == 0 && s.key.load(std::memory_order_acquire) != 0)) {
@@ -253,6 +273,7 @@ private:
             if (found != link_) {
                 hidden_ = false;  // (another Link: nothing of ours on him)
                 body_.Reset();
+                DropBodies();
                 gear_.clear();
             }
             link_ = found;
@@ -387,18 +408,77 @@ private:
     // the shown bit; ef::BodyHide, only the bits we cleared are set again) and his gear pieces (coop_char_colours.h
     // HideGear: only the pieces we hid are shown again). Written each frame: the game may show him again itself.
     void HideLink(CoopPuppet::Guest& guest) {
-        std::uint32_t flags = 0;
-        if (link_ == 0 || !guest.Read(link_ + kActorFlags, &flags, sizeof flags)) {
+        std::uint32_t before = 0;
+        if (link_ == 0 || !guest.Fetch32(link_ + kActorFlags, 0, ef::BodyHide::kBits, &before)) {
             return;
         }
-        if (const auto off = body_.Hide(flags)) {
-            guest.Write(link_ + kActorFlags, &*off, sizeof *off);
+        body_.Hidden(before);
+        for (const NoHitSlot& slot : NoHitSlots(guest)) {
+            std::uint32_t before = 0;
+            if (guest.Fetch32(slot.value_at, ef::NoHit::kOurBit, 0, &before) && no_hit_.Marked(slot.body, before)) {
+                no_hit_calls_.emplace_back(slot.body, 1);
+            }
         }
         CoopCharColours::HideGear(GameOf(guest), link_, gear_);
         if (!std::exchange(hidden_, true)) {
             Say("our Link hidden under the form (model-visible bits " + Hex(body_.Ours()) + " off, " +
-                std::to_string(gear_.size()) + " gear pieces)");
+                std::to_string(gear_.size()) + " gear pieces, " + std::to_string(no_hit_.Count()) +
+                " sensor bodies no-hit)");
         }
+    }
+
+    void DropBodies() {
+        no_hit_.Reset();
+        no_hit_calls_.clear();
+    }
+
+    // Link's sensor bodies as the game's Life invincibility walks them, each with its no-hit map value's address
+    // (ef::NoHit). A part unread: that part is skipped (nothing done on it).
+    struct NoHitSlot {
+        std::uint64_t body = 0;
+        std::uint64_t value_at = 0;
+    };
+    std::vector<NoHitSlot> NoHitSlots(CoopPuppet::Guest& guest) {
+        std::vector<NoHitSlot> out;
+        std::uint64_t table = 0, physics = 0, lists = 0, list = 0, map = 0, keys = 0, values = 0;
+        std::int32_t n = 0, slots = 0;
+        if (link_ == 0 || !guest.Read(link_ + kActorComponents, &table, sizeof table) || table == 0 ||
+            !guest.Read(table + kComponentPhysics, &physics, sizeof physics) || physics == 0 ||
+            !guest.Read(physics + kPhysicsBodies, &lists, sizeof lists) || lists == 0 ||
+            !guest.Read(lists + kSensorCount, &n, sizeof n) || n <= 0 || n > kMaxBodyList ||
+            !guest.Read(lists + kSensorList, &list, sizeof list) || list == 0 ||
+            !guest.Read(table + bn::addr::kComponentNoHit, &map, sizeof map) || map == 0 ||
+            !guest.Read(map + bn::addr::kNoHitKeys, &keys, sizeof keys) || keys == 0 ||
+            !guest.Read(map + bn::addr::kNoHitValues, &values, sizeof values) || values == 0 ||
+            !guest.Read(map + bn::addr::kNoHitSlots, &slots, sizeof slots) || slots <= 0 ||
+            slots > bn::addr::kNoHitMaxSlots) {
+            return out;
+        }
+        std::vector<std::uint64_t> bodies;
+        for (std::int32_t i = 0; i < n; ++i) {
+            std::uint64_t entry = 0, group = 0, items = 0;
+            std::int32_t m = 0;
+            if (!guest.Read(list + 8 * static_cast<std::uint64_t>(i), &entry, sizeof entry) || entry == 0 ||
+                !guest.Read(entry + 8, &group, sizeof group) || group == 0 ||
+                !guest.Read(group + 0x10, &m, sizeof m) || m <= 0 || m > kMaxBodyList ||
+                !guest.Read(group + 0x18, &items, sizeof items) || items == 0) {
+                continue;
+            }
+            for (std::int32_t j = 0; j < m; ++j) {
+                std::uint64_t body = 0;
+                if (guest.Read(items + 0x18 * static_cast<std::uint64_t>(j) + 8, &body, sizeof body) && body != 0) {
+                    bodies.push_back(body);
+                }
+            }
+        }
+        for (std::int32_t i = 0; i < slots; ++i) {
+            std::uint64_t key = 0;
+            if (guest.Read(keys + 8 * static_cast<std::uint64_t>(i), &key, sizeof key) && key != 0 &&
+                std::find(bodies.begin(), bodies.end(), key) != bodies.end()) {
+                out.push_back({key, values + 4 * static_cast<std::uint64_t>(i)});
+            }
+        }
+        return out;
     }
 
     void ShowLink(CoopPuppet::Guest& guest) {
@@ -409,15 +489,26 @@ private:
         if (link_ == 0) {
             gear_.clear();
             body_.Reset();
+            DropBodies();
             return;
         }
-        std::uint32_t flags = 0;
-        if (guest.Read(link_ + kActorFlags, &flags, sizeof flags)) {
-            if (const auto on = body_.Show(flags)) {
-                guest.Write(link_ + kActorFlags, &*on, sizeof *on);
+        if (const std::uint32_t back = body_.Back(); back != 0) {
+            guest.Fetch32(link_ + kActorFlags, back, 0, nullptr);
+        }
+        const std::size_t ours = no_hit_.Count();
+        std::size_t cleared = 0;
+        for (const NoHitSlot& slot : NoHitSlots(guest)) {
+            std::uint32_t before = 0;
+            if (no_hit_.Ours(slot.body) && guest.Fetch32(slot.value_at, 0, ef::NoHit::kOurBit, &before)) {
+                ++cleared;
+                if (ef::NoHit::Unmarked(before)) {
+                    no_hit_calls_.emplace_back(slot.body, 0);
+                }
             }
         }
-        body_.Reset();
+        no_hit_.Reset();
+        Say("our Link takes hits again: our no-hit bit off " + std::to_string(cleared) + " of " + std::to_string(ours) +
+            " sensor bodies");
         const std::size_t shown = CoopCharColours::ShowOurGear(GameOf(guest), link_, gear_);
         Say("our Link shown again (" + std::to_string(shown) + " gear pieces)");
     }
@@ -491,6 +582,8 @@ private:
     bool child_ = false;
     bool hidden_ = false;
     ef::BodyHide body_;
+    ef::NoHit no_hit_;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> no_hit_calls_;  // (body, flag) calls still to make, one a Next
     std::vector<CoopCharColours::GearPiece> gear_;
     std::uint64_t key_ = 0;
     std::uint64_t form_ = 0;

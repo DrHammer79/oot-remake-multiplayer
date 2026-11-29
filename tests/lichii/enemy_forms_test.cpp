@@ -2,12 +2,14 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <ostream>
 #include <set>
 #include <string>
 
 #include "coop_enemy_forms.h"
+#include "coop_puppet.h"
 
 using namespace CoopEnemyForms;
 
@@ -521,33 +523,69 @@ TEST_CASE("enemy forms: a hit on the form takes Link's hearts, the form's life i
 
 TEST_CASE("enemy forms: Link's body hidden by the game's model-visible bit, only our bits set again") {
     BodyHide b;
-    const std::uint32_t shown = 0x1234 | BodyHide::kModelVisibleBit | BodyHide::kShownBit;
-    auto w = b.Hide(shown);
-    REQUIRE(w);
-    CHECK(*w == 0x1234u);  // both bits off, every other bit as it was
+    b.Hidden(0x1234 | BodyHide::kModelVisibleBit | BodyHide::kShownBit);  // both were on: both ours
     CHECK(b.Ours() == BodyHide::kBits);
-    CHECK_FALSE(b.Hide(0x1234));  // already hidden: no write
-    w = b.Hide(0x1234 | BodyHide::kModelVisibleBit);  // the game showed him again: hidden again
-    REQUIRE(w);
-    CHECK(*w == 0x1234u);
-    w = b.Show(0x5678);  // leaving: our bits back, the word as it is now
-    REQUIRE(w);
-    CHECK(*w == (0x5678u | BodyHide::kBits));
-    CHECK(b.Ours() == 0u);
-    CHECK_FALSE(b.Show(0x5678));  // nothing of ours left
+    b.Hidden(0x1234);  // already off (our clear): nothing new
+    CHECK(b.Ours() == BodyHide::kBits);
+    CHECK(b.Back() == BodyHide::kBits);  // leaving: both set again
+    CHECK(b.Back() == 0u);               // nothing of ours left
 
     // The game had the model hidden itself (an event): only the shown bit is ours, the model bit stays off.
     BodyHide e;
-    w = e.Hide(0x10 | BodyHide::kShownBit);
-    REQUIRE(w);
-    CHECK(*w == 0x10u);
-    CHECK(e.Ours() == BodyHide::kShownBit);
-    w = e.Show(0x10);
-    REQUIRE(w);
-    CHECK(*w == (0x10u | BodyHide::kShownBit));
+    e.Hidden(0x10 | BodyHide::kShownBit);
+    CHECK(e.Back() == BodyHide::kShownBit);
 
-    // Solo, no form: nothing hidden, nothing written.
+    // Solo, no form: never hidden, nothing set on leave.
     BodyHide n;
-    CHECK_FALSE(n.Show(shown));
-    CHECK_FALSE(n.Hide(0x1234));
+    CHECK(n.Back() == 0u);
+}
+
+namespace {
+// Guest::Fetch32's default (fakes): one step, old word out, a word with nothing to change not written.
+struct WordGuest final : CoopPuppet::Guest {
+    std::uint32_t word = 0;
+    int writes = 0;
+    bool Read(std::uint64_t, void* out, std::size_t n) override {
+        std::memcpy(out, &word, n);
+        return true;
+    }
+    bool Write(std::uint64_t, const void* in, std::size_t n) override {
+        std::memcpy(&word, in, n);
+        ++writes;
+        return true;
+    }
+};
+}  // namespace
+
+TEST_CASE("enemy forms: Guest::Fetch32 sets and clears in one step") {
+    WordGuest g;
+    g.word = 0x00810001;
+    std::uint32_t before = 0;
+    REQUIRE(g.Fetch32(0x4ac, 0, BodyHide::kBits, &before));
+    CHECK(before == 0x00810001u);
+    CHECK(g.word == 0x1u);
+    REQUIRE(g.Fetch32(0x4ac, 0, BodyHide::kBits, &before));
+    CHECK(g.writes == 1);  // nothing to change: not written
+    REQUIRE(g.Fetch32(0x4ac, BodyHide::kModelVisibleBit, 0, nullptr));
+    CHECK(g.word == (0x1u | BodyHide::kModelVisibleBit));
+}
+
+TEST_CASE("enemy forms: Link's sensor bodies no-hit by the game's own requester bits, ours only") {
+    NoHit n;
+    CHECK(n.Marked(0x100, 0));              // value was 0: the game's setter (body, 1) is called
+    CHECK_FALSE(n.Marked(0x200, 0x2));      // the Life's invincibility (bit 1) already holds it: no call
+    CHECK_FALSE(n.Marked(0x100, NoHit::kOurBit));  // next frame, already ours: no call, kept once
+    CHECK(n.Count() == 2);
+    CHECK(n.Ours(0x100));
+    CHECK_FALSE(n.Ours(0x300));
+    // Leaving: our bit was all that held 0x100: (body, 0); 0x200 still held by the game's bit 1: no call.
+    CHECK(NoHit::Unmarked(NoHit::kOurBit));
+    CHECK_FALSE(NoHit::Unmarked(NoHit::kOurBit | 0x2));
+    CHECK_FALSE(NoHit::Unmarked(0x1));  // not ours (the game cleared nothing of ours): no call
+    n.Reset();
+    CHECK(n.Count() == 0);
+    // Solo, no form: nothing marked, nothing to clear.
+    NoHit s;
+    CHECK(s.Count() == 0);
+    CHECK_FALSE(s.Ours(0x100));
 }
