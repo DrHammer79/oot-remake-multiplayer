@@ -156,8 +156,10 @@ component test (2), but that is unproven.
     the matter bodies (it stands on the ground) and the `Object` liftable sweep stay the player's;
   - its LifeParameters lose `LifeGameDataSyncParam` (GameData 833312128 / 4225768865: the save's hearts and max
     hearts): its life is its own;
-  - its PerceptionEmitter (player's: resident, SubLayerSensor `PerceptionPlayer`, AimTerror) never emits
-    (`IsResidentEmitter` false, `NoEmitUntilConditionsMet` true, no advanced emitters).
+  - perception as the pack puppet's (build.py `puppet_emitter` / `add_perception`, B #187: puppet parity): the
+    player's emitter (resident, SubLayerSensor `PerceptionPlayer`) without `AdvancedEmitters` (AimTerror), the
+    player's AffiliationRef. Enemies see, turn to and swing at it as at the puppet; the swings pass through (Tgt on
+    NoHit) and never reach the save. Stealth-guard scenes get the quiet puppet, never a real Player.
   The module makes a remote copy only as `CoopNative_<Age>` (`CoopNativePlayer::RemoteActorFor`); a pack without
   both copies turns the native player off (log line), so a plain `Player_<Age>` is never a remote copy. A local
   co-op player stays the game's own `Player_<Age>`. Tests: tools/puppet_pack/tests/test_native_copy.py,

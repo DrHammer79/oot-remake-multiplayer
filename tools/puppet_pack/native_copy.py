@@ -23,8 +23,12 @@ the `$parent` chain merged, so the same class, AI, AS, model, equipment and comp
   falls through the floor (G1, patch 0053, keeps the step switches and pots from taking it for the player).
 - **Life** (LifeRef -> LifeParameters): the player's `LifeGameDataSyncParam` (GameData hashes 833312128 / 4225768865:
   the save's current and max hearts) is dropped, so the copy's life is its own and never this game's save.
-- **Perception** (PerceptionEmitterRef): a copy of the player's emitter that never emits (`NoEmitUntilConditionsMet`,
-  not resident, no advanced emitters): enemies and guards do not take the copy for this game's Link.
+- **Perception** (PerceptionEmitterRef), as the pack puppet's (build.py puppet_emitter / add_perception, on since
+  the perception-on-a lane proof): the player's own emitter (resident, SubLayerSensor `PerceptionPlayer`) without
+  EMITTER_DROP (`AdvancedEmitters`: AimTerror), with the player's own AffiliationRef (kept: the merged ActorParam
+  has it). Enemies see, turn to and swing at the copy as they do at the puppet; their swings pass through (its
+  `Tgt` sensor is on NoHit) and its life is not the save's. Stealth-guard scenes never get a real Player at all
+  (Planner::ActorFor: a quiet scene gives the quiet puppet).
 
 Read from the pack, never guessed: build() calls this with the members of the romfs's own `Player_<Age>.pack.zs`.
 """
@@ -43,7 +47,7 @@ HIT_MASK_KEYS = ("EnableLayerHitMask", "EnableSubLayerHitMask", "BlockableLayerH
 # in MatterRigidBodyNamePathAry, not here).
 PLAYER_ENTITY = "Player"
 LIFE_SYNC_KEY = "LifeGameDataSyncParam"
-EMITTER_SILENT = {"IsResidentEmitter": False, "NoEmitUntilConditionsMet": True, "AdvancedEmitters": {}}
+EMITTER_DROP = ("AdvancedEmitters",)   # build.EMITTER_DROP: the puppet's emitter is the player's without these
 
 PHYSICS_SUFFIX = ".engine__component__PhysicsParam.bgyml"
 CONTROLLER_SET_SUFFIX = ".phive__ControllerSetParam.bgyml"
@@ -182,9 +186,8 @@ def native_life(members, life_src, actor, files):
 
 
 def native_emitter(members, src):
-    doc = _merged(members, src)
-    doc.update(EMITTER_SILENT)
-    return doc
+    """The puppet's emitter (build.puppet_emitter): the player's without EMITTER_DROP."""
+    return {k: v for k, v in _merged(members, src).items() if k not in EMITTER_DROP}
 
 
 def _put(files, src, actor, doc):
@@ -201,7 +204,7 @@ def build_native_copy(members, age, collect, flatten):
         raise NativeCopyError(f"no such age {age!r}")
     actor = native_name(age)
     comps = dict(flatten(members, f"Player_{age}"))
-    for key in ("PhysicsRef", "LifeRef", "PerceptionEmitterRef"):
+    for key in ("PhysicsRef", "LifeRef", "PerceptionEmitterRef", "AffiliationRef"):
         if not _ref(comps.get(key)) or _ref(comps[key]) not in members:
             raise NativeCopyError(f"Player_{age}'s ActorParam has no {key} in the pack")
     doc = {"Components": comps}
@@ -278,5 +281,5 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
         out.append({"actor": name, "from": player, "pack": dst_rel, "pack_bytes": len(pack), "changed": changed})
         log(f"{name}: {len(files)} files, {len(pack)} bytes -> {dst_rel} (sensors, contact collections and "
-            f"non-ground bodies on NoHit, life off the save, emitter silent)")
+            f"non-ground bodies on NoHit, life off the save, perceived as the puppet)")
     return out
