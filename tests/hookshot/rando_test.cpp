@@ -655,9 +655,9 @@ TEST_CASE("rando: a guest of a host without the randomizer plays without it") {
     CHECK(On(loader, "randomizer-MINE1"));
 }
 
-// Row 359 (rc11 hand shots): a preset tried and taken back in a run that plays the default seed left the tried seed's
-// folder as an Off row and "Randomizer seed ... is ready" as a restart reason, on the host and on the guest.
-TEST_CASE("rando: row 359 - a preset taken back leaves no seed row and no restart, alone and as a guest") {
+// Row 359 (rc11 hand shots): a preset taken back in a run that plays the default seed left "Randomizer seed ... is
+// ready" as a restart reason, on the host and on the guest.
+TEST_CASE("rando: row 359 - a preset taken back leaves no restart, alone and as a guest") {
     for (const bool guest : {false, true}) {
         CAPTURE(guest);
         World w;
@@ -708,10 +708,9 @@ TEST_CASE("rando: row 359 - a preset taken back leaves no seed row and no restar
         set_preset("default");
         CHECK(w.runs.size() == runs + 2);  // nothing built again
         CHECK(On(loader, folder));
-        CHECK_FALSE(fs::exists(w.mods / tried));  // never played: removed, no Off row left
-        bool row = false;
-        for (const auto& r : loader.Rows()) row = row || r.name == tried;
-        CHECK_FALSE(row);
+        // (a confirmed preset's seed keeps its honest Off row: switching back costs no rebuild)
+        CHECK(fs::exists(w.mods / tried));
+        CHECK_FALSE(On(loader, tried));
         const auto why = loader.RestartNeeded().why;
         for (const std::string& l : why) CHECK(l.find("is ready") == std::string::npos);
         CHECK_FALSE(loader.RestartNeeded().needed);
@@ -720,6 +719,36 @@ TEST_CASE("rando: row 359 - a preset taken back leaves no seed row and no restar
         rando.Recheck();
         rando.Wait();
         for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+    }
+}
+
+// Row 359 review (review-c123-30): a seed built in this run for the host's world stays on disk when the session ends
+// before the restart (alone, the guest's own switch on or off): a rejoin plays it without a rebuild.
+TEST_CASE("rando: row 359 - the host's seed built in this run stays when the guest leaves before the restart") {
+    for (const bool own_on : {false, true}) {
+        CAPTURE(own_on);
+        World w;
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        if (own_on) {
+            REQUIRE(loader.Set(kFolder, "on", "1"));
+            rando.Wait();
+        }
+        loader.SetHostValues(std::vector<CoopMods::SharedValue>{{kId, "on", "1"}, {kId, "seed", "HOST7"}});
+        rando.Recheck();
+        rando.Wait();
+        const std::string host = FolderFor("HOST7", "default");
+        REQUIRE(On(loader, host));
+        loader.SetHostValues(std::nullopt);  // the session ends, no restart
+        rando.Recheck();
+        rando.Wait();
+        CHECK(fs::exists(w.mods / host));
+        bool row = false;
+        for (const auto& r : loader.Rows()) row = row || r.name == host;
+        CHECK(row);
     }
 }
 
