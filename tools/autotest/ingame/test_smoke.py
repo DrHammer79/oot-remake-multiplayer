@@ -102,15 +102,27 @@ def test_pause(pair):
         pair.until_in_play("both games in play before the pause", max_frames=READY_FRAMES)
     for x in ("A", "B"):
         pair.press(x, ["PLUS"], frames=4)
-    pair.until("both games paused (no fresh Link sample)",
-               lambda: all(pair.state(x).get("not_ready") is not None for x in ("A", "B")), max_frames=120)
+    # Row 299 is on by default since 2026-11-29: in a session the world runs under the menu (Link's update goes on, so
+    # no stale sample); the module says so in state pause_world.world_runs (coop_pause_world_module.cpp StateJson,
+    # true only with a game menu up and its hold let go). Either is the menu open; a fake or solo boot pauses.
+    pair.until("both games in the pause menu (no fresh Link sample, or the world runs under it)",
+               lambda: all(_menu_open(pair.state(x)) for x in ("A", "B")), max_frames=120)
     pair.step_both(30)                     # (the page's open animation; the shot is the open page)
     for x in ("A", "B"):
         pair.check_shot(x, "smoke-pause", tolerance=0.90, box=PAUSE_PAGE_BOX)
     for x in ("A", "B"):
         pair.press(x, ["PLUS"], frames=4)
     pair.until("both games back in play after the second +",
-               lambda: all(pair.in_play(pair.state(x)) for x in ("A", "B")), max_frames=300)
+               lambda: all(pair.in_play(pair.state(x)) and not _world_runs(pair.state(x)) for x in ("A", "B")),
+               max_frames=300)
+
+
+def _world_runs(st):
+    return (st.get("pause_world") or {}).get("world_runs") is True
+
+
+def _menu_open(st):
+    return st.get("not_ready") is not None or _world_runs(st)
 
 
 @pytest.mark.budget(330)   # (+30 s: TITLE_HOLD, ~20 s at the title)

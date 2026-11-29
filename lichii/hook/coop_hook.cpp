@@ -2036,7 +2036,9 @@ public:
                         report.server_now_us,
                         reading && reading->event_running.value_or(false),  // issue 192: no nudge in a cutscene
                         // Row 164 follow-up: our game paused (a menu in front, no event), for the host's catch-up.
-                        reading && reading->in_menu.value_or(false) && !reading->event_running.value_or(false));
+                        // Row 299: not while the world runs under the menu (its clock runs: nothing to make up).
+                        reading && reading->in_menu.value_or(false) && !reading->menu_world_runs &&
+                            !reading->event_running.value_or(false));
         // Boss rooms together (docs/dungeons-boss.md). Issue 148: the room's
         // "shut in" flag says when we are past its door.
         std::optional<bool> boss_shut_in;
