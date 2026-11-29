@@ -48,6 +48,7 @@ One line per page: what it answers and when to read it. Read this page, then onl
 |---|---|---|
 | [puppet.md](puppet.md) | The puppet Link: where the game makes actors, pose and animation, the puppet pack | A remote Link looks or moves wrong |
 | [native-puppets.md](native-puppets.md) | Other players as real game bodies: phases, test switches, PvP | You work on real-body puppets, bombs changing hands, lifting, PvP |
+| [enemy-forms.md](enemy-forms.md) | Playing as the enemies you beat (row 342): the plan, phases, the form actor | You work on enemy forms |
 | [native-player.md](native-player.md) | The other Link as a real second Player (research, first test switch) | You need the first native-body findings |
 | [local-coop.md](local-coop.md) | Split screen: layout, controllers, each local player online (in work) | You work on local players |
 

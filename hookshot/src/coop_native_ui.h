@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <optional>
 #include <set>
 #include <string>
@@ -64,6 +65,8 @@ inline constexpr std::uint64_t kBoxColour1 = 0x1e4;
 inline constexpr std::uint64_t kBoxText = 0xf0;               // the text box's text pointer (f_80459680 keeps it there)
 // Pane names the game has in its read-only data.
 inline constexpr std::uint64_t kNameT_Text_00 = 0x3dc2306;    // "T_Text_00"
+inline constexpr std::uint64_t kNameT_Message_00 = 0x3d2fef3; // "T_Message_00" (0x83d4fef3, checked on 1.1.1's main)
+inline constexpr std::uint64_t kNameT_Name_00 = 0x3cf41c6;    // "T_Name_00" (0x83d141c6, checked)
 // The game's malloc (CoopPuppet::addr::kMalloc).
 inline constexpr std::uint64_t kMalloc = 0x14c6c90;
 }  // namespace addr
@@ -172,13 +175,21 @@ public:
     static constexpr std::uint64_t kSameMs = 500;
     static constexpr std::uint64_t kStaleMs = 20000;
 
-    void Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms);
+    ChatFeed() = default;
+    // chat-box-340: `talk`: pages for the chat window (TalkPages: the speaker on its own plate; TalkSeconds).
+    explicit ChatFeed(bool talk) : talk_(talk) {}
+    // Which new lines this feed queues (none given: all). Every line, taken or not, is seen once by every feed that
+    // is updated with it, so a line goes to one feed only, decided when it first comes.
+    using Take = std::function<bool(const ChatIn&)>;
+    void Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, const Take& take = {});
     // The next page to show once the banner is free at `now_ms`; it is then busy for that page's seconds.
     std::optional<Shown> Next(std::uint64_t now_ms);
     // A page Next gave that could not be shown yet: first again, and the banner not busy.
     void PutBack(Shown line);
     bool Busy(std::uint64_t now_ms) const { return now_ms < busy_until_; }
     std::size_t waiting() const { return waiting_.size(); }
+    // Lines dropped since the last call (too many waiting, or stale when their turn came): never shown, history only.
+    std::size_t TakeDropped() { return std::exchange(dropped_, 0); }
 
     // How long a page shows: 3 s and 60 ms a column, at most 6 s.
     static float Seconds(std::size_t columns);
@@ -188,6 +199,8 @@ private:
     std::deque<Shown> waiting_;
     std::uint64_t busy_until_ = 0;
     bool primed_ = false;  // the lines there before the first Update are not shown again
+    bool talk_ = false;
+    std::size_t dropped_ = 0;
 };
 
 // The line being typed as the banner shows it: the speaker, then the end of the typed text that fits the line after
@@ -278,6 +291,15 @@ bool ScreenLive(std::uint64_t screen);
 bool GameUiUp();
 // A screen the UI manager has, by its vtable (a main+ offset), that is live (ScreenLive); 0 when none.
 std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset);
+// The same, whose layout also has the pane named by the game's string at main+`pane_name` (f_8078e2b0): two screens
+// of one class told apart by their layouts.
+std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset, std::uint64_t pane_name);
+// chat-box-340: the pack adds CoopTalk_00 (tools/puppet_pack/coop_talk.py), a second screen of the banner's class
+// UISimpleInfoScreen on the talk window's layout. The banner is the one whose layout has T_Text_00 (SimpleInfo_00's
+// text; the talk layout and its parts have none), the chat window the one whose layout has T_Message_00 (SimpleInfo_00
+// has none). Read from the 1.1.1 layouts (reports/chat-box-340.md). Every banner path goes through BannerScreen.
+std::uint64_t BannerScreen(Game& game);
+std::uint64_t TalkScreen(Game& game);   // 0: none (a pack without it: chat stays on the banner)
 // The layout of a live `screen` (screen+kScreenLayout) to call into; 0 when none or not live. Every call into a
 // screen's layout in coop_native_ui / coop_party_hud reads it through this.
 std::uint64_t ScreenLayout(Game& game, std::uint64_t screen);
@@ -377,6 +399,54 @@ private:
     std::uint64_t ours_ = 0;   // the text box's pointer after our last set (the game may copy the text)
     std::size_t held_slot_ = TextRing::kFixed - 1;   // the fixed slot of the held line set last (the next set: the other)
     TextTint tint_;
+};
+
+// ---------------------------------------------------------------- the chat window (chat-box-340)
+// Chat in the game's talk window layout (the pack's CoopTalk_00: MessageDialog_00's frame, T_Name_00 plate and
+// T_Message_00 text on a UISimpleInfoScreen, which reads no input; tools/puppet_pack/coop_talk.py). The speaker's
+// name on the plate in their colour, what they said below it, a page of up to kTalkLines lines.
+// Sizes read from 1.1.1's MessageDialog_00.buil (pane record: +0x10 scale, +0x2c / +0x30 size): T_Message_00 is
+// 2150 x 300 at 0.8, the banner's T_Text_00 2100 x 86 at 0.8 (one line of kBannerWidth): so a talk line is at most
+// kBannerWidth too, three of them. T_Name_00 is 1250 at 1.0 (12 em of the banner's), so a kNameWidth name fits.
+// NOT seen on screen yet (the owner's rc check).
+inline constexpr std::size_t kTalkWidth = kBannerWidth, kTalkLines = 3;
+// How long a talk page shows: 3 s and 60 ms a column, at most 8 s.
+float TalkSeconds(std::size_t columns);
+// A chat line's pages for the talk window: kTalkLines lines of kTalkWidth each (the speaker is on its own plate).
+std::vector<std::string> TalkPages(std::string_view clean);
+// The line being typed in the talk window: my name on the plate; the last kTalkLines lines of what is typed, the caret
+// at its end, "(not sent)" after a send that failed (the text in kFailedColour then).
+Shown TalkTypingPage(std::string_view speaker, std::string_view typed, bool failed,
+                     std::string_view not_sent = "(not sent)");
+
+// The game's own screens that must never have our window over or under them: its talk window (MessageDialogScreen,
+// the 1.1.1 vtable as coop_pause_tab.h's blockers) and its game over (UIGameOverScreen).
+inline constexpr std::uint64_t kGameTalkVtable = 0x4be91f8;
+inline constexpr std::uint64_t kGameOverVtable = 0x4be7068;
+// Whether a live screen of that class is opening, open or closing (state != 0, or an open asked). False when none.
+bool ScreenShows(Game& game, std::uint64_t vtable_offset);
+
+// The chat window: every write of ours to CoopTalk_00. As the banner: never covers a text not ours, closes only ours.
+class TalkWindow {
+public:
+    Holds Holding(Game& game, const TextRing& ring);
+    // A page (a chat line's page, or the typed line) for its seconds from `now_ms`: the speaker on T_Name_00 in their
+    // colour, the text on T_Message_00, then open; up with ours already: only the texts change. False when there is
+    // no window or it shows a text not ours.
+    bool Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t now_ms);
+    // Our page ends now: the window closes if it is ours.
+    void End(Game& game, const TextRing& ring);
+    // Each frame: closes a page of ours whose time is over; forgets one the game shut. True while ours is up.
+    bool Step(Game& game, TextRing& ring, std::uint64_t now_ms);
+    bool showing() const { return page_; }
+    std::uint64_t since() const { return since_; }   // when the page now up went up
+    std::uint64_t until() const { return until_; }
+
+private:
+    bool page_ = false;
+    std::uint64_t ours_ = 0;   // T_Message_00's text pointer after our last set
+    std::uint64_t since_ = 0, until_ = 0;
+    TextTint tint_;            // the name plate's colour
 };
 
 }  // namespace CoopNativeUi

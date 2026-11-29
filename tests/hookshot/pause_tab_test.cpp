@@ -3024,6 +3024,11 @@ TEST_CASE("pause tab (0.11.9): the - menu's tabs: R on Map onto Multiplayer, R a
     d = p.OnScreen(Strip(0x9000, 8, kMapCategory, kMinusMode), now + 70);
     CHECK(d.minus_lit == -1);
     CHECK(d.minus_slide == -1);
+    // (row 339b: the footer's A key showed on ours, d.minus_lit 0 above; on Map again it goes, the game's guide alone)
+    CHECK(MinusGuideKeyShown(true, 0));
+    CHECK(MinusGuideKeyShown(true, 2));
+    CHECK_FALSE(MinusGuideKeyShown(d.minus_shown, d.minus_lit));
+    CHECK_FALSE(MinusGuideKeyShown(false, 1));   // (the strip not the - menu's, or closing: never)
     // R on another - page (Key Items): the game's.
     p.OnScreen(Strip(0x9000, 8, 6, kMinusMode), now + 80);
     CHECK(p.OnPad(kPadR, now + 82) == kPadR);

@@ -34,6 +34,8 @@ struct FakeGame final : ui::Game {
     std::vector<Made> calls;
     std::map<std::uint64_t, std::uint64_t> returns;  // function -> x0
     std::set<std::uint64_t> missing;                 // functions that are not there
+    // chat-box-340: the pane lookup (f_8078e2b0) by (layout, name string); empty: `returns` answers every lookup.
+    std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> panes;
     // The text box the game's pane setter writes: it keeps the text's pointer at +0xf0 (f_80459680), or a copy's
     // (copy_to) when a game kept its own.
     std::uint64_t set_box = 0, copy_to = 0;
@@ -59,6 +61,10 @@ struct FakeGame final : ui::Game {
             std::uint64_t text = copy_to;
             if (text == 0) Read(x[2], &text, sizeof text);   // (the Ref's first word)
             Put<std::uint64_t>(set_box + ui::addr::kBoxText, text);
+        }
+        if (f == kMain + ui::addr::kPaneByName && !panes.empty()) {
+            const auto p = panes.find({x[0], x[1]});
+            return p != panes.end() ? p->second : 0;
         }
         const auto it = returns.find(f);
         return it != returns.end() ? it->second : 0;
@@ -451,6 +457,33 @@ TEST_CASE("native ui: texts live in the game's memory, the Ref as the game reads
     CHECK(r.Scratch() == kBlock + ui::TextRing::kSlotBytes * (ui::TextRing::kSlots + ui::TextRing::kFixed));
     for (std::size_t i = 2; i < ui::TextRing::kSlots; ++i) r.Put(g, "z");
     CHECK(r.Put(g, "again") == kBlock);  // round again, long after
+}
+
+TEST_CASE("native ui: chat-box-340: the banner and the chat window, two screens of one class, told apart by layout") {
+    World w;
+    // CoopTalk_00 (the pack's, UISimpleInfoScreen on the talk window's layout) listed BEFORE the banner.
+    constexpr std::uint64_t kTalk = 0x99000000, kTalkLayout = 0x99100000;
+    w.g.Put<std::uint32_t>(kManager + ui::addr::kUiCount, 3);
+    w.g.Put<std::uint64_t>(kScreens + 8, kTalk);
+    w.g.Put<std::uint64_t>(kScreens + 16, kBanner);
+    w.g.Put<std::uint64_t>(kTalk, At(ui::addr::kInfoVtable));
+    w.g.Put<std::uint64_t>(kTalk + ui::addr::kScreenLayout, kTalkLayout);
+    w.g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;                 // SimpleInfo_00: T_Text_00
+    w.g.panes[{kTalkLayout, At(ui::addr::kNameT_Message_00)}] = kPane + 0x100;  // the talk layout: T_Message_00
+    w.g.panes[{kTalkLayout, At(ui::addr::kNameT_Name_00)}] = kPane + 0x200;
+    CHECK(ui::ScreenByVtable(w.g, ui::addr::kInfoVtable) == kTalk);   // (the first of the class: why not this)
+    CHECK(ui::BannerScreen(w.g) == kBanner);
+    CHECK(ui::TalkScreen(w.g) == kTalk);
+    // The banner's chat line goes on the banner, never on the chat window.
+    ui::Banner b;
+    REQUIRE(b.Show(w.g, w.ring, Line("Saria", "hi", 0), 1000));
+    for (const auto& c : w.g.CallsTo(At(ui::addr::kSetPaneText))) CHECK(c.x[0] == kLayout);
+    for (const auto& c : w.g.CallsTo(kOpen)) CHECK(c.x[0] == kBanner);
+    // A pack without the chat window: no talk screen, the banner as before.
+    w.g.Put<std::uint32_t>(kManager + ui::addr::kUiCount, 2);
+    w.g.Put<std::uint64_t>(kScreens + 8, kBanner);
+    CHECK(ui::TalkScreen(w.g) == 0);
+    CHECK(ui::BannerScreen(w.g) == kBanner);
 }
 
 TEST_CASE("native ui: a chat line on the game's banner, as f_83419b10 puts one up, in the speaker's colour") {
@@ -940,4 +973,228 @@ TEST_CASE("native ui: the banner's stats and lines say when the game shut or too
     CHECK(json.find("\"type_resets\":") != std::string::npos);
     CHECK(json.find("\"shut_by_game\":") != std::string::npos);
     CHECK(json.find("\"holds\":\"shut\"") != std::string::npos);
+}
+
+namespace {
+// chat-box-340: a game with the banner and the pack's chat window (CoopTalk_00), both shut.
+constexpr std::uint64_t kTalk = 0x99000000, kTalkLayout = 0x99100000;
+constexpr std::uint64_t kMsgPane = 0x99200000, kNamePane = 0x99300000;
+constexpr std::uint64_t kMsgBox = 0x99400000, kNameBox = 0x99500000;
+constexpr std::uint64_t kDialog = 0x99600000;   // the game's own talk window (MessageDialogScreen)
+
+struct TalkWorld : World {
+    TalkWorld() {
+        g.Put<std::uint32_t>(kManager + ui::addr::kUiCount, 4);
+        g.Put<std::uint64_t>(kScreens + 16, kTalk);
+        g.Put<std::uint64_t>(kScreens + 24, kDialog);
+        g.Put<std::uint64_t>(kTalk, At(ui::addr::kInfoVtable));
+        g.Put<std::uint64_t>(kTalk + ui::addr::kScreenLayout, kTalkLayout);
+        g.Put<std::uint64_t>(kTalk + ui::addr::kInfoType, 0);   // (our layout: no Type animation found)
+        TalkShut();
+        g.Put<std::uint64_t>(kDialog, At(ui::kGameTalkVtable));
+        g.Put<std::uint8_t>(kDialog + ui::addr::kScreenState, 0);
+        g.Put<std::int8_t>(kDialog + ui::addr::kScreenRequest, 0);
+        g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;
+        Pane(kTalkLayout, ui::addr::kNameT_Message_00, kMsgPane, kMsgBox);
+        Pane(kTalkLayout, ui::addr::kNameT_Name_00, kNamePane, kNameBox);
+        g.set_box = kMsgBox;   // (the fake setter writes one box: the message's, set last)
+    }
+    void Pane(std::uint64_t layout, std::uint64_t name, std::uint64_t pane, std::uint64_t box) {
+        g.panes[{layout, At(name)}] = pane;
+        g.Put<std::uint32_t>(pane + ui::addr::kPaneFlags, 2u << 22);
+        g.Put<std::uint64_t>(pane + 8, pane + 0x1000);
+        g.Put<std::uint64_t>(pane + 0x1000 + 8, box);
+        const float game[8] = {1, 1, 1, 1, 0.9f, 0.9f, 0.9f, 1};
+        g.Write(box + ui::addr::kBoxColour0, game, sizeof game);
+        g.Put<std::uint64_t>(box + ui::addr::kBoxText, 0);
+    }
+    void TalkUp() {
+        g.Put<std::uint8_t>(kTalk + ui::addr::kScreenState, ui::addr::kStateOpen);
+        g.Put<std::int8_t>(kTalk + ui::addr::kScreenRequest, 1);
+    }
+    void TalkShut() {
+        g.Put<std::uint8_t>(kTalk + ui::addr::kScreenState, 0);
+        g.Put<std::int8_t>(kTalk + ui::addr::kScreenRequest, 0);
+    }
+    std::vector<std::string> TextsOn(std::uint64_t layout, std::uint64_t name) {
+        std::vector<std::string> out;
+        for (const auto& c : g.CallsTo(At(ui::addr::kSetPaneText))) {
+            if (c.x[0] == layout && c.x[1] == At(name)) out.push_back(g.Text(RefAt(c.x[2]).text));
+        }
+        return out;
+    }
+};
+
+std::size_t LinesOf(const std::string& s) {
+    std::size_t n = 1;
+    for (const char c : s) n += c == '\n';
+    return n;
+}
+}  // namespace
+
+TEST_CASE("native ui: chat-box-340: a chat line in the chat window: the name on its plate in their colour, then open") {
+    TalkWorld w;
+    REQUIRE(ui::TalkScreen(w.g) == kTalk);
+    ui::TalkWindow t;
+    CHECK(t.Holding(w.g, w.ring) == ui::Holds::kNothing);
+    REQUIRE(t.Show(w.g, w.ring, Line("Saria", "hi there", 0x30D040), 1000));
+    CHECK(t.showing());
+    CHECK(t.since() == 1000);
+    CHECK(t.until() == 5000);
+    CHECK(w.TextsOn(kTalkLayout, ui::addr::kNameT_Name_00) == std::vector<std::string>{"Saria"});
+    CHECK(w.TextsOn(kTalkLayout, ui::addr::kNameT_Message_00) == std::vector<std::string>{"hi there"});
+    CHECK(w.TextsOn(kLayout, ui::addr::kNameT_Text_00).empty());   // (never the banner)
+    CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).empty());     // (no Type animation on our layout: none reset)
+    const auto opens = w.g.CallsTo(kOpen);
+    REQUIRE(opens.size() == 1);
+    CHECK(opens[0].x[0] == kTalk);
+    CHECK(opens[0].x[1] == ui::addr::kInfoOpenMode);
+    const auto c0 = w.g.CallsTo(At(ui::addr::kSetColour0));
+    REQUIRE(c0.size() == 1);
+    CHECK(c0[0].x[0] == kNameBox);   // the name plate in the speaker's colour, the message in the game's
+    // Up with ours: the next page changes only the texts.
+    w.TalkUp();
+    CHECK(t.Holding(w.g, w.ring) == ui::Holds::kOurs);
+    REQUIRE(t.Show(w.g, w.ring, Line("Saria", "again", 0x30D040), 2000));
+    CHECK(w.g.CallsTo(kOpen).size() == 1);
+    CHECK(t.since() == 1000);
+    CHECK(w.TextsOn(kTalkLayout, ui::addr::kNameT_Message_00).back() == "again");
+    // Its time over: closed (ours), colours back.
+    CHECK(t.Step(w.g, w.ring, 5000));
+    CHECK_FALSE(t.Step(w.g, w.ring, 6000));
+    const auto closes = w.g.CallsTo(kClose);
+    REQUIRE(closes.size() == 1);
+    CHECK(closes[0].x[0] == kTalk);
+    CHECK_FALSE(t.showing());
+}
+
+TEST_CASE("native ui: chat-box-340: the chat window never covers a text not ours, and a shut one is forgotten") {
+    TalkWorld w;
+    ui::TalkWindow t;
+    w.TalkUp();
+    w.g.Put<std::uint64_t>(kMsgBox + ui::addr::kBoxText, 0x12345678);   // a text that is not ours
+    CHECK(t.Holding(w.g, w.ring) == ui::Holds::kGames);
+    CHECK_FALSE(t.Show(w.g, w.ring, Line("Saria", "hi"), 1000));
+    CHECK(w.g.CallsTo(At(ui::addr::kSetPaneText)).empty());
+    CHECK(w.g.CallsTo(kOpen).empty());
+    // Ours, then shut by the game: forgotten, nothing closed.
+    w.TalkShut();
+    w.g.Put<std::uint64_t>(kMsgBox + ui::addr::kBoxText, 0);
+    REQUIRE(t.Show(w.g, w.ring, Line("Saria", "hi"), 1000));
+    w.TalkShut();
+    CHECK_FALSE(t.Step(w.g, w.ring, 1500));
+    CHECK_FALSE(t.showing());
+    t.End(w.g, w.ring);
+    CHECK(w.g.CallsTo(kClose).empty());
+}
+
+TEST_CASE("native ui: chat-box-340: no chat window (an older pack): nothing shown, nothing called") {
+    World w;   // (the banner only)
+    w.g.panes[{kLayout, At(ui::addr::kNameT_Text_00)}] = kPane;
+    REQUIRE(ui::TalkScreen(w.g) == 0);
+    ui::TalkWindow t;
+    CHECK_FALSE(t.Show(w.g, w.ring, Line("Saria", "hi"), 1000));
+    CHECK(w.g.CallsTo(kOpen).empty());
+    CHECK(w.g.CallsTo(At(ui::addr::kSetPaneText)).empty());
+    CHECK_FALSE(t.Step(w.g, w.ring, 2000));
+}
+
+TEST_CASE("native ui: chat-box-340: the game's own talk window and game over are seen while they show") {
+    TalkWorld w;
+    CHECK_FALSE(ui::ScreenShows(w.g, ui::kGameTalkVtable));
+    w.g.Put<std::uint8_t>(kDialog + ui::addr::kScreenState, 1);   // opening
+    CHECK(ui::ScreenShows(w.g, ui::kGameTalkVtable));
+    w.g.Put<std::uint8_t>(kDialog + ui::addr::kScreenState, 3);   // closing
+    CHECK(ui::ScreenShows(w.g, ui::kGameTalkVtable));
+    w.g.Put<std::uint8_t>(kDialog + ui::addr::kScreenState, 0);
+    w.g.Put<std::int8_t>(kDialog + ui::addr::kScreenRequest, 1);  // asked
+    CHECK(ui::ScreenShows(w.g, ui::kGameTalkVtable));
+    CHECK_FALSE(ui::ScreenShows(w.g, ui::kGameOverVtable));      // (none listed)
+}
+
+TEST_CASE("native ui: chat-box-340: talk pages are three lines, the typed line shows its end, the caret, (not sent)") {
+    std::string words;
+    for (int i = 0; i < 60; ++i) words += "word ";
+    const auto pages = ui::TalkPages(ui::Clean(words, ui::kTextBytes));
+    REQUIRE(pages.size() >= 2);
+    for (const auto& p : pages) {
+        CHECK(LinesOf(p) <= ui::kTalkLines);
+        std::size_t at = 0;
+        while (at <= p.size()) {
+            const auto end = std::min(p.find('\n', at), p.size());
+            CHECK(ui::Width(p.substr(at, end - at)) <= ui::kTalkWidth);
+            at = end + 1;
+        }
+    }
+    CHECK(ui::TalkSeconds(10) == doctest::Approx(3.6f));
+    CHECK(ui::TalkSeconds(500) == doctest::Approx(8.0f));
+    const auto t = ui::TalkTypingPage("you", "hello", false);
+    CHECK(t.speaker == "you");
+    CHECK(t.text == "hello_");
+    CHECK(t.colour == 0);
+    const auto f = ui::TalkTypingPage("you", "hello", true);
+    CHECK(f.text == "hello_ (not sent)");
+    CHECK(f.colour == ui::kFailedColour);
+    const auto l = ui::TalkTypingPage("you", words, false);
+    CHECK(LinesOf(l.text) == ui::kTalkLines);
+    CHECK(l.text.back() == '_');   // (its end, where the caret is)
+}
+
+TEST_CASE("native ui: chat-box-340: chat to the chat window, notices to the banner, each line queued once") {
+    ui::ChatFeed banner, talk(true);
+    const auto to_banner = [](const ui::ChatIn& c) { return c.notice; };
+    const auto to_talk = [](const ui::ChatIn& c) { return !c.notice; };
+    banner.Update({}, 1000, to_banner);
+    talk.Update({}, 1000, to_talk);   // (both primed)
+    const std::vector<ui::ChatIn> in = {{"Saria: hi", false, 0, 0x30D040}, {"Ruto joined", true, 0, 0}};
+    banner.Update(in, 1100, to_banner);
+    talk.Update(in, 1100, to_talk);
+    banner.Update(in, 1120, to_banner);   // (the same lines a frame later)
+    talk.Update(in, 1120, to_talk);
+    REQUIRE(banner.waiting() == 1);
+    REQUIRE(talk.waiting() == 1);
+    const auto n = banner.Next(1200);
+    REQUIRE(n);
+    CHECK(n->notice);
+    CHECK(n->text == "Ruto joined");
+    const auto c = talk.Next(1200);
+    REQUIRE(c);
+    CHECK(c->speaker == "Saria");
+    CHECK(c->text == "hi");
+    CHECK(c->colour == 0x30D040);
+    CHECK(c->seconds == doctest::Approx(ui::TalkSeconds(2)));
+    // A long line: pages of up to three window lines, the speaker on each (its plate), the line's whole text kept.
+    std::string words;
+    for (int i = 0; i < 40; ++i) words += "word ";
+    talk.Update({{"Mido: " + words, false, 0, 0}}, 5000, to_talk);
+    std::string all;
+    std::size_t pages = 0;
+    for (std::uint64_t t = 5000; auto p = talk.Next(t); t += 9000, ++pages) {
+        CHECK(p->speaker == "Mido");
+        CHECK(p->first == (pages == 0));
+        CHECK(LinesOf(p->text) <= ui::kTalkLines);
+        for (char ch : p->text) all.push_back(ch == '\n' ? ' ' : ch);
+        all.push_back(' ');
+    }
+    CHECK(pages == 2);   // (the banner needs 7 for the same line)
+    CHECK(all.find("word word") != std::string::npos);
+    std::size_t count = 0;
+    for (std::size_t at = all.find("word"); at != std::string::npos; at = all.find("word", at + 1)) ++count;
+    CHECK(count == 40);
+}
+
+TEST_CASE("native ui: chat-box-340: lines never shown (stale, too many) are counted for the unread notice") {
+    ui::ChatFeed talk(true);
+    talk.Update({}, 1000);
+    CHECK(talk.TakeDropped() == 0);
+    talk.Update({{"Saria: one", false, 0, 0}, {"Saria: two", false, 0, 0}}, 2000);
+    // A long cutscene: their turn comes after kStaleMs.
+    CHECK_FALSE(talk.Next(2000 + ui::ChatFeed::kStaleMs + 1));
+    CHECK(talk.TakeDropped() == 2);
+    CHECK(talk.TakeDropped() == 0);
+    std::vector<ui::ChatIn> burst;
+    for (int i = 0; i < 20; ++i) burst.push_back({"Saria: line " + std::to_string(i), false, 0, 0});
+    talk.Update(burst, 30000);
+    CHECK(talk.waiting() == ui::ChatFeed::kWaiting);
+    CHECK(talk.TakeDropped() == 4);
 }
