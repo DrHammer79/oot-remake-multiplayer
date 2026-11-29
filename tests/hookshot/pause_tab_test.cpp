@@ -4068,13 +4068,14 @@ TEST_CASE("pause tab (row 339b, 2b): a heart beside each Players row that names 
     v.s.in_one = true;
     v.names = {"Link (you)", "Saria (host)"};
     CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, false, false});
-    v.names = {"a", "b", "c", "d"};
-    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, true, true});
-    // more than four: three a page and "More players (n/m)" on the fourth row, no heart there
+    v.names = {"a", "b", "c"};
+    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, true, false});   // (row 3 is Chat in a session, row 340)
+    // more than three in a session (PlayerSlots 3): two a page and "More players (n/m)" on the third row, no heart
+    // there and none on the Chat row
     v.names = {"a", "b", "c", "d", "e"};
-    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, true, false});
-    CHECK(RowTexts(View::kPlayers, v)[kRows - 2].rfind("More players", 0) == 0);
-    v.s.page = 1;   // (the second page: d and e)
+    CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, false, false});
+    CHECK(RowTexts(View::kPlayers, v)[static_cast<std::size_t>(PlayerSlots(v.s) - 1)].rfind("More players", 0) == 0);
+    v.s.page = 1;   // (the second page: c and d)
     CHECK(PlayerHearts(View::kPlayers, v) == H{true, true, false, false});
     // every heart's row is a name RowTexts shows
     const auto rows = RowTexts(View::kPlayers, v);
