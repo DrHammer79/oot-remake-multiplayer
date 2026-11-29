@@ -1693,6 +1693,24 @@ class BootPlayUi(unittest.TestCase):
         self.assertIn("B: the menu came up on try 2", notes)
         self.assertFalse(any(n.startswith("A: try") for n in notes), notes)   # (A's first + opened its menu)
 
+    def test_suite_test_pause_waits_out_an_event_past_ready_frames(self):
+        """smoke-pause-wait-0121 (rc8 smoke: B's soldier event outlasted the 300-frame in-play wait, FAIL 'B in play
+        before its + (try 2): not after 300 frames'): the fake's B event runs 600 frames (BT_FAKE_PAUSE_EVENT_FRAMES).
+        test_pause waits on by the event rule and presses again: PASS or NO-REF, the wait is noted. Before the fix:
+        FAIL at 300 frames."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "o")
+        p = pytest_run([".", "--fake", "--out", out, "-q", "-k", "test_pause", "--no-smoke-gate", "--no-rerun"],
+                       env={"BT_FAKE_PAUSE_EVENT": "B", "BT_FAKE_PAUSE_EVENT_FRAMES": "600"})
+        rows = [r for r in summary(out)["tests"] if r["test"].split("::")[-1] == "test_pause"]
+        self.assertEqual(len(rows), 1, p.stdout[-3000:])
+        self.assertIn(rows[0]["result"], ("PASS", "NO-REF"), (rows[0], p.stdout[-3000:]))
+        notes = rows[0]["notes"]
+        self.assertTrue(any(n.startswith("B: in an event past 300 frames before its + (try 2)") for n in notes), notes)
+        self.assertIn("B: the menu came up on try 2", notes)
+        self.assertFalse(any(n.startswith("A: ") and "event" in n for n in notes), notes)
+
     def test_warp_without_the_ui_wait_leaves_the_case_and_until_in_play_waits(self):
         """pause-press-0121-3 (B #158: force the case, do not wait for luck): warp_one(ui_wait=False) returns with A in
         play and its play UI down (the fake's warp: down, up BT_FAKE_UI_LATE frames later); until_in_play then waits

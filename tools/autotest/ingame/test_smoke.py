@@ -137,9 +137,18 @@ def test_native_player(pair):
 # world draws under the menu (A's menu was up from :6011 to :7375 while that line said 'play').
 PRESS_TRIES = 3
 OPEN_FRAMES = 60      # a + in play shows its menu (pause_world.menu_up) within a few frames; 2 s of game
+# The in-play wait before each + runs on the event rule (Pair.until event_frames): past READY_FRAMES while game x is IN
+# AN EVENT, up to PAUSE_EVENT_FRAMES. rc8 smoke rc0121-888cafab-smoke FAILed 'B in play before its + (try 2): not
+# after 300 frames ... event=True': B's soldier talk events there ran 46-60 s each (lane1/session/game-out-B.txt
+# :6826 'ended after 51.0 s' .. :9953 '60.1 s'); a stepped game runs at most 30 frames a wall second, so 60 s of wall
+# is at most 1800 frames. While x is in its event the deadline is kept EVENT_SLACK_S ahead, never past the test's own
+# start deadline + PAUSE_EVENT_CAP_S (budget 180 + 240 = 420 s, under bt_plugin's backstop budget + 300 s).
+PAUSE_EVENT_FRAMES = 1800
+PAUSE_EVENT_CAP_S = 240.0
 
 
-@pytest.mark.budget(180)   # (+90 s: up to PRESS_TRIES waits for the soldier's event to end, at a lane's 4-11 fps)
+@pytest.mark.budget(180)   # (+90 s: up to PRESS_TRIES waits for the soldier's event to end; the event rule grows it
+#                            by up to PAUSE_EVENT_CAP_S while a game is in its event)
 @pytest.mark.look
 @pytest.mark.row("smoke: pause menu open / close (pause page shot on each game)")
 def test_pause(pair):
@@ -153,10 +162,11 @@ def test_pause(pair):
         pair.until_in_play("both games in play before the pause", max_frames=READY_FRAMES)
     since = {x: pair.log[x].mark() for x in ("A", "B")}
     before = {}
+    cap = pair.deadline.end + PAUSE_EVENT_CAP_S
     try:
         for x in ("A", "B"):
             before[x] = _pause_snap(x, pair.state(x))
-            _open_menu(pair, x)
+            _open_menu(pair, x, cap)
         # Row 299 is on by default since 2026-11-29: in a session the world runs under the menu (Link's update goes
         # on, so no stale sample); the module says so in state pause_world.world_runs / menu_up
         # (coop_pause_world_module.cpp StateJson). A fake or solo boot pauses (no fresh Link sample).
@@ -186,13 +196,18 @@ def test_pause(pair):
                max_frames=300)
 
 
-def _open_menu(pair, x):
-    """Game x's + until its menu is up: in play first, then +; a + that went into an event or a load (the game
-    ignores it there) is pressed again, at most PRESS_TRIES times. A + in play that opens nothing FAILs."""
+def _open_menu(pair, x, cap=None):
+    """Game x's + until its menu is up: in play first (past READY_FRAMES while x is in an event, up to
+    PAUSE_EVENT_FRAMES: the event rule, deadline never past `cap`), then +; a + that went into an event or a load (the
+    game ignores it there) is pressed again, at most PRESS_TRIES times. A + in play that opens nothing FAILs."""
     for n in range(1, PRESS_TRIES + 1):
         if _menu_up(pair.state(x)):
             return
-        pair.until_in_play("%s in play before its + (try %d)" % (x, n), games=(x,), max_frames=READY_FRAMES)
+        pair.until_in_play("%s in play before its + (try %d)" % (x, n), games=(x,), max_frames=READY_FRAMES,
+                           event_frames=PAUSE_EVENT_FRAMES, cap=cap)
+        if (pair.event_growth or {}).get("past") is not None:
+            pair.notes.append("%s: in an event past %d frames before its + (try %d): waited on (event rule, up to %d)"
+                              % (x, READY_FRAMES, n, PAUSE_EVENT_FRAMES))
         pair.press(x, ["PLUS"], frames=4)
         try:
             pair.until("%s: its pause menu up after its + (try %d)" % (x, n), lambda: _menu_up(pair.state(x)),
