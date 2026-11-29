@@ -758,6 +758,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
             slot.retry_ms = now_ms + 5000;
         } else {
             slot.taken = result;
+            lift_taken_.insert(slot.actor_name);  // made once: a later drop is a load's, not the pack's
             Say(who + ": took actor " + Hex(result) + " from request " + Hex(slot.request));
         }
         break;
@@ -765,6 +766,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         slot.drop = false;
         WriteValue(guest, slot.handle, std::uint64_t{0});
         Say(who + ": request " + Hex(slot.request) + " dropped (state 4); trying again in 5 s");
+        LiftDropped(slot.actor_name, who);
         slot.phase = Phase::idle;
         slot.retry_ms = now_ms + 5000;
         break;
@@ -2835,6 +2837,9 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         if (r.number >= 1 && r.number < 32 && (PvpCopies() & (1u << r.number)) != 0) {
             t.actor = CoopPvpNative::PvpActor(t.actor);  // PvP on real bodies (phase 4)
         }
+        if (std::find(failed_lifts_.begin(), failed_lifts_.end(), t.actor) != failed_lifts_.end()) {
+            t.actor = NoLiftActor(t.actor);  // its lift pieces are dropped here (Director::LiftDropped)
+        }
         if (r.character != 0 && IsCharacterActor(t.actor)) {
             t.custom = (static_cast<std::uint64_t>(r.character) << 32) | (r.custom & 0xFFFFFFu);
         }
@@ -2955,6 +2960,47 @@ std::string QuietActor(std::string_view actor) {
         }
     }
     return std::string(actor);
+}
+
+namespace {
+constexpr std::string_view kNoLiftSuffix = "_NoLift";
+constexpr std::string_view kPvpTail = "_Pvp";
+}  // namespace
+
+bool IsNoLiftActor(std::string_view actor) {
+    if (actor.ends_with(kPvpTail)) {
+        actor.remove_suffix(kPvpTail.size());
+    }
+    return actor.size() > kNoLiftSuffix.size() && actor.ends_with(kNoLiftSuffix);
+}
+
+std::string NoLiftActor(std::string_view actor) {
+    if (IsNoLiftActor(actor)) {
+        return std::string(actor);
+    }
+    if (actor.size() > kPvpTail.size() && actor.ends_with(kPvpTail)) {
+        return std::string(actor.substr(0, actor.size() - kPvpTail.size())) + std::string(kNoLiftSuffix) +
+               std::string(kPvpTail);
+    }
+    return std::string(actor) + std::string(kNoLiftSuffix);
+}
+
+std::vector<std::string> PackNoLiftActors(std::string_view manifest) {
+    std::vector<std::string> out;
+    constexpr std::string_view kHead = "\"CoopPuppet_";
+    for (std::size_t at = manifest.find(kHead); at != std::string_view::npos; at = manifest.find(kHead, at + 1)) {
+        const std::size_t end = manifest.find('"', at + 1);
+        if (end == std::string_view::npos) {
+            break;
+        }
+        const std::string_view name = manifest.substr(at + 1, end - at - 1);
+        if (IsNoLiftActor(name)) {
+            out.emplace_back(name);
+        }
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
 }
 
 std::string LookItemName(std::string_view item, std::size_t copy) {
@@ -3114,6 +3160,10 @@ bool IsCharacterActor(std::string_view actor) {
         if (rest.size() > 4 && rest.substr(rest.size() - 4) == "_Pvp") {
             rest.remove_suffix(4);
         }
+        // (its no-lift twin, NoLiftActor, too)
+        if (rest.size() > kNoLiftSuffix.size() && rest.ends_with(kNoLiftSuffix)) {
+            rest.remove_suffix(kNoLiftSuffix.size());
+        }
         return rest.size() == 5 && rest[0] == '_' && rest[1] == 'C' && rest[2] >= '0' && rest[2] <= '9' &&
                rest[3] >= '0' && rest[3] <= '9' && rest[4] >= '0' && rest[4] <= '9';
     }
@@ -3129,7 +3179,7 @@ std::vector<std::string> PackCharacterActors(std::string_view manifest) {
             break;
         }
         const std::string_view name = manifest.substr(at + 1, end - at - 1);
-        if (IsCharacterActor(name)) {
+        if (IsCharacterActor(name) && !IsNoLiftActor(name)) {  // (a twin is the same character's stand-in)
             out.emplace_back(name);
         }
     }
@@ -3281,6 +3331,29 @@ std::string Planner::ActorFor(bool adult, std::optional<std::uint32_t> color, st
         }
     }
     return named(plain);
+}
+
+// Row 317 safety net (lift-create-0121-2). 0.12.1 rc1: every create of a young copy with the lift pieces was
+// dropped by the game (state 4, reports/puppets-missing-0121.md), so the other player's Link never showed. Should a
+// pack's lifting copy still be dropped, its no-lift twin (built beside it with liftable=None) is used after
+// kLiftDropsFallback drops in a row, before the actor was ever taken: other players' Links never go missing for it.
+void Director::LiftDropped(const std::string& actor, const std::string& who) {
+    if (IsNoLiftActor(actor) || lift_taken_.count(actor) != 0 ||
+        !std::binary_search(no_lift_actors_.begin(), no_lift_actors_.end(), NoLiftActor(actor))) {
+        return;
+    }
+    if (++lift_drops_[actor] != kLiftDropsFallback) {
+        return;
+    }
+    bool first = false;
+    {
+        std::lock_guard lock(tunic_mutex_);
+        first = lift_failed_.insert(actor).second;
+    }
+    if (first) {
+        Say(who + ": young puppet: lift pieces dropped " + std::to_string(kLiftDropsFallback) + "x -> no-lift twin (" +
+            actor + " -> " + NoLiftActor(actor) + "; lifting this player is off for the session)");
+    }
 }
 
 void Director::TunicFails(const std::string& actor, const std::string& why) {
@@ -3489,6 +3562,7 @@ void Configure(PlannerSettings settings, bool verbose, Director::Log log) {
         g_director->SetNullReadsZero(settings.null_reads_zero);
         g_director->SetPerceived(settings.perceived && !settings.quiet_everywhere);
         g_director->SetBodyActors(settings.body_actors);
+        g_director->SetNoLiftActors(settings.no_lift_actors);
         // docs/puppet.md, "Colour". LICHII_COOP_PUPPET_TINT: 0 to 1, or off.
         // The model tint darkens the whole Link (reports puppet-colors-2): off
         // unless asked for; the colour is the tunic (PlannerSettings::tunics).
@@ -3661,6 +3735,7 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             std::chrono::steady_clock::now().time_since_epoch())
             .count());
     g_planner->SetFailedTunics(g_director->FailedTunics());
+    g_planner->SetFailedLifts(g_director->FailedLifts());
     auto input = g_planner->Plan(main_base, scene, position, local_event, remotes, now_ms, own_gear, own_drawn, own_color);
     if (main_base != 0) CoopLocalGame::AddTargets(input);   // local co-op's players (coop_local_game.h)
     input.made_ms = now_ms;

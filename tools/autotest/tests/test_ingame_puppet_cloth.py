@@ -107,7 +107,7 @@ class PuppetCloth(unittest.TestCase):
         nc = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nc)
         tools = os.path.dirname(os.path.dirname(here))
-        self.assertEqual(nc.kit_flags(tools), ["--title-rows", "--pause-tab"])
+        self.assertEqual(nc.kit_flags(tools), ["--title-rows", "--pause-tab", "--puppet-body=auto", "--puppet-liftable=auto"])
         fake = os.path.join(self.tmp, "tools")
         os.makedirs(os.path.dirname(os.path.join(fake, nc.KIT_PATHS)))
         with open(os.path.join(fake, nc.KIT_PATHS), "w", encoding="utf-8") as f:
@@ -118,7 +118,8 @@ class PuppetCloth(unittest.TestCase):
     def test_kit_pack_makes_young_puppets(self):
         """puppets-missing-0121: with --puppet-body / --puppet-liftable (row 317's lift) the game dropped every young Link
         puppet's create (state 4): nobody saw the other player in 0.12.1 rc1. The kit's three pack commands (kit-paths.ps1
-        Get-KitPackArgs, the Linux kit's build.sh, lanes.PACK_TOOL_ARGS) are the same and ask for neither."""
+        Get-KitPackArgs, the Linux kit's build.sh, lanes.PACK_TOOL_ARGS) are the same, and never ask for the carried pose
+        (--puppet-carry, lift-create-0121: the pieces with no example in the game's actors)."""
         import importlib.util
         import re
         here = os.path.dirname(os.path.abspath(__file__))
@@ -136,7 +137,7 @@ class PuppetCloth(unittest.TestCase):
         self.assertEqual(win, linux)
         self.assertEqual(win, list(lanes.PACK_TOOL_ARGS))
         for flags in (win, linux):
-            self.assertFalse([w for w in flags if w.startswith(("--puppet-body", "--puppet-liftable"))], flags)
+            self.assertFalse([w for w in flags if w.startswith("--puppet-carry")], flags)
 
     def test_parse_takes_nan_words(self):
         """A '-nan(ind)' / 'inf' word (Windows CRT %g of game memory) parses as NaN, never raises."""
