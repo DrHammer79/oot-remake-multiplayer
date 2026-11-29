@@ -63,6 +63,7 @@ struct World {
     std::set<std::string> stopped_presets;  // presets whose run is stopped (a timeout, the game closing)
     bool probe = false;                 // Hooks::probe_presets (off: the tests count every run)
     bool spoiler = true;                // generate writes the --spoiler file (false: an OOTRR that writes none)
+    bool silver = false;                // generate places Silver Rupees (a Settings string with shuffle_silver_rupees)
     std::vector<std::string> staged;  // the size tables the last build saw beside it (their text, sorted)
     World() {
         std::error_code ec;
@@ -100,7 +101,11 @@ struct World {
             if (args.size() >= 4 && args[0] == "generate") {
                 const std::string s = args[1].rfind("OOTRR", 0) == 0 ? args[1] : "OOTRR1-P" + args[1];
                 Put(CoopMods::FromUtf8(args[3]), "{\n  \"format\": \"ootrr-seed\",\n  \"seed\": \"" + args[2] +
-                                                     "\",\n  \"settings\": \"" + s + "\",\n  \"placements\": {}\n}\n");
+                                                     "\",\n  \"settings\": \"" + s + "\",\n  \"placements\": {" +
+                                                     (silver ? "\"Ice Cavern Push Block Silver Rupee Center\": "
+                                                               "\"Silver Rupee (Ice Cavern Push Block)\""
+                                                             : "") +
+                                                     "}\n}\n");
                 if (args.size() >= 6 && args[4] == "--spoiler" && spoiler) {
                     Put(CoopMods::FromUtf8(args[5]), "Randomized chests\n  KF Kokiri Sword Chest: " + args[2] + "\n");
                 }
@@ -758,6 +763,8 @@ TEST_CASE("rando: game files of another version than 1.1.1 say what to do") {
     CHECK(BuildFailureHint("error: the game folder has no Pack/Actor/X.pack.zs").find("not version 1.1.1") !=
           std::string::npos);
     CHECK(BuildFailureHint("something else").empty());
+    // OOTRR 0.8.2 (owner 11-29): a seed with Silver Rupee shuffle is made, but its build fails.
+    CHECK(BuildFailureHint("error: chest 'IC Push Block' Silver Rupee not found in the scenes") == kSilverRupeesLine);
     World w;
     w.fail_at = 1;
     w.fail_output = "error: the game folder has no System/Resource/ResourceSizeTable.Product.112.rsizetable.zs\n";
@@ -769,6 +776,33 @@ TEST_CASE("rando: game files of another version than 1.1.1 say what to do") {
     REQUIRE(loader.Set(kFolder, "on", "1"));
     rando.Wait();
     CHECK(rando.Status().find("not version 1.1.1") != std::string::npos);
+}
+
+TEST_CASE("rando: a Settings string with Silver Rupee shuffle is refused before the build (owner 11-29)") {
+    CHECK(SeedSilverRupees("{\"placements\": {\"BotW Basement Silver Rupee Ladders Top\": \"Silver Rupee (Bottom of the Well "
+                           "Basement)\"}}"));
+    // The chests named after silver rupees are in every seed: not the shuffle.
+    CHECK_FALSE(SeedSilverRupees("{\"placements\": {\"Shadow Temple Early Silver Rupee Chest\": \"Bombs (5)\", "
+                                 "\"Gerudo Training Ground Underwater Silver Rupee Chest\": \"Rupee (1)\"}}"));
+    CHECK_FALSE(SeedSilverRupees(""));
+    World w;
+    w.silver = true;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "settings", "OOTRR1-SILVERON"));
+    REQUIRE(loader.Set(kFolder, "seed", "SILV1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 1);  // generate only: no build that cannot work
+    CHECK(w.runs[0].find(L"generate") != std::wstring::npos);
+    CHECK(rando.Status().find("Silver Rupee shuffle (shuffle_silver_rupees) is on") != std::string::npos);
+    CHECK(rando.Status().find("turn Silver Rupee shuffle off") != std::string::npos);
+    for (fs::directory_iterator d(w.mods), e; d != e; ++d) {
+        CHECK(d->path().filename().string().rfind("randomizer-SILV1", 0) != 0);
+    }
 }
 
 TEST_CASE("rando: the line a guest sends fits a chat line") {
@@ -1046,7 +1080,7 @@ TEST_CASE("rando: only the presets this OOTRR can make are offered, a bad one go
 }
 
 TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to generate (rows 250/255)") {
-    for (const char* p : {"open", "open_fast"}) {
+    for (const char* p : {"open", "open_fast", "full_open"}) {
         const std::string s = OwnPresetString(p);
         CHECK(IsSettingsString(s));
         const auto args = GenerateArgs(p, "abc", "seed.ootrr", "");
@@ -1067,6 +1101,9 @@ TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to genera
     CHECK(std::string(OwnPresetString("easy")).empty());
     CHECK(GenerateArgs("easy", "abc", "seed.ootrr", "")[1] == "easy");
     CHECK(ManifestText().find("\"value\": \"open\"") != std::string::npos);
+    // full_open (owner 11-29): offered as "Full shuffle (all open)", with no zh name of its own (we add none).
+    CHECK(FolderFor("abc", "full_open") != FolderFor("abc", "open"));
+    CHECK(ManifestText().find("{\"value\": \"full_open\", \"name\": \"Full shuffle (all open)\"}") != std::string::npos);
 }
 
 TEST_CASE("rando: a kit preset's seed built before 0.12.0 is made again under its string's folder (row 53)") {
