@@ -765,9 +765,11 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     CHECK(v.help.find("LICHII_") == std::string::npos);
 }
 
-TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off unless turned on)") {
+TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (on by default, here turned off)") {
     Menu m;
     CoopTitleMenu::Options o;
+    CHECK(o.voice);   // on by default (defaults-sweep-0121); this player turned it off (no Voice mode row)
+    o.voice = false;
     o.name = "Saria";
     m.Show(o);
     m.Open(Page::kSettings);
@@ -796,7 +798,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off u
     CHECK(v.rows[16].on);         // (Wait for the party: on unless turned off, row 298, owner 2026-11-29)
     CHECK(v.rows[17].fixed);      // (Down but not out: the session's, so not in one it waits, dimmed)
     CHECK(v.rows[19].kind == RowKind::kToggle);
-    CHECK_FALSE(v.rows[19].on);   // the default
+    CHECK_FALSE(v.rows[19].on);   // turned off above
     // the name, typed
     m.Press(Input::kDecide);
     CHECK(m.typing());
@@ -865,7 +867,9 @@ TEST_CASE("pause tab: Settings: voice on shows Voice mode, open mic first, push 
 
 TEST_CASE("pause tab: Settings: players on the map and their names, on unless turned off, each saved") {
     Menu m;
-    m.Show(CoopTitleMenu::Options{});
+    CoopTitleMenu::Options o;
+    o.voice = false;   // (no Voice mode row: the row numbers below)
+    m.Show(o);
     m.Open(Page::kSettings);
     View v = m.view();
     REQUIRE(v.rows.size() == 26);   // (the port, relay, room, network password, host rows and chat key rows before them, New Game+, Saves and Original game after)
@@ -1033,7 +1037,9 @@ TEST_CASE("pause tab: Settings: the chat key goes round the keys, Off among them
 
 TEST_CASE("pause tab: Settings: Controller and Keyboard rows when this Hookshot can choose (patch 0015)") {
     Menu m;
-    m.Show(CoopTitleMenu::Options{});
+    CoopTitleMenu::Options o;
+    o.voice = false;   // (no Voice mode row: the row list below)
+    m.Show(o);
     m.Open(Page::kSettings);
     SelectRow(m, "Chat key");
     m.SetInputRows("Controller: all", "Keyboard + mouse: window in front");

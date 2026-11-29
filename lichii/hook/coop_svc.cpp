@@ -27,6 +27,7 @@
 #include "coop_hold.h"
 #include "coop_sites.h"
 #include "coop_puppet.h"
+#include "coop_core_switches.h"
 #include "coop_puppet_config.h"
 
 namespace CoopSvc {
@@ -57,8 +58,8 @@ bool EnvOn(const char* name) {
 }
 
 bool Wanted() {
-    return EnvOn("LICHII_COOP_PUPPET") || EnvOn("LICHII_COOP_DEBUG_PUPPET") ||
-           EnvOn("LICHII_COOP_SPAWN") || EnvOn("LICHII_COOP_LIVE_EVENTS");
+    return CoopCoreSwitches::Puppets() || EnvOn("LICHII_COOP_DEBUG_PUPPET") ||
+           CoopCoreSwitches::Spawn() || EnvOn("LICHII_COOP_LIVE_EVENTS");
 }
 
 std::uint32_t Word(const std::vector<std::uint8_t>& bytes, std::size_t at) {
@@ -216,7 +217,7 @@ void PatchMain(std::uint64_t title_id, std::string_view module, std::string_view
                      CoopCounters::kCaveOffset, CoopCounters::kStartOffset);
         }
     }
-    if (EnvOn("LICHII_COOP_PUPPET") || EnvOn("LICHII_COOP_DEBUG_PUPPET")) {
+    if (CoopCoreSwitches::Puppets() || EnvOn("LICHII_COOP_DEBUG_PUPPET")) {
         CoopPuppetConfig::Configure();  // the cave may be here for the other callers alone
     }
 }

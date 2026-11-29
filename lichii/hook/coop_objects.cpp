@@ -20,12 +20,12 @@
 // the local player's pouch, topped up once a second through the game's own
 // flag write queue (docs/items.md hashes). It touches nothing else.
 //
-// LICHII_COOP_OBJECTS=1 shares enemies with the other games (Share and
-// OnEvent below; the rules are in coop_objects_sync.h). Off by default until
-// the two-game test passes. With it:
+// LICHII_COOP_OBJECTS (on unless =0, coop_core_switches.h) shares enemies with
+// the other games (Share and OnEvent below; the rules are in
+// coop_objects_sync.h). With it:
 // - copies we do not own are placed every game frame where the owner's enemy
 //   was, by the game's own setter on its calc thread (Mover; needs the svc
-//   cave, so LICHII_COOP_PUPPET=1 or LICHII_COOP_SPAWN=1);
+//   cave, so LICHII_COOP_PUPPET or LICHII_COOP_SPAWN on, the default);
 //   LICHII_COOP_OBJECTS_POSE=0 stops it;
 // - a pickup another game took (a key64 flag set to 1) is deleted here;
 // - a life a copy must lose is given to the game as damage (added to the s32
@@ -147,6 +147,7 @@
 #include "coop_event_member.h"
 #include "coop_event_owner.h"
 #include "coop_world_snapshot.h"
+#include "coop_core_switches.h"
 #include <set>
 
 namespace CoopObjects {
@@ -5065,14 +5066,14 @@ private:
                         hit_lives_.erase(last);
                     }
                 }
-                // One model for every enemy (fable-g4-enemies), off by default until its game run:
-                // LICHII_COOP_ENEMY_BRAIN=1 puts every plain Enemy_ on the bosses' native path (the owner's brain
+                // One model for every enemy (fable-g4-enemies), on by default since defaults-sweep-0121 (=0 turns it off):
+                // LICHII_COOP_ENEMY_BRAIN (on unless =0) puts every plain Enemy_ on the bosses' native path (the owner's brain
                 // and action verbs through the game's own two functions, the copy's own brain's changes skipped),
                 // so a copy's own AI no longer moves it against the owner's place. A plain one's Life is not held
                 // and its death, own hit and own wake run its own brain (CoopBossNative, Boss::plain). Its
                 // animation slots and its samples' hit place stay as a plain enemy's.
                 static const bool enemy_brain = [] {
-                    const bool on = EnemyBrainSwitch(EnvText("LICHII_COOP_ENEMY_BRAIN"));  // opt-in
+                    const bool on = EnemyBrainSwitch(EnvText("LICHII_COOP_ENEMY_BRAIN"));  // on unless =0 (defaults-sweep-0121)
                     LOG_INFO(Core, "coop: objects: enemies' brain path {} (LICHII_COOP_ENEMY_BRAIN)",
                              on ? "on: plain enemies take the owner's verbs" : "off: plain copies are posed");
                     return on;
@@ -7138,7 +7139,7 @@ Objects& Instance() {
         objects.debug_ = EnvFlag("LICHII_COOP_DEBUG_OBJECTS");
         objects.aggro_ = EnvFlag("LICHII_COOP_DEBUG_AGGRO");
         objects.cheat_ = EnvFlag("LICHII_COOP_OBJECTS_CHEAT");
-        objects.share_ = EnvFlag("LICHII_COOP_OBJECTS");
+        objects.share_ = CoopCoreSwitches::Objects();  // on unless =0 (coop_core_switches.h)
         objects.pose_ = EnvOnUnlessZero("LICHII_COOP_OBJECTS_POSE");
         objects.gimmick_probe_on_ = EnvFlag("LICHII_COOP_GIMMICK_PROBE");  // opt-in: many reads
         objects.logic_probe_on_ = EnvFlag("LICHII_COOP_LOGIC_PROBE");      // jabu-lifts: reads only

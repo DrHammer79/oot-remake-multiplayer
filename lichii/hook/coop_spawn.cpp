@@ -2255,6 +2255,7 @@ Director& TheDirector() {
 #include "coop_objects.h"  // OurLinkActor (row 177)
 #include "coop_flags.h"  // EmulatorMemory
 #include "coop_pvp_game.h"
+#include "coop_core_switches.h"
 #include "coop_svc.h"
 
 namespace CoopSpawn {
@@ -2273,21 +2274,7 @@ constexpr u64 kAsSlotRate = 0xd4;  // AS slot rate f32 (docs/puppet.md "Animatio
 constexpr std::size_t kMaxWalk = 8192;
 
 bool On() {
-    static const bool on = [] {
-#ifdef _WIN32
-        char* value = nullptr;
-        std::size_t size = 0;
-        if (_dupenv_s(&value, &size, "LICHII_COOP_SPAWN") != 0 || value == nullptr) {
-            return false;
-        }
-        const bool set = value[0] != '\0' && std::string_view(value) != "0";
-        std::free(value);
-        return set;
-#else
-        const char* v = std::getenv("LICHII_COOP_SPAWN");
-        return v != nullptr && v[0] != '\0' && std::string_view(v) != "0";
-#endif
-    }();
+    static const bool on = CoopCoreSwitches::Spawn();   // on unless =0 (coop_core_switches.h, defaults-sweep-0121)
     return on;
 }
 

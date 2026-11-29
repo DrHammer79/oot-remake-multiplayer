@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_objects_sync.h"
 #include "coop/protocol/animation_words.hpp"
+#include "coop_core_switches.h"
 #include "coop_sensor_claim.h"
 #include "coop_bomb_share.h"
 #include "coop_boss.h"
@@ -570,7 +571,7 @@ bool OnBrainPath(std::string_view name) {
 }
 
 bool EnemyBrainSwitch(std::string_view value) {
-    return !value.empty() && value != "0";
+    return CoopCoreSwitches::OnUnlessOff(value);   // on by default since defaults-sweep-0121 (OWNER 2026-11-29)
 }
 
 // Row 344: a look to send at once: one begun or ended, or a value 0.05 or more from the one sent (a stun's fade

@@ -40,6 +40,7 @@
 #include "coop_callers.h"
 #include "coop_camera.h"
 #include "coop_cheats.h"
+#include "coop_core_switches.h"
 #include "coop_cheats_panel.h"
 #include "coop_debug_panels.h"
 #include "coop_playtest.h"
@@ -2079,7 +2080,8 @@ CoopDraw::Scene DrawScene() {
     for (const auto& row : game ? rows : std::vector<CoopHook::PlayerRow>{}) {
         if (row.self) {   // our own line over the blocks: "You" and our voice state
             const std::uint8_t marks = marks_of(row);   // (our own microphone: talking or muted; no typing)
-            if (voice_on) own = CoopI18n::Tr("You") + CoopHookshot::TalkSuffix(marks, talking_word, muted_word);
+            if (voice_on) own = CoopI18n::Tr("You") + CoopHookshot::TalkSuffix(marks, talking_word, muted_word) +
+                                CoopDraw::MicOnWords(marks, CoopVoice::MicOpen());
             continue;
         }
         if (game_menu_up) continue;
@@ -2412,7 +2414,7 @@ bool Start(const HosCoopApi* api) {
     }
     // The same switches that make the emulator put its cave in.
     CoopLook::AgreeStartTunic();  // your start tunic from the pack's files, before the puppets read it (coop_look.h)
-    if (EnvOn("LICHII_COOP_PUPPET") || EnvOn("LICHII_COOP_DEBUG_PUPPET")) {
+    if (CoopCoreSwitches::Puppets() || EnvOn("LICHII_COOP_DEBUG_PUPPET")) {
         CoopPuppetConfig::Configure(PerceivedSafe());  // as the emulator's cave (coop_puppet_config.h)
     }
     CoopPackNotice::Enable(CoopPuppetConfig::HasPack());  // no pack: the chat says so once (coop_pack_notice.h)

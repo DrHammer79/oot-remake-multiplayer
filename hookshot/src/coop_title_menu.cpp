@@ -405,12 +405,12 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini) {
     o.cheats = On(IniGet(options_ini, "LICHII_COOP_CHEATS"));
     {
         const auto v = IniGet(options_ini, "LICHII_COOP_VOICE");
-        o.voice = On(v);
+        o.voice = !Off(v);   // on by default (defaults-sweep-0121, OWNER 2026-11-29): only an off line turns it off
         std::string m(Trim(v.value_or("")));
         std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         // push to talk only when the line turns voice on and is not open (an older on, 1, yes: as it meant);
-        // no line or off: voice off, and turning it on in the menu gives open mic
-        o.voice_ptt = o.voice && m != "open" && m != "open-mic";
+        // no line: voice on with open mic (the microphone opens only in a co-op session, coop_voice.cpp); off: off
+        o.voice_ptt = o.voice && !m.empty() && m != "open" && m != "open-mic";
         const std::string k(Trim(IniGet(options_ini, "LICHII_COOP_VOICE_KEY").value_or("")));
         if (k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) {
             o.voice_key = std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(k[0]))));
@@ -512,8 +512,8 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = password.empty() ? IniUnset(o, "server_password") : IniSet(o, "server_password", password, true);
     o = debug_panel ? IniSet(o, "LICHII_COOP_DEBUG_PANEL", "1", false) : IniUnset(o, "LICHII_COOP_DEBUG_PANEL");
     o = cheats ? IniSet(o, "LICHII_COOP_CHEATS", "1", false) : IniUnset(o, "LICHII_COOP_CHEATS");
-    // (voice-mode: open = on with open mic, ptt = push to talk, the line gone = off, the default)
-    o = voice ? IniSet(o, "LICHII_COOP_VOICE", VoiceMode(), false) : IniUnset(o, "LICHII_COOP_VOICE");
+    // (voice-mode: open = on with open mic, ptt = push to talk, off = off; no line = open, the default since defaults-sweep-0121)
+    o = voice ? IniSet(o, "LICHII_COOP_VOICE", VoiceMode(), false) : IniSet(o, "LICHII_COOP_VOICE", "off", false);
     // (kept while voice is off too: turning it on again uses the same microphone)
     o = voice_mic.empty() ? IniUnset(o, "LICHII_COOP_VOICE_MIC") : IniSet(o, "LICHII_COOP_VOICE_MIC", voice_mic, false);
     o = IniSet(o, "max_players", std::to_string(std::clamp(max_players, kMinPlayers, kMaxPlayers)), true);
@@ -534,7 +534,7 @@ std::vector<std::pair<std::string, std::string>> Options::Environment() const {
         {"LICHII_COOP_SHOW_PLAYERS", show_players ? "1" : ""},
         {"LICHII_COOP_DEBUG_PANEL", debug_panel ? "1" : ""},
         {"LICHII_COOP_CHEATS", cheats ? "1" : ""},
-        {"LICHII_COOP_VOICE", voice ? VoiceMode() : ""},
+        {"LICHII_COOP_VOICE", voice ? VoiceMode() : "off"},
         {"LICHII_COOP_VOICE_MIC", voice_mic},
         {"LICHII_COOP_MAP", map_players ? "" : "0"},
         {"LICHII_COOP_MAP_NAMES", map_names ? "" : "0"},
