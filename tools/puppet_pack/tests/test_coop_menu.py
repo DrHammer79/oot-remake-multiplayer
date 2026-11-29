@@ -251,6 +251,41 @@ class GameFilesTest(unittest.TestCase):
         self.assertGreater(pm.ROW_X - base_w / 2, system["Pa_Button_00"][0][0] + system["Pa_Button_00"][1][0] / 2)
         self.assertGreater(bottom, pm.SCREEN_BOTTOM)
 
+    def test_the_buttons_column_panel_a_copy_of_the_system_pages_own_behind_the_buttons(self):
+        # row 339b: pause_menu.add_column copies PlusMenu_00's P_SystemBg_00 (texture SystemMenuBg_00) into the System
+        # layout, the root's first child, hidden, centred on the buttons' column; its colours and alpha the same values
+        from puppet_pack import snail_layout, snail_uiedit, zs
+        dicts = zs.Dicts.from_romfs(GAME)
+        common = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
+        pages = common[pm.PAGES_LAYOUT]
+        said = []
+        out = pm.with_column(pm._system_layout(common[pm.SYSTEM_LAYOUT]), pages, log=said.append)
+        self.assertEqual(said, [])
+        ed = snail_uiedit.Editor(snail_layout.Layout(out))
+        self.assertTrue(ed.validate())
+        self.assertEqual(ed.names()[:2], ["RootPane", pm.COLUMN])
+        v = ed.pane(pm.COLUMN)
+        self.assertFalse(v.visible)
+        self.assertEqual(v.size, (1080.0, 2200.0))
+        self.assertAlmostEqual(v.pos[0], ed.pane("Pa_Button_00").pos[0], delta=4.0)   # (the column at -1328, buttons -1330)
+        self.assertEqual(v.pos[1], 0.0)
+        src = snail_uiedit.Editor(snail_layout.Layout(pages))
+        w = src.pane(pm.COLUMN_SOURCE)
+        texs = lambda e, p: [[t.ptr[0x8].text for t in q.ptr[0x0].items if t is not None and 0x8 in t.ptr]
+                             for q in e.clone(p.name, p.name + "_t").passes]
+        self.assertEqual(texs(ed, v), [["SystemMenuBg_00"]])
+        colour = lambda e, p: [snail_uiedit.palette(e.lay)[i]
+                               for i in e.dict_items(0x40)[p.material][1].get("<6I", 0x18)]
+        self.assertEqual(colour(ed, v), colour(src, w))
+        alpha = lambda e, p: bytes(e.lay.root.ptr[0x1E8].items[p.alpha_index].buf[:20])
+        self.assertEqual(alpha(ed, v), alpha(src, w))
+        self.assertEqual(snail_layout.build(snail_layout.Layout(out)), out)
+        self.assertEqual(ui_pack.part_layouts(out), ui_pack.part_layouts(pm._system_layout(common[pm.SYSTEM_LAYOUT])))
+        with self.assertRaises(pm.PauseMenuError):   # (once only)
+            pm.add_column(out, pages)
+        self.assertEqual(pm.with_column(out, pages, log=said.append), out)
+        self.assertEqual(len(said), 1)
+
     def test_real_files(self):
         from puppet_pack import zs
         dicts = zs.Dicts.from_romfs(GAME)

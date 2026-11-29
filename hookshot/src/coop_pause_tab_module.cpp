@@ -2685,6 +2685,10 @@ std::uint64_t g_minus_deco = 0;     // its pane in our page's part (LookMinusPag
 bool g_minus_deco_want = false;     // MinusWords' last say. g_mutex
 bool g_minus_card_want = false;     // row 339b: the list's card (MinusKeys) as MinusWords last said. g_mutex
 int g_minus_deco_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+// Row 339b: the buttons' column's panel (pause_menu.py's P_CoopColumn_00, a copy of the System page's own P_SystemBg_00
+// behind its buttons), stored hidden; shown while any of the page's rows shows. 0: an older pack, none.
+std::uint64_t g_minus_column = 0;   // its pane in our page's part (LookMinusPage). g_mutex
+int g_minus_column_vis = -1;        // shown (1) or not (0) as last set; -1 not set
 std::uint64_t g_minus_title = 0;    // Pa_CoopTitle_00's pane in our page's part (LookMinusPage; 0: an older pack). g_mutex
 std::string g_minus_title_text;     // its words shown ("" none: hidden), MinusWords. g_mutex
 int g_minus_title_vis = -1;         // shown (1) or not (0) as last set; -1 not set
@@ -2860,6 +2864,9 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     // good, so the heading's alignment stacks the name and its underline alone. Hidden until its words are set)
     g_minus_title = PaneIn(ctx, part, "Pa_CoopTitle_00"), g_minus_title_text.clear(), g_minus_title_vis = -1;
     if (!IsPart(g_minus_title)) g_minus_title = 0;
+    g_minus_column = PaneIn(ctx, part, "P_CoopColumn_00"), g_minus_column_vis = -1;   // (row 339b: with the rows)
+    if (g_minus_column != 0) SetVisible(ctx, g_minus_column, false), g_minus_column_vis = 0;
+    LOG_INFO(Core, "coop: pause tab: the - menu's page: the buttons' column panel {}", g_minus_column != 0 ? "found" : "not in the pack");
     if (g_minus_title != 0) {
         if (const std::uint64_t cap = PaneIn(ctx, PartLayout(part, "Pa_CoopTitle_00"), "Pa_Caption_00"); cap != 0) {
             SetVisible(ctx, cap, false);
@@ -2966,6 +2973,10 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     if (rows != g_minus_shown_rows) {
         for (int r = 0; r < kRows; ++r) SetVisible(ctx, g_minus_buttons[static_cast<std::size_t>(r)], ((rows >> r) & 1u) != 0);
         g_minus_shown_rows = rows, g_minus_cursor_set = false;
+    }
+    // (row 339b: the column's panel behind the rows while any shows, as the System page's behind its buttons)
+    if (const int column = rows != 0 ? 1 : 0; g_minus_column != 0 && column != g_minus_column_vis) {
+        SetVisible(ctx, g_minus_column, column != 0), g_minus_column_vis = column;
     }
     // The page's one cursor (player report 276), read from the Page at this update: the rows' (MinusRow) or, while
     // the list or a field's keys have the pad, the list's line (the Page's MinusLine, or co-op's menu's own pick and a
@@ -3473,6 +3484,7 @@ void ForgetCoopMenu(const char* why) {
     g_minus_help = 0, g_minus_vis = -1, g_minus_page_tab = -1, g_minus_cursor_set = false;
     g_minus_note = 0, g_minus_note_text.clear(), g_minus_note_vis = -1;
     g_minus_title = 0, g_minus_title_text.clear(), g_minus_title_vis = -1;
+    g_minus_column = 0, g_minus_column_vis = -1;
     g_map_hide = false, g_minus_on = false, g_coop_open_ms = 0;
     LOG_INFO(Core, "coop: pause tab: CoopMenu_00 {}: its page forgotten", why);
 }
