@@ -270,6 +270,17 @@ def copy_model_info(members, item, actor, project_name=None):
 # item's and keeps its dictionary bit (tunic._dict_bit), so the file's model dictionary stays as it is: the item's
 # FmdbName with its first three characters changed to the copy's tag (`L<k>_` a Look slot, `B<letter>_` a player
 # number). Items with no animation resources (swords, boots, gauntlets) keep the copies they had.
+# The fallback (row 320, zero regressions): the in-project copy is a TWIN, `<copy>_A` (`Weapon_Shield_Hylian_Look1_A`,
+# `Weapon_DekuStick_Blade3_A`), beside the copy exactly as 0.12.0 made it. The manifest lists the items that have twins
+# ("twins"); the co-op module dresses a puppet in the twin and, when the game does not make a twin (the piece in its
+# slot is another actor, or none), wears the 0.12.0 copy instead (lichii/hook/coop_puppet.cpp TwinCheck).
+TWIN_SUFFIX = "_A"
+
+
+def twin_name(copy):
+    return copy + TWIN_SUFFIX
+
+
 def keeps_project(members, item):
     """True when `item`'s copies keep its model project (row 320): its AnimationParam names resources.
     (COPY_RETARGET on: never, the copies get row 184's retargeted param instead.)"""

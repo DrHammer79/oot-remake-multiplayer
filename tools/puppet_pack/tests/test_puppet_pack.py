@@ -2099,8 +2099,19 @@ class FullBuildTest(unittest.TestCase):
             out, "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"))))
         game = sarc.read(d.decompress(build.read(os.path.join(self.romfs, f"Pack/Actor/{item}.pack.zs"))))
         item_ref = byml.loads(game[look_items.actor_param_path(item)])["Components"]["AnimationRef"]
+        self.assertEqual(m["look_items"]["twins"], [item])
         for k in range(1, m["look_items"]["neutral"] + 1):
-            actor = look_items.actor_name(item, k)
+            # The 0.12.0 copy, as it was (the fallback): its own project, the item's FmdbName.
+            plain_copy = look_items.actor_name(item, k)
+            self.assertEqual((rows[plain_copy]["ModelProjectName"], rows[plain_copy]["FmdbName"]), (plain_copy, item))
+            files = sarc.read(d.decompress(build.read(os.path.join(out, f"Pack/Actor/{plain_copy}.pack.zs"))))
+            comps = byml.loads(files[look_items.actor_param_path(plain_copy)])["Components"]
+            self.assertEqual(byml.loads(files[comps["ModelInfoRef"][1:]]), {"FmdbName": item, "ModelProjectName": plain_copy})
+            got = d.decompress(build.read(os.path.join(out, f"Model/{plain_copy}.{item}.bfres.zs")))
+            self.assertEqual(got, model.replace(b"Mt_Weapon_Shield_Hylian_Alb\x00", f"C{k}_Weapon_Shield_Hylian_Alb\x00".encode()))
+            # Its twin in the item's own project.
+            actor = look_items.twin_name(plain_copy)
+            self.assertEqual(actor, f"{item}_Look{k}_A")
             fm = f"L{k}_pon_Shield_Hylian"
             self.assertEqual(look_items.copy_fmdb(item, look_items.look_tag(k)), fm)
             self.assertEqual((len(fm), tunic._dict_bit(fm)), (len(item), tunic._dict_bit(item)))
@@ -2122,15 +2133,19 @@ class FullBuildTest(unittest.TestCase):
             self.assertIn(m_rel + ".zs", m["look_items"]["files"])
             self.assertGreater(t.get(m_rel) or 0, 0)
             self.assertFalse(os.path.exists(os.path.join(out, f"Model/{actor}.{item}.bfres.zs")))   # no own project
+            self.assertIn(f"Pack/Actor/{actor}.pack.zs", m["look_items"]["files"])
         # The game's own model and pack are not in the pack.
         self.assertFalse(os.path.exists(os.path.join(out, f"Model/{item}.{item}.bfres.zs")))
         self.assertFalse(os.path.exists(os.path.join(out, f"Pack/Actor/{item}.pack.zs")))
-        # A model whose name is not there once: the item is left out and said, the rest of the pack is made.
+        # A model whose name is not there once: no twins (said); its 0.12.0 copies are made all the same.
         self.write(f"Model/{item}.{item}.bfres.zs", zstandard.ZstdCompressor().compress(b"FRES" + bytes(12)))
         said = []
-        m = build.build(self.romfs, os.path.join(self.dir, "mod2"), log=said.append, tunics=("red",), look_slots=2)
-        self.assertIsNone(m["look_items"])
-        self.assertTrue(any(item in line and "left out" in line for line in said), said)
+        out2 = os.path.join(self.dir, "mod2")
+        m = build.build(self.romfs, out2, log=said.append, tunics=("red",), look_slots=2)
+        self.assertEqual((m["look_items"]["actors"], m["look_items"]["twins"]), ([item], []))
+        self.assertTrue(any(item in line and "no twins" in line for line in said), said)
+        self.assertTrue(os.path.exists(os.path.join(out2, "romfs", f"Pack/Actor/{item}_Look1.pack.zs")))
+        self.assertFalse(os.path.exists(os.path.join(out2, "romfs", f"Pack/Actor/{item}_Look1_A.pack.zs")))
 
     def test_animated_blade_copies_keep_the_model_project(self):
         # Row 320, the wearer copies the same way: a held item whose AnimationParam names resources (the Deku Stick,
@@ -2163,11 +2178,17 @@ class FullBuildTest(unittest.TestCase):
         self.assertEqual(m["blade_items"]["actors"], ["Weapon_DekuStick", "Weapon_DekuStickTwin"], said)
         rows = {r["__RowId"]: r for r in byml.loads(d.decompress(build.read(
             os.path.join(out, "RSDB/ActorInfo.Product.999.rstbl.byml.zs"))))}
+        self.assertEqual(m["blade_items"]["twins"], ["Weapon_DekuStick", "Weapon_DekuStickTwin"])
         self.assertEqual(sorted(f for f in m["blade_items"]["files"] if f.startswith("Model/")),
-                         [f"Model/{project}.Ba_m_DekuStick.bfres.zs", f"Model/{project}.Bb_m_DekuStick.bfres.zs"])
+                         [f"Model/{project}.Ba_m_DekuStick.bfres.zs", f"Model/{project}.Bb_m_DekuStick.bfres.zs",
+                          f"Model/{project}_Blade1.{project}.bfres.zs", f"Model/{project}_Blade1.{project}_Small.bfres.zs",
+                          f"Model/{project}_Blade2.{project}.bfres.zs", f"Model/{project}_Blade2.{project}_Small.bfres.zs"])
         for n, fm in ((1, "Ba_m_DekuStick"), (2, "Bb_m_DekuStick")):
             for name in ("Weapon_DekuStick", "Weapon_DekuStickTwin"):
-                actor = look_items.blade_name(name, n)
+                plain_copy = look_items.blade_name(name, n)   # (0.12.0's, the fallback)
+                self.assertEqual((rows[plain_copy]["ModelProjectName"], rows[plain_copy]["FmdbName"]),
+                                 (f"{project}_Blade{n}", project))
+                actor = look_items.twin_name(plain_copy)
                 self.assertEqual((rows[actor]["ModelProjectName"], rows[actor]["FmdbName"]), (project, fm))
                 files = sarc.read(d.decompress(build.read(os.path.join(out, f"Pack/Actor/{actor}.pack.zs"))))
                 comps = byml.loads(files[f"Actor/{actor}.engine__actor__ActorParam.bgyml"])["Components"]
@@ -2175,7 +2196,8 @@ class FullBuildTest(unittest.TestCase):
                 self.assertEqual(comps["AnimationRef"], "?" + an)
             got = d.decompress(build.read(os.path.join(out, f"Model/{project}.{fm}.bfres.zs")))
             self.assertIn(struct.pack("<H", len(fm)) + f"{fm}\x00".encode(), got)
-            self.assertFalse(os.path.exists(os.path.join(out, f"Model/{project}_Blade{n}.{project}.bfres.zs")))
+            self.assertEqual(d.decompress(build.read(os.path.join(out, f"Model/{project}_Blade{n}.{project}.bfres.zs"))),
+                             model)   # (0.12.0's: the game's bytes)
 
     def test_copy_fmdb_names(self):
         # Row 320: a copy's FmdbName in the item's project, and what is refused rather than guessed.
