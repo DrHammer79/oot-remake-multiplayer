@@ -230,6 +230,12 @@ public:
             }
         }
     }
+    // Row 11 animations: player `number`'s Link is parked out of sight (their puppet shows what they do): it is
+    // given no input (a still pad) and their frames meanwhile are dropped, so it never walks off under the floor
+    // and does not replay them when shown again. The calc thread.
+    void SetParked(std::uint8_t number, bool parked) {
+        if (number >= 1 && number <= kMaxPlayers) parked_[number].store(parked, std::memory_order_relaxed);
+    }
     // That player's frames, from the network thread.
     void Receive(std::uint8_t number, const std::vector<Frame>& frames, float turn_radians = 0.0f) {
         if (number < 1 || number > kMaxPlayers) return;
@@ -262,6 +268,18 @@ public:
                 return 0;  // the local Link (or not known): the game's own read
             }
             Queue& q = queues_[static_cast<std::size_t>(remote)];
+            if (parked_[static_cast<std::size_t>(remote)].load(std::memory_order_relaxed) && id != kWrapInputOff) {
+                q.Clear();  // (parked: a still pad)
+                const Frame f{};
+                if (id == kWrapButtons) {
+                    guest.write(x[0] + addr::kOutPressed, &f.pressed, 2);
+                    guest.write(x[0] + addr::kOutHeld, &f.held, 2);
+                    guest.write(x[0] + addr::kOutReleased, &f.released, 1);
+                } else {
+                    guest.write(x[0] + addr::kOutSticks, f.sticks.data(), 16);
+                }
+                return 1;
+            }
             if (id == kWrapInputOff) {
                 x[0] = 0;  // the local game's menu or event does not stop another player's Link
             } else if (id == kWrapButtons) {
@@ -346,6 +364,7 @@ private:
 
     static constexpr std::size_t kLocalMax = 512;  // nobody takes them (not connected): no growth
     std::array<std::atomic<std::uint64_t>, kMaxPlayers + 1> actors_{};
+    std::array<std::atomic<bool>, kMaxPlayers + 1> parked_{};
     std::array<Queue, kMaxPlayers + 1> queues_;
     std::mutex local_mutex_;
     std::vector<Frame> local_;
