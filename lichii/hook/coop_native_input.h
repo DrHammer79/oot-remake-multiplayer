@@ -9,7 +9,7 @@
 //     button twice;
 //   - the move stick is pushed against the sender's camera: ViewOf reads a camera's ground directions from its
 //     matrix, Restick puts the stick into ours (the same direction in the world, no handedness assumed);
-//   - the other stick (the camera's) is never given to another player's Link: it must never turn our camera.
+//   - only the move stick is sent and given (ForCopy): no button, and never the camera stick (our camera's).
 #pragma once
 
 #include <array>
@@ -63,12 +63,9 @@ inline void Restick(Frame& f, const View& theirs, const View& ours) {
     f.sticks[1] = std::fmax(-1.0f, std::fmin(1.0f, b));
 }
 
-// What another player's Link may get of a frame: the camera stick never (it is our camera's).
-inline Frame ForCopy(Frame f) {
-    f.sticks[2] = 0.0f;
-    f.sticks[3] = 0.0f;
-    return f;
-}
+// What another player's Link may get of a frame: its move stick only (CoopPlayerInput::MovementOnly): no button
+// (a door, a talk, the Ocarina, an item of this game's save), and never the camera stick (our camera's).
+inline Frame ForCopy(const Frame& f) { return CoopPlayerInput::MovementOnly(f); }
 
 // The sending game. The present thread.
 class Sender {
@@ -83,7 +80,7 @@ public:
     // The local Link's frames since the last call (Wraps::TakeLocal), in order.
     void Push(const std::vector<Frame>& frames) {
         for (const Frame& f : frames) {
-            fresh_.push_back(f);
+            fresh_.push_back(ForCopy(f));  // what a copy may get is all that is sent
             if (fresh_.size() > kMaxFrames) {
                 fresh_.erase(fresh_.begin());  // (a stall: the oldest are given up)
             }

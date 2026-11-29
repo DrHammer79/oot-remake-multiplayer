@@ -1,7 +1,8 @@
 # The other player's Link as a real second Player
 
-Status: research and a first test switch. Not in any release. The puppet from the puppet pack
-(docs/puppet.md) stays the way other players are shown until every step below is proven in game.
+Status: ON by default from 0.12.1 (row 11, never run in a game before the owner's rc test) on Hookshot
+(patch 0017's input wraps), for players with Link's own look only; the puppet from the puppet pack
+(docs/puppet.md) stays for everyone else, on the emulator, and for the whole session after any failure.
 The wider plan (bodies, lifting, bombs changing hands, PvP on real bodies) and how this real-Player
 track fits in it: [native-puppets.md](native-puppets.md).
 
@@ -52,10 +53,36 @@ player sends tens of bytes a frame, which is what 16 players need.
    the fallback.
 5. **Numbers** for 16 players.
 
-## The test switch
+## What a copy is given (row 11, P6)
+
+- **Only the move stick.** The buttons' read (main+0x279ce80) fills three words from the controller
+  (sead-style ControllerBase update, main+0x3483680 and main+0x36a228: hold at +0x114 is set, then
+  +8 = hold & ~previous, +0xc = previous & ~hold): out+0x18 the buttons **pressed** this frame (from
+  +8), out+0x1a those **held** (from +0x114), out+0x1c those **released** (from +0xc). The bit
+  order is in `coop_player_input.h`; which pad button each bit is was not proven in a game, so no
+  button is passed on: pressed, held and released are 0 for a copy, sent and received
+  (`CoopPlayerInput::MovementOnly`, `tests/lichii/native_input_test.cpp`). A copy can therefore not
+  open a door, start a talk, play the Ocarina or use an item of the viewer's save. It walks, runs,
+  and jumps off ledges by itself (the game's own jumps come from the stick); sword swings, rolls,
+  items and targeting are not shown on it yet.
+- **Never the camera stick**, and the local game's menus or events do not stop it (wrap 18).
+- **Only where the real Player shows them as they are** (`Planner::NativeShows`): no character,
+  colour, tunic or look copy of their own, shown and not riding, not in PvP on real bodies, not
+  held by our Link, and not in a scene with stealth guards (the quiet copy). Everyone else: the
+  usual puppet.
+- **Per-session fallback** (logged once, `coop: native player:`): a create that never came, a
+  missing component, the game taking it for its own player, an actor class without the known
+  setter, or 90 frames in a row put back on its player's place -> every copy is the usual puppet
+  until the next session.
+- **Not covered by the mask** (owner's rc check): what a real Player does by touching things with
+  its body in the viewer's game (pushing a block, stepping on a floor switch, walking over a rupee
+  or a heart) is not known.
+
+## The switch
 
 | Variable | Effect |
 |---|---|
-| `LICHII_COOP_NATIVE_PLAYER=1` | other players (and the test puppet) are `Player_Child` / `Player_Adult`, created and then left alone; the log has `native player:` lines. For tests only: the second Link reads your own pad until step 2 |
+| (not set) | on: as above, on Hookshot only (the emulator has no input wraps) |
+| `LICHII_COOP_NATIVE_PLAYER=0` | every copy is the usual puppet (as 0.12.0) |
 
 `LICHII_COOP_PUPPET_ACTOR` still overrides the actor name.
