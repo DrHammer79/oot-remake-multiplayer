@@ -30,12 +30,12 @@ The randomizer is **off** until the host turns it on. Each game builds the seed 
 
 ## Each guest
 
-1. Start the game fresh and **join from the title screen**. Do not load a save yet.
-2. The host's switch and seed reach your game by themselves; there is nothing to set. The chat says "Randomizer on: keep the game open ...". Stay on the title for about a minute while your game builds the seed.
-3. The chat says "Randomizer seed X is ready: RESTART the game now ...". Close the game and start it again (Start Squadala, or the Restart button in the Insert menu's Mods tab).
-4. Join again from the title. Wait for "Success, load any save.", then load any save: you play the host's file.
+1. Start the game fresh and **join from the title screen** (or the Multiplayer or Lobby tab). Do not load a save yet.
+2. A game on another seed than the host's is not let in (protocol 19, [seed-gate.md](seed-gate.md)). The Join page says so instead: "HOST is playing a randomizer. You'll need to build the seed to join. ... Is this okay?". Choose **Yes**: your game takes the host's seed and settings as its own and builds the seed (about a minute; stay on the page). Your other seeds are switched off; they stay in `mods`.
+3. The page says "The randomizer seed has been built. Squadala will now close." Choose **Okay**: the game closes.
+4. Start it again with **Start Squadala** and choose **Join HOST again** on the Join page. Wait for "Success, load any save.", then load any save: you play the host's file.
 
-Guests can join one after another. Each one waits for its own build and restarts once. A seed is built once and kept, so a guest who built it before skips the wait.
+A guest already on the host's seed (built before, the same kit) gets in at once. Guests can join one after another, each building once. A host on the base game turns a guest's randomizer off the same way ("You'll need to turn yours off to join").
 
 ## Sharing the seed: spoiler log and settings string
 
@@ -55,7 +55,7 @@ From 0.11.8, a seed made outside the kit (OOTRR built from source, or OOTRR's ow
 3. The host leaves the **Randomizer** switch off and hosts. Everyone starts the game from the kit (its start fits the seed for the co-op puppets).
 4. Guests join from the title as usual, then everyone starts a new save.
 
-Each guest's chat says "Randomizer: the host plays the seed randomizer-X, and yours is the same: it stays on". A guest without the folder, or with a different copy, plays the base game's chests in the host's world; its chat says what to copy, and the host's chat names that player. Delete your copy, copy the host's whole folder in again (unchanged) and restart. Details: `docs/mods.md`, "Sharing a seed you built yourself".
+A guest with the same folder (the same files) gets in. A guest without it, or with a different copy, is not let in (protocol 19): its Join page says "HOST is playing a hand-made seed. Ask the host for its seed folder, put it in your mods folder, then restart." Delete your copy, copy the host's whole folder in again (unchanged) and restart. Details: `docs/mods.md`, "Sharing a seed you built yourself".
 
 ## What the chat lines mean
 

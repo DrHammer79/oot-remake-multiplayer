@@ -2767,3 +2767,117 @@ TEST_CASE("co-op settings: reconnect on unless turned off, the in-game Host's ro
     CHECK_FALSE(Options::Read("", "").HostAsksRouter(true));        // (the autotest's host: never)
     CHECK_FALSE(Options::Read("", "upnp = no").HostAsksRouter(false));
 }
+
+// Seed gate (docs/seed-gate.md): a join refused for the randomizer seed, its offer on the Join page.
+TEST_CASE("pause tab: seed gate: the question's lines are notes, Yes the one row, Back is No") {
+    Menu m;
+    m.Show({});
+    SeedOffer o;
+    o.lines = {"Saria is playing a randomizer seed.", "Is this okay?", ""};
+    o.yes = "Yes";
+    m.SetSeedOffer(o);
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Names(m) == std::vector<std::string>{"Saria is playing a randomizer seed.", "Is this okay?", "", "Yes"});
+    CHECK(Selected(m) == "Yes");   // (one press says Yes)
+    View v = m.view();
+    CHECK(v.rows[0].kind == RowKind::kNote);
+    CHECK(v.rows[2].kind == RowKind::kNote);
+    CHECK(v.rows[0].own_name);   // (the module's words: never looked up)
+    CHECK(v.help.empty());       // (nothing in the help line: nothing pages)
+    CHECK_FALSE(m.BackLeaves());
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "Yes");   // (the notes are never selected)
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedYes);
+
+    // Building: notes only, nothing to press; Back does nothing then.
+    SeedOffer working;
+    working.state = SeedOffer::State::kWorking;
+    working.lines = {"Seed: ABC", "Settings: default", "Building the randomizer seed.", "Please wait..."};
+    m.SetSeedOffer(working);
+    CHECK(Names(m) == working.lines);
+    CHECK(m.view().selected == -1);
+    m.Press(Input::kBack);
+    CHECK_FALSE(m.TakeRequest());
+    CHECK(m.seed_offer().has_value());
+
+    // Done: Okay the one row, chosen; it asks to close the game, and so does Back.
+    SeedOffer done;
+    done.state = SeedOffer::State::kDone;
+    done.lines = {"The randomizer seed has been built,", "and Squadala will now close.", ""};
+    m.SetSeedOffer(done);
+    CHECK(Names(m) == std::vector<std::string>{"The randomizer seed has been built,", "and Squadala will now close.", "",
+                                               "Okay"});
+    CHECK(Selected(m) == "Okay");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedOk);
+    m.Press(Input::kBack);   // (Back closes the game too, as Okay)
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedOk);
+}
+
+TEST_CASE("pause tab: seed gate: a failure says why in the help line, and Back drops it, no Yes: Back only") {
+    Menu m;
+    m.Show({});
+    SeedOffer failed;
+    failed.state = SeedOffer::State::kFailed;
+    failed.lines = {"The seed could not be built.", ""};
+    failed.help = "OOTRR is missing";
+    m.SetSeedOffer(failed);
+    CHECK(Names(m) == failed.lines);
+    CHECK(m.view().help == "OOTRR is missing");
+    m.Press(Input::kBack);
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedNo);
+    CHECK_FALSE(m.seed_offer().has_value());
+    CHECK(m.page() == Page::kJoin);
+
+    SeedOffer hand;
+    hand.lines = {"Saria is playing a hand-made seed.", ""};
+    m.SetSeedOffer(hand);
+    CHECK(Names(m) == hand.lines);
+    m.Press(Input::kBack);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedNo);
+}
+
+TEST_CASE("pause tab: seed gate: off the title the rows' values and the longer help, on the title the plain rows") {
+    Menu m;
+    m.Show({});
+    SeedOffer o;
+    o.lines = {"Saria is playing a randomizer.", ""};
+    o.yes = "Yes";
+    o.value = "Build the Seed";
+    o.menu_help = "This will begin the seed building process. Please stay on this screen for a minute or two.";
+    m.SetSeedOffer(o);
+    View v = m.view();
+    REQUIRE(v.rows.size() == 3);
+    CHECK(v.rows[2].name == "Yes");
+    CHECK(v.rows[2].value == "Build the Seed");
+    CHECK(v.rows[2].own_value);
+    CHECK(v.help == o.menu_help);
+
+    SeedOffer done;
+    done.state = SeedOffer::State::kDone;
+    done.lines = {"Squadala will now close.", ""};
+    done.value = "Close Squadala";
+    done.menu_help = "The seed ABC has been built, and will be active the next time you launch Squadala.";
+    m.SetSeedOffer(done);
+    CHECK(m.view().rows[2].value == "Close Squadala");
+    CHECK(m.view().help == done.menu_help);
+
+    Menu title;   // (the title's own pages: SetTitle, as every page's title rows)
+    title.SetTitle(true);
+    title.Show({});
+    title.SetSeedOffer(o);
+    v = title.view();
+    CHECK(v.rows[2].value.empty());
+    CHECK(v.help.empty());
+}
