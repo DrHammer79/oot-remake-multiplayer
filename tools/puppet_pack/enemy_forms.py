@@ -3,9 +3,11 @@ enemy kind they killed. The body is the game's own enemy, made from the player's
 `CoopForm_<Enemy>` is the enemy's ActorParam (its `$parent` chain merged) and its pack's files, with:
 
 - its own action sequences kept, but never run: the enemy's BSA scheduler (`SchedulerParam`, read from the romfs)
-  maps each brain verb to an action-sequence container; the form's copy keeps the containers in FORM_KEEP_BRAIN_VERBS:
-  its fight (`Enemy_Stalchild_LandBattle`, whose AI asks its moves through 13 `ExecuteBSAInvokeActionVerbWithArgs`
-  nodes) and the event one (`EnemyBase_EventAIAndHidden`). The hook needs one node of the form's own AI that asks a
+  maps each brain verb to an action-sequence container; the form's copy is the WHOLE scheduler (row 342 rc17f, B #205):
+  every brain verb keeps the enemy's own container, so the form's own first verb (e.g. Wolfos' Wait), which runs a frame
+  or two before the hook's verb, always has the container the game gives it, never a verb whose container we took away.
+  Its fight (`Enemy_Stalchild_LandBattle`, whose AI asks its moves through 13 `ExecuteBSAInvokeActionVerbWithArgs`
+  nodes) must be there; the event one (`EnemyBase_EventAIAndHidden`) asks no move. The hook needs one node of the form's own AI that asks a
   move (the game's request function keeps the asking node in the move's slot and reads its name: coop_boss_native.h
   RequestFromAction), so it sets the fight's brain verb, refuses the form's own brain changing it, and answers every
   move the fight asks as taken without running it (as a boss copy's own are skipped); the moves (walk, attack, sink)
@@ -74,11 +76,6 @@ ASK_NODE = "ExecuteBSAInvokeActionVerbWithArgs"
 # The game's shared AI pack (Pack/AI.Global.Product.<n>.pack.zs): the Stalfos', Wolfos' and every Simple fight AI
 # are there, not in the enemy's own pack.
 AI_GLOBAL_GLOB = "AI.Global.Product.*.pack.zs"
-# Brain verbs whose action-sequence container the form keeps (murmur3 of the verb names, read from
-# BSA/SchedulerParam/Enemy_Stalchild: 860217336 -> Enemy_Stalchild_LandBattle, the fight, whose AI names the node the
-# hook asks with (coop_enemy_forms_game.h kDrivenBrainVerb); 1811304898 -> EnemyBase_EventAIAndHidden, the container
-# every enemy has for events and hiding).
-FORM_KEEP_BRAIN_VERBS = (860217336, 1811304898)
 FORM_DROP_COMPONENTS = ("ActorGameDataSetting", "DropRef")
 # The battle presentation every form gets (row 342 review-a105-6 13): the game's own no-BGM, no-battle-group one
 # (BattlePresentationParam EnemyNoBattleBgm: 4 start conditions, no BgmName, no BattleGroupNameHash; the plain
@@ -110,13 +107,16 @@ def _num(v):
 
 
 def form_scheduler(scheduler):
-    """The enemy's SchedulerParam with only the FORM_KEEP_BRAIN_VERBS containers."""
+    """The form's SchedulerParam: the enemy's whole one, every brain verb with its own container (row 342 rc17f,
+    B #205). A trimmed copy (only the fight and event verbs) left the form's own first verb (Wolfos: Wait x2,
+    SpringOutAppear, ReturnToHome, InaccessibleToTarget) with no container for the frames before the hook's verb; the
+    hook refuses the form's own verb changes after the first, so nothing is gained by trimming. It must hold the fight
+    verb the hook holds the form in (FIGHT_BRAIN_VERB, coop_enemy_forms_game.h kDrivenBrainVerb)."""
     if not isinstance(scheduler, dict) or not isinstance(scheduler.get("BrainVerbs"), list):
         raise FormError("the enemy's SchedulerParam has no BrainVerbs list")
-    out = dict(scheduler)
-    out["BrainVerbs"] = [v for v in scheduler["BrainVerbs"]
-                         if isinstance(v, dict) and _num(v.get("BrainVerb")) in FORM_KEEP_BRAIN_VERBS]
-    return out
+    if not any(isinstance(v, dict) and _num(v.get("BrainVerb")) == FIGHT_BRAIN_VERB for v in scheduler["BrainVerbs"]):
+        raise FormError("the enemy's SchedulerParam has no LandBattle brain verb")
+    return dict(scheduler)
 
 
 def param_sources(members, source, name, flatten, ref_to_member):

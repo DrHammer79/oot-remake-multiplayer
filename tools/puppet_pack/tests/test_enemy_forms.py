@@ -14,7 +14,7 @@ from puppet_pack.boss_beaten import murmur3  # noqa: E402
 
 LAND = 860217336     # Enemy_Stalchild_LandBattle's brain verb (romfs SchedulerParam)
 EVENT = 1811304898   # EnemyBase_EventAIAndHidden's
-OTHER = 12345        # (a brain verb of another container: left out)
+OTHER = 12345        # a brain verb of another container (kept: the scheduler is kept whole)
 
 AP = "Actor/Enemy_Stalchild.engine__actor__ActorParam.bgyml"
 BASE = "Actor/EnemyBase.engine__actor__ActorParam.bgyml"
@@ -245,7 +245,9 @@ class EnemyFormTest(unittest.TestCase):
                          "Work/BSA/SchedulerParam/CoopForm_Stalchild.game__bsa__SchedulerParam.gyml")
         self.assertEqual(bsa["ActionSlotMainAin"], "Work/AI/Root/Enemy_Stalchild.action.root.ain")  # its own moves
         sched = byml.loads(files["BSA/SchedulerParam/CoopForm_Stalchild.game__bsa__SchedulerParam.bgyml"])
-        self.assertEqual([enemy_forms._num(v["BrainVerb"]) for v in sched["BrainVerbs"]], [LAND, EVENT])
+        # The whole scheduler (row 342 rc17f): every verb keeps the enemy's own container, none left without one.
+        self.assertEqual(sched, byml.loads(enemy_members()[SCHED]))
+        self.assertEqual([enemy_forms._num(v["BrainVerb"]) for v in sched["BrainVerbs"]], [LAND, EVENT, OTHER])
         self.assertIs(sched["UseCustomScheduler"], False)
 
     def test_every_form_gets_the_no_battle_presentation(self):
@@ -296,6 +298,8 @@ class EnemyFormTest(unittest.TestCase):
             form(player_parts=({}, {}))
         with self.assertRaises(enemy_forms.FormError):
             enemy_forms.form_scheduler({"UseCustomScheduler": False})
+        with self.assertRaisesRegex(enemy_forms.FormError, "no LandBattle"):  # the verb the hook holds the form in
+            enemy_forms.form_scheduler({"BrainVerbs": [{"BrainVerb": byml.UInt(EVENT)}]})
 
     def test_row(self):
         row = enemy_forms.form_row({"__RowId": "Enemy_Stalchild", "ELinkUserName": "Enemy_Stalchild",
@@ -318,7 +322,8 @@ class EnemyFormTest(unittest.TestCase):
 
     def test_every_kind_is_held_in_the_fight_verb_the_pack_keeps(self):
         self.assertEqual(enemy_forms.FIGHT_BRAIN_VERB, LAND)
-        self.assertIn(enemy_forms.FIGHT_BRAIN_VERB, enemy_forms.FORM_KEEP_BRAIN_VERBS)
+        sched = {"BrainVerbs": [{"BrainVerb": byml.UInt(LAND)}, {"BrainVerb": byml.UInt(OTHER)}]}
+        self.assertEqual(enemy_forms.form_scheduler(sched), sched)  # kept whole, the fight verb in it
 
     def test_the_hook_holds_the_form_in_a_kept_brain_verb(self):
         # 0.13.0 rc2's "back to Link after ~7 s": the hook set a brain verb whose container asks no move (no node).
@@ -329,7 +334,7 @@ class EnemyFormTest(unittest.TestCase):
             m = re.search(r"kDrivenBrainVerb = (\d+)u;", f.read())
         self.assertIsNotNone(m)
         self.assertEqual(int(m.group(1)), LAND)
-        self.assertIn(LAND, enemy_forms.FORM_KEEP_BRAIN_VERBS)
+        self.assertEqual(int(m.group(1)), enemy_forms.FIGHT_BRAIN_VERB)
 
     def test_write_leaves_out_a_missing_enemy(self):
         with tempfile.TemporaryDirectory() as romfs:

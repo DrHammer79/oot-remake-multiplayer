@@ -26,7 +26,7 @@
 
 namespace CoopEnemyFormsGame {
 
-// The brain verb the form is held in (tools/puppet_pack/enemy_forms.py FORM_KEEP_BRAIN_VERBS: murmur3 of the verb's
+// The brain verb the form is held in (tools/puppet_pack/enemy_forms.py FIGHT_BRAIN_VERB: murmur3 of the verb's
 // name, BSA/SchedulerParam/Enemy_Stalchild -> Enemy_Stalchild_LandBattle): its fight AI asks moves through
 // ExecuteBSAInvokeActionVerbWithArgs, so it names the node our moves are asked with; each of its own asks is answered
 // as taken and never runs. (Not EnemyBase_EventAIAndHidden, 1811304898: its only AI, AI.Global

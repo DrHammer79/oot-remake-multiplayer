@@ -35,9 +35,9 @@ keyboard gets a matching key).
 ## The plan: the real enemy body, Link kept as the anchor
 
 1. **The form actor** (`tools/puppet_pack/enemy_forms.py`, `build.py --enemy-forms`, off by default):
-   `CoopForm_<Enemy>` is the enemy's own pack with its ActorParam merged and: its scheduler keeps the fight
-   (`Enemy_Stalchild_LandBattle`, brain verb 860217336) and event (`EnemyBase_EventAIAndHidden`, 1811304898)
-   containers; the fight's AI names the node our moves are asked with, and none of its own moves ever runs;
+   `CoopForm_<Enemy>` is the enemy's own pack with its ActorParam merged and: its scheduler is the enemy's whole
+   one (row 342 rc17f: every brain verb keeps its own container, so the form's own first verb never runs without the
+   container the game gives it; it must hold the fight, `Enemy_Stalchild_LandBattle`, brain verb 860217336); the fight's AI names the node our moves are asked with, and none of its own moves ever runs;
    the player's affiliation (enemies take it for a foe, its attacks hit enemies); no `ActorGameDataSetting` (never
    in the save) and no `DropRef`. No AI file of ours (issue 198: actors with an AI root we made were refused).
 2. **The driver** (module): each frame, the pad to one action request through main+0xc08f0, the request the
