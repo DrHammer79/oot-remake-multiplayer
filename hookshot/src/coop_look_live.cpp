@@ -21,6 +21,8 @@
 #include <mutex>
 #include <tuple>
 #include <thread>
+
+#include "coop_exit_thread.h"
 #include <utility>
 #include <vector>
 
@@ -471,7 +473,7 @@ CoopLookShare::Parts Share(const CoopLook::Look& look) {
 std::unique_ptr<GameTextures> g_textures;
 std::unique_ptr<CoopLookTunic::Wardrobe> g_wardrobe;   // the tunic
 std::unique_ptr<CoopLookTunic::Wardrobe> g_gear;       // the gear
-std::thread g_worker;
+CoopExitThread::Thread g_worker;   // (crash-age-0130: let go of, not std::terminate, at an ExitProcess unload)
 std::mutex g_wake_mutex;
 std::condition_variable g_wake;
 bool g_kick = false;   // guarded by g_wake_mutex: a new colour, no need to wait the round out

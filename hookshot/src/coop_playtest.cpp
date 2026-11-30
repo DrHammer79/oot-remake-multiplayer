@@ -23,6 +23,8 @@
 #include <optional>
 #include <string>
 #include <thread>
+
+#include "coop_exit_thread.h"
 #include <vector>
 
 
@@ -84,7 +86,7 @@ std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_stop{false};
 std::unique_ptr<Gate> g_gate;
 MoveHold g_move;  // `move`: the world yaw the pad hook turns into the stick (PadMove)
-std::thread g_thread;
+CoopExitThread::Thread g_thread;   // (crash-age-0130: coop_exit_thread.h)
 Core::System* g_system = nullptr;
 std::filesystem::path g_dir;  // <game>/playtest
 SocketHandle g_listener = kNoSocket;
