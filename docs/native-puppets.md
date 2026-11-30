@@ -283,6 +283,12 @@ donor's place went to the lifter as slot number `0x40 + n` (no such player, neve
 held check and `CopyBusy` now go by `PlayerOf`. And a held player stays a real Player only parked (`NativeShows`), not
 dropped (`NativeKept`), so the donor being carried is not deleted. Only a young Link is lifted (owner rule
 2026-11-19): child or adult lifter on a child, never anyone on an adult.
+**Row 312, the fourth gate (lift-child-312-3, rc17j: still no prompt beside the liftable donor).** Ruto's Lift client
+has four checks: AreaFan, EachOtherArea, Line and BlackBoard, the last on `IsLiftable`, a bool of her own blackboard
+(her `BlackboardRef`) that her AI sets. A copy has no blackboard and no AI of its own, so that check never passed on
+any copy, plain, `_Pvp` or `_Carry`. build.py `lift_client` now leaves the blackboard checks out of the cut client
+(`LIFT_CHECK_BLACKBOARD`); who may be lifted is still decided by the copy's own rules (only young copies get the
+client; the lifted game refuses while busy).
 As ab35d44d3
 had it: **Row 317 (0.13.0): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:

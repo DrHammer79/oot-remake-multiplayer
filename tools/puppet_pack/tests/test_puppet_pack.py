@@ -801,6 +801,21 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(build.lift_client(fake_ruto_pack())["ActionType"], byml.UInt(1217591945))
         no_client = {k: v for k, v in fake_ruto_pack().items() if k != build.LIFT_CLIENT_SRC}
         self.assertIsNone(build.lift_client(no_client))          # no client: none
+        # Row 312 (lift-child-312-3): her four checks as the romfs has them (AreaFan, EachOtherArea, Line, BlackBoard
+        # "IsLiftable"): the blackboard one reads HER AI's bool, which no copy has, so the copy's client drops it and
+        # keeps the other three in order (a CheckList from the $parent too).
+        checks = [{"CheckType": byml.UInt(2867159376), "CheckTypeAreaFan": {"AttentionFanRadius": 0.75}},
+                  {"CheckType": byml.UInt(598285146)},
+                  {"CheckType": byml.UInt(136736535), "CheckLine": {"IsCheckByClientLayer": True}},
+                  {"CheckType": byml.UInt(3080474370), "CheckBlackBoard": {"BlackBloardName": "IsLiftable"}}]
+        ruto[build.LIFT_CLIENT_SRC] = byml.dumps({"ActionType": byml.UInt(1217591945), "CheckList": checks})
+        self.assertEqual(build.lift_client(ruto)["CheckList"], checks[:3])
+        ruto[build.LIFT_CLIENT_SRC] = byml.dumps({"$parent": "Work/" + base[:-len(".bgyml")] + ".gyml",
+                                                  "ActionType": byml.UInt(1217591945)})
+        ruto[base] = byml.dumps({"CheckList": checks})
+        self.assertEqual(build.lift_client(ruto)["CheckList"], checks[:3])
+        self.assertEqual(byml.loads(ruto[base])["CheckList"], checks)   # (her own file untouched)
+        ruto[base] = byml.dumps({"PriorityType": 2, "ActionType": 1})
         ruto[build.LIFT_CLIENT_SRC] = byml.dumps({"ActionType": byml.UInt(1)})
         self.assertIsNone(build.lift_client(ruto))                # not a Lift client: none
         lift = build.liftable_param(fake_ruto_pack())
