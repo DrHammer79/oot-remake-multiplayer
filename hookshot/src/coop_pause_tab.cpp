@@ -2454,7 +2454,7 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
             add("Relay", v.relay_set ? "On" : "None");
         }
         if (view != View::kHost) {
-            add("Auto-rejoin", !v.s.auto_rejoin ? "Off" : v.s.rejoining ? "Trying..." : "On");
+            add("Auto-rejoin", v.s.rejoining ? "Trying..." : !v.s.auto_rejoin ? "Off" : "On");
             // (it looks like a setting of the game's Options, so an A on it turns it on or off, as the row of the same
             // name: a tester pressed it there and nothing happened)
             lines[at - 1].act = RowAction::kAutoRejoin;

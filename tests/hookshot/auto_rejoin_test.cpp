@@ -93,7 +93,7 @@ TEST_CASE("auto-rejoin: a try that gets in stops the tries, and the player's Lea
     CHECK_FALSE(p.Retrying());
 }
 
-TEST_CASE("auto-rejoin: turned off while a drop is tried: no more tries") {
+TEST_CASE("auto-rejoin: turned off while a drop is tried (and reconnect = off): no more tries") {
     Planner p;
     Facts f = IdleOn();
     p.Tick(f, 1000);
@@ -102,6 +102,7 @@ TEST_CASE("auto-rejoin: turned off while a drop is tried: no more tries") {
     f.idle = true, f.guest_in = false;
     p.Tick(f, 3000);
     f.enabled = false;
+    f.reconnect = false;
     CHECK_FALSE(p.Tick(f, 3000 + kFirstRetryMs));
     f.enabled = true;
     CHECK_FALSE(p.Tick(f, 3000 + kFirstRetryMs + kRetryMs));   // (the plan was dropped with the setting)
@@ -207,12 +208,14 @@ TEST_CASE("auto-rejoin: after the restart for the host's randomizer seed (row 28
     CHECK(p.Tick(f, 1000 + kStartDelayMs));
     CHECK(p.Why() == "after the restart for the host's randomizer seed");
     CHECK_FALSE(p.Tick(f, 1000 + kStartDelayMs + 100));   // (once)
-    // In, then dropped: with the setting off it is not tried again (the one join was the restart's).
+    // In, then dropped: with the setting and reconnect off it is not tried again (the one join was the restart's).
     Facts in = f;
     in.guest_in = true;
     in.idle = false;
     CHECK_FALSE(p.Tick(in, 20000));
-    for (std::uint64_t t = 20500; t < 100000; t += 500) CHECK_FALSE(p.Tick(f, t));
+    Facts no_reconnect = f;
+    no_reconnect.reconnect = false;
+    for (std::uint64_t t = 20500; t < 100000; t += 500) CHECK_FALSE(p.Tick(no_reconnect, t));
     // With the setting on it says the usual why.
     Planner on;
     Facts both = IdleOn();
@@ -280,4 +283,71 @@ TEST_CASE("auto-rejoin: the restart's one join (row 281) is taken back by the pl
         (launcher ? f.launcher : f.code) = launcher;
         CHECK_FALSE(m.Tick(true, f).has_value());
     }
+}
+
+// defaults-0130 (OWNER 2026-11-29 "everything should be on by default"): a drop is tried again by default, with the
+// Auto-rejoin setting off; the start's join stays the setting's alone, so a solo start never joins by itself.
+TEST_CASE("auto-rejoin: reconnect is on by default, and alone never joins at the game's start") {
+    CHECK(Facts{}.reconnect);
+    Planner p;
+    Facts f = IdleOn();
+    f.enabled = false;   // (the setting's default: off)
+    for (std::uint64_t t = 1000; t < 60000; t += 500) CHECK_FALSE(p.Tick(f, t));   // (a solo start: nothing)
+    CHECK_FALSE(p.Retrying());
+}
+
+TEST_CASE("auto-rejoin: with the setting off, a dropped friend's game is tried again (reconnect, the default)") {
+    Planner p;
+    Facts f = IdleOn();
+    f.enabled = false;
+    std::uint64_t t = 1000;
+    CHECK_FALSE(p.Tick(f, t));
+    Facts in = f;
+    in.idle = false, in.guest_in = true;   // (the player's own Join, then in)
+    CHECK_FALSE(p.Tick(in, t += 1000));
+    CHECK_FALSE(p.Tick(f, t += 1000));     // (it dropped)
+    CHECK(p.Retrying());
+    CHECK(p.Tick(f, t + kFirstRetryMs));
+    CHECK(p.Why() == "the connection dropped (try 1 of 5)");
+    std::uint64_t at = t + kFirstRetryMs;
+    for (int i = 2; i <= kTries; ++i) CHECK(p.Tick(f, at += kRetryMs));
+    CHECK_FALSE(p.Tick(f, at + kRetryMs));   // (five tried: it stops)
+    CHECK_FALSE(p.Retrying());
+}
+
+TEST_CASE("auto-rejoin: reconnect alone keeps the usual stops: Leave, the host's Kick, co-op from the start, no code") {
+    for (int which = 0; which < 4; ++which) {
+        Planner p;
+        Facts f = IdleOn();
+        f.enabled = false;
+        if (which == 2) f.launcher = true;
+        if (which == 3) f.code = false;
+        std::uint64_t t = 1000;
+        p.Tick(f, t);
+        Facts in = f;
+        in.idle = false, in.guest_in = true;
+        if (which == 1) in.turned_away = true;   // (kicked)
+        p.Tick(in, t += 1000);
+        Facts out = f;
+        if (which == 0) out.player_left = true;
+        bool any = p.Tick(out, t += 100);
+        for (std::uint64_t end = t + 120000; t < end; t += 500) any = p.Tick(f, t) || any;
+        CHECK_FALSE(any);
+    }
+}
+
+TEST_CASE("auto-rejoin: reconnect = off with the setting off: a drop is not tried again (as before 0.13.0)") {
+    Planner p;
+    Facts f = IdleOn();
+    f.enabled = false;
+    f.reconnect = false;
+    std::uint64_t t = 1000;
+    p.Tick(f, t);
+    Facts in = f;
+    in.idle = false, in.guest_in = true;
+    p.Tick(in, t += 1000);
+    bool any = false;
+    for (std::uint64_t end = t + 120000; t < end; t += 500) any = p.Tick(f, t) || any;
+    CHECK_FALSE(any);
+    CHECK_FALSE(p.Retrying());
 }

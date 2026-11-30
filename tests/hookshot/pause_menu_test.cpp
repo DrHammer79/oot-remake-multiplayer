@@ -2749,3 +2749,21 @@ TEST_CASE("pause tab: Settings: row 229, the Voice rows say when the microphone 
     m.SetVoiceStatus("", "");
     CHECK(m.view().help == plain);
 }
+
+// defaults-0130: coop-options.ini reconnect (on unless off; Write never adds a line) and upnp = no in the in-game Host.
+TEST_CASE("co-op settings: reconnect on unless turned off, the in-game Host's router forward follows upnp") {
+    using CoopTitleMenu::Options;
+    CHECK(Options::Read("", "").reconnect);
+    CHECK(Options::Read("", "reconnect = on").reconnect);
+    CHECK_FALSE(Options::Read("", "reconnect = off").reconnect);
+    CHECK_FALSE(Options::Read("", "reconnect = 0").reconnect);
+    std::string coop_ini, options_ini;
+    Options::Read("", "").Write(coop_ini, options_ini);
+    CHECK(options_ini.find("reconnect") == std::string::npos);
+    std::string kept = "reconnect = off", coop2;
+    Options::Read("", kept).Write(coop2, kept);
+    CHECK(kept.find("reconnect = off") != std::string::npos);   // (the player's line stays)
+    CHECK(Options::Read("", "").HostAsksRouter(false));
+    CHECK_FALSE(Options::Read("", "").HostAsksRouter(true));        // (the autotest's host: never)
+    CHECK_FALSE(Options::Read("", "upnp = no").HostAsksRouter(false));
+}
