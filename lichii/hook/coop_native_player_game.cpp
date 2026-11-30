@@ -5,12 +5,15 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <optional>
 #include <string_view>
 #include <variant>
 #include <vector>
+
+#include <fmt/format.h>
 
 #include "common/logging.h"
 #include "coop/host/session.hpp"
@@ -19,6 +22,7 @@
 #include "coop_native_guard.h"
 #include "coop_native_input.h"
 #include "coop_native_player.h"
+#include "coop_objects.h"
 #include "coop_puppet.h"
 
 namespace CoopNativePlayerGame {
@@ -69,7 +73,9 @@ void SetWrapsPresent(bool present) {
 
 bool On() {
     Glue& g = TheGlue();
-    return Switch() && g.wraps.Present() && !g.failed.load(std::memory_order_relaxed);
+    // Rows 368/369: and only once our Link ran through the Player's real pad read (patch 0017 r2's sites): a game
+    // with the first 0017 alone has wraps 16-19, which never run, so a copy there would read our pad.
+    return Switch() && g.wraps.Present() && g.input.PadSeen() && !g.failed.load(std::memory_order_relaxed);
 }
 
 bool Allowed(std::uint8_t number) {
@@ -88,6 +94,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const CoopPlayerInput::G
     Glue& g = TheGlue();
     if (!g.wraps.Present() || !Switch()) return 0;
     return g.input.Wrap(id, phase, x, guest);
+}
+
+int PadSite(std::uint32_t id, std::uint64_t* x, CoopPlayerInput::Vregs v, const CoopPlayerInput::Guest& guest,
+            const std::function<std::uint64_t(int)>& controller) {
+    Glue& g = TheGlue();
+    if (!Switch()) return 0;
+    return g.input.PadSite(id, x, v, guest, controller);
+}
+
+void SetLocalPads(CoopPlayerInput::Wraps::PadOfFn of) {
+    TheGlue().input.SetLocalPads(of);
 }
 
 void OnEvent(const coop::net::Event& event) {
@@ -118,6 +135,18 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
         return;
     }
     g.input.SetMainBase(main_base);
+    g.input.SetLocal(CoopObjects::OurLinkActor().value_or(0));
+    g.input.Tick(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count()));
+    {
+        static bool said_pad = false;
+        if (!said_pad && g.input.PadSeen()) {
+            said_pad = true;
+            LOG_INFO(Core, "coop: native player: the Player's pad read (main+0x574ab0) has co-op's sites (patch 0017): "
+                           "another player's Link moves by that player's stick and never reads our pad");
+        }
+    }
     // Players 1 to 16 may get the real Player while connected (Planner::NativeShows decides per player).
     CoopPuppet::SetNativeAllowed(session != nullptr && On() ? 0x1fffeu : 0u);
     std::optional<View> view;
@@ -152,6 +181,39 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     // its actor is gone, so the game's queries never take it for the player meanwhile.
     for (std::uint8_t n = 1; n <= CoopNativeGuard::kSlots; ++n) {
         if (n > CoopPlayerInput::Wraps::kMaxPlayers || actors[n] == 0) CoopNativeGuard::Clear(n);
+    }
+    // Rows 368/369: the copies' asks for a controller (wrap 19) got the game's still controller, never our pad. A
+    // line when they changed (at most every 5 s); a manager without one, or one that is not still, fails the session.
+    {
+        static CoopPlayerInput::Wraps::AskCounts said{};
+        static std::uint64_t said_ms = 0;
+        const auto c = g.input.Asks();
+        const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                           std::chrono::steady_clock::now().time_since_epoch())
+                                                           .count());
+        if (c.copy_asks != said.copy_asks && now_ms - said_ms >= 5000) {
+            LOG_INFO(Core, "coop: native player: wrap 19: {} copy asks for a controller given the game's still "
+                           "controller {:#x} (last caller main+{:#x}), {} other asks the game's own; {} not still, {} "
+                           "with none",
+                     c.copy_asks, c.still, c.last_copy_caller, c.other_asks, c.not_still, c.no_still);
+            said = c;
+            said_ms = now_ms;
+        }
+        static std::uint64_t pads_ms = 0;
+        static CoopPlayerInput::Wraps::PadCounts said_pads{};
+        const auto p = g.input.Pads();
+        if (now_ms - pads_ms >= 10000 && (p.copies != said_pads.copies || p.ours != said_pads.ours)) {
+            // Rows 368/369 proof line: the pad sites 20-23 seen (all / for another Player than ours) and the copies'
+            // moves by their player's stick.
+            pads_ms = now_ms;
+            said_pads = p;
+            LOG_INFO(Core, "coop: native player: pad sites 20-23 calls {} {} {} {}, for copies {} {} {} {} (buttons "
+                           "0, camera stick 0), ours {}, copy moves by their stick {}",
+                     p.calls[0], p.calls[1], p.calls[2], p.calls[3], p.copies[0], p.copies[1], p.copies[2],
+                     p.copies[3], p.ours, p.remote_moves);
+        }
+        if (c.no_still != 0) Fail(0, "asked for a controller and the game had no still one for it (wrap 19)");
+        if (c.not_still != 0) Fail(0, "was given the game's still controller, but it had input (wrap 19)");
     }
     // Row 353: the events a copy asked for that the event-request wrap refused (coop_native_guard.h).
     for (const std::string& line : CoopNativeGuard::TakeRefusedLines()) {

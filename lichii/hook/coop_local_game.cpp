@@ -403,6 +403,12 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x) {
     return game ? game->Wrap(id, phase, x) : 0;
 }
 
+int PadOf(std::uint64_t actor) {
+    Game* game = Installed();
+    const int player = game ? game->Players().Of(actor) : 0;
+    return player > 0 ? static_cast<int>(CoopLocalInput::ControllerFor(player)) : 0;
+}
+
 void AutoStart(int slot) { g_auto_slot = slot; }
 
 std::optional<CoopPuppet::Vec3> FirstLink() {
