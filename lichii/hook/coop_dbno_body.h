@@ -431,6 +431,7 @@ public:
         std::uint64_t crawl_turns = 0;    // frames the crawl's axis was turned toward the stick (TurnAxis, 0055)
         std::uint64_t steers = 0;         // frames our held lying Link was moved along the stick (StepSteer, 0056)
         std::uint64_t steer_stops = 0;    // ... and steers ended by a stop
+        std::uint64_t still_holds = 0;    // frames our held lying Link was kept still, the stick let go (adult-slide)
         std::uint64_t crawl_camera = 0;   // frames the Crawl camera bit was held on our downed Link (CrawlCamera)
         std::uint64_t crawl_camera_set = 0;  // ... of them, frames it had to be set again (the game had cleared it)
         std::vector<std::int32_t> skipped_verbs;  // the first distinct ones (the log)
@@ -538,6 +539,13 @@ public:
     // the body to the direction. The game's own nodes write the same mover (a stop: speed 0, f_71026b20d0), in any
     // order with our caller, so while we steer the wrap of main+0x9352f0 skips every write for our Link's work but
     // ours (SkipMove), and a steer's end is one stop through the same mover (speed 0).
+    // adult-slide-0130 (rc17n: a downed adult slid ~5 m/s across Hyrule Field with no stick): held lying, his mover is
+    // ours on EVERY frame, not only while the stick is pushed. The stick let go, our own call is the mover at speed 0
+    // (main+0x9352f0, our direction block), and SkipMove keeps skipping the game's own writes for him. Else the game's
+    // nodes still moved him: the adult's taken Crawl (verb 234, no adult clips) moves Link along slot 0's root motion
+    // when it is over the game's threshold (c_229.cpp f_71027d3640 L_71027d37b4: main+0x973520 -> main+0x9352f0) or
+    // walks him toward its start point (L_71027d3800), and slot 0 is the held DamageLStand at full weight since
+    // crawl-adult-pose (fade-in 0).
     struct Steer {
         std::array<float, 3> dir{};  // on the ground, length 1
         float speed = 0;             // per frame (the mover's own x 60)
@@ -603,7 +611,8 @@ public:
 
 private:
     enum class Pending : std::uint8_t { none, malloc, crawl, stand, shield, unseen, puppet, pose, steer };
-    // Our held Link's move this frame (SteerFor through main+0x2e78250), or a steer's stop.
+    // Our held Link's move this frame (SteerFor through main+0x2e78250), his still frame (the mover at speed 0, the
+    // stick let go: adult-slide-0130), or the stop once he is not held any more.
     std::optional<CoopPuppet::Call> StepSteer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t now_us);
     // A keyed state of ours on one component: on while lying.
     struct Hold {
@@ -648,6 +657,7 @@ private:
     std::atomic<bool> steer_wrapped_{false};
     bool steer_tried_ = false;        // this frame's StepSteer done
     bool steer_noted_ = false;        // the first steer of this down noted
+    bool still_noted_ = false;        // the first still frame of this down noted (adult-slide)
     // crawl-44-turn: the held steer's heading (SteerAlong) for steer_heading_actor_, kept while the stick is let go,
     // reset by a new down or another held Link; the time of its last step (its turn's dt).
     std::optional<std::array<float, 3>> steer_heading_;
