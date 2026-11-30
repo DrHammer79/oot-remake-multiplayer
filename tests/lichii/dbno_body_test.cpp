@@ -2200,6 +2200,49 @@ TEST_CASE("dbno body (adult-slide-0130): not held lying, the mover is the game's
     }
 }
 
+TEST_CASE("dbno body (adult-slide-0130, review-c123-34): a fall, water or a dive gives his mover back to the game at once, held still again on the ground") {
+    for (const std::int32_t pass : {verb::kFall, verb::kSwim, verb::kWaterDive, verb::kSlide}) {
+        CAPTURE(pass);
+        Guest g;
+        Crawl c;
+        c.SetGroundOf(FlatCamera());
+        c.SetSteerWrapped(true);
+        AdultHeld(c, g);
+        REQUIRE(c.SteerWork() == kWork);  // held still
+        // The game's pass verb (pushed off a ledge, into water) is let through: from this very write on the game's
+        // mover writes for him run (no frame of ours in between).
+        CHECK_FALSE(c.Skip(kBsa, Req(pass, 2), false));
+        CHECK(c.SteerWork() == 0);
+        CHECK_FALSE(c.SkipMove(kWork, 0x7ff000, 1'100'000));
+        CHECK_FALSE(c.SkipMove(kWork, kWork + 448, 1'100'000));
+        // While the world moves him: no still frame, no steer, no stop of ours, the stick or not.
+        std::uint64_t t = 1100;
+        for (int i = 0; i < 30; ++i) {
+            t += 16;
+            if (i % 2 == 0) {
+                c.NoteStick(1.0f, 0.0f, t * 1000);
+            }
+            CHECK(Steers(RunFrame(c, g, t)).empty());
+            CHECK(c.SteerWork() == 0);
+        }
+        CHECK(c.HeldActor() == 0);  // (the pose is not held either: the game's fall / swim plays)
+        // Back on the ground (the game's Wait): the crawl is asked again, the pose held again, and he lies still.
+        bool still = false;
+        for (int i = 0; i < 400 && !still; ++i) {
+            c.Skip(kBsa, Req(verb::kWait, 2), false);
+            t += 16;
+            for (const Made& m : Steers(RunFrame(c, g, t))) {
+                still = still || (m.function == addr::kMoverSet && m.s0 == 0.0f && c.SteerWork() == kWork);
+            }
+            if (i == 20) {
+                SetAs(g, "Crouch", 1.0f);  // (the game's own clip on slot 0: the pose is played again over it)
+            }
+        }
+        CHECK(still);
+        CHECK(c.HeldActor() == kActor);
+    }
+}
+
 TEST_CASE("dbno body (crawl-44-turn): the held steer turns its heading with the stick, held back he turns round (crawl-44-6)") {
     const double frame = 1.0 / 60;
     const float step = Crawl::kCrawlTurnRadPerS * static_cast<float>(frame);

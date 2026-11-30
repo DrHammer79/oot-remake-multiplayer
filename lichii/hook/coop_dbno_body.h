@@ -614,6 +614,12 @@ private:
     // Our held Link's move this frame (SteerFor through main+0x2e78250), his still frame (the mover at speed 0, the
     // stick let go: adult-slide-0130), or the stop once he is not held any more.
     std::optional<CoopPuppet::Call> StepSteer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t now_us);
+    // (the lock is held) adult-slide-0130 + review-c123-34: a pass verb (kPassVerbs: a fall, a slide, swimming, a
+    // dive, the void, an event) was let through for our Link: the world moves him, so SkipMove stops skipping the
+    // game's mover writes for him from this very write on (not a frame later when StepPose drops the hold), and
+    // StepSteer neither steers nor stills him until a ground verb (Walk / Wait) clears airborne_. No stop of ours:
+    // the game's fall / swim owns his mover.
+    void ReleaseMover() noexcept { steer_work_.store(0, std::memory_order_release); }
     // A keyed state of ours on one component: on while lying.
     struct Hold {
         std::uint64_t on_at = 0;  // the component it is on (0: off)
