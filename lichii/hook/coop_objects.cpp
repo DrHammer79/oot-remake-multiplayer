@@ -2248,6 +2248,11 @@ public:
                     if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
                         bosses.EndSession();
                     }
+                    // boss-3p G2: the records our copies prepared for the old owner go back by the game's own sleep
+                    // (awake for good they used up the part's records: our own AI found none free and the boss
+                    // stopped shooting); one our own AI's Prepare node holds stays for it. (Publish({}) below
+                    // keeps the parts until those sleeps are made.)
+                    CoopBossShooter::TheTable().EndSession();
                     if (!keep.empty()) {
                         Reader r(system.ApplicationMemory());
                         for (const LifeWrite& w : keep) {
