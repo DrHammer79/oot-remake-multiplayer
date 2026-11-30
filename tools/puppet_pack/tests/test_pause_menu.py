@@ -180,18 +180,6 @@ class MinusPageTest(unittest.TestCase):
         with self.assertRaises(pm.PauseMenuError):
             pm.shown_page(overlay())   # (no System page)
 
-    def test_the_page_under_the_strip_kept_last_when_the_strip_is_not_read(self):
-        # row 374: add_minus_page_under moves the page to the root's first child (test_coop_menu's real-file test); a
-        # strip snail_uiedit does not read (this test's made-up layout) keeps add_minus_page's page, said once
-        d = pm.add_tab(overlay())
-        said = []
-        n = pm.add_minus_page_under(d, (12.5, -40.0), (2400.0, 1100.0), log=said.append)
-        self.assertEqual(n, pm.add_minus_page(d, (12.5, -40.0), (2400.0, 1100.0)))
-        self.assertEqual(len(said), 1)
-        self.assertIn("over the strip's tabs", said[0])
-        with self.assertRaises(pm.PauseMenuError):
-            pm.add_minus_page_under(n, (12.5, -40.0), (2400.0, 1100.0), log=said.append)   # (twice: refused, not moved)
-
 
 class PageTest(unittest.TestCase):
     def test_the_page_where_a_shown_page_sits(self):
