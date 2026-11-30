@@ -300,6 +300,19 @@ place, pose or setter), while our Link plays its own lift (the glue says `OurLin
 or for `kYieldMaxUs` at most; a refused or ended hold is not held on (spent until the copy is down). Log lines
 `P<n> lift: the game raised it ... left to the game for our lift` / `... placed again`. Link's Ruto clips
 (Player_Child/Adult AS: `Lift_Ready_Ruto`, `Lift_Up_Ruto`, `Pose_Ruto`, `Lift_Throw_Ruto` ...) all match `OurLinkLifts`.
+
+**Row 312, round 6 (lift-child-312-6): only THIS copy.** Rounds 4 and 5 left any young copy moved 0.25 m beside our
+Link to the game while his verbs lift, so a pot carried while another player was pushed into him could lift that
+player. Where the game records what our Link holds (the Lifter's actor, the copy's Liftable bind state) is not
+readable yet: our dump has no source for it (reports/lift-child-312-6). So the director now leaves a move to the game
+only when three rules of the game's own lift hold (`CoopLiftPlayer::PickUpStarts`, `MovedTowardUs`, `NearestCopy`):
+it begins at a pick-up's start (on the director frame before, our Link carried nothing and let nothing go: a
+Lifter holds one thing, sub verb Lift 43), it moved toward our Link (across the ground no further from him than
+`kMovedM / 2`), and no other liftable copy was drawn nearer to him. The Lifter asks only for a copy the director
+left to the game (`GamePlace::left`, written with the game's place under one lock); any other moved copy logs
+`coop: lift: P<n>'s copy moved while our Link lifts (...), but not as its thing: not asked` once a move. Tests:
+lift_player_test (a pot carried, a copy moved 0.25 m in one frame, standing and downed; two copies near). Owner
+check: carry a pot into the other player: no lift.
 As ab35d44d3
 had it: **Row 317 (0.13.0): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:

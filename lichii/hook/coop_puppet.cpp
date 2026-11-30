@@ -46,6 +46,7 @@ struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
     std::optional<Vec3> game;
+    bool left = false;  // row 312 round 6: left to the game on that frame (CoopLiftPlayer::CopyView::left)
     std::uint64_t at_ms = 0;
 };
 std::mutex g_places_mutex;
@@ -2827,6 +2828,8 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     if (own_lift_frame_ == frames_ && frames_ != 0) {
         return own_lift_;
     }
+    // Round 6 (CoopLiftPlayer::PickUpStarts): the reading of the frame just before; none when it was not read then.
+    own_lift_before_ = own_lift_frame_ + 1 == frames_ ? own_lift_ : std::nullopt;
     own_lift_frame_ = frames_;
     own_lift_.reset();
     namespace ba = CoopBossNative::addr;
@@ -3110,8 +3113,6 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             std::lock_guard lock(g_places_mutex);
             KeptPlace& k = g_places[PlayerOf(slot.number)];
             if (k.drawn_known) drawn_before = k.drawn;
-            k.game = game_read;
-            k.at_ms = now_ms;
         }
         // Row 312 (coop_lift_player.h LiftYield): the game's own lift is left to the game from its first frame,
         // keyed on our Link's own action verbs (round 5: rc17o's standing press moved the copy across, not up, and
@@ -3122,7 +3123,38 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             std::optional<Vec3> ours;
             if (const auto body = OwnBody(guest)) ours = body->feet;
             our_lift = OwnLift(guest);
-            yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, our_lift, OurLinkLiftsNow(now_ms), holds);
+            // Round 6 (CoopLiftPlayer::NearestCopy): the other liftable copies where we drew them.
+            bool nearest = true;
+            if (ours) {
+                std::vector<Vec3> others;
+                {
+                    std::lock_guard lock(g_places_mutex);
+                    for (const auto& other : slots_) {
+                        if (&other == &slot || other.number == 0 || other.native ||
+                            PlayerOf(other.number) == PlayerOf(slot.number) ||
+                            !CoopLiftPlayer::LiftableCopy(other.actor_name)) {
+                            continue;
+                        }
+                        const auto it = g_places.find(PlayerOf(other.number));
+                        // Drawn lately (as GamePlaces: 250 ms), so a copy gone from view does not count.
+                        if (it != g_places.end() && it->second.drawn_known && now_ms >= it->second.at_ms &&
+                            now_ms - it->second.at_ms <= 250) {
+                            others.push_back(it->second.drawn);
+                        }
+                    }
+                }
+                nearest = CoopLiftPlayer::NearestCopy(*drawn_before, others, *ours);
+            }
+            yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, our_lift, own_lift_before_,
+                                           OurLinkLiftsNow(now_ms), holds, nearest);
+        }
+        {
+            // The game's place and whether it is left to the game go out together (the glue reads both at once).
+            std::lock_guard lock(g_places_mutex);
+            KeptPlace& k = g_places[PlayerOf(slot.number)];
+            k.game = game_read;
+            k.at_ms = now_ms;
+            k.left = holds || yields;
         }
         if (yields != slot.lift_yield_said) {
             slot.lift_yield_said = yields;
@@ -4847,7 +4879,7 @@ std::vector<GamePlace> GamePlaces() {
     std::lock_guard lock(g_places_mutex);
     for (const auto& [number, k] : g_places) {
         if (k.drawn_known && now - k.at_ms <= 250) {
-            out.push_back(GamePlace{number, k.drawn, k.game});
+            out.push_back(GamePlace{number, k.drawn, k.game, k.left});
         }
     }
     return out;
