@@ -283,7 +283,13 @@ constexpr u64 kBlockNodeArgs = 0x30;
 constexpr u64 kBlockNames = 0x40;
 constexpr u64 kNameCell = 0x50;
 constexpr u64 kNameCells = 400;
-constexpr u64 kBlockSize = kBlockNames + kNameCell * kNameCells;
+// Row 362: the s32 the game's blackboard setter takes for the turning floor's direction keys (coop_pivot.h kDirKeys).
+constexpr u64 kBlockFloorDir = kBlockNames + kNameCell * kNameCells;
+constexpr u64 kBlockSize = kBlockFloorDir + 0x10;
+// The game's blackboard s32 setter (x0 the blackboard, x1 the key's name slot, x2 the value): coop_brain_state.h's.
+constexpr u64 kSetBoardS32 = CoopBrainState::addr::kSetS32;
+// Calls a finished turn's direction keys may take before they are given up (a key the game keeps locked).
+constexpr int kFloorDirCalls = 4;
 
 // The pause counters' ring (coop_counters.h): made once with the game's
 // malloc on the calc thread, its address put where the cave reads it.
@@ -851,14 +857,72 @@ public:
 
     // The basement's turning floor (coop_pivot.h): turned to `t` from the next game frame on, one write a frame
     // through the game's set-matrix call (its collision turns with it) until the turn is done.
-    void TurnFloor(u64 main, u64 actor, const std::array<float, 3>& at, const CoopPivot::Turn& t) {
+    // Row 362: `dir` is the shared direction the turn goes to; once it is done the floor's own AI is told it too
+    // (its blackboard's kDirKeys, the game's setter), so our player's next push counts from it.
+    void TurnFloor(u64 main, u64 actor, const std::array<float, 3>& at, const CoopPivot::Turn& t, int dir) {
         std::lock_guard lock(mutex_);
         main_ = main;
-        floor_ = FloorTurn{actor, at, t};
+        floor_ = FloorTurn{actor, at, t, CoopPivot::DirOf(dir)};
+        floor_dir_.reset();
     }
     void StopFloor() {
         std::lock_guard lock(mutex_);
         floor_.reset();
+        floor_dir_.reset();
+    }
+
+    // Row 362 (calc thread, under mutex_): a turn we drove is done; the floor's AI still counts pushes from its
+    // own CurrentDirIndex (coop_pivot.h kDirKeys). Each key that differs from the turn's direction is set with the
+    // game's blackboard setter, one call a step, then read back; at most kFloorDirCalls calls, then given up.
+    std::optional<CoopPuppet::Call> FloorDirCall(CoopPuppet::Guest& guest) {
+        if (block_ == 0 || main_ == 0) {
+            return std::nullopt;  // (the block is asked for at the next frame's start)
+        }
+        FloorDir& d = *floor_dir_;
+        const CoopPivot::ReadFn read = [&guest](u64 a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+        const u64 board = Alive(guest, d.actor) ? CoopPivot::BlackboardOf(read, d.actor) : 0;
+        std::string missing;
+        for (const std::string_view key : CoopPivot::kDirKeys) {
+            const auto slot = CoopPivot::FindKey(read, board, key, true);
+            std::int32_t now = 0;
+            if (!slot || !guest.Read(slot->value_at, &now, 4)) {
+                missing += (missing.empty() ? "" : ", ") + std::string(key);
+                continue;
+            }
+            if (now == d.dir) {
+                continue;
+            }
+            if (d.calls >= kFloorDirCalls) {
+                LOG_WARNING(Core, "coop: pivot: our floor's AI keeps {} {} after {} sets to {} (not taken)", key, now,
+                            d.calls, d.dir);
+                floor_dir_.reset();
+                return std::nullopt;
+            }
+            if (d.was.find(std::string(key)) == std::string::npos) {
+                d.was += (d.was.empty() ? "" : ", ") + std::string(key) + " " + std::to_string(now);
+            }
+            const std::int32_t value = d.dir;
+            if (!guest.Write(block_ + kBlockFloorDir, &value, 4)) {
+                floor_dir_.reset();
+                return std::nullopt;
+            }
+            ++d.calls;
+            CoopPuppet::Call c;
+            c.function = main_ + kSetBoardS32;
+            c.x[0] = board;
+            c.x[1] = slot->name_slot;
+            c.x[2] = block_ + kBlockFloorDir;
+            return c;
+        }
+        if (!missing.empty()) {
+            LOG_WARNING(Core, "coop: pivot: our floor's AI was not told direction {}: {} not found in its blackboard",
+                        d.dir, missing);
+        } else if (d.calls > 0) {
+            LOG_INFO(Core, "coop: pivot: our floor's AI counts pushes from direction {} now (was {}; row 362)", d.dir,
+                     d.was);
+        }
+        floor_dir_.reset();
+        return std::nullopt;
     }
 
     // deku-visuals-b (issue 147): run the game's own push-node start on a
@@ -1014,7 +1078,8 @@ public:
                     ++release_clear_;
                 }
             }
-            if (block_ == 0 && main_ != 0 && !allocating_ && (!plays_.empty() || !node_starts_.empty()) &&
+            if (block_ == 0 && main_ != 0 && !allocating_ &&
+                (!plays_.empty() || !node_starts_.empty() || floor_.has_value() || floor_dir_.has_value()) &&
                 !alloc_tried_) {
                 allocating_ = true;
                 alloc_tried_ = true;
@@ -1301,6 +1366,7 @@ public:
             const u64 now = SteadyMs();
             if (f.turn.Done(now)) {
                 floor_.reset();
+                floor_dir_ = FloorDir{f.actor, f.dir, 0, {}};  // after this last write (row 362)
             }
             if (main_ != 0 && Alive(guest, f.actor)) {
                 const float yaw = f.turn.At(now) * 0.01745329f;
@@ -1311,6 +1377,11 @@ public:
                 c.function = main_ + kSetMatrix;
                 c.x[0] = f.actor;
                 c.x[1] = 0;
+                return c;
+            }
+        }
+        if (floor_dir_ && !floor_) {
+            if (auto c = FloorDirCall(guest)) {
                 return c;
             }
         }
@@ -1692,8 +1763,17 @@ private:
         u64 actor = 0;
         std::array<float, 3> at{};
         CoopPivot::Turn turn;
+        int dir = 0;  // row 362: the direction it turns to (0..7)
     };
     std::optional<FloorTurn> floor_;  // the turning floor's turn being driven (coop_pivot.h)
+    // Row 362: a finished turn whose direction the floor's own AI is told (FloorDirCall).
+    struct FloorDir {
+        u64 actor = 0;
+        int dir = 0;
+        int calls = 0;
+        std::string was;  // each key's value before ours, for the log line
+    };
+    std::optional<FloorDir> floor_dir_;
     bool floor_due_ = false;          // this game frame's write not made yet
     std::unordered_map<u64, CoopFollow::Follower> follow_;  // jitter-b: by actor
     std::unordered_map<u64, coop::protocol::Vec3> drawn_;    // issue 239: the Follower's last place, by actor
@@ -2189,17 +2269,17 @@ public:
         }
         PivotGrabNote(r, memory, now_ms);
         if (const auto t = pivot_.Look(now_ms, yaw, dir)) {
-            TheMover().TurnFloor(main_, pivot_actor_, *at, *t);
+            TheMover().TurnFloor(main_, pivot_actor_, *at, *t, dir.value_or(0));
             LOG_INFO(Core, "coop: pivot: our floor turned from {:.1f} to {:.1f} (direction {}) over {} ms", t->from,
                      t->to, dir.value_or(0), t->ms);
         }
     }
 
-    // Row 362 (the host had no grab prompt on the bars): the floor's grab is on by its ForceControl input, which its
-    // room graph (Logic/ForestTemple_Level_Room_17_Prefab_60db) feeds from OR(the basement step switch's focus camera,
-    // the saved flag ForestTemple_Room17_Switch_On_01). Only the game whose own Link pressed the switch gets the
-    // camera; every other game needs the shared flag to reach that OR while the room is loaded. Read only, once a
-    // second: said at each change, so a player log shows a game whose flag is on and whose floor's grab is off.
+    // Row 362 (the host had no grab prompt on the bars). Read from the floor's AI (coop_pivot.h): its ForceControl
+    // and Burn inputs (fed by the basement step switch's camera OR ForestTemple_Room17_Switch_On_01) only light its
+    // torches; the bars offer the grab while its blackboard's CurrentRotateState is 0 (1, 2: a push turning) and
+    // CanRidden is 1, and a push counts from CurrentDirIndex. Read only, once a second; said at each change, so a
+    // player log shows why a game's bars offer no grab.
     void PivotGrabNote(Reader& r, CoopHook::EmulatorMemory& memory, u64 now_ms) {
         if (now_ms < pivot_grab_ms_) {
             return;
@@ -2216,15 +2296,30 @@ public:
             }
         }
         const auto on = coop::host::GameFlags(memory).get_bool(CoopPivot::kSwitchFlagHash);
-        const auto said = std::make_pair(grab ? int{*grab} : -1, on ? int{*on} : -1);
+        const CoopPivot::ReadFn read = [&r](u64 a, void* out, std::size_t n) { return r.Read(a, out, n); };
+        const u64 board = CoopPivot::BlackboardOf(read, pivot_actor_);
+        const auto value = [&](std::string_view key, bool is_s32) {
+            std::int32_t v = 0;
+            const auto slot = CoopPivot::FindKey(read, board, key, is_s32);
+            return slot && read(slot->value_at, &v, is_s32 ? 4u : 1u) ? (is_s32 ? v : (v & 1)) : -1;
+        };
+        const std::array<int, 5> said{grab ? int{*grab} : -1, on ? int{*on} : -1,
+                                      value(CoopPivot::kRotateStateKey, true), value(CoopPivot::kCanRiddenKey, false),
+                                      value(CoopPivot::kDirKeys[0], true)};
         if (said == pivot_grab_said_) {
             return;
         }
         pivot_grab_said_ = said;
-        LOG_INFO(Core, "coop: pivot: the floor's {} input reads {}; {} reads {}{}", CoopPivot::kGrabInput,
-                 grab ? std::to_string(*grab) : std::string("nothing"), CoopPivot::kSwitchFlag,
-                 on ? std::to_string(int{*on}) : std::string("nothing"),
-                 on.value_or(false) && grab && *grab == 0 ? " (the switch is on but our bars cannot be grabbed)" : "");
+        const auto text = [](int v) { return v < 0 ? std::string("nothing") : std::to_string(v); };
+        LOG_INFO(Core,
+                 "coop: pivot: our floor's {} {}, {} {}, {} {} ({}); its torches' {} input {}, {} {}",
+                 CoopPivot::kRotateStateKey, text(said[2]), CoopPivot::kCanRiddenKey, text(said[3]),
+                 CoopPivot::kDirKeys[0], text(said[4]),
+                 said[2] == 0 && said[3] == 1 ? "its bars offer the grab"
+                 : said[2] > 0               ? "no grab: a push is turning it"
+                 : said[3] == 0              ? "no grab: CanRidden off"
+                                             : "not read",
+                 CoopPivot::kGrabInput, text(said[0]), CoopPivot::kSwitchFlag, text(said[1]));
     }
 
     // Present thread, after the session's frame. Not connected, or no scene:
@@ -7248,7 +7343,7 @@ private:
     u64 pivot_look_ms_ = 0;
     std::optional<std::int32_t> pivot_dir_said_;
     u64 pivot_grab_ms_ = 0;                                 // row 362: PivotGrabNote's next read
-    std::optional<std::pair<int, int>> pivot_grab_said_;  // row 362: its last line (grab input, switch flag)
+    std::optional<std::array<int, 5>> pivot_grab_said_;  // row 362: its last line (PivotGrabNote)
     CoopHook::MapView pivot_view_;
     CoopEvery::Every cheat_every_{CoopEvery::kSecondUs};
     CoopCheatItems::State cheat_state_;
