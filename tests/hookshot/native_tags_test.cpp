@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -201,6 +202,35 @@ TEST_CASE("native tags: tag-hud-0130, every screen edge and the minimap corner")
     for (const T::Box& x : {a, b}) {
         CHECK(((*ab)[0] <= x.left - wb || (*ab)[0] >= x.right + wb || (*ab)[1] <= x.bottom - h || (*ab)[1] >= x.top + h));
     }
+}
+
+TEST_CASE("native tags: tag-hud-0130, a shown pane (global matrix + own size) as a keep-out box") {
+    // a banner-like text pane: 1600 x 120, scale 1, its place 0 across and 700 up (the canvas: centre 0, y up)
+    float m[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0f, 700.0f, 0};
+    auto b = T::PaneBox(m, 1600.0f, 120.0f);
+    REQUIRE(b);
+    CHECK(b->left == doctest::Approx(-800.0f));
+    CHECK(b->right == doctest::Approx(800.0f));
+    CHECK(b->bottom == doctest::Approx(640.0f));
+    CHECK(b->top == doctest::Approx(760.0f));
+    // scaled (row 326's narrower picture: the UI drawn at k < 1) and moved: the size goes with the scale
+    float k[12] = {0.6f, 0, 0, 0, 0.5f, 0, 0, 0, 1, -300.0f, -500.0f, 0};
+    b = T::PaneBox(k, 1000.0f, 400.0f);
+    REQUIRE(b);
+    CHECK(b->left == doctest::Approx(-600.0f));
+    CHECK(b->right == doctest::Approx(0.0f));
+    CHECK(b->bottom == doctest::Approx(-600.0f));
+    CHECK(b->top == doctest::Approx(-400.0f));
+    // not believable: no size, a size or matrix not finite, larger than the canvas
+    CHECK_FALSE(T::PaneBox(m, 0.0f, 120.0f));
+    CHECK_FALSE(T::PaneBox(m, 1600.0f, std::nanf("")));
+    float bad[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, std::numeric_limits<float>::infinity(), 0, 0};
+    CHECK_FALSE(T::PaneBox(bad, 100.0f, 100.0f));
+    CHECK_FALSE(T::PaneBox(m, 5000.0f, 100.0f));
+    // a tag over the banner's box goes out of it
+    const auto at = T::Avoid("B", {0.0f, 700.0f}, {*T::PaneBox(m, 1600.0f, 120.0f)});
+    REQUIRE(at);
+    CHECK((*at)[1] <= 640.0f - T::kTagHeight - T::kTagMargin);
 }
 
 TEST_CASE("native tags: tag-hud-0130, PlanParts keeps every tag out of the HUD panels") {

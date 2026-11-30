@@ -686,6 +686,9 @@ CoopNativeTags::Balloons g_balloons;     // the game's thread only
 std::optional<CoopNativeTags::Box> g_party_box;
 std::uint64_t g_party_box_ms = 0;
 constexpr std::uint64_t kTagKeepOutMs = 500;
+// tag-hud-0130: the chat's panels while ours show (the banner: chat lines, notices, the typed line, the downed line;
+// the chat window), read from the game's panes now. Defined after g_native (NativeStep's state); the game's thread.
+std::vector<CoopNativeTags::Box> ChatBoxes(void* ctx);
 // The others on the maps as the game's own map icons (coop_map_icons.h, item 8 / #255). LICHII_COOP_MAP_NATIVE=0: the
 // overlay's map names instead. g_map_native: the game was seen drawing the copies (Icons::Drawn): the overlay draws none.
 CoopMapIcons::Icons g_map_icons;         // the game's thread only
@@ -850,6 +853,7 @@ void NativeTags(void* ctx) {
     std::vector<CoopNativeTags::Box> keep_out;
     if (g_party_box && SteadyMs() - g_party_box_ms <= kTagKeepOutMs) keep_out.push_back(*g_party_box);
     if (!spots.empty()) {
+        for (const auto& b : ChatBoxes(ctx)) keep_out.push_back(b);
         for (const bool dungeon : {false, true}) {
             const auto mini = CoopMapPage::Minimap(dungeon, false);
             if (!mini) continue;
@@ -1835,6 +1839,29 @@ bool TalkBlocked(CoopNativeUi::Game& game) {
     if (const auto menu = CoopMapPage::MenuState(); menu && menu->menu_open) return true;
     return CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameTalkVtable) ||
            CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameOverVtable);
+}
+
+std::vector<CoopNativeTags::Box> ChatBoxesNow(void* ctx) {
+    std::vector<CoopNativeTags::Box> out;
+    if (!NativeOn() || (!g_native.banner.showing() && !g_native.talk.showing())) return out;
+    NativeGame game(ctx);
+    // The text pane of ours that shows (found by the game's own name string, as BannerScreen / TalkScreen tell the two
+    // screens apart): its global matrix, its own size and its alpha with its parents' (0: not drawn, no box).
+    const auto add = [&](std::uint64_t screen, std::uint64_t pane_name) {
+        const std::uint64_t layout = CoopNativeUi::ScreenLayout(game, screen);
+        if (layout == 0) return;
+        const auto pane = game.Call(game.At(CoopNativeUi::addr::kPaneByName), {layout, game.At(pane_name), 0, 0, 0});
+        float m[12] = {}, size[2] = {}, alpha = 0.0f;
+        if (!pane || *pane == 0 || !game.Read(*pane + CoopMapPage::kPaneMatrix, m, sizeof m) ||
+            !game.Read(*pane + CoopPauseTab::kPaneBoxWidth, size, sizeof size) ||
+            !game.Read(*pane + CoopMapPage::kPaneAlpha, &alpha, sizeof alpha) || !(alpha > 0.0f)) {
+            return;
+        }
+        if (const auto b = CoopNativeTags::PaneBox(m, size[0], size[1])) out.push_back(*b);
+    };
+    if (g_native.banner.showing()) add(CoopNativeUi::BannerScreen(game), CoopNativeUi::addr::kNameT_Text_00);
+    if (g_native.talk.showing()) add(CoopNativeUi::TalkScreen(game), CoopNativeUi::addr::kNameT_Message_00);
+    return out;
 }
 
 void NativeStep(void* ctx) {
@@ -4650,3 +4677,8 @@ std::size_t BridgeChars(std::string_view text) {
     return taken;
 }
 }  // namespace CoopHookshot
+
+namespace {
+// tag-hud-0130: NativeTags (above CoopHookshot) asks for the chat's panels; they live with NativeStep's state.
+std::vector<CoopNativeTags::Box> ChatBoxes(void* ctx) { return CoopHookshot::ChatBoxesNow(ctx); }
+}  // namespace
