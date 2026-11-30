@@ -1421,9 +1421,10 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 return c;
             }
         }
-        const std::uint8_t pose_number = PoseNumberOf(slot.number, slot.shown != Show::hide);  // row 376
-        if (pose_copy_ && !IsCharacterActor(slot.actor_name) && pose_number != 0 &&
-            CoopPose::Drives(pose_number, now_ms) && CoopPose::Writes(pose_number, now_ms)) {
+        if (pose_copy_ && !IsCharacterActor(slot.actor_name) &&
+            PoseNumberOf(slot.number, slot.shown != Show::hide) != 0 &&  // row 376: a drawn donor: its player's
+            CoopPose::Drives(PoseNumberOf(slot.number, slot.shown != Show::hide), now_ms) &&
+            CoopPose::Writes(PoseNumberOf(slot.number, slot.shown != Show::hide), now_ms)) {
             // The pose copy moves it. puppet-anim (#36/#41): what the slot last played is
             // forgotten, so when the copy stops (poses stop, or come for another skeleton)
             // their current command is played again at once, not an old one left on.
