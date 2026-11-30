@@ -99,6 +99,7 @@ struct Counts {
     std::uint64_t own_shot = 0;       // a copy's own shoot answered true: we shot that record for the owner
     std::uint64_t kept_given = 0;     // made ours: a record our own AI holds kept for it, not put back
     std::uint64_t own_put_back = 0;   // handed on: our own AI's prepared, never shot records put back
+    std::uint64_t session_end_put_back = 0;  // boss-3p G2: records put back as the session ended
     std::uint64_t open_made = 0;      // started again: the owner's open prepares queued (twinrova-286)
     std::uint64_t kept_sent = 0;      // made ours: a kept record's prepare put in our first list
     std::uint64_t prepare_carried = 0;  // a copy's own prepare that carried the owner's (taken by the game)
@@ -131,6 +132,12 @@ public:
 
     // now_ms: when (a kept record's prepare put in our first list is timed by it).
     void Publish(std::span<const Member> members, std::uint64_t now_ms = 0);
+    // boss-3p G2: the session ended with our game still in its scene. Each copy part is made ours as a hand-over to
+    // us would (Restart): a record our own AI's Prepare node holds is kept for it, every other record prepared for
+    // the old owner goes back by the game's own sleep (awake for good, they used up the part's records: our own AI
+    // found none free and the boss stopped shooting). The part stays a put-back-only leftover (no synced shooter any
+    // more: OnCall leaves its calls to the game) until those sleeps are made; Publish keeps it meanwhile.
+    void EndSession();
 
     // The wrap, phase 0, of prepare (x1 the params), shoot (x1 the params) and sleep (x1 the key, x2 the index):
     // x0 is the shooter. `module_call`: the thread runs one of the module's game calls. skip: the game's function
@@ -184,6 +191,7 @@ private:
         std::set<RecordKey> own_open;         // ours: (key, record) our own AI prepared and has not shot or slept
         std::map<std::pair<std::uint32_t, std::int32_t>, std::uint64_t> shot_for_owner;  // (key, our record) -> ms
         std::map<std::pair<Kind, std::uint32_t>, Kept> templates;  // by kind and key, the newest
+        bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
     };
     void Note(std::string text);   // (mutex_ held)
     // `next`: the part's role from now on (a gap in the owner's list: still a copy). Made ours: the kept records'

@@ -2242,10 +2242,17 @@ public:
                     sync_.KeepBossLives(self_, keep);
                     // boss-body-life: the copies' Life steps released first (no copies any more), so an unsent hit
                     // of ours that ends one (its death, given once) is never held at 1 by a hold that ends a moment
-                    // later. (Publish({}) again below is a no-op then.)
+                    // later. boss-3p G1: each copy made ours as a hand-over to us (its AI goes on, its move starts
+                    // over or it chooses again), not dropped with no plan: its brain waited for a move its body
+                    // never ran. (Publish({}) again below keeps the ones whose call is still to make.)
                     if (CoopBossNative::Table& bosses = CoopBossNative::TheTable(); bosses.BrainOn()) {
-                        bosses.Publish({});
+                        bosses.EndSession();
                     }
+                    // boss-3p G2: the records our copies prepared for the old owner go back by the game's own sleep
+                    // (awake for good they used up the part's records: our own AI found none free and the boss
+                    // stopped shooting); one our own AI's Prepare node holds stays for it. (Publish({}) below
+                    // keeps the parts until those sleeps are made.)
+                    CoopBossShooter::TheTable().EndSession();
                     if (!keep.empty()) {
                         Reader r(system.ApplicationMemory());
                         for (const LifeWrite& w : keep) {

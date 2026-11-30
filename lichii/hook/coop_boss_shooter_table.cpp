@@ -136,9 +136,39 @@ void Table::Publish(std::span<const Member> members, std::uint64_t now_ms) {
             }
         }
         e.member = m;
+        e.leftover = false;
         next.emplace(m.actor, std::move(e));
     }
+    // boss-3p G2: a part left at the session's end keeps its entry until its put-backs are made (Step).
+    for (auto& [actor, e] : entries_) {
+        if (e.leftover && !e.queue.empty() && next.find(actor) == next.end()) {
+            next.emplace(actor, std::move(e));
+        }
+    }
     entries_ = std::move(next);
+}
+
+void Table::EndSession() {
+    std::lock_guard lock(mutex_);
+    std::map<std::uint64_t, Entry> left;
+    for (auto& [actor, e] : entries_) {
+        if (!on_ || e.member.role != Role::copy) {
+            continue;  // (ours: its own AI's records are its own game's already)
+        }
+
+        (void)Restart(e, Role::owner);  // (the kept prepares are for copies: none any more)
+        std::erase_if(e.queue, [](const Todo& t) { return !t.put_back; });
+        if (e.queue.empty()) {
+            continue;
+        }
+        counts_.session_end_put_back += e.queue.size();
+        Note(e.member.name + ": shots: the session ended: " + std::to_string(e.queue.size()) +
+             " record(s) prepared for the old owner go back, our own AI's kept");
+        e.parked.clear();
+        e.leftover = true;
+        left.emplace(actor, std::move(e));
+    }
+    entries_ = std::move(left);
 }
 
 Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint64_t x1, std::uint64_t x2,
@@ -150,8 +180,8 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
         return {};
     }
     const auto it = entries_.find(actor);
-    if (actor == 0 || it == entries_.end()) {
-        return {};  // no synced boss part's shooter (solo, an enemy, a bullet's own): the game's own
+    if (actor == 0 || it == entries_.end() || it->second.leftover) {
+        return {};  // no synced boss part's shooter (solo, an enemy, a bullet's own, G2's leftover): the game's own
     }
     if (module_call && in_flight_ == x0) {
         return {};  // our caller's: the owner's shot, made here
@@ -483,6 +513,11 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             break;
         }
     }
+    // boss-3p G2: a leftover whose put-backs are all made (or dropped) is done.
+    std::erase_if(entries_, [this](const auto& kv) {
+        return kv.second.leftover && kv.second.queue.empty() &&
+               (pending_ == Pending::none || kv.first != pending_actor_);
+    });
     if (!on_ || main_base == 0) {
         return std::nullopt;
     }
