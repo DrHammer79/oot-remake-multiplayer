@@ -35,6 +35,16 @@
 // - Not kinds (yet): Lizalfos (Enemy_Lizalfos has no Enemy_Lizalfos_Name label in ActorMsg/Enemy.msbt and no
 //   museum entry, so the strip has no game name for it); Tektite (no attack verb), Keese/Bubble/Peahat (flying),
 //   Octorok/Deku Baba/Freezard/Amos/Scrub/Skulltula (no Walk or Run asked), Leever (no attack), Beamos (no BSA).
+// P5 (forms-kinds-p5, the dump romfs read 2026-11-30, the same scan): 93 Dive, 117 SpinAttack (verbnames.json).
+// - Iron Knuckle silver, white (8 each): the black one's moves. White Wolfos (19): the Wolfos' moves.
+// - Dodongo (13): Walk, BasicAttack, SpinAttack (also Discover, Eat, Turn; no Run asked).
+// - Baby Dodongo (8): Walk, BasicAttack, Dive, Appear (also Eat, Turn).
+// - Not kinds (P5): Big Leever (asks Run, RushAttack, Disappear, Appear, but none of its AI asks Wait, the move
+//   the driver asks when the stick is let go: check_form fails), Stalfos_Weak (the game names it "Stalfos" and it
+//   asks the Stalfos' moves: a second Stalfos slot), Stalfos_ForChild and Stalchild_Big (no _Name label; their
+//   kills count as Stalfos / Stalchild), Biri and Poe (floating: the flying camera rule), Floormaster and Gohma
+//   Larva (no attack asked), Dead Hand (no Walk or Run), Stinger and Shell Blade (water), Bari, Skullwalltula, Tentacle (no ask node), Anubis, Spike, Shabom, Tailpasaran,
+//   Flying Pot (no BSA), the mid-bosses (after P4 in the design).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe. Variations (SideStep:Left, Jump:ToBehind)
@@ -76,7 +86,7 @@ struct Kind {
 
 // The rows (tools/puppet_pack/enemy_forms.py KINDS). Row 0 is the default kind (P1's Stalchild, unchanged); the
 // others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind, the swap strip's pick).
-inline constexpr std::array<Kind, 10> kKinds{{
+inline constexpr std::array<Kind, 15> kKinds{{
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 4,
      .attack = 112, .attack_ms = 900, .a_press = APress::hide, .a_verb = 96, .a_back = 95, .a_ms = 1200,
      .r_verb = 0, .r_ms = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f},
@@ -109,6 +119,23 @@ inline constexpr std::array<Kind, 10> kKinds{{
     {.enemy = "Enemy_Gibdo", .actor = "CoopForm_Gibdo", .age = Age::any, .walk = 1, .run = 0,
      .attack = 112, .attack_ms = 1500, .a_press = APress::move, .a_verb = 0, .a_back = 0, .a_ms = 0,
      .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 1.5f, .camera_radius_m = 2.0f},
+    // P5 (forms-kinds-p5). Busy times are choices (NOT proven: no game run); camera radius as P4.
+    {.enemy = "Enemy_IronKnuckle_Silver", .actor = "CoopForm_IronKnuckle_Silver", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 112, .attack_ms = 1800, .a_press = APress::move, .a_verb = 118, .a_back = 0, .a_ms = 1800,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 2.5f, .camera_radius_m = 2.8f},
+    {.enemy = "Enemy_IronKnuckle_White", .actor = "CoopForm_IronKnuckle_White", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 112, .attack_ms = 1800, .a_press = APress::move, .a_verb = 118, .a_back = 0, .a_ms = 1800,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 2.5f, .camera_radius_m = 3.5f},
+    {.enemy = "Enemy_Wolfos_White", .actor = "CoopForm_Wolfos_White", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 112, .attack_ms = 1000, .a_press = APress::move, .a_verb = 13, .a_back = 0, .a_ms = 1200,
+     .r_verb = 10, .r_ms = 900, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.2f},
+    {.enemy = "Enemy_Dodongo", .actor = "CoopForm_Dodongo", .age = Age::any, .walk = 1, .run = 0,
+     .attack = 112, .attack_ms = 1800, .a_press = APress::move, .a_verb = 117, .a_back = 0, .a_ms = 1500,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 3.0f, .camera_radius_m = 2.2f},
+    // A burrower: A sinks (Dive) and, sunk, rises (Appear), as P1's Stalchild; B is asked with a place.
+    {.enemy = "Enemy_BabyDodongo", .actor = "CoopForm_BabyDodongo", .age = Age::any, .walk = 1, .run = 0,
+     .attack = 112, .attack_ms = 1000, .a_press = APress::hide, .a_verb = 93, .a_back = 95, .a_ms = 1200,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 1.5f, .camera_radius_m = 1.4f},
 }};
 
 // The row of form actor `actor` (none: not a kind).
