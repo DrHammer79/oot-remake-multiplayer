@@ -154,10 +154,12 @@ std::optional<Move> Driver::Step(const Pad& pad, const std::array<float, 3>& at,
     }
     const float length = std::sqrt(pad.stick_x * pad.stick_x + pad.stick_y * pad.stick_y);
     if (length < kDeadZone) {
-        if (moving_ == verb::kWait) {
+        if (moving_ == k.stop) {
             return std::nullopt;
         }
-        asked_ = Move{};
+        Move m;
+        m.verb = k.stop;  // Wait, or the kind's own stand-still move when its AI asks no Wait (Kind::stop)
+        asked_ = m;
         return asked_;
     }
     // The stick on the camera's ground plane: forward is the camera's yaw, right is a quarter turn clockwise.
