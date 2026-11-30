@@ -12,6 +12,7 @@
 #include "coop_look_share.h"
 #include "coop_pose.h"
 #include "coop_lift_player.h"
+#include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
 #include "coop_show_delay.h"
@@ -45,6 +46,8 @@ struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
     std::optional<Vec3> game;
+    bool left = false;  // row 312 round 6: left to the game on that frame (CoopLiftPlayer::CopyView::left)
+    std::optional<bool> held;  // round 7: our Link's Lifter holds it (CopyView::held); nothing: not read
     std::uint64_t at_ms = 0;
 };
 std::mutex g_places_mutex;
@@ -61,6 +64,10 @@ bool OurLinkLiftsNow(std::uint64_t now_ms) {
     const std::uint64_t said = g_our_lifts_ms.load(std::memory_order_relaxed);
     return said != 0 && (now_ms < said || now_ms - said <= kOurLiftStaleMs);
 }
+// Row 312 round 5 (Director::OwnLift): our Link's lift from its action verbs on the director's last frame
+// (CoopLiftPlayer::OurLift as a number; -1 not read) and the steady ms it was read.
+std::atomic<int> g_our_lift{-1};
+std::atomic<std::uint64_t> g_our_lift_ms{0};
 } // namespace
 // The head show call's cell (#91) between the gear pointers and the Ocarina notes' cells.
 static_assert(block::kHeadOwnerEu >= block::kGearPtr + 8 * kGearCount);
@@ -2815,6 +2822,56 @@ std::optional<CoopPuppetBody::Capsule> Director::OwnBody(Guest& guest) {
     return own_body_;
 }
 
+// Row 312 round 5: our Link's own lift, from the game's own state: the Player's BSA ([actor+0x270]+0x188, as the
+// crawl and the bosses read it) action verbs, slot 0 main and slot 1 sub (CoopBossNative::addr::ActionVerbAt;
+// CoopLiftPlayer::verb for the values). Read once a frame; a change is logged once.
+std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
+    if (own_lift_frame_ == frames_ && frames_ != 0) {
+        return own_lift_;
+    }
+    // Round 6 (CoopLiftPlayer::PickUpStarts): the reading of the frame just before; none when it was not read then.
+    own_lift_before_ = own_lift_frame_ + 1 == frames_ ? own_lift_ : std::nullopt;
+    own_lift_frame_ = frames_;
+    own_lift_.reset();
+    namespace ba = CoopBossNative::addr;
+    const std::uint64_t player = CoopPose::FindPlayer(guest, input_.main_base);
+    std::uint64_t table = 0;
+    std::uint64_t bsa = 0;
+    std::int32_t main = 0;
+    std::int32_t sub = 0;
+    if (player != 0 && ReadValue(guest, player + ba::kActorComponents, table) && table != 0 &&
+        ReadValue(guest, table + ba::kComponentBsa, bsa) && bsa != 0 &&
+        ReadValue(guest, ba::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), main) &&
+        ReadValue(guest, ba::ActionVerbAt(bsa, CoopLiftPlayer::kSubSlot), sub)) {
+        own_lift_ = CoopLiftPlayer::LiftOfVerbs(main, sub);
+    }
+    // Round 7: what our Link's Lifter holds (coop_lift_player.h namespace held): its state and the held actor's id.
+    own_held_.reset();
+    std::uint64_t lifter = 0;
+    CoopLiftPlayer::GameHeld g;
+    if (table != 0 && ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+        ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+        ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id)) {
+        own_held_ = g;
+    }
+    if (own_held_.has_value() != own_held_read_said_) {
+        own_held_read_said_ = own_held_.has_value();
+        Say(own_held_ ? "our Link's Lifter read (what it holds keys the lift)"
+                      : "our Link's Lifter not read: the lift keys on the verbs alone");
+    }
+    g_our_lift.store(own_lift_ ? static_cast<int>(*own_lift_) : -1, std::memory_order_relaxed);
+    g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
+    if (own_lift_ && own_lift_ != own_lift_said_) {
+        own_lift_said_ = own_lift_;
+        Say(std::string("our Link's lift (action verbs main ") + std::to_string(main) + ", sub " +
+            std::to_string(sub) + "): " + CoopLiftPlayer::LiftText(*own_lift_));
+    } else if (!own_lift_ && !own_lift_read_said_ && player != 0) {
+        own_lift_read_said_ = true;
+        Say("our Link's action verbs not read (BSA): the lift falls back to its animation name");
+    }
+    return own_lift_;
+}
+
 // Probes B1 and B2 (docs/native-puppets.md), LICHII_COOP_DEBUG_BODY=1 only: beside each 'body:' line, what
 // the game itself holds for the copy's body, read and never written. The actor's place is a field we write
 // ourselves; the controller set's request (flags at +0x228, the 3x4 at +0x1d0) and the character controller's
@@ -3071,26 +3128,78 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             std::lock_guard lock(g_places_mutex);
             KeptPlace& k = g_places[PlayerOf(slot.number)];
             if (k.drawn_known) drawn_before = k.drawn;
-            k.game = game_read;
-            k.at_ms = now_ms;
         }
-        // Row 312 round 4 (coop_lift_player.h LiftYield): the game's own lift is left to the game from its first
-        // frame. rc17n: our place and body setter undid it the frame it began, before the Lifter could see it.
+        // Row 312 (coop_lift_player.h LiftYield): the game's own lift is left to the game from its first frame,
+        // keyed on our Link's own action verbs (round 5: rc17o's standing press moved the copy across, not up, and
+        // the lift is the sub slot's, so the main animation said 'Wait'). Only a copy the game can lift at all.
         bool yields = false;
-        if (drawn_before) {
+        std::optional<CoopLiftPlayer::OurLift> our_lift;
+        std::optional<CoopLiftPlayer::HeldBy> game_held;
+        if (drawn_before && !slot.native && CoopLiftPlayer::LiftableCopy(slot.actor_name)) {
             std::optional<Vec3> ours;
             if (const auto body = OwnBody(guest)) ours = body->feet;
-            yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, OurLinkLiftsNow(now_ms), holds,
-                                           now_ms * 1000);
+            our_lift = OwnLift(guest);
+            // Round 6 (CoopLiftPlayer::NearestCopy): the other liftable copies where we drew them.
+            bool nearest = true;
+            if (ours) {
+                std::vector<Vec3> others;
+                {
+                    std::lock_guard lock(g_places_mutex);
+                    for (const auto& other : slots_) {
+                        if (&other == &slot || other.number == 0 || other.native ||
+                            PlayerOf(other.number) == PlayerOf(slot.number) ||
+                            !CoopLiftPlayer::LiftableCopy(other.actor_name)) {
+                            continue;
+                        }
+                        const auto it = g_places.find(PlayerOf(other.number));
+                        // Drawn lately (as GamePlaces: 250 ms), so a copy gone from view does not count.
+                        if (it != g_places.end() && it->second.drawn_known && now_ms >= it->second.at_ms &&
+                            now_ms - it->second.at_ms <= 250) {
+                            others.push_back(it->second.drawn);
+                        }
+                    }
+                }
+                nearest = CoopLiftPlayer::NearestCopy(*drawn_before, others, *ours);
+            }
+            // Round 7: the game's own word: does our Link's Lifter hold THIS copy (its actor id)?
+            std::uint32_t copy_id = CoopLiftPlayer::held::kNoId;
+            if (own_held_ && ReadValue(guest, slot.actor + CoopLiftPlayer::held::kActorId, copy_id)) {
+                game_held = CoopLiftPlayer::HeldOf(*own_held_, copy_id);
+            }
+            yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, our_lift, own_lift_before_,
+                                           OurLinkLiftsNow(now_ms), holds, nearest, game_held);
+            if (game_held && *game_held != slot.lift_held_said) {
+                slot.lift_held_said = *game_held;
+                if (*game_held != CoopLiftPlayer::HeldBy::nothing) {
+                    Say(who + " lift: our Link's Lifter holds " +
+                        (*game_held == CoopLiftPlayer::HeldBy::this_copy ? std::string("this copy")
+                                                                          : std::string("another thing")));
+                }
+            }
+        }
+        {
+            // The game's place and whether it is left to the game go out together (the glue reads both at once).
+            std::lock_guard lock(g_places_mutex);
+            KeptPlace& k = g_places[PlayerOf(slot.number)];
+            k.game = game_read;
+            k.at_ms = now_ms;
+            k.left = holds || yields;
+            k.held.reset();
+            if (game_held) k.held = *game_held == CoopLiftPlayer::HeldBy::this_copy;
         }
         if (yields != slot.lift_yield_said) {
             slot.lift_yield_said = yields;
             if (yields) {
+                const float moved = CoopLiftPlayer::Distance(*game_read, *drawn_before);
                 const float rise = (*game_read)[1] - (*drawn_before)[1];
-                Say(who + " lift: the game raised it " + std::to_string(rise).substr(0, 4) +
-                    " m beside our Link: left to the game for our lift");
+                Say(who + " lift: the game moved it " + std::to_string(moved).substr(0, 4) + " m (" +
+                    std::to_string(rise).substr(0, 5) + " m up) beside our Link, " +
+                    (our_lift ? std::string(CoopLiftPlayer::LiftText(*our_lift)) : std::string("verbs not read")) +
+                    ": left to the game for our lift");
             } else if (!holds) {
-                Say(who + " lift: not our Link's lift or not asked for: placed again");
+                Say(who + " lift: our Link's lift over, or not asked for: placed again (" +
+                    (our_lift ? std::string(CoopLiftPlayer::LiftText(*our_lift)) : std::string("verbs not read")) +
+                    ")");
             }
         }
         const bool left = holds || yields;
@@ -4698,6 +4807,16 @@ void SetOurLinkLifts(bool lifts) {
     g_our_lifts_ms.store(lifts ? std::max<std::uint64_t>(SteadyMs(), 1) : 0, std::memory_order_relaxed);
 }
 
+std::optional<CoopLiftPlayer::OurLift> OurLinkLift() {
+    const int lift = g_our_lift.load(std::memory_order_relaxed);
+    const std::uint64_t at = g_our_lift_ms.load(std::memory_order_relaxed);
+    const std::uint64_t now = SteadyMs();
+    if (lift < 0 || at == 0 || (now > at && now - at > kOurLiftStaleMs)) {
+        return std::nullopt;
+    }
+    return static_cast<CoopLiftPlayer::OurLift>(lift);
+}
+
 std::uint8_t GameHolds() {
     return g_game_holds.load();
 }
@@ -4791,7 +4910,7 @@ std::vector<GamePlace> GamePlaces() {
     std::lock_guard lock(g_places_mutex);
     for (const auto& [number, k] : g_places) {
         if (k.drawn_known && now - k.at_ms <= 250) {
-            out.push_back(GamePlace{number, k.drawn, k.game});
+            out.push_back(GamePlace{number, k.drawn, k.game, k.left, k.held});
         }
     }
     return out;

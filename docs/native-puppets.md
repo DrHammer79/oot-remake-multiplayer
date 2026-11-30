@@ -300,6 +300,29 @@ place, pose or setter), while our Link plays its own lift (the glue says `OurLin
 or for `kYieldMaxUs` at most; a refused or ended hold is not held on (spent until the copy is down). Log lines
 `P<n> lift: the game raised it ... left to the game for our lift` / `... placed again`. Link's Ruto clips
 (Player_Child/Adult AS: `Lift_Ready_Ruto`, `Lift_Up_Ruto`, `Pose_Ruto`, `Lift_Throw_Ruto` ...) all match `OurLinkLifts`.
+
+**Row 312, round 6 (lift-child-312-6): only THIS copy.** Rounds 4 and 5 left any young copy moved 0.25 m beside our
+Link to the game while his verbs lift, so a pot carried while another player was pushed into him could lift that
+player. Where the game records what our Link holds (the Lifter's actor, the copy's Liftable bind state) is not
+readable yet: our dump has no source for it (reports/lift-child-312-6). So the director now leaves a move to the game
+only when three rules of the game's own lift hold (`CoopLiftPlayer::PickUpStarts`, `MovedTowardUs`, `NearestCopy`):
+it begins at a pick-up's start (on the director frame before, our Link carried nothing and let nothing go: a
+Lifter holds one thing, sub verb Lift 43), it moved toward our Link (across the ground no further from him than
+`kMovedM / 2`), and no other liftable copy was drawn nearer to him. The Lifter asks only for a copy the director
+left to the game (`GamePlace::left`, written with the game's place under one lock); any other moved copy logs
+`coop: lift: P<n>'s copy moved while our Link lifts (...), but not as its thing: not asked` once a move. Tests:
+lift_player_test (a pot carried, a copy moved 0.25 m in one frame, standing and downed; two copies near). Owner
+check: carry a pot into the other player: no lift.
+
+**Row 312, round 7: the game's own word.** hot-lift-0130 found what our Link's Lifter holds, and each site was read
+again in our dump (`coop_lift_player.h` namespace `held`): the Lifter is `[[player+0x270]+0x2c8]`, its state
+`+0x2b0` (0: holds nothing; SetState main+0xff10f0 then writes -1 to `+0x1a8` and clears the link), and `+0x1a8` is
+the held actor's id, which the game's link resolver (main+0x5f0920) matches with an actor's `+0x458`. Round 6's checks
+now only START a yield. Then `HeldOf` decides: another thing held never starts a yield and undoes one; THIS copy held
+confirms it; nothing held is allowed while our Link picks up and for `kRiseFrames` frames, then the copy is placed
+again. The Lifter asks only once the game holds THIS copy, and a carry ends (a flight) when the game's Lifter lets
+it go. Log: `P<n> lift: our Link's Lifter holds this copy|another thing`, once a change. Lifter not read: round 6's
+checks alone.
 As ab35d44d3
 had it: **Row 317 (0.13.0): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:
@@ -438,6 +461,13 @@ Phase 3 UNKNOWNs (settled by the proof job in reports/native-puppets-c.md, scree
 6. Our Link's own animation names while it lifts and carries (AS slot 0). The gate takes any name with "lift"
    or "carry"; if the proof log shows "copy rose but our Link's animation 'X' is no lift" during a real lift,
    add X's family to `OurLinkLifts` (or read the lifter's `ActorHolderRef` instead, offsets UNKNOWN).
+   SETTLED (row 312 round 5, rc17o): the main slot stays `Wait` / `Walk` while Link lifts; the lift is the Player's
+   SUB action slot. Our Link's lift is now read from its BSA action verbs (`[actor+0x270]+0x188`, +0x54 main, +0x58
+   sub; the game's ActionVerb enum, its 282 names in order in main's rodata): main PreLift 42 (the pick-up), Throw
+   46, Put 49; sub Lift 43 (carrying), LiftDrop 26 (`coop_lift_player.h` `OurLift`). The director leaves a liftable
+   copy the game MOVED 0.25 m (any direction: the standing pick-up moves it across into the hands) within reach to
+   the game while those verbs say our Link lifts, and the Lifter asks on the same state; the animation gate is only
+   the fallback when the verbs cannot be read.
 7. The carried pose: (a) that a young copy built with the carry AS plays Ruto's `Act_LiftRest_Wait` on Link's
    skeleton for `Eaten` (retargeted by bone name; the copy's heap holds the extra animation project), screenshot
    on the lifter's game; (b) a build log line `AS/CoopPuppet_Carry_Child.root.asb: ... Ruto's Act_LiftRest_Wait`

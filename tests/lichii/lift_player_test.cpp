@@ -15,8 +15,9 @@ constexpr std::uint64_t kFrame = 16'667;
 const Vec3 kLink{0.0f, 0.0f, 0.0f};
 
 // A young (child) player's copy unless said otherwise: only those are ever lifted.
-CopyView Copy(std::uint8_t number, Vec3 drawn, std::optional<Vec3> game, bool young = true) {
-    return CopyView{number, drawn, game, young};
+// `left`: the director left it to the game (LiftYield; round 6: only such a copy is asked for).
+CopyView Copy(std::uint8_t number, Vec3 drawn, std::optional<Vec3> game, bool young = true, bool left = true) {
+    return CopyView{number, drawn, game, young, left};
 }
 
 // A copy the game lifted onto our Link's hands: drawn on the floor beside us, raised 0.9 m by the game.
@@ -66,7 +67,9 @@ TEST_CASE("lift player: a raised copy out of our reach, or standing on it, is no
     for (int i = 0; i < 5; ++i) {
         CHECK_FALSE(lifter.Frame(kLink, {Copy(2, {5, 0, 0}, Vec3{5, 1, 0})}, now += kFrame).ask);
     }
-    // Pushed along the floor (phase 1 body): no.
+    // Pushed along the floor (phase 1 body) while our Link's own verbs do not lift: no (round 5: a move of any
+    // direction counts only during our Link's own lift).
+    lifter.SetOurLift(OurLift::none);
     for (int i = 0; i < 5; ++i) {
         CHECK_FALSE(lifter.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.9f, 0, 0})}, now += kFrame).ask);
     }
@@ -581,64 +584,312 @@ TEST_CASE("lift player: row 312, a lifted player mashing breaks free, a held but
     }
 }
 
-// Row 312 round 4 (rc17n): the game moved the copy into our Link's hands at the 'Pick Up' press and the director
-// warped it back the same frame, so the Lifter never saw two frames of the rise and nothing was asked.
-TEST_CASE("lift player: the director leaves the game's own lift to the game from its first frame (LiftYield)") {
-    const Vec3 floor{0.5f, 0.0f, 0.0f};
-    const Vec3 hands{0.3f, 1.1f, 0.0f};  // rc17n: 'snap 1.137 m' at the press
+// Row 312 (rc17n, rc17o): the game moved the copy into our Link's hands at the 'Pick Up' press and the director put
+// it back the same frame. Round 5 keys the yield on our Link's own action verbs (the game's state) and on the game's
+// MOVE of the copy, not on a rise or the main animation.
+TEST_CASE("lift player: our Link's lift from its action verbs (the game's ActionVerb enum)") {
+    CHECK(LiftOfVerbs(40, 0) == OurLift::none);         // Wait, no sub action
+    CHECK(LiftOfVerbs(1, 58) == OurLift::none);         // Walk, sword sheathed
+    CHECK(LiftOfVerbs(42, 0) == OurLift::picking);      // PreLift
+    CHECK(LiftOfVerbs(40, 43) == OurLift::carrying);    // Wait + sub Lift: rc17o's 'Wait' while carrying
+    CHECK(LiftOfVerbs(1, 43) == OurLift::carrying);     // Walk + sub Lift
+    CHECK(LiftOfVerbs(46, 43) == OurLift::releasing);   // Throw
+    CHECK(LiftOfVerbs(49, 43) == OurLift::releasing);   // Put
+    CHECK(LiftOfVerbs(40, 26) == OurLift::releasing);   // sub LiftDrop
+    CHECK(Lifts(OurLift::picking));
+    CHECK(Lifts(OurLift::carrying));
+    CHECK_FALSE(Lifts(OurLift::releasing));
+    CHECK_FALSE(Lifts(OurLift::none));
+    CHECK(LiftableCopy("CoopPuppet_Child_Red_Carry_Pvp"));  // rc17o's P66
+    CHECK(LiftableCopy("CoopPuppet_Child_Blue"));
+    CHECK_FALSE(LiftableCopy("CoopPuppet_Child_Red_NoLift_Pvp"));
+    CHECK_FALSE(LiftableCopy("CoopPuppet_Adult_Red"));
+    CHECK_FALSE(LiftableCopy("Player"));
+}
+
+TEST_CASE("lift player: rc17o standing press: the game moves the copy ACROSS into the hands, asked by the verbs") {
+    Lifter l;
+    l.SetOurLift(OurLift::picking);
+    std::uint64_t now = 0;
+    // Drawn 1 m in front; the pick-up moves it 0.9 m across and only 0.15 m up (under round 4's kRiseM).
+    const CopyView across = Copy(2, {1.0f, 0, 0}, Vec3{0.1f, 0.15f, 0.0f});
+    CHECK_FALSE(l.Frame(kLink, {across}, now += kFrame).ask);
+    const auto out = l.Frame(kLink, {across}, now += kFrame);
+    REQUIRE(out.ask);
+    CHECK(out.ask->lifted == 2);
+    // The same move while our Link does not lift (a push, a platform): never asked, logged once.
+    Lifter idle;
+    idle.SetOurLift(OurLift::none);
+    CHECK(idle.Frame(kLink, {across}, now += kFrame).rose_alone == 2);
+    CHECK_FALSE(idle.Frame(kLink, {across}, now += kFrame).ask);
+    CHECK_FALSE(idle.Frame(kLink, {across}, now += kFrame).ask);
+    // Carrying (sub Lift, main Wait: rc17o's 'Wait') counts as our lift too.
+    Lifter carry;
+    carry.SetOurLift(OurLift::carrying);
+    carry.Frame(kLink, {across}, now += kFrame);
+    CHECK(carry.Frame(kLink, {across}, now += kFrame).ask);
+}
+
+TEST_CASE("lift player: by the verbs, the carried place is taken once carrying, and the game letting go is a flight") {
+    Lifter l;
+    l.SetOurLift(OurLift::picking);
+    std::uint64_t now = 0;
+    const Vec3 floor{0.8f, 0.0f, 0.0f};
+    l.Frame(kLink, {Copy(2, floor, Vec3{0.4f, 0.3f, 0.0f})}, now += kFrame);
+    REQUIRE(l.Frame(kLink, {Copy(2, floor, Vec3{0.4f, 0.3f, 0.0f})}, now += kFrame).ask);
+    l.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none}, now);
+    // Still picking: low in front, then raised overhead: held all along.
+    auto out = l.Frame(kLink, {Copy(2, floor, Vec3{0.4f, 0.3f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    l.SetOurLift(OurLift::carrying);
+    out = l.Frame(kLink, {Copy(2, floor, Vec3{0.0f, 1.0f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    // Set down (Put): only 0.4 m lower than carried, under kReleaseM: still held while Put runs ...
+    l.SetOurLift(OurLift::releasing);
+    out = l.Frame(kLink, {Copy(2, floor, Vec3{0.5f, 0.6f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    // ... and once our Link's lift is over (no lift verb), the copy is out of the hands: a flight until at rest.
+    l.SetOurLift(OurLift::none);
+    out = l.Frame(kLink, {Copy(2, floor, Vec3{0.6f, 0.0f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
+    for (int i = 0; i < kRestFrames + 1 && !(out.place && out.place->phase == proto::LiftPhase::landed); ++i) {
+        out = l.Frame(kLink, {Copy(2, floor, Vec3{0.6f, 0.0f, 0.0f})}, now += kFrame);
+    }
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::landed);
+    CHECK(l.Held() == 0);
+    // Blocked until it is down AND our Link's lift is over (one press, one ask).
+    CHECK(l.Blocked(2));
+    l.SetOurLift(OurLift::carrying);
+    l.Frame(kLink, {Copy(2, floor, floor)}, now += kFrame);
+    CHECK(l.Blocked(2));
+    l.SetOurLift(OurLift::none);
+    l.Frame(kLink, {Copy(2, floor, floor)}, now += kFrame);
+    CHECK_FALSE(l.Blocked(2));
+}
+
+TEST_CASE("lift player: the director leaves the game's own lift to the game, keyed on our Link's verbs (LiftYield)") {
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 across{0.1f, 0.15f, 0.0f};  // rc17o standing: 'snap 1.136 m', mostly across
+    const Vec3 raised{1.0f, 0.32f, 0.0f};  // rc17o downed: 'raised it 0.32 m'
     const std::optional<Vec3> ours = kLink;
-    SUBCASE("our Link lifts: left from the first frame until the Lifter holds it, then the hold") {
+    const auto picking = std::optional<OurLift>(OurLift::picking);
+    const auto carrying = std::optional<OurLift>(OurLift::carrying);
+    const auto none = std::optional<OurLift>(OurLift::none);
+    const auto fresh = none;  // round 6: our Link carried nothing the frame before (a pick-up's start)
+    SUBCASE("standing: moved across while picking up: left from the first frame until the Lifter holds it") {
         LiftYield y;
-        std::uint64_t now = 0;
-        CHECK_FALSE(y.Frame(floor, floor, ours, true, false, now));  // on the floor: placed
-        now += kFrame;
-        CHECK(y.Frame(hands, floor, ours, true, false, now));  // the first risen frame: not warped back
+        CHECK_FALSE(y.Frame(floor, floor, ours, picking, fresh, false, false, true));  // not moved: placed
+        CHECK(y.Frame(across, floor, ours, picking, fresh, false, false, true));       // the first moved frame: left
         CHECK(y.Yielding());
-        // The Lifter, fed the same places, now sees kRiseFrames of the rise and asks.
-        Lifter l = Lifting();
-        auto out = l.Frame(kLink, {Copy(2, floor, hands)}, now);
-        CHECK_FALSE(out.ask);
-        now += kFrame;
-        CHECK(y.Frame(hands, floor, ours, true, false, now));
-        out = l.Frame(kLink, {Copy(2, floor, hands)}, now);
-        REQUIRE(out.ask);
-        now += kFrame;
-        CHECK_FALSE(y.Frame(hands, floor, ours, true, true, now));  // held: the hold leaves it (not the yield)
+        Lifter l;
+        l.SetOurLift(OurLift::picking);
+        CHECK_FALSE(l.Frame(kLink, {Copy(2, floor, across)}, kFrame).ask);
+        CHECK(y.Frame(across, floor, ours, picking, fresh, false, false, true));
+        CHECK(l.Frame(kLink, {Copy(2, floor, across)}, 2 * kFrame).ask);
+        CHECK_FALSE(y.Frame(across, floor, ours, picking, fresh, false, true, true));  // held: the hold leaves it
         CHECK_FALSE(y.Yielding());
     }
-    SUBCASE("our Link's lift said up to kLiftLagUs after the rise still keeps the copy") {
+    SUBCASE("downed: raised 0.32 m, then the main slot says Wait while the sub slot carries: still left") {
         LiftYield y;
-        CHECK(y.Frame(hands, floor, ours, false, false, 0));
-        CHECK(y.Frame(hands, floor, ours, false, false, kLiftLagUs - 1));
-        CHECK(y.Frame(hands, floor, ours, true, false, kLiftLagUs + kFrame));
+        CHECK(y.Frame(raised, floor, ours, picking, fresh, false, false, true));
+        // rc17o's 'Wait' for well over round 4's 100 ms (and a 300 ms stall is one frame here).
+        for (int i = 0; i < 60; ++i) CHECK(y.Frame(raised, floor, ours, carrying, fresh, false, false, true));
     }
-    SUBCASE("raised while our Link never lifts (a platform, a settle): placed again after kLiftLagUs") {
+    SUBCASE("moved while our Link does not lift (a push, a platform, a settle): placed, never left") {
         LiftYield y;
-        CHECK(y.Frame(hands, floor, ours, false, false, 0));
-        CHECK_FALSE(y.Frame(hands, floor, ours, false, false, kLiftLagUs + 1));
-        CHECK_FALSE(y.Frame(hands, floor, ours, true, false, kLiftLagUs + kFrame));  // spent until down
-        CHECK_FALSE(y.Frame(floor, floor, ours, true, false, kLiftLagUs + 2 * kFrame));
-        CHECK(y.Frame(hands, floor, ours, true, false, kLiftLagUs + 3 * kFrame));  // down, then a new lift
+        CHECK_FALSE(y.Frame(across, floor, ours, none, fresh, false, false, true));
+        CHECK_FALSE(y.Frame(across, floor, ours, std::optional<OurLift>(OurLift::releasing), fresh, false, false, true));
+        CHECK_FALSE(y.Yielding());
     }
-    SUBCASE("never asked for (blocked, no session): placed again after kYieldMaxUs") {
+    SUBCASE("our Link's lift over with no hold: placed again, spent until down and the lift over") {
         LiftYield y;
-        CHECK(y.Frame(hands, floor, ours, true, false, 0));
-        CHECK(y.Frame(hands, floor, ours, true, false, kYieldMaxUs));
-        CHECK_FALSE(y.Frame(hands, floor, ours, true, false, kYieldMaxUs + 1));
+        CHECK(y.Frame(across, floor, ours, picking, fresh, false, false, true));
+        CHECK_FALSE(y.Frame(across, floor, ours, none, fresh, false, false, true));
+        CHECK_FALSE(y.Frame(across, floor, ours, picking, fresh, false, false, true));  // spent
+        CHECK_FALSE(y.Frame(floor, floor, ours, none, fresh, false, false, true));      // down, lift over
+        CHECK(y.Frame(across, floor, ours, picking, fresh, false, false, true));        // a new lift
     }
-    SUBCASE("the Lifter let go (refused, or the lift ended): spent until the copy is down") {
+    SUBCASE("never asked for (blocked, no session): placed again after kYieldMaxFrames") {
         LiftYield y;
-        CHECK(y.Frame(hands, floor, ours, true, false, 0));
-        CHECK_FALSE(y.Frame(hands, floor, ours, true, true, kFrame));
-        CHECK_FALSE(y.Frame(hands, floor, ours, true, false, 2 * kFrame));  // refused: put back, not held on
-        CHECK_FALSE(y.Frame(floor, floor, ours, true, false, 3 * kFrame));
-        CHECK(y.Frame(hands, floor, ours, true, false, 4 * kFrame));
+        for (int i = 0; i < kYieldMaxFrames; ++i) CHECK(y.Frame(across, floor, ours, carrying, fresh, false, false, true));
+        CHECK_FALSE(y.Frame(across, floor, ours, carrying, fresh, false, false, true));
     }
-    SUBCASE("out of our Link's reach, too low, not read, or our Link not read: never left") {
+    SUBCASE("the Lifter let go (refused): put back, spent while our Link still lifts and until the copy is down") {
         LiftYield y;
-        CHECK_FALSE(y.Frame(Vec3{5.0f, 1.1f, 0.0f}, Vec3{5.0f, 0.0f, 0.0f}, ours, true, false, 0));
-        CHECK_FALSE(y.Frame(Vec3{0.5f, kRiseM - 0.01f, 0.0f}, floor, ours, true, false, kFrame));
-        CHECK_FALSE(y.Frame(std::nullopt, floor, ours, true, false, 2 * kFrame));
-        CHECK_FALSE(y.Frame(hands, floor, std::nullopt, true, false, 3 * kFrame));
+        CHECK(y.Frame(across, floor, ours, picking, fresh, false, false, true));
+        CHECK_FALSE(y.Frame(across, floor, ours, picking, fresh, false, true, true));
+        CHECK_FALSE(y.Frame(across, floor, ours, carrying, fresh, false, false, true));  // refused: not held on
+        CHECK_FALSE(y.Frame(floor, floor, ours, carrying, fresh, false, false, true));   // down, but the lift still on
+        CHECK_FALSE(y.Frame(across, floor, ours, carrying, fresh, false, false, true));  // one press, one ask
+        CHECK_FALSE(y.Frame(floor, floor, ours, none, fresh, false, false, true));
+        CHECK(y.Frame(across, floor, ours, picking, fresh, false, false, true));
+    }
+    SUBCASE("out of our Link's reach, moved too little, not read, or our Link not read: never left") {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(Vec3{5.0f, 1.1f, 0.0f}, Vec3{5.0f, 0.0f, 0.0f}, ours, picking, fresh, false, false, true));
+        CHECK_FALSE(y.Frame(Vec3{1.0f, kMovedM - 0.01f, 0.0f}, floor, ours, picking, fresh, false, false, true));
+        CHECK_FALSE(y.Frame(std::nullopt, floor, ours, picking, fresh, false, false, true));
+        CHECK_FALSE(y.Frame(across, floor, std::nullopt, picking, fresh, false, false, true));
+    }
+    SUBCASE("verbs not read: the animation gate, said within kLiftLagFrames") {
+        LiftYield y;
+        for (int i = 0; i < kLiftLagFrames; ++i) CHECK(y.Frame(across, floor, ours, std::nullopt, fresh, false, false, true));
+        CHECK(y.Frame(across, floor, ours, std::nullopt, fresh, true, false, true));
+        LiftYield n;
+        for (int i = 0; i < kLiftLagFrames; ++i) CHECK(n.Frame(across, floor, ours, std::nullopt, fresh, false, false, true));
+        CHECK_FALSE(n.Frame(across, floor, ours, std::nullopt, fresh, false, false, true));  // never said: placed again
+    }
+}
+
+TEST_CASE("lift player: round 6, our Link carries a pot while a nearby copy is moved 0.25 m in one frame: no yield, no ask") {
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 pushed{1.0f - kMovedM, 0.0f, 0.0f};  // moved kMovedM toward our Link in one frame
+    const std::optional<Vec3> ours = kLink;
+    const auto carrying = std::optional<OurLift>(OurLift::carrying);
+    // Standing and downed copies alike: the game's Lifter already holds the pot (sub Lift 43 the frame before).
+    for (const Vec3 moved : {pushed, Vec3{1.0f, kMovedM, 0.0f}}) {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(moved, floor, ours, carrying, carrying, false, false, true));
+        CHECK_FALSE(y.Yielding());
+        CHECK_FALSE(y.Frame(moved, floor, ours, carrying, carrying, false, false, true));  // pushed again
+        // Letting the pot go (throw, put) the frame before is no pick-up's start either.
+        CHECK_FALSE(y.Frame(moved, floor, ours, std::optional<OurLift>(OurLift::picking),
+                            std::optional<OurLift>(OurLift::releasing), false, false, true));
+        // The verbs of the frame before not read: no start.
+        CHECK_FALSE(y.Frame(moved, floor, ours, carrying, std::nullopt, false, false, true));
+        // The same move at a pick-up's start (nothing carried the frame before) is our lift.
+        LiftYield start;
+        CHECK(start.Frame(moved, floor, ours, std::optional<OurLift>(OurLift::picking),
+                          std::optional<OurLift>(OurLift::none), false, false, true));
+        LiftYield first_carry;  // the first carry frame after the pick-up
+        CHECK(first_carry.Frame(moved, floor, ours, carrying, std::optional<OurLift>(OurLift::picking), false, false,
+                                true));
+    }
+    // The Lifter: a copy the director did not leave to the game is never asked for, and said once.
+    Lifter l;
+    l.SetOurLift(OurLift::carrying);
+    std::uint64_t now = 0;
+    CHECK(l.Frame(kLink, {Copy(2, floor, pushed, true, false)}, now += kFrame).not_this == 2);
+    for (int i = 0; i < 10; ++i) {
+        const auto out = l.Frame(kLink, {Copy(2, floor, pushed, true, false)}, now += kFrame);
+        CHECK_FALSE(out.ask);
+        CHECK(out.not_this == 0);  // said once a move
+    }
+    CHECK(l.Held() == 0);
+}
+
+TEST_CASE("lift player: round 6, two copies near our Link: only the nearest one moved toward him is this lift") {
+    const Vec3 near_floor{0.6f, 0.0f, 0.0f};
+    const Vec3 far_floor{1.0f, 0.0f, 0.5f};
+    const std::optional<Vec3> ours = kLink;
+    const auto picking = std::optional<OurLift>(OurLift::picking);
+    const auto none = std::optional<OurLift>(OurLift::none);
+    CHECK(NearestCopy(near_floor, {far_floor}, kLink));
+    CHECK_FALSE(NearestCopy(far_floor, {near_floor}, kLink));
+    CHECK(NearestCopy(near_floor, {}, kLink));
+    CHECK(NearestCopy(near_floor, {Vec3{-0.6f, 0.0f, 0.0f}}, kLink));  // a tie counts as nearest
+    // Both moved in the same frame of our pick-up: the far one is not left, the near one is.
+    LiftYield near_y;
+    LiftYield far_y;
+    CHECK(near_y.Frame(Vec3{0.3f, 0.5f, 0.0f}, near_floor, ours, picking, none, false, false,
+                       NearestCopy(near_floor, {far_floor}, kLink)));
+    CHECK_FALSE(far_y.Frame(Vec3{0.7f, 0.0f, 0.3f}, far_floor, ours, picking, none, false, false,
+                            NearestCopy(far_floor, {near_floor}, kLink)));
+    // Moved AWAY from our Link (a push), even the nearest one at a pick-up's start: not this lift.
+    LiftYield away;
+    CHECK_FALSE(away.Frame(Vec3{0.6f + 2 * kMovedM, 0.0f, 0.0f}, near_floor, ours, picking, none, false, false, true));
+    // The Lifter asks for the one the director left to the game only.
+    Lifter l;
+    l.SetOurLift(OurLift::picking);
+    std::uint64_t now = 0;
+    const std::vector<CopyView> both{Copy(2, near_floor, Vec3{0.3f, 0.5f, 0.0f}, true, true),
+                                     Copy(3, far_floor, Vec3{0.7f, 0.0f, 0.3f}, true, false)};
+    const auto first = l.Frame(kLink, both, now += kFrame);
+    CHECK_FALSE(first.ask);
+    CHECK(first.not_this == 3);
+    const auto second = l.Frame(kLink, both, now += kFrame);
+    REQUIRE(second.ask);
+    CHECK(second.ask->lifted == 2);
+}
+
+TEST_CASE("lift player: round 7, the game's Lifter: held id match, another thing (a pot), or none (-1)") {
+    constexpr std::uint32_t kCopyId = 0x1234;
+    constexpr std::uint32_t kPotId = 0x777;
+    CHECK(HeldOf(GameHeld{1, kCopyId}, kCopyId) == HeldBy::this_copy);
+    CHECK(HeldOf(GameHeld{1, kPotId}, kCopyId) == HeldBy::other);
+    CHECK(HeldOf(GameHeld{1, held::kNoId}, kCopyId) == HeldBy::nothing);
+    CHECK(HeldOf(GameHeld{0, kCopyId}, kCopyId) == HeldBy::nothing);  // state 0: holds nothing
+    CHECK(HeldOf(GameHeld{1, held::kNoId}, held::kNoId) == HeldBy::nothing);
+
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 across{0.1f, 0.15f, 0.0f};
+    const std::optional<Vec3> ours = kLink;
+    const auto picking = std::optional<OurLift>(OurLift::picking);
+    const auto carrying = std::optional<OurLift>(OurLift::carrying);
+    const auto none = std::optional<OurLift>(OurLift::none);
+    SUBCASE("this copy held: confirmed, left until the hold, and the Lifter asks") {
+        LiftYield y;
+        CHECK(y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::nothing));
+        CHECK_FALSE(y.Confirmed());
+        CHECK(y.Frame(across, floor, ours, carrying, picking, false, false, true, HeldBy::this_copy));
+        CHECK(y.Confirmed());
+        for (int i = 0; i < 30; ++i) CHECK(y.Frame(across, floor, ours, carrying, carrying, false, false, true,
+                                                   HeldBy::this_copy));
+        Lifter l;
+        l.SetOurLift(OurLift::carrying);
+        std::uint64_t now = 0;
+        CopyView c = Copy(2, floor, across);
+        c.held = false;  // not yet held: the Lifter waits
+        CHECK_FALSE(l.Frame(kLink, {c}, now += kFrame).ask);
+        CHECK_FALSE(l.Frame(kLink, {c}, now += kFrame).ask);
+        c.held = true;
+        CHECK(l.Frame(kLink, {c}, now += kFrame).ask);
+    }
+    SUBCASE("a pot held: never started, even at a pick-up's start, and another thing taken mid-yield undoes it") {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::other));
+        LiftYield z;
+        CHECK(z.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::nothing));
+        CHECK_FALSE(z.Frame(across, floor, ours, carrying, picking, false, false, true, HeldBy::other));
+        CHECK_FALSE(z.Yielding());
+        CHECK_FALSE(z.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::this_copy));  // spent
+    }
+    SUBCASE("none held (-1): left while picking up and kRiseFrames, then put back") {
+        LiftYield y;
+        CHECK(y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::nothing));
+        for (int i = 0; i < 20; ++i) {
+            CHECK(y.Frame(across, floor, ours, picking, picking, false, false, true, HeldBy::nothing));
+        }
+        LiftYield z;
+        CHECK(z.Frame(across, floor, ours, carrying, picking, false, false, true, HeldBy::nothing));
+        for (int i = 1; i < kRiseFrames; ++i) {
+            CHECK(z.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::nothing));
+        }
+        CHECK_FALSE(z.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::nothing));
+    }
+    SUBCASE("held, then the Lifter lets go (state 0, id -1): the yield ends, and the carry ends as a flight") {
+        LiftYield y;
+        CHECK(y.Frame(across, floor, ours, carrying, picking, false, false, true, HeldBy::this_copy));
+        CHECK_FALSE(y.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::nothing));
+        Lifter l;
+        l.SetOurLift(OurLift::carrying);
+        std::uint64_t now = 0;
+        CopyView c = Copy(2, floor, across);
+        c.held = true;
+        l.Frame(kLink, {c}, now += kFrame);
+        REQUIRE(l.Frame(kLink, {c}, now += kFrame).ask);
+        l.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none}, now);
+        auto out = l.Frame(kLink, {c}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::held);
+        c.held = false;  // the game's Lifter let go, though the verbs still say carrying
+        out = l.Frame(kLink, {c}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::flying);
     }
 }
