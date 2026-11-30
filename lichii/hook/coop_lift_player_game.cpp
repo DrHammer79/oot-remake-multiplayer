@@ -234,7 +234,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 for (const auto& r : Remotes()) {
                     if (r.number == p.number) young = r.young;
                 }
-                copies.push_back(CopyView{p.number, p.drawn, p.game, young});
+                copies.push_back(CopyView{p.number, p.drawn, p.game, young, p.left});
             }
         }
         const Vec3 our_link = reading ? Vec3{reading->position[0], reading->position[1], reading->position[2]}
@@ -258,6 +258,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             LOG_INFO(Core, "coop: lift: P{}'s copy moved but our Link does not lift ({}; animation '{}'): not asked",
                      out.rose_alone, our_lift ? LiftText(*our_lift) : "verbs not read",
                      our_animation ? std::string(*our_animation) : std::string("(not read)"));
+        }
+        if (out.not_this != 0) {
+            // Row 312 round 6: moved while our Link lifts, but the director did not leave it to the game (our Link
+            // already carried something the frame before, another copy is nearer, or it moved away from him).
+            LOG_INFO(Core, "coop: lift: P{}'s copy moved while our Link lifts ({}), but not as its thing: not asked",
+                     out.not_this, our_lift ? LiftText(*our_lift) : "verbs not read");
         }
         if (out.ask) {
             LOG_INFO(Core, "coop: lift: our Link lifted P{}'s copy: asking", out.ask->lifted);

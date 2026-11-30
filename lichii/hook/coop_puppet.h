@@ -1117,6 +1117,7 @@ private:
     std::optional<CoopPuppetBody::Capsule> own_body_;
     std::uint64_t own_lift_frame_ = 0;  // OwnLift's frame and reading (0: never read)
     std::optional<CoopLiftPlayer::OurLift> own_lift_;
+    std::optional<CoopLiftPlayer::OurLift> own_lift_before_;  // round 6: the reading of the director frame before
     std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
     bool own_lift_read_said_ = false;                       // 'verbs not read' logged
     float tint_ = 0.0f;
@@ -1502,6 +1503,7 @@ struct GamePlace {
     std::uint8_t number = 0;
     Vec3 drawn{};
     std::optional<Vec3> game;
+    bool left = false;  // row 312 round 6: the director left it to the game (LiftYield or the hold) on that frame
 };
 void WatchGamePlaces(bool on);
 void SetGameHolds(std::uint8_t number);

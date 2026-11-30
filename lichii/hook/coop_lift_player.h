@@ -190,6 +190,34 @@ inline float Flat(const Vec3& a, const Vec3& b) {
     return std::hypot(a[0] - b[0], a[2] - b[2]);
 }
 
+// Row 312 round 6: is it THIS copy the game lifts? The game's own record of what our Link holds (the Lifter's lifted
+// actor, the copy's Liftable bind state) is not readable yet (no source for it in the dump: reports/lift-child-312-6),
+// so three checks from the game's own rules stand in for it, each one a lift cannot fail:
+// - A pick-up's START only: the game's Lifter holds one thing at a time (sub verb Lift 43 is one slot), so a copy
+//   moved while our Link was ALREADY carrying (or letting go) on the frame before is not taken by this lift: our
+//   Link carries something else (a pot, a Cucco). The pick-up runs main PreLift 42, then sub Lift 43; a copy the
+//   game takes moves while our Link picks up or on the first carry frame, when the frame before was not a carry.
+//   `before`: our Link's lift on the director frame before (nothing: not read, so no start).
+inline bool PickUpStarts(std::optional<OurLift> before) {
+    return before && *before != OurLift::carrying && *before != OurLift::releasing;
+}
+// - Toward our Link: the lift draws its thing into our Link's hands (rc17o: standing, 1.136 m across into the
+//   hands; downed, 0.32 m straight up), never away from him. Across the ground, the copy did not move further from
+//   our Link than kMovedM / 2 (the bound under which a copy counts as not moved, as a copy down again).
+inline bool MovedTowardUs(const Vec3& game, const Vec3& drawn, const Vec3& our_link) {
+    return Flat(game, our_link) <= Flat(drawn, our_link) + kMovedM / 2;
+}
+// - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one
+//   we drew nearest to him can be it; another copy moved beside it at the same time is not this lift. `others`: the
+//   other liftable copies' drawn places. A tie counts as nearest.
+inline bool NearestCopy(const Vec3& drawn, const std::vector<Vec3>& others, const Vec3& our_link) {
+    const float mine = Distance(drawn, our_link);
+    for (const auto& o : others) {
+        if (Distance(o, our_link) < mine) return false;
+    }
+    return true;
+}
+
 // One copy of another player's Link as the director left it this frame: where it drew the copy last, and
 // where the game had it when the director came back (before its write), if read.
 struct CopyView {
@@ -197,6 +225,10 @@ struct CopyView {
     Vec3 drawn{};
     std::optional<Vec3> game{};
     bool young = false;  // its player's presence says child now; not known: no (only a young Link is lifted)
+    // Row 312 round 6: the director left it to the game on its last frame (LiftYield or the Lifter's hold). Only
+    // such a copy is asked for: LiftYield's checks (PickUpStarts, MovedTowardUs, NearestCopy) run on the director's
+    // own frame, the same frame as the copy's place and our Link's verbs; the glue runs on another thread.
+    bool left = false;
 };
 
 // The lifter's side: at most one lift at a time.
@@ -208,6 +240,9 @@ public:
         std::optional<proto::LiftPlace> place;
         // A copy rose as a lift would but our Link's own animation said no lift: not asked (the probe logs it).
         std::uint8_t rose_alone = 0;
+        // Row 312 round 6: a copy moved while our Link lifts, but the director did not leave it to the game (not
+        // this lift's thing: LiftYield's pick-up start, toward and nearest checks): not asked.
+        std::uint8_t not_this = 0;
     };
 
     // Our Link's own lift state this frame, set before Frame. Row 312 round 5: from its action verbs (OurLift, read
@@ -311,6 +346,12 @@ private:
                 // Raised, but not by our Link's own lift (a platform, a step, a push): never an ask.
                 if (n >= 0 && c.number != 0) out.rose_alone = c.number;
                 n = -1;  // logged once per rise
+                continue;
+            }
+            if (rose && n <= 0 && !c.left) {
+                // Round 6: moved while our Link lifts, but not as its thing: never an ask for this move.
+                if (n >= 0 && c.number != 0) out.not_this = c.number;
+                n = -1;
                 continue;
             }
             n = rose ? std::max(n, 0) + 1 : 0;
@@ -421,9 +462,12 @@ public:
     // One director frame. `game`: where the game had the copy (before any write of ours); `drawn`: where the
     // director drew it last; `our_link`: our Link's feet; `lift`: our Link's own lift from its verbs (nothing: not
     // read, then `anim_lifts`, the old animation gate); `held`: the Lifter holds this copy (SetGameHolds).
-    // True: leave the copy to the game this frame.
+    // Round 6: `before`: our Link's lift on the director frame before (PickUpStarts); `nearest`: no other liftable
+    // copy was drawn nearer to our Link (NearestCopy). A move begins to be left to the game only at a pick-up's
+    // start, toward our Link (MovedTowardUs), on the nearest copy. True: leave the copy to the game this frame.
     bool Frame(const std::optional<Vec3>& game, const Vec3& drawn, const std::optional<Vec3>& our_link,
-               std::optional<OurLift> lift, bool anim_lifts, bool held) {
+               std::optional<OurLift> lift, std::optional<OurLift> before, bool anim_lifts, bool held,
+               bool nearest) {
         yielding_ = false;
         const bool lifting = lift ? *lift != OurLift::none : anim_lifts;  // our Link's lift goes on
         const bool starts = lift ? Lifts(*lift) : anim_lifts;            // it may take something now
@@ -447,6 +491,10 @@ public:
         }
         if (frames_ < 0) {
             if (lift && !starts) return false;  // moved while our Link does not take anything: not our lift
+            // Round 6: not this lift's thing: our Link already carried something the frame before (a pot), the
+            // copy moved away from him, or another copy is nearer. Placed again; a new move may be tried.
+            if (lift && !PickUpStarts(before)) return false;
+            if (!nearest || !MovedTowardUs(*game, drawn, *our_link)) return false;
             frames_ = 0;
         }
         ++frames_;
