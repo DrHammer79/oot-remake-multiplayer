@@ -190,7 +190,7 @@ TEST_CASE("auto-rejoin: after a refusal, the player's own Join brings the drop's
 TEST_CASE("auto-rejoin: only the host's choice and hopeless refusals stop it, a full server or a name taken retries") {
     using R = coop::protocol::RefuseReason;
     for (const R r : {R::kicked, R::banned, R::not_let_in, R::bad_password, R::wrong_protocol_version,
-                      R::wrong_game_build}) {
+                      R::wrong_game_build, R::host_ended}) {   // (host_ended: the host's own stop, defaults-0130)
         CHECK(CoopLobby::StopsRejoin(r));
     }
     for (const R r : {R::server_full, R::name_taken}) {
@@ -350,4 +350,27 @@ TEST_CASE("auto-rejoin: reconnect = off with the setting off: a drop is not trie
     for (std::uint64_t end = t + 120000; t < end; t += 500) any = p.Tick(f, t) || any;
     CHECK_FALSE(any);
     CHECK_FALSE(p.Retrying());
+}
+
+// defaults-0130 (B #197): the host's own stop counts as a refusal (Seen::refusals via StopsRejoin(host_ended)): with
+// reconnect on by default, the guest makes no tries at all; it says "The host ended the session." instead.
+TEST_CASE("auto-rejoin: the host ended the session: no reconnect tries, with reconnect on and Auto-rejoin on or off") {
+    for (const bool setting : {false, true}) {
+        CAPTURE(setting);
+        Planner p;
+        Facts f = IdleOn();
+        f.enabled = setting;
+        std::uint64_t t = 1000;
+        p.Tick(f, t);
+        Facts in = f;
+        in.idle = false, in.guest_in = true;
+        CHECK_FALSE(p.Tick(in, t += kStartDelayMs + 1000));   // (in the friend's game)
+        Facts ended = f;
+        ended.idle = false, ended.turned_away = true;          // (the refusal comes before co-op goes idle)
+        CHECK_FALSE(p.Tick(ended, t += 100));
+        bool any = false;
+        for (std::uint64_t end = t + 120000; t < end; t += 500) any = p.Tick(f, t) || any;
+        CHECK_FALSE(any);
+        CHECK_FALSE(p.Retrying());
+    }
 }

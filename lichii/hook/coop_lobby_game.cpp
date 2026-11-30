@@ -211,13 +211,16 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
                              ? std::string(coop::net::refuse_text(event))
                              : std::string();
         g.seen.banned = event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::banned;
+        g.seen.host_ended = event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::host_ended;
         if (event.kind == EventKind::refused && StopsRejoin(event.refuse_reason)) {
             ++g.refusals;   // (kept across the disconnect that clears `refused`: Seen::refusals)
         }
         if (event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::name_taken) {
             ++g.names_taken;
         }
-        if (!g.seen.refused.empty()) {
+        if (g.seen.host_ended) {
+            g.Line(g.seen.refused);   // (no refusal: the host ended the session, plainly)
+        } else if (!g.seen.refused.empty()) {
             g.Line("refused: " + g.seen.refused);   // the full reason in the chat (the tabs show its first part)
         }
         return;
