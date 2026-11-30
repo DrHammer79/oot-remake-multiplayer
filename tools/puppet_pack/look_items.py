@@ -63,6 +63,14 @@ ITEMS = (
 PREFIX = "Mt_"
 # Row 316: Navi's own textures (Npc_Navi_...): `Npc_` -> `C<k>n_`, as long.
 NAVI_PREFIX = "Npc_"
+# Row 316 (Status_Red, reports/navi-red-316.md): the game's Dm_Npc_Navi AS (AS/Dm_Npc_Navi.root.asb) has no
+# commands at all, only its partials Upper and MaterialAnim, so the fairy cannot play Navi's red. Her copies name
+# Navi's own AS file as the game ships it (romfs AS/, not in a pack: 40 commands, the same two partials), whose
+# command Mat_Status_Red plays the clip Status_Red of Npc_Navi_Color (in the copies' anim bfres already, ModelInfo
+# ModelVariationAnims). The fairy's AI plays no AS outside events, so nothing else changes. The game's own
+# Dm_Npc_Navi (cutscenes) keeps its file.
+NAVI_ITEM = "Dm_Npc_Navi"
+NAVI_COPY_AS = "?AS/Npc_Navi.root.asb"
 
 # Wearer copies (held-piece). The weapon component (an ActorParam's `WeaponRef`; its update
 # f_710093e720, read from the game's code) writes shader values into the item's model by name
@@ -389,6 +397,8 @@ def copy_pack_as(members, item, actor, project_name=None, tag=None):
     its own FmdbName in it (copy_model_info_in_project); `project_name` is not used then."""
     doc = byml.loads(members[actor_param_path(item)])
     doc["Components"]["ModelInfoRef"] = "?" + model_info_path(actor)
+    if item == NAVI_ITEM:
+        doc["Components"]["ASRef"] = NAVI_COPY_AS
     anim = copy_animation_param(members, item, actor) if tag is None else None   # (its own project: no retarget)
     if anim is not None:
         doc["Components"]["AnimationRef"] = "?" + anim[0]

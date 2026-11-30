@@ -487,6 +487,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLinkSound::Dropped(slot.link_piece);
         } else if (pending_ == Pending::link_navi) {
             CoopLinkSound::Dropped(slot.link_navi);
+        } else if (pending_ == Pending::navi_red) {
+            CoopLinkSound::NaviRedDropped(slot.navi_red);
         } else if (pending_ == Pending::flame) {
             CoopPuppetFlame::Dropped(slot.flame);
         }
@@ -534,7 +536,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // Row 316: their Navi's key (lock-on, talk): on their fairy's own ELink user. Only the
                         // player's own slot plays it (a look donor standing in gets a copy of the same keys).
                         if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
-                            if (s.end) {
+                            if (s.name == CoopLinkSound::kNaviRedKey) {
+                                // Her red is a material animation, not an ELink key: played on the fairy's AS.
+                                CoopLinkSound::HeardNaviRed(slot.navi_red, s.end, now_ms);
+                            } else if (s.end) {
                                 CoopLinkSound::End(slot.link_navi, std::move(s.name));
                             } else {
                                 slot.link_navi.heard.Push(std::move(s.name), s.at_ms);
@@ -1194,6 +1199,11 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         CoopLinkSound::Finish(slot.link_navi, result, guest, slot.block, who,
                               [this](const std::string& line) { Say(line); }, anim_);
         break;
+    case Pending::navi_red:
+        CoopLinkSound::NaviRedFinish(slot.navi_red);
+        Say(who + "'s Navi " + (slot.navi_red.shown ? "turns red" : "is no longer red") +
+            " on their fairy (the game's " + (slot.navi_red.shown ? "AS play" : "AS remove") + ")");
+        break;
     case Pending::head_show:
         slot.head_show = false;
         slot.head_shown = true;
@@ -1430,6 +1440,12 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                         pending_ = Pending::link_navi;
                         return c;
                     }
+                }
+                // Her red (Status_Red): on, off, and again on a new fairy.
+                if (auto c = CoopLinkSound::NaviRedNext(slot.navi_red, guest, input_.main_base, fairy, slot.block,
+                                                        now_ms)) {
+                    pending_ = Pending::navi_red;
+                    return c;
                 }
             }
         }
