@@ -4305,3 +4305,20 @@ TEST_CASE("pause tab (row 357): the randomizer's preset names show whole on the 
     CHECK(MenuLines(v, -1, 0, false, kMenuMost).lines[1].value == std::string("< ") + name);
   }
 }
+
+// defaults-0130: a drop is tried again with Auto-rejoin off too (coop-options.ini reconnect, on by default): the row
+// says so while it tries, and Off again after.
+TEST_CASE("pause tab: Auto-rejoin's row shows Trying... while a drop is tried, with the setting off too") {
+    SessionView idle;
+    idle.version = "Squadala! v0.13.0";
+    idle.s.auto_rejoin = false;
+    idle.s.rejoining = true;
+    std::vector<ListLine> d = DetailLines(View::kMain, idle);
+    REQUIRE(d.size() == static_cast<std::size_t>(kListRows));
+    CHECK(d[3].name == "Auto-rejoin");
+    CHECK(d[3].value == "Trying...");
+    idle.s.rejoining = false;
+    CHECK(DetailLines(View::kMain, idle)[3].value == "Off");
+    idle.s.auto_rejoin = true;
+    CHECK(DetailLines(View::kMain, idle)[3].value == "On");
+}

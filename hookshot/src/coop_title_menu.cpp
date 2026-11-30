@@ -394,6 +394,7 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini) {
     // hand-set to off (same_network_open = off). The host still lets only a private source address in that way.
     o.same_network_open = !On(IniGet(options_ini, "same_network_password")) && !Off(IniGet(options_ini, "same_network_open"));
     o.auto_rejoin = On(IniGet(options_ini, "auto_rejoin"));
+    o.reconnect = !Off(IniGet(options_ini, "reconnect"));   // (on unless turned off: defaults-0130)
     o.original_game = On(IniGet(options_ini, "original_game"));
     o.list_room = On(IniGet(options_ini, "list_room"));
     o.public_game = On(IniGet(options_ini, "public_game"));

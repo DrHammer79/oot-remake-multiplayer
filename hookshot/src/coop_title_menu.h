@@ -106,6 +106,8 @@ struct Options {
     bool same_network_open = true;    // the host's: on, the default, players from a private address join without
                                       // the join password; off (same_network_password = on), they need it too
     bool auto_rejoin = false;      // auto_rejoin (join the last friend's game again by itself: coop_auto_rejoin.h)
+    bool reconnect = true;         // reconnect = off (a dropped friend's game tried again even with auto_rejoin off:
+                                   // on by default, defaults-0130; no menu row, the ini line only; never written)
     bool original_game = false;    // original_game (from the next start: the game as it came, coop_original.h)
     bool list_room = false;        // list_room (hosting with a relay room: the room on the relay's public list)
     // public_game (the Host view's choice, remembered): on, a public game (anyone can join with no password,
@@ -135,6 +137,9 @@ struct Options {
     static std::string RandomRoomName(std::uint64_t seed);
     // From the two files' texts (a missing file: "").
     static Options Read(std::string_view coop_ini, std::string_view options_ini);
+    // The in-game Host's router forward (HosCoopHostOptions::upnp): coop-options.ini upnp = no counts there too, as
+    // Host.bat has it (defaults-0130: it asked the router whatever the line said); never for the autotest's host.
+    bool HostAsksRouter(bool test) const { return upnp && !test; }
     // The two files with these settings in them.
     void Write(std::string& coop_ini, std::string& options_ini) const;
     // The LICHII_COOP_* variables these settings stand for, as the kit's
