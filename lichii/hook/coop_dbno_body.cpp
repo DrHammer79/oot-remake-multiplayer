@@ -447,7 +447,8 @@ std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::
     steer_tried_ = true;
     const std::uint64_t held = held_actor_.load(std::memory_order_acquire);
     const std::uint64_t was = steer_work_.load(std::memory_order_acquire);
-    const bool on = held != 0 && held == want_.actor && want_.lying && !want_.event && !riding_;
+    // (airborne_: a pass verb let through and no ground verb since: the world moves him, the mover is the game's)
+    const bool on = held != 0 && held == want_.actor && want_.lying && !want_.event && !riding_ && !airborne_;
     std::optional<Steer> move;
     if (on && !steer_wrapped_.load(std::memory_order_acquire)) {
         if (!std::exchange(steer_unwrapped_noted_, true)) {
@@ -578,6 +579,7 @@ bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool
     if (!crawling_) {
         if (Passes(a->verb)) {
             airborne_ = true;  // the world moves our Link: its own runs, the crawl waits for the ground
+            ReleaseMover();
             moved_ = true;
             slot_taken_ = slot_taken_ || our_slot;
             return false;
@@ -611,6 +613,7 @@ bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool
     if (Passes(a->verb)) {
         crawling_ = false;  // the world moves our Link (a fall, water, the void): asked again after it
         airborne_ = true;
+        ReleaseMover();
         moved_ = true;
         slot_taken_ = slot_taken_ || our_slot;
         ++counts_.passed;
