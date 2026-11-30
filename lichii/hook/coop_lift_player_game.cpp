@@ -241,16 +241,23 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                       : Vec3{};
         const std::optional<std::string_view> our_animation =
             reading && reading->animation ? std::optional<std::string_view>(reading->animation->name) : std::nullopt;
-        const bool our_lifts = OurLinkLifts(our_animation);
-        g.lifter.SetOurLinkLifts(our_lifts);
-        // Row 312 round 4: the director leaves a copy the game raises in our Link's hands to the game from its
-        // first frame (coop_lift_player.h LiftYield), so the Lifter below sees the rise and asks.
-        CoopPuppet::SetOurLinkLifts(our_lifts);
+        // Row 312 round 5: our Link's own lift is the game's state, its action verbs (coop_lift_player.h OurLift),
+        // as the director read them on its frame. The main animation stays 'Wait' while Link lifts (the lift is the
+        // sub action slot's: rc17o), so the animation-name gate is only the fallback when the verbs are not read.
+        const bool anim_lifts = OurLinkLifts(our_animation);
+        const auto our_lift = CoopPuppet::OurLinkLift();
+        if (our_lift) {
+            g.lifter.SetOurLift(our_lift);
+        } else {
+            g.lifter.SetOurLinkLifts(anim_lifts);
+        }
+        CoopPuppet::SetOurLinkLifts(anim_lifts);  // the director's fallback when it cannot read the verbs
         const auto out = g.lifter.Frame(our_link, copies, now_us);
         if (out.rose_alone != 0) {
-            // The probe for the lift animation's names (docs/native-puppets.md): what our Link played then.
-            LOG_INFO(Core, "coop: lift: P{}'s copy rose but our Link's animation '{}' is no lift: not asked",
-                     out.rose_alone, our_animation ? std::string(*our_animation) : std::string("(not read)"));
+            // A copy moved beside our Link while our Link's own lift was not going on (a push, a platform).
+            LOG_INFO(Core, "coop: lift: P{}'s copy moved but our Link does not lift ({}; animation '{}'): not asked",
+                     out.rose_alone, our_lift ? LiftText(*our_lift) : "verbs not read",
+                     our_animation ? std::string(*our_animation) : std::string("(not read)"));
         }
         if (out.ask) {
             LOG_INFO(Core, "coop: lift: our Link lifted P{}'s copy: asking", out.ask->lifted);

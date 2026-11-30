@@ -1074,6 +1074,9 @@ private:
     // Native puppets phase 1 (coop_puppet_body.h).
     static void ResetBody(Slot& slot);
     std::optional<CoopPuppetBody::Capsule> OwnBody(Guest& guest);
+    // Row 312 round 5: our own Link's lift from its BSA action verbs (CoopLiftPlayer::LiftOfVerbs), read once a
+    // frame; nothing when its BSA could not be read. Published for the lift glue (OurLinkLift).
+    std::optional<CoopLiftPlayer::OurLift> OwnLift(Guest& guest);
     void BodyProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
     static bool ClothProbeOn();  // LICHII_COOP_DEBUG_CLOTH=1, read once
     void ClothProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
@@ -1112,6 +1115,10 @@ private:
     // Our own Link this frame, for CoopPuppetBody::Yield: read once a frame, when a copy with a body is drawn.
     std::uint64_t own_body_frame_ = 0;
     std::optional<CoopPuppetBody::Capsule> own_body_;
+    std::uint64_t own_lift_frame_ = 0;  // OwnLift's frame and reading (0: never read)
+    std::optional<CoopLiftPlayer::OurLift> own_lift_;
+    std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
+    bool own_lift_read_said_ = false;                       // 'verbs not read' logged
     float tint_ = 0.0f;
     std::atomic<bool> null_reads_zero_{true};
     mutable std::mutex tunic_mutex_;
@@ -1502,6 +1509,10 @@ void SetGameHolds(std::uint8_t number);
 // set each frame by the lift glue; the director leaves a copy the game raises in our Link's hands to the game from
 // the first frame (Slot::lift_yield), before the Lifter asks. Not said for kOurLiftStaleMs: no lift. Any thread.
 void SetOurLinkLifts(bool lifts);
+// Row 312 round 5: our Link's own lift as the game runs it (its action verbs: CoopLiftPlayer::OurLift), as the
+// director read it on its last frame; nothing when not read or older than kOurLiftStaleMs (no director frame: the
+// glue falls back to the animation gate). Any thread.
+std::optional<CoopLiftPlayer::OurLift> OurLinkLift();
 std::uint8_t GameHolds();
 std::vector<GamePlace> GamePlaces();
 // Native puppets phase 4 (coop_pvp_native.h, docs/native-puppets.md 5.0): bit n set = player n's copy is the
