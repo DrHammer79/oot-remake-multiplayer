@@ -115,15 +115,23 @@ bool AnchorReady() {
     return g_anchor && g_anchor->down != 0 && g_anchor->down == g_anchor_live;
 }
 
-std::optional<AsSlot> ReadSlot0(CoopPuppet::Guest& guest, std::uint64_t actor) {
-    namespace pa = CoopPuppet::addr;
+std::uint64_t ReadAsController(CoopPuppet::Guest& guest, std::uint64_t actor) {
     std::uint64_t at = actor;
-    for (const std::uint64_t step : pa::kControllerPath) {
+    for (const std::uint64_t step : CoopPuppet::addr::kControllerPath) {
         std::uint64_t next = 0;
         if (at == 0 || !guest.Read(at + step, &next, sizeof next) || next == 0) {
-            return std::nullopt;
+            return 0;
         }
         at = next;
+    }
+    return at;
+}
+
+std::optional<AsSlot> ReadSlot0(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    namespace pa = CoopPuppet::addr;
+    const std::uint64_t at = ReadAsController(guest, actor);
+    if (at == 0) {
+        return std::nullopt;
     }
     std::int32_t count = 0;
     std::uint64_t slots = 0, slot = 0, text = 0;
@@ -337,7 +345,7 @@ void Crawl::Want(const Wanted& w) {
     if (!w.lying || w.event || w.actor != want_.actor) {
         // Up again, in an event or another Link: the game's plays run from this frame on (an adult's
         // LDamageStandUp plays its own get-up before StepPose runs again).
-        held_actor_.store(0, std::memory_order_release);
+        SetHeld(nullptr, 0);
         play_noted_ = false;
         pick_receiver_.store(0, std::memory_order_release);  // (the game's own pick from this frame on: its get-up)
         turn_actor_.store(0, std::memory_order_release);  // (the game's own axis from this frame on)
@@ -611,6 +619,20 @@ bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool
              std::to_string(a->slot) + ") skipped");
     }
     return true;
+}
+
+void Crawl::SetHeld(CoopPuppet::Guest* guest, std::uint64_t actor) {
+    // (the lock is held) The controller is read again each frame the Link is held (a reload or a new Link: another).
+    const std::uint64_t controller = actor != 0 && guest ? ReadAsController(*guest, actor) : 0;
+    held_actor_.store(actor, std::memory_order_release);
+    held_controller_.store(controller, std::memory_order_release);
+}
+
+bool Crawl::SkipSlotPlay(std::uint64_t controller, std::int32_t slot, std::string_view command) {
+    if (controller == 0 || slot != 0 || controller != held_controller_.load(std::memory_order_acquire)) {
+        return false;  // (every other actor's play: one compare)
+    }
+    return SkipPlay(held_actor_.load(std::memory_order_acquire), slot, command);
 }
 
 bool Crawl::SkipPlay(std::uint64_t actor, std::int32_t slot, std::string_view command) {
@@ -950,7 +972,7 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
             crawl_seen_.clear();
         }
         // Held in kChildLyingPose: the game's own slot-0 plays are skipped from now (SkipPlay), so the pose stays.
-        held_actor_.store(lie_ && down && !now ? want_.actor : 0, std::memory_order_release);
+        SetHeld(&guest, lie_ && down && !now ? want_.actor : 0);
         // Rows 44 + 337 (patch 0055): the game's crawl runs on our downed child: its axis follows the stick (TurnAxis).
         turn_actor_.store(now && down && !want_.adult ? want_.actor : 0, std::memory_order_release);
         if (lie_ && down && !now && !held) {
@@ -960,7 +982,7 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
         return std::nullopt;
     }
     game_crawl_.store(false, std::memory_order_release);
-    held_actor_.store(0, std::memory_order_release);  // (set again below while the pose is wanted)
+    SetHeld(nullptr, 0);  // (set again below while the pose is wanted)
     turn_actor_.store(0, std::memory_order_release);
     if (want_.actor == 0 || (!want_.lying && releases_left_ == 0)) {
         riding_ = false;
@@ -981,7 +1003,7 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
     const bool held = slot && slot->name == kLyingPose && slot->rate == kHeldRate;
     const bool pose = PoseWanted(want_.adult, want_.lying, want_.event, crawling_, riding_);
     // Held in kLyingPose: the game's own slot-0 plays are skipped from now (SkipPlay), so the pose stays.
-    held_actor_.store(pose ? want_.actor : 0, std::memory_order_release);
+    SetHeld(&guest, pose ? want_.actor : 0);
     // downed-fp-adult: held lying, he gets the game's own low Crawl view (the downed child's), off when he is not.
     CrawlCamera(guest, pose ? want_.actor : 0);
     if (pose) {

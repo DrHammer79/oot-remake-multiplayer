@@ -1559,6 +1559,62 @@ TEST_CASE("dbno body (0.13.0 downed-move root fix): a Link held in a lying pose:
     CHECK_FALSE(c.SkipPlay(kActor, 0, "Wait"));
 }
 
+TEST_CASE("dbno body (row 44, patch 0059): the game's slot play on our held Link's AS controller is skipped, child and adult") {
+    // rc17f c5e293a23: a downed child held in Crouch read 'LockOnWait' in slot 0 every frame and an adult held in
+    // DamageLStand read 'DamageS', with 0 skips: the Player's own state steps play straight through main+0x2028f0
+    // (x0 the AS controller), past 0049's and 0057's requests. SkipSlotPlay answers that play by the controller.
+    {
+        Guest g;
+        Crawl c;
+        ChildDown(c, g, true, addr::kDoActionCrawl);
+        std::uint64_t t = 1000;
+        for (int i = 0; i < 40 * Crawl::kCrawlStartReads; ++i) {  // (as the kMaxFalseStarts test: laid down, held)
+            c.Skip(kBsa, Req(verb::kWait), false);
+            RunFrame(c, g, t += 16);
+        }
+        REQUIRE(c.LaidDown());
+        REQUIRE(ReadSlot0(g, kActor)->name == "Crouch");
+        RunFrame(c, g, t += 16);
+        const std::uint64_t controller = ReadAsController(g, kActor);
+        REQUIRE(controller != 0);
+        CHECK(c.HeldActor() == kActor);
+        CHECK(c.HeldController() == controller);
+        CHECK(c.SkipSlotPlay(controller, 0, "LockOnWait"));  // rc17f's upright child
+        CHECK(c.SkipSlotPlay(controller, 0, "Wait"));
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Crouch"));  // the pose (our own play)
+        CHECK_FALSE(c.SkipSlotPlay(controller, 1, "LockOnWait"));  // another slot
+        CHECK_FALSE(c.SkipSlotPlay(controller + 0x1000, 0, "LockOnWait"));  // another actor's controller
+        CHECK_FALSE(c.SkipSlotPlay(0, 0, "LockOnWait"));
+        CHECK(c.Totals().plays_skipped == 2);
+        c.Want(Want(false, false, false, kActor));  // up again: his get-up plays at once
+        CHECK(c.HeldController() == 0);
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Wait"));
+        SetAnchor(std::nullopt);
+    }
+    {
+        Guest g;
+        MakeAs(g, "Wait", 1.0f);
+        Crawl c;
+        c.Want(Want(false, false, true, kActor));
+        c.Skip(kBsa, Req(verb::kWait, 2), false);
+        c.Want(Want(true, false, true, kActor));
+        RunFrame(c, g, 984);
+        c.Skip(kBsa, Req(verb::kWait, 2), false);
+        REQUIRE(Verbs(RunFrame(c, g, 1000)) == std::vector<std::int32_t>{verb::kCrawl});
+        SetAs(g, "Crouch", 1.0f);
+        REQUIRE(Plays(RunFrame(c, g, 1100)).size() == 1);  // DamageLStand held
+        const std::uint64_t controller = ReadAsController(g, kActor);
+        CHECK(c.HeldController() == controller);
+        CHECK(c.SkipSlotPlay(controller, 0, "DamageS"));  // rc17f's crouched adult
+        CHECK(c.SkipSlotPlay(controller, 0, "Move"));
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "DamageLStand"));  // the pose itself
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "HorseRideOn"));   // a horse's
+        c.Want(Want(true, true, true, kActor));  // an event: its plays run at once
+        CHECK(c.HeldController() == 0);
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Demo"));
+    }
+}
+
 TEST_CASE("dbno body: issue 337 part 2, no offer (or no live anchor) in kOfferWaitReads frames: the child is laid down") {
     for (const bool live : {false, true}) {
         Guest g;
