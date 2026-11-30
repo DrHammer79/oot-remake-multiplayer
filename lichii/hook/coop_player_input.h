@@ -101,7 +101,7 @@ inline constexpr std::size_t kCtxVregs = 0x110;
 
 // The vector registers of a pad site (Q0-Q31, two 64-bit halves each).
 using Vregs = std::uint64_t (*)[2];
-inline float SReg(const Vregs v, int n) {
+inline float SReg(const std::uint64_t (*v)[2], int n) {
     float f;
     const auto bits = static_cast<std::uint32_t>(v[n][0]);
     std::memcpy(&f, &bits, 4);
