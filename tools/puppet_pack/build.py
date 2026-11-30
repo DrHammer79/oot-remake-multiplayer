@@ -2598,12 +2598,13 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
         new_ai.append(enemy_forms.form_row(ai_rows[source], name, INFO_OVERRIDES))
         new_gai.append({"__RowId": name})
         table.add_new(strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
-        ap = files[actor_param_path(name)]
-        chain_ap = sum(table.get(path) or 0 for path, _ in actor_param_chain(members, source))
-        table.add_new(actor_param_path(name), max(chain_ap, len(ap) + PACK_SIZE_MARGIN))
-        for path in (f"{enemy_forms.BSA_PARAM_DIR}{name}{enemy_forms.BSA_PARAM_SUFFIX}",
-                     f"{enemy_forms.SCHEDULER_DIR}{name}{enemy_forms.SCHEDULER_SUFFIX}"):
-            table.add_new(path, len(files[path]) + PACK_SIZE_MARGIN)
+        # Row 342 (forms-pick-342): every param the form has of its own is sized from the game's entries of the
+        # files it is made from, plus room for any growth (chain_entry; enemy_forms.param_sources).
+        ap_chain = [path for path, _ in actor_param_chain(members, source)]
+        table.add_new(actor_param_path(name), chain_entry(table, ap_chain, files[actor_param_path(name)], members))
+        for path, src_member in enemy_forms.param_sources(members, source, name, flatten_actor_param,
+                                                          ref_to_member).items():
+            table.add_new(path, chain_entry(table, [src_member], files[path], members))
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
         log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({asks} ask nodes in its fight AI)")
@@ -2620,8 +2621,8 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             new_ai.append(enemy_forms.form_row(ai_rows[source], copy, INFO_OVERRIDES))
             new_gai.append({"__RowId": copy})
             table.add_new(strip_zs(copy_rel), ((len(copy_pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
-            copy_ap = copy_files[actor_param_path(copy)]
-            table.add_new(actor_param_path(copy), max(chain_ap, len(copy_ap) + PACK_SIZE_MARGIN))
+            table.add_new(actor_param_path(copy),
+                          chain_entry(table, ap_chain, copy_files[actor_param_path(copy)], members))
             out.append({"actor": copy, "from": source, "copy_of": name, "pack": copy_rel,
                         "pack_bytes": len(copy_pack), "members": sorted(copy_files)})
             log(f"{copy}: the others' copy of {name}, {len(copy_pack)} bytes -> {copy_rel}")

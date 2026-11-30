@@ -338,6 +338,62 @@ class EnemyFormTest(unittest.TestCase):
                 build.write_enemy_forms(romfs, romfs, None, rstb.Rstb(), {}, [], [], log=lambda *_: None)
 
 
+class _NoZs:
+    """Dicts stand-in: packs stored as they are."""
+
+    @staticmethod
+    def decompress(data):
+        return data
+
+    @staticmethod
+    def compress(data, _dict=None):
+        return data
+
+
+class FormSizeTableTest(unittest.TestCase):
+    """forms-pick-342 (rc17d: 'CoopForm_Wolfos: request dropped' right after its pack loaded, rc3 the same for the
+    Stalchild): the game parses each param in a heap of its size-table entry, and its own BSAParam / SchedulerParam
+    entries run ~5.3 / 5.7-7.7 KB over the file. The form's own params were sized as the file and 4 KB: too small,
+    every create dropped. Each must get at least the game's entry of the file it is made from."""
+
+    # (the game's entries of the dump romfs: Enemy_Stalchild's BSAParam 6656, SchedulerParam 6984)
+    GAME = {AP: 6000, BASE: 5600, BSA: 6656, SCHED: 6984}
+
+    def write(self):
+        from puppet_pack import sarc
+        m, _ = checked_members()
+        pm, _ = player()
+        pm = dict(pm)
+        pm["Actor/Player_Child.engine__actor__ActorParam.bgyml"] = byml.dumps(
+            {"Components": {"AffiliationRef": "?" + PLAYER_AFF}})
+        table = rstb.Rstb()
+        for path, size in self.GAME.items():
+            table.add_new(path, size)
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "Pack", "Actor"))
+            for actor, members in (("Player_Child", pm), ("Enemy_Stalchild", m)):
+                with open(os.path.join(romfs, "Pack", "Actor", f"{actor}.pack.zs"), "wb") as f:
+                    f.write(sarc.write(members))
+            out = build.write_enemy_forms(romfs, os.path.join(romfs, "out"), _NoZs(), table,
+                                          {"Enemy_Stalchild": {"__RowId": "Enemy_Stalchild"}}, [], [],
+                                          log=lambda *_: None)
+        return m, table, out
+
+    def test_every_own_param_has_the_room_of_the_file_it_is_made_from(self):
+        m, table, out = self.write()
+        self.assertIn("CoopForm_Stalchild", [f["actor"] for f in out])
+        sources = enemy_forms.param_sources(m, "Enemy_Stalchild", "CoopForm_Stalchild", build.flatten_actor_param,
+                                            build.ref_to_member)
+        self.assertEqual(sorted(sources.values()), sorted([BSA, SCHED]))
+        for path, src in sources.items():
+            with self.subTest(path=path):
+                self.assertGreaterEqual(table.get(path), self.GAME[src])
+        for actor in ("CoopForm_Stalchild", "CoopFormCopy_Stalchild"):
+            with self.subTest(actor=actor):
+                # its ActorParam is the enemy's merged with its $parent: the room of both
+                self.assertGreaterEqual(table.get(build.actor_param_path(actor)), self.GAME[AP] + self.GAME[BASE])
+
+
 class FormCopyTest(unittest.TestCase):
     """Row 342 P3: the other games' copy of a form (enemy_forms.make_copy_variant)."""
 
