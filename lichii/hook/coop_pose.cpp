@@ -1222,8 +1222,8 @@ bool WriteNavi(CoopPuppet::Guest& guest, std::uint8_t number, std::uint64_t fair
     const auto it = tracks.find(id);
     // A stopped stream (their Navi put away, a load) is not held for ever: the caller's fallback beat takes over.
     if (it == tracks.end() || now_ms - std::min(now_ms, it->second.last_ms()) >= kFreshMs) return false;
-    const Pose pose = it->second.At(now_ms, CoopShowDelay::Us(number) / 1000);
-    if (!WritePose(s, guest, fairy, pose, id)) return false;
+    const auto pose = it->second.At(now_ms, CoopShowDelay::Us(number) / 1000);
+    if (!pose || !WritePose(s, guest, fairy, *pose, id)) return false;
     ++s.navi_written;
     return true;
 }
