@@ -582,7 +582,9 @@ void LogBossShooter() {
         c.dropped == said.dropped && c.restarts == said.restarts && c.put_back == said.put_back &&
         c.own_given == said.own_given && c.own_carried == said.own_carried && c.own_shot == said.own_shot &&
         c.kept_given == said.kept_given && c.own_put_back == said.own_put_back && c.open_made == said.open_made &&
-        c.kept_sent == said.kept_sent && c.prepare_carried == said.prepare_carried && c.parked == said.parked) {
+        c.kept_sent == said.kept_sent && c.prepare_carried == said.prepare_carried && c.parked == said.parked &&
+        c.orphan_kept == said.orphan_kept && c.orphan_taken == said.orphan_taken &&
+        c.orphan_put_back == said.orphan_put_back) {
         return;
     }
     said_ms = now;
@@ -592,10 +594,13 @@ void LogBossShooter() {
                    "dropped, {} started again, {} put back; own AI went on: {} prepares given the owner's, {} shoots "
                    "carried the owner's, {} shoots answered as made; hand-overs: {} held records kept for our own "
                    "AI, {} of our own AI's open records put back, {} kept prepares sent; started again with {} of "
-                   "the owner's open prepares; {} own prepares carried the owner's, {} shoots waited for our own AI's",
+                   "the owner's open prepares; {} own prepares carried the owner's, {} shoots waited for our own AI's; "
+                   "records our own AI held at a copy change: {} kept awake, {} taken by the owner's prepare, {} put "
+                   "back",
              c.owner_kept, c.owner_refused, c.copy_skipped, c.copy_own_ran, c.made, c.refused, c.no_template,
              c.not_prepared, c.dropped, c.restarts, c.put_back, c.own_given, c.own_carried, c.own_shot, c.kept_given,
-             c.own_put_back, c.kept_sent, c.open_made, c.prepare_carried, c.parked);
+             c.own_put_back, c.kept_sent, c.open_made, c.prepare_carried, c.parked, c.orphan_kept, c.orphan_taken,
+             c.orphan_put_back);
 }
 
 // Row 222: how many plugs of the action-verb wrap read as a name (the owner's variations), and how many did not.

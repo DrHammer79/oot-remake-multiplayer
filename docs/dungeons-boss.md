@@ -953,9 +953,21 @@ none free there. Now (`Table::Restart`):
 - made ours: a record our own AI was given stays with it (not put back; counted as our own from then on), so its node
   goes on and its own Shoot node shoots it and sends it; the records nobody holds are put back as before;
 - handed to another player: what our own AI prepared and has not shot or slept (`own_open`, kept from the owner's
-  calls the game took) is put back with the game's sleep; the new owner's shots are made in their place;
-- a gap in the owner's list or another owner while we stay a copy: as before (all put back); the owner's next move
-  starts our node again (native boss sync), which then asks prepare again.
+  calls the game took) waits as an orphan (below);
+- a gap in the owner's list or another owner while we stay a copy: the records nobody holds are put back; the one our
+  own AI was given waits as an orphan (boss-3p G3, below).
+
+**boss-3p G3 (3+ players).** Before, a new owner while we stayed a copy (A hands to B, we are C) or a gap in the
+owner's list put back every record, also the one our own AI's Prepare node held; ours handed on put back our own AI's
+open records. Nothing re-enters that node while the owner's move goes on: the native re-choice sets the SAME brain
+verb, which makes no phase transition (crash-325). So when B then left or went down and C was made ours with a
+resume plan, C's sister went on with her node waiting on a sleeping record: row 222's hang. Now such a record stays
+awake as an orphan (`Table::Restart`, `TakeOrphans`): the owner's next prepare of that key takes it (no prepare is
+made; the owner's shoot of it is carried by our node's own shoot), made ours it is kept for our own AI as above, and
+our node's own shoot of it does not run before the new owner's list came. It is put back with the game's sleep only
+when our own AI asks prepare of that key again (its node holds no record), when our own AI sleeps it, or after 5 s
+unclaimed (`kOrphanMs`). Log: the 10 s shots line ends with `records our own AI held at a copy change: N kept
+awake, N taken by the owner's prepare, N put back`.
 Same for every player count: each game judges only its own part's role (2 players, 3+, a late joiner, a reconnect).
 A new owner's first shot of a kept record: see twinrova-286 below. Log: `<boss>: shots: N record(s) our own AI holds kept for it, M of our own AI's open
 records put back`, and the counts line ends `hand-overs: N held records kept for our own AI, M of our own AI's open

@@ -25,8 +25,9 @@
 //   again, and the sleep ends that state. So a record our own AI was given stays with it when the part is made ours
 //   (its node goes on and its own Shoot node shoots it; put back, the sister held her attack pose for good: row 222
 //   after a hand-over), and is then counted as our own. Ours handed to another player: what our own AI
-//   prepared and did not shoot or sleep is put back (the new owner decides now; kept awake, they used up the
-//   part's records, so the owner's prepares found none free later).
+//   prepared and did not shoot or sleep waits as an orphan for the new owner's prepare of that key, and is put back
+//   when unclaimed (boss-3p G3 below; kept awake for good, they used up the part's records, so the owner's
+//   prepares found none free later).
 // - Twinrova-286 (attacks not seen on a copy, with or without a hand-over):
 //   - A copy that starts again (its first list, a new owner, a gap) makes the owner's open prepares (Plan): the
 //     owner's next shoot is of a record held awake since before, and without our prepare of it that shoot found no
@@ -38,6 +39,15 @@
 //     the queue is not held up kWaitMs behind it.
 //   - An owner's shoot with no shoot block here, of a record we hold: after kWaitMs it waits off the queue (parked,
 //     kKeepMs more) for our own AI's Shoot node to carry it, so later shots of the part are not held up behind it.
+// - boss-3p G3 (3+ players; also a gap in the owner's list, and ours handed on): a record our own AI's Prepare node
+//   holds is never slept while we stay or become a copy. Slept, the node waited for good (nothing re-enters it: the
+//   native re-choice sets the SAME brain verb, which makes no phase transition, crash-325), and a later "made ours"
+//   whose plan is resume went on with it stuck: row 222's hang, after A->B then B leaves or goes down and C gets it.
+//   Such a record (a `given` one at a new owner or a gap; our own AI's open one when ours is handed on) stays awake
+//   as an orphan: the owner's next prepare of that key takes it (no prepare call: the owner's shoot of that record
+//   is then carried by our node's own shoot, as any given record), made ours it is kept for our AI as before. It is
+//   put back with the game's sleep only when our own AI asks prepare of that key again (its node holds no record
+//   any more) or after kOrphanMs unclaimed (so no record stays awake for good).
 // Solo, or a maker that is no synced boss part: nothing is read, kept or skipped.
 #pragma once
 
@@ -104,6 +114,9 @@ struct Counts {
     std::uint64_t kept_sent = 0;      // made ours: a kept record's prepare put in our first list
     std::uint64_t prepare_carried = 0;  // a copy's own prepare that carried the owner's (taken by the game)
     std::uint64_t parked = 0;         // an owner's shoot with no block here waiting for our own AI's shoot
+    std::uint64_t orphan_kept = 0;    // boss-3p G3: a record our node holds kept awake at a copy change
+    std::uint64_t orphan_taken = 0;   // boss-3p G3: an owner's prepare that took such a record (no call made)
+    std::uint64_t orphan_put_back = 0;  // boss-3p G3: such a record put back (our AI asked again, or unclaimed)
 };
 
 // A game's own call as phase 0 saw it, for phase 1 (same thread).
@@ -126,6 +139,7 @@ public:
     static constexpr std::size_t kMaxQueued = 16;
     static constexpr std::uint64_t kKeepMs = 3000;  // an owner's shot stays in its list this long
     static constexpr std::uint64_t kWaitMs = 1500;  // a copy waits this long for its own AI's block
+    static constexpr std::uint64_t kOrphanMs = 5000;  // boss-3p G3: an orphan waits this long for the owner's prepare
 
     void SetOn(bool on);
     bool On() const;
@@ -177,6 +191,14 @@ private:
         std::int32_t local = -1;  // our record
         Shot prepare{};           // the owner's prepare of it (its place: sent again if the part is made ours)
     };
+    // boss-3p G3: a record our own AI's Prepare node holds, kept awake at a copy change (header).
+    struct Orphan {
+        std::uint32_t key = 0;
+        std::int32_t local = -1;
+        std::optional<Shot> prepare;  // its prepare's place (sent again if the part is made ours)
+        bool own = false;             // our own AI's open record (ours handed on), else a given one
+        std::uint64_t since_ms = 0;   // (0: not yet stamped by Step)
+    };
     struct Entry {
         Member member;
         Shots mine;                           // ours
@@ -191,6 +213,7 @@ private:
         std::set<RecordKey> own_open;         // ours: (key, record) our own AI prepared and has not shot or slept
         std::map<std::pair<std::uint32_t, std::int32_t>, std::uint64_t> shot_for_owner;  // (key, our record) -> ms
         std::map<std::pair<Kind, std::uint32_t>, Kept> templates;  // by kind and key, the newest
+        std::vector<Orphan> orphans;          // boss-3p G3: a copy: records our node holds, no owner's yet
         bool leftover = false;  // boss-3p G2: the session ended: only its put-backs are left to make (EndSession)
     };
     void Note(std::string text);   // (mutex_ held)
@@ -198,6 +221,9 @@ private:
     // prepares, for our first list (Publish adds them after the list is emptied).
     std::vector<Shot> Restart(Entry& e, Role next);  // (mutex_ held)
     void EraseHeld(Entry& e, RecordKey record);      // shot or slept (mutex_ held)
+    // boss-3p G3 (mutex_ held): a copy's orphans each Step (taken by the owner's prepare, or put back unclaimed).
+    void TakeOrphans(Entry& e, std::uint64_t now_ms);
+    void PutBackOrphan(Entry& e, const Orphan& o);
     void DropGame();               // (mutex_ held)
 
     mutable std::mutex mutex_;
