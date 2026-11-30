@@ -409,16 +409,21 @@ std::optional<Crawl::Steer> Crawl::SteerAlong(std::optional<std::array<float, 3>
         heading = s->dir;  // (the first stick of a down: he sets off toward it)
         return s;
     }
-    // Back or not is taken against the heading before this frame's turn (as TurnedAxis takes its line's end).
+    // crawl-44-6 (rc17d: a stick held straight back turned him ~97 degrees instead of backing off): the game's move
+    // + turn (main+0x2e78250, main+0x9318e0 / main+0x930b60) always turns his body to the direction it moves him, so
+    // a move along -heading swung the body round toward it while the heading stayed: body and heading parted. So every
+    // stick off the heading, back too, turns the heading toward the stick at most kCrawlTurnRadPerS a second (a stall
+    // counts as kCrawlTurnMaxStepS) and he moves along it: held back, he turns round in a small arc and crawls toward
+    // the stick, his body always along his move. (Straight back: the turn's side is the float sign of the angle.)
     const double now = std::atan2(static_cast<double>((*heading)[0]), static_cast<double>((*heading)[2]));
     double delta = std::fmod(static_cast<double>(stick_yaw) - now + kPi, 2.0 * kPi);
     delta = (delta < 0 ? delta + 2.0 * kPi : delta) - kPi;  // (-pi, pi]
-    const bool back = std::abs(delta) > static_cast<double>(kCrawlBackRad);
-    if (const auto turned = TurnedAxis(*heading, stick_yaw, stick_length, dt_s)) {
-        heading = *turned;  // (on the ground, length 1: it was)
-    }
-    const float sign = back ? -1.0f : 1.0f;
-    s->dir = {sign * (*heading)[0], 0.0f, sign * (*heading)[2]};
+    const double step = std::isfinite(dt_s) && dt_s > 0.0
+                            ? static_cast<double>(kCrawlTurnRadPerS) * std::min(dt_s, kCrawlTurnMaxStepS)
+                            : 0.0;
+    const double yaw = now + std::clamp(delta, -step, step);
+    heading = std::array<float, 3>{static_cast<float>(std::sin(yaw)), 0.0f, static_cast<float>(std::cos(yaw))};
+    s->dir = *heading;
     return s;
 }
 
@@ -443,7 +448,7 @@ std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::
         if (const auto stick = FreshStick(now_us)) {
             const std::optional<Ground> ground = ground_of_ ? ground_of_(stick->x, stick->y) : std::nullopt;
             if (ground) {
-                // crawl-44-turn: sideways turns his heading, only a stick past kCrawlBackRad moves him back.
+                // crawl-44-turn / crawl-44-6: a stick off his heading (back too) turns him toward it.
                 if (held != steer_heading_actor_) {
                     steer_heading_.reset();  // (another held Link: his own heading)
                     steer_heading_actor_ = held;
