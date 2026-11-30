@@ -465,20 +465,10 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 } else if (e.role == Role::copy && b.role == Role::owner && e.wanted && !b.plain && !OwnTime(e)) {
                     if (plan == MadeOurs::restart_move) {
                         // Row 178: made ours in the middle of the owner's move (Phantom Ganon handed over mid
-                        // RushAttack when his owner went down): that move starts over as ours through the game's
-                        // own request, named by the node its own AI names for it (before a brain change puts them away).
-                        BossAction again = *e.put_action;
-                        again.flags = static_cast<std::uint16_t>(again.flags | addr::kReqStartOver);
-                        again.changed = true;
-                        e.restart_ask = AskFor(e.own_asks, e.own_slot_asks, e.own_node, again, e.own_variants,
-                                               e.put_variant)
-                                            .value_or(OwnAsk{e.own_node});
-                        e.restart_action = again;
-                        e.restart_variant = e.put_variant;  // (row 222 part 2: the variation it was put in with)
-                        e.restart_variant_places = e.put_variant_places;  // (row 222: a named ask's places)
-                        e.restart_variant_kind = e.put_variant_kind;      // (row 222: and the places' kind)
-                        Note(b.name + ": made ours mid-move: its move (slot " + std::to_string(again.slot) +
-                             " verb " + std::to_string(again.verb) + ") starts over as ours (row 178)");
+                        // RushAttack when his owner went down): that move starts over as ours (SetRestart).
+                        SetRestart(e);
+                        Note(b.name + ": made ours mid-move: its move (slot " + std::to_string(e.put_action->slot) +
+                             " verb " + std::to_string(e.put_action->verb) + ") starts over as ours (row 178)");
                     } else if (in_ride && turns_ && e.put_action && b.attacking.has_value() && !*b.attacking) {
                         // Row 287: his ride's Disappear ran in the old owner's game only: started here by his AI.
                         e.rechoose = true;
@@ -632,7 +622,16 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             Note(b.name + ": its roll as ours is over ('" + b.animation +
                  "'): its AI chooses again from there (row 361)");
         }
+        e.seen_animation = b.animation;  // (boss-3p G1: EndSession's made-ours plan)
+        e.seen_attacking = b.attacking;
+        e.released = false;
         next.emplace(b.bsa, std::move(e));
+    }
+    // boss-3p G1: a copy left at the session's end keeps its entry (out of every walk now) until its call is made.
+    for (auto& [bsa, e] : by_bsa_) {
+        if (e.released && next.find(bsa) == next.end()) {
+            next.emplace(bsa, std::move(e));
+        }
     }
     by_bsa_ = std::move(next);
 
@@ -1040,6 +1039,75 @@ bool StallJudged(std::string_view animation, std::optional<std::int32_t> life) {
 
 bool Table::OwnTime(const Entry& e) const {
     return event_ || e.dying || steps_ < e.react_until;
+}
+
+void Table::SetRestart(Entry& e) {
+    // Row 178: the put move starts over as ours through the game's own request (kReqStartOver), named by the node
+    // its own AI names for it (before a brain change puts them away).
+    BossAction again = *e.put_action;
+    again.flags = static_cast<std::uint16_t>(again.flags | addr::kReqStartOver);
+    again.changed = true;
+    e.restart_ask = AskFor(e.own_asks, e.own_slot_asks, e.own_node, again, e.own_variants, e.put_variant)
+                        .value_or(OwnAsk{e.own_node});
+    e.restart_action = again;
+    e.restart_variant = e.put_variant;  // (row 222 part 2: the variation it was put in with)
+    e.restart_variant_places = e.put_variant_places;  // (row 222: a named ask's places)
+    e.restart_variant_kind = e.put_variant_kind;      // (row 222: and the places' kind)
+}
+
+void Table::EndSession() {
+    std::lock_guard lock(mutex_);
+    std::map<std::uint64_t, Entry> kept;
+    for (auto& [bsa, e] : by_bsa_) {
+        // As Publish's hand-over to us: a copy that took the owner's state, no plain enemy, not in its death or its
+        // own time (our event, our hit, its start: its own AI ran its body).
+        if (e.role != Role::copy || !e.wanted || e.plain || e.dying || OwnTime(e)) {
+            continue;
+        }
+        const auto own_last = e.put_action ? e.own_last_verb.find(e.put_action->slot) : e.own_last_verb.end();
+        const bool own_ask_same = own_last != e.own_last_verb.end() && own_last->second == e.put_action->verb;
+        bool own_ask_other = false;
+        if (e.put_action && HoldsOwnStarts(e.name)) {
+            own_ask_other = (e.start_hold && !e.start_hold->capped && e.start_hold->slot == e.put_action->slot &&
+                             e.start_hold->verb != e.put_action->verb) ||
+                            (own_last != e.own_last_verb.end() && own_last->second != e.put_action->verb);
+        }
+        const bool in_ride = RideStartsInOwnGame(e.name, e.seen_animation);
+        const bool in_roll = RollsOnToItsWall(e.name, e.seen_animation);
+        const MadeOurs plan = PlanMadeOurs(turns_, e.seen_attacking, actions_on_ && e.put_action.has_value(),
+                                           own_ask_same, e.own_node != 0, own_ask_other, in_ride, in_roll);
+        std::string what;
+        if (plan == MadeOurs::resume || (plan == MadeOurs::roll_on && own_ask_same)) {
+            // Its own AI is in the move its body runs (or its roll goes on to its wall): nothing to do.
+            Note(e.name + ": the session ended: its own AI goes on (it last asked the move its body runs)");
+            continue;
+        }
+        if (plan == MadeOurs::restart_move) {
+            SetRestart(e);
+            what = "its move (verb " + std::to_string(e.put_action->verb) + ") starts over as ours (row 178)";
+        } else {
+            // (a roll whose own last ask was another move: no walk any more to wait for its wall, row 361)
+            e.rechoose = true;
+            what = "its AI chooses again (row 149)";
+        }
+        EndStartHold(e, "the session ended");
+        e.role = Role::owner;
+        e.released = true;
+        e.released_at = steps_;
+        e.roll_rechoose = false;
+        e.resumed_at.reset();
+        e.due.clear();
+        e.own_late.clear();
+        e.asking = Entry::Asking::none;
+        e.record_after_event = false;
+        ++counts_.session_end_copies;
+        Note(e.name + ": the session ended mid-fight: " + what);
+        kept.emplace(bsa, std::move(e));
+    }
+    by_bsa_ = std::move(kept);
+    for (auto& slot : held_life_) {
+        slot.store(0, std::memory_order_release);  // (no copies: nothing held for an owner, as Publish({}))
+    }
 }
 
 bool Table::Dying(std::string_view name) const {
@@ -1913,6 +1981,17 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         pool_.clear();
         pools_.clear();
         allocating_ = false;
+    }
+    // boss-3p G1: a released entry (EndSession) goes once its call is made, or after kReleasedSteps (not made: its
+    // game may have left the scene).
+    for (auto it = by_bsa_.begin(); it != by_bsa_.end();) {
+        const Entry& e = it->second;
+        if (e.released && (pending_ == Pending::none || it->first != pending_bsa_) &&
+            ((!e.rechoose && !e.restart_action) || e.dying || steps_ > e.released_at + kReleasedSteps)) {
+            it = by_bsa_.erase(it);
+        } else {
+            ++it;
+        }
     }
     if (!brain_on_ || main_base == 0) {
         return std::nullopt;

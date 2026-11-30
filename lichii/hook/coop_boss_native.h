@@ -466,6 +466,7 @@ struct Counts {
     std::uint64_t owner_stalls = 0;   // row 149: our boss held one move kStallSteps with no life change: re-chosen
     std::uint64_t owner_rechosen = 0; // its brain verb set again by our caller (a stall, or a copy just made ours)
     std::uint64_t owner_restarted = 0; // row 178: a copy made ours mid-move: that move started over as ours
+    std::uint64_t session_end_copies = 0; // boss-3p G1: copies left with a re-choice or restart at a session's end
     std::uint64_t owner_fell = 0;      // row 178: our boss fell far below its fight start (the fall guard)
     std::uint64_t moves_kept = 0;     // a resync's action the copy already runs (put in, none of its own since): not asked
     // Row 190: of our action requests (action_applied, copy_own_late, owner_restarted), the ones the game answered
@@ -530,6 +531,12 @@ public:
     // A boss gone from the walk is forgotten; one whose role changed starts
     // again from its current verb.
     void Publish(const std::vector<Boss>& bosses);
+    // boss-3p G1: the session ended with our game still in its scene (we left, the server dropped, the host's game
+    // crashed). Every copy is made ours as a hand-over to us would (Publish): its AI goes on, its move starts over or
+    // it chooses again (row 149: its own asks were skipped and answered as taken, so its brain may wait for the end of
+    // a move its body never ran). Each one that needs a call is kept (released) until Step made it, then forgotten;
+    // every other entry is forgotten now. Publish({}) without it dropped them with no plan: the boss stood waiting.
+    void EndSession();
 
     // The wraps, phase 0 (any game thread). own: the call is our caller's.
     // True: skip the game's function (a copy's own change). changed: the game's w2 (the verb changed), sent with
@@ -807,6 +814,7 @@ public:
     static constexpr std::size_t kMaxHeld = 8;  // copy bosses held at once (more: not held)
     static constexpr std::size_t kMaxOwnAsks = 64;     // moves kept per copy (AskFor)
     static constexpr std::size_t kMaxOwnBrains = 16;   // brain verbs whose own asks are kept per copy
+    static constexpr std::uint64_t kReleasedSteps = 30;  // boss-3p G1: steps a released copy (EndSession) waits for its call
     static constexpr std::uint64_t kMaxStreamNotes = 240;  // row 177's action stream lines per game
 
 private:
@@ -953,11 +961,18 @@ private:
             bool capped = false;
         };
         std::optional<StartHold> start_hold;
+        // boss-3p G1: what the walk read of it last (Publish), for EndSession's made-ours plan; `released`: kept by
+        // EndSession until its one re-choice or restart is made (since `released_at`), then forgotten.
+        std::string seen_animation;
+        std::optional<bool> seen_attacking;
+        bool released = false;
+        std::uint64_t released_at = 0;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void Hold(Entry& e, const Boss& b);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
+    void SetRestart(Entry& e);            // row 178: its put move starts over as ours (Publish, EndSession)
     void Keep(Entry& e, std::variant<BossBrain, BossAction> what);
     void MakeLate(Entry& e);              // its skipped ones of the last kLookBackSteps, to make
     std::optional<CoopPuppet::Call> Ask(CoopPuppet::Guest& guest, Entry& e, std::uint64_t bsa,

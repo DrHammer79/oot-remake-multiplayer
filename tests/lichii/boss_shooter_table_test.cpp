@@ -723,3 +723,34 @@ TEST_CASE("twinrova-286: a shoot that asks the first record ends the record we h
     // 7 is shot: our own AI's next prepare is not given it.
     CHECK(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1200).x0) == -1);
 }
+
+TEST_CASE("boss-3p G2: the session ends: records prepared for the old owner go back, the one our AI holds stays") {
+    // boss-3p-audit G2: Publish({}) at the session's end dropped every copy part with its held records awake for
+    // good (the queue that would sleep them gone): our own AI found no free record and the boss stopped shooting.
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);  // our record 7 for the owner's 2
+    t.Receive(kBoss, List(6, {PrepareShot(5, kLightBall, 2), PrepareShot(6, kLightBall, 3)}));
+    REQUIRE(t.Step(g, false, 0, kMain, 1000));
+    REQUIRE_FALSE(t.Step(g, true, 8, kMain, 1000));  // record 8
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);  // our node holds 7
+    t.EndSession();
+    t.Publish({}, 1100);  // (coop_objects.cpp's Share: Publish({}) right after keeps the leftover)
+    // No synced shooter any more: the game's own calls run as they are.
+    Seen seen;
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 7);
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    CHECK_FALSE(seen.valid);
+    auto call = t.Step(g, false, 0, kMain, 1100);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kSleep);
+    CHECK(call->x[0] == kShooter);
+    CHECK(static_cast<std::int32_t>(call->x[2]) == 8);  // only the one nobody holds
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1100));       // and nothing more: 7 is not slept
+    CHECK(t.GetCounts().put_back == 1);
+    CHECK(t.GetCounts().kept_given == 1);
+    CHECK(t.GetCounts().session_end_put_back == 1);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1200));      // the leftover is gone
+}
