@@ -260,15 +260,15 @@ public:
             (!brain_at_ms_ || now_ms - *brain_at_ms_ >= kBrainReaskMs) &&
             guest.Read(bsa_ + bn::addr::kBsaBrainVerb, &brain_now, sizeof brain_now) &&
             ef::SetDrivenBrainVerbNow(brain_now)) {
-            // (only once its own brain chose its first verb: forced into a BSA still at 0, its brain root walked into
-            // its Alert node and the game crashed, rc17f; CoopEnemyForms::SetDrivenBrainVerbNow)
+            // (the game's LandBattle enum number, a case of its own brain root, only once its own brain chose its
+            // first verb and while not in it: CoopEnemyForms::SetDrivenBrainVerbNow, the rc17f/rc17j crash)
             // (again each kBrainReaskMs until its fight AI names a node: a set made while the form was still being
             // set up by the game may not hold)
             brain_at_ms_ = now_ms;
             CoopPuppet::Call c;
             c.function = main + bn::addr::kSetBrainVerb;
             c.x[0] = bsa_;
-            c.x[1] = kDrivenBrainVerb;
+            c.x[1] = static_cast<std::uint64_t>(kDrivenBrainVerb);
             c.x[2] = 1;  // force
             c.x[3] = 0;  // (the asking node: not read by the function)
             c.copy_game = true;
@@ -994,7 +994,8 @@ bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept {
     return ef::RefuseOwnBrainVerb(IsForm(bsa), own, now);
 }
 
-bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer) {
+bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer,
+               std::optional<std::int32_t> brain) {
     if (!IsForm(bsa) || own) {
         return false;  // (every other actor's, and our caller's own asks: the game's)
     }
@@ -1005,7 +1006,7 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     }
     std::uint64_t node = 0;
     std::memcpy(&node, request.data() + bn::addr::kReqNode, sizeof node);
-    if (node != 0) {
+    if (node != 0 && ef::LearnsNodeIn(brain)) {  // (only the fight's node: rc17j learnt SpringOutAppear's)
         bool first = false;
         {
             std::lock_guard lock(s.node_mutex);

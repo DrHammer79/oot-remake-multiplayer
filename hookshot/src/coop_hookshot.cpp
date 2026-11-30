@@ -3241,7 +3241,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
         // no caller reads one). Row 342: our enemy form's own brain never changes its brain verb (it stays in the
         // fight whose AI names the node the pad's moves are asked with: coop_enemy_forms_game.h OnBrainVerb).
-        // Its first brain verb (from 0) always runs (rc17f crash, CoopEnemyForms::RefuseOwnBrainVerb).
+        // Refused only while it is in its fight brain verb (rc17f/rc17j crash, CoopEnemyForms::RefuseOwnBrainVerb).
         std::int32_t brain_was = 0;
         CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
         if (CoopEnemyFormsGame::OnBrainVerb(x[0], t_own_call, brain_was) ||
@@ -3498,10 +3498,14 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         if (!CoopRuntime::Read(x[1], r.data(), r.size())) {
             return 0;
         }
-        // Row 342: our enemy form's own AI (coop_enemy_forms_game.h): its node is learnt; driven by the pad, its own
-        // other asks are answered as taken.
-        if (std::uint64_t form_answer = 0; CoopEnemyFormsGame::OnRequest(x[0], r, t_own_call, &form_answer) ||
-                                           CoopFormCopiesGame::OnRequest(x[0], r, t_own_call, &form_answer)) {
+        std::int32_t brain_now = 0;  // the brain verb its AI asks in (its own asks are kept per verb)
+        const bool brain_read =
+            CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_now, sizeof brain_now);
+        const std::optional<std::int32_t> brain = brain_read ? std::optional(brain_now) : std::nullopt;
+        // Row 342: our enemy form's own AI (coop_enemy_forms_game.h): its node is learnt (only from an ask in its
+        // fight brain verb, rc17j); driven by the pad, its own other asks are answered as taken.
+        if (std::uint64_t form_answer = 0; CoopEnemyFormsGame::OnRequest(x[0], r, t_own_call, &form_answer, brain) ||
+                                           CoopFormCopiesGame::OnRequest(x[0], r, t_own_call, &form_answer, brain)) {
             x[0] = form_answer;  // (row 342 P3: and the others' forms' copies, driven by their players' moves)
             return 1;
         }
@@ -3529,11 +3533,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         std::optional<CoopBossNative::Request> renamed;
         std::uint64_t answer = CoopBossNative::addr::kActionTaken;
-        std::int32_t brain_now = 0;  // the brain verb its AI asks in (its own asks are kept per verb)
-        const bool brain_read =
-            CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_now, sizeof brain_now);
-        if (!t.OnActionVerb(x[0], r, (x[2] & 1) != 0, t_own_call, std::move(plug_name), &renamed, &answer,
-                            brain_read ? std::optional(brain_now) : std::nullopt)) {
+        if (!t.OnActionVerb(x[0], r, (x[2] & 1) != 0, t_own_call, std::move(plug_name), &renamed, &answer, brain)) {
             if (renamed) {
                 // Row 222: a copy's own ask of the owner's move, run with the owner's variation: its plug and
                 // has-plug set before the game reads the request (0x38..0x40).

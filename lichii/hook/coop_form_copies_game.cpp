@@ -239,7 +239,8 @@ public:
             if (!node && !st.brain_done && (!st.brain_at_ms || now_ms - *st.brain_at_ms >= CoopEnemyFormsGame::kBrainReaskMs) &&
                 guest.Read(st.bsa + bn::addr::kBsaBrainVerb, &brain_now, sizeof brain_now) &&
                 CoopEnemyForms::SetDrivenBrainVerbNow(brain_now)) {
-                // (only once its own brain chose its first verb: the rc17f crash, as our own form's)
+                // (the game's LandBattle enum number, only once its own brain chose its first verb and while not in
+                // it: the rc17f/rc17j crash, as our own form's)
                 // Held in the fight brain verb (as our own form) until its own fight AI asks a move: that names the
                 // node the sender's moves are asked with.
                 st.brain_done = true;
@@ -247,7 +248,7 @@ public:
                 CoopPuppet::Call c;
                 c.function = main_ + bn::addr::kSetBrainVerb;
                 c.x[0] = st.bsa;
-                c.x[1] = CoopEnemyFormsGame::kDrivenBrainVerb;
+                c.x[1] = static_cast<std::uint64_t>(CoopEnemyFormsGame::kDrivenBrainVerb);
                 c.x[2] = 1;  // force
                 c.x[3] = 0;
                 c.copy_game = true;
@@ -676,7 +677,8 @@ bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept {
     return CoopEnemyForms::RefuseOwnBrainVerb(IsCopy(bsa), own, now);
 }
 
-bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer) {
+bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer,
+               std::optional<std::int32_t> brain) {
     if (own || !IsCopy(bsa)) {
         return false;  // (every other actor's, and our caller's own asks of the sender's moves: the game's)
     }
@@ -686,7 +688,7 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     }
     std::uint64_t node = 0;
     std::memcpy(&node, request.data() + bn::addr::kReqNode, sizeof node);
-    if (node != 0) {
+    if (node != 0 && CoopEnemyForms::LearnsNodeIn(brain)) {  // (only the fight's node, as our own form's)
         Shared& s = TheShared();
         std::lock_guard lock(s.bsa_mutex);
         if (const auto it = s.bsas.find(bsa); it != s.bsas.end()) {

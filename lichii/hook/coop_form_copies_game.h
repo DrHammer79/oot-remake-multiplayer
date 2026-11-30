@@ -52,6 +52,7 @@ std::set<std::uint8_t> HideLinkOf();
 // The wraps (any game thread).
 bool IsCopy(std::uint64_t bsa) noexcept;
 bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept;  // (as CoopEnemyFormsGame::OnBrainVerb)
-bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer);
+bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer,
+               std::optional<std::int32_t> brain);  // (as CoopEnemyFormsGame::OnRequest)
 
 }  // namespace CoopFormCopiesGame
