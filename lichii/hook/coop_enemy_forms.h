@@ -180,7 +180,7 @@ struct Move {
 class Driver {
 public:
     // The kind's verb map (coop_enemy_forms_kinds.h); the default is row 0, P1's Stalchild.
-    explicit Driver(const Kind& kind = kKinds[0]) : kind_(&kind), moving_(kind.stop) {}
+    explicit Driver(const Kind& kind = kKinds[0]) : kind_(&kind) {}
     const Kind& kind() const { return *kind_; }
     static constexpr float kDeadZone = 0.2f;
     static constexpr float kRunAt = 0.8f;    // stick past this: Run, else Walk
@@ -207,7 +207,7 @@ private:
     std::optional<float> last_yaw_;       // the last taken walk's yaw (where an idle form faces)
     std::optional<Move> asked_;     // last asked, not answered yet
     std::optional<Move> retry_;     // busy: asked again
-    std::int32_t moving_;           // what the slot plays now (our last taken move; at first the kind's stop)
+    std::int32_t moving_ = verb::kWait;  // what the slot plays now (our last taken move)
     std::uint64_t busy_until_ms_ = 0;
     bool sunk_ = false;
     float asked_yaw_ = 0;                 // the asked walk's yaw (with asked_)

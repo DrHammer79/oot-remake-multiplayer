@@ -153,6 +153,11 @@ def command_names(data):
     return [f.string(struct.unpack_from("<I", f.data, HEADER + COMMAND * i)[0]) for i in range(f.commands)]
 
 
+def node_names(data):
+    """The type names of an AI file's nodes, in order (e.g. `ExecuteBSAInvokeActionVerbWithArgs`)."""
+    return list(_File(data).node_names())
+
+
 def count_nodes(data, name):
     """How many nodes of an AI file are of type `name` (e.g. `ExecuteBSAInvokeActionVerbWithArgs`)."""
     return sum(1 for n in _File(data).node_names() if n == name)
