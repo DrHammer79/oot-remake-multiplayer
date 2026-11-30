@@ -285,9 +285,20 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual(ed.names()[:2], ["RootPane", pm.COLUMN])
         v = ed.pane(pm.COLUMN)
         self.assertFalse(v.visible)
-        self.assertEqual(v.size, (pm.COLUMN_WIDTH, 2200.0))   # (row 373: the title fits this width)
+        # (row 373: the title fits this width; row 374: it ends at the strip's header band, its bottom where it was)
+        self.assertEqual(v.size, (pm.COLUMN_WIDTH, pm.COLUMN_TOP + 1100.0))
         self.assertAlmostEqual(v.pos[0], ed.pane("Pa_Button_00").pos[0], delta=4.0)   # (the column at -1328, buttons -1330)
-        self.assertEqual(v.pos[1], 0.0)
+        self.assertEqual(v.pos[1] - v.size[1] / 2.0, -1100.0)
+        self.assertEqual(v.pos[1] + v.size[1] / 2.0, pm.COLUMN_TOP)
+        # COLUMN_TOP is the strip's header band's bottom edge: P_MenuHeader_00 (y 40, 658 high) under N_Header_00
+        strip = common[pm.OVERLAY_LAYOUT]
+        st = snail_uiedit.Editor(snail_layout.Layout(strip))
+        head = st.pane("P_MenuHeader_00")
+        self.assertEqual(st.pane("N_Header_00").pos[1] + head.pos[1] - head.size[1] / 2.0, pm.COLUMN_TOP)
+        # rc17b: the - page is the strip's LAST pane (add_minus_page): every pane of the strip keeps its index
+        made = snail_uiedit.Editor(snail_layout.Layout(pm.add_minus_page(strip, *pm.shown_page(pages))))
+        self.assertEqual(made.names()[:len(st.names())], st.names())
+        self.assertEqual(made.names()[-1], pm.MINUS_PAGE)
         src = snail_uiedit.Editor(snail_layout.Layout(pages))
         w = src.pane(pm.COLUMN_SOURCE)
         texs = lambda e, p: [[t.ptr[0x8].text for t in q.ptr[0x0].items if t is not None and 0x8 in t.ptr]
@@ -304,43 +315,6 @@ class GameFilesTest(unittest.TestCase):
             pm.add_column(out, pages)
         self.assertEqual(pm.with_column(out, pages, log=said.append), out)
         self.assertEqual(len(said), 1)
-
-    def test_the_strips_page_under_the_strips_tabs(self):
-        # row 374 (owner, rc17: "the banners overlap the top row again"): with a Character Select mod the - page is the
-        # strip's own (MenuOverlay_00, no CoopMenu_00 screen); made last it drew over the tab row, and the buttons'
-        # column panel (the whole screen high) hid Characters and Key Items. add_minus_page_under makes it the root's
-        # first child: under every pane of the strip, as CoopMenu_00 is under the strip
-        from puppet_pack import snail_layout, snail_uiedit, zs
-        dicts = zs.Dicts.from_romfs(GAME)
-        common = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
-        place, size = pm.shown_page(common[pm.PAGES_LAYOUT])
-        tabs = pm.add_tab(common[pm.OVERLAY_LAYOUT])
-        said = []
-        last = pm.add_minus_page(tabs, place, size)
-        out = pm.add_minus_page_under(tabs, place, size, log=said.append)
-        self.assertEqual(said, [])
-        ed = snail_uiedit.Editor(snail_layout.Layout(out))
-        self.assertTrue(ed.validate())
-        names = ed.names()
-        self.assertEqual(names[:2], ["RootPane", pm.MINUS_PAGE])
-        self.assertEqual(sorted(names), sorted(p.name for p in ui_pack.read_layout(last)[0]))
-        for n in ["Pa_Category_%02d" % i for i in range(pm.GAME_TABS)] + pm.MINUS_TABS + ["N_All_00", "N_Footer_00"]:
-            self.assertGreater(names.index(n), 1, n)   # (the tab row and the footer drawn after: over our page)
-        record = lambda d, name: next(p for p in ui_pack.read_layout(d)[0] if p.name == name).record
-        for d in (out, last):   # (the same pane where the last-made copy was: place, size, hidden, its part layout)
-            self.assertEqual(struct.unpack_from("<ff", d, record(d, pm.MINUS_PAGE) + 0x1c), place)
-            self.assertEqual(struct.unpack_from("<ff", d, record(d, pm.MINUS_PAGE) + 0x2c), size)
-            self.assertEqual(struct.unpack_from("<I", d, record(d, pm.MINUS_PAGE) + 0x38)[0] & 1, 0)
-        self.assertEqual(sorted(ui_pack.part_layouts(out)), sorted(ui_pack.part_layouts(last)))
-        for p in ui_pack.read_layout(tabs)[0]:   # (every pane of the strip where it was)
-            at = record(out, p.name)
-            for a, b in ((0x1c, 0x28), (0x2c, 0x34)):   # (translate, size; +0x28 its parent's index moved by one)
-                self.assertEqual(out[at + a:at + b], tabs[p.record + a:p.record + b], p.name)
-        guided = pm.add_guide_key(out, log=said.append)   # (the footer's A key after it, as make does)
-        self.assertEqual(said, [])
-        self.assertIn(pm.GUIDE_KEY, [p.name for p in ui_pack.read_layout(guided)[0]])
-        with self.assertRaises(pm.PauseMenuError):   # (once only)
-            pm.add_minus_page_under(out, place, size)
 
     def test_real_files(self):
         from puppet_pack import zs
