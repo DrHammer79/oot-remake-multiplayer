@@ -336,8 +336,14 @@ def native_info_row(player_row, age, drop=("ActorName",), project=None):
 
 
 def _entry(table, members, src_paths, data, margin):
-    """A size-table entry for a file made from the game's `src_paths` (build.chain_entry's rule)."""
-    return max(sum(table.get(p) or 0 for p in src_paths), len(data) + margin)
+    """A size-table entry for a file made from the game's `src_paths` (build.chain_entry's rule): the sum of their
+    entries, plus build.grown_room when the file is longer than they are (rc17, crash-age-0130: CoopNative_Adult's
+    ControllerSet and PhysicsParam are the game's Player ones with longer paths, on Player's own entries: the
+    first adult copy ran out of its parse heap in GeneralFormatAsync_), or its bytes and the margin."""
+    from . import build as b
+    entries = sum(table.get(p) or 0 for p in src_paths)
+    room = entries + b.grown_room(members, src_paths, data) if entries else 0
+    return max(room, len(data) + margin)
 
 
 def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print, projects=None):
