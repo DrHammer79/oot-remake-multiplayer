@@ -2635,16 +2635,23 @@ TEST_CASE("puppet gear (row 320): a twin the game did not make falls back to the
     CHECK(Frame(d, g, 100).empty());
     CHECK(Frame(d, g, 5000).empty());
 
-    // Not made (the game's shield kept from before): first reading, then still so kRefusedForMs later: the copy.
+    // Not made (our save's shield in its slot): first reading, then still so kRefusedForMs later: worn again once
+    // (gear-refused-0130: the game's own equip from our save may have come after ours), not judged yet.
     made("Weapon_Shield_Hylian");
     CHECK(Frame(d, g, 6000).empty());
     CHECK(Frame(d, g, 6000 + Director::kRefusedForMs - 1).empty());
     calls = Frame(d, g, 6000 + Director::kRefusedForMs);
     REQUIRE(calls.size() == 1);
+    CHECK(worn_name(calls[0]) == "Weapon_Shield_Hylian_Look1_A");
+    // Still not made after that: the twin is judged, the copy is worn.
+    CHECK(Frame(d, g, 8100).empty());
+    CHECK(Frame(d, g, 8100 + Director::kRefusedForMs - 1).empty());
+    calls = Frame(d, g, 8100 + Director::kRefusedForMs);
+    REQUIRE(calls.size() == 1);
     CHECK(calls[0].function == kBase + addr::kEquip);
     CHECK(worn_name(calls[0]) == "Weapon_Shield_Hylian_Look1");
     made("Weapon_Shield_Hylian_Look1");
-    CHECK(Frame(d, g, 9000).empty());
+    CHECK(Frame(d, g, 11000).empty());
     CHECK(Frame(d, g, 20000).empty());   // the copy is not a twin: never judged so
     int said = 0;
     for (const auto& line : log) {
@@ -2673,7 +2680,123 @@ TEST_CASE("puppet gear (row 320): a twin the game did not make falls back to the
     CHECK(Frame(d, g, 23100).empty());
     calls = Frame(d, g, 23100 + Director::kRefusedForMs);
     REQUIRE(calls.size() == 1);
+    CHECK(worn_name(calls[0]) == "Weapon_Shield_Deku_Look3_A");   // (worn again once first)
+    CHECK(Frame(d, g, 25200).empty());
+    calls = Frame(d, g, 25200 + Director::kRefusedForMs);
+    REQUIRE(calls.size() == 1);
     CHECK(worn_name(calls[0]) == "Weapon_Shield_Deku_Look3");
+    int again = 0;
+    int row198 = 0;
+    for (const auto& line : log) {
+        again += line.find("(the game's equip from our save, after ours on a new actor): worn again") !=
+                         std::string::npos ? 1 : 0;
+        row198 += line.find("copy 'Weapon_Shield_Hylian_Look1_A' was not made") != std::string::npos ? 1 : 0;
+    }
+    CHECK(again == 2);    // once per twin, never twice for the same one
+    CHECK(row198 == 0);   // a twin is judged by row 320 alone
+}
+
+TEST_CASE("puppet gear (gear-refused-0130): a copy our save's piece replaced is worn again once, then said as row 198") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    MakeLive(d, g);
+    constexpr std::uint64_t kParts = 0x500000000;
+    constexpr std::uint64_t kEu = kParts + 0x800;
+    constexpr std::uint64_t kHolder = kParts + 0x2800;
+    constexpr std::uint64_t kPiece = kParts + 0x2900;
+    constexpr std::uint64_t kName = kParts + 0x2a00;
+    g.guest.Map(kParts, 0x3000);
+    g.guest.Set(kActor + addr::kActorParts, kParts);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    for (std::uint32_t s = 0; s < 8; ++s) {
+        g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                    std::uint32_t{0xFFFFFFFF});
+    }
+    const auto worn_name = [&](const Call& c) {
+        std::uint64_t text = 0;
+        REQUIRE(g.guest.Read(c.x[2], &text, 8));
+        std::array<char, 64> name{};
+        REQUIRE(g.guest.Read(text, name.data(), name.size() - 1));
+        return std::string(name.data());
+    };
+    const auto made = [&](const std::string& name) {   // the game's piece in the sword's slot (0), next to the puppet
+        const std::uint64_t link = kEu + addr::kEquipSlots;
+        g.guest.Set(link + addr::kEquipSlotId, std::uint32_t{0x30});
+        g.guest.Set(link + addr::kEquipSlotHolder, kHolder);
+        g.guest.Set(kHolder + addr::kHolderActor, kPiece);
+        g.guest.Set(kPiece + addr::kActorState, addr::kStatePresent);
+        CoopPuppet::Vec3 own{};
+        g.guest.Read(kActor + addr::kActorPosition, &own, sizeof(own));
+        g.guest.Set(kPiece + addr::kActorPosition, own);
+        std::array<char, 64> text{};
+        std::memcpy(text.data(), name.data(), name.size());
+        g.guest.Write(kName, text.data(), text.size());
+        g.guest.Set(kPiece + addr::kActorName, kName);
+    };
+    const auto count = [&](const std::string& what) {
+        int n = 0;
+        for (const auto& line : log) n += line.find(what) != std::string::npos ? 1 : 0;
+        return n;
+    };
+    Target t = At(1, 4, 5, 6);
+    t.gear[0] = "Weapon_Sword_Kokiri_Look1";
+    t.drawn = std::uint8_t{0};
+    t.show = CoopPuppet::Show::show;
+    d.SetInput(Wants({t}));
+    g.equip_result = 1;
+    auto calls = Frame(d, g, 30);
+    REQUIRE(calls.size() == 1);
+    CHECK(worn_name(calls[0]) == "Weapon_Sword_Kokiri_Look1");
+    made("Weapon_Sword_Kokiri_Look1");
+    CHECK(Frame(d, g, 100).empty());
+
+    // The new actor's setup wears our save's sword over it (rc0121-f775cce75 lane2 A:6285): worn again once.
+    made("Weapon_Sword_Kokiri");
+    CHECK(Frame(d, g, 1000).empty());
+    CHECK(Frame(d, g, 1000 + Director::kRefusedForMs - 1).empty());
+    calls = Frame(d, g, 1000 + Director::kRefusedForMs);
+    REQUIRE(calls.size() == 1);
+    CHECK(worn_name(calls[0]) == "Weapon_Sword_Kokiri_Look1");
+    CHECK(count("weapon 'Weapon_Sword_Kokiri_Look1': its slot holds 'Weapon_Sword_Kokiri' (the game's equip from our "
+                "save, after ours on a new actor): worn again") == 1);
+    CHECK(count("was not made by the game") == 0);
+
+    // Made then: nothing more.
+    made("Weapon_Sword_Kokiri_Look1");
+    CHECK(Frame(d, g, 3500).empty());
+    CHECK(Frame(d, g, 9000).empty());
+
+    // Not made again on this actor: a real refusal, said once (row 198), not worn again.
+    made("Weapon_Sword_Kokiri");
+    CHECK(Frame(d, g, 10000).empty());
+    CHECK(Frame(d, g, 10000 + Director::kRefusedForMs).empty());
+    CHECK(Frame(d, g, 20000).empty());
+    CHECK(count("weapon copy 'Weapon_Sword_Kokiri_Look1' was not made by the game") == 1);
+    CHECK(count("worn again") == 1);
+}
+
+TEST_CASE("puppet gear (gear-refused-0130, patch 0058): the actors we dress are published for the equip skip") {
+    Game g;
+    Director d;
+    CHECK_FALSE(d.DressedByUs(kActor));
+    MakeLive(d, g);
+    CHECK(d.DressedByUs(kActor));          // our puppet: the game's equip from our save is skipped for it
+    CHECK_FALSE(d.DressedByUs(0));
+    CHECK_FALSE(d.DressedByUs(kActor + 8));  // any other actor (our own Link among them): the game's equip runs
+    // The player leaves: while it is being deleted and once gone, no longer skipped.
+    d.SetInput(Wants({}));
+    CHECK(Frame(d, g, 100).empty());
+    const auto calls = Frame(d, g, 100 + Director::kLeaveGraceMs);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kBase + addr::kRequestDelete);
+    CHECK(d.Slots()[0].phase == Phase::deleting);
+    Frame(d, g, 200 + Director::kLeaveGraceMs);
+    CHECK_FALSE(d.DressedByUs(kActor));
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{8});
+    Frame(d, g, 4000 + Director::kLeaveGraceMs);
+    CHECK(d.Slots()[0].phase == Phase::idle);
+    CHECK_FALSE(d.DressedByUs(kActor));
 }
 
 TEST_CASE("puppet: a create the game refuses is asked again after 1 s") {

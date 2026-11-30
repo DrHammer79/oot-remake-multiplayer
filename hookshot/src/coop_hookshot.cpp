@@ -154,6 +154,7 @@
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
 #include "hos_coop_pose_play2.h"
+#include "hos_coop_equip_skip.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -2728,6 +2729,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             LOG_INFO(Core, "coop: down but not out: the game's other play request {}",
                      WrapIn(HOS_COOP_WRAP_POSE_PLAY_2) ? "wrapped (the Player's own Move does not stand a held Link up)"
                                                        : "not wrapped in this hookshot.exe (patch 0057)");
+            LOG_INFO(Core, "coop: puppets: the game's equip from our save {}",
+                     WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)
+                         ? "wrapped (our copies of Link keep their players' gear)"
+                         : "not wrapped in this hookshot.exe (patch 0058): a copy's gear is worn again once if replaced");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -3349,6 +3354,20 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             return 1;
         }
         return 0;
+    }
+    if (id == HOS_COOP_WRAP_EQUIP_SKIP && phase == 0) {
+        // gear-refused-0130 (patch 0058, hos_coop_equip_skip.h): the game's equip from the save (x0 an EquipmentUser,
+        // +0x18 its actor; w1 the slot kind). An EquipmentUser's own setup calls it once ready, 0..N frames after the
+        // actor is made, and on our copies of Link it wore OUR save's sword and shield over the other player's. For
+        // the actors the Director dresses itself it is skipped (1; x0 0, which its callers do not read); our own Link
+        // and a local co-op player's are never among them. Fast: one read and a compare per published actor.
+        std::uint64_t actor = 0;
+        if (x[0] == 0 || !CoopRuntime::Read(x[0] + 0x18, &actor, sizeof actor) ||
+            !CoopPuppet::TheDirector().DressedByUs(actor)) {
+            return 0;
+        }
+        x[0] = 0;
+        return 1;
     }
     if ((id == HOS_COOP_WRAP_POSE_PLAY || id == HOS_COOP_WRAP_POSE_PLAY_2) && phase == 0) {
         // 0.13.0 downed-move root fix (patch 0049, hos_coop_pose_play.h): the game plays an AS command (x0 the

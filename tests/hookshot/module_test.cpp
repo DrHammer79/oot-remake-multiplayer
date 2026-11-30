@@ -42,6 +42,7 @@
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
 #include "hos_coop_pose_play2.h"
+#include "hos_coop_equip_skip.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -1319,6 +1320,31 @@ TEST_CASE("hookshot: the game's other AS play request (patch 0057, row 44) is on
     REQUIRE(first != std::string::npos);
     CHECK(module.find("id == HOS_COOP_WRAP_POSE_PLAY_2", first + 1) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_PLAY_2)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the game's equip from the save (patch 0058, gear-refused-0130) is one row after 0057's, skipped only for the actors we dress") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0058-coop-equip-skip.patch");
+    CHECK(NewFile(patch, "host/hos_coop_equip_skip.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_equip_skip.h"));
+    // The row, with the function's first words (read from the game's main, main+0x2df6c80: pacibsp; sub sp, sp,
+    // #0x140; stp x29, x30, [sp, #0xe0]; stp x28, x27, [sp, #0xf0]; stp x26, x25, [sp, #0x100]; stp x24, x23,
+    // [sp, #0x110]), right after 0057's row: a game build with other words leaves it unwrapped.
+    CHECK(patch.find("+    (39, 0x2df6c80, (0xd503237f, 0xd10503ff, 0xa90e7bfd, 0xa90f6ffc, 0xa91067fa, 0xa9115ff8)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (38, 0xace1b0,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_EQUIP_SKIP == 39);  // the next id after 0057's 38; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_EQUIP_SKIP && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = module.find("if ((id == HOS_COOP_WRAP_POSE_PLAY", from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // One read (the EquipmentUser's actor, +0x18) and the Director's published actors; no name compare, no write.
+    CHECK(branch.find("x[0] + 0x18") != std::string::npos);
+    CHECK(branch.find("TheDirector().DressedByUs(actor)") != std::string::npos);
+    CHECK(branch.find("return 0;") < branch.find("return 1;"));  // (everything else runs the game's equip)
+    CHECK(branch.find("Write(") == std::string::npos);
+    CHECK(branch.find("find(\"") == std::string::npos);
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)") != std::string::npos);  // the hello's log line
 }
 
 TEST_CASE("hookshot: the game's attention pick (patch 0051, row 337 root fix) is one row after 0049's, answered only for our downed child's receiver") {
