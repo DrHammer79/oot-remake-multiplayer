@@ -4427,9 +4427,16 @@ TEST_CASE("native moves: the real Player shows standing and moving, the puppet e
         r.anim = CoopPuppet::Anim{name};
         CHECK(Planner::NativeMoves(r));
     }
-    // Row 376: the Player's walk/run/dash commands (romfs AS/Player_Child.root.asb): their look donor shows them.
-    for (const char* name : {"SwordSwingA", "Roll", "DemoOcarina", "WaitShield", "Crawl", "Swim", "Climb",
-                             "HorseRide", "Jump", "ItemBoomerang", "Move", "MoveStart", "MoveEd", "Turn", "Brake"}) {
+    // rc17 (native-pvp-0130): the Player's own stand/move commands from its AS command table (romfs
+    // AS/Player_Child.root.asb): walking and running ("Move") are the real Player now, not the donor (row 376).
+    for (const char* name : {"Move", "Turn", "Brake", "MoveIceEd", "WaitAgainst", "WaitUnbalanced", "WaitUnsteady"}) {
+        r.anim = CoopPuppet::Anim{name};
+        CHECK(Planner::NativeMoves(r));
+    }
+    // Everything else (buttons, idles, other states) is their puppet. MoveStart / MoveEd / MoveDash are pool names,
+    // not commands: never sent, and never the real Player if they were.
+    for (const char* name : {"SwordSwingA", "Roll", "DemoOcarina", "WaitShield", "Crawl", "Swim", "Climb", "HorseRide",
+                             "Jump", "ItemBoomerang", "MoveStart", "MoveEd", "MoveDash", "Wait_Look", "Mov", "MoveX"}) {
         r.anim = CoopPuppet::Anim{name};
         CHECK_FALSE(Planner::NativeMoves(r));
     }

@@ -4204,7 +4204,11 @@ bool Planner::NativeKept(const Remote& r) {
 bool Planner::NativeMoves(const Remote& r) {
     if (!r.anim) return true;
     const std::string_view a = r.anim->name;
-    return a.empty() || a == "Wait" || a == "Walk" || a == "Run";
+    // The commands the game's Player plays by itself from the stick and where it stands (coop_puppet.h).
+    for (const std::string_view m : kNativeMoveCommands) {
+        if (a == m) return true;
+    }
+    return a.empty();
 }
 
 std::uint64_t Planner::LookKey(const Remote& r) {
