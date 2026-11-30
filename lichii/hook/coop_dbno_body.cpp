@@ -350,7 +350,7 @@ void Crawl::Want(const Wanted& w) {
         pick_receiver_.store(0, std::memory_order_release);  // (the game's own pick from this frame on: its get-up)
         turn_actor_.store(0, std::memory_order_release);  // (the game's own axis from this frame on)
         turn_noted_ = turn_camera_noted_ = false;
-        steer_noted_ = steer_camera_noted_ = false;
+        steer_noted_ = steer_camera_noted_ = still_noted_ = false;
         camera_miss_noted_ = false;
         steer_heading_.reset();  // (a new down starts its own heading: crawl-44-turn)
         steer_heading_actor_ = steer_heading_us_ = 0;
@@ -439,14 +439,16 @@ std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::
                                                  std::uint64_t now_us) {
     // (the lock is held; the block exists) Rows 44 + 337, patch 0056: our Link held lying is moved and turned along
     // the stick by the game's own main+0x2e78250, once a frame; the wrap skips the game's own mover writes for him
-    // meanwhile (SkipMove), and a steer's end is one stop (the mover, speed 0).
+    // meanwhile (SkipMove). The stick let go he is still held: the mover at speed 0, every frame (adult-slide-0130).
+    // Once he is not held lying any more, one stop (the mover, speed 0) and the mover is the game's again.
     if (steer_tried_) {
         return std::nullopt;
     }
     steer_tried_ = true;
     const std::uint64_t held = held_actor_.load(std::memory_order_acquire);
     const std::uint64_t was = steer_work_.load(std::memory_order_acquire);
-    const bool on = held != 0 && held == want_.actor && want_.lying && !want_.event && !riding_;
+    // (airborne_: a pass verb let through and no ground verb since: the world moves him, the mover is the game's)
+    const bool on = held != 0 && held == want_.actor && want_.lying && !want_.event && !riding_ && !airborne_;
     std::optional<Steer> move;
     if (on && !steer_wrapped_.load(std::memory_order_acquire)) {
         if (!std::exchange(steer_unwrapped_noted_, true)) {
@@ -475,24 +477,49 @@ std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::
         }
     }
     const std::uint64_t dir_at = block_ + addr::kBlockDir;
-    const std::uint64_t work = move ? ReadWork(guest, held) : 0;
-    if (move && work != 0 && guest.Write(dir_at, move->dir.data(), sizeof move->dir)) {
+    // adult-slide-0130: held lying (with the wrap), his mover is ours every frame. The stick let go, our call is the
+    // mover at speed 0 along the direction the block holds: this down's last steer (his body stays as it is), or none
+    // yet: zero, the "no wanted move" main+0x9352f0 itself stores for a direction under its length threshold
+    // (c_053.cpp L_7100935538). Meanwhile SkipMove skips every game write for his work, so no node of the game's
+    // (the adult's Crawl moving him by slot 0's root motion, its walk to a start point, a knock-back) slides him.
+    const bool still = on && !move && steer_wrapped_.load(std::memory_order_acquire);
+    const std::uint64_t work = move || still ? ReadWork(guest, held) : 0;
+    bool dir_ok = false;
+    if (move && work != 0) {
+        dir_ok = guest.Write(dir_at, move->dir.data(), sizeof move->dir);
+    } else if (still && work != 0) {
+        static constexpr std::array<float, 3> kNoMove{0.0f, 0.0f, 0.0f};
+        const bool kept = steer_heading_ && steer_heading_actor_ == held;  // (the block holds his last steer's)
+        dir_ok = kept || guest.Write(dir_at, kNoMove.data(), sizeof kNoMove);
+    }
+    if (dir_ok) {
         steer_dir_.store(dir_at, std::memory_order_release);
         steer_at_us_.store(now_us == 0 ? 1 : now_us, std::memory_order_release);
         steer_work_.store(work, std::memory_order_release);
         steer_actor_ = held;
+        CoopPuppet::Call c;
+        c.x[0] = work;
+        c.x[1] = dir_at;
+        pending_ = Pending::steer;
+        if (!move) {
+            ++counts_.still_holds;
+            if (!std::exchange(still_noted_, true)) {  // (once a down)
+                Note(std::string("our downed ") + (want_.adult ? "adult" : "child") +
+                     " Link held lying lies still while the stick is let go (his mover at speed 0, main+0x9352f0; "
+                     "the game's own mover writes for him skipped, patch 0056)");
+            }
+            c.function = main_base + addr::kMoverSet;
+            c.s0 = 0.0f;
+            return c;
+        }
         ++counts_.steers;
         if (!std::exchange(steer_noted_, true)) {  // (once a down)
             Note(std::string("our downed ") + (want_.adult ? "adult" : "child") +
                  " Link held lying moves with the stick (the game's move + turn, main+0x2e78250; its own mover writes "
                  "for him skipped while steered, patch 0056)");
         }
-        CoopPuppet::Call c;
         c.function = main_base + addr::kMoveTurn;
-        c.x[0] = work;
-        c.x[1] = dir_at;
         c.s0 = move->speed;
-        pending_ = Pending::steer;
         return c;
     }
     steer_work_.store(0, std::memory_order_release);
@@ -552,6 +579,7 @@ bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool
     if (!crawling_) {
         if (Passes(a->verb)) {
             airborne_ = true;  // the world moves our Link: its own runs, the crawl waits for the ground
+            ReleaseMover();
             moved_ = true;
             slot_taken_ = slot_taken_ || our_slot;
             return false;
@@ -585,6 +613,7 @@ bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool
     if (Passes(a->verb)) {
         crawling_ = false;  // the world moves our Link (a fall, water, the void): asked again after it
         airborne_ = true;
+        ReleaseMover();
         moved_ = true;
         slot_taken_ = slot_taken_ || our_slot;
         ++counts_.passed;

@@ -2030,8 +2030,10 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): a downed adult held lying move
     c.SetGroundOf(FlatCamera());
     c.SetSteerWrapped(true);
     AdultHeld(c, g);
-    CHECK(c.SteerWork() == 0);  // no stick yet
-    CHECK_FALSE(c.SkipMove(kWork, 0x1234, 1'100'000));
+    // No stick yet: held still from his first held frame (adult-slide-0130), the game's writes for him skipped.
+    CHECK(c.SteerWork() == kWork);
+    CHECK(c.SkipMove(kWork, 0x1234, 1'100'000));
+    CHECK(c.Totals().still_holds == 1);
     c.TakeNotes();
     std::uint64_t t = 1116;
     c.NoteStick(1.0f, 0.0f, t * 1000);  // full right
@@ -2066,21 +2068,25 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): a downed adult held lying move
     CHECK(AxisYaw(SteerDir(g)) == doctest::Approx(90 * kDeg - 5 * Crawl::kCrawlTurnRadPerS * 0.016f).epsilon(1e-3));
     CHECK(c.Totals().steers == 6);
     CHECK(Lines(c, "held lying moves with the stick") == 0);
-    // The stick in the dead zone: one stop through the game's mover (speed 0), the skip off, then nothing.
-    t += 16;
-    c.NoteStick(0.1f, 0.0f, t * 1000);
-    steers = Steers(RunFrame(c, g, t));
-    REQUIRE(steers.size() == 1);
-    CHECK(steers[0].function == addr::kMoverSet);
-    CHECK(steers[0].x0 == kWork);
-    CHECK(steers[0].x1 == kBlock + addr::kBlockDir);
-    CHECK(steers[0].s0 == 0.0f);
-    CHECK(c.SteerWork() == 0);
-    CHECK_FALSE(c.SkipMove(kWork, kWork + 448, t * 1000));
-    CHECK(c.Totals().steer_stops == 1);
-    t += 16;
-    c.NoteStick(0.1f, 0.0f, t * 1000);
-    CHECK(Steers(RunFrame(c, g, t)).empty());
+    // The stick in the dead zone (adult-slide-0130): still held, so every frame our mover write at speed 0 along
+    // his last direction, and the game's own writes for him stay skipped (he lies still, no slide).
+    const auto last_dir = SteerDir(g);
+    const auto holds = c.Totals().still_holds;
+    for (int i = 0; i < 2; ++i) {
+        t += 16;
+        c.NoteStick(0.1f, 0.0f, t * 1000);
+        steers = Steers(RunFrame(c, g, t));
+        REQUIRE(steers.size() == 1);
+        CHECK(steers[0].function == addr::kMoverSet);
+        CHECK(steers[0].x0 == kWork);
+        CHECK(steers[0].x1 == kBlock + addr::kBlockDir);
+        CHECK(steers[0].s0 == 0.0f);
+        CHECK(SteerDir(g) == last_dir);  // (his body stays as it is)
+        CHECK(c.SteerWork() == kWork);
+        CHECK(c.SkipMove(kWork, kWork + 448, t * 1000));
+    }
+    CHECK(c.Totals().still_holds == holds + 2);
+    CHECK(c.Totals().steer_stops == 0);
     // A stale stick (the pad stopped) is let go too.
     t += 16;
     c.NoteStick(-1.0f, 0.0f, t * 1000);
@@ -2103,6 +2109,138 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): a downed adult held lying move
     c.NoteStick(-1.0f, 0.0f, t * 1000);
     CHECK(Steers(RunFrame(c, g, t)).empty());
     CHECK(c.SteerWork() == 0);
+}
+
+TEST_CASE("dbno body (adult-slide-0130): a downed Link held lying, the stick let go, lies still: his mover at speed 0 every frame, the game's writes for him skipped") {
+    // rc17n (hand-shots-0121-8 row 3): a downed adult slid ~5 m/s across Hyrule Field with no input; no steer line in
+    // the log, so the game's own nodes moved him between steers (SkipMove covered steered frames only).
+    Guest g;
+    Crawl c;
+    c.SetGroundOf(FlatCamera());
+    c.SetSteerWrapped(true);
+    const std::array<float, 3> junk{0.5f, 0.0f, 0.5f};
+    g.Write(kBlock + addr::kBlockDir, junk.data(), sizeof junk);  // (an older down's direction left in the block)
+    AdultHeld(c, g);
+    CHECK(Lines(c, "adult Link held lying lies still while the stick is let go") == 1);
+    CHECK(SteerDir(g) == std::array<float, 3>{0.0f, 0.0f, 0.0f});  // no steer yet this down: no wanted move
+    std::uint64_t t = 1100;
+    for (int i = 0; i < 120; ++i) {  // two seconds lying, no stick at all
+        t += 16;
+        const auto steers = Steers(RunFrame(c, g, t));
+        REQUIRE(steers.size() == 1);
+        CHECK(steers[0].function == addr::kMoverSet);
+        CHECK(steers[0].x0 == kWork);
+        CHECK(steers[0].x1 == kBlock + addr::kBlockDir);
+        CHECK(steers[0].s0 == 0.0f);
+        // Every game write for his work is skipped (a root-motion move, a node's stack direction, a knock-back or
+        // the mover's own direction); ours and every other character's run.
+        CHECK(c.SkipMove(kWork, 0x7ff000, t * 1000 + 8'000));
+        CHECK(c.SkipMove(kWork, kWork + 448, t * 1000 + 8'000));
+        CHECK_FALSE(c.SkipMove(kWork, kBlock + addr::kBlockDir, t * 1000 + 8'000));
+        CHECK_FALSE(c.SkipMove(0x72000, 0x7ff000, t * 1000 + 8'000));
+    }
+    CHECK(c.Totals().still_holds == 121);
+    CHECK(c.Totals().steers == 0);
+    CHECK(Lines(c, "lies still while the stick is let go") == 0);  // (once a down)
+    // The stick moves him as before; let go, he lies still along his last direction.
+    t += 16;
+    c.NoteStick(0.0f, 1.0f, t * 1000);
+    auto steers = Steers(RunFrame(c, g, t));
+    REQUIRE(steers.size() == 1);
+    CHECK(steers[0].function == addr::kMoveTurn);
+    CHECK(steers[0].s0 == doctest::Approx(Crawl::kSteerMetresPerS / 60.0f));
+    const auto dir = SteerDir(g);
+    CHECK(dir[2] == doctest::Approx(1.0f));
+    t += 16;
+    c.NoteStick(0.0f, 0.0f, t * 1000);  // let go
+    steers = Steers(RunFrame(c, g, t));
+    REQUIRE(steers.size() == 1);
+    CHECK(steers[0].function == addr::kMoverSet);
+    CHECK(steers[0].s0 == 0.0f);
+    CHECK(SteerDir(g) == dir);
+    // Up: one stop, then the mover is the game's (his get-up moves him).
+    c.Want(Want(false, false, true, kActor));
+    t += 16;
+    steers = Steers(RunFrame(c, g, t));
+    REQUIRE(steers.size() == 1);
+    CHECK(steers[0].function == addr::kMoverSet);
+    CHECK(c.SteerWork() == 0);
+    CHECK_FALSE(c.SkipMove(kWork, 0x7ff000, t * 1000));
+    CHECK(Steers(RunFrame(c, g, t + 16)).empty());
+    CHECK(c.Totals().steer_stops == 1);
+    // A new down: held still again, his old direction not kept (zero until his first stick).
+    AdultHeld(c, g, t + 32);
+    CHECK(SteerDir(g) == std::array<float, 3>{0.0f, 0.0f, 0.0f});
+    CHECK(c.SteerWork() == kWork);
+    CHECK(Lines(c, "lies still while the stick is let go") == 1);
+}
+
+TEST_CASE("dbno body (adult-slide-0130): not held lying, the mover is the game's (no wrap, an event)") {
+    {
+        Guest g;
+        Crawl c;
+        c.SetGroundOf(FlatCamera());
+        AdultHeld(c, g);  // an older Hookshot (no patch 0056): nothing of ours
+        CHECK(Steers(RunFrame(c, g, 1116)).empty());
+        CHECK(c.SteerWork() == 0);
+        CHECK(c.Totals().still_holds == 0);
+    }
+    {
+        Guest g;
+        Crawl c;
+        c.SetGroundOf(FlatCamera());
+        c.SetSteerWrapped(true);
+        AdultHeld(c, g);
+        c.Want(Want(true, true, true, kActor));  // an event drives him: one stop, then the game's
+        const auto steers = Steers(RunFrame(c, g, 1116));
+        REQUIRE(steers.size() == 1);
+        CHECK(steers[0].function == addr::kMoverSet);
+        CHECK(Steers(RunFrame(c, g, 1132)).empty());
+        CHECK(c.SteerWork() == 0);
+    }
+}
+
+TEST_CASE("dbno body (adult-slide-0130, review-c123-34): a fall, water or a dive gives his mover back to the game at once, held still again on the ground") {
+    for (const std::int32_t pass : {verb::kFall, verb::kSwim, verb::kWaterDive, verb::kSlide}) {
+        CAPTURE(pass);
+        Guest g;
+        Crawl c;
+        c.SetGroundOf(FlatCamera());
+        c.SetSteerWrapped(true);
+        AdultHeld(c, g);
+        REQUIRE(c.SteerWork() == kWork);  // held still
+        // The game's pass verb (pushed off a ledge, into water) is let through: from this very write on the game's
+        // mover writes for him run (no frame of ours in between).
+        CHECK_FALSE(c.Skip(kBsa, Req(pass, 2), false));
+        CHECK(c.SteerWork() == 0);
+        CHECK_FALSE(c.SkipMove(kWork, 0x7ff000, 1'100'000));
+        CHECK_FALSE(c.SkipMove(kWork, kWork + 448, 1'100'000));
+        // While the world moves him: no still frame, no steer, no stop of ours, the stick or not.
+        std::uint64_t t = 1100;
+        for (int i = 0; i < 30; ++i) {
+            t += 16;
+            if (i % 2 == 0) {
+                c.NoteStick(1.0f, 0.0f, t * 1000);
+            }
+            CHECK(Steers(RunFrame(c, g, t)).empty());
+            CHECK(c.SteerWork() == 0);
+        }
+        CHECK(c.HeldActor() == 0);  // (the pose is not held either: the game's fall / swim plays)
+        // Back on the ground (the game's Wait): the crawl is asked again, the pose held again, and he lies still.
+        bool still = false;
+        for (int i = 0; i < 400 && !still; ++i) {
+            c.Skip(kBsa, Req(verb::kWait, 2), false);
+            t += 16;
+            for (const Made& m : Steers(RunFrame(c, g, t))) {
+                still = still || (m.function == addr::kMoverSet && m.s0 == 0.0f && c.SteerWork() == kWork);
+            }
+            if (i == 20) {
+                SetAs(g, "Crouch", 1.0f);  // (the game's own clip on slot 0: the pose is played again over it)
+            }
+        }
+        CHECK(still);
+        CHECK(c.HeldActor() == kActor);
+    }
 }
 
 TEST_CASE("dbno body (crawl-44-turn): the held steer turns its heading with the stick, held back he turns round (crawl-44-6)") {
@@ -2253,7 +2391,10 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): no steer without the wrap, a c
         int lines = 0;
         for (std::uint64_t t = 1116; t < 1116 + 16 * 4; t += 16) {
             c.NoteStick(1.0f, 0.0f, t * 1000);
-            CHECK(Steers(RunFrame(c, g, t)).empty());
+            const auto steers = Steers(RunFrame(c, g, t));
+            REQUIRE(steers.size() == 1);  // (held still: adult-slide-0130)
+            CHECK(steers[0].function == addr::kMoverSet);
+            CHECK(steers[0].s0 == 0.0f);
             lines += Lines(c, "no camera or stick this frame: he is not moved");
         }
         CHECK(lines == 1);
@@ -2300,7 +2441,10 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): a downed child laid down lying
     std::uint64_t t = 1000;
     for (int i = 0; i < 40 * Crawl::kCrawlStartReads; ++i) {
         c.Skip(kBsa, Req(verb::kWait), false);
-        CHECK(Steers(RunFrame(c, g, t += 16)).empty());  // no stick yet
+        for (const Made& m : Steers(RunFrame(c, g, t += 16))) {  // no stick yet: at most held still (adult-slide)
+            CHECK(m.function == addr::kMoverSet);
+            CHECK(m.s0 == 0.0f);
+        }
     }
     REQUIRE(c.LaidDown());
     RunFrame(c, g, t += 16);
