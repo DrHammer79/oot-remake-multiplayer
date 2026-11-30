@@ -1271,6 +1271,7 @@ public:
         if (const auto loads = CoopSave::TakeGameSaveLoads(); loads.starts != 0 || loads.loads != 0) {
             if (loads.starts != 0) {
                 session_->note_save_load_start();
+                load_mend_.save_load_started();  // the save decides which items are new (before its reverts below)
             }
             if (loads.loads != 0) {
                 // Row 360: the host's own load of a save of its playthrough keeps the group's progress.

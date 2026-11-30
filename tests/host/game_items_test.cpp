@@ -1029,6 +1029,60 @@ TEST_CASE("item grants: a pending item's grant leaves a bigger bag and more ammo
   CHECK(game.value(kArrows) == 45);
 }
 
+TEST_CASE("item grants: a save loaded after the title keeps its own ammo (rc17e smoke, game B 43 -> 50 seeds)") {
+  // The group's flags came while this game sat at the title (every item read 0 there, so each looked new); then
+  // the player's own save loaded, holding the Slingshot with a big bag and 43 seeds. Its ammo stays.
+  MapStore game = game_with_grant_flags();
+  coop::host::LoadMend load;
+  CHECK_FALSE(load.frame(false));
+  {
+    ItemFlagStore store(game, &load);
+    CHECK(store.write(owned(kSlingshot)));
+  }
+  CHECK(load.pending(kSlingshot));
+  load.save_load_started();
+  CHECK_FALSE(load.pending(kSlingshot));
+  game.hold(kSeedCap, K::int32, 50);  // the save's own values
+  game.hold(kSeeds, K::int32, 43);
+  CHECK_FALSE(load.frame(false));
+  CHECK(load.frame(true));
+  {
+    ItemFlagStore store(game, &load);
+    store.mend();
+  }
+  CHECK(game.value(kSeedCap) == 50);
+  CHECK(game.value(kSeeds) == 43);
+}
+
+TEST_CASE("item grants: an item the loaded save lacks still gets its whole grant (issue 138 kept)") {
+  // As above, but the save has no Slingshot: the load's revert writes the group's back with no Link yet, which
+  // notes it again, and the mend gives it its bag and 30 seeds.
+  MapStore game = game_with_grant_flags();
+  coop::host::LoadMend load;
+  CHECK_FALSE(load.frame(false));
+  {
+    ItemFlagStore store(game, &load);
+    CHECK(store.write(owned(kSlingshot)));
+  }
+  load.save_load_started();
+  game.hold(kSlingshot, K::int32, 0);  // the save's own values: no Slingshot
+  game.hold(kSeedCap, K::int32, 0);
+  game.hold(kSeeds, K::int32, 0);
+  CHECK_FALSE(load.frame(false));
+  {
+    ItemFlagStore store(game, &load);
+    CHECK(store.write(owned(kSlingshot)));  // the load's revert
+  }
+  CHECK(load.pending(kSlingshot));
+  CHECK(load.frame(true));
+  {
+    ItemFlagStore store(game, &load);
+    store.mend();
+  }
+  CHECK(game.value(kSeedCap) == 30);
+  CHECK(game.value(kSeeds) == 30);
+}
+
 TEST_CASE("item grants: a mend leaves a bigger bag and items not held alone") {
   MapStore game = game_with_grant_flags();
   game.hold(kSlingshot, K::int32, 1);

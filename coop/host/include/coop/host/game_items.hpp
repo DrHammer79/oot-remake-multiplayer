@@ -532,6 +532,13 @@ class LoadMend {
   bool pending(std::uint32_t item) const {
     return std::find(pending_.begin(), pending_.end(), item) != pending_.end();
   }
+  // The game starts loading a save (its own load node): the items noted before it were judged against a game with
+  // no save in it (the title: every item reads 0, so every one looked new). The save decides now. An item it lacks
+  // is written back by the load's reverts (no Link yet) and noted again; one it holds keeps the save's own ammo and
+  // gets its capacity only. Before, a guest who got the group's flags at the title had every ammo of the items it
+  // held filled to the bag (rc17e smoke rc0121-c679113ee, game B: seeds 43 -> 50, nuts 10 -> 20, 'items: 2
+  // capacities mended after a load').
+  void save_load_started() { pending_.clear(); }
 
  private:
   bool link_ = false;
