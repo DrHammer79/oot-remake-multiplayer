@@ -208,8 +208,8 @@ void Session::received(ConnectionId id, std::uint8_t channel,
     }
     return;
   }
-  if (c.state == State::held) {
-    ++stats_.before_welcome;  // not a player until the host lets it in
+  if (c.state == State::held || c.state == State::world_wait) {
+    ++stats_.before_welcome;  // not a player until the host lets it in (or its seed is checked)
     return;
   }
   if (std::holds_alternative<JoinProof>(message)) {
@@ -397,6 +397,37 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   if (lobby_banned(lobby_id(hello.nickname, player_key, std::nullopt, 0), hello.nickname, c.address)) {
     ++stats_.lobby_banned;
     refuse(id, c, RefuseReason::banned, now_us, "banned by the host");
+    return;
+  }
+  // Seed gate (docs/seed-gate.md): only the host's randomizer seed, exactly, or none when the host plays none. Before
+  // a rejoin takes an old place and before the host is asked: the host is never asked about a game it can't play with.
+  if (const JoinCheck check = world_check(hello); check.gate == JoinGate::refuse) {
+    ++stats_.world_refused;
+    const char* what = check.mismatch == WorldMismatch::missing       ? " lacks the host's randomizer seed "
+                       : check.mismatch == WorldMismatch::other_files ? " has the host's randomizer seed built unlike it: "
+                                                                      : " plays a randomizer seed the host does not: ";
+    refuse(id, c, RefuseReason::wrong_world, now_us, hello.nickname + what + check.seed,
+           host_world(check.mismatch));
+    return;
+  } else if (check.gate == JoinGate::wait) {
+    const bool first = c.world_wait_at == 0;
+    c.state = State::world_wait;
+    c.pending_hello = hello;
+    c.player_key = player_key;
+    c.world_approved = approved;
+    if (first) {
+      c.world_wait_at = now_us;
+      ++stats_.world_waited;
+      // Its game waits that long for WELCOME (as for the host's answer), with a line of its own (join_knock::world).
+      const std::uint16_t wait_s = static_cast<std::uint16_t>(
+          std::clamp<std::uint64_t>((config_.world_wait_us + 999'999) / 1'000'000, 1, kMaxKnockWaitSeconds));
+      std::uint32_t knock = next_knock_++;
+      if (next_knock_ == 0) next_knock_ = 1;
+      if (knock == 0) knock = next_knock_++;
+      send(id, kChannelSession, JoinKnock{knock, wait_s, join_knock::world, hello.nickname});
+      log(hello.nickname + " waits for the host's randomizer seed to be checked (up to " + std::to_string(wait_s) +
+          " s)");
+    }
     return;
   }
   // A build that lost its connection finds its old self still in until the
@@ -752,10 +783,6 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     ++stats_.race_dropped;
     return;
   }
-  if (c.world_held && race_private(message)) {  // another randomizer seed than the host's: not the host's world
-    ++stats_.world_held_dropped;
-    return;
-  }
   if (std::holds_alternative<LocalJoin>(message) || std::holds_alternative<LocalLeave>(message) ||
       std::holds_alternative<LocalSample>(message) || std::holds_alternative<LocalMessage>(message)) {
     on_local(id, c, message, now_us);
@@ -806,7 +833,7 @@ void Session::dispatch_player_message(ConnectionId id, Connection& c, std::uint8
     return;
   }
   if (std::holds_alternative<ModList>(message) || std::holds_alternative<ModSettings>(message)) {
-    on_mods(id, c, message);
+    on_mods(id, c, message, now_us);
     return;
   }
   if (auto* data = std::get_if<ModData>(&message)) {
@@ -1119,7 +1146,7 @@ void Session::tell_difficulty_change(ConnectionId except) {
 
 // Mods (docs/protocol.md, "Mods"). A MOD_LIST is kept per player and passed
 // on; MOD_SETTINGS only from the host, kept for the joiners.
-void Session::on_mods(ConnectionId id, Connection& c, Message& message) {
+void Session::on_mods(ConnectionId id, Connection& c, Message& message, std::uint64_t now_us) {
   if (std::holds_alternative<ModSettings>(message) && (!host_ || *host_ != id)) {
     ++stats_.mod_settings_refused;
     return;
@@ -1128,7 +1155,6 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message) {
   if (const auto* list = std::get_if<ModList>(&message)) {
     c.mods = *list;
     log("player " + std::to_string(c.number) + " runs " + std::to_string(list->mods.size()) + " shared mods");
-    update_world_held();
   } else {
     mod_settings_ = std::get<ModSettings>(message);
     // Race mode: on from the host's first "on" until the session empties. An "off" later does not bring
@@ -1140,25 +1166,53 @@ void Session::on_mods(ConnectionId id, Connection& c, Message& message) {
   }
   send_to_others(id, kChannelSession, message);
   ++stats_.relayed;
+  // Seed gate: the host's list (or settings) came: the joiners who wait for its seed check are let in or refused now.
+  if (host_ && *host_ == id) recheck_world_waits(now_us);
 }
 
-// Row 281: a player whose randomizer seed is not the host's plays another world (other items in chests), so nothing
-// of its world is taken (its game holds itself back too, by the same check). Until both lists are known nobody is held.
-void Session::update_world_held() {
-  const Connection* host = host_ ? &connections_.at(*host_) : nullptr;
-  for (auto& [cid, oc] : connections_) {
-    if (oc.parent) continue;  // a seat: its game's connection decides
-    coop::protocol::World w;
-    if (host != nullptr && host_ != cid && host->mods && oc.mods) w = world_of(*host->mods, *oc.mods);
-    const bool held = w.diff != WorldDiff::same;
-    if (held == oc.world_held) continue;
-    oc.world_held = held;
-    log("player " + std::to_string(oc.number) +
-        (held ? " held out of the host's world: randomizer seed " + w.seed +
-                    (w.diff == WorldDiff::missing       ? " (the host's) not played"
-                     : w.diff == WorldDiff::other_files ? " built unlike the host's"
-                                                        : " not the host's")
-              : " plays the host's world now"));
+// Seed gate (SessionConfig::seed_gate, docs/seed-gate.md). The first player in hosts and is never checked.
+JoinCheck Session::world_check(const Hello& hello) const {
+  if (!config_.seed_gate || !host_) return {};
+  const Connection& host = connections_.at(*host_);
+  return join_check(host.mods ? &*host.mods : nullptr, hello.seeds);
+}
+
+JoinWorld Session::host_world(WorldMismatch mismatch) const {
+  JoinWorld w;
+  w.mismatch = mismatch;
+  w.host_release = session_release_;
+  if (w.host_release.size() > kMaxBuildIdChars) w.host_release.clear();
+  if (host_) {
+    const Connection& host = connections_.at(*host_);
+    w.host_name = host.nickname;
+    if (host.mods) w.host_seeds = seed_entries(*host.mods);
+  }
+  if (w.host_name.empty()) w.host_name = "host";
+  if (mod_settings_) {
+    for (const ModSetting& s : mod_settings_->settings) {
+      if (s.mod_id == kRandoModId && w.rando.size() < kMaxModSettingEntries) w.rando.push_back(s);
+    }
+  }
+  return w;
+}
+
+void Session::recheck_world_waits(std::uint64_t now_us) {
+  std::vector<ConnectionId> waiting;
+  for (const auto& [id, c] : connections_) {
+    if (c.state == State::world_wait) waiting.push_back(id);
+  }
+  for (const ConnectionId id : waiting) {
+    const auto it = connections_.find(id);
+    if (it == connections_.end() || it->second.state != State::world_wait) continue;  // (gone meanwhile)
+    Connection& c = it->second;
+    const JoinCheck check = world_check(*c.pending_hello);
+    if (check.gate == JoinGate::wait) continue;
+    const Hello hello = *c.pending_hello;
+    c.pending_hello.reset();
+    // Its wait was not silence (as a held joiner's): heard now, so the silence timeout counts from its admission.
+    c.last_heard = now_us;
+    c.state = State::awaiting_hello;  // admit() moves it on to joined, held or closing (and checks again)
+    admit(id, c, hello, now_us, c.player_key, c.world_approved);
   }
 }
 
@@ -3876,8 +3930,8 @@ bool is_same_network_ipv6(const std::array<std::uint8_t, 16>& address) {
 }
 
 void Session::refuse(ConnectionId id, Connection& c, RefuseReason reason,
-                     std::uint64_t now_us, const std::string& why) {
-  send(id, kChannelSession, Refused{reason});
+                     std::uint64_t now_us, const std::string& why, std::optional<JoinWorld> world) {
+  send(id, kChannelSession, Refused{reason, std::move(world)});
   actions_.push_back(DisconnectAction{id});
   c.state = State::closing;
   c.refused_at = now_us;
@@ -3981,10 +4035,17 @@ void Session::remove_player(ConnectionId id, LeaveReason reason, std::uint64_t n
     const std::uint8_t number = connections_.at(*host_).number;
     send_to_others(id, kChannelProgress, Host{number});
     log("player " + std::to_string(number) + " hosts now");
-    update_world_held();  // each player against the new host's list
   }
   // Host approval: the host who was asked left, so nobody answers them.
   if (was_host) refuse_held(now_us, "the host left before answering");
+  // Seed gate: the joiners who wait are checked against the new host (none: the first of them hosts), which is asked
+  // about them again (the host who let them in left).
+  if (was_host) {
+    for (auto& [cid, oc] : connections_) {
+      if (oc.state == State::world_wait) oc.world_approved = false;
+    }
+    recheck_world_waits(now_us);
+  }
   if (player_count() > 0) tell_difficulty_change(id);
 }
 
@@ -4004,12 +4065,15 @@ void Session::tick(std::uint64_t now_us) {
   std::vector<ConnectionId> late_hello;  // not a player: dropped without PLAYER_LEFT
   std::vector<ConnectionId> silent;
   std::vector<ConnectionId> unanswered;  // held, and the host did not answer in time
+  std::vector<ConnectionId> unchecked;   // world_wait, and the host's seed check did not come in time
   for (auto& [id, c] : connections_) {
     if ((c.state == State::awaiting_hello || c.state == State::awaiting_proof) &&
         now_us - c.connected_at >= config_.hello_timeout_us) {
       late_hello.push_back(id);
     } else if (c.state == State::held) {
       if (now_us - c.held_at >= config_.approve_wait_us) unanswered.push_back(id);
+    } else if (c.state == State::world_wait) {
+      if (now_us - c.world_wait_at >= config_.world_wait_us) unchecked.push_back(id);
     } else if (c.state == State::closing &&
                now_us - c.refused_at >= config_.refused_grace_us) {
       late_hello.push_back(id);  // refused, but the transport never closed it
@@ -4034,6 +4098,13 @@ void Session::tick(std::uint64_t now_us) {
     refuse(id, c, RefuseReason::not_let_in, now_us,
            "the host did not answer " + c.pending_hello->nickname + " in " +
                std::to_string(config_.approve_wait_us / 1'000'000) + " s");
+  }
+  for (ConnectionId id : unchecked) {
+    Connection& c = connections_.at(id);
+    ++stats_.world_not_ready;
+    refuse(id, c, RefuseReason::world_not_ready, now_us,
+           "the host's randomizer seed was not checked in " + std::to_string(config_.world_wait_us / 1'000'000) +
+               " s, so " + c.pending_hello->nickname + " was not let in (try again)");
   }
   for (ConnectionId id : silent) {
     auto it = connections_.find(id);

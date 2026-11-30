@@ -197,6 +197,7 @@ void Probe::handle(const net::Event& event) {
     case net::EventKind::host_changed:
     case net::EventKind::player_equip:
     case net::EventKind::waiting_for_host:
+    case net::EventKind::checking_seeds:   // (seed gate: the attempt waits for ClientConfig::seeds, unset here)
       break;  // the `message` event before each one is enough here
   }
 }

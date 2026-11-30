@@ -25,6 +25,10 @@
 #include "coop/protocol/messages.hpp"
 #include "world.hpp"
 
+namespace coop::protocol {
+struct JoinCheck;  // coop/protocol/mod_world.hpp (kept out of this header: its World is not the server's)
+}
+
 namespace coop::server {
 
 // The transport's own number for a connection, never reused while it lives.
@@ -144,6 +148,14 @@ struct SessionConfig {
   bool same_network_open = false;
   std::uint64_t approve_wait_us = 60'000'000;
   std::size_t max_held_joins = 8;
+  // Seed gate (docs/seed-gate.md): a joiner is let in only when the randomizer seeds its HELLO names
+  // are the host's exactly (coop/protocol/mod_world.hpp join_check); any other is refused with wrong_world and what
+  // the host plays. Checked after the password, before host approval; never for the first player in (it hosts).
+  // While the host's own seed is not checked yet (its MOD_LIST has not come, or its hashes are still zero) the
+  // joiner waits, not a player, up to world_wait_us; then it is refused with world_not_ready. Off: everyone with
+  // the password joins whatever it plays (the tests that are not about mods).
+  bool seed_gate = true;
+  std::uint64_t world_wait_us = 30'000'000;
   std::uint64_t silence_timeout_us = 10'000'000;  // nothing heard from a player
   std::uint64_t ping_interval_us = 250'000;
   // A refused connection the transport has not closed this long after the
@@ -464,7 +476,10 @@ struct Stats {
   std::uint64_t mod_data_held = 0;         // MOD_DATA changes kept but relayed later (over the send budget)
   std::uint64_t mod_data_held_most = 0;    // the most keys one player ever had waiting (at most kMaxModDataHeld)
   std::uint64_t race_dropped = 0;          // race mode: world messages neither relayed nor sent
-  std::uint64_t world_held_dropped = 0;    // a held player's world messages (another randomizer seed, row 281)
+  // Seed gate (SessionConfig::seed_gate).
+  std::uint64_t world_refused = 0;     // joiners refused: their randomizer seed is not the host's (wrong_world)
+  std::uint64_t world_waited = 0;      // joiners who waited for the host's seed check
+  std::uint64_t world_not_ready = 0;   // ... and were refused: it did not come in world_wait_us (world_not_ready)
   // The Lobby (docs/protocol.md "Lobby"): the host's kicks, bans and mutes.
   std::uint64_t lobby_done = 0;      // LOBBY_ACTIONs carried out
   std::uint64_t lobby_refused = 0;   // LOBBY_ACTION from a player who does not host
@@ -732,7 +747,9 @@ class Session {
   // awaiting_proof: HELLO came, JOIN_CHALLENGE sent, JOIN_PROOF not yet.
   // held: the proof was right and the host has not let it in yet
   // (SessionConfig::approve_joins); not a player, nothing is relayed to it.
-  enum class State : std::uint8_t { awaiting_hello, awaiting_proof, held, joined, closing };
+  // world_wait: the proof was right, and the seed gate waits for the host's seed check (SessionConfig::seed_gate);
+  // not a player, nothing is relayed to it.
+  enum class State : std::uint8_t { awaiting_hello, awaiting_proof, held, joined, closing, world_wait };
 
   struct Connection {
     State state = State::awaiting_hello;
@@ -765,6 +782,10 @@ class Session {
     // While held: its knock (JOIN_KNOCK) and since when it waits.
     std::uint32_t knock = 0;
     std::uint64_t held_at = 0;
+    // While world_wait (the HELLO in pending_hello, the key in player_key): since when it waits, and whether the host
+    // let it in already (admit's `approved`).
+    std::uint64_t world_wait_at = 0;
+    bool world_approved = false;
     protocol::JoinNonce nonce{};
     // While awaiting_proof: the HELLO and JOIN_CHALLENGE packets as on the
     // wire and our key pair, for the traffic keys.
@@ -785,9 +806,6 @@ class Session {
     std::string nickname;
     // Its last MOD_LIST, with its number (docs/protocol.md, "Mods").
     std::optional<protocol::ModList> mods;
-    // Held out of the host's world (coop/protocol/mod_world.hpp, row 281): its list and the host's are known and its
-    // randomizer seed is not the host's. Its world messages (race_private's list) are neither kept nor relayed.
-    bool world_held = false;
     // Its MOD_DATA values (protocol 18, issue 250), by mod id and key; forgotten with the connection. And its send
     // budget: the theoretical arrival time of its next MOD_DATA (a burst of kModDataSendsPerSecond, then one each
     // 1/kModDataSendsPerSecond of a second). A change over the budget is kept all the same and its key waits in
@@ -1025,9 +1043,13 @@ class Session {
   void tell_difficulty_change(ConnectionId except);
   // SessionConfig::difficulty with its custom values kept within the sliders' ends.
   protocol::DifficultyChoice lobby_difficulty() const;
-  void on_mods(ConnectionId id, Connection& c, protocol::Message& message);
-  // Each player's world_held again, after a MOD_LIST or a host change (logged when it changes).
-  void update_world_held();
+  void on_mods(ConnectionId id, Connection& c, protocol::Message& message, std::uint64_t now_us);
+  // Seed gate (SessionConfig::seed_gate): the gate for a joiner against the host now; what REFUSED wrong_world says of
+  // the host; the joiners who wait for the host's seed check, admitted or refused again (after the host's MOD_LIST,
+  // a host change or a tick).
+  protocol::JoinCheck world_check(const protocol::Hello& hello) const;
+  protocol::JoinWorld host_world(protocol::WorldMismatch mismatch) const;
+  void recheck_world_waits(std::uint64_t now_us);
   void on_mod_data(ConnectionId id, Connection& c, protocol::ModData& data, std::uint64_t now_us);
   bool take_mod_data_slot(Connection& c, std::uint64_t now_us);
   void relay_mod_data(ConnectionId id, Connection& c, const std::string& mod_id, const std::string& key);
@@ -1240,7 +1262,8 @@ class Session {
   bool within_rate(Connection& c, std::uint8_t channel, std::size_t bytes, std::uint64_t now_us);
   // why: more for the server's log (which version is older), or empty.
   void refuse(ConnectionId id, Connection& c, protocol::RefuseReason reason,
-              std::uint64_t now_us, const std::string& why = {});
+              std::uint64_t now_us, const std::string& why = {},
+              std::optional<protocol::JoinWorld> world = std::nullopt);
   // `why` goes into the log line: every drop says its reason.
   void remove_player(ConnectionId id, protocol::LeaveReason reason, std::uint64_t now_us,
                      const std::string& why = {});
