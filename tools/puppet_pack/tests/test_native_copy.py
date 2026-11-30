@@ -295,7 +295,7 @@ class NativeCopyTest(unittest.TestCase):
                                           project="CoopLink_Adult")
         self.assertEqual(row, {"__RowId": "CoopNative_Adult", "ModelProjectName": "CoopLink_Adult"})
 
-    def _add(self, projects, game=None, pvp=False):
+    def _add(self, projects, game=None, pvp=False, attention_members=None):
         # add_native_copies over a made-up romfs (one age, no compression): its pack, rows and size table.
         import tempfile
 
@@ -330,7 +330,7 @@ class NativeCopyTest(unittest.TestCase):
             romfs, out, Dicts(), table, {"Player_Adult": {"__RowId": "Player_Adult", "ModelProjectName": "Player_Adult"}},
             new_ai, new_gai, log=lambda *_: None, projects=projects, pvp_clients=CLIENTS if pvp else None,
             client_chains={build._client_src(c): [build._client_src(c), "Attention/ClientParam/Base.bgyml"]
-                           for c in CLIENTS} if pvp else None)
+                           for c in CLIENTS} if pvp else None, attention_members=attention_members)
         name = "CoopNative_Adult_Pvp" if pvp else "CoopNative_Adult"
         self.assertEqual([c["actor"] for c in made], ["CoopNative_Adult", "CoopNative_Adult_Pvp"][:2 if pvp else 1])
         with open(os.path.join(out, "Pack", "Actor", f"{name}.pack.zs"), "rb") as f:
@@ -457,6 +457,31 @@ class NativePvpTwinTest(unittest.TestCase):
 
     def test_no_clients_no_twin(self):
         _, _, _, _ = NativeCopyTest._add(self, None)  # (asserts only CoopNative_Adult is made)
+
+    def test_size_guard_every_native_file(self):
+        # pack-size-guard: every file of the CoopNative_* packs with an entry (ModelInfo, ActorParam, body, sensors,
+        # death table; the PvP twin's attention sender and clients, life and damage) has the room the game gives its
+        # kind (size_guard), with the game's files (the player's, Enemy_Amos's EnemyCommon ones) given game-like
+        # entries; one shrunk to its bytes and 4 KB fails. With and without Character Select's project, and the twin.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from test_size_guard import assert_guarded, game_like
+        sender = f"{build.ATTENTION_SENDER_DIR}EnemyCommon{build.ATTENTION_SENDER_SUFFIX}"
+        amos = {build._client_src(c): byml.dumps(d) for c, d in CLIENTS.items()}
+        amos[sender] = byml.dumps({"ClientList": []})  # (shorter than the twin's: it must get room for the growth)
+        game = {"Player_Adult": fake_members(), build.ATTENTION_SOURCE: amos}
+        for projects, pvp in (({"Adult": "CoopLink_Adult"}, False), (None, False), (None, True)):
+            with self.subTest(projects=projects, pvp=pvp):
+                files, doc, _, table = NativeCopyTest._add(self, projects, game=game_like(game).rows, pvp=pvp,
+                                                           attention_members=amos)
+                name = "CoopNative_Adult_Pvp" if pvp else "CoopNative_Adult"
+                want = [build.actor_param_path(name)]
+                if projects:
+                    want.append(build.ref_to_member(doc["Components"]["ModelInfoRef"]))
+                if pvp:
+                    s_path, clients = build.attention_paths(name)
+                    want += [s_path, *clients.values()]
+                self.assertGreaterEqual(assert_guarded(self, game, game_like(game), {name: files}, table, want=want),
+                                        len(want))
 
 
 if __name__ == "__main__":
