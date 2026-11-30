@@ -1122,6 +1122,19 @@ Owner, 2026-11-27: "link puppets have no cloth physics so things like his cap ar
   main), which works from each cloth's own movement, ours or a puppet's. No reset of our own is added: the only
   game routine that marks the entries is the head-gear refresh above, and writing an unproven bit on every puppet
   risks breaking what works. Check in the rc: a void-out respawn and a Farore's Wind return in the same scene.
+- **Paused until its own code lets it run (row 375, `lichii/hook/coop_cloth.h`).** With the cloth in the pack the
+  cap still stood still (owner, rc17). Probe runs cloth313b-d77b261f and cloth375-28c7ec86 showed why: the copy's
+  first entry kept its first flags (0x47) and weight 0 and the list's root velocity stayed 0, while our Link's moved.
+  The game makes every cloth list paused: its set-up main+0x14cb20 sets bits 34 and 40 of the list's u64 +0x48
+  (`O = [[[C+0xd8]]]`), and the step main+0x148320 never moves a paused list. Each actor's own set-up then clears
+  them: the Player's physics set-up at main+0x2e7063c, the cap code at main+0xa78d30, an NPC's set-up at
+  main+0x289b410 (from its NpcSpecialParam), the routine main+0x9742f0. A puppet runs none of them (copy list
+  `0x0000010400001001`, our Link's `0x1001`, in the same run). `Director::ClothRun` clears those two bits on each
+  live copy (shown, held or a parked donor), as main+0x2e7063c does, every frame until 3 checks in a row find it
+  running, then once a second (a new actor starts again); log `P<n> cloth runs (<actor>)` once per actor. The
+  native copy is a real Player: its own set-up lets its cloth run. The probe line also has ` | gates ...`: the
+  update's gate words (actor +0x464/+0x6a4, holder +0x1d0..+0x1f6, list +0x48, root velocity) and the actor's
+  request list (`req <key>:<mask>`, actor +0x468), read only. Tests: tests/lichii/cloth_test.cpp.
 - **Not run in a game yet.** Nothing here is proven in a game: the cap swinging on the puppets (child, adult, every
   character), on Epona, in water and wind, and after a warp.
 

@@ -2,6 +2,7 @@
 #include "coop_puppet.h"
 
 #include "coop_camera.h"
+#include "coop_cloth.h"
 #include "coop_char_colours.h"
 #include "coop_colors.h"
 #include "coop_emote.h"
@@ -829,6 +830,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         ShowText(t->show) + (*t->why ? std::string(" (") + t->why + ")" : std::string()));
                     slot.shown = t->show;
                 }
+                ClothRun(slot, guest);  // row 375: every live copy, parked donors too (shown on their next move)
                 // Row 11 animations: a drawn stand-in (a donor) is its player's shown copy.
                 const std::uint8_t owner = PlayerOf(slot.number);
                 if (t->show != Show::hide && owner < 32) {
@@ -2797,6 +2799,39 @@ void Director::BodyProbe(Guest& guest, std::uint64_t actor, const std::string& w
 // of each entry's u64 at +0x18 (and clears it where bit 3 is set). A puppet built without its cloth
 // (pack --no-cloth) has C == 0 while our own Link's is set; with the cloth the first entry's floats change
 // while the copy moves and settle while it stands.
+// Row 375 (coop_cloth.h): the game makes every cloth paused and only a Player's or an NPC's own set-up lets it run;
+// a copy has neither, so its cap, hair and tunic stood still. This clears the two paused bits of the copy's cloth
+// list, as the Player's set-up does (main+0x2e7063c), checked each frame until it is sure, then once a second.
+void Director::ClothRun(Slot& slot, Guest& guest) {
+    if (slot.actor == 0) {
+        return;
+    }
+    if (slot.cloth_actor != slot.actor) {
+        slot.cloth_actor = slot.actor;
+        slot.cloth_runs = 0;
+        slot.cloth_tick = 0;
+        slot.cloth_said = false;
+    }
+    if (slot.cloth_runs >= kClothSure && ++slot.cloth_tick < kClothCheckFrames) {
+        return;
+    }
+    slot.cloth_tick = 0;
+    const CoopCloth::Result r = CoopCloth::Resume(
+        [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); },
+        [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); }, slot.actor);
+    if (r == CoopCloth::Result::resumed) {
+        slot.cloth_runs = 0;
+        if (!slot.cloth_said) {
+            slot.cloth_said = true;
+            Say("P" + std::to_string(slot.number) + " cloth runs (" + slot.actor_name + ")");
+        }
+    } else if (r == CoopCloth::Result::running || r == CoopCloth::Result::none) {
+        if (slot.cloth_runs < kClothSure) {
+            ++slot.cloth_runs;
+        }
+    }
+}
+
 bool Director::ClothProbeOn() {
     static const bool on = [] {
         const char* v = std::getenv("LICHII_COOP_DEBUG_CLOTH");
