@@ -6,11 +6,13 @@ name: Build
 #   Content guard (its own workflow). The Fritchii emulator is retired (0.11.12): no job
 #   builds or ships it; lichii/hook stays, compiled into the Hookshot module. A
 #   branch's real gate is the local check (coord-multiplayer offline local-ci.ps1: MSVC
-#   build, ctest and the windows job's script steps), so windows-hook runs only for a
-#   pull request from a fork into another branch than main, which has no local check.
+#   build, ctest and the windows job's script steps). windows-hook (msvc-hook.yml: the module with the shipping
+#   VS 2022 / cl 19.44, compile only) runs in the full tier and for a pull request from a fork; a work-branch push
+#   touching the module's files runs msvc-hook.yml on its own (its path filter).
 # - full tier (batch tier): every job below. On a push to main or integrate-* (the
 #   integrator's merge of a batch of branches), on a pull request into main, and on a
-#   manual run (Actions > Build > Run workflow). There windows builds the module itself.
+#   manual run (Actions > Build > Run workflow). There windows builds the module itself
+#   (cl 19.52) and windows-hook builds it again with the shipping cl 19.44.
 # - tag tier, on a tag push: only what a release needs. A release tag (v*) runs
 #   linux-longshot (the Linux kit, artifact oot-coop-linux: an after-check of the
 #   prebuilt kit the release uploads); any other tag (longshot-mirror-*) runs no Build job.
@@ -482,50 +484,16 @@ jobs:
       - name: CI runner script checks
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci-runner/scripts_test.ps1
 
-  # The Windows module's compile (MSVC, the hook's own compiler) for a pull request from a
-  # fork into another branch than main (the windows job does not run there, and a fork has
-  # no local check): hookshot_coop only, no tests or kit. Our own branches get the same
-  # compile from local-ci.ps1 (their gate), so pushes skip it. Always GitHub's runner.
+  # The Windows module's compile with the shipping compiler (Visual Studio 2022, cl 19.44: .github/workflows/msvc-hook.yml),
+  # compile only. The `windows` job above also builds hookshot_coop, but with windows-latest's cl 19.52, which accepted
+  # d7af52031's StripLine declaration that 19.44 rejects (C2065/C2275): three green Builds, then a red rc build.
+  # Runs wherever `windows` runs (push to main/integrate-*, pull request into main, manual run with a full scope) and
+  # for a pull request from a fork into another branch. A work-branch push that touches the module's files gets the
+  # same compile from msvc-hook.yml's own push trigger. Always GitHub's runner.
   windows-hook:
-    if: github.event_name == 'pull_request' && github.base_ref != 'main' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - name: Fetched libraries cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
-        with:
-          path: .deps
-          key: deps-${{ hashFiles('cmake/enet.cmake', 'cmake/doctest.cmake', 'cmake/monocypher.cmake') }}
-      - name: Fetch libraries (ENet, Monocypher) at their pinned commits
-        shell: bash
-        run: |
-          fetch() {  # name, url, cmake file with the GIT_TAG commit
-            local dir=".deps/$1" rev
-            rev=$(sed -n 's/.*GIT_TAG *\([0-9a-f]\{40\}\).*/\1/p' "$3")
-            [ -n "$rev" ] || { echo "no GIT_TAG commit in $3"; exit 1; }
-            if [ -f "$dir.rev" ] && [ "$(cat "$dir.rev")" = "$rev" ]; then return; fi
-            rm -rf "$dir"; git init -q "$dir"
-            git -C "$dir" fetch -q --depth 1 "$2" "$rev"
-            git -C "$dir" checkout -q FETCH_HEAD
-            echo "$rev" > "$dir.rev"
-          }
-          fetch enet https://github.com/lsalzman/enet.git cmake/enet.cmake
-          fetch monocypher https://github.com/LoupVaillant/Monocypher.git cmake/monocypher.cmake
-      - name: MSVC environment
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756  # v1.13.0
-      - name: sccache
-        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad  # v0.0.9
-      - name: Compile the hook code (the Hookshot module)
-        shell: bash
-        run: |
-          cmake -S . -B build -G Ninja -DCOOP_BUILD_TESTS=OFF -DCOOP_BUILD_HOOKSHOT=ON -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            -DFETCHCONTENT_SOURCE_DIR_ENET="$(pwd -W)/.deps/enet" \
-            -DFETCHCONTENT_SOURCE_DIR_MONOCYPHER="$(pwd -W)/.deps/monocypher"
-          cmake --build build --target hookshot_coop --parallel
+    needs: scope
+    if: needs.scope.outputs.full == 'true' && ((github.event_name == 'pull_request' && github.base_ref != 'main' && github.event.pull_request.head.repo.full_name != github.repository) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-'))))
+    uses: ./.github/workflows/msvc-hook.yml
 
   # gcc: Release, -Werror (fast tier). clang: the same with clang. asan: clang
   # Debug with ASan + UBSan. tsan: clang Debug with TSan. asan and tsan also run
