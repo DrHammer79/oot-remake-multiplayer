@@ -876,6 +876,9 @@ private:
         std::array<std::string, kGearCount> refused_for{};          // the worn copy that reading was for
         // gear-refused-0130: the piece worn again once for this actor because the game's own equip replaced it
         std::array<std::string, kGearCount> replaced_rewear{};
+        // When each piece was last worn (Pending::equip): its slot still holds the old piece in that frame (the game
+        // makes the new one later), so row 198 / row 320 take no reading before the next frame.
+        std::array<std::uint64_t, kGearCount> worn_ms{};
         std::array<std::string, kGearCount> refused_said{};         // the copy whose refusal was said
         // Row 320: first reading of a worn twin (TwinName) the game did not make (another actor or none in its slot)
         std::array<std::uint64_t, kGearCount> twin_since_ms{};
