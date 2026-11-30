@@ -706,6 +706,20 @@ TEST_CASE("pause tab: a second A (Leave, Kick, Ban) is waited for only while the
     CHECK_FALSE(KeepConfirm(false, kHostRowStop, kHostRowStop));   // (System back: no second A waited for)
 }
 
+TEST_CASE("pause tab: row 365: on the - menu's tab of ours the second A is waited for while its cursor stays on the row") {
+    // (rc17f: - menu > Multiplayer > Your game > Leave the game: every update without the + page dropped the wait)
+    CHECK(KeepConfirmMinus(0, kJoinRowLeave, false, kJoinRowLeave, false));    // (Leave, Multiplayer tab)
+    CHECK(KeepConfirmMinus(1, kHostRowStop, false, kHostRowStop, false));      // (Stop hosting, Lobby tab)
+    CHECK(KeepConfirmMinus(0, 2, false, 2, false));                            // (Kick)
+    CHECK(KeepConfirmMinus(0, 3, false, 3, false));                            // (Ban)
+    CHECK_FALSE(KeepConfirmMinus(0, 0, false, kJoinRowLeave, false));          // (the cursor left the row)
+    CHECK_FALSE(KeepConfirmMinus(0, kJoinRowLeave, true, kJoinRowLeave, false));   // (the cursor in the list)
+    CHECK_FALSE(KeepConfirmMinus(-1, kJoinRowLeave, false, kJoinRowLeave, false)); // (no tab of ours: menu closed / Map)
+    CHECK_FALSE(KeepConfirmMinus(0, -1, false, -1, false));                    // (nothing waited for)
+    CHECK(KeepConfirmMinus(0, 0, false, kJoinRowLeave, true));                 // (a click's: until its time)
+    CHECK_FALSE(KeepConfirmMinus(-1, 0, false, kJoinRowLeave, true));          // (a click's, the tab gone)
+}
+
 TEST_CASE("pause tab: the rows' own views: Players, Let in and Join on the same five rows, Back last") {
     Session idle;
     Session host;
