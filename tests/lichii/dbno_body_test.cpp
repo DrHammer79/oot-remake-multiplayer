@@ -2366,13 +2366,38 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): the game's own crawl is never 
 }
 
 namespace {
-// downed-fp-adult: our Link's state component ([[actor+0x270]+0x360]) and its flags word (the camera's +2000).
-constexpr std::uint64_t kState = kActor + 0xe000;
+// downed-fp-adult: the camera state component ([[camera+0x270]+0x360]) and its flags word (the camera's +2000).
+// crawl-44-8: it is the PlayerCamera actor's (the switcher's AI owner), found on the actor list by name; our Link has
+// none there (the owner's rc17f log: our Link's [+0x360] 0x0).
+constexpr std::uint64_t kCamera = 0x70000;    // the PlayerCamera
+constexpr std::uint64_t kCamera2 = 0x80000;   // the next scene's PlayerCamera
+constexpr std::uint64_t kOtherActor = 0x90000;  // another actor on the list, ahead of the camera
+constexpr std::uint64_t kManager = 0xa0000;
+constexpr std::uint64_t kState = kCamera + 0xe000;
 constexpr std::uint64_t kFlags = kState + addr::kStateFlags;
-void SetState(Guest& g, std::uint32_t flags, std::uint64_t actor = kActor, std::uint64_t state = kState) {
-    std::uint64_t parts = 0;
-    g.Read(actor + addr::kActorComponents, &parts, sizeof parts);
-    REQUIRE(parts != 0);
+void Name(Guest& g, std::uint64_t actor, const std::string& name) {
+    const std::uint64_t text = actor + 0x2000;
+    g.Write(actor + addr::kActorNameText, &text, sizeof text);
+    g.Write(text, name.c_str(), name.size() + 1);
+}
+// The actor list: another actor, then `camera` (the list as the game's: head -> node -> node -> head).
+void PlaceCamera(Guest& g, std::uint64_t camera = kCamera, const std::string& name = "PlayerCamera") {
+    const std::uint64_t manager = kManager, lists = kManager + 0x1000, head = lists + addr::kListHead;
+    const std::uint64_t first = kOtherActor + addr::kActorNode, second = camera + addr::kActorNode;
+    g.Write(kMain + CoopPuppet::addr::kActorManagerPtr, &manager, sizeof manager);
+    g.Write(manager + addr::kManagerLists, &lists, sizeof lists);
+    g.Write(head, &first, sizeof first);
+    g.Write(first, &second, sizeof second);
+    g.Write(first + addr::kNodeOwner, &kOtherActor, sizeof kOtherActor);
+    g.Write(second, &head, sizeof head);
+    g.Write(second + addr::kNodeOwner, &camera, sizeof camera);
+    Name(g, kOtherActor, "Player_Adult");
+    Name(g, camera, name);
+}
+void SetState(Guest& g, std::uint32_t flags, std::uint64_t camera = kCamera, std::uint64_t state = kState) {
+    PlaceCamera(g, camera);
+    const std::uint64_t parts = camera + 0x1000;
+    g.Write(camera + addr::kActorComponents, &parts, sizeof parts);
     g.Write(parts + addr::kComponentState, &state, sizeof state);
     g.Write(state + addr::kStateFlags, &flags, sizeof flags);
 }
@@ -2431,18 +2456,67 @@ TEST_CASE("dbno body (downed-fp-adult): a downed adult held lying gets the game'
 }
 
 TEST_CASE("dbno body (crawl-44-6): a Crawl camera bit that cannot be set is named in the log once a down") {
-    // rc17d: no 'Crawl camera on' line in a whole adult down. Here our Link has no state component: the bit is not
-    // set, nothing is written, and the log names that step once (not every frame).
+    // rc17d: no 'Crawl camera on' line in a whole adult down. The bit is not set, nothing is written, and the log
+    // names the failing step once (not every frame).
+    {
+        // No PlayerCamera on the actor list (only another actor).
+        Guest g;
+        Crawl c;
+        PlaceCamera(g, kCamera, "PlayerCameraX");  // a name that only starts like it is not it
+        MakeAs(g, "Wait", 1.0f);
+        AdultHeld(c, g);
+        SetAs(g, "DamageLStand", 0.0f);
+        std::uint64_t t = 1116;
+        for (int i = 0; i < 2 * addr::kCameraFindFrames + 2; ++i) {
+            RunFrame(c, g, t += 16);
+        }
+        CHECK(Lines(c, "the Crawl camera bit NOT set (no PlayerCamera on the actor list") == 1);
+        CHECK(Lines(c, "the game's Crawl camera on") == 0);
+        CHECK(c.Totals().crawl_camera == 0);
+        // It appears later (the scene's camera made after our Link): found at the next look-up, then on.
+        SetState(g, 0u);
+        for (int i = 0; i < addr::kCameraFindFrames + 2; ++i) {
+            RunFrame(c, g, t += 16);
+        }
+        CHECK(Flags(g) == addr::kCrawlCameraBit);
+        CHECK(Lines(c, "the game's Crawl camera on (PlayerCamera state flags were 0x00000000)") == 1);
+    }
+    {
+        // The PlayerCamera without its state component.
+        Guest g;
+        Crawl c;
+        PlaceCamera(g);
+        MakeAs(g, "Wait", 1.0f);
+        AdultHeld(c, g);
+        SetAs(g, "DamageLStand", 0.0f);
+        RunFrame(c, g, 1116);
+        RunFrame(c, g, 1132);
+        CHECK(Lines(c, "the Crawl camera bit NOT set (no component table") == 1);
+        CHECK(c.Totals().crawl_camera == 0);
+    }
+}
+
+TEST_CASE("dbno body (crawl-44-8): the Crawl camera bit goes on the PlayerCamera's state component, never on our Link") {
+    // rc17f: our Link's [[actor+0x270]+0x360] is 0: the switcher's owner is the PlayerCamera. Even a Link that had a
+    // word there would be left alone.
+    constexpr std::uint32_t kOther = 0x1001u;
     Guest g;
     Crawl c;
     MakeAs(g, "Wait", 1.0f);
+    std::uint64_t parts = 0;
+    g.Read(kActor + addr::kActorComponents, &parts, sizeof parts);
+    REQUIRE(parts != 0);
+    const std::uint64_t link_state = kActor + 0xe000;
+    g.Write(parts + addr::kComponentState, &link_state, sizeof link_state);
+    g.Write(link_state + addr::kStateFlags, &kOther, sizeof kOther);
+    SetState(g, kOther);
     AdultHeld(c, g);
-    SetAs(g, "DamageLStand", 0.0f);
-    RunFrame(c, g, 1116);
-    RunFrame(c, g, 1132);
-    CHECK(Lines(c, "the Crawl camera bit NOT set (no state component") == 1);
-    CHECK(Lines(c, "the game's Crawl camera on") == 0);
-    CHECK(c.Totals().crawl_camera == 0);
+    CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
+    CHECK(Flags(g, link_state + addr::kStateFlags) == kOther);
+    c.Want(Want(false, false, true, kActor));
+    RunFrame(c, g, 2000);
+    CHECK(Flags(g) == kOther);
+    CHECK(Flags(g, link_state + addr::kStateFlags) == kOther);
 }
 
 TEST_CASE("dbno body (downed-fp-adult): the Crawl camera bit is never written on a Link that is no longer ours, nor on a child or a rider") {
@@ -2456,11 +2530,11 @@ TEST_CASE("dbno body (downed-fp-adult): the Crawl camera bit is never written on
         AdultHeld(c, g);
         REQUIRE(Flags(g) == (kOther | addr::kCrawlCameraBit));
         MakeAs(g, "Wait", 1.0f, kActor2);
-        SetState(g, kOther, kActor2, kActor2 + 0xe000);
+        SetState(g, kOther, kCamera2, kCamera2 + 0xe000);  // (a scene's re-entry: a new camera too)
         c.Want(Want(false, false, true, kActor2));
         RunFrame(c, g, 1200);
         CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));            // not written after it went
-        CHECK(Flags(g, kActor2 + 0xe000 + addr::kStateFlags) == kOther);  // the new Link is up: not set
+        CHECK(Flags(g, kCamera2 + 0xe000 + addr::kStateFlags) == kOther);  // the new Link is up: not set
     }
     {
         // A downed child: the game's own crawl gives the camera; we never touch the bit.

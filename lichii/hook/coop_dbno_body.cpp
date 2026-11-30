@@ -832,22 +832,62 @@ std::optional<CoopPuppet::Call> Crawl::Play(CoopPuppet::Guest& guest, std::strin
     return c;
 }
 
-// downed-fp-adult: the game's 'Crawl' camera on `actor` (our adult Link held lying), or off (0). The bit is set
-// every frame it is wanted (cheap: one read; a write only when it is off), and cleared once when it stops being
-// wanted, only on the Link it was set on and only while that is still our Link (after a reload or a scene's
-// re-entry the old actor is gone: nothing is written to it).
-void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t actor) {
-    const auto flags_of = [&guest](std::uint64_t a) -> std::uint64_t {
+namespace {
+
+// crawl-44-8: `a` is the game's PlayerCamera actor (its name, actor+0x260 -> a C string, is "PlayerCamera").
+bool IsPlayerCamera(CoopPuppet::Guest& guest, std::uint64_t a) {
+    std::uint64_t text = 0;
+    std::array<char, addr::kCameraActor.size() + 1> name{};
+    return a != 0 && guest.Read(a + addr::kActorNameText, &text, sizeof text) && text != 0 &&
+           guest.Read(text, name.data(), name.size()) &&
+           std::string_view(name.data(), addr::kCameraActor.size()) == addr::kCameraActor &&
+           name[addr::kCameraActor.size()] == '\0';
+}
+
+// The PlayerCamera on the live actor list (0: none, or the list is not readable).
+std::uint64_t FindPlayerCamera(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    std::uint64_t manager = 0, lists = 0, node = 0;
+    if (!guest.Read(main_base + CoopPuppet::addr::kActorManagerPtr, &manager, sizeof manager) || manager == 0 ||
+        !guest.Read(manager + addr::kManagerLists, &lists, sizeof lists) || lists == 0) {
+        return 0;
+    }
+    const std::uint64_t head = lists + addr::kListHead;
+    if (!guest.Read(head, &node, sizeof node)) {
+        return 0;
+    }
+    for (std::size_t walked = 0; node != 0 && node != head && walked < addr::kMaxActorWalk; ++walked) {
+        std::uint64_t owner = 0;
+        if (guest.Read(node + addr::kNodeOwner, &owner, sizeof owner) && owner != 0 &&
+            owner + addr::kActorNode == node && IsPlayerCamera(guest, owner)) {
+            return owner;
+        }
+        if (!guest.Read(node, &node, sizeof node)) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
+// downed-fp-adult: the game's 'Crawl' camera while `actor` (our adult Link) is held lying, or off (0). The bit is
+// the PlayerCamera's (crawl-44-8: the switcher's AI owner is the camera, not our Link; addr::kComponentState). It is
+// set every frame it is wanted (cheap: one read; a write only when it is off), and cleared once when it stops being
+// wanted, only on the camera it was set on, only while that is still the PlayerCamera at the same flags address and
+// our Link is still ours (after a reload or a scene's re-entry the old actors are gone: nothing is written to them).
+void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t actor) {
+    const auto flags_of = [&guest](std::uint64_t cam) -> std::uint64_t {
         std::uint64_t parts = 0, state = 0;
-        if (a == 0 || !guest.Read(a + addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        if (cam == 0 || !guest.Read(cam + addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
             !guest.Read(parts + addr::kComponentState, &state, sizeof state) || state == 0) {
             return 0;
         }
         return state + addr::kStateFlags;
     };
     if (camera_actor_ != 0 && camera_actor_ != actor) {
-        // Off: clear it on the Link it was set on, if that is still our Link and its flags are where they were.
-        if (camera_actor_ == want_.actor && flags_of(camera_actor_) == camera_flags_) {
+        // Off: clear it where it was set, if our Link and the camera are still the ones it was set for.
+        if (camera_actor_ == want_.actor && IsPlayerCamera(guest, camera_cam_) &&
+            flags_of(camera_cam_) == camera_flags_) {
             std::uint32_t before = 0;
             guest.Fetch32(camera_flags_, 0, addr::kCrawlCameraBit, &before);
             Note("our downed adult Link: the game's Crawl camera off again (" + std::to_string(counts_.crawl_camera) +
@@ -855,35 +895,51 @@ void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t actor) {
         }
         camera_actor_ = 0;
         camera_flags_ = 0;
+        camera_cam_ = 0;
+        camera_find_wait_ = 0;
         camera_noted_ = false;
     }
     if (actor == 0) {
         return;
     }
-    const std::uint64_t flags = flags_of(actor);
+    // The PlayerCamera: the one found in this down while it still is one, else looked up on the actor list (a walk;
+    // while none is found, at most once every kCameraFindFrames frames).
+    if (camera_cam_ != 0 && !IsPlayerCamera(guest, camera_cam_)) {
+        camera_cam_ = 0;
+    }
+    if (camera_cam_ == 0 && camera_find_wait_ > 0) {
+        --camera_find_wait_;
+    } else if (camera_cam_ == 0) {
+        camera_cam_ = FindPlayerCamera(guest, main_base);
+        camera_find_wait_ = camera_cam_ == 0 ? addr::kCameraFindFrames : 0;
+    }
+    const std::uint64_t flags = flags_of(camera_cam_);
     std::uint32_t before = 0;
     if (flags == 0 || !guest.Fetch32(flags, addr::kCrawlCameraBit, 0, &before)) {
-        // rc17d: no 'Crawl camera on' line in a whole adult down, so one of these steps failed every frame; the
-        // owner's log names which (once a down), with the words read, for the camera's own chain
-        // (main+0x27bf960: [[actor+0x270]+0x360]+0x7d0).
-        if (!std::exchange(camera_miss_noted_, true)) {
-            std::uint64_t parts = 0, state = 0;
-            const bool parts_read = guest.Read(actor + addr::kActorComponents, &parts, sizeof parts);
-            const bool state_read = parts != 0 && guest.Read(parts + addr::kComponentState, &state, sizeof state);
-            char line[200];
-            std::snprintf(line, sizeof line,
-                          "our downed adult Link held lying: the Crawl camera bit NOT set (%s; actor 0x%llx, "
-                          "[+0x270] 0x%llx, [+0x360] 0x%llx)",
-                          !parts_read || parts == 0 ? "no component table"
-                          : !state_read || state == 0 ? "no state component"
-                                                      : "the flags word not readable",
-                          static_cast<unsigned long long>(actor), static_cast<unsigned long long>(parts),
-                          static_cast<unsigned long long>(state));
-            Note(line);
+        // The owner's log names the failing step (once a down), with the words read.
+        if (camera_cam_ != 0 || camera_find_wait_ == addr::kCameraFindFrames) {
+            if (!std::exchange(camera_miss_noted_, true)) {
+                std::uint64_t parts = 0, state = 0;
+                const bool parts_read =
+                    camera_cam_ != 0 && guest.Read(camera_cam_ + addr::kActorComponents, &parts, sizeof parts);
+                const bool state_read =
+                    parts != 0 && guest.Read(parts + addr::kComponentState, &state, sizeof state);
+                char line[240];
+                std::snprintf(line, sizeof line,
+                              "our downed adult Link held lying: the Crawl camera bit NOT set (%s; actor 0x%llx, "
+                              "camera 0x%llx, [+0x270] 0x%llx, [+0x360] 0x%llx)",
+                              camera_cam_ == 0                ? "no PlayerCamera on the actor list"
+                              : !parts_read || parts == 0     ? "no component table"
+                              : !state_read || state == 0     ? "no state component"
+                                                              : "the flags word not readable",
+                              static_cast<unsigned long long>(actor), static_cast<unsigned long long>(camera_cam_),
+                              static_cast<unsigned long long>(parts), static_cast<unsigned long long>(state));
+                Note(line);
+            }
         }
         return;
     }
-    const bool fresh = camera_actor_ != actor;
+    const bool fresh = camera_actor_ != actor || camera_flags_ != flags;
     camera_actor_ = actor;
     camera_flags_ = flags;
     ++counts_.crawl_camera;
@@ -897,7 +953,8 @@ void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t actor) {
     if (fresh) {
         char hex[24];
         std::snprintf(hex, sizeof hex, "0x%08x", static_cast<unsigned>(before));
-        Note(std::string("our downed adult Link held lying: the game's Crawl camera on (state flags were ") + hex + ")");
+        Note(std::string("our downed adult Link held lying: the game's Crawl camera on (PlayerCamera state flags were ") +
+             hex + ")");
     }
 }
 
@@ -909,7 +966,7 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
     }
     pose_tried_ = true;
     if (!want_.adult) {
-        CrawlCamera(guest, 0);  // (a child's crawl camera is the game's own, from its own crawl)
+        CrawlCamera(guest, main_base, 0);  // (a child's crawl camera is the game's own, from its own crawl)
         // Issue 337: a child's crawl is the game's own; slot 0 tells whether it runs.
         riding_ = false;
         const std::optional<AsSlot> slot =
@@ -986,14 +1043,14 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
     turn_actor_.store(0, std::memory_order_release);
     if (want_.actor == 0 || (!want_.lying && releases_left_ == 0)) {
         riding_ = false;
-        CrawlCamera(guest, 0);
+        CrawlCamera(guest, main_base, 0);
         return std::nullopt;
     }
     const std::optional<AsSlot> slot = ReadSlot0(guest, want_.actor);
     const bool was_riding = riding_;
     riding_ = want_.lying && slot && Riding(slot->name);
     if (riding_) {
-        CrawlCamera(guest, 0);
+        CrawlCamera(guest, main_base, 0);
         ++counts_.riding;
         if (!was_riding) {
             Note("our downed Link rides a horse ('" + slot->name + "'): no crawl asked while he is on it");
@@ -1005,7 +1062,7 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
     // Held in kLyingPose: the game's own slot-0 plays are skipped from now (SkipPlay), so the pose stays.
     SetHeld(&guest, pose ? want_.actor : 0);
     // downed-fp-adult: held lying, he gets the game's own low Crawl view (the downed child's), off when he is not.
-    CrawlCamera(guest, pose ? want_.actor : 0);
+    CrawlCamera(guest, main_base, pose ? want_.actor : 0);
     if (pose) {
         if (held) {
             return std::nullopt;
