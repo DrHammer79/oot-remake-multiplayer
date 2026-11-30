@@ -332,19 +332,26 @@ DECO_Y = ROW_TOP + ROW_STEP / 2.0
 # (the Items / Collection / Equipment pages' Pa_Info_00: the name, PaActorName_00's T_Name_00, over its underline
 # P_Element_00, then a caption PaActorCaption_00 the module hides). Its alignment panes stack the shown panes centred on
 # the part's origin: the Items page puts its Pa_Info_00 (stack 150 + 64 + 160 high) 100 over its info box's centre, the
-# stack's top then at the box's top (P_InfoDeco_00, 580 high). So the title centred on TITLE_X, TITLE_Y: top-left of
-# the page, its underline (the widest pane, TITLE_LINE) TITLE_MARGIN in from the screen's left edge, and its stack
-# (with the caption or without) in the band between the strip's tabs (bottom ~888) and our first rows' tops (the
-# list's heading row's 483, the buttons' 428). Stored hidden: the module shows it with its words (Coop_Minus_23).
+# stack's top then at the box's top (P_InfoDeco_00, 580 high). Row 373 (owner: "text and a line going over the banner
+# and the multiplayer title is not centered on the banner"): the title sits ON the buttons' column panel (P_CoopColumn_00,
+# the System page's own P_SystemBg_00, COLUMN_WIDTH wide, centred on the page's buttons: add_column), centred on the
+# buttons' column (the copy keeps ROW_SOURCE's x), and scaled TITLE_SCALE: its underline then takes the same share of the
+# panel as the game's own heading takes of the Items page's info box (TITLE_LINE in INFO_BOX), so neither the line nor
+# the words (the name's text box is narrower than the line: T_Name_00 2036 wide at its scale 0.6, the module cuts
+# longer words to the box) run past the panel's edges. Its stack (with the caption or without) centred in the band
+# between the strip's tabs (bottom ~888) and our first rows' tops (the list's heading row's 483, the buttons' 428).
+# Every place is in the page's own layout units, so it holds at every resolution and aspect the menu draws at.
+# Stored hidden: the module shows it with its words (Coop_Minus_23).
 TITLE = "Pa_CoopTitle_00"
 TITLE_LAYOUT = "PaActorInfo_00"
 TITLE_SIZE = (3184.0, 500.0)   # (PaItemMenu_00's Pa_Info_00)
 TITLE_LINE = 1380.0            # (P_Element_00, the underline: test_coop_menu reads the real one)
 TITLE_STACK = 150.0 + 64.0 + 160.0   # (N_Title_00, P_Element_00, Pa_Caption_00: the shown panes, the caption too)
-TITLE_MARGIN = 40.0
 SCREEN_LEFT = -1920.0          # (the layout's left edge: 3840 wide, x right from the centre)
 TITLE_TOP = 870.0              # (kept clear under the strip's tabs)
-TITLE_X = SCREEN_LEFT + TITLE_MARGIN + TITLE_LINE / 2.0
+COLUMN_WIDTH = 1080.0          # (P_SystemBg_00, the buttons' column panel: test_coop_menu reads the real one)
+INFO_BOX = 1600.0              # (PaItemMenu_00's P_InfoDeco_00, the box the game draws its 1380 heading line in)
+TITLE_SCALE = COLUMN_WIDTH / INFO_BOX   # (0.675: the underline 931.5 of the panel's 1080, as 1380 of 1600)
 TITLE_Y = (TITLE_TOP + ROW_TOP + ROW_SIZE[1] / 2.0) / 2.0   # (centred in the band: 676.5)
 
 
@@ -366,19 +373,22 @@ def add_deco(d):
 
 
 def add_title(d):
-    """PaSystemMenu_00.buil with TITLE: a part of TITLE_LAYOUT (the game's item-name heading) top-left of the page,
-    centred on TITLE_X, TITLE_Y, stored hidden. Needs the list (add_rows): its band is over the list's first row."""
+    """PaSystemMenu_00.buil with TITLE: a part of TITLE_LAYOUT (the game's item-name heading) over the buttons' column,
+    centred on its x (ROW_SOURCE's) and TITLE_Y, scaled TITLE_SCALE, stored hidden. Needs the list (add_rows): its band is over the list's first row."""
     panes, _ = ui_pack.read_layout(d)
     names = [p.name for p in panes]
     if ROW % 0 not in names:
         raise PauseMenuError("the layout has no list (%s) for the title to go over" % (ROW % 0))
     if TITLE in names:
         raise PauseMenuError("the layout has %s already" % TITLE)
-    if TITLE_STACK > TITLE_TOP - (ROW_TOP + ROW_SIZE[1] / 2.0):
+    if TITLE_STACK * TITLE_SCALE > TITLE_TOP - (ROW_TOP + ROW_SIZE[1] / 2.0):
         raise PauseMenuError("the title does not fit between the strip's tabs and the first rows")
-    sx, sy = _xy(d, ROW_SOURCE)
-    return ui_pack.clone_parts(d, [ui_pack.Copy(ROW_SOURCE, TITLE, (TITLE_X - sx, TITLE_Y - sy), hidden=True,
-                                                part_layout=TITLE_LAYOUT, size=TITLE_SIZE)], new_id=_new_id)
+    if TITLE_LINE * TITLE_SCALE > COLUMN_WIDTH:
+        raise PauseMenuError("the title's underline is wider than the buttons' column panel")
+    _, sy = _xy(d, ROW_SOURCE)
+    return ui_pack.clone_parts(d, [ui_pack.Copy(ROW_SOURCE, TITLE, (0.0, TITLE_Y - sy), hidden=True,
+                                                part_layout=TITLE_LAYOUT, size=TITLE_SIZE,
+                                                scale=(TITLE_SCALE, TITLE_SCALE))], new_id=_new_id)
 
 
 # Row 339b (2b): a heart beside each player's row of the Players view: the game's own file-select heart, PaDataFileHeart_00
