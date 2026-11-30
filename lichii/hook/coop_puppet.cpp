@@ -1089,6 +1089,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         break;
     case Pending::equip:
         slot.worn[slot.equip_index] = slot.equip_name;
+        slot.worn_ms[slot.equip_index] = now_ms;   // (no refusal reading in this frame: RefusedCopy, TwinCheck)
         if (const int s = kGearSlots[slot.equip_index]; s >= 0) {
             // A new piece is worn put away, whatever the old one was.
             slot.in_hand = static_cast<std::uint8_t>(slot.in_hand & ~(1u << s));
@@ -1607,6 +1608,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.refused_for = {};
     slot.twin_since_ms = {};
     slot.replaced_rewear = {};
+    slot.worn_ms = {};
     slot.remake = false;
     slot.off_since_ms = {};
     slot.unequip_refused = {};
@@ -2060,7 +2062,7 @@ void Director::TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms) {
             }
             made = name.data();
         }
-        if (made == slot.worn[i]) {
+        if (made == slot.worn[i] || now_ms <= slot.worn_ms[i]) {   // (made, or worn this frame: the old piece still)
             slot.twin_since_ms[i] = 0;
             continue;
         }
@@ -2095,7 +2097,8 @@ void Director::RefusedCopy(Slot& slot, Guest& guest, std::size_t i, std::uint64_
         return;
     }
     const std::string made(name.data());
-    if (TwinOf(slot.worn[i]) || !CopyRefused(slot.worn[i], made)) {   // (a twin: row 320's TwinCheck judges it)
+    if (TwinOf(slot.worn[i]) || !CopyRefused(slot.worn[i], made) ||   // (a twin: row 320's TwinCheck judges it)
+        now_ms <= slot.worn_ms[i]) {                                    // (worn this frame: the old piece still)
         slot.refused_since_ms[i] = 0;
         return;
     }
