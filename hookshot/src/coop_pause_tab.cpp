@@ -2223,11 +2223,12 @@ ListLine BottomHeading(const ListLine& head, bool field) {
         return words;
     };
     if (!head.state) {
-        // (a list's pages: its name and its page as a row, "Chat" | "Page 3/3", between the ZL / ZR keys; a plain
-        // heading or a count alone is the banner: not shown, row 370)
+        // (a list's pages: its name and its page as a row, "Chat" | "Page 3/3" between the ZL / ZR keys, co-op's
+        // menu's "Motion" | "< 2 of 5 >", the Mods tab's "Mods" | "< 1 of 2 >"; a plain heading is the banner: not
+        // shown, row 370)
         std::string page = head.name_tail;
         page.erase(0, page.find_first_not_of(' '));
-        if (!head.paged || page.empty()) return ListLine{};
+        if ((!head.paged && !head.counted) || page.empty()) return ListLine{};
         ListLine out = head;
         out.act = RowAction::kNone;
         out.name = cut_tail(head.name), out.name_tail.clear();
@@ -2551,15 +2552,21 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
     }
     out.top = top;
     std::string head = tab >= 0 && tab < kMenuTabs ? kMenuTabNames[static_cast<std::size_t>(tab)] : "";
+    const std::string word = head;
+    bool count = false;   // (row 370: the count, the value of the foot's row, BottomHeading)
     if (n > cells) {
         const int pages = (n + cells - 1) / cells;
         const int page = top + cells >= n ? pages : std::min(pages, (top + cells / 2) / cells + 1);
         head += "  < " + std::to_string(page) + " of " + std::to_string(pages) + " >";
+        count = true;
     }
     // (the header in the player's language after it is built: the module's split shape reads
     // "name  < 1 of 3 >" whole, the name is the table's word, before the cut)
     out.lines[0] = ListLine{FitTo(CoopI18n::Tr(head), kListLineChars), ""};
     out.lines[0].counted = n > cells;   // (row 365: its count stays, at the list's foot: BottomHeading)
+    // (row 370: the count as the line translated it, "  < 2 of 5 >" / zh "  < 2/5 >": what follows the page's own word,
+    // as the Longshot Settings heading's tail; the foot's row shows it as its value, BottomHeading)
+    if (count) out.lines[0].name_tail = WordTail(out.lines[0].name, CoopI18n::Tr(word));
     for (int c = 0; c < cells; ++c) {
         const int i = top + c;
         if (i >= n) break;

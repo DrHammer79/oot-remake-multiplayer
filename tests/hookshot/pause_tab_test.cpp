@@ -3984,9 +3984,17 @@ TEST_CASE("pause tab: no heading above the list, only a row (name and value box)
     ListLine one_page{"Chat", ""};   // (one page: nothing)
     CHECK(BottomHeading(one_page, false).name.empty());
     CHECK(BottomHeading(ListLine{"Mods", ""}, false).name.empty());
-    ListLine counted{"Motion  < 2 of 5 >", ""};
+    ListLine counted{"Motion  < 2 of 5 >", ""};   // (no count in name_tail: nothing to show as a value)
     counted.counted = true;
     CHECK(BottomHeading(counted, false).name.empty());
+    counted.name_tail = "  < 2 of 5 >";   // (as MenuLines makes it: "Motion" | "< 2 of 5 >", B #197)
+    CHECK(BottomHeading(counted, false).name == "Motion");
+    CHECK(BottomHeading(counted, false).value == "< 2 of 5 >");
+    CHECK_FALSE(BottomHeading(counted, false).paged);
+    ListLine mods{"Mods", ""};   // (the Mods tab's heading replaced by "Mods": its count kept as the value)
+    mods.counted = true, mods.name_tail = "  < 1 of 2 >";
+    CHECK(BottomHeading(mods, false).name == "Mods");
+    CHECK(BottomHeading(mods, false).value == "< 1 of 2 >");
     ListLine paged{"In a session  Page 1/2", ""};   // (a page line that is no state: gone too)
     paged.paged = true;
     CHECK(BottomHeading(paged, false).name.empty());
@@ -4086,6 +4094,12 @@ TEST_CASE("pause tab: co-op's menu's list says its count when it scrolls (row 36
     CHECK_FALSE(MenuLines(m, 0, 0, false).lines[0].counted);
     for (int i = 3; i < 20; ++i) m.rows.push_back(Row{"Part " + std::to_string(i), "Default", RowKind::kChoice});
     CHECK(MenuLines(m, 0, 0, false).lines[0].counted);
+    // (row 370, B #197: shown at the foot as a row, the menu page's name and its count in the value box)
+    const ListLine foot = BottomHeading(MenuLines(m, 0, 0, false).lines[0], false);
+    CHECK_FALSE(foot.name.empty());
+    CHECK(foot.name.find('<') == std::string::npos);
+    CHECK(foot.value.starts_with("< 1 of "));
+    CHECK(foot.value.ends_with(" >"));
 }
 
 TEST_CASE("pause tab: the list's lines move up one place and the heading's pane to the foot (row 365)") {
