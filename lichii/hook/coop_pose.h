@@ -162,6 +162,13 @@ Quat Nlerp(const Quat& a, const Quat& b, float t);
 // puppet applies only a pose of its own model.
 std::uint32_t SkeletonId(std::uint32_t bone_count, std::string_view model_name);
 std::uint32_t BoneCountOf(std::uint32_t skeleton);
+// Row 316 (navi-316-gap): our own Navi (the actor Npc_Navi) goes as one more piece pose, every bone, with the id
+// NaviSkeletonId(her bone count), so each other game writes her pose on our fairy (WriteNavi): their copy of our
+// Navi plays our Navi's own animation (wait, talk, attention, lock-on, worry, ocarina), not their own Navi's. The id
+// hashes the actor name, not the model read: the fairy's model (Dm_Npc_Navi, a look copy) has another name and the
+// same skeleton. A build without it never writes such a pose (no held piece has that id). LICHII_COOP_NAVI_POSE=0: off.
+inline constexpr std::string_view kNaviActor = "Npc_Navi";
+std::uint32_t NaviSkeletonId(std::uint32_t bone_count);
 // The name of the actor's model ("Player_Child", "Player_Adult") when it has
 // a skeleton and an FMDL model resource; nothing when not (yet).
 std::optional<std::string> ModelNameOf(CoopPuppet::Guest& guest, std::uint64_t actor);
@@ -341,6 +348,11 @@ std::uint64_t FindPlayer(CoopPuppet::Guest& guest, std::uint64_t main_base);
 // counts, or why nothing was copied.
 bool CopySkeleton(CoopPuppet::Guest& guest, std::uint64_t from, std::uint64_t to,
                   std::string* note);
+
+// Calc thread (the fairies' wing beat): write player `number`'s own Navi pose (row 316, kNaviActor) on `fairy`
+// when a fresh one of her bone count has come (kFreshMs); false when none (an older build, no Navi out there,
+// another bone count): the caller copies the local Navi's beat as before.
+bool WriteNavi(CoopPuppet::Guest& guest, std::uint8_t number, std::uint64_t fairy, std::uint64_t now_ms);
 
 // Calc thread, once a frame: read the local player's skeleton and write the
 // shown pose onto each live puppet. puppets: (player number, actor); the

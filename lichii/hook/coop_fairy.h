@@ -31,6 +31,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -242,23 +243,27 @@ std::uint64_t WalkActors(CoopPuppet::Guest& guest, std::uint64_t main_base,
 bool ActorPresent(CoopPuppet::Guest& guest, std::uint64_t actor);
 bool ActorNamed(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view name);
 
-// The wing beat: the fairy actor (Dm_Npc_Navi) plays no animation of its own,
-// so each frame the local player's own Navi's skeleton pose is copied onto
-// every fairy (CoopPose::CopySkeleton). The fairies so flap and turn as the
-// local Navi does. The calc thread only.
+// The wing beat: the fairy actor (Dm_Npc_Navi) plays no animation of its own.
+// Row 316 (navi-316-gap): each frame a fairy takes her player's own Navi pose,
+// sent by their game (CoopPose::WriteNavi: her wait, talk, attention, lock-on
+// as their Navi plays it). Until one comes (an older build, a stream that
+// stopped) the local player's own Navi's skeleton pose is copied onto her
+// (CoopPose::CopySkeleton), as before. The calc thread only.
 class Wings {
 public:
     using Log = std::function<void(const std::string&)>;
     explicit Wings(std::string source = "Npc_Navi", Log log = {})
         : source_(std::move(source)), log_(std::move(log)) {}
 
-    // Once a frame with the live fairy actors. Looks for the local Navi at
-    // most every kSearchMs while she is not found.
+    // Once a frame with the live fairy actors: (her player's number, actor).
+    // Looks for the local Navi at most every kSearchMs while she is not found
+    // and a fairy needs the fallback.
     void Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
-               const std::vector<std::uint64_t>& fairies, std::uint64_t now_ms);
+               const std::vector<std::pair<std::uint8_t, std::uint64_t>>& fairies, std::uint64_t now_ms);
 
     std::uint64_t navi() const { return navi_; }
-    unsigned copies() const { return copies_; }  // fairy frames copied, all told
+    unsigned copies() const { return copies_; }  // fairy frames copied from the local Navi, all told
+    unsigned theirs() const { return theirs_; }  // fairy frames in their own player's Navi pose, all told
 
     static constexpr std::uint64_t kSearchMs = 500;
 
@@ -274,6 +279,7 @@ private:
     std::uint64_t search_ms_ = 0;
     bool searched_ = false;
     unsigned copies_ = 0;
+    unsigned theirs_ = 0;
     std::map<std::uint64_t, std::string> notes_;  // per fairy actor: the last note logged
 };
 

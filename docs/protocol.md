@@ -372,6 +372,8 @@ Row 316 (0.13.0, no version change): each player's fairy is where that player's 
 
 The others (`lichii/hook/coop_fairy.cpp`, `Follower`) put their copy of that player's fairy at the puppet's place plus the offset turned by the puppet's turn, turned by the puppet's turn times hers, with no bob, circle or adult scale of their own; with bit 0 off she is parked. A `/here` call still flies her up over the caller's head. A player with no sample for 0.6 s (an older build or server, a lost run of samples) gets the fairy by the puppet's shoulder as before; the log says `P<n>'s Navi placed from their game` at the first sample and `no fresh NAVI_SAMPLE from P<n>` when they stop (nothing for a player who never sent one). `LICHII_COOP_NAVI_SHARE=0` sends none.
 
+Her pose (navi-316-gap, no new type, no version change): each game also sends its `Npc_Navi`'s skeleton as one more held-piece pose of `PLAYER_POSE`, every bone, skeleton id = bone count (22) | FNV-1a of `Npc_Navi` << 9 (`CoopPose::NaviSkeletonId`). The others write it on that player's fairy ([puppet.md](puppet.md), Fairy, "Wings"). A build without it keeps the track and never writes it (no held piece has that id).
+
 ### Hearts (`PLAYER_LIFE`)
 
 Protocol 10, type 251 (251 to 255 are the co-op HUD's). Each player's hearts, for the HUD's player blocks ([lichii.md](lichii.md#the-game-look)) and PvP. On channel 0, reliable; the server relays it to the others like `PLAYER_STATUS` and keeps nothing.

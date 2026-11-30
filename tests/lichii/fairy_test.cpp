@@ -318,7 +318,7 @@ TEST_CASE("fairy: Wings copies the local Navi's pose onto every fairy each frame
     for (int frame = 0; frame < 3; ++frame) {
         const float angle = 0.1f * static_cast<float>(frame + 1);
         g.Put(from + 2 * pa::kLocalStride + 0x24, angle);
-        wings.Frame(g, kMain, {f1, f2}, 1000 + 16 * frame);
+        wings.Frame(g, kMain, {{1, f1}, {2, f2}}, 1000 + 16 * frame);
         CHECK(g.Get<float>(to1 + 2 * pa::kLocalStride + 0x24) == angle);
         CHECK(g.Get<float>(to2 + 2 * pa::kLocalStride + 0x24) == angle);
     }
@@ -329,15 +329,119 @@ TEST_CASE("fairy: Wings copies the local Navi's pose onto every fairy each frame
 
     // Navi gone (a scene change): no copy, a line, and a search again later.
     g.Put(navi + fa::kActorState, std::uint32_t{0});
-    wings.Frame(g, kMain, {f1, f2}, 2000);
+    wings.Frame(g, kMain, {{1, f1}, {2, f2}}, 2000);
     CHECK(wings.navi() == 0);
     CHECK(wings.copies() == 6);
     g.Put(navi + fa::kActorState, fa::kStatePresent);
-    wings.Frame(g, kMain, {f1, f2}, 2100);  // searched at 2000: too soon
+    wings.Frame(g, kMain, {{1, f1}, {2, f2}}, 2100);  // searched at 2000: too soon
     CHECK(wings.navi() == 0);
-    wings.Frame(g, kMain, {f1, f2}, 2600);
+    wings.Frame(g, kMain, {{1, f1}, {2, f2}}, 2600);
     CHECK(wings.navi() == navi);
     CHECK(wings.copies() == 8);
+}
+
+namespace {
+
+// The scene module's chain down to the local player (as pose_test's MakePlayerChain), away from MakeList's pages.
+void MakePlayerChain(WingGuest& g, std::uint64_t actor) {
+    const std::uint64_t scene = 0x510000000, table = scene + 0x1000, array = scene + 0x2000,
+                        manager = scene + 0x3000, link = scene + 0x4000, holder = scene + 0x5000;
+    g.Map(kMain + 0x4e97000, 0x1000);
+    for (std::uint64_t at : {scene, table, array, manager, link, holder}) g.Map(at, 0x400);
+    g.Put(kMain + 0x4e97648, scene);
+    g.Put(scene + 0x1f0, table);
+    g.Put(table + 0x50, std::uint32_t{0x10});
+    g.Put(table + 0x58, array);
+    g.Put(array + 0x78, manager);
+    g.Put(manager + 0x30, std::uint64_t{1});
+    g.Put(manager + 0x40, link);
+    g.Put(link + 0x10, std::uint32_t{5});
+    g.Put(link + 0x8, holder);
+    g.Put(holder + 0x48, std::uint32_t{5});
+    g.Put(holder + 0x40, actor);
+}
+
+const coop::protocol::PlayerPose* NaviPoseIn(const std::vector<coop::protocol::PlayerPose>& out) {
+    for (const auto& m : out) {
+        if (m.skeleton == CoopPose::NaviSkeletonId(kBones)) return &m;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("fairy: our own Navi goes to the others as a pose of her own id, every bone, while out (row 316)") {
+    WingGuest g;
+    const std::uint64_t link = 0x600000000, navi = 0x700000000;
+    MakeActor(g, link, "Player_Child");
+    const std::uint64_t from = MakeActor(g, navi, "Npc_Navi");
+    MakeList(g, {link, navi});
+    MakePlayerChain(g, link);
+    CoopPose::SetLog({}, false);
+    CHECK(CoopPose::NaviSkeletonId(kBones) != CoopPose::SkeletonId(kBones, "Dm_Npc_Navi"));
+    CHECK(CoopPose::BoneCountOf(CoopPose::NaviSkeletonId(22)) == 22);  // her 22 bones (game log: wings copied 22)
+
+    const std::uint64_t t = 70'000'000;
+    g.Put(from + 2 * pa::kLocalStride + 0x50, CoopPose::Vec3{0.0f, 0.25f, 0.0f});
+    CoopPose::OnCalcFrame(g, kMain, {}, t);
+    const auto out = CoopPose::TakeOutgoing(5, t);
+    const auto* m = NaviPoseIn(out);
+    REQUIRE(m != nullptr);
+    CHECK(m->bones.size() == kBones);
+    REQUIRE(m->bones[2].translation);
+    CHECK(CoopPose::UnpackUnit(*m->bones[2].translation)[1] == doctest::Approx(0.25f).epsilon(0.001));
+
+    // Not out (put away, state 2): not sent.
+    g.Put(navi + fa::kActorState, std::uint32_t{2});
+    CoopPose::OnCalcFrame(g, kMain, {}, t + 1000);
+    CHECK(NaviPoseIn(CoopPose::TakeOutgoing(5, t + 1000)) == nullptr);
+    // Another actor at her address (a load): found again by name, not taken as her.
+    g.Put(navi + fa::kActorState, fa::kStatePresent);
+    REQUIRE(g.Write(navi + 0x8000, "Npc_Fake", 9));
+    CoopPose::OnCalcFrame(g, kMain, {}, t + 2000);
+    CHECK(NaviPoseIn(CoopPose::TakeOutgoing(5, t + 2000)) == nullptr);
+}
+
+TEST_CASE("fairy: each fairy shows her own player's Navi pose, the local Navi's beat until one comes (row 316)") {
+    WingGuest g;
+    const std::uint64_t navi = 0x700000000, f1 = 0x900000000, f2 = 0xa00000000;
+    const std::uint64_t from = MakeActor(g, navi, "Npc_Navi");
+    const std::uint64_t to1 = MakeActor(g, f1, "Dm_Npc_Navi");
+    const std::uint64_t to2 = MakeActor(g, f2, "Dm_Npc_Navi_Look3");
+    MakeList(g, {f1, f2, navi});
+    CoopPose::SetLog({}, false);
+    std::vector<std::string> lines;
+    CoopFairy::Wings wings("Npc_Navi", [&](const std::string& l) { lines.push_back(l); });
+    const std::uint64_t t = 80'000'000;
+
+    // P5's game sent its Navi's pose (bone 2 raised); P6's did not (an older build).
+    coop::protocol::PlayerPose m;
+    m.player_number = 5;
+    m.skeleton = CoopPose::NaviSkeletonId(kBones);
+    coop::protocol::PoseBone b;
+    b.bone = 2;
+    b.translation = CoopPose::PackUnit({0.0f, 0.5f, 0.0f});
+    m.bones = {b};
+    CoopPose::Receive(m, t);
+    g.Put(from + 2 * pa::kLocalStride + 0x54, 0.125f);  // our own Navi's beat
+    wings.Frame(g, kMain, {{5, f1}, {6, f2}}, t + 16);
+    CHECK(g.Get<float>(to1 + 2 * pa::kLocalStride + 0x54) == doctest::Approx(0.5f).epsilon(0.001));
+    CHECK(g.Get<float>(to2 + 2 * pa::kLocalStride + 0x54) == 0.125f);
+    CHECK(wings.theirs() == 1);
+    CHECK(wings.copies() == 1);
+    CHECK(std::count_if(lines.begin(), lines.end(), [](const std::string& l) {
+              return l.find("in P5's own Navi pose") != std::string::npos;
+          }) == 1);
+
+    // Her pose is not taken by another player's fairy.
+    wings.Frame(g, kMain, {{6, f1}}, t + 32);
+    CHECK(g.Get<float>(to1 + 2 * pa::kLocalStride + 0x54) == 0.125f);
+
+    // P5's stream stops (their Navi put away, a load): after kFreshMs the local beat again, never held for ever.
+    wings.Frame(g, kMain, {{5, f1}}, t + 48);
+    CHECK(g.Get<float>(to1 + 2 * pa::kLocalStride + 0x54) == doctest::Approx(0.5f).epsilon(0.001));
+    wings.Frame(g, kMain, {{5, f1}}, t + CoopPose::kFreshMs + 16);
+    CHECK(g.Get<float>(to1 + 2 * pa::kLocalStride + 0x54) == 0.125f);
 }
 
 TEST_CASE("fairy: hidden, held or shown with her puppet") {
