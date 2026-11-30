@@ -1749,6 +1749,21 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0055): the crawl's axis turns toward 
     t = Crawl::TurnedAxis(ahead, 180 * kDeg, 1.0f, frame);
     REQUIRE(t);
     CHECK(std::abs(AxisYaw(*t)) < 1e-5f);
+    // Sideways is never a tie (a real stick is noise around 90 degrees): exactly square, a hair either side, and up
+    // to kCrawlBackRad, it turns toward the stick (review-a105-1, build 46325195086).
+    for (const double deg : {90.0, 90.0 - 1e-4, 90.0 + 1e-4, 100.0, 115.0}) {
+        const float rad = static_cast<float>(deg * 3.14159265358979323846 / 180.0);
+        t = Crawl::TurnedAxis(ahead, rad, 1.0f, frame);
+        REQUIRE(t);
+        CHECK(AxisYaw(*t) == doctest::Approx(step).epsilon(1e-4));
+        t = Crawl::TurnedAxis(ahead, -rad, 1.0f, frame);
+        REQUIRE(t);
+        CHECK(AxisYaw(*t) == doctest::Approx(-step).epsilon(1e-4));
+    }
+    // Past kCrawlBackRad (125 degrees): the back crawl, turning the line's near end (-55 degrees) left.
+    t = Crawl::TurnedAxis(ahead, 125 * kDeg, 1.0f, frame);
+    REQUIRE(t);
+    CHECK(AxisYaw(*t) == doctest::Approx(-step).epsilon(1e-4));
     // Back and right (135 degrees): the line's near end is -45 degrees, so he turns left while crawling back.
     t = Crawl::TurnedAxis(ahead, 135 * kDeg, 1.0f, frame);
     REQUIRE(t);
