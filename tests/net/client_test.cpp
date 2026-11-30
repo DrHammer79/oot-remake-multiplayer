@@ -1015,6 +1015,7 @@ TEST_CASE("client: every refusal reason the protocol has is named") {
   CHECK(refuse_reason_text(proto::RefuseReason::banned).starts_with("the host banned you"));
   CHECK(refuse_reason_text(proto::RefuseReason::not_let_in).starts_with("the host did not let you in"));
   CHECK(refuse_reason_text(proto::RefuseReason::wrong_coop_version).starts_with("another co-op version"));
+  CHECK(refuse_reason_text(proto::RefuseReason::host_ended) == "the host ended the session");
   CHECK(refuse_reason_text(static_cast<proto::RefuseReason>(11)) == "unknown reason");
 }
 
@@ -2882,4 +2883,25 @@ TEST_CASE("client race mode: the host's setting stops world messages both ways, 
   REQUIRE(pump(client, server, [&] { return server.find<proto::Chat>(from).has_value(); }));
   CHECK_FALSE(server.find<proto::FlagSet>(from).has_value());
   CHECK(client.race_dropped() == 2);
+}
+
+// defaults-0130: the server's kDisconnectHostEnded (HostService::stop, the host's own Leave) ends the client for good,
+// as a refusal of its own: "the host ended the session", no retry. A plain drop still comes back (test above).
+TEST_CASE("client: the host ended the session (kDisconnectHostEnded): it stops, says so, and does not join again") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+  server.drop(coop::net::kDisconnectHostEnded);
+  REQUIRE(wait_event(client, server, events, EventKind::refused));
+  const Event& ended = events.all[*events.find(EventKind::refused)];
+  CHECK(ended.refuse_reason == proto::RefuseReason::host_ended);
+  CHECK(refuse_text(ended) == "the host ended the session");
+  CHECK(client.state() == State::refused);
+  CHECK(client.players().empty());
+  pump(client, server, [] { return false; }, 400);   // (well past the first retry delay)
+  CHECK(server.connects == 1);
+  CHECK(events.count(EventKind::disconnected) == 0);
 }

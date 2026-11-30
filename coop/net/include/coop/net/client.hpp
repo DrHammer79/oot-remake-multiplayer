@@ -494,6 +494,9 @@ class Client {
   // Stops for good: the server did not encrypt (every session must; REFUSED
   // not_encrypted, shown like a server's refusal).
   void refuse_unencrypted();
+  // Stops for good with `reason` as a refusal the game itself makes (not_encrypted; host_ended: the server's
+  // kDisconnectHostEnded). No retry follows.
+  void refuse_for_good(protocol::RefuseReason reason);
   void push(Event event);
   // Checks a room message against players_ and updates it; sets `out` to
   // the event that follows its `message` event, if any. False to refuse.
