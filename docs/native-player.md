@@ -311,6 +311,13 @@ the crawl when downed, emotes, idle animations (row 324), carrying and lifting, 
 were already the puppet (`NativeShows`). A pose copied onto the real Player's own AS was not taken: the game's Player
 code picks its animation every frame from its own state, so a played command would be replaced on the next frame
 (not proven either way without a game run), and a button given to it would act in the viewer's world.
+- Row 376 (owner, rc17: "when they move their animation doesn't show so it looks like they're walking really
+  fast"): the Player's own AS (romfs `AS/Player_Child.root.asb`, `Player_Adult.root.asb`) has no "Walk" or "Run"
+  command; walking, running and the dash are "Move" (with MoveStart, MoveEd, Turn, Brake), so a moving player is
+  always shown by their look donor. The donor (slot number `kDonorBase` + n) takes player n's full-body pose copy
+  while drawn (`PoseNumberOf`, `Director::PoseFrame`), as their plain puppet does: the pose tracks are kept per
+  player number, and looked up by the donor's own number it found none and played the bare "Move" command, a blend
+  on the Player's own speed variables that a puppet with no input leaves at 0 (it slid with no walk cycle).
 - To the puppet at once (the action is never missed); back to the real Player once they have moved for
   `kNativeBackMs` (0.5 s) without another action.
 - Show/hide only, never a delete or a create (review-c123-27 on df80c980e: deleting the real Player on each action
