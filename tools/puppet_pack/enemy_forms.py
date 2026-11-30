@@ -69,9 +69,14 @@ COMMON_MOVES = (("Wait", 40),)
 # only, not by asked_verbs. The Stalchild's Run is asked by none of its AI (dump romfs, 2026-11-29); no game run has
 # shown it either way.
 P1_KEPT = {"CoopForm_Stalchild": ("Run",)}
-# The fight's brain verb (murmur3 "LandBattle", the same for every kind: coop_enemy_forms_game.h kDrivenBrainVerb)
-# and the AI node type that asks a move (its node is the one the hook asks the pad's moves with).
+# The fight's brain verb, LandBattle (the same for every kind), and the AI node type that asks a move (its node is the
+# one the hook asks the pad's moves with). Two numbers for the one verb (rc17f/rc17j crash, forms-crash-342-3):
+# - FIGHT_BRAIN_VERB: as the romfs bgyml files keep it (SchedulerParam BrainVerbs): murmur3 of the name;
+# - FIGHT_BRAIN_VERB_ENUM: as the game runs it (the BSA's s32 brain verb, the brain root selectors' cases): the game's
+#   BrainVerb enum number, its names in decompressed main at file offset 0x3eefbd0 ("None", "Wait", ..., LandBattle the
+#   13th). The hook sets this one (coop_enemy_forms.h kFightBrainVerb); the murmur3 one crashed every form.
 FIGHT_BRAIN_VERB = 860217336
+FIGHT_BRAIN_VERB_ENUM = 12
 ASK_NODE = "ExecuteBSAInvokeActionVerbWithArgs"
 # The game's shared AI pack (Pack/AI.Global.Product.<n>.pack.zs): the Stalfos', Wolfos' and every Simple fight AI
 # are there, not in the enemy's own pack.
@@ -266,6 +271,7 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
                 pass
     if asks == 0:
         raise FormError(f"{source}'s fight AI names no node to ask moves with")
+    check_brain_root(_ai_file(members, ai_global, bsa.get("BrainAinPath")), source)
     root = _ai_file(members, ai_global, bsa.get("ActionSlotMainAin"))
     if not root:
         raise FormError(f"{source}'s action root is in neither its pack nor AI.Global")
@@ -282,6 +288,24 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
     if unasked:
         raise FormError(f"no AI of {source} asks {', '.join(unasked)}")
     return asks
+
+
+def check_brain_root(data, source):
+    """Raise FormError unless the enemy's brain root (`data`, its BSAParam BrainAinPath file) handles the fight verb the
+    hook holds the form in: every SelectorBSABrainVerbUpdater of it has a FIGHT_BRAIN_VERB_ENUM case. Any other verb
+    takes the selector's __CHILD_ENUM_OTHER child, an Alert node a release game never builds: the game crashed on the
+    null node (rc17f/rc17j, every form). Taken from the player's own romfs, so no kind is made whose brain cannot hold it."""
+    if not data:
+        raise FormError(f"{source}'s brain root is in neither its pack nor AI.Global")
+    try:
+        selectors = ainb.brain_verb_cases(data)
+    except ainb.AinbError as e:
+        raise FormError(f"{source}'s brain root: {e}") from None
+    if not selectors:
+        raise FormError(f"{source}'s brain root has no brain verb selector")
+    lacking = [i for i, cases in selectors if FIGHT_BRAIN_VERB_ENUM not in cases]
+    if lacking:
+        raise FormError(f"{source}'s brain root does not handle LandBattle (selector node {lacking[0]})")
 
 
 def read_ai_global(pack_dir, read_pack):

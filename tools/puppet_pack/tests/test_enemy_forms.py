@@ -118,6 +118,54 @@ def fake_ainb(commands=(), nodes=(), verbs=()):
     return bytes(head + body + strings)
 
 
+def fake_brain_root(selectors=((12, 44, 62),), other=True):
+    """A minimal brain root as ainb.brain_verb_cases reads one (the game's layout, Enemy_Wolfos.brain.root of the dump):
+    one SelectorBSABrainVerbUpdater per entry of `selectors` with a standard link `__CHILD_ENUM[k]` per brain verb
+    (the game's BrainVerb enum number as the link's value) to one dummy child each, and its __CHILD_ENUM_OTHER link to
+    an Alert node (type 10) when `other`. Bodies after the nodes, the string pool last."""
+    import struct
+    names = ["Root", "SelectorBSABrainVerbUpdater", "ExecuteGenericDummyAction", "", "__CHILD_ENUM[0]",
+             "__CHILD_ENUM_OTHER"]
+    offsets, strings = {}, b""
+    for n in names:
+        offsets[n] = len(strings)
+        strings += n.encode() + b"\0"
+    nodes = []  # (type, name, cases or None)
+    for cases in selectors:
+        nodes.append((0, "SelectorBSABrainVerbUpdater", tuple(cases)))
+    first_child = len(nodes)
+    nodes += [(0, "ExecuteGenericDummyAction", None) for c in selectors for _ in c]
+    alert = len(nodes)
+    nodes.append((10, "", None))
+    base = 0x74 + 0x18
+    out = bytearray(base + 0x3C * len(nodes))
+    out[0:4] = b"AIB "
+    struct.pack_into("<IIII", out, 4, 0x408, 0, 1, len(nodes))
+    struct.pack_into("<I", out, 0x74, offsets["Root"])
+    child = first_child
+    for i, (typ, name, cases) in enumerate(nodes):
+        struct.pack_into("<HH", out, base + 0x3C * i, typ, i)
+        struct.pack_into("<I", out, base + 0x3C * i + 8, offsets[name])
+        if cases is None:
+            continue
+        struct.pack_into("<I", out, base + 0x3C * i + 0x14, len(out))
+        links = [(child + k, "__CHILD_ENUM[0]", v) for k, v in enumerate(cases)]
+        child += len(cases)
+        if other:
+            links.append((alert, "__CHILD_ENUM_OTHER", 0))
+        counts = bytearray(20)
+        counts[2 * 2] = len(links)  # (all standard links, kind 2)
+        out += bytes(0x90) + counts
+        table = len(out)
+        out += bytes(4 * len(links))
+        for k, (node, label, value) in enumerate(links):
+            struct.pack_into("<I", out, table + 4 * k, len(out))
+            out += struct.pack("<IIII", node, offsets[label], 0, value)
+    struct.pack_into("<I", out, 0x24, len(out))
+    return bytes(out + strings)
+
+
+BRAIN = "AI/Enemy_Stalchild.brain.root.ainb"
 CONT = "Game/BSA/ActionSeqContainer/Enemy_Stalchild_LandBattle.game__bsa__ActionSeqContainer.bgyml"
 FIGHT_AI = "AI/Enemy_Stalchild_LandBattle.actionseq.root.ainb"
 STALCHILD_MOVES = ["Walk", "Run", "BasicAttack", "Disappear", "Appear", "Wait"]
@@ -125,7 +173,7 @@ STALCHILD_ASKS = (1, 40, 96, 112)  # its fight AI's ActionVerbs (Appear 95: the 
 
 
 def checked_members(fight_nodes=("ExecuteBSAInvokeActionVerbWithArgs",), commands=STALCHILD_MOVES, fight_in_pack=True,
-                    asks=STALCHILD_ASKS, simple_verb="Appear"):
+                    asks=STALCHILD_ASKS, simple_verb="Appear", brain=None):
     m = enemy_members()
     m[AI] = fake_ainb(commands=commands, nodes=("ExecuteGenericDummyAction",))
     m[CONT] = byml.dumps({"ActionSeqs": [
@@ -134,7 +182,7 @@ def checked_members(fight_nodes=("ExecuteBSAInvokeActionVerbWithArgs",), command
         {"$type": "game__bsa__ActionSeq_RangeKeepMove",
          "AinPath": "Work/AI/Root/Enemy_Stalchild_LandBattle.actionseq.root.ain"}]})
     fight = fake_ainb(nodes=("QueryBSAGetActionVerb",) + tuple(fight_nodes), verbs=asks)
-    gai = {}
+    gai = {BRAIN: fake_brain_root() if brain is None else brain}  # (the game's brain roots are in AI.Global)
     (m if fight_in_pack else gai)[FIGHT_AI] = fight
     return m, gai
 
@@ -162,7 +210,7 @@ class CheckFormTest(unittest.TestCase):
         m, gai = checked_members(fight_in_pack=False)
         self.assertEqual(check(m, gai), 1)
         with self.assertRaises(enemy_forms.FormError):
-            check(m, {})
+            check(m, {BRAIN: gai[BRAIN]})
 
     def test_a_move_the_action_root_lacks_is_left_out(self):
         m, gai = checked_members(commands=["Walk", "Run", "BasicAttack", "Disappear", "Appear:Fast", "Wait"])
@@ -206,6 +254,40 @@ class CheckFormTest(unittest.TestCase):
         m, gai = checked_members(commands=["Walk", "BasicAttack", "Disappear", "Appear", "Wait"])
         with self.assertRaisesRegex(enemy_forms.FormError, "no Run command"):
             check(m, gai)  # (still checked against the action root)
+
+    def test_a_brain_root_without_the_fight_verb_is_left_out(self):
+        # rc17f/rc17j (every form crashed): a brain verb outside the brain root's selector cases takes its
+        # __CHILD_ENUM_OTHER Alert child, a node a release game never builds. Each kind's own brain root must handle
+        # LandBattle (the enum number, 12), in every selector it has.
+        self.assertEqual(check(*checked_members(brain=fake_brain_root(((1, 18, 12, 16, 44, 62, 56),)))), 1)  # Wolfos'
+        m, gai = checked_members(brain=fake_brain_root(((1, 18, 16, 44, 62, 56),)))
+        with self.assertRaisesRegex(enemy_forms.FormError, "does not handle LandBattle"):
+            check(m, gai)
+        m, gai = checked_members(brain=fake_brain_root(((12, 44), (1, 62))))
+        with self.assertRaisesRegex(enemy_forms.FormError, "selector node 1"):
+            check(m, gai)
+        m, gai = checked_members(brain=fake_brain_root(((enemy_forms.FIGHT_BRAIN_VERB,),)))
+        with self.assertRaisesRegex(enemy_forms.FormError, "does not handle LandBattle"):
+            check(m, gai)  # (the murmur3 is the bgyml's number, never a case: the crash's verb)
+        m, gai = checked_members(brain=fake_brain_root(()))
+        with self.assertRaisesRegex(enemy_forms.FormError, "no brain verb selector"):
+            check(m, gai)
+        m, gai = checked_members()
+        del gai[BRAIN]
+        with self.assertRaisesRegex(enemy_forms.FormError, "brain root is in neither"):
+            check(m, gai)
+        m, gai = checked_members(brain=b"AIB fake")
+        with self.assertRaisesRegex(enemy_forms.FormError, "brain root"):
+            check(m, gai)
+
+    def test_brain_verb_cases_reads_the_selectors(self):
+        from puppet_pack import ainb
+        cases = ainb.brain_verb_cases(fake_brain_root(((1, 12), (62,))))
+        self.assertEqual([i for i, _ in cases], [0, 1])
+        self.assertEqual(cases[0][1], {1: 2, 12: 3})
+        self.assertEqual(cases[1][1], {62: 4})  # (the OTHER link is no case)
+        self.assertEqual(ainb.brain_verb_cases(fake_brain_root(((12,),), other=False))[0][1], {12: 1})
+        self.assertEqual(ainb.brain_verb_cases(fake_ainb(nodes=["A"])), [])
 
     def test_ai_global_is_the_newest_product_pack(self):
         with tempfile.TemporaryDirectory() as pack:
@@ -328,13 +410,22 @@ class EnemyFormTest(unittest.TestCase):
     def test_the_hook_holds_the_form_in_a_kept_brain_verb(self):
         # 0.13.0 rc2's "back to Link after ~7 s": the hook set a brain verb whose container asks no move (no node).
         # The verb the hook holds the form in must be one the pack keeps, and the fight's (its AI asks moves).
+        # It is the fight's as the game runs it: the BrainVerb enum number (12) that check_form proves each brain
+        # root handles. rc17f/rc17j: the hook set the bgyml's murmur3 (860217336), which no brain root handles, and
+        # every form crashed.
         import re
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-        with open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_game.h"), encoding="utf-8") as f:
-            m = re.search(r"kDrivenBrainVerb = (\d+)u;", f.read())
+        hook = os.path.join(root, "lichii", "hook")
+        with open(os.path.join(hook, "coop_enemy_forms_game.h"), encoding="utf-8") as f:
+            game = f.read()
+        with open(os.path.join(hook, "coop_enemy_forms.h"), encoding="utf-8") as f:
+            rules = f.read()
+        self.assertRegex(game, r"kDrivenBrainVerb = CoopEnemyForms::kFightBrainVerb;")
+        m = re.search(r"kFightBrainVerb = (\d+);", rules)
         self.assertIsNotNone(m)
-        self.assertEqual(int(m.group(1)), LAND)
-        self.assertEqual(int(m.group(1)), enemy_forms.FIGHT_BRAIN_VERB)
+        self.assertEqual(int(m.group(1)), enemy_forms.FIGHT_BRAIN_VERB_ENUM)
+        self.assertEqual(enemy_forms.FIGHT_BRAIN_VERB_ENUM, 12)
+        self.assertEqual(enemy_forms.FIGHT_BRAIN_VERB, LAND)  # (the scheduler's number, kept: form_scheduler)
 
     def test_write_leaves_out_a_missing_enemy(self):
         with tempfile.TemporaryDirectory() as romfs:
@@ -366,7 +457,8 @@ class FormSizeTableTest(unittest.TestCase):
 
     def write(self):
         from puppet_pack import sarc
-        m, _ = checked_members()
+        m, gai = checked_members()
+        m.update(gai)  # (no AI.Global pack here: its brain root in the enemy's own)
         pm, _ = player()
         pm = dict(pm)
         pm["Actor/Player_Child.engine__actor__ActorParam.bgyml"] = byml.dumps(
