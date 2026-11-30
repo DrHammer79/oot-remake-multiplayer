@@ -378,20 +378,35 @@ private:
     std::optional<std::string> scene_;
 };
 
-// rc17f crash (every form, own and copy; forms-crash-342): a new form's BSA has no brain verb (0) until its own brain
-// root's first walk sets one (EnemyCommon.SelectIdleBrainVerb.module's OneShotBSABrainVerbSetter). Skipping that set
-// and forcing the fight verb into the BSA before its brain ran left the brain root's SelectorBSABrainVerbUpdater on
-// its __CHILD_ENUM_OTHER child, an Alert node (type 10, "unexpected brain verb") that a release game never builds:
-// the node walker f_800e98c0 read the instance's node array past its end (count = file nodes - 1, the Alert last),
-// took slot 0 and walked a null node (null read +0x1f, write +0x18). Rules for both the form and its copies:
-// - the form's (copy's) own brain verb change is refused only once its BSA is in a brain verb (`now` != 0): its
-//   first one always runs;
-// - our caller sets the fight verb only once its own brain chose one (`now` != 0); none while it is 0.
+// The game's brain verb as the BSA keeps it (s32 at BSA+0x28, set by main+0x6733b0): an index of the game's BrainVerb
+// enum, NOT the murmur3 of its name. Its names are in decompressed main at file offset 0x3eefbd0, in enum order
+// ("None", "Wait", "WaitAtCamp", ...: LandBattle is the 13th, so 12; SpringOutAppear 56, EventAIAndHidden 62), and
+// the game's own setter calls pass such small numbers (main+0x2619ad4 0xf, +0x2b51444 0x24, +0x2b5ad8c 0xb). The
+// romfs bgyml files (SchedulerParam BrainVerbs) store the same enum as murmur3 of the name (LandBattle 860217336:
+// tools/puppet_pack/enemy_forms.py FIGHT_BRAIN_VERB); that number is never a brain verb at run time.
+inline constexpr std::int32_t kFightBrainVerb = 12;  // LandBattle (enemy_forms.py FIGHT_BRAIN_VERB_ENUM)
+
+// rc17f + rc17j crash (every form, own and copy; forms-crash-342-3): our caller forced 860217336 (LandBattle's murmur3)
+// into the BSA. Every form's brain root (its BSAParam BrainAinPath) walks a SelectorBSABrainVerbUpdater whose cases are
+// enum numbers (Wolfos: 1, 18, 12, 16, 44, 62, 56); a verb outside them takes its __CHILD_ENUM_OTHER child, an Alert
+// node (type 10, "unexpected brain verb") that a release game never builds: the node walker f_800e98c0 read the
+// instance's node array past its end (count = file nodes - 1), took slot 0 and walked a null node (null read +0x1f,
+// write +0x18). The pack makes a kind only when its own brain root has a kFightBrainVerb case
+// (enemy_forms.check_form, from the player's romfs), and we never set any other verb. Rules for the form and copies:
+// - our caller sets kFightBrainVerb only once the form's own brain chose its first verb (`now` != 0: before that its
+//   BSA is still being set up) and while it is not in it already;
+// - the form's (copy's) own brain verb change is refused only while it is in kFightBrainVerb (its own changes before
+//   that are the game's, every one a case of its brain root);
+// - its ask node is learnt only from an ask made in kFightBrainVerb (Wolfos' first verb, SpringOutAppear, asks Appear
+//   95 from its own container: rc17j learnt that node, not the fight's).
 inline bool RefuseOwnBrainVerb(bool ours, bool own_call, std::int32_t now) {
-    return ours && !own_call && now != 0;
+    return ours && !own_call && now == kFightBrainVerb;
 }
 inline bool SetDrivenBrainVerbNow(std::int32_t now) {
-    return now != 0;
+    return now != 0 && now != kFightBrainVerb;
+}
+inline bool LearnsNodeIn(std::optional<std::int32_t> brain) {
+    return brain == kFightBrainVerb;
 }
 
 }  // namespace CoopEnemyForms

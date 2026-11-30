@@ -168,3 +168,48 @@ def int_params(data, name):
     start = HEADER + COMMAND * f.commands + NODE * f.nodes
     return [struct.unpack_from("<I", f.data, a + 0x0C)[0] for a in range(start, f.pool - 0x0F, 4)
             if struct.unpack_from("<II", f.data, a) == (offset, 0xFFFF)]
+
+
+# A node's body (its +0x14 offset, row 342 rc17j): 6 immediate + 12 input/output parameter lists (8 bytes each), then
+# 10 link kinds as (u8 count, u8 first), then one u32 offset per link. A link: u32 node index, u32 name (string
+# offset), u32, u32 value. A SelectorBSABrainVerbUpdater's standard links (kind 2) are named `__CHILD_ENUM[k]` with the
+# brain verb (the game's BrainVerb enum number) as value, and `__CHILD_ENUM_OTHER` (the child for any other verb).
+NODE_BODY = 0x14
+BODY_LINKS = 0x90
+LINK_KINDS = 10
+STANDARD_LINK = 2
+BRAIN_SELECTOR = "SelectorBSABrainVerbUpdater"
+CASE_PREFIX = "__CHILD_ENUM["
+
+
+def brain_verb_cases(data):
+    """[(selector node index, {brain verb: child node index})] for every SelectorBSABrainVerbUpdater of an AI file (a
+    brain root): the brain verbs each one handles (any other takes its __CHILD_ENUM_OTHER child)."""
+    f = _File(data)
+    base = HEADER + COMMAND * f.commands
+    names = f.node_names()
+    out = []
+    for i, name in enumerate(names):
+        if name != BRAIN_SELECTOR:
+            continue
+        (body,) = struct.unpack_from("<I", f.data, base + NODE * i + NODE_BODY)
+        counts = body + BODY_LINKS
+        if not base + NODE * f.nodes <= body or counts + 2 * LINK_KINDS > f.pool:
+            raise AinbError(f"node {i}'s body out of place")
+        kinds = [(f.data[counts + 2 * k], f.data[counts + 2 * k + 1]) for k in range(LINK_KINDS)]
+        total = sum(c for c, _ in kinds)
+        offsets = struct.unpack_from(f"<{total}I", f.data, counts + 2 * LINK_KINDS)
+        cases = {}
+        at = 0
+        for kind, (count, _) in enumerate(kinds):
+            for link in offsets[at:at + count]:
+                if not 0 <= link <= f.pool - 0x10:
+                    raise AinbError(f"node {i}'s link out of place")
+                child, label, _, value = struct.unpack_from("<IIII", f.data, link)
+                if kind == STANDARD_LINK and f.string(label).startswith(CASE_PREFIX):
+                    if child >= f.nodes:
+                        raise AinbError(f"node {i}'s case {value} names no node")
+                    cases[value] = child
+            at += count
+        out.append((i, cases))
+    return out
