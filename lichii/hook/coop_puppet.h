@@ -1372,14 +1372,24 @@ public:
     static std::uint64_t LookKey(const Remote& r);
     // Row 11 animations: whether the real Player shows what player `r` does by itself. It is given only their move
     // stick (docs/native-player.md "What a copy is given": no button), so only standing and moving: their AS
-    // command is one the game's Player plays from the stick ("Wait", "Walk", "Run": the slot-0 names seen in a game,
-    // coop/host/scene.hpp). Row 376: the Player's own AS (romfs AS/Player_Child and Player_Adult.root.asb) has no
-    // "Walk" or "Run" at all: its walk, run and dash are "Move" (and MoveStart, MoveEd, Turn, Brake...), so a
-    // walking player is shown by their look donor, which takes their pose copy (PoseNumberOf). Any other command (a sword swing, a roll, an item, the Ocarina, Z-targeting, the shield,
+    // command is one the game's Player plays by itself from the stick and the ground it stands on
+    // (kNativeMoveCommands). rc17 (native-pvp-0130, owner: the native Link is the headline, walking too): the list
+    // was "Wait", "Walk", "Run" (df80c980e, from coop/host/scene.hpp's note of 11-09), but the Player's AS has no
+    // "Walk" or "Run" command, so every walking player was handed to their look donor (row 376). The commands are
+    // read from the AS's command table (romfs AS/Player_Child and Player_Adult.root.asb: 471 commands, table at
+    // header word 4 = 0x80, 0x30 bytes each, the first word the name's offset in the string pool); walking, running
+    // and the dash are one blended command "Move" (seen on slot 0 in a game: reports/crawl-44-5.md, "the game played
+    // 'Move'"). MoveStart / MoveEd / MoveDash are node names in its pool, not commands. Any other command (a sword swing, a roll, an item, the Ocarina, Z-targeting, the shield,
     // a crawl, an emote, an idle animation, carrying, swimming, climbing...) is shown by their puppet: the player is
     // handed to it at once and back once they have been moving for kNativeBackMs (Plan; no flicker, Director's
     // swap keeps the copy drawn). No animation known yet: moves.
     static bool NativeMoves(const Remote& r);
+    // The real Player's own stand-and-move commands (NativeMoves): its AS command table's standing ("Wait" and the
+    // ground's WaitAgainst / WaitUnbalanced / WaitUnsteady; the idle animations "Wait_..." stay the puppet's), moving
+    // ("Move": walk, run and dash in one blend; "Turn", "Brake", "MoveIceEd" on ice), and "Walk" / "Run", the
+    // emulator-era names of coop/host/scene.hpp (no such command in the Hookshot game's AS; harmless).
+    static constexpr std::string_view kNativeMoveCommands[] = {
+        "Wait", "WaitAgainst", "WaitUnbalanced", "WaitUnsteady", "Move", "Turn", "Brake", "MoveIceEd", "Walk", "Run"};
     static constexpr std::uint64_t kNativeBackMs = 500;
     void SetTunics(bool on) { settings_.tunics = on; }
     void SetGreenPuppet(bool on) { settings_.green_puppet = on; }
