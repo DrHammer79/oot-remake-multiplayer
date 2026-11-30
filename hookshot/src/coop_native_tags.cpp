@@ -131,7 +131,50 @@ std::array<float, 2> LayoutPoint(float x, float y, float width, float height) {
     return {(x / width * 2.0f - 1.0f) * addr::kHalfWidth, (1.0f - y / height * 2.0f) * addr::kHalfHeight};
 }
 
-std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height) {
+float TagWidth(const std::string& name) {
+    const float extra = static_cast<float>(CoopNativeUi::Width(name)) - static_cast<float>(CoopNativeUi::Width("B"));
+    return kTagWidthOne + std::max(extra, 0.0f) * kTagEm / 100.0f;   // (Width: hundredths of an em)
+}
+
+std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::array<float, 2>& at,
+                                          const std::vector<Box>& keep_out) {
+    const float w = TagWidth(name) / 2.0f + kTagMargin, h = kTagHeight + kTagMargin;
+    // (the point is clear of a box when it is outside the box grown by the balloon's reach)
+    const auto inside = [&](const Box& b, const std::array<float, 2>& p) {
+        return p[0] > b.left - w && p[0] < b.right + w && p[1] > b.bottom - h && p[1] < b.top + h;
+    };
+    const auto on_canvas = [](const std::array<float, 2>& p) {
+        return std::fabs(p[0]) <= addr::kHalfWidth && std::fabs(p[1]) <= addr::kHalfHeight;
+    };
+    std::array<float, 2> p = at;
+    for (std::size_t pass = 0; pass <= keep_out.size() + 1; ++pass) {
+        bool moved = false;
+        for (const Box& b : keep_out) {
+            if (!(b.right > b.left) || !(b.top > b.bottom) || !inside(b, p)) continue;
+            const float l = b.left - w, r = b.right + w, lo = b.bottom - h, hi = b.top + h;
+            struct Way {
+                float cost;
+                std::array<float, 2> to;
+            };
+            std::array<Way, 4> ways{{{p[0] - l, {l, p[1]}}, {r - p[0], {r, p[1]}}, {p[1] - lo, {p[0], lo}},
+                                     {hi - p[1], {p[0], hi}}}};
+            std::stable_sort(ways.begin(), ways.end(), [](const Way& a, const Way& c) { return a.cost < c.cost; });
+            // (the nearest way that is clear of the other boxes too; else the nearest on the canvas, for the next round)
+            auto way = std::find_if(ways.begin(), ways.end(), [&](const Way& x) {
+                return on_canvas(x.to) &&
+                       std::none_of(keep_out.begin(), keep_out.end(), [&](const Box& o) { return inside(o, x.to); });
+            });
+            if (way == ways.end()) way = std::find_if(ways.begin(), ways.end(), [&](const Way& x) { return on_canvas(x.to); });
+            if (way == ways.end()) return std::nullopt;
+            p = way->to, moved = true;
+        }
+        if (!moved) return p;
+    }
+    return std::nullopt;   // (still pushed back and forth between boxes: no place)
+}
+
+std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height,
+                               const std::vector<Box>& keep_out) {
     std::vector<PartTag> out;
     if (!(width > 0.0f) || !(height > 0.0f)) return out;
     for (auto it = far_to_near.rbegin(); it != far_to_near.rend() && out.size() < kMaxTags; ++it) {
@@ -142,6 +185,11 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
         t.name += it->mark;   // (after the cut: a long name never loses its mark; Name's slot has room for it)
         t.at = LayoutPoint(it->x, it->y, width, height);
         if (std::fabs(t.at[0]) > addr::kHalfWidth || std::fabs(t.at[1]) > addr::kHalfHeight) continue;
+        if (!keep_out.empty()) {   // tag-hud-0130: never over a co-op HUD panel
+            const auto clear = Avoid(t.name, t.at, keep_out);
+            if (!clear) continue;
+            t.at = *clear;
+        }
         t.part = addr::kParts - 1 - out.size();
         t.rgb = it->rgb & 0xFFFFFFu;
         out.push_back(std::move(t));
@@ -277,7 +325,8 @@ void Balloons::Colour(Game& game, std::size_t i, std::uint64_t part, std::uint32
     game.Call(game.MainBase() + addr::kTextColour1, {textbox, at, 0, 0, 0});
 }
 
-bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float width, float height) {
+bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float width, float height,
+                     const std::vector<Box>& keep_out) {
     const std::uint64_t screen = ScreenByVtable(game, addr::kBalloonVtable);
     if (screen != screen_) {
         screen_ = screen;
@@ -288,7 +337,7 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
     }
     seen_ = {};
     if (screen == 0) return false;
-    const auto plan = PlanParts(far_to_near, width, height);
+    const auto plan = PlanParts(far_to_near, width, height, keep_out);
     std::vector<std::uint64_t> now;
     if (!plan.empty() && Block(game)) {
         for (const auto& tag : plan) {

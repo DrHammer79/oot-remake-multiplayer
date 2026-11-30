@@ -679,6 +679,7 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
     if (l.pane == 0) return;
     // Fitted each frame (cheap: one Width unless cut), so a font measured after the line was first set counts too.
     const std::string text = FitLabel(line, LabelRoom(frame_));
+    cover_right_ = std::max(cover_right_, kLabelLeft + static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 100.0f);
     const std::array<float, 2> at{LabelX(text), y};
     if (!l.placed || l.at != at) {
         if (MovePane(game, l.pane, at)) l.placed = true, l.at = at;
@@ -725,8 +726,14 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
     Show(game, l, true);
 }
 
+void Hud::CoverHearts(int hearts) {
+    if (hearts > 0) cover_right_ = std::max(cover_right_, HeartAt(0.0f, std::min(hearts, kPerRow) - 1)[0] + kStepX / 2.0f);
+}
+
 bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<double> game_hud_bottom,
                std::vector<std::string>* log, std::uint64_t now_ms, const std::string& own) {
+    covered_.reset();
+    cover_right_ = 0.0f;
     // The status screen is called into only while it is live (CoopNativeUi::ScreenLive, party-hud-crash-c126): not
     // during a scene load (SceneLoading, logged here) and not before the game's HUD screen has run after it (listed
     // from the title on, it first runs at the first play frame); its panes are found again after.
@@ -761,6 +768,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         log->push_back(std::string(kSay) + b);
     }
     float top = TopFrom(game_hud_bottom, own_shown, frame_);
+    const float first_top = top;
     if (own_shown) {
         SetLabel(game, kSelf, own, top - kLabelHeight / 2.0f, 1.0f, log);
         top -= kLabelHeight + kBlockGap;
@@ -812,6 +820,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         if (live) {   // (its name line: the pack's text part cloned, none without the pack)
             SetLabel(game, static_cast<std::size_t>(s), b.text, top - kLabelHeight / 2.0f, alpha, log);
             StepLive(game, s, plan, top, alpha);
+            CoverHearts(plan.hearts);
             top -= BlockHeight(plan.hearts);
             continue;
         }
@@ -827,6 +836,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
                 Show(game, p, false);
             }
         }
+        CoverHearts(plan.hearts);
         if (plan.part_at >= 0) {
             Set(game, gauge, 2, GaugeFrame(plan.part_quarters, gauge.gauge_last), HeartAt(top, plan.part_at), alpha);
             Effects(game, gauge, glow.heart == plan.part_at, glow_ms, pinch, now_ms, b.double_defence);
@@ -837,7 +847,11 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     }
     const std::string more = MoreText(blocks.size() - std::min(shown, shown_now));
     if (more.empty()) Show(game, labels_[kMore], false);
-    else SetLabel(game, kMore, more, top - kLabelHeight / 2.0f, 1.0f, log);
+    else SetLabel(game, kMore, more, top - kLabelHeight / 2.0f, 1.0f, log), top -= kLabelHeight;
+    if (cover_right_ > 0.0f && top < first_top) {   // (tag-hud-0130: something shown; parent units to the canvas)
+        covered_ = Covered{frame_.left, frame_.left + cover_right_ * frame_.scale_x, frame_.top + top * frame_.scale_y,
+                           frame_.top + first_top * frame_.scale_y};
+    }
     return true;
 }
 

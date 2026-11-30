@@ -681,6 +681,11 @@ private:
 };
 std::atomic<bool> g_tags_drawn{false};   // true: the overlay draws the name text (native off or failed)
 CoopNativeTags::Balloons g_balloons;     // the game's thread only
+// tag-hud-0130: the party HUD's box as PartyStep last placed it (NativeStep runs just before NativeTags, same thread),
+// and when; older than kTagKeepOutMs counts as none (a frame that skipped PartyStep leaves no stale box behind).
+std::optional<CoopNativeTags::Box> g_party_box;
+std::uint64_t g_party_box_ms = 0;
+constexpr std::uint64_t kTagKeepOutMs = 500;
 // The others on the maps as the game's own map icons (coop_map_icons.h, item 8 / #255). LICHII_COOP_MAP_NATIVE=0: the
 // overlay's map names instead. g_map_native: the game was seen drawing the copies (Icons::Drawn): the overlay draws none.
 CoopMapIcons::Icons g_map_icons;         // the game's thread only
@@ -840,6 +845,27 @@ void NativeTags(void* ctx) {
             spots.push_back(std::move(s));
         }
     }
+    // tag-hud-0130: the co-op HUD panels the tags keep out of: the party HUD, and the game's minimap (its window,
+    // area or dungeon: whichever the game shows; our players' icons are drawn on it)
+    std::vector<CoopNativeTags::Box> keep_out;
+    if (g_party_box && SteadyMs() - g_party_box_ms <= kTagKeepOutMs) keep_out.push_back(*g_party_box);
+    if (!spots.empty()) {
+        for (const bool dungeon : {false, true}) {
+            const auto mini = CoopMapPage::Minimap(dungeon, false);
+            if (!mini) continue;
+            float l = 1e9f, r = -1e9f, t = 1e9f, b = -1e9f;   // (layout units: x right, y down from the top left)
+            for (const float cx : {-0.5f, 0.5f}) {
+                for (const float cy : {-0.5f, 0.5f}) {
+                    const auto q = coop::overlay::map::pane_point(mini->window, cx * mini->window.w, cy * mini->window.h);
+                    l = std::min(l, q[0]), r = std::max(r, q[0]), t = std::min(t, q[1]), b = std::max(b, q[1]);
+                }
+            }
+            if (std::isfinite(l) && std::isfinite(r) && std::isfinite(t) && std::isfinite(b) && r > l && b > t) {
+                keep_out.push_back({l - CoopNativeTags::addr::kHalfWidth, r - CoopNativeTags::addr::kHalfWidth,
+                                    CoopNativeTags::addr::kHalfHeight - b, CoopNativeTags::addr::kHalfHeight - t});
+            }
+        }
+    }
     static std::uint64_t last_tags_ms = 0;
     if (spots.empty() && g_balloons.shown() == 0) {   // solo, or nobody near: the balloons are not touched
         NoteSlow(g_tags_slow, last_tags_ms, SteadyMs(), 0);
@@ -847,7 +873,8 @@ void NativeTags(void* ctx) {
         g_tags_now = {};
         return;
     }
-    const bool up = g_balloons.Step(game, spots, markers ? markers->width : 0.0f, markers ? markers->height : 0.0f);
+    const bool up =
+        g_balloons.Step(game, spots, markers ? markers->width : 0.0f, markers ? markers->height : 0.0f, keep_out);
     {
         const auto seen = g_balloons.seen();
         std::lock_guard lock(g_slow_mutex);
@@ -1645,6 +1672,9 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     hud.IgnorePack(no_pack);
     std::vector<std::string> log;
     const bool on = hud.Step(party, blocks, bottom, &log, now, own);
+    g_party_box.reset();   // (tag-hud-0130: the name tags keep out of what the HUD shows now)
+    if (const auto c = hud.covered(); on && c) g_party_box = CoopNativeTags::Box{c->left, c->right, c->bottom, c->top};
+    g_party_box_ms = now;
     static std::uint64_t last_step_ms = 0;
     NoteSlow(g_party_slow, last_step_ms, now, on ? static_cast<int>(blocks.size()) : 0);
     for (const auto& l : log) LOG_INFO(Core, "{}", l);

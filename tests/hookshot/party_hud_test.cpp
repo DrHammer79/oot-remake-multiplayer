@@ -561,6 +561,54 @@ TEST_CASE("party hud: row 326, the blocks go under the game's hearts on a narrow
     }
 }
 
+TEST_CASE("party hud: tag-hud-0130, covered() is what the lines and hearts take on the canvas, none when hidden") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<std::string> log;
+    const std::vector<party::Block> blocks = {{"Saria  Graveyard", Quarters(16, 16)}};
+    REQUIRE(hud.Step(game, blocks, 0.15, &log, 0, "You (mic on)"));
+    const auto c = hud.covered();
+    REQUIRE(c);
+    // the 16:9 frame: the parent's origin is the canvas's top left (-1920, 1080), scale 1
+    const float top = party::TopFrom(0.15, true);
+    CHECK(c->left == doctest::Approx(-1920.0f));
+    CHECK(c->top == doctest::Approx(1080.0f + top));
+    // down past our line and the one block (its line and one row of hearts)
+    CHECK(c->bottom == doctest::Approx(1080.0f + top - (party::kLabelHeight + party::kBlockGap) - party::BlockHeight(4)));
+    // as wide as the widest line (the hearts' row of 4 is narrower than "Saria  Graveyard")
+    const float line = party::kLabelLeft + static_cast<float>(CoopNativeUi::Width("Saria  Graveyard")) * party::kLabelEm / 100.0f;
+    CHECK(c->right == doctest::Approx(-1920.0f + line));
+    CHECK(c->right > -1920.0f + party::HeartAt(0.0f, 3)[0]);
+    // nobody else: nothing shown, nothing covered
+    REQUIRE(hud.Step(game, {}, 0.15, &log, 0, "You"));
+    CHECK_FALSE(hud.covered());
+}
+
+TEST_CASE("party hud: tag-hud-0130, covered() follows N_ScaleL_00's frame (row 326 narrower picture)") {
+    FakeGame game;
+    game.Hud();
+    game.game_gauge = true;
+    party::Hud hud;
+    std::vector<std::string> log;
+    const std::vector<party::Block> blocks = {{"Saria", Quarters(80, 80)}};
+    REQUIRE(hud.Step(game, blocks, 0.15, &log, 0));
+    REQUIRE(game.panes.count("N_ScaleL_00"));
+    const auto m = NarrowMatrix(8.0f / 9.0f, 0.6f);
+    game.Write(game.panes["N_ScaleL_00"] + party::addr::kPaneMatrix, m.data(), sizeof m);
+    const double bottom = BottomOf(m, 0.2f * 2160.0f);
+    REQUIRE(hud.Step(game, blocks, bottom, &log, 0));
+    const party::ParentFrame f = party::FrameFrom(m.data());
+    const auto c = hud.covered();
+    REQUIRE(c);
+    const float top = party::TopFrom(bottom, false, f);
+    CHECK(c->left == doctest::Approx(f.left));
+    CHECK(c->top == doctest::Approx(f.top + top * f.scale_y));
+    CHECK(c->bottom == doctest::Approx(f.top + (top - party::BlockHeight(20)) * f.scale_y));
+    // ten hearts a row: the row's right edge (wider than "Saria")
+    CHECK(c->right == doctest::Approx(f.left + (party::HeartAt(0.0f, 9)[0] + party::kStepX / 2.0f) * f.scale_x));
+}
+
 TEST_CASE("party hud: row 326, Step places the blocks in N_ScaleL_00's frame as it is now") {
     FakeGame game;
     game.Hud();
