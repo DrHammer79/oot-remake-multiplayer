@@ -168,6 +168,11 @@ std::uint32_t BoneCountOf(std::uint32_t skeleton);
 // hashes the actor name, not the model read: the fairy's model (Dm_Npc_Navi, a look copy) has another name and the
 // same skeleton. A build without it never writes such a pose (no held piece has that id). LICHII_COOP_NAVI_POSE=0: off.
 inline constexpr std::string_view kNaviActor = "Npc_Navi";
+// navi-pose-budget: her pose goes in what Link's moving bones leave; when that left her out this long, one
+// slot of at most 1 / kNaviSlotDiv of the send before his moving bones (well inside kFreshMs: her stream never
+// stops while she is out; about 1/4 of one send in ~4 at kSendHz).
+inline constexpr std::uint64_t kNaviMinGapMs = 250;
+inline constexpr std::size_t kNaviSlotDiv = 4;
 std::uint32_t NaviSkeletonId(std::uint32_t bone_count);
 // Our own Navi (kNaviActor) while she is out, as OnCalcFrame last found her; 0 none (put away, no Link, a load).
 // Any thread. Her ELink user's effects go to the others as LINK_EFFECT piece kLinkEffectNavi (coop_objects.cpp).
@@ -367,7 +372,7 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 void Send(coop::net::Client& client, std::uint64_t now_ms);
 // What Send sends now: Link's pose, then each held piece that changed (or
 // every kPieceRefreshMs while it holds still), then our Navi's pose in the bytes
-// Link's moving bones left (navi-pose-budget). Empty when it is not time.
+// Link's moving bones left, or a small slot every kNaviMinGapMs (navi-pose-budget). Empty when it is not time.
 std::vector<coop::protocol::PlayerPose> TakeOutgoing(std::uint64_t server_now_us,
                                                      std::uint64_t now_ms);
 // Network thread: keep a received PLAYER_POSE.

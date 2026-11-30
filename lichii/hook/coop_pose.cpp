@@ -796,9 +796,10 @@ struct State {
     bool navi_searched = false;
     unsigned navi_written = 0;
     // navi-pose-budget: her pose (NaviSkeletonId), apart from the held pieces: she goes after Link's
-    // body, in what his moving bones leave (TakeOutgoing), never out of his share. Her picker is
-    // pieces_sent[her id].
+    // body, in what his moving bones leave, and at least every kNaviMinGapMs in a small slot
+    // (TakeOutgoing). Her picker is pieces_sent[her id].
     std::optional<Pose> navi_outbox;
+    std::uint64_t navi_sent_ms = 0;  // her last pose sent
     unsigned navi_sent_n = 0;
     // Which of Link's moving bones go in the next pose (what plan.bytes leaves them).
     BonePicker picker;
@@ -896,6 +897,7 @@ std::optional<Pose> ReadLocal(State& s, CoopPuppet::Guest& guest, std::uint64_t 
 }
 
 inline constexpr std::uint64_t kNaviSearchMs = 500;  // as CoopFairy::Wings::kSearchMs
+static_assert(kNaviMinGapMs * 2 < kFreshMs, "her slot comes well inside kFreshMs");
 
 std::atomic<std::uint64_t>& OurNaviCell() {
     static std::atomic<std::uint64_t> navi{0};
@@ -1307,29 +1309,36 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
         left -= WireBytes(m);
         pieces.push_back(std::move(m));
     }
+    // navi-pose-budget (next-audit F1): our Navi apart from the held pieces. Her wings and hover change
+    // every frame, so as a held piece she took her whole share of every send (~420 B of the 864 B floor)
+    // and Link's moving bones per send fell by half at 3+ players. Now she goes in what his moving bones
+    // leave, plus, when that left her out for kNaviMinGapMs (Link walking on a small share fills it all),
+    // one slot of at most 1 / kNaviSlotDiv of what is left before his moving bones: her most-changed bones,
+    // the rest a send later. Her stream so never stops for kFreshMs while she is out (no flip to the other
+    // games' local beat and back), and his body gives her about a quarter of one send in ~4.
+    const auto& navi = s.navi_outbox;
+    State::PieceSent* navi_p = nullptr;
+    proto::PlayerPose navi_m;
+    const auto pick_navi = [&](std::size_t bytes) {
+        if (navi_p == nullptr || !navi_m.bones.empty() || bytes <= kPoseHeaderBytes) return;
+        navi_m.time = {server_now_us, 0};
+        navi_m.skeleton = navi->skeleton;
+        navi_m.bones = navi_p->picker.Pick(navi->skeleton, Encode(*navi), now_ms, bytes - kPoseHeaderBytes);
+        if (!navi_m.bones.empty()) left -= WireBytes(navi_m);
+    };
+    if (navi) {
+        navi_p = &s.pieces_sent[navi->skeleton];
+        navi_p->out_ms = now_ms;
+        if (now_ms - std::min(now_ms, s.navi_sent_ms) >= kNaviMinGapMs) pick_navi(left / kNaviSlotDiv);
+    }
     const std::vector<proto::PoseBone> moving = s.picker.Pick(body.skeleton, Encode(*s.outbox), now_ms, left, going);
     for (const proto::PoseBone& b : moving) left -= WireBytes(b);
     body.bones = MergeBones(moving, whole);
-    // navi-pose-budget (next-audit F1): our Navi last, in what Link's moving bones left. Her wings and
-    // hover change every frame, so as a held piece she took her whole share of every send (~420 B of
-    // the 864 B floor) and Link's moving bones per send fell by half at 3+ players. Now his body never
-    // gives up a byte for her; her picker sends her most-changed bones that fit, the rest a send later.
-    // When she gets nothing for kFreshMs (Link moving hard on a small share), each other game's fairy
-    // plays its local Navi's beat (WriteNavi's fallback) until hers comes again.
-    if (s.navi_outbox) {
-        auto& p = s.pieces_sent[s.navi_outbox->skeleton];
-        p.out_ms = now_ms;
-        if (left > kPoseHeaderBytes) {
-            proto::PlayerPose m;
-            m.time = {server_now_us, 0};
-            m.skeleton = s.navi_outbox->skeleton;
-            m.bones = p.picker.Pick(m.skeleton, Encode(*s.navi_outbox), now_ms, left - kPoseHeaderBytes);
-            if (!m.bones.empty()) {
-                left -= WireBytes(m);
-                pieces.push_back(std::move(m));
-                ++s.navi_sent_n;
-            }
-        }
+    pick_navi(left);  // not yet in this send: what his moving bones left
+    if (!navi_m.bones.empty()) {
+        s.navi_sent_ms = now_ms;
+        pieces.push_back(std::move(navi_m));
+        ++s.navi_sent_n;
     }
     s.last_bones = body.bones.size();
     s.last_bytes = WireBytes(body);
