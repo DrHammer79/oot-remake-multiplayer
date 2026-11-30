@@ -250,6 +250,32 @@ class NativeCopyTest(unittest.TestCase):
         with self.assertRaises(native_copy.NativeCopyError):
             native_copy.build_native_copy(m, "Adult", build.collect_members, build.flatten_actor_param)
 
+    def test_grown_files_get_room(self):
+        # rc17 (crash-age-0130): an own file longer than the game's one it is made from (the ControllerSet with
+        # the copy's longer sensor and body paths) gets room above the game's entry, the way add_native_copies
+        # sizes it; on the game's entry alone the first adult copy crashed GeneralFormatAsync_.
+        from puppet_pack import rstb
+        m, files, _, _ = make()
+        name = native_copy.native_name("Adult")
+        table = rstb.Rstb(by_name={p: 5000 + 2 * len(d) for p, d in m.items()})
+        grown = 0
+        for path, data in files.items():
+            if not path.split("/")[-1].startswith(name + "_"):
+                continue
+            game = path.replace(name + "_", "", 1)
+            chain = build.chain_paths(m, game)
+            entry = native_copy._entry(table, m, chain, data, build.PACK_SIZE_MARGIN)
+            held = sum(len(m[p]) for p in chain if p in m)
+            base = sum(table.get(p) or 0 for p in chain)
+            if len(data) > held:
+                grown += 1
+                self.assertEqual(entry, base + 2 * (len(data) - held) + build.PACK_SIZE_MARGIN, path)
+            else:
+                self.assertEqual(entry, max(base, len(data) + build.PACK_SIZE_MARGIN), path)
+        self.assertGreater(grown, 0)  # the fake pack's ControllerSet grows, as the real one does
+        # The loose death table (no pack members): its game entry, or its bytes and the margin.
+        self.assertEqual(native_copy._entry(rstb.Rstb(by_name={"a": 9000}), None, ["a"], b"x" * 10, 0x1000), 9000)
+
     def test_info_row(self):
         row = native_copy.native_info_row({"__RowId": "Player_Adult", "ActorName": "x", "InstanceHeapSize": 5}, "Adult")
         self.assertEqual(row, {"__RowId": "CoopNative_Adult", "InstanceHeapSize": 5})

@@ -1007,7 +1007,7 @@ def _merged_chain(members, path):
     return out
 
 
-def chain_entry(table, paths, data):
+def chain_entry(table, paths, data, members=None):
     """The size-table entry of a file we made from the game's files `paths` (a member and the `$parent`s merged
     into it): the sum of their entries, or the file's bytes and the margin when that is more. The game parses
     a param in a heap of its entry, and each game file's entry is sized for that file only, so a merged file
@@ -1015,8 +1015,28 @@ def chain_entry(table, paths, data):
     character controller is Player_Child's merged with Player's) ran out of heap at its InteractWithRagdoll
     object (factory main+0x107dd10, game__physics__CharacterUpdateInteractWithRagdollParam): a null pointer
     and a crash in GeneralFormatAsync_ when the puppet loaded (crash-0116-a; the ActorParam's case was
-    issue 111)."""
-    return max(sum(table.get(p) or 0 for p in paths), len(data) + PACK_SIZE_MARGIN)
+    issue 111).
+
+    With `members` (the pack the paths are in), a file longer than the game's files it was made from also gets
+    room for what it grew by (grown_room): the entries are sized for the game's bytes, and our file is all in the
+    same heap. rc17 (crash-age-0130): CoopNative_Adult's ControllerSet is the game's Player one (15,256 bytes,
+    entry 34,160) with its sensor and body paths renamed to the copy's own, 15,560 bytes on the same 34,160: the
+    first adult copy made in a game ran out of heap (a null 0x58-byte object, factory main+0xddb850) and crashed
+    GeneralFormatAsync_."""
+    entries = sum(table.get(p) or 0 for p in paths)
+    room = entries + grown_room(members, paths, data) if entries else 0
+    return max(room, len(data) + PACK_SIZE_MARGIN)
+
+
+def grown_room(members, paths, data):
+    """The room a file made from the game's `paths` needs above their entries: 0 when it is no longer than they
+    are (or `members` is None: unknown); else twice what it grew by (its bytes, and a parsed copy of the longer
+    names) and the margin."""
+    if members is None:
+        return 0
+    held = sum(len(members[p]) for p in paths if p in members)
+    grown = len(data) - held if held else 0
+    return 2 * grown + PACK_SIZE_MARGIN if grown > 0 else 0
 
 
 def chain_paths(members, path):
@@ -3042,7 +3062,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             for path, (data, src) in puppet_body(members, flatten_actor_param(members, player), actor,
                                                  sensors=pvp_copy, cloth_path=cloth_path).items():
                 # Sized as the player's file it is cut from and every `$parent` merged into it (chain_entry).
-                size = chain_entry(table, chain_paths(members, src), data)
+                size = chain_entry(table, chain_paths(members, src), data, members)
                 table.add_new(path, size)
                 body_files[path] = size
         cloth_files = None
@@ -3053,7 +3073,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                                   cloth_path).items():
                 # Sized as the player's file it stands in for and every `$parent` merged into it (chain_entry), as the
                 # body's: the cloth is a part of his ControllerSet.
-                size = chain_entry(table, chain_paths(members, src), data)
+                size = chain_entry(table, chain_paths(members, src), data, members)
                 table.add_new(path, size)
                 cloth_files[path] = size
         lift_file = None
@@ -3100,7 +3120,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                                                 clients).items():
                 # Sized as the file it is cut from and every `$parent` merged into it (chain_entry; the
                 # sender is a file of our own beside EnemyCommon's).
-                size = chain_entry(table, client_chains.get(src) or chain_paths(members, src), data)
+                size = chain_entry(table, client_chains.get(src) or chain_paths(members, src), data, members)
                 table.add_new(path, size)
                 pvp_files[path] = size
             made[-1]["pvp"] = pvp_files  # (off: the manifest as before)
