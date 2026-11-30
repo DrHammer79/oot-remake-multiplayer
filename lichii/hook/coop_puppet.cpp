@@ -2,6 +2,7 @@
 #include "coop_puppet.h"
 
 #include "coop_camera.h"
+#include "coop_cloth.h"
 #include "coop_char_colours.h"
 #include "coop_colors.h"
 #include "coop_emote.h"
@@ -832,6 +833,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         ShowText(t->show) + (*t->why ? std::string(" (") + t->why + ")" : std::string()));
                     slot.shown = t->show;
                 }
+                ClothRun(slot, guest);  // row 375: every live copy, parked donors too (shown on their next move)
                 // Row 11 animations: a drawn stand-in (a donor) is its player's shown copy.
                 const std::uint8_t owner = PlayerOf(slot.number);
                 if (t->show != Show::hide && owner < 32) {
@@ -2802,6 +2804,39 @@ void Director::BodyProbe(Guest& guest, std::uint64_t actor, const std::string& w
 // of each entry's u64 at +0x18 (and clears it where bit 3 is set). A puppet built without its cloth
 // (pack --no-cloth) has C == 0 while our own Link's is set; with the cloth the first entry's floats change
 // while the copy moves and settle while it stands.
+// Row 375 (coop_cloth.h): the game makes every cloth paused and only a Player's or an NPC's own set-up lets it run;
+// a copy has neither, so its cap, hair and tunic stood still. This clears the two paused bits of the copy's cloth
+// list, as the Player's set-up does (main+0x2e7063c), checked each frame until it is sure, then once a second.
+void Director::ClothRun(Slot& slot, Guest& guest) {
+    if (slot.actor == 0) {
+        return;
+    }
+    if (slot.cloth_actor != slot.actor) {
+        slot.cloth_actor = slot.actor;
+        slot.cloth_runs = 0;
+        slot.cloth_tick = 0;
+        slot.cloth_said = false;
+    }
+    if (slot.cloth_runs >= kClothSure && ++slot.cloth_tick < kClothCheckFrames) {
+        return;
+    }
+    slot.cloth_tick = 0;
+    const CoopCloth::Result r = CoopCloth::Resume(
+        [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); },
+        [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); }, slot.actor);
+    if (r == CoopCloth::Result::resumed) {
+        slot.cloth_runs = 0;
+        if (!slot.cloth_said) {
+            slot.cloth_said = true;
+            Say("P" + std::to_string(slot.number) + " cloth runs (" + slot.actor_name + ")");
+        }
+    } else if (r == CoopCloth::Result::running || r == CoopCloth::Result::none) {
+        if (slot.cloth_runs < kClothSure) {
+            ++slot.cloth_runs;
+        }
+    }
+}
+
 bool Director::ClothProbeOn() {
     static const bool on = [] {
         const char* v = std::getenv("LICHII_COOP_DEBUG_CLOTH");
@@ -2863,6 +2898,73 @@ void Director::ClothProbe(Guest& guest, std::uint64_t actor, const std::string& 
         for (const float w : words) {
             std::snprintf(buf, sizeof(buf), " %.4g", w);
             line += buf;
+        }
+    }
+    // Row 375: the gates of the game's per-actor cloth update (main+0x146100 -> main+0x1465d0 and its twin
+    // main+0x166a08, both before the step main+0x148320; dump/main.plain). The update skips the actor when
+    // actor u8 +0x6a4 bit 6 is set or (u16 +0x464 & 0x1008) != 0; it turns the whole cloth list off (O u64 +0x48
+    // bit 0 = 0, so every entry goes to flags bit 2 with weight +0x20 = 0) when holder u8 +0x1d0 bit 0 or
+    // u16 +0x1f6 bit 9 is set, and marks a pass that steps with holder u16 +0x1f4 bit 9. O +0xa0..+0xa8 is the
+    // root velocity the step (main+0x39d9ef0) writes each frame.
+    std::uint16_t a464 = 0;
+    std::uint32_t a6a4 = 0;
+    ReadValue(guest, actor + 0x464, a464);
+    ReadValue(guest, actor + 0x6a4, a6a4);
+    std::uint8_t h1d0 = 0;
+    std::uint16_t h1f0 = 0;
+    std::uint16_t h1f2 = 0;
+    std::uint16_t h1f4 = 0;
+    std::uint16_t h1f6 = 0;
+    if (holder != 0) {
+        ReadValue(guest, holder + 0x1d0, h1d0);
+        ReadValue(guest, holder + 0x1f0, h1f0);
+        ReadValue(guest, holder + 0x1f2, h1f2);
+        ReadValue(guest, holder + 0x1f4, h1f4);
+        ReadValue(guest, holder + 0x1f6, h1f6);
+    }
+    std::uint64_t o48 = 0;
+    std::array<float, 3> vel{};
+    if (list != 0) {
+        ReadValue(guest, list + 0x48, o48);
+        guest.Read(list + 0xa0, vel.data(), sizeof(vel));
+    }
+    char gate[200];
+    std::snprintf(gate, sizeof(gate),
+                  " | gates a464 %04x a6a4 %08x h1d0 %02x h1f0 %04x h1f2 %04x h1f4 %04x h1f6 %04x o48 %016llx v %.3g %.3g %.3g",
+                  a464, a6a4, h1d0, h1f0, h1f2, h1f4, h1f6, static_cast<unsigned long long>(o48), vel[0], vel[1],
+                  vel[2]);
+    line += gate;
+    // u32 +0x464 is the OR of the masks of the actor's requests (main+0x12ca24..0x12ca5c): a tree at +0x468 whose
+    // nodes are {left +0, right +8, parent|colour +0x10, key u32 +0x18, mask u32 +0x1c}, added by main+0x12e210
+    // (actor, key, mask), removed by main+0x20f7b0 (actor, key). Bit 0x800 of +0x464 is what main+0x12cb68 copies
+    // into the cloth holder's off bit (+0x1d0 bit 0). Listed in order, at most 12.
+    std::uint64_t root = 0;
+    ReadValue(guest, actor + 0x468, root);
+    std::vector<std::uint64_t> todo;
+    if (root != 0) {
+        todo.push_back(root);
+    }
+    int listed = 0;
+    while (!todo.empty() && listed < 12) {
+        const std::uint64_t node = todo.back();
+        todo.pop_back();
+        std::uint64_t left = 0;
+        std::uint64_t right = 0;
+        std::uint32_t key = 0;
+        std::uint32_t mask = 0;
+        if (!ReadValue(guest, node, left) || !ReadValue(guest, node + 8, right) || !ReadValue(guest, node + 0x18, key) ||
+            !ReadValue(guest, node + 0x1c, mask)) {
+            break;
+        }
+        char req[40];
+        std::snprintf(req, sizeof(req), " req %08x:%08x", key, mask);
+        line += req;
+        ++listed;
+        if (right != 0) {
+            todo.push_back(right);
+        }
+        if (left != 0) {
+            todo.push_back(left);
         }
     }
     Say(line);
