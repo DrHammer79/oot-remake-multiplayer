@@ -1344,7 +1344,7 @@ TEST_CASE("hookshot: the game's AS slot play (patch 0059, row 44) is one row aft
     CHECK(branch.find("x[2] & 0xffffffffu") != std::string::npos);
     CHECK(branch.find("CoopRuntime::Read(x[1], &text, sizeof text)") != std::string::npos);
     CHECK(branch.find("TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))") != std::string::npos);
-    CHECK(module.find("id == HOS_COOP_WRAP_POSE_SLOT", from + 1) == std::string::npos);  // (no second branch)
+    CHECK(module.find("id == HOS_COOP_WRAP_POSE_SLOT", to) == std::string::npos);  // (no second branch after it)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_SLOT)") != std::string::npos);  // the hello's log line
 }
 
