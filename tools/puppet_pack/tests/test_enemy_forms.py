@@ -21,6 +21,10 @@ BASE = "Actor/EnemyBase.engine__actor__ActorParam.bgyml"
 BSA = "Component/BSAParam/Enemy_Stalchild.game__component__BSAParam.bgyml"
 SCHED = "BSA/SchedulerParam/Enemy_Stalchild.game__bsa__SchedulerParam.bgyml"
 AI = "AI/Enemy_Stalchild.action.root.ainb"
+PRES_DIR = "Component/BattlePresentationParam/"
+PRES_SUFFIX = ".game__component__BattlePresentationParam.bgyml"
+NO_BGM = PRES_DIR + "EnemyNoBattleBgm" + PRES_SUFFIX
+MID_BOSS = PRES_DIR + "Enemy_IronKnuckle_Pair" + PRES_SUFFIX
 PLAYER_AFF = "Component/AffiliationParam/Player.game__component__AffiliationParam.bgyml"
 PLAYER_BB = "Component/Blackboard/BlackboardParamTable/ComponentAffiliation.engine__component__BlackboardParamTable.bgyml"
 
@@ -33,7 +37,12 @@ def enemy_members():
         AP: byml.dumps({"$parent": "Work/Actor/EnemyBase.engine__actor__ActorParam.gyml", "Components": {
             "BSARef": "?" + BSA,
             "ActorGameDataSetting": "?Component/ActorGameDataSetting/BancResetNoItemWarp.game__component__ActorGameDataSetting.bgyml",
-            "ModelInfoRef": "?Component/ModelInfo/Enemy_Stalchild.engine__component__ModelInfo.bgyml"}}),
+            "ModelInfoRef": "?Component/ModelInfo/Enemy_Stalchild.engine__component__ModelInfo.bgyml",
+            # A mid-boss presentation (as Enemy_IronKnuckle_Black's in the romfs): never the form's.
+            "BattlePresentationRef": "?" + MID_BOSS}}),
+        MID_BOSS: byml.dumps({"$parent": "Work/" + PRES_DIR + "EnemyMiddleBoss" + PRES_SUFFIX[:-6] + ".gyml",
+                              "BattleGroupNameHash": byml.UInt(1853412701), "IsEnabledBattleGroup": True}),
+        NO_BGM: byml.dumps({"BattlePresentationConditionList": []}),
         BSA: byml.dumps({"ActionSlotMainAin": "Work/AI/Root/Enemy_Stalchild.action.root.ain",
                          "BrainAinPath": "Work/AI/Root/Enemy_Stalchild.brain.root.ain",
                          "SchedulerParamPath": "Work/BSA/SchedulerParam/Enemy_Stalchild.game__bsa__SchedulerParam.gyml"}),
@@ -238,6 +247,31 @@ class EnemyFormTest(unittest.TestCase):
         sched = byml.loads(files["BSA/SchedulerParam/CoopForm_Stalchild.game__bsa__SchedulerParam.bgyml"])
         self.assertEqual([enemy_forms._num(v["BrainVerb"]) for v in sched["BrainVerbs"]], [LAND, EVENT])
         self.assertIs(sched["UseCustomScheduler"], False)
+
+    def test_every_form_gets_the_no_battle_presentation(self):
+        # review-a105-6 13: a mid-boss enemy's presentation (its BGM, its battle group) is never the form's.
+        files = form()
+        comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        self.assertEqual(comps["BattlePresentationRef"], "?" + NO_BGM)
+        self.assertEqual(comps["BattlePresentationRef"], "?" + enemy_forms.FORM_BATTLE_PRESENTATION)
+        self.assertIn(NO_BGM, files)  # the game's own member, kept from the enemy's pack
+        self.assertEqual(byml.loads(files[NO_BGM]), {"BattlePresentationConditionList": []})  # unchanged
+        # The others' copy is made from the form's files: the same presentation.
+        copy, copy_files = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        copy_comps = byml.loads(copy_files[build.actor_param_path(copy)])["Components"]
+        self.assertEqual(copy_comps["BattlePresentationRef"], "?" + NO_BGM)
+        # A source with no presentation at all gets it too.
+        m = enemy_members()
+        ap = byml.loads(m[AP])
+        del ap["Components"]["BattlePresentationRef"]
+        m[AP] = byml.dumps(ap)
+        comps = byml.loads(form(m)["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        self.assertEqual(comps["BattlePresentationRef"], "?" + NO_BGM)
+        # A pack without the member is left out, never given an invented one.
+        m = enemy_members()
+        del m[NO_BGM]
+        with self.assertRaises(enemy_forms.FormError):
+            form(m)
 
     def test_every_enemy_file_is_kept_but_its_actor_param(self):
         files = form()
