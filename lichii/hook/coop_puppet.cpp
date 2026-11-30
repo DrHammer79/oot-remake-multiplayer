@@ -2894,6 +2894,39 @@ void Director::ClothProbe(Guest& guest, std::uint64_t actor, const std::string& 
                   a464, a6a4, h1d0, h1f0, h1f2, h1f4, h1f6, static_cast<unsigned long long>(o48), vel[0], vel[1],
                   vel[2]);
     line += gate;
+    // u32 +0x464 is the OR of the masks of the actor's requests (main+0x12ca24..0x12ca5c): a tree at +0x468 whose
+    // nodes are {left +0, right +8, parent|colour +0x10, key u32 +0x18, mask u32 +0x1c}, added by main+0x12e210
+    // (actor, key, mask), removed by main+0x20f7b0 (actor, key). Bit 0x800 of +0x464 is what main+0x12cb68 copies
+    // into the cloth holder's off bit (+0x1d0 bit 0). Listed in order, at most 12.
+    std::uint64_t root = 0;
+    ReadValue(guest, actor + 0x468, root);
+    std::vector<std::uint64_t> todo;
+    if (root != 0) {
+        todo.push_back(root);
+    }
+    int listed = 0;
+    while (!todo.empty() && listed < 12) {
+        const std::uint64_t node = todo.back();
+        todo.pop_back();
+        std::uint64_t left = 0;
+        std::uint64_t right = 0;
+        std::uint32_t key = 0;
+        std::uint32_t mask = 0;
+        if (!ReadValue(guest, node, left) || !ReadValue(guest, node + 8, right) || !ReadValue(guest, node + 0x18, key) ||
+            !ReadValue(guest, node + 0x1c, mask)) {
+            break;
+        }
+        char req[40];
+        std::snprintf(req, sizeof(req), " req %08x:%08x", key, mask);
+        line += req;
+        ++listed;
+        if (right != 0) {
+            todo.push_back(right);
+        }
+        if (left != 0) {
+            todo.push_back(left);
+        }
+    }
     Say(line);
 }
 
