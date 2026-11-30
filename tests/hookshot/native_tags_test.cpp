@@ -3,6 +3,7 @@
 // game memory (the UI manager, the balloon screen and its parts) that records the game calls.
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <string>
@@ -138,6 +139,82 @@ TEST_CASE("native tags: the nearest get the last parts first, at most 15, the un
     CHECK(plan[14].name == "P2");
     CHECK(plan[0].rgb == 0x112233);
     CHECK(T::PlanParts(far_to_near, 0, 720).empty());
+}
+
+TEST_CASE("native tags: tag-hud-0130, a tag over a HUD panel moves just out of it, never over it") {
+    // the party HUD of rc17's hand shot 368-A-moves-A.png: the left edge, "You (mic on)" and B's block under it
+    const T::Box hud{-1920.0f, -1920.0f + 500.0f, 1080.0f - 1120.0f, 1080.0f - 830.0f};
+    const float w = T::TagWidth("B") / 2.0f + T::kTagMargin, h = T::kTagHeight + T::kTagMargin;
+    const auto clear_of = [&](const std::array<float, 2>& p, const T::Box& b) {
+        return p[0] <= b.left - w || p[0] >= b.right + w || p[1] <= b.bottom - h || p[1] >= b.top + h;
+    };
+    // the shot's tag: B at the screen's left edge, its balloon on "You (mic on)"
+    const auto at = T::LayoutPoint(84.0f, 311.0f, 1280.0f, 720.0f);
+    REQUIRE_FALSE(clear_of(at, hud));
+    const auto moved = T::Avoid("B", at, {hud});
+    REQUIRE(moved);
+    CHECK(clear_of(*moved, hud));
+    CHECK(std::fabs((*moved)[0]) <= 1920.0f);
+    CHECK(std::fabs((*moved)[1]) <= 1080.0f);
+    // moved across the nearest side only (here: up, over the panel's top edge), x kept
+    CHECK((*moved)[0] == doctest::Approx(at[0]));
+    CHECK((*moved)[1] == doctest::Approx(hud.top + h));
+    // a tag already clear is not moved
+    const std::array<float, 2> far{800.0f, 0.0f};
+    CHECK(T::Avoid("B", far, {hud}) == far);
+    CHECK(T::Avoid("B", far, {}) == far);
+    // a longer name: a wider balloon, moved further
+    CHECK(T::TagWidth("Sheik the Wanderer") > T::TagWidth("B"));
+    // a tag at a tall panel's right side goes right, by its own (wider) balloon
+    const float wl = T::TagWidth("Sheik the Wanderer") / 2.0f + T::kTagMargin;
+    const T::Box tall{-1920.0f, -1420.0f, -600.0f, 600.0f};
+    const std::array<float, 2> low{tall.right - 10.0f, 0.0f};
+    CHECK(T::Avoid("Sheik the Wanderer", low, {tall}) == std::array<float, 2>{tall.right + wl, 0.0f});
+}
+
+TEST_CASE("native tags: tag-hud-0130, every screen edge and the minimap corner") {
+    const float h = T::kTagHeight + T::kTagMargin;
+    // a box on the bottom edge (a minimap-like corner, 552 wide, 690 right and below the middle as the dungeon frame)
+    const T::Box mini{1536.0f - 276.0f, 1536.0f + 276.0f, -690.0f - 276.0f, -690.0f + 276.0f};
+    const float wb = T::TagWidth("B") / 2.0f + T::kTagMargin;
+    // inside its lower right: right is off the canvas, down is off the canvas: the nearest that stays on it
+    const auto m = T::Avoid("B", {1700.0f, -900.0f}, {mini});
+    REQUIRE(m);
+    CHECK((*m)[0] >= -1920.0f);
+    CHECK((*m)[0] <= 1920.0f);
+    CHECK((*m)[1] <= 1080.0f);
+    CHECK((*m)[1] >= -1080.0f);
+    CHECK(((*m)[0] <= mini.left - wb || (*m)[1] >= mini.top + h));
+    // a box over the whole top edge: pushed down under it
+    const T::Box top{-1920.0f, 1920.0f, 700.0f, 1080.0f};
+    const auto t = T::Avoid("B", {0.0f, 1000.0f}, {top});
+    REQUIRE(t);
+    CHECK((*t)[1] == doctest::Approx(700.0f - h));
+    // a box the whole canvas: no place, the tag is left out
+    const T::Box all{-1920.0f, 1920.0f, -1080.0f, 1080.0f};
+    CHECK_FALSE(T::Avoid("B", {0.0f, 0.0f}, {all}));
+    // two boxes side by side: out of both (not pushed from one into the other)
+    // (their reaches overlap: going right out of a lands in b, going left out of b lands in a)
+    const T::Box a{-1920.0f, -1000.0f, -200.0f, 200.0f}, b{-1000.0f + wb, 0.0f, -200.0f, 200.0f};
+    const auto ab = T::Avoid("B", {-1000.0f + wb / 2.0f, 0.0f}, {a, b});
+    REQUIRE(ab);
+    for (const T::Box& x : {a, b}) {
+        CHECK(((*ab)[0] <= x.left - wb || (*ab)[0] >= x.right + wb || (*ab)[1] <= x.bottom - h || (*ab)[1] >= x.top + h));
+    }
+}
+
+TEST_CASE("native tags: tag-hud-0130, PlanParts keeps every tag out of the HUD panels") {
+    const T::Box hud{-1920.0f, -1420.0f, -40.0f, 250.0f};
+    std::vector<T::Spot> spots = {{"B", 84.0f, 311.0f, 1.0f, 0xFFFFFF, ""}, {"C", 640.0f, 360.0f, 1.0f, 0xFFFFFF, ""}};
+    const auto plain = T::PlanParts(spots, 1280, 720);
+    const auto kept = T::PlanParts(spots, 1280, 720, {hud});
+    REQUIRE(plain.size() == 2);
+    REQUIRE(kept.size() == 2);
+    CHECK(kept[0].at == plain[0].at);           // C, in the middle: untouched
+    CHECK(kept[1].at != plain[1].at);           // B, on the HUD: moved
+    CHECK(kept[1].at == *T::Avoid("B", plain[1].at, {hud}));
+    // no room anywhere: left out
+    CHECK(T::PlanParts(spots, 1280, 720, {T::Box{-1920.0f, 1920.0f, -1080.0f, 1080.0f}}).empty());
 }
 
 TEST_CASE("native tags: row 341, the typing / talking mark goes after the name, kept whole after the cut") {

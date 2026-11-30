@@ -534,7 +534,7 @@ void Diagnose(const Menu& menu, bool dungeon, bool placed) {
 
 }  // namespace
 
-std::optional<map::MinimapPanes> Minimap(bool dungeon) {
+std::optional<map::MinimapPanes> Minimap(bool dungeon, bool diagnose) {
     const auto menu = MenuState();
     if (!menu || menu->hud_screen == 0) {
         return std::nullopt;
@@ -550,7 +550,7 @@ std::optional<map::MinimapPanes> Minimap(bool dungeon) {
     }
     const bool placed = picture && window && map::pane_usable(*picture) && map::pane_usable(*window) && alpha > 0.0f &&
                         picture->alpha > 0.0f && window->alpha > 0.0f;  // (the frame alone over no picture: none)
-    Diagnose(*menu, dungeon, placed);
+    if (diagnose) Diagnose(*menu, dungeon, placed);
     if (!placed) {
         return std::nullopt;
     }
