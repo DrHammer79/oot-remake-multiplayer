@@ -25,7 +25,7 @@ check_form. Nothing from the game is in this file.
 """
 import os
 
-from . import ainb, byml
+from . import ainb, byml, msbt
 from .boss_beaten import murmur3
 
 # The kinds (forms-kinds-342): (the enemy's actor, the form's actor, the moves the hook's driver asks as (the enemy's
@@ -314,3 +314,61 @@ def make_copy_variant(files, form_name, actor_param_path):
     out = {k: v for k, v in files.items() if k != form_ap}
     out[actor_param_path(name)] = byml.dumps({"Components": comps})
     return name, out
+
+
+# The strip's names (A #105 01:35): each form's enemy as the game itself names it, in every language the romfs has.
+# Each Mals archive (romfs/Mals/<code>.Product.<n>.sarc.zs: USen, JPja, EUfr ...) holds ActorMsg/Enemy.msbt, whose
+# label <enemy>_Name is the enemy's name as the game shows it ("Enemy_IronKnuckle_Black_Name": "Iron Knuckle" in
+# USen). Its grammar tags (gender, article) are left out: only the text. Written to NAMES_FILE beside
+# coop_puppet.json, one "<form actor>\t<Mals code>\t<name>" line each (UTF-8); the hook's coop_enemy_forms_ui.h
+# ParseFormNames reads it and shows the game's language (its font set has those letters).
+NAMES_FILE = "coop_form_names.txt"
+NAMES_MSBT = "ActorMsg/Enemy.msbt"
+MALS_SUFFIX = ".sarc.zs"
+
+
+def mals_archives(mals_dir):
+    """{Mals code: archive path} of romfs/Mals: the highest Product number per code ("USen.Product.110.sarc.zs")."""
+    best = {}
+    try:
+        names = os.listdir(mals_dir)
+    except OSError:
+        return {}
+    for n in names:
+        parts = n.split(".")
+        if not n.endswith(MALS_SUFFIX) or len(parts) != 5 or parts[1] != "Product" or not parts[2].isdigit():
+            continue
+        code, num = parts[0], int(parts[2])
+        if code not in best or num > best[code][0]:
+            best[code] = (num, os.path.join(mals_dir, n))
+    return {code: path for code, (_, path) in sorted(best.items())}
+
+
+def game_names(msbts, sources):
+    """{enemy: {Mals code: name}} for each of `sources` (enemy actors) from `msbts` ({Mals code: Msbt of
+    NAMES_MSBT}). A language without the label, or whose text is empty, is left out for that enemy."""
+    out = {}
+    for source in sources:
+        label = source + "_Name"
+        row = {}
+        for code, m in sorted(msbts.items()):
+            try:
+                items = m.text(label)
+            except KeyError:
+                continue
+            text = "".join(i for i in items if isinstance(i, str)).strip()
+            text = " ".join(text.replace("\t", " ").split())
+            if text:
+                row[code] = text
+        if row:
+            out[source] = row
+    return out
+
+
+def names_text(forms, names):
+    """NAMES_FILE's text: one line per (form actor, Mals code), the forms in `forms`' order ((enemy, actor) pairs)."""
+    lines = []
+    for source, actor in forms:
+        for code, text in sorted(names.get(source, {}).items()):
+            lines.append(f"{actor}\t{code}\t{text}")
+    return "".join(line + "\n" for line in lines)

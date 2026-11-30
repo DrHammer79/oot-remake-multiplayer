@@ -83,6 +83,24 @@ std::set<std::string> InstalledForms() {
     return forms;
 }
 
+ui::FormNames InstalledFormNames() {
+    // The game's own names of the forms (coop_enemy_forms_ui.h FormNames): coop_form_names.txt beside each mod
+    // folder's coop_puppet.json (tools/puppet_pack/enemy_forms.py NAMES_FILE). None (an older pack): empty, the strip
+    // shows each form's word.
+    ui::FormNames names;
+    std::error_code ec;
+    const auto title = Common::FS::GetEdenPath(Common::FS::EdenPath::LoadDir) / "0400486024DEC000";
+    for (const auto& mod : std::filesystem::directory_iterator(title, ec)) {
+        std::ifstream in(mod.path() / "coop_form_names.txt", std::ios::binary);
+        if (!in) {
+            continue;
+        }
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        names.merge(ui::ParseFormNames(text));
+    }
+    return names;
+}
+
 bool SwitchOnNow() {
     static const bool on = [] {
 #ifdef _WIN32
@@ -125,6 +143,7 @@ struct Shared {
     std::optional<ui::Entry> pick;      // (pad_mutex) the strip's pick, taken by the frame
     bool strip_open = false;            // (pad_mutex) for StripLine
     std::size_t strip_cursor = 0;       // (pad_mutex)
+    ui::FormNames names;                // (pad_mutex) the game's names of the forms, read with the pack
     float stick_x = 0, stick_y = 0;     // (pad_mutex) -1..1
     bool attack = false, sink = false, second = false;  // (pad_mutex) presses not yet taken by the caller
     bool attack_held = false, sink_held = false, second_held = false;  // (pad_mutex)
@@ -697,14 +716,16 @@ void StripCanShow(bool can) noexcept {
     TheShared().can_show.store(can && SwitchOnNow(), std::memory_order_release);
 }
 
-std::optional<std::string> StripLine(std::string (*word)(std::string_view)) noexcept {
+std::optional<std::string> StripLine(std::string (*word)(std::string_view), std::string_view game_code,
+                                     bool (*fits)(std::string_view)) noexcept {
     try {
         Shared& s = TheShared();
         std::lock_guard lock(s.pad_mutex);
         if (!s.strip_open || !s.can_show.load(std::memory_order_acquire)) {
             return std::nullopt;
         }
-        return word ? ui::BannerLine(s.entries, s.strip_cursor, word) : ui::BannerLine(s.entries, s.strip_cursor);
+        // (a null function pointer makes an empty std::function: English words, anything fits)
+        return ui::BannerLine(s.entries, s.strip_cursor, word, s.names, game_code, fits);
     } catch (...) {
         return std::nullopt;
     }
@@ -793,6 +814,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     s.main_base.store(main_base, std::memory_order_release);
     if (!f.pack) {
         f.pack = InstalledForms();
+        {
+            ui::FormNames names = InstalledFormNames();
+            std::lock_guard lock(s.pad_mutex);
+            s.names = std::move(names);
+        }
         Say(f.pack->empty() ? std::string("the puppet pack has no form actor (made before forms, or without "
                                           "--enemy-forms): D-pad Down stays the game's")
                             : "on: hold D-pad Down for the " + std::string(ChosenKind()) +

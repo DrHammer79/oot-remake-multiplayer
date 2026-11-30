@@ -49,23 +49,125 @@ std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor) {
 
 std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor,
                        const std::function<std::string(std::string_view)>& word) {
+    return BannerLine(entries, cursor, word, FormNames{}, {});
+}
+
+FormNames ParseFormNames(std::string_view text) {
+    FormNames out;
+    while (!text.empty()) {
+        const std::size_t end = text.find('\n');
+        std::string_view line = text.substr(0, end);
+        text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        const std::size_t a = line.find('\t');
+        const std::size_t b = a == std::string_view::npos ? a : line.find('\t', a + 1);
+        if (b == std::string_view::npos || a == 0 || b == a + 1 || b + 1 >= line.size() ||
+            line.find('\t', b + 1) != std::string_view::npos) {
+            continue;
+        }
+        out[std::string(line.substr(0, a))][std::string(line.substr(a + 1, b - a - 1))] =
+            std::string(line.substr(b + 1));
+    }
+    return out;
+}
+
+namespace {
+
+std::string Lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return out;
+}
+
+std::string_view MalsExact(std::string_view code) {
+    struct Row {
+        std::string_view code;
+        std::string_view mals;
+    };
+    static constexpr Row kRows[] = {
+        {"en", "USen"},    {"en-us", "USen"},   {"en-gb", "EUen"},   {"ja", "JPja"},      {"fr", "EUfr"},
+        {"fr-ca", "USfr"}, {"de", "EUde"},      {"it", "EUit"},      {"es", "EUes"},      {"es-419", "USes"},
+        {"nl", "EUnl"},    {"ru", "EUru"},      {"pl", "EUpl"},      {"pt", "USpt"},      {"pt-br", "USpt"},
+        {"ko", "KRko"},    {"zh", "CNzh"},      {"zh-cn", "CNzh"},   {"zh-hans", "CNzh"}, {"zh-tw", "TWzh"},
+        {"zh-hk", "TWzh"}, {"zh-hant", "TWzh"},
+    };
+    for (const Row& r : kRows) {
+        if (r.code == code) {
+            return r.mals;
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
+std::string_view MalsFor(std::string_view game_code) {
+    std::string code = Lower(game_code);
+    std::replace(code.begin(), code.end(), '_', '-');
+    if (const auto m = MalsExact(code); !m.empty()) {
+        return m;
+    }
+    const std::size_t first = code.find('-');
+    if (first == std::string::npos) {
+        return {};
+    }
+    if (const std::size_t second = code.find('-', first + 1); second != std::string::npos) {
+        if (const auto m = MalsExact(std::string_view(code).substr(0, second)); !m.empty()) {
+            return m;
+        }
+    }
+    return MalsExact(std::string_view(code).substr(0, first));
+}
+
+std::string GameName(const FormNames& names, std::string_view actor, std::string_view game_code) {
+    const auto it = names.find(actor);
+    if (it == names.end()) {
+        return {};
+    }
+    for (const std::string_view code : {MalsFor(game_code), std::string_view("USen"), std::string_view("EUen")}) {
+        if (code.empty()) {
+            continue;
+        }
+        if (const auto n = it->second.find(code); n != it->second.end() && !n->second.empty()) {
+            return n->second;
+        }
+    }
+    return {};
+}
+
+std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor,
+                       const std::function<std::string(std::string_view)>& word, const FormNames& names,
+                       std::string_view game_code, const std::function<bool(std::string_view)>& fits) {
     if (cursor >= entries.size()) {
         return {};
     }
     const auto shown = [&](const Entry& e) {
+        if (!e.IsLink()) {
+            if (std::string game = GameName(names, e.actor, game_code); !game.empty()) {
+                return game;  // (the game's own text, already in its language: never through `word`)
+            }
+        }
         const std::string en = ShownName(e);
         return word ? word(en) : en;
     };
-    std::string line;
-    if (cursor > 0) {
-        line += shown(entries[cursor - 1]) + "  ";
+    const std::string left = cursor > 0 ? shown(entries[cursor - 1]) + "  " : std::string();
+    const std::string mid = "[ " + shown(entries[cursor]) + " ]";
+    const std::string right = cursor + 1 < entries.size() ? "  " + shown(entries[cursor + 1]) : std::string();
+    const std::string where = "  " + std::to_string(cursor + 1) + "/" + std::to_string(entries.size());
+    // Too wide for the banner (a long name in a long language): the left neighbour goes first, then the right one;
+    // the slot under the cursor and where it is stay.
+    for (const std::string& line : {left + mid + right + where, mid + right + where}) {
+        if (!fits || fits(line)) {
+            return line;
+        }
     }
-    line += "[ " + shown(entries[cursor]) + " ]";
-    if (cursor + 1 < entries.size()) {
-        line += "  " + shown(entries[cursor + 1]);
-    }
-    line += "  " + std::to_string(cursor + 1) + "/" + std::to_string(entries.size());
-    return line;
+    return mid + where;
 }
 
 std::size_t IndexOf(const std::vector<Entry>& entries, std::string_view enemy) {
