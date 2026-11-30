@@ -73,22 +73,25 @@ TEST_CASE("the strip lists Link first, then each kind both in the pack and unloc
     }
 }
 
-TEST_CASE("plain Link: a tap of D-pad Down is the game's at once, a hold opens the strip on Link") {
+TEST_CASE("plain Link: a tap of D-pad Down is the game's on the let go, a hold opens the strip on Link") {
     Strip s;
-    // A tap: the game gets it on the same read and nothing is picked.
+    // A tap: held back while it may become the strip's, then the game's from the let go for kTapMs; no pick.
     auto o = s.Step(Down(), 0, true, 3, false, 0);
-    CHECK(o.down_to_game);
+    CHECK_FALSE(o.down_to_game);
     CHECK_FALSE(o.open);
     o = s.Step({}, 100, true, 3, false, 0);
-    CHECK_FALSE(o.down_to_game);
+    CHECK(o.down_to_game);
     CHECK_FALSE(o.pick);
     CHECK_FALSE(o.closed);
+    CHECK(s.Step({}, 100 + Strip::kTapMs - 1, true, 3, false, 0).down_to_game);
+    CHECK_FALSE(s.Step({}, 100 + Strip::kTapMs, true, 3, false, 0).down_to_game);
+    CHECK_FALSE(s.Step({}, 400, true, 3, false, 0).down_to_game);
 
-    // A hold: the game's until kOpenMs, then ours.
+    // A hold: never the game's (forms-strip-fix: rc17's Navi talk under the strip), the strip's from kOpenMs.
     o = s.Step(Down(), 1000, true, 3, false, 0);
-    CHECK(o.down_to_game);
+    CHECK_FALSE(o.down_to_game);
     o = s.Step(Down(), 1000 + Strip::kOpenMs - 1, true, 3, false, 0);
-    CHECK(o.down_to_game);
+    CHECK_FALSE(o.down_to_game);
     CHECK_FALSE(o.open);
     o = s.Step(Down(), 1000 + Strip::kOpenMs, true, 3, false, 0);
     CHECK(o.opened);
@@ -102,6 +105,78 @@ TEST_CASE("plain Link: a tap of D-pad Down is the game's at once, a hold opens t
     CHECK_FALSE(o.pick);
     CHECK_FALSE(o.open);
     CHECK_FALSE(o.eat);
+}
+
+TEST_CASE("forms-strip-fix: no D-pad press reaches the game under the strip, before it opens or after it closes") {
+    using namespace CoopEnemyFormsUi::pad;
+    Strip s;
+    // rc17: D-pad Down + Right pressed together opened Navi's talk. From the hold's first read the whole D-pad is
+    // kept from the game, Down too, while the hold may become the strip's.
+    auto p = Down();
+    p.right = true;
+    auto o = s.Step(p, 0, true, 4, false, 0);
+    CHECK_FALSE(o.down_to_game);
+    CHECK((o.eat_mask & kDpad) == kDpad);
+    CHECK((o.eat_mask & b) == 0);           // (B is the game's until the strip opens: Link may swing meanwhile)
+    p.right = false;
+    p.up = true;
+    p.left = true;
+    o = s.Step(p, 200, true, 4, false, 0);
+    CHECK((o.eat_mask & kDpad) == kDpad);
+    // Open: B, the D-pad and the stick are the strip's.
+    o = s.Step(Down(), Strip::kOpenMs, true, 4, false, 0);
+    REQUIRE(o.open);
+    CHECK((o.eat_mask & kEatenWhileOpen) == kEatenWhileOpen);
+    // D-pad Right steps to the Stalchild; D-pad Down let go with Right still held: the pick, and Right stays kept
+    // from the game until it is let go (no new press for the game: Navi's talk).
+    p = Down();
+    p.right = true;
+    o = s.Step(p, Strip::kOpenMs + 16, true, 4, false, 0);
+    CHECK(o.cursor == 1);
+    p.down = false;
+    o = s.Step(p, Strip::kOpenMs + 32, true, 4, false, 0);
+    REQUIRE(o.pick);
+    CHECK(*o.pick == 1);
+    CHECK_FALSE(o.down_to_game);            // (a strip's hold is never a tap for the game)
+    CHECK((o.eat_mask & right) != 0);
+    for (std::uint64_t t = Strip::kOpenMs + 48; t < Strip::kOpenMs + 2000; t += 16) {
+        o = s.Step(p, t, true, 4, false, 0);
+        CHECK((o.eat_mask & right) != 0);
+        CHECK_FALSE(o.down_to_game);
+    }
+    o = s.Step({}, Strip::kOpenMs + 2016, true, 4, false, 0);
+    CHECK(o.eat_mask == 0);
+    // A new press of Right is the game's again.
+    StripPad r;
+    r.right = true;
+    CHECK(s.Step(r, Strip::kOpenMs + 2032, true, 4, false, 0).eat_mask == 0);
+}
+
+TEST_CASE("forms-strip-fix: a B held through a closed strip stays kept until let go, a D-pad held over a tap too") {
+    using namespace CoopEnemyFormsUi::pad;
+    Strip s;
+    s.Step(Down(), 0, true, 3, false, 0);
+    REQUIRE(s.Step(Down(), Strip::kOpenMs, true, 3, false, 0).open);
+    auto p = Down();
+    p.cancel = true;
+    auto o = s.Step(p, Strip::kOpenMs + 16, true, 3, false, 0);
+    REQUIRE(o.closed);
+    p.down = false;   // (Down let go, B still held: no sword swing for the game)
+    o = s.Step(p, Strip::kOpenMs + 32, true, 3, false, 0);
+    CHECK((o.eat_mask & b) != 0);
+    CHECK_FALSE(o.pick);
+    CHECK(s.Step({}, Strip::kOpenMs + 48, true, 3, false, 0).eat_mask == 0);
+
+    // A tap of Down with Left (the ocarina) held: Left was kept while the tap could be the strip's, so it stays
+    // kept until let go; the tap itself is the game's.
+    p = Down();
+    p.left = true;
+    s.Step(p, 5000, true, 3, false, 0);
+    p.down = false;
+    o = s.Step(p, 5100, true, 3, false, 0);
+    CHECK(o.down_to_game);
+    CHECK((o.eat_mask & left) != 0);
+    CHECK(s.Step({}, 5300, true, 3, false, 0).eat_mask == 0);
 }
 
 TEST_CASE("open: D-pad Right / Left and the stick move the cursor, stopping at the ends, letting go takes it") {
@@ -183,8 +258,9 @@ TEST_CASE("open: what is held when it opens does not step, B closes it with no p
     o = s.Step({}, Strip::kOpenMs + 2016, true, 3, false, 0);
     CHECK_FALSE(o.pick);
     CHECK_FALSE(o.closed);
-    // The next press is the game's at once.
-    CHECK(s.Step(Down(), Strip::kOpenMs + 3000, true, 3, false, 0).down_to_game);
+    // The next press counts again: held back (it may be the strip's), the game's as a tap on the let go.
+    CHECK_FALSE(s.Step(Down(), Strip::kOpenMs + 3000, true, 3, false, 0).down_to_game);
+    CHECK(s.Step({}, Strip::kOpenMs + 3100, true, 3, false, 0).down_to_game);
 }
 
 TEST_CASE("in a form: a tap is back to Link, a hold opens on the form, the D-pad Down is never the game's") {
