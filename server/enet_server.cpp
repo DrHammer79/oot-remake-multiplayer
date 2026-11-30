@@ -158,9 +158,10 @@ void EnetServer::service(std::uint32_t timeout_ms) {
 std::size_t EnetServer::end_session() {
   std::vector<ENetPeer*> all;
   all.reserve(peers_.size());
-  for (const auto& [id, peer] : peers_) {
-    if (!session_.is_hosting_game(id)) all.push_back(peer);   // (the host's own game left by itself)
-  }
+  // Every connection still here (review-c123-32): the hosting game's own has left first (Menu::RunHost says goodbye,
+  // and Session hands host_ to the longest-joined guest), so host_ names a guest by now and is no way to skip ours.
+  // Were ours still in, it hears HEND too: its co-op is stopping anyway, and the page's note is a guest's only.
+  for (const auto& [id, peer] : peers_) all.push_back(peer);
   for (ENetPeer* peer : all) drop_now(peer, net::kDisconnectHostEnded, "the host ended the session");
   if (host_ != nullptr) enet_host_flush(host_);
   return all.size();
