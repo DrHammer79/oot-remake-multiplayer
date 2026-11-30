@@ -1775,7 +1775,13 @@ TEST_CASE("a Link effect has its number, channel and layout, its end flag, and o
   CHECK(decode(p, pb) == Error::none);
   CHECK(std::get<LinkEffect>(pb) == LinkEffect{2, 0, "Blur_Default", 1});
   CHECK(encode(LinkEffect{0, 0, "Blur_Default", kLinkEffectPieces}, out) == Error::none);
-  CHECK(encode(LinkEffect{0, 0, "Blur_Default", kLinkEffectPieces + 1}, out) == Error::bad_value);
+  // Row 316: piece kLinkEffectNavi (9) is the sender's own Navi's user; past it: refused.
+  CHECK(kLinkEffectNavi == kLinkEffectPieces + 1);
+  const Bytes nv = must_encode(LinkEffect{3, kLinkEffectEnd, "LockOn_St", kLinkEffectNavi});
+  Message nb;
+  CHECK(decode(nv, nb) == Error::none);
+  CHECK(std::get<LinkEffect>(nb) == LinkEffect{3, kLinkEffectEnd, "LockOn_St", kLinkEffectNavi});
+  CHECK(encode(LinkEffect{0, 0, "Blur_Default", kLinkEffectNavi + 1}, out) == Error::bad_value);
   Bytes bad = must_encode(LinkEffect{0, 0, "DinFire"});
   bad[kHeaderSize + 1] = 0x80;
   Message m;

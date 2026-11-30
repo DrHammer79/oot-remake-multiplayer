@@ -169,6 +169,9 @@ std::uint32_t BoneCountOf(std::uint32_t skeleton);
 // same skeleton. A build without it never writes such a pose (no held piece has that id). LICHII_COOP_NAVI_POSE=0: off.
 inline constexpr std::string_view kNaviActor = "Npc_Navi";
 std::uint32_t NaviSkeletonId(std::uint32_t bone_count);
+// Our own Navi (kNaviActor) while she is out, as OnCalcFrame last found her; 0 none (put away, no Link, a load).
+// Any thread. Her ELink user's effects go to the others as LINK_EFFECT piece kLinkEffectNavi (coop_objects.cpp).
+std::uint64_t OurNavi();
 // The name of the actor's model ("Player_Child", "Player_Adult") when it has
 // a skeleton and an FMDL model resource; nothing when not (yet).
 std::optional<std::string> ModelNameOf(CoopPuppet::Guest& guest, std::uint64_t actor);

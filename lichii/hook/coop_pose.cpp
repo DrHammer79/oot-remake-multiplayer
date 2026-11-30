@@ -3,6 +3,7 @@
 #include "coop_pose.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -891,6 +892,11 @@ std::optional<Pose> ReadLocal(State& s, CoopPuppet::Guest& guest, std::uint64_t 
 
 inline constexpr std::uint64_t kNaviSearchMs = 500;  // as CoopFairy::Wings::kSearchMs
 
+std::atomic<std::uint64_t>& OurNaviCell() {
+    static std::atomic<std::uint64_t> navi{0};
+    return navi;
+}
+
 bool NaviPoseOn() {
     static const bool on = [] {
         const char* v = std::getenv("LICHII_COOP_NAVI_POSE");
@@ -1109,17 +1115,20 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                     }
                 }
             }
-            // Row 316: our own Navi, as one more piece (NaviSkeletonId), while she is out.
+            // Row 316: our own Navi, found here for her pose and her effects (OurNavi, the effect sender).
+            if (s.navi != 0 && !CoopFairy::ActorNamed(guest, s.navi, kNaviActor)) {
+                s.navi = 0;  // a load made a new one (or none)
+            }
+            if (s.navi == 0 && (!s.navi_searched || now_ms - std::min(now_ms, s.navi_search_ms) >= kNaviSearchMs)) {
+                s.navi_searched = true;
+                s.navi_search_ms = now_ms;
+                s.navi = CoopFairy::FindActor(guest, main_base, kNaviActor);
+            }
+            const bool navi_out = s.navi != 0 && CoopFairy::ActorPresent(guest, s.navi);
+            OurNaviCell().store(navi_out ? s.navi : 0, std::memory_order_relaxed);
+            // Her pose, as one more piece (NaviSkeletonId), while she is out.
             if (NaviPoseOn()) {
-                if (s.navi != 0 && !CoopFairy::ActorNamed(guest, s.navi, kNaviActor)) {
-                    s.navi = 0;  // a load made a new one (or none)
-                }
-                if (s.navi == 0 && (!s.navi_searched || now_ms - std::min(now_ms, s.navi_search_ms) >= kNaviSearchMs)) {
-                    s.navi_searched = true;
-                    s.navi_search_ms = now_ms;
-                    s.navi = CoopFairy::FindActor(guest, main_base, kNaviActor);
-                }
-                if (s.navi != 0 && CoopFairy::ActorPresent(guest, s.navi)) {
+                if (navi_out) {
                     if (const auto skel = FindSkeleton(guest, s.navi)) {
                         if (auto pose = ReadPiece(guest, *skel)) {
                             pose->skeleton = NaviSkeletonId(skel->count);
@@ -1130,6 +1139,9 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
             }
             ++s.outbox_serial;
         }
+    }
+    if (player == 0) {
+        OurNaviCell().store(0, std::memory_order_relaxed);  // no Link (title, a load): no Navi of ours to send
     }
     for (const auto& [number, actor] : puppets) {
         if (actor == 0 || number >= s.tracks.size()) continue;
@@ -1193,6 +1205,10 @@ std::vector<proto::PoseBone> Encode(const Pose& pose) {
 }
 
 }  // namespace
+
+std::uint64_t OurNavi() {
+    return OurNaviCell().load(std::memory_order_relaxed);
+}
 
 bool WriteNavi(CoopPuppet::Guest& guest, std::uint8_t number, std::uint64_t fairy, std::uint64_t now_ms) {
     if (!NaviPoseOn() || fairy == 0 || number == 0) return false;

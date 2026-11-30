@@ -76,6 +76,11 @@ inline constexpr std::uint64_t kPieceAsset = 0x900;   // 8 bytes
 inline constexpr std::uint64_t kPieceText = 0x908;    // kNameMax + 1 bytes
 inline constexpr std::uint64_t kPieceHandle = 0x940;  // kHandleSlots handles of 8 bytes
 inline constexpr std::uint64_t kPieceEnd = 0x980;
+// Row 316: her Navi's effects (LINK_EFFECT piece kNaviPiece) on her player's fairy, after CoopPuppet::block::kNativeLook.
+inline constexpr std::uint64_t kNaviAsset = 0x990;   // 8 bytes
+inline constexpr std::uint64_t kNaviText = 0x998;    // kNameMax + 1 bytes
+inline constexpr std::uint64_t kNaviHandle = 0x9d0;  // kHandleSlots handles of 8 bytes
+inline constexpr std::uint64_t kNaviEnd = 0xa10;
 }  // namespace block
 
 // Limits (one place, so the tests and docs/puppet.md say the same).
@@ -120,6 +125,12 @@ std::uint64_t OurEffectUser();
 inline constexpr std::size_t kPieces = 8;  // = coop::protocol::kLinkEffectPieces
 void SetOurPieceEffectUsers(const std::array<std::uint64_t, kPieces>& users);
 std::uint64_t OurPieceEffectUser(std::size_t slot);
+// Row 316: our own Navi's ELink user (CoopPose::OurNavi, [[[navi + 0x270] + 0x68] + 0x70]; 0: she is not out). Her
+// keys (LockOn_St / LockOn_Ed, Talk, Wait, Trail: the romfs ELink2 Npc_Navi user; the fairy's Dm_Npc_Navi user has
+// the same table) go out as LINK_EFFECT piece kNaviPiece, and each other game plays them on our fairy's own user.
+inline constexpr std::uint8_t kNaviPiece = static_cast<std::uint8_t>(kPieces + 1);  // = coop::protocol::kLinkEffectNavi
+void SetOurNaviEffectUser(std::uint64_t user);
+std::uint64_t OurNaviEffectUser();
 
 // Reads guest memory; false when it cannot.
 using Read = std::function<bool(std::uint64_t address, void* out, std::size_t size)>;
@@ -134,7 +145,7 @@ std::vector<std::string> TakeCaught();
 struct EffectOut {
     std::string name;
     bool end = false;
-    std::uint8_t piece = 0;  // 0 our Link's user; slot + 1 a held piece's
+    std::uint8_t piece = 0;  // 0 our Link's user; slot + 1 a held piece's; kNaviPiece our Navi's
     bool operator==(const EffectOut&) const = default;
 };
 // The effect keys kept (and the ends found) since the last call, oldest first.
@@ -146,7 +157,7 @@ bool NoteOurCastField(std::string name, bool end);
 // The calc thread, every kTrackEveryMs while our Link is known: `playing` is
 // what our effect user plays now (CoopPuppetSound::Playing). A key caught and
 // sent at least kEndAfterMs ago that is no longer in it gets an end.
-// `piece` (slot + 1): the same for that held piece's user, each with its own tracker.
+// `piece` (slot + 1): the same for that held piece's user, each with its own tracker; kNaviPiece our Navi's.
 void TrackOurEffects(std::string_view playing, std::uint64_t now_ms, std::uint8_t piece = 0);
 // The tracker itself (one per sender; TrackOurEffects uses the module's).
 class EffectEnds {
@@ -276,6 +287,8 @@ std::vector<Cast> Casting(std::uint8_t player, std::uint64_t now_ms);
 Player::Cells EffectCells();
 // A Player with them.
 Player EffectPlayer();
+// Row 316: her Navi's effect Player (one per puppet slot, its own cells block::kNavi*), played on her player's fairy.
+Player NaviEffectPlayer();
 // The held pieces' effect Player (one per puppet, on the piece in `slot`: a key for another slot moves it there).
 Player PieceEffectPlayer();
 // The piece Player's move to `want` (review-c123-22): while the old piece (still on the puppet) has a key started,

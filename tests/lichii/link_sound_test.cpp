@@ -94,10 +94,11 @@ void Reset() {
     SetOurUser(0);
     SetOurEffectUser(0);
     SetOurPieceEffectUsers({});
+    SetOurNaviEffectUser(0);
     SetProbe(false);
     TakeCaught();
     TrackOurEffects("", ~std::uint64_t{0});  // every watched key ends
-    for (std::uint8_t piece = 1; piece <= kPieces; ++piece) {
+    for (std::uint8_t piece = 1; piece <= kNaviPiece; ++piece) {
         TrackOurEffects("", ~std::uint64_t{0}, piece);
     }
     TakeCaughtEffects();
@@ -600,8 +601,64 @@ TEST_CASE("link effect: a held piece's key (the sword trail) is caught as that s
     CHECK(TakeCaughtEffects().empty());
     TrackOurEffects("", ~std::uint64_t{0}, 1);
     CHECK(TakeCaughtEffects() == std::vector<EffectOut>{{"Blur_Default", true, 1}});
-    TrackOurEffects("", ~std::uint64_t{0}, static_cast<std::uint8_t>(kPieces + 1));  // no such piece: nothing
+    TrackOurEffects("", ~std::uint64_t{0}, static_cast<std::uint8_t>(kNaviPiece + 1));  // no such piece: nothing
     CHECK(TakeCaughtEffects().empty());
+}
+
+TEST_CASE("link effect: our Navi's key (her lock-on) is caught as piece kNaviPiece and ends on her own user (row 316)") {
+    Clean clean;
+    FakeGuest g;
+    constexpr std::uint64_t kOurEffects = 0x11000;
+    constexpr std::uint64_t kNavi = 0x13000;
+    static_assert(kNaviPiece == coop::protocol::kLinkEffectNavi);
+    PutAsset(g, "LockOn_St");
+    SetOurEffectUser(kOurEffects);
+    CHECK_FALSE(OnEmit(kNavi, kCell, g.AsRead()));  // her user not known (she is not out): not ours
+    CHECK(TakeCaughtEffects().empty());
+    SetOurNaviEffectUser(kNavi);
+    CHECK(OurNaviEffectUser() == kNavi);
+    REQUIRE(OnEmit(kNavi, kCell, g.AsRead()));
+    CHECK(TakeCaughtEffects() == std::vector<EffectOut>{{"LockOn_St", false, kNaviPiece}});
+    // Our Link's own key is still the Link's (piece 0), not hers.
+    PutAsset(g, "Charge_RotationCut");
+    REQUIRE(OnEmit(kOurEffects, kCell, g.AsRead()));
+    CHECK(TakeCaughtEffects() == std::vector<EffectOut>{{"Charge_RotationCut", false, 0}});
+    // Still on her list: no end; the Link's tracker does not end hers.
+    TrackOurEffects("LockOn_St", ~std::uint64_t{0}, kNaviPiece);
+    CHECK(TakeCaughtEffects().empty());
+    TrackOurEffects("", ~std::uint64_t{0}, kNaviPiece);  // gone (or she was put away: an empty list)
+    CHECK(TakeCaughtEffects() == std::vector<EffectOut>{{"LockOn_St", true, kNaviPiece}});
+    TrackOurEffects("", ~std::uint64_t{0});
+    CHECK(TakeCaughtEffects() == std::vector<EffectOut>{{"Charge_RotationCut", true, 0}});
+}
+
+TEST_CASE("link effect: the Navi Player plays on the fairy's user in its own cells (row 316)") {
+    FakeGuest g = Puppet();
+    Player p = NaviEffectPlayer();
+    Budget b;
+    std::vector<std::string> said;
+    const auto say = [&said](const std::string& s) { said.push_back(s); };
+    const auto none = [] { return std::string(); };
+    p.heard.Push("Talk", 1000);
+    auto c = Next(p, b, g, kMain, kActor, kUser, kBlock, 1000, none, "P2", say, true);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSearchAsset);
+    CHECK(c->x[1] == kBlock + block::kNaviAsset);
+    CHECK(g.TextAt(kBlock + block::kNaviText) == "Talk");
+    CHECK(g.TextAt(kBlock + block::kEffectText).empty());  // the Link's and the pieces' cells untouched
+    CHECK(g.TextAt(kBlock + block::kPieceText).empty());
+    g.Put<std::uint64_t>(kBlock + block::kNaviAsset, 0xb2);
+    Finish(p, 1, g, kBlock, "P2", say, true);
+    c = Next(p, b, g, kMain, kActor, kUser, kBlock, 1001, none, "P2", say, true);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kEmit);
+    CHECK(c->x[2] == kBlock + block::kNaviHandle);
+    Finish(p, 1, g, kBlock, "P2", say, true);
+    CHECK(said == std::vector<std::string>{"P2 Navi effect 'Talk'"});
+    // A new fairy (another actor): the old one's handles and assets are forgotten, nothing is killed on it.
+    End(p, "Talk");
+    c = Next(p, b, g, kMain, kActor + 0x1000, kUser, kBlock, 1002, none, "P2", say, true);
+    CHECK_FALSE(c);
 }
 
 TEST_CASE("link effect: the piece Player stops the old piece's key before it moves to another slot (review-c123-22)") {
