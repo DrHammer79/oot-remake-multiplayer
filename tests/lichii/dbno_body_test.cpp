@@ -2041,7 +2041,7 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): a downed adult held lying move
     CHECK(c.SteerWork() == 0);
 }
 
-TEST_CASE("dbno body (crawl-44-turn): the held steer turns its heading with the stick, back only past 120 degrees") {
+TEST_CASE("dbno body (crawl-44-turn): the held steer turns its heading with the stick, held back he turns round (crawl-44-6)") {
     const double frame = 1.0 / 60;
     const float step = Crawl::kCrawlTurnRadPerS * static_cast<float>(frame);
     std::optional<std::array<float, 3>> heading;
@@ -2079,21 +2079,32 @@ TEST_CASE("dbno body (crawl-44-turn): the held steer turns its heading with the 
     s = Crawl::SteerAlong(heading, 119 * kDeg, 1.0f, frame);
     REQUIRE(s);
     CHECK(AxisYaw(s->dir) == doctest::Approx(step).epsilon(1e-4));
-    // Past 120 degrees (135): the back move along the line, -heading; the heading's far end turns so his back
-    // follows the stick (the line's near end -45 degrees: the heading turns left).
+    // Past 120 degrees (135) too: the heading turns toward the stick (right) and he moves along it, never along
+    // -heading (crawl-44-6: the game's move + turn faces his body along his move, so a back move swung him round).
     heading = std::array<float, 3>{0.0f, 0.0f, 1.0f};
     s = Crawl::SteerAlong(heading, 135 * kDeg, 1.0f, frame);
     REQUIRE(s);
-    CHECK(AxisYaw(*heading) == doctest::Approx(-step).epsilon(1e-4));
-    CHECK(s->dir[0] == doctest::Approx(-(*heading)[0]));
-    CHECK(s->dir[2] == doctest::Approx(-(*heading)[2]));
-    CHECK(s->dir[2] < -0.99f);
-    // Straight back: back along the line, no turn.
+    CHECK(AxisYaw(*heading) == doctest::Approx(step).epsilon(1e-4));
+    CHECK(s->dir[0] == doctest::Approx((*heading)[0]));
+    CHECK(s->dir[2] == doctest::Approx((*heading)[2]));
+    CHECK(s->dir[2] > 0.99f);
+    // Straight back, held: he turns round, one step a frame, always moving along his heading, and once round
+    // (180 / 120 degrees a second = 1.5 s) crawls toward the stick, the turn's side kept the whole way.
     heading = std::array<float, 3>{0.0f, 0.0f, 1.0f};
     s = Crawl::SteerAlong(heading, 180 * kDeg, 1.0f, frame);
     REQUIRE(s);
-    CHECK(s->dir[2] == doctest::Approx(-1.0f));
-    CHECK(std::abs(AxisYaw(*heading)) < 1e-4f);
+    CHECK(std::abs(AxisYaw(*heading)) == doctest::Approx(step).epsilon(1e-4));
+    const float side = AxisYaw(*heading) > 0 ? 1.0f : -1.0f;
+    for (int i = 1; i < 100; ++i) {
+        s = Crawl::SteerAlong(heading, 180 * kDeg, 1.0f, frame);
+        REQUIRE(s);
+        CHECK(s->dir == *heading);
+        if (i < 85) {
+            CHECK(side * AxisYaw(*heading) == doctest::Approx((i + 1) * step).epsilon(1e-3));
+        }
+    }
+    CHECK((*heading)[2] == doctest::Approx(-1.0f).epsilon(1e-4));  // round: he crawls toward the stick
+    CHECK(s->speed == doctest::Approx(Crawl::kSteerMetresPerS / 60.0f));
     // A stall counts as kCrawlTurnMaxStepS only; the dead zone keeps the heading.
     heading = std::array<float, 3>{0.0f, 0.0f, 1.0f};
     s = Crawl::SteerAlong(heading, 90 * kDeg, 1.0f, 2.0);
@@ -2105,7 +2116,7 @@ TEST_CASE("dbno body (crawl-44-turn): the held steer turns its heading with the 
     CHECK(*heading == kept);
 }
 
-TEST_CASE("dbno body (crawl-44-turn): our held Link's heading turns frame by frame, back past 120 degrees, a new down starts again") {
+TEST_CASE("dbno body (crawl-44-turn): our held Link's heading turns frame by frame, back turns him round, a new down starts again") {
     Guest g;
     Crawl c;
     c.SetGroundOf(FlatCamera());
@@ -2128,15 +2139,19 @@ TEST_CASE("dbno body (crawl-44-turn): our held Link's heading turns frame by fra
     }
     CHECK(last == doctest::Approx(10 * Crawl::kCrawlTurnRadPerS * 0.016f).epsilon(1e-3));
     CHECK(SteerDir(g)[0] < 0.6f);  // (still mostly ahead, not right)
-    // The stick let go keeps the heading; a stick straight back of it moves him back along it.
+    // The stick let go keeps the heading; a stick straight back of it turns him round (one step, along his heading,
+    // never a move along -heading: crawl-44-6).
     t += 16;
     c.NoteStick(0.0f, 0.0f, t * 1000);
     REQUIRE(Steers(RunFrame(c, g, t)).size() == 1);  // (the stop)
     t += 16;
     c.NoteStick(-std::sin(last), -std::cos(last), t * 1000);
     REQUIRE(Steers(RunFrame(c, g, t)).size() == 1);
-    CHECK(SteerDir(g)[0] == doctest::Approx(-std::sin(last)).epsilon(1e-3));
-    CHECK(SteerDir(g)[2] == doctest::Approx(-std::cos(last)).epsilon(1e-3));
+    // (32 ms since the last steer, the stop frame in between: at most kCrawlTurnMaxStepS of turn)
+    CHECK(std::abs(AxisYaw(SteerDir(g)) - last) > 1e-4f);
+    CHECK(std::abs(AxisYaw(SteerDir(g)) - last) <=
+          Crawl::kCrawlTurnRadPerS * static_cast<float>(Crawl::kCrawlTurnMaxStepS) + 1e-3f);
+    CHECK(SteerDir(g)[0] * std::sin(last) + SteerDir(g)[2] * std::cos(last) > 0.99f);  // (still along his heading)
     // A new down: his heading starts again from his first stick (right: he sets off right at once).
     c.Want(Want(false, false, true, kActor));
     REQUIRE(Steers(RunFrame(c, g, t + 16)).size() == 1);  // (the stop)

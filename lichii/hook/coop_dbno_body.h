@@ -510,10 +510,11 @@ public:
     // kCrawlTurnDeadZone, not a number). Pure.
     static std::optional<Steer> SteerFor(float stick_yaw, float stick_length);
     // crawl-44-turn (A's crawl design): the held steer's move along a heading, as the game's crawl turns (TurnAxis).
-    // The first stick of a down sets the heading (`heading` empty: it becomes the stick's direction). Then sideways
-    // turns the heading toward the stick at most kCrawlTurnRadPerS (TurnedAxis, dt_s capped at kCrawlTurnMaxStepS)
-    // while he moves along it; only a stick more than kCrawlBackRad from the heading moves him back along the line
-    // (dir = -heading). Nothing (the heading stays): inside kCrawlTurnDeadZone, not a number. Pure.
+    // The first stick of a down sets the heading (`heading` empty: it becomes the stick's direction). Then any stick
+    // off it, back too, turns the heading toward the stick at most kCrawlTurnRadPerS (dt_s capped at
+    // kCrawlTurnMaxStepS) while he moves along it (dir = heading): the game's move + turn faces his body along his
+    // move, so a back move along -heading turned him round anyway (crawl-44-6, rc17d). Nothing (the heading stays):
+    // inside kCrawlTurnDeadZone, not a number. Pure.
     static std::optional<Steer> SteerAlong(std::optional<std::array<float, 3>>& heading, float stick_yaw,
                                            float stick_length, double dt_s);
     // Our design value (the game has no lying move; its crawl's speed is the child clip's root motion): 1 m/s at a
