@@ -253,6 +253,63 @@ class NativeCopyTest(unittest.TestCase):
     def test_info_row(self):
         row = native_copy.native_info_row({"__RowId": "Player_Adult", "ActorName": "x", "InstanceHeapSize": 5}, "Adult")
         self.assertEqual(row, {"__RowId": "CoopNative_Adult", "InstanceHeapSize": 5})
+        # R1: a pack made with the Character Select mod names the copy's own Link project in the row too.
+        row = native_copy.native_info_row({"__RowId": "Player_Adult", "ModelProjectName": "Player_Adult"}, "Adult",
+                                          project="CoopLink_Adult")
+        self.assertEqual(row, {"__RowId": "CoopNative_Adult", "ModelProjectName": "CoopLink_Adult"})
+
+    def _add(self, projects):
+        # add_native_copies over a made-up romfs (one age, no compression): its pack, rows and size table.
+        import tempfile
+
+        class Dicts:
+            def decompress(self, data):
+                return data
+
+            def compress(self, data, _name=None):
+                return data
+
+        class Table:
+            def __init__(self):
+                self.rows = {}
+
+            def get(self, path):
+                return self.rows.get(path)
+
+            def add_new(self, path, size):
+                self.rows[path] = size
+        romfs = tempfile.mkdtemp()
+        out = tempfile.mkdtemp()
+        os.makedirs(os.path.join(romfs, "Pack", "Actor"))
+        with open(os.path.join(romfs, "Pack", "Actor", "Player_Adult.pack.zs"), "wb") as f:
+            f.write(build.sarc.write(fake_members()))
+        death = os.path.join(romfs, *native_copy.PLAYER_DEATH_TABLE.split("/"))
+        os.makedirs(os.path.dirname(death))
+        with open(death, "wb") as f:
+            f.write(byml.dumps({"CellList": {"AI___Data": {"RowKey": "AI"}}, "TableType": "x"}))
+        new_ai, new_gai, table = [], [], Table()
+        made = native_copy.add_native_copies(
+            romfs, out, Dicts(), table, {"Player_Adult": {"__RowId": "Player_Adult", "ModelProjectName": "Player_Adult"}},
+            new_ai, new_gai, log=lambda *_: None, projects=projects)
+        self.assertEqual([c["actor"] for c in made], ["CoopNative_Adult"])
+        with open(os.path.join(out, "Pack", "Actor", "CoopNative_Adult.pack.zs"), "rb") as f:
+            files = build.sarc.read(f.read())
+        doc = byml.loads(files[build.actor_param_path("CoopNative_Adult")])
+        return files, doc, new_ai[0], table
+
+    def test_link_project_r1(self):
+        # R1 (g4-charsel-native): the Character Select hook gives the project Player_<Age> the VIEWER's pick, so in a
+        # pack made with the mod the copy names the game's Link model under its own project.
+        files, doc, row, table = self._add({"Adult": "CoopLink_Adult"})
+        info = load(files, doc["Components"]["ModelInfoRef"])
+        self.assertEqual(info, {"FmdbName": "Player_Adult", "ModelProjectName": "CoopLink_Adult"})
+        self.assertEqual(row["ModelProjectName"], "CoopLink_Adult")
+        self.assertIsNotNone(table.get(build.ref_to_member(doc["Components"]["ModelInfoRef"])))
+
+    def test_no_mod_keeps_the_players_project(self):
+        files, doc, row, _ = self._add(None)
+        self.assertEqual(doc["Components"]["ModelInfoRef"], "?" + MODEL)
+        self.assertEqual(row["ModelProjectName"], "Player_Adult")
 
 
 if __name__ == "__main__":
