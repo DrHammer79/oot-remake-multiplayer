@@ -304,9 +304,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.victim.Place(p, now_us);
     }
     const std::uint8_t by = g.victim.By();
-    // Row 317: no struggling free while downed (a downed player wants to be carried); the presses are dropped.
-    const int presses = g.presses.exchange(0);
-    g.victim.Struggle(local.downed ? 0 : presses, now_us);
+    // Row 312: every lifted Link struggles free, downed (row 317) too: it falls, still downed, and crawls again.
+    g.victim.Struggle(g.presses.exchange(0), now_us);
     const auto step = g.victim.Frame(local, now_us);
     if (step.put) {
         CoopObjects::PlaceOurLink(*step.put);

@@ -547,6 +547,27 @@ TEST_CASE("lift player: row 312, a lifted player mashing breaks free, a held but
         CHECK(s.input_off);
     }
     {
+        // A downed Link (row 317, carried to safety) struggles free the same way (struggle-312): mashing frees it,
+        // the struggle grace holds, and it is still downed (the lift does not change it; Local is the dbno's).
+        Victim v;
+        Local l = Here();
+        l.downed = true;
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2}, l, Vec3{10.5f, 0.0f, 10.0f}, 0).refusal == proto::LiftRefusal::none);
+        std::uint64_t now = 0;
+        Victim::Step s;
+        while (!s.freed && now < 10'000'000) {
+            now += 100'000;
+            v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}}, now);
+            v.Struggle(1, now);
+            s = v.Frame(l, now);
+        }
+        REQUIRE(s.freed);
+        CHECK(s.struggled);
+        CHECK(now < kMaxHeldUs);
+        CHECK_FALSE(v.Carried());
+        CHECK(v.Ask(proto::LiftAsk{1, 2}, l, Vec3{10.5f, 0.0f, 10.0f}, now + 1).refusal == proto::LiftRefusal::busy);
+    }
+    {
         // Other frees (an event) are not "struggled" and leave no grace.
         Victim v;
         lifted(v, 0);
