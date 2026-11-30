@@ -917,6 +917,7 @@ private:
         // from its first frame, before the Lifter asks; lift_yield_said: the 'left to the game' line was written.
         CoopLiftPlayer::LiftYield lift_yield;
         bool lift_yield_said = false;
+        CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
         bool body_move = false;             // the game's setter is owed for the place last written
         bool body_said = false;             // the copy's first 'body:' line (its class) was written
         std::optional<Mat3> body_rotation;  // the rotation last handed to the physics
@@ -1074,6 +1075,9 @@ private:
     // Native puppets phase 1 (coop_puppet_body.h).
     static void ResetBody(Slot& slot);
     std::optional<CoopPuppetBody::Capsule> OwnBody(Guest& guest);
+    // Row 312 round 5: our own Link's lift from its BSA action verbs (CoopLiftPlayer::LiftOfVerbs), read once a
+    // frame; nothing when its BSA could not be read. Published for the lift glue (OurLinkLift).
+    std::optional<CoopLiftPlayer::OurLift> OwnLift(Guest& guest);
     void BodyProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
     static bool ClothProbeOn();  // LICHII_COOP_DEBUG_CLOTH=1, read once
     void ClothProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
@@ -1112,6 +1116,13 @@ private:
     // Our own Link this frame, for CoopPuppetBody::Yield: read once a frame, when a copy with a body is drawn.
     std::uint64_t own_body_frame_ = 0;
     std::optional<CoopPuppetBody::Capsule> own_body_;
+    std::uint64_t own_lift_frame_ = 0;  // OwnLift's frame and reading (0: never read)
+    std::optional<CoopLiftPlayer::OurLift> own_lift_;
+    std::optional<CoopLiftPlayer::OurLift> own_lift_before_;  // round 6: the reading of the director frame before
+    std::optional<CoopLiftPlayer::GameHeld> own_held_;  // round 7: what our Link's Lifter holds (nothing: not read)
+    bool own_held_read_said_ = false;
+    std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
+    bool own_lift_read_said_ = false;                       // 'verbs not read' logged
     float tint_ = 0.0f;
     std::atomic<bool> null_reads_zero_{true};
     mutable std::mutex tunic_mutex_;
@@ -1495,6 +1506,8 @@ struct GamePlace {
     std::uint8_t number = 0;
     Vec3 drawn{};
     std::optional<Vec3> game;
+    bool left = false;  // row 312 round 6: the director left it to the game (LiftYield or the hold) on that frame
+    std::optional<bool> held;  // round 7: our Link's Lifter holds it (its actor id); nothing: not read
 };
 void WatchGamePlaces(bool on);
 void SetGameHolds(std::uint8_t number);
@@ -1502,6 +1515,10 @@ void SetGameHolds(std::uint8_t number);
 // set each frame by the lift glue; the director leaves a copy the game raises in our Link's hands to the game from
 // the first frame (Slot::lift_yield), before the Lifter asks. Not said for kOurLiftStaleMs: no lift. Any thread.
 void SetOurLinkLifts(bool lifts);
+// Row 312 round 5: our Link's own lift as the game runs it (its action verbs: CoopLiftPlayer::OurLift), as the
+// director read it on its last frame; nothing when not read or older than kOurLiftStaleMs (no director frame: the
+// glue falls back to the animation gate). Any thread.
+std::optional<CoopLiftPlayer::OurLift> OurLinkLift();
 std::uint8_t GameHolds();
 std::vector<GamePlace> GamePlaces();
 // Native puppets phase 4 (coop_pvp_native.h, docs/native-puppets.md 5.0): bit n set = player n's copy is the
