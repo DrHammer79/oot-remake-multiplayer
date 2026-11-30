@@ -1100,6 +1100,29 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(len(build.chain_paths(amos, build._client_src("LockOn"))), 2)
         self.assertEqual(len(build.chain_paths(amos, build._client_src("AutoAim"))), 1)
 
+    def test_grown_file_gets_room_for_what_it_grew(self):
+        # rc17 (crash-age-0130): CoopNative_Adult's ControllerSet is the game's Player one (15,256 bytes, entry
+        # 34,160) with longer paths, 15,560 bytes: on 34,160 alone the first adult copy ran out of its parse heap.
+        cs = "Phive/ControllerSetParam/Player.phive__ControllerSetParam.bgyml"
+        t = rstb.Rstb(by_name={cs: 34160})
+        members = {cs: b"x" * 15256}
+        grown = 15560 - 15256
+        self.assertEqual(build.chain_entry(t, [cs], b"x" * 15560, members),
+                         34160 + 2 * grown + build.PACK_SIZE_MARGIN)
+        # No longer than the game's files (a merge that dropped keys): their entries, as before.
+        self.assertEqual(build.chain_entry(t, [cs], b"x" * 15000, members), 34160)
+        self.assertEqual(build.chain_entry(t, [cs], b"x" * 15256, members), 34160)
+        # Without the pack the growth is unknown: the old rule.
+        self.assertEqual(build.chain_entry(t, [cs], b"x" * 15560), 34160)
+        # A merged chain counts every file it holds: 11,188 + 15,256 bytes held, a 15,004-byte merge has not grown.
+        pc = "Phive/ControllerSetParam/Player_Child.phive__ControllerSetParam.bgyml"
+        t2 = rstb.Rstb(by_name={cs: 34160, pc: 27008})
+        both = {cs: b"x" * 15256, pc: b"x" * 11188}
+        self.assertEqual(build.chain_entry(t2, [pc, cs], b"x" * 15004, both), 27008 + 34160)
+        # Paths outside the pack add no bytes held; with none held nothing is counted as grown.
+        self.assertEqual(build.grown_room(members, ["Not/In.pack.bgyml"], b"x" * 99999), 0)
+        self.assertEqual(build.grown_room(None, [cs], b"x" * 99999), 0)
+
     def test_pack_cloth_only(self):
         # Row 313: the puppet's own Physics holds Link's four cloth keys ($parent chain merged) and nothing of his body.
         members = fake_player_pack("Child")
