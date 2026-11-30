@@ -14,6 +14,7 @@ wait 180
 press A
 wait 300
 press A
+loadsave 5400   # smoke-b-in-load: the save load checked (A every 2 s until this game's own load line, else SETUP-FAIL)
 wait 2400
 mark a-landed
 setflag HavePlayedEvent.InsideTheDekuTree_BossArea_ShutIn 0
