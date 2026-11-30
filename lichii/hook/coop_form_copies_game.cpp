@@ -235,7 +235,11 @@ public:
                 pending_ = Pending::layer;
                 return c;
             }
-            if (!node && !st.brain_done && (!st.brain_at_ms || now_ms - *st.brain_at_ms >= CoopEnemyFormsGame::kBrainReaskMs)) {
+            std::int32_t brain_now = 0;
+            if (!node && !st.brain_done && (!st.brain_at_ms || now_ms - *st.brain_at_ms >= CoopEnemyFormsGame::kBrainReaskMs) &&
+                guest.Read(st.bsa + bn::addr::kBsaBrainVerb, &brain_now, sizeof brain_now) &&
+                CoopEnemyForms::SetDrivenBrainVerbNow(brain_now)) {
+                // (only once its own brain chose its first verb: the rc17f crash, as our own form's)
                 // Held in the fight brain verb (as our own form) until its own fight AI asks a move: that names the
                 // node the sender's moves are asked with.
                 st.brain_done = true;
@@ -668,8 +672,8 @@ bool IsCopy(std::uint64_t bsa) noexcept {
     return s.bsas.contains(bsa);
 }
 
-bool OnBrainVerb(std::uint64_t bsa, bool own) noexcept {
-    return !own && IsCopy(bsa);
+bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept {
+    return CoopEnemyForms::RefuseOwnBrainVerb(IsCopy(bsa), own, now);
 }
 
 bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer) {

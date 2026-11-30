@@ -255,8 +255,13 @@ public:
             pending_ = Pending::malloc;
             return c;
         }
+        std::int32_t brain_now = 0;
         if (!s.node_known.load(std::memory_order_acquire) &&
-            (!brain_at_ms_ || now_ms - *brain_at_ms_ >= kBrainReaskMs)) {
+            (!brain_at_ms_ || now_ms - *brain_at_ms_ >= kBrainReaskMs) &&
+            guest.Read(bsa_ + bn::addr::kBsaBrainVerb, &brain_now, sizeof brain_now) &&
+            ef::SetDrivenBrainVerbNow(brain_now)) {
+            // (only once its own brain chose its first verb: forced into a BSA still at 0, its brain root walked into
+            // its Alert node and the game crashed, rc17f; CoopEnemyForms::SetDrivenBrainVerbNow)
             // (again each kBrainReaskMs until its fight AI names a node: a set made while the form was still being
             // set up by the game may not hold)
             brain_at_ms_ = now_ms;
@@ -985,8 +990,8 @@ bool IsForm(std::uint64_t bsa) noexcept {
     return bsa != 0 && bsa == TheShared().form_bsa.load(std::memory_order_acquire);
 }
 
-bool OnBrainVerb(std::uint64_t bsa, bool own) noexcept {
-    return !own && IsForm(bsa);
+bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept {
+    return ef::RefuseOwnBrainVerb(IsForm(bsa), own, now);
 }
 
 bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer) {
