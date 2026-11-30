@@ -2293,3 +2293,113 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): the game's own crawl is never 
     CHECK(c.SteerWork() == 0);
     SetAnchor(std::nullopt);
 }
+
+namespace {
+// downed-fp-adult: our Link's state component ([[actor+0x270]+0x360]) and its flags word (the camera's +2000).
+constexpr std::uint64_t kState = kActor + 0xe000;
+constexpr std::uint64_t kFlags = kState + addr::kStateFlags;
+void SetState(Guest& g, std::uint32_t flags, std::uint64_t actor = kActor, std::uint64_t state = kState) {
+    std::uint64_t parts = 0;
+    g.Read(actor + addr::kActorComponents, &parts, sizeof parts);
+    REQUIRE(parts != 0);
+    g.Write(parts + addr::kComponentState, &state, sizeof state);
+    g.Write(state + addr::kStateFlags, &flags, sizeof flags);
+}
+std::uint32_t Flags(Guest& g, std::uint64_t at = kFlags) {
+    std::uint32_t f = 0;
+    g.Read(at, &f, sizeof f);
+    return f;
+}
+}  // namespace
+
+TEST_CASE("dbno body (downed-fp-adult): a downed adult held lying gets the game's Crawl camera bit, off again when he is not") {
+    constexpr std::uint32_t kOther = 0x1001u;  // the game's own bits in the word stay as they are
+    Guest g;
+    Crawl c;
+    MakeAs(g, "Wait", 1.0f);
+    SetState(g, kOther);
+    c.Want(Want(false, false, true, kActor));
+    RunFrame(c, g, 900);
+    CHECK(Flags(g) == kOther);  // standing: not touched
+    AdultHeld(c, g);
+    CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
+    CHECK(Lines(c, "the game's Crawl camera on (state flags were 0x00001001)") == 1);
+    // Held on: the game clearing it is answered by setting it again (counted, logged once).
+    SetAs(g, "DamageLStand", 0.0f);
+    RunFrame(c, g, 1116);
+    CHECK(c.Totals().crawl_camera_set == 0);
+    g.Write(kFlags, &kOther, sizeof kOther);
+    RunFrame(c, g, 1132);
+    g.Write(kFlags, &kOther, sizeof kOther);
+    RunFrame(c, g, 1148);
+    CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
+    CHECK(c.Totals().crawl_camera_set == 2);
+    CHECK(Lines(c, "the game cleared the Crawl camera bit") == 1);
+    // In an event: off (the event's own camera). After it, on again in the frame the pose is held again (the event
+    // ended the crawl: it is asked again first), never before it.
+    c.Want(Want(true, true, true, kActor));
+    RunFrame(c, g, 1164);
+    CHECK(Flags(g) == kOther);
+    CHECK(c.HeldActor() == 0);
+    c.Want(Want(true, false, true, kActor));
+    std::uint64_t t = 1164;
+    for (int i = 0; i < 40 && c.HeldActor() != kActor; ++i) {
+        c.Skip(kBsa, Req(verb::kWait, 2), false);
+        RunFrame(c, g, t += 16);
+        CHECK(Flags(g) == (c.HeldActor() == kActor ? (kOther | addr::kCrawlCameraBit) : kOther));
+    }
+    REQUIRE(c.HeldActor() == kActor);
+    CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
+    // Revived: off in the first frame up, and stays off while he gets up.
+    c.Want(Want(false, false, true, kActor));
+    RunFrame(c, g, t += 16);
+    CHECK(Flags(g) == kOther);
+    CHECK(Lines(c, "the game's Crawl camera off again") >= 1);
+    RunFrame(c, g, t += 16);
+    CHECK(Flags(g) == kOther);
+}
+
+TEST_CASE("dbno body (downed-fp-adult): the Crawl camera bit is never written on a Link that is no longer ours, nor on a child or a rider") {
+    constexpr std::uint32_t kOther = 0x10u;
+    {
+        // A reload / a scene's re-entry: another Link. The old one's word is left alone (it may be freed).
+        Guest g;
+        Crawl c;
+        MakeAs(g, "Wait", 1.0f);
+        SetState(g, kOther);
+        AdultHeld(c, g);
+        REQUIRE(Flags(g) == (kOther | addr::kCrawlCameraBit));
+        MakeAs(g, "Wait", 1.0f, kActor2);
+        SetState(g, kOther, kActor2, kActor2 + 0xe000);
+        c.Want(Want(false, false, true, kActor2));
+        RunFrame(c, g, 1200);
+        CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));            // not written after it went
+        CHECK(Flags(g, kActor2 + 0xe000 + addr::kStateFlags) == kOther);  // the new Link is up: not set
+    }
+    {
+        // A downed child: the game's own crawl gives the camera; we never touch the bit.
+        Guest g;
+        Crawl c;
+        ChildDown(c, g, true, addr::kDoActionCrawl);
+        SetState(g, kOther);
+        std::uint64_t t = 1000;
+        for (int i = 0; i < 40; ++i) {
+            RunFrame(c, g, t += 16);
+            REQUIRE(Flags(g) == kOther);
+        }
+        SetAnchor(std::nullopt);
+    }
+    {
+        // A downed adult on a horse: no pose, no camera bit.
+        Guest g;
+        Crawl c;
+        MakeAs(g, "HorseRideOn", 1.0f);
+        SetState(g, kOther);
+        c.Want(Want(true, false, true, kActor));
+        std::uint64_t t = 1000;
+        for (int i = 0; i < 20; ++i) {
+            RunFrame(c, g, t += 16);
+            REQUIRE(Flags(g) == kOther);
+        }
+    }
+}
