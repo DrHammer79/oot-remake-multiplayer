@@ -622,6 +622,14 @@ RowAction ActionFor(View view, int row, const Session& s);
 inline bool KeepConfirm(bool shown, int focused_row, int confirm_row) {
     return shown && focused_row >= 0 && focused_row == confirm_row;
 }
+// The same wait while our + page does not show: kept only while a tab of ours shows on the - menu (minus_tab >= 0, the
+// views' one home since 0.11.9) with its rows' cursor on that row (not in its list), or, a click's, until its time
+// (SecondA). Row 365: the wait was dropped at every update the + page did not show, so on the - menu no Leave, Stop
+// hosting, Kick or Ban ever took its second A.
+inline bool KeepConfirmMinus(int minus_tab, int minus_row, bool minus_in_list, int confirm_row, bool by_mouse) {
+    if (minus_tab < 0) return false;
+    return by_mouse ? confirm_row >= 0 : !minus_in_list && KeepConfirm(true, minus_row, confirm_row);
+}
 
 // --- The mouse over our rows ---
 // Longshot's mouse focuses the button under the cursor with the game's focus setter, then presses A. While our page
