@@ -124,6 +124,7 @@
 #include "coop_rejoin_ease.h"
 #include "coop_frame_clock.h"
 #include "coop_link_sound.h"
+#include "coop_pose.h"  // row 316: OurNavi (her effects)
 #include "coop_ocarina.h"
 #include "coop_puppet_sound.h"
 #include "coop_spawn.h"
@@ -4880,6 +4881,15 @@ private:
                         piece_users[s] = user != effects ? user : 0;
                     }
                     CoopLinkSound::SetOurPieceEffectUsers(piece_users);
+                    // Row 316: our own Navi's ELink user (her lock-on, attention and talk keys), while she is out
+                    // (CoopPose::OurNavi): her keys go as LINK_EFFECT piece kNaviPiece, played on our fairy there.
+                    const u64 navi = CoopPose::OurNavi();
+                    const u64 navi_parts = navi ? r.Get<u64>(navi + CoopPuppetSound::addr::kActorParts).value_or(0) : 0;
+                    const u64 navi_xlink =
+                        navi_parts ? r.Get<u64>(navi_parts + CoopPuppetSound::addr::kPartsXLink).value_or(0) : 0;
+                    const u64 navi_user =
+                        navi_xlink ? r.Get<u64>(navi_xlink + CoopPuppetSound::addr::kXLinkEffectUser).value_or(0) : 0;
+                    CoopLinkSound::SetOurNaviEffectUser(navi_user != effects ? navi_user : 0);
                     static u64 tracked_ms = 0;  // the walk's thread only
                     const u64 now = SteadyNowMs();
                     if (effects != 0 && now >= tracked_ms + CoopLinkSound::kTrackEveryMs) {
@@ -4892,6 +4902,11 @@ private:
                                 piece_users[s] ? CoopPuppetSound::Playing(guest, piece_users[s]) : std::string(), now,
                                 static_cast<std::uint8_t>(s + 1));
                         }
+                        // Our Navi put away keeps her tracker too: an empty list ends what she sent.
+                        const u64 navi_now = CoopLinkSound::OurNaviEffectUser();
+                        CoopLinkSound::TrackOurEffects(
+                            navi_now ? CoopPuppetSound::Playing(guest, navi_now) : std::string(), now,
+                            CoopLinkSound::kNaviPiece);
                     }
                 }
                 coop::protocol::Vec3 at{};

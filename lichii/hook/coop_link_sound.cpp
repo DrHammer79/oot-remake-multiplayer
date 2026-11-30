@@ -29,6 +29,11 @@ static_assert(block::kPieceText + kNameMax + 1 <= block::kPieceHandle);
 static_assert(block::kPieceHandle + 8 * block::kHandleSlots == block::kPieceEnd);
 static_assert(block::kPieceEnd <= CoopPuppet::block::kSize);
 static_assert(kPieces == coop::protocol::kLinkEffectPieces);
+static_assert(kNaviPiece == coop::protocol::kLinkEffectNavi);
+static_assert(block::kNaviAsset == CoopPuppet::block::kNativeLook + 0x10);  // CoopNativeLook::kCellBytes
+static_assert(block::kNaviText == block::kNaviAsset + 8 && block::kNaviText + kNameMax + 1 <= block::kNaviHandle);
+static_assert(block::kNaviHandle + 8 * block::kHandleSlots == block::kNaviEnd);
+static_assert(block::kNaviEnd <= CoopPuppet::block::kSize);
 static_assert(block::kEffectEnd <= CoopPuppet::block::kSize);
 
 namespace {
@@ -36,6 +41,7 @@ namespace {
 std::atomic<std::uint64_t> g_our_user{0};
 std::atomic<std::uint64_t> g_our_effect_user{0};
 std::array<std::atomic<std::uint64_t>, kPieces> g_our_piece_users{};
+std::atomic<std::uint64_t> g_our_navi_user{0};
 std::atomic<bool> g_probe{false};
 
 std::mutex& CaughtMutex() {
@@ -58,9 +64,9 @@ std::vector<EffectOut>& CaughtEffects() {  // under CaughtMutex
     static std::vector<EffectOut> v;
     return v;
 }
-EffectEnds& OurEnds(std::uint8_t piece = 0) {  // under CaughtMutex; piece 0 the Link's, slot + 1 a held piece's
-    static std::array<EffectEnds, kPieces + 1> e;
-    return e[piece <= kPieces ? piece : 0];
+EffectEnds& OurEnds(std::uint8_t piece = 0) {  // under CaughtMutex; piece 0 the Link's, slot + 1 a held piece's,
+    static std::array<EffectEnds, kNaviPiece + 1> e;  // kNaviPiece our Navi's
+    return e[piece <= kNaviPiece ? piece : 0];
 }
 inline constexpr std::size_t kProbePairsMax = 512;
 
@@ -217,6 +223,14 @@ std::uint64_t OurPieceEffectUser(std::size_t slot) {
     return slot < kPieces ? g_our_piece_users[slot].load(std::memory_order_relaxed) : 0;
 }
 
+void SetOurNaviEffectUser(std::uint64_t user) {
+    g_our_navi_user.store(user, std::memory_order_relaxed);
+}
+
+std::uint64_t OurNaviEffectUser() {
+    return g_our_navi_user.load(std::memory_order_relaxed);
+}
+
 void EffectEnds::Started(std::string_view name, std::uint64_t now_ms) {
     if (const auto it = started_.find(name); it != started_.end()) {
         it->second = now_ms;  // started again: its end is counted from now
@@ -265,7 +279,7 @@ bool NoteOurCastField(std::string name, bool end) {
 }
 
 void TrackOurEffects(std::string_view playing, std::uint64_t now_ms, std::uint8_t piece) {
-    if (piece > kPieces) {
+    if (piece > kNaviPiece) {
         return;
     }
     std::lock_guard lock(CaughtMutex());
@@ -324,6 +338,9 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
                 break;
             }
         }
+        if (piece == 0 && OurNaviEffectUser() == user) {
+            piece = kNaviPiece;  // row 316: our own Navi's (her lock-on, talk)
+        }
     }
     if (user == 0 || (!probe && user != ours && user != our_effects && piece == 0)) {
         return false;  // nearly every call: not our Link
@@ -336,6 +353,7 @@ bool OnEmit(std::uint64_t user, std::uint64_t asset_cell, const Read& read) {
             const std::string owner = OwnerOf(user, read);
             ProbeLines().push_back("coop: sound probe: user " + Hex(user) +
                                    (user == ours ? " (our Link)" : user == our_effects ? " (our Link's effects)"
+                                    : piece == kNaviPiece ? std::string(" (our Navi)")
                                     : piece != 0 ? " (our Link's held piece " + std::to_string(piece - 1) + ")" : "") +
                                    (owner.empty() ? std::string() : " of '" + owner + "'") + " emits '" +
                                    (name.empty() ? std::string("?") : name) + "'");
@@ -637,6 +655,16 @@ std::optional<CoopPuppet::Call> Leave(Player& player, std::uint64_t main_base, s
     }
     player.piece = player.want;  // Next then sees the new piece's actor and user
     return std::nullopt;
+}
+
+Player NaviEffectPlayer() {
+    Player p;
+    p.cells = EffectCells();
+    p.cells.asset = block::kNaviAsset;
+    p.cells.text = block::kNaviText;
+    p.cells.handle = block::kNaviHandle;
+    p.cells.what = "Navi effect";
+    return p;
 }
 
 Player PieceEffectPlayer() {
