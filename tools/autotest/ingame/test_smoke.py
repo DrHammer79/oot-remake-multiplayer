@@ -68,13 +68,15 @@ TITLE_UP = r"coop: native ui: the title's menu is up: no play scene"
 MAP_TITLE = r"coop: map: the title is up: the panes found are forgotten"
 TITLE_HOLD = 600
 BOOT_SCENE = boot_scene(DEFAULT_BOOT)
-# The pause page's own part (left 56 %: tabs, item grid; the right half shows the dimmed live world behind the
-# page, which moves). pause-press-0121-3: the smoke-pause shots of 4 runs (tb-pilot-f9f3b9c2, crawl-337-12
-# run-warpui-1cce48cf, testkit-0120, pause-press-0121 run-021c17f5) score 0.78-0.92 whole (backdrop tiles),
-# 0.974-0.998 in this box. Also the whole tab bar (tabs, R, the rupee count; review-tests-153-3): top 10 %,
-# 0.9987-0.9994 on all 6 candidate-vs-old pairs (12 % reaches the bar's lower edge, where the world shows through:
-# 0.92). The item card text right of the page is not steady (0.87-0.95, the world behind it) and stays out.
-PAUSE_PAGE_BOX = [(0.0, 0.0, 0.56, 1.0), (0.0, 0.0, 1.0, 0.10)]
+# The pause page's OPAQUE parts only. The page is drawn over the dimmed live world: its right half, the tab bar's
+# wavy lower edge (y 8-10 %) and the panel's right rim (x > 53 %) are translucent, so whatever the world behind looks
+# like (the camera faces another way each run) leaks into the score: rc17h smoke rc0121-38f7030bd (test_pause FLAKY,
+# 0.8839) had the same items and ammo as the ref, only the backdrop differed. Boxes (each must score >= tolerance):
+# 1. left 53 %: tabs, item grid (0.975 on the stored shots); 2. top 8 % over the full width: the tab bar's hearts,
+# tabs and rupee count (1.0 on the stored shots, 0.91 at 10 %); 3. the item column (x 4-23 %, y 15-87 %), a tight
+# crop so one wrong ammo digit (43 -> 7x) drops its tile to ~0.7 where the whole page would hide it
+# (tools/autotest/tests/test_pause_ssim.py). The item card text right of the page is not steady and stays out.
+PAUSE_PAGE_BOX = [(0.0, 0.0, 0.53, 1.0), (0.0, 0.0, 1.0, 0.08), (0.04, 0.15, 0.23, 0.87)]
 
 
 @pytest.mark.budget(60)
