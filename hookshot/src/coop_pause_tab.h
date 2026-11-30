@@ -768,7 +768,7 @@ struct ListLine {
     // open yet) over the list in place of this line; where there is no box (an older pack, the strip's page) the line.
     bool note = false;
     // A heading whose list scrolls through more rows than it holds (co-op's menu's "Motion  < 2 of 5 >", MenuLines):
-    // it says a page without ZL / ZR keys (the cursor scrolls that list); not shown on the - page (row 370).
+    // it says a page without ZL / ZR keys (the cursor scrolls that list); a row "Motion" | "< 2 of 5 >" (row 370).
     bool counted = false;
     // Co-op's state as the details' heading ("Connecting...", "Hosting  Online", "Turned away", "Not in a session",
     // DetailLines): the player's only view of it, so BottomHeading keeps it as a row, its value too (row 365 review).
@@ -794,9 +794,10 @@ int NoteLine(const std::vector<ListLine>& lines);
 //   the details' page kept after the name ("Co-op  Page 1/2");
 // - a typing field's line (`field`): its name and what is typed so far, the only place that shows them (its box shown
 //   while nothing is typed yet);
-// - another list's pages (`paged`, its page line in `name_tail`): "Chat" | "Page 3/3".
-// Anything else (a plain title the page's title already says: "Mods", co-op's menu's "Motion  < 2 of 5 >") is not
-// shown: an empty line, its pane hidden. The ZL / ZR keys show while the list pages, whatever this keeps (the module
+// - another list's pages (`paged` or `counted`, its page line in `name_tail`): "Chat" | "Page 3/3", co-op's menu's
+//   "Motion" | "< 2 of 5 >" (B #197: no count lost).
+// Anything else (a plain title the page's title already says: "Mods" with one page) is not shown: an empty line, its
+// pane hidden. The ZL / ZR keys show while the list pages, whatever this keeps (the module
 // reads `paged` before this). Other lines kept are never picked (their act cleared).
 // (pause_menu.py's heading ornament, Pa_CoopDeco_00, sat between the heading and line 1: never shown since.)
 ListLine BottomHeading(const ListLine& head, bool field);
