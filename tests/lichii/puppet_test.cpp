@@ -4201,7 +4201,7 @@ std::vector<Call> FrameBlocks(Director& d, Game& g, std::uint64_t now_ms, std::v
 
 // rc17 (native-pvp-0130): PvP on by default (024be2c80) set every peer's PvP bit, and NativeKept turned every PvP
 // copy into the puppet: no session showed the native Link. With the pack's CoopNative_<Age>_Pvp the PvP copy is the
-// real Player's twin; LivePvpActor finds it by its _Pvp name, so its hits, shield and replays are the puppet _Pvp's.
+// real Player's twin; LivePvpActor gives the shown body (the twin, or its _Pvp donor while parked).
 TEST_CASE("native player: with PvP on, a PvP copy is the real Player's _Pvp twin (3 players, both ages)") {
     NativeReset reset;
     CoopPuppet::PlannerSettings s;
@@ -4235,7 +4235,7 @@ TEST_CASE("native player: with PvP on, a PvP copy is the real Player's _Pvp twin
             CHECK(CoopNativePlayer::IsPlayerActor(t.actor));
             CHECK(CoopPvpNative::IsPvpActor(t.actor));  // LivePvpActor: hits, shield, replays as the puppet's
             CHECK(t.donor.rfind("CoopPuppet_", 0) == 0);  // a hold or ride shows the puppet donor
-            CHECK_FALSE(CoopPvpNative::IsPvpActor(t.donor));
+            CHECK(CoopPvpNative::IsPvpActor(t.donor));  // review-c123-34: it stands in for the twin
         }
         SUBCASE("a downed player (WantedCopy plain): the plain real Player") {
             CoopPuppet::SetPvpCopies((1u << 3) | (1u << 4));
@@ -4521,6 +4521,107 @@ TEST_CASE("native moves: a hold, our cutscene or a ride keeps the real Player, p
     CHECK(CoopPuppet::Planner::NativeKept(remotes[0]));  // (a hold or a ride: shown by the donor, the real Player kept)
     CoopPuppet::SetNativeAllowed(0);
     CHECK_FALSE(CoopPuppet::Planner::NativeKept(remotes[0]));  // a real change (not allowed): the plain copy
+}
+
+// rc17 (native-pvp-0130, review-c123-34): with PvP on, the body hit and locked on to is the one SHOWN. The real
+// Player's PvP twin while it is shown; its _Pvp look donor while the twin is parked (a swing, a roll, the shield ...).
+// Before, the native branch never gave LivePvpActor anything, and the donor was the plain puppet (no Tgt sensor).
+TEST_CASE("native PvP: LivePvpActor is the shown body, the _Pvp donor while the twin is parked, the twin while shown") {
+    NativeReset reset;
+    Game g;
+    g.guest.Map(kActor2, 0x400);
+    g.guest.Map(kRequest2, 0x30);
+    Director d;
+    Target t = At(1, 3, 0, 0, "CoopNative_Child_Pvp");
+    t.donor = "CoopPuppet_Child_Red_Pvp";
+    d.SetInput(Wants({t}));
+    std::vector<std::uint64_t> heaps;
+    int creates = 0;
+    std::uint64_t now = 100;
+    for (; now < 2000 && creates < 2; now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) {
+            if (c.function != kBase + addr::kCreate) continue;
+            if (creates++ == 0) {
+                g.Spawn(c.x[3]);
+                g.guest.Set(kActor, kBase + addr::kActorVtable);
+                GiveComponents(g);
+            } else {
+                SpawnSecond(g, c.x[3]);
+            }
+        }
+    }
+    REQUIRE(creates == 2);
+    const auto actor_of = [&d](std::uint8_t number) {
+        for (const auto& s : d.Slots()) {
+            if (s.number == number) return s.actor;
+        }
+        return std::uint64_t{0};
+    };
+    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    const std::uint64_t twin = actor_of(1), donor = actor_of(CoopPuppet::kDonorBase + 1);
+    REQUIRE(twin != 0);
+    REQUIRE(donor != 0);
+    REQUIRE(twin != donor);
+    // Not dressed yet: the twin is parked, the _Pvp donor stands in (drawn): it is the one hit.
+    FrameBlocks(d, g, now += 33, heaps);
+    CHECK(d.LivePvpActor(1) == donor);
+    CHECK(d.LivePvpParkedActor(1) == twin);   // (kept shielded for the swap)
+    // Dressed: the twin is shown, the donor parked: the twin is hit.
+    d.SetNativeDressed(1, twin);
+    for (int i = 0; i < 3; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    CHECK(d.LivePvpActor(1) == twin);
+    CHECK(d.LivePvpParkedActor(1) == donor);
+    // A sword swing: the twin parks, the donor stands in, the same frame.
+    Target swing = t;
+    swing.native_parked = true;
+    swing.anim = CoopPuppet::Anim{"SwordSwingA"};
+    d.SetInput(Wants({swing}));
+    FrameBlocks(d, g, now += 33, heaps);
+    CHECK(d.LivePvpActor(1) == donor);
+    CHECK(d.LivePvpParkedActor(1) == twin);
+    d.SetInput(Wants({t}));
+    FrameBlocks(d, g, now += 33, heaps);
+    CHECK(d.LivePvpActor(1) == twin);
+    CHECK(d.LivePvpActor(CoopPuppet::kDonorBase + 1) == 0);   // (never a number of its own)
+}
+
+TEST_CASE("native PvP: the look donor gets the same twins as the copy (its _Pvp puppet, the carry twin)") {
+    NativeReset reset;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    s.tunics = true;
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].color = 0xff0000u;
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    CoopPuppet::SetNativePvpCopies(true);
+    const std::string plain = CoopPuppet::Planner(s).ActorFor(false, 0xff0000u, 0, std::nullopt, false);
+    SUBCASE("PvP off: the plain donor") {
+        CoopPuppet::Planner p(s);
+        const auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1000);
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor == "CoopNative_Child");
+        CHECK(in.targets[0].donor == plain);
+    }
+    SUBCASE("PvP on: the twin and the _Pvp donor") {
+        CoopPuppet::SetPvpCopies(1u << 2);
+        CoopPuppet::Planner p(s);
+        const auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1000);
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor == "CoopNative_Child_Pvp");
+        CHECK(in.targets[0].donor == CoopPvpNative::PvpActor(plain));
+    }
+    SUBCASE("PvP on, a pack with carry twins: the donor is the carry twin of its _Pvp copy, as their puppet") {
+        CoopPuppet::SetPvpCopies(1u << 2);
+        s.carry_actors = {CoopPuppet::CarryActor(CoopPvpNative::PvpActor(plain))};
+        CoopPuppet::Planner p(s);
+        const auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1000);
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor == "CoopNative_Child_Pvp");   // (no carry twin of a real Player)
+        CHECK(in.targets[0].donor == CoopPuppet::CarryActor(CoopPvpNative::PvpActor(plain)));
+        CHECK(CoopPvpNative::IsPvpActor(in.targets[0].donor));
+    }
 }
 
 // B #187 audit B3: the gravity call goes only to a function in main's text, through a vtable in main's data.
