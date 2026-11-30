@@ -843,7 +843,7 @@ def pack_edit(rel, name, theirs):
             if not pages:
                 raise ui_pack.UiPackError("no %s to place the - menu's page by" % pause_menu.PAGES_LAYOUT)
             place, size = pause_menu.shown_page(pages[0])
-            edit = lambda d: pause_menu.add_guide_key(pause_menu.add_minus_page_under(pause_menu.add_tab(d), place, size))
+            edit = lambda d: pause_menu.add_guide_key(pause_menu.add_minus_page(pause_menu.add_tab(d), place, size))
         elif name == pause_menu.PAGES_LAYOUT:
             edit = pause_menu.add_page
         elif name == pause_menu.SYSTEM_LAYOUT:
