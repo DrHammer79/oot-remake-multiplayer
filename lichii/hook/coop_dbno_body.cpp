@@ -342,6 +342,8 @@ void Crawl::Want(const Wanted& w) {
         turn_actor_.store(0, std::memory_order_release);  // (the game's own axis from this frame on)
         turn_noted_ = turn_camera_noted_ = false;
         steer_noted_ = steer_camera_noted_ = false;
+        steer_heading_.reset();  // (a new down starts its own heading: crawl-44-turn)
+        steer_heading_actor_ = steer_heading_us_ = 0;
         turn_last_us_ = 0;
     }
     want_ = w;
@@ -394,6 +396,30 @@ std::optional<Crawl::Steer> Crawl::SteerFor(float stick_yaw, float stick_length)
     return s;
 }
 
+std::optional<Crawl::Steer> Crawl::SteerAlong(std::optional<std::array<float, 3>>& heading, float stick_yaw,
+                                               float stick_length, double dt_s) {
+    static constexpr double kPi = 3.14159265358979323846;
+    std::optional<Steer> s = SteerFor(stick_yaw, stick_length);
+    if (!s) {
+        return std::nullopt;  // (the heading stays for the next push)
+    }
+    if (!heading) {
+        heading = s->dir;  // (the first stick of a down: he sets off toward it)
+        return s;
+    }
+    // Back or not is taken against the heading before this frame's turn (as TurnedAxis takes its line's end).
+    const double now = std::atan2(static_cast<double>((*heading)[0]), static_cast<double>((*heading)[2]));
+    double delta = std::fmod(static_cast<double>(stick_yaw) - now + kPi, 2.0 * kPi);
+    delta = (delta < 0 ? delta + 2.0 * kPi : delta) - kPi;  // (-pi, pi]
+    const bool back = std::abs(delta) > static_cast<double>(kCrawlBackRad);
+    if (const auto turned = TurnedAxis(*heading, stick_yaw, stick_length, dt_s)) {
+        heading = *turned;  // (on the ground, length 1: it was)
+    }
+    const float sign = back ? -1.0f : 1.0f;
+    s->dir = {sign * (*heading)[0], 0.0f, sign * (*heading)[2]};
+    return s;
+}
+
 std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::uint64_t main_base,
                                                  std::uint64_t now_us) {
     // (the lock is held; the block exists) Rows 44 + 337, patch 0056: our Link held lying is moved and turned along
@@ -415,7 +441,19 @@ std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::
         if (const auto stick = FreshStick(now_us)) {
             const std::optional<Ground> ground = ground_of_ ? ground_of_(stick->x, stick->y) : std::nullopt;
             if (ground) {
-                move = SteerFor(ground->yaw, ground->length);
+                // crawl-44-turn: sideways turns his heading, only a stick past kCrawlBackRad moves him back.
+                if (held != steer_heading_actor_) {
+                    steer_heading_.reset();  // (another held Link: his own heading)
+                    steer_heading_actor_ = held;
+                    steer_heading_us_ = 0;
+                }
+                const double dt_s = steer_heading_us_ != 0 && now_us > steer_heading_us_
+                                        ? static_cast<double>(now_us - steer_heading_us_) / 1e6
+                                        : 0.0;
+                move = SteerAlong(steer_heading_, ground->yaw, ground->length, dt_s);
+                if (move) {
+                    steer_heading_us_ = now_us == 0 ? 1 : now_us;
+                }
             } else if (!std::exchange(steer_camera_noted_, true)) {  // (once a down)
                 Note("our downed Link held lying: no camera or stick this frame: he is not moved");
             }

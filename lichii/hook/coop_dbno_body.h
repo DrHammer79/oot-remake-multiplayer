@@ -499,6 +499,13 @@ public:
     // The move for the stick on the ground (StickOnGround: yaw as Pad::camera_yaw, length 0..1), or nothing (inside
     // kCrawlTurnDeadZone, not a number). Pure.
     static std::optional<Steer> SteerFor(float stick_yaw, float stick_length);
+    // crawl-44-turn (A's crawl design): the held steer's move along a heading, as the game's crawl turns (TurnAxis).
+    // The first stick of a down sets the heading (`heading` empty: it becomes the stick's direction). Then sideways
+    // turns the heading toward the stick at most kCrawlTurnRadPerS (TurnedAxis, dt_s capped at kCrawlTurnMaxStepS)
+    // while he moves along it; only a stick more than kCrawlBackRad from the heading moves him back along the line
+    // (dir = -heading). Nothing (the heading stays): inside kCrawlTurnDeadZone, not a number. Pure.
+    static std::optional<Steer> SteerAlong(std::optional<std::array<float, 3>>& heading, float stick_yaw,
+                                           float stick_length, double dt_s);
     // Our design value (the game has no lying move; its crawl's speed is the child clip's root motion): 1 m/s at a
     // full stick, the slow crawl docs/play-online.md promises. The mover's own frame is 1/60 s (its x 60).
     static constexpr float kSteerMetresPerS = 1.0f;
@@ -592,6 +599,11 @@ private:
     std::atomic<bool> steer_wrapped_{false};
     bool steer_tried_ = false;        // this frame's StepSteer done
     bool steer_noted_ = false;        // the first steer of this down noted
+    // crawl-44-turn: the held steer's heading (SteerAlong) for steer_heading_actor_, kept while the stick is let go,
+    // reset by a new down or another held Link; the time of its last step (its turn's dt).
+    std::optional<std::array<float, 3>> steer_heading_;
+    std::uint64_t steer_heading_actor_ = 0;
+    std::uint64_t steer_heading_us_ = 0;
     bool steer_camera_noted_ = false; // ... and its first "no camera"
     bool steer_unwrapped_noted_ = false;  // "no patch 0056" noted (once a session)
     // Learnt from our Link's own scheduler requests (Walk / Wait: its main slot).
