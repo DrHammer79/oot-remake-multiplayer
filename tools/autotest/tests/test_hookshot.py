@@ -1310,6 +1310,88 @@ class AwaitTest(unittest.TestCase):
         self.assertEqual(shots, ["after"])
 
 
+class LoadSaveTest(unittest.TestCase):
+    """smoke-b-in-load: `loadsave TICKS`, A every 2 s until this game's own save load line, else SETUP-FAIL (the rc17e
+    and rc17f smokes' B: 4 fixed presses left it on the Load confirm and 'mark b-in' said in)."""
+
+    # The module's own lines (rc0121-01f02fcc0-smoke game-out-B.txt:2785 and :2788, lichii/hook/coop_hook.cpp).
+    START = "[hos ModuleSystemWorker1] coop: save: the game starts loading a save (its own load node)"
+    LOADED = "[hos ModuleSystemWorker1] coop: save: the game loaded a save (its own load nodes)"
+
+    @staticmethod
+    def a_presses(game):
+        return [t for t, r in game.got if r.get("cmd") == "press" and r.get("buttons") == ["A"]]
+
+    def test_parses(self):
+        steps = hs.parse("loadsave 5400\n")
+        self.assertEqual((steps[0].kind, steps[0].ticks), ("loadsave", 5400))
+        self.assertNotIn("loadsave", hs.MODULE_ONLY)   # the runner's own step
+        for bad in ("loadsave\n", "loadsave x\n", "loadsave -1\n", "loadsave 60 70\n"):
+            with self.assertRaises(hs.ScriptError):
+                hs.parse(bad)
+
+    def test_the_module_lines_match(self):
+        self.assertTrue(hs.SAVE_LOAD_LINE.search(self.START))
+        self.assertTrue(hs.SAVE_LOAD_LINE.search(self.LOADED))
+        self.assertFalse(hs.SAVE_LOAD_LINE.search("coop: save: the host's save is in (172231 bytes)"))
+        self.assertFalse(hs.SAVE_LOAD_LINE.search("coop: notice: Host save loading, don't load a save."))
+
+    def test_a_save_already_loading_presses_nothing(self):
+        game = FakeGame()
+        _, log, shots, _, _ = play("loadsave 5400\nmark b-in\n", game, read_log=lambda: "coop: hi\n" + self.START,
+                                   name="B")
+        self.assertEqual(self.a_presses(game), [])
+        self.assertTrue(any(ln.startswith("coop: test save load seen") for ln in log.lines), log.lines)
+        self.assertEqual(shots, ["b-in"])
+
+    def test_presses_a_until_the_load_line(self):
+        game = FakeGame()
+        text = ["coop: title"]
+
+        def read_log():
+            if len(self.a_presses(game)) >= 2 and len(text) == 1:
+                text.append(self.START)       # (the second A on the Load confirm started it)
+            return "\n".join(text)
+
+        _, log, shots, _, end = play("loadsave 5400\nmark b-in\n", game, read_log=read_log, name="B")
+        presses = self.a_presses(game)
+        self.assertEqual(len(presses), 2, log.lines)
+        self.assertGreaterEqual(presses[1] - presses[0], hs.LOADSAVE_PRESS_S - 0.01)   # one A every 2 s
+        self.assertTrue(any("(2 A pressed)" in ln for ln in log.lines), log.lines)
+        self.assertEqual(shots, ["b-in"])
+
+    def test_no_load_is_a_setup_fail_and_nothing_after_it_plays(self):
+        game = FakeGame()
+        shots = []
+        p = hs.Player(game.connect(), hs.Log(), shot=shots.append, connect=game.connect, clock=game.clock,
+                      sleep=game.clock.sleep, read_log=lambda: "coop: title", name="B")
+        with self.assertRaises(RuntimeError) as e:
+            p.play(hs.parse("loadsave 600\nmark b-in\n"))
+        game.close()
+        self.assertTrue(str(e.exception).startswith("SETUP-FAIL B save not loaded"), e.exception)
+        self.assertGreaterEqual(len(self.a_presses(game)), 4)   # 10 s: an A every 2 s
+        self.assertEqual(shots, [])                             # 'mark b-in' never played
+
+    def test_without_a_game_log_it_cannot_tell(self):
+        with self.assertRaises(RuntimeError) as e:
+            play("loadsave 600\nmark b-in\n", name="A")
+        self.assertTrue(str(e.exception).startswith("SETUP-FAIL A save not loaded"), e.exception)
+
+    def test_the_lane_boot_checks_its_load(self):
+        # The default boot (ingame/bt_plugin.py DEFAULT_BOOT): each game's script checks its load before its in-mark;
+        # A's warp stays on line 7 (tests cite scenarios/live-kakariko-child.A.txt:7).
+        here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scenarios")
+        for x, mark in (("A", "a-in"), ("B", "b-in")):
+            with open(os.path.join(here, "live-kakariko-child.%s.txt" % x), encoding="utf-8") as f:
+                text = f.read()
+            kinds = [(s.kind, s.name) for s in hs.parse(text)]
+            load = kinds.index(("loadsave", ""))
+            self.assertLess(load, kinds.index(("mark", mark)), x)
+            self.assertGreater(load, kinds.index(("mark", "title")), x)
+        with open(os.path.join(here, "live-kakariko-child.A.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read().split("\n")[6], "warp KakarikoVillage_Child Kakariko_WellSide")
+
+
 class BurstTest(unittest.TestCase):
     """Issue 166: `burst NAME FRAMES [TICKS REGEX]`, the game held and shot frame by frame (the runner's own step)."""
 

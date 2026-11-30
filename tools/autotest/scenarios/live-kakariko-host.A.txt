@@ -16,6 +16,7 @@ wait 180
 press A
 wait 300
 press A
+loadsave 5400   # smoke-b-in-load: the save load checked (A every 2 s until this game's own load line, else SETUP-FAIL)
 wait 600
 mark a-in
 menu host
