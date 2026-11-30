@@ -3237,7 +3237,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // once the owner's verbs have come (1: the game's function does not run; x0 0 as a defined result, though
         // no caller reads one). Row 342: our enemy form's own brain never changes its brain verb (it stays in the
         // fight whose AI names the node the pad's moves are asked with: coop_enemy_forms_game.h OnBrainVerb).
-        if (CoopEnemyFormsGame::OnBrainVerb(x[0], t_own_call) || CoopFormCopiesGame::OnBrainVerb(x[0], t_own_call)) {
+        // Its first brain verb (from 0) always runs (rc17f crash, CoopEnemyForms::RefuseOwnBrainVerb).
+        std::int32_t brain_was = 0;
+        CoopRuntime::Read(x[0] + CoopBossNative::addr::kBsaBrainVerb, &brain_was, sizeof brain_was);
+        if (CoopEnemyFormsGame::OnBrainVerb(x[0], t_own_call, brain_was) ||
+            CoopFormCopiesGame::OnBrainVerb(x[0], t_own_call, brain_was)) {
             x[0] = 0;  // (row 342 P3: so is the others' forms' copies', coop_form_copies_game.h)
             return 1;
         }

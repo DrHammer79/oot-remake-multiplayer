@@ -874,3 +874,16 @@ TEST_CASE("enemy forms kinds P4: Iron Knuckle: A dodge-attacks, the swing holds 
     CHECK(m->verb == 118);
     CHECK_FALSE(d.Sunk());
 }
+
+TEST_CASE("enemy forms: a form's first brain verb is its own, the fight verb only after it (rc17f crash)") {
+    // Its BSA at 0 (its brain root not walked yet): its own first set runs, ours waits.
+    CHECK_FALSE(RefuseOwnBrainVerb(true, false, 0));
+    CHECK_FALSE(SetDrivenBrainVerbNow(0));
+    // Once in a verb: its own changes are refused, ours is set.
+    CHECK(RefuseOwnBrainVerb(true, false, 860217336));
+    CHECK(SetDrivenBrainVerbNow(860217336));
+    CHECK(SetDrivenBrainVerbNow(-1065114079));  // (a verb hash above 2^31 reads negative as s32)
+    // Our caller's own call and every other actor's: the game's.
+    CHECK_FALSE(RefuseOwnBrainVerb(true, true, 860217336));
+    CHECK_FALSE(RefuseOwnBrainVerb(false, false, 860217336));
+}

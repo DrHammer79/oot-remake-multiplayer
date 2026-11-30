@@ -26,7 +26,7 @@
 
 namespace CoopEnemyFormsGame {
 
-// The brain verb the form is held in (tools/puppet_pack/enemy_forms.py FORM_KEEP_BRAIN_VERBS: murmur3 of the verb's
+// The brain verb the form is held in (tools/puppet_pack/enemy_forms.py FIGHT_BRAIN_VERB: murmur3 of the verb's
 // name, BSA/SchedulerParam/Enemy_Stalchild -> Enemy_Stalchild_LandBattle): its fight AI asks moves through
 // ExecuteBSAInvokeActionVerbWithArgs, so it names the node our moves are asked with; each of its own asks is answered
 // as taken and never runs. (Not EnemyBase_EventAIAndHidden, 1811304898: its only AI, AI.Global
@@ -89,6 +89,8 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
 // The brain verb wrap (any game thread): true when the change is the form's own brain's (not our caller's) and is
 // refused, so the form stays in kDrivenBrainVerb (its brain would go to Wait or ReturnToHome, which have no
 // container: no ask, no node). The form leaves at any event (Leave::event), so the game's event verb is not needed.
-bool OnBrainVerb(std::uint64_t bsa, bool own) noexcept;
+// `now`: the BSA's brain verb before the change (kBsaBrainVerb): its first one (from 0) always runs
+// (CoopEnemyForms::RefuseOwnBrainVerb, the rc17f crash).
+bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept;
 
 }  // namespace CoopEnemyFormsGame

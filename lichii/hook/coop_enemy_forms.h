@@ -378,4 +378,20 @@ private:
     std::optional<std::string> scene_;
 };
 
+// rc17f crash (every form, own and copy; forms-crash-342): a new form's BSA has no brain verb (0) until its own brain
+// root's first walk sets one (EnemyCommon.SelectIdleBrainVerb.module's OneShotBSABrainVerbSetter). Skipping that set
+// and forcing the fight verb into the BSA before its brain ran left the brain root's SelectorBSABrainVerbUpdater on
+// its __CHILD_ENUM_OTHER child, an Alert node (type 10, "unexpected brain verb") that a release game never builds:
+// the node walker f_800e98c0 read the instance's node array past its end (count = file nodes - 1, the Alert last),
+// took slot 0 and walked a null node (null read +0x1f, write +0x18). Rules for both the form and its copies:
+// - the form's (copy's) own brain verb change is refused only once its BSA is in a brain verb (`now` != 0): its
+//   first one always runs;
+// - our caller sets the fight verb only once its own brain chose one (`now` != 0); none while it is 0.
+inline bool RefuseOwnBrainVerb(bool ours, bool own_call, std::int32_t now) {
+    return ours && !own_call && now != 0;
+}
+inline bool SetDrivenBrainVerbNow(std::int32_t now) {
+    return now != 0;
+}
+
 }  // namespace CoopEnemyForms
