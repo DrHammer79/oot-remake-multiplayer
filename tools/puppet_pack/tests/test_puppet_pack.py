@@ -1471,6 +1471,36 @@ class BuildPackTest(unittest.TestCase):
         self.assertNotIn("AIInfoRef", byml.loads(arrow)["Components"])
         self.assertNotIn("ELinkUserName", build.stand_in_row({"ELinkUserName": "x"}, "CoopShot_Arrow", True))
 
+    def test_effect_files_have_the_room_of_the_sources_files(self):
+        # forms-pick-342: the trail stand-in's and the impacts' own params were sized as the file and 4 KB (an 84-byte
+        # ELinkParam: 4180, where the game's identical one has 5160); CoopShotTrail_Seed was dropped on every create.
+        # Each param gets the game's entry of the IMPACT_SOURCE file of its kind (the dump romfs' numbers here); the
+        # AI root keeps the template's entry and its bytes.
+        src = "Shootable_ScrubBusinessSees"
+        ap = f"Actor/{src}.engine__actor__ActorParam.bgyml"
+        game = {ap: 9768,
+                f"Component/ELink/{src}.engine__component__ELinkParam.bgyml": 5160,
+                "Component/SLink/Item_DekuNut.engine__component__SLinkParam.bgyml": 5320,
+                f"AI/AIInfo/{src}.engine__actor__AIInfo.bgyml": 5312,
+                build.IMPACT_TEMPLATE: 2200}
+        members = {p: byml.dumps({"Components": {}} if p == ap else {"UserName": "x"}) for p in game}
+        members[build.IMPACT_TEMPLATE] = fake_emit_ainb()
+        t = rstb.Rstb()
+        for p, n in game.items():
+            t.add_new(p, n)
+        want = {"ELink/": 5160, "SLink/": 5320, "AIInfo/": 5312, "Actor/": 9768}
+        for name, elink, slink, key in build.IMPACTS:
+            for path, data in build.impact_files(fake_emit_ainb(), name, elink, slink, key).items():
+                with self.subTest(path=path):
+                    entry = build.effect_entry(t, path, data, members)
+                    if path.endswith(".ainb"):
+                        self.assertEqual(entry, max(2200 + len(data), len(data) + build.PACK_SIZE_MARGIN))
+                    else:
+                        self.assertGreaterEqual(entry, next(n for k, n in want.items() if k in path), path)
+        # (no file of that kind in the source: the file and the margin, as before)
+        self.assertEqual(build.effect_entry(t, "Component/X/Y.z__X.bgyml", b"12", members),
+                         2 + build.PACK_SIZE_MARGIN)
+
     def test_impact(self):
         # Issue 166: an impact actor plays one xlink key where a copy lands.
         from puppet_pack import ainb
