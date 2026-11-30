@@ -646,6 +646,17 @@ public:
     std::uint64_t LiveSeenActor(std::uint8_t number) const {
         return number < live_seen_actor_.size() ? live_seen_actor_[number].load(std::memory_order_relaxed) : 0;
     }
+    // Any thread (gear-refused-0130, patch 0058): `actor` is one whose gear this Director wears (a puppet, a donor,
+    // another player's real Player; never our own Link or a local co-op player's), as of the last calc frame. The
+    // game's equip from OUR save (main+0x2df6c80) is skipped for it, so its setup cannot replace their pieces.
+    bool DressedByUs(std::uint64_t actor) const {
+        if (actor == 0) return false;
+        for (const auto& a : dressed_actor_) {
+            if (a.load(std::memory_order_relaxed) == actor) return true;
+        }
+        return false;
+    }
+    static constexpr std::size_t kDressedMax = 32;   // published actors (slots with an actor; more are not skipped)
     // The pack's puppets carry a PerceptionEmitter (PlannerSettings::perceived).
     void SetPerceived(bool on) { perceived_.store(on); }
     // The pack's actors that have a body of their own (PlannerSettings::body_actors; build.py --puppet-body,
@@ -862,6 +873,12 @@ private:
         std::array<std::uint64_t, kGearCount> far_since_ms{};  // first far reading of each piece; 0 near
         std::array<std::uint8_t, kGearCount> rewear_tries{};   // re-wears since the piece was last near
         std::array<std::uint64_t, kGearCount> refused_since_ms{};  // first reading of a copy not made (CopyRefused)
+        std::array<std::string, kGearCount> refused_for{};          // the worn copy that reading was for
+        // gear-refused-0130: the piece worn again once for this actor because the game's own equip replaced it
+        std::array<std::string, kGearCount> replaced_rewear{};
+        // When each piece was last worn (Pending::equip): its slot still holds the old piece in that frame (the game
+        // makes the new one later), so row 198 / row 320 take no reading before the next frame.
+        std::array<std::uint64_t, kGearCount> worn_ms{};
         std::array<std::string, kGearCount> refused_said{};         // the copy whose refusal was said
         // Row 320: first reading of a worn twin (TwinName) the game did not make (another actor or none in its slot)
         std::array<std::uint64_t, kGearCount> twin_since_ms{};
@@ -1000,6 +1017,11 @@ private:
                              std::uint64_t now_ms);
     void LeftBehind(Slot& slot, Guest& guest, std::uint64_t now_ms);
     void RefusedCopy(Slot& slot, Guest& guest, std::size_t i, std::uint64_t piece, std::uint64_t now_ms);
+    // gear-refused-0130: the worn piece `i`, whose slot holds `made` instead, is worn again once per actor (true)
+    // before row 198 / row 320 judge it. A new actor's EquipmentUser setup (main+0x2df6290) wears OUR save's gear
+    // (main+0x2df6c80) once it is ready, 0..N frames after it is made: after our first equip, our save's piece
+    // replaced theirs. Patch 0058 skips that equip for our actors (DressedByUs); without it, this wears it again.
+    bool GameReplaced(Slot& slot, std::size_t i, const std::string& made);
     // Row 320: a worn twin the game did not make for kRefusedForMs: every puppet wears its 0.12.0 copy instead.
     void TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms);
     // The piece a puppet wears for `want`: the 0.12.0 copy for a twin the game refused (twin_refused_).
@@ -1122,6 +1144,7 @@ private:
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_actor_{};  // LivePvpActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_parked_{};  // LivePvpParkedActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
+    std::array<std::atomic<std::uint64_t>, kDressedMax> dressed_actor_{};  // DressedByUs()
     std::atomic<bool> perceived_{false};  // SetPerceived
     std::uint64_t frames_at_status_ = 0;
     std::uint64_t status_ms_ = 0;
