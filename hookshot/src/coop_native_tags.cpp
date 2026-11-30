@@ -131,6 +131,26 @@ std::array<float, 2> LayoutPoint(float x, float y, float width, float height) {
     return {(x / width * 2.0f - 1.0f) * addr::kHalfWidth, (1.0f - y / height * 2.0f) * addr::kHalfHeight};
 }
 
+std::optional<Box> PaneBox(const float m[12], float w, float h) {
+    if (!std::isfinite(w) || !std::isfinite(h) || !(w > 0.0f) || !(h > 0.0f)) return std::nullopt;
+    for (int i = 0; i < 12; ++i) {
+        if (!std::isfinite(m[i])) return std::nullopt;
+    }
+    Box b{1e9f, -1e9f, 1e9f, -1e9f};
+    for (const float x : {-0.5f * w, 0.5f * w}) {
+        for (const float y : {-0.5f * h, 0.5f * h}) {
+            const float gx = m[0] * x + m[3] * y + m[9], gy = m[1] * x + m[4] * y + m[10];
+            b.left = std::min(b.left, gx), b.right = std::max(b.right, gx);
+            b.bottom = std::min(b.bottom, gy), b.top = std::max(b.top, gy);
+        }
+    }
+    if (!(b.right > b.left) || !(b.top > b.bottom) || b.right - b.left > 2.0f * addr::kHalfWidth ||
+        b.top - b.bottom > 2.0f * addr::kHalfHeight) {
+        return std::nullopt;
+    }
+    return b;
+}
+
 float TagWidth(const std::string& name) {
     const float extra = static_cast<float>(CoopNativeUi::Width(name)) - static_cast<float>(CoopNativeUi::Width("B"));
     return kTagWidthOne + std::max(extra, 0.0f) * kTagEm / 100.0f;   // (Width: hundredths of an em)

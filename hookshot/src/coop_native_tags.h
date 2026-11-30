@@ -113,6 +113,12 @@ struct Box {
 std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height,
                                const std::vector<Box>& keep_out = {});
 
+// A pane as the game draws it, as a Box: its global matrix (pane+0x28, 3 x 4 by column: x axis [0] [1], y axis [3]
+// [4], its place [9] [10] on the canvas, centre 0, y up; as coop::overlay::map::pane_point reads it) and its own size
+// (pane+0x58 / +0x5c, docs/game-ui.md), taken around its place. Nothing for a matrix or size that is not finite, no
+// size, or a box larger than the canvas (not believable: it would keep every tag out).
+std::optional<Box> PaneBox(const float m[12], float w, float h);
+
 // A tag's balloon, measured on rc17's hand shot 368-A-moves-A.png (1280 x 720, so x3 on the canvas): the balloon of
 // "B" is 70 x 42 px with its tail (210 x 126), its letters the size of the party HUD's line (coop_party_hud.h
 // kLabelEm). Where the tag's point sits on its balloon is not read (the part's N_Position_00), so a tag keeps a whole
