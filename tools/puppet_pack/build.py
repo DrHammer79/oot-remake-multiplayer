@@ -1478,15 +1478,32 @@ def add_pvp(doc, player_components, members, actor, files, clients):
 # sender with several clients is the game's own shape. Not run in a game yet: probe P1 (reports/carry-revive-317.md).
 LIFT_CLIENT_SRC = f"{ATTENTION_CLIENT_DIR}NpcZoraRutoChild_Grab{ATTENTION_CLIENT_SUFFIX}"
 LIFT_ACTION_TYPE = 1217591945  # murmur3("Lift"): the client's ActionType
+# Row 312 (lift-child-312-3, the fourth gate): Ruto's Lift client holds four checks, CheckType AreaFan (2867159376),
+# EachOtherArea (598285146), Line (136736535) and BlackBoard (3080474370 = murmur3 "BlackBoard") whose
+# CheckBlackBoard.BlackBloardName is "IsLiftable": a bool of HER blackboard (Npc_Zora_Ruto_Child_001's BlackboardRef,
+# BlackboardParamTable/NpcZoraRutoChild), which her own AI sets (AI/NpcZoraRutoChild.*.ainb name it). A copy has no
+# BlackboardRef and no AI of its own (ActorLogicSimpleActor), so that check could never pass on any copy (plain,
+# `_Pvp`, `_Carry`): the game never offered Lift at a player (rc17j hand-shots-0121-7: state prompt 'Empty' beside a
+# copy whose Lift client was in place, read from the kit's CoopPuppet_Child_Red_Carry_Pvp pack). The copy's
+# liftability is decided by the copy's own rules instead (only young copies get the client; the lifted game says no
+# while busy: CoopLiftPlayer::Victim::Ask), so the cut client keeps every check but the blackboard ones.
+LIFT_CHECK_BLACKBOARD = 3080474370  # murmur3("BlackBoard"): a CheckList entry's CheckType
 
 
 def lift_client(source_members):
-    """Ruto's Lift client (LIFT_CLIENT_SRC) with its in-pack `$parent` chain merged, or None when her pack lacks it
-    or its ActionType is not Lift."""
+    """Ruto's Lift client (LIFT_CLIENT_SRC) with its in-pack `$parent` chain merged and its blackboard checks
+    (LIFT_CHECK_BLACKBOARD: her AI's "IsLiftable", which no copy has) left out, or None when her pack lacks it or its
+    ActionType is not Lift."""
     if LIFT_CLIENT_SRC not in source_members:
         return None
     param = _merged_chain(source_members, LIFT_CLIENT_SRC)
-    return param if param.get("ActionType") == byml.UInt(LIFT_ACTION_TYPE) else None
+    if param.get("ActionType") != byml.UInt(LIFT_ACTION_TYPE):
+        return None
+    if "CheckList" in param:
+        param["CheckList"] = [c for c in param["CheckList"]
+                              if not (isinstance(c, dict) and
+                                      getattr(c.get("CheckType"), "v", c.get("CheckType")) == LIFT_CHECK_BLACKBOARD)]
+    return param
 
 
 def lift_prompt_paths(actor):
