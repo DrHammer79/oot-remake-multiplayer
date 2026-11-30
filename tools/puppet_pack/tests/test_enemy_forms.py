@@ -344,5 +344,70 @@ class FormCopyTest(unittest.TestCase):
         self.assertTrue(enemy_forms.COPY_VARIANT)
 
 
+def _make_msbt(entries):
+    """An MSBT's bytes (test_msbt.make_msbt, loaded from beside this file): entries [(label, items)]."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "_test_msbt_for_forms", os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_msbt.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.make_msbt(entries)
+
+
+class _Plain:
+    """dicts for write_form_names: the archives are written uncompressed here."""
+    @staticmethod
+    def decompress(data):
+        return data
+
+
+class FormNamesTest(unittest.TestCase):
+    """A #105 01:35: the strip shows each form by the game's own name (enemy_forms.NAMES_FILE)."""
+
+    def test_game_names_take_the_text_without_its_tags(self):
+        from puppet_pack import msbt
+        en = msbt.read(_make_msbt([("Enemy_Foo_Name", ["Foo Bar"]), ("Enemy_Bar_Name", [])]))
+        de = msbt.read(_make_msbt([("Enemy_Foo_Name", [msbt.Tag(201, 1, b"\x01\x00"), "Das  Foo\t"])]))
+        names = enemy_forms.game_names({"USen": en, "EUde": de}, ["Enemy_Foo", "Enemy_Bar", "Enemy_None"])
+        self.assertEqual(names, {"Enemy_Foo": {"USen": "Foo Bar", "EUde": "Das Foo"}})
+
+    def test_names_text_one_line_per_form_and_language(self):
+        text = enemy_forms.names_text([("Enemy_Foo", "CoopForm_Foo"), ("Enemy_Bar", "CoopForm_Bar")],
+                                      {"Enemy_Foo": {"USen": "Foo", "EUde": "Föö"}})
+        self.assertEqual(text, "CoopForm_Foo\tEUde\tFöö\nCoopForm_Foo\tUSen\tFoo\n")
+
+    def test_mals_archives_newest_product_per_language(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("USen.Product.100.sarc.zs", "USen.Product.110.sarc.zs", "EUde.Product.99.sarc.zs",
+                      "USen.Product.x.sarc.zs", "readme.txt"):
+                open(os.path.join(d, n), "wb").close()
+            got = enemy_forms.mals_archives(d)
+            self.assertEqual(sorted(got), ["EUde", "USen"])
+            self.assertTrue(got["USen"].endswith("USen.Product.110.sarc.zs"))
+            self.assertEqual(enemy_forms.mals_archives(os.path.join(d, "missing")), {})
+
+    def test_write_form_names_beside_the_manifest(self):
+        from puppet_pack import sarc
+        with tempfile.TemporaryDirectory() as d:
+            romfs, mod = os.path.join(d, "romfs"), os.path.join(d, "mod")
+            os.makedirs(os.path.join(romfs, "Mals"))
+            os.makedirs(mod)
+            arc = sarc.write({enemy_forms.NAMES_MSBT: _make_msbt([("Enemy_Stalchild_Name", ["Bone Kid"])])})
+            with open(os.path.join(romfs, "Mals", "USen.Product.110.sarc.zs"), "wb") as f:
+                f.write(arc)
+            with open(os.path.join(romfs, "Mals", "EUde.Product.110.sarc.zs"), "wb") as f:
+                f.write(b"not an archive")
+            forms = [{"actor": "CoopForm_Stalchild", "from": "Enemy_Stalchild"},
+                     {"actor": "CoopFormCopy_Stalchild", "from": "Enemy_Stalchild", "copy_of": "CoopForm_Stalchild"}]
+            logs = []
+            build.write_form_names(romfs, mod, _Plain, forms, logs.append)
+            path = os.path.join(mod, enemy_forms.NAMES_FILE)
+            with open(path, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "CoopForm_Stalchild\tUSen\tBone Kid\n")
+            self.assertTrue(any("EUde not read" in line for line in logs))
+            build.write_form_names(romfs, mod, _Plain, [], logs.append)  # no form made: the old file goes
+            self.assertFalse(os.path.exists(path))
+
+
 if __name__ == "__main__":
     unittest.main()

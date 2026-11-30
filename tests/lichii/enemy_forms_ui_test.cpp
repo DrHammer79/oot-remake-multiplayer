@@ -329,3 +329,82 @@ TEST_CASE("unarmed with the button held (the banner went or came back mid-hold):
     s.Step(Down(), 9000, true, 3, false, 0);
     CHECK(s.Step(Down(), 9000 + Strip::kOpenMs, true, 3, false, 0).open);
 }
+
+TEST_CASE("form names: the pack's coop_form_names.txt lines are read, anything else is skipped") {
+    const auto n = ParseFormNames("CoopForm_IronKnuckle_Black\tUSen\tIron Fist\r\n"
+                                  "CoopForm_IronKnuckle_Black\tEUde\tEisenfaust\n"
+                                  "CoopForm_LikeLike\tUSen\tLike Two\n"
+                                  "no tabs here\n"
+                                  "\tUSen\tno actor\n"
+                                  "CoopForm_X\t\tno code\n"
+                                  "CoopForm_X\tUSen\t\n"
+                                  "CoopForm_X\tUSen\ta\tb\n"
+                                  "CoopForm_TorchSlug\tJPja\tUTF-8 \xe3\x82\xb9");  // (no line end at the end)
+    REQUIRE(n.size() == 3);
+    CHECK(n.at("CoopForm_IronKnuckle_Black").at("USen") == "Iron Fist");  // (the CR dropped)
+    CHECK(n.at("CoopForm_IronKnuckle_Black").at("EUde") == "Eisenfaust");
+    CHECK(n.at("CoopForm_LikeLike").size() == 1);
+    CHECK(n.at("CoopForm_TorchSlug").at("JPja") == "UTF-8 \xe3\x82\xb9");
+    CHECK(n.count("CoopForm_X") == 0);
+    CHECK(ParseFormNames("").empty());
+}
+
+TEST_CASE("form names: the game's language code picks its Mals archive") {
+    CHECK(MalsFor("en") == "USen");
+    CHECK(MalsFor("en-US") == "USen");
+    CHECK(MalsFor("en-GB") == "EUen");
+    CHECK(MalsFor("ja") == "JPja");
+    CHECK(MalsFor("FR") == "EUfr");
+    CHECK(MalsFor("fr-CA") == "USfr");
+    CHECK(MalsFor("fr-FR") == "EUfr");  // (its first part)
+    CHECK(MalsFor("es-419") == "USes");
+    CHECK(MalsFor("pt-BR") == "USpt");
+    CHECK(MalsFor("ko") == "KRko");
+    CHECK(MalsFor("zh-Hans") == "CNzh");
+    CHECK(MalsFor("zh-Hans-CN") == "CNzh");  // (its first two parts)
+    CHECK(MalsFor("zh_TW") == "TWzh");
+    CHECK(MalsFor("zh-Hant") == "TWzh");
+    CHECK(MalsFor("xx").empty());
+    CHECK(MalsFor("").empty());
+}
+
+TEST_CASE("form names: the game's name in its language, else its English one, else none") {
+    const auto n = ParseFormNames("CoopForm_IronKnuckle_Black\tUSen\tIron Fist\n"
+                                  "CoopForm_IronKnuckle_Black\tEUde\tEisenfaust\n"
+                                  "CoopForm_Gibdo\tEUen\tWrapped\n");
+    CHECK(GameName(n, "CoopForm_IronKnuckle_Black", "de") == "Eisenfaust");
+    CHECK(GameName(n, "CoopForm_IronKnuckle_Black", "ja") == "Iron Fist");  // (no JPja line: USen)
+    CHECK(GameName(n, "CoopForm_IronKnuckle_Black", "xx") == "Iron Fist");
+    CHECK(GameName(n, "CoopForm_Gibdo", "en-US") == "Wrapped");            // (no USen line: EUen)
+    CHECK(GameName(n, "CoopForm_LikeLike", "en").empty());                 // (not named: the word)
+    CHECK(GameName({}, "CoopForm_Gibdo", "en").empty());
+}
+
+TEST_CASE("the banner line shows each kind by the game's name, never through the i18n, unnamed ones keep their word") {
+    const std::vector<Entry> e{{},
+                               {"Enemy_IronKnuckle_Black", "CoopForm_IronKnuckle_Black"},
+                               {"Enemy_LikeLike", "CoopForm_LikeLike"}};
+    const auto n = ParseFormNames("CoopForm_IronKnuckle_Black\tUSen\tIron Fist\n"
+                                  "CoopForm_IronKnuckle_Black\tEUde\tEisenfaust\n");
+    std::vector<std::string> asked;
+    const auto word = [&](std::string_view en) {
+        asked.emplace_back(en);
+        return "~" + std::string(en);
+    };
+    CHECK(BannerLine(e, 1, word, n, "de") == "~Link  [ Eisenfaust ]  ~LikeLike  2/3");
+    CHECK(asked == std::vector<std::string>{"Link", "LikeLike"});
+    CHECK(BannerLine(e, 1, nullptr, n, "en-US") == "Link  [ Iron Fist ]  LikeLike  2/3");
+    CHECK(BannerLine(e, 1, nullptr, {}, "de") == BannerLine(e, 1));  // (an older pack: as before)
+}
+
+TEST_CASE("the banner line too wide drops the left neighbour, then the right one, never the cursor's slot") {
+    const std::vector<Entry> e{{}, {"Enemy_Stalchild", "CoopForm_Stalchild"}, {"Enemy_Moblin", "CoopForm_Moblin"}};
+    const auto upto = [](std::size_t n) {
+        return [n](std::string_view line) { return line.size() <= n; };
+    };
+    const std::string full = BannerLine(e, 1);
+    CHECK(BannerLine(e, 1, nullptr, {}, "", upto(full.size())) == full);
+    CHECK(BannerLine(e, 1, nullptr, {}, "", upto(full.size() - 1)) == "[ Stalchild ]  Moblin  2/3");
+    CHECK(BannerLine(e, 1, nullptr, {}, "", upto(10)) == "[ Stalchild ]  2/3");
+    CHECK(BannerLine(e, 0, nullptr, {}, "", upto(0)) == "[ Link ]  1/3");
+}

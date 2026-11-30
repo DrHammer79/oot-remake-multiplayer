@@ -27,6 +27,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -68,6 +69,32 @@ std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor);
 // The same with each slot's word (ShownName, English) put through `word` (the i18n's Tr; review-a105-4 c).
 std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor,
                        const std::function<std::string(std::string_view)>& word);
+
+// The game's own names of the forms (A #105 01:35: the strip shows each kind as the game names it, not its actor's
+// word "IronKnuckle_Black"): tools/puppet_pack/enemy_forms.py NAMES_FILE, coop_form_names.txt beside
+// coop_puppet.json, written at pack time from each romfs/Mals/<code>.Product.<n>.sarc.zs ActorMsg/Enemy.msbt label
+// <enemy>_Name (the player's own romfs; nothing of the game is in this file). Form actor -> Mals code ("USen",
+// "JPja", "EUfr" ...) -> the name, UTF-8.
+using FormNames = std::map<std::string, std::map<std::string, std::string, std::less<>>, std::less<>>;
+// The file's text: "<actor>\t<code>\t<name>" lines (a CR before the line end dropped); any other line is skipped.
+FormNames ParseFormNames(std::string_view text);
+// The Mals archive of a game language code (language.txt / HOS_LANGUAGE, as CoopI18n reads it: "en-US", "ja", "fr",
+// "zh-Hans" ...; any case): en/en-US USen, en-GB EUen, ja JPja, fr EUfr, fr-CA USfr, de EUde, it EUit, es EUes,
+// es-419 USes, nl EUnl, ru EUru, pl EUpl, pt/pt-BR USpt, ko KRko, zh-CN/zh-Hans/zh CNzh, zh-TW/zh-HK/zh-Hant TWzh
+// (the archives the romfs has: the same 16). A code with more parts ("fr-FR", "zh-Hans-CN") takes its first two,
+// then its first; unknown: empty.
+std::string_view MalsFor(std::string_view game_code);
+// `actor`'s game name in the game's language (`game_code`): the native banner draws with the font set the game
+// loaded for that language, so its letters are there. Not in the file for that language: its USen, then EUen name;
+// none: empty.
+std::string GameName(const FormNames& names, std::string_view actor, std::string_view game_code);
+// The banner line with each kind's slot as its GameName; a slot with none (an older pack without the file) and
+// Link: their word (ShownName) through `word`, as above. `fits` (none: anything fits): whether a line fits the
+// banner (CoopNativeUi::Width <= kBannerWidth); when the whole line does not, the left neighbour is left out, then
+// the right one too, never the slot under the cursor nor where it is.
+std::string BannerLine(const std::vector<Entry>& entries, std::size_t cursor,
+                       const std::function<std::string(std::string_view)>& word, const FormNames& names,
+                       std::string_view game_code, const std::function<bool(std::string_view)>& fits = nullptr);
 
 // The entry the player is now (`enemy` empty or not in the strip: Link, 0).
 std::size_t IndexOf(const std::vector<Entry>& entries, std::string_view enemy);

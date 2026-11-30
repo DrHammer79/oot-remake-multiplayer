@@ -3234,6 +3234,11 @@ void ForceLanguage(const char* code) {
     g_forced_on = true;
 }
 
+const std::string& GameLanguage() {
+    static const std::string code = ReadLanguage();   // (read once: the game picks its language at its start)
+    return code;
+}
+
 const Lang* Current() {
     if (g_forced_on) {
         return g_forced;
@@ -3241,7 +3246,7 @@ const Lang* Current() {
     // Longshot's Menu language row picks the table, but our tabs are the game's own panes now (0.11.9 on), drawn with
     // the font set the game loaded for ITS language, not Longshot's ImGui fonts: a table that set has no letters for
     // shows English (row 139, ui-fit-139-2: menu_language 13 on an English game drew boxes).
-    static const std::string game_code = ReadLanguage();   // (read once: the game picks its font set at its start)
+    const std::string& game_code = GameLanguage();   // (read once: the game picks its font set at its start)
     if (const char* menu = MenuLanguageCode(MenuLanguageNow())) {
         return Shown(ForCode(menu), game_code);
     }
