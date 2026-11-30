@@ -4190,7 +4190,10 @@ bool Planner::NativeKept(const Remote& r) {
     if (r.number < 1 || r.number >= 32 || (NativeAllowed() & (1u << r.number)) == 0) return false;
     if (r.character != 0) return false;  // another mesh: the real Player cannot wear it
     if (NativeLookRefused(r.number, LookKey(r))) return false;  // this look did not fit the real Player
-    if ((PvpCopies() & (1u << r.number)) != 0) return false;                       // PvP on real bodies
+    // PvP on real bodies: the native copy's own _Pvp twin (CoopNative_<Age>_Pvp) when the pack has it; an older pack
+    // keeps that player on the puppet's _Pvp copy. (rc17: PvP is on by default, so before this every session's
+    // copies were puppets: 31fbd403e kept PvP copies off the real Player while both were off by default.)
+    if ((PvpCopies() & (1u << r.number)) != 0 && !NativePvpCopies()) return false;
     if (g_watch_places.load(std::memory_order_relaxed) &&
         g_game_holds.load(std::memory_order_relaxed) == r.number) {
         return false;  // our Link holds that copy (phase 3)
@@ -4569,6 +4572,16 @@ void SetPvpCopies(std::uint32_t mask) {
 
 std::uint32_t PvpCopies() {
     return g_pvp_copies.load(std::memory_order_relaxed);
+}
+
+std::atomic<bool> g_native_pvp_copies{false};
+
+void SetNativePvpCopies(bool on) {
+    g_native_pvp_copies.store(on, std::memory_order_relaxed);
+}
+
+bool NativePvpCopies() {
+    return g_native_pvp_copies.load(std::memory_order_relaxed);
 }
 
 std::atomic<std::uint32_t> g_native_allowed{0};

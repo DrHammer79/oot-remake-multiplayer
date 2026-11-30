@@ -364,7 +364,13 @@ TEST_CASE("pvp native: the _Pvp actor name, and a manifest that has them") {
     CHECK(PvpActor("CoopPuppet_Child") == "CoopPuppet_Child_Pvp");
     CHECK(PvpActor("CoopPuppet_AdultQuiet_Red") == "CoopPuppet_AdultQuiet_Red_Pvp");
     CHECK(PvpActor("CoopPuppet_Child_Pvp") == "CoopPuppet_Child_Pvp");
-    CHECK(PvpActor("Player_Child") == "Player_Child");  // a real Player: no copy of ours
+    CHECK(PvpActor("Player_Child") == "Player_Child");  // the game's own Player: no copy of ours
+    // rc17 (native-pvp-0130): the pack's native copy has a PvP twin (native_copy.py).
+    CHECK(PvpActor("CoopNative_Child") == "CoopNative_Child_Pvp");
+    CHECK(PvpActor("CoopNative_Adult_Pvp") == "CoopNative_Adult_Pvp");
+    CHECK(OnlyPvpDiffers("CoopNative_Adult", "CoopNative_Adult_Pvp"));
+    CHECK_FALSE(OnlyPvpDiffers("CoopNative_Adult_Pvp", "CoopPuppet_Adult_Pvp"));
+    CHECK_FALSE(OnlyPvpDiffers("CoopNative_Child_Pvp", "CoopNative_Adult_Pvp"));
     CHECK(IsPvpActor("CoopPuppet_Child_Pvp"));
     CHECK_FALSE(IsPvpActor("CoopPuppet_Child"));
     CHECK(OnlyPvpDiffers("CoopPuppet_Child", "CoopPuppet_Child_Pvp"));

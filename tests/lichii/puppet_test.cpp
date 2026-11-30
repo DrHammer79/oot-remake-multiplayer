@@ -3057,7 +3057,13 @@ TEST_CASE("native player: the planner asks for Player_<Age> only with the switch
     CHECK_FALSE(CoopNativePlayer::IsPlayerActor("CoopNative_Child_Red"));
     CHECK(CoopNativePlayer::ActorFor(false) == "Player_Child");  // a local co-op player stays the game's own
     CHECK(CoopNativePlayer::RemoteActorFor(true) == "CoopNative_Adult");
-    CHECK(CoopPvpNative::PvpActor("CoopNative_Adult") == "CoopNative_Adult");  // no _Pvp copy of a real Player
+    // rc17 (native-pvp-0130): the native copy's PvP twin is a real Player too; the game's own Player is never copied.
+    CHECK(CoopPvpNative::PvpActor("CoopNative_Adult") == "CoopNative_Adult_Pvp");
+    CHECK(CoopPvpNative::PvpActor("Player_Adult") == "Player_Adult");
+    CHECK(CoopNativePlayer::IsPlayerActor("CoopNative_Child_Pvp"));
+    CHECK(CoopNativePlayer::IsPlayerActor("CoopNative_Adult_Pvp"));
+    CHECK_FALSE(CoopNativePlayer::IsPlayerActor("Player_Child_Pvp"));
+    CHECK_FALSE(CoopNativePlayer::IsPlayerActor("CoopPuppet_Child_Pvp"));
 }
 
 TEST_CASE("native player G2: the pack's native_copies list, both ages or none") {
@@ -3067,6 +3073,16 @@ TEST_CASE("native player G2: the pack's native_copies list, both ages or none") 
     CHECK_FALSE(PackNativeCopies(R"({"actors": [], "native_copies": []})"));
     CHECK_FALSE(PackNativeCopies(R"({"actors": ["CoopNative_Adult", "CoopNative_Child"]})"));  // a pack before G2
     CHECK_FALSE(PackNativeCopies(R"({"native_copies": ["CoopNative_Adult", ], "a": ["CoopNative_Child"]})"));
+    // rc17 (native-pvp-0130): the PvP twins, both ages, beside the plain copies.
+    using CoopNativePlayer::PackNativePvpCopies;
+    CHECK(PackNativePvpCopies(R"({"native_copies": ["CoopNative_Adult", "CoopNative_Adult_Pvp", "CoopNative_Child",
+                                  "CoopNative_Child_Pvp"], "pvp": true})"));
+    CHECK(PackNativeCopies(R"({"native_copies": ["CoopNative_Adult", "CoopNative_Adult_Pvp", "CoopNative_Child",
+                               "CoopNative_Child_Pvp"]})"));
+    CHECK_FALSE(PackNativePvpCopies(R"({"native_copies": ["CoopNative_Adult", "CoopNative_Child"]})"));  // before rc17
+    CHECK_FALSE(PackNativePvpCopies(R"({"native_copies": ["CoopNative_Adult", "CoopNative_Adult_Pvp",
+                                        "CoopNative_Child"]})"));  // one age's twin left out
+    CHECK_FALSE(PackNativePvpCopies(R"({"native_copies": ["CoopNative_Adult_Pvp", "CoopNative_Child_Pvp"]})"));
 }
 
 TEST_CASE("native player: the probe says when the second one moves, with the local Link or alone") {
@@ -3119,6 +3135,7 @@ struct NativeReset {
         CoopPuppet::SetNativeAllowed(0);
         CoopPuppet::SetNativeFail(nullptr);
         CoopPuppet::SetPvpCopies(0);
+        CoopPuppet::SetNativePvpCopies(false);
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::WatchGamePlaces(false);
         for (std::uint8_t n = 1; n < 32; ++n) CoopPuppet::ForgetNative(n);
@@ -3216,10 +3233,25 @@ TEST_CASE("native player: a copy is the real Player only for Link (any colour or
         CHECK(Planner::NativeShows(r, Show::show, "near"));  // another reason: still shown
     }
     SUBCASE("PvP on real bodies") {
+        // A pack without CoopNative_<Age>_Pvp: a PvP copy is the puppet's _Pvp one.
         CoopPuppet::SetPvpCopies(1u << 3);
         CHECK_FALSE(Planner::NativeShows(r, Show::show, nullptr));
+        CHECK_FALSE(Planner::NativeKept(r));
         CoopPuppet::SetPvpCopies(1u << 4);
         CHECK(Planner::NativeShows(r, Show::show, nullptr));
+        // rc17 (native-pvp-0130, PvP on by default): with the native PvP twins the real Player stays.
+        CoopPuppet::SetNativePvpCopies(true);
+        CoopPuppet::SetPvpCopies(1u << 3);
+        CHECK(Planner::NativeShows(r, Show::show, nullptr));
+        CHECK(Planner::NativeKept(r));
+        CHECK_FALSE(Planner::NativeShows(r, Show::show, "riding"));  // Epona: still the stand-in while riding
+        CoopPuppet::WatchGamePlaces(true);
+        CoopPuppet::SetGameHolds(3);  // carried by our Link: the puppet (its _Pvp / Carry twins), as before
+        CHECK_FALSE(Planner::NativeKept(r));
+        CoopPuppet::Remote c = r;
+        c.character = 2;  // a Character Select character: the puppet's _Pvp copy, as before
+        CoopPuppet::SetGameHolds(0);
+        CHECK_FALSE(Planner::NativeKept(c));
     }
     SUBCASE("our Link holds that copy") {
         CoopPuppet::WatchGamePlaces(true);
@@ -4166,6 +4198,62 @@ std::vector<Call> FrameBlocks(Director& d, Game& g, std::uint64_t now_ms, std::v
     return calls;
 }
 }  // namespace
+
+// rc17 (native-pvp-0130): PvP on by default (024be2c80) set every peer's PvP bit, and NativeKept turned every PvP
+// copy into the puppet: no session showed the native Link. With the pack's CoopNative_<Age>_Pvp the PvP copy is the
+// real Player's twin; LivePvpActor finds it by its _Pvp name, so its hits, shield and replays are the puppet _Pvp's.
+TEST_CASE("native player: with PvP on, a PvP copy is the real Player's _Pvp twin (3 players, both ages)") {
+    NativeReset reset;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    s.tunics = true;
+    CoopPuppet::Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(3);
+    for (std::size_t i = 0; i < remotes.size(); ++i) {
+        remotes[i].number = static_cast<std::uint8_t>(i + 2);
+        remotes[i].scene = "Kokiri";
+        remotes[i].adult = i == 1;
+    }
+    CoopPuppet::SetNativeAllowed((1u << 2) | (1u << 3) | (1u << 4));
+    CoopPuppet::SetPvpCopies((1u << 2) | (1u << 3) | (1u << 4));  // PvP on: every peer is a _Pvp copy
+    SUBCASE("a pack before rc17: the puppet's _Pvp copies") {
+        const auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1000);
+        REQUIRE(in.targets.size() == 3);
+        for (const auto& t : in.targets) {
+            CHECK_FALSE(CoopNativePlayer::IsPlayerActor(t.actor));
+            CHECK(CoopPvpNative::IsPvpActor(t.actor));
+        }
+    }
+    SUBCASE("the pack's native PvP twins: the real Player, PvP on") {
+        CoopPuppet::SetNativePvpCopies(true);
+        auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1000);
+        REQUIRE(in.targets.size() == 3);
+        CHECK(in.targets[0].actor == "CoopNative_Child_Pvp");
+        CHECK(in.targets[1].actor == "CoopNative_Adult_Pvp");
+        CHECK(in.targets[2].actor == "CoopNative_Child_Pvp");
+        for (const auto& t : in.targets) {
+            CHECK(CoopNativePlayer::IsPlayerActor(t.actor));
+            CHECK(CoopPvpNative::IsPvpActor(t.actor));  // LivePvpActor: hits, shield, replays as the puppet's
+            CHECK(t.donor.rfind("CoopPuppet_", 0) == 0);  // a hold or ride shows the puppet donor
+            CHECK_FALSE(CoopPvpNative::IsPvpActor(t.donor));
+        }
+        SUBCASE("a downed player (WantedCopy plain): the plain real Player") {
+            CoopPuppet::SetPvpCopies((1u << 3) | (1u << 4));
+            in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
+            REQUIRE(in.targets.size() == 3);
+            CHECK(in.targets[0].actor == "CoopNative_Child");
+            CHECK(CoopPvpNative::OnlyPvpDiffers(in.targets[0].actor, "CoopNative_Child_Pvp"));  // PvpHold applies
+        }
+        SUBCASE("carried by our Link: the puppet's _Pvp copy, as before") {
+            CoopPuppet::WatchGamePlaces(true);
+            CoopPuppet::SetGameHolds(2);
+            in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
+            REQUIRE(in.targets.size() == 3);
+            CHECK_FALSE(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
+            CHECK(CoopNativePlayer::IsPlayerActor(in.targets[1].actor));
+        }
+    }
+}
 
 TEST_CASE("native look: the planner names the donor of a real Player, with the player's look key") {
     NativeReset reset;

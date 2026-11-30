@@ -374,6 +374,16 @@ bool PackNativeCopies() {
     return false;
 }
 
+// rc17 (native-pvp-0130): a manifest that also lists both CoopNative_<Age>_Pvp.
+bool PackNativePvpCopies() {
+    for (const auto& text : PackManifests()) {
+        if (CoopNativePlayer::PackNativePvpCopies(text)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool PackPvp() {
     for (const auto& text : PackManifests()) {
         if (CoopPvpNative::PackHasPvp(text)) {
@@ -435,6 +445,15 @@ void Configure(bool perceived_safe) {
         settings.native_player = false;
         lines.push_back("coop: native player: the puppet pack has no CoopNative copies (made before row 11 G2): "
                         "every copy stays the puppet");
+    }
+    // rc17 (native-pvp-0130): PvP is on by default; the native copy's _Pvp twin keeps the real Player under PvP.
+    const bool native_pvp = settings.native_player && PackNativePvpCopies();
+    CoopPuppet::SetNativePvpCopies(native_pvp);
+    if (settings.native_player) {
+        lines.push_back(native_pvp ? "coop: native player: the pack has CoopNative_<Age>_Pvp: with PvP on, a player's "
+                                     "copy stays the real Player (its _Pvp twin)"
+                                   : "coop: native player: the pack has no CoopNative_<Age>_Pvp (made before rc17): "
+                                     "with PvP on, every copy is the puppet's _Pvp copy");
     }
     if (settings.actor.empty()) {  // (row 11: also with the real Player on: it is per player, the rest plain)
         settings.quiet_scenes = PackQuiet();

@@ -44,6 +44,20 @@ the `$parent` chain merged, so the same class, AI, AS, model, equipment and comp
   `Tgt` sensor is on NoHit) and its life is not the save's. Stealth-guard scenes never get a real Player at all
   (Planner::ActorFor: a quiet scene gives the quiet puppet).
 
+**The PvP twin, `CoopNative_<Age>_Pvp`** (rc17, native-pvp-0130; built with `--puppet-pvp`): PvP is on by default, and
+the hook shows a player whose copy must take PvP hits as their copy's `_Pvp` actor. Before this twin the native copy
+had none, so with PvP on every copy was the puppet's `_Pvp` one and nobody saw the native Link. The twin is the native
+copy above with what the puppet's `_Pvp` copy has (build.py add_pvp / pvp_sensors), and nothing else:
+- its `Tgt` sensor (`Body_Tgt`) and `Tgt` contact collection stay the player's (build.PVP_SENSORS): our Link's sword,
+  shots and blasts hit it with the game's own collision (the Life's last hit id the hook reads, ReadPvpCopies);
+  every other sensor, collection and non-ground body is on NoHit as above (its own attacks hit nothing here);
+- its damage rates are the player's (the hit's amount, as the puppet's pvp_life); the internal amounts stay 0 and
+  insta-kills forbidden; the hook keeps it invincible (CopyShield) and its death table ignores every reason;
+- an attention sender of its own with EnemyCommon's LockOn and AutoAim clients (build.puppet_pvp): Z-targeting and
+  aim assist find it;
+- the player's AttackParam rows (build.add_pvp).
+Its own files get the size-table room of the game files they are cut from (add_native_copies, build.chain_entry).
+
 Read from the pack, never guessed: build() calls this with the members of the romfs's own `Player_<Age>.pack.zs`.
 """
 
@@ -77,8 +91,11 @@ class NativeCopyError(Exception):
     pass
 
 
-def native_name(age):
-    return f"{NATIVE_PREFIX}{age}"
+PVP_SUFFIX = "_Pvp"  # build.PVP_SUFFIX (build imports this module: kept equal by test_native_copy)
+
+
+def native_name(age, pvp=False):
+    return NATIVE_PREFIX + age + (PVP_SUFFIX if pvp else "")
 
 
 def _ref(ref):
@@ -151,12 +168,13 @@ def _collection(doc):
     return out
 
 
-def _retarget(members, actor, entries, make, files, keep=None):
+def _retarget(members, actor, entries, make, files, keep=None, keep_names=()):
     """The ControllerSet list `entries` with each FilePath pointing at a copy of its own (made by `make`)
-    in `files`; an entry `keep(doc)` says True for stays the player's. Returns (new list, changed names)."""
+    in `files`; an entry `keep(doc)` says True for, or whose Name is in `keep_names`, stays the player's.
+    Returns (new list, changed names)."""
     out, changed = [], []
     for e in entries or ():
-        if not isinstance(e, dict) or not e.get("FilePath"):
+        if not isinstance(e, dict) or not e.get("FilePath") or e.get("Name") in keep_names:
             out.append(e)
             continue
         src = _ref(e["FilePath"])
@@ -173,32 +191,41 @@ def _retarget(members, actor, entries, make, files, keep=None):
     return out, changed
 
 
-def native_controller_set(members, cs_src, actor, files):
+def native_controller_set(members, cs_src, actor, files, pvp_keep=None):
     """The player's ControllerSet (merged) with the sensors, the contact collections and the non-ground entity
-    bodies on their own NoHit copies. Returns (the set, {list key: changed names})."""
+    bodies on their own NoHit copies. `pvp_keep` (the PvP twin: build.PVP_SENSORS): {list key: names} that stay the
+    player's, each of which must be there. Returns (the set, {list key: changed names})."""
     cs = _merged(members, cs_src)
     changes = {}
+    keep = pvp_keep or {}
     if not cs.get("RigidBodySensorNamePathAry"):
         raise NativeCopyError(f"the player's ControllerSet {cs_src} has no RigidBodySensorNamePathAry")
+    for key in ("RigidBodySensorNamePathAry", "CColSensorNamePathAry"):
+        have = {e.get("Name") for e in cs.get(key) or () if isinstance(e, dict)}
+        missing = [n for n in keep.get(key, ()) if n not in have]
+        if missing:
+            raise NativeCopyError(f"the player's ControllerSet {cs_src} has no {'/'.join(missing)} in {key}")
     cs["RigidBodySensorNamePathAry"], changes["sensors"] = _retarget(
-        members, actor, cs["RigidBodySensorNamePathAry"], _sensor, files)
+        members, actor, cs["RigidBodySensorNamePathAry"], _sensor, files,
+        keep_names=keep.get("RigidBodySensorNamePathAry", ()))
     cs["CColSensorNamePathAry"], changes["collections"] = _retarget(
-        members, actor, cs.get("CColSensorNamePathAry"), _collection, files)
+        members, actor, cs.get("CColSensorNamePathAry"), _collection, files,
+        keep_names=keep.get("CColSensorNamePathAry", ()))
     cs["RigidBodyEntityNamePathAry"], changes["entities"] = _retarget(
         members, actor, cs.get("RigidBodyEntityNamePathAry"), _entity, files,
         keep=lambda d: d.get("LayerEntity") != PLAYER_ENTITY)
     return cs, changes
 
 
-def native_life(members, life_src, actor, files):
+def native_life(members, life_src, actor, files, pvp=False):
     """The player's LifeParam (merged) whose LifeParameters is a copy without the save sync and whose
-    DamageParameters takes no hearts (native_damage). Returns the LifeParam document."""
+    DamageParameters takes no hearts (native_damage; `pvp`: pvp_damage). Returns the LifeParam document."""
     life = _merged(members, life_src)
     dmg_src = _ref(life.get("DamageParameters"))
     if not dmg_src or dmg_src not in members:
         raise NativeCopyError(f"the player's LifeParam {life_src} has no DamageParameters in the pack")
     dmg_dst = _own_path(dmg_src, actor)
-    files[dmg_dst] = byml.dumps(native_damage(_merged(members, dmg_src)))
+    files[dmg_dst] = byml.dumps((pvp_damage if pvp else native_damage)(_merged(members, dmg_src)))
     life["DamageParameters"] = _work(dmg_dst)
     params_src = _ref(life.get("LifeParameters"))
     if not params_src or params_src not in members:
@@ -263,6 +290,18 @@ def native_damage(params):
     return out
 
 
+def pvp_damage(params):
+    """The PvP twin's DamageParameters: the player's external damage rates (a hit's amount, as the puppet's _Pvp
+    copy: build.pvp_life), the internal amounts (its own falls, lava, burns ...) 0 and insta-kills forbidden."""
+    out = dict(params)
+    if isinstance(out.get("InternalDamageParameters"), dict):
+        out["InternalDamageParameters"] = _no_damage(out["InternalDamageParameters"])
+    ext = dict(out.get("ExternalDamageParameters") or {})
+    ext["IsForbidInstaKill"] = True
+    out["ExternalDamageParameters"] = ext
+    return out
+
+
 def native_death_table(table):
     """The copy's DeathReasonProcedures table from the player's: every row's reason ignored, no procedure."""
     out = dict(table)
@@ -283,13 +322,16 @@ def _put(files, src, actor, doc):
     return "?" + dst
 
 
-def build_native_copy(members, age, collect, flatten):
+def build_native_copy(members, age, collect, flatten, pvp_clients=None):
     """(files {member: bytes}, the ActorParam document, report {what: names}) for `CoopNative_<age>` from the
     members of the game's `Player_<age>` pack. `collect` / `flatten` are build.collect_members /
-    build.flatten_actor_param (passed in: build imports this module)."""
+    build.flatten_actor_param (passed in: build imports this module). `pvp_clients` (build.attention_clients):
+    the PvP twin `CoopNative_<age>_Pvp` instead (the module docstring); its report's "attention" maps each
+    attention file it made to the EnemyCommon file it is cut from."""
     if age not in AGES:
         raise NativeCopyError(f"no such age {age!r}")
-    actor = native_name(age)
+    pvp = pvp_clients is not None
+    actor = native_name(age, pvp)
     comps = dict(flatten(members, f"Player_{age}"))
     for key in ("PhysicsRef", "LifeRef", "PerceptionEmitterRef", "AffiliationRef", "DeathRef"):
         if not _ref(comps.get(key)) or _ref(comps[key]) not in members:
@@ -303,7 +345,12 @@ def build_native_copy(members, age, collect, flatten):
     cs_src = _ref(phys.get("ControllerSetPath"))
     if not cs_src or cs_src not in members:
         raise NativeCopyError(f"the player's physics param {phys_src} has no ControllerSet in the pack")
-    cs, report = native_controller_set(members, cs_src, actor, files)
+    pvp_keep = None
+    if pvp:
+        from .build import PVP_SENSORS  # build imports this module: its table at call time, never a copy
+        pvp_keep = {k: v for k, v in PVP_SENSORS.items()
+                    if k in ("RigidBodySensorNamePathAry", "CColSensorNamePathAry")}
+    cs, report = native_controller_set(members, cs_src, actor, files, pvp_keep)
     cs["MatterRigidBodyNamePathAry"], report["matter"] = native_matter(
         members, cs.get("MatterRigidBodyNamePathAry"), actor, files)
     cs_dst = _own_path(cs_src, actor)
@@ -312,7 +359,7 @@ def build_native_copy(members, age, collect, flatten):
     comps["PhysicsRef"] = _put(files, phys_src, actor, phys)
 
     life_src = _ref(comps["LifeRef"])
-    comps["LifeRef"] = _put(files, life_src, actor, native_life(members, life_src, actor, files))
+    comps["LifeRef"] = _put(files, life_src, actor, native_life(members, life_src, actor, files, pvp))
     em_src = _ref(comps["PerceptionEmitterRef"])
     comps["PerceptionEmitterRef"] = _put(files, em_src, actor, native_emitter(members, em_src))
     death_src = _ref(comps["DeathRef"])
@@ -322,14 +369,41 @@ def build_native_copy(members, age, collect, flatten):
     death["DeathProcedures"] = _work(NATIVE_DEATH_TABLE)
     comps["DeathRef"] = _put(files, death_src, actor, death)
     report["components"] = ["PhysicsRef", "LifeRef", "PerceptionEmitterRef", "DeathRef"]
+    if pvp:
+        report["attention"] = native_pvp_attention(members, comps, actor, files, pvp_clients)
+        report["components"].append("AttentionSenderRef")
     return files, doc, report
 
 
-def native_info_row(player_row, age, drop=("ActorName",), project=None):
-    """The copy's ActorInfo row: the player's (same heap and class), with its own row id; `project`: the model project
-    it names instead of the player's (build.link_project, R1)."""
+def native_pvp_attention(members, comps, actor, files, clients):
+    """The PvP twin's attention sender and the player's AttackParam rows (build.add_pvp, for a real Player: its
+    SensorHit, Reaction and Target params are already the player's). Returns {made file: EnemyCommon file}."""
+    from .build import (ATTACK_PARAM_DIR, ATTACK_PARAM_SUFFIX, ATTENTION_CLIENTS, ATTENTION_SENDER_DIR,
+                        ATTENTION_SENDER_SUFFIX, _client_src, attention_paths)
+    for key in ("SensorHitRef", "ReactionRef", "TargetRef"):
+        if not _ref(comps.get(key)) or _ref(comps[key]) not in members:
+            raise NativeCopyError(f"the player's ActorParam has no {key} in the pack")
+    if any(c not in (clients or {}) for c in ATTENTION_CLIENTS):
+        raise NativeCopyError("no EnemyCommon LockOn/AutoAim clients")
+    sender, client_paths = attention_paths(actor)
+    made = {}
+    for c, path in client_paths.items():
+        files[path] = byml.dumps(clients[c])
+        made[path] = _client_src(c)
+    files[sender] = byml.dumps({"ClientList": [_work(client_paths[c]) for c in ATTENTION_CLIENTS]})
+    made[sender] = f"{ATTENTION_SENDER_DIR}EnemyCommon{ATTENTION_SENDER_SUFFIX}"
+    comps["AttentionSenderRef"] = "?" + sender
+    for path in sorted(members):
+        if path.startswith(ATTACK_PARAM_DIR) and path.endswith(ATTACK_PARAM_SUFFIX):
+            files[path] = members[path]
+    return made
+
+
+def native_info_row(player_row, age, drop=("ActorName",), project=None, pvp=False):
+    """The copy's ActorInfo row: the player's (same heap and class), with its own row id (`pvp`: the PvP twin's);
+    `project`: the model project it names instead of the player's (build.link_project, R1)."""
     row = {k: v for k, v in player_row.items() if k not in drop}
-    row["__RowId"] = native_name(age)
+    row["__RowId"] = native_name(age, pvp)
     if project:
         row["ModelProjectName"] = project
     return row
@@ -346,9 +420,12 @@ def _entry(table, members, src_paths, data, margin):
     return max(room, len(data) + margin)
 
 
-def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print, projects=None):
+def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print, projects=None,
+                      pvp_clients=None, client_chains=None):
     """Writes `Pack/Actor/CoopNative_<Age>.pack.zs` for each age the romfs has, with its ActorInfo / GameActorInfo
-    rows and size-table entries (as the stand-ins: build.py). `projects` ({age: project}, build.write_link_projects):
+    rows and size-table entries (as the stand-ins: build.py). `pvp_clients` (build.attention_clients, a
+    `--puppet-pvp` pack): also each age's PvP twin `CoopNative_<Age>_Pvp`, its attention files sized by
+    `client_chains` ({EnemyCommon file: its chain}, build.chain_entry). `projects` ({age: project}, build.write_link_projects):
     R1, a pack made with the Character Select mod: the copy's ModelInfo names that project, the game's Link model under
     a name the mod's hook never gives the viewer's own pick (it redirects the project Player_<Age>).
     Returns the manifest's "native_copies" list
@@ -372,41 +449,61 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             log(f"{name}: no {player} in this romfs, left out")
             continue
         members = b.sarc.read(dicts.decompress(b.read(src)))
-        try:
-            files, doc, changed = build_native_copy(members, age, b.collect_members, b.flatten_actor_param)
-        except NativeCopyError as e:
-            log(f"{name}: {e}; left out (that age's copies stay the puppet)")
-            continue
-        project, info_path = (projects or {}).get(age), None
-        if project:
-            # Its own ModelInfo sits in the room of the player's (as the colour puppets' do: build.chain_entry of
-            # the player's ModelInfo chain). Sized as the file and 4 KB (124 bytes: 4220; the game's ModelInfo
-            # entries run ~5.2 KB over the file), the game dropped every CoopNative create in the rc17d game
-            # (forms-pick-342: 15 'request ... dropped (state 4)', where rc17, before this ModelInfo, made them).
-            game_info = b.ref_to_member(doc["Components"].get("ModelInfoRef"))
-            info_path, info = b.tunic_model_info(name, age, project)
-            files[info_path] = info
-            doc["Components"]["ModelInfoRef"] = "?" + info_path
-            table.add_new(info_path, _entry(table, members, b.chain_paths(members, game_info) if game_info else [],
-                                            info, b.PACK_SIZE_MARGIN))
-        ap = byml.dumps(doc)
-        ap_path = b.actor_param_path(name)
-        files[ap_path] = ap
-        pack = b.sarc.write(files)
-        dst_rel = f"Pack/Actor/{name}.pack.zs"
-        b.write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, b.PACK_DICT))
-        new_ai.append(native_info_row(ai_rows[player], age, project=project))
-        new_gai.append({"__RowId": name})
-        table.add_new(b.strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + b.PACK_SIZE_MARGIN)
-        chain = [p for p, _ in b.actor_param_chain(members, player)]
-        table.add_new(ap_path, _entry(table, members, chain, ap, b.PACK_SIZE_MARGIN))
-        for path, data in files.items():  # our own params: the room of the game files each was made from
-            if path in (ap_path, info_path) or not path.split("/")[-1].startswith(name + "_"):
-                continue
-            game = path.replace(name + "_", "", 1)
-            table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
-        out.append({"actor": name, "from": player, "pack": dst_rel, "pack_bytes": len(pack), "changed": changed})
-        log(f"{name}: {len(files)} files, {len(pack)} bytes -> {dst_rel} (sensors, contact collections and "
-            f"non-ground bodies on NoHit, the puppet's ground body, life off the save, no damage or death, "
-            f"perceived as the puppet)")
+        for pvp in (False, True) if pvp_clients is not None else (False,):
+            made = _add_native_copy(members, age, player, pvp, pvp_clients, client_chains or {}, dicts, out_romfs,
+                                    table, ai_rows, new_ai, new_gai, log, projects)
+            if made is None:
+                break  # (no plain copy: no twin either)
+            out.append(made)
     return out
+
+
+def _add_native_copy(members, age, player, pvp, pvp_clients, client_chains, dicts, out_romfs, table, ai_rows,
+                     new_ai, new_gai, log, projects):
+    """One copy of add_native_copies: its pack, rows and size-table entries; its manifest entry, or None (left out)."""
+    import os
+    from . import build as b
+    name = native_name(age, pvp)
+    try:
+        files, doc, changed = build_native_copy(members, age, b.collect_members, b.flatten_actor_param,
+                                                pvp_clients if pvp else None)
+    except NativeCopyError as e:
+        log(f"{name}: {e}; left out (that age's copies stay the puppet"
+            f"{' under PvP: its _Pvp copy' if pvp else ''})")
+        return None
+    attention = changed.pop("attention", {}) if pvp else {}
+    project, info_path = (projects or {}).get(age), None
+    if project:
+        # Its own ModelInfo sits in the room of the player's (as the colour puppets' do: build.chain_entry of
+        # the player's ModelInfo chain). Sized as the file and 4 KB (124 bytes: 4220; the game's ModelInfo
+        # entries run ~5.2 KB over the file), the game dropped every CoopNative create in the rc17d game
+        # (forms-pick-342: 15 'request ... dropped (state 4)', where rc17, before this ModelInfo, made them).
+        game_info = b.ref_to_member(doc["Components"].get("ModelInfoRef"))
+        info_path, info = b.tunic_model_info(name, age, project)
+        files[info_path] = info
+        doc["Components"]["ModelInfoRef"] = "?" + info_path
+        table.add_new(info_path, _entry(table, members, b.chain_paths(members, game_info) if game_info else [],
+                                        info, b.PACK_SIZE_MARGIN))
+    ap = byml.dumps(doc)
+    ap_path = b.actor_param_path(name)
+    files[ap_path] = ap
+    pack = b.sarc.write(files)
+    dst_rel = f"Pack/Actor/{name}.pack.zs"
+    b.write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, b.PACK_DICT))
+    new_ai.append(native_info_row(ai_rows[player], age, project=project, pvp=pvp))
+    new_gai.append({"__RowId": name})
+    table.add_new(b.strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + b.PACK_SIZE_MARGIN)
+    chain = [p for p, _ in b.actor_param_chain(members, player)]
+    table.add_new(ap_path, _entry(table, members, chain, ap, b.PACK_SIZE_MARGIN))
+    for path, src in attention.items():  # the PvP twin's sender and clients: EnemyCommon's room (as add_pvp)
+        table.add_new(path, b.chain_entry(table, client_chains.get(src) or [src], files[path]))
+    for path, data in files.items():  # our own params: the room of the game files each was made from
+        if path in (ap_path, info_path) or path in attention or not path.split("/")[-1].startswith(name + "_"):
+            continue
+        game = path.replace(name + "_", "", 1)
+        table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
+    log(f"{name}: {len(files)} files, {len(pack)} bytes -> {dst_rel} (sensors, contact collections and "
+        f"non-ground bodies on NoHit, the puppet's ground body, life off the save, no damage or death, "
+        f"perceived as the puppet"
+        f"{'; PvP twin: the Tgt sensor and collection, damage rates, LockOn/AutoAim' if pvp else ''})")
+    return {"actor": name, "from": player, "pack": dst_rel, "pack_bytes": len(pack), "changed": changed}
