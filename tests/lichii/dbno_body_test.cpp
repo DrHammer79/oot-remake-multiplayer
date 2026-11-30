@@ -2359,6 +2359,21 @@ TEST_CASE("dbno body (downed-fp-adult): a downed adult held lying gets the game'
     CHECK(Flags(g) == kOther);
 }
 
+TEST_CASE("dbno body (crawl-44-6): a Crawl camera bit that cannot be set is named in the log once a down") {
+    // rc17d: no 'Crawl camera on' line in a whole adult down. Here our Link has no state component: the bit is not
+    // set, nothing is written, and the log names that step once (not every frame).
+    Guest g;
+    Crawl c;
+    MakeAs(g, "Wait", 1.0f);
+    AdultHeld(c, g);
+    SetAs(g, "DamageLStand", 0.0f);
+    RunFrame(c, g, 1116);
+    RunFrame(c, g, 1132);
+    CHECK(Lines(c, "the Crawl camera bit NOT set (no state component") == 1);
+    CHECK(Lines(c, "the game's Crawl camera on") == 0);
+    CHECK(c.Totals().crawl_camera == 0);
+}
+
 TEST_CASE("dbno body (downed-fp-adult): the Crawl camera bit is never written on a Link that is no longer ours, nor on a child or a rider") {
     constexpr std::uint32_t kOther = 0x10u;
     {
