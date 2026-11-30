@@ -2699,6 +2699,9 @@ int g_minus_note_vis = -1;          // shown (1) or not (0) as last set; -1 not 
 // is kept hidden (LookMinusPage). 0: an older pack, none.
 std::uint64_t g_minus_deco = 0;     // its pane in our page's part (LookMinusPage). g_mutex
 bool g_minus_card_want = false;     // row 339b: the list's card (MinusKeys) as MinusWords last said. g_mutex
+// Row 370: the list's ZL / ZR keys as MinusWords last said: the list pages (its heading's `paged`, read before
+// BottomHeading, which shows no heading of words: "Chat  Page 3/3" is not drawn, its keys are). g_mutex
+bool g_minus_keys_want = false;
 // Row 365: how far line 0's pane went down, from the top place to the bottom one (LookMinusPage, ListPlaces); the
 // ZL / ZR keys go down as far, so they stay level with it. g_mutex
 float g_minus_head_drop = 0.0f;
@@ -2930,7 +2933,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis = 0;   // (shown with a help: ApplyMinusPage)
     // (row 339b: the heading's ornament, a part of the game's list separator; hidden until a heading shows)
     g_minus_deco = PaneIn(ctx, part, "Pa_CoopDeco_00");
-    g_minus_card_want = false;
+    g_minus_card_want = false, g_minus_keys_want = false;
     if (!IsPart(g_minus_deco)) g_minus_deco = 0;
     if (g_minus_deco != 0) SetVisible(ctx, g_minus_deco, false);   // (row 365: never shown, no heading above the list)
     // (row 339b, 2b: the Players rows' hearts; the heart inside each is stored hidden in the game's layout: shown here
@@ -3148,9 +3151,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     }
     // (the heading's ZL and ZR icons beside it while its list has pages)
     // (and the list's card behind it while any line shows, ListCardShown)
-    ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_lines[0].paged && !g_minus_lines[0].name.empty(),
-                   g_minus_card_want,
-                   g_minus_line_alpha[0]);
+    ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_keys_want, g_minus_card_want, g_minus_line_alpha[0]);
     // (the rows: the framed one bright, the others a little dim, all dimmed while the list has the pad)
     for (int r = 0; r < kRows; ++r) {
         const std::size_t k = static_cast<std::size_t>(r);
@@ -3276,8 +3277,10 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         g_minus_drawn = std::move(drawn);
     }
     lines.resize(kLinePanes);
-    // (row 365: no heading above the list: line 0 is the list's foot, shown only with a page, a field's words or the
-    // browser's Refresh, and picked only for that Refresh (last in the pad's order: Page's FootOrder))
+    // (row 365: no heading above the list: line 0 is the list's foot; row 370: shown only as a row, a name and its
+    // value box (the browser's Refresh, co-op's state, a field's words), and picked only for that Refresh (last in the
+    // pad's order: Page's FootOrder). The ZL / ZR keys follow the list's pages, not what the foot keeps)
+    const bool keys_paged = lines[0].paged && !lines[0].name.empty();
     lines[0] = CoopPauseTab::BottomHeading(lines[0], !mods && !v.typing_lines.empty());
     if (lines[0].act != RowAction::kBrowseRefresh) pickable &= ~1u;
     // (the help of what is selected: a row's, the list's line's, co-op's menu's or the Mods tab's; CoopPauseTab::MinusHelp)
@@ -3374,6 +3377,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_minus_help_text = help;
     g_minus_note_text = note;
     g_minus_title_text = title;
+    g_minus_keys_want = keys_paged;
     g_minus_hearts_want = mods ? std::array<bool, CoopPauseTab::kHeartRows>{} : CoopPauseTab::PlayerHearts(view, v);
     g_minus_card_want = CoopPauseTab::ListCardShown(lines, !mods && view == View::kPlayers, !note.empty());
     g_page.SetMinusInView(!mods && view != View::kMain);
@@ -3381,7 +3385,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     g_page.SetMinusRawBack(raw_back);
     if (mods_read) g_mods_reading.Fill(mods_sent, std::move(mods_pickable), mods_selected);
     g_page.SetMinusPageable(!mods && ((view == View::kLan && CellPages(BrowseListed(v.s)) > 1) ||
-                                      ((view == View::kPlayers || view == View::kChat) && lines[0].paged) ||   // (row 282)
+                                      ((view == View::kPlayers || view == View::kChat) && keys_paged) ||   // (row 282)
                                        ((view == View::kMain || view == View::kSession) && v.tally_ok)));
     for (int i = 0; i < kLinePanes; ++i) g_minus_lines[static_cast<std::size_t>(i)] = lines[static_cast<std::size_t>(i)];
     // (the cursor's part of what was read: the frames and the alphas from it at each update, ApplyMinusPage)

@@ -768,11 +768,13 @@ struct ListLine {
     // open yet) over the list in place of this line; where there is no box (an older pack, the strip's page) the line.
     bool note = false;
     // A heading whose list scrolls through more rows than it holds (co-op's menu's "Motion  < 2 of 5 >", MenuLines):
-    // it says a page without ZL / ZR keys (the cursor scrolls that list), so BottomHeading keeps it as `paged` does.
+    // it says a page without ZL / ZR keys (the cursor scrolls that list); not shown on the - page (row 370).
     bool counted = false;
     // Co-op's state as the details' heading ("Connecting...", "Hosting  Online", "Turned away", "Not in a session",
-    // DetailLines): the player's only view of it, so BottomHeading keeps it, its value too (row 365 review).
+    // DetailLines): the player's only view of it, so BottomHeading keeps it as a row, its value too (row 365 review).
+    // `state_word`: the state's words whole, in the player's language (the name may hold a page and be cut), row 370.
     bool state = false;
+    std::string state_word = {};
 };
 
 // Row 339b: the line of `lines` that is an empty list's note (ListLine::note) when it is the only line shown besides
@@ -781,23 +783,26 @@ int NoteLine(const std::vector<ListLine>& lines);
 
 // Row 365 (owner, rc13 shots: "Remove that banner thing. It blocks the top row"): the list's heading (line 0) is no
 // longer drawn above the list. The module moves the list's lines up one place (line 1 on the top row) and puts line 0's
-// pane in the bottom place the move freed (LookMinusPage), where it shows only what the player still needs from it:
-// - the page, with the game's ZL / ZR icons beside it (`paged`: "Public games  Page 1/2", "Chat  Page 3/3",
-//   "In a session  Page 1/2"), or a list's own count (`counted`: "Motion  < 2 of 5 >");
-// - co-op's state (`state`: "Connecting...", "Hosting  Online", "Turned away", "Not in a session"), value and all;
-// - a typing field's line (`field`): its name and what is typed so far, the only place that shows them.
-// - the game browser's heading ("This network" / "Public games") with its Refresh box: a line that is picked (A or a
-//   click asks the list again, as Y does), last in the pad's order (FootOrder), so it stays seen (B #196: no loss).
-// Anything else (a plain title the page's own title already says: "Mods", a view's name) is not shown: an empty
-// line, its pane hidden. Other lines shown there are never picked (their act cleared).
+// pane in the bottom place the move freed (LookMinusPage).
+// Row 370 (owner, rc15: "the banner was not gone from the native tabs"): 365 still drew a heading there, a line of words
+// with no value box ("In a session  Page 1/2" between the ZL / ZR keys): the same banner, at the foot. Now line 0 shows
+// only as a normal row of the list, a name and its value box, and only for what the player needs from it:
+// - the game browser's Refresh ("This network" / "Public games" | "Refresh", its page in the name): a line that is
+//   picked (A or a click asks the list again, as Y does), last in the pad's order (FootOrder) (B #196: no loss);
+// - co-op's state (`state`, DetailLines, on both of the details' pages): "Hosting" | "Online" (the reach), else
+//   "Co-op" | the state ("In a session", "Not in a session", "Connecting...", "Turned away", "Could not start", ...),
+//   the details' page kept after the name ("Co-op  Page 1/2");
+// - a typing field's line (`field`): its name and what is typed so far, the only place that shows them (its box shown
+//   while nothing is typed yet);
+// - another list's pages (`paged`, its page line in `name_tail`): "Chat" | "Page 3/3".
+// Anything else (a plain title the page's title already says: "Mods", co-op's menu's "Motion  < 2 of 5 >") is not
+// shown: an empty line, its pane hidden. The ZL / ZR keys show while the list pages, whatever this keeps (the module
+// reads `paged` before this). Other lines kept are never picked (their act cleared).
 // (pause_menu.py's heading ornament, Pa_CoopDeco_00, sat between the heading and line 1: never shown since.)
-inline ListLine BottomHeading(const ListLine& head, bool field) {
-    const bool refresh = head.act == RowAction::kBrowseRefresh;
-    if (head.name.empty() || (!field && !refresh && !head.state && !head.paged && !head.counted)) return ListLine{};
-    ListLine out = head;
-    if (!refresh) out.act = RowAction::kNone;
-    return out;
-}
+ListLine BottomHeading(const ListLine& head, bool field);
+// Row 370: a state's words as a value ("Started with the game", 21 letters): the row's value box is 682 units to the
+// name's 908 for 30 letters (kListNameChars), about 22; the module's width fit (FitPut) cuts what still does not fit.
+inline constexpr std::size_t kStateValueChars = 22;
 
 // Row 365: the - page's list in the order its lines stand on screen, line 0 (the foot) after all the others: the pad's
 // Up and Down and the first line picked on entering the list follow it. FootOrder: a line's place in that order,

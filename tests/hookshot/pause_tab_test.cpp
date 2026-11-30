@@ -3876,8 +3876,10 @@ TEST_CASE("row 223: the details list's second page is the key items, only with a
     // page 2: the tally, 4 lines that fit the list
     v.detail_page = 1;
     d = DetailLines(View::kMain, v);
-    CHECK(d[0].name == "Key items  Page 2/2");
+    CHECK(d[0].name == "Not in a session  Page 2/2");   // (row 370: co-op's state on both pages)
     CHECK(d[0].paged);
+    CHECK(d[0].state);
+    CHECK(d[0].state_word == "Not in a session");
     CHECK(d[1].name == "Songs");
     CHECK(d[1].value == "8 of 13");
     CHECK(d[2].value == "0 of 6");
@@ -3951,7 +3953,7 @@ TEST_CASE("pause tab: the page's title is the tab's name, and the view's in a vi
     }
 }
 
-TEST_CASE("pause tab: no heading above the list, only a page or a field's words at its foot, never picked (row 365)") {
+TEST_CASE("pause tab: no heading above the list, only a row (name and value box) at its foot, never a banner (rows 365, 370)") {
     SessionView v;   // (this network, one page: "This network" with its Refresh box, a line to pick at the foot)
     v.lan_list = {{"Mido's game", "1/4"}};
     v.s.lan_listed = 1;
@@ -3971,47 +3973,76 @@ TEST_CASE("pause tab: no heading above the list, only a page or a field's words 
     CHECK(foot.paged);
     CHECK(foot.value == lines[0].value);
     CHECK(foot.act == RowAction::kBrowseRefresh);
-    // (the chat's page line: ZL / ZR turn it, nothing to pick)
+    // (row 370: a line of words alone, no value box, is the banner: never shown, whatever it says. The chat's pages:
+    // a row, "Chat" | "Page 3/3", nothing to pick; a plain title, co-op's menu's count: gone (the ZL / ZR keys still
+    // show while the list pages: the module)
     ListLine chat{"Chat  Page 3/3", ""};
-    chat.paged = true, chat.act = RowAction::kChatPage;
+    chat.paged = true, chat.act = RowAction::kChatPage, chat.name_tail = "  Page 3/3";
+    CHECK(BottomHeading(chat, false).name == "Chat");
+    CHECK(BottomHeading(chat, false).value == "Page 3/3");
     CHECK(BottomHeading(chat, false).act == RowAction::kNone);
-    // (the Multiplayer page's details: co-op's state is kept at the foot, its value too (row 365 review))
-    const auto state = [](const SessionView& sv) { return BottomHeading(DetailLines(View::kMain, sv)[0], false); };
-    SessionView d;
-    d.s.in_one = true;
-    CHECK(state(d).name == "In a session");
-    SessionView solo;   // (solo: no session)
-    CHECK(state(solo).name == "Not in a session");
-    SessionView connecting;
-    connecting.connecting = true;
-    CHECK(state(connecting).name == "Connecting...");
-    SessionView hosting;
-    hosting.s.hosting = true, hosting.s.in_one = true, hosting.port_open = true;
-    CHECK(state(hosting).name == "Hosting");
-    CHECK(state(hosting).value == "Online");
-    SessionView turned;
-    turned.turned_away = "The host said no";
-    CHECK(state(turned).name == "Turned away");
-    SessionView says;
-    says.says = "port in use";
-    CHECK(state(says).name == "Could not start");
-    SessionView failed;
-    failed.s.failed = true;
-    CHECK(state(failed).name == "Co-op failed");
-    CHECK(state(failed).act == RowAction::kNone);
-    ListLine paged{"In a session  Page 1/2", ""};
-    paged.paged = true;
-    CHECK(BottomHeading(paged, false).name == "In a session  Page 1/2");
-    // (the Mods tab's "Mods" and a plain heading: gone; co-op's menu's count: kept, no keys)
+    ListLine one_page{"Chat", ""};   // (one page: nothing)
+    CHECK(BottomHeading(one_page, false).name.empty());
     CHECK(BottomHeading(ListLine{"Mods", ""}, false).name.empty());
     ListLine counted{"Motion  < 2 of 5 >", ""};
     counted.counted = true;
-    CHECK(BottomHeading(counted, false).name == "Motion  < 2 of 5 >");
-    CHECK_FALSE(BottomHeading(counted, false).paged);
-    // (a typing field: its name and what is typed, the only place that shows them)
+    CHECK(BottomHeading(counted, false).name.empty());
+    ListLine paged{"In a session  Page 1/2", ""};   // (a page line that is no state: gone too)
+    paged.paged = true;
+    CHECK(BottomHeading(paged, false).name.empty());
+    // (the Multiplayer page's details: co-op's state is kept at the foot as a row, "Co-op" | the state, or "Hosting" |
+    // who can reach it; on both of the details' pages, the page after the name)
+    const auto state = [](const SessionView& sv) { return BottomHeading(DetailLines(View::kMain, sv)[0], false); };
+    const auto row = [&](const SessionView& sv, const std::string& name, const std::string& value) {
+        const ListLine l = state(sv);
+        CHECK(l.name == name);
+        CHECK(l.value == value);
+        CHECK(l.act == RowAction::kNone);
+    };
+    SessionView d;
+    d.s.in_one = true;
+    row(d, "Co-op", "In a session");
+    SessionView solo;   // (solo: no session)
+    row(solo, "Co-op", "Not in a session");
+    SessionView connecting;
+    connecting.connecting = true;
+    row(connecting, "Co-op", "Connecting...");
+    SessionView waiting;
+    waiting.s.wait_host = true;
+    row(waiting, "Co-op", "Waiting for the host");
+    SessionView launcher;
+    launcher.s.by_launcher = true;
+    row(launcher, "Co-op", "Started with the game");
+    SessionView hosting;
+    hosting.s.hosting = true, hosting.s.in_one = true, hosting.port_open = true;
+    row(hosting, "Hosting", "Online");
+    SessionView turned;
+    turned.turned_away = "The host said no";
+    row(turned, "Co-op", "Turned away");
+    SessionView says;
+    says.says = "port in use";
+    row(says, "Co-op", "Could not start");
+    SessionView failed;
+    failed.s.failed = true;
+    row(failed, "Co-op", "Co-op failed");
+    // (two pages: the page after the name, on both; the state's words whole although the name's are cut)
+    SessionView two = launcher;
+    two.tally_ok = true;
+    row(two, "Co-op  Page 1/2", "Started with the game");
+    two.detail_page = 1;
+    row(two, "Co-op  Page 2/2", "Started with the game");
+    SessionView host2 = hosting;
+    host2.tally_ok = true;
+    row(host2, "Hosting  Page 1/2", "Online");
+    // (every row kept has its value box: a value)
+    for (const SessionView* sv : {&d, &solo, &connecting, &waiting, &launcher, &hosting, &turned, &says, &failed, &two}) {
+        CHECK_FALSE(state(*sv).value.empty());
+    }
+    // (a typing field: its name and what is typed, the only place that shows them; its box while nothing is typed)
     const ListLine field = BottomHeading(ListLine{"Room name", "Mido"}, true);
     CHECK(field.name == "Room name");
     CHECK(field.value == "Mido");
+    CHECK_FALSE(BottomHeading(ListLine{"Room name", ""}, true).value.empty());
     CHECK(BottomHeading(ListLine{}, true).name.empty());
 }
 
