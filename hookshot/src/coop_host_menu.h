@@ -35,6 +35,9 @@ struct Target {
     std::uint16_t port = 0;
     std::string name;
     std::string password;
+    // Our own server (this game hosts): its first player, never checked by the seed gate, so its client does not wait
+    // for the mods' hashes (docs/seed-gate.md).
+    bool own = false;
 };
 
 struct Hooks {
@@ -50,6 +53,9 @@ struct Hooks {
     // internet address, the join helper's local port.
     std::optional<std::vector<coop::server::nat::Addr>> stun_servers;
     bool allow_private = false;
+    // Seed gate (docs/seed-gate.md, SessionConfig::seed_gate): our server lets in only games on this game's
+    // randomizer seed. Tests whose games send no MOD_LIST turn it off.
+    bool seed_gate = true;
     std::uint16_t helper_port = 27512;
     // This PC's own id (coop.ini client_id): with it a join by invite code uses
     // the same helper nonce and port each time (RejoinIds). Empty: random.

@@ -1097,6 +1097,7 @@ CoopHostMenu::Menu& HostMenu() {
             s.port = t.port;
             s.name = t.name;
             s.password = t.password;
+            s.hosting = t.own;   // (seed gate: our own server's first player waits for no hash)
             return CoopHook::Begin(std::move(s));
         };
         h.disconnect = [] {

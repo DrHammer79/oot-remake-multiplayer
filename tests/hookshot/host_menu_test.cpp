@@ -96,6 +96,7 @@ struct Game {
 
     CoopHostMenu::Hooks hooks() {
         CoopHostMenu::Hooks h;
+        h.seed_gate = false;  // (these games send no MOD_LIST)
         h.connect = [this](const Target& t) {
             std::lock_guard lock(mutex);
             asked = t;

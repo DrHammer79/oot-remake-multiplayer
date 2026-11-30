@@ -95,10 +95,18 @@ struct Harness {
   // `sent`). A config with its own password is driven by hand.
   // The owner hold after a start (SessionConfig::owner_hold_us) is off unless
   // a test asks for it: the object tests see the first lister own at once.
-  explicit Harness(SessionConfig config = {}, bool owner_hold = false)
+  // The seed gate (SessionConfig::seed_gate) is off unless a test asks for it: the tests that are not about mods join
+  // players who send no MOD_LIST.
+  explicit Harness(SessionConfig config = {}, bool owner_hold = false, bool seed_gate = false)
       : auto_answer(config.join_password.empty()),
         password(auto_answer ? std::string(kTestPassword) : config.join_password),
-        session(with_join_password(owner_hold ? std::move(config) : hold_off(std::move(config)), password)) {}
+        session(with_join_password(
+            gate(owner_hold ? std::move(config) : hold_off(std::move(config)), seed_gate), password)) {}
+
+  static SessionConfig gate(SessionConfig config, bool on) {
+    config.seed_gate = on;
+    return config;
+  }
 
   static SessionConfig hold_off(SessionConfig config) {
     config.owner_hold_us = 0;
@@ -5958,55 +5966,178 @@ TEST_CASE("race mode: no flag is relayed, kept or given to a joiner, chat still 
   CHECK(messages_of<FlagSet>(h, 5).size() == 1);
 }
 
-// Row 281: a player whose randomizer seed is not the host's is held out of the host's world (mod_world.hpp).
-TEST_CASE("row 281: a player on another randomizer seed is held: its world is not taken, chat goes, a host change decides again") {
-  Harness h;
-  h.join(1, "Link");
-  h.join(2, "Zelda");
-  h.join(3, "Saria");
-  ModEntry seed{"randomizer-abc", "", {}};
-  seed.hash[0] = 5;
-  h.receive(1, ModList{0, {seed}}, kChannelSession);
-  h.receive(2, ModList{0, {}}, kChannelSession);  // the base game
-  h.receive(3, ModList{0, {seed}}, kChannelSession);
-  h.clear();
-
-  h.receive(2, FlagSet{0, {flag(1, 1)}}, kChannelProgress);
-  h.receive(3, FlagSet{0, {flag(2, 1)}}, kChannelProgress);
-  h.receive(2, Chat{0, "why"}, kChannelSession);
-  CHECK(messages_of<FlagSet>(h, 1).size() == 1);  // Saria's only (a FLAG_SET goes to the host)
-  CHECK(messages_of<FlagOrigin>(h, 2).size() == 1);  // a held player still gets the world (Saria's, who did it)
-  CHECK(messages_of<Chat>(h, 1).size() == 1);
-  CHECK(h.session.stats().world_held_dropped == 1);
-
-  // The host leaves: Zelda hosts (the base game), so Saria's seed is the one held now.
-  h.session.disconnected(1, h.now);
-  h.collect();
-  h.clear();
-  h.receive(2, FlagSet{0, {flag(3, 1)}}, kChannelProgress);
-  h.receive(3, FlagSet{0, {flag(4, 1)}}, kChannelProgress);
-  CHECK(messages_of<FlagSet>(h, 2).size() == 1);  // Zelda's own, back to the host; Saria's dropped
-  CHECK(messages_of<FlagOrigin>(h, 3).size() == 1);  // (Zelda's, to held Saria)
-  CHECK(h.session.stats().world_held_dropped == 2);
+// Seed gate (SessionConfig::seed_gate, docs/seed-gate.md): a joiner gets in only on the host's randomizer seed exactly.
+namespace {
+ModEntry gate_seed(const std::string& id, std::uint8_t hash) {
+  ModEntry e{id, "", {}};
+  e.hash[0] = hash;
+  return e;
 }
 
-TEST_CASE("row 281: nobody is held until both lists are known, and a matching list is never held") {
-  Harness h;
+// Connects a player whose HELLO names `seeds`; what the server sent it.
+std::vector<Sent> try_join(Harness& h, ConnectionId id, const std::string& name, std::vector<ModEntry> seeds) {
+  h.connect(id);
+  Hello hello = hello_from(name);
+  hello.seeds = std::move(seeds);
+  h.receive(id, hello, kChannelSession);
+  return h.to(id);
+}
+
+std::optional<Refused> refused_of(const std::vector<Sent>& sent) {
+  for (const Sent& s : sent) {
+    if (const auto* r = std::get_if<Refused>(&s.message)) return *r;
+  }
+  return std::nullopt;
+}
+
+bool welcomed(const std::vector<Sent>& sent) {
+  return std::any_of(sent.begin(), sent.end(), [](const Sent& s) { return std::holds_alternative<Welcome>(s.message); });
+}
+}  // namespace
+
+TEST_CASE("seed gate: on the host's seed you join, and without it, with other files or with a seed of your own you are refused") {
+  Harness h({}, false, /*seed_gate=*/true);
+  h.join(1, "Link");  // the first player hosts: never checked
+  const ModEntry seed = gate_seed("randomizer-abc", 5);
+  h.receive(1, ModList{0, {ModEntry{"randomizer-abc", "1", seed.hash}, ModEntry{"skins", "2", {}}}}, kChannelSession);
+  h.receive(1, ModSettings{0, {{"oot-remake-randomizer", "seed", "abc"}, {"oot-remake-randomizer", "preset", "default"},
+                               {"coop", "race", "off"}}},
+            kChannelSession);
+  h.clear();
+
+  CHECK(welcomed(try_join(h, 2, "Zelda", {seed})));
+
+  const auto missing = refused_of(try_join(h, 3, "Saria", {}));
+  REQUIRE(missing);
+  CHECK(missing->reason == RefuseReason::wrong_world);
+  REQUIRE(missing->world);
+  CHECK(missing->world->mismatch == WorldMismatch::missing);
+  CHECK(missing->world->host_name == "Link");
+  CHECK(missing->world->host_seeds == std::vector<ModEntry>{seed});  // (only the seed, without its version)
+  CHECK(missing->world->rando == std::vector<ModSetting>{{"oot-remake-randomizer", "seed", "abc"},
+                                                         {"oot-remake-randomizer", "preset", "default"}});
+
+  const auto other = refused_of(try_join(h, 4, "Darunia", {gate_seed("randomizer-abc", 6)}));
+  REQUIRE(other);
+  CHECK(other->world->mismatch == WorldMismatch::other_files);
+
+  const auto extra = refused_of(try_join(h, 5, "Ruto", {seed, gate_seed("randomizer-xyz", 1)}));
+  REQUIRE(extra);
+  CHECK(extra->world->mismatch == WorldMismatch::extra);
+
+  CHECK(h.session.player_count() == 2);
+  CHECK(h.session.stats().world_refused == 3);
+  // The players in heard of nobody refused.
+  CHECK(messages_of<PlayerJoined>(h, 1).size() == 1);
+}
+
+TEST_CASE("seed gate: a host on the base game takes only games on the base game") {
+  Harness h({}, false, /*seed_gate=*/true);
   h.join(1, "Link");
-  h.join(2, "Zelda");
-  h.receive(2, ModList{0, {}}, kChannelSession);  // the host's list not known yet
+  h.receive(1, ModList{0, {}}, kChannelSession);
   h.clear();
-  h.receive(2, FlagSet{0, {flag(1, 1)}}, kChannelProgress);
-  CHECK(messages_of<FlagSet>(h, 1).size() == 1);
-  ModEntry seed{"randomizer-abc", "", {}};
-  h.receive(1, ModList{0, {seed}}, kChannelSession);  // now known: Zelda lacks it
+  CHECK(welcomed(try_join(h, 2, "Zelda", {})));
+  const auto r = refused_of(try_join(h, 3, "Saria", {gate_seed("randomizer-abc", 5)}));
+  REQUIRE(r);
+  CHECK(r->reason == RefuseReason::wrong_world);
+  CHECK(r->world->mismatch == WorldMismatch::extra);
+  CHECK(r->world->host_seeds.empty());
+  CHECK(r->world->rando.empty());
+}
+
+TEST_CASE("seed gate: a joiner waits for the host's seed check, then is let in, or refused when it does not come") {
+  SessionConfig config;
+  config.world_wait_us = 30'000'000;
+  config.silence_timeout_us = 120'000'000;  // (the test's host sends no PONGs while the clock jumps)
+  Harness h(config, false, /*seed_gate=*/true);
+  h.join(1, "Link");  // its MOD_LIST has not come yet
   h.clear();
-  h.receive(2, FlagSet{0, {flag(2, 1)}}, kChannelProgress);
-  CHECK(messages_of<FlagSet>(h, 1).empty());
-  h.receive(1, ModList{0, {}}, kChannelSession);  // the host's list again, without the seed: the same world
+  const auto sent = try_join(h, 2, "Zelda", {gate_seed("randomizer-abc", 5)});
+  CHECK_FALSE(welcomed(sent));
+  CHECK_FALSE(refused_of(sent));
+  const auto knocks = messages_of<JoinKnock>(h, 2);
+  REQUIRE(knocks.size() == 1);
+  CHECK(knocks[0].flags == join_knock::world);
+  CHECK(knocks[0].wait_s == 30);
+  CHECK(messages_of<JoinKnock>(h, 1).empty());  // the host is not asked
+  CHECK(h.session.player_count() == 1);
+
+  // The host's list, its seed's hash not known yet: still waiting.
+  h.receive(1, ModList{0, {gate_seed("randomizer-abc", 0)}}, kChannelSession);
+  CHECK_FALSE(welcomed(h.to(2)));
+  // Hashed: Zelda has it, so she is let in.
+  h.receive(1, ModList{0, {gate_seed("randomizer-abc", 5)}}, kChannelSession);
+  CHECK(welcomed(h.to(2)));
+  CHECK(h.session.player_count() == 2);
+  CHECK(h.session.stats().world_waited == 1);
+
+  // A host whose check never comes: refused after world_wait_us.
+  Harness late(config, false, /*seed_gate=*/true);
+  late.join(1, "Link");
+  late.receive(1, ModList{0, {gate_seed("randomizer-abc", 0)}}, kChannelSession);
+  late.clear();
+  try_join(late, 2, "Zelda", {});
+  late.now += 29'000'000;
+  late.session.tick(late.now);
+  late.collect();
+  CHECK_FALSE(refused_of(late.to(2)));
+  late.now += 1'000'000;
+  late.session.tick(late.now);
+  late.collect();
+  const auto r = refused_of(late.to(2));
+  REQUIRE(r);
+  CHECK(r->reason == RefuseReason::world_not_ready);
+  CHECK_FALSE(r->world);
+  CHECK(late.session.stats().world_not_ready == 1);
+}
+
+TEST_CASE("seed gate: a waiting joiner is checked against the next host, or hosts itself when nobody is left") {
+  Harness h({}, false, /*seed_gate=*/true);
+  h.join(1, "Link");
+  h.receive(1, ModList{0, {}}, kChannelSession);
+  h.join(2, "Zelda");  // the base game, as the host
+  h.receive(2, ModList{0, {}}, kChannelSession);
+  // The host's list again, now with a seed still being hashed: a joiner waits.
+  h.receive(1, ModList{0, {gate_seed("randomizer-abc", 0)}}, kChannelSession);
   h.clear();
-  h.receive(2, FlagSet{0, {flag(3, 1)}}, kChannelProgress);
-  CHECK(messages_of<FlagSet>(h, 1).size() == 1);
+  try_join(h, 3, "Saria", {});
+  CHECK_FALSE(welcomed(h.to(3)));
+  // Link leaves: Zelda hosts, and her list is known: Saria is on the same base game.
+  h.session.disconnected(1, h.now);
+  h.collect();
+  CHECK(welcomed(h.to(3)));
+
+  Harness alone({}, false, /*seed_gate=*/true);
+  alone.join(1, "Link");
+  alone.clear();
+  try_join(alone, 2, "Zelda", {gate_seed("randomizer-abc", 5)});
+  alone.session.disconnected(1, alone.now);
+  alone.collect();
+  const auto w = messages_of<Welcome>(alone, 2);
+  REQUIRE(w.size() == 1);
+  CHECK(w[0].players.empty());  // nobody left: she hosts her own seed
+  CHECK(messages_of<Host>(alone, 2) == std::vector<Host>{Host{w[0].player_number}});
+}
+
+TEST_CASE("seed gate: checked before the host is asked to let a joiner in, and off lets everyone in") {
+  SessionConfig config;
+  config.approve_joins = true;
+  Harness h(config, false, /*seed_gate=*/true);
+  h.join(1, "Link");
+  h.receive(1, ModList{0, {gate_seed("randomizer-abc", 5)}}, kChannelSession);
+  h.clear();
+  const auto r = refused_of(try_join(h, 2, "Zelda", {}));
+  REQUIRE(r);
+  CHECK(r->reason == RefuseReason::wrong_world);
+  CHECK(messages_of<JoinKnock>(h, 1).empty());  // the host was never asked
+  try_join(h, 3, "Saria", {gate_seed("randomizer-abc", 5)});
+  CHECK(messages_of<JoinKnock>(h, 1).size() == 1);  // on the seed: now the host is asked
+
+  Harness off;  // (the gate off)
+  off.join(1, "Link");
+  off.receive(1, ModList{0, {gate_seed("randomizer-abc", 5)}}, kChannelSession);
+  off.clear();
+  CHECK(welcomed(try_join(off, 2, "Zelda", {})));
 }
 
 // Issue 151 (fishing-3): a fish goes to the game whose lure is nearest it.

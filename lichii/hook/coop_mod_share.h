@@ -71,24 +71,21 @@ std::string SeedOtherMineLine(std::string_view seed);
 std::string SeedKitLine(std::uint8_t number, std::string_view name, std::string_view seed, bool newer);
 std::string SeedKitMineLine(std::string_view seed, bool newer);
 std::string SeedBackLine(std::uint8_t number, std::string_view name);
-// Row 281: a player whose randomizer seed is not the host's is held out of the host's world (coop/protocol/
-// mod_world.hpp world_of; the server holds it by the same rule). SeedExtraLine: about player `number`, who plays a seed
-// the host does not. This game's own lines: HeldLine (what differs, what its game does now and what to do: the host's
-// seed `host_seed`, empty when the host plays none, and its settings, RandoSettingsName) and HeldEndLine.
+// SeedExtraLine: about player `number`, who plays a seed the host does not. (Seed gate, docs/seed-gate.md: a game on
+// another seed than the host's is refused at join, so these lines are for a host who changed its seed mid-session.)
 inline constexpr const char* kRandoModId = coop::protocol::kRandoModId;  // (hookshot/src/coop_rando.h kId)
 std::string SeedExtraLine(std::uint8_t number, std::string_view name, std::string_view seed);
-std::string HeldLine(const coop::protocol::World& world, std::string_view host_seed, std::string_view settings);
-std::string HeldEndLine();
 // The host's randomizer settings as a line names them: its preset ("keysanity"), or "settings string OOTRR1-..." cut;
 // empty when the host's values have no randomizer (or are not known).
 std::string RandoSettingsName(const std::optional<std::vector<coop::protocol::ModSetting>>& host_values);
 
-// Whether this guest's client is held now. `host`: the host's list, null while it is not in; `mine`: this game's list
-// (its mods and seed are known from the start), null without a mod loader: held by nothing, as on the server; `hashed`:
-// mine has its hashes. Held: another seed than the host's (world_of), or not known yet whether it is (we play a seed
-// and the host's list is not in, or the host plays one and ours is not hashed): what we do meanwhile goes out once
-// it is known to be the same (Client::set_world_held).
-bool HeldNow(const coop::protocol::ModList* host, const coop::protocol::ModList* mine, bool hashed);
+// Seed gate (docs/seed-gate.md): the seeds HELLO names (coop::net::ClientConfig::seeds): this game's seed entries
+// (coop/protocol/mod_world.hpp seed_entries) once its mods are hashed; nullopt until then (the join waits). Without a
+// mod loader (no Provider): none, the base game. Any thread.
+std::optional<std::vector<coop::protocol::ModEntry>> HelloSeeds();
+// The host's world from the last join refused for its seed (REFUSED wrong_world), once; kept from the network thread
+// until the menu takes it (coop_seed_gate.h).
+std::optional<coop::protocol::JoinWorld> TakeRefusal();
 
 struct Provider {
     // This game's list (any thread, often: cheap): its mods from the start, all hashes zero ("not known") until
@@ -121,7 +118,6 @@ struct View {
     bool host_list_known = false;
     std::vector<std::string> differences;  // this game's against the host's (guest), empty when the same
     std::vector<std::string> guests_differ;  // host: "Player 2 (Zelda): 1 mod differs"
-    std::string held;  // a guest held out of the host's world (HeldLine), empty when not
 };
 View Now();
 

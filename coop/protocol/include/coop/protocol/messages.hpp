@@ -38,6 +38,11 @@ namespace coop::protocol {
 // for the whole sync plan. A protocol 17 server drops them from an object's last state, so a new owner or a late
 // player would get none of them; mixed versions are refused at HELLO. Nobody else bumps the version in 0.12.0: new
 // keyed data goes in 25-28 under new keys (docs/protocol.md "Keyed values").
+// 19 (0.12.1): PARTY_WAIT_MODE (560); and the seed gate (docs/seed-gate.md): HELLO names the randomizer seeds the game
+// plays (`seeds`, after the nickname), REFUSED 11 wrong_world carries what the host plays and 12 world_not_ready is
+// new, JOIN_KNOCK's flag bit 1 is the wait for the host's seed check, and MOD_SETTINGS values go up to 400 characters
+// (256 before: an OOTRR settings string is up to 400). A protocol 18 reader cannot read such a HELLO, so mixed versions
+// are refused at HELLO.
 inline constexpr std::uint16_t kProtocolVersion = 19;
 // A public game (anyone joins without typing a password) lists itself on the relay's room list with this bit
 // on top of kProtocolVersion; the relay repeats the version as given. A listing without it is a private game
@@ -277,6 +282,31 @@ inline constexpr std::size_t kMaxEquipNameChars = 64;
 // relays the message to the others.
 inline constexpr std::uint8_t kPlayerSelf = 0;
 
+// Mods' ids, hashes and settings (protocol 11; see "Mods" below), here for HELLO and REFUSED (seed gate).
+inline constexpr std::size_t kMaxModEntries = 32;
+inline constexpr std::size_t kMaxModIdChars = 48;
+inline constexpr std::size_t kMaxModVersionChars = 32;
+inline constexpr std::size_t kMaxModSettingEntries = 32;
+inline constexpr std::size_t kMaxModSettingKeyChars = 32;
+// 400 since protocol 19 (256 before): an OOTRR settings string is up to 400 characters (hookshot/src/coop_rando.h
+// kSettingsMax), and a longer value was left out of MOD_SETTINGS, so a guest built another world.
+inline constexpr std::size_t kMaxModSettingValueChars = 400;
+using ModHash = std::array<std::uint8_t, 16>;
+
+struct ModEntry {
+  std::string id;       // 1 to kMaxModIdChars, [a-z0-9._-]
+  std::string version;  // 0 to kMaxModVersionChars
+  ModHash hash{};       // the mod's game files and code (all zero: not known yet)
+  bool operator==(const ModEntry&) const = default;
+};
+
+struct ModSetting {
+  std::string mod_id;  // as ModEntry::id
+  std::string key;     // 1 to kMaxModSettingKeyChars, [a-z0-9_]
+  std::string value;   // 0 to kMaxModSettingValueChars
+  bool operator==(const ModSetting&) const = default;
+};
+
 // HELLO, client to server. The protocol version is always the first two bytes
 // of the body, in every protocol version, so a server can refuse a client
 // whose HELLO it cannot otherwise read (see hello_protocol_version).
@@ -296,6 +326,11 @@ struct Hello {
   // does not swap the players' numbers (and with them their colours and
   // every object's owner). Nothing on a game's first join.
   std::optional<std::uint8_t> previous_number{};
+  // Seed gate: the randomizer seeds this game plays, as its MOD_LIST names them (mod id
+  // randomizer-..., and the hash of its game files, never all zero), at most kMaxHelloSeeds; empty: none (the base
+  // game). Written after the nickname, before the key share. The server lets the game in only when these are the
+  // host's (coop/protocol/mod_world.hpp join_check). ModEntry::version is not sent (always empty).
+  std::vector<ModEntry> seeds{};
   bool operator==(const Hello&) const = default;
 };
 
@@ -335,6 +370,13 @@ enum class RefuseReason : std::uint8_t {
   // The game runs another co-op release than the host's (coop_release of the HELLO's build_id against the session's
   // first player's; a build that names none is let in). Older games show it as an unknown reason.
   wrong_coop_version = 10,
+  // Seed gate: the game's randomizer seed is not the host's (it plays none, another, or the same seed
+  // word built unlike the host's), or it plays one while the host plays the base game. REFUSED's `world` says what
+  // the host plays, so the game can offer to build it.
+  wrong_world = 11,
+  // Seed gate: the host's own seed is not checked yet (its game is still hashing its files, or its MOD_LIST has not
+  // come), and it did not come within the server's wait (SessionConfig::world_wait_us). Try again in a moment.
+  world_not_ready = 12,
   // Never sent: the game's own refusal of a server that did not encrypt
   // although the game has a join password (docs/protocol.md "Encrypted
   // traffic"), so nobody on the path can stand in for a no-password server.
@@ -345,8 +387,28 @@ enum class RefuseReason : std::uint8_t {
   host_ended = 201,
 };
 
+// Seed gate: what the host plays, sent with REFUSED wrong_world.
+inline constexpr std::size_t kMaxHelloSeeds = 4;
+enum class WorldMismatch : std::uint8_t {
+  missing = 1,      // the host plays a seed the game lacks (it plays the base game, or another seed)
+  other_files = 2,  // the game has the host's seed folder, with other files (another OOTRR, or another copy)
+  extra = 3,        // the game plays a seed the host does not (the host plays the base game, or another seed)
+};
+struct JoinWorld {
+  WorldMismatch mismatch = WorldMismatch::missing;
+  std::string host_name;                // the host's nickname, 1 to kMaxNicknameChars
+  std::string host_release;             // the host's co-op release (coop_release of its build_id); may be empty
+  std::vector<ModEntry> host_seeds;     // the host's seed entries (id + hash), 0 to kMaxHelloSeeds; empty: base game
+  // The host's MOD_SETTINGS values of the randomizer (mod id "oot-remake-randomizer": on, seed, preset, settings,
+  // hand_seed, ...), as it sent them; empty when it sent none. At most kMaxModSettingEntries.
+  std::vector<ModSetting> rando;
+  bool operator==(const JoinWorld&) const = default;
+};
+
 struct Refused {
   RefuseReason reason = RefuseReason::wrong_protocol_version;
+  // Seed gate: only with wrong_world (and then always). Written after the reason.
+  std::optional<JoinWorld> world{};
   bool operator==(const Refused&) const = default;
 };
 
@@ -2126,21 +2188,6 @@ struct VoiceFrame {
 // tells the others which mods it runs, so a player with other mods than the
 // host's is warned; the host's "shared" mod settings (a randomizer's seed)
 // are everyone's.
-inline constexpr std::size_t kMaxModEntries = 32;
-inline constexpr std::size_t kMaxModIdChars = 48;
-inline constexpr std::size_t kMaxModVersionChars = 32;
-inline constexpr std::size_t kMaxModSettingEntries = 32;
-inline constexpr std::size_t kMaxModSettingKeyChars = 32;
-inline constexpr std::size_t kMaxModSettingValueChars = 256;
-using ModHash = std::array<std::uint8_t, 16>;
-
-struct ModEntry {
-  std::string id;       // 1 to kMaxModIdChars, [a-z0-9._-]
-  std::string version;  // 0 to kMaxModVersionChars
-  ModHash hash{};       // the mod's game files and code (all zero: not known yet)
-  bool operator==(const ModEntry&) const = default;
-};
-
 // MOD_LIST: the mods a game runs that every player needs alike (mod.json
 // "coop" not "own"), in its load order. Sent on each connection, its hashes
 // zero until the game has hashed its mods, then again with them; the server writes the sender's number, keeps the
@@ -2151,12 +2198,6 @@ struct ModList {
   bool operator==(const ModList&) const = default;
 };
 
-struct ModSetting {
-  std::string mod_id;  // as ModEntry::id
-  std::string key;     // 1 to kMaxModSettingKeyChars, [a-z0-9_]
-  std::string value;   // 0 to kMaxModSettingValueChars
-  bool operator==(const ModSetting&) const = default;
-};
 
 // MOD_SETTINGS: the host's values of its mods' "shared" settings, all of them
 // each time. Taken from the host only (anyone else's is dropped); the server
@@ -2247,6 +2288,9 @@ inline constexpr std::uint16_t kMaxKnockWaitSeconds = 600;
 namespace join_knock {
 // The host let this player key in before in this session.
 inline constexpr std::uint8_t known = 1u << 0;
+// Seed gate, to the joiner only: it waits for the host's randomizer seed check, not for the host's
+// answer (SessionConfig::world_wait_us).
+inline constexpr std::uint8_t world = 1u << 1;
 }  // namespace join_knock
 
 // JOIN_KNOCK, server only. To the host: `nickname` asks to join; answer with

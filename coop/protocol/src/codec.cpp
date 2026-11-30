@@ -215,6 +215,45 @@ class Reader {
 
 // ---------------------------------------------------------------- bodies: encode
 
+bool valid_mod_id(std::string_view id);
+bool valid_mod_key(std::string_view key);
+
+// Seed gate: HELLO's and REFUSED's seed entries: u8 count (0 to kMaxHelloSeeds), then per seed str id
+// (a mod id), 16 bytes hash. No version (ModEntry::version must be empty), no id twice.
+Error check_seeds(const std::vector<ModEntry>& seeds, bool hashed) {
+  if (seeds.size() > kMaxHelloSeeds) return Error::bad_value;
+  for (std::size_t i = 0; i < seeds.size(); ++i) {
+    if (!valid_mod_id(seeds[i].id) || !seeds[i].version.empty()) return Error::bad_value;
+    if (hashed && seeds[i].hash == ModHash{}) return Error::bad_value;
+    for (std::size_t j = 0; j < i; ++j) {
+      if (seeds[j].id == seeds[i].id) return Error::bad_value;
+    }
+  }
+  return Error::none;
+}
+
+void write_seeds(Writer& w, const std::vector<ModEntry>& seeds) {
+  w.u8(static_cast<std::uint8_t>(seeds.size()));
+  for (const ModEntry& e : seeds) {
+    w.str(e.id);
+    w.bytes(e.hash.data(), e.hash.size());
+  }
+}
+
+Error read_seeds(Reader& r, std::vector<ModEntry>& seeds, bool hashed) {
+  std::uint8_t count = 0;
+  COOP_READ(r.u8(count));
+  if (count > kMaxHelloSeeds) return Error::bad_value;
+  seeds.assign(count, ModEntry{});
+  for (ModEntry& e : seeds) {
+    COOP_TRY(r.str(e.id, kMaxModIdChars));
+    std::span<const std::uint8_t> hash;
+    COOP_READ(r.take(e.hash.size(), hash));
+    std::copy(hash.begin(), hash.end(), e.hash.begin());
+  }
+  return check_seeds(seeds, hashed);
+}
+
 Error encode_body(const Hello& m, Writer& w) {
   COOP_TRY(check_string(m.build_id, kMaxBuildIdChars));
   COOP_TRY(check_string(m.game_build_id, kMaxGameBuildIdChars));
@@ -226,6 +265,8 @@ Error encode_body(const Hello& m, Writer& w) {
   w.str(m.game_build_id);
   w.str(m.game_version);
   w.str(m.nickname);
+  COOP_TRY(check_seeds(m.seeds, /*hashed=*/true));
+  write_seeds(w, m.seeds);
   if (m.key_share) w.bytes(m.key_share->data(), m.key_share->size());
   if (m.previous_number) {
     if (!valid_player(*m.previous_number)) return Error::bad_value;
@@ -256,8 +297,44 @@ Error encode_body(const Welcome& m, Writer& w) {
   return Error::none;
 }
 
+// REFUSED: u8 reason; with wrong_world (and only then) the host's world: u8 mismatch (1 to 3), str host name, str host
+// release, the host's seeds (as HELLO's, hashes may be zero), u8 count and per randomizer setting str mod id, str key,
+// str value.
+Error check_join_world(const JoinWorld& w) {
+  const auto mismatch = static_cast<std::uint8_t>(w.mismatch);
+  if (mismatch < 1 || mismatch > 3) return Error::bad_value;
+  COOP_TRY(check_string(w.host_name, kMaxNicknameChars));
+  if (w.host_name.empty()) return Error::bad_value;
+  COOP_TRY(check_string(w.host_release, kMaxBuildIdChars));
+  COOP_TRY(check_seeds(w.host_seeds, /*hashed=*/false));
+  if (w.rando.size() > kMaxModSettingEntries) return Error::bad_value;
+  for (std::size_t i = 0; i < w.rando.size(); ++i) {
+    const ModSetting& s = w.rando[i];
+    if (!valid_mod_id(s.mod_id) || !valid_mod_key(s.key)) return Error::bad_value;
+    COOP_TRY(check_string(s.value, kMaxModSettingValueChars));
+    for (std::size_t j = 0; j < i; ++j) {
+      if (w.rando[j].mod_id == s.mod_id && w.rando[j].key == s.key) return Error::bad_value;
+    }
+  }
+  return Error::none;
+}
+
 Error encode_body(const Refused& m, Writer& w) {
+  if (m.world.has_value() != (m.reason == RefuseReason::wrong_world)) return Error::bad_value;
   w.u8(static_cast<std::uint8_t>(m.reason));
+  if (m.world) {
+    COOP_TRY(check_join_world(*m.world));
+    w.u8(static_cast<std::uint8_t>(m.world->mismatch));
+    w.str(m.world->host_name);
+    w.str(m.world->host_release);
+    write_seeds(w, m.world->host_seeds);
+    w.u8(static_cast<std::uint8_t>(m.world->rando.size()));
+    for (const ModSetting& s : m.world->rando) {
+      w.str(s.mod_id);
+      w.str(s.key);
+      w.str(s.value);
+    }
+  }
   return Error::none;
 }
 
@@ -1242,6 +1319,7 @@ Error decode_body(Reader& r, Hello& m) {
   COOP_TRY(r.str(m.game_version, kMaxGameVersionChars));
   COOP_TRY(r.str(m.nickname, kMaxNicknameChars));
   if (m.nickname.empty()) return Error::bad_value;
+  COOP_TRY(read_seeds(r, m.seeds, /*hashed=*/true));
   // Nothing more, the key share, the previous number (protocol 10), or both
   // in that order; anything else is trailing bytes.
   if (r.left() == kKeyShareBytes || r.left() == kKeyShareBytes + 1) {
@@ -1280,10 +1358,28 @@ Error decode_body(Reader& r, Welcome& m) {
 }
 
 Error decode_body(Reader& r, Refused& m) {
+  m = Refused{};
   std::uint8_t v = 0;
   COOP_READ(r.u8(v));
   m.reason = static_cast<RefuseReason>(v);
-  return Error::none;
+  if (m.reason != RefuseReason::wrong_world) return Error::none;  // (any bytes after: trailing, as before)
+  JoinWorld& w = m.world.emplace();
+  std::uint8_t mismatch = 0;
+  COOP_READ(r.u8(mismatch));
+  w.mismatch = static_cast<WorldMismatch>(mismatch);
+  COOP_TRY(r.str(w.host_name, kMaxNicknameChars));
+  COOP_TRY(r.str(w.host_release, kMaxBuildIdChars));
+  COOP_TRY(read_seeds(r, w.host_seeds, /*hashed=*/false));
+  std::uint8_t count = 0;
+  COOP_READ(r.u8(count));
+  if (count > kMaxModSettingEntries) return Error::bad_value;
+  w.rando.assign(count, ModSetting{});
+  for (ModSetting& s : w.rando) {
+    COOP_TRY(r.str(s.mod_id, kMaxModIdChars));
+    COOP_TRY(r.str(s.key, kMaxModSettingKeyChars));
+    COOP_TRY(r.str(s.value, kMaxModSettingValueChars));
+  }
+  return check_join_world(w);
 }
 
 

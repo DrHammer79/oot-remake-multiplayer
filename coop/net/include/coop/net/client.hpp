@@ -122,6 +122,10 @@ struct ClientConfig {
   // The join password, for the server's JOIN_CHALLENGE (every session has
   // one). Empty: the server refuses with bad_password.
   std::string join_password;
+  // Seed gate (docs/seed-gate.md): the randomizer seeds this game plays, for HELLO's `seeds` (they replace hello's),
+  // asked before each connection; nullopt: not known yet (the game still hashes its mods), and the attempt waits
+  // (checking_seeds) and asks again every 250 ms, without counting as a failed attempt. Unset: hello's own.
+  std::function<std::optional<std::vector<protocol::ModEntry>>()> seeds;
 
   std::uint32_t ping_interval_ms = 250;
   // ENet drops a peer after this long with nothing acknowledged.
@@ -224,6 +228,10 @@ enum class EventKind : std::uint8_t {
   // attempt waits that long (and a little more) for WELCOME or REFUSED. A
   // host gets the others' JOIN_KNOCKs as plain `message` events.
   waiting_for_host,
+  // Seed gate (docs/seed-gate.md): ClientConfig::seeds is not ready yet (the game still hashes its mods), so the
+  // attempt waits to connect; said once per wait. A JOIN_KNOCK with join_knock::world (the server waits for the
+  // host's seed check) comes as waiting_for_host.
+  checking_seeds,
 };
 
 std::string_view to_string(EventKind kind);
@@ -272,6 +280,8 @@ struct Event {
   // typed), so a wrong password means that host asks for its password on its
   // own network too (docs/protocol.md "Same network").
   bool same_network_key = false;
+  // refused wrong_world (seed gate, docs/seed-gate.md): what the host plays (its seeds, its randomizer settings).
+  std::optional<protocol::JoinWorld> world;
   DropReason drop_reason = DropReason::none;  // connect_failed, disconnected
   protocol::Message message;          // message
   std::uint8_t channel = 0;           // message, and the four after it
@@ -465,15 +475,6 @@ class Client {
   // received). While on, no world message is sent or taken in; race_dropped() counts them.
   bool race() const { return race_; }
   std::size_t race_dropped() const { return race_dropped_; }
-  // Held out of the host's world (coop/protocol/mod_world.hpp, row 281: this game plays another randomizer seed than
-  // the host's): set by the game, kept across connections until it says otherwise. While held no world message
-  // (race_private's list) is sent; what comes is still taken (the host's world written into a game that starts again
-  // anyway harms nobody, and nothing is missed once it plays the host's seed). held_dropped() counts them.
-  // The host is never held: its world is the session's (becoming the host ends it before anything is sent, on_host).
-  // Flag changes made while held are kept: no longer held with another game hosting, they go out as FLAG_SETs.
-  void set_world_held(bool held);
-  bool world_held() const { return world_held_; }
-  std::size_t held_dropped() const { return held_dropped_; }
 
  private:
   void use_small_datagrams();
@@ -523,7 +524,9 @@ class Client {
 
   bool address_known_ = false;
   std::uint32_t address_host_ = 0;  // ENet's form, network byte order
-  bool used_same_network_key_ = false;  // the last JOIN_PROOF was the same-network key's
+  bool used_same_network_key_ = false;
+  std::optional<std::vector<protocol::ModEntry>> hello_seeds_;  // ClientConfig::seeds for this attempt
+  bool seed_wait_said_ = false;  // checking_seeds pushed for this wait  // the last JOIN_PROOF was the same-network key's
 
   std::uint64_t attempt_started_us_ = 0;
   // Held for the host's answer (JOIN_KNOCK): the attempt waits until then; 0: not held.
@@ -558,9 +561,6 @@ class Client {
   std::size_t rejected_ = 0;
   bool race_ = false;
   std::size_t race_dropped_ = 0;
-  bool world_held_ = false;
-  std::size_t held_dropped_ = 0;
-  std::map<FlagKey, protocol::FlagEntry> held_flags_;  // FLAG_SETs held back, never sent (set_world_held sends them)
 
   std::map<FlagKey, protocol::FlagEntry> flags_;
   std::map<FlagKey, protocol::FlagEntry> pending_;  // our unanswered FLAG_SETs

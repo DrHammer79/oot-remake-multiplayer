@@ -57,6 +57,19 @@ inline bool world_held(const ModList& host, const ModList& theirs) {
   return world_of(host, theirs).diff != WorldDiff::same;
 }
 
+// Seed gate: the check at join, the server's and the game's alike. A joiner's seeds (its HELLO's) let it
+// in only when they are the host's exactly: the same seed ids, each with the same hash, made the same way, and no seed
+// more or less. A host's seed whose hash is not known yet (zero), or no host list at all, is not checked yet: wait.
+enum class JoinGate : std::uint8_t { ok, wait, refuse };
+struct JoinCheck {
+  JoinGate gate = JoinGate::ok;
+  WorldMismatch mismatch = WorldMismatch::missing;  // refuse only
+  std::string seed;                                 // refuse: the seed word it is about (the host's; extra: the joiner's)
+};
+JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_seeds);
+// A list's seed entries (is_seed_id) as HELLO and REFUSED carry them: id and hash, no version, at most kMaxHelloSeeds.
+std::vector<ModEntry> seed_entries(const ModList& list);
+
 // The randomizer's mod id (hookshot/src/coop_rando.h kId).
 inline constexpr const char* kRandoModId = "oot-remake-randomizer";
 // The host's randomizer settings as a line names them: its preset ("keysanity"), or "settings string OOTRR1-..." cut;

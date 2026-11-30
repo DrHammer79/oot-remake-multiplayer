@@ -82,6 +82,40 @@ std::string seed_extra(const ModList& host, const ModList& theirs) {
   return {};
 }
 
+std::vector<ModEntry> seed_entries(const ModList& list) {
+  std::vector<ModEntry> out;
+  for (const auto& e : list.mods) {
+    if (!is_seed_id(e.id)) continue;
+    if (out.size() == kMaxHelloSeeds) break;
+    out.push_back(ModEntry{e.id, std::string(), e.hash});
+  }
+  return out;
+}
+
+JoinCheck join_check(const ModList* host, const std::vector<ModEntry>& joiner_seeds) {
+  if (host == nullptr) return {JoinGate::wait, WorldMismatch::missing, {}};
+  const std::vector<ModEntry> hs = seed_entries(*host);
+  for (const ModEntry& h : hs) {
+    if (h.hash == ModHash{}) return {JoinGate::wait, WorldMismatch::missing, {}};
+  }
+  for (const ModEntry& h : hs) {
+    const ModEntry* mine = nullptr;
+    for (const ModEntry& j : joiner_seeds) {
+      if (j.id == h.id) mine = &j;
+    }
+    if (mine == nullptr) return {JoinGate::refuse, WorldMismatch::missing, seed_word_of(h.id)};
+    // (another way of hashing is another kit: it can't be checked, so it is not let in)
+    if (mine->hash != h.hash) return {JoinGate::refuse, WorldMismatch::other_files, seed_word_of(h.id)};
+  }
+  for (const ModEntry& j : joiner_seeds) {
+    if (!is_seed_id(j.id)) continue;
+    bool hosts = false;
+    for (const ModEntry& h : hs) hosts = hosts || h.id == j.id;
+    if (!hosts) return {JoinGate::refuse, WorldMismatch::extra, seed_word_of(j.id)};
+  }
+  return {};
+}
+
 std::string rando_settings_name(const std::vector<ModSetting>& values) {
   std::string preset, settings;
   bool any = false;
