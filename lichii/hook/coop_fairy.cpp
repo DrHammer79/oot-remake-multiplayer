@@ -383,8 +383,34 @@ bool Wings::StillNavi(CoopPuppet::Guest& guest) {
 }
 
 void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
-                  const std::vector<std::uint64_t>& fairies, std::uint64_t now_ms) {
+                  const std::vector<std::pair<std::uint8_t, std::uint64_t>>& fairies, std::uint64_t now_ms) {
     if (main_base == 0 || fairies.empty()) {
+        return;
+    }
+    if (notes_.size() > 16) {
+        notes_.clear();  // fairies come and go; a fresh map logs each again once
+    }
+    const auto note = [this](std::uint64_t fairy, const std::string& line) {
+        std::string& last = notes_[fairy];
+        if (line != last) {
+            last = line;
+            Say("wings: fairy " + Hex(fairy) + " " + line);
+        }
+    };
+    // Row 316: her player's own Navi pose first; the rest take the local Navi's beat.
+    std::vector<std::uint64_t> fallback;
+    for (const auto& [number, fairy] : fairies) {
+        if (fairy == 0) {
+            continue;
+        }
+        if (CoopPose::WriteNavi(guest, number, fairy, now_ms)) {
+            ++theirs_;
+            note(fairy, "in P" + std::to_string(number) + "'s own Navi pose (from their game)");
+        } else {
+            fallback.push_back(fairy);
+        }
+    }
+    if (fallback.empty()) {
         return;
     }
     if (navi_ != 0 && !StillNavi(guest)) {
@@ -403,21 +429,13 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
         }
         Say("wings: copying " + source_ + " " + Hex(navi_) + " onto the fairies");
     }
-    if (notes_.size() > 16) {
-        notes_.clear();  // fairies come and go; a fresh map logs each again once
-    }
-    for (const std::uint64_t fairy : fairies) {
-        std::string note;
-        const bool copied = fairy != 0 && CoopPose::CopySkeleton(guest, navi_, fairy, &note);
+    for (const std::uint64_t fairy : fallback) {
+        std::string why;
+        const bool copied = CoopPose::CopySkeleton(guest, navi_, fairy, &why);
         if (copied) {
             ++copies_;
         }
-        std::string& last = notes_[fairy];
-        const std::string line = (copied ? "copied " : "not copied: ") + note;
-        if (line != last) {
-            last = line;
-            Say("wings: fairy " + Hex(fairy) + " " + line);
-        }
+        note(fairy, (copied ? "copied " : "not copied: ") + why);
     }
 }
 
@@ -599,10 +617,10 @@ struct Glue {
             if (!after_call && wings) {
                 // The start of a frame: the director has just found its live
                 // fairies, and the copy is made before any call of ours.
-                std::vector<std::uint64_t> fairies;
+                std::vector<std::pair<std::uint8_t, std::uint64_t>> fairies;
                 for (const auto& slot : director->Slots()) {
                     if (slot.phase == CoopPuppet::Phase::live && slot.actor != 0) {
-                        fairies.push_back(slot.actor);
+                        fairies.emplace_back(CoopPuppet::PlayerOf(slot.number), slot.actor);
                     }
                 }
                 wings->Frame(guest, main_base.load(), fairies, now_ms);

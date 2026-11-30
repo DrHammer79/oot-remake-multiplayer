@@ -12,6 +12,7 @@
 
 #include "coop/net/client.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop_fairy.h"
 #include "coop_puppet.h"
 #include "coop_show_delay.h"
 
@@ -118,6 +119,10 @@ std::uint32_t SkeletonId(std::uint32_t bone_count, std::string_view model_name) 
 
 std::uint32_t BoneCountOf(std::uint32_t skeleton) {
     return skeleton & 0x1ffu;
+}
+
+std::uint32_t NaviSkeletonId(std::uint32_t bone_count) {
+    return SkeletonId(bone_count, kNaviActor);
 }
 
 namespace {
@@ -785,6 +790,10 @@ struct State {
     };
     std::map<std::uint32_t, PieceSent> pieces_sent;
     std::size_t piece_turn = 0;
+    // Row 316: our own Npc_Navi (CoopFairy::FindActor, again every kNaviSearchMs while not found).
+    std::uint64_t navi = 0, navi_search_ms = 0;
+    bool navi_searched = false;
+    unsigned navi_written = 0;
     // Which of Link's moving bones go in the next pose (what plan.bytes leaves them).
     BonePicker picker;
     // Every bone whole (StillPicker), from the same read as outbox.
@@ -880,6 +889,16 @@ std::optional<Pose> ReadLocal(State& s, CoopPuppet::Guest& guest, std::uint64_t 
     return pose;
 }
 
+inline constexpr std::uint64_t kNaviSearchMs = 500;  // as CoopFairy::Wings::kSearchMs
+
+bool NaviPoseOn() {
+    static const bool on = [] {
+        const char* v = std::getenv("LICHII_COOP_NAVI_POSE");
+        return v == nullptr || std::strcmp(v, "0") != 0;
+    }();
+    return on;
+}
+
 // Calc thread, under the lock: every bone of a held piece, as a pose. A
 // piece is small, so all its bones go, not only the ones that moved since a
 // first read: the puppet's copy of the piece may start in another state
@@ -930,9 +949,11 @@ std::vector<std::uint64_t> HeldPieces(CoopPuppet::Guest& guest, std::uint64_t ac
 }
 
 // Calc thread, under the lock: the pose onto a puppet's skeleton.
-bool WritePose(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const Pose& pose) {
+// `as_id` (row 316, a fairy): the id the actor's skeleton counts as, in place of its own model's.
+bool WritePose(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const Pose& pose,
+               std::optional<std::uint32_t> as_id = std::nullopt) {
     const auto skel = FindSkeleton(guest, actor);
-    if (!skel || SkeletonId(skel->count, skel->model) != pose.skeleton) return false;
+    if (!skel || (as_id ? *as_id : SkeletonId(skel->count, skel->model)) != pose.skeleton) return false;
     std::vector<LocalMtx> bones(skel->count);
     if (!guest.Read(skel->local, bones.data(), bones.size() * sizeof(LocalMtx))) return false;
 
@@ -1088,6 +1109,25 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                     }
                 }
             }
+            // Row 316: our own Navi, as one more piece (NaviSkeletonId), while she is out.
+            if (NaviPoseOn()) {
+                if (s.navi != 0 && !CoopFairy::ActorNamed(guest, s.navi, kNaviActor)) {
+                    s.navi = 0;  // a load made a new one (or none)
+                }
+                if (s.navi == 0 && (!s.navi_searched || now_ms - std::min(now_ms, s.navi_search_ms) >= kNaviSearchMs)) {
+                    s.navi_searched = true;
+                    s.navi_search_ms = now_ms;
+                    s.navi = CoopFairy::FindActor(guest, main_base, kNaviActor);
+                }
+                if (s.navi != 0 && CoopFairy::ActorPresent(guest, s.navi)) {
+                    if (const auto skel = FindSkeleton(guest, s.navi)) {
+                        if (auto pose = ReadPiece(guest, *skel)) {
+                            pose->skeleton = NaviSkeletonId(skel->count);
+                            s.pieces_outbox.push_back(std::move(*pose));
+                        }
+                    }
+                }
+            }
             ++s.outbox_serial;
         }
     }
@@ -1153,6 +1193,24 @@ std::vector<proto::PoseBone> Encode(const Pose& pose) {
 }
 
 }  // namespace
+
+bool WriteNavi(CoopPuppet::Guest& guest, std::uint8_t number, std::uint64_t fairy, std::uint64_t now_ms) {
+    if (!NaviPoseOn() || fairy == 0 || number == 0) return false;
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    if (number >= s.tracks.size()) return false;
+    const auto skel = FindSkeleton(guest, fairy);
+    if (!skel) return false;
+    const std::uint32_t id = NaviSkeletonId(skel->count);
+    const auto& tracks = s.tracks[number];
+    const auto it = tracks.find(id);
+    // A stopped stream (their Navi put away, a load) is not held for ever: the caller's fallback beat takes over.
+    if (it == tracks.end() || now_ms - std::min(now_ms, it->second.last_ms()) >= kFreshMs) return false;
+    const Pose pose = it->second.At(now_ms, CoopShowDelay::Us(number) / 1000);
+    if (!WritePose(s, guest, fairy, pose, id)) return false;
+    ++s.navi_written;
+    return true;
+}
 
 std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::uint64_t now_ms) {
     std::vector<proto::PlayerPose> out;
