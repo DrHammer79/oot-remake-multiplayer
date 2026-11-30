@@ -2591,7 +2591,17 @@ void Frame(void* ctx, int site) {
     }
     const FrameWork w = WorkAt(site, g_present_seen.load());
     if (w.on_frame) {
-        CoopHook::OnFrame(g_system);
+        // crash-age-0130: one OnFrame at a time (OnFrameGate, coop_hookshot.h): the frame site's last call can still
+        // be running when the presents' first ones come.
+        static OnFrameGate gate;
+        static std::atomic<std::uint32_t> skipped{0};
+        if (gate.TryEnter()) {
+            CoopHook::OnFrame(g_system);
+            gate.Leave();
+        } else if (skipped.fetch_add(1) == 0) {
+            LOG_INFO(Core, "coop: a {} call of the frame work skipped: the other site's was still running",
+                     site == HOS_COOP_SITE_PRESENT ? "present" : "frame");
+        }
     }
     if (w.calls && ctx != nullptr) {
         {  // party-hud-crash-c126: which listed screens are live (CoopNativeUi::ScreenLive), before any screen work this
