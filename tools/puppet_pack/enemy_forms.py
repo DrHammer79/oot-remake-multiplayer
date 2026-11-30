@@ -119,6 +119,24 @@ def form_scheduler(scheduler):
     return out
 
 
+def param_sources(members, source, name, flatten, ref_to_member):
+    """{the form's own param member: the enemy's member it is made from}: its BSAParam and SchedulerParam (build_form
+    writes them under the form's name). build.py sizes each from its source's size-table entry (build.chain_entry):
+    the game parses a param in a heap of its entry, and its entries run ~5.3 KB (BSAParam) and 5.7-7.7 KB
+    (SchedulerParam) over the file (every Enemy_* pack of the dump romfs). Sized as the file and 4 KB, every form
+    create was dropped by the game (row 342, rc3 and rc17d: 'CoopForm_<X>: request dropped' right after its pack
+    loaded; the issue 111 lesson)."""
+    comps = dict(flatten(members, source))
+    bsa_member = ref_to_member(comps.get("BSARef"))
+    if not bsa_member or bsa_member not in members:
+        raise FormError(f"{source} has no BSAParam in its pack")
+    sched_member = ref_to_member(byml.loads(members[bsa_member]).get("SchedulerParamPath"))
+    if not sched_member or sched_member not in members:
+        raise FormError(f"{source}'s BSAParam names no SchedulerParam in its pack")
+    return {f"{BSA_PARAM_DIR}{name}{BSA_PARAM_SUFFIX}": bsa_member,
+            f"{SCHEDULER_DIR}{name}{SCHEDULER_SUFFIX}": sched_member}
+
+
 def build_form(members, source, name, player_members, player_components, flatten, collect, ref_to_member,
                actor_param_path):
     """{member path: bytes} of form `name` made from enemy `source` (its pack `members`). Every file of the enemy's
