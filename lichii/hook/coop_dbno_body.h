@@ -140,7 +140,12 @@ inline constexpr std::size_t kBlockPlay = kBlockKey + 8;
 inline constexpr std::size_t kPlaySize = 0x30;
 inline constexpr std::size_t kBlockText = kBlockPlay + kPlaySize;
 inline constexpr std::size_t kTextSize = 0x20;
-inline constexpr std::size_t kBlockSize = kBlockText + kTextSize;
+inline constexpr std::size_t kBlockDir = kBlockText + kTextSize;  // f32 x3: our steer's direction (patch 0056)
+inline constexpr std::size_t kBlockSize = kBlockDir + 0x10;
+// Rows 44 + 337 (patch 0056): the game's move + body turn along a direction, (work, &dir, speed s0), and its mover's
+// wanted move alone (the same args; speed 0 = a stop). c_266.cpp f_7102e78250, c_053.cpp f_71009352f0.
+inline constexpr std::uint64_t kMoveTurn = 0x2e78250;
+inline constexpr std::uint64_t kMoverSet = 0x9352f0;
 }  // namespace addr
 
 // Player action verbs (Player.scheduler.*.module.ainb, ExecuteBSASetActionVerb).
@@ -388,6 +393,9 @@ public:
         std::uint64_t kept_crawling = 0;  // the game's "room to stand up" answered "no room" (NoRoom, patch 0046)
         std::uint64_t plays_skipped = 0;  // the game's own slot-0 plays skipped on a Link held in a pose (SkipPlay, 0049)
         std::uint64_t crawl_picks = 0;    // the game's attention pick answered with the Crawl entry (PickCrawl, 0051)
+        std::uint64_t crawl_turns = 0;    // frames the crawl's axis was turned toward the stick (TurnAxis, 0055)
+        std::uint64_t steers = 0;         // frames our held lying Link was moved along the stick (StepSteer, 0056)
+        std::uint64_t steer_stops = 0;    // ... and steers ended by a stop
         std::vector<std::int32_t> skipped_verbs;  // the first distinct ones (the log)
     };
     Counts Totals() const;
@@ -428,6 +436,93 @@ public:
     // Our downed child's attention receiver while PickCrawl answers for it (0: none). For tests and the log.
     std::uint64_t PickReceiver() const noexcept { return pick_receiver_.load(std::memory_order_acquire); }
 
+    // Rows 44 + 337 (patch 0055's wrap of the crawl's move step main+0x27d3640, hos_coop_crawl_turn.h; a game thread):
+    // the game's crawl moves Link by Tunnel_Move_F/B's root motion along the axis its enter wrote ONCE (node +0x6c,
+    // from the anchor's facing: a tunnel is straight), and its main+0x2e78250 turns his body to that axis every frame
+    // (main+0x9318e0 builds a look matrix from it, main+0x930b60 sets the body's turn toward it). The game has no turn
+    // input, so a downed child crawled only straight on. TurnAxis turns that axis toward the stick (camera-relative,
+    // the screen's sides, CoopEnemyForms::StickOnGround): the game's own step then crawls him and turns his body along it.
+    // The line the stick points along is taken with the sign nearest the axis (stick back = the game's back crawl,
+    // never a half turn), turned at most kCrawlTurnRadPerS; the axis keeps its height part and its length.
+    // Nothing (the axis stays): the stick inside kCrawlTurnDeadZone or not a number, a horizontal axis of no length.
+    // Pure.
+    static std::optional<std::array<float, 3>> TurnedAxis(const std::array<float, 3>& axis, float stick_yaw,
+                                                          float stick_length, double dt_s);
+    // Our design value (no game turn rate exists for a crawl: a tunnel is straight): 120 degrees a second; the body
+    // follows at the game's own turn (main+0x930b60). A step longer than kCrawlTurnMaxStepS (a stall) counts as it.
+    static constexpr float kCrawlTurnRadPerS = 2.0943951f;
+    static constexpr double kCrawlTurnMaxStepS = 1.0 / 15.0;
+    static constexpr float kCrawlTurnDeadZone = 0.25f;  // the stick's length below which the axis stays
+    // A stick more than this from the axis (within 60 degrees of straight back) is the back crawl; less, even
+    // square to it, turns toward the stick (our design value: sideways is the turn input and is never a tie).
+    static constexpr float kCrawlBackRad = 2.0943951f;  // 120 degrees
+    // The crawl's state that moves (f_71027d2fb0's state 4: Tunnel_Move_F/B; c_229.cpp f_71027d3640).
+    static constexpr std::uint32_t kCrawlMoveState = 4;
+    // A stick noted longer ago than this is not used (the pad stopped: a pause, a load).
+    static constexpr std::uint64_t kCrawlStickFreshUs = 200'000;
+    // Any thread (the downed pad, coop_dbno_game OnPad): our Link's left stick, -1..1 each (y up = forward).
+    void NoteStick(float x, float y, std::uint64_t now_us);
+    struct StickNow {
+        float x = 0;
+        float y = 0;
+    };
+    // The stick noted within kCrawlStickFreshUs of now_us, or nothing.
+    std::optional<StickNow> FreshStick(std::uint64_t now_us) const;
+    // Our Link while the game's own crawl runs on him (a downed child, our Crawl taken, slot 0 the game's crawl),
+    // else 0: the wrap's one compare for every other crawl. Lock-free.
+    std::uint64_t TurnActor() const noexcept { return turn_actor_.load(std::memory_order_acquire); }
+    // The axis to write for the crawl node of `actor` in `state` with `axis` now, or nothing (the game's own axis):
+    // `actor` is our downed child (lying, no event, our Crawl taken, the game's crawl in slot 0), the state is
+    // kCrawlMoveState and `ground` is the stick on the ground (StickOnGround: yaw, length) from a usable camera.
+    struct Ground {
+        float yaw = 0;
+        float length = 0;
+    };
+    std::optional<std::array<float, 3>> TurnAxis(std::uint64_t actor, std::uint32_t state,
+                                                 const std::array<float, 3>& axis, std::optional<Ground> ground,
+                                                 std::uint64_t now_us);
+
+    // Rows 44 + 337, a downed Link held lying (an adult in kLyingPose, a child in kChildLyingPose: held_actor_,
+    // patch 0056, hos_coop_steer_move.h). Held lying, the game's own Walk/Wait plays are skipped (patch 0049), and the
+    // game's ground move follows the playing clip's root motion (main+0x973520 -> main+0x9340f0): the held pose has
+    // none, so nothing moved him ("plays the crawl animation but cannot move"). The game's own move + body turn along a
+    // direction is main+0x2e78250(Player work [[actor+0x270]+0x358], &dir f32x3, speed s0), the call the child's crawl
+    // moves with (c_229.cpp f_71027d3640 state 4): main+0x9352f0 stores the wanted direction (mover +448, normalised)
+    // and speed (x 60 per second, mover +472, capped at main+0x3e41004 = 0.926), main+0x9318e0 + main+0x930b60 turn
+    // the body to the direction. The game's own nodes write the same mover (a stop: speed 0, f_71026b20d0), in any
+    // order with our caller, so while we steer the wrap of main+0x9352f0 skips every write for our Link's work but
+    // ours (SkipMove), and a steer's end is one stop through the same mover (speed 0).
+    struct Steer {
+        std::array<float, 3> dir{};  // on the ground, length 1
+        float speed = 0;             // per frame (the mover's own x 60)
+    };
+    // The move for the stick on the ground (StickOnGround: yaw as Pad::camera_yaw, length 0..1), or nothing (inside
+    // kCrawlTurnDeadZone, not a number). Pure.
+    static std::optional<Steer> SteerFor(float stick_yaw, float stick_length);
+    // Our design value (the game has no lying move; its crawl's speed is the child clip's root motion): 1 m/s at a
+    // full stick, the slow crawl docs/play-online.md promises. The mover's own frame is 1/60 s (its x 60).
+    static constexpr float kSteerMetresPerS = 1.0f;
+    // Any thread (the downed pad): the stick on the ground from the camera, given the stick (-1..1, y up = forward).
+    using GroundOf = std::function<std::optional<Ground>(float x, float y)>;
+    void SetGroundOf(GroundOf ground);
+    // Patch 0056's answer, lock-free (a game thread; main+0x9352f0 runs for every mover): skip the game's own
+    // move write `work`, `dir` (its x0, x1) because it is our steered Link's and not our own call.
+    // A steer not renewed within kSteerFreshUs is not ours any more (the callers stopped: a load, a pause), so a
+    // mover reusing that work's memory is never skipped.
+    bool SkipMove(std::uint64_t work, std::uint64_t dir, std::uint64_t now_us) const noexcept {
+        const std::uint64_t ours = steer_work_.load(std::memory_order_acquire);
+        if (ours == 0 || work != ours || dir == steer_dir_.load(std::memory_order_acquire)) {
+            return false;
+        }
+        const std::uint64_t at = steer_at_us_.load(std::memory_order_acquire);
+        return now_us >= at && now_us - at <= kSteerFreshUs;
+    }
+    static constexpr std::uint64_t kSteerFreshUs = 100'000;
+    // Our steered Link's work (0: none): the tests and the log.
+    std::uint64_t SteerWork() const noexcept { return steer_work_.load(std::memory_order_acquire); }
+    // Whether the hello saw patch 0056 (without it the steer is not asked: the game's stops would cancel it).
+    void SetSteerWrapped(bool on) noexcept { steer_wrapped_.store(on, std::memory_order_release); }
+
     // Ask again at most this often while lying and not known to crawl.
     static constexpr std::uint64_t kAskEveryMs = 500;
     static constexpr int kMaxAsks = 6;  // then left until our Link's next Walk/Wait (see kRetryMs)
@@ -453,7 +548,9 @@ public:
     static constexpr std::uint64_t kSlotBusy = CoopBossNative::addr::kActionSlotBusy;
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, crawl, stand, shield, unseen, puppet, pose };
+    enum class Pending : std::uint8_t { none, malloc, crawl, stand, shield, unseen, puppet, pose, steer };
+    // Our held Link's move this frame (SteerFor through main+0x2e78250), or a steer's stop.
+    std::optional<CoopPuppet::Call> StepSteer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t now_us);
     // A keyed state of ours on one component: on while lying.
     struct Hold {
         std::uint64_t on_at = 0;  // the component it is on (0: off)
@@ -480,6 +577,23 @@ private:
     std::atomic<std::uint64_t> pick_receiver_{0};  // our downed child's attention receiver (StepOffer; 0 when up): PickCrawl
     bool pick_noted_ = false;                   // PickCrawl's first answer of this down noted
     bool pick_none_noted_ = false;              // ... and its first "no Crawl entry in the list"
+    std::atomic<std::uint64_t> turn_actor_{0};  // our Link while the game's crawl runs on him (StepPose): TurnAxis
+    std::atomic<std::uint32_t> stick_x_bits_{0}, stick_y_bits_{0};  // NoteStick's floats
+    std::atomic<std::uint64_t> stick_at_us_{0};                     // ... and when (0: never)
+    std::uint64_t turn_last_us_ = 0;  // TurnAxis's last call that turned or held (0: none this crawl)
+    bool turn_noted_ = false;         // TurnAxis's first turn of this down noted
+    bool turn_camera_noted_ = false;  // ... and its first "no camera"
+    // Patch 0056 (StepSteer): our held Link's work while we steer him (SkipMove's compare), our direction's
+    // address (block_ + kBlockDir: our own call passes it), whether the hello saw the wrap.
+    std::atomic<std::uint64_t> steer_work_{0};
+    std::atomic<std::uint64_t> steer_dir_{0};
+    std::atomic<std::uint64_t> steer_at_us_{0};  // the last steer's time (StepSteer's now)
+    std::uint64_t steer_actor_ = 0;              // the Link of steer_work_ (the stop's check)
+    std::atomic<bool> steer_wrapped_{false};
+    bool steer_tried_ = false;        // this frame's StepSteer done
+    bool steer_noted_ = false;        // the first steer of this down noted
+    bool steer_camera_noted_ = false; // ... and its first "no camera"
+    bool steer_unwrapped_noted_ = false;  // "no patch 0056" noted (once a session)
     // Learnt from our Link's own scheduler requests (Walk / Wait: its main slot).
     std::uint64_t node_ = 0;
     std::int32_t slot_ = 0;
@@ -542,6 +656,7 @@ private:
     Hold unseen_;
     std::map<std::uint8_t, Hold> puppets_;  // by player number: their puppet's emitter
     PuppetActor puppet_actor_;
+    GroundOf ground_of_;
     std::uint8_t pending_number_ = 0;  // the puppet hold call in flight
     std::string pending_why_;
     bool pending_on_ = false;    // the hold call in flight turns on (else off)

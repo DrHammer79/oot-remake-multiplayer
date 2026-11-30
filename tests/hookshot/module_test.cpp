@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "coop_boss_native.h"
+#include "coop_dbno_body.h"
 #include "coop_counters.h"
 #include "coop_world.h"
 #include "coop_hold.h"
@@ -36,6 +37,8 @@
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
 #include "hos_coop_attention_pick.h"
+#include "hos_coop_crawl_turn.h"
+#include "hos_coop_steer_move.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_boss_orders.h"
 #include "coop_shooter_probe.h"
@@ -59,6 +62,13 @@ const std::filesystem::path kRepo = std::filesystem::path(COOP_TEST_SOURCE_DIR) 
 
 std::string Patch() {
     return ReadFile(kRepo / "hookshot" / "patches" / "0001-coop-bridge.patch");
+}
+
+// Where the module's next wrap branch starts after the one at `from` (npos: none): a source check reads only its own
+// branch, whichever branch a later patch puts after it (rows 44 + 337: 0055's branch, with its Write, went between
+// 0051's and 0046's, and 0051's "no Write" check read it).
+std::size_t NextWrapBranch(const std::string& module, std::size_t from) {
+    return from == std::string::npos ? std::string::npos : module.find("\n    if (id == HOS_COOP_WRAP_", from + 1);
 }
 
 // The lines a patch adds to a new file, without their '+'.
@@ -1246,8 +1256,7 @@ TEST_CASE("hookshot: the game's attention pick (patch 0051, row 337 root fix) is
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     const std::size_t from = module.find("if (id == HOS_COOP_WRAP_ATTENTION_PICK && phase == 0) {");
     REQUIRE(from != std::string::npos);
-    // (it sits before 0046's branch)
-    const std::size_t to = module.find("if (id == HOS_COOP_WRAP_CRAWL_ROOM && phase == 0) {", from);
+    const std::size_t to = NextWrapBranch(module, from);  // (the next wrap's branch: only this one is read)
     REQUIRE(to != std::string::npos);
     const std::string branch = module.substr(from, to - from);
     // Every other receiver: one compare and the game's pick (before any read).
@@ -1282,6 +1291,63 @@ TEST_CASE("hookshot: Navi's halo (patch 0054, row 316) is one row after 0052's, 
     CHECK(module.find("NaviGlowFrame();") != std::string::npos);
     CHECK(module.find("!WrapIn(HOS_COOP_WRAP_NAVI_GLOW)") != std::string::npos);
     CHECK(module.find("Env(\"LICHII_COOP_NAVI_GLOW\") == \"0\"") != std::string::npos);
+}
+
+TEST_CASE("hookshot: the crawl's move step (patch 0055, rows 44 + 337) is one row after 0054's, turning only our downed child's crawl axis") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0055-coop-crawl-turn.patch");
+    CHECK(NewFile(patch, "host/hos_coop_crawl_turn.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_crawl_turn.h"));
+    // The row, with the function's first words (read from the game's main at main+0x27d3640 with
+    // tools/game_scan/nso.py Main.load('dump/main.plain'), the reader that gives 0054's row: pacibsp; sub sp, sp,
+    // #0x60; str d8, [sp, #0x30]; stp x29, x30, [sp, #0x38]; str x21, [sp, #0x48]; stp x20, x19, [sp, #0x50]),
+    // right after 0054's row.
+    CHECK(patch.find("+    (36, 0x27d3640, (0xd503237f, 0xd10183ff, 0xfd001be8, 0xa903fbfd, 0xf90027f5, 0xa9054ff4)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (35, 0x105f60,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_CRAWL_TURN == 36);  // the next id after 0054's 35; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_CRAWL_TURN && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);  // (the next wrap's branch: only this one is read)
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Every other crawl: one compare and the game's step (before any read); only the axis is written, and the
+    // game's step always runs.
+    CHECK(branch.find("TurnActor()") < branch.find("Read("));
+    CHECK(branch.find("TurnAxis(") != std::string::npos);
+    CHECK(branch.find("Write(x[0] + 0x6c,") != std::string::npos);
+    CHECK(branch.find("return 1") == std::string::npos);
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_CRAWL_TURN)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the game's mover (patch 0056, rows 44 + 337) is one row after 0055's, skipping only the game's own writes for our steered Link") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0056-coop-steer-move.patch");
+    CHECK(NewFile(patch, "host/hos_coop_steer_move.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_steer_move.h"));
+    // The row, with the function's first words (read from the game's main at main+0x9352f0 with
+    // tools/game_scan/nso.py Main.load('dump/main.plain'), the reader that gives 0055's row: pacibsp; sub sp, sp,
+    // #0x30; stp x29, x30, [sp, #0x20]; add x29, sp, #0x20; ldrb w8, [x0, #0xe51]; ldp s3, s2, [x1]: no PC-relative
+    // word), right after 0055's row (its added lines are the hunk's context).
+    CHECK(patch.find("+    (37, 0x9352f0, (0xd503237f, 0xd100c3ff, 0xa9027bfd, 0x910083fd, 0x39794408, 0x2d400823)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (36, 0x27d3640,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_STEER_MOVE == 37);  // the next id after 0055's 36; in the hello's 64 bits
+    // The module's own calls are the game's (the dbno body's addresses).
+    CHECK(CoopDbno::Body::addr::kMoverSet == 0x9352f0);
+    CHECK(CoopDbno::Body::addr::kMoveTurn == 0x2e78250);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_STEER_MOVE && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);  // (the next wrap's branch: only this one is read)
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Every other mover: one compare and the game's function (before the clock); nothing is read or written.
+    CHECK(branch.find("SteerWork()") < branch.find("steady_clock"));
+    CHECK(branch.find("x[0] != ours") < branch.find("steady_clock"));
+    CHECK(branch.find("SkipMove(x[0], x[1], now_us) ? 1 : 0") != std::string::npos);
+    CHECK(branch.find("Read(") == std::string::npos);
+    CHECK(branch.find("Write(") == std::string::npos);
+    // The hello tells the dbno body whether it may steer, and logs it.
+    CHECK(module.find("SetSteerWrapped(WrapIn(HOS_COOP_WRAP_STEER_MOVE))") != std::string::npos);
+    CHECK(module.find("patch 0056") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the shooter wraps (patch 0045, row 286's probe) are three rows at the table's end, the probe reads only, rows 222/286's table answers a copy's own call") {
