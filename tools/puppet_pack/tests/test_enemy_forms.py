@@ -216,6 +216,42 @@ class CheckFormTest(unittest.TestCase):
         self.assertEqual(enemy_forms.refused_nodes(m, gai, byml.loads(m[BSA])), [])
         self.assertEqual(check(m, gai), 1)  # a plain query or dummy node is fine
 
+    def test_the_refused_nodes_are_looked_for_in_every_kept_ai_file(self):
+        # review-a105-6 (dbe8b3668): every BSAParam root (ActionSlotSubAin, PostSensorUtilityAinPath ... in AI.Global)
+        # and every module a node runs (`<X>.module`, followed recursively: pack first, then AI.Global).
+        bad = "OneShotSetNonStructGameDataBool"
+        for key in ("ActionSlotSubAin", "PostSensorUtilityAinPath", "NoCalcSkipUtilityAin", "ActionSlotSPAin"):
+            with self.subTest(root=key):
+                m, gai = checked_members()
+                bsa = byml.loads(m[BSA])
+                bsa[key] = "Work/AI/Root/Enemy/Enemy_Other.sub.action.root.ain"
+                m[BSA] = byml.dumps(bsa)
+                gai["AI/Enemy_Other.sub.action.root.ainb"] = fake_ainb(nodes=(bad,))
+                with self.assertRaisesRegex(enemy_forms.FormError, "Enemy_Other.sub.action.root.ainb " + bad):
+                    check(m, gai)
+        # A module in AI.Global, run from the pack's brain root, which runs another module that writes GameData.
+        m, gai = checked_members()
+        m["AI/Enemy_Stalchild.brain.root.ainb"] = fake_ainb(nodes=("EnemyCommon.Die.module",))
+        gai["AI/EnemyCommon.Die.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction", "Inner.Record.module"))
+        gai["AI/Inner.Record.module.ainb"] = fake_ainb(nodes=(bad,))
+        with self.assertRaisesRegex(enemy_forms.FormError, "Inner.Record.module.ainb " + bad):
+            check(m, gai)
+        kept = enemy_forms.kept_ai_files(m, gai, byml.loads(m[BSA]))
+        self.assertIn("AI/EnemyCommon.Die.module.ainb", kept)
+        self.assertIn("AI/Inner.Record.module.ainb", kept)
+        # The pack's own copy of a module is the one read (pack first); a module in neither is skipped.
+        m["AI/Inner.Record.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction",))
+        self.assertEqual(check(m, gai), 1)
+        m, gai = checked_members()
+        m["AI/Enemy_Stalchild.brain.root.ainb"] = fake_ainb(nodes=("Missing.Thing.module",))
+        self.assertEqual(check(m, gai), 1)
+        # Only P2-P6's files count for asked moves: a verb a shared module asks is not the enemy's own ask.
+        m, gai = checked_members(asks=(40, 96, 112))
+        m["AI/Enemy_Stalchild.brain.root.ainb"] = fake_ainb(nodes=("Shared.Walk.module",))
+        gai["AI/Shared.Walk.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction",), verbs=(1,))
+        with self.assertRaisesRegex(enemy_forms.FormError, "asks Walk"):
+            check(m, gai)
+
     def test_only_p1s_stalchild_run_is_kept_unasked(self):
         # Row 0 stays as P1 shipped it (A #105 21:57): its Run is not asked by its AI but is kept; no other kind's.
         self.assertEqual(enemy_forms.P1_KEPT, {"CoopForm_Stalchild": ("Run",)})
