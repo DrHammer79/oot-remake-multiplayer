@@ -172,6 +172,8 @@ jobs:
       # tools/autotest/ingame/test_gear_link.py and tools/autotest/ingame/test_leather_link.py on two fake bridges)
       - name: In-game test system selftests (fake games, no game)
         run: python tools/autotest/tests/test_ingame.py -v
+      - name: Smoke pause page shot compare (other backdrop passes, wrong ammo fails; smoke-pause-ssim)
+        run: python tools/autotest/tests/test_pause_ssim.py -v
       - name: In-game test source check ('%' format arity, SETUP-FAIL source; probe0121-c53046a6)
         run: python tools/autotest/tests/test_fmtcheck.py -v
       - name: In-game state's null Link members (StaleState, Pair.pos; gate-epona-182cd53b)
