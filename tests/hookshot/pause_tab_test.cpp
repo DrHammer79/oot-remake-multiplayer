@@ -4171,7 +4171,19 @@ TEST_CASE("pause tab: Find a game in a session shows its card with one line, and
     CHECK(lines[1].name == kFindLauncherLine);
     CHECK(lines[1].name.size() <= kListLineChars);
     CHECK(ListCardShown(lines, false, false));
+    // (games heard before the session are no cells: nothing to pick, count, click or join from inside it)
+    for (const bool launcher : {false, true}) {
+        SessionView w = v;
+        w.s.in_one = !launcher, w.s.by_launcher = launcher;
+        w.online_list = {{"kokiri (Saria)", "1/4"}};
+        w.s.online_listed = 1;
+        for (const bool online : {false, true}) {
+            w.s.online = online;
+            for (int c = 0; c < kCells; ++c) CHECK(CellIndex(w.s, c) == -1);
+        }
+    }
     v.s.by_launcher = false;                     // (out of a session: unchanged, the list and its Refresh)
+    CHECK(CellIndex(v.s, 0) == 0);
     lines = ListLines(v);
     CHECK(lines[0].act == RowAction::kBrowseRefresh);
     CHECK(lines[1].name == "Mido's game");

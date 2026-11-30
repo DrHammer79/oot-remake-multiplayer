@@ -1451,7 +1451,7 @@ float Ahead(float prev, float now, float limit);
 
 int BrowseListed(const Session& s);
 int CellPages(int listed);
-// The list's index of a cell on the browser's page, -1 none.
+// The list's index of a cell on the browser's page, -1 none (always in a session: nothing to join from inside one).
 int CellIndex(const Session& s, int cell);
 // A cell moved by (dx, dy) (columns, rows) among `shown` cells: the cell it reaches, kRowsCell when Left leaves the left
 // column (back to the rows), or the same cell at an edge.
