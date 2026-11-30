@@ -924,7 +924,7 @@ def add_perception(doc, player_components, members, actor, files, perception):
     return path, data, src
 
 
-# Native puppets phase 1 (docs/native-puppets.md, `--puppet-body`, off by default): the puppet gets a body
+# Native puppets phase 1 (docs/native-puppets.md, `--puppet-body`, on in the kit): the puppet gets a body
 # of its own, cut from the player's own ControllerSet ($parent chain merged): Link's shapes, matter bodies,
 # contact collections and character controller, plus his cloth (hs-puppets-alt-b's `cloth` mode ran without
 # the slot-10 crash). Left out: the sensors (Tgt/Atk/Chemical: nothing hits or is hit by the copy yet),
@@ -1226,7 +1226,7 @@ def add_cloth(doc, player_components, members, actor, files, cloth_path=None):
     return own
 
 
-# Native puppets phase 3 (docs/native-puppets.md "Lifting another player", `--puppet-liftable`, off by default).
+# Native puppets phase 3 (docs/native-puppets.md "Lifting another player", `--puppet-liftable`, on in the kit).
 # Owner rule (2026-11-19): only a YOUNG Link can be lifted, and he is carried as Link carries Ruto in Jabu-Jabu.
 # So only the child puppets (CoopPuppet_Child*, LIFTABLE_VARIANTS) get a LiftableRef, and it is Ruto's own
 # (LIFTABLE_SOURCE, Npc_Zora_Ruto_Child_001: Component/LiftableParam/NpcZoraRutoChild; her LiftableType, lift
@@ -1271,7 +1271,7 @@ def add_liftable(doc, actor, files, liftable):
     return path, data, src
 
 
-# Native puppets phase 4 (docs/native-puppets.md section 5, `--puppet-pvp`, off by default; implies
+# Native puppets phase 4 (docs/native-puppets.md section 5, `--puppet-pvp`, on in the kit: its pack passes it; implies
 # `--puppet-body`): beside each puppet a second actor, `<puppet>_Pvp`, that the hook makes only while PvP is on
 # between two games that run PvP on real bodies (LICHII_COOP_PVP_NATIVE=1). It has the player's own SensorHit,
 # Life, Reaction and Target params; its body has the player's `Tgt` sensor only; it carries the player's
@@ -2511,7 +2511,7 @@ def write_form_names(romfs, mod_dir, dicts, forms, log=print):
             members = sarc.read(dicts.decompress(read(archive)))
             if enemy_forms.NAMES_MSBT in members:
                 msbts[code] = msbt.read(members[enemy_forms.NAMES_MSBT])
-        except (ValueError, KeyError, OSError, struct.error) as e:
+        except (ValueError, KeyError, OSError, struct.error) as e:  # ValueError: zs.ZsError too (a damaged .zs)
             log(f"form names: {code} not read ({e})")
     names = enemy_forms.game_names(msbts, [source for source, _ in made])
     write(path, enemy_forms.names_text(made, names).encode("utf-8"))
@@ -2585,7 +2585,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
           skins=(), test_skin=None, game_has=None, game_read=None, skin_effects=False, body=False, liftable=False,
           pvp=False, characters=None, charsel_native=False, cloth=True, effects=True, carry=False,
           enemy_forms_on=False):
-    """`enemy_forms_on`: the enemy forms' actors (`--enemy-forms`, enemy_forms.py, row 342; off by default).
+    """`enemy_forms_on`: the enemy forms' actors (`--enemy-forms`, enemy_forms.py, row 342; on in the kit: its pack
+    is made with `--enemy-forms`, kit-paths.ps1 Get-KitPackArgs; False only for a hand-built pack without it).
     `cloth`: each puppet has a cloth Physics of its own (add_cloth, row 313; `--no-cloth`: the pack before).
     `characters`: find_characters()'s answer, for a puppet per character of the Character Select mod
     (character_actor; each with its quiet copy, as the colours). `tunics`: the tunic colours to make puppets of (puppet_pack.tunic.COLORS; each is a model,
@@ -2604,9 +2605,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     (plain and colours) wears that model too, a test with a hook that knows no skins. `skin_effects`: the
     skins' own copies of the game's effect files go into the pack too (skin.effect_files; every sword with
     that effect shows it, for everyone whose pack has the skin).
-    `body`: every puppet gets a body of its own (`--puppet-body`, puppet_body; off by default).
-    `liftable`: every young (child) puppet gets Ruto's LiftableRef (`--puppet-liftable`, liftable_param; off by default).
-    `pvp`: every puppet gets a `_Pvp` copy beside it (`--puppet-pvp`, add_pvp; off by default); the manifest
+    `body`: every puppet gets a body of its own (`--puppet-body`, puppet_body; on in the kit: its pack passes it).
+    `liftable`: every young (child) puppet gets Ruto's LiftableRef (`--puppet-liftable`, liftable_param; on in the kit).
+    `pvp`: every puppet gets a `_Pvp` copy beside it (`--puppet-pvp`, add_pvp; on in the kit); the manifest
     then says "pvp": true."""
     heaps = heaps or {}
     if not os.path.isfile(os.path.join(romfs, "Pack", "ZsDic.pack.zs")):
@@ -2662,7 +2663,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 lift_grab_chain = chain_paths(ruto, LIFT_CLIENT_SRC)
     if lift_param is None:
         lift_grab = None
-    # lift-create-0121: Ruto's carried pose only with `carry` (`--puppet-carry`, off by default). In 0.13.0 rc1 the game
+    # lift-create-0121: Ruto's carried pose only with `carry` (`--puppet-carry`, on in the kit). In 0.13.0 rc1 the game
     # dropped every young copy's create (state 4) with the lift pieces on. Of them, two have no example in the game's
     # own actors: the AS root of its own whose Eaten clips name a clip of another model, and the AnimationParam that
     # retargets Ruto's animation project onto Link (each of the game's 15 IsRetarget resources is the same kind of
@@ -3443,27 +3444,29 @@ def main(argv=None):
                     help="native puppets phase 1 (docs/native-puppets.md): every puppet gets a body of its own "
                          "(Link's shapes and character controller, no sensors). '--puppet-body=auto' (the kit's pack, "
                          "row 317): a puppet whose body cannot be made gets none and is not liftable (a note), never a "
-                         "failed pack; off by default")
+                         "failed pack; the kit's pack passes it")
     ap.add_argument("--puppet-liftable", nargs="?", const=True, default=False, choices=[True, "auto"],
                     type=lambda v: "auto" if v == "auto" else v,
                     help="native puppets phase 3 (docs/native-puppets.md): every young (child) puppet gets Ruto's "
                          "LiftableRef, so Link can lift and carry it as Ruto; adult puppets never. "
                          "'--puppet-liftable auto' (the kit's pack, row 317): the same, or no lifting (a note) when "
-                         "the romfs lacks Ruto's pieces; off by default")
+                         "the romfs lacks Ruto's pieces; the kit's pack passes it")
     ap.add_argument("--enemy-forms", action="store_true",
                     help="row 342: the enemy forms' actors (enemy_forms.FORMS, CoopForm_<Enemy>: the enemy's own pack "
-                         "with its fight planner left out and the player's affiliation). Off by default")
+                         "with its fight planner left out and the player's affiliation). The kit's pack "
+                         "passes it (forms on by default in the kit); a hand-built pack without it has no forms")
     ap.add_argument("--puppet-carry", action="store_true",
                     help="with --puppet-liftable: the young puppets' carried pose is Ruto's (asb_carry: an AS root of "
-                         "their own and Ruto's animations retargeted onto Link). Off by default (lift-create-0121: "
-                         "suspected of the young copy's dropped create in 0.13.0 rc1); off: Link's own Eaten")
+                         "their own and Ruto's animations retargeted onto Link). The kit's pack passes it; "
+                         "without it (lift-create-0121: suspected of the young copy's dropped create in 0.13.0 rc1): "
+                         "Link's own Eaten")
     ap.add_argument("--puppet-pvp", nargs="?", const=True, default=False, choices=[True, "auto"],
                     type=lambda v: "auto" if v == "auto" else v,
                     help="native puppets phase 4 (docs/native-puppets.md section 5): every puppet gets a _Pvp "
                          "copy (a body with Link's Tgt sensor, his SensorHit/Life/Reaction/Target params, a LockOn "
                          "and AutoAim attention sender), used while PvP is on (the module's glue is on by default). "
                          "'--puppet-pvp=auto' (the kit's pack, row 309): the same, or no _Pvp copies (a note) when "
-                         "the romfs lacks a piece; off by default")
+                         "the romfs lacks a piece; the kit's pack passes it")
     ap.add_argument("--no-effects", action="store_true",
                     help="build the puppets without Link's ELink user (the pack before row 310: no other "
                          "player's effects shown on their puppet)")
@@ -3587,6 +3590,9 @@ def _main_build(a, romfs, hud_reader=None):
               charsel_native=charsel_native_wanted(mod_dir))
     except BuildError as e:
         print(f"error: {e}", file=sys.stderr)
+        return 1
+    except zs.ZsError as e:  # a romfs file that does not decompress: the dump is damaged, not the tool
+        print(f"error: a game file does not decompress ({e}); dump the game again", file=sys.stderr)
         return 1
     if hud_reader is not None and not a.no_hud:
         _build_hud(hud_reader, os.path.join(mod_dir, hud.HUD_DIR), a.hud_lang)

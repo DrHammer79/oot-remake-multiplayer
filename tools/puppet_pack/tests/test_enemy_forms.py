@@ -408,6 +408,35 @@ class FormNamesTest(unittest.TestCase):
             build.write_form_names(romfs, mod, _Plain, [], logs.append)  # no form made: the old file goes
             self.assertFalse(os.path.exists(path))
 
+    def test_damaged_zstd_archive_is_a_value_error_and_skipped(self):
+        # rc17 audit nit: zstandard's ZstdError is no ValueError, so a damaged .zs used to escape write_form_names'
+        # except list and stop the pack build. zs.Dicts.decompress now raises zs.ZsError (a ValueError).
+        import zstandard
+        from puppet_pack import sarc, zs
+        dicts = zs.Dicts(sarc.write({}))
+        good = zstandard.ZstdCompressor(write_content_size=True).compress(b"x" * 4000)
+        self.assertEqual(dicts.decompress(good), b"x" * 4000)
+        bad = good[:6] + bytes(b ^ 0xFF for b in good[6:])
+        for raw in (bad, good[:5], zs.ZSTD_MAGIC + b"\x20"):
+            with self.assertRaises(zs.ZsError):
+                dicts.decompress(raw)
+        self.assertTrue(issubclass(zs.ZsError, ValueError))
+        with tempfile.TemporaryDirectory() as d:
+            romfs, mod = os.path.join(d, "romfs"), os.path.join(d, "mod")
+            os.makedirs(os.path.join(romfs, "Mals"))
+            os.makedirs(mod)
+            arc = sarc.write({enemy_forms.NAMES_MSBT: _make_msbt([("Enemy_Stalchild_Name", ["Bone Kid"])])})
+            with open(os.path.join(romfs, "Mals", "USen.Product.110.sarc.zs"), "wb") as f:
+                f.write(zstandard.ZstdCompressor(write_content_size=True).compress(arc))
+            with open(os.path.join(romfs, "Mals", "EUde.Product.110.sarc.zs"), "wb") as f:
+                f.write(bad)
+            logs = []
+            build.write_form_names(romfs, mod, dicts, [{"actor": "CoopForm_Stalchild", "from": "Enemy_Stalchild"}],
+                                   logs.append)
+            with open(os.path.join(mod, enemy_forms.NAMES_FILE), encoding="utf-8") as f:
+                self.assertEqual(f.read(), "CoopForm_Stalchild\tUSen\tBone Kid\n")
+            self.assertTrue(any("EUde not read (damaged zstd frame" in line for line in logs), logs)
+
 
 if __name__ == "__main__":
     unittest.main()
