@@ -2195,19 +2195,27 @@ TEST_CASE("dbno body (downed-fp-adult): a downed adult held lying gets the game'
     CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
     CHECK(c.Totals().crawl_camera_set == 2);
     CHECK(Lines(c, "the game cleared the Crawl camera bit") == 1);
-    // In an event: off (the event's own camera), on again after it.
+    // In an event: off (the event's own camera). After it, on again in the frame the pose is held again (the event
+    // ended the crawl: it is asked again first), never before it.
     c.Want(Want(true, true, true, kActor));
     RunFrame(c, g, 1164);
     CHECK(Flags(g) == kOther);
+    CHECK(c.HeldActor() == 0);
     c.Want(Want(true, false, true, kActor));
-    RunFrame(c, g, 1180);
+    std::uint64_t t = 1164;
+    for (int i = 0; i < 40 && c.HeldActor() != kActor; ++i) {
+        c.Skip(kBsa, Req(verb::kWait, 2), false);
+        RunFrame(c, g, t += 16);
+        CHECK(Flags(g) == (c.HeldActor() == kActor ? (kOther | addr::kCrawlCameraBit) : kOther));
+    }
+    REQUIRE(c.HeldActor() == kActor);
     CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
     // Revived: off in the first frame up, and stays off while he gets up.
     c.Want(Want(false, false, true, kActor));
-    RunFrame(c, g, 1196);
+    RunFrame(c, g, t += 16);
     CHECK(Flags(g) == kOther);
     CHECK(Lines(c, "the game's Crawl camera off again") >= 1);
-    RunFrame(c, g, 1212);
+    RunFrame(c, g, t += 16);
     CHECK(Flags(g) == kOther);
 }
 
