@@ -89,6 +89,8 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
 // The brain verb wrap (any game thread): true when the change is the form's own brain's (not our caller's) and is
 // refused, so the form stays in kDrivenBrainVerb (its brain would go to Wait or ReturnToHome, which have no
 // container: no ask, no node). The form leaves at any event (Leave::event), so the game's event verb is not needed.
-bool OnBrainVerb(std::uint64_t bsa, bool own) noexcept;
+// `now`: the BSA's brain verb before the change (kBsaBrainVerb): its first one (from 0) always runs
+// (CoopEnemyForms::RefuseOwnBrainVerb, the rc17f crash).
+bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept;
 
 }  // namespace CoopEnemyFormsGame
