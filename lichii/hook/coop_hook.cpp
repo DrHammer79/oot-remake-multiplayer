@@ -2961,7 +2961,7 @@ private:
             note_.clear();
             break;
         case EventKind::refused:
-            note_ = "refused: " +
+            note_ = (event.refuse_reason == coop::protocol::RefuseReason::host_ended ? std::string() : "refused: ") +
                     std::string(coop::net::refuse_text(event));
             LOG_WARNING(Core, "coop: server {}", note_);
             break;
@@ -3020,7 +3020,8 @@ private:
                       true);
             break;
         case EventKind::refused:
-            chat_.Add("server " + note_, true);
+            chat_.Add(event.refuse_reason == coop::protocol::RefuseReason::host_ended ? note_ : "server " + note_,
+                      true);
             break;
         case EventKind::chat:
             if (!CoopLobby::ChatHidden(event.player)) {  // the Lobby: muted by us
