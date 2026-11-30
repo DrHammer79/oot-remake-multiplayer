@@ -162,7 +162,7 @@ Quat Nlerp(const Quat& a, const Quat& b, float t);
 // puppet applies only a pose of its own model.
 std::uint32_t SkeletonId(std::uint32_t bone_count, std::string_view model_name);
 std::uint32_t BoneCountOf(std::uint32_t skeleton);
-// Row 316 (navi-316-gap): our own Navi (the actor Npc_Navi) goes as one more piece pose, every bone, with the id
+// Row 316 (navi-316-gap): our own Navi (the actor Npc_Navi) goes as one more pose (after Link's body, in what it leaves), with the id
 // NaviSkeletonId(her bone count), so each other game writes her pose on our fairy (WriteNavi): their copy of our
 // Navi plays our Navi's own animation (wait, talk, attention, lock-on, worry, ocarina), not their own Navi's. The id
 // hashes the actor name, not the model read: the fairy's model (Dm_Npc_Navi, a look copy) has another name and the
@@ -366,7 +366,8 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 // Network thread: send the newest local pose when it is time.
 void Send(coop::net::Client& client, std::uint64_t now_ms);
 // What Send sends now: Link's pose, then each held piece that changed (or
-// every kPieceRefreshMs while it holds still). Empty when it is not time.
+// every kPieceRefreshMs while it holds still), then our Navi's pose in the bytes
+// Link's moving bones left (navi-pose-budget). Empty when it is not time.
 std::vector<coop::protocol::PlayerPose> TakeOutgoing(std::uint64_t server_now_us,
                                                      std::uint64_t now_ms);
 // Network thread: keep a received PLAYER_POSE.
