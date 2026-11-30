@@ -453,6 +453,9 @@ public:
     static constexpr float kCrawlTurnRadPerS = 2.0943951f;
     static constexpr double kCrawlTurnMaxStepS = 1.0 / 15.0;
     static constexpr float kCrawlTurnDeadZone = 0.25f;  // the stick's length below which the axis stays
+    // A stick more than this from the axis (within 60 degrees of straight back) is the back crawl; less, even
+    // square to it, turns toward the stick (our design value: sideways is the turn input and is never a tie).
+    static constexpr float kCrawlBackRad = 2.0943951f;  // 120 degrees
     // The crawl's state that moves (f_71027d2fb0's state 4: Tunnel_Move_F/B; c_229.cpp f_71027d3640).
     static constexpr std::uint32_t kCrawlMoveState = 4;
     // A stick noted longer ago than this is not used (the pad stopped: a pause, a load).

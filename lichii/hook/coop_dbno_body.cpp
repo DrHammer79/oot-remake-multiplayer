@@ -641,11 +641,11 @@ std::optional<std::array<float, 3>> Crawl::TurnedAxis(const std::array<float, 3>
     };
     const double now = std::atan2(static_cast<double>(axis[0]), static_cast<double>(axis[2]));  // (as Pad::camera_yaw)
     double delta = wrap(static_cast<double>(stick_yaw) - now);
-    // The stick's line, the sign nearest the axis: back is the game's back crawl. A stick square to the axis is a
-    // tie: it turns toward the stick (a float 90 degrees is just past the double pi/2, which flipped a stick
-    // straight right into a left turn; build 46325195086).
-    constexpr double kSquareTie = 1e-4;
-    if (std::abs(delta) > kPi / 2.0 + kSquareTie) {
+    // Only a stick clearly back (more than kCrawlBackRad from the axis) is the game's back crawl, along the line's
+    // other end; sideways (a real stick is noise around 90 degrees) always turns toward the stick. (Build 46325195086:
+    // with the tie at exactly pi/2, a float 90 degrees, a hair past the double pi/2, turned a stick right into a left
+    // turn.)
+    if (std::abs(delta) > static_cast<double>(kCrawlBackRad)) {
         delta = wrap(delta - kPi);
     }
     const double step = static_cast<double>(kCrawlTurnRadPerS) * std::min(dt_s, kCrawlTurnMaxStepS);
