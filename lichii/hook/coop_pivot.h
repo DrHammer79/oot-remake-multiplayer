@@ -22,6 +22,7 @@
 #include <functional>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 namespace CoopPivot {
 
@@ -54,6 +55,21 @@ inline constexpr int kPushPerLap = 8;  // CapstanParam PushPerLap
 
 // `dir` as the floor's AI keeps it: 0..7.
 int DirOf(int dir);
+
+// Row 362, the receiver's side. The bars' two attention clients (Obj_ForestTemple_PivotedFloor_A_01_Grab_01/_02) send
+// ActionType Grab (murmur3 0x7527438e) with only an AreaFan and an AreaBox check (murmur3 0xaae56150, 0xaac1cced),
+// 15 m: nothing co-op touches. The player's A press (its do action, coop_dbno_body.h kWorkDoAction) is the ActionType
+// the receiver's pick takes: the first valid target of category 0 of its sorted list (patch 0051's note), so another
+// target sorted first (a Talk, a Lift or LockOn copy of another player) takes A from the bars with the floor's own
+// gate open. The enum, as its names follow in main ("None", "Talk", ..., "Crawl", "Grab", ...): Crawl 14 is the value
+// issue 337 proved in a game, so Grab is 15.
+inline constexpr std::int64_t kActionGrab = 15;
+// The enum's name of an ActionType ("?" past the names read from main).
+std::string_view ActionName(std::int64_t type);
+// Beside the bars: the do action (-1: not read) when a Grab target is in our Link's attention list `types` (each
+// entry's ActionType, -1 not valid); kNoGrabNear when none is (not at a bar, or the bars' attention is off).
+inline constexpr int kNoGrabNear = -2;
+int GrabPick(const std::vector<std::int64_t>& types, std::optional<std::uint32_t> action);
 
 // One key of an actor's blackboard (coop_brain_state.h addr: the game's layout): its name's slot (what the game's
 // setter takes as x1) and its value's address.
