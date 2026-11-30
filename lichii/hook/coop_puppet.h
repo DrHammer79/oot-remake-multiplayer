@@ -629,8 +629,16 @@ public:
     std::uint32_t LiveMask() const { return live_mask_.load(std::memory_order_relaxed); }
     // Any thread (native puppets phase 4, coop_pvp_native.h): player `number`'s copy actor while it is a live,
     // present `_Pvp` actor in this scene, as of the last calc frame; 0 otherwise (a plain copy, none, a load).
+    // rc17 (native-pvp-0130): the body SHOWN for that player: their real Player's PvP twin while it is shown, its
+    // _Pvp look donor while the twin is parked (a swing, a roll, the shield ...). Hits and replays go to this one.
     std::uint64_t LivePvpActor(std::uint8_t number) const {
         return number < live_pvp_actor_.size() ? live_pvp_actor_[number].load(std::memory_order_relaxed) : 0;
+    }
+    // rc17 (native-pvp-0130): player `number`'s other live _Pvp body, parked (the hidden twin or the hidden donor),
+    // 0 otherwise. Only the copies' shield (CopyShield) takes it, so the body shown at the next swap is already
+    // invincible: the swap is show/hide, a frame apart, and a shield call takes a frame or two.
+    std::uint64_t LivePvpParkedActor(std::uint8_t number) const {
+        return number < live_pvp_parked_.size() ? live_pvp_parked_[number].load(std::memory_order_relaxed) : 0;
     }
     // Any thread (row 177): player `number`'s puppet actor while it is live, shown and seen by enemies here (a
     // pack with perception, not its quiet copy), as of the last calc frame; 0 otherwise. A hit that player made
@@ -1112,6 +1120,7 @@ private:
     std::atomic<std::uint32_t> live_mask_{0};  // LiveMask(); written by the calc thread
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> native_dressed_{};  // SetNativeDressed
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_actor_{};  // LivePvpActor()
+    std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_parked_{};  // LivePvpParkedActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
     std::atomic<bool> perceived_{false};  // SetPerceived
     std::uint64_t frames_at_status_ = 0;
