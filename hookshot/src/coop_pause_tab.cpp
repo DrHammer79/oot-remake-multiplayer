@@ -1636,7 +1636,7 @@ std::vector<std::string> RowTexts(View view, const SessionView& v) {
         // (what can be done; the session's details, co-op's problem or hint and the release are on the list on the
         // right, DetailLines)
         if (!v.says.empty()) {   // (a Host or Join of the page's that did not start: why, on the list)
-            rows[0] = "Could not start";
+            rows[0] = v.says == kHostEndedSays ? kHostEndedHeader : "Could not start";
             break;
         }
         if (v.s.hosting) {
@@ -2301,7 +2301,7 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
     if (const std::string brand = "Squadala! "; release.rfind(brand, 0) == 0) release.erase(0, brand.size());
     std::string header, why = v.why;
     if (!v.says.empty()) {
-        header = "Could not start", why = v.says;
+        header = v.says == kHostEndedSays ? kHostEndedHeader : "Could not start", why = v.says;
     } else if (v.s.failed && !v.s.in_one) {
         header = "Co-op failed";
     } else if (!v.turned_away.empty()) {

@@ -44,6 +44,12 @@
 
 namespace CoopPauseTab {
 
+// What the Session view says when the host ended the session on purpose (RefuseReason::host_ended, defaults-0130):
+// its row and header read "Session ended", not "Could not start" (nothing failed to start; lane 2 shot 01:0x 11-30).
+inline constexpr const char* kHostEndedSays = "The host ended the session.";
+inline constexpr const char* kHostEndedHeader = "Session ended";
+
+
 // The game's screens, by their class's vtable (offsets in main, build e0f3ccfaf50065ae; docs/game-ui.md).
 inline constexpr std::uint64_t kPagesVtable = 0x4bebaa8;   // main+: UIPlusMenuScreen (PlusMenu_00, the four pages)
 inline constexpr std::uint64_t kStripVtable = 0x4be8aa0;   // main+: UIMenuOverlayScreen (MenuOverlay_00, the tabs)
@@ -905,7 +911,8 @@ struct SessionView {
     bool banned = false;                  // (by the host's ban: joining again cannot work)
     std::string host_password;            // the host's Session view: the join password, once A asked for it
     std::string says;                     // the Session view: why the page's last Host or Join did not start
-                                          // (CoopPause::PageSays), while that view shows after it; "" none
+                                          // (CoopPause::PageSays), while that view shows after it; "" none.
+                                          // kHostEndedSays: the host ended the session (no start failed)
     int typing = -1;                  // the field typed into (0 the room, 1 the password), -1 none
     // While any field is typed into (the Join view's, a game's view's, the host's new password): the list's rows as its
     // keys (TypingLines) and the key picked; empty and -1 otherwise.
