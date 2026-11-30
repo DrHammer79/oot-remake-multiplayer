@@ -63,12 +63,16 @@ class Read(unittest.TestCase):
         late = H + "coop: puppet: P1: late request 0x104cbc2cf8 (CoopNative_Child) landed 300 ms after its timeout: actor 0x1"
         self.assertEqual(C.read([NATIVE_TIMEOUT, late])["pending"], [])
 
-    def test_pvp_copies_all_session_expect_no_native_copy(self):
+    def test_pvp_copies_expect_the_native_copy_too(self):
+        """B #203 11:52 (with native-pvp-0130): PvP on no longer exempts: the plain _Pvp puppet alone is a FAIL (the
+        rc17d smoke), the CoopNative_<Age>_Pvp copy counts as made."""
         r = C.read([SETTINGS, WRAPS, PVP, PVP_MADE])
-        self.assertFalse(r["native_expected"])
-        self.assertIn("PvP copies all session", r["native_why"])
+        self.assertTrue(r["native_expected"])
+        self.assertEqual(len(C.problems("A", r)), 1)
+        made = NATIVE_MADE.replace("CoopNative_Child", "CoopNative_Child_Pvp")
+        r = C.read([SETTINGS, WRAPS, PVP, made])
         self.assertEqual(C.problems("A", r), [])
-        self.assertTrue(C.read([SETTINGS, WRAPS, PVP, PVP_OFF])["native_expected"])   # (rc17b A: 0x0 later)
+        self.assertEqual(r["native_made"], ["P2 CoopNative_Child_Pvp"])
 
     def test_native_off_or_fallback_expect_no_native_copy(self):
         self.assertFalse(C.read([PVP_MADE])["native_expected"])
@@ -109,7 +113,8 @@ class SmokeOnFakes(unittest.TestCase):
         p, s = self.run_fake("clean", "clean")
         r = self.row(s)
         self.assertEqual(r["result"], "PASS", p.stdout[-2000:])
-        self.assertIn("A creates: native expected (native player on, no fallback, no PvP copies), made P2 CoopNative_Child",
+        self.assertIn("A creates: native expected (native player on, no fallback (PvP on or off: its copy is CoopNative_<Age>_Pvp)), "
+                      "made P2 CoopNative_Child",
                       r["notes"])
 
     def test_a_dropped_native_create_fails(self):
@@ -132,11 +137,22 @@ class SmokeOnFakes(unittest.TestCase):
         self.assertEqual(r["result"], "FAIL", p.stdout[-2000:])
         self.assertIn("never made the other player's native copy", r["why"])
 
-    def test_pvp_copies_pass_without_a_native_copy(self):
+    def test_pvp_copies_without_a_native_copy_fail(self):
+        """The rc17d smoke's games (PvP on by default, only the plain _Pvp puppet made): FAIL since native-pvp-0130."""
         p, s = self.run_fake("pvp", "pvp")
         r = self.row(s)
+        self.assertEqual(r["result"], "FAIL", p.stdout[-2000:])
+        self.assertIn("never made the other player's native copy", r["why"])
+
+    def test_pvp_native_copies_pass(self):
+        p, s = self.run_fake("pvpnative", "pvpnative")
+        r = self.row(s)
         self.assertEqual(r["result"], "PASS", p.stdout[-2000:])
-        self.assertTrue(any("native not expected (PvP copies all session" in n for n in r["notes"]), r["notes"])
+        self.assertTrue(any("made P2 CoopNative_Child_Pvp" in n for n in r["notes"]), r["notes"])
+
+    def test_whole_smoke_pvp_native_passes_its_end_check(self):
+        p, s = self.run_fake("wholepvp", "pvpnative", k="test_smoke.py")
+        self.assertIn(self.row(s, "test_title_and_load_again")["result"], ("PASS", "NO-REF"), p.stdout[-3000:])
 
     def test_a_dropped_effect_create_fails(self):
         p, s = self.run_fake("spawndrop", "spawndrop")

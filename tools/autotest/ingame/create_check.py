@@ -24,9 +24,10 @@ Sources of every line (worker-rules "no guessed values"; all in game-out-X.txt a
 - NATIVE_ON: the settings line of lichii/hook/coop_puppet_config.cpp :84 ('coop: puppets on, actor by age, native player:
   ...', only when the native player is on and no fixed actor) and the input wraps line of
   lichii/hook/coop_native_player_game.cpp ('coop: native player: this game has the input wraps', rc17d A :705).
-- PVP_COPIES 'coop: pvp native: _Pvp copies for players <mask>': lichii/hook/coop_pvp_native_game.cpp :244. A non-zero
-  mask = those players are PvP copies, and Planner::NativeKept (coop_puppet.cpp :4193) gives no real Player to a PvP
-  copy: the plain _Pvp puppet is RIGHT then. So the native copy is expected only while some mask was 0 (or no PvP line).
+- PvP (B #203 11:52, with native-pvp-0130): a PvP copy is the native copy too (CoopNative_<Age>_Pvp), so PvP on
+  (the default since 024be2c80) no longer exempts a game: the native copy is expected with PvP on or off. Made =
+  any CoopNative_* actor (NATIVE_ACTOR), the _Pvp one included. (Before: Planner::NativeKept, coop_puppet.cpp :4193,
+  gave a PvP copy the plain _Pvp puppet and the rc17d smoke made no native copy at all.)
 - NATIVE_FALLBACK: test_smoke.NATIVE_FALLBACKS' lines (the module said it uses the plain puppet): test_native_player
   FAILs on them; here the native copy is then not expected (one FAIL, one reason).
 """
@@ -45,7 +46,6 @@ SPAWN_TIMEOUT = re.compile(SPAWN + r"create timed out")
 SPAWN_MADE = re.compile(SPAWN + r"copy \d+ is actor")
 NATIVE_SETTINGS = re.compile(r"coop: puppets on, actor by age, native player: ")
 NATIVE_WRAPS = re.compile(r"coop: native player: this game has the input wraps")
-PVP_COPIES = re.compile(r"coop: pvp native: _Pvp copies for players (?P<mask>0x[0-9a-fA-F]+)")
 NATIVE_FALLBACK = re.compile(r"coop: native player: (?:this game has no input wraps|P\d+'s real Player|"
                              r"the puppet pack has no CoopNative copies)")
 NATIVE_ACTOR = re.compile(r"^CoopNative_")
@@ -63,7 +63,6 @@ def read(lines):
     drops, native_made = [], []
     waiting = {}         # (kind, slot, actor) -> the timeout line not yet followed by a made line
     settings = wraps = fallback = False
-    masks = []
     for ln in lines:
         m = PUPPET_CREATE.search(ln)
         if m:
@@ -109,21 +108,13 @@ def read(lines):
             wraps = True
         elif NATIVE_FALLBACK.search(ln):
             fallback = True
-        else:
-            m = PVP_COPIES.search(ln)
-            if m:
-                masks.append(int(m.group("mask"), 16))
     if not (settings and wraps):
         expected, why = False, "the native player is not on in this game (no %s line)" % (
             "'native player: ... input wraps'" if settings else "'puppets on, actor by age, native player:'")
     elif fallback:
         expected, why = False, "the module fell back to the plain puppet (test_native_player's FAIL)"
-    elif masks and all(masks):
-        expected, why = False, "PvP copies all session (_Pvp copies for players %s): no real Player for a PvP copy" % (
-            "/".join("%#x" % k for k in sorted(set(masks))))
     else:
-        expected, why = True, "native player on, no fallback, %s" % (
-            "no PvP copies" if not masks else "PvP copies 0x0 for a while")
+        expected, why = True, "native player on, no fallback (PvP on or off: its copy is CoopNative_<Age>_Pvp)"
     return {"drops": drops, "pending": sorted(waiting.values()), "native_made": native_made,
             "native_expected": expected, "native_why": why}
 
