@@ -934,7 +934,7 @@ TEST_CASE("enemy forms kinds P5: Baby Dodongo dives on A and comes up with Appea
 }
 
 TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 19);
+    CHECK(kKinds.size() >= 19);
     const Kind& freezard = Row("CoopForm_Freezard");
     CHECK(freezard.walk == verb::kRun);  // no Walk asked: the stick runs
     CHECK(freezard.run == 0);
@@ -958,14 +958,13 @@ TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (
         CHECK(k.a_verb == 0);
         CHECK(k.r_verb == 0);
     }
-    for (std::size_t i = 15; i < kKinds.size(); ++i) {
+    for (std::size_t i = 15; i < 19; ++i) {
         CAPTURE(kKinds[i].actor);
         CHECK(kKinds[i].age == Age::any);
         CHECK(kKinds[i].places);
         CHECK(kKinds[i].camera_radius_m > 0);
     }
-    for (const char* out : {"CoopForm_Lizalfos", "CoopForm_MiddleBoss_GerudoThief", "CoopForm_MiddleBoss_IronKnuckle_Nabooru",
-                            "CoopForm_MiddleBoss_BigOcto", "CoopForm_Freezard_Fixed"}) {
+    for (const char* out : {"CoopForm_Lizalfos", "CoopForm_Freezard_Fixed"}) {
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
     }
@@ -1010,4 +1009,103 @@ TEST_CASE("enemy forms kinds P6: Freezard sinks on A and comes up with Appear") 
     CHECK(m->verb == verb::kAppear);
     d.Answer(true, k.a_ms);
     CHECK_FALSE(d.Sunk());
+}
+
+TEST_CASE("enemy forms kinds P7: each new kind maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
+    CHECK(kKinds.size() == 22);
+    const Kind& nab = Row("CoopForm_MiddleBoss_IronKnuckle_Nabooru");
+    const Kind& black = Row("CoopForm_IronKnuckle_Black");
+    CHECK(nab.walk == black.walk);  // the black one's moves
+    CHECK(nab.run == black.run);
+    CHECK(nab.attack == black.attack);
+    CHECK(nab.a_verb == 118);  // DodgeAttack
+    const Kind& octo = Row("CoopForm_MiddleBoss_BigOcto");
+    CHECK(octo.walk == verb::kWalk);
+    CHECK(octo.run == 0);  // no Run asked: the stick walks
+    CHECK(octo.attack == 117);  // SpinAttack
+    CHECK(octo.a_verb == 13);  // Jump
+    CHECK(octo.r_verb == 0);
+    const Kind& thief = Row("CoopForm_MiddleBoss_GerudoThief");
+    CHECK(thief.walk == verb::kWalk);
+    CHECK(thief.run == verb::kRun);
+    CHECK(thief.attack == verb::kBasicAttack);
+    CHECK(thief.a_press == APress::move);
+    CHECK(thief.a_verb == 114);  // JumpAttack
+    CHECK(thief.r_verb == 10);  // BackFlip
+    CHECK(thief.stop == 73);  // Search: none of its AI asks Wait
+    for (std::size_t i = 19; i < kKinds.size(); ++i) {
+        CAPTURE(kKinds[i].actor);
+        CHECK(kKinds[i].age == Age::any);
+        CHECK(kKinds[i].places);
+        CHECK(kKinds[i].camera_radius_m > 0);
+    }
+    for (const Kind& k : kKinds) {
+        CAPTURE(k.actor);
+        if (k.actor != "CoopForm_MiddleBoss_GerudoThief") {
+            CHECK(k.stop == verb::kWait);  // every other kind stops with Wait, as before
+        }
+    }
+    for (const char* out : {"CoopForm_Leever_Big", "CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_FlareDancer",
+                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe", "CoopForm_Keese", "CoopForm_Stinger"}) {
+        CAPTURE(out);
+        CHECK(KindOf(out) == nullptr);
+    }
+}
+
+TEST_CASE("enemy forms kinds P7: the Gerudo Thief stops with Search, asked once, and walks again from it") {
+    const Kind& k = Row("CoopForm_MiddleBoss_GerudoThief");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    CHECK_FALSE(d.Step(p, at, 0));  // made standing: nothing asked
+    p.stick_y = 1.0f;
+    auto m = d.Step(p, at, 10);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kRun);
+    d.Answer(true, 10);
+    p = Pad{};
+    m = d.Step(p, at, 20);
+    REQUIRE(m);
+    CHECK(m->verb == 73);  // Search, never Wait (its AI asks none)
+    CHECK_FALSE(m->place);
+    d.Answer(true, 20);
+    CHECK_FALSE(d.Step(p, at, 30));  // asked once
+    p.stick_y = 0.5f;
+    m = d.Step(p, at, 40);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWalk);
+    // A busy Search is asked again the next frame, as any move.
+    d.Answer(true, 40);
+    p = Pad{};
+    m = d.Step(p, at, 50);
+    REQUIRE(m);
+    d.Answer(false, 50);
+    m = d.Step(p, at, 51);
+    REQUIRE(m);
+    CHECK(m->verb == 73);
+    // Reset keeps the kind's stop.
+    d.Reset();
+    CHECK_FALSE(d.Step(p, at, 60));
+}
+
+TEST_CASE("enemy forms kinds P7: a Wait kind still stops with Wait (Big Octo walks, then Wait)") {
+    const Kind& k = Row("CoopForm_MiddleBoss_BigOcto");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.stick_y = 1.0f;  // a full push: walk (no Run asked)
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWalk);
+    d.Answer(true, 0);
+    p = Pad{};
+    m = d.Step(p, at, 10);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWait);
+    p.attack = true;
+    d.Answer(true, 10);
+    m = d.Step(p, at, 20);
+    REQUIRE(m);
+    CHECK(m->verb == 117);  // B spins
+    CHECK(m->place);
 }
