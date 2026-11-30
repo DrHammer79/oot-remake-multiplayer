@@ -24,7 +24,18 @@ player sends tens of bytes a frame, which is what 16 players need.
   records, so the camera, the HUD and the save code keep finding the local Link.
 - **No "active player" global.** The three globals the Player code writes (GOT 0x4c7e838,
   0x4c7eb20, 0x4c838a0) are type-information statics filled once behind a guard. Nothing to hook.
-- **Where the Player reads the pad.** Two functions, each with one caller:
+- **Where the Player REALLY reads the pad (rows 368/369, proven in game: the first reading below was wrong).**
+  One function, main+0x574ab0, the Player component's input step (one caller main+0x4b71c0, from the actor's
+  update; x19 = the component, its actor at `[x19+0x18]`). getController("Player") and the input-off check are
+  inlined there and controller 0 is hard-coded, so the wraps 16-19 below never run (a counter at every wrap: 0
+  calls while Link walked) and every Player, a copy too, read controller 0: a copy walked with our Link and fired
+  its slingshot from our buttons (owner rc15). Patch 0017 r2 adds four sites there (nx2/coop_player_wraps.py
+  PAD_SITES, ids 20-23, C after an instruction): 20 the final button words (w10 pressed, w9 held, w8 released),
+  21 the final sticks (s0/s1 the move stick, s12/s11 the other), 22/23 the input-off set (x9) before each read.
+  The module (CoopPlayerInput::Wraps::PadSite) keeps our Link's values for the others and gives a copy its
+  player's move stick only (no button, no camera stick); every other Player that is not ours gets 0, an extra local
+  co-op player its own controller k. The native player turns on only once our Link ran through the sites.
+- **The first reading (wrong for this game, kept for the record).** Two functions, each with one caller:
   - buttons: main+0x279ce80(out), called from the node update main+0x279cda0;
   - sticks: main+0x279e2c0(out), called from main+0x279e1e0 (`ExecutePlayerCalcStick`).
 

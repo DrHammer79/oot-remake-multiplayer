@@ -136,7 +136,9 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     }
     g.input.SetMainBase(main_base);
     g.input.SetLocal(CoopObjects::OurLinkActor().value_or(0));
-    g.input.Tick();
+    g.input.Tick(static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count()));
     {
         static bool said_pad = false;
         if (!said_pad && g.input.PadSeen()) {

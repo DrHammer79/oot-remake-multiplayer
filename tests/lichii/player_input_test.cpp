@@ -435,3 +435,157 @@ TEST_CASE("player input: a copy's controller asks get the game's still controlle
     w.SetRemote(2, 0);
     CHECK(ask(kRemoteNode) == kPad);
 }
+
+// Rows 368/369: the Player's REAL pad read (main+0x574ab0, patch 0017 r2's sites 20-23). The registers as the game
+// left them at each site: x19 the reading Player component (its actor at +0x18), w10/w9/w8 the pressed/held/released
+// words, s0/s1 the move stick and s12/s11 the camera stick, x9 the input-off set.
+namespace pad {
+constexpr std::uint64_t kLocalComp = 0x3000, kRemoteComp = 0x4000, kOtherComp = 0x5000, kOther = 0xc000;
+struct Regs {
+    std::array<std::uint64_t, 32> x{};
+    std::uint64_t v[32][2]{};
+};
+// One read of the pad by `comp`, with OUR pad's state (pressed/held/released, move and camera stick): what the game
+// read there, then the four sites in the function's order. Returns the registers after the sites.
+Regs Read(Wraps& w, Memory& m, std::uint64_t comp, std::uint32_t pressed, std::uint32_t held, std::uint32_t released,
+          std::array<float, 4> sticks, std::uint64_t off_set = 0) {
+    Regs r;
+    r.x[19] = comp;
+    const auto g = m.Guest();
+    r.x[9] = off_set;
+    w.PadSite(CoopPlayerInput::kPadOffButtons, r.x.data(), r.v, g);
+    if (r.x[9] != 0) return r;  // (the game's input-off path: no read)
+    r.x[10] = pressed, r.x[9] = held, r.x[8] = released;
+    w.PadSite(CoopPlayerInput::kPadButtons, r.x.data(), r.v, g);
+    const std::uint64_t b10 = r.x[10], b9 = r.x[9], b8 = r.x[8];
+    r.x[9] = off_set;
+    w.PadSite(CoopPlayerInput::kPadOffSticks, r.x.data(), r.v, g);
+    if (r.x[9] != 0) return r;
+    r.x[10] = b10, r.x[8] = b8;
+    r.x[9] = b9;
+    CoopPlayerInput::SetSReg(r.v, 0, sticks[0]);
+    CoopPlayerInput::SetSReg(r.v, 1, sticks[1]);
+    CoopPlayerInput::SetSReg(r.v, 12, sticks[2]);
+    CoopPlayerInput::SetSReg(r.v, 11, sticks[3]);
+    w.PadSite(CoopPlayerInput::kPadSticks, r.x.data(), r.v, g);
+    return r;
+}
+std::array<float, 4> Sticks(const Regs& r) {
+    return {CoopPlayerInput::SReg(r.v, 0), CoopPlayerInput::SReg(r.v, 1), CoopPlayerInput::SReg(r.v, 12),
+            CoopPlayerInput::SReg(r.v, 11)};
+}
+}  // namespace pad
+
+TEST_CASE("player input: at the real pad read a copy never gets our pad, only its player's move stick (rows 368/369)") {
+    using namespace pad;
+    Memory m;
+    Wraps w;
+    m.Set(kLocalComp + addr::kComponentActor, kLocal);
+    m.Set(kRemoteComp + addr::kComponentActor, kRemote);
+    m.Set(kOtherComp + addr::kComponentActor, kOther);
+    w.SetLocal(kLocal);
+    w.SetRemote(2, kRemote);
+    CHECK_FALSE(w.PadSeen());
+
+    // Our Link: the game's read is left as it is and goes out as one frame.
+    Regs r = Read(w, m, kLocalComp, 0x1, 0x11, 0x0, {0.5f, -0.25f, 0.75f, 0.1f});
+    CHECK(r.x[10] == 0x1);
+    CHECK(r.x[9] == 0x11);
+    CHECK((Sticks(r) == std::array<float, 4>{0.5f, -0.25f, 0.75f, 0.1f}));
+    CHECK(w.PadSeen());
+    auto local = w.TakeLocal();
+    REQUIRE(local.size() == 1);
+    CHECK(local[0].held == 0x11);
+    CHECK((local[0].sticks == std::array<float, 4>{0.5f, -0.25f, 0.75f, 0.1f}));
+
+    // P2's copy, with nothing of P2's yet: OUR pad held down (A, slingshot, stick, camera) gives it nothing at all.
+    r = Read(w, m, kRemoteComp, 0xffffffff, 0xffffffff, 0xffffffff, {1.0f, 1.0f, 1.0f, 1.0f});
+    CHECK(r.x[10] == 0);
+    CHECK(r.x[9] == 0);
+    CHECK(r.x[8] == 0);
+    CHECK((Sticks(r) == std::array<float, 4>{}));
+    CHECK(w.TakeLocal().empty());  // and none of it goes out as our Link's
+
+    // P2 walks (their stick, and a press: never a button here): the copy gets that move stick, our pad still ignored.
+    Frame walk;
+    walk.pressed = 0x1;
+    walk.held = 0x1;
+    walk.sticks = {0.0f, 1.0f, 0.5f, 0.5f};
+    w.Receive(2, {walk});
+    r = Read(w, m, kRemoteComp, 0x1, 0x1, 0, {-1.0f, 0.0f, 1.0f, 0.0f});
+    CHECK(r.x[10] == 0);
+    CHECK(r.x[9] == 0);
+    CHECK((Sticks(r) == std::array<float, 4>{0.0f, 1.0f, 0.0f, 0.0f}));
+    CHECK(w.Pads().remote_moves == 1);
+
+    // Our menu (the input-off set): our Link takes the game's path, a copy reads on (the set read as empty).
+    r = Read(w, m, kLocalComp, 0x1, 0x1, 0, {1.0f, 0.0f, 0.0f, 0.0f}, 0x7000);
+    CHECK(r.x[9] == 0x7000);
+    r = Read(w, m, kRemoteComp, 0x1, 0x1, 0, {1.0f, 0.0f, 0.0f, 0.0f}, 0x7000);
+    CHECK((Sticks(r) == std::array<float, 4>{0.0f, 1.0f, 0.0f, 0.0f}));  // (P2's level stick kept)
+
+    // A Player that is neither ours nor a known copy (a copy before the Director listed it): a still pad.
+    r = Read(w, m, kOtherComp, 0x1, 0x1, 0x1, {1.0f, 1.0f, 1.0f, 1.0f});
+    CHECK(r.x[10] == 0);
+    CHECK((Sticks(r) == std::array<float, 4>{}));
+
+    // Parked: nothing, and P2's frames meanwhile dropped.
+    w.SetParked(2, true);
+    w.Receive(2, {walk});
+    r = Read(w, m, kRemoteComp, 0x1, 0x1, 0, {1.0f, 1.0f, 0.0f, 0.0f});
+    CHECK((Sticks(r) == std::array<float, 4>{}));
+    CHECK(w.QueueOf(2).Waiting() == 0);
+    const auto c = w.Pads();
+    CHECK(c.calls[0] == 6);
+    CHECK(c.copies[0] == 5);
+}
+
+TEST_CASE("player input: our read stopping (a menu) sends one still frame, so their copy of us stops") {
+    using namespace pad;
+    Memory m;
+    Wraps w;
+    m.Set(kLocalComp + addr::kComponentActor, kLocal);
+    w.SetLocal(kLocal);
+    CHECK_FALSE(w.Tick(1000));  // (no site seen yet: nothing)
+    CHECK_FALSE(w.Tick(2000));
+    Read(w, m, kLocalComp, 0, 0, 0, {0.0f, 1.0f, 0.0f, 0.0f});
+    CHECK_FALSE(w.Tick(2010));
+    CHECK(w.TakeLocal().size() == 1);
+    CHECK_FALSE(w.Tick(2020));  // the module's frame looks more often than the game reads: nothing
+    CHECK_FALSE(w.Tick(2100));
+    CHECK(w.Tick(2170));        // no read for 150 ms: one still frame
+    auto f = w.TakeLocal();
+    REQUIRE(f.size() == 1);
+    CHECK((f[0].sticks == std::array<float, 4>{}));
+    CHECK_FALSE(w.Tick(3000));  // only one
+    CHECK(w.TakeLocal().empty());
+    Read(w, m, kLocalComp, 0, 0, 0, {0.0f, 1.0f, 0.0f, 0.0f});  // reading again
+    CHECK_FALSE(w.Tick(3010));
+    CHECK(w.TakeLocal().size() == 1);
+}
+
+TEST_CASE("player input: an extra local co-op player's Player reads its own controller at the real pad read") {
+    using namespace pad;
+    Memory m;
+    Wraps w;
+    constexpr std::uint64_t kPad2 = 0x8000;
+    m.Set(kLocalComp + addr::kComponentActor, kLocal);
+    m.Set(kOtherComp + addr::kComponentActor, kOther);
+    w.SetLocal(kLocal);
+    static std::uint64_t other = kOther;
+    w.SetLocalPads(+[](std::uint64_t a) { return a == other ? 1 : 0; });
+    m.Set<std::uint32_t>(kPad2 + addr::kPadPressed, 0x4);
+    m.Set<std::uint32_t>(kPad2 + addr::kPadReleased, 0x0);
+    m.Set<std::uint32_t>(kPad2 + addr::kPadHeld, 0x4);
+    m.Set(kPad2 + addr::kPadSticks, std::array<float, 4>{0.25f, 0.5f, 0.0f, -0.5f});
+    Regs r;
+    r.x[19] = kOtherComp;
+    r.x[10] = 0x1, r.x[9] = 0x1;  // player 1's pad
+    const auto controller = [&](int k) -> std::uint64_t { return k == 1 ? kPad2 : 0; };
+    w.PadSite(CoopPlayerInput::kPadButtons, r.x.data(), r.v, m.Guest(), controller);
+    CHECK(r.x[10] == 0x4);
+    CHECK(r.x[9] == 0x4);
+    w.PadSite(CoopPlayerInput::kPadSticks, r.x.data(), r.v, m.Guest(), controller);
+    CHECK((Sticks(r) == std::array<float, 4>{0.25f, 0.5f, 0.0f, -0.5f}));
+    CHECK(w.TakeLocal().empty());
+}
