@@ -801,6 +801,13 @@ int NoteLine(const std::vector<ListLine>& lines);
 // reads `paged` before this). Other lines kept are never picked (their act cleared).
 // (pause_menu.py's heading ornament, Pa_CoopDeco_00, sat between the heading and line 1: never shown since.)
 ListLine BottomHeading(const ListLine& head, bool field);
+// Row 370 (review-c123-31): a heading's page or count as the line was translated ("  < 2 of 5 >", zh "  < 2/5 >"): what
+// follows `word` (the heading's own word, translated) in `name` (the whole line, translated); "" when it does not start
+// with it. MenuLines puts it in name_tail, so the foot's row shows the count in the player's language.
+inline std::string WordTail(const std::string& name, const std::string& word) {
+    if (name.size() <= word.size() || name.compare(0, word.size(), word) != 0) return std::string();
+    return name.substr(word.size());
+}
 // Row 370: a state's words as a value ("Started with the game", 21 letters): the row's value box is 682 units to the
 // name's 908 for 30 letters (kListNameChars), about 22; the module's width fit (FitPut) cuts what still does not fit.
 inline constexpr std::size_t kStateValueChars = 22;
