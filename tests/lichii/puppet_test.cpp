@@ -3369,8 +3369,9 @@ TEST_CASE("native player: a copy is the real Player only for Link (any colour or
         CHECK(Planner::NativeKept(r));
         CHECK_FALSE(Planner::NativeShows(r, Show::show, "riding"));  // Epona: still the stand-in while riding
         CoopPuppet::WatchGamePlaces(true);
-        CoopPuppet::SetGameHolds(3);  // carried by our Link: the puppet (its _Pvp / Carry twins), as before
-        CHECK_FALSE(Planner::NativeKept(r));
+        CoopPuppet::SetGameHolds(3);  // carried by our Link: parked (its donor, the _Pvp / Carry puppet, shows) ...
+        CHECK_FALSE(Planner::NativeShows(r, Show::show, nullptr));
+        CHECK(Planner::NativeKept(r));  // ... and kept (row 312: no delete of the donor being carried)
         CoopPuppet::Remote c = r;
         c.character = 2;  // a Character Select character: the puppet's _Pvp copy, as before
         CoopPuppet::SetGameHolds(0);
@@ -4367,13 +4368,17 @@ TEST_CASE("native player: with PvP on, a PvP copy is the real Player's _Pvp twin
             CHECK(in.targets[0].actor == "CoopNative_Child");
             CHECK(CoopPvpNative::OnlyPvpDiffers(in.targets[0].actor, "CoopNative_Child_Pvp"));  // PvpHold applies
         }
-        SUBCASE("carried by our Link: the puppet's _Pvp copy, as before") {
+        SUBCASE("carried by our Link: the real Player kept, parked, its _Pvp puppet donor shows (row 312)") {
+            // (before row 312 the real Player was swapped for a puppet: the donor being carried was deleted)
             CoopPuppet::WatchGamePlaces(true);
             CoopPuppet::SetGameHolds(2);
             in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
             REQUIRE(in.targets.size() == 3);
-            CHECK_FALSE(CoopNativePlayer::IsPlayerActor(in.targets[0].actor));
+            CHECK(in.targets[0].actor == "CoopNative_Child_Pvp");
+            CHECK(in.targets[0].native_parked);
+            CHECK(CoopPvpNative::IsPvpActor(in.targets[0].donor));
             CHECK(CoopNativePlayer::IsPlayerActor(in.targets[1].actor));
+            CHECK_FALSE(in.targets[1].native_parked);
         }
     }
 }
@@ -4611,6 +4616,73 @@ TEST_CASE("native moves: the planner parks the real Player at once and shows it 
     remotes[0].anim = CoopPuppet::Anim{"Walk"};
     CHECK(plan(1400).native_parked);
     CHECK_FALSE(plan(1400 + CoopPuppet::Planner::kNativeBackMs).native_parked);
+}
+
+// Row 312 (lift-child-312, rc17f hand-shots-0121-6 p4/lift2-before-A): a young player standing next to our Link was
+// their real Player, which has no Lift prompt and is never lifted: A did nothing. With lifting on (a connected
+// session) and a pack that lifts, a young player within reach is shown by their donor (the young puppet with Lift);
+// out of reach, the real Player again after kNativeBackMs. An adult never; lifting off or a pack without it: never.
+TEST_CASE("native moves: a young player near our Link is shown by their liftable donor (row 312)") {
+    NativeReset reset;
+    using CoopPuppet::Planner;
+    CoopPuppet::Remote r;
+    r.number = 2;
+    r.young = true;
+    r.position = {1.0f, 0.0f, 0.5f};
+    const std::optional<CoopPuppet::Vec3> ours = CoopPuppet::Vec3{0.0f, 0.0f, 0.0f};
+    CHECK(Planner::LiftNear(false, true, r, ours));            // 1.1 m: near
+    CHECK_FALSE(Planner::LiftNear(false, false, r, ours));     // lifting off (not connected, no lifting pack)
+    CHECK_FALSE(Planner::LiftNear(false, true, r, std::nullopt));  // our Link not read
+    CoopPuppet::Remote adult = r;
+    adult.young = false;
+    CHECK_FALSE(Planner::LiftNear(false, true, adult, ours));  // adults are never lifted (owner rule 11-19)
+    r.position = {2.3f, 0.0f, 0.0f};
+    CHECK_FALSE(Planner::LiftNear(false, true, r, ours));      // 2.3 m coming in: not yet
+    CHECK(Planner::LiftNear(true, true, r, ours));             // 2.3 m going out: still near (no flicker)
+    r.position = {2.7f, 0.0f, 0.0f};
+    CHECK_FALSE(Planner::LiftNear(true, true, r, ours));       // past kLiftLeaveM: gone
+    r.position = {0.5f, 2.0f, 0.0f};
+    CHECK_FALSE(Planner::LiftNear(false, true, r, ours));      // another floor
+
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    s.no_lift_actors = {"CoopPuppet_Child_NoLift"};   // the pack lifts
+    Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].young = true;
+    remotes[0].scene = "Kokiri";
+    remotes[0].anim = CoopPuppet::Anim{"Wait"};
+    remotes[0].position = {10.0f, 0.0f, 10.0f};
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    const std::string native = CoopNativePlayer::RemoteActorFor(false);
+    const auto plan = [&](std::uint64_t now, float at) {
+        auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{at, 0, 10}, false, remotes, now);
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor == native);   // the real Player is kept (never deleted for this)
+        CHECK_FALSE(in.targets[0].donor.empty());
+        return in.targets[0];
+    };
+    CHECK_FALSE(plan(1000, 20.0f).native_parked);   // not connected (no WatchGamePlaces): the real Player
+    CHECK_FALSE(plan(1033, 10.9f).native_parked);
+    CoopPuppet::WatchGamePlaces(true);
+    CHECK_FALSE(plan(1066, 20.0f).native_parked);   // connected, far: the real Player
+    CHECK(plan(1100, 10.9f).native_parked);         // 0.9 m (the rc17f shot): their donor, with Lift
+    CHECK(plan(1133, 12.3f).native_parked);         // 2.3 m going out: still the donor
+    CHECK(plan(1166, 20.0f).native_parked);         // out of reach: back after kNativeBackMs ...
+    CHECK_FALSE(plan(1166 + Planner::kNativeBackMs, 20.0f).native_parked);
+    remotes[0].young = false;                       // an adult next to us: the real Player
+    CHECK_FALSE(plan(2000, 10.9f).native_parked);
+
+    CoopPuppet::Planner no_lift([] {
+        CoopPuppet::PlannerSettings n;
+        n.native_player = true;   // a pack without lifting (no no-lift twins): never handed over
+        return n;
+    }());
+    remotes[0].young = true;
+    auto in = no_lift.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10.9f, 0, 10}, false, remotes, 3000);
+    REQUIRE(in.targets.size() == 1);
+    CHECK_FALSE(in.targets[0].native_parked);
 }
 
 // rc4 tour (the Kakariko gate): a hold, our cutscene or a ride only parks the real Player (their donor stands in);

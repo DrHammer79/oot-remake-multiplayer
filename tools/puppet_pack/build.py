@@ -1471,8 +1471,11 @@ def add_pvp(doc, player_components, members, actor, files, clients):
 # "Player": only a player may lift). The LiftableRef alone (add_liftable) gives no such client, so the game never
 # offered Lift at a copy: no do action, no HUD label. With --puppet-liftable the young plain copy gets an attention
 # sender of its own whose one client is cut from Ruto's (its in-pack `$parent` chain merged). The game then writes its
-# do action, shows its own "Lift" on A, and Link's own lifter lifts. A `_Pvp` copy keeps its own sender (LockOn and
-# AutoAim) unchanged: no lift prompt there. Not run in a game yet: probe P1 (reports/carry-revive-317.md).
+# do action, shows its own "Lift" on A, and Link's own lifter lifts. Row 312 (lift-child-312): a young `_Pvp` copy's
+# own sender (LockOn and AutoAim, add_pvp) gets the same Lift client as a third client. Before, the `_Pvp` copy kept
+# its sender unchanged, and since rc17 (PvP on by default) every young copy shown is a `_Pvp` one: the game never
+# offered Lift at any player (rc17f hand-shots-0121-6, p4/lift2-before-A). Ruto's own sender holds six clients, so a
+# sender with several clients is the game's own shape. Not run in a game yet: probe P1 (reports/carry-revive-317.md).
 LIFT_CLIENT_SRC = f"{ATTENTION_CLIENT_DIR}NpcZoraRutoChild_Grab{ATTENTION_CLIENT_SUFFIX}"
 LIFT_ACTION_TYPE = 1217591945  # murmur3("Lift"): the client's ActionType
 
@@ -1492,23 +1495,31 @@ def lift_prompt_paths(actor):
             f"{ATTENTION_CLIENT_DIR}{actor}_Lift{ATTENTION_CLIENT_SUFFIX}")
 
 
-def lift_prompt_files(actor, client):
-    """{member path: (bytes, the member it is cut from)} of the young copy's lift prompt."""
+def lift_prompt_files(actor, client, sender_doc=None):
+    """{member path: (bytes, the member it is cut from)} of the young copy's lift prompt. `sender_doc`: the copy's
+    own sender already made (the `_Pvp` copy's, add_pvp): the Lift client goes after its clients."""
     sender, path = lift_prompt_paths(actor)
-    return {path: (byml.dumps(client), LIFT_CLIENT_SRC),
-            sender: (byml.dumps({"ClientList": [_work_ref(path)]}),
-                     f"{ATTENTION_SENDER_DIR}NpcZoraRutoChild{ATTENTION_SENDER_SUFFIX}")}
+    if sender_doc is None:
+        doc, src = {"ClientList": []}, f"{ATTENTION_SENDER_DIR}NpcZoraRutoChild{ATTENTION_SENDER_SUFFIX}"
+    else:
+        doc, src = dict(sender_doc), f"{ATTENTION_SENDER_DIR}EnemyCommon{ATTENTION_SENDER_SUFFIX}"
+    doc["ClientList"] = [*doc.get("ClientList", []), _work_ref(path)]
+    return {path: (byml.dumps(client), LIFT_CLIENT_SRC), sender: (byml.dumps(doc), src)}
 
 
 def add_lift_prompt(doc, actor, files, client):
-    """Gives the young copy's ActorParam `doc` its own attention sender with the Lift client (lift_prompt_files).
-    Nothing for a copy that already has a sender (the `_Pvp` copy). Returns the files made, or None."""
-    if "AttentionSenderRef" in doc["Components"]:
+    """Gives the young copy's ActorParam `doc` an attention sender with the Lift client (lift_prompt_files): its own
+    new one, or (row 312) the Lift client added to the copy's own sender (the `_Pvp` copy's: the same path,
+    lift_prompt_paths == attention_paths). A sender that is not the copy's own (one of the game's) is left as it is:
+    None. Returns the files made, or None."""
+    sender = lift_prompt_paths(actor)[0]
+    ref = doc["Components"].get("AttentionSenderRef")
+    if ref is not None and (ref_to_member(ref) != sender or sender not in files):
         return None
-    own = lift_prompt_files(actor, client)
+    own = lift_prompt_files(actor, client, byml.loads(files[sender]) if ref is not None else None)
     for path, (data, _) in own.items():
         files[path] = data
-    doc["Components"]["AttentionSenderRef"] = "?" + lift_prompt_paths(actor)[0]
+    doc["Components"]["AttentionSenderRef"] = "?" + sender
     return own
 
 
@@ -3001,7 +3012,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         pack_args = dict(basic_xlink=basic_xlink, perception=None if quiet else seen_by,
                          as_ref=wears[1][v] if wears else None, body=has_body,
                          liftable=puppet_lift, carry=carry_twin and puppet_lift is not None,
-                         lift_prompt=lift_grab if not pvp_copy and puppet_lift is not None else None,
+                         lift_prompt=lift_grab if puppet_lift is not None else None,   # (row 312: the _Pvp copy too)
                          pvp=clients if pvp_copy else None, cloth=cloth, cloth_path=cloth_path, effects=effects)
         has_cloth = cloth
         try:
@@ -3144,6 +3155,12 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 size = chain_entry(table, client_chains.get(src) or chain_paths(members, src), data, members)
                 table.add_new(path, size)
                 pvp_files[path] = size
+            prompt = (lift_file or {}).get("prompt")
+            if prompt and prompt["sender"] in pvp_files:
+                # Row 312: the one sender holds the PvP clients and the Lift client: the larger of the two sizes.
+                size = max(pvp_files[prompt["sender"]], prompt["sizes"][0])
+                table.add_new(prompt["sender"], size)
+                pvp_files[prompt["sender"]] = prompt["sizes"][0] = size
             made[-1]["pvp"] = pvp_files  # (off: the manifest as before)
         if char is None:
             log(f"{actor}: {len(names)} files, {len(pack)} bytes, {len(keys)} equipment keys -> {dst_rel}")
