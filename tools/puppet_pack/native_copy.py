@@ -45,6 +45,15 @@ the `$parent` chain merged, so the same class, AI, AS, model, equipment and comp
   (Planner::ActorFor: a quiet scene gives the quiet puppet).
 
 Read from the pack, never guessed: build() calls this with the members of the romfs's own `Player_<Age>.pack.zs`.
+
+**G4, a Character Select character's real Player** (`CoopNative_<Age>_C<nnn>`, only in a pack made with that mod): the
+same copy, made from the same game pack with three of the character's own pieces, the ones its puppet
+`CoopPuppet_<Age>_C<nnn>` has (build.py): its ModelInfo names the character's model project `Player_<Age>_C<nnn>`
+(the mod's model; its hook only redirects the exact project `Player_<Age>`, so the viewer's own pick never replaces
+it), its AnimationParams are the mod's retargeted ones with the character's own clip sets (build.character_own_sets),
+and its ControllerSet's ClothList names the character's cloth (build.character_cloth) when the mod has one. Its
+ActorInfo row has at least the mod's heaps (characters.json actor_heaps: up to 685 bones); a heap still too small makes
+the game refuse or time out the actor, and the module then shows that character as its puppet (Director::NativeFails).
 """
 
 from . import byml
@@ -77,8 +86,9 @@ class NativeCopyError(Exception):
     pass
 
 
-def native_name(age):
-    return f"{NATIVE_PREFIX}{age}"
+def native_name(age, file=None):
+    """`CoopNative_<age>`, or a Character Select character's `CoopNative_<age>_C<file:03d>` (G4)."""
+    return f"{NATIVE_PREFIX}{age}" if file is None else f"{NATIVE_PREFIX}{age}_C{file:03d}"
 
 
 def _ref(ref):
@@ -283,13 +293,24 @@ def _put(files, src, actor, doc):
     return "?" + dst
 
 
-def build_native_copy(members, age, collect, flatten):
+def native_cloth(cs, cloth_path):
+    """G4: the merged ControllerSet `cs` with every ClothList path on `cloth_path` (a character's own cloth)."""
+    entries = [e for e in cs.get("ClothList") or () if isinstance(e, dict) and "Path" in e]
+    if not entries:
+        raise NativeCopyError("the player's ControllerSet has no ClothList path for the character's cloth")
+    cs["ClothList"] = [{**e, "Path": cloth_path} if isinstance(e, dict) and "Path" in e else e
+                       for e in cs["ClothList"]]
+    return cs
+
+
+def build_native_copy(members, age, collect, flatten, file=None, cloth_path=None):
     """(files {member: bytes}, the ActorParam document, report {what: names}) for `CoopNative_<age>` from the
     members of the game's `Player_<age>` pack. `collect` / `flatten` are build.collect_members /
-    build.flatten_actor_param (passed in: build imports this module)."""
+    build.flatten_actor_param (passed in: build imports this module). G4: `file`, a character's copy
+    `CoopNative_<age>_C<file>` (`members` then carry the character's AnimationParams); `cloth_path`, its own cloth."""
     if age not in AGES:
         raise NativeCopyError(f"no such age {age!r}")
-    actor = native_name(age)
+    actor = native_name(age, file)
     comps = dict(flatten(members, f"Player_{age}"))
     for key in ("PhysicsRef", "LifeRef", "PerceptionEmitterRef", "AffiliationRef", "DeathRef"):
         if not _ref(comps.get(key)) or _ref(comps[key]) not in members:
@@ -304,6 +325,9 @@ def build_native_copy(members, age, collect, flatten):
     if not cs_src or cs_src not in members:
         raise NativeCopyError(f"the player's physics param {phys_src} has no ControllerSet in the pack")
     cs, report = native_controller_set(members, cs_src, actor, files)
+    if cloth_path:
+        cs = native_cloth(cs, cloth_path)
+        report["cloth"] = [cloth_path]
     cs["MatterRigidBodyNamePathAry"], report["matter"] = native_matter(
         members, cs.get("MatterRigidBodyNamePathAry"), actor, files)
     cs_dst = _own_path(cs_src, actor)
@@ -325,13 +349,20 @@ def build_native_copy(members, age, collect, flatten):
     return files, doc, report
 
 
-def native_info_row(player_row, age, drop=("ActorName",), project=None):
+def native_info_row(player_row, age, drop=("ActorName",), project=None, file=None, heaps=None):
     """The copy's ActorInfo row: the player's (same heap and class), with its own row id; `project`: the model project
-    it names instead of the player's (build.link_project, R1)."""
+    it names instead of the player's (build.link_project, R1; a character's, G4). G4: `file`, a character's copy;
+    `heaps` ({field: bytes}, characters.json actor_heaps): each at least that big, as the character's puppet row."""
+    from .build import _num
+    from . import byml as _byml
     row = {k: v for k, v in player_row.items() if k not in drop}
-    row["__RowId"] = native_name(age)
+    row["__RowId"] = native_name(age, file)
     if project:
         row["ModelProjectName"] = project
+    for key, size in (heaps or {}).items():
+        old = row.get(key)
+        size = max(int(size), int(_num(old or 0)))
+        row[key] = type(old)(size) if isinstance(old, _byml._Num) else size
     return row
 
 
@@ -346,11 +377,15 @@ def _entry(table, members, src_paths, data, margin):
     return max(room, len(data) + margin)
 
 
-def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print, projects=None):
+def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print, projects=None,
+                      characters=None):
     """Writes `Pack/Actor/CoopNative_<Age>.pack.zs` for each age the romfs has, with its ActorInfo / GameActorInfo
     rows and size-table entries (as the stand-ins: build.py). `projects` ({age: project}, build.write_link_projects):
     R1, a pack made with the Character Select mod: the copy's ModelInfo names that project, the game's Link model under
     a name the mod's hook never gives the viewer's own pick (it redirects the project Player_<Age>).
+    G4: `characters` ({age: [{"file", "project", "params", "cloth_path", "heaps"}]}, build.build): each character's
+    copy `CoopNative_<Age>_C<file>`, made after that age's Link copy; `params` ({member: bytes}) are its AnimationParams
+    (their size-table entries are the puppets', set before). Without its age's Link copy no character copy is made.
     Returns the manifest's "native_copies" list
     [{"actor", "from", "pack", "pack_bytes", "changed"}]; an age whose player pack lacks a piece is left out
     with a log line (the module then keeps that age's copies on the puppet)."""
@@ -372,35 +407,57 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             log(f"{name}: no {player} in this romfs, left out")
             continue
         members = b.sarc.read(dicts.decompress(b.read(src)))
-        try:
-            files, doc, changed = build_native_copy(members, age, b.collect_members, b.flatten_actor_param)
-        except NativeCopyError as e:
-            log(f"{name}: {e}; left out (that age's copies stay the puppet)")
+        made = _add_copy(out_romfs, dicts, table, ai_rows, new_ai, new_gai, log, members, age,
+                         (projects or {}).get(age))
+        if made is None:
             continue
-        project, info_path = (projects or {}).get(age), None
-        if project:
-            info_path, info = b.tunic_model_info(name, age, project)
-            files[info_path] = info
-            doc["Components"]["ModelInfoRef"] = "?" + info_path
-            table.add_new(info_path, len(info) + b.PACK_SIZE_MARGIN)
-        ap = byml.dumps(doc)
-        ap_path = b.actor_param_path(name)
-        files[ap_path] = ap
-        pack = b.sarc.write(files)
-        dst_rel = f"Pack/Actor/{name}.pack.zs"
-        b.write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, b.PACK_DICT))
-        new_ai.append(native_info_row(ai_rows[player], age, project=project))
-        new_gai.append({"__RowId": name})
-        table.add_new(b.strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + b.PACK_SIZE_MARGIN)
-        chain = [p for p, _ in b.actor_param_chain(members, player)]
-        table.add_new(ap_path, _entry(table, members, chain, ap, b.PACK_SIZE_MARGIN))
-        for path, data in files.items():  # our own params: the room of the game files each was made from
-            if path in (ap_path, info_path) or not path.split("/")[-1].startswith(name + "_"):
-                continue
-            game = path.replace(name + "_", "", 1)
-            table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
-        out.append({"actor": name, "from": player, "pack": dst_rel, "pack_bytes": len(pack), "changed": changed})
-        log(f"{name}: {len(files)} files, {len(pack)} bytes -> {dst_rel} (sensors, contact collections and "
-            f"non-ground bodies on NoHit, the puppet's ground body, life off the save, no damage or death, "
-            f"perceived as the puppet)")
+        out.append(made)
+        for c in (characters or {}).get(age, ()):
+            made = _add_copy(out_romfs, dicts, table, ai_rows, new_ai, new_gai, log,
+                             {**members, **(c.get("params") or {})}, age, c["project"], file=c["file"],
+                             cloth_path=c.get("cloth_path"), heaps=c.get("heaps"))
+            if made is not None:
+                out.append(made)
     return out
+
+
+def _add_copy(out_romfs, dicts, table, ai_rows, new_ai, new_gai, log, members, age, project, file=None,
+              cloth_path=None, heaps=None):
+    """One copy's pack, rows and size-table entries (add_native_copies); its manifest entry, or None (left out)."""
+    import os
+    from . import build as b
+    player = f"Player_{age}"
+    name = native_name(age, file)
+    try:
+        files, doc, changed = build_native_copy(members, age, b.collect_members, b.flatten_actor_param, file=file,
+                                                cloth_path=cloth_path)
+    except NativeCopyError as e:
+        log(f"{name}: {e}; left out (" + ("that age's copies stay the puppet)" if file is None
+                                          else "that character stays its puppet)"))
+        return None
+    info_path = None
+    if project:
+        info_path, info = b.tunic_model_info(name, age, project)
+        files[info_path] = info
+        doc["Components"]["ModelInfoRef"] = "?" + info_path
+        table.add_new(info_path, len(info) + b.PACK_SIZE_MARGIN)
+    ap = byml.dumps(doc)
+    ap_path = b.actor_param_path(name)
+    files[ap_path] = ap
+    pack = b.sarc.write(files)
+    dst_rel = f"Pack/Actor/{name}.pack.zs"
+    b.write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, b.PACK_DICT))
+    new_ai.append(native_info_row(ai_rows[player], age, project=project, file=file, heaps=heaps))
+    new_gai.append({"__RowId": name})
+    table.add_new(b.strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + b.PACK_SIZE_MARGIN)
+    chain = [p for p, _ in b.actor_param_chain(members, player)]
+    table.add_new(ap_path, _entry(table, members, chain, ap, b.PACK_SIZE_MARGIN))
+    for path, data in files.items():  # our own params: the room of the game files each was made from
+        if path in (ap_path, info_path) or not path.split("/")[-1].startswith(name + "_"):
+            continue
+        game = path.replace(name + "_", "", 1)
+        table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
+    log(f"{name}: {len(files)} files, {len(pack)} bytes -> {dst_rel} (sensors, contact collections and "
+        f"non-ground bodies on NoHit, the puppet's ground body, life off the save, no damage or death, "
+        f"perceived as the puppet" + (f"; the character's model {project}" if file is not None else "") + ")")
+    return {"actor": name, "from": player, "pack": dst_rel, "pack_bytes": len(pack), "changed": changed}

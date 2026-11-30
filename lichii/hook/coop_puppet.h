@@ -1068,6 +1068,8 @@ private:
     std::size_t late_index_ = 0;                   // the Slot::late entry a Pending::late_take/late_drop is for
     static constexpr int kNativeTimeouts = 2;
     void TunicFails(const std::string& actor, const std::string& why);
+    // A remote real Player failed: a character's (CoopNative_<Age>_C<nnn>) only drops that copy, Link's ends them all.
+    void NativeFails(const Slot& slot, const std::string& why);
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
     std::set<std::string> lift_failed_;            // guarded by tunic_mutex_
     std::map<std::string, int> lift_drops_;        // by actor name: state-4 drops before it was ever taken
@@ -1215,6 +1217,9 @@ struct PlannerSettings {
     // The pack's map of the mod's stored character numbers to its model files
     // (PackCharacterNumbers): a number it does not list shows the colour puppet.
     std::map<std::uint16_t, std::uint16_t> character_files;
+    // G4: the characters' real Players the pack made (CoopNativePlayer::PackNativeCharacters, sorted): with the
+    // real Player on, a player who picked one is shown as NativeCharacterFor(their age, its file).
+    std::vector<std::string> native_characters;
     // The sound list each puppet's ActorInfo row names (PackSoundLists): said when the puppet is made.
     std::map<std::string, std::string, std::less<>> sound_lists;
     // That mod's colour routine for a puppet (PackCharacterColours): main's offset (0: none) and the

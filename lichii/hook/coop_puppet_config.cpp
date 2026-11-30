@@ -409,6 +409,15 @@ void Configure(bool perceived_safe) {
         settings.character_actors = PackCharacters();
         settings.character_files = PackCharacterFiles();
         for (const auto& text : PackManifests()) {
+            for (auto& name : CoopNativePlayer::PackNativeCharacters(text)) {
+                settings.native_characters.push_back(std::move(name));
+            }
+        }
+        std::sort(settings.native_characters.begin(), settings.native_characters.end());
+        settings.native_characters.erase(
+            std::unique(settings.native_characters.begin(), settings.native_characters.end()),
+            settings.native_characters.end());
+        for (const auto& text : PackManifests()) {
             if (const auto colours = CoopPuppet::PackCharacterColours(text)) {
                 settings.character_apply = colours->first;
                 settings.character_apply_head = colours->second;
@@ -427,6 +436,11 @@ void Configure(bool perceived_safe) {
             lines.push_back("coop: the puppet pack has " + std::to_string(settings.character_actors.size()) +
                             " puppets for the Character Select mod's characters: a player who picked one is shown "
                             "as that character");
+        }
+        if (!settings.native_characters.empty()) {
+            lines.push_back("coop: the puppet pack has " + std::to_string(settings.native_characters.size()) +
+                            " real Players for those characters (G4): with the real Player on, a player who picked "
+                            "one is a real Player with that character's model");
         }
     }
     // Row 11 G2: a remote copy is only ever the pack's CoopNative_<Age> (off this game's world), never the plain
