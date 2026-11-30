@@ -136,6 +136,19 @@ try {
         [System.IO.File]::WriteAllText($opt, "$off`r`n")
         Check (-not (Read-KitServerAccess $opt).Pvp) "'$off': PvP is off"
     }
+    # party_wait (defaults-show-0130: Host.bat passed none, so its sessions had Wait for the party off): on unless off.
+    [System.IO.File]::WriteAllText($opt, "# party_wait = off`r`n")
+    Check ((Read-KitServerAccess $opt).PartyWait) 'no party_wait line: Wait for the party is on'
+    foreach ($on in 'party_wait = on', 'party_wait = yes') {
+        [System.IO.File]::WriteAllText($opt, "$on`r`n")
+        Check ((Read-KitServerAccess $opt).PartyWait) "'$on': Wait for the party is on"
+    }
+    foreach ($off in 'party_wait = off', 'party_wait = no', 'party_wait = 0') {
+        [System.IO.File]::WriteAllText($opt, "$off`r`n")
+        Check (-not (Read-KitServerAccess $opt).PartyWait) "'$off': Wait for the party is off"
+    }
+    $ss = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\kit\scripts\start-server.ps1'))
+    Check ($ss.Contains('@(''--pvp'', $(if ($kitAccess.Pvp) { ''on'' } else { ''off'' }))') -and $ss.Contains('@(''--party-wait'', $(if ($kitAccess.PartyWait) { ''on'' } else { ''off'' }))')) 'Host.bat names --pvp and --party-wait on or off for coop_server'
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`n")
     $a = Read-KitServerAccess $opt
     # server_password (join-password): $null when no line sets it or it is empty (Host.bat makes one).

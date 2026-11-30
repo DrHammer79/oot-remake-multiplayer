@@ -152,6 +152,17 @@ std::optional<CommandLine> parse_command_line(const std::vector<std::string>& ar
         return std::nullopt;
       }
       ++i;
+    } else if (arg == "--party-wait") {
+      const std::string value = has_value ? args[i + 1] : std::string();
+      if (value == "on" || value == "1" || value == "yes") {
+        line.party_wait = true;
+      } else if (value == "off" || value == "0" || value == "no") {
+        line.party_wait = false;
+      } else {
+        error = "--party-wait needs on or off";
+        return std::nullopt;
+      }
+      ++i;
     } else if (arg == "--difficulty") {
       const auto choice = parse_difficulty(has_value ? args[i + 1] : std::string());
       if (!choice) {
@@ -345,7 +356,7 @@ const char* usage() {
   return "usage: coop_server [--port N] [--bind ADDRESS] [--allow LIST]\n"
          "                   [--game-build ID] [--max-players N] [--max-half-open N]\n"
          "                   [--pose-upload-kbps N] [--run-for-ms N]\n"
-         "                   [--password TEXT | --password-env NAME] [--pvp on|off]\n"
+         "                   [--password TEXT | --password-env NAME] [--pvp on|off] [--party-wait on|off]\n"
          "                   [--difficulty WHICH] [--dbno on|off] [--approve-joins] [--same-network-open]\n"
          "  --port N         UDP port to listen on (default 27510, 0 for any)\n"
          "  --bind ADDRESS   listen only on this IPv4 address of this PC, for\n"
@@ -405,8 +416,11 @@ const char* usage() {
          "                   and Cloudflare's free ones)\n"
          "  --join ADDRESS:PORT [--game-port N]  Join.bat's helper for an invite\n"
          "                   code: the game connects to 127.0.0.1:N (27512)\n"
-         "  --pvp on|off     players can hurt each other (default: off); the\n"
+         "  --pvp on|off     players can hurt each other (default: on); the\n"
          "                   host can change it in the game with /pvp\n"
+         "  --party-wait on|off  wait for the party before a boss door, a locked\n"
+         "                   room or a big chest (default: on); the host can\n"
+         "                   change it in the game with /wait\n"
          "  --difficulty WHICH  auto, easy, normal, hard or custom:LIFE,DAMAGE,\n"
          "                   ENEMIES (percent, steps of 25; default: auto, more\n"
          "                   as more players join); the host can change it in\n"
