@@ -795,6 +795,11 @@ struct State {
     std::uint64_t navi = 0, navi_search_ms = 0;
     bool navi_searched = false;
     unsigned navi_written = 0;
+    // navi-pose-budget: her pose (NaviSkeletonId), apart from the held pieces: she goes after Link's
+    // body, in what his moving bones leave (TakeOutgoing), never out of his share. Her picker is
+    // pieces_sent[her id].
+    std::optional<Pose> navi_outbox;
+    unsigned navi_sent_n = 0;
     // Which of Link's moving bones go in the next pose (what plan.bytes leaves them).
     BonePicker picker;
     // Every bone whole (StillPicker), from the same read as outbox.
@@ -1126,13 +1131,14 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
             }
             const bool navi_out = s.navi != 0 && CoopFairy::ActorPresent(guest, s.navi);
             OurNaviCell().store(navi_out ? s.navi : 0, std::memory_order_relaxed);
-            // Her pose, as one more piece (NaviSkeletonId), while she is out.
+            // Her pose (NaviSkeletonId), while she is out: not a held piece (navi-pose-budget, TakeOutgoing).
+            s.navi_outbox.reset();
             if (NaviPoseOn()) {
                 if (navi_out) {
                     if (const auto skel = FindSkeleton(guest, s.navi)) {
                         if (auto pose = ReadPiece(guest, *skel)) {
                             pose->skeleton = NaviSkeletonId(skel->count);
-                            s.pieces_outbox.push_back(std::move(*pose));
+                            s.navi_outbox = std::move(*pose);
                         }
                     }
                 }
@@ -1179,11 +1185,11 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                    " written/s, " + std::to_string(s.refused) + " refused/s; held pieces " +
                    std::to_string(s.pieces_outbox.size()) + " ours, " +
                    std::to_string(s.pieces_sent_n) + " sent/s, " + std::to_string(s.pieces_written) +
-                   " written/s; last write kept " +
+                   " written/s; Navi " + std::to_string(s.navi_sent_n) + " sent/s; last write kept " +
                    std::to_string(s.kept) + ", overwritten " + std::to_string(s.overwritten) +
                    facing);
         s.sent = s.received = s.written = s.refused = s.kept = s.overwritten = 0;
-        s.pieces_sent_n = s.pieces_written = 0;
+        s.pieces_sent_n = s.pieces_written = s.navi_sent_n = 0;
     }
 }
 
@@ -1267,7 +1273,8 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
     // puppet-budget: everything this send carries fits plan.bytes on the wire (headers included):
     // first up to kStillBones whole bones (issue 152: a bone held still at its own value), then
     // the held pieces (issue 158) in at most half of what is left, then Link's moving bones in the
-    // rest. A bone that goes whole is not sent again as a moving one.
+    // rest, then our Navi (row 316) in what those leave. A bone that goes whole is not sent again as
+    // a moving one.
     std::size_t left = s.plan.bytes - kPoseHeaderBytes;
     std::vector<proto::PoseBone> whole;
     if (s.still_outbox && s.still_outbox->skeleton == body.skeleton) {
@@ -1300,7 +1307,30 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
         left -= WireBytes(m);
         pieces.push_back(std::move(m));
     }
-    body.bones = MergeBones(s.picker.Pick(body.skeleton, Encode(*s.outbox), now_ms, left, going), whole);
+    const std::vector<proto::PoseBone> moving = s.picker.Pick(body.skeleton, Encode(*s.outbox), now_ms, left, going);
+    for (const proto::PoseBone& b : moving) left -= WireBytes(b);
+    body.bones = MergeBones(moving, whole);
+    // navi-pose-budget (next-audit F1): our Navi last, in what Link's moving bones left. Her wings and
+    // hover change every frame, so as a held piece she took her whole share of every send (~420 B of
+    // the 864 B floor) and Link's moving bones per send fell by half at 3+ players. Now his body never
+    // gives up a byte for her; her picker sends her most-changed bones that fit, the rest a send later.
+    // When she gets nothing for kFreshMs (Link moving hard on a small share), each other game's fairy
+    // plays its local Navi's beat (WriteNavi's fallback) until hers comes again.
+    if (s.navi_outbox) {
+        auto& p = s.pieces_sent[s.navi_outbox->skeleton];
+        p.out_ms = now_ms;
+        if (left > kPoseHeaderBytes) {
+            proto::PlayerPose m;
+            m.time = {server_now_us, 0};
+            m.skeleton = s.navi_outbox->skeleton;
+            m.bones = p.picker.Pick(m.skeleton, Encode(*s.navi_outbox), now_ms, left - kPoseHeaderBytes);
+            if (!m.bones.empty()) {
+                left -= WireBytes(m);
+                pieces.push_back(std::move(m));
+                ++s.navi_sent_n;
+            }
+        }
+    }
     s.last_bones = body.bones.size();
     s.last_bytes = WireBytes(body);
     out.push_back(std::move(body));
@@ -1308,8 +1338,9 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
     for (proto::PlayerPose& m : pieces) {
         m.time.sequence = ++s.sequence;
         s.last_bytes += WireBytes(m);
+        const bool navi = s.navi_outbox && m.skeleton == s.navi_outbox->skeleton;
         out.push_back(std::move(m));
-        ++s.pieces_sent_n;
+        if (!navi) ++s.pieces_sent_n;
     }
     std::erase_if(s.pieces_sent, [&](const auto& kv) {
         return now_ms - kv.second.out_ms > 10 * kPieceRefreshMs;  // put away long ago
