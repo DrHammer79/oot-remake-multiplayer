@@ -471,6 +471,17 @@ inline constexpr std::uint8_t PlayerOf(std::uint8_t slot_number) {
                ? static_cast<std::uint8_t>(slot_number - kDonorBase)
                : slot_number;
 }
+// Row 376: whose poses a slot's actor takes in the full-body pose copy (Director::PoseFrame, and the check in
+// Director::Next that lets the copy drive it). A look donor drawn as player n's puppet (kDonorBase + n, shown while
+// n's real Player is parked: walking, a swing, an item...) takes player n's, as their plain puppet does; a donor
+// not drawn (parked out of sight) none (0); any other slot its own number. The pose tracks are kept per player
+// number (coop_pose.cpp), so a donor looked up by its own slot number found none and played the bare AS command:
+// the Player's walk command ("Move") is a blend on its own speed variables, which a puppet with no input leaves
+// at 0, so it slid along with no walk cycle.
+inline constexpr std::uint8_t PoseNumberOf(std::uint8_t slot_number, bool drawn) {
+    const std::uint8_t player = PlayerOf(slot_number);
+    return player != slot_number && !drawn ? std::uint8_t{0} : player;
+}
 
 struct Input {
     std::uint64_t main_base = 0;  // 0: no game, nothing is done
@@ -1352,7 +1363,9 @@ public:
     // Row 11 animations: whether the real Player shows what player `r` does by itself. It is given only their move
     // stick (docs/native-player.md "What a copy is given": no button), so only standing and moving: their AS
     // command is one the game's Player plays from the stick ("Wait", "Walk", "Run": the slot-0 names seen in a game,
-    // coop/host/scene.hpp). Any other command (a sword swing, a roll, an item, the Ocarina, Z-targeting, the shield,
+    // coop/host/scene.hpp). Row 376: the Player's own AS (romfs AS/Player_Child and Player_Adult.root.asb) has no
+    // "Walk" or "Run" at all: its walk, run and dash are "Move" (and MoveStart, MoveEd, Turn, Brake...), so a
+    // walking player is shown by their look donor, which takes their pose copy (PoseNumberOf). Any other command (a sword swing, a roll, an item, the Ocarina, Z-targeting, the shield,
     // a crawl, an emote, an idle animation, carrying, swimming, climbing...) is shown by their puppet: the player is
     // handed to it at once and back once they have been moving for kNativeBackMs (Plan; no flicker, Director's
     // swap keeps the copy drawn). No animation known yet: moves.
