@@ -705,6 +705,12 @@ void Follow(const HosCoopStatus& st) {
                 g_menu.SetNote({"Your name is in use in that game: joined with" + g_name_suffix + " after it."});
             }
             g_name_retry = false;
+        } else if (f.turned_away && g_doing == "joined" && !seen.connected && !g_coop_on && seen.host_ended) {
+            // (defaults-0130: the host's own stop is no refusal: said plainly, and auto-rejoin makes no tries)
+            LOG_INFO(Core, "coop: multiplayer tab: the host ended the session: co-op stopped, no rejoin tries");
+            Leave();
+            g_menu.SetNote({CoopTitleMenu::kHostEndedLine});
+            if (!g_native || !CoopTitle::Up()) SayOnPage(CoopTitleMenu::kHostEndedLine);
         } else if (f.turned_away && g_doing == "joined" && !seen.connected && !g_coop_on) {
             const std::string why = CoopTitleMenu::RefusedLine(seen.refused);
             LOG_INFO(Core, "coop: multiplayer tab: the join was turned away ({}): co-op stopped, the Join rows again",

@@ -155,6 +155,17 @@ void EnetServer::service(std::uint32_t timeout_ms) {
   enet_host_flush(host_);
 }
 
+std::size_t EnetServer::end_session() {
+  std::vector<ENetPeer*> all;
+  all.reserve(peers_.size());
+  for (const auto& [id, peer] : peers_) {
+    if (!session_.is_hosting_game(id)) all.push_back(peer);   // (the host's own game left by itself)
+  }
+  for (ENetPeer* peer : all) drop_now(peer, net::kDisconnectHostEnded, "the host ended the session");
+  if (host_ != nullptr) enet_host_flush(host_);
+  return all.size();
+}
+
 void EnetServer::send_small(ENetPeer* peer, const std::string& why) {
   ++small_path_drops_;
   drop_now(peer, net::kDisconnectSmallDatagrams, why);

@@ -17,6 +17,7 @@
 
 #include <enet/enet.h>
 
+#include "coop/net/enet_path.hpp"
 #include "coop/net/enet_waiting.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/join_password.hpp"
@@ -54,6 +55,7 @@ struct Client {
   ENetPeer* peer = nullptr;
   bool connected = false;
   bool disconnected = false;
+  enet_uint32 disconnect_data = 0;  // the server's disconnect code (coop/net/enet_path.hpp)
   std::vector<Received> inbox;
   std::string password = kTestPassword;
   std::optional<KeyPair> keys;
@@ -103,7 +105,7 @@ struct Client {
     ENetEvent ev;
     while (enet_host_service(host, &ev, 0) > 0) {
       if (ev.type == ENET_EVENT_TYPE_CONNECT) connected = true;
-      if (ev.type == ENET_EVENT_TYPE_DISCONNECT) disconnected = true;
+      if (ev.type == ENET_EVENT_TYPE_DISCONNECT) disconnected = true, disconnect_data = ev.data;
       if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
         Message m;
         std::span<const std::uint8_t> b(ev.packet->data, ev.packet->dataLength);
@@ -920,6 +922,37 @@ TEST_CASE("host service: no join password, no session") {
   CHECK(why.find("a join password is needed") != std::string::npos);
   CHECK(service.port() == 0);
   CHECK(service.add_answer("ABCDE") == coop::server::nat::CodeError::kNotACode);
+}
+
+// defaults-0130: the host's own stop tells its guests (kDisconnectHostEnded), so they stop and make no rejoin tries;
+// the hosting game's own connection (the first in) is not told: it left by itself.
+TEST_CASE("host service: stop tells every guest the host ended the session, not the host's own game") {
+  EnetLife enet;
+  std::vector<std::string> log;
+  HostService service(service_config(&log));
+  std::string why;
+  REQUIRE(service.start(why));
+  Client host_game, guest;
+  host_game.connect(service.port());
+  REQUIRE(pump_service(service, {&host_game}, [&] { return host_game.connected; }));
+  host_game.send(hello_from("Link"), kChannelSession);
+  REQUIRE(pump_service(service, {&host_game}, [&] { return host_game.find<Welcome>() != nullptr; }));
+  guest.connect(service.port());
+  REQUIRE(pump_service(service, {&host_game, &guest}, [&] { return guest.connected; }));
+  guest.send(hello_from("Zelda"), kChannelSession);
+  REQUIRE(pump_service(service, {&host_game, &guest}, [&] { return guest.find<Welcome>() != nullptr; }));
+  REQUIRE(service.status().players == 2);
+
+  service.stop();
+  CHECK(said(log, "told 1 connection(s) the host ended the session"));
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!guest.disconnected && std::chrono::steady_clock::now() < deadline) {
+    host_game.pump();
+    guest.pump();
+  }
+  CHECK(guest.disconnected);
+  CHECK(guest.disconnect_data == coop::net::kDisconnectHostEnded);
+  CHECK_FALSE(host_game.disconnected);   // (its own Leave ends it: no "host ended" for the host)
 }
 
 TEST_CASE("host service: a wrong password is refused") {

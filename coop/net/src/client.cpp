@@ -161,6 +161,8 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
     case proto::RefuseReason::wrong_coop_version:
       return "another co-op version: this game and the host's are different releases; "
              "run Update.bat in the older kit so both have the newest";
+    case proto::RefuseReason::host_ended:
+      return "the host ended the session";
     case proto::RefuseReason::not_encrypted:
       return "the server did not ask for the join password, so the game did not join it "
              "unencrypted (every session has a password and is encrypted): the host's server "
@@ -378,7 +380,10 @@ void Client::service(std::uint32_t wait_ms) {
           peer_ = nullptr;  // ENet has already reset it
           const bool to_small = event.data == kDisconnectSmallDatagrams;
           if (to_small) use_small_datagrams();
-          if (state_ == State::connecting || state_ == State::handshaking ||
+          if (event.data == kDisconnectHostEnded &&
+              (state_ == State::handshaking || state_ == State::connected)) {
+            refuse_for_good(proto::RefuseReason::host_ended);   // (the host's own stop: no tries, defaults-0130)
+          } else if (state_ == State::connecting || state_ == State::handshaking ||
               state_ == State::connected) {
             end_attempt(to_small                          ? DropReason::small_path
                         : event.data == kDisconnectBacklog ? DropReason::backlog
@@ -807,15 +812,23 @@ bool Client::send_chat(std::string_view text) {
   return send(proto::Chat{proto::kPlayerSelf, std::string(text)});
 }
 
-void Client::refuse_unencrypted() {
+void Client::refuse_unencrypted() { refuse_for_good(proto::RefuseReason::not_encrypted); }
+
+void Client::refuse_for_good(proto::RefuseReason reason) {
   if (peer_ != nullptr) {
     enet_peer_disconnect_now(peer_, 0);
     peer_ = nullptr;
   }
+  if (reason == proto::RefuseReason::host_ended) {   // (as a kick: the room is gone)
+    players_.clear();
+    clear_shared();
+    early_.clear();
+  }
   state_ = State::refused;
   Event event;
   event.kind = EventKind::refused;
-  event.refuse_reason = proto::RefuseReason::not_encrypted;
+  event.refuse_reason = reason;
+  event.reconnecting = ever_welcomed_;
   push(std::move(event));
 }
 

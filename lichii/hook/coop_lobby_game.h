@@ -76,6 +76,7 @@ struct Seen {
     bool connected = false;              // the session took this game in (WELCOME came)
     std::string refused;                 // why the session turned this game away, in full ("" it did not)
     bool banned = false;                 // that reason is the host's ban (joining again cannot work)
+    bool host_ended = false;             // that reason is the host's own stop (RefuseReason::host_ended): no tries
     // How many times the session turned this game away for a reason joining again by itself cannot undo
     // (StopsRejoin: the host's Kick or ban or no, a wrong password, another version) since co-op started. It only
     // grows (Forget keeps it), so a caller that looks less often than events come still sees each one: `refused` is
@@ -98,7 +99,8 @@ Seen Now();
 inline bool StopsRejoin(coop::protocol::RefuseReason r) {
     using R = coop::protocol::RefuseReason;
     return r == R::kicked || r == R::banned || r == R::not_let_in || r == R::bad_password ||
-           r == R::wrong_protocol_version || r == R::wrong_game_build || r == R::wrong_coop_version;
+           r == R::wrong_protocol_version || r == R::wrong_game_build || r == R::wrong_coop_version ||
+           r == R::host_ended;   // (the host's own stop: nothing to join again, defaults-0130)
 }
 // Who asks to join this host now (the JOIN_KNOCKs not answered yet), oldest first, by nickname. Any thread.
 std::vector<std::string> Asking();

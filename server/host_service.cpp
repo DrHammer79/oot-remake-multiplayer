@@ -488,6 +488,11 @@ void HostService::service(std::uint32_t wait_ms) {
 void HostService::stop() {
   if (!server_ || stopped_) return;
   stopped_ = true;
+  // The host's own stop (its Leave; a dedicated server's Ctrl+C): its games are told, so they stop and say "the host
+  // ended the session" instead of trying again (defaults-0130). Before the relay link goes: its games hear it too.
+  if (const std::size_t told = server_->end_session(); told != 0) {
+    say("told " + count(told) + " connection(s) the host ended the session");
+  }
   if (link_) link_->stop();
   if (mapping_) mapping_->close();
   if (pcp_) pcp_->close();

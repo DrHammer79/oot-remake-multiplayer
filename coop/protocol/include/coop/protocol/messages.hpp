@@ -339,6 +339,10 @@ enum class RefuseReason : std::uint8_t {
   // although the game has a join password (docs/protocol.md "Encrypted
   // traffic"), so nobody on the path can stand in for a no-password server.
   not_encrypted = 200,
+  // Never sent either: the server closed this connection with net::kDisconnectHostEnded (enet_path.hpp), the host
+  // ending the session on purpose (its Leave, the dedicated server's stop). The game stops, says so, and does not
+  // join again by itself (defaults-0130); a host that crashes or loses its line sends nothing: a drop, tried again.
+  host_ended = 201,
 };
 
 struct Refused {
