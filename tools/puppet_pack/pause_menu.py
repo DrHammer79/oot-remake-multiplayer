@@ -350,6 +350,10 @@ TITLE_STACK = 150.0 + 64.0 + 160.0   # (N_Title_00, P_Element_00, Pa_Caption_00:
 SCREEN_LEFT = -1920.0          # (the layout's left edge: 3840 wide, x right from the centre)
 TITLE_TOP = 870.0              # (kept clear under the strip's tabs)
 COLUMN_WIDTH = 1080.0          # (P_SystemBg_00, the buttons' column panel: test_coop_menu reads the real one)
+# Row 374: the top of our column panel = the bottom edge of the tab strip's header band (MenuOverlay_00's
+# P_MenuHeader_00: y 40 under N_Header_00 at y 1000, 658 high: 1040 - 329 = 711; the same in the game's strip and in
+# Character Select's; test_coop_menu reads the real ones). The page is centred on the screen (shown_page: place 0, 0).
+COLUMN_TOP = 711.0
 INFO_BOX = 1600.0              # (PaItemMenu_00's P_InfoDeco_00, the box the game draws its 1380 heading line in)
 TITLE_SCALE = COLUMN_WIDTH / INFO_BOX   # (0.675: the underline 931.5 of the panel's 1080, as 1380 of 1600)
 TITLE_Y = (TITLE_TOP + ROW_TOP + ROW_SIZE[1] / 2.0) / 2.0   # (centred in the band: 676.5)
@@ -472,6 +476,15 @@ def add_column(d, pages):
     bx, by = _global_xy(pages, COLUMN_SOURCE)
     px, py = _global_xy(pages, SYSTEM_PAGE)
     view.pos = (bx - px, by - py)
+    # Row 374 (rc17): with a Character Select mod our - page is a part of the tab strip's own MenuOverlay_00, made LAST
+    # (add_minus_page: a pane put in ahead of the strip's own crashed the game at the title, rc17b), so it draws over
+    # the strip. The System page's panel is 2200 high (the whole screen and the strip's header band): ours ends at the
+    # header band's bottom edge, so the tab row above it stays the strip's.
+    w, h = view.size
+    bottom = view.pos[1] - h / 2.0
+    top = min(view.pos[1] + h / 2.0, COLUMN_TOP)
+    view.size = (w, top - bottom)
+    view.pos = (view.pos[0], (top + bottom) / 2.0)
     view.visible = False
     dst.insert(TAB_ROOT, [new], at=1)
     return snail_layout.build(dst.lay)
