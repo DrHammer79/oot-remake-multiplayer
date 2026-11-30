@@ -130,7 +130,7 @@ def main(argv=None):
     try:
         presets = own_presets(HEADER.read_text(encoding="utf-8"))
         pin = read_pin(PIN.read_text(encoding="utf-8"))
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:  # Windows: ootrr.exe may still be locked at exit
             ootrr = pathlib.Path(a.ootrr) if a.ootrr else fetch_ootrr(pin, tmp)
             decoded = {n: decode(ootrr, s) for n, s in presets.items()}
         bad = check(decoded)
