@@ -320,6 +320,12 @@ constexpr bool CopyRefused(std::string_view worn, std::string_view made) {
 // that is drawn or put away.
 inline constexpr std::array<int, kGearCount> kGearSlots{0, 4, -1, -1, -1, 3, -1, 1, 2, 5, 6, -1, -1};
 
+// Row 316: player n's live fairy in our game (0: none), where their Navi's LINK_EFFECT keys play. Set by the
+// fairies' glue (coop_fairy.cpp, CoopFairy::FairyActor) when it starts; none set (a test, fairies off): her keys wait
+// and go stale. Any thread sets it; the calc thread calls it.
+using FairyOf = std::uint64_t (*)(std::uint8_t number);
+void SetFairyOf(FairyOf of);
+
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {

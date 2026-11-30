@@ -5,7 +5,6 @@
 #include "coop_char_colours.h"
 #include "coop_colors.h"
 #include "coop_emote.h"
-#include "coop_fairy.h"  // row 316: FairyActor (their Navi's effects)
 #include "coop_local_game.h"
 #include "coop_native_guard.h"  // row 11 G1: remote copies off the contact queries
 #include "coop_move_probe.h"    // row 11 animations: the character controller chain (NativeGravity)
@@ -36,6 +35,17 @@
 #include "coop/presence/presence.hpp"
 
 namespace CoopPuppet {
+
+namespace {
+std::atomic<FairyOf>& TheFairyOf() {
+    static std::atomic<FairyOf> of{nullptr};
+    return of;
+}
+}  // namespace
+
+void SetFairyOf(FairyOf of) {
+    TheFairyOf().store(of, std::memory_order_relaxed);
+}
 
 namespace {
 // Native puppets phase 3 (coop_lift_player.h, WatchGamePlaces): off unless the lift switch is on.
@@ -1410,7 +1420,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // fairy live the keys wait in the queue (Heard drops stale ones); a new fairy forgets the old one's
             // handles (Next: another actor), as a puppet made again does.
             if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
-                const std::uint64_t fairy = CoopFairy::FairyActor(slot.number);
+                const FairyOf of = TheFairyOf().load(std::memory_order_relaxed);
+                const std::uint64_t fairy = of != nullptr ? of(slot.number) : 0;
                 const std::uint64_t user = fairy != 0 ? CoopPuppetSound::EffectUser(guest, fairy) : 0;
                 if (fairy != 0 && user != 0) {
                     if (auto c = CoopLinkSound::Next(
