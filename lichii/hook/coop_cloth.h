@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Row 375: a co-op copy's cloth (cap, hair, tunic) swings like the local Link's.
+//
+// Read from the game's code (dump/main.plain, build e0f3ccfa, capstone):
+// - An actor's cloth list is O = [[[C + 0xd8]]] with the holder C = [[[[actor + 0x270] + 0x50] + 0x20] + 0x1c8] and
+//   its s32 count C + 0xd0 >= 1 (the head-gear refresh main+0x4b8240 reads it so).
+// - The game makes every cloth list PAUSED: its set-up main+0x14cb20 ends with O u64 +0x48 |= 0x10400000000 (bits 34
+//   and 40, main+0x14d9a4..0x14d9b4). While they are set, the cloth step (main+0x148320) never moves an entry: the
+//   entries keep their first flags (0x47) and weight 0, the cap and hair stay as the animation has them.
+// - Each actor's own set-up code then lets it run: the Player's physics set-up (main+0x2e6fce0, the function that
+//   names Skl_Root, ForArea, Chemical_Body) clears both bits at main+0x2e7063c
+//   (`[O + 0x48] &= ~0x10400000000`), the cap code (Ph_Cap_1..7, main+0xa78d30) the same, an NPC's set-up
+//   (main+0x289afc0) clears or sets them from its NpcSpecialParam byte +0x184, and the routine main+0x9742f0
+//   (list, run) clears them for run = 1. A puppet is neither a Player nor an NPC (ActorLogicSimpleActor), so no
+//   game code ever clears them: its cloth stays paused for its whole life (probe runs cloth313b-d77b261f and
+//   cloth375-28c7ec86: the copy's list +0x48 = 0x0000010400001001, our Link's 0x1001).
+// - Resume does what main+0x2e7063c does for the Player: it clears those two bits of the copy's list and nothing
+//   else. The game's update keeps its own bit 0 (cloth on) and the entries' bits, as for our Link.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+
+namespace CoopCloth {
+
+inline constexpr std::uint64_t kComponents = 0x270;  // actor -> component table
+inline constexpr std::uint64_t kPhysics = 0x50;      // table -> the physics component (slot 10)
+inline constexpr std::uint64_t kSet = 0x20;          // physics -> the controller set
+inline constexpr std::uint64_t kHolder = 0x1c8;      // set -> the cloth holder C
+inline constexpr std::uint64_t kHolderCount = 0xd0;  // C: s32 lists
+inline constexpr std::uint64_t kHolderList = 0xd8;   // C -> -> -> O
+inline constexpr std::uint64_t kListFlags = 0x48;    // O: u64
+inline constexpr std::uint64_t kPaused = 0x10400000000ull;  // bits 34 and 40: set by main+0x14cb20, cleared to run
+
+using ReadFn = std::function<bool(std::uint64_t address, void* out, std::size_t size)>;
+using WriteFn = std::function<bool(std::uint64_t address, const void* in, std::size_t size)>;
+
+enum class Result {
+    none,     // no cloth on this actor (no holder or list): nothing to do
+    resumed,  // it was paused: the two bits were cleared now
+    running,  // already running (its own code or an earlier call cleared them)
+    failed,   // a read or the write failed
+};
+
+// The actor's cloth list O, or 0 when it has none.
+inline std::uint64_t List(const ReadFn& read, std::uint64_t actor) {
+    auto get = [&read](std::uint64_t address, std::uint64_t& out) {
+        out = 0;
+        return address != 0 && read(address, &out, sizeof(out)) && out != 0;
+    };
+    std::uint64_t parts = 0;
+    std::uint64_t physics = 0;
+    std::uint64_t set = 0;
+    std::uint64_t holder = 0;
+    if (actor == 0 || !get(actor + kComponents, parts) || !get(parts + kPhysics, physics) ||
+        !get(physics + kSet, set) || !get(set + kHolder, holder)) {
+        return 0;
+    }
+    std::int32_t count = 0;
+    if (!read(holder + kHolderCount, &count, sizeof(count)) || count < 1) {
+        return 0;
+    }
+    std::uint64_t p = 0;
+    std::uint64_t list = 0;
+    if (!get(holder + kHolderList, p) || !get(p, p) || !get(p, list)) {
+        return 0;
+    }
+    return list;
+}
+
+// Let a copy's paused cloth run, as the Player's own set-up does (main+0x2e7063c).
+inline Result Resume(const ReadFn& read, const WriteFn& write, std::uint64_t actor) {
+    const std::uint64_t list = List(read, actor);
+    if (list == 0) {
+        return Result::none;
+    }
+    std::uint64_t flags = 0;
+    if (!read(list + kListFlags, &flags, sizeof(flags))) {
+        return Result::failed;
+    }
+    if ((flags & kPaused) == 0) {
+        return Result::running;
+    }
+    flags &= ~kPaused;
+    return write(list + kListFlags, &flags, sizeof(flags)) ? Result::resumed : Result::failed;
+}
+
+}  // namespace CoopCloth
