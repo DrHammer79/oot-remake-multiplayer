@@ -2860,6 +2860,40 @@ void Director::ClothProbe(Guest& guest, std::uint64_t actor, const std::string& 
             line += buf;
         }
     }
+    // Row 375: the gates of the game's per-actor cloth update (main+0x146100 -> main+0x1465d0 and its twin
+    // main+0x166a08, both before the step main+0x148320; dump/main.plain). The update skips the actor when
+    // actor u8 +0x6a4 bit 6 is set or (u16 +0x464 & 0x1008) != 0; it turns the whole cloth list off (O u64 +0x48
+    // bit 0 = 0, so every entry goes to flags bit 2 with weight +0x20 = 0) when holder u8 +0x1d0 bit 0 or
+    // u16 +0x1f6 bit 9 is set, and marks a pass that steps with holder u16 +0x1f4 bit 9. O +0xa0..+0xa8 is the
+    // root velocity the step (main+0x39d9ef0) writes each frame.
+    std::uint16_t a464 = 0;
+    std::uint32_t a6a4 = 0;
+    ReadValue(guest, actor + 0x464, a464);
+    ReadValue(guest, actor + 0x6a4, a6a4);
+    std::uint8_t h1d0 = 0;
+    std::uint16_t h1f0 = 0;
+    std::uint16_t h1f2 = 0;
+    std::uint16_t h1f4 = 0;
+    std::uint16_t h1f6 = 0;
+    if (holder != 0) {
+        ReadValue(guest, holder + 0x1d0, h1d0);
+        ReadValue(guest, holder + 0x1f0, h1f0);
+        ReadValue(guest, holder + 0x1f2, h1f2);
+        ReadValue(guest, holder + 0x1f4, h1f4);
+        ReadValue(guest, holder + 0x1f6, h1f6);
+    }
+    std::uint64_t o48 = 0;
+    std::array<float, 3> vel{};
+    if (list != 0) {
+        ReadValue(guest, list + 0x48, o48);
+        guest.Read(list + 0xa0, vel.data(), sizeof(vel));
+    }
+    char gate[200];
+    std::snprintf(gate, sizeof(gate),
+                  " | gates a464 %04x a6a4 %08x h1d0 %02x h1f0 %04x h1f2 %04x h1f4 %04x h1f6 %04x o48 %016llx v %.3g %.3g %.3g",
+                  a464, a6a4, h1d0, h1f0, h1f2, h1f4, h1f6, static_cast<unsigned long long>(o48), vel[0], vel[1],
+                  vel[2]);
+    line += gate;
     Say(line);
 }
 
