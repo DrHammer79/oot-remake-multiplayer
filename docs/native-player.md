@@ -283,7 +283,23 @@ textures in the same handle.
   saved copy, the save-file mask and the queue are never touched, and their boots are worn whatever our flag is. The other gear
   calls (`kEquipChangeState`, `kEquipState`, `kUnequipArmor`, `kShowHeadArmor`, `kHeadArmorHairBack`) and the other
   kinds reach no GameData write. `SeqSyncPlayerEquipmentAndGameData` is in no AI of the romfs.
-- a character picked (another model, not textures) stays the puppet.
+- a character picked (another model, not textures) is that character's own real Player when the pack made it (G4,
+  below), else it stays the puppet.
+
+**G4, a Character Select character as a real Player (g4-charsel-step2; read and unit-tested, not run in a game).**
+- Pack (`tools/puppet_pack/native_copy.py`, only with the mod): per character file and age it has a model for,
+  `CoopNative_<Age>_C<nnn>` = the native copy with its puppet's pieces: ModelInfo project `Player_<Age>_C<nnn>` (the
+  mod's hook only redirects the exact project `Player_<Age>`), the mod's retargeted AnimationParams with the
+  character's own clip sets, its cloth when the mod has one, ActorInfo heaps at least the mod's `actor_heaps`.
+  The manifest's `native_copies` lists them after the two Link copies.
+- Module: `Planner::ActorFor` gives a picked character `CoopNativePlayer::NativeCharacterFor(age, file)` when the pack
+  lists it and it did not fail here; the donor is the character's puppet `CoopPuppet_<Age>_C<nnn>` (same model); the
+  look key has the character. Otherwise the character's puppet, as before. Link's real Player never wears a mesh.
+- A character's real Player that fails (2 create timeouts, `kRefusedTunicFallback` refusals, a failed probe, does not
+  follow) drops only that copy (`Director::NativeFails`: the failed list, so that character is its puppet from then on);
+  every other real Player stays. Link's real Player failing ends them all as before.
+- Not proven: the player's own code on a 497-685-bone character skeleton as a second Player; whether the mod's heaps
+  are enough for it.
 
 **Wired (native-look-0121 2/n; the row 11 switch decides whether any of it runs).**
 - Planner: a real Player's target names its donor (`Target::donor`: the actor the plain copy would be, with their

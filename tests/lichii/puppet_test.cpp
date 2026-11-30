@@ -3163,7 +3163,7 @@ TEST_CASE("native player: a copy is the real Player only for Link (any colour or
     CHECK_FALSE(Planner::NativeShows(r, Show::show, nullptr));  // allowed, but for another number
     CoopPuppet::SetNativeAllowed(1u << 3);
     CHECK(Planner::NativeShows(r, Show::show, nullptr));
-    SUBCASE("row 11 looks: colours, tunic and look copies are worn by the real Player, a character is not") {
+    SUBCASE("row 11 looks: colours, tunic and look copies are worn by the real Player, a character's is its own") {
         CoopPuppet::Remote c = r;
         c.color = 0xff0000u;
         CHECK(Planner::NativeShows(c, Show::show, nullptr));
@@ -3172,8 +3172,8 @@ TEST_CASE("native player: a copy is the real Player only for Link (any colour or
         c.look_copy = std::size_t{1};
         CHECK(Planner::NativeShows(c, Show::show, nullptr));
         c = r;
-        c.character = 2;  // another mesh
-        CHECK_FALSE(Planner::NativeShows(c, Show::show, nullptr));
+        c.character = 2;  // another mesh: kept (G4), Planner::ActorFor gives its own real Player or its puppet
+        CHECK(Planner::NativeShows(c, Show::show, nullptr));
     }
     SUBCASE("row 11 looks: a refused look is the plain copy for that player only, until the look changes") {
         CoopPuppet::Remote c = r;
@@ -3247,6 +3247,116 @@ TEST_CASE("native player: a copy is the real Player only for Link (any colour or
         s.native_player = false;
         CHECK(Planner(s).ActorFor(true, std::nullopt, 0, std::nullopt, true) != "Player_Adult");
     }
+}
+
+// G4 (g4-charsel-step2): a Character Select pick is shown as that character's real Player, CoopNative_<Age>_C<nnn>
+// (tools/puppet_pack/native_copy.py), when the pack made it; else the character's puppet as before.
+TEST_CASE("native player G4: the characters' real Players by name, and the pack's list of them") {
+    namespace N = CoopNativePlayer;
+    CHECK(N::IsNativeCharacter("CoopNative_Adult_C005"));
+    CHECK(N::IsNativeCharacter("CoopNative_Child_C120"));
+    CHECK(N::IsPlayerActor("CoopNative_Adult_C005"));
+    CHECK_FALSE(N::IsNativeCharacter("CoopNative_Adult"));
+    CHECK_FALSE(N::IsNativeCharacter("CoopNative_Adult_C05"));
+    CHECK_FALSE(N::IsNativeCharacter("CoopNative_Adult_C0050"));
+    CHECK_FALSE(N::IsNativeCharacter("CoopNative_Adult_Red"));
+    CHECK_FALSE(N::IsNativeCharacter("CoopNative_Adult_X005"));
+    CHECK_FALSE(N::IsNativeCharacter("CoopPuppet_Adult_C005"));   // the character's puppet is no real Player
+    CHECK_FALSE(N::IsPlayerActor("CoopPuppet_Adult_C005"));
+    CHECK_FALSE(N::IsPlayerActor("CoopNative_Adult_C005_Pvp"));
+    CHECK(N::NativeCharacterFor(true, 5) == "CoopNative_Adult_C005");
+    CHECK(N::NativeCharacterFor(false, 120) == "CoopNative_Child_C120");
+    CHECK(N::NativeCharacterFor(false, 1000).empty());
+    const auto list = N::PackNativeCharacters(
+        R"({"native_copies": ["CoopNative_Adult", "CoopNative_Child", "CoopNative_Child_C005", "CoopNative_Adult_C005"],)"
+        R"( "actors": ["CoopNative_Adult_C009"]})");
+    CHECK(list == std::vector<std::string>{"CoopNative_Adult_C005", "CoopNative_Child_C005"});
+    CHECK(N::PackNativeCopies(R"({"native_copies": ["CoopNative_Adult", "CoopNative_Child", "CoopNative_Adult_C005"]})"));
+    CHECK(N::PackNativeCharacters(R"({"native_copies": ["CoopNative_Adult", "CoopNative_Child"]})").empty());
+    CHECK(N::PackNativeCharacters(R"({"actors": []})").empty());   // a pack before G2
+}
+
+TEST_CASE("native player G4: the planner gives a picked character its real Player when the pack has it") {
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    s.character_files = {{7, 5}};   // the mod's character number 7 is file 5
+    s.character_actors = {"CoopPuppet_Adult_C005", "CoopPuppet_Child_C005"};
+    s.native_characters = {"CoopNative_Adult_C005"};
+    using CoopPuppet::Planner;
+    CHECK(Planner(s).ActorFor(true, std::nullopt, 7, std::nullopt, true) == "CoopNative_Adult_C005");
+    CHECK(Planner(s).ActorFor(true, std::nullopt, 7, std::nullopt, false) == "CoopPuppet_Adult_C005");  // the donor
+    CHECK(Planner(s).ActorFor(true, std::nullopt, 0, std::nullopt, true) == "CoopNative_Adult");       // Link
+    // No real Player of that character in this pack: its puppet, as before G4 (never Link's real Player).
+    CHECK(Planner(s).ActorFor(false, std::nullopt, 7, std::nullopt, true) == "CoopPuppet_Child_C005");
+    // A pick this pack has no file for: not a real Player (the colour/plain puppet, as before G4).
+    CHECK_FALSE(CoopNativePlayer::IsPlayerActor(Planner(s).ActorFor(true, std::nullopt, 8, std::nullopt, true)));
+    SUBCASE("it failed here (Director::NativeFails): the character's puppet") {
+        Planner p(s);
+        p.SetFailedTunics({"CoopNative_Adult_C005"});
+        CHECK(p.ActorFor(true, std::nullopt, 7, std::nullopt, true) == "CoopPuppet_Adult_C005");
+        CHECK(p.ActorFor(true, std::nullopt, 0, std::nullopt, true) == "CoopNative_Adult");  // Link's stays
+    }
+    SUBCASE("guards: the quiet copy, never a real Player") {
+        s.quiet_everywhere = true;
+        CHECK_FALSE(CoopNativePlayer::IsPlayerActor(Planner(s).ActorFor(true, std::nullopt, 7, std::nullopt, true)));
+    }
+    SUBCASE("the real Player off: the character's puppet") {
+        s.native_player = false;
+        CHECK(Planner(s).ActorFor(true, std::nullopt, 7, std::nullopt, true) == "CoopPuppet_Adult_C005");
+    }
+}
+
+TEST_CASE("native player G4: a planned character is its real Player, its puppet the donor, its colours sent") {
+    NativeReset reset;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    s.character_files = {{7, 5}};
+    s.character_actors = {"CoopPuppet_Adult_C005"};
+    s.native_characters = {"CoopNative_Adult_C005"};
+    CoopPuppet::Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].scene = "Kokiri";
+    remotes[0].adult = true;
+    remotes[0].character = 7;
+    remotes[0].custom = 0x123456u;
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1000);
+    REQUIRE(in.targets.size() == 1);
+    CHECK(in.targets[0].actor == "CoopNative_Adult_C005");
+    CHECK(in.targets[0].donor == "CoopPuppet_Adult_C005");
+    CHECK(in.targets[0].custom == ((std::uint64_t{7} << 32) | 0x123456u));
+    CHECK(in.targets[0].look_key == CoopPuppet::Planner::LookKey(remotes[0]));
+    CoopPuppet::Remote link = remotes[0];
+    link.character = 0;
+    CHECK(CoopPuppet::Planner::LookKey(link) != CoopPuppet::Planner::LookKey(remotes[0]));  // its own look
+    SUBCASE("its look refused: the character's puppet") {
+        CoopPuppet::NativeLookFailed(2, CoopPuppet::Planner::LookKey(remotes[0]));
+        in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10, 0, 10}, false, remotes, 1100);
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor == "CoopPuppet_Adult_C005");
+    }
+}
+
+TEST_CASE("native player G4: a character's real Player not made twice drops only that copy") {
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    Director d;
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopNative_Child_C005")}));
+    Frame(d, g, 0);
+    Frame(d, g, Director::kCreateTimeoutMs + 1);          // timeout 1
+    const auto again = Frame(d, g, Director::kCreateTimeoutMs + 6000);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].function == kBase + addr::kCreate);
+    Frame(d, g, 2 * Director::kCreateTimeoutMs + 6001);   // timeout 2
+    CHECK(CoopPuppet::NativeAllowed() == 0xffffu);        // the session's real Players go on
+    CHECK(g_native_fails.empty());
+    const auto failed = d.FailedTunics();
+    CHECK(std::find(failed.begin(), failed.end(), "CoopNative_Child_C005") != failed.end());
+    CHECK(d.NativeTimeouts(1) == 0);   // (Link's real Player of that player counts its own timeouts from 0)
 }
 
 TEST_CASE("native player: a real Player without its components ends the session's real Players") {
