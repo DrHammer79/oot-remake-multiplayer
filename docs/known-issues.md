@@ -53,7 +53,7 @@ In 0.13.0 (protocol 19; Longshot v3.2.0). Everything below is on in a new kit wi
 - **Co-op menus**: in-game Host and Join, Players, Let in and Chat on the game's own look, titles and help inside the banner, reconnect after a drop (Auto-rejoin at start stays Off on purpose), "Session ended" when the host leaves.
 - **Bosses and enemies**: smooth boss movement and spawned enemies on every screen, Twinrova's beams, a boss keeps fighting when someone leaves.
 - **Fixes**: crashes at start with Character Select, with an adult partner, in PvP, on becoming an enemy, on closing the game and from Market to Hyrule Field; freezes and frame spikes; a guest's ammo on load; an older save replaying story scenes.
-- **Still open**: TODO known issues of the final rc (a downed child has no low crawl camera; see Known issues below).
+- **Still open**: TODO known issues of the final rc (the host's missing grab prompt at a bar, row 362; a downed child's low crawl camera: TODO whether it shows in the final rc).
 
 ## New in 0.12.0
 
