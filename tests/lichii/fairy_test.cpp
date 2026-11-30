@@ -795,6 +795,7 @@ void TurnBone(WingGuest& g, std::uint64_t bone, float a) {
 struct BudgetRun {
     std::vector<std::size_t> link_bones;  // Link's bones in each send
     std::size_t navi_sends = 0, most_bytes = 0;
+    std::uint64_t navi_gap = 0;  // the longest time between two of her poses (from the first one measured)
 };
 
 // One run of `ms` (after a second to settle) at `watchers` other players: a 300-bone Link (bones 0-199 turn
@@ -808,6 +809,7 @@ BudgetRun RunBudget(WingGuest& g, std::uint64_t link, std::uint64_t navi, std::u
     const CoopPose::StreamPlan plan = CoopPose::PlanFor(watchers);
     const std::uint64_t measure = now + 1000, end = measure + ms;
     BudgetRun run;
+    std::uint64_t navi_last = 0;
     for (int frame = 0; now < end; ++frame) {
         now += frame % 3 ? 17 : 16;
         const float t = static_cast<float>(now % 100'000) / 1000.0f;
@@ -836,7 +838,10 @@ BudgetRun RunBudget(WingGuest& g, std::uint64_t link, std::uint64_t navi, std::u
         std::size_t send = 0;
         for (const auto& m : out) {
             send += CoopPose::WireBytes(m);
-            if (m.skeleton == CoopPose::NaviSkeletonId(kNavi)) ++run.navi_sends;
+            if (m.skeleton != CoopPose::NaviSkeletonId(kNavi)) continue;
+            ++run.navi_sends;
+            if (navi_last != 0) run.navi_gap = std::max(run.navi_gap, now - navi_last);
+            navi_last = now;
         }
         CHECK(send <= plan.bytes);
         run.most_bytes = std::max(run.most_bytes, send);
@@ -849,10 +854,11 @@ BudgetRun RunBudget(WingGuest& g, std::uint64_t link, std::uint64_t navi, std::u
 
 // navi-pose-budget (next-audit F1): Navi's pose (row 316) went as a held piece, in up to half of each send,
 // and her wings change every frame, so at 3+ players Link's moving bones per send fell by about half (the
-// 864 B floor: ~46 -> ~23). Link's body now keeps every byte it had without her (as on rc17c, no Navi
-// pose): send for send the same bones whether she is out or not, at 2, 3, 4, 8 and 16 players; she goes
-// in what his body leaves.
-TEST_CASE("fairy: our Navi's pose never takes Link's body bones, 2 to 16 players (navi-pose-budget)") {
+// 864 B floor: ~46 -> ~23). Now, with Link WALKING at 2, 3, 4, 8 and 16 players (his moving bones fill every
+// send there): his bones over the run stay >= 90% of those without her (as on rc17c, no Navi pose); she
+// still goes at least every kNaviMinGapMs and a send (never kFreshMs without her: no flip to the other games'
+// local beat); every send fits plan.bytes.
+TEST_CASE("fairy: our Navi's pose keeps Link's body bones and her own stream, 2 to 16 players (navi-pose-budget)") {
     WingGuest g;
     const std::uint64_t navi = 0x700000000;
     MakeSized(g, navi, "Npc_Navi", "Npc_Navi", 22);
@@ -877,19 +883,22 @@ TEST_CASE("fairy: our Navi's pose never takes Link's body bones, 2 to 16 players
         REQUIRE(alone.link_bones.size() == with.link_bones.size());
         REQUIRE(!alone.link_bones.empty());
         CHECK(alone.navi_sends == 0);
-        std::size_t fewer = 0, sum_alone = 0, sum_with = 0;
+        std::size_t sum_alone = 0, sum_with = 0;
         for (std::size_t i = 0; i < alone.link_bones.size(); ++i) {
-            fewer += with.link_bones[i] < alone.link_bones[i] ? 1 : 0;
             sum_alone += alone.link_bones[i];
             sum_with += with.link_bones[i];
         }
-        MESSAGE("players " << watchers + 1 << ": " << alone.link_bones.size() << " sends, Link bones a send "
-                           << sum_alone / alone.link_bones.size() << " alone, "
-                           << sum_with / with.link_bones.size() << " with Navi out; Navi in "
-                           << with.navi_sends << " sends; fullest " << with.most_bytes << " of "
-                           << CoopPose::PlanFor(watchers).bytes);
-        CHECK(fewer == 0);  // not one send with fewer Link bones for her
-        CHECK(sum_with == sum_alone);
+        const std::uint64_t interval = CoopPose::PlanFor(watchers).IntervalMs();
+        MESSAGE("players " << watchers + 1 << ": " << alone.link_bones.size() << " sends, Link bones "
+                           << sum_with << " with Navi out of " << sum_alone << " alone ("
+                           << sum_with * 100 / sum_alone << "%); Navi in " << with.navi_sends
+                           << " sends, longest gap " << with.navi_gap << " ms; fullest " << with.most_bytes
+                           << " of " << CoopPose::PlanFor(watchers).bytes);
+        CHECK(sum_with * 100 >= sum_alone * 90);
+        REQUIRE(with.navi_sends >= 2);
+        // Her slot comes on the first send after kNaviMinGapMs (a send beat late at most, and a frame).
+        CHECK(with.navi_gap <= CoopPose::kNaviMinGapMs + interval + 17);
+        CHECK(with.navi_gap < CoopPose::kFreshMs);
     }
 }
 
