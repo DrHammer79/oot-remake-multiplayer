@@ -237,6 +237,22 @@ TEST_CASE("forms gate: P5 kinds count their own kills") {
     CHECK(spawn->counter == "Enemy_BabyDodongo");
 }
 
+TEST_CASE("forms gate: P6 kinds count their own kills, the fixed Freezard folds to Freezard") {
+    for (const char* kind : {"Enemy_Freezard", "Enemy_MiddleBoss_Lizalfos", "Enemy_Tektite_Blue", "Enemy_Tektite_Red"}) {
+        CAPTURE(kind);
+        const auto c = CounterFor(kind);
+        REQUIRE(c);
+        CHECK(c->counter == kind);
+    }
+    const auto fixed = CounterFor("Enemy_Freezard_Fixed");
+    REQUIRE(fixed);
+    CHECK(fixed->counter == "Enemy_Freezard");
+    // A plain Lizalfos counts as itself, not as the mid-boss kind (its own counter).
+    const auto plain = CounterFor("Enemy_Lizalfos");
+    REQUIRE(plain);
+    CHECK(plain->counter == "Enemy_Lizalfos");
+}
+
 TEST_CASE("forms gate: P4 kinds count their own kills, their variants fold to them") {
     for (const char* kind : {"Enemy_Dinolfos", "Enemy_IronKnuckle_Black", "Enemy_LikeLike", "Enemy_TorchSlug",
                              "Enemy_ReDead", "Enemy_Gibdo"}) {
