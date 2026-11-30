@@ -236,7 +236,7 @@ const std::vector<Command>& Commands() {
         {"/pvp", "Says whether players can hurt each other (PvP) in this game."},
         {"/pvp on, /pvp off", "The host only: lets players hurt each other, or stops it, for everyone."},
         {"/wait", "Says whether players are told to wait for the party in this game."},
-        {"/wait on, /wait off", "The host only: tells players to wait for the party before a boss door, a locked room or a big chest, or stops it."},
+        {"/wait on, /wait off", "The host only: tells players to wait for the party before a boss door, or stops it."},
         // Down but not out (docs/play-online.md "Down but not out"; lichii/hook/coop_dbno.cpp Parse).
         {"/dbno", "Says the down-but-not-out rules in this game: on or off, the bleed-out time, the revive hold and the "
                   "hearts a revived player gets."},
@@ -482,7 +482,7 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
     party_wait.fixed = guest;
     out.push_back({party_wait, Act::kPartyWait,
                    guest ? std::string(kHostOnly)
-                         : std::string("On: before a boss door, a locked room or a big chest, a player whose party is "
+                         : std::string("On: before a boss door, a player whose party is "
                                        "not all there is told on the banner to wait for the others (never stopped). "
                                        "In a game you host it changes at once (as /wait on and /wait off); else it "
                                        "is used at your next Host.")});
