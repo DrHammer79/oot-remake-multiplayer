@@ -336,12 +336,20 @@ class RowsTest(unittest.TestCase):
         x, y, parent, _ = pane(n, pm.TITLE)
         _, y0, rparent, _ = pane(n, pm.ROW % 0)
         _, by, _, _ = pane(n, pm.ROW_SOURCE)
-        self.assertEqual((x, y, parent), (pm.TITLE_X, pm.TITLE_Y, rparent))
-        self.assertGreaterEqual(x - pm.TITLE_LINE / 2, pm.SCREEN_LEFT + pm.TITLE_MARGIN)   # (on screen, centred)
-        self.assertLessEqual(x + pm.TITLE_LINE / 2, pm.ROW_X - pm.ROW_SIZE[0] / 2)   # (left of the list's column)
-        self.assertLessEqual(y + pm.TITLE_STACK / 2, pm.TITLE_TOP)   # (under the strip's tabs, the caption shown too)
-        self.assertGreaterEqual(y - pm.TITLE_STACK / 2, y0 + pm.ROW_SIZE[1] / 2)   # (over the list's heading row)
-        self.assertGreaterEqual(y - pm.TITLE_STACK / 2, by + 180.0 / 2)   # (and the first button: 180 high)
+        bx, _, _, _ = pane(n, pm.ROW_SOURCE)
+        # row 373: centred on the buttons' column (the panel behind it: add_column, centred on the buttons), its
+        # underline and its words' box (T_Name_00 2036 at 0.6) inside the column panel, the stack in the band
+        self.assertEqual((x, y, parent), (bx, pm.TITLE_Y, rparent))
+        self.assertEqual(struct.unpack_from("<ff", n, panes[-1].record + 0x10), (f32(pm.TITLE_SCALE),) * 2)
+        line, words = pm.TITLE_LINE * pm.TITLE_SCALE, 2036.0 * 0.6 * pm.TITLE_SCALE
+        self.assertAlmostEqual(line / pm.COLUMN_WIDTH, 1380.0 / 1600.0)   # (the game's Items page heading's share)
+        for w in (line, words):
+            self.assertGreaterEqual(x - w / 2, bx - pm.COLUMN_WIDTH / 2)   # (inside the panel, both sides)
+            self.assertLessEqual(x + w / 2, bx + pm.COLUMN_WIDTH / 2)
+        stack = pm.TITLE_STACK * pm.TITLE_SCALE
+        self.assertLessEqual(y + stack / 2, pm.TITLE_TOP)   # (under the strip's tabs, the caption shown too)
+        self.assertGreaterEqual(y - stack / 2, y0 + pm.ROW_SIZE[1] / 2)   # (over the list's heading row)
+        self.assertGreaterEqual(y - stack / 2, by + 180.0 / 2)   # (and the first button: 180 high)
         self.assertEqual(ui_pack._cstr(n, struct.unpack_from("<Q", n, parts[-1].record)[0]), pm.TITLE_LAYOUT)
         self.assertEqual(struct.unpack_from("<ff", n, panes[-1].record + 0x2c), pm.TITLE_SIZE)
         self.assertEqual(struct.unpack_from("<I", n, panes[-1].record + 0x38)[0] & 1, 0)   # (stored hidden)
