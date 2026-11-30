@@ -38,7 +38,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     __package__ = "puppet_pack"  # noqa: A001
 
-from . import ainb, asb_carry, byml, native_copy, charsel_ui, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+from . import ainb, asb_carry, byml, native_copy, charsel_ui, coop_menu, coop_talk, dumpcheck, dungeon_rooms, enemy_forms, hud, look_cap, look_items, look_live, look_metal, map_captures, map_icons, msbt, nup, pause_menu, rstb, sarc, skin, talk_marks, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 
 TITLE_ID = "0400486024DEC000"
 DEFAULT_MOD_NAME = "coop-puppet"
@@ -2495,6 +2495,30 @@ def skin_row(row, sk, variant):
     return row
 
 
+def write_form_names(romfs, mod_dir, dicts, forms, log=print):
+    """The strip's names (enemy_forms.NAMES_FILE beside coop_puppet.json): each made form's enemy as the game names
+    it, per language (enemy_forms.game_names, from every romfs/Mals archive). No form made: no file (an old one
+    removed). A language archive not read is left out with a note; the hook then shows the form's word instead."""
+    path = os.path.join(mod_dir, enemy_forms.NAMES_FILE)
+    made = [(f["from"], f["actor"]) for f in forms if "copy_of" not in f]
+    if not made:
+        if os.path.isfile(path):
+            os.remove(path)
+        return
+    msbts = {}
+    for code, archive in enemy_forms.mals_archives(os.path.join(romfs, "Mals")).items():
+        try:
+            members = sarc.read(dicts.decompress(read(archive)))
+            if enemy_forms.NAMES_MSBT in members:
+                msbts[code] = msbt.read(members[enemy_forms.NAMES_MSBT])
+        except (ValueError, KeyError, OSError, struct.error) as e:
+            log(f"form names: {code} not read ({e})")
+    names = enemy_forms.game_names(msbts, [source for source, _ in made])
+    write(path, enemy_forms.names_text(made, names).encode("utf-8"))
+    log(f"form names: {len(names)} of {len(made)} form(s) named by the game, {len(msbts)} language(s)"
+        f" -> {enemy_forms.NAMES_FILE}")
+
+
 def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
     """Row 342 (`--enemy-forms`): each enemy_forms.FORMS actor, from the enemy's own pack and the child player's
     affiliation. An enemy missing from this romfs is left out with a note. Returns the manifest's "forms"."""
@@ -3151,6 +3175,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     forms = []
     if enemy_forms_on:
         forms = write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log)
+    write_form_names(romfs, mod_dir, dicts, forms, log)
 
     # The title screen's Host, Join and Co-op Settings rows (title_menu.py): left out on any trouble,
     # the puppets do not need them.

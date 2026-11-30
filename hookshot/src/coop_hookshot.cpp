@@ -2016,7 +2016,10 @@ CoopDraw::Scene DrawScene() {
                                                            std::chrono::steady_clock::now().time_since_epoch())
                                                            .count());
         CoopEnemyFormsGame::StripCanShow(true);   // (row 342: the form strip is shown on this banner)
-        if (const auto strip = CoopEnemyFormsGame::StripLine(+[](std::string_view w) { return CoopI18n::Tr(w); })) {
+        // (row 342: each kind by the game's own name in its language; a line too wide drops the strip's neighbours)
+        if (const auto strip = CoopEnemyFormsGame::StripLine(
+                +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage(),
+                +[](std::string_view l) { return CoopNativeUi::Width(l) <= CoopNativeUi::kBannerWidth; })) {
             CoopNativeUi::HoldBanner(*strip);
         } else if (s.dbno && hold.Want(*s.dbno, now_ms)) {
             CoopNativeUi::HoldBanner(CoopDbnoDraw::BannerLine(*s.dbno, CoopNativeUi::kBannerWidth));
