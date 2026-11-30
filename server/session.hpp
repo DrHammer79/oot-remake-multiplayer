@@ -679,9 +679,6 @@ class Session {
   Sizes sizes() const;
   // The host's player number; none while the session is empty.
   std::optional<std::uint8_t> host() const;
-  // The hosting game's own connection (not with --dedicated, where the host is a player like any other): the one game
-  // that ends the session itself, so EnetServer::end_session does not tell it (defaults-0130).
-  bool is_hosting_game(ConnectionId id) const { return hosts_rules(id); }
   // The bans by player key now (the kept ones and this session's), for the
   // host's ban file; sorted.
   std::vector<std::string> key_bans() const;

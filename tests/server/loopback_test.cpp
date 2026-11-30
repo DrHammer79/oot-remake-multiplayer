@@ -924,35 +924,61 @@ TEST_CASE("host service: no join password, no session") {
   CHECK(service.add_answer("ABCDE") == coop::server::nat::CodeError::kNotACode);
 }
 
-// defaults-0130: the host's own stop tells its guests (kDisconnectHostEnded), so they stop and make no rejoin tries;
-// the hosting game's own connection (the first in) is not told: it left by itself.
-TEST_CASE("host service: stop tells every guest the host ended the session, not the host's own game") {
-  EnetLife enet;
-  std::vector<std::string> log;
-  HostService service(service_config(&log));
-  std::string why;
-  REQUIRE(service.start(why));
-  Client host_game, guest;
-  host_game.connect(service.port());
-  REQUIRE(pump_service(service, {&host_game}, [&] { return host_game.connected; }));
-  host_game.send(hello_from("Link"), kChannelSession);
-  REQUIRE(pump_service(service, {&host_game}, [&] { return host_game.find<Welcome>() != nullptr; }));
-  guest.connect(service.port());
-  REQUIRE(pump_service(service, {&host_game, &guest}, [&] { return guest.connected; }));
-  guest.send(hello_from("Zelda"), kChannelSession);
-  REQUIRE(pump_service(service, {&host_game, &guest}, [&] { return guest.find<Welcome>() != nullptr; }));
-  REQUIRE(service.status().players == 2);
+// defaults-0130 (review-c123-32): the host's own stop tells its guests (kDisconnectHostEnded), so they stop and make no
+// rejoin tries. In the real order (Menu::RunHost): the hosting game says goodbye first, the session hands the host to
+// the longest-joined guest, then stop: every guest still in is told, that one too.
+namespace {
 
+void join(HostService& service, Client& c, const char* name, std::vector<Client*> all) {
+  c.connect(service.port());
+  all.push_back(&c);
+  REQUIRE(pump_service(service, all, [&] { return c.connected; }));
+  c.send(hello_from(name), kChannelSession);
+  REQUIRE(pump_service(service, all, [&] { return c.find<Welcome>() != nullptr; }));
+}
+
+void stop_as_the_host_menu_does(HostService& service, Client& host_game, std::vector<Client*> guests) {
+  const std::size_t before = service.status().players;
+  enet_peer_disconnect(host_game.peer, 0);   // (our own game's goodbye: hooks_.disconnect)
+  std::vector<Client*> all = guests;
+  all.push_back(&host_game);
+  REQUIRE(pump_service(service, all, [&] { return service.status().players == before - 1; }));
   service.stop();
-  CHECK(said(log, "told 1 connection(s) the host ended the session"));
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  while (!guest.disconnected && std::chrono::steady_clock::now() < deadline) {
-    host_game.pump();
-    guest.pump();
+}
+
+}  // namespace
+
+TEST_CASE("host service: stop after the host's own game left tells every guest the host ended the session") {
+  for (const int guests : {1, 2}) {
+    CAPTURE(guests);
+    EnetLife enet;
+    std::vector<std::string> log;
+    HostService service(service_config(&log));
+    std::string why;
+    REQUIRE(service.start(why));
+    Client host_game, zelda, saria;
+    join(service, host_game, "Link", {});
+    join(service, zelda, "Zelda", {&host_game});
+    if (guests == 2) join(service, saria, "Saria", {&host_game, &zelda});
+    std::vector<Client*> in = {&zelda};
+    if (guests == 2) in.push_back(&saria);
+    REQUIRE(service.status().players == static_cast<std::size_t>(guests + 1));
+
+    stop_as_the_host_menu_does(service, host_game, in);
+    CHECK(said(log, "told " + std::to_string(guests) + " connection(s) the host ended the session"));
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    const auto all_told = [&] {
+      for (Client* c : in) if (!c->disconnected) return false;
+      return true;
+    };
+    while (!all_told() && std::chrono::steady_clock::now() < deadline) {
+      for (Client* c : in) c->pump();
+    }
+    for (Client* c : in) {
+      CHECK(c->disconnected);
+      CHECK(c->disconnect_data == coop::net::kDisconnectHostEnded);
+    }
   }
-  CHECK(guest.disconnected);
-  CHECK(guest.disconnect_data == coop::net::kDisconnectHostEnded);
-  CHECK_FALSE(host_game.disconnected);   // (its own Leave ends it: no "host ended" for the host)
 }
 
 TEST_CASE("host service: a wrong password is refused") {

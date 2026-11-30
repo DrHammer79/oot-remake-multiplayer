@@ -488,14 +488,6 @@ void HostService::service(std::uint32_t wait_ms) {
 void HostService::stop() {
   if (!server_ || stopped_) return;
   stopped_ = true;
-  // The host's own stop (its Leave; a dedicated server's Ctrl+C): its games are told, so they stop and say "the host
-  // ended the session" instead of trying again (defaults-0130). Before the relay link goes: its games hear it too.
-  if (const std::size_t told = server_->end_session(); told != 0) {
-    say("told " + count(told) + " connection(s) the host ended the session");
-  }
-  if (link_) link_->stop();
-  if (mapping_) mapping_->close();
-  if (pcp_) pcp_->close();
   const Stats& stats = server_->session().stats();
   say("stopping; relayed " + count(stats.relayed) + ", dropped " + count(stats.dropped()) + ", half-open refused " +
       count(stats.half_open_limited) + ", not allowed " + count(stats.not_allowed));
@@ -508,6 +500,15 @@ void HostService::stop() {
         ", turned away " + count(stats.joins_denied) + ", no answer " + count(stats.joins_unanswered) +
         ", in without asking " + count(stats.joins_remembered));
   }
+  // The host's own stop (its Leave; a dedicated server's Ctrl+C): its games are told, so they stop and say "the host
+  // ended the session" instead of trying again (defaults-0130). After the totals above (a held joiner dropped here is
+  // not counted as the session's), before the relay link goes: its games hear it too.
+  if (const std::size_t told = server_->end_session(); told != 0) {
+    say("told " + count(told) + " connection(s) the host ended the session");
+  }
+  if (link_) link_->stop();
+  if (mapping_) mapping_->close();
+  if (pcp_) pcp_->close();
   std::lock_guard lock(status_mutex_);
   status_.state = HostState::kStopped;
   status_.players = 0;
