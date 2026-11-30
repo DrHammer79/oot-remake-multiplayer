@@ -546,17 +546,21 @@ public:
     // Whether this game has the real pad read's sites (our Link ran through them): only then can a copy be given
     // its player's input and never ours.
     bool PadSeen() const { return ours_seen_.load(std::memory_order_relaxed) != 0; }
-    // Once a game frame (the calc thread): when our Link's read made no frame for two frames in a row (a menu or an
-    // event of ours took its input: the read stops before the sites), one still frame goes out, so the others' copy
-    // of our Link stops instead of walking on with the last stick held. Returns true when it sent one.
-    bool Tick() {
+    // Each look of the module's frame (one thread, `now_ms` a steady clock): when our Link's read made no frame for
+    // kStopMs (a menu or an event of ours took its input: the read stops before the sites), one still frame goes
+    // out, so the others' copy of our Link stops instead of walking on with the last stick held. By time, not by
+    // looks: the module's frame may run more often than the game's. Returns true when it sent one.
+    static constexpr std::uint64_t kStopMs = 150;
+    bool Tick(std::uint64_t now_ms) {
         const std::uint64_t made = ours_frames_.load(std::memory_order_relaxed);
-        if (made != last_made_) {
+        if (made != last_made_ || last_ms_ == 0) {
             last_made_ = made;
-            missed_ = 0;
+            last_ms_ = now_ms;
+            stopped_ = false;
             return false;
         }
-        if (!PadSeen() || ++missed_ != 2) return false;
+        if (!PadSeen() || stopped_ || now_ms - last_ms_ < kStopMs) return false;
+        stopped_ = true;
         {
             std::lock_guard lock(local_mutex_);
             local_sticks_ = {};
@@ -730,8 +734,9 @@ private:
     std::atomic<std::uint64_t> ours_seen_{0};
     std::atomic<std::uint64_t> remote_moves_{0};
     std::atomic<std::uint64_t> ours_frames_{0};
-    std::uint64_t last_made_ = 0;  // (Tick, the calc thread)
-    int missed_ = 0;
+    std::uint64_t last_made_ = 0;  // (Tick, one thread)
+    std::uint64_t last_ms_ = 0;
+    bool stopped_ = false;
 
     static constexpr std::size_t kLocalMax = 512;  // nobody takes them (not connected): no growth
     std::array<std::atomic<std::uint64_t>, kMaxPlayers + 1> actors_{};
