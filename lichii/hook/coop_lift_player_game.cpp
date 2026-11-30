@@ -185,6 +185,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.lifter.Reset();
         g.victim.Reset();
         CoopPuppet::SetGameHolds(0);
+        CoopPuppet::SetOurLinkLifts(false);
         g.input_off_us.store(0);
         g.carried.store(false);
         return;
@@ -240,7 +241,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                       : Vec3{};
         const std::optional<std::string_view> our_animation =
             reading && reading->animation ? std::optional<std::string_view>(reading->animation->name) : std::nullopt;
-        g.lifter.SetOurLinkLifts(OurLinkLifts(our_animation));
+        const bool our_lifts = OurLinkLifts(our_animation);
+        g.lifter.SetOurLinkLifts(our_lifts);
+        // Row 312 round 4: the director leaves a copy the game raises in our Link's hands to the game from its
+        // first frame (coop_lift_player.h LiftYield), so the Lifter below sees the rise and asks.
+        CoopPuppet::SetOurLinkLifts(our_lifts);
         const auto out = g.lifter.Frame(our_link, copies, now_us);
         if (out.rose_alone != 0) {
             // The probe for the lift animation's names (docs/native-puppets.md): what our Link played then.

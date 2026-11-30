@@ -49,6 +49,18 @@ struct KeptPlace {
 };
 std::mutex g_places_mutex;
 std::map<std::uint8_t, KeptPlace> g_places;
+// Row 312 round 4 (SetOurLinkLifts): the steady ms our Link was last said to play its own lift; 0 never.
+std::atomic<std::uint64_t> g_our_lifts_ms{0};
+constexpr std::uint64_t kOurLiftStaleMs = 250;  // the glue says it each frame: older is no lift
+std::uint64_t SteadyMs() {
+    return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                          std::chrono::steady_clock::now().time_since_epoch())
+                                          .count());
+}
+bool OurLinkLiftsNow(std::uint64_t now_ms) {
+    const std::uint64_t said = g_our_lifts_ms.load(std::memory_order_relaxed);
+    return said != 0 && (now_ms < said || now_ms - said <= kOurLiftStaleMs);
+}
 } // namespace
 // The head show call's cell (#91) between the gear pointers and the Ocarina notes' cells.
 static_assert(block::kHeadOwnerEu >= block::kGearPtr + 8 * kGearCount);
@@ -1352,7 +1364,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // of this slot (a sound, a piece, an animation can wait a frame; a body left a frame behind its
         // picture is a wall where nobody is). Not while our Link holds the copy (phase 3).
         if (slot.body_move && !(g_watch_places.load(std::memory_order_relaxed) &&
-                                g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number))) {
+                                (g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) ||
+                                 slot.lift_yield.Yielding()))) {
             if (auto c = Move(slot, guest)) {
                 return c;
             }
@@ -1448,7 +1461,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // pulled her back each frame against our write: a tug of war, a 'snap ~500 m (warp)' line a frame.
         if (matrix_call_ &&
             !(g_watch_places.load(std::memory_order_relaxed) && slot.number != 0 &&
-              g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number))) {
+              (g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) ||
+               slot.lift_yield.Yielding()))) {
             if (auto c = Move(slot, guest)) {
                 return c;
             }
@@ -3051,13 +3065,35 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         // (kDonorBase + n: a crawl, a downed player, a native Link parked near our Link) is player n's copy to the
         // lifter (its young check, LIFT_ASK's number, SetGameHolds). Before, the donor's place went in as 0x40 + n:
         // no player of that number, never young, never asked.
-        const bool left = g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number);
+        const bool holds = g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number);
+        std::optional<Vec3> drawn_before;
         {
             std::lock_guard lock(g_places_mutex);
             KeptPlace& k = g_places[PlayerOf(slot.number)];
+            if (k.drawn_known) drawn_before = k.drawn;
             k.game = game_read;
             k.at_ms = now_ms;
         }
+        // Row 312 round 4 (coop_lift_player.h LiftYield): the game's own lift is left to the game from its first
+        // frame. rc17n: our place and body setter undid it the frame it began, before the Lifter could see it.
+        bool yields = false;
+        if (drawn_before) {
+            std::optional<Vec3> ours;
+            if (const auto body = OwnBody(guest)) ours = body->feet;
+            yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, OurLinkLiftsNow(now_ms), holds,
+                                           now_ms * 1000);
+        }
+        if (yields != slot.lift_yield_said) {
+            slot.lift_yield_said = yields;
+            if (yields) {
+                const float rise = (*game_read)[1] - (*drawn_before)[1];
+                Say(who + " lift: the game raised it " + std::to_string(rise).substr(0, 4) +
+                    " m beside our Link: left to the game for our lift");
+            } else if (!holds) {
+                Say(who + " lift: not our Link's lift or not asked for: placed again");
+            }
+        }
+        const bool left = holds || yields;
         if (left) {
             slot.meter.Reset();
             slot.follow.Reset();
@@ -4656,6 +4692,10 @@ void WatchGamePlaces(bool on) {
 
 void SetGameHolds(std::uint8_t number) {
     g_game_holds.store(g_watch_places.load() ? number : 0);
+}
+
+void SetOurLinkLifts(bool lifts) {
+    g_our_lifts_ms.store(lifts ? std::max<std::uint64_t>(SteadyMs(), 1) : 0, std::memory_order_relaxed);
 }
 
 std::uint8_t GameHolds() {
