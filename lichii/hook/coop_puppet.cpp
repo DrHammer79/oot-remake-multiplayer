@@ -578,6 +578,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         for (auto& a : live_pvp_actor_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_parked_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_seen_actor_) a.store(0, std::memory_order_relaxed);
+        for (auto& a : dressed_actor_) a.store(0, std::memory_order_relaxed);
         return;
     }
     for (auto& slot : slots_) {
@@ -930,6 +931,16 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     for (std::size_t n = 0; n < pvp_actors.size(); ++n) live_pvp_actor_[n].store(pvp_actors[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_parked.size(); ++n) live_pvp_parked_[n].store(pvp_parked[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < seen_actors.size(); ++n) live_seen_actor_[n].store(seen_actors[n], std::memory_order_relaxed);
+    // gear-refused-0130 (patch 0058, DressedByUs): every actor whose gear we wear, the same rule as Next's Equip
+    // (a puppet or donor, or another player's real Player; a local co-op player's real Player wears its own save).
+    std::size_t dressed = 0;
+    for (const auto& slot : slots_) {
+        if (dressed < dressed_actor_.size() && slot.actor != 0 &&
+            (slot.phase == Phase::creating || slot.phase == Phase::live) && (!slot.native || RemoteNative(slot))) {
+            dressed_actor_[dressed++].store(slot.actor, std::memory_order_relaxed);
+        }
+    }
+    for (; dressed < dressed_actor_.size(); ++dressed) dressed_actor_[dressed].store(0, std::memory_order_relaxed);
     Status(guest, now_ms);
 }
 
@@ -1328,7 +1339,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // it is parked or shown again (row 11 animations), the setter when it was put back on its player's
             // place this frame (NewFrame), and (looks G3) for another player's real Player their gear. The game
             // made it wearing OUR save's sword, shield, tunic, boots and gauntlets (its EquipmentUser reads our
-            // PlayerStatus.Equip* once, as a puppet's does); it now wears theirs with the same equip call and
+            // PlayerStatus.Equip* once, as a puppet's does; gear-refused-0130: patch 0058 skips that for it,
+            // DressedByUs); it now wears theirs with the same equip call and
             // the same rules as its donor, so the two wear the same pieces and CoopNativeLook::Copy matches them
             // piece for piece. A local co-op player's real Player is the game's own: never equipped by us.
             if (auto c = NativeGravity(slot, guest)) return c;
@@ -1591,6 +1603,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.hold_id = {};
     slot.far_since_ms = {};
     slot.rewear_tries = {};
+    slot.refused_since_ms = {};   // (a new actor: no reading of the old one's pieces carries over)
+    slot.refused_for = {};
+    slot.twin_since_ms = {};
+    slot.replaced_rewear = {};
     slot.remake = false;
     slot.off_since_ms = {};
     slot.unequip_refused = {};
@@ -2055,6 +2071,10 @@ void Director::TwinCheck(Slot& slot, Guest& guest, std::uint64_t now_ms) {
         if (now_ms - slot.twin_since_ms[i] < kRefusedForMs) {
             continue;
         }
+        if (GameReplaced(slot, i, made)) {   // (once per actor: the game's own equip from our save came after ours)
+            slot.twin_since_ms[i] = 0;
+            continue;
+        }
         const std::string twin = slot.worn[i];
         twin_refused_.insert(twin);
         Say("P" + std::to_string(slot.number) + " " + kGearNames[i] + " twin '" + twin +
@@ -2075,21 +2095,39 @@ void Director::RefusedCopy(Slot& slot, Guest& guest, std::size_t i, std::uint64_
         return;
     }
     const std::string made(name.data());
-    if (!CopyRefused(slot.worn[i], made)) {
+    if (TwinOf(slot.worn[i]) || !CopyRefused(slot.worn[i], made)) {   // (a twin: row 320's TwinCheck judges it)
         slot.refused_since_ms[i] = 0;
         return;
     }
-    if (slot.refused_since_ms[i] == 0) {
+    if (slot.refused_since_ms[i] == 0 || slot.refused_for[i] != slot.worn[i]) {
+        // (a reading for another copy, e.g. a twin before its fallback, is not this one's)
         slot.refused_since_ms[i] = std::max<std::uint64_t>(now_ms, 1);
+        slot.refused_for[i] = slot.worn[i];
         return;
     }
     if (now_ms - slot.refused_since_ms[i] < kRefusedForMs || slot.refused_said[i] == slot.worn[i]) {
+        return;
+    }
+    if (GameReplaced(slot, i, made)) {   // (once per actor: the game's own equip from our save came after ours)
+        slot.refused_since_ms[i] = 0;
         return;
     }
     slot.refused_said[i] = slot.worn[i];
     Say("P" + std::to_string(slot.number) + " " + kGearNames[i] + " copy '" + slot.worn[i] +
         "' was not made by the game: the puppet still wears '" + made +
         "' (row 198: its colours are the viewer's own; make the puppet pack again)");
+}
+
+bool Director::GameReplaced(Slot& slot, std::size_t i, const std::string& made) {
+    if (slot.worn[i].empty() || slot.replaced_rewear[i] == slot.worn[i]) {
+        return false;
+    }
+    slot.replaced_rewear[i] = slot.worn[i];
+    Say("P" + std::to_string(slot.number) + " " + kGearNames[i] + " '" + slot.worn[i] + "': its slot holds " +
+        (made.empty() ? std::string("nothing") : "'" + made + "'") +
+        " (the game's equip from our save, after ours on a new actor): worn again (gear-refused-0130)");
+    slot.worn[i].clear();   // Equip asks for it again (Wearable)
+    return true;
 }
 
 // A worn sword or shield far from its puppet does not follow it: the game
@@ -2128,6 +2166,9 @@ void Director::LeftBehind(Slot& slot, Guest& guest, std::uint64_t now_ms) {
             continue;
         }
         RefusedCopy(slot, guest, i, piece, now_ms);
+        if (slot.worn[i].empty()) {
+            continue;   // worn again (GameReplaced)
+        }
         const float far = std::sqrt((at[0] - own[0]) * (at[0] - own[0]) +
                                     (at[1] - own[1]) * (at[1] - own[1]) +
                                     (at[2] - own[2]) * (at[2] - own[2]));
