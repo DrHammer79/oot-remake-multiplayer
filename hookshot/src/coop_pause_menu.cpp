@@ -646,6 +646,10 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     }
     case Page::kJoin:
+        if (seed_offer_) {   // (seed gate: the refused join's offer, until it is answered)
+            SeedOfferLines(out);
+            break;
+        }
         if (title_ && !session_.by_launcher && !guest) {
             TitleCodeLines(out, host);
             break;
@@ -1116,7 +1120,7 @@ bool Menu::BackLeaves() const {
     if (typing_) return false;
     switch (page_) {
     case Page::kMain: return true;
-    case Page::kJoin: return !title_ || InSession();   // (the title's Join page: back to the list)
+    case Page::kJoin: return !seed_offer_ && (!title_ || InSession());   // (the title's Join page: back to the list; a seed offer: No)
     case Page::kFind: return title_;
     case Page::kCustomize: return false;
     case Page::kHost:
@@ -1281,6 +1285,36 @@ void Menu::PrefillJoin(const std::string& room) {
 
 void Menu::SetNote(std::vector<std::string> lines) {
     note_ = std::move(lines);
+}
+
+// Seed gate (docs/seed-gate.md): the offer's rows. Its words are the module's own (names, seed words): shown as they are.
+void Menu::SeedOfferLines(std::vector<Line>& out) const {
+    const SeedOffer& o = *seed_offer_;
+    for (const std::string& text : o.lines) {
+        Row r = Note(text);
+        r.own_name = true;
+        out.push_back({r, Act::kNone, {}, true});
+    }
+    const std::string help = !title_ && !o.menu_help.empty() ? o.menu_help : o.help;
+    const auto action = [&](const std::string& name, Act act) {
+        Row r = Action(name, title_ ? std::string() : o.value);   // (the value off the title only)
+        r.own_name = true;
+        r.own_value = true;
+        out.push_back({r, act, help, true});
+    };
+    if (o.state == SeedOffer::State::kAsk && !o.yes.empty()) action(o.yes, Act::kSeedYes);
+    if (o.state == SeedOffer::State::kDone) action("Okay", Act::kSeedOk);
+}
+
+void Menu::SetSeedOffer(std::optional<SeedOffer> offer) {
+    const bool moved = offer && (!seed_offer_ || seed_offer_->state != offer->state);
+    seed_offer_ = std::move(offer);
+    if (moved) {   // (a new offer or a new step: the page opens on its one row to press, if any)
+        note_.clear();
+        Go(Page::kJoin, seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedYes);
+    } else if (page_ == Page::kJoin) {
+        Clamp();
+    }
 }
 
 void Menu::SetRejoin(std::string host, std::string code) {
@@ -1729,6 +1763,10 @@ bool Menu::Press(Input input) {
             Go(Page::kMain, Act::kOpenHost);
             break;
         case Page::kJoin:
+            if (seed_offer_) {   // (seed gate: Back is No; nothing while the seed is built; on the done page, as Okay)
+                Decide(seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedNo);
+                break;
+            }
             if (title_ && !InSession()) {   // (the title's code page or a game's password: the list again)
                 picked_.clear();
                 Go(Page::kFind, Act::kOpenJoin);
@@ -1779,6 +1817,23 @@ bool Menu::Press(Input input) {
 
 void Menu::Decide(Act act) {
     switch (act) {
+    case Act::kSeedYes:
+        if (seed_offer_ && seed_offer_->state == SeedOffer::State::kAsk && !seed_offer_->yes.empty()) {
+            request_ = Request{Request::Kind::kSeedYes, {}};
+        }
+        break;
+    case Act::kSeedNo:
+        if (seed_offer_ && (seed_offer_->state == SeedOffer::State::kAsk || seed_offer_->state == SeedOffer::State::kFailed)) {
+            seed_offer_.reset();
+            request_ = Request{Request::Kind::kSeedNo, {}};
+            Go(Page::kJoin);
+        }
+        break;
+    case Act::kSeedOk:
+        if (seed_offer_ && seed_offer_->state == SeedOffer::State::kDone) {
+            request_ = Request{Request::Kind::kSeedOk, {}};
+        }
+        break;
     case Act::kOpenHost:
         // (the title's Host page opens on Start hosting: one A hosts with the choices as they are (Private, the
         // players from Co-op Settings), the most a host needs; the choices are one Up away. It opened on Who can join,
@@ -2638,7 +2693,10 @@ View Menu::view() const {
         v.help_title = CoopI18n::Tr("Browse games");
         break;
     }
-    if (!note_.empty()) {
+    if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
+        v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
+                                                             : seed_offer_->help;   // (the title stays the Join page's)
+    } else if (!note_.empty()) {
         v.help = JoinedTr(note_);
     } else if (said && !(line != nullptr && confirm_leave_)) {
         v.help = JoinedTr(session_.lines);
