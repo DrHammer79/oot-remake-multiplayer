@@ -213,7 +213,11 @@ constexpr std::int32_t UpVerb(bool lying_pose) { return lying_pose ? verb::kLDam
 constexpr const char* VerbName(std::int32_t v) {
     return v == verb::kCrawl ? "Crawl" : v == verb::kLDamageStandUp ? "LDamageStandUp" : "Wait";
 }
-// The adult's lying pose: the game's own AS command, held at frame 0.
+// The adult's lying pose: the game's own AS command, held at frame 0. Every leaf of its tree
+// (Damage_Down_{F,B,L,R,Half}_StandUp, per weapon and slope) has Link lying at frame 0 (the clips'
+// base frame in Player_Adult_01_Animation: Skl_Root turned 90 degrees, 0.15-0.4 m up; standing is
+// about 0.85 m). It is played with no fade-in (CoopPuppet::addr::FadeInFrames): at rate 0 the
+// game's default fade from the pose before never finishes, and the adult knelt half way (rc17j).
 inline constexpr std::string_view kLyingPose = "DamageLStand";
 inline constexpr float kHeldRate = 0.0f;
 inline constexpr float kPlayRate = 1.0f;
