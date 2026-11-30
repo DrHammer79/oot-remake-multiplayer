@@ -875,15 +875,36 @@ TEST_CASE("enemy forms kinds P4: Iron Knuckle: A dodge-attacks, the swing holds 
     CHECK_FALSE(d.Sunk());
 }
 
-TEST_CASE("enemy forms: a form's first brain verb is its own, the fight verb only after it (rc17f crash)") {
+TEST_CASE("enemy forms: the fight brain verb is the game's enum number, set only after its own first (rc17f/rc17j)") {
+    // The BSA keeps the game's BrainVerb enum number (LandBattle 12: every kind's brain root has that case,
+    // enemy_forms.check_form); 860217336 is the bgyml's murmur3 of the name, which no brain root handles: forcing it
+    // walked the selector's Alert child, a null node in a release game (the crash, own form and every copy).
+    CHECK(kFightBrainVerb == 12);  // (coop_enemy_forms_game.h kDrivenBrainVerb is it: test_enemy_forms.py)
     // Its BSA at 0 (its brain root not walked yet): its own first set runs, ours waits.
     CHECK_FALSE(RefuseOwnBrainVerb(true, false, 0));
     CHECK_FALSE(SetDrivenBrainVerbNow(0));
-    // Once in a verb: its own changes are refused, ours is set.
-    CHECK(RefuseOwnBrainVerb(true, false, 860217336));
-    CHECK(SetDrivenBrainVerbNow(860217336));
-    CHECK(SetDrivenBrainVerbNow(-1065114079));  // (a verb hash above 2^31 reads negative as s32)
+    // In its own first verb (Wolfos: SpringOutAppear 56, Wait 1): ours is set; its own changes still run (the game's,
+    // every one a case of its brain root).
+    for (const std::int32_t own : {1, 16, 18, 44, 56, 62}) {
+        CHECK(SetDrivenBrainVerbNow(own));
+        CHECK_FALSE(RefuseOwnBrainVerb(true, false, own));
+    }
+    // In the fight verb: its own changes are refused, ours is not set again (re-pick, a late copy, a reload: each new
+    // form or copy starts from its own BSA's verb again).
+    CHECK(RefuseOwnBrainVerb(true, false, kFightBrainVerb));
+    CHECK_FALSE(SetDrivenBrainVerbNow(kFightBrainVerb));
     // Our caller's own call and every other actor's: the game's.
-    CHECK_FALSE(RefuseOwnBrainVerb(true, true, 860217336));
-    CHECK_FALSE(RefuseOwnBrainVerb(false, false, 860217336));
+    CHECK_FALSE(RefuseOwnBrainVerb(true, true, kFightBrainVerb));
+    CHECK_FALSE(RefuseOwnBrainVerb(false, false, kFightBrainVerb));
+}
+
+TEST_CASE("enemy forms: the ask node is learnt only from an ask in the fight brain verb (rc17j)") {
+    // rc17j: Wolfos' own first verb SpringOutAppear asked Appear 95 from its own container; that node was learnt as the
+    // fight's. Only an ask made while the BSA is in the fight verb names the node our moves are asked with.
+    CHECK(LearnsNodeIn(kFightBrainVerb));
+    CHECK_FALSE(LearnsNodeIn(56));
+    CHECK_FALSE(LearnsNodeIn(1));
+    CHECK_FALSE(LearnsNodeIn(0));
+    CHECK_FALSE(LearnsNodeIn(860217336));
+    CHECK_FALSE(LearnsNodeIn(std::nullopt));  // (its brain verb not read)
 }

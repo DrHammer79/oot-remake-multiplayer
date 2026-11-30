@@ -37,7 +37,7 @@ keyboard gets a matching key).
 1. **The form actor** (`tools/puppet_pack/enemy_forms.py`, `build.py --enemy-forms`, off by default):
    `CoopForm_<Enemy>` is the enemy's own pack with its ActorParam merged and: its scheduler is the enemy's whole
    one (row 342 rc17f: every brain verb keeps its own container, so the form's own first verb never runs without the
-   container the game gives it; it must hold the fight, `Enemy_Stalchild_LandBattle`, brain verb 860217336); the fight's AI names the node our moves are asked with, and none of its own moves ever runs;
+   container the game gives it; it must hold the fight, `Enemy_Stalchild_LandBattle`, brain verb LandBattle: the game's BrainVerb enum number 12 at run time, 860217336 only in the bgyml files); the fight's AI names the node our moves are asked with, and none of its own moves ever runs;
    the player's affiliation (enemies take it for a foe, its attacks hit enemies); no `ActorGameDataSetting` (never
    in the save) and no `DropRef`. No AI file of ours (issue 198: actors with an AI root we made were refused).
 2. **The driver** (module): each frame, the pad to one action request through main+0xc08f0, the request the
@@ -133,8 +133,12 @@ forward.
 The Stalchild stays exactly as P1 shipped it: its Run is kept although none of its AI asks Run
 (`enemy_forms.P1_KEPT`, checked against its action root only). The Moblin with club is not a kind: its AI asks only Wait, Search and BasicAttack, so nothing it asks moves it.
 
-Every kind is held in the same fight brain verb (LandBattle, 860217336). The pack makes a kind only when the player's
-own romfs shows it can be driven (`enemy_forms.check_form`):
+Every kind is held in the same fight brain verb (LandBattle: the game's BrainVerb enum number 12, which the hook sets;
+860217336 is its murmur3, as the SchedulerParam bgyml files name it, and never a brain verb at run time: forcing it
+crashed every form, rc17f/rc17j). The pack makes a kind only when the player's own romfs shows it can be driven
+(`enemy_forms.check_form`):
+- its own brain root (BSAParam BrainAinPath) handles LandBattle: every SelectorBSABrainVerbUpdater of it has a case 12
+  (`ainb.brain_verb_cases`; any other verb takes the selector's OTHER child, an Alert node a release game never builds);
 - every move (and Wait) is asked by the enemy's own AI (`asked_verbs`: the ActionVerb parameters of its AI files, in
   its pack or in the newest `Pack/AI.Global.Product.<n>.pack.zs`, and its containers' own verbs);
 - its action root (BSAParam `ActionSlotMainAin`) has a plain command for each;
