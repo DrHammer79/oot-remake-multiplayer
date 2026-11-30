@@ -29,12 +29,22 @@ Sources of every value (worker-rules "no guessed values"):
   has no CoopNative copies). B #187: a smoke where one is in a log is a native FAIL, not a SETUP-FAIL. The present-line
   is NOT asserted yet: no real log has shown it; the test prints every "native player:" line of both logs into the
   report notes until it is pinned.
+- CREATES (smoke-drop-check, B #203 11:35): create_check.py's docstring cites every create line. The rc17d smoke PASSED
+  while no session of that build showed the native Link (its games made only the plain _Pvp puppet; the rc17b shot
+  tour's game A had all its CoopNative creates dropped by the game, state 4). test_coop_creates and the end of
+  test_title_and_load_again FAIL on any dropped/failed Coop* create, on a create timeout never made after, and, where
+  the game's own log says the native player is used (on, its input wraps, no fallback, not PvP copies all session), on
+  a game that never made the other player's CoopNative copy.
+- CREATE_FRAMES 1200 (~40 s of game): a puppet create times out after kCreateTimeoutMs 10000 ms and is tried again 5 s
+  later (lichii/hook/coop_puppet.h :669, coop_puppet.cpp :629); rc15 smoke2 (rc0121-d7af52031-smoke2) game B made its
+  CoopNative_Child 24255 ms after the create (game-out-B.txt :5014), after one timeout.
 """
 import os
 import re
 
 import pytest
 
+import create_check
 from bt_plugin import CRASH_LINE, DEFAULT_BOOT, boot_scene
 from pair import READY_FRAMES, TestTimeout
 
@@ -123,6 +133,49 @@ def test_native_player(pair):
                 if re.search(rx, ln):
                     hits.append("%s: %s (%s)" % (x, what, ln.strip()[:120]))
     assert not hits, "native FAIL (the real Player did not stay): " + "; ".join(hits)
+
+
+CREATE_FRAMES = 1200
+
+
+def _creates_ok(pair, what, native_pos=None):
+    """Both games' module logs read for the co-op creates (create_check): FAIL at once on a dropped/failed Coop* create
+    anywhere in the log; waits up to CREATE_FRAMES for every timed-out create to be made after all and, where the log
+    says the native player is used, for the other player's CoopNative copy (made since native_pos: a mark, or the
+    log's start). The notes say per game what was expected and made."""
+    last = {}
+    dropped = []
+
+    def clean():
+        for x in ("A", "B"):
+            r = create_check.read(pair.log[x].since(0))
+            if native_pos is not None:
+                r["native_made"] = create_check.read(pair.log[x].since(native_pos[x]))["native_made"]
+            last[x] = r
+            dropped.extend("%s: %s" % (x, d) for d in r["drops"])
+        assert not dropped, "a co-op create the game dropped: " + "; ".join(dropped)
+        return all(not create_check.problems(x, last[x]) for x in ("A", "B"))
+    try:
+        pair.until(what, clean, max_frames=CREATE_FRAMES)
+    except TestTimeout:
+        raise
+    except AssertionError as e:
+        if dropped:
+            raise
+        raise AssertionError("%s: %s" % (e, "; ".join(p for x in sorted(last) for p in create_check.problems(x, last[x]))))
+    finally:
+        for x in sorted(last):
+            pair.notes.append("%s creates: native %s (%s), made %s" % (
+                x, "expected" if last[x]["native_expected"] else "not expected", last[x]["native_why"],
+                ", ".join(last[x]["native_made"][:4]) or "none"))
+
+
+@pytest.mark.budget(90)    # (CREATE_FRAMES ~40 s of game at most)
+@pytest.mark.row("smoke: co-op creates (no dropped Coop* create, the other player's native copy made)")
+def test_coop_creates(pair):
+    """smoke-drop-check (B #203): after the warp, no Coop* create the game dropped, no create timeout never made after,
+    and the other player's native copy made on each game where its log says the native player is used."""
+    _creates_ok(pair, "both games' co-op creates made (no drop, no lost timeout, native copy where used)")
 
 
 # pause-close-0121 (rc4 smoke rc0121-48acee02-smoke, test_pause FAIL twice): the + of each game is pressed on its own,
@@ -291,3 +344,5 @@ def test_title_and_load_again(pair):
     pair.until("both games list two connected players again",
                lambda: all(len([p for p in ((pair.state(x).get("coop") or {}).get("players") or [])
                                 if p.get("state") == "connected"]) >= 2 for x in ("A", "B")), max_frames=900)
+    # (smoke-drop-check: the whole session's creates once more at its end, and the native copy made again after the load)
+    _creates_ok(pair, "both games' co-op creates made after the load again", native_pos=asked)
