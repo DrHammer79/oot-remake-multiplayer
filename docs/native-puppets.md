@@ -272,6 +272,17 @@ game's Skeleton files are. The carry pieces (carry AS root, retargeted Animation
 Planner shows the `_Carry` twin; while none was ever made, its first state-4 drop, 2nd timeout or 3rd refusal turns the
 pose off for the session (`Director::CarryFails`, log `young puppet: carry twin ... -> the plain copies`): the copies
 again, a carried copy plays Link's own Eaten. Kit pack: `--puppet-body=auto --puppet-liftable=auto --puppet-carry`.
+**Row 312 (lift-child-312): no Lift prompt at any player in rc17f.** Three gates, all read from the code: (1) the
+`_Pvp` copies had no Lift client (build.py `add_lift_prompt` skipped a copy that already had a sender), and since rc17
+PvP is on by default, so every young copy shown is a `_Pvp` one; now the Lift client goes after its LockOn and AutoAim
+clients in the same sender. (2) The default copy is the native one (the real Player, `CoopNative_<Age>[_Pvp]`), which
+the game never lifts and which the lifter never watched (a native slot is not drawn by the director); now a young
+player within `Planner::kLiftNearM` of our Link (lifting on: connected, and a pack with lifting) is shown by their look
+donor (the young puppet with Lift), and back to the real Player out of `kLiftLeaveM` after `kNativeBackMs`. (3) A look
+donor's place went to the lifter as slot number `0x40 + n` (no such player, never young, never asked); places, the
+held check and `CopyBusy` now go by `PlayerOf`. And a held player stays a real Player only parked (`NativeShows`), not
+dropped (`NativeKept`), so the donor being carried is not deleted. Only a young Link is lifted (owner rule
+2026-11-19): child or adult lifter on a child, never anyone on an adult.
 As ab35d44d3
 had it: **Row 317 (0.13.0): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:
