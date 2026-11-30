@@ -1121,6 +1121,14 @@ const char* MenuTabHelp(int tab);
 inline constexpr const char* kGameHelp = "A game you can join: A opens it, with a row for its join password if it has one.";
 inline constexpr const char* kTypingHelp =
     "Left and Right pick a letter, A types it. Delete, OK and Cancel are below. A keyboard types too.";
+// Find a game (View::kLan) in a session: the list's one line (on its card, ListLines) and the first row's help
+// (MinusHelp). Co-op that came with the game's start cannot be left from the menu: the game is started again.
+inline constexpr const char* kFindInSessionLine = "In a co-op game: leave it to find another.";
+inline constexpr const char* kFindLauncherLine = "Co-op is on: restart the game to find one.";
+inline constexpr const char* kFindInSessionHelp =
+    "You are in a co-op game. To find another, leave it first on Your game (a host: Stop hosting there).";
+inline constexpr const char* kFindLauncherHelp =
+    "Co-op came with the game's start. To find another game, start the game again without it.";
 // Where the - page's cursor is, for its help.
 struct HelpAt {
     View view = View::kMain;

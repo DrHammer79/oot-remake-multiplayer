@@ -1769,6 +1769,10 @@ std::string MinusHelp(const HelpAt& at, const Session& s) {
         return at.game ? kGameHelp : RowHelp(at.line);
     }
     if (at.row < 0) return {};
+    // (Find a game in a session: its first row says so and does nothing; its help says how to find another game, as
+    // every other row of the page has one. rc17 tour, shot 365-lobby-find: the left panel had no help)
+    if (at.view == View::kLan && at.row == 0 && (s.in_one || s.by_launcher))
+        return s.by_launcher ? kFindLauncherHelp : kFindInSessionHelp;
     const RowAction a = at.view == View::kMain ? ActionFor(at.tab, at.row, s) : ActionFor(at.view, at.row, s);
     if (at.copied && (a == RowAction::kCopyCode || a == RowAction::kCopyLan || a == RowAction::kCopyVpn))
         return kCopiedHelp;
@@ -2162,7 +2166,14 @@ static void MarkShown(std::vector<ListLine>* lines) {
 
 std::vector<ListLine> ListLines(const SessionView& v) {
     std::vector<ListLine> lines(kListRows);
-    if (v.s.in_one || v.s.by_launcher) return lines;
+    if (v.s.in_one || v.s.by_launcher) {
+        // (rc17 tour, shot 365-lobby-find: in a session the list had no line at all, so its card (ListCardShown) and
+        // everything on it were gone: an empty, broken-looking page. One line of text on the card says why no games
+        // are listed and how to find one; not the message box (`note`), which shows without the card)
+        lines[1].name = FitTo(CoopI18n::Tr(v.s.by_launcher ? kFindLauncherLine : kFindInSessionLine), kListLineChars);
+        MarkShown(&lines);
+        return lines;
+    }
     // (a heading of text: "Game | Players" with its value box read as a button that did nothing, a tester)
     // (the heading: the list and its page, "< 1 of 3 >" when there are more (a click on its left half goes back a
     // page, on its right half on); its box asks the list again (a click, or Y))

@@ -4150,6 +4150,46 @@ TEST_CASE("pause tab: the list's card shows while any line shows, not on the cha
     CHECK(ListCardShown(DetailLines(View::kSession, d), false, false));
 }
 
+TEST_CASE("pause tab: Find a game in a session shows its card with one line, and its row a help (rc17 shot 365-lobby-find)") {
+    SessionView v;
+    v.s.in_one = true;
+    v.lan_list = {{"Mido's game", "1/4"}};   // (games heard before the session: never listed in it)
+    v.s.lan_listed = 1;
+    std::vector<ListLine> lines = ListLines(v);
+    REQUIRE(lines.size() == static_cast<std::size_t>(kListRows));
+    CHECK(lines[0].name.empty());             // (no Refresh: nothing to join from inside a session)
+    CHECK(lines[1].name == kFindInSessionLine);
+    CHECK(lines[1].value.empty());
+    CHECK(lines[1].act == RowAction::kNone);
+    CHECK_FALSE(lines[1].note);               // (on the card, not in the message box alone)
+    CHECK(lines[1].name.size() <= kListLineChars);
+    for (std::size_t i = 2; i < lines.size(); ++i) CHECK(lines[i].name.empty());
+    CHECK(NoteLine(lines) == -1);
+    CHECK(ListCardShown(lines, false, false));   // (the page's parchment card, as the other co-op pages)
+    v.s.in_one = false, v.s.by_launcher = true;  // (co-op that came with the game's start)
+    lines = ListLines(v);
+    CHECK(lines[1].name == kFindLauncherLine);
+    CHECK(lines[1].name.size() <= kListLineChars);
+    CHECK(ListCardShown(lines, false, false));
+    v.s.by_launcher = false;                     // (out of a session: unchanged, the list and its Refresh)
+    lines = ListLines(v);
+    CHECK(lines[0].act == RowAction::kBrowseRefresh);
+    CHECK(lines[1].name == "Mido's game");
+
+    Session s;
+    HelpAt at;
+    at.view = View::kLan, at.tab = MinusPage::kLobby, at.row = 0;
+    CHECK(MinusHelp(at, s) == RowHelp(RowAction::kBrowseList));   // (solo: the row's own help)
+    s.in_one = true;
+    CHECK(MinusHelp(at, s) == kFindInSessionHelp);
+    s.hosting = true;
+    CHECK(MinusHelp(at, s) == kFindInSessionHelp);
+    s.in_one = s.hosting = false, s.by_launcher = true;
+    CHECK(MinusHelp(at, s) == kFindLauncherHelp);
+    at.row = kRows - 1;                                           // (Back keeps its own)
+    CHECK(MinusHelp(at, s) == RowHelp(RowAction::kBack));
+}
+
 TEST_CASE("pause tab: an empty list's note is the one line the game's message box shows, a list with lines never (row 339b)") {
     SessionView v;   // (this network, nothing heard yet: "Looking for games..." under the heading)
     std::vector<ListLine> lines = ListLines(v);
