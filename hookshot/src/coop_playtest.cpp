@@ -23,12 +23,14 @@
 #include <optional>
 #include <string>
 #include <thread>
+
 #include <vector>
 
 
 #include "common/logging.h"
 #include "coop/host/game_items.hpp"
 #include "coop_camera.h"
+#include "coop_exit_thread.h"
 #include "coop_cheat_give.h"
 #include "coop_cheats.h"
 #include "coop_fairy.h"
@@ -84,7 +86,7 @@ std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_stop{false};
 std::unique_ptr<Gate> g_gate;
 MoveHold g_move;  // `move`: the world yaw the pad hook turns into the stick (PadMove)
-std::thread g_thread;
+CoopExitThread::Thread g_thread;   // (crash-age-0130: coop_exit_thread.h)
 Core::System* g_system = nullptr;
 std::filesystem::path g_dir;  // <game>/playtest
 SocketHandle g_listener = kNoSocket;

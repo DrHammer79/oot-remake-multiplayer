@@ -4,6 +4,10 @@
 #include <doctest/doctest.h>
 
 #include <array>
+#include <thread>
+#include <memory>
+#include <chrono>
+#include <atomic>
 #include <cctype>
 #include <cstddef>
 
@@ -21,6 +25,7 @@
 #include "coop_counters.h"
 #include "coop_world.h"
 #include "coop_hold.h"
+#include "coop_exit_thread.h"
 #include "coop_hookshot.h"
 #include "coop_null_page.h"
 #include "hos_coop_save_load.h"
@@ -455,6 +460,43 @@ TEST_CASE("hookshot: co-op's per-frame work runs at each present, the game calls
     CHECK(patch.find("+    hos_coop_present();") != std::string::npos);
     CHECK(patch.find("+    if (__atomic_load_n(&state, __ATOMIC_ACQUIRE) == 2) coop_frame(NULL, HOS_COOP_SITE_PRESENT);") !=
           std::string::npos);
+}
+
+TEST_CASE("hookshot: crash-age-0130 row 377: a module-lifetime thread destroyed still joinable is let go of, not std::terminate") {
+    // Longshot ends the game with ExitProcess (the window closed): the CRT atexit list (hos_coop_stop) never runs, the
+    // other threads end, our DLL unloads and its globals are destroyed with their std::thread still joinable.
+    auto go = std::make_shared<std::atomic<bool>>(false);
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    {
+        CoopExitThread::Thread t;
+        CHECK_FALSE(t.joinable());
+        t = std::thread([go, done] {
+            while (!go->load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            done->store(true);
+        });
+        CHECK(t.joinable());
+    }   // (a plain std::thread here calls std::terminate: the 0xC0000409 of the WER dumps)
+    go->store(true);
+    for (int i = 0; i < 2000 && !done->load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    CHECK(done->load());   // the thread was let go of and ran on
+    {
+        CoopExitThread::Thread joined([] {});
+        joined.join();     // a joined one is destroyed as before
+    }
+    // Every module-lifetime std::thread global is one (look worker: the dumps' g_worker; mods hasher; play-test bridge;
+    // room list), and Longshot's window close is still ExitProcess (else this would not be needed).
+    const std::pair<const char*, const char*> globals[] = {
+        {"coop_look_live.cpp", "CoopExitThread::Thread g_worker;"},
+        {"coop_mods_runtime.cpp", "CoopExitThread::Thread g_hasher;"},
+        {"coop_playtest.cpp", "CoopExitThread::Thread g_thread;"},
+        {"coop_room_list.cpp", "CoopExitThread::Thread g_thread;"},
+    };
+    for (const auto& [file, decl] : globals) {
+        const std::string src = ReadFile(kRepo / "hookshot" / "src" / file);
+        INFO(file);
+        CHECK(src.find(decl) != std::string::npos);
+        CHECK(src.find("\nstd::thread g_") == std::string::npos);
+    }
 }
 
 TEST_CASE("hookshot: co-op draws over the picture through Hookshot's ImGui (chat lines, name tags)") {
