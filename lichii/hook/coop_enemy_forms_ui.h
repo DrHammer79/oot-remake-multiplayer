@@ -104,28 +104,40 @@ struct StripPad {
     bool down = false;    // D-pad Down
     bool left = false;    // D-pad Left
     bool right = false;   // D-pad Right
+    bool up = false;      // D-pad Up (forms-strip-fix: kept from the game with the rest of the D-pad)
     bool cancel = false;  // B
     float stick_x = 0;    // the left stick, -1 left .. 1 right
 };
 
-// The pad bits the strip takes from the game while it is open (the glue clears them; hookshot's pad bits:
-// coop_pause_tab.h kPadB, kPadLeft, kPadRight, and the left stick's direction bits).
+// The pad bits the strip takes from the game (the glue clears Out::eat_mask; hookshot's pad bits:
+// coop_pause_tab.h kPadB, kPadLeft, kPadUp, kPadRight, kPadDown, and the left stick's direction bits).
 namespace pad {
 inline constexpr std::uint64_t b = 1ull << 1;
 inline constexpr std::uint64_t left = 1ull << 12;
+inline constexpr std::uint64_t up = 1ull << 13;
 inline constexpr std::uint64_t right = 1ull << 14;
 inline constexpr std::uint64_t down = 1ull << 15;
 inline constexpr std::uint64_t stick_l_dirs = 0xFull << 16;
-inline constexpr std::uint64_t kEatenWhileOpen = b | left | right | down | stick_l_dirs;
+inline constexpr std::uint64_t kDpad = left | up | right | down;
+// While the hold is the strip's (open, or closed by B / a turn back with Down still held).
+inline constexpr std::uint64_t kEatenWhileOpen = b | kDpad | stick_l_dirs;
+// The buttons that stay kept from the game after the strip let them go, until each is let go (a D-pad Right still
+// held when D-pad Down is let go must not reach the game as a new press: forms-strip-fix, Navi's talk on rc17).
+inline constexpr std::uint64_t kKeptUntilLetGo = b | left | up | right;
 }  // namespace pad
 
 // Hold D-pad Down to open, move, let go to take. One Step per pad read.
 //
 // - Not armed (CoopEnemyForms::DownArmed false: a menu, an event, adult Link, forms off, nothing to take): D-pad
 //   Down is the game's as it comes, an open strip closes with no pick.
-// - Plain Link: every press reaches the game at once and until the hold has lasted kOpenMs (the game's own d-pad
-//   bottom slot, PlayerStatus_00 Pa_GuideCross_00 N_Down_00, keeps its tap); then, with at least one form to take,
-//   the strip opens on Link and the rest of the hold is ours. With none, the hold stays the game's.
+// - Plain Link with at least one form to take: D-pad Down is held back from the game while the hold may become the
+//   strip's, and so are D-pad Left / Up / Right (none of the game's d-pad actions, Navi's talk, the ocarina, fire
+//   under the strip: forms-strip-fix, rc17). A tap (let go before kOpenMs) is given to the game on the let go, held
+//   kTapMs (the game's own d-pad bottom slot, PlayerStatus_00 Pa_GuideCross_00 N_Down_00, keeps its tap). Held
+//   kOpenMs, the strip opens on Link and the whole hold is ours. With no form to take, the hold is the game's from
+//   its first read, as it comes.
+// - After the strip's hold (or a held-back one): B and D-pad Left / Up / Right that were kept from the game stay
+//   kept until each is let go (pad::kKeptUntilLetGo), so a button still held at the let go is never a new press.
 // - In a form (in_form): the pad is the form's (the glue keeps it from Link), so D-pad Down is never the
 //   game's; a tap (let go before kOpenMs) is back to Link, a hold opens the strip on the current form.
 // - Open: D-pad Left / Right step the cursor (held: again after kRepeatFirstMs, then every kRepeatMs), the stick
@@ -140,11 +152,14 @@ public:
     static constexpr std::uint64_t kRepeatMs = 150;
     static constexpr float kStickOn = 0.5f;
     static constexpr float kStickOff = 0.3f;
+    static constexpr std::uint64_t kTapMs = 100;   // a held-back tap given to the game: >= 3 frames at 30 fps
 
     struct Out {
         bool down_to_game = false;  // the game gets D-pad Down this read
         bool eat = false;           // this hold is the strip's (open, or closed by B / a turn back with Down still
-                                    // held): the glue keeps pad::kEatenWhileOpen from the game
+                                    // held): the glue keeps the left stick from the game too
+        std::uint64_t eat_mask = 0; // the pad bits the glue keeps from the game this read (pad::kEatenWhileOpen
+                                    // while `eat`; the D-pad while a hold may become ours; kKeptUntilLetGo after)
         bool open = false;          // the strip shows
         bool opened = false;        // it opened this read
         bool closed = false;        // it closed this read (with or without a pick)
@@ -164,6 +179,8 @@ private:
     enum class Dir : std::int8_t { none = -1, left = 0, right = 1 };
     bool Move(int step, std::size_t count);
     void Close();
+    Out Decide(const StripPad& p, std::uint64_t now_ms, bool armed, std::size_t count, bool in_form,
+               std::size_t current);
 
     std::optional<std::uint64_t> since_ms_;  // D-pad Down held since (armed)
     bool spent_ = false;     // this hold opened, closed or began unarmed: not counted again until let go
@@ -174,6 +191,8 @@ private:
     std::uint64_t next_repeat_ms_ = 0;
     bool stick_out_ = false;    // the stick is past kStickOn (until back under kStickOff)
     bool cancel_held_ = false;  // B was held at the last read while open (a close needs a new press)
+    std::uint64_t tap_until_ms_ = 0;  // a held-back tap of D-pad Down is the game's until then
+    std::uint64_t kept_ = 0;          // pad::kKeptUntilLetGo bits kept from the game, until each is let go
 };
 
 }  // namespace CoopEnemyFormsUi
