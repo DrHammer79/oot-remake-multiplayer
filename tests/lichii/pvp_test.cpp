@@ -389,3 +389,65 @@ TEST_CASE("pvp: row 309: one mercy for both paths (a native hurt keeps today's P
     m.Since(0);
     CHECK_FALSE(m.Refuses(5 * kS + kMercyUs));
 }
+
+TEST_CASE("pvp: row 371: our replay written, its fall with no hit id is taken once (a 2-quarter slash cost 4)") {
+    using CoopPvp::PendingGive;
+    // Our Link's Life keeps its last hit id at 0xffffffff when it takes our replay: the fall comes with no id.
+    auto written = [](std::int32_t take, std::int32_t expect) {
+        PendingGive g{take, expect, 100, true};
+        g.written = true;
+        return g;
+    };
+    CoopPvp::LinkLifeWatch w;
+    std::vector<PendingGive> gives{written(2, 14)};
+    CHECK_FALSE(w.Follow(gives, 16, 14, false, false, true));  // the landing: not held, nothing booked
+    CHECK(gives[0].expect == 14);                              // life 14 <= 14: taken (was: held, lowered to 12)
+    CHECK_FALSE(w.Follow(gives, 14, 14, false, false, true));
+    CHECK(gives[0].expect == 14);
+    // Adult damage rates: the same with a bigger take.
+    w.Reset();
+    gives = {written(8, 24)};
+    CHECK_FALSE(w.Follow(gives, 32, 24, false, false, true));
+    CHECK(gives[0].expect == 24);
+    // Not yet written: a no-id fall is still held, then harm (a fire floor before our replay reached the Life).
+    w.Reset();
+    gives = {PendingGive{2, 14, 100, true}};
+    CHECK(w.Follow(gives, 16, 14, false, false, true));
+    gives[0].written = true;
+    CHECK_FALSE(w.Follow(gives, 14, 14, false, false, true));
+    CHECK(gives[0].expect == 12);  // still owed: the replay's own fall comes next
+    CHECK_FALSE(w.Follow(gives, 14, 12, false, false, true));
+    CHECK(gives[0].expect == 12);  // life 12 <= 12: taken once
+    // Written, and a fall bigger than the take: the take is the landing, the rest held then harm.
+    w.Reset();
+    gives = {written(2, 14)};
+    CHECK(w.Follow(gives, 16, 11, false, false, true));
+    CHECK_FALSE(w.Follow(gives, 11, 11, false, false, true));
+    CHECK(gives[0].expect == 11);  // life 11 <= 11: taken, the 3 of harm never dealt again
+    // A monster's hit (its id moved, not ours) while our written replay waits is still harm.
+    w.Reset();
+    gives = {written(2, 14)};
+    CHECK_FALSE(w.Follow(gives, 16, 12, true, false, true));
+    CHECK(gives[0].expect == 10);
+    // Refused (invincible frames): no fall, nothing moves; the caller writes after the wait.
+    w.Reset();
+    gives = {written(2, 14)};
+    CHECK_FALSE(w.Follow(gives, 16, 16, false, false, true));
+    CHECK(gives[0].expect == 14);
+    // Two players' hurts (3+ players), both written: each fall is its own landing, nothing lowered.
+    w.Reset();
+    gives = {written(2, 14), written(4, 10)};
+    CHECK_FALSE(w.Follow(gives, 16, 14, false, false, true));
+    CHECK(gives[0].expect == 14);
+    CHECK(gives[1].expect == 10);
+    gives.erase(gives.begin());  // (life 14 <= 14: the caller books the first)
+    CHECK_FALSE(w.Follow(gives, 14, 10, false, false, true));
+    CHECK(gives[0].expect == 10);
+    // The written replay's id comes a read late after its no-id landing: nothing is lowered then.
+    w.Reset();
+    gives = {written(2, 14), written(2, 12)};
+    CHECK_FALSE(w.Follow(gives, 16, 14, false, false, true));
+    gives.erase(gives.begin());
+    CHECK_FALSE(w.Follow(gives, 14, 14, false, true, true));
+    CHECK(gives[0].expect == 12);
+}
