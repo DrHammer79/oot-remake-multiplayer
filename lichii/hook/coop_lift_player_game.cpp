@@ -234,7 +234,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 for (const auto& r : Remotes()) {
                     if (r.number == p.number) young = r.young;
                 }
-                copies.push_back(CopyView{p.number, p.drawn, p.game, young, p.left});
+                copies.push_back(CopyView{p.number, p.drawn, p.game, young, p.left, p.held});
             }
         }
         const Vec3 our_link = reading ? Vec3{reading->position[0], reading->position[1], reading->position[2]}

@@ -207,6 +207,34 @@ inline bool PickUpStarts(std::optional<OurLift> before) {
 inline bool MovedTowardUs(const Vec3& game, const Vec3& drawn, const Vec3& our_link) {
     return Flat(game, our_link) <= Flat(drawn, our_link) + kMovedM / 2;
 }
+// Row 312 round 7 (hot-lift-0130's finding 1, each site read again in our dump): the game's own record of what our
+// Link holds, the ground truth the three checks above only start. Our Player's Lifter component is
+// [[player+0x270]+0x2c8] (main+0x7fa908 and main+0x2e4c8ac read [[x+0x270]+0x2c8]+0x2b0); its state word +0x2b0 is 0
+// when it holds nothing (its SetState main+0xff10f0: state 0 clears the link at +0x1b0 through main+0x20b6f0 and
+// writes -1 to +0x1a8); the held actor's link starts at +0x1a8 with the actor's id (the game's link resolver
+// main+0x5f0920, called on Lifter+0x1a8 by the throw code main+0x2e515c0, takes an actor only when its +0x458 equals
+// that id; record +0x1b8, generation +0x1c0, -1 none).
+namespace held {
+inline constexpr std::uint64_t kComponentLifter = 0x2c8;  // [actor+0x270]+0x2c8: the Lifter (main+0x7fa908 reads it)
+inline constexpr std::uint64_t kLifterState = 0x2b0;      // u32, 0: holds nothing (SetState main+0xff10f0)
+inline constexpr std::uint64_t kLifterHeldId = 0x1a8;     // u32: the held actor's id, -1 none (main+0x5f0920)
+inline constexpr std::uint64_t kActorId = 0x458;          // u32: an actor's id, as the link resolver compares it
+inline constexpr std::uint32_t kNoId = 0xffffffffu;       // SetState's state 0 writes it
+}  // namespace held
+struct GameHeld {
+    std::uint32_t state = 0;
+    std::uint32_t id = held::kNoId;
+};
+enum class HeldBy : std::uint8_t {
+    nothing,    // our Link's Lifter holds nothing (state 0 or no id)
+    this_copy,  // it holds THIS copy (its id)
+    other,      // it holds another thing (a pot, a Cucco, another copy)
+};
+inline HeldBy HeldOf(const GameHeld& g, std::uint32_t copy_id) {
+    if (g.state == 0 || g.id == held::kNoId) return HeldBy::nothing;
+    return g.id == copy_id && copy_id != held::kNoId ? HeldBy::this_copy : HeldBy::other;
+}
+
 // - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one
 //   we drew nearest to him can be it; another copy moved beside it at the same time is not this lift. `others`: the
 //   other liftable copies' drawn places. A tie counts as nearest.
@@ -229,6 +257,8 @@ struct CopyView {
     // such a copy is asked for: LiftYield's checks (PickUpStarts, MovedTowardUs, NearestCopy) run on the director's
     // own frame, the same frame as the copy's place and our Link's verbs; the glue runs on another thread.
     bool left = false;
+    // Row 312 round 7: whether our Link's Lifter holds THIS copy (HeldOf), as the director read it; nothing: not read.
+    std::optional<bool> held;
 };
 
 // The lifter's side: at most one lift at a time.
@@ -278,7 +308,7 @@ public:
                 Drop();
                 break;
             }
-            Carry(our_link, *mine->game, now_us, out);
+            Carry(our_link, *mine->game, mine->held, now_us, out);
             break;
         }
         // A refused or ended copy is asked again only once the game lets it down.
@@ -355,7 +385,8 @@ private:
                 continue;
             }
             n = rose ? std::max(n, 0) + 1 : 0;
-            if (n >= kRiseFrames && !Blocked(c.number) && c.number != 0) {
+            // Round 7: asked only once the game's Lifter holds THIS copy (when read); until then it waits.
+            if (n >= kRiseFrames && !Blocked(c.number) && c.number != 0 && c.held.value_or(true)) {
                 state_ = State::asking;
                 who_ = c.number;
                 since_us_ = now_us;
@@ -367,7 +398,7 @@ private:
         }
     }
 
-    void Carry(const Vec3& our_link, const Vec3& at, std::uint64_t now_us, Out& out) {
+    void Carry(const Vec3& our_link, const Vec3& at, std::optional<bool> held, std::uint64_t now_us, Out& out) {
         const Carried now{Flat(at, our_link), at[1] - our_link[1]};
         if (state_ == State::holding) {
             // Row 312 round 5: the carried place is taken once our Link carries it (sub Lift), not during the
@@ -382,7 +413,8 @@ private:
             }
             // The game let go: our Link's own lift is over (no lift verb: thrown and done, put down, dropped by a
             // hit), or the copy left the hands by its place (the verbs not read, or a frame ahead of them).
-            const bool let_go = our_lift_ == OurLift::none;
+            // Round 7: the game's Lifter no longer holds it (state back to 0, id -1: thrown, set down, dropped).
+            const bool let_go = our_lift_ == OurLift::none || (held == false && our_lift_ != OurLift::picking);
             if (let_go || now.flat > carried_->flat + kReleaseM || now.height < carried_->height - kReleaseM) {
                 state_ = State::flying;  // out of our Link's hands: thrown, or set down
                 since_us_ = now_us;
@@ -465,9 +497,12 @@ public:
     // Round 6: `before`: our Link's lift on the director frame before (PickUpStarts); `nearest`: no other liftable
     // copy was drawn nearer to our Link (NearestCopy). A move begins to be left to the game only at a pick-up's
     // start, toward our Link (MovedTowardUs), on the nearest copy. True: leave the copy to the game this frame.
+    // Round 7: `game_held`: what our Link's Lifter holds (HeldOf); nothing: not read (round 6's checks alone). It
+    // confirms the move: another thing held never starts or ends the yield; THIS copy held confirms it; nothing held
+    // is allowed while our Link picks up and for kRiseFrames, then the yield is undone.
     bool Frame(const std::optional<Vec3>& game, const Vec3& drawn, const std::optional<Vec3>& our_link,
                std::optional<OurLift> lift, std::optional<OurLift> before, bool anim_lifts, bool held,
-               bool nearest) {
+               bool nearest, std::optional<HeldBy> game_held = std::nullopt) {
         yielding_ = false;
         const bool lifting = lift ? *lift != OurLift::none : anim_lifts;  // our Link's lift goes on
         const bool starts = lift ? Lifts(*lift) : anim_lifts;            // it may take something now
@@ -495,9 +530,23 @@ public:
             // copy moved away from him, or another copy is nearer. Placed again; a new move may be tried.
             if (lift && !PickUpStarts(before)) return false;
             if (!nearest || !MovedTowardUs(*game, drawn, *our_link)) return false;
+            if (game_held == HeldBy::other) return false;  // round 7: our Link's Lifter holds another thing
             frames_ = 0;
+            confirmed_ = false;
         }
         ++frames_;
+        if (game_held) {
+            // Round 7: the game's own word on THIS copy.
+            const bool picking = lift == OurLift::picking;
+            if (*game_held == HeldBy::this_copy) {
+                confirmed_ = true;
+            } else if (*game_held == HeldBy::other || confirmed_ || (!picking && frames_ > kRiseFrames)) {
+                spent_ = true;  // another thing taken, let go, or never taken: placed again
+                frames_ = -1;
+                confirmed_ = false;
+                return false;
+            }
+        }
         const bool ours = lift ? lifting : (anim_lifts || frames_ <= kLiftLagFrames);
         if (!ours || frames_ > kYieldMaxFrames) {
             spent_ = true;  // our Link's lift ended with no hold, or never asked for (blocked, no session)
@@ -508,9 +557,11 @@ public:
         return true;
     }
     bool Yielding() const { return yielding_; }
+    bool Confirmed() const { return confirmed_; }  // round 7: the game's Lifter held THIS copy in this yield
 
 private:
     int frames_ = -1;  // frames left to the game since the move began; -1 none
+    bool confirmed_ = false;
     bool spent_ = false;
     bool was_held_ = false;
     bool yielding_ = false;

@@ -313,6 +313,16 @@ left to the game (`GamePlace::left`, written with the game's place under one loc
 `coop: lift: P<n>'s copy moved while our Link lifts (...), but not as its thing: not asked` once a move. Tests:
 lift_player_test (a pot carried, a copy moved 0.25 m in one frame, standing and downed; two copies near). Owner
 check: carry a pot into the other player: no lift.
+
+**Row 312, round 7: the game's own word.** hot-lift-0130 found what our Link's Lifter holds, and each site was read
+again in our dump (`coop_lift_player.h` namespace `held`): the Lifter is `[[player+0x270]+0x2c8]`, its state
+`+0x2b0` (0: holds nothing; SetState main+0xff10f0 then writes -1 to `+0x1a8` and clears the link), and `+0x1a8` is
+the held actor's id, which the game's link resolver (main+0x5f0920) matches with an actor's `+0x458`. Round 6's checks
+now only START a yield. Then `HeldOf` decides: another thing held never starts a yield and undoes one; THIS copy held
+confirms it; nothing held is allowed while our Link picks up and for `kRiseFrames` frames, then the copy is placed
+again. The Lifter asks only once the game holds THIS copy, and a carry ends (a flight) when the game's Lifter lets
+it go. Log: `P<n> lift: our Link's Lifter holds this copy|another thing`, once a change. Lifter not read: round 6's
+checks alone.
 As ab35d44d3
 had it: **Row 317 (0.13.0): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:

@@ -816,3 +816,80 @@ TEST_CASE("lift player: round 6, two copies near our Link: only the nearest one 
     REQUIRE(second.ask);
     CHECK(second.ask->lifted == 2);
 }
+
+TEST_CASE("lift player: round 7, the game's Lifter: held id match, another thing (a pot), or none (-1)") {
+    constexpr std::uint32_t kCopyId = 0x1234;
+    constexpr std::uint32_t kPotId = 0x777;
+    CHECK(HeldOf(GameHeld{1, kCopyId}, kCopyId) == HeldBy::this_copy);
+    CHECK(HeldOf(GameHeld{1, kPotId}, kCopyId) == HeldBy::other);
+    CHECK(HeldOf(GameHeld{1, held::kNoId}, kCopyId) == HeldBy::nothing);
+    CHECK(HeldOf(GameHeld{0, kCopyId}, kCopyId) == HeldBy::nothing);  // state 0: holds nothing
+    CHECK(HeldOf(GameHeld{1, held::kNoId}, held::kNoId) == HeldBy::nothing);
+
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 across{0.1f, 0.15f, 0.0f};
+    const std::optional<Vec3> ours = kLink;
+    const auto picking = std::optional<OurLift>(OurLift::picking);
+    const auto carrying = std::optional<OurLift>(OurLift::carrying);
+    const auto none = std::optional<OurLift>(OurLift::none);
+    SUBCASE("this copy held: confirmed, left until the hold, and the Lifter asks") {
+        LiftYield y;
+        CHECK(y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::nothing));
+        CHECK_FALSE(y.Confirmed());
+        CHECK(y.Frame(across, floor, ours, carrying, picking, false, false, true, HeldBy::this_copy));
+        CHECK(y.Confirmed());
+        for (int i = 0; i < 30; ++i) CHECK(y.Frame(across, floor, ours, carrying, carrying, false, false, true,
+                                                   HeldBy::this_copy));
+        Lifter l;
+        l.SetOurLift(OurLift::carrying);
+        std::uint64_t now = 0;
+        CopyView c = Copy(2, floor, across);
+        c.held = false;  // not yet held: the Lifter waits
+        CHECK_FALSE(l.Frame(kLink, {c}, now += kFrame).ask);
+        CHECK_FALSE(l.Frame(kLink, {c}, now += kFrame).ask);
+        c.held = true;
+        CHECK(l.Frame(kLink, {c}, now += kFrame).ask);
+    }
+    SUBCASE("a pot held: never started, even at a pick-up's start; another thing taken mid-yield undoes it") {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::other));
+        LiftYield z;
+        CHECK(z.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::nothing));
+        CHECK_FALSE(z.Frame(across, floor, ours, carrying, picking, false, false, true, HeldBy::other));
+        CHECK_FALSE(z.Yielding());
+        CHECK_FALSE(z.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::this_copy));  // spent
+    }
+    SUBCASE("none held (-1): left while picking up and kRiseFrames, then put back") {
+        LiftYield y;
+        CHECK(y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::nothing));
+        for (int i = 0; i < 20; ++i) {
+            CHECK(y.Frame(across, floor, ours, picking, picking, false, false, true, HeldBy::nothing));
+        }
+        LiftYield z;
+        CHECK(z.Frame(across, floor, ours, carrying, picking, false, false, true, HeldBy::nothing));
+        for (int i = 1; i < kRiseFrames; ++i) {
+            CHECK(z.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::nothing));
+        }
+        CHECK_FALSE(z.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::nothing));
+    }
+    SUBCASE("held, then the Lifter lets go (state 0, id -1): the yield ends, and the carry ends as a flight") {
+        LiftYield y;
+        CHECK(y.Frame(across, floor, ours, carrying, picking, false, false, true, HeldBy::this_copy));
+        CHECK_FALSE(y.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::nothing));
+        Lifter l;
+        l.SetOurLift(OurLift::carrying);
+        std::uint64_t now = 0;
+        CopyView c = Copy(2, floor, across);
+        c.held = true;
+        l.Frame(kLink, {c}, now += kFrame);
+        REQUIRE(l.Frame(kLink, {c}, now += kFrame).ask);
+        l.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none}, now);
+        auto out = l.Frame(kLink, {c}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::held);
+        c.held = false;  // the game's Lifter let go, though the verbs still say carrying
+        out = l.Frame(kLink, {c}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::flying);
+    }
+}

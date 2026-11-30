@@ -917,6 +917,7 @@ private:
         // from its first frame, before the Lifter asks; lift_yield_said: the 'left to the game' line was written.
         CoopLiftPlayer::LiftYield lift_yield;
         bool lift_yield_said = false;
+        CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
         bool body_move = false;             // the game's setter is owed for the place last written
         bool body_said = false;             // the copy's first 'body:' line (its class) was written
         std::optional<Mat3> body_rotation;  // the rotation last handed to the physics
@@ -1118,6 +1119,8 @@ private:
     std::uint64_t own_lift_frame_ = 0;  // OwnLift's frame and reading (0: never read)
     std::optional<CoopLiftPlayer::OurLift> own_lift_;
     std::optional<CoopLiftPlayer::OurLift> own_lift_before_;  // round 6: the reading of the director frame before
+    std::optional<CoopLiftPlayer::GameHeld> own_held_;  // round 7: what our Link's Lifter holds (nothing: not read)
+    bool own_held_read_said_ = false;
     std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
     bool own_lift_read_said_ = false;                       // 'verbs not read' logged
     float tint_ = 0.0f;
@@ -1504,6 +1507,7 @@ struct GamePlace {
     Vec3 drawn{};
     std::optional<Vec3> game;
     bool left = false;  // row 312 round 6: the director left it to the game (LiftYield or the hold) on that frame
+    std::optional<bool> held;  // round 7: our Link's Lifter holds it (its actor id); nothing: not read
 };
 void WatchGamePlaces(bool on);
 void SetGameHolds(std::uint8_t number);
