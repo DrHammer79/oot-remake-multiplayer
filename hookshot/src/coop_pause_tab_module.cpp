@@ -4532,6 +4532,8 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         bool early_live = false;   // our page back at the strip's update: its rows' words set there too
         int focused = -1;
         int minus_words = -1, minus_tab = -1, minus_decide = -1;   // (the - menu's page: after the lock)
+        int minus_shown_tab = -1, minus_row = -1;   // (the - menu's tab of ours and its rows' cursor: the second A's wait)
+        bool minus_in_list = false;
         std::uint64_t gen = 0;
         const bool calls = ctx != nullptr && CanCall();
         const std::uint64_t update_t0 = NowMs();   // (trace: a slow update of ours is logged, below)
@@ -4569,6 +4571,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             why = g_page.TakeWhy();
             g_mouse = g_page.MousePage();
             if (f.kind == Kind::kPages && now_shown) focused = FocusedRow();
+            minus_shown_tab = g_page.MinusTab(), minus_row = g_page.MinusRow(), minus_in_list = g_page.MinusInList();
             if (d.any() && calls) {
                 if (f.kind == Kind::kPages) ApplyPages(ctx, f, d);
                 if (f.kind == Kind::kStrip && d.set_page && g_pages_screen != 0 && g_pages_ok &&
@@ -4635,7 +4638,11 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         if (early_live && calls && LiveDue(g_pages_gen) && CoopNativeUi::ScreenLive(g_pages_screen)) {
             LiveRows(ctx, g_pages_layout, g_pages_gen, ViewNow(ViewShown()));   // (another screen's layout: live only)
         }
-        if (!now_shown) g_confirm_until = 0;
+        // (the + page not shown: the wait stays only on the - menu's tab of ours, its cursor on that row; row 365)
+        if (!now_shown && !KeepConfirmMinus(minus_shown_tab, minus_row, minus_in_list, g_confirm_row.load(),
+                                            g_confirm_by_mouse.load())) {
+            g_confirm_until = 0;
+        }
         // (trace) A tester saw the screen stop for a moment as the Multiplayer page opened: an update of ours that
         // took long is logged, with the part under our lock (the page's calls) and the rest (the rows' words).
         if (const std::uint64_t took = NowMs() - update_t0; took >= 25 && g_slow_logged < 20) {
