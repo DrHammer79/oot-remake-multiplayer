@@ -850,7 +850,7 @@ TEST_CASE("lift player: round 7, the game's Lifter: held id match, another thing
         c.held = true;
         CHECK(l.Frame(kLink, {c}, now += kFrame).ask);
     }
-    SUBCASE("a pot held: never started, even at a pick-up's start; another thing taken mid-yield undoes it") {
+    SUBCASE("a pot held: never started, even at a pick-up's start, and another thing taken mid-yield undoes it") {
         LiftYield y;
         CHECK_FALSE(y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::other));
         LiftYield z;
