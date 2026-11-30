@@ -1658,7 +1658,7 @@ class MergeMembersTest(unittest.TestCase):
             dict(game, **{"MenuOverlay_00.buil": b"pack strip", "Y.buil": b"pack Y"})))
         self.put(os.path.join(self.mod, "romfs", *common.split("/")), self.archive(
             dict(game, **{"MenuOverlay_00.buil": b"his strip", "Y.buil": b"his Y"})))
-        with mock.patch.object(mt.pause_menu, "shown_page", lambda pages: ((pages, 1.0), (2.0, 3.0))),                 mock.patch.object(mt.pause_menu, "add_tab", lambda d: d + b"+tabs"),                 mock.patch.object(mt.pause_menu, "add_minus_page", lambda d, place, size: d + b"+page"):
+        with mock.patch.object(mt.pause_menu, "shown_page", lambda pages: ((pages, 1.0), (2.0, 3.0))),                 mock.patch.object(mt.pause_menu, "add_tab", lambda d: d + b"+tabs"),                 mock.patch.object(mt.pause_menu, "add_minus_page_under", lambda d, place, size: d + b"+page"):
             self.merge()
         raw = read(os.path.join(self.mod, "romfs", *common.split("/")))
         got = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
@@ -1811,7 +1811,7 @@ class MergeMembersTest(unittest.TestCase):
             dict(game, **{"Seed.buil": b"seed only"})))
         with mock.patch.object(mt.pause_menu, "shown_page", lambda pages: ((pages, 1.0), (2.0, 3.0))), \
                 mock.patch.object(mt.pause_menu, "add_tab", lambda d: d + b"+tabs"), \
-                mock.patch.object(mt.pause_menu, "add_minus_page", lambda d, place, size: d + b"+page"):
+                mock.patch.object(mt.pause_menu, "add_minus_page_under", lambda d, place, size: d + b"+page"):
             self.merge()
         raw = read(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")))
         got = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
@@ -1837,7 +1837,7 @@ class MergeMembersTest(unittest.TestCase):
         self.lines.clear()
         with mock.patch.object(mt.pause_menu, "shown_page", lambda pages: ((pages, 1.0), (2.0, 3.0))), \
                 mock.patch.object(mt.pause_menu, "add_tab", lambda d: d + b"+tabs"), \
-                mock.patch.object(mt.pause_menu, "add_minus_page", lambda d, place, size: d + b"+page"):
+                mock.patch.object(mt.pause_menu, "add_minus_page_under", lambda d, place, size: d + b"+page"):
             self.merge()
         self.assertFalse(any(common in l and "already" in l for l in self.lines))
         raw = read(os.path.join(self.mods, self.HAND, "romfs", *common.split("/")))
