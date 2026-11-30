@@ -116,6 +116,25 @@ std::optional<BoardKey> FindKey(const ReadFn& read, std::uint64_t blackboard, st
     return std::nullopt;
 }
 
+std::string_view ActionName(std::int64_t type) {
+    // The attention ActionType enum's names in their order in main (coop_enemy_forms.h).
+    static constexpr std::array<std::string_view, 29> kNames{
+        "None",       "Talk",          "Awake",          "Lift",       "OpenDoor",       "OpenShutter",
+        "OpenTreasureBox", "PickUp",   "Take",           "Sleep",      "Check",          "Buy",
+        "Ride",       "PullOut",       "Crawl",          "Grab",       "BringAlong",     "UseBeansHole",
+        "Catch",      "PutIn",         "OpenForEvent",   "Rematch",    "Touch",          "GrabSword",
+        "OpenChainLock", "BlueFireTarget", "FatalBlow",  "BlueFishTarget", "DiggingHoleTour"};
+    return type >= 0 && type < static_cast<std::int64_t>(kNames.size()) ? kNames[static_cast<std::size_t>(type)]
+                                                                         : std::string_view("?");
+}
+
+int GrabPick(const std::vector<std::int64_t>& types, std::optional<std::uint32_t> action) {
+    if (std::find(types.begin(), types.end(), kActionGrab) == types.end()) {
+        return kNoGrabNear;
+    }
+    return action ? static_cast<int>(*action) : -1;
+}
+
 void Follower::Reset() {
     last_yaw_.reset();
     still_ms_ = 0;

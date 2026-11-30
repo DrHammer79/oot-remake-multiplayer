@@ -2307,9 +2307,15 @@ public:
             const auto slot = CoopPivot::FindKey(read, board, key, is_s32);
             return slot && read(slot->value_at, &v, is_s32 ? 4u : 1u) ? (is_s32 ? v : (v & 1)) : -1;
         };
-        const std::array<int, 5> said{grab ? int{*grab} : -1, on ? int{*on} : -1,
+        // The receiver's side: what our Link's A press does while a bar's Grab target is in its list.
+        ReaderGuest guest(r);
+        const auto link = OurLinkActor();
+        const auto list = link ? CoopDbno::Body::ReadAttention(guest, *link) : std::nullopt;
+        const int pick = list ? CoopPivot::GrabPick(list->types, CoopDbno::Body::ReadDoAction(guest, *link))
+                              : CoopPivot::kNoGrabNear;
+        const std::array<int, 6> said{grab ? int{*grab} : -1, on ? int{*on} : -1,
                                       value(CoopPivot::kRotateStateKey, true), value(CoopPivot::kCanRiddenKey, false),
-                                      value(CoopPivot::kDirKeys[0], true)};
+                                      value(CoopPivot::kDirKeys[0], true), pick};
         if (said == pivot_grab_said_) {
             return;
         }
@@ -2324,6 +2330,14 @@ public:
                  : said[3] == 0              ? "no grab: CanRidden off"
                                              : "not read",
                  CoopPivot::kGrabInput, text(said[0]), CoopPivot::kSwitchFlag, text(said[1]));
+        if (pick == CoopPivot::kNoGrabNear) {
+            return;
+        }
+        // Said only beside a bar: Grab = the prompt is ours; anything else = another target took A from the bars.
+        LOG_INFO(Core, "coop: pivot: our Link beside the bars: A does {} ({}){}{}", CoopPivot::ActionName(pick), pick,
+                 pick == CoopPivot::kActionGrab ? " (the grab prompt)"
+                                                : " (no grab prompt: another target is picked before the bars; ",
+                 pick == CoopPivot::kActionGrab ? std::string() : CoopDbno::Body::DescribeAttention(*list) + ")");
     }
 
     // Present thread, after the session's frame. Not connected, or no scene:
@@ -7354,7 +7368,7 @@ private:
     u64 pivot_look_ms_ = 0;
     std::optional<std::int32_t> pivot_dir_said_;
     u64 pivot_grab_ms_ = 0;                                 // row 362: PivotGrabNote's next read
-    std::optional<std::array<int, 5>> pivot_grab_said_;  // row 362: its last line (PivotGrabNote)
+    std::optional<std::array<int, 6>> pivot_grab_said_;  // row 362: its last line (PivotGrabNote)
     CoopHook::MapView pivot_view_;
     CoopEvery::Every cheat_every_{CoopEvery::kSecondUs};
     CoopCheatItems::State cheat_state_;

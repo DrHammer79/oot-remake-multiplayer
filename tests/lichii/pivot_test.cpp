@@ -234,3 +234,41 @@ TEST_CASE("pivot: row 362: a turn we drove tells the floor's AI its direction wh
     const std::string pivot = Body(text, "    void Pivot(Core::System& system) {", "\n    }\n");
     CHECK(pivot.find("TurnFloor(main_, pivot_actor_, *at, *t, dir.value_or(0))") != std::string::npos);
 }
+
+TEST_CASE("pivot: row 362: the attention ActionType names, Crawl 14 (proven by issue 337) and Grab 15") {
+    CHECK(CoopPivot::ActionName(0) == "None");
+    CHECK(CoopPivot::ActionName(1) == "Talk");
+    CHECK(CoopPivot::ActionName(3) == "Lift");
+    CHECK(CoopPivot::ActionName(14) == "Crawl");
+    CHECK(CoopPivot::ActionName(CoopPivot::kActionGrab) == "Grab");
+    CHECK(CoopPivot::ActionName(-1) == "?");
+    CHECK(CoopPivot::ActionName(29) == "?");
+}
+
+TEST_CASE("pivot: row 362: beside the bars, what our Link's A press does is told apart from not being at a bar") {
+    using CoopPivot::GrabPick;
+    // No Grab target in the list: not at a bar (or the bars' attention is off): nothing said.
+    CHECK(GrabPick({}, 0u) == CoopPivot::kNoGrabNear);
+    CHECK(GrabPick({1, 3, -1}, 1u) == CoopPivot::kNoGrabNear);
+    // The bars' Grab is picked: the prompt.
+    CHECK(GrabPick({15}, 15u) == 15);
+    // Another target sorted first took A (a Talk, a Lift copy of another player): the bars' gate was open.
+    CHECK(GrabPick({1, 15}, 1u) == 1);
+    CHECK(GrabPick({3, -1, 15}, 3u) == 3);
+    CHECK(GrabPick({15}, 0u) == 0);
+    // The do action not read.
+    CHECK(GrabPick({15}, std::nullopt) == -1);
+}
+
+TEST_CASE("pivot: row 362: the grab note reads our Link's attention list and do action") {
+    const std::string text = ObjectsSource();
+    REQUIRE_FALSE(text.empty());
+    const std::string note =
+        Body(text, "    void PivotGrabNote(Reader& r, CoopHook::EmulatorMemory& memory, u64 now_ms) {", "\n    }\n");
+    REQUIRE_FALSE(note.empty());
+    CHECK(note.find("CoopDbno::Body::ReadAttention(guest, *link)") != std::string::npos);
+    CHECK(note.find("CoopDbno::Body::ReadDoAction(guest, *link)") != std::string::npos);
+    CHECK(note.find("CoopPivot::GrabPick(") != std::string::npos);
+    CHECK(note.find("our Link beside the bars: A does") != std::string::npos);
+    CHECK(text.find("std::optional<std::array<int, 6>> pivot_grab_said_;") != std::string::npos);
+}

@@ -332,6 +332,15 @@ its own AI (`AnimeDriven`; the controller rumbles while it turns). Its direction
   with the game's blackboard setter (`CoopBrainState::addr::kSetS32`; log `coop: pivot: our floor's AI counts
   pushes from direction N now (was ...)`). The read-only line `coop: pivot: our floor's CurrentRotateState ...,
   CanRidden ..., CurrentDirIndex ... (its bars offer the grab | no grab: ...)` says why a game's bars give no prompt.
+- **The receiver's side** (row 362, row362-grab-0130): the bars' two attention clients (`..._Grab_01`/`_02`) send
+  ActionType `Grab` (15 in the game's ActionType enum, after `Crawl` 14) with only an `AreaFan` and an `AreaBox`
+  check, 15 m; the room graph wires nothing else to them. The A press takes the first valid target in category 0 of
+  the player's sorted attention list (patch 0051's note), so another target sorted first (a Talk, or another
+  player's copy with its LockOn or Lift client) takes A from the bars while the floor's own gate is open. The note
+  adds, only while a Grab target is in our Link's list: `coop: pivot: our Link beside the bars: A does Grab (15)
+  (the grab prompt)`, or `A does <name> (n) (no grab prompt: another target is picked before the bars; mode ...,
+  N targets, pick range [S, E): i:type ...)`. No Grab line at all while standing at a bar means the bars sent none
+  (the floor line then says why).
 - Tests: `tests/lichii/pivot_test.cpp`.
 
 ## Locked doors (branch `locked-doors`)
