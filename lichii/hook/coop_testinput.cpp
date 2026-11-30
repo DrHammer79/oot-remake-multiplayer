@@ -1659,7 +1659,9 @@ void Begin(Core::System& system, Script script) {
                 std::ofstream(mine) << "here\n";
             }
             std::uint32_t seen = 0;
-            for (const auto& e : std::filesystem::directory_iterator(folder, ec)) {
+            // ++ with an error_code: a folder gone or denied mid-scan ends the scan instead of throwing.
+            for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+                const auto& e = *it;
                 if (e.path().filename().string().starts_with(name + ".")) ++seen;
             }
             return seen >= games;

@@ -34,7 +34,7 @@ keyboard gets a matching key).
 
 ## The plan: the real enemy body, Link kept as the anchor
 
-1. **The form actor** (`tools/puppet_pack/enemy_forms.py`, `build.py --enemy-forms`, off by default):
+1. **The form actor** (`tools/puppet_pack/enemy_forms.py`, `build.py --enemy-forms`, on by default: the kit's pack passes it):
    `CoopForm_<Enemy>` is the enemy's own pack with its ActorParam merged and: its scheduler keeps the fight
    (`Enemy_Stalchild_LandBattle`, brain verb 860217336) and event (`EnemyBase_EventAIAndHidden`, 1811304898)
    containers; the fight's AI names the node our moves are asked with, and none of its own moves ever runs;
