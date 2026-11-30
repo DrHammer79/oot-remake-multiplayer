@@ -4339,10 +4339,27 @@ TEST_CASE("native moves: the real Player shows standing and moving, the puppet e
         r.anim = CoopPuppet::Anim{name};
         CHECK(Planner::NativeMoves(r));
     }
+    // Row 376: the Player's walk/run/dash commands (romfs AS/Player_Child.root.asb): their look donor shows them.
     for (const char* name : {"SwordSwingA", "Roll", "DemoOcarina", "WaitShield", "Crawl", "Swim", "Climb",
-                             "HorseRide", "Jump", "ItemBoomerang"}) {
+                             "HorseRide", "Jump", "ItemBoomerang", "Move", "MoveStart", "MoveEd", "Turn", "Brake"}) {
         r.anim = CoopPuppet::Anim{name};
         CHECK_FALSE(Planner::NativeMoves(r));
+    }
+}
+
+// Row 376 (owner, rc17: the other Link slid with no walk animation): a drawn look donor takes its player's pose
+// copy, as their plain puppet does; a parked one none; every other slot its own number (0 stays 0).
+TEST_CASE("pose copy: a drawn look donor takes its player's poses") {
+    using CoopPuppet::kDonorBase;
+    using CoopPuppet::PoseNumberOf;
+    CHECK(PoseNumberOf(kDonorBase + 2, true) == 2);
+    CHECK(PoseNumberOf(kDonorBase + 2, false) == 0);
+    CHECK(PoseNumberOf(kDonorBase + coop::protocol::kMaxPlayers, true) == coop::protocol::kMaxPlayers);
+    for (const bool drawn : {true, false}) {
+        CHECK(PoseNumberOf(2, drawn) == 2);  // a plain puppet: as before, drawn or not
+        CHECK(PoseNumberOf(16, drawn) == 16);
+        CHECK(PoseNumberOf(0, drawn) == 0);
+        CHECK(PoseNumberOf(kDonorBase, drawn) == kDonorBase);  // not a donor number
     }
 }
 
