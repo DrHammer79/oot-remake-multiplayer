@@ -42,6 +42,7 @@
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
 #include "hos_coop_pose_play2.h"
+#include "hos_coop_pose_slot.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -1319,6 +1320,32 @@ TEST_CASE("hookshot: the game's other AS play request (patch 0057, row 44) is on
     REQUIRE(first != std::string::npos);
     CHECK(module.find("id == HOS_COOP_WRAP_POSE_PLAY_2", first + 1) == std::string::npos);  // (no second branch)
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_PLAY_2)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the game's AS slot play (patch 0059, row 44) is one row after 0051's, skipped on our held Link's controller, slot 0") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0059-coop-pose-slot.patch");
+    CHECK(NewFile(patch, "host/hos_coop_pose_slot.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_pose_slot.h"));
+    // The row, with the function's first words (read from the game's main, main+0x2028f0: pacibsp; sub sp, sp, #0xb0;
+    // stp d9, d8, [sp, #0x50]; stp x29, x30, [sp, #0x60]; stp x26, x25, [sp, #0x70]; stp x24, x23, [sp, #0x80]), right
+    // after 0051's row (mid-table: a later patch's row at the table's end does not move its context).
+    CHECK(patch.find("+    (40, 0x2028f0, (0xd503237f, 0xd102c3ff, 0x6d0523e9, 0xa9067bfd, 0xa90767fa, 0xa9085ff8)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (33, 0x206d80,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_POSE_SLOT == 40);  // after 0058's 39; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_POSE_SLOT && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = module.find("if (id == HOS_COOP_WRAP_SHOOTER_PREPARE", from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Keyed by the controller (x0), slot w2; the name through x1's char*; the module's own SkipSlotPlay answers.
+    CHECK(branch.find("TheCrawl().HeldController()") != std::string::npos);
+    CHECK(branch.find("x[0] != held") != std::string::npos);
+    CHECK(branch.find("x[2] & 0xffffffffu") != std::string::npos);
+    CHECK(branch.find("CoopRuntime::Read(x[1], &text, sizeof text)") != std::string::npos);
+    CHECK(branch.find("TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))") != std::string::npos);
+    CHECK(module.find("id == HOS_COOP_WRAP_POSE_SLOT", from + 1) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_SLOT)") != std::string::npos);  // the hello's log line
 }
 
 TEST_CASE("hookshot: the game's attention pick (patch 0051, row 337 root fix) is one row after 0049's, answered only for our downed child's receiver") {
