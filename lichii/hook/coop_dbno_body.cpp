@@ -802,8 +802,9 @@ std::optional<CoopPuppet::Call> Crawl::Play(CoopPuppet::Guest& guest, std::strin
     // (the lock is held; the block exists) The lying pose (kLyingPose, a child's kChildLyingPose) on our Link's slot 0
     // through the game's own play call, as the puppets play a command
     // (coop_puppet.cpp): +0 actor, +8 the name, +0x10 index 0, +0x14 rate,
-    // +0x18 / +0x1c -1 (unset), +0x20 skip-if-same 0 (a held command is
-    // played again on at rate 1 to get up).
+    // +0x18 DefaultMorphFrame -1 (unset), +0x1c ForceFadeInFrame: 0 for the held pose (rate 0: its fade-in from
+    // the standing pose would never finish, CoopPuppet::addr::FadeInFrames), else -1, +0x20 skip-if-same 0 (a held
+    // command is played again on at rate 1 to get up).
     std::array<char, addr::kTextSize> name{};
     static_assert(kLyingPose.size() < addr::kTextSize && kChildLyingPose.size() < addr::kTextSize);
     std::memcpy(name.data(), command.data(), command.size());
@@ -813,13 +814,14 @@ std::optional<CoopPuppet::Call> Crawl::Play(CoopPuppet::Guest& guest, std::strin
     }
     std::array<std::uint8_t, addr::kPlaySize> request{};
     const float unset = -1.0f;
+    const float fade_in = CoopPuppet::addr::FadeInFrames(rate);
     const std::int32_t index = 0;
     std::memcpy(request.data() + 0x00, &want_.actor, 8);
     std::memcpy(request.data() + 0x08, &text, 8);
     std::memcpy(request.data() + 0x10, &index, 4);
-    std::memcpy(request.data() + 0x14, &rate, 4);
-    std::memcpy(request.data() + 0x18, &unset, 4);
-    std::memcpy(request.data() + 0x1c, &unset, 4);
+    std::memcpy(request.data() + CoopPuppet::addr::kPlayRate, &rate, 4);
+    std::memcpy(request.data() + CoopPuppet::addr::kPlayDefaultMorph, &unset, 4);
+    std::memcpy(request.data() + CoopPuppet::addr::kPlayFadeIn, &fade_in, 4);
     if (!guest.Write(block_ + addr::kBlockPlay, request.data(), request.size())) {
         return std::nullopt;
     }
@@ -1227,7 +1229,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
                 posed_actor_ = want_.actor;
                 if (first) {
                     Note("our downed adult Link: the game's AS '" + std::string(kLyingPose) +
-                         "' held at frame 0 (lying; the crawl's own clips are the child's)");
+                         "' held at frame 0, no fade-in (lying; the crawl's own clips are the child's)");
                 } else if (counts_.poses <= 4 || counts_.poses % 100 == 0) {
                     Note("our downed adult Link: '" + std::string(kLyingPose) + "' held again (the game played '" +
                          pose_seen_ + "'; " + std::to_string(counts_.poses) + " so far)");

@@ -88,8 +88,8 @@ def go_down(game):
         game.say("coop: dbno: our downed Link: the game offers Crawl (its do action is 14): Crawl asked")
         game.say("coop: dbno: our downed Link: Crawl (234) asked and taken")
         if adult(game):
-            game.say("coop: dbno: our downed adult Link: the game's AS 'DamageLStand' held at frame 0 (lying; the "
-                     "crawl's own clips are the child's)")
+            game.say("coop: dbno: our downed adult Link: the game's AS 'DamageLStand' held at frame 0, "
+                     "no fade-in (lying; the crawl's own clips are the child's)")
         elif bug("stand"):
             game.say("coop: dbno: our downed Link: Crawl taken but not crawling ('CrouchLockOnMove')")
         else:
