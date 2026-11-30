@@ -22,7 +22,6 @@
 #include <tuple>
 #include <thread>
 
-#include "coop_exit_thread.h"
 #include <utility>
 #include <vector>
 
@@ -30,6 +29,7 @@
 #include "common/logging.h"
 #include "coop_camera.h"
 #include "coop_colors.h"
+#include "coop_exit_thread.h"
 #include "coop_hook.h"
 #include "coop_look.h"
 #include "coop_look_view.h"

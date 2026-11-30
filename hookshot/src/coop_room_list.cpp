@@ -7,13 +7,12 @@
 #include <mutex>
 #include <thread>
 
-#include "coop_exit_thread.h"
-
 #include <enet/enet.h>
 
 #include "common/logging.h"
 #include "coop/net/bind_guard.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop_exit_thread.h"
 #include "coop_pause_tab.h"
 #include "coop_title_menu.h"
 #include "relay_link.hpp"
