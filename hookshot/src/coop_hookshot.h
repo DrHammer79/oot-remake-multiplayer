@@ -2,6 +2,7 @@
 // hookshot_coop.dll's exports (hos_coop_api.h) and what is behind them.
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -124,6 +125,22 @@ inline FrameWork WorkAt(int site, bool present_seen) {
     }
     return w;
 }
+
+// One CoopHook::OnFrame at a time. Until the first present it runs at the every-frame site (sead::MainThread), then
+// at the present site (Presentation Thread): present_seen is read when a call starts, so a frame-site call still in
+// its slow first run (the packs read, every part's first frame) goes on while the presents' calls begin. rc17 smoke 1
+// (crash-age-0130, game B pid 99420): both threads in OnFrame at once (the enemy forms' first frame logged by both),
+// two threads filling one FrameSide's pack set, and Windows' heap corruption stop (0xC0000374) a moment later.
+// OnFrame's parts are written for one thread. The second caller skips that call (never waits: the present thread must
+// not wait on a game frame that may wait on a present); the next present runs it.
+class OnFrameGate {
+public:
+    bool TryEnter() noexcept { return !busy_.exchange(true, std::memory_order_acq_rel); }
+    void Leave() noexcept { busy_.store(false, std::memory_order_release); }
+
+private:
+    std::atomic<bool> busy_{false};
+};
 
 // What hos_coop_draw shows now (chat, name tags; the player list while F6
 // is held, the panel after F7 or with LICHII_COOP_DEBUG_PANEL=1).
