@@ -579,7 +579,7 @@ struct Session {
     bool rejoin = false;    // a last game's code is kept (coop.ini last_invite): the Join view's "Join <host> again"
     bool room_ready = false;    // the Join view's room name is long enough to join (TextField::Ready)
     bool auto_rejoin = false;   // auto-rejoin is on
-    bool rejoining = false;     // auto-rejoin tries a dropped connection again now
+    bool rejoining = false;     // a dropped connection is tried again now (auto-rejoin, or reconnect alone)
     int lan_listed = 0;         // the games on this network the view lists
     int lan_page = 0;           // its page (PlayerIndex)
     std::uint32_t lan_joinable = 0;   // bit i: the list's game i can be joined (same version, room for one)

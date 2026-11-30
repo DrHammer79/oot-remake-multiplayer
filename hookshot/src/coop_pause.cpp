@@ -134,6 +134,7 @@ bool g_rejoin_once_read = false, g_rejoin_once = false;
 // The setting as the files have it (ReadOptions, with last_invite): g_menu's own settings are read only when co-op's
 // menu opens, so at the game's start they are the defaults (a run: the switch saved them over coop.ini's name).
 bool g_auto_rejoin_on = false;
+bool g_reconnect_on = true;   // coop-options.ini reconnect (on unless off: a drop is tried again, defaults-0130)
 bool g_copied = false;       // this session's invite code was put on the clipboard
 bool g_answer_copied = false;   // this join's answer code (WAIT_HOST) was put on the clipboard
 // Linux: the automatic copy is tried once per code (CopyThen, off the game's thread). A desktop where the tool
@@ -649,6 +650,7 @@ void Follow(const HosCoopStatus& st) {
         const auto code = CoopTitleMenu::IniGet(*g_outside->ini, "last_invite");
         g_last_game = code && !code->empty();
         g_auto_rejoin_on = g_outside->options->auto_rejoin;
+        g_reconnect_on = g_outside->options->reconnect;
     }
     // (once, from what Gather read, with last_invite; cleared at once, as Joined writes: a later start does not join
     // again by itself)
@@ -663,6 +665,7 @@ void Follow(const HosCoopStatus& st) {
     }
     CoopAutoRejoin::Facts f;
     f.enabled = g_auto_rejoin_on;
+    f.reconnect = g_reconnect_on;
     f.once = g_rejoin_once;
     f.code = g_last_game;
     f.launcher = g_coop_on;
@@ -775,7 +778,7 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     h.name = o.name.c_str();
     h.password = o.password.empty() ? nullptr : o.password.c_str();
     h.port = o.host_port;
-    h.upnp = test ? 0 : 1;             // the router forward (nothing to set up)
+    h.upnp = o.HostAsksRouter(test) ? 1 : 0;   // the router forward (nothing to set up; upnp = no: not asked)
     h.invite = test ? 0 : 1;
     h.pvp = o.pvp ? 1 : 0;
     h.party_wait = o.party_wait ? 1 : 0;
@@ -970,6 +973,7 @@ void Save() {
     CoopHookshot::SetChatKey(g_menu.options().chat_key);   // the chat key too
     CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
     g_auto_rejoin_on = g_menu.options().auto_rejoin;   // (the Auto-rejoin row: counts at once, as the files have it now)
+    g_reconnect_on = g_menu.options().reconnect;
     {   // Original game (coop_original.h): the mods list follows the switch now; the rest counts from the next start
         std::string why;
         if (!CoopOriginal::ApplyMods(CoopRuntime::GameDir() / "mods", g_menu.options().original_game, why)) {

@@ -957,7 +957,7 @@ SessionView ViewNow(View view) {
         v.room_name = CoopPause::RoomName();
         v.s.list_room = CoopPause::ListRoom();
         v.s.auto_rejoin = CoopPause::AutoRejoin();
-        v.s.rejoining = v.s.auto_rejoin && CoopPause::AutoRejoining();
+        v.s.rejoining = CoopPause::AutoRejoining();   // (a drop is tried again with the setting off too: reconnect)
     }
     if (view == View::kLan) {
         v.search = BrowseSearch();
