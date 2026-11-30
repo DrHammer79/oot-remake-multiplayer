@@ -63,9 +63,64 @@ namespace CoopLiftPlayer {
 namespace proto = coop::protocol;
 using Vec3 = std::array<float, 3>;
 
-inline constexpr float kRiseM = 0.30f;     // the game raised the copy this far over where we drew it ...
+inline constexpr float kRiseM = 0.30f;     // (row 312 r4; now kMovedM, kept for the old probe's numbers)
+// Row 312 round 5: the game MOVED the copy this far from where we drew it (any way: rc17o's standing press moved it
+// 1.136 m, mostly across into the hands, the downed one raised it 0.32 m; between presses the copy is 0.000-0.032 m
+// from our place, A's 'body:' lines) ...
+inline constexpr float kMovedM = 0.25f;
 inline constexpr float kReachM = 1.6f;     // ... within this of our Link ...
-inline constexpr int kRiseFrames = 2;      // ... this many frames running: our Link lifted it
+inline constexpr int kRiseFrames = 2;      // ... this many frames running, while our Link lifts (OurLift): our lift
+
+// Row 312 round 5: our Link's own lift, as the game itself runs it: the Player's BSA action verbs (CoopBossNative
+// addr::ActionVerbAt: five s32 at +0x54, slot 0 main, slot 1 sub). The values are the game's ActionVerb enum: its
+// 282 names in order in main's rodata (None 0, Walk 1, ... from file offset 0x3eea560 of dump/main.plain), and they
+// agree with every verb proven before (Walk 1, Wait 40, Land 32, Fall 33, Swim 84, Crawl 234: coop_dbno_body.h) and
+// with the Player AI (Player_Base/_Child/_Adult.pack: Player.scheduler.prelift / throwobject / putobject set 42 / 46
+// / 49, Player.sub.scheduler.liftdrop 26, putaway 56, debugmove 62; Player.sub.scheduler.module's SelectorPlayerSub
+// SchedulerMain has the case 'Lift'). Child and adult run the same modules with the same values.
+// The lift is the SUB slot's: Player.sub.scheduler.lift / sub.action.lift (ExecutePlayerLift). The main slot stays
+// Wait / Walk while Link carries, which is why rc17n/rc17o's main animation read 'Wait' ("... animation 'Wait' is
+// no lift") and the old animation-name gate never saw a lift.
+namespace verb {
+inline constexpr std::int32_t kLiftDrop = 26;  // sub: the carried thing dropped (a hit, a fall)
+inline constexpr std::int32_t kPreLift = 42;   // main: the pick-up
+inline constexpr std::int32_t kLift = 43;      // sub: carrying
+inline constexpr std::int32_t kThrow = 46;     // main: the throw (ThrowObject)
+inline constexpr std::int32_t kPut = 49;       // main: the set-down (PutObject)
+}  // namespace verb
+inline constexpr std::size_t kMainSlot = 0;
+inline constexpr std::size_t kSubSlot = 1;
+
+// What our Link's own lift is doing, from its action verbs.
+enum class OurLift : std::uint8_t {
+    none,       // no lift
+    picking,    // main PreLift: the game is taking something into the hands
+    carrying,   // sub Lift: in the hands
+    releasing,  // main Throw / Put, or sub LiftDrop: leaving the hands
+};
+inline OurLift LiftOfVerbs(std::int32_t main, std::int32_t sub) {
+    if (main == verb::kThrow || main == verb::kPut || sub == verb::kLiftDrop) return OurLift::releasing;
+    if (main == verb::kPreLift) return OurLift::picking;
+    if (sub == verb::kLift) return OurLift::carrying;
+    return OurLift::none;
+}
+// The game's lift is taking or holding something (an ask may start): picking or carrying.
+inline bool Lifts(OurLift l) { return l == OurLift::picking || l == OurLift::carrying; }
+inline const char* LiftText(OurLift l) {
+    switch (l) {
+    case OurLift::picking: return "picking up";
+    case OurLift::carrying: return "carrying";
+    case OurLift::releasing: return "letting go";
+    case OurLift::none: break;
+    }
+    return "no lift";
+}
+// Whether a copy's actor can be lifted by the game at all: the pack gives Ruto's LiftableRef only to the young
+// copies (CoopPuppet_Child*), never to their no-lift twins (build.py nolift_name: "_NoLift") nor to a real Player
+// stand-in. Only those are left to the game's lift (LiftYield); any other copy is placed as always.
+inline bool LiftableCopy(std::string_view actor) {
+    return actor.starts_with("CoopPuppet_Child") && actor.find("_NoLift") == std::string_view::npos;
+}
 inline constexpr std::uint64_t kAnswerWaitUs = 1'500'000;  // no answer: let go
 inline constexpr float kReleaseM = 0.6f;   // further out or lower than carried by this: thrown or set down
 inline constexpr float kRestM = 0.02f;     // a flying copy moving less than this a frame ...
@@ -155,8 +210,14 @@ public:
         std::uint8_t rose_alone = 0;
     };
 
-    // Our Link's own lift state this frame (OurLinkLifts), set before Frame. Not set: no lift.
-    void SetOurLinkLifts(bool lifts) { our_lifts_ = lifts; }
+    // Our Link's own lift state this frame, set before Frame. Row 312 round 5: from its action verbs (OurLift, read
+    // by the director); nothing: the verbs not read (the old animation-name gate then says picking or nothing, and
+    // the carry ends only by the copy's place). Not set: no lift.
+    void SetOurLift(std::optional<OurLift> lift) { our_lift_ = lift; }
+    void SetOurLinkLifts(bool lifts) { our_lift_ = std::nullopt; anim_lifts_ = lifts; }
+    bool OurLinkLiftsNow() const { return our_lift_ ? Lifts(*our_lift_) : anim_lifts_; }
+    // Our Link's own lift is still going on by its verbs (not known: no).
+    bool LiftGoesOn() const { return our_lift_ && *our_lift_ != OurLift::none; }
 
     Out Frame(const Vec3& our_link, const std::vector<CopyView>& copies, std::uint64_t now_us) {
         Out out;
@@ -191,7 +252,9 @@ public:
             for (const auto& v : copies) {
                 if (v.number == *it) c = &v;
             }
-            if (c == nullptr || !c->game || (*c->game)[1] - c->drawn[1] < kRiseM / 2) {
+            // Down again (placed where we draw it) once our Link's own lift is over: one ask per lift, not one per
+            // frame of a refused press.
+            if (c == nullptr || !c->game || (Distance(*c->game, c->drawn) < kMovedM / 2 && !LiftGoesOn())) {
                 it = blocked_.erase(it);
             } else {
                 ++it;
@@ -207,6 +270,7 @@ public:
             state_ = State::holding;
             since_us_ = now_us;
             carried_.reset();
+            picked_ = false;
             return;
         }
         if (a.refusal != proto::LiftRefusal::none) {
@@ -240,8 +304,10 @@ private:
                 n = 0;  // an adult (or age not known) is never lifted: no ask, no probe line
                 continue;
             }
-            const bool rose = c.game && (*c.game)[1] - c.drawn[1] >= kRiseM && Distance(*c.game, our_link) <= kReachM;
-            if (rose && !our_lifts_) {
+            // Row 312 round 5: moved by the game (any direction: the standing press moved it across into the hands,
+            // 1.136 m in rc17o, not up by kRiseM), within our Link's reach, while our Link's own verbs lift.
+            const bool rose = c.game && Distance(*c.game, c.drawn) >= kMovedM && Distance(*c.game, our_link) <= kReachM;
+            if (rose && !OurLinkLiftsNow()) {
                 // Raised, but not by our Link's own lift (a platform, a step, a push): never an ask.
                 if (n >= 0 && c.number != 0) out.rose_alone = c.number;
                 n = -1;  // logged once per rise
@@ -263,8 +329,20 @@ private:
     void Carry(const Vec3& our_link, const Vec3& at, std::uint64_t now_us, Out& out) {
         const Carried now{Flat(at, our_link), at[1] - our_link[1]};
         if (state_ == State::holding) {
-            if (!carried_) carried_ = now;
-            if (now.flat > carried_->flat + kReleaseM || now.height < carried_->height - kReleaseM) {
+            // Row 312 round 5: the carried place is taken once our Link carries it (sub Lift), not during the
+            // pick-up, where the copy is still low in front (a set-down from there would never be lower by
+            // kReleaseM). Verbs not read: the first held frame, as before.
+            if (our_lift_ == OurLift::picking) {
+                carried_ = now;
+                picked_ = true;
+            } else if (picked_ || !carried_) {
+                carried_ = now;  // the first frame in the hands after the pick-up (or the first held frame)
+                picked_ = false;
+            }
+            // The game let go: our Link's own lift is over (no lift verb: thrown and done, put down, dropped by a
+            // hit), or the copy left the hands by its place (the verbs not read, or a frame ahead of them).
+            const bool let_go = our_lift_ == OurLift::none;
+            if (let_go || now.flat > carried_->flat + kReleaseM || now.height < carried_->height - kReleaseM) {
                 state_ = State::flying;  // out of our Link's hands: thrown, or set down
                 since_us_ = now_us;
                 still_ = 0;
@@ -303,64 +381,79 @@ private:
     std::uint8_t who_ = 0;
     std::uint64_t since_us_ = 0;
     std::optional<Carried> carried_;
+    bool picked_ = false;  // the carried place was last taken during the pick-up
     std::optional<Vec3> last_;
     int still_ = 0;
     std::map<std::uint8_t, int> rising_;
     std::vector<std::uint8_t> blocked_;
     std::optional<proto::LiftRefusal> last_refusal_;
-    bool our_lifts_ = false;
+    std::optional<OurLift> our_lift_;
+    bool anim_lifts_ = false;
 };
 
-// Row 312 round 4 (lift-child-312-4): the director's side of the game's own lift, one per copy it draws.
-// rc17n: after the 'Pick Up' press the game moved the copy into our Link's hands (A's log: 'P66 snap 1.137 m',
-// 'snap 0.898 m', 'snap 1.156 m', 'snap 1.102 m' right after each press; 'the game had it up to 1.2-1.34 m from
-// our place'), and the director put it straight back the same frame: its body drive warps a copy whose place
-// differs from ours through the game's setter (a teleport), the game's lift lost the copy, and our Link stood.
-// The Lifter needs kRiseFrames frames of the rise before it asks and the director leaves the copy
-// (SetGameHolds), so the second frame never came and nothing was asked ('coop: lift' never logged). The bomb
-// had the same cause (row 308, Copy::yields_to_lift).
-// So the director leaves a copy to the game from the FIRST frame the game raised it (kRiseM over where we drew
-// it, within kReachM of our Link): no place, setter or pose of ours, and its last drawn place stays the floor the
-// rise is measured from. Our Link's own lift (OurLinkLifts, said by the lift glue on its own frame) may come up to
-// kLiftLagUs after the rise (the game binds the copy to the hands the frame it starts, and the glue's reading can
-// be a frame behind the director's); with no lift said by then the copy is placed again. It also ends when the
-// rise ends, after kYieldMaxUs with no hold, or when the Lifter's hold of that copy ends (a refusal, the lift
-// done): spent then until the copy is down again (a refused copy is put back, never held on). So a copy raised by
-// anything else (a platform, a step) is left to the game for kLiftLagUs at most, then placed as before.
-inline constexpr std::uint64_t kLiftLagUs = 100'000;   // ~6 frames for our Link's lift to be said
-inline constexpr std::uint64_t kYieldMaxUs = 500'000;  // the Lifter asks after kRiseFrames: ample
+// Row 312 (lift-child-312-4, -5): the director's side of the game's own lift, one per copy it draws.
+// rc17n: after the 'Pick Up' press the game moved the copy into our Link's hands and the director put it straight
+// back the same frame (its body drive warps a copy whose place differs from ours through the game's setter), so the
+// game's lift lost the copy and our Link stood. Round 4 left the copy to the game from the first frame it ROSE kRiseM,
+// for kLiftLagUs unless our Link's MAIN animation said a lift. rc17o showed both keys wrong:
+// - standing (A's log 'P66 snap 1.136 m (show)', no 'lift:' line): the pick-up moves the copy ACROSS into the hands
+//   at first, not up by kRiseM, so nothing was left to the game;
+// - downed ('the game raised it 0.32 m ... left to the game' -> "animation 'Wait' is no lift" -> 'placed again'):
+//   the game's lift is the Player's SUB action slot (verb Lift 43; the main slot runs PreLift 42, then Wait / Walk),
+//   so the main animation never names a lift, and a 300 ms stall ate the 100 ms grace anyway.
+// So the key is the game's own state, read by the director on the same frame as the copy's place: our Link's action
+// verbs (OurLift). A liftable copy (LiftableCopy) the game MOVED kMovedM from where we drew it, within kReachM of our
+// Link, while our Link picks up or carries (Lifts), is left to the game: no place, setter or pose of ours, and its
+// last drawn place stays the floor the move is measured from. It stays left while our Link's lift goes on (picking,
+// carrying, letting go) until the Lifter holds it (SetGameHolds, as before), and ends when our Link's lift is over
+// with no hold, after kYieldMaxFrames frames with no hold (never asked: blocked, no session), or when the Lifter's
+// hold ends (a refusal, the lift done): spent then until our Link's lift is over and the copy is down, so a refused
+// copy is put back and not held on, and one press asks once. A copy moved by anything else (a platform, a push, a
+// settle) while our Link does not lift is placed as always. Verbs not read (no BSA found): the old animation gate,
+// with kLiftLagFrames frames for it to be said. Counted in director frames, not time: a frame stall is one frame.
+inline constexpr int kLiftLagFrames = 6;       // verbs not read: frames for our Link's animation to say the lift
+inline constexpr int kYieldMaxFrames = 150;    // ~2.5 s: the Lifter asks after kRiseFrames, answered in kAnswerWaitUs
+inline constexpr std::uint64_t kLiftLagUs = 100'000;   // (round 4; unused, kept for old notes)
+inline constexpr std::uint64_t kYieldMaxUs = 500'000;  // (round 4; unused)
 
 class LiftYield {
 public:
     // One director frame. `game`: where the game had the copy (before any write of ours); `drawn`: where the
-    // director drew it last; `our_link`: our Link's feet; `held`: the Lifter holds this copy (SetGameHolds).
+    // director drew it last; `our_link`: our Link's feet; `lift`: our Link's own lift from its verbs (nothing: not
+    // read, then `anim_lifts`, the old animation gate); `held`: the Lifter holds this copy (SetGameHolds).
     // True: leave the copy to the game this frame.
     bool Frame(const std::optional<Vec3>& game, const Vec3& drawn, const std::optional<Vec3>& our_link,
-               bool our_link_lifts, bool held, std::uint64_t now_us) {
+               std::optional<OurLift> lift, bool anim_lifts, bool held) {
         yielding_ = false;
+        const bool lifting = lift ? *lift != OurLift::none : anim_lifts;  // our Link's lift goes on
+        const bool starts = lift ? Lifts(*lift) : anim_lifts;            // it may take something now
         if (held) {
             was_held_ = true;
-            since_us_.reset();
+            frames_ = -1;
             return false;  // the hold itself leaves it to the game
         }
         if (was_held_) {
             was_held_ = false;
             spent_ = true;  // the Lifter let go (refused, ended): its word stands until the copy is down
         }
-        const float rise = game ? (*game)[1] - drawn[1] : 0.0f;
-        if (!game || rise < kRiseM / 2) {
-            spent_ = false;  // down again (or not read): a new lift may begin
+        const bool moved = game && Distance(*game, drawn) >= kMovedM;
+        if ((!game || Distance(*game, drawn) < kMovedM / 2) && !(lift && lifting)) {
+            spent_ = false;  // down again and our Link's lift over (or not read): a new lift may begin
         }
-        const bool rose = game && rise >= kRiseM && our_link && Distance(*game, *our_link) <= kReachM;
-        if (!rose || spent_) {
-            since_us_.reset();
+        const bool near = moved && our_link && Distance(*game, *our_link) <= kReachM;
+        if (!near || spent_) {
+            frames_ = -1;
             return false;
         }
-        if (!since_us_) since_us_ = now_us;
-        const std::uint64_t age = now_us - *since_us_;
-        if ((!our_link_lifts && age > kLiftLagUs) || age > kYieldMaxUs) {
-            spent_ = true;  // not our Link's lift, or never asked for (blocked, no session): placed again
-            since_us_.reset();
+        if (frames_ < 0) {
+            if (lift && !starts) return false;  // moved while our Link does not take anything: not our lift
+            frames_ = 0;
+        }
+        ++frames_;
+        const bool ours = lift ? lifting : (anim_lifts || frames_ <= kLiftLagFrames);
+        if (!ours || frames_ > kYieldMaxFrames) {
+            spent_ = true;  // our Link's lift ended with no hold, or never asked for (blocked, no session)
+            frames_ = -1;
             return false;
         }
         yielding_ = true;
@@ -369,7 +462,7 @@ public:
     bool Yielding() const { return yielding_; }
 
 private:
-    std::optional<std::uint64_t> since_us_;
+    int frames_ = -1;  // frames left to the game since the move began; -1 none
     bool spent_ = false;
     bool was_held_ = false;
     bool yielding_ = false;

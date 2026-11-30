@@ -438,6 +438,13 @@ Phase 3 UNKNOWNs (settled by the proof job in reports/native-puppets-c.md, scree
 6. Our Link's own animation names while it lifts and carries (AS slot 0). The gate takes any name with "lift"
    or "carry"; if the proof log shows "copy rose but our Link's animation 'X' is no lift" during a real lift,
    add X's family to `OurLinkLifts` (or read the lifter's `ActorHolderRef` instead, offsets UNKNOWN).
+   SETTLED (row 312 round 5, rc17o): the main slot stays `Wait` / `Walk` while Link lifts; the lift is the Player's
+   SUB action slot. Our Link's lift is now read from its BSA action verbs (`[actor+0x270]+0x188`, +0x54 main, +0x58
+   sub; the game's ActionVerb enum, its 282 names in order in main's rodata): main PreLift 42 (the pick-up), Throw
+   46, Put 49; sub Lift 43 (carrying), LiftDrop 26 (`coop_lift_player.h` `OurLift`). The director leaves a liftable
+   copy the game MOVED 0.25 m (any direction: the standing pick-up moves it across into the hands) within reach to
+   the game while those verbs say our Link lifts, and the Lifter asks on the same state; the animation gate is only
+   the fallback when the verbs cannot be read.
 7. The carried pose: (a) that a young copy built with the carry AS plays Ruto's `Act_LiftRest_Wait` on Link's
    skeleton for `Eaten` (retargeted by bone name; the copy's heap holds the extra animation project), screenshot
    on the lifter's game; (b) a build log line `AS/CoopPuppet_Carry_Child.root.asb: ... Ruto's Act_LiftRest_Wait`
