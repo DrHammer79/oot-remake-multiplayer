@@ -84,8 +84,11 @@ struct CommandLine {
   // on --game-port (27512 unless given).
   std::string join;
   std::uint16_t game_port = 27512;
-  // --pvp on|off: players hurt each other (docs/play-online.md, "PvP").
-  bool pvp = false;
+  // --pvp on|off: players hurt each other (docs/play-online.md, "PvP"); on by default (row 309, as the
+  // game's own Host and Host.bat: a bare coop_server, a dedicated one or a test's, starts the same session).
+  bool pvp = true;
+  // --party-wait on|off: wait for the party (docs/party-wait.md); on by default, as the game's own Host.
+  bool party_wait = true;
   // --difficulty auto|easy|normal|hard|custom:LIFE,DAMAGE,ENEMIES: the lobby's difficulty from the start
   // (docs/play-online.md, "Difficulty"); automatic by default. The host can change it in the game.
   protocol::DifficultyChoice difficulty{};
