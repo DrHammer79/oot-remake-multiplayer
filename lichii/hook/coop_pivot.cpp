@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+
+#include "coop_brain_state.h"
 
 namespace CoopPivot {
 
@@ -73,6 +76,44 @@ std::optional<Turn> Follower::Look(std::uint64_t now_ms, float yaw, std::optiona
     t.ms = std::max<std::uint64_t>(300, static_cast<std::uint64_t>(static_cast<float>(kStepMs) * apart / 45.0f));
     driving_ = t;
     return t;
+}
+
+int DirOf(int dir) {
+    return ((dir % kPushPerLap) + kPushPerLap) % kPushPerLap;
+}
+
+std::uint64_t BlackboardOf(const ReadFn& read, std::uint64_t actor) {
+    namespace a = CoopBrainState::addr;
+    std::uint64_t table = 0, holder = 0, board = 0;
+    if (actor == 0 || !read(actor + a::kActorComponents, &table, 8) || table == 0 || !read(table, &holder, 8) ||
+        holder == 0 || holder == ~0ull || !read(holder + a::kHolderBlackboard, &board, 8) || board == ~0ull) {
+        return 0;
+    }
+    return board;
+}
+
+std::optional<BoardKey> FindKey(const ReadFn& read, std::uint64_t blackboard, std::string_view name, bool is_s32) {
+    namespace a = CoopBrainState::addr;
+    std::int32_t names = 0, values = 0;
+    std::uint64_t names_at = 0, values_at = 0;
+    if (blackboard == 0 || name.empty() ||
+        !read(blackboard + (is_s32 ? a::kS32NameCount : a::kBoolNameCount), &names, 4) ||
+        !read(blackboard + (is_s32 ? a::kS32ValueCount : a::kBoolValueCount), &values, 4) ||
+        !read(blackboard + (is_s32 ? a::kS32Names : a::kBoolNames), &names_at, 8) ||
+        !read(blackboard + (is_s32 ? a::kS32Values : a::kBoolValues), &values_at, 8) || names <= 0 ||
+        names > a::kMaxNames || names_at == 0 || values_at == 0) {
+        return std::nullopt;
+    }
+    std::string text(name.size() + 1, '\1');
+    for (std::int32_t i = 0; i < names && i < values; ++i) {
+        std::uint64_t at = 0;
+        // The name and its end, so a longer key that starts the same is not taken for it.
+        if (read(names_at + 8ull * i, &at, 8) && at != 0 && read(at, text.data(), text.size()) &&
+            std::string_view(text.data(), name.size()) == name && text.back() == '\0') {
+            return BoardKey{names_at + 8ull * i, values_at + (is_s32 ? 4ull : 1ull) * i};
+        }
+    }
+    return std::nullopt;
 }
 
 void Follower::Reset() {
