@@ -369,8 +369,8 @@ std::size_t NaviBody::Frame(const Game& g, std::uint64_t actor, std::uint64_t ce
         const auto put = [&names](std::size_t slot, const char* s) {
             std::memcpy(&names[kNaviNameSlot * slot], s, std::min<std::size_t>(std::strlen(s), kNaviNameSlot - 1));
         };
-        put(0, kNaviBodyMaterials[0]);
-        put(1, kNaviBodyMaterials[1]);
+        put(0, materials_[0]);
+        put(1, materials_[1]);
         put(2, kNaviBodyParam);
         if (!g.write(cell + kCellNames, names.data(), names.size())) return calls;
         names_written_ = true;

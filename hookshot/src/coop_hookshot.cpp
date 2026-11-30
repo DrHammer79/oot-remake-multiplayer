@@ -4005,6 +4005,46 @@ void DressCharacters(void* ctx) {
             if (navi != 0) navi_body.Frame(g, navi, cell(6), body ? std::optional<std::uint32_t>(*body & 0xFFFFFFu) : std::nullopt);
         }
     }
+    // Row 358 (rc17o): each other player's fairy (CoopFairy::FairyActor, Dm_Npc_Navi or her copy) in her player's body
+    // colour the same way, on her own body materials (kFairyBodyMaterials), so she reads as on her own game and not in
+    // the file's cream (WHITE up close). One NaviBody and one guest cell per player number; no fairy (solo): nothing.
+    {
+        constexpr std::size_t kFairies = coop::protocol::kMaxPlayers;
+        static std::array<CoopCharColours::NaviBody, kFairies> fairies = [] {
+            std::array<CoopCharColours::NaviBody, kFairies> a;
+            for (auto& n : a) n = CoopCharColours::NaviBody(CoopCharColours::kFairyBodyMaterials);
+            return a;
+        }();
+        static std::array<std::uint64_t, kFairies> fairy_cells{};
+        static std::array<bool, kFairies> fairy_cells_asked{};
+        for (std::size_t i = 0; i < kFairies; i++) {
+            const std::uint64_t fairy = CoopFairy::FairyActor(static_cast<std::uint8_t>(i + 1));
+            if (fairy == 0) continue;
+            std::optional<std::uint32_t> body;
+            if (const std::optional<CoopLookShare::Parts> parts = CoopLookShare::Of(static_cast<std::uint8_t>(i + 1))) {
+                for (const auto& p : *parts) {
+                    if (p.part == static_cast<std::uint8_t>(CoopLook::Part::navi_body)) {
+                        body = p.colour & 0xFFFFFFu;
+                        break;
+                    }
+                }
+            }
+            if (!body && !fairies[i].Active()) continue;
+            if (fairy_cells[i] == 0 && !fairy_cells_asked[i]) {   // (as cell() above: once, the game's malloc)
+                fairy_cells_asked[i] = true;
+                HosCoopCall k{};
+                k.function = CoopRuntime::MainBase() + CoopPuppet::addr::kMalloc;
+                k.x[0] = CoopCharColours::kCellBytes;
+                std::uint64_t x0 = 0;
+                if (g_api->call(ctx, &k, &x0) && x0 != 0) {
+                    const std::array<std::uint8_t, CoopCharColours::kCellBytes> zero{};
+                    CoopRuntime::Write(x0, zero.data(), zero.size());
+                    fairy_cells[i] = x0;
+                }
+            }
+            if (fairy_cells[i] != 0) fairies[i].Frame(g, fairy, fairy_cells[i], body);
+        }
+    }
     if (targets.empty()) return;
     CoopCharColours::TheWardrobe().Frame(g, targets, SteadyMs(),
                                          [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
