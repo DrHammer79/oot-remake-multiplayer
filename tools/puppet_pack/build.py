@@ -1669,6 +1669,26 @@ def effect_files(template, name, elink_user, slink_user, key):
     return files, comps
 
 
+def effect_entry(table, path, data, source_members):
+    """The size-table entry of an effect file (effect_files / impact_files: the trail stand-in's and the impacts' AI
+    root, AIInfo, ELink / SLink params and the impacts' ActorParam), all new files of ours. The AI root: the
+    template's entry and its bytes (as before). A param: the game's entry of the IMPACT_SOURCE file of the same kind
+    (same folder and type: its AIInfo, ELinkParam, SLinkParam, ActorParam with its $parents), by chain_entry. The
+    game parses a param in a heap of its entry, and its entries run ~5 KB over the file (ELinkParam 84 bytes: 5160;
+    AIInfo 216: 5312). Sized as the file and 4 KB (forms-pick-342), CoopShotTrail_Seed was dropped on every create
+    (23 'request dropped' in the lane logs, never made; CoopShotFx_Seed, the same less these files, was made), and
+    so were the impacts (issue 198). With no such file in the source: the file and the margin."""
+    if path.endswith(".ainb"):
+        return max((table.get(IMPACT_TEMPLATE) or 0) + len(data), len(data) + PACK_SIZE_MARGIN)
+    folder, _, base = path.rpartition("/")
+    kind = base.split(".", 1)[1] if "." in base else base
+    like = sorted(m for m in source_members
+                  if m.rpartition("/")[0] == folder and m.endswith("." + kind) and table.get(m))
+    if not like:
+        return len(data) + PACK_SIZE_MARGIN
+    return chain_entry(table, chain_paths(source_members, like[0]), data, source_members)
+
+
 def impact_row(source_row, name, elink_user, slink_user):
     """An impact's ActorInfo row: the source's (heap, radii), less its model and name, with its
     own effect and sound users and the puppet's INFO_OVERRIDES."""
@@ -3138,8 +3158,10 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
 
     src = os.path.join(romfs, "Pack", "Actor", f"{IMPACT_SOURCE}.pack.zs")
     template = None
+    impact_members = {}  # (the source's files: the trail's and impacts' params are sized from them, effect_entry)
     if os.path.isfile(src) and IMPACT_SOURCE in ai_rows:
-        template = sarc.read(dicts.decompress(read(src))).get(IMPACT_TEMPLATE)
+        impact_members = sarc.read(dicts.decompress(read(src)))
+        template = impact_members.get(IMPACT_TEMPLATE)
     if template is None:
         log(f"impacts: no {IMPACT_TEMPLATE} in this romfs, left out")
 
@@ -3174,8 +3196,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         if effect:  # its own AI, AIInfo and ELink param (sizes as for the impacts)
             for path, data in effect_files(template, name, STAND_IN_EFFECTS[name][0], None,
                                            STAND_IN_EFFECTS[name][1])[0].items():
-                grow = (table.get(IMPACT_TEMPLATE) or 0) + len(data) if path.endswith(".ainb") else 0
-                table.add_new(path, max(grow, len(data) + PACK_SIZE_MARGIN))
+                table.add_new(path, effect_entry(table, path, data, impact_members))
         shots.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                       "param_size": ap_size, "members": names,
                       "effect": STAND_IN_EFFECTS[name][1] if effect else None})
@@ -3218,10 +3239,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         new_ai.append(impact_row(ai_rows[IMPACT_SOURCE], name, elink_user, slink_user))
         new_gai.append({"__RowId": name})
         table.add_new(strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
-        template_size = table.get(IMPACT_TEMPLATE) or 0
         for path, data in files.items():
-            grow = template_size + len(data) if path.endswith(".ainb") else 0
-            table.add_new(path, max(grow, len(data) + PACK_SIZE_MARGIN))
+            table.add_new(path, effect_entry(table, path, data, impact_members))
         impacts.append({"actor": name, "elink": elink_user, "slink": slink_user, "key": key,
                         "pack": dst_rel, "pack_bytes": len(pack), "members": sorted(files)})
         log(f"{name}: {key} on {elink_user or '-'} / {slink_user or '-'}, {len(pack)} bytes -> {dst_rel}")

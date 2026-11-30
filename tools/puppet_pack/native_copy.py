@@ -379,10 +379,16 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             continue
         project, info_path = (projects or {}).get(age), None
         if project:
+            # Its own ModelInfo sits in the room of the player's (as the colour puppets' do: build.chain_entry of
+            # the player's ModelInfo chain). Sized as the file and 4 KB (124 bytes: 4220; the game's ModelInfo
+            # entries run ~5.2 KB over the file), the game dropped every CoopNative create in the rc17d game
+            # (forms-pick-342: 15 'request ... dropped (state 4)', where rc17, before this ModelInfo, made them).
+            game_info = b.ref_to_member(doc["Components"].get("ModelInfoRef"))
             info_path, info = b.tunic_model_info(name, age, project)
             files[info_path] = info
             doc["Components"]["ModelInfoRef"] = "?" + info_path
-            table.add_new(info_path, len(info) + b.PACK_SIZE_MARGIN)
+            table.add_new(info_path, _entry(table, members, b.chain_paths(members, game_info) if game_info else [],
+                                            info, b.PACK_SIZE_MARGIN))
         ap = byml.dumps(doc)
         ap_path = b.actor_param_path(name)
         files[ap_path] = ap
