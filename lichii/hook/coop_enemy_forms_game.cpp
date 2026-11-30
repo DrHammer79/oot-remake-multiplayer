@@ -716,8 +716,7 @@ void StripCanShow(bool can) noexcept {
     TheShared().can_show.store(can && SwitchOnNow(), std::memory_order_release);
 }
 
-std::optional<std::string> StripLine(std::string (*word)(std::string_view), std::string_view game_code,
-                                     bool (*fits)(std::string_view)) noexcept {
+std::optional<std::string> StripLine(StripWordFn word, std::string_view game_code, StripFitsFn fits) noexcept {
     try {
         Shared& s = TheShared();
         std::lock_guard lock(s.pad_mutex);
