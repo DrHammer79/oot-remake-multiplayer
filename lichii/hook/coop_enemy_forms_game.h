@@ -59,9 +59,13 @@ bool SwitchOn() noexcept;
 // otherwise; nullptr: English). A kind's slot shows the game's own name of it in `game_code` (the game's language,
 // CoopI18n::GameLanguage; coop_enemy_forms_ui.h GameName, from the pack's coop_form_names.txt) when the pack has
 // one, its word otherwise; `fits` (nullptr: anything fits) leaves neighbours out of a line too wide for the banner.
+// (Named pointer types: MSVC 19.44 cannot parse an inline function-pointer parameter with a default followed by a
+// `= {}` parameter; it reads the declaration as a variable and fails with C2065 'word' / C2275.)
+using StripWordFn = std::string (*)(std::string_view);
+using StripFitsFn = bool (*)(std::string_view);
 void StripCanShow(bool can) noexcept;
-std::optional<std::string> StripLine(std::string (*word)(std::string_view) = nullptr, std::string_view game_code = {},
-                                     bool (*fits)(std::string_view) = nullptr) noexcept;
+std::optional<std::string> StripLine(StripWordFn word = nullptr, std::string_view game_code = {},
+                                     StripFitsFn fits = nullptr) noexcept;
 
 // The pad hook (the game's input thread), after down but not out: what the game gets.
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept;
