@@ -743,6 +743,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     p.down = held;
     p.left = (buttons & ui::pad::left) != 0;
     p.right = (buttons & ui::pad::right) != 0;
+    p.up = (buttons & ui::pad::up) != 0;
     p.cancel = (buttons & ui::pad::b) != 0;
     p.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
     if (s.can_show.load(std::memory_order_acquire)) {
@@ -754,9 +755,11 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         s.strip_open = o.open;
         s.strip_cursor = o.cursor;
         down = o.down_to_game;
+        // (forms-strip-fix: the D-pad from the hold's first read while it may become the strip's, and what the strip
+        // kept until it is let go, so Navi's talk (D-pad) / the ocarina (D-pad Left) never fire under it)
+        buttons &= ~o.eat_mask;
         if (o.eat) {
-            // (the hold is the strip's: its B, D-pad Left (the ocarina) / Right and the left stick are not the game's)
-            buttons &= ~ui::pad::kEatenWhileOpen;
+            // (the hold is the strip's: its B, the D-pad and the left stick are not the game's)
             stick[0] = stick[1] = 0;
         }
         // P1's toggle stays idle meanwhile, unarmed with the real button: a hold under way when the banner goes is
@@ -770,7 +773,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
         down = d.down;
         // The strip unarmed the same way: an open strip closes with no pick, and a hold under way when the banner
         // comes back does not open it (review-a105-4 b).
-        s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current);
+        buttons &= ~s.strip.Step(p, now_ms, false, s.entries.size(), s.in_form, s.current).eat_mask;
         s.strip_open = false;
     }
     buttons = down ? (buttons | pad::down) : (buttons & ~pad::down);

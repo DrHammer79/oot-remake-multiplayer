@@ -200,6 +200,30 @@ void Strip::Close() {
 
 Strip::Out Strip::Step(const StripPad& p, std::uint64_t now_ms, bool armed, std::size_t count, bool in_form,
                        std::size_t current) {
+    Out o = Decide(p, now_ms, armed, count, in_form, current);
+    if (o.eat) {
+        o.eat_mask |= pad::kEatenWhileOpen;
+    }
+    // A held-back tap: the game gets D-pad Down from the let go for kTapMs (a new press ends it: held back again).
+    if (p.down) {
+        tap_until_ms_ = 0;
+    } else if (tap_until_ms_ != 0) {
+        if (now_ms < tap_until_ms_) {
+            o.down_to_game = true;
+        } else {
+            tap_until_ms_ = 0;
+        }
+    }
+    // What was kept from the game stays kept while it is held (never a new press for the game at the let go).
+    const std::uint64_t held = (p.cancel ? pad::b : 0) | (p.left ? pad::left : 0) | (p.up ? pad::up : 0) |
+                               (p.right ? pad::right : 0);
+    kept_ = (kept_ | (o.eat_mask & pad::kKeptUntilLetGo)) & held;
+    o.eat_mask |= kept_;
+    return o;
+}
+
+Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, std::size_t count, bool in_form,
+                         std::size_t current) {
     Out o;
     count = std::max<std::size_t>(count, 1);  // (Link is always there)
     if (!in_form || current >= count) {
@@ -230,6 +254,8 @@ Strip::Out Strip::Step(const StripPad& p, std::uint64_t now_ms, bool armed, std:
             Close();
         } else if (since_ms_ && !spent_ && in_form) {
             o.pick = 0;  // a tap in a form: back to Link
+        } else if (since_ms_ && !spent_ && !ours_) {
+            tap_until_ms_ = now_ms + kTapMs;  // a tap held back from the game: the game's from now (Step)
         }
         since_ms_.reset();
         spent_ = false;
@@ -238,6 +264,9 @@ Strip::Out Strip::Step(const StripPad& p, std::uint64_t now_ms, bool armed, std:
     }
     if (!since_ms_) {
         since_ms_ = now_ms;
+        if (!in_form && count < 2) {
+            spent_ = true;  // nothing to take: the whole hold is the game's from its first read
+        }
     }
     if (!open_ && !spent_ && now_ms - *since_ms_ >= kOpenMs) {
         spent_ = true;
@@ -290,8 +319,13 @@ Strip::Out Strip::Step(const StripPad& p, std::uint64_t now_ms, bool armed, std:
     o.open = open_;
     o.cursor = cursor_;
     o.eat = ours_;
-    // Plain Link: the game's until the strip took the hold. In a form the pad is the form's.
-    o.down_to_game = !in_form && !ours_;
+    // Plain Link: held back while the hold may become the strip's (not yet kOpenMs), with the rest of the D-pad;
+    // the game's only for a hold that cannot be ours (nothing to take, begun unarmed). In a form the pad is the form's.
+    const bool may_be_ours = !spent_ && !ours_;
+    if (may_be_ours) {
+        o.eat_mask |= pad::kDpad;
+    }
+    o.down_to_game = !in_form && !ours_ && !may_be_ours;
     return o;
 }
 
