@@ -2127,7 +2127,40 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): a downed child laid down lying
     CHECK(steers[0].function == addr::kMoveTurn);
     CHECK(steers[0].x0 == kWork);
     CHECK(Lines(c, "child Link held lying moves with the stick") == 1);
+    // rc17 tour (crawl-44-4): with the mover wrap his own Walk / Wait stay skipped, so the game's Wait never takes
+    // slot 0 over the held Crouch (he stood upright in a crouch-walk); the steer above is his move.
+    const auto moves = c.Totals().ground_moves;
+    CHECK(c.Skip(kBsa, Req(verb::kWait), false));
+    CHECK(c.Skip(kBsa, Req(verb::kWalk), false));
+    CHECK(c.Totals().ground_moves == moves);
+    CHECK(Lines(c, "he moves lying, in the held pose") == 0);
+    t += 16;
+    c.NoteStick(0.0f, 1.0f, t * 1000);
+    CHECK(Steers(RunFrame(c, g, t)).size() == 1);
     SetAnchor(std::nullopt);
+}
+
+TEST_CASE("dbno body (rows 44 + 337, crawl-44-4): a held adult's Walk / Wait stay skipped with the mover wrap, let through without it") {
+    {
+        Guest g;
+        Crawl c;
+        c.SetGroundOf(FlatCamera());
+        c.SetSteerWrapped(true);
+        AdultHeld(c, g);
+        CHECK(c.Skip(kBsa, Req(verb::kWalk, 2), false));
+        CHECK(c.Skip(kBsa, Req(verb::kWait, 2), false));
+        CHECK(c.Totals().ground_moves == 0);
+        std::uint64_t t = 1116;
+        c.NoteStick(1.0f, 0.0f, t * 1000);
+        CHECK(Steers(RunFrame(c, g, t)).size() == 1);  // the steer moves him
+    }
+    {
+        Guest g;
+        Crawl c;
+        AdultHeld(c, g);  // an older Hookshot (no patch 0056): the game's ground verb is his only move
+        CHECK_FALSE(c.Skip(kBsa, Req(verb::kWalk, 2), false));
+        CHECK(c.Totals().ground_moves == 1);
+    }
 }
 
 TEST_CASE("dbno body (rows 44 + 337, patch 0056): the game's own crawl is never steered by the mover (0055 turns it)") {
