@@ -3029,6 +3029,44 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             }
         }
     }
+    if (CoopPlayerInput::IsPadSite(id)) {
+        // Rows 368/369: the Player's REAL pad read, main+0x574ab0 (patch 0017 r2's sites, C after an instruction,
+        // phase 2): wraps 16-19 below never run in this game (getController and the input-off check are inlined
+        // there). x19 is the reading Player component; ctx the whole GuestContext (its vector registers: sticks).
+        if (phase != CoopPlayerInput::kPadPhase || ctx == nullptr) return 0;
+        namespace a = CoopPlayerInput::addr;
+        auto* v = reinterpret_cast<CoopPlayerInput::Vregs>(static_cast<char*>(ctx) + a::kCtxVregs);
+        if (id == CoopPlayerInput::kPadButtons || id == CoopPlayerInput::kPadSticks) {
+            // Rows 317 and 299, the same cause: our Link's own input held off (another player's Link holds ours;
+            // a game menu over a world that runs) was wrap 18's, which never runs: our Link gets nothing here.
+            const bool ours_off = (CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) ||
+                                  CoopPauseWorld::WorldRuns();
+            std::uint64_t actor = 0;
+            const auto link = ours_off ? CoopObjects::OurLinkActor() : std::nullopt;
+            if (link && CoopRuntime::Read(x[19] + a::kComponentActor, &actor, 8) && actor == *link) {
+                if (id == CoopPlayerInput::kPadButtons) {
+                    x[10] = 0, x[9] = 0, x[8] = 0;
+                } else {
+                    for (const int r : {0, 1, 12, 11}) CoopPlayerInput::SetSReg(v, r, 0.0f);
+                }
+            }
+        }
+        const CoopPlayerInput::Guest guest{
+            [](std::uint64_t at, void* out, std::size_t n) { return CoopRuntime::Read(at, out, n); },
+            [](std::uint64_t at, const void* in, std::size_t n) { return CoopRuntime::Write(at, in, n); }};
+        // Local co-op's extra player k reads the game's controller k (getController's slots: k 1-3 at
+        // manager+0x110+8*(k-1)), as main+0x3b25e00 gives it.
+        const auto controller = [](int k) -> std::uint64_t {
+            std::uint64_t manager = 0, c = 0;
+            if (k < 1 || k > 3 || CoopRuntime::MainBase() == 0 ||
+                !CoopRuntime::Read(CoopRuntime::MainBase() + CoopLocalInput::addr::kControllerManager, &manager, 8) ||
+                manager == 0 || !CoopRuntime::Read(manager + 0x110 + 8 * static_cast<std::uint64_t>(k - 1), &c, 8)) {
+                return 0;
+            }
+            return c;
+        };
+        return CoopNativePlayerGame::PadSite(id, x, v, guest, controller);
+    }
     if (id == CoopPlayerInput::kWrapButtons || id == CoopPlayerInput::kWrapSticks ||
         id == CoopPlayerInput::kWrapInputOff || id == CoopPlayerInput::kWrapControllerGet) {
         // Row 11: another player's real Player reads that player's own input (PLAYER_INPUT), and our Link's
@@ -3870,6 +3908,7 @@ void UseLocalPads() {
     LOG_INFO(Core, "coop: local co-op: {}", info && take ? "this Hookshot gives the module its pads (patch 0016)"
                                                           : "this Hookshot has no pads for local co-op (patch 0016)");
     CoopLocalGame::Install(std::move(deps));
+    CoopNativePlayerGame::SetLocalPads(&CoopLocalGame::PadOf);   // (rows 368/369: the pad sites give player k controller k)
     if (const char* slot = std::getenv("LICHII_COOP_LOCAL"); slot && *slot) {
         CoopLocalGame::AutoStart(std::atoi(slot));
     }

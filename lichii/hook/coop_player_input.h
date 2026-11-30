@@ -34,6 +34,17 @@ inline constexpr std::uint32_t kWrapSticks = 17;
 inline constexpr std::uint32_t kWrapInputOff = 18;
 inline constexpr std::uint32_t kWrapControllerGet = 19;
 
+// Rows 368/369: the Player's REAL pad read is main+0x574ab0, the Player component's input step (x19 = the component
+// for the whole function, its actor at [x19+0x18]; getController("Player") and the input-off check are inlined
+// there, so wraps 16-19 never run in this game). Patch 0017 r2 puts C after four of its instructions
+// (nx2/coop_player_wraps.py PAD_SITES), each calling hos_coop_wrap(id, kPadPhase, registers):
+inline constexpr std::uint32_t kPadButtons = 20;     // after main+0x574b9c: w10 pressed, w9 held, w8 released
+inline constexpr std::uint32_t kPadSticks = 21;      // after main+0x574f78: s0/s1 the move stick, s12/s11 the other
+inline constexpr std::uint32_t kPadOffButtons = 22;  // after main+0x574afc: x9 the input-off set (0 none)
+inline constexpr std::uint32_t kPadOffSticks = 23;   // after main+0x574ee0: the same before the sticks' read
+inline constexpr int kPadPhase = 2;                  // a site (C after an instruction), not a wrapped call
+inline bool IsPadSite(std::uint32_t id) { return id >= kPadButtons && id <= kPadOffSticks; }
+
 // Whether Hookshot's wrap mask (its world hello: one bit per wrap id) has the three a copy's input needs.
 inline bool WrapsIn(std::uint64_t mask) {
     return ((mask >> kWrapButtons) & 1) != 0 && ((mask >> kWrapSticks) & 1) != 0 && ((mask >> kWrapInputOff) & 1) != 0;
@@ -80,7 +91,28 @@ inline constexpr std::uint64_t kPadPressed = 0x8;
 inline constexpr std::uint64_t kPadReleased = 0xc;
 inline constexpr std::uint64_t kPadHeld = 0x114;
 inline constexpr std::uint64_t kPadSticks = 0x120;
+// The pad read's component (x19 at the pad sites) keeps its actor at +0x18 (main+0x4b71c4: [[comp+0x18]+0x270]+0x358
+// is the component again).
+inline constexpr std::uint64_t kComponentActor = 0x18;
+// The guest registers at a pad site: Hookshot's GuestContext (a64-kit rt/a64.h): x[32], pc, n z c v (one byte each),
+// int halted, then vreg[32][2] (Q0-Q31 as two 64-bit halves) at byte 0x110.
+inline constexpr std::size_t kCtxVregs = 0x110;
 }  // namespace addr
+
+// The vector registers of a pad site (Q0-Q31, two 64-bit halves each).
+using Vregs = std::uint64_t (*)[2];
+inline float SReg(const Vregs v, int n) {
+    float f;
+    const auto bits = static_cast<std::uint32_t>(v[n][0]);
+    std::memcpy(&f, &bits, 4);
+    return f;
+}
+inline void SetSReg(Vregs v, int n, float f) {  // as `ldr sN` writes it: the rest of the register 0
+    std::uint32_t bits;
+    std::memcpy(&bits, &f, 4);
+    v[n][0] = bits;
+    v[n][1] = 0;
+}
 
 // One game frame of a Player's input, as the two reads give it.
 struct Frame {
@@ -392,6 +424,147 @@ public:
         return 0;
     }
 
+    // Our Link's actor here (0: not known yet). The calc thread, each frame.
+    void SetLocal(std::uint64_t actor) { ours_actor_.store(actor, std::memory_order_relaxed); }
+    // Local co-op: the controller index (1-3) an extra local player's Player reads, 0 for any other actor. Set once,
+    // any time (the sites read it on the game's threads).
+    using PadOfFn = int (*)(std::uint64_t actor);
+    void SetLocalPads(PadOfFn of) { local_pad_of_.store(of, std::memory_order_release); }
+
+    // Who a pad site's Player is.
+    enum class Who { ours, remote, still, local_pad, unknown };
+    Who WhoIs(std::uint64_t actor, int* remote = nullptr, int* pad = nullptr) const {
+        const int r = actor != 0 ? RemoteOf(actor) : 0;
+        if (remote) *remote = r;
+        if (r != 0) {
+            return parked_[static_cast<std::size_t>(r)].load(std::memory_order_relaxed) ? Who::still : Who::remote;
+        }
+        if (IsStill(actor)) return Who::still;
+        const std::uint64_t ours = ours_actor_.load(std::memory_order_relaxed);
+        if (ours == 0 || actor == ours) return actor == 0 ? Who::unknown : Who::ours;
+        if (const PadOfFn of = local_pad_of_.load(std::memory_order_acquire)) {
+            if (const int k = of(actor); k > 0) {
+                if (pad) *pad = k;
+                return Who::local_pad;
+            }
+        }
+        return Who::unknown;  // another Player that is neither ours nor a known copy: never our pad
+    }
+
+    // Rows 368/369: a pad site of the Player's real pad read (patch 0017 r2, ids kPadButtons..kPadOffSticks). x the
+    // guest registers, v the vector registers. Our Link: what the game read is kept for the others (the buttons at
+    // 20, the frame made at 21, the same read). Another player's Link: that player's move stick, never a button and
+    // never our pad; parked, still and unknown Players: nothing at all (a still pad); an extra local co-op player's:
+    // its own controller (controller(k): its words, or 0 when the game has none). At 22/23 every Player but ours
+    // reads as if the local game's input-off set were empty (a menu or event of ours does not stop it). Returns 0.
+    int PadSite(std::uint32_t id, std::uint64_t* x, Vregs v, const Guest& guest,
+                const std::function<std::uint64_t(int)>& controller = {}) {
+        if (!IsPadSite(id) || x == nullptr || v == nullptr) return 0;
+        pad_calls_[id - kPadButtons].fetch_add(1, std::memory_order_relaxed);
+        std::uint64_t actor = 0;
+        if (x[19] == 0 || !guest.read(x[19] + addr::kComponentActor, &actor, 8)) actor = 0;
+        int remote = 0, pad = 0;
+        const Who who = WhoIs(actor, &remote, &pad);
+        if (who == Who::ours) {
+            ours_seen_.fetch_add(1, std::memory_order_relaxed);
+            if (id == kPadButtons) {
+                Pending() = {static_cast<std::uint16_t>(x[10]), static_cast<std::uint16_t>(x[9]),
+                             static_cast<std::uint8_t>(x[8]), {}};
+            } else if (id == kPadSticks) {
+                Frame f = std::exchange(Pending(), Frame{});
+                f.sticks = {SReg(v, 0), SReg(v, 1), SReg(v, 12), SReg(v, 11)};
+                for (float& s : f.sticks) {
+                    if (!std::isfinite(s)) s = 0.0f;
+                }
+                {
+                    std::lock_guard lock(local_mutex_);
+                    local_sticks_ = f.sticks;
+                }
+                Local(f);
+                ours_frames_.fetch_add(1, std::memory_order_relaxed);
+            }
+            return 0;
+        }
+        if (who == Who::unknown && actor == 0) return 0;  // (no actor read: leave the game's values)
+        copy_sites_[id - kPadButtons].fetch_add(1, std::memory_order_relaxed);
+        if (id == kPadOffButtons || id == kPadOffSticks) {
+            x[9] = 0;  // not stopped by our menus or events: it reads (what the sites below give it)
+            return 0;
+        }
+        Frame f{};
+        if (who == Who::still && remote != 0 && id == kPadButtons) {
+            queues_[static_cast<std::size_t>(remote)].Clear();  // (parked: its frames meanwhile are dropped)
+        }
+        if (who == Who::remote) {
+            Queue& q = queues_[static_cast<std::size_t>(remote)];
+            f = MovementOnly(id == kPadButtons ? q.Next() : q.Current());
+        } else if (who == Who::local_pad) {
+            const std::uint64_t c = controller ? controller(pad) : 0;
+            std::uint32_t words[2] = {0, 0}, held = 0;
+            float sticks[4] = {0, 0, 0, 0};
+            if (c != 0 && guest.read(c + addr::kPadPressed, words, 8) && guest.read(c + addr::kPadHeld, &held, 4) &&
+                guest.read(c + addr::kPadSticks, sticks, 16)) {
+                if (id == kPadButtons) {
+                    x[10] = words[0], x[9] = held, x[8] = words[1];
+                } else {
+                    SetSReg(v, 0, sticks[0]), SetSReg(v, 1, sticks[1]), SetSReg(v, 12, sticks[2]),
+                        SetSReg(v, 11, sticks[3]);
+                }
+                return 0;
+            }
+        }
+        if (id == kPadButtons) {
+            x[10] = 0, x[9] = 0, x[8] = 0;  // MovementOnly: never a button
+        } else {
+            SetSReg(v, 0, f.sticks[0]);
+            SetSReg(v, 1, f.sticks[1]);
+            SetSReg(v, 12, 0.0f);  // never the camera stick
+            SetSReg(v, 11, 0.0f);
+            if (who == Who::remote && (f.sticks[0] != 0.0f || f.sticks[1] != 0.0f)) {
+                remote_moves_.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        return 0;
+    }
+
+    // The pad sites seen (any thread): per id 20..23 every call, and those for another Player than ours.
+    struct PadCounts {
+        std::array<std::uint64_t, 4> calls{}, copies{};
+        std::uint64_t ours = 0;          // sites of our own Link
+        std::uint64_t remote_moves = 0;  // sticks given to a copy that were not 0 (its player's move stick)
+    };
+    PadCounts Pads() const {
+        PadCounts c;
+        for (std::size_t i = 0; i < 4; ++i) {
+            c.calls[i] = pad_calls_[i].load(std::memory_order_relaxed);
+            c.copies[i] = copy_sites_[i].load(std::memory_order_relaxed);
+        }
+        c.ours = ours_seen_.load(std::memory_order_relaxed);
+        c.remote_moves = remote_moves_.load(std::memory_order_relaxed);
+        return c;
+    }
+    // Whether this game has the real pad read's sites (our Link ran through them): only then can a copy be given
+    // its player's input and never ours.
+    bool PadSeen() const { return ours_seen_.load(std::memory_order_relaxed) != 0; }
+    // Once a game frame (the calc thread): when our Link's read made no frame for two frames in a row (a menu or an
+    // event of ours took its input: the read stops before the sites), one still frame goes out, so the others' copy
+    // of our Link stops instead of walking on with the last stick held. Returns true when it sent one.
+    bool Tick() {
+        const std::uint64_t made = ours_frames_.load(std::memory_order_relaxed);
+        if (made != last_made_) {
+            last_made_ = made;
+            missed_ = 0;
+            return false;
+        }
+        if (!PadSeen() || ++missed_ != 2) return false;
+        {
+            std::lock_guard lock(local_mutex_);
+            local_sticks_ = {};
+        }
+        Local(Frame{});
+        return true;
+    }
+
     // Rows 368/369: what wrap 19 did, for the log and the proof (any thread).
     struct AskCounts {
         std::uint64_t copy_asks = 0;     // a copy's node asked: given the game's still controller
@@ -544,6 +717,21 @@ private:
             local_.push_back(f);
         }
     }
+
+    // The buttons site's values of our Link, until the sticks site of the same read makes the frame (this thread).
+    static Frame& Pending() {
+        thread_local Frame pending;
+        return pending;
+    }
+    std::atomic<std::uint64_t> ours_actor_{0};
+    std::atomic<PadOfFn> local_pad_of_{nullptr};
+    std::array<std::atomic<std::uint64_t>, 4> pad_calls_{};
+    std::array<std::atomic<std::uint64_t>, 4> copy_sites_{};
+    std::atomic<std::uint64_t> ours_seen_{0};
+    std::atomic<std::uint64_t> remote_moves_{0};
+    std::atomic<std::uint64_t> ours_frames_{0};
+    std::uint64_t last_made_ = 0;  // (Tick, the calc thread)
+    int missed_ = 0;
 
     static constexpr std::size_t kLocalMax = 512;  // nobody takes them (not connected): no growth
     std::array<std::atomic<std::uint64_t>, kMaxPlayers + 1> actors_{};

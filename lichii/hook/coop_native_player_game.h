@@ -37,6 +37,12 @@ bool Allowed(std::uint8_t number);
 void Fail(std::uint8_t number, const std::string& why);
 // The wraps' handler (ids 16-19; 19: a copy's controller asks get the game's still one). Returns 1 when the game's read must not run. Any game thread.
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const CoopPlayerInput::Guest& guest);
+// Rows 368/369: a site of the Player's real pad read (patch 0017 r2, ids 20-23, CoopPlayerInput::Wraps::PadSite):
+// x and v the guest registers; controller(k) the game's controller k (local co-op's extra players). Any game thread.
+int PadSite(std::uint32_t id, std::uint64_t* x, CoopPlayerInput::Vregs v, const CoopPlayerInput::Guest& guest,
+            const std::function<std::uint64_t(int)>& controller);
+// Local co-op: the controller index an extra local player's Player reads (0: not one). Once, at the start.
+void SetLocalPads(CoopPlayerInput::Wraps::PadOfFn of);
 // The session's events (network thread).
 void OnEvent(const coop::net::Event& event);
 // Once a present: sends our Link's input while connected, says which actor is each player's real Player.

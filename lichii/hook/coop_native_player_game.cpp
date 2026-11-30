@@ -22,6 +22,7 @@
 #include "coop_native_guard.h"
 #include "coop_native_input.h"
 #include "coop_native_player.h"
+#include "coop_objects.h"
 #include "coop_puppet.h"
 
 namespace CoopNativePlayerGame {
@@ -72,7 +73,9 @@ void SetWrapsPresent(bool present) {
 
 bool On() {
     Glue& g = TheGlue();
-    return Switch() && g.wraps.Present() && !g.failed.load(std::memory_order_relaxed);
+    // Rows 368/369: and only once our Link ran through the Player's real pad read (patch 0017 r2's sites): a game
+    // with the first 0017 alone has wraps 16-19, which never run, so a copy there would read our pad.
+    return Switch() && g.wraps.Present() && g.input.PadSeen() && !g.failed.load(std::memory_order_relaxed);
 }
 
 bool Allowed(std::uint8_t number) {
@@ -91,6 +94,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const CoopPlayerInput::G
     Glue& g = TheGlue();
     if (!g.wraps.Present() || !Switch()) return 0;
     return g.input.Wrap(id, phase, x, guest);
+}
+
+int PadSite(std::uint32_t id, std::uint64_t* x, CoopPlayerInput::Vregs v, const CoopPlayerInput::Guest& guest,
+            const std::function<std::uint64_t(int)>& controller) {
+    Glue& g = TheGlue();
+    if (!Switch()) return 0;
+    return g.input.PadSite(id, x, v, guest, controller);
+}
+
+void SetLocalPads(CoopPlayerInput::Wraps::PadOfFn of) {
+    TheGlue().input.SetLocalPads(of);
 }
 
 void OnEvent(const coop::net::Event& event) {
@@ -121,6 +135,16 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
         return;
     }
     g.input.SetMainBase(main_base);
+    g.input.SetLocal(CoopObjects::OurLinkActor().value_or(0));
+    g.input.Tick();
+    {
+        static bool said_pad = false;
+        if (!said_pad && g.input.PadSeen()) {
+            said_pad = true;
+            LOG_INFO(Core, "coop: native player: the Player's pad read (main+0x574ab0) has co-op's sites (patch 0017): "
+                           "another player's Link moves by that player's stick and never reads our pad");
+        }
+    }
     // Players 1 to 16 may get the real Player while connected (Planner::NativeShows decides per player).
     CoopPuppet::SetNativeAllowed(session != nullptr && On() ? 0x1fffeu : 0u);
     std::optional<View> view;
@@ -173,18 +197,18 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
             said = c;
             said_ms = now_ms;
         }
-        static std::uint64_t probe_ms = 0;
-        if (now_ms - probe_ms >= 10000) {
-            probe_ms = now_ms;
-            std::string line;
-            for (const auto& p : g.input.Probes()) {
-                line += fmt::format(" main+{:#x}:{}x19={:#x}", p.caller, p.asks, p.x19);
-                if (p.copy_hits) line += fmt::format(",copy{}@x{}{}", p.copy_hits, p.reg, p.how == 1 ? "node" : "");
-            }
-            const auto calls = g.input.Calls();
-            const auto ids = g.input.ById();
-            LOG_INFO(Core, "coop: native player: wraps 16-19 calls {} {} {} {}; wrap 19 calls {} / {} (main {:#x}), "
-                           "callers:{}", ids[0], ids[1], ids[2], ids[3], calls[0], calls[1], main_base, line);
+        static std::uint64_t pads_ms = 0;
+        static CoopPlayerInput::Wraps::PadCounts said_pads{};
+        const auto p = g.input.Pads();
+        if (now_ms - pads_ms >= 10000 && (p.copies != said_pads.copies || p.ours != said_pads.ours)) {
+            // Rows 368/369 proof line: the pad sites 20-23 seen (all / for another Player than ours) and the copies'
+            // moves by their player's stick.
+            pads_ms = now_ms;
+            said_pads = p;
+            LOG_INFO(Core, "coop: native player: pad sites 20-23 calls {} {} {} {}, for copies {} {} {} {} (buttons "
+                           "0, camera stick 0), ours {}, copy moves by their stick {}",
+                     p.calls[0], p.calls[1], p.calls[2], p.calls[3], p.copies[0], p.copies[1], p.copies[2],
+                     p.copies[3], p.ours, p.remote_moves);
         }
         if (c.no_still != 0) Fail(0, "asked for a controller and the game had no still one for it (wrap 19)");
         if (c.not_still != 0) Fail(0, "was given the game's still controller, but it had input (wrap 19)");

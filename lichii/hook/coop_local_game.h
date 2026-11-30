@@ -206,6 +206,9 @@ bool HasSeats();
 
 // hos_coop_wrap; its return value.
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x);
+// Rows 368/369 (the Player's real pad read, patch 0017 r2): the controller index an extra local player's Player
+// reads (1-3), 0 for every other actor. Any thread.
+int PadOf(std::uint64_t actor);
 // Tests (LICHII_COOP_LOCAL=<slot>): at the first frame in play, local co-op
 // starts with the keyboard for player 1 and pad `slot` for player 2.
 void AutoStart(int slot);
