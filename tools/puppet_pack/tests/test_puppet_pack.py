@@ -1501,6 +1501,31 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(build.effect_entry(t, "Component/X/Y.z__X.bgyml", b"12", members),
                          2 + build.PACK_SIZE_MARGIN)
 
+    def test_size_guard_trail_and_impacts(self):
+        # pack-size-guard: every file of the seed trail (CoopShotTrail_Seed) and the impacts (CoopHit_*) with an entry
+        # has the room the game gives its kind (size_guard), with the source's files given game-like entries; one
+        # shrunk to its bytes and 4 KB (their sizing before forms-pick-342) fails.
+        from test_size_guard import assert_guarded, game_like
+        src = build.IMPACT_SOURCE
+        ap = f"Actor/{src}.engine__actor__ActorParam.bgyml"
+        members = {p: byml.dumps({"Components": {}} if p == ap else {"UserName": "x"})
+                   for p in (ap, f"Component/ELink/{src}.engine__component__ELinkParam.bgyml",
+                             "Component/SLink/Item_DekuNut.engine__component__SLinkParam.bgyml",
+                             f"AI/AIInfo/{src}.engine__actor__AIInfo.bgyml")}
+        members[build.IMPACT_TEMPLATE] = fake_emit_ainb()
+        game = {src: members}
+        t = game_like(game)
+        new = {}
+        for name, elink, slink, key in build.IMPACTS:
+            new[name] = build.impact_files(fake_emit_ainb(), name, elink, slink, key)
+        for name, (elink, key) in build.STAND_IN_EFFECTS.items():
+            new[name] = build.effect_files(fake_emit_ainb(), name, elink, None, key)[0]
+        for files in new.values():
+            for path, data in files.items():
+                t.add_new(path, build.effect_entry(t, path, data, members))
+        own = [p for files in new.values() for p in files]
+        self.assertGreaterEqual(assert_guarded(self, game, game_like(game), new, t, want=own), len(own))
+
     def test_impact(self):
         # Issue 166: an impact actor plays one xlink key where a copy lands.
         from puppet_pack import ainb
@@ -2928,6 +2953,38 @@ class FullBuildTest(unittest.TestCase):
         d = build.build(self.romfs, os.path.join(self.dir, "mod_nobody"), log=lambda *_: None, look_copies=0)
         self.assertFalse(d["body"])
         self.assertFalse([a for a in d["actors"] if a["body"]])
+
+    def test_size_guard_every_new_pack(self):
+        # pack-size-guard: the whole tool on this romfs, its game files given game-like size-table entries: every
+        # file of every pack actor it adds (puppets and their quiet and PvP twins, colour puppets, gear-colour copies
+        # ...) with an entry has the room the game gives its kind (size_guard); one shrunk to its bytes and 4 KB fails.
+        # (The gear copies' ModelInfo, renamed '<item>_LookN' and longer than the item's, had the item's entry alone.)
+        from puppet_pack import zs
+        from test_size_guard import assert_guarded, game_like
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
+        self.add_hylian_shield()
+        d = zs.Dicts.from_romfs(self.romfs)
+        actor_dir = os.path.join(self.romfs, "Pack", "Actor")
+        game = {f[:-len(".pack.zs")]: sarc.read(d.decompress(build.read(os.path.join(actor_dir, f))))
+                for f in os.listdir(actor_dir)}
+        rs = "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"
+        game_table = game_like(game, rstb.Rstb.loads(d.decompress(build.read(os.path.join(self.romfs, rs)))))
+        self.write(rs, zstandard.ZstdCompressor().compress(game_table.dumps()))
+        mod = os.path.join(self.dir, "mod_guard")
+        build.build(self.romfs, mod, log=lambda *_: None, tunics=("red", "blue"), look_copies=2, pvp=True)
+        out = os.path.join(mod, "romfs", "Pack", "Actor")
+        new = {f[:-len(".pack.zs")]: sarc.read(d.decompress(build.read(os.path.join(out, f))))
+               for f in os.listdir(out) if f[:-len(".pack.zs")] not in game}
+        families = {n.split("_")[0] + ("_Look" if "_Look" in n else "") for n in new}
+        self.assertTrue({"CoopPuppet", "Weapon_Look"} <= families, sorted(new))
+        self.assertTrue(any(n.endswith(build.PVP_SUFFIX) for n in new), sorted(new))
+        table = rstb.Rstb.loads(d.decompress(build.read(os.path.join(mod, "romfs", rs))))
+        self.assertGreater(assert_guarded(self, game, game_table, new, table), len(new))
 
     def test_build_body_auto(self):
         # Row 317: the kit asks for body="auto" (--puppet-body=auto): a player file without the body's pieces (this

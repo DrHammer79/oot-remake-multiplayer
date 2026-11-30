@@ -2155,9 +2155,13 @@ def write_look_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, copies, 
                 dst = f"Pack/Actor/{actor}.pack.zs"
                 write(os.path.join(out_romfs, dst), dicts.compress(pack, PACK_DICT))
                 table.add_new(strip_zs(dst), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
-                ap_size = table.get(look_items.actor_param_path(item)) or 0
-                table.add_new(look_items.actor_param_path(actor), max(ap_size, len(ap) + PACK_SIZE_MARGIN))
-                table.add_new(look_items.model_info_path(actor), chain_entry(table, info_chain, info))
+                # Sized as the item's own files and room for what the copy's names add (chain_entry with the
+                # members: grown_room). Without it a copy's ModelInfo (the item's, its project renamed '<item>_LookN',
+                # 16 bytes longer) had the item's entry alone: 5320 for Weapon_Sword_Master_Look8, below the 5336 the
+                # game gives the smallest ModelInfo of that size (pack-size-guard, size_guard.py's kind floor).
+                table.add_new(look_items.actor_param_path(actor),
+                              chain_entry(table, [look_items.actor_param_path(item)], ap, members))
+                table.add_new(look_items.model_info_path(actor), chain_entry(table, info_chain, info, members))
                 # Row 184: the copy's own AnimationParam (retargeted clips), with room for each IsRetarget it adds
                 # (row 198: sized as the item's, the game refused to make the shield copies).
                 anim = look_items.copy_animation_param(members, item, actor) if tag is None else None
@@ -2254,9 +2258,13 @@ def write_blade_items(romfs, out_romfs, dicts, table, ai_rows, gai_rows, copies,
                 dst = f"Pack/Actor/{actor}.pack.zs"
                 write(os.path.join(out_romfs, dst), dicts.compress(pack, PACK_DICT))
                 table.add_new(strip_zs(dst), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
-                ap_size = table.get(look_items.actor_param_path(item)) or 0
-                table.add_new(look_items.actor_param_path(actor), max(ap_size, len(ap) + PACK_SIZE_MARGIN))
-                table.add_new(look_items.model_info_path(actor), chain_entry(table, info_chain, info))
+                # Sized as the item's own files and room for what the copy's names add (chain_entry with the
+                # members: grown_room). Without it a copy's ModelInfo (the item's, its project renamed '<item>_LookN',
+                # 16 bytes longer) had the item's entry alone: 5320 for Weapon_Sword_Master_Look8, below the 5336 the
+                # game gives the smallest ModelInfo of that size (pack-size-guard, size_guard.py's kind floor).
+                table.add_new(look_items.actor_param_path(actor),
+                              chain_entry(table, [look_items.actor_param_path(item)], ap, members))
+                table.add_new(look_items.model_info_path(actor), chain_entry(table, info_chain, info, members))
                 # Row 184: the copy's own AnimationParam (retargeted clips), with room for each IsRetarget it adds
                 # (row 198: sized as the item's, the game refused to make the shield copies).
                 anim = look_items.copy_animation_param(members, item, actor) if tag is None else None
@@ -2769,6 +2777,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             log(f"{asb_carry.CARRY_AS}: {carry_src} with Eaten's clips on Ruto's {asb_carry.RUTO_CLIP}")
     clients = None
     client_chains = {}
+    attention_members = {}  # (ATTENTION_SOURCE's files: the _Pvp sender and clients are sized from them)
     pvp_failed = []   # pvp="auto": the _Pvp copies that could not be made (then the pack says no "pvp")
     if pvp:
         # Row 309 (0.13.0): the kit asks for pvp="auto" (`--puppet-pvp=auto`, true PvP on by default): a romfs
@@ -2784,6 +2793,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             pvp_missing(f"missing {rel(romfs, src)}")
         else:
             amos = sarc.read(dicts.decompress(read(src)))
+            attention_members = amos
             clients = attention_clients(amos)
             client_chains = {_client_src(c): chain_paths(amos, _client_src(c)) for c in ATTENTION_CLIENTS}
             if clients is None:
@@ -3140,8 +3150,11 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             for path, (data, src) in puppet_pvp(members, flatten_actor_param(members, player), actor,
                                                 clients).items():
                 # Sized as the file it is cut from and every `$parent` merged into it (chain_entry; the
-                # sender is a file of our own beside EnemyCommon's).
-                size = chain_entry(table, client_chains.get(src) or chain_paths(members, src), data, members)
+                # sender is a file of our own beside EnemyCommon's), with room for what it grew by over them: the
+                # sender and clients against ATTENTION_SOURCE's files they are cut from, not the player's (where
+                # they are not, so a sender longer than EnemyCommon's had its entry alone: pack-size-guard).
+                src_members = attention_members if src in attention_members else members
+                size = chain_entry(table, client_chains.get(src) or chain_paths(src_members, src), data, src_members)
                 table.add_new(path, size)
                 pvp_files[path] = size
             made[-1]["pvp"] = pvp_files  # (off: the manifest as before)
@@ -3232,7 +3245,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     native_copies = native_copy.add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log,
                                                   projects=link_projects,
                                                   pvp_clients=clients if clients and not pvp_failed else None,
-                                                  client_chains=client_chains)
+                                                  client_chains=client_chains,
+                                                  attention_members=attention_members or None)
 
     impacts = []
     for name, elink_user, slink_user, key in IMPACTS if template is not None else ():

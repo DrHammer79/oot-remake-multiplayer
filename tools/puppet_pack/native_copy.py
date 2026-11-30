@@ -421,11 +421,12 @@ def _entry(table, members, src_paths, data, margin):
 
 
 def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print, projects=None,
-                      pvp_clients=None, client_chains=None):
+                      pvp_clients=None, client_chains=None, attention_members=None):
     """Writes `Pack/Actor/CoopNative_<Age>.pack.zs` for each age the romfs has, with its ActorInfo / GameActorInfo
     rows and size-table entries (as the stand-ins: build.py). `pvp_clients` (build.attention_clients, a
     `--puppet-pvp` pack): also each age's PvP twin `CoopNative_<Age>_Pvp`, its attention files sized by
-    `client_chains` ({EnemyCommon file: its chain}, build.chain_entry). `projects` ({age: project}, build.write_link_projects):
+    `client_chains` ({EnemyCommon file: its chain}, build.chain_entry), with room for what each grew by over
+    `attention_members` (build.ATTENTION_SOURCE's files they are cut from; pack-size-guard). `projects` ({age: project}, build.write_link_projects):
     R1, a pack made with the Character Select mod: the copy's ModelInfo names that project, the game's Link model under
     a name the mod's hook never gives the viewer's own pick (it redirects the project Player_<Age>).
     Returns the manifest's "native_copies" list
@@ -451,7 +452,7 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
         members = b.sarc.read(dicts.decompress(b.read(src)))
         for pvp in (False, True) if pvp_clients is not None else (False,):
             made = _add_native_copy(members, age, player, pvp, pvp_clients, client_chains or {}, dicts, out_romfs,
-                                    table, ai_rows, new_ai, new_gai, log, projects)
+                                    table, ai_rows, new_ai, new_gai, log, projects, attention_members)
             if made is None:
                 break  # (no plain copy: no twin either)
             out.append(made)
@@ -459,7 +460,7 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
 
 
 def _add_native_copy(members, age, player, pvp, pvp_clients, client_chains, dicts, out_romfs, table, ai_rows,
-                     new_ai, new_gai, log, projects):
+                     new_ai, new_gai, log, projects, attention_members=None):
     """One copy of add_native_copies: its pack, rows and size-table entries; its manifest entry, or None (left out)."""
     import os
     from . import build as b
@@ -496,7 +497,8 @@ def _add_native_copy(members, age, player, pvp, pvp_clients, client_chains, dict
     chain = [p for p, _ in b.actor_param_chain(members, player)]
     table.add_new(ap_path, _entry(table, members, chain, ap, b.PACK_SIZE_MARGIN))
     for path, src in attention.items():  # the PvP twin's sender and clients: EnemyCommon's room (as add_pvp)
-        table.add_new(path, b.chain_entry(table, client_chains.get(src) or [src], files[path]))
+        # (with ATTENTION_SOURCE's files: a sender longer than EnemyCommon's had its entry alone, pack-size-guard)
+        table.add_new(path, b.chain_entry(table, client_chains.get(src) or [src], files[path], attention_members))
     for path, data in files.items():  # our own params: the room of the game files each was made from
         if path in (ap_path, info_path) or path in attention or not path.split("/")[-1].startswith(name + "_"):
             continue
