@@ -204,22 +204,59 @@ def _ai_file(members, ai_global, ain_path):
     return members.get(member) if member in members else ai_global.get(member)
 
 
-def kept_ai_files(members, ai_global, bsa):
-    """{member: bytes} of the AI files a form made from these `members` keeps and runs: the pack's own .ainb, its
-    BSAParam roots (ActionSlotMainAin, BrainAinPath, UtilityAinPath) and every action-sequence container's AinPath,
-    from its pack or else AI.Global (`ai_global`); a file in neither is left out."""
+ASKED_ROOT_KEYS = ("ActionSlotMainAin", "BrainAinPath", "UtilityAinPath")
+
+
+def _from(members, ai_global, f):
+    return members.get(f) if f in members else ai_global.get(f)
+
+
+def _asked_files(members, ai_global, bsa):
+    """{member: bytes} of the AI files asked_verbs reads (as P2-P6): the pack's own .ainb, the BSAParam roots
+    ASKED_ROOT_KEYS and every action-sequence container's AinPath, from its pack or else AI.Global."""
     names = {k for k in members if k.endswith(".ainb")}
-    for key in ("ActionSlotMainAin", "BrainAinPath", "UtilityAinPath"):
+    for key in ASKED_ROOT_KEYS:
         if _ai_member(bsa.get(key)):
             names.add(_ai_member(bsa.get(key)))
     for _, seq in _container_seqs(members):
         if _ai_member(seq.get("AinPath")):
             names.add(_ai_member(seq.get("AinPath")))
+    return {f: data for f in names if (data := _from(members, ai_global, f))}
+
+
+def _module_member(node_type):
+    """`BossCommon.StartEvent.module` (a node that runs a module) as its file: `AI/BossCommon.StartEvent.module.ainb`;
+    else None."""
+    return "AI/" + node_type + ".ainb" if node_type.endswith(".module") else None
+
+
+def kept_ai_files(members, ai_global, bsa):
+    """{member: bytes} of every AI file a form made from these `members` keeps and can run: the pack's own .ainb, every
+    BSAParam root (each key ending in `Ain` or `AinPath` with a value: ActionSlotMainAin/SubAin/SPAin..., BrainAinPath,
+    UtilityAinPath, PostSensorUtilityAinPath, NoCalcSkipUtilityAin ...), every action-sequence container's AinPath,
+    and, followed recursively, every module their nodes run (a node type `<X>.module`), each from its pack or else
+    AI.Global (`ai_global`); a file in neither is left out."""
+    todo = {k for k in members if k.endswith(".ainb")}
+    for key, value in bsa.items():
+        if isinstance(key, str) and (key.endswith("Ain") or key.endswith("AinPath")) and _ai_member(value):
+            todo.add(_ai_member(value))
+    for _, seq in _container_seqs(members):
+        if _ai_member(seq.get("AinPath")):
+            todo.add(_ai_member(seq.get("AinPath")))
     out = {}
-    for f in names:
-        data = members.get(f) if f in members else ai_global.get(f)
-        if data:
-            out[f] = data
+    while todo:
+        f = todo.pop()
+        if f in out:
+            continue
+        data = _from(members, ai_global, f)
+        if not data:
+            continue
+        out[f] = data
+        try:
+            types = ainb.node_names(data)
+        except ainb.AinbError:
+            continue
+        todo.update(m for m in map(_module_member, types) if m and m not in out)
     return out
 
 
@@ -238,11 +275,12 @@ def _container_seqs(members):
 
 
 def asked_verbs(members, ai_global, bsa, ref_to_member, names):
-    """The action verbs the enemy's own AI asks: every `ActionVerb` parameter of its AI files (kept_ai_files: the
-    pack's, and those its BSAParam roots and action-sequence containers name, from its pack or AI.Global: the ask
-    nodes' ExecuteBSAInvokeActionVerbWithArgs and the AI's verb checks), and each container ActionSeq's own
-    ActionVerb / ApproachMoveActionVerb (murmur3 of the verb's name: an ActionSeq_Simple asks it), matched by `names`
-    ({name: number})."""
+    """The action verbs the enemy's own AI asks: every `ActionVerb` parameter of its AI files (_asked_files: the
+    pack's, and those its BSAParam roots ASKED_ROOT_KEYS and action-sequence containers name, from its pack or
+    AI.Global: the ask nodes' ExecuteBSAInvokeActionVerbWithArgs and the AI's verb checks), and each container
+    ActionSeq's own ActionVerb / ApproachMoveActionVerb (murmur3 of the verb's name: an ActionSeq_Simple asks it),
+    matched by `names` ({name: number}). (The same files as P2-P6: not kept_ai_files' wider set, so a verb only a
+    shared module asks does not count.)"""
     by_hash = {murmur3(n): v for n, v in names.items()}
     out = set()
     for _, seq in _container_seqs(members):
@@ -250,7 +288,7 @@ def asked_verbs(members, ai_global, bsa, ref_to_member, names):
             v = by_hash.get(_num(seq.get(key)))
             if v is not None:
                 out.add(v)
-    for data in kept_ai_files(members, ai_global, bsa).values():
+    for data in _asked_files(members, ai_global, bsa).values():
         try:
             out.update(ainb.int_params(data, "ActionVerb"))
         except ainb.AinbError:
