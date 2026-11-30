@@ -80,6 +80,15 @@ AI_GLOBAL_GLOB = "AI.Global.Product.*.pack.zs"
 # every enemy has for events and hiding).
 FORM_KEEP_BRAIN_VERBS = (860217336, 1811304898)
 FORM_DROP_COMPONENTS = ("ActorGameDataSetting", "DropRef")
+# The battle presentation every form gets (row 342 review-a105-6 13): the game's own no-BGM, no-battle-group one
+# (BattlePresentationParam EnemyNoBattleBgm: 4 start conditions, no BgmName, no BattleGroupNameHash; the plain
+# Moblin's own, and the parent of EnemyCommon). A form must never keep its enemy's: the mid-boss ones
+# (Enemy_IronKnuckle_Pair, Enemy_MiddleBoss_Lizalfos: $parent EnemyMiddleBoss, IsEnabledBattleGroup True, a
+# BattleGroupNameHash; EnemyMiddleBoss itself: BGM_MiddleBoss) play the mid-boss music and join the real mid-boss
+# fight's battle group; EnemyCommon plays BGM_EnemyBattle. Every enemy pack of the dump romfs holds this member
+# (coord reports/forms-kinds-342-p6-tools/p6presentation.py); a pack without it is left out (FormError).
+FORM_BATTLE_PRESENTATION = ("Component/BattlePresentationParam/EnemyNoBattleBgm"
+                            ".game__component__BattlePresentationParam.bgyml")
 
 BSA_PARAM_DIR = "Component/BSAParam/"
 BSA_PARAM_SUFFIX = ".game__component__BSAParam.bgyml"
@@ -120,6 +129,9 @@ def build_form(members, source, name, player_members, player_components, flatten
     comps = dict(flatten(members, source))
     for k in FORM_DROP_COMPONENTS:
         comps.pop(k, None)
+    if FORM_BATTLE_PRESENTATION not in members:
+        raise FormError(f"{source}'s pack has no {FORM_BATTLE_PRESENTATION} (the no-battle presentation)")
+    comps["BattlePresentationRef"] = "?" + FORM_BATTLE_PRESENTATION
     aff = player_components.get("AffiliationRef")
     if not aff:
         raise FormError("the player's ActorParam has no AffiliationRef")
