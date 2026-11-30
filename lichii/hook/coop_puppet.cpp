@@ -47,6 +47,7 @@ struct KeptPlace {
     bool drawn_known = false;
     std::optional<Vec3> game;
     bool left = false;  // row 312 round 6: left to the game on that frame (CoopLiftPlayer::CopyView::left)
+    std::optional<bool> held;  // round 7: our Link's Lifter holds it (CopyView::held); nothing: not read
     std::uint64_t at_ms = 0;
 };
 std::mutex g_places_mutex;
@@ -2844,6 +2845,20 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
         ReadValue(guest, ba::ActionVerbAt(bsa, CoopLiftPlayer::kSubSlot), sub)) {
         own_lift_ = CoopLiftPlayer::LiftOfVerbs(main, sub);
     }
+    // Round 7: what our Link's Lifter holds (coop_lift_player.h namespace held): its state and the held actor's id.
+    own_held_.reset();
+    std::uint64_t lifter = 0;
+    CoopLiftPlayer::GameHeld g;
+    if (table != 0 && ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+        ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+        ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id)) {
+        own_held_ = g;
+    }
+    if (own_held_.has_value() != own_held_read_said_) {
+        own_held_read_said_ = own_held_.has_value();
+        Say(own_held_ ? "our Link's Lifter read (what it holds keys the lift)"
+                      : "our Link's Lifter not read: the lift keys on the verbs alone");
+    }
     g_our_lift.store(own_lift_ ? static_cast<int>(*own_lift_) : -1, std::memory_order_relaxed);
     g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
     if (own_lift_ && own_lift_ != own_lift_said_) {
@@ -3119,6 +3134,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         // the lift is the sub slot's, so the main animation said 'Wait'). Only a copy the game can lift at all.
         bool yields = false;
         std::optional<CoopLiftPlayer::OurLift> our_lift;
+        std::optional<CoopLiftPlayer::HeldBy> game_held;
         if (drawn_before && !slot.native && CoopLiftPlayer::LiftableCopy(slot.actor_name)) {
             std::optional<Vec3> ours;
             if (const auto body = OwnBody(guest)) ours = body->feet;
@@ -3145,8 +3161,21 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                 }
                 nearest = CoopLiftPlayer::NearestCopy(*drawn_before, others, *ours);
             }
+            // Round 7: the game's own word: does our Link's Lifter hold THIS copy (its actor id)?
+            std::uint32_t copy_id = CoopLiftPlayer::held::kNoId;
+            if (own_held_ && ReadValue(guest, slot.actor + CoopLiftPlayer::held::kActorId, copy_id)) {
+                game_held = CoopLiftPlayer::HeldOf(*own_held_, copy_id);
+            }
             yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, our_lift, own_lift_before_,
-                                           OurLinkLiftsNow(now_ms), holds, nearest);
+                                           OurLinkLiftsNow(now_ms), holds, nearest, game_held);
+            if (game_held && *game_held != slot.lift_held_said) {
+                slot.lift_held_said = *game_held;
+                if (*game_held != CoopLiftPlayer::HeldBy::nothing) {
+                    Say(who + " lift: our Link's Lifter holds " +
+                        (*game_held == CoopLiftPlayer::HeldBy::this_copy ? std::string("this copy")
+                                                                          : std::string("another thing")));
+                }
+            }
         }
         {
             // The game's place and whether it is left to the game go out together (the glue reads both at once).
@@ -3155,6 +3184,8 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             k.game = game_read;
             k.at_ms = now_ms;
             k.left = holds || yields;
+            k.held.reset();
+            if (game_held) k.held = *game_held == CoopLiftPlayer::HeldBy::this_copy;
         }
         if (yields != slot.lift_yield_said) {
             slot.lift_yield_said = yields;
@@ -4879,7 +4910,7 @@ std::vector<GamePlace> GamePlaces() {
     std::lock_guard lock(g_places_mutex);
     for (const auto& [number, k] : g_places) {
         if (k.drawn_known && now - k.at_ms <= 250) {
-            out.push_back(GamePlace{number, k.drawn, k.game, k.left});
+            out.push_back(GamePlace{number, k.drawn, k.game, k.left, k.held});
         }
     }
     return out;
