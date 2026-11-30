@@ -11,10 +11,12 @@
 #include <optional>
 #include <string>
 #include <thread>
+
 #include <vector>
 
 #include <monocypher.h>
 
+#include "coop_exit_thread.h"
 #include "coop_hook.h"
 #include "coop_mod_plugins.h"
 #include "coop_mod_screens.h"
@@ -55,7 +57,7 @@ std::atomic<std::uint64_t> g_hooks{0};
 std::mutex g_mine_mutex;
 std::optional<coop::protocol::ModList> g_mine;   // (the mods with zero hashes until g_hashed)
 bool g_hashed = false;                           // (g_mine_mutex)
-std::thread g_hasher;
+CoopExitThread::Thread g_hasher;   // (crash-age-0130: coop_exit_thread.h)
 std::atomic<bool> g_stop_hashing{false};
 // (mod API v2) The module's table and co-op's own busy answer (SetGame).
 const HosCoopApi* g_api = nullptr;
