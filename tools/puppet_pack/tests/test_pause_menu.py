@@ -327,6 +327,20 @@ class RowsTest(unittest.TestCase):
         with self.assertRaises(pm.PauseMenuError):
             pm.add_hearts(n)   # (twice)
 
+    def test_the_helps_lines_no_wider_than_the_titles_words_box(self):
+        # row 373: the module wraps the help (CoopPauseTab::kHelpWidth) to the title's words box on the same panel:
+        # its numbers are pause_menu's (the panel, the Items page's info box) and the name box's, and the box fits the panel
+        import re
+        src = open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "hookshot", "src", "coop_pause_tab.h"),
+                   encoding="utf-8").read()
+        num = lambda name: float(re.search(name + r" = ([0-9.]+)", src).group(1))
+        self.assertEqual(num("kHelpPanel"), pm.COLUMN_WIDTH)
+        self.assertEqual(num("kHelpInfoBox"), pm.INFO_BOX)
+        box = num("kHelpNameBox") * num("kHelpNameScale") * pm.TITLE_SCALE
+        self.assertLessEqual(box, pm.TITLE_LINE * pm.TITLE_SCALE)   # (under the title's line)
+        self.assertLessEqual(box, pm.HELP_SIZE[0])                   # (inside the caption's own pane)
+        self.assertEqual(int(box / num("kHelpEm") * 100.0), 1374)
+
     def test_the_pages_title_the_games_item_name_heading_top_left_over_the_first_rows(self):
         d = pm.add_deco(pm.add_help(pm.add_system_buttons(pm.add_rows(system()))))
         n = pm.add_title(d)
@@ -380,10 +394,13 @@ class RowsTest(unittest.TestCase):
         # module's line (kHelpWidth, hundredths of an em; the caption's words are 60 units an em) fits the help's width
         header = os.path.join(os.path.dirname(__file__), "..", "..", "..", "hookshot", "src", "coop_pause_tab.h")
         with open(header, encoding="utf-8") as f:
-            m = re.search(r"kHelpWidth = (\d+), kHelpLines = (\d+);", f.read())
-        self.assertIsNotNone(m)
-        self.assertEqual(int(m.group(2)), pm.HELP_LINES)
-        self.assertLessEqual(int(m.group(1)) * 60 / 100, pm.HELP_SIZE[0])
+            src = f.read()
+        lines = re.search(r"kHelpLines = (\d+);", src)
+        width = re.search(r"static_assert\(kHelpWidth == (\d+),", src)   # (row 373: kHelpWidth is worked out there)
+        self.assertIsNotNone(lines)
+        self.assertIsNotNone(width)
+        self.assertEqual(int(lines.group(1)), pm.HELP_LINES)
+        self.assertLessEqual(int(width.group(1)) * 60 / 100, pm.HELP_SIZE[0])
 
     def test_another_part_layout_needs_its_size_and_takes_no_parameters(self):
         d = system()

@@ -1147,9 +1147,20 @@ std::array<bool, kHeartRows> PlayerHearts(View view, const SessionView& v);
 // `width_max` (CoopNativeUi::Width, hundredths of an em in the game's font), at most `lines` of them, the last cut with
 // "..." when the help is longer. The caption's pane (PaActorCaption_00's T_Caption_00) is 1120 wide and its words are 60
 // an em (proof shots of native-ui-help-bb852f626: 5 lines at 19.8 to 20.4 px an em of a 1280 wide shot of the 3840 layout), so
-// a line holds 18.6 em. It was 40 letters whatever their width: "When you host with a room name, the room" is 19.7 em
+// a line held 18.6 em. It was 40 letters whatever their width: "When you host with a room name, the room" is 19.7 em
 // and ran off the screen's left edge.
-inline constexpr std::size_t kHelpWidth = 1860, kHelpLines = 4;
+// Row 373 (owner: "text and a line going over the banner"): 18.6 em (1116) was wider than the left banner panel the
+// caption stands on (P_CoopColumn_00, the game's P_SystemBg_00, kHelpPanel wide; drawn about 954 of it), so the lines ran
+// past both its edges. Now a line is no wider than the page title's words box over it (pause_menu.py TITLE_SCALE: the
+// title scaled kHelpPanel / kHelpInfoBox, the game's Items page heading's share of its info box, P_InfoDeco_00), its
+// words' box PaActorName_00's T_Name_00 (kHelpNameBox wide at its scale kHelpNameScale): 824.6 of the panel's 1080,
+// so title and help are one text column inside the banner. Longer helps page (HelpPager), as before.
+inline constexpr double kHelpPanel = 1080.0, kHelpInfoBox = 1600.0, kHelpNameBox = 2036.0, kHelpNameScale = 0.6,
+                        kHelpEm = 60.0;   // (the caption's words: layout units an em)
+inline constexpr std::size_t kHelpWidth =
+    static_cast<std::size_t>(kHelpPanel / kHelpInfoBox * kHelpNameBox * kHelpNameScale / kHelpEm * 100.0);   // 1374
+inline constexpr std::size_t kHelpLines = 4;
+static_assert(kHelpWidth == 1374, "row 373: the help's lines as wide as the title's words box");
 std::string HelpText(const std::string& utf8, std::size_t width_max = kHelpWidth, std::size_t lines = kHelpLines);
 // A help longer than the caption, shown whole a page at a time instead of cut with "...": the pages the Mods tab's
 // About text uses (CoopModsTab::HelpPages: each fits kHelpWidth x kHelpLines, ending at a stop or a space), the next
