@@ -829,6 +829,19 @@ TEST_CASE("coop i18n: the title's Host and Join pages, Who can join (title-join,
     // (the short page header: the name column cuts at 30 bytes and the full "第1页，共3页" shape was cut off mid-word)
     CHECK(CoopI18n::Tr(hans, "Co-op settings  < 1 of 3 >") == "联机设置  < 1/3 >");
     CHECK(CoopI18n::Tr(hant, "Customize Link  < 4 of 4 >") == "自訂林克  < 4/4 >");
+    // (row 370: the foot's row of a list that scrolls: its count taken from the translated line, never English)
+    {
+        CoopPauseTab::ListLine head{CoopI18n::Tr(hans, "Co-op settings  < 1 of 3 >"), ""};
+        head.counted = true;
+        head.name_tail = CoopPauseTab::WordTail(head.name, CoopI18n::Tr(hans, "Co-op settings"));
+        CHECK(head.name_tail == "  < 1/3 >");
+        const CoopPauseTab::ListLine foot = CoopPauseTab::BottomHeading(head, false);
+        CHECK(foot.name == "联机设置");
+        CHECK(foot.value == "< 1/3 >");
+        CHECK(CoopPauseTab::WordTail("Commands  < 2 of 5 >", "Commands") == "  < 2 of 5 >");
+        CHECK(CoopPauseTab::WordTail("Commands", "Commands").empty());
+        CHECK(CoopPauseTab::WordTail("Other  < 2 of 5 >", "Commands").empty());
+    }
 }
 
 namespace {

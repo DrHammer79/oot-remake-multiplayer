@@ -768,7 +768,7 @@ struct ListLine {
     // open yet) over the list in place of this line; where there is no box (an older pack, the strip's page) the line.
     bool note = false;
     // A heading whose list scrolls through more rows than it holds (co-op's menu's "Motion  < 2 of 5 >", MenuLines):
-    // it says a page without ZL / ZR keys (the cursor scrolls that list); not shown on the - page (row 370).
+    // it says a page without ZL / ZR keys (the cursor scrolls that list); a row "Motion" | "< 2 of 5 >" (row 370).
     bool counted = false;
     // Co-op's state as the details' heading ("Connecting...", "Hosting  Online", "Turned away", "Not in a session",
     // DetailLines): the player's only view of it, so BottomHeading keeps it as a row, its value too (row 365 review).
@@ -794,12 +794,20 @@ int NoteLine(const std::vector<ListLine>& lines);
 //   the details' page kept after the name ("Co-op  Page 1/2");
 // - a typing field's line (`field`): its name and what is typed so far, the only place that shows them (its box shown
 //   while nothing is typed yet);
-// - another list's pages (`paged`, its page line in `name_tail`): "Chat" | "Page 3/3".
-// Anything else (a plain title the page's title already says: "Mods", co-op's menu's "Motion  < 2 of 5 >") is not
-// shown: an empty line, its pane hidden. The ZL / ZR keys show while the list pages, whatever this keeps (the module
+// - another list's pages (`paged` or `counted`, its page line in `name_tail`): "Chat" | "Page 3/3", co-op's menu's
+//   "Motion" | "< 2 of 5 >" (B #197: no count lost).
+// Anything else (a plain title the page's title already says: "Mods" with one page) is not shown: an empty line, its
+// pane hidden. The ZL / ZR keys show while the list pages, whatever this keeps (the module
 // reads `paged` before this). Other lines kept are never picked (their act cleared).
 // (pause_menu.py's heading ornament, Pa_CoopDeco_00, sat between the heading and line 1: never shown since.)
 ListLine BottomHeading(const ListLine& head, bool field);
+// Row 370 (review-c123-31): a heading's page or count as the line was translated ("  < 2 of 5 >", zh "  < 2/5 >"): what
+// follows `word` (the heading's own word, translated) in `name` (the whole line, translated); "" when it does not start
+// with it. MenuLines puts it in name_tail, so the foot's row shows the count in the player's language.
+inline std::string WordTail(const std::string& name, const std::string& word) {
+    if (name.size() <= word.size() || name.compare(0, word.size(), word) != 0) return std::string();
+    return name.substr(word.size());
+}
 // Row 370: a state's words as a value ("Started with the game", 21 letters): the row's value box is 682 units to the
 // name's 908 for 30 letters (kListNameChars), about 22; the module's width fit (FitPut) cuts what still does not fit.
 inline constexpr std::size_t kStateValueChars = 22;
