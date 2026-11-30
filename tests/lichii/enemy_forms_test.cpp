@@ -875,7 +875,7 @@ TEST_CASE("enemy forms kinds P4: Iron Knuckle: A dodge-attacks, the swing holds 
     CHECK_FALSE(d.Sunk());
 }
 
-TEST_CASE("enemy forms: a form's first brain verb is its own; the fight verb only after it (rc17f crash)") {
+TEST_CASE("enemy forms: a form's first brain verb is its own, the fight verb only after it (rc17f crash)") {
     // Its BSA at 0 (its brain root not walked yet): its own first set runs, ours waits.
     CHECK_FALSE(RefuseOwnBrainVerb(true, false, 0));
     CHECK_FALSE(SetDrivenBrainVerbNow(0));
