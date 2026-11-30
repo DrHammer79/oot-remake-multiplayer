@@ -311,6 +311,70 @@ private:
     bool our_lifts_ = false;
 };
 
+// Row 312 round 4 (lift-child-312-4): the director's side of the game's own lift, one per copy it draws.
+// rc17n: after the 'Pick Up' press the game moved the copy into our Link's hands (A's log: 'P66 snap 1.137 m',
+// 'snap 0.898 m', 'snap 1.156 m', 'snap 1.102 m' right after each press; 'the game had it up to 1.2-1.34 m from
+// our place'), and the director put it straight back the same frame: its body drive warps a copy whose place
+// differs from ours through the game's setter (a teleport), the game's lift lost the copy, and our Link stood.
+// The Lifter needs kRiseFrames frames of the rise before it asks and the director leaves the copy
+// (SetGameHolds), so the second frame never came and nothing was asked ('coop: lift' never logged). The bomb
+// had the same cause (row 308, Copy::yields_to_lift).
+// So the director leaves a copy to the game from the FIRST frame the game raised it (kRiseM over where we drew
+// it, within kReachM of our Link): no place, setter or pose of ours, and its last drawn place stays the floor the
+// rise is measured from. Our Link's own lift (OurLinkLifts, said by the lift glue on its own frame) may come up to
+// kLiftLagUs after the rise (the game binds the copy to the hands the frame it starts, and the glue's reading can
+// be a frame behind the director's); with no lift said by then the copy is placed again. It also ends when the
+// rise ends, after kYieldMaxUs with no hold, or when the Lifter's hold of that copy ends (a refusal, the lift
+// done): spent then until the copy is down again (a refused copy is put back, never held on). So a copy raised by
+// anything else (a platform, a step) is left to the game for kLiftLagUs at most, then placed as before.
+inline constexpr std::uint64_t kLiftLagUs = 100'000;   // ~6 frames for our Link's lift to be said
+inline constexpr std::uint64_t kYieldMaxUs = 500'000;  // the Lifter asks after kRiseFrames: ample
+
+class LiftYield {
+public:
+    // One director frame. `game`: where the game had the copy (before any write of ours); `drawn`: where the
+    // director drew it last; `our_link`: our Link's feet; `held`: the Lifter holds this copy (SetGameHolds).
+    // True: leave the copy to the game this frame.
+    bool Frame(const std::optional<Vec3>& game, const Vec3& drawn, const std::optional<Vec3>& our_link,
+               bool our_link_lifts, bool held, std::uint64_t now_us) {
+        yielding_ = false;
+        if (held) {
+            was_held_ = true;
+            since_us_.reset();
+            return false;  // the hold itself leaves it to the game
+        }
+        if (was_held_) {
+            was_held_ = false;
+            spent_ = true;  // the Lifter let go (refused, ended): its word stands until the copy is down
+        }
+        const float rise = game ? (*game)[1] - drawn[1] : 0.0f;
+        if (!game || rise < kRiseM / 2) {
+            spent_ = false;  // down again (or not read): a new lift may begin
+        }
+        const bool rose = game && rise >= kRiseM && our_link && Distance(*game, *our_link) <= kReachM;
+        if (!rose || spent_) {
+            since_us_.reset();
+            return false;
+        }
+        if (!since_us_) since_us_ = now_us;
+        const std::uint64_t age = now_us - *since_us_;
+        if ((!our_link_lifts && age > kLiftLagUs) || age > kYieldMaxUs) {
+            spent_ = true;  // not our Link's lift, or never asked for (blocked, no session): placed again
+            since_us_.reset();
+            return false;
+        }
+        yielding_ = true;
+        return true;
+    }
+    bool Yielding() const { return yielding_; }
+
+private:
+    std::optional<std::uint64_t> since_us_;
+    bool spent_ = false;
+    bool was_held_ = false;
+    bool yielding_ = false;
+};
+
 // Our own game, as the lifted side sees it.
 struct Local {
     std::uint8_t self = 0;

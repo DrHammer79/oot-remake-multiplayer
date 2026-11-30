@@ -289,6 +289,17 @@ has four checks: AreaFan, EachOtherArea, Line and BlackBoard, the last on `IsLif
 any copy, plain, `_Pvp` or `_Carry`. build.py `lift_client` now leaves the blackboard checks out of the cut client
 (`LIFT_CHECK_BLACKBOARD`); who may be lifted is still decided by the copy's own rules (only young copies get the
 client; the lifted game refuses while busy).
+**Row 312, round 4 (lift-child-312-4, rc17n: 'Pick Up' shows, the press lifts nothing).** The game did lift: at each
+press it moved the copy into our Link's hands (A's log 'P66 snap 1.137 m', '0.898', '1.156', '1.102 m'; 'the game had it
+up to 1.2-1.34 m from our place'), and the director put it back the same frame (its place and its body drive's setter,
+a teleport), so the game's lift lost it, Link stood, and the Lifter, which asks only after `kRiseFrames` frames of the
+rise, never saw one (no 'coop: lift' line). The bomb had the same cause (row 308). Now the director leaves a copy to
+the game from the first frame the game raises it near our Link (`CoopLiftPlayer::LiftYield`, Slot::lift_yield: no
+place, pose or setter), while our Link plays its own lift (the glue says `OurLinkLifts` each frame through
+`CoopPuppet::SetOurLinkLifts`; up to `kLiftLagUs` late), until the Lifter holds it (then `SetGameHolds` as before),
+or for `kYieldMaxUs` at most; a refused or ended hold is not held on (spent until the copy is down). Log lines
+`P<n> lift: the game raised it ... left to the game for our lift` / `... placed again`. Link's Ruto clips
+(Player_Child/Adult AS: `Lift_Ready_Ruto`, `Lift_Up_Ruto`, `Pose_Ruto`, `Lift_Throw_Ruto` ...) all match `OurLinkLifts`.
 As ab35d44d3
 had it: **Row 317 (0.13.0): on by default.** The kit's pack command (kit-paths.ps1 `Get-KitPackArgs`, the Linux kit's
 build.sh) passes `--puppet-body --puppet-liftable=auto` (the lift needs the copy's body, UNKNOWN 1 below; `auto`:
