@@ -284,7 +284,7 @@ class NativeCopyTest(unittest.TestCase):
                                           project="CoopLink_Adult")
         self.assertEqual(row, {"__RowId": "CoopNative_Adult", "ModelProjectName": "CoopLink_Adult"})
 
-    def _add(self, projects):
+    def _add(self, projects, game=None):
         # add_native_copies over a made-up romfs (one age, no compression): its pack, rows and size table.
         import tempfile
 
@@ -314,6 +314,7 @@ class NativeCopyTest(unittest.TestCase):
         with open(death, "wb") as f:
             f.write(byml.dumps({"CellList": {"AI___Data": {"RowKey": "AI"}}, "TableType": "x"}))
         new_ai, new_gai, table = [], [], Table()
+        table.rows.update(game or {})
         made = native_copy.add_native_copies(
             romfs, out, Dicts(), table, {"Player_Adult": {"__RowId": "Player_Adult", "ModelProjectName": "Player_Adult"}},
             new_ai, new_gai, log=lambda *_: None, projects=projects)
@@ -331,6 +332,15 @@ class NativeCopyTest(unittest.TestCase):
         self.assertEqual(info, {"FmdbName": "Player_Adult", "ModelProjectName": "CoopLink_Adult"})
         self.assertEqual(row["ModelProjectName"], "CoopLink_Adult")
         self.assertIsNotNone(table.get(build.ref_to_member(doc["Components"]["ModelInfoRef"])))
+
+    def test_link_project_model_info_has_the_players_room(self):
+        # forms-pick-342: the copy's own ModelInfo (R1) was sized as its 124 bytes and 4 KB (4220), where the game's
+        # ModelInfo entries run ~5.2 KB over the file: the rc17d game dropped every CoopNative create. It gets the
+        # entry of the player's ModelInfo it stands in for (the dump romfs: Player's 9440), as the colour puppets do.
+        files, doc, _, table = self._add({"Adult": "CoopLink_Adult"}, game={MODEL: 9440})
+        own = build.ref_to_member(doc["Components"]["ModelInfoRef"])
+        self.assertNotEqual(own, MODEL)
+        self.assertGreaterEqual(table.get(own), 9440)
 
     def test_no_mod_keeps_the_players_project(self):
         files, doc, row, _ = self._add(None)
