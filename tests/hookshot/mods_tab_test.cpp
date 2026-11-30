@@ -514,10 +514,16 @@ TEST_CASE("mods tab: a help page ends where a sentence does (rc4: the list's hel
     const std::string description =
         "Shuffles chests, dungeon items and rewards (OOTRR). In co-op everyone plays the host's seed and every pickup is shared. A new seed needs a restart of the game, never a game build.";
     const auto pages = CoopModsTab::HelpPages(description);
-    REQUIRE(pages.size() == 2);
-    CHECK(pages[0] == "Shuffles chests, dungeon items and rewards (OOTRR). In co-op everyone plays the host's seed and every pickup is shared.");
-    CHECK(pages[1] == "A new seed needs a restart of the game, never a game build.");
-    for (const auto& p : pages) CHECK(FitsHelpBox(p));
+    // (row 373: the help box is the title's width now, so the pages are counted by the rule, not by their words)
+    REQUIRE(pages.size() >= 2);
+    std::string joined;
+    for (const auto& p : pages) {
+        CHECK(FitsHelpBox(p));
+        CHECK_MESSAGE((!p.empty() && p.back() == '.'), p);   // (every page ends a sentence)
+        joined += (joined.empty() ? "" : " ") + p;
+    }
+    CHECK(joined == description);   // (no word lost or added)
+    CHECK(pages.back() == "A new seed needs a restart of the game, never a game build.");
     // a stop inside a word ("1.1.1") is no sentence's end; one in the first half is not taken (a word break then)
     for (const auto& p : CoopModsTab::HelpPages(
              "Only for other game files (1.1.1, with Pack, Banc, Event and System) that you keep somewhere else on this PC, "

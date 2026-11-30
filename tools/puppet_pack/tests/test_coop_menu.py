@@ -285,7 +285,7 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual(ed.names()[:2], ["RootPane", pm.COLUMN])
         v = ed.pane(pm.COLUMN)
         self.assertFalse(v.visible)
-        self.assertEqual(v.size, (1080.0, 2200.0))
+        self.assertEqual(v.size, (pm.COLUMN_WIDTH, 2200.0))   # (row 373: the title fits this width)
         self.assertAlmostEqual(v.pos[0], ed.pane("Pa_Button_00").pos[0], delta=4.0)   # (the column at -1328, buttons -1330)
         self.assertEqual(v.pos[1], 0.0)
         src = snail_uiedit.Editor(snail_layout.Layout(pages))
@@ -385,6 +385,17 @@ class GameFilesTest(unittest.TestCase):
                              struct.unpack_from("<f", name, t.record + 0x10)[0], pm.TITLE_LINE)
         self.assertFalse([n for n in sizes if n.startswith("B_")])
         self.assertIn(("Pa_Info_00", pm.TITLE_LAYOUT), ui_pack.part_layouts(option["PaItemMenu_00.buil"]))
+        # row 373: the title's scale is the panel's share of the Items page's info box, both as pause_menu counts them
+        items = option["PaItemMenu_00.buil"]
+        box = next(p for p in ui_pack.read_layout(items)[0] if p.name == "P_InfoDeco_00")
+        self.assertEqual(struct.unpack_from("<f", items, box.record + 0x2c)[0], pm.INFO_BOX)
+        self.assertEqual(struct.unpack_from("<f", name, t.record + 0x2c)[0], 2036.0)
+        self.assertAlmostEqual(struct.unpack_from("<f", name, t.record + 0x10)[0], 0.6, places=5)
+        x = struct.unpack_from("<f", system, title.record + 0x1c)[0]   # (the game's buttons' column, on screen and
+        line = pm.TITLE_LINE * pm.TITLE_SCALE                          # left of the list's column)
+        self.assertGreaterEqual(x - line / 2, pm.SCREEN_LEFT)
+        self.assertLessEqual(x + line / 2, pm.ROW_X - pm.ROW_SIZE[0] / 2)
+        self.assertEqual(x, -1330.0)
         self.assertEqual(sorted(n for n, _ in ui_pack.part_layouts(info)), ["Pa_Caption_00", "Pa_Name_00"])
         text = lambda m, label: m[3][m[2][label]].decode("utf-8").rstrip("\0")
         # row 339b (2b): the Players rows' hearts, hidden parts of the game's file-select heart (PaDataFileBtn_00's) in
