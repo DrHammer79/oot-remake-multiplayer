@@ -1275,7 +1275,13 @@ std::optional<Runner::Camera> CameraXZ() {
 // name is written first, so it is there when the scene is read.
 // Nothing is written for a scene the game does not have (WarpProblem), whoever asked: false then. `log`: the
 // request's own line; a re-ask (every 0.5 s) writes the same and says nothing.
-bool Warp(Core::System& system, const std::string& scene, const std::string& start, bool log) {
+// No start given: the scene's first start point (CoopTeleport::DefaultStart, as CoopTeleport::MapChange does). Before,
+// nothing was written there, so the start name of the scene Link was in stayed: the new scene has no such start, Link
+// was put at the scene's origin and fell out of the world, and every respawn did the same (rc17f smoke
+// rc0121-c5e293a23, game B: 'test warp to KakarikoVillage_Child (start -)' from the bridge's warp during an event,
+// then Link at (0, -9.6, 0) and a void-out loop: no pause menu could open). A scene the list has no start for: as before.
+bool Warp(Core::System& system, const std::string& scene, const std::string& asked_start, bool log) {
+    const std::string start = asked_start.empty() ? CoopTeleport::DefaultStart(scene).value_or(std::string()) : asked_start;
     if (const auto problem = WarpProblem(scene, start); !problem.empty()) {
         LOG_ERROR(Core, "coop: test warp to {} refused, nothing written: {}", scene, problem);
         return false;
@@ -1309,7 +1315,7 @@ bool Warp(Core::System& system, const std::string& scene, const std::string& sta
     LOG_INFO(Core,
              "coop: test warp to {} (start {}): scene {} (type {}), start {} (type {}), "
              "position type {}, childhood {} {} (type {})",
-             scene, start.empty() ? "-" : start, banc_ok ? "set" : "NOT set",
+             scene, start.empty() ? "-" : asked_start.empty() ? start + " (its first)" : start, banc_ok ? "set" : "NOT set",
              flags.find_type(banc).value_or(-1), start_ok ? "set" : "NOT set",
              start_type.value_or(-1), flags.find_type(position).value_or(-1),
              !child ? "-" : *child ? "child" : "adult", era_ok ? "set" : "NOT set",
