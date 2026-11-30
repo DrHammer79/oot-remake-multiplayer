@@ -984,6 +984,9 @@ int CellPages(int listed) {
 int CellIndex(const Session& s, int cell) {
     const int listed = BrowseListed(s), pages = CellPages(listed);
     if (cell < 0 || cell >= kCells) return -1;
+    // (in a session no game is listed, ListLines: games heard before it are no cells, so nothing on the list is picked,
+    // counted, clicked or joined from inside the session; review-c123-33 on lobby-find-0130)
+    if (s.in_one || s.by_launcher) return -1;
     const int i = ((s.cell_page % pages + pages) % pages) * kCells + cell;
     return i < listed ? i : -1;
 }
