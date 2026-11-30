@@ -658,6 +658,7 @@ private:
     std::uint64_t camera_actor_ = 0;
     std::uint64_t camera_flags_ = 0;   // that Link's flags address ([[actor+0x270]+0x360]+0x7d0)
     bool camera_noted_ = false;
+    bool camera_miss_noted_ = false;  // (once a down) the Crawl camera bit could not be set: which step failed
     void CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t actor);
     // A crawl round is on: the game's own requests are skipped to free the slot.
     // (Not while a child waits for the game's offer: the game works the offer out in its own Walk / Wait.)

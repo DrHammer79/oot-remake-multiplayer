@@ -153,6 +153,7 @@
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
+#include "hos_coop_pose_play2.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -2724,6 +2725,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             LOG_INFO(Core, "coop: down but not out: the game's play request {}",
                      WrapIn(HOS_COOP_WRAP_POSE_PLAY) ? "wrapped (a downed Link's lying pose is held)"
                                                      : "not wrapped in this hookshot.exe (patch 0049)");
+            LOG_INFO(Core, "coop: down but not out: the game's other play request {}",
+                     WrapIn(HOS_COOP_WRAP_POSE_PLAY_2) ? "wrapped (the Player's own Move does not stand a held Link up)"
+                                                       : "not wrapped in this hookshot.exe (patch 0057)");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -3346,11 +3350,13 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         }
         return 0;
     }
-    if (id == HOS_COOP_WRAP_POSE_PLAY && phase == 0) {
+    if ((id == HOS_COOP_WRAP_POSE_PLAY || id == HOS_COOP_WRAP_POSE_PLAY_2) && phase == 0) {
         // 0.13.0 downed-move root fix (patch 0049, hos_coop_pose_play.h): the game plays an AS command (x0 the
         // request). On our downed Link held in a lying pose, slot 0, the game's own command is answered "played"
         // (its skip-if-same answer, 1) and not played, so the game's ground verb moves him in the pose. Fast: one
-        // read and a compare for every other actor.
+        // read and a compare for every other actor. Row 44 (patch 0057, hos_coop_pose_play2.h): the game's other
+        // play request main+0xace1b0 takes the same request and answer; the Player's own 'Move' (and the adult's
+        // 'DamageS') play through it, so without it the held Link was drawn upright every frame (rc17d).
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldActor();
         std::uint64_t actor = 0;
         if (held == 0 || !CoopRuntime::Read(x[0], &actor, sizeof actor) || actor != held) {

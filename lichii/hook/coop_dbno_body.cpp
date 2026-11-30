@@ -343,6 +343,7 @@ void Crawl::Want(const Wanted& w) {
         turn_actor_.store(0, std::memory_order_release);  // (the game's own axis from this frame on)
         turn_noted_ = turn_camera_noted_ = false;
         steer_noted_ = steer_camera_noted_ = false;
+        camera_miss_noted_ = false;
         steer_heading_.reset();  // (a new down starts its own heading: crawl-44-turn)
         steer_heading_actor_ = steer_heading_us_ = 0;
         turn_last_us_ = 0;
@@ -835,6 +836,24 @@ void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t actor) {
     const std::uint64_t flags = flags_of(actor);
     std::uint32_t before = 0;
     if (flags == 0 || !guest.Fetch32(flags, addr::kCrawlCameraBit, 0, &before)) {
+        // rc17d: no 'Crawl camera on' line in a whole adult down, so one of these steps failed every frame; the
+        // owner's log names which (once a down), with the words read, for the camera's own chain
+        // (main+0x27bf960: [[actor+0x270]+0x360]+0x7d0).
+        if (!std::exchange(camera_miss_noted_, true)) {
+            std::uint64_t parts = 0, state = 0;
+            const bool parts_read = guest.Read(actor + addr::kActorComponents, &parts, sizeof parts);
+            const bool state_read = parts != 0 && guest.Read(parts + addr::kComponentState, &state, sizeof state);
+            char line[200];
+            std::snprintf(line, sizeof line,
+                          "our downed adult Link held lying: the Crawl camera bit NOT set (%s; actor 0x%llx, "
+                          "[+0x270] 0x%llx, [+0x360] 0x%llx)",
+                          !parts_read || parts == 0 ? "no component table"
+                          : !state_read || state == 0 ? "no state component"
+                                                      : "the flags word not readable",
+                          static_cast<unsigned long long>(actor), static_cast<unsigned long long>(parts),
+                          static_cast<unsigned long long>(state));
+            Note(line);
+        }
         return;
     }
     const bool fresh = camera_actor_ != actor;

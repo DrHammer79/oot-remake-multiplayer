@@ -36,6 +36,7 @@
 #include "hos_coop_boss_shooter.h"
 #include "hos_coop_crawl.h"
 #include "hos_coop_pose_play.h"
+#include "hos_coop_pose_play2.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -1224,7 +1225,7 @@ TEST_CASE("hookshot: the crawl's room check (patch 0046, 0.13.0 downed-move) is 
     REQUIRE(from != std::string::npos);
     // (it sits before 0049's pose-play branch, which sits before the shooter branch: the shooter test reads that
     // branch up to the action verb's)
-    const std::size_t to = module.find("if (id == HOS_COOP_WRAP_POSE_PLAY && phase == 0) {", from);
+    const std::size_t to = module.find("if ((id == HOS_COOP_WRAP_POSE_PLAY || id == HOS_COOP_WRAP_POSE_PLAY_2) && phase == 0) {", from);
     REQUIRE(to != std::string::npos);
     const std::string branch = module.substr(from, to - from);
     CHECK(branch.find("if (CoopDbno::Body::TheCrawl().NoRoom(x[0])) {") != std::string::npos);
@@ -1244,7 +1245,7 @@ TEST_CASE("hookshot: the game's AS play request (patch 0049, 0.13.0 downed-move 
     CHECK(CoopPuppet::addr::kPlayAs == 0x2022a0);
     CHECK(HOS_COOP_WRAP_POSE_PLAY == 32);  // the next id after 0046's 31; in the hello's 64 bits
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
-    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_POSE_PLAY && phase == 0) {");
+    const std::size_t from = module.find("if ((id == HOS_COOP_WRAP_POSE_PLAY || id == HOS_COOP_WRAP_POSE_PLAY_2) && phase == 0) {");
     REQUIRE(from != std::string::npos);
     const std::size_t to = module.find("if (id == HOS_COOP_WRAP_SHOOTER_PREPARE ||", from);
     REQUIRE(to != std::string::npos);
@@ -1256,6 +1257,26 @@ TEST_CASE("hookshot: the game's AS play request (patch 0049, 0.13.0 downed-move 
     CHECK(branch.find("x[0] = 1;") != std::string::npos);  // the request's own "already playing" answer
     CHECK(branch.find("Write(") == std::string::npos);     // no guest memory written
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_PLAY)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the game's other AS play request (patch 0057, row 44) is one row after 0056's, skipped as 0049's on our held Link's slot 0") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0057-coop-pose-play2.patch");
+    CHECK(NewFile(patch, "host/hos_coop_pose_play2.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_pose_play2.h"));
+    // The row, with the function's first words (read from the game's main, main+0xace1b0: pacibsp; sub sp, sp, #0x80;
+    // stp x29, x30, [sp, #0x40]; stp x24, x23, [sp, #0x50]; stp x22, x21, [sp, #0x60]; stp x20, x19, [sp, #0x70]),
+    // right after 0056's row.
+    CHECK(patch.find("+    (38, 0xace1b0, (0xd503237f, 0xd10203ff, 0xa9047bfd, 0xa9055ff8, 0xa90657f6, 0xa9074ff4)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (37, 0x9352f0,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_POSE_PLAY_2 == 38);  // the next id after 0056's 37; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    // The same branch as 0049's (the same request, the same "already playing" answer): one handler for both ids.
+    CHECK(module.find("if ((id == HOS_COOP_WRAP_POSE_PLAY || id == HOS_COOP_WRAP_POSE_PLAY_2) && phase == 0) {") !=
+          std::string::npos);
+    const std::size_t first = module.find("id == HOS_COOP_WRAP_POSE_PLAY_2");
+    REQUIRE(first != std::string::npos);
+    CHECK(module.find("id == HOS_COOP_WRAP_POSE_PLAY_2", first + 1) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_POSE_PLAY_2)") != std::string::npos);  // the hello's log line
 }
 
 TEST_CASE("hookshot: the game's attention pick (patch 0051, row 337 root fix) is one row after 0049's, answered only for our downed child's receiver") {
