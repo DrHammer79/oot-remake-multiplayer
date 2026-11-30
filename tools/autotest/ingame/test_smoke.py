@@ -33,7 +33,8 @@ Sources of every value (worker-rules "no guessed values"):
   while no session of that build showed the native Link (its games made only the plain _Pvp puppet; the rc17b shot
   tour's game A had all its CoopNative creates dropped by the game, state 4). test_coop_creates and the end of
   test_title_and_load_again FAIL on any dropped/failed Coop* create, on a create timeout never made after, and, where
-  the game's own log says the native player is used (on, its input wraps, no fallback, not PvP copies all session), on
+  the game's own log says the native player is used (on, its input wraps, no fallback; PvP on
+  or off since native-pvp-0130, B #203 11:52: a PvP copy is CoopNative_<Age>_Pvp), on
   a game that never made the other player's CoopNative copy.
 - CREATE_FRAMES 1200 (~40 s of game): a puppet create times out after kCreateTimeoutMs 10000 ms and is tried again 5 s
   later (lichii/hook/coop_puppet.h :669, coop_puppet.cpp :629); rc15 smoke2 (rc0121-d7af52031-smoke2) game B made its

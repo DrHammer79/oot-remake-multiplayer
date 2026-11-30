@@ -7,7 +7,10 @@ Modes (the other player's copy in this game's log, from the boot; the lines are 
   drop        the native player on, its CoopNative_Child create dropped by the game, state 4 (rc17b shot tour game A)
   timeout     the native player on, its CoopNative_Child create timed out and never made after
   nonative    the native player on, only the plain puppet made (no native copy, no fallback line)
-  pvp         the native player on, PvP copies all session: the plain _Pvp puppet made (rc17d smoke: right, no FAIL)
+  pvp         the native player on, PvP copies all session: only the plain _Pvp puppet made (the rc17d smoke: a FAIL
+              since native-pvp-0130, B #203 11:52: a PvP copy is the native copy too)
+  pvpnative   the native player on, PvP copies all session: the other player's CoopNative_Child_Pvp made (again after a
+              load from the title)
   spawndrop   clean, plus a CoopShotTrail_Seed create the game dropped (rc17 shot tour, coop_spawn.cpp)
   dropload    clean at the boot; at the load from the title its CoopNative_Child create dropped (state 4)
 """
@@ -46,6 +49,13 @@ def _pvp_made(game):
              "0x1055d17fb8, state 4, at (-119.08, 96.67, 58.70), sound list CoopPuppet_Child" % n)
 
 
+def _pvp_native_made(game):
+    n = _them(game)
+    game.say("coop: puppet: P%d: create CoopNative_Child_Pvp requested (returned 0x1), handle slot 0x1000030110" % n)
+    game.say("coop: puppet: P%d CoopNative_Child_Pvp spawned after 1058 ms: request 0x104cbc2788, actor 0x10525a2c30, "
+             "state 4, at (-35.11, 98.05, 8.33)" % n)
+
+
 def setup(game):
     m = mode(game)
     if m is None:
@@ -72,13 +82,16 @@ def setup(game):
     elif m == "pvp":
         game.say("coop: pvp native: _Pvp copies for players %#x (PvP on)" % n)
         _pvp_made(game)
+    elif m == "pvpnative":
+        game.say("coop: pvp native: _Pvp copies for players %#x (PvP on)" % n)
+        _pvp_native_made(game)
 
 
 def press(game, buttons):
     """The load from the title (Pair.load_both's A there): the other player's copy is made again, as after any load."""
     m = mode(game)
-    if m in ("clean", "pvp", "dropload") and game.at_title and "A" in buttons:
-        made = {"clean": _native_made, "pvp": _pvp_made, "dropload": _native_dropped}[m]
+    if m in ("clean", "pvp", "pvpnative", "dropload") and game.at_title and "A" in buttons:
+        made = {"clean": _native_made, "pvp": _pvp_made, "pvpnative": _pvp_native_made, "dropload": _native_dropped}[m]
         game.later(30, lambda: made(game))
     return False
 
