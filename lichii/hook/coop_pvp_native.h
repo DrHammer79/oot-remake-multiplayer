@@ -69,8 +69,10 @@ inline bool RemakeNow(CopyActor have, CopyActor want, bool lifted_or_holding) {
     return have != want && !lifted_or_holding;
 }
 
-// The _Pvp copy's actor beside a puppet's (tools/puppet_pack/build.py pvp_name). Only the pack's own
-// puppets have one: any other actor (a test actor, a real Player) is left as it is.
+// The _Pvp copy's actor beside a puppet's (tools/puppet_pack/build.py pvp_name) or a native copy's
+// (CoopNative_<Age>_Pvp, native_copy.py, rc17: PvP is on by default and the native Link is the default copy).
+// Only the pack's own puppets and native copies have one: any other actor (a test actor, the game's own
+// Player_<Age>) is left as it is. A native one is asked for only when the pack has both (Planner::NativeKept).
 inline constexpr std::string_view kPvpSuffix = "_Pvp";
 
 inline bool IsPvpActor(std::string_view actor) {
@@ -78,7 +80,9 @@ inline bool IsPvpActor(std::string_view actor) {
 }
 
 inline std::string PvpActor(std::string_view actor) {
-    if (actor.substr(0, 11) != "CoopPuppet_" || IsPvpActor(actor)) return std::string(actor);
+    if ((actor.substr(0, 11) != "CoopPuppet_" && actor.substr(0, 11) != "CoopNative_") || IsPvpActor(actor)) {
+        return std::string(actor);
+    }
     return std::string(actor) + std::string(kPvpSuffix);
 }
 

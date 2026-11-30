@@ -571,10 +571,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     }
     std::uint32_t live = 0;  // LiveMask(): rebuilt each frame
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
+    std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> seen_actors{};  // LiveSeenActor(): the same
     if (input_.main_base == 0) {
         live_mask_.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_actor_) a.store(0, std::memory_order_relaxed);
+        for (auto& a : live_pvp_parked_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_seen_actor_) a.store(0, std::memory_order_relaxed);
         return;
     }
@@ -821,6 +823,14 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             slot.native_far = 0;
                         }
                     }
+                    // rc17 (native-pvp-0130, review-c123-34): LivePvpActor is the body that is SHOWN. The real
+                    // Player's PvP twin only while it is shown; while it is parked its _Pvp donor stands in (below).
+                    // Parked, it is that player's other _Pvp body (LivePvpParkedActor: kept shielded for the swap back).
+                    if (const Target* t = Wanted(slot.number); t != nullptr && RemoteNative(slot) &&
+                        slot.probe.Failed().empty() && slot.number < pvp_actors.size() &&
+                        CoopPvpNative::IsPvpActor(slot.actor_name)) {
+                        (NativeShown(*t) ? pvp_actors : pvp_parked)[slot.number] = slot.actor;
+                    }
                 }
             } else if (const Target* t = Wanted(slot.number);
                        t != nullptr && state == addr::kStatePresent && t->actor == slot.actor_name &&
@@ -843,8 +853,14 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     SeenPuppetActor(slot.actor_name, perceived_.load())) {
                     seen_actors[owner] = slot.actor;  // row 177: LiveSeenActor
                 }
-                if (slot.number < pvp_actors.size() && CoopPvpNative::IsPvpActor(slot.actor_name)) {
-                    pvp_actors[slot.number] = slot.actor;  // phase 4: LivePvpActor (shown or held, any show)
+                if (CoopPvpNative::IsPvpActor(slot.actor_name)) {
+                    // phase 4: LivePvpActor (a puppet: shown or held, any show). rc17 (native-pvp-0130, review-c123-34):
+                    // a look donor counts for its player only while it is drawn (it stands in for the parked real
+                    // Player); a parked donor is never hit, so the shown twin (above) keeps it.
+                    const bool donor = owner != slot.number;
+                    if (owner < pvp_actors.size()) {
+                        (!donor || t->show != Show::hide ? pvp_actors : pvp_parked)[owner] = slot.actor;
+                    }
                 }
                 // Issue 194 (coop_snap.h): a held puppet (their cutscene) follows their
                 // place with its frame frozen, so it is not left behind and does not jump
@@ -912,6 +928,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     }
     live_mask_.store(live, std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_actors.size(); ++n) live_pvp_actor_[n].store(pvp_actors[n], std::memory_order_relaxed);
+    for (std::size_t n = 0; n < pvp_parked.size(); ++n) live_pvp_parked_[n].store(pvp_parked[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < seen_actors.size(); ++n) live_seen_actor_[n].store(seen_actors[n], std::memory_order_relaxed);
     Status(guest, now_ms);
 }
@@ -3621,16 +3638,25 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             t.donor = ActorFor(r.adult, t.color, r.character, r.tunic_copy, false);  // row 11 looks
             t.look_key = LookKey(r);
         }
-        if (r.number >= 1 && r.number < 32 && (PvpCopies() & (1u << r.number)) != 0) {
-            t.actor = CoopPvpNative::PvpActor(t.actor);  // PvP on real bodies (phase 4)
-        }
-        if (std::find(failed_lifts_.begin(), failed_lifts_.end(), t.actor) != failed_lifts_.end()) {
-            t.actor = NoLiftActor(t.actor);  // its lift pieces are dropped here (Director::LiftDropped)
-        } else if (!carry_off_ && !IsNoLiftActor(t.actor) &&
-                   std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(),
-                                      CarryActor(t.actor))) {
-            t.actor = CarryActor(t.actor);  // row 7: Ruto's carried pose (Director::CarryFails: back to the copy)
-        }
+        // The copy's twins, in this order: its PvP copy, then a dropped lift's no-lift twin or the carry twin.
+        // rc17 (native-pvp-0130, review-c123-34): the look donor goes through the same twins as the copy. It stands in
+        // for the parked real Player (a swing, a roll, the shield, an item, Z-targeting, a ride, being carried), so
+        // with PvP on it is the _Pvp puppet (hit and locked on to as the twin is; LivePvpActor follows the shown
+        // body) and a carried player shows Ruto's carried pose, as their puppet does.
+        const bool pvp = r.number >= 1 && r.number < 32 && (PvpCopies() & (1u << r.number)) != 0;
+        const auto twins = [&](std::string actor) {
+            if (pvp) actor = CoopPvpNative::PvpActor(actor);  // PvP on real bodies (phase 4)
+            if (std::find(failed_lifts_.begin(), failed_lifts_.end(), actor) != failed_lifts_.end()) {
+                return NoLiftActor(actor);  // its lift pieces are dropped here (Director::LiftDropped)
+            }
+            if (!carry_off_ && !IsNoLiftActor(actor) &&
+                std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(), CarryActor(actor))) {
+                return CarryActor(actor);  // row 7: Ruto's carried pose (Director::CarryFails: back to the copy)
+            }
+            return actor;
+        };
+        t.actor = twins(std::move(t.actor));
+        if (!t.donor.empty()) t.donor = twins(std::move(t.donor));
         if (r.character != 0 && IsCharacterActor(t.actor)) {
             t.custom = (static_cast<std::uint64_t>(r.character) << 32) | (r.custom & 0xFFFFFFu);
         }
@@ -4190,7 +4216,10 @@ bool Planner::NativeKept(const Remote& r) {
     if (r.number < 1 || r.number >= 32 || (NativeAllowed() & (1u << r.number)) == 0) return false;
     if (r.character != 0) return false;  // another mesh: the real Player cannot wear it
     if (NativeLookRefused(r.number, LookKey(r))) return false;  // this look did not fit the real Player
-    if ((PvpCopies() & (1u << r.number)) != 0) return false;                       // PvP on real bodies
+    // PvP on real bodies: the native copy's own _Pvp twin (CoopNative_<Age>_Pvp) when the pack has it; an older pack
+    // keeps that player on the puppet's _Pvp copy. (rc17: PvP is on by default, so before this every session's
+    // copies were puppets: 31fbd403e kept PvP copies off the real Player while both were off by default.)
+    if ((PvpCopies() & (1u << r.number)) != 0 && !NativePvpCopies()) return false;
     if (g_watch_places.load(std::memory_order_relaxed) &&
         g_game_holds.load(std::memory_order_relaxed) == r.number) {
         return false;  // our Link holds that copy (phase 3)
@@ -4201,7 +4230,11 @@ bool Planner::NativeKept(const Remote& r) {
 bool Planner::NativeMoves(const Remote& r) {
     if (!r.anim) return true;
     const std::string_view a = r.anim->name;
-    return a.empty() || a == "Wait" || a == "Walk" || a == "Run";
+    // The commands the game's Player plays by itself from the stick and where it stands (coop_puppet.h).
+    for (const std::string_view m : kNativeMoveCommands) {
+        if (a == m) return true;
+    }
+    return a.empty();
 }
 
 std::uint64_t Planner::LookKey(const Remote& r) {
@@ -4569,6 +4602,16 @@ void SetPvpCopies(std::uint32_t mask) {
 
 std::uint32_t PvpCopies() {
     return g_pvp_copies.load(std::memory_order_relaxed);
+}
+
+std::atomic<bool> g_native_pvp_copies{false};
+
+void SetNativePvpCopies(bool on) {
+    g_native_pvp_copies.store(on, std::memory_order_relaxed);
+}
+
+bool NativePvpCopies() {
+    return g_native_pvp_copies.load(std::memory_order_relaxed);
 }
 
 std::atomic<std::uint32_t> g_native_allowed{0};

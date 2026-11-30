@@ -3227,8 +3227,12 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         log(f"{name}: {len(names)} files, {len(pack)} bytes -> {dst_rel} (ELink user {user})")
 
     # Row 11 G2 (native_copy.py): the remote players' real Player copies, CoopNative_<Age>, off this game's world.
+    # rc17 (native-pvp-0130): in a pack that says "pvp", each age's PvP twin CoopNative_<Age>_Pvp too, so with PvP on
+    # (the default) the other players are still shown as the native Link.
     native_copies = native_copy.add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log,
-                                                  projects=link_projects)
+                                                  projects=link_projects,
+                                                  pvp_clients=clients if clients and not pvp_failed else None,
+                                                  client_chains=client_chains)
 
     impacts = []
     for name, elink_user, slink_user, key in IMPACTS if template is not None else ():

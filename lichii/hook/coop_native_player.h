@@ -39,9 +39,16 @@ inline constexpr std::string_view kAdult = "Player_Adult";
 inline constexpr std::string_view kNativeChild = "CoopNative_Child";
 inline constexpr std::string_view kNativeAdult = "CoopNative_Adult";
 
+// rc17 (native-pvp-0130): a native copy's PvP twin, CoopNative_<Age>_Pvp (native_copy.py build_native_copy pvp):
+// the same real Player with the player's Tgt sensor and contact collection, its damage rates and a LockOn/AutoAim
+// sender, so it is hit and locked on to as the puppet's _Pvp copy (CoopPvpNative::PvpActor gives its name).
+inline constexpr std::string_view kNativeChildPvp = "CoopNative_Child_Pvp";
+inline constexpr std::string_view kNativeAdultPvp = "CoopNative_Adult_Pvp";
+
 // The game's own player actors or the pack's native copies of them: a real Player, run by the game.
 inline bool IsPlayerActor(std::string_view actor) {
-    return actor == kChild || actor == kAdult || actor == kNativeChild || actor == kNativeAdult;
+    return actor == kChild || actor == kAdult || actor == kNativeChild || actor == kNativeAdult ||
+           actor == kNativeChildPvp || actor == kNativeAdultPvp;
 }
 
 // The game's own Player_<Age> (a local co-op player: it is a player of this game).
@@ -55,7 +62,9 @@ inline std::string RemoteActorFor(bool adult) {
 }
 
 // The pack's "native_copies": ["CoopNative_Adult", ...] (build.py, json.dumps) lists both ages.
-inline bool PackNativeCopies(std::string_view manifest) {
+// Whether the manifest's "native_copies" list names both `child` and `adult` (quoted: the plain name never matches
+// its _Pvp twin's).
+inline bool PackListsNative(std::string_view manifest, std::string_view child, std::string_view adult) {
     const auto at = manifest.find("\"native_copies\"");
     if (at == std::string_view::npos) {
         return false;
@@ -69,7 +78,17 @@ inline bool PackNativeCopies(std::string_view manifest) {
     const auto has = [list](std::string_view name) {
         return list.find("\"" + std::string(name) + "\"") != std::string_view::npos;
     };
-    return has(kNativeChild) && has(kNativeAdult);
+    return has(child) && has(adult);
+}
+
+inline bool PackNativeCopies(std::string_view manifest) {
+    return PackListsNative(manifest, kNativeChild, kNativeAdult);
+}
+
+// rc17 (native-pvp-0130): the pack also has CoopNative_<Age>_Pvp for both ages (a pack built with --puppet-pvp and
+// the native copies). Without them a player whose copy is a _Pvp one stays on the puppet's _Pvp copy (as before).
+inline bool PackNativePvpCopies(std::string_view manifest) {
+    return PackNativeCopies(manifest) && PackListsNative(manifest, kNativeChildPvp, kNativeAdultPvp);
 }
 
 namespace addr {
