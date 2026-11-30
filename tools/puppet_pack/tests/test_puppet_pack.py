@@ -3986,6 +3986,16 @@ class FullBuildTest(unittest.TestCase):
         self.assertEqual(build._num(out_ai["Player_Child"]["PreActorRenderInfoHeapSize"]), 0x60000)
         self.assertEqual(out_ai["Player_Adult"]["FmdbName"], "Player_Adult")   # the rest of the row as the game's
         self.assertEqual(out_ai["Animal"], {"__RowId": "Animal", "CalcRadius": 1.0})
+        # R1 (g4-charsel-native): the mod's hook gives the project Player_<Age> the VIEWER's pick, so the other players'
+        # plain Links name the game's model under a project of their own (a byte copy), the colour puppets keep theirs.
+        for v in build.VARIANTS:
+            self.assertEqual(actors[f"CoopPuppet_{v}"]["model"], f"CoopLink_{v}")
+            self.assertEqual(out_ai[f"CoopPuppet_{v}"]["ModelProjectName"], f"CoopLink_{v}")
+            self.assertNotEqual(out_ai[f"Player_{v}"].get("ModelProjectName"), f"CoopLink_{v}")   # your own Link: the mod's
+            game_model = build.read(os.path.join(self.romfs, "Model", f"Player_{v}.Player_{v}.bfres.zs"))
+            self.assertEqual(build.read(os.path.join(mod, "romfs", "Model", f"CoopLink_{v}.Player_{v}.bfres.zs")),
+                             game_model)
+        self.assertEqual(actors["CoopPuppet_Adult_Red"]["model"], "CoopTunic_Adult_Red")
         # Another mod's list, or another format, is not ours.
         doc["mod"] = "Something Else"
         with open(os.path.join(cs, build.CHARACTERS_FILE), "w", encoding="utf-8") as f:
@@ -3993,6 +4003,9 @@ class FullBuildTest(unittest.TestCase):
         self.assertIsNone(build.find_characters(mod, log=lambda *_: None))
         m = build.build(self.romfs, os.path.join(mods, "pack2"), log=lambda *_: None, look_copies=0)
         self.assertIsNone(m["characters"])
+        # Without the mod: the pack as before (the plain puppets name the player's project, no Link copy).
+        self.assertIsNone({a["actor"]: a for a in m["actors"]}["CoopPuppet_Adult"]["model"])
+        self.assertFalse(os.path.exists(os.path.join(mods, "pack2", "romfs", "Model", "CoopLink_Adult.Player_Adult.bfres.zs")))
 
     def test_build_characters_keeps_the_mods_tables(self):
         # Review of #299 (2, 3): the pack's ActorInfo, GameActorInfo and size table replace the mod's own copies, so

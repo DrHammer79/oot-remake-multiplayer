@@ -327,6 +327,35 @@ def character_project(variant, file):
     return f"Player_{variant}_C{file:03d}"
 
 
+# Row R1 (g4-charsel-native): that mod's hook formats "Model/%s.%s.bfres" with the VIEWER's pick whenever the project
+# is exactly Player_Child / Player_Adult (snail-cs-src mods/build.py character_models, part 3), whatever actor asks.
+# So in a game with the mod, every Link that names the player's project (a remote player's real Player CoopNative_<Age>,
+# a plain Link puppet and its quiet/_Pvp/twin copies) showed the viewer's own character, with Link's unretargeted clips.
+# With the mod found, those actors name the game's Link model under a project of their own, which the hook never matches.
+def link_project(variant):
+    return f"CoopLink_{variant}"
+
+
+def write_link_projects(romfs, out_romfs, dicts, table, log=print):
+    """{variant: project}: the game's `Model/Player_<v>.Player_<v>.bfres` copied byte for byte as
+    `Model/CoopLink_<v>.Player_<v>.bfres` (the same textures by name), sized as the game's entry."""
+    out = {}
+    for v in VARIANTS:
+        rel = f"Model/Player_{v}.Player_{v}.bfres.zs"
+        src = os.path.join(romfs, *rel.split("/"))
+        if not os.path.isfile(src):
+            log(f"characters: no {rel} in this romfs: Player_{v}'s Links keep the player's project")
+            continue
+        data = read(src)
+        dst = f"Model/{link_project(v)}.Player_{v}.bfres.zs"
+        write(os.path.join(out_romfs, *dst.split("/")), data)
+        table.add_new(strip_zs(dst), table.get(strip_zs(rel)) or len(dicts.decompress(data)) + PACK_SIZE_MARGIN)
+        out[v] = link_project(v)
+        log(f"characters: the Links of other players ({v}) name {dst} (the Character Select hook redirects "
+            f"Player_{v} to your own pick)")
+    return out
+
+
 def charsel_native_wanted(mod_dir):
     """Whether the pack makes co-op's own Characters tab (charsel_ui.py): not when the Character Select mod is in the
     mods (its characters.json, where find_characters looks, switched on; with its NPC models or only its default
@@ -2798,6 +2827,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             raise BuildError(f"--test-skin {test_skin}: that skin was left out (see its line above)")
         raise BuildError(f"--test-skin {test_skin}: no --skin with that id")
     worn = by_id.get(test_skin.lower()) if test_skin else None
+    # R1: with the Character Select mod, the other players' Links name a project its hook never redirects.
+    link_projects = write_link_projects(romfs, out_romfs, dicts, table, log) if characters else {}
     jobs = [(v, None) for v in VARIANTS] + [(v, c) for v in VARIANTS for c in tunics]
     jobs = [(v, c, False, None) for v, c in jobs] + ([(v, c, True, None) for v, c in jobs] if seen_by else [])
     # Each skin's puppet per age, with its quiet copy for the guard scenes when puppets are seen.
@@ -2866,7 +2897,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         actor = nolift_name(actor) if nolift else carry_name(actor) if carry_twin else actor
         actor = pvp_name(actor) if pvp_copy else actor
         shade = None if wears or char is not None else color or test_tunic
-        project = character_project(v, char) if char is not None else (tunic.project_name(v, shade) if shade else None)
+        project = (character_project(v, char) if char is not None else tunic.project_name(v, shade) if shade
+                   else None if wears else link_projects.get(v))   # (a skin names its own model: skin_row)
         if wears:
             members = wears[0].members[v]
         else:
@@ -3153,7 +3185,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         log(f"{name}: {len(names)} files, {len(pack)} bytes -> {dst_rel} (ELink user {user})")
 
     # Row 11 G2 (native_copy.py): the remote players' real Player copies, CoopNative_<Age>, off this game's world.
-    native_copies = native_copy.add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log)
+    native_copies = native_copy.add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log,
+                                                  projects=link_projects)
 
     impacts = []
     for name, elink_user, slink_user, key in IMPACTS if template is not None else ():

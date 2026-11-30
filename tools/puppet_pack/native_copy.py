@@ -325,10 +325,13 @@ def build_native_copy(members, age, collect, flatten):
     return files, doc, report
 
 
-def native_info_row(player_row, age, drop=("ActorName",)):
-    """The copy's ActorInfo row: the player's (same heap and class), with its own row id."""
+def native_info_row(player_row, age, drop=("ActorName",), project=None):
+    """The copy's ActorInfo row: the player's (same heap and class), with its own row id; `project`: the model project
+    it names instead of the player's (build.link_project, R1)."""
     row = {k: v for k, v in player_row.items() if k not in drop}
     row["__RowId"] = native_name(age)
+    if project:
+        row["ModelProjectName"] = project
     return row
 
 
@@ -337,9 +340,12 @@ def _entry(table, members, src_paths, data, margin):
     return max(sum(table.get(p) or 0 for p in src_paths), len(data) + margin)
 
 
-def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
+def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print, projects=None):
     """Writes `Pack/Actor/CoopNative_<Age>.pack.zs` for each age the romfs has, with its ActorInfo / GameActorInfo
-    rows and size-table entries (as the stand-ins: build.py). Returns the manifest's "native_copies" list
+    rows and size-table entries (as the stand-ins: build.py). `projects` ({age: project}, build.write_link_projects):
+    R1, a pack made with the Character Select mod: the copy's ModelInfo names that project, the game's Link model under
+    a name the mod's hook never gives the viewer's own pick (it redirects the project Player_<Age>).
+    Returns the manifest's "native_copies" list
     [{"actor", "from", "pack", "pack_bytes", "changed"}]; an age whose player pack lacks a piece is left out
     with a log line (the module then keeps that age's copies on the puppet)."""
     import os
@@ -365,19 +371,25 @@ def add_native_copies(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
         except NativeCopyError as e:
             log(f"{name}: {e}; left out (that age's copies stay the puppet)")
             continue
+        project, info_path = (projects or {}).get(age), None
+        if project:
+            info_path, info = b.tunic_model_info(name, age, project)
+            files[info_path] = info
+            doc["Components"]["ModelInfoRef"] = "?" + info_path
+            table.add_new(info_path, len(info) + b.PACK_SIZE_MARGIN)
         ap = byml.dumps(doc)
         ap_path = b.actor_param_path(name)
         files[ap_path] = ap
         pack = b.sarc.write(files)
         dst_rel = f"Pack/Actor/{name}.pack.zs"
         b.write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, b.PACK_DICT))
-        new_ai.append(native_info_row(ai_rows[player], age))
+        new_ai.append(native_info_row(ai_rows[player], age, project=project))
         new_gai.append({"__RowId": name})
         table.add_new(b.strip_zs(dst_rel), ((len(pack) + 0x1F) & ~0x1F) + b.PACK_SIZE_MARGIN)
         chain = [p for p, _ in b.actor_param_chain(members, player)]
         table.add_new(ap_path, _entry(table, members, chain, ap, b.PACK_SIZE_MARGIN))
         for path, data in files.items():  # our own params: the room of the game files each was made from
-            if path == ap_path or not path.split("/")[-1].startswith(name + "_"):
+            if path in (ap_path, info_path) or not path.split("/")[-1].startswith(name + "_"):
                 continue
             game = path.replace(name + "_", "", 1)
             table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
