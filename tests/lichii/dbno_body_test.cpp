@@ -1870,8 +1870,10 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0055): an adult (no game crawl) is ne
 }
 
 namespace {
-constexpr std::uint64_t kParts = 0x70000;  // our Link's component table [actor+0x270]
-constexpr std::uint64_t kWork = 0x71000;   // ... and its Player work [table+0x358]
+// Our Link's component table [actor+0x270] and its Player work [table+0x358]: the same as SetDoAction's (the do
+// action is read from that work), so a child's crawl offer still reads Crawl.
+constexpr std::uint64_t kParts = kActor + 0x100;
+constexpr std::uint64_t kWork = kActor + 0xa000;
 void SetWork(Guest& g, std::uint64_t actor = kActor, std::uint64_t parts = kParts, std::uint64_t work = kWork) {
     g.Write(actor + addr::kActorComponents, &parts, sizeof parts);
     g.Write(parts + addr::kComponentWork, &work, sizeof work);
@@ -2030,8 +2032,7 @@ TEST_CASE("dbno body (rows 44 + 337, patch 0056): no steer without the wrap, a c
         Crawl c;
         c.SetGroundOf(FlatCamera());
         AdultHeld(c, g);
-        c.TakeNotes();
-        int lines = 0;
+        int lines = Lines(c, "no mover wrap (patch 0056)");  // (held from AdultHeld's last frame on)
         for (std::uint64_t t = 1116; t < 1116 + 16 * 4; t += 16) {
             c.NoteStick(1.0f, 0.0f, t * 1000);
             CHECK(Steers(RunFrame(c, g, t)).empty());
