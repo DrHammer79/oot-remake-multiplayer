@@ -4322,3 +4322,19 @@ TEST_CASE("pause tab: Auto-rejoin's row shows Trying... while a drop is tried, w
     idle.s.auto_rejoin = true;
     CHECK(DetailLines(View::kMain, idle)[3].value == "On");
 }
+
+// defaults-0130 (lane 2 shot, b8c988337): the host ended the session on purpose: the Session view says so under
+// "Session ended", not "Could not start" (nothing failed); any other note keeps "Could not start".
+TEST_CASE("pause tab: the host ended the session: the Session view's row and header say Session ended") {
+    SessionView v;
+    v.says = kHostEndedSays;
+    auto rows = RowTexts(View::kSession, v);
+    CHECK(rows[0] == "Session ended");
+    CHECK(rows[kRows - 1] == "Back");
+    auto d = DetailLines(View::kSession, v);
+    CHECK(d[0].name == "Session ended");
+    CHECK(d[1].name.rfind("The host ended the session", 0) == 0);
+    v.says = "Co-op did not start.";
+    CHECK(RowTexts(View::kSession, v)[0] == "Could not start");
+    CHECK(DetailLines(View::kSession, v)[0].name == "Could not start");
+}

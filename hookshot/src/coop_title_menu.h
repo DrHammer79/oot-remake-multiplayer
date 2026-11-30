@@ -234,8 +234,6 @@ std::vector<std::string> PlainStatus(const HostView& v);
 int ShownState(int state, bool host, bool in_session);
 // A refusal reason for one menu row: the part before its first ':' (the full text is in the chat and the log).
 std::string ShortReason(const std::string& reason);
-// The menus' line when the host ended the session on purpose (RefuseReason::host_ended): no refusal, no tries.
-inline constexpr const char* kHostEndedLine = "The host ended the session.";
 // The menus' line for a refusal: "Your friend's game turned this one away: <ShortReason>."
 std::string RefusedLine(const std::string& reason);
 
