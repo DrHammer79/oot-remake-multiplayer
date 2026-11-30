@@ -4041,3 +4041,118 @@ TEST_CASE("native boss: our hit's reaction keeps the owner's place, a stun, our 
     mine.NoteOwnStun(kActor);
     CHECK(mine.CopiesLeavingPlace().empty());
 }
+
+TEST_CASE("native boss: boss-3p G1: the session ends mid-fight: each copy is made ours as a hand-over, not left waiting") {
+    // boss-3p-audit G1: the session ended with our game in its scene (we left, the server dropped, the host's game
+    // crashed: every guest). Publish({}) dropped every copy with no plan: a copy whose own AI's last ask was another
+    // move (skipped, answered as taken) kept waiting for the end of a move its body never ran (row 149, row 361).
+    FakeGuest g;
+    const std::int32_t brain = 6;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    auto fly = ActionFromRequest(GameRequest(7, 0));
+    REQUIRE(fly);
+    fly->flags = 0;
+    const auto copy = [](bool attacking) {
+        Boss b = Phantom(Role::copy);
+        b.attacking = attacking;
+        b.animation = "Fly";
+        return b;
+    };
+    const auto put_fly = [&](Table& t) {
+        t.Receive(kActor, BossBsa{3, 6, fly, {}});
+        REQUIRE(t.Step(g, false, 0, kMain));  // (its block first)
+        REQUIRE(t.Step(g, true, kBlock, kMain));
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+    };
+    const auto session_end = [](Table& t) {
+        t.EndSession();
+        t.Publish({});  // (coop_objects.cpp's Share: the second Publish({}) keeps what is still to call)
+    };
+    {
+        // Its AI asked Fly, then its spear (skipped) while the owner's Fly ran: it chooses again, once, then is gone.
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({copy(false)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+        put_fly(t);
+        CHECK(t.OnActionVerb(kBsa, GameRequest(116, kNode), true, false));  // skipped: answered as taken
+        session_end(t);
+        auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[0] == kBsa);
+        CHECK(c->x[1] == 6u);
+        CHECK(c->x[2] == 1u);
+        CHECK_FALSE(t.OnBrainVerb(kBsa, brain, true, true));  // (our own call: the game runs it)
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        CHECK(t.Totals().owner_rechosen == 1);
+        CHECK(t.Totals().session_end_copies == 1);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));  // forgotten: nothing more
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(116, kNode), true, false));  // its own AI runs it now
+    }
+    {
+        // Its AI's last ask was the owner's Fly (no attack, boss turns): it goes on, nothing asked.
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({copy(false)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+        put_fly(t);
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), false, false));
+        session_end(t);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK(t.Totals().session_end_copies == 0);
+    }
+    {
+        // Mid-attack, its own node known: the move starts over as ours (row 178), then it is gone.
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({copy(true)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+        put_fly(t);
+        session_end(t);
+        auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kRequestActionVerb);
+        CHECK(c->x[0] == kBsa);
+        CHECK_FALSE(t.Step(g, true, addr::kActionTaken, kMain));
+        CHECK(t.Totals().owner_restarted == 1);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+    {
+        // Our hit's own time (its own AI ran its body): left as it is.
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({copy(false)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+        put_fly(t);
+        t.NoteOwnHit(kActor);
+        session_end(t);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK(t.Totals().session_end_copies == 0);
+    }
+    {
+        // Its call never made (the frame's calls ran out, or its game left the scene): dropped after a moment.
+        Table t;
+        t.SetOn(true, true);
+        t.SetTurns(true);
+        t.Publish({copy(false)});
+        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
+        put_fly(t);
+        CHECK(t.OnActionVerb(kBsa, GameRequest(116, kNode), true, false));
+        session_end(t);
+        std::uint64_t asked = 0;
+        for (std::uint64_t i = 0; i < Table::kReleasedSteps + 5; ++i) {
+            if (t.Step(g, false, 0, kMain)) {
+                ++asked;
+            }
+        }
+        CHECK(asked >= 1);
+        CHECK(asked <= Table::kReleasedSteps + 1);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK(t.Totals().owner_rechosen == 0);
+    }
+}
