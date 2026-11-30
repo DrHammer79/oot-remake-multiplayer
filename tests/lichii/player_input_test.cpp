@@ -369,3 +369,69 @@ TEST_CASE("player input: the move stick is turned from their camera to ours") {
     CHECK(f.sticks[2] == 0.3f);  // the other stick is theirs alone
     CHECK(f.sticks[3] == 0.4f);
 }
+
+// Rows 368/369 (owner rc15): a copy's own nodes ask getController (wrap 19) for the pad besides the two wrapped
+// reads (main+0x2882380 reads the move stick at +0x120, others the buttons: the copy walked with our Link and fired
+// its slingshot from our buttons). Its ask gets the game's still controller (manager+0xd0, else +0xd8); every other
+// ask, ours included, the game's own answer.
+TEST_CASE("player input: a copy's controller asks get the game's still controller, never our pad (rows 368/369)") {
+    constexpr std::uint64_t kManager = 0x5000, kPad = 0x6000, kStill = 0x7000, kStillOff = 0x7800,
+                            kMenu = 0x3000, kStrayNode = 0x4000, kStray = 0xc000;
+    Memory m;
+    Wraps w;
+    w.SetMainBase(kBase);
+    m.Node(kRemoteNode, kRemote);
+    m.Node(kLocalNode, kLocal);
+    m.Node(kStrayNode, kStray);
+    m.Zero(kMenu, 0x10);  // a reader that is no node (a menu): no actor
+    m.Set(kManager + addr::kStillController, kStill);
+    m.Set(kManager + addr::kStillControllerOff, kStillOff);
+    m.Zero(kStill, 0x140);
+    w.SetRemote(2, kRemote);
+    w.SetStill({kStray});
+    // getController as Hookshot wraps it: phase 0, the game's answer (our pad), phase 1; returns the x0 left.
+    const auto ask = [&](std::uint64_t node) {
+        std::uint64_t x[32] = {};
+        x[0] = kManager;
+        x[19] = node;
+        x[30] = kBase + 0x28823e8;
+        const auto guest = m.Guest();
+        CHECK(w.Wrap(CoopPlayerInput::kWrapControllerGet, 0, x, guest) == 0);  // the game's function always runs
+        x[0] = kPad;
+        CHECK(w.Wrap(CoopPlayerInput::kWrapControllerGet, 1, x, guest) == 0);
+        return x[0];
+    };
+    CHECK(ask(kRemoteNode) == kStill);
+    CHECK(ask(kStrayNode) == kStill);    // a stray being deleted: still too
+    CHECK(ask(kLocalNode) == kPad);      // our Link: our pad
+    CHECK(ask(kMenu) == kPad);           // a menu, the Ocarina: the game's own answer
+    CHECK(ask(0) == kPad);
+    auto c = w.Asks();
+    CHECK(c.copy_asks == 2);
+    CHECK(c.other_asks == 3);
+    CHECK(c.still == kStill);
+    CHECK(c.last_copy_caller == 0x28823e8);
+    CHECK(c.not_still == 0);
+    CHECK(c.no_still == 0);
+    // No +0xd0: the game's other one (+0xd8).
+    m.Set<std::uint64_t>(kManager + addr::kStillController, 0);
+    m.Zero(kStillOff, 0x140);
+    CHECK(ask(kRemoteNode) == kStillOff);
+    // Neither: our pad stays the game's answer only as far as the wrap goes; the miss is counted (Frame fails the
+    // session, every copy becomes the usual puppet).
+    m.Set<std::uint64_t>(kManager + addr::kStillControllerOff, 0);
+    ask(kRemoteNode);
+    CHECK(w.Asks().no_still == 1);
+    // A "still" controller with a word or a stick set is counted as not still (Frame fails the session).
+    m.Set(kManager + addr::kStillController, kStill);
+    m.Set<std::uint32_t>(kStill + addr::kPadHeld, 0x10);
+    CHECK(ask(kRemoteNode) == kStill);
+    CHECK(w.Asks().not_still == 1);
+    m.Set<std::uint32_t>(kStill + addr::kPadHeld, 0);
+    m.Set(kStill + addr::kPadSticks, std::array<float, 4>{0.5f, 0.0f, 0.0f, 0.0f});
+    ask(kRemoteNode);
+    CHECK(w.Asks().not_still == 2);
+    // The copy gone (SetRemote 0): its node's ask is the game's own again.
+    w.SetRemote(2, 0);
+    CHECK(ask(kRemoteNode) == kPad);
+}

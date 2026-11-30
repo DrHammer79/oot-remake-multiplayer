@@ -184,6 +184,7 @@ namespace {
 const HosCoopApi* g_api = nullptr;
 std::string g_build;
 std::atomic<bool> g_on{false};  // (read on the game's threads by the world hooks)
+std::array<std::atomic<std::uint64_t>, 40> g_wrap_entry_calls{};   // (rows 368/369 probe: phase 0 calls per wrap id)
 // Original game (coop_original.h): the module off, Hookshot's F1 menu with the switch's tab alone.
 std::atomic<bool> g_original_on{false};
 std::mutex g_original_mutex;
@@ -3033,7 +3034,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // Row 11: another player's real Player reads that player's own input (PLAYER_INPUT), and our Link's
         // reads are kept for the others. Its actors are never a local co-op player's, so when it takes phase 0
         // (1: the read is skipped) local co-op has nothing to do with that read.
-        if (id != CoopPlayerInput::kWrapControllerGet) {
+        // Rows 368/369: wrap 19 too: a copy's own nodes ask getController for the pad (17 callers besides the two
+        // reads); they get the game's still controller (CoopPlayerInput::Wraps::ControllerGet), never ours.
+        {
             const CoopPlayerInput::Guest guest{
                 [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); },
                 [](std::uint64_t a, const void* in, std::size_t n) { return CoopRuntime::Write(a, in, n); }};
@@ -3391,6 +3394,10 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         std::int64_t last = said_ms.load(std::memory_order_relaxed);
         if ((n == 1 || now - last >= 10'000) && said_ms.compare_exchange_strong(last, now)) {
             LOG_INFO(Core, "coop: world wraps: the game's flag applier ran {} times so far (x0 {:#x})", n, x[0]);
+            std::string per;
+            for (std::size_t i = 0; i < g_wrap_entry_calls.size(); ++i)
+                if (const auto c = g_wrap_entry_calls[i].load()) per += fmt::format(" {}:{}", i, c);
+            LOG_INFO(Core, "coop: world wraps: calls per wrap id (phase 0):{}", per);
         }
     }
     return 0;
@@ -3956,6 +3963,8 @@ COOP_HOOKSHOT_EXPORT int hos_coop_world(uint32_t event, uint64_t a, uint64_t b) 
     });
 }
 COOP_HOOKSHOT_EXPORT int hos_coop_wrap(uint32_t id, int phase, uint64_t* x, void* ctx) {
+    if (id < g_wrap_entry_calls.size() && phase == 0)
+        g_wrap_entry_calls[id].fetch_add(1, std::memory_order_relaxed);
     static CoopBoundary::Site site{"hos_coop_wrap"};
     return CoopExportGuard::Guard(site, static_cast<int>(0), [&]() -> int {
         return CoopHookshot::Wrap(id, phase, x, ctx);

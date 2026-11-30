@@ -22,6 +22,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <utility>
 #include <optional>
 #include <vector>
 
@@ -70,6 +71,15 @@ inline constexpr std::uint64_t kOwnerHolder = 0x8;
 inline constexpr std::uint64_t kHolderActor = 0x1f0;
 // Where the input-off check returns to in the buttons' node (main+0x279cdf4 is its call).
 inline constexpr std::uint64_t kButtonsOffReturn = 0x279cdf8;
+// getController's answer to a blocked asker (main+0x3b25f1c..0x3b25f28): the manager's two controllers with no
+// device. +0xd0 when the real pad's vfunc+0x20 says it is in use (the normal case), +0xd8 otherwise.
+inline constexpr std::uint64_t kStillController = 0xd0;
+inline constexpr std::uint64_t kStillControllerOff = 0xd8;
+// A controller's input words (as kOut* above): pressed +0x8, released +0xc, held +0x114, sticks +0x120 and +0x128.
+inline constexpr std::uint64_t kPadPressed = 0x8;
+inline constexpr std::uint64_t kPadReleased = 0xc;
+inline constexpr std::uint64_t kPadHeld = 0x114;
+inline constexpr std::uint64_t kPadSticks = 0x120;
 }  // namespace addr
 
 // One game frame of a Player's input, as the two reads give it.
@@ -288,6 +298,12 @@ public:
     // the caller's node, x[0] the out block at phase 0). Returns 1 when the
     // game's function must not run (phase 0 only).
     int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const Guest& guest) {
+        if (id >= kWrapButtons && id <= kWrapControllerGet && phase == 0) {
+            by_id_[id - kWrapButtons].fetch_add(1, std::memory_order_relaxed);
+        }
+        if (id == kWrapControllerGet) {
+            return ControllerGet(phase, x, guest);
+        }
         if (id != kWrapButtons && id != kWrapSticks && id != kWrapInputOff) {
             return 0;
         }
@@ -376,6 +392,26 @@ public:
         return 0;
     }
 
+    // Rows 368/369: what wrap 19 did, for the log and the proof (any thread).
+    struct AskCounts {
+        std::uint64_t copy_asks = 0;     // a copy's node asked: given the game's still controller
+        std::uint64_t no_still = 0;      // a copy's node asked, but the manager had no still controller (Fail)
+        std::uint64_t other_asks = 0;    // every other ask (our Link, menus, the Ocarina): the game's own answer
+        std::uint64_t last_copy_caller = 0;  // main offset of the last copy ask's caller (x30 - main), 0 none
+        std::uint64_t still = 0;         // the still controller last given
+        std::uint64_t not_still = 0;     // asks whose still controller had a word or stick set (Fail)
+    };
+    AskCounts Asks() const {
+        AskCounts c;
+        c.copy_asks = copy_asks_.load(std::memory_order_relaxed);
+        c.no_still = no_still_.load(std::memory_order_relaxed);
+        c.other_asks = other_asks_.load(std::memory_order_relaxed);
+        c.last_copy_caller = last_copy_caller_.load(std::memory_order_relaxed);
+        c.still = still_given_.load(std::memory_order_relaxed);
+        c.not_still = not_still_.load(std::memory_order_relaxed);
+        return c;
+    }
+
     static std::uint64_t ActorOf(std::uint64_t node, const Guest& guest) {
         std::uint64_t owner = 0, holder = 0, actor = 0;
         if (node == 0 || !guest.read(node + addr::kNodeOwner, &owner, 8) || owner == 0 ||
@@ -387,6 +423,102 @@ public:
     }
 
 private:
+    // Wrap 19, getController(manager x0, index w1, asker's hash w2) at main+0x3b25e00 (rows 368/369). It has 19
+    // callers; only the two reads above (16, 17) are a copy's own wrapped reads, and those skip the controller for a
+    // copy. The other 17 (main+0x17bd74, 0x268d104, 0x27d2030, 0x28823e4, ... 0x3bb9aa0; most are AI node updates
+    // that keep their node in x19, e.g. main+0x2882380 reads the move stick at controller+0x120) asked controller 0
+    // for whoever ran them, so a copy's nodes read OUR pad: it walked with our Link and fired its slingshot from our
+    // buttons (owner rc15). At phase 0 x19 is still the caller's (getController saves it at +0x10 and restores it),
+    // so its node gives the asker's actor. A copy's ask (or a stray's) gets what the game itself gives a blocked asker
+    // (main+0x3b25f08..0x3b25f28: manager+0xd0 when the real pad says it is in use, its vfunc+0x20, the normal case;
+    // else +0xd8): one of two controllers the manager makes with no device (main+0x3b24604, 0x3b246c8), so its words
+    // and sticks stay 0. Every other ask gets the game's own answer.
+    int ControllerGet(int phase, std::uint64_t* x, const Guest& guest) {
+        thread_local std::uint64_t manager = 0;  // phase 0 -> 1 of this thread's ask (0: not a copy's)
+        calls_[phase == 0 ? 0 : 1].fetch_add(1, std::memory_order_relaxed);
+        if (phase == 0) {
+            manager = 0;
+            Probe(x, guest);
+            const std::uint64_t actor = ActorOf(x[19], guest);
+            if (actor != 0 && (RemoteOf(actor) != 0 || IsStill(actor))) {
+                manager = x[0];
+                if (main_base_ != 0 && x[30] > main_base_) {
+                    last_copy_caller_.store(x[30] - main_base_, std::memory_order_relaxed);
+                }
+            } else {
+                other_asks_.fetch_add(1, std::memory_order_relaxed);
+            }
+            return 0;
+        }
+        if (manager == 0) return 0;
+        const std::uint64_t m = std::exchange(manager, 0);
+        std::uint64_t still = 0;
+        if (!guest.read(m + addr::kStillController, &still, 8) || still == 0) {
+            guest.read(m + addr::kStillControllerOff, &still, 8);
+        }
+        if (still == 0) {
+            no_still_.fetch_add(1, std::memory_order_relaxed);  // (Frame fails the session: no copy reads our pad)
+            return 0;
+        }
+        x[0] = still;
+        still_given_.store(still, std::memory_order_relaxed);
+        copy_asks_.fetch_add(1, std::memory_order_relaxed);
+        // The proof that it is still: its words and sticks are 0 (a press on our pad must never show here).
+        std::uint32_t words[2] = {1, 1}, held = 1;
+        std::array<float, 4> sticks{1.0f, 0.0f, 0.0f, 0.0f};
+        if (!guest.read(still + addr::kPadPressed, words, 8) || !guest.read(still + addr::kPadHeld, &held, 4) ||
+            !guest.read(still + addr::kPadSticks, sticks.data(), 16) || words[0] != 0 || words[1] != 0 || held != 0 ||
+            sticks != std::array<float, 4>{}) {
+            not_still_.fetch_add(1, std::memory_order_relaxed);  // (Frame fails the session)
+        }
+        return 0;
+    }
+
+public:
+    // Rows 368/369 probe: per getController caller (x30 - main), how often it asked and, for any ask whose
+    // registers x19..x28 point at a copy (the register itself, or its node chain), which register and how.
+    struct CallerProbe {
+        std::uint64_t caller = 0, asks = 0, x19 = 0, copy_hits = 0;
+        int reg = -1;      // the register that pointed at a copy
+        int how = -1;      // 0 the actor itself, 1 a node ([[[r+8]+8]+0x1f0])
+    };
+    std::array<std::uint64_t, 2> Calls() const {
+        return {calls_[0].load(std::memory_order_relaxed), calls_[1].load(std::memory_order_relaxed)};
+    }
+    std::array<std::uint64_t, 4> ById() const {
+        return {by_id_[0].load(), by_id_[1].load(), by_id_[2].load(), by_id_[3].load()};
+    }
+    std::vector<CallerProbe> Probes() const {
+        std::lock_guard lock(probe_mutex_);
+        return probes_;
+    }
+
+private:
+    void Probe(const std::uint64_t* x, const Guest& guest) {
+        const std::uint64_t caller = main_base_ != 0 && x[30] > main_base_ ? x[30] - main_base_ : x[30];
+        int reg = -1, how = -1;
+        bool any = false;
+        for (std::size_t n = 1; n <= kMaxPlayers && !any; ++n) any = actors_[n].load(std::memory_order_relaxed) != 0;
+        if (any) {
+            for (int r = 19; r <= 28 && reg < 0; ++r) {
+                if (RemoteOf(x[r]) != 0) {
+                    reg = r, how = 0;
+                } else if (const auto a = ActorOf(x[r], guest); a != 0 && RemoteOf(a) != 0) {
+                    reg = r, how = 1;
+                }
+            }
+        }
+        std::lock_guard lock(probe_mutex_);
+        for (auto& p : probes_) {
+            if (p.caller != caller) continue;
+            ++p.asks;
+            p.x19 = x[19];
+            if (reg >= 0) ++p.copy_hits, p.reg = reg, p.how = how;
+            return;
+        }
+        if (probes_.size() < 40) probes_.push_back({caller, 1, x[19], reg >= 0 ? 1u : 0u, reg, how});
+    }
+
     bool IsStill(std::uint64_t actor) const {
         if (actor == 0) return false;
         for (const auto& a : still_) {
@@ -423,6 +555,16 @@ private:
     std::vector<Frame> local_;
     std::array<float, 4> local_sticks_{};
     std::uint64_t main_base_ = 0;
+    std::atomic<std::uint64_t> copy_asks_{0};
+    std::atomic<std::uint64_t> no_still_{0};
+    std::atomic<std::uint64_t> other_asks_{0};
+    std::atomic<std::uint64_t> last_copy_caller_{0};
+    std::atomic<std::uint64_t> still_given_{0};
+    std::atomic<std::uint64_t> not_still_{0};
+    std::array<std::atomic<std::uint64_t>, 2> calls_{};
+    std::array<std::atomic<std::uint64_t>, 4> by_id_{};
+    mutable std::mutex probe_mutex_;
+    std::vector<CallerProbe> probes_;
 };
 
 }  // namespace CoopPlayerInput

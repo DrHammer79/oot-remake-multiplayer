@@ -35,7 +35,7 @@ bool On();
 bool Allowed(std::uint8_t number);
 // The first failure of this session: every copy goes back to the plain puppet. Logged once. Any thread.
 void Fail(std::uint8_t number, const std::string& why);
-// The wraps' handler (ids 16-18). Returns 1 when the game's read must not run. Any game thread.
+// The wraps' handler (ids 16-19; 19: a copy's controller asks get the game's still one). Returns 1 when the game's read must not run. Any game thread.
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, const CoopPlayerInput::Guest& guest);
 // The session's events (network thread).
 void OnEvent(const coop::net::Event& event);
