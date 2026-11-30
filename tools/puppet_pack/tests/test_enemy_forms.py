@@ -6,7 +6,6 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -76,7 +75,7 @@ def form(members=None, player_parts=None):
 
 
 def hook_kinds():
-    """The rows of lichii/hook/coop_enemy_forms_kinds.h kKinds: (enemy, actor, {nonzero verbs}, stop verb)."""
+    """The rows of lichii/hook/coop_enemy_forms_kinds.h kKinds: (enemy, actor, {nonzero verbs})."""
     import re
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     with open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_kinds.h"), encoding="utf-8") as f:
@@ -86,7 +85,7 @@ def hook_kinds():
     for m in re.finditer(r'\{\.enemy = "(\w+)", \.actor = "(\w+)",(.*?)\}', table, re.S):
         fields = dict(re.findall(r"\.(\w+) = (-?\d+)\b(?![.f])", m.group(3)))
         verbs = {int(fields[k]) for k in ("walk", "run", "attack", "a_verb", "a_back", "r_verb") if int(fields[k])}
-        rows.append((m.group(1), m.group(2), verbs, int(fields.get("stop", 40))))
+        rows.append((m.group(1), m.group(2), verbs))
     return rows
 
 
@@ -198,26 +197,24 @@ class CheckFormTest(unittest.TestCase):
         self.assertEqual(enemy_forms.asked_verbs(m, gai, byml.loads(m[BSA]), build.ref_to_member, {"Appear": 95}),
                          {1, 40, 95, 96, 112})
 
-    def test_a_kind_whose_ai_asks_no_wait_stops_with_its_own_asked_move(self):
-        # P7: the Gerudo Thief's AI asks no Wait; its stop is Search 73, which its fight AI asks.
-        self.assertEqual(enemy_forms.stop_move("CoopForm_MiddleBoss_GerudoThief"), ("Search", 73))
-        self.assertEqual(enemy_forms.stop_move("CoopForm_Stalchild"), ("Wait", 40))
-        self.assertEqual(set(enemy_forms.STOP_MOVES) - set(enemy_forms.MOVES), set())  # only kinds
-        name = "CoopForm_P7Test"
-        cmds = ["Walk", "BasicAttack", "Search", "Wait"]
-        with mock.patch.dict(enemy_forms.MOVES, {name: (("Walk", 1), ("BasicAttack", 112))}):
-            m, gai = checked_members(commands=cmds, asks=(1, 73, 112), simple_verb="Walk")
-            with self.assertRaisesRegex(enemy_forms.FormError, "asks Wait"):
-                check(m, gai, name)  # no Wait asked, no stop of its own: left out
-            with mock.patch.dict(enemy_forms.STOP_MOVES, {name: ("Search", 73)}):
-                self.assertEqual(check(m, gai, name), 1)
-                m, gai = checked_members(commands=["Walk", "BasicAttack", "Wait"], asks=(1, 73, 112),
-                                         simple_verb="Walk")
-                with self.assertRaisesRegex(enemy_forms.FormError, "no Search command"):
-                    check(m, gai, name)
-                m, gai = checked_members(commands=cmds, asks=(1, 112), simple_verb="Walk")
-                with self.assertRaisesRegex(enemy_forms.FormError, "asks Search"):
-                    check(m, gai, name)  # the stop too must be one its own AI asks
+    def test_a_kind_whose_ai_starts_an_event_or_writes_gamedata_is_left_out(self):
+        # P7 (review-a105-6): Nabooru's Iron Knuckle and the Gerudo Thief start their fight event from the brain root
+        # (BossCommon.StartEvent.module); the Thief's InterruptDie writes its GameData (a save write). A form must not.
+        self.assertEqual(enemy_forms.FORM_REFUSED_NODES, ("StartEvent", "SetNonStructGameData", "SetGameData"))
+        for node in ("BossCommon.StartEvent.module", "OneShotSetNonStructGameDataBool"):
+            with self.subTest(node=node):
+                m, gai = checked_members()
+                m["AI/Enemy_Stalchild.brain.root.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction", node))
+                with self.assertRaisesRegex(enemy_forms.FormError, "starts an event or writes GameData"):
+                    check(m, gai)
+                # ... also in a file only AI.Global holds (a container's fight AI)
+                m, gai = checked_members(fight_in_pack=False,
+                                         fight_nodes=("ExecuteBSAInvokeActionVerbWithArgs", node))
+                with self.assertRaisesRegex(enemy_forms.FormError, FIGHT_AI):
+                    check(m, gai)
+        m, gai = checked_members()
+        self.assertEqual(enemy_forms.refused_nodes(m, gai, byml.loads(m[BSA])), [])
+        self.assertEqual(check(m, gai), 1)  # a plain query or dummy node is fine
 
     def test_only_p1s_stalchild_run_is_kept_unasked(self):
         # Row 0 stays as P1 shipped it (A #105 21:57): its Run is not asked by its AI but is kept; no other kind's.
@@ -331,13 +328,12 @@ class EnemyFormTest(unittest.TestCase):
         # The hook's rows (coop_enemy_forms_kinds.h kKinds): the same actors in the same order (row 0 the Stalchild,
         # the default), and the same verbs as the moves the pack checks (one source: each verb's command name here).
         rows = hook_kinds()
-        self.assertEqual([(e, a) for e, a, _, _ in rows], list(enemy_forms.FORMS))
+        self.assertEqual([(e, a) for e, a, _ in rows], list(enemy_forms.FORMS))
         self.assertEqual(enemy_forms.FORMS[0], ("Enemy_Stalchild", "CoopForm_Stalchild"))
-        for enemy, actor, verbs, stop in rows:
+        for enemy, actor, verbs in rows:
             with self.subTest(actor=actor):
                 self.assertEqual(actor, "CoopForm_" + enemy[len("Enemy_"):])
                 self.assertEqual(verbs, {v for _, v in enemy_forms.MOVES[actor]})
-                self.assertEqual(stop, enemy_forms.stop_move(actor)[1])  # the stick let go: the same verb
 
     def test_every_kind_is_held_in_the_fight_verb_the_pack_keeps(self):
         self.assertEqual(enemy_forms.FIGHT_BRAIN_VERB, LAND)

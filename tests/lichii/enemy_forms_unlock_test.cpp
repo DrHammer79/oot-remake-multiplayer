@@ -266,23 +266,8 @@ TEST_CASE("forms gate: P4 kinds count their own kills, their variants fold to th
     CHECK(redead->counter == "Enemy_ReDead");
 }
 
-TEST_CASE("forms gate: P7 kinds count their own kills, the other Gerudo Thieves fold to the first") {
-    for (const char* kind : {"Enemy_MiddleBoss_IronKnuckle_Nabooru", "Enemy_MiddleBoss_BigOcto",
-                             "Enemy_MiddleBoss_GerudoThief"}) {
-        CAPTURE(kind);
-        const auto c = CounterFor(kind);
-        REQUIRE(c);
-        CHECK(c->counter == kind);
-    }
-    for (const char* thief : {"Enemy_MiddleBoss_GerudoThief_02", "Enemy_MiddleBoss_GerudoThief_03",
-                              "Enemy_MiddleBoss_GerudoThief_04"}) {
-        CAPTURE(thief);
-        const auto c = CounterFor(thief);
-        REQUIRE(c);
-        CHECK(c->counter == "Enemy_MiddleBoss_GerudoThief");
-    }
-    // Nabooru's Iron Knuckle is its own kind: its kill is not the black one's.
-    const auto black = CounterFor("Enemy_IronKnuckle_Black");
-    REQUIRE(black);
-    CHECK(black->counter == "Enemy_IronKnuckle_Black");
+TEST_CASE("forms gate: P7 Big Octo counts its own kills") {
+    const auto c = CounterFor("Enemy_MiddleBoss_BigOcto");
+    REQUIRE(c);
+    CHECK(c->counter == "Enemy_MiddleBoss_BigOcto");
 }
