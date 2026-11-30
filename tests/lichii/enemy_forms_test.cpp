@@ -793,7 +793,7 @@ TEST_CASE("enemy forms kinds: adult Link may start a kind for any age, never the
 }
 
 TEST_CASE("enemy forms kinds P4: each new kind maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 10);
+    CHECK(kKinds.size() >= 10);  // (P5 adds rows after them)
     const Kind& dino = Row("CoopForm_Dinolfos");
     CHECK(dino.walk == verb::kWalk);
     CHECK(dino.run == verb::kRun);
@@ -815,7 +815,7 @@ TEST_CASE("enemy forms kinds P4: each new kind maps only moves its own AI asks (
         CHECK(k.a_verb == 0);
         CHECK(k.r_verb == 0);
     }
-    for (std::size_t i = 4; i < kKinds.size(); ++i) {
+    for (std::size_t i = 4; i < 10; ++i) {  // the P4 rows
         CAPTURE(kKinds[i].actor);
         CHECK(kKinds[i].age == Age::any);
         CHECK(kKinds[i].a_press == APress::move);
@@ -872,5 +872,63 @@ TEST_CASE("enemy forms kinds P4: Iron Knuckle: A dodge-attacks, the swing holds 
     m = d.Step(p, at, k.attack_ms);
     REQUIRE(m);
     CHECK(m->verb == 118);
+    CHECK_FALSE(d.Sunk());
+}
+
+TEST_CASE("enemy forms kinds P5: each new kind maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
+    CHECK(kKinds.size() == 15);
+    for (const char* iron : {"CoopForm_IronKnuckle_Silver", "CoopForm_IronKnuckle_White"}) {
+        CAPTURE(iron);
+        const Kind& k = Row(iron);
+        const Kind& black = Row("CoopForm_IronKnuckle_Black");
+        CHECK(k.walk == black.walk);
+        CHECK(k.run == black.run);
+        CHECK(k.attack == black.attack);
+        CHECK(k.a_verb == 118);  // DodgeAttack
+        CHECK(k.r_verb == 0);
+    }
+    const Kind& white = Row("CoopForm_Wolfos_White");
+    CHECK(white.run == verb::kRun);
+    CHECK(white.attack == verb::kBasicAttack);
+    CHECK(white.a_verb == 13);   // Jump
+    CHECK(white.r_verb == 10);   // BackFlip
+    const Kind& dodongo = Row("CoopForm_Dodongo");
+    CHECK(dodongo.walk == verb::kWalk);
+    CHECK(dodongo.run == 0);       // no Run asked
+    CHECK(dodongo.attack == verb::kBasicAttack);
+    CHECK(dodongo.a_press == APress::move);
+    CHECK(dodongo.a_verb == 117);  // SpinAttack
+    const Kind& baby = Row("CoopForm_BabyDodongo");
+    CHECK(baby.a_press == APress::hide);
+    CHECK(baby.a_verb == 93);  // Dive
+    CHECK(baby.a_back == verb::kAppear);
+    for (std::size_t i = 10; i < kKinds.size(); ++i) {
+        CAPTURE(kKinds[i].actor);
+        CHECK(kKinds[i].age == Age::any);
+        CHECK(kKinds[i].places);
+        CHECK(kKinds[i].camera_radius_m > 0);
+    }
+    for (const char* out : {"CoopForm_Stalfos_Weak", "CoopForm_Stalchild_Big", "CoopForm_Leever", "CoopForm_Leever_Big",
+                            "CoopForm_Poe", "CoopForm_Biri"}) {
+        CAPTURE(out);
+        CHECK(KindOf(out) == nullptr);
+    }
+}
+
+TEST_CASE("enemy forms kinds P5: Baby Dodongo dives on A and comes up with Appear") {
+    const Kind& k = Row("CoopForm_BabyDodongo");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.sink = true;
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == 93);
+    d.Answer(true, 0);
+    CHECK(d.Sunk());
+    m = d.Step(p, at, k.a_ms);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kAppear);
+    d.Answer(true, k.a_ms);
     CHECK_FALSE(d.Sunk());
 }
