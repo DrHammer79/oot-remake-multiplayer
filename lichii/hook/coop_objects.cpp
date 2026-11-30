@@ -1919,15 +1919,19 @@ public:
         std::vector<CoopPvpNative::CopyShield::Copy> live;
         std::vector<std::uint8_t> numbers;
         for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
-            const u64 actor = CoopPuppet::TheDirector().LivePvpActor(n);
-            u64 table = 0;
-            u64 life = 0;
-            if (actor == 0 || !guest.Read(actor + kActorComponents, &table, 8) || table == 0 ||
-                !guest.Read(table + kComponentLife, &life, 8) || life == 0) {
-                continue;
+            // rc17 (native-pvp-0130): both of the player's _Pvp bodies (the shown one and the parked twin or donor),
+            // so each stays shielded over every show/hide swap.
+            for (const u64 actor : {CoopPuppet::TheDirector().LivePvpActor(n),
+                                    CoopPuppet::TheDirector().LivePvpParkedActor(n)}) {
+                u64 table = 0;
+                u64 life = 0;
+                if (actor == 0 || !guest.Read(actor + kActorComponents, &table, 8) || table == 0 ||
+                    !guest.Read(table + kComponentLife, &life, 8) || life == 0) {
+                    continue;
+                }
+                live.emplace_back(actor, life);
+                numbers.push_back(n);
             }
-            live.emplace_back(actor, life);
-            numbers.push_back(n);
         }
         const auto next = shield_.Next(live);
         if (!next) {

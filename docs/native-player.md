@@ -81,8 +81,12 @@ player sends tens of bytes a frame, which is what 16 players need.
   items and targeting are not shown on it yet.
 - **Never the camera stick**, and the local game's menus or events do not stop it (wrap 18).
 - **Only where the real Player shows them as they are** (`Planner::NativeShows`): no character,
-  colour, tunic or look copy of their own, shown and not riding, not in PvP on real bodies, not
-  held by our Link, and not in a scene with stealth guards (the quiet copy). Everyone else: the
+  colour, tunic or look copy of their own, shown and not riding, not
+  held by our Link, and not in a scene with stealth guards (the quiet copy). In PvP on real bodies (on by default
+  since 024be2c80) the real Player is its PvP twin `CoopNative_<Age>_Pvp` (tools/puppet_pack/native_copy.py: the
+  player's Tgt sensor and contact collection, damage rates and a LockOn/AutoAim sender, like the puppet's `_Pvp`
+  copy), so it is hit, locked on to and shielded as that copy; a pack without the twins keeps a PvP player on the
+  puppet's `_Pvp` copy (`CoopPuppet::NativePvpCopies`). Everyone else: the
   usual puppet. A hold (their cutscene), our cutscene or a ride does not swap it for the usual puppet: the real
   Player is kept (`Planner::NativeKept`), parked out of sight while their donor shows it, as for an action below
   (rc4 tour: the swap deleted and made the copy again on every short event, ~20 times at the Kakariko gate). A
@@ -304,8 +308,10 @@ textures in the same handle.
 
 **Animations (native-look-0121 3/n).** The real Player is given only the move stick (above), so it shows by itself
 only what the stick makes: standing and moving. `Planner::NativeMoves` takes the sender's AS command (PLAYER_SAMPLE
-field 7): "Wait", "Walk", "Run" (the slot-0 names seen in a game, `coop/host/scene.hpp`) or none yet = the real
-Player; any other command = their puppet, which shows it as in 0.12.0 (AS command played, gear and items in hand,
+field 7): one of the Player's own stand-and-move commands (`Planner::kNativeMoveCommands`, read from the AS command
+table of romfs `AS/Player_Child.root.asb` / `Player_Adult.root.asb`: "Wait", "WaitAgainst", "WaitUnbalanced",
+"WaitUnsteady", "Move" (walk, run and dash in one blend), "Turn", "Brake", "MoveIceEd"; and the emulator-era "Walk" /
+"Run") or none yet = the real Player; any other command = their puppet, which shows it as in 0.12.0 (AS command played, gear and items in hand,
 Ocarina notes, sounds). That covers sword swings, rolls, jumps, items and the Ocarina, Z-targeting and the shield,
 the crawl when downed, emotes, idle animations (row 324), carrying and lifting, swimming, climbing; riding and PvP
 were already the puppet (`NativeShows`). A pose copied onto the real Player's own AS was not taken: the game's Player
@@ -313,8 +319,9 @@ code picks its animation every frame from its own state, so a played command wou
 (not proven either way without a game run), and a button given to it would act in the viewer's world.
 - Row 376 (owner, rc17: "when they move their animation doesn't show so it looks like they're walking really
   fast"): the Player's own AS (romfs `AS/Player_Child.root.asb`, `Player_Adult.root.asb`) has no "Walk" or "Run"
-  command; walking, running and the dash are "Move" (with MoveStart, MoveEd, Turn, Brake), so a moving player is
-  always shown by their look donor. The donor (slot number `kDonorBase` + n) takes player n's full-body pose copy
+  command; walking, running and the dash are "Move", so a moving player was always shown by their look donor (rc17
+  native-pvp-0130: "Move", "Turn", "Brake" and "MoveIceEd" are now the real Player's; MoveStart / MoveEd / MoveDash
+  are node names in the AS's string pool, not commands). The donor (slot number `kDonorBase` + n) takes player n's full-body pose copy
   while drawn (`PoseNumberOf`, `Director::PoseFrame`), as their plain puppet does: the pose tracks are kept per
   player number, and looked up by the donor's own number it found none and played the bare "Move" command, a blend
   on the Player's own speed variables that a puppet with no input leaves at 0 (it slid with no walk cycle).

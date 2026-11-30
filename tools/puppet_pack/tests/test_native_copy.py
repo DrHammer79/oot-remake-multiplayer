@@ -29,6 +29,13 @@ LIFE_P = "Life/LifeParameters/Player.game__life__LifeParameters.bgyml"
 AFF = "Component/AffiliationParam/Player.game__component__AffiliationParam.bgyml"
 EMIT = "Component/PerceptionEmitterParam/Player.game__component__PerceptionEmitterParam.bgyml"
 MODEL = "Component/ModelInfo/Player_Adult.engine__component__ModelInfo.bgyml"
+SENSOR_HIT = "Component/SensorHitParam/Player.game__component__SensorHitParam.bgyml"
+REACTION = "Component/ReactionParam/Player.game__component__ReactionParam.bgyml"
+TARGET = "Component/TargetParam/Player.game__component__TargetParam.bgyml"
+ATTACK = "GameBalance/AttackParam/Player_Sword.game__gamebalance__AttackParam.bgyml"
+# EnemyCommon's clients as build.attention_clients gives them (merged)
+CLIENTS = {"LockOn": {"ActionType": byml.UInt(1), "Distance": 20.0},
+           "AutoAim": {"ActionType": byml.UInt(2), "Distance": 30.0}}
 
 
 def work(member):
@@ -40,7 +47,10 @@ def fake_members():
         AP: {"$parent": work(BASE), "Components": {"ModelInfoRef": "?" + MODEL}},
         BASE: {"Components": {"PhysicsRef": "?" + PHYS, "LifeRef": "?" + LIFE, "PerceptionEmitterRef": "?" + EMIT,
                               "AffiliationRef": "?" + AFF, "DeathRef": "?" + DEATH,
-                              "ModelInfoRef": "?nothing", "PlayerRef": "?Component/PlayerParam/Player.bgyml"}},
+                              "ModelInfoRef": "?nothing", "PlayerRef": "?Component/PlayerParam/Player.bgyml",
+                              "SensorHitRef": "?" + SENSOR_HIT, "ReactionRef": "?" + REACTION,
+                              "TargetRef": "?" + TARGET}},
+        SENSOR_HIT: {"x": 1}, REACTION: {"x": 2}, TARGET: {"x": 3}, ATTACK: {"Power": 2},
         MODEL: {"ModelProjectName": "Player_Adult"},
         AFF: {"DefaultAffiliation": byml.UInt(145979025), "TargetAffiliations": [byml.UInt(2194130537)]},
         PHYS: {"ControllerSetPath": work(CS)},
@@ -90,9 +100,10 @@ def fake_members():
     return {k: byml.dumps(v) for k, v in docs.items()}
 
 
-def make():
+def make(pvp=False):
     m = fake_members()
-    files, doc, report = native_copy.build_native_copy(m, "Adult", build.collect_members, build.flatten_actor_param)
+    files, doc, report = native_copy.build_native_copy(m, "Adult", build.collect_members, build.flatten_actor_param,
+                                                       CLIENTS if pvp else None)
     return m, files, doc, report
 
 
@@ -284,7 +295,7 @@ class NativeCopyTest(unittest.TestCase):
                                           project="CoopLink_Adult")
         self.assertEqual(row, {"__RowId": "CoopNative_Adult", "ModelProjectName": "CoopLink_Adult"})
 
-    def _add(self, projects, game=None):
+    def _add(self, projects, game=None, pvp=False):
         # add_native_copies over a made-up romfs (one age, no compression): its pack, rows and size table.
         import tempfile
 
@@ -317,12 +328,15 @@ class NativeCopyTest(unittest.TestCase):
         table.rows.update(game or {})
         made = native_copy.add_native_copies(
             romfs, out, Dicts(), table, {"Player_Adult": {"__RowId": "Player_Adult", "ModelProjectName": "Player_Adult"}},
-            new_ai, new_gai, log=lambda *_: None, projects=projects)
-        self.assertEqual([c["actor"] for c in made], ["CoopNative_Adult"])
-        with open(os.path.join(out, "Pack", "Actor", "CoopNative_Adult.pack.zs"), "rb") as f:
+            new_ai, new_gai, log=lambda *_: None, projects=projects, pvp_clients=CLIENTS if pvp else None,
+            client_chains={build._client_src(c): [build._client_src(c), "Attention/ClientParam/Base.bgyml"]
+                           for c in CLIENTS} if pvp else None)
+        name = "CoopNative_Adult_Pvp" if pvp else "CoopNative_Adult"
+        self.assertEqual([c["actor"] for c in made], ["CoopNative_Adult", "CoopNative_Adult_Pvp"][:2 if pvp else 1])
+        with open(os.path.join(out, "Pack", "Actor", f"{name}.pack.zs"), "rb") as f:
             files = build.sarc.read(f.read())
-        doc = byml.loads(files[build.actor_param_path("CoopNative_Adult")])
-        return files, doc, new_ai[0], table
+        doc = byml.loads(files[build.actor_param_path(name)])
+        return files, doc, new_ai[-1], table
 
     def test_link_project_r1(self):
         # R1 (g4-charsel-native): the Character Select hook gives the project Player_<Age> the VIEWER's pick, so in a
@@ -346,6 +360,103 @@ class NativeCopyTest(unittest.TestCase):
         files, doc, row, _ = self._add(None)
         self.assertEqual(doc["Components"]["ModelInfoRef"], "?" + MODEL)
         self.assertEqual(row["ModelProjectName"], "Player_Adult")
+
+
+
+class NativePvpTwinTest(unittest.TestCase):
+    """rc17 (native-pvp-0130): PvP on by default made every copy the puppet's _Pvp one (Planner::NativeKept); the
+    native copy's PvP twin CoopNative_<Age>_Pvp has what the puppet's _Pvp copy has (build.add_pvp)."""
+
+    def cs(self, files, doc):
+        return load(files, load(files, doc["Components"]["PhysicsRef"])["ControllerSetPath"])
+
+    def test_name(self):
+        self.assertEqual(native_copy.native_name("Child", pvp=True), "CoopNative_Child_Pvp")
+        self.assertEqual(native_copy.PVP_SUFFIX, build.PVP_SUFFIX)
+        self.assertEqual(native_copy.native_name("Adult", True), build.pvp_name(native_copy.native_name("Adult")))
+
+    def test_plain_copy_unchanged(self):
+        _, plain, doc, _ = make()
+        self.assertNotIn("AttentionSenderRef", doc["Components"])
+        self.assertFalse(any(p.startswith(build.ATTACK_PARAM_DIR) for p in plain))
+
+    def test_keeps_the_players_tgt_only(self):
+        _, files, doc, report = make(pvp=True)
+        cs = self.cs(files, doc)
+        sensors = {e["Name"]: e["FilePath"] for e in cs["RigidBodySensorNamePathAry"]}
+        self.assertEqual(sensors["Body_Tgt"], work(TGT))  # the player's own: our sword, shots and blasts hit it
+        self.assertEqual(report["sensors"], ["ForArea", "Punch_L"])
+        for name in ("ForArea", "Punch_L"):
+            self.assertIn("CoopNative_Adult_Pvp_", sensors[name])
+            self.assertEqual(load(files, sensors[name])["LayerSensor"], "NoHit")
+        cols = {e["Name"]: e["FilePath"] for e in cs["CColSensorNamePathAry"]}
+        self.assertEqual(cols["Tgt"], work(RECEIPT))
+        self.assertEqual(load(files, cols["ForArea"])["LayerHitMask"], "NoHit")
+        ent = {e["Name"]: e["FilePath"] for e in cs["RigidBodyEntityNamePathAry"]}
+        self.assertEqual(load(files, ent["Body"])["LayerEntity"], "NoHit")  # as the plain copy
+
+    def test_damage_rates_kept_internal_zero(self):
+        _, files, doc, _ = make(pvp=True)
+        life = load(files, doc["Components"]["LifeRef"])
+        self.assertIn("CoopNative_Adult_Pvp_", life["DamageParameters"])
+        self.assertNotIn("LifeGameDataSyncParam", load(files, life["LifeParameters"]))
+        d = load(files, life["DamageParameters"])
+        ext, internal = d["ExternalDamageParameters"], d["InternalDamageParameters"]
+        self.assertEqual(set(ext["DamageRates"].values()), {1.0})
+        self.assertTrue(ext["IsForbidInstaKill"])
+        self.assertEqual(internal["FallDamageParameters"]["FallDamageMin"], 0)
+        self.assertEqual(internal["LavaDamageParameters"]["Damage"], 0)
+        death = load(files, doc["Components"]["DeathRef"])
+        self.assertEqual(build.ref_to_member(death["DeathProcedures"]), native_copy.NATIVE_DEATH_TABLE)
+
+    def test_lock_on_sender_and_attack_rows(self):
+        _, files, doc, report = make(pvp=True)
+        sender_path, clients = build.attention_paths("CoopNative_Adult_Pvp")
+        self.assertEqual(doc["Components"]["AttentionSenderRef"], "?" + sender_path)
+        sender = byml.loads(files[sender_path])
+        self.assertEqual(sender["ClientList"], [build._work_ref(clients[c]) for c in build.ATTENTION_CLIENTS])
+        for c, path in clients.items():
+            self.assertEqual(byml.loads(files[path]), CLIENTS[c])
+            self.assertEqual(report["attention"][path], build._client_src(c))
+        self.assertIn(ATTACK, files)
+        for key, ref in (("SensorHitRef", SENSOR_HIT), ("ReactionRef", REACTION), ("TargetRef", TARGET)):
+            self.assertEqual(doc["Components"][key], "?" + ref)  # the player's own (a real Player)
+
+    def test_missing_piece_fails(self):
+        for drop in ("ReactionRef", "TargetRef"):
+            m = fake_members()
+            base = byml.loads(m[BASE])
+            del base["Components"][drop]
+            m[BASE] = byml.dumps(base)
+            with self.assertRaises(native_copy.NativeCopyError):
+                native_copy.build_native_copy(m, "Adult", build.collect_members, build.flatten_actor_param, CLIENTS)
+        m = fake_members()
+        cs = byml.loads(m[CS])
+        cs["RigidBodySensorNamePathAry"] = cs["RigidBodySensorNamePathAry"][1:]  # no Body_Tgt
+        m[CS] = byml.dumps(cs)
+        with self.assertRaises(native_copy.NativeCopyError):
+            native_copy.build_native_copy(m, "Adult", build.collect_members, build.flatten_actor_param, CLIENTS)
+        with self.assertRaises(native_copy.NativeCopyError):
+            native_copy.build_native_copy(fake_members(), "Adult", build.collect_members,
+                                          build.flatten_actor_param, {"LockOn": {}})
+
+    def test_added_beside_the_plain_copy_with_room(self):
+        # B #203: its own files get the room of the game files they are cut from (chain_entry), never file + 4 KB
+        # (forms-pick-342: the game dropped every create of a copy whose params were sized so).
+        lock_on = build._client_src("LockOn")
+        game = {lock_on: 6000, "Attention/ClientParam/Base.bgyml": 3000, LIFE: 7000, DAMAGE: 9000}
+        files, doc, row, table = NativeCopyTest._add(self, None, game=game, pvp=True)
+        self.assertEqual(row["__RowId"], "CoopNative_Adult_Pvp")
+        _, clients = build.attention_paths("CoopNative_Adult_Pvp")
+        self.assertGreaterEqual(table.get(clients["LockOn"]), 9000)
+        life_own = build.ref_to_member(doc["Components"]["LifeRef"])
+        self.assertGreaterEqual(table.get(life_own), 7000)
+        dmg_own = build.ref_to_member(load(files, doc["Components"]["LifeRef"])["DamageParameters"])
+        self.assertGreaterEqual(table.get(dmg_own), 9000)
+        self.assertIsNotNone(table.get(build.actor_param_path("CoopNative_Adult_Pvp")))
+
+    def test_no_clients_no_twin(self):
+        _, _, _, _ = NativeCopyTest._add(self, None)  # (asserts only CoopNative_Adult is made)
 
 
 if __name__ == "__main__":
