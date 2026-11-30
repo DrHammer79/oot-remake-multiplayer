@@ -3157,8 +3157,12 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 pvp_files[path] = size
             prompt = (lift_file or {}).get("prompt")
             if prompt and prompt["sender"] in pvp_files:
-                # Row 312: the one sender holds the PvP clients and the Lift client: the larger of the two sizes.
-                size = max(pvp_files[prompt["sender"]], prompt["sizes"][0])
+                # Row 312: the one sender holds the PvP clients and the Lift client: sized from its bytes as packed
+                # (puppet_pvp's data has no Lift ref), and never under the PvP or the lift size.
+                packed = sarc.read(pack)[prompt["sender"]]
+                src = f"{ATTENTION_SENDER_DIR}EnemyCommon{ATTENTION_SENDER_SUFFIX}"
+                size = max(chain_entry(table, client_chains.get(src) or chain_paths(members, src), packed, members),
+                           pvp_files[prompt["sender"]], prompt["sizes"][0])
                 table.add_new(prompt["sender"], size)
                 pvp_files[prompt["sender"]] = prompt["sizes"][0] = size
             made[-1]["pvp"] = pvp_files  # (off: the manifest as before)
