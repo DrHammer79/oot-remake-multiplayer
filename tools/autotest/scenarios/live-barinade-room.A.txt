@@ -14,6 +14,7 @@ wait 180
 press A
 wait 300
 press A
+loadsave 5400   # smoke-b-in-load: the save load checked (A every 2 s until this game's own load line, else SETUP-FAIL)
 wait 2400
 mark a-in
 event DreamBossStage_Rematch_Barinade_Start   # hs-barinade-native.A.txt: a warp has none and Barinade appears only through it (docs/boss-multiplayer.md "Boss rush stages reached by a warp")

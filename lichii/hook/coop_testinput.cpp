@@ -742,6 +742,13 @@ std::optional<Script> Parse(std::string_view text, std::string& error) {
                 return fail("want: await TICKS REGEX (the runner's own step)");
             }
             continue;
+        } else if (cmd == "LOADSAVE") {
+            // tools/autotest/hookshot.py's own step too (smoke-b-in-load): "loadsave TICKS", A until this game's log
+            // says its save load, else the runner's SETUP-FAIL. Its shape only: it makes no module step.
+            if (w.size() != 2 || !RunnerTicks(w[1])) {
+                return fail("want: loadsave TICKS (the runner's own step)");
+            }
+            continue;
         } else if (cmd == "SKIPTO") {
             // tools/autotest/hookshot.py's own step too (epona-seen): "skipto MARK REGEX", the script goes on at the
             // later mark once the game's log has a matching line. Its shape only: a script played here never skips.

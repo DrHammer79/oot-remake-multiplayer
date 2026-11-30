@@ -49,6 +49,14 @@ import ocarina_notes  # noqa: E402  (the Ocarina's keys and songs, the ONE table
 WINDOWS = os.name == "nt"
 TICKS = 60.0              # script ticks a second
 PRESS_TICKS = 6           # press KEYS: held this long, then let go as long
+# `loadsave TICKS` (smoke-b-in-load): this game's own save load, as the module says it from the game's own load nodes
+# (patch 0024; lichii/hook/coop_hook.cpp, after CoopSave::TakeGameSaveLoads: 'coop: save: the game starts loading a
+# save (its own load node)', then 'coop: save: the game loaded a save (its own load nodes)'; seen in
+# rc0121-01f02fcc0-smoke game-out-B.txt:2785/2788). Pressing stops at the first: an A in the load or in play is not the
+# title's.
+SAVE_LOAD_LINE = re.compile(r"coop: save: the game (starts loading a save|loaded a save)")
+LOADSAVE_PRESS_S = 2.0    # loadsave: one A every 2 s (as to_play)
+LOADSAVE_PRESS_TICKS = 8  # loadsave: each A held this long
 GOTO_TICKS = 600          # goto gives up after 10 s
 MAX_STEP_TICKS = 60 * 60 * 10  # a played step's TICKS: 1 up to this (coop_testinput.cpp kMaxStepTicks, 10 min)
 MAX_NUMBER = 1e6          # a coordinate, radius or stick value: at most this far from 0 (coop_testinput.cpp Number)
@@ -510,6 +518,14 @@ def parse(text):
             except re.error as e:
                 fail("await: bad REGEX: %s" % e)
             s.kind, s.ticks, s.name = "await", _await_ticks(w[1]), pattern
+        elif cmd == "LOADSAVE":
+            # smoke-b-in-load (rc17e/rc17f smokes: B's fixed 4 title presses lost one and left B on the Load confirm,
+            # 'mark b-in' said in, and B loaded only later in the tests): A every LOADSAVE_PRESS_S until this game's
+            # own log has a save load (SAVE_LOAD_LINE, any since the game started), at most TICKS; else the script
+            # stops with 'SETUP-FAIL <game> save not loaded' (the run fails: nothing after it is marked).
+            if len(w) != 2 or _ticks(w[1]) is None:
+                fail("want: loadsave TICKS")
+            s.kind, s.ticks = "loadsave", _ticks(w[1])
         elif cmd == "SKIPTO":
             # epona-seen: "skipto MARK REGEX": when this game's own log has a line matching REGEX (the rest of the
             # line) written since the last mark played (the try's start), the script goes on at the later
@@ -723,8 +739,9 @@ class Player:
 
     def __init__(self, bridge, log, shot=None, connect=None, clock=time.monotonic, sleep=time.sleep,
                  main_base=MAIN_BASE, steer_every=0.1, warp_for=90.0, commands=None, take_for=5.0, read_log=None,
-                 await_every=0.25, burst_path=None, late_for=60.0):
+                 await_every=0.25, burst_path=None, late_for=60.0, name=""):
         self.b = bridge
+        self.name = name              # the game's tag (A, B): said in a loadsave's SETUP-FAIL
         self.burst_path = burst_path  # burst_path(name) -> a PNG path for one of this game's burst shots, or None
         self.read_log = read_log      # () -> this game's log text so far ('' if none yet), or None: await skipped
         self.await_every = await_every
@@ -1112,6 +1129,36 @@ class Player:
                 return now
             self._until(min(end, now + self.await_every))
 
+    def load_save(self, s, t0):
+        """loadsave TICKS (smoke-b-in-load): from t0, A pressed every LOADSAVE_PRESS_S until this game's log has a
+        SAVE_LOAD_LINE, at most s.ticks; then no more presses. RuntimeError('SETUP-FAIL <game> save not loaded ...')
+        when none comes, or when this run reads no game log (the load cannot be told)."""
+        who = self.name or "game"
+        if self.read_log is None:
+            raise RuntimeError("SETUP-FAIL %s save not loaded: this run reads no game log (line %d: loadsave)"
+                               % (who, s.line))
+        self._until(t0)
+        end = t0 + s.ticks / TICKS
+        presses = 0
+        next_press = t0 + LOADSAVE_PRESS_S   # (the script's last A may have started the load: its line comes first)
+        while True:
+            n, last = self._log_matches(SAVE_LOAD_LINE)
+            now = self.clock()
+            if n:
+                self.log("coop: test save load seen after %.1f s (%d A pressed): %s" % (now - t0, presses, last.strip()))
+                return now
+            if now >= end:
+                self.log("coop: test save not loaded in %.1f s (%d A pressed, line %d)" % (now - t0, presses, s.line))
+                raise RuntimeError("SETUP-FAIL %s save not loaded: no '%s' line in %.0f s (%d A pressed; line %d: "
+                                   "loadsave)" % (who, SAVE_LOAD_LINE.pattern, now - t0, presses, s.line))
+            if now >= next_press:
+                next_press = now + LOADSAVE_PRESS_S
+                if self._hold(["A"], None, None, LOADSAVE_PRESS_TICKS):
+                    presses += 1
+                    self._until(min(end, now + LOADSAVE_PRESS_TICKS / TICKS))
+                    self._release()
+            self._until(min(end, next_press, self.clock() + self.await_every))
+
     def burst(self, s, t0):
         """burst NAME FRAMES [TICKS REGEX] (issue 166): this game held, then one frame run and one shot at a time.
         No REGEX: FRAMES shots. REGEX: shots from t0 on, the last BURST_BEFORE kept (older ones deleted), until a new
@@ -1218,6 +1265,8 @@ class Player:
                 t = max(t, self.steer(s, max(t, self.clock())))
             elif s.kind == "await":
                 t = max(t, self.await_line(s, max(t, self.clock())))
+            elif s.kind == "loadsave":
+                t = max(t, self.load_save(s, max(t, self.clock())))
             elif s.kind == "skipto":
                 self._until(t)
                 to = self.skip_to(s, steps, i, since)
@@ -1969,7 +2018,7 @@ def run(a):
                     p = Player(pb, Log(os.path.join(out, "player-%s.txt" % x)), shot=shooter(x, a.name),
                                connect=lambda: Bridge.connect(bridges[x][0]), commands=commands[x],
                                read_log=game_log(x),
-                               late_for=a.mark_late,
+                               late_for=a.mark_late, name=x,
                                burst_path=lambda m, x=x: os.path.join(out, "%s-%s-%s-%s.png" % (a.name, x, m, x)))
                     players[x] = p
                     p.play(parsed[x])
