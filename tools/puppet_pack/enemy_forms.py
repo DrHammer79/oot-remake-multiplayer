@@ -44,6 +44,19 @@ KINDS = (
      (("Run", 4), ("BasicAttack", 112), ("Jump", 13), ("BackStep", 9))),
     ("Enemy_Wolfos", "CoopForm_Wolfos",
      (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("Jump", 13), ("BackFlip", 10))),
+    # P4 (forms-kinds-p4): ground movers whose own AI asks a walk and an attack (reports/forms-kinds-342-p4-tools scan).
+    ("Enemy_Dinolfos", "CoopForm_Dinolfos",
+     (("Walk", 1), ("Run", 4), ("RushAttack", 116), ("Jump", 13), ("BackStep", 9))),
+    ("Enemy_IronKnuckle_Black", "CoopForm_IronKnuckle_Black",
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("DodgeAttack", 118))),
+    ("Enemy_LikeLike", "CoopForm_LikeLike",
+     (("Walk", 1), ("BasicAttack", 112))),
+    ("Enemy_TorchSlug", "CoopForm_TorchSlug",
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112))),
+    ("Enemy_ReDead", "CoopForm_ReDead",
+     (("Walk", 1), ("BasicAttack", 112))),
+    ("Enemy_Gibdo", "CoopForm_Gibdo",
+     (("Walk", 1), ("BasicAttack", 112))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)

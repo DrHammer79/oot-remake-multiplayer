@@ -222,3 +222,16 @@ TEST_CASE("forms gate: Frame reads every kReadMs, nothing with forms off or no s
     CHECK_FALSE(Unlocked("Enemy_Stalchild"));
     CHECK(UnlockedKinds().empty());
 }
+
+TEST_CASE("forms gate: P4 kinds count their own kills, their variants fold to them") {
+    for (const char* kind : {"Enemy_Dinolfos", "Enemy_IronKnuckle_Black", "Enemy_LikeLike", "Enemy_TorchSlug",
+                             "Enemy_ReDead", "Enemy_Gibdo"}) {
+        CAPTURE(kind);
+        const auto c = CounterFor(kind);
+        REQUIRE(c);
+        CHECK(c->counter == kind);
+    }
+    const auto redead = CounterFor("Enemy_ReDead_AlwaysRespawn");
+    REQUIRE(redead);
+    CHECK(redead->counter == "Enemy_ReDead");
+}

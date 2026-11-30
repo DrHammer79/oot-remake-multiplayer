@@ -791,3 +791,86 @@ TEST_CASE("enemy forms kinds: adult Link may start a kind for any age, never the
     a.adult_ok = false;
     CHECK_FALSE(DownArmed(a));
 }
+
+TEST_CASE("enemy forms kinds P4: each new kind maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
+    CHECK(kKinds.size() == 10);
+    const Kind& dino = Row("CoopForm_Dinolfos");
+    CHECK(dino.walk == verb::kWalk);
+    CHECK(dino.run == verb::kRun);
+    CHECK(dino.attack == 116);  // RushAttack (no BasicAttack asked)
+    CHECK(dino.a_verb == 13);   // Jump
+    CHECK(dino.r_verb == 9);    // BackStep
+    const Kind& iron = Row("CoopForm_IronKnuckle_Black");
+    CHECK(iron.run == verb::kRun);
+    CHECK(iron.attack == verb::kBasicAttack);
+    CHECK(iron.a_verb == 118);  // DodgeAttack
+    CHECK(iron.r_verb == 0);
+    CHECK(Row("CoopForm_TorchSlug").run == verb::kRun);
+    for (const char* walker : {"CoopForm_LikeLike", "CoopForm_ReDead", "CoopForm_Gibdo"}) {
+        CAPTURE(walker);
+        const Kind& k = Row(walker);
+        CHECK(k.walk == verb::kWalk);
+        CHECK(k.run == 0);  // no Run asked: the stick walks at every length
+        CHECK(k.attack == verb::kBasicAttack);
+        CHECK(k.a_verb == 0);
+        CHECK(k.r_verb == 0);
+    }
+    for (std::size_t i = 4; i < kKinds.size(); ++i) {
+        CAPTURE(kKinds[i].actor);
+        CHECK(kKinds[i].age == Age::any);
+        CHECK(kKinds[i].a_press == APress::move);
+        CHECK(kKinds[i].places);
+        CHECK(kKinds[i].camera_radius_m > 0);
+    }
+    CHECK(KindOf("CoopForm_Lizalfos") == nullptr);  // no game name label for the strip
+}
+
+TEST_CASE("enemy forms kinds P4: a walker with only B (ReDead) walks at a full push, ignores A and R") {
+    const Kind& k = Row("CoopForm_ReDead");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.stick_y = 1;  // full push: still Walk (no Run)
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWalk);
+    d.Answer(true, 0);
+    p = Pad{};
+    p.sink = true;
+    p.second = true;  // A and R: nothing; the stick let go: Wait
+    m = d.Step(p, at, 16);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWait);
+    d.Answer(true, 16);
+    p = Pad{};
+    p.attack = true;
+    m = d.Step(p, at, 32);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kBasicAttack);
+    REQUIRE(m->place);
+    CHECK((*m->place)[2] == doctest::Approx(k.reach_m));  // along the last walk (+Z)
+    d.Answer(true, 32);
+    CHECK_FALSE(d.Sunk());
+}
+
+TEST_CASE("enemy forms kinds P4: Iron Knuckle: A dodge-attacks, the swing holds the stick for its busy time") {
+    const Kind& k = Row("CoopForm_IronKnuckle_Black");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.face_yaw = 0.0f;
+    p.attack = true;
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kBasicAttack);
+    d.Answer(true, 0);
+    p = Pad{};
+    p.stick_x = 1;
+    CHECK_FALSE(d.Step(p, at, k.attack_ms - 1));
+    p = Pad{};
+    p.sink = true;
+    m = d.Step(p, at, k.attack_ms);
+    REQUIRE(m);
+    CHECK(m->verb == 118);
+    CHECK_FALSE(d.Sunk());
+}
