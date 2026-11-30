@@ -28,10 +28,10 @@ import test_enemies as en      # noqa: E402  (MARKET, MARKET_ENTRANCE: a cited w
 
 ENV = "LICHII_COOP_DEBUG_CLOTH=1"   # coop_puppet.cpp Director::ClothProbe's switch
 # coop_puppet.cpp Director::ClothProbe: "cloth: <who> physics <p> set <s> holder <C> n <n> list <O> entries <m>"
-# [+ " e0 flags <16 hex>:" + 30 floats]; <who> is "P<n>" (a copy) or "P<n> our own Link's"; Hex() prints 0 as "0".
+# [+ " e0 flags <16 hex>:" + 30 floats] + " | gates ..." (row 375: the cloth update's gate words); <who> is "P<n>" (a copy) or "P<n> our own Link's"; Hex() prints 0 as "0".
 # Every Say line is "coop: puppet: " + text (Director::Say).
 CLOTH = re.compile(r"coop: puppet: cloth: (P\d+)( our own Link's)? physics (\S+) set (\S+) holder (\S+) n (-?\d+) "
-                   r"list (\S+) entries (-?\d+)(?: e0 flags ([0-9a-f]{16}):(.*))?$")
+                   r"list (\S+) entries (-?\d+)(?: e0 flags ([0-9a-f]{16}):(.*?))?(?: \| gates (.*))?$")
 ANY_COPY = r"coop: puppet: cloth: P\d+ physics "          # a copy's line (not "our own Link's")
 PROBE_FRAMES = 60          # coop_puppet.h kClothProbeFrames: one line a second per copy
 STILL_FRAMES = 240         # 4 probe lines standing (the first after the move is left out: the cloth still settles)
@@ -56,7 +56,7 @@ def parse(line):
     words = [word(w) for w in m.group(10).split()] if m.group(10) else []
     return {"who": m.group(1), "own": bool(m.group(2)), "physics": m.group(3), "set": m.group(4),
             "holder": m.group(5), "n": int(m.group(6)), "list": m.group(7), "entries": int(m.group(8)),
-            "flags": m.group(9), "words": words}
+            "flags": m.group(9), "words": words, "gates": m.group(11)}
 
 
 def lines(pair, x, pos, own=False):

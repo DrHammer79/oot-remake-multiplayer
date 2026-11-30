@@ -151,6 +151,19 @@ class PuppetCloth(unittest.TestCase):
         self.assertNotEqual(c["words"][1], c["words"][1])    # NaN
         self.assertEqual(tc.change([c, dict(c, words=[1.5, float("nan"), float("inf"), 2.0])]), 0.5)
 
+    def test_parse_keeps_gates_apart(self):
+        """Row 375: the ' | gates ...' tail is not read as entry words."""
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ingame"))
+        import test_puppet_cloth as tc
+        c = tc.parse("[hos x] coop: puppet: cloth: P2 physics 0x1 set 0x2 holder 0x3 n 1 list 0x4 entries 2 e0 flags "
+                     "0000000000000047: 1 0 | gates a464 0000 a6a4 00000000 h1d0 00 h1f0 0000 h1f2 0000 h1f4 0000 "
+                     "h1f6 0000 o48 0000000000000000 v 0 0 0")
+        self.assertEqual(c["words"], [1.0, 0.0])
+        self.assertTrue(c["gates"].startswith("a464 0000"))
+        old = tc.parse("[hos x] coop: puppet: cloth: P2 physics 0x1 set 0x2 holder 0x3 n 1 list 0x4 entries 2 e0 flags "
+                       "0000000000000047: 1 0")
+        self.assertEqual((old["words"], old["gates"]), ([1.0, 0.0], None))
+
 
 if __name__ == "__main__":
     unittest.main()

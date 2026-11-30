@@ -737,6 +737,10 @@ public:
     // never clears must not stop the copy's moves for good).
     static constexpr std::uint32_t kQueueWaitFrames = 30;
     static constexpr std::uint32_t kClothProbeFrames = 60;  // LICHII_COOP_DEBUG_CLOTH: one cloth line a second per copy
+    // Row 375: a copy's cloth is checked every frame until 3 checks in a row found it running (the game's update
+    // writes the same word from its own thread, so one write may be lost), then once a second.
+    static constexpr std::uint8_t kClothSure = 3;
+    static constexpr std::uint32_t kClothCheckFrames = 60;
     // A worn piece this far from its shown puppet was left behind (made while
     // the puppet was parked under the floor, seen 2026-11-09): worn again.
     static constexpr float kGearFar = 5.0f;
@@ -875,6 +879,11 @@ private:
         bool body_said = false;             // the copy's first 'body:' line (its class) was written
         std::optional<Mat3> body_rotation;  // the rotation last handed to the physics
         std::uint32_t cloth_frames = 0;     // frames since the last 'cloth:' line (LICHII_COOP_DEBUG_CLOTH)
+        // Row 375 (coop_cloth.h): the game's paused cloth of this slot's actor is let run.
+        std::uint64_t cloth_actor = 0;      // the actor the counts below are for (a new actor starts them again)
+        std::uint8_t cloth_runs = 0;        // checks in a row that found it running (kClothSure: then once a second)
+        std::uint32_t cloth_tick = 0;       // frames since the last check once it is sure
+        bool cloth_said = false;            // 'Pn cloth runs' written for this actor
         std::uint32_t body_rest = 0;        // frames of each kind since the last 'body:' line
         std::uint32_t body_warp = 0;        // frames a place was written and the setter owed
         std::uint32_t body_set = 0;         // setter calls really made
@@ -1021,6 +1030,7 @@ private:
     void BodyProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
     static bool ClothProbeOn();  // LICHII_COOP_DEBUG_CLOTH=1, read once
     void ClothProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
+    void ClothRun(Slot& slot, Guest& guest);  // row 375: let the copy's paused cloth run (coop_cloth.h)
     void Poll(Slot& slot, Guest& guest, std::uint64_t now_ms);
     const Target* Wanted(std::uint8_t number) const;
     bool Drawn(const Slot& slot, std::uint64_t now_ms) const;
