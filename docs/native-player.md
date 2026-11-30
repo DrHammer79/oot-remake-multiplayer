@@ -81,8 +81,12 @@ player sends tens of bytes a frame, which is what 16 players need.
   items and targeting are not shown on it yet.
 - **Never the camera stick**, and the local game's menus or events do not stop it (wrap 18).
 - **Only where the real Player shows them as they are** (`Planner::NativeShows`): no character,
-  colour, tunic or look copy of their own, shown and not riding, not in PvP on real bodies, not
-  held by our Link, and not in a scene with stealth guards (the quiet copy). Everyone else: the
+  colour, tunic or look copy of their own, shown and not riding, not
+  held by our Link, and not in a scene with stealth guards (the quiet copy). In PvP on real bodies (on by default
+  since 024be2c80) the real Player is its PvP twin `CoopNative_<Age>_Pvp` (tools/puppet_pack/native_copy.py: the
+  player's Tgt sensor and contact collection, damage rates and a LockOn/AutoAim sender, like the puppet's `_Pvp`
+  copy), so it is hit, locked on to and shielded as that copy; a pack without the twins keeps a PvP player on the
+  puppet's `_Pvp` copy (`CoopPuppet::NativePvpCopies`). Everyone else: the
   usual puppet. A hold (their cutscene), our cutscene or a ride does not swap it for the usual puppet: the real
   Player is kept (`Planner::NativeKept`), parked out of sight while their donor shows it, as for an action below
   (rc4 tour: the swap deleted and made the copy again on every short event, ~20 times at the Kakariko gate). A

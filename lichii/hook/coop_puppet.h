@@ -1441,6 +1441,11 @@ std::uint32_t PvpCopies();
 // SetNativeFail: told the first time a real Player fails here (the Director's checks). Any thread.
 void SetNativeAllowed(std::uint32_t mask);
 std::uint32_t NativeAllowed();
+// rc17 (native-pvp-0130): the pack has CoopNative_<Age>_Pvp (CoopNativePlayer::PackNativePvpCopies), so a player
+// whose copy is a _Pvp one keeps the real Player (its _Pvp twin). False (the default, an older pack): such a player is
+// the puppet's _Pvp copy. Set once by CoopPuppetConfig::Configure. Any thread.
+void SetNativePvpCopies(bool on);
+bool NativePvpCopies();
 void SetNativeFail(void (*fail)(std::uint8_t number, const std::string& why));
 void NativeFailed(std::uint8_t number, const std::string& why);
 // Row 11 looks: player `number`'s real Player cannot wear their look (CoopNativeLook::Result::why: another body
