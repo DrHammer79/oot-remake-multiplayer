@@ -47,7 +47,9 @@ void Table::Note(std::string text) {
 std::vector<Shot> Table::Restart(Entry& e, Role next) {
     // The owner's shots not made yet are of the old count: dropped. What we prepared for it and never shot is put
     // back by the game's own sleep (a shot bullet ends in its own game), except a record our own AI's Prepare node
-    // holds when the part is ours from now on: that node waits for it and goes on to shoot it (header).
+    // holds: that node waits for it and goes on to shoot it (header). Ours from now on: kept for it. Still or now a
+    // copy (another owner, a gap, ours handed on): kept awake as an orphan for the owner's next prepare of that key
+    // (boss-3p G3: slept, the node waited for good and a later made-ours resume went on with it stuck).
     std::erase_if(e.queue, [](const Todo& t) { return !t.put_back; });
     const auto put_back = [&e](std::uint32_t key, std::int32_t local) {
         Todo t;
@@ -59,26 +61,58 @@ std::vector<Shot> Table::Restart(Entry& e, Role next) {
     };
     std::set<RecordKey> kept;
     std::vector<Shot> resend;
-    for (const auto& [record, h] : e.held) {
-        if (next == Role::owner && e.given.contains(h.local)) {
-            kept.insert({record.first, h.local});
+    std::vector<Orphan> orphans = std::move(e.orphans);
+    e.orphans.clear();
+    const auto hold = [&](std::uint32_t key, std::int32_t local, const std::optional<Shot>& prepare, bool own) {
+        if (next == Role::owner) {
+            kept.insert({key, local});
             ++counts_.kept_given;
-            // Our first list holds its prepare (our record now, the old owner's place): the copies make it, then
-            // our own AI's shoot of it (twinrova-286).
-            Shot p = h.prepare;
-            p.index = h.local;
-            p.asked = p.asked < 0 ? -1 : h.local;
-            resend.push_back(p);
+            if (prepare) {
+                // Our first list holds its prepare (our record now, the old owner's place): the copies make it,
+                // then our own AI's shoot of it (twinrova-286).
+                Shot p = *prepare;
+                p.index = local;
+                p.asked = p.asked < 0 ? -1 : local;
+                resend.push_back(p);
+            }
+            return;
+        }
+        Orphan o;
+        o.key = key;
+        o.local = local;
+        o.prepare = prepare;
+        o.own = own;
+        e.orphans.push_back(o);
+        ++counts_.orphan_kept;
+    };
+    for (const auto& [record, h] : e.held) {
+        if (e.given.contains(h.local)) {
+            hold(record.first, h.local, h.prepare, false);
             continue;
         }
         put_back(record.first, h.local);
     }
-    if (next == Role::copy) {
-        // Ours until now: our own AI's open records go back (the new owner's shots are made in their place).
-        for (const auto& [key, local] : e.own_open) {
-            put_back(key, local);
-            ++counts_.own_put_back;
+    for (const Orphan& o : orphans) {
+        if (next == Role::owner) {
+            hold(o.key, o.local, o.prepare, o.own);
+        } else {
+            e.orphans.push_back(o);  // (its wait goes on)
         }
+    }
+    if (next == Role::copy) {
+        // Ours until now: our own AI's open records (its node may hold one) wait as orphans for the new owner's
+        // prepare of that key; one left unclaimed is put back (TakeOrphans).
+        for (const auto& [key, local] : e.own_open) {
+            std::optional<Shot> prepare;
+            for (auto r = e.mine.recent.rbegin(); r != e.mine.recent.rend(); ++r) {
+                if (r->kind == Kind::prepare && r->key == key && r->index == local) {
+                    prepare = *r;
+                    break;
+                }
+            }
+            hold(key, local, prepare, true);
+        }
+        kept.clear();
     }
     e.own_open = std::move(kept);
     e.held.clear();
@@ -89,6 +123,59 @@ std::vector<Shot> Table::Restart(Entry& e, Role next) {
     e.started = false;
     e.planned = 0;
     return resend;
+}
+
+void Table::PutBackOrphan(Entry& e, const Orphan& o) {
+    Todo t;
+    t.shot.kind = Kind::sleep;
+    t.shot.key = o.key;
+    t.put_back = true;
+    t.local = o.local;
+    e.queue.push_back(t);
+    counts_.own_put_back += o.own ? 1 : 0;
+    if (++counts_.orphan_put_back <= 8) {
+        Note(e.member.name + ": shots: record " + std::to_string(o.local) + " of key " + Hex(o.key) +
+             " our own AI held is put back (its node asked again, or the owner's prepare did not take it in time)");
+    }
+}
+
+void Table::TakeOrphans(Entry& e, std::uint64_t now_ms) {
+    // Unclaimed for kOrphanMs: put back (the owner's AI went on without a prepare of that key).
+    for (auto o = e.orphans.begin(); o != e.orphans.end();) {
+        if (o->since_ms == 0) {
+            o->since_ms = now_ms;
+        }
+        if (now_ms - o->since_ms < kOrphanMs) {
+            ++o;
+            continue;
+        }
+        PutBackOrphan(e, *o);
+        o = e.orphans.erase(o);
+    }
+    // The owner's next prepare of an orphan's key takes it: no prepare is made, our node goes on with the record it
+    // holds, and the owner's shoot of that record is carried by our node's own shoot (as a given record).
+    while (!e.queue.empty() && !e.orphans.empty()) {
+        const Todo f = e.queue.front();
+        if (f.put_back || f.shot.kind != Kind::prepare || f.shot.index < 0) {
+            break;
+        }
+        const auto o = std::find_if(e.orphans.begin(), e.orphans.end(),
+                                    [&f](const Orphan& x) { return x.key == f.shot.key; });
+        if (o == e.orphans.end()) {
+            break;
+        }
+        const RecordKey record{f.shot.key, f.shot.index};
+        e.records.Took(record.first, record.second, o->local);
+        e.held[record] = Held{o->local, f.shot};
+        e.given.insert(o->local);
+        if (++counts_.orphan_taken == 1) {
+            Note(e.member.name + ": shots: the owner's prepare of key " + Hex(f.shot.key) + " (owner seq " +
+                 std::to_string(f.shot.seq) + ") takes record " + std::to_string(o->local) +
+                 " our own AI still holds (boss-3p G3)");
+        }
+        e.orphans.erase(o);
+        e.queue.pop_front();
+    }
 }
 
 void Table::EraseHeld(Entry& e, RecordKey record) {
@@ -116,12 +203,13 @@ void Table::Publish(std::span<const Member> members, std::uint64_t now_ms) {
                  (m.role == Role::owner ? std::string("ours now: our own AI's shots run and are sent")
                                         : "player " + std::to_string(m.owner) + "'s now: its shots come"));
             const std::uint64_t kept_before = counts_.kept_given;
-            const std::uint64_t own_before = counts_.own_put_back;
+            const std::uint64_t orphan_before = counts_.orphan_kept;
             const std::vector<Shot> resend = Restart(e, m.role);
-            if (counts_.kept_given != kept_before || counts_.own_put_back != own_before) {
+            if (counts_.kept_given != kept_before || counts_.orphan_kept != orphan_before) {
                 Note(m.name + ": shots: " + std::to_string(counts_.kept_given - kept_before) +
-                     " record(s) our own AI holds kept for it, " + std::to_string(counts_.own_put_back - own_before) +
-                     " of our own AI's open records put back");
+                     " record(s) our own AI holds kept for it, " +
+                     std::to_string(counts_.orphan_kept - orphan_before) +
+                     " kept awake for the new owner's prepare of that key (boss-3p G3)");
             }
             e.mine = {};
             e.mine_at.clear();
@@ -221,6 +309,32 @@ Answer Table::OnCall(const Reader& read, Kind kind, std::uint64_t x0, std::uint6
         s.valid = true;
         *seen = s;
         return {};
+    }
+    // boss-3p G3: a record our node holds as an orphan. Our own AI asks prepare of its key: its node holds no record
+    // of that key any more, so it goes back. Its sleep by our own AI: the node let it go (the game's own sleep runs).
+    // Its shoot before the owner's list came: not run (its bullet is the owner's to decide; our node waits at its
+    // Shoot node and carries the owner's shoot of it once taken).
+    if (kind == Kind::prepare) {
+        for (auto o = e.orphans.begin(); o != e.orphans.end();) {
+            if (o->key != s.key) {
+                ++o;
+                continue;
+            }
+            PutBackOrphan(e, *o);
+            o = e.orphans.erase(o);
+        }
+    } else if (!e.orphans.empty()) {
+        const auto o = std::find_if(e.orphans.begin(), e.orphans.end(), [&s](const Orphan& x) {
+            return x.key == s.key && (s.asked < 0 || x.local == s.asked);
+        });
+        if (o != e.orphans.end() && kind == Kind::sleep) {
+            e.orphans.erase(o);
+            return {};
+        }
+        if (o != e.orphans.end() && !e.started) {
+            ++counts_.copy_skipped;
+            return OwnCall(Role::copy, kind, false);
+        }
     }
     if (!e.started) {
         ++counts_.copy_own_ran;
@@ -531,6 +645,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 Note(e.member.name + ": shots: a parked shoot was not carried by our own AI in time: not made");
             }
         }
+        if (e.member.role == Role::copy && !e.leftover) {
+            TakeOrphans(e, now_ms);
+        }
         if (e.queue.empty()) {
             continue;
         }
@@ -545,6 +662,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
             e.queue.clear();
             e.parked.clear();
             e.held.clear();
+            e.orphans.clear();
             e.records.Clear();
             continue;
         }
