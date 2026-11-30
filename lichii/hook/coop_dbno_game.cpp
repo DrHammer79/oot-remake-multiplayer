@@ -442,6 +442,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     Body::Crawl::Wanted body;
     // Lying while downed and while spectating (down-spectate): the body stays down until the respawn.
     body.lying = out.state == State::downed || out.state == State::spectating;
+    body.spectating = out.state == State::spectating;  // crawl-cam-child: no low Crawl view then (it watches another)
     body.event = reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
                                                            reading->event_whose);
     // Row 317: carried by another player, the carry drives our Link as an event does: no crawl, no CrawlAnchor, no

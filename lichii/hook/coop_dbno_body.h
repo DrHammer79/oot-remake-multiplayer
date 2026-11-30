@@ -131,14 +131,33 @@ inline constexpr std::uint64_t kActorComponents = 0x270;
 inline constexpr std::uint64_t kComponentWork = 0x358;    // [actor+0x270]+0x358, the player's work object
 inline constexpr std::uint64_t kWorkDoAction = 0x1850;    // u32
 inline constexpr std::uint32_t kDoActionCrawl = 14;       // (= the attention ActionType Crawl)
-// downed-fp-adult: the game's own 'Crawl' camera. The camera AI's ExecutePlayerCameraSwitcher (update main+0x27bf960)
-// reads the followed actor's state flags, [[actor+0x270]+0x360]+0x7d0 (u64), and at main+0x27bfba8 picks its camera
-// type 4 = its 'Crawl' output (the child's low crawl view; one GameParameter preset for both ages) while bit 20 is
-// set (after bits 12, 29 and 19, which win). The lift has no other reader of that bit. A downed adult runs no crawl,
-// so the game never sets it for him: StepPose sets it while he is held lying and clears it again when he is not.
-inline constexpr std::uint64_t kComponentState = 0x360;   // [actor+0x270]+0x360, the player's state component
+// downed-fp-adult: the game's own 'Crawl' camera. ExecutePlayerCameraSwitcher (update main+0x27bf960, slot 30 of its
+// vtable; name getter main+0x27c0900) reads its AI owner's camera state, [[owner+0x270]+0x360]+0x7d0 (u64), and at
+// main+0x27bfba8 picks its camera type 4 = its 'Crawl' output (the child's low crawl view; one GameParameter preset
+// for both ages) while bit 20 is set (after bits 12, 29 and 19, which win). A downed adult runs no crawl, so the game
+// never sets it for him: StepPose sets it while he is held lying and clears it again when he is not.
+// crawl-cam-child: nor for a downed child in open ground (owner's 0.12.0 / rc17 play: no low view while he crawls or
+// lies). No store of bit 20 to +0x7d0/+0x7d2 is near any of the Player's crawl nodes (crawl-44-8), so the game's own
+// crawl does not set it; the child's crawlspace view comes from elsewhere. So StepPose sets it for a downed child too,
+// while our Crawl is taken (crawling or laid down); off while spectating, carried (an event) or up.
+// crawl-44-8: the owner is the PlayerCamera actor (romfs Pack/Actor/PlayerCamera), NOT our Link. Component slot 0x360
+// is read only by the ExecutePlayerCamera* AI nodes (main+0x279eac8..0x27c0870, every one of them) and by camera
+// code that reaches the camera through an actor link (main+0xb913e0); the Player's own nodes use slot 0x358
+// (ExecutePlayerCrawl main+0x27d2c20), and the owner's rc17f log read our Link's slot 0x360 as 0. So the bit is set
+// on the PlayerCamera's component, found on the actor list by name.
+inline constexpr std::uint64_t kComponentState = 0x360;   // [camera+0x270]+0x360, the PlayerCamera's state component
 inline constexpr std::uint64_t kStateFlags = 0x7d0;       // its u64 flags (the camera's +2000)
 inline constexpr std::uint32_t kCrawlCameraBit = 1u << 20;  // camera type 4, 'Crawl'
+inline constexpr std::string_view kCameraActor = "PlayerCamera";  // the actor's name (actor+0x260 -> C string)
+// The live actor list, as coop_objects.cpp / coop_drops.cpp walk it (docs/objects.md): [main+kActorManagerPtr]
+// +0x118 -> lists; head = lists+0x670; node = [node] until head; a node's actor is [node+0x10] (its node at +0x538).
+inline constexpr std::uint64_t kManagerLists = 0x118;
+inline constexpr std::uint64_t kListHead = 0x670;
+inline constexpr std::uint64_t kNodeOwner = 0x10;
+inline constexpr std::uint64_t kActorNode = 0x538;
+inline constexpr std::uint64_t kActorNameText = 0x260;
+inline constexpr std::size_t kMaxActorWalk = 8192;
+inline constexpr int kCameraFindFrames = 60;  // a missing PlayerCamera is looked up again at most this often
 // Our key for both (the game keys each by a name's hash; any value no game name has).
 inline constexpr std::uint32_t kOurKey = 0xC0DB0D01u;
 // Our block in guest memory: the action request, the key, the AS play
@@ -216,6 +235,9 @@ struct AsSlot {
     float frame = 0.0f;
     float rate = 1.0f;
 };
+// The actor's AS controller ([[[actor+0x270]+0x40]+0x18]+0x18, CoopPuppet::addr::kControllerPath), or 0: the x0 of
+// the game's slot play main+0x2028f0 (patch 0059) for that actor.
+std::uint64_t ReadAsController(CoopPuppet::Guest& guest, std::uint64_t actor);
 std::optional<AsSlot> ReadSlot0(CoopPuppet::Guest& guest, std::uint64_t actor);
 // Issue 337: the actor's do action (addr::kWorkDoAction), or nothing (no actor, no work object).
 std::optional<std::uint32_t> ReadDoAction(CoopPuppet::Guest& guest, std::uint64_t actor);
@@ -345,6 +367,7 @@ public:
         bool lying = false;          // downed (or spectating): crawl, shielded, unseen
         bool event = false;          // our Link in an event: the event drives it
         bool adult = false;          // our Link is Player_Adult (the same Crawl, laid down by kLyingPose)
+        bool spectating = false;     // bled out, the camera watches a player still up (lying stays on): no Crawl view
         std::uint64_t actor = 0;     // our Link (the AS pose; 0: none)
         std::uint64_t bsa = 0;       // our Link's BSA component (0: none)
         std::uint64_t life = 0;      // our Link's Life component (0: none)
@@ -404,7 +427,7 @@ public:
         std::uint64_t crawl_turns = 0;    // frames the crawl's axis was turned toward the stick (TurnAxis, 0055)
         std::uint64_t steers = 0;         // frames our held lying Link was moved along the stick (StepSteer, 0056)
         std::uint64_t steer_stops = 0;    // ... and steers ended by a stop
-        std::uint64_t crawl_camera = 0;   // frames the Crawl camera bit was held on our held-lying adult (CrawlCamera)
+        std::uint64_t crawl_camera = 0;   // frames the Crawl camera bit was held on our downed Link (CrawlCamera)
         std::uint64_t crawl_camera_set = 0;  // ... of them, frames it had to be set again (the game had cleared it)
         std::vector<std::int32_t> skipped_verbs;  // the first distinct ones (the log)
     };
@@ -433,6 +456,15 @@ public:
     bool SkipPlay(std::uint64_t actor, std::int32_t slot, std::string_view command);
     // The Link whose slot-0 plays SkipPlay skips now (0: none). For tests and the log.
     std::uint64_t HeldActor() const noexcept { return held_actor_.load(std::memory_order_acquire); }
+    // Row 44 root fix (patch 0059's wrap of the game's slot play main+0x2028f0, hos_coop_pose_slot.h; a game thread):
+    // every AS play reaches that function (x0 the AS controller, x1 the command's name, w2 the slot), also the plays
+    // that never pass 0049's or 0057's request: the Player's own state steps call it straight (main+0x2681830,
+    // main+0x2681970, ...), so in rc17f SkipPlay was never reached and a held downed Link stood upright on screen
+    // ('LockOnWait' for a child, 'DamageS' for an adult) every frame. True = skip it as played, as SkipPlay answers:
+    // `controller` is our held Link's (held_controller_), the slot 0. Lock-free unless the controller is the held one.
+    bool SkipSlotPlay(std::uint64_t controller, std::int32_t slot, std::string_view command);
+    // The held Link's AS controller (0: none held, or not read). For tests and the wrap.
+    std::uint64_t HeldController() const noexcept { return held_controller_.load(std::memory_order_acquire); }
     // Row 337 root fix (patch 0051's wrap of the game's attention pick main+0x206d80, a game thread): the game's pick
     // takes only category 0 of the receiver's sorted list, so a target sorted before our CrawlAnchor (the Deku Tree's
     // Talk, the other player) hid it: no Crawl offer, no crawl, no crawl camera, and the child was laid down still
@@ -591,6 +623,8 @@ private:
     Wanted want_;
     std::atomic<std::uint64_t> bsa_{0};  // want_.bsa, read without the lock by Skip
     std::atomic<std::uint64_t> held_actor_{0};  // our Link while held in a lying pose (StepPose; 0 when up): SkipPlay
+    std::atomic<std::uint64_t> held_controller_{0};  // held_actor_'s AS controller (SetHeld; 0 with it): SkipSlotPlay
+    void SetHeld(CoopPuppet::Guest* guest, std::uint64_t actor);  // (the lock is held) held_actor_ + held_controller_
     bool play_noted_ = false;                   // SkipPlay's first skip of this hold noted
     std::atomic<std::uint64_t> pick_receiver_{0};  // our downed child's attention receiver (StepOffer; 0 when up): PickCrawl
     bool pick_noted_ = false;                   // PickCrawl's first answer of this down noted
@@ -657,10 +691,15 @@ private:
     std::string pose_seen_;            // what slot 0 played when the pose was played again (the log)
     // downed-fp-adult: the Link whose kCrawlCameraBit we set (0: none), and whether we turned it on (it was off).
     std::uint64_t camera_actor_ = 0;
-    std::uint64_t camera_flags_ = 0;   // that Link's flags address ([[actor+0x270]+0x360]+0x7d0)
+    // crawl-cam-child: the bit was off when we set it (in this hold): only then is it cleared again (a child downed in
+    // a crawlspace whose own crawl view was already on keeps it).
+    bool camera_ours_ = false;
+    std::uint64_t camera_flags_ = 0;   // the flags address we set it at ([[camera+0x270]+0x360]+0x7d0)
+    std::uint64_t camera_cam_ = 0;     // crawl-44-8: the PlayerCamera actor that word belongs to (0: not found yet)
+    int camera_find_wait_ = 0;         // frames until a missing PlayerCamera is looked up again
     bool camera_noted_ = false;
     bool camera_miss_noted_ = false;  // (once a down) the Crawl camera bit could not be set: which step failed
-    void CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t actor);
+    void CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t actor);
     // A crawl round is on: the game's own requests are skipped to free the slot.
     // (Not while a child waits for the game's offer: the game works the offer out in its own Walk / Wait.)
     bool Trying() const noexcept {

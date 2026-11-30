@@ -155,6 +155,7 @@
 #include "hos_coop_steer_move.h"
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
+#include "hos_coop_pose_slot.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -2733,6 +2734,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)
                          ? "wrapped (our copies of Link keep their players' gear)"
                          : "not wrapped in this hookshot.exe (patch 0058): a copy's gear is worn again once if replaced");
+            LOG_INFO(Core, "coop: down but not out: the game's slot play {}",
+                     WrapIn(HOS_COOP_WRAP_POSE_SLOT) ? "wrapped (the Player's own state steps do not stand a held Link up)"
+                                                     : "not wrapped in this hookshot.exe (patch 0059)");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -3394,6 +3398,29 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             return 0;
         }
         if (CoopDbno::Body::TheCrawl().SkipPlay(actor, slot, std::string_view(name))) {
+            x[0] = 1;
+            return 1;
+        }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_POSE_SLOT && phase == 0) {
+        // Row 44 root fix (patch 0059, hos_coop_pose_slot.h): the game's slot play (x0 the AS controller, x1 points at
+        // the command's char*, w2 the slot). Every play ends here, also the Player's own state steps' (they call it
+        // straight, past 0049's and 0057's requests: rc17f, a held downed Link drawn upright, 0 skips). On our downed
+        // Link held in a lying pose (his controller), slot 0, the game's own command is answered "played" (1) and not
+        // played. Fast: one compare for every other controller.
+        const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldController();
+        const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
+        if (held == 0 || x[0] != held || slot != 0) {
+            return 0;
+        }
+        std::uint64_t text = 0;
+        char name[32] = {};  // (31 read: the pose names and a horse's prefixes are shorter; a longer one is no pose)
+        if (x[1] == 0 || !CoopRuntime::Read(x[1], &text, sizeof text) || text == 0 ||
+            !CoopRuntime::Read(text, name, sizeof name - 1)) {
+            return 0;
+        }
+        if (CoopDbno::Body::TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))) {
             x[0] = 1;
             return 1;
         }
