@@ -987,6 +987,27 @@ TEST_CASE("puppet animation: play the command, set its frame, correct only when 
     CHECK(g.guest.Get<std::uint64_t>(request + 0x08) ==
           kHeap + block::kAnimText + block::kAnimCapacity);
     CHECK(d.Slots()[0].anim_name == "Run");
+    CHECK(g.guest.Get<float>(request + 0x1c) == -1.0f);  // a playing command: the game's own fade-in
+
+    // crawl-adult-pose: a sender's held pose (a downed adult's DamageLStand at rate 0, frame 0) is played with
+    // ForceFadeInFrame 0: at rate 0 the game's fade-in from the copy's pose before never finishes (rc17j: the
+    // downed adult knelt between standing and lying).
+    Target held = Playing("DamageLStand", 0.0f, 6);
+    held.anim->rate = 0.0f;
+    d.SetInput(Wants({held}));
+    calls = Frame(d, g, 95);
+    REQUIRE_FALSE(calls.empty());
+    CHECK(calls[0].function == kBase + addr::kPlayAs);
+    CHECK(d.Slots()[0].anim_name == "DamageLStand");
+    CHECK(g.guest.Get<float>(request + 0x14) == 0.0f);
+    CHECK(g.guest.Get<float>(request + 0x18) == -1.0f);  // the slot's default morph is not changed
+    CHECK(g.guest.Get<float>(request + 0x1c) == 0.0f);
+    // Playing again afterwards: the default fade-in again.
+    d.SetInput(Wants({Playing("Run", 1.0f, 7)}));
+    calls = Frame(d, g, 97);
+    REQUIRE_FALSE(calls.empty());
+    CHECK(g.guest.Get<float>(request + 0x1c) == -1.0f);
+    CHECK(d.Slots()[0].anim_name == "Run");
 
     // A name too long for the buffer is not played.
     d.SetInput(Wants({Playing(std::string(block::kAnimCapacity, 'x'), 1.0f, 5)}));

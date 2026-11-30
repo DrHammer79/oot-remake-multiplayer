@@ -94,6 +94,18 @@ inline constexpr std::uint64_t kHolderId = 0x48;
 // bytes each, the first 8 point to the slot); slot +0x10 the command name,
 // +0xe8 the frame.
 inline constexpr std::uint64_t kPlayAs = 0x2022a0;      // (request)
+// The request's floats, as the game's own AI node ExecuteASPlayByPlug (main+0xacd500, inputs PlayRate,
+// DefaultMorphFrame, ForceFadeInFrame in Node.Product.111.aidefn) fills them: +0x14 PlayRate; +0x18
+// DefaultMorphFrame, when >= 0 written to the slot's +0xe8 before the play (kept by the slot; the node saves the old
+// value first); +0x1c ForceFadeInFrame, handed to this one play (main+0x2028f0's s1, the slot's +0xec): -1 = the
+// slot's default morph from the pose before.
+inline constexpr std::uint64_t kPlayRate = 0x14, kPlayDefaultMorph = 0x18, kPlayFadeIn = 0x1c;
+inline constexpr float kFadeInDefault = -1.0f;
+// crawl-adult-pose: the fade-in from the pose before runs on the slot's own clock, so a play at rate 0 (a held pose:
+// the downed adult's DamageLStand at frame 0) never finishes it and the body stays part way between the two (rc17j:
+// a downed adult knelt, knees bent and arms out, between standing and the clip's lying frame 0). A held play is
+// therefore asked with no fade-in: the clip's own frame shows at once. Every other play keeps the game's default.
+constexpr float FadeInFrames(float rate) { return rate == 0.0f ? 0.0f : kFadeInDefault; }
 inline constexpr std::uint64_t kSetAsFrame = 0x37b5d70; // (controller, slot, s0 = frame)
 inline constexpr std::array<std::uint64_t, 4> kControllerPath{0x270, 0x40, 0x18, 0x18};
 inline constexpr std::uint64_t kSlotCount = 0x18;

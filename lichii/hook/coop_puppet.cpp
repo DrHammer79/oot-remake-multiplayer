@@ -2639,13 +2639,16 @@ std::optional<Call> Director::Animate(Slot& slot, const Target& target, Guest& g
         const float rate = std::isfinite(anim.rate) ? anim.rate : 1.0f;
         std::array<std::uint8_t, 0x30> request{};
         const float unset = -1.0f;
+        // A sender's held pose (rate 0, e.g. a downed adult's DamageLStand) is played with no fade-in, as on the
+        // sender's own Link (addr::FadeInFrames): at rate 0 the fade would never finish on this copy either.
+        const float fade_in = addr::FadeInFrames(rate);
         const std::int32_t index = 0;
         std::memcpy(request.data() + 0x00, &slot.actor, 8);
         std::memcpy(request.data() + 0x08, &text, 8);
         std::memcpy(request.data() + 0x10, &index, 4);
-        std::memcpy(request.data() + 0x14, &rate, 4);
-        std::memcpy(request.data() + 0x18, &unset, 4);
-        std::memcpy(request.data() + 0x1c, &unset, 4);
+        std::memcpy(request.data() + addr::kPlayRate, &rate, 4);
+        std::memcpy(request.data() + addr::kPlayDefaultMorph, &unset, 4);
+        std::memcpy(request.data() + addr::kPlayFadeIn, &fade_in, 4);
         // +0x20 skip-if-same stays 0: we only play a new name.
         const std::uint64_t at = slot.block + block::kPlayRequest;
         if (!guest.Write(at, request.data(), request.size())) {

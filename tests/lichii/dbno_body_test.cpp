@@ -86,6 +86,7 @@ struct Made {
     std::int32_t verb = 0;  // an action request's verb
     std::string as;         // an AS play's command
     float rate = -1.0f;     // ... and rate
+    float fade_in = -2.0f;  // ... and its ForceFadeInFrame (request +0x1c; -1 = the game's default morph)
     float s0 = 0.0f;        // the first float argument (patch 0056's move speed)
 };
 
@@ -123,7 +124,7 @@ std::vector<Made> RunFrame(Crawl& c, Guest& g, std::uint64_t now_ms, std::uint64
     std::vector<Made> made;
     auto call = c.Next(g, false, 0, now_ms, kMain);
     while (call) {
-        Made m{call->function - kMain, call->x[0], call->x[1], call->x[2], 0, std::string(), -1.0f};
+        Made m{call->function - kMain, call->x[0], call->x[1], call->x[2], 0, std::string(), -1.0f, -2.0f};
         std::uint64_t r = 0;
         if (m.function == bn::addr::kMalloc) {
             CHECK(call->x[0] == addr::kBlockSize);
@@ -132,14 +133,16 @@ std::vector<Made> RunFrame(Crawl& c, Guest& g, std::uint64_t now_ms, std::uint64
             // The game's play call: the command goes on the actor's slot 0 at the rate.
             CHECK(m.x0 == kBlock + addr::kBlockPlay);
             std::uint64_t actor = 0, text = 0;
-            float frame_from = 0.0f, blend = 0.0f;
+            float default_morph = 0.0f;
             g.Read(m.x0, &actor, sizeof actor);
             g.Read(m.x0 + 8, &text, sizeof text);
             g.Read(m.x0 + 0x14, &m.rate, sizeof m.rate);
-            g.Read(m.x0 + 0x18, &frame_from, sizeof frame_from);
-            g.Read(m.x0 + 0x1c, &blend, sizeof blend);
-            CHECK(frame_from == -1.0f);
-            CHECK(blend == -1.0f);
+            g.Read(m.x0 + 0x18, &default_morph, sizeof default_morph);
+            g.Read(m.x0 + 0x1c, &m.fade_in, sizeof m.fade_in);
+            CHECK(default_morph == -1.0f);  // the slot's default morph is never changed
+            // crawl-adult-pose: a held play (rate 0) has no fade-in (at rate 0 it would never finish: the rc17j
+            // kneeling adult); every other play keeps the game's default fade from the pose before.
+            CHECK(m.fade_in == (m.rate == 0.0f ? 0.0f : -1.0f));
             CHECK(text == kBlock + addr::kBlockText);
             std::array<char, addr::kTextSize> name{};
             g.Read(text, name.data(), name.size());
@@ -476,6 +479,9 @@ TEST_CASE("dbno body: a downed adult in Crawl lies in the game's DamageLStand he
     REQUIRE(Plays(f).size() == 1);
     CHECK(Plays(f)[0].as == "DamageLStand");
     CHECK(Plays(f)[0].rate == 0.0f);  // held: frame 0 is him lying
+    // crawl-adult-pose (rc17j: he knelt, knees bent, arms out): with the game's default fade-in from the standing
+    // pose, a rate-0 hold never finishes the fade; asked with ForceFadeInFrame 0 he lies in frame 0 at once.
+    CHECK(Plays(f)[0].fade_in == 0.0f);
     CHECK(ReadSlot0(g, kActor)->name == "DamageLStand");
     CHECK(RunFrame(c, g, 1200).empty());  // held: nothing more
     CHECK(RunFrame(c, g, 1300).empty());
@@ -484,6 +490,7 @@ TEST_CASE("dbno body: a downed adult in Crawl lies in the game's DamageLStand he
     f = RunFrame(c, g, 1400);
     REQUIRE(Plays(f).size() == 1);
     CHECK(Plays(f)[0].rate == 0.0f);
+    CHECK(Plays(f)[0].fade_in == 0.0f);  // played again: no fade from the game's pose either
     CHECK(c.Totals().poses == 2);
     CHECK(c.Skip(kBsa, Req(verb::kLDamageStandUp, 2), false));  // the game's own stand-up while down: skipped
 
@@ -496,6 +503,7 @@ TEST_CASE("dbno body: a downed adult in Crawl lies in the game's DamageLStand he
     f = RunFrame(c, g, 2000);
     REQUIRE(Plays(f).size() == 1);
     CHECK(Plays(f)[0].rate == 1.0f);
+    CHECK(Plays(f)[0].fade_in == -1.0f);  // the stand-up plays on from the held frame with the game's own fade
     CHECK(Verbs(f) == std::vector<std::int32_t>{verb::kLDamageStandUp});
     CHECK(c.Totals().releases == 1);
     // Taken: the game's own run again, nothing more is asked or played.
