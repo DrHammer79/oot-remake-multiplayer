@@ -45,6 +45,18 @@
 //   kills count as Stalfos / Stalchild), Biri and Poe (floating: the flying camera rule), Floormaster and Gohma
 //   Larva (no attack asked), Dead Hand (no Walk or Run), Stinger and Shell Blade (water), Bari, Skullwalltula, Tentacle (no ask node), Anubis, Spike, Shabom, Tailpasaran,
 //   Flying Pot (no BSA), the mid-bosses (after P4 in the design).
+// P6 (forms-kinds-p6, the dump romfs read 2026-11-29: the scan of all 341 Enemy_* packs, then check_form on the
+// rows; coord reports/forms-kinds-342-p6-tools): 114 JumpAttack (verbnames.json).
+// - Freezard (5): Run, BasicAttack, Disappear, Appear (also PreLaunch, Turn, ForceReturnHome; no Walk asked). P4's
+//   "no Walk or Run asked" for it was wrong: its AI asks Run. A sinks and rises as the Stalchild's does.
+// - Lizalfos (Enemy_MiddleBoss_Lizalfos, 17): Walk, Run, BasicAttack, Jump (also Strafe, Turn, Provoke ...). The
+//   game's only Lizalfos with a _Name label ("Lizalfos") and a museum entry; plain Enemy_Lizalfos has neither (P4).
+// - Blue Tektite, Red Tektite (10 each): Walk, Run, Jump (also Discover, Turn; no attack asked, no JumpAttack):
+//   B asks the jump, its only move toward a foe.
+// - Not kinds (P6): Gerudo Thief (Run, BasicAttack, JumpAttack, but none of its AI asks Wait: check_form fails), Iron
+//   Knuckle (Nabooru) (the black one's moves; a fourth "Iron Knuckle" slot, with no _Name label in EUde), Big Octo
+//   (Walk, SpinAttack, Jump; 5.5 m and bound to its water arena), Dark Link and Flare Dancer (no attack asked), Poe
+//   Meg and the other Poes, Bubbles, Keese, Guay (floating: the flying camera rule), Stinger (water), the bosses.
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe. Variations (SideStep:Left, Jump:ToBehind)
@@ -86,7 +98,7 @@ struct Kind {
 
 // The rows (tools/puppet_pack/enemy_forms.py KINDS). Row 0 is the default kind (P1's Stalchild, unchanged); the
 // others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind, the swap strip's pick).
-inline constexpr std::array<Kind, 15> kKinds{{
+inline constexpr std::array<Kind, 19> kKinds{{
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 4,
      .attack = 112, .attack_ms = 900, .a_press = APress::hide, .a_verb = 96, .a_back = 95, .a_ms = 1200,
      .r_verb = 0, .r_ms = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f},
@@ -136,6 +148,21 @@ inline constexpr std::array<Kind, 15> kKinds{{
     {.enemy = "Enemy_BabyDodongo", .actor = "CoopForm_BabyDodongo", .age = Age::any, .walk = 1, .run = 0,
      .attack = 112, .attack_ms = 1000, .a_press = APress::hide, .a_verb = 93, .a_back = 95, .a_ms = 1200,
      .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 1.5f, .camera_radius_m = 1.4f},
+    // P6 (forms-kinds-p6). Busy times are choices (NOT proven: no game run); camera radius as P4.
+    // Freezard: no Walk asked, the stick runs; A sinks (Disappear) and, sunk, rises (Appear); B is the breath.
+    {.enemy = "Enemy_Freezard", .actor = "CoopForm_Freezard", .age = Age::any, .walk = 4, .run = 0,
+     .attack = 112, .attack_ms = 1500, .a_press = APress::hide, .a_verb = 96, .a_back = 95, .a_ms = 1200,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 2.0f, .camera_radius_m = 1.6f},
+    {.enemy = "Enemy_MiddleBoss_Lizalfos", .actor = "CoopForm_MiddleBoss_Lizalfos", .age = Age::any, .walk = 1,
+     .run = 4, .attack = 112, .attack_ms = 1200, .a_press = APress::move, .a_verb = 13, .a_back = 0, .a_ms = 1200,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.3f},
+    // Tektites: no attack asked; B asks the jump (toward the place ahead), A does nothing.
+    {.enemy = "Enemy_Tektite_Blue", .actor = "CoopForm_Tektite_Blue", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 13, .attack_ms = 1200, .a_press = APress::move, .a_verb = 0, .a_back = 0, .a_ms = 0,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 3.0f, .camera_radius_m = 1.7f},
+    {.enemy = "Enemy_Tektite_Red", .actor = "CoopForm_Tektite_Red", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 13, .attack_ms = 1200, .a_press = APress::move, .a_verb = 0, .a_back = 0, .a_ms = 0,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 3.0f, .camera_radius_m = 1.75f},
 }};
 
 // The row of form actor `actor` (none: not a kind).

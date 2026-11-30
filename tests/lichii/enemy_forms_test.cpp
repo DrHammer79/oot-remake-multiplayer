@@ -876,7 +876,7 @@ TEST_CASE("enemy forms kinds P4: Iron Knuckle: A dodge-attacks, the swing holds 
 }
 
 TEST_CASE("enemy forms kinds P5: each new kind maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 15);
+    REQUIRE(kKinds.size() >= 15);
     for (const char* iron : {"CoopForm_IronKnuckle_Silver", "CoopForm_IronKnuckle_White"}) {
         CAPTURE(iron);
         const Kind& k = Row(iron);
@@ -902,7 +902,7 @@ TEST_CASE("enemy forms kinds P5: each new kind maps only moves its own AI asks (
     CHECK(baby.a_press == APress::hide);
     CHECK(baby.a_verb == 93);  // Dive
     CHECK(baby.a_back == verb::kAppear);
-    for (std::size_t i = 10; i < kKinds.size(); ++i) {
+    for (std::size_t i = 10; i < 15; ++i) {
         CAPTURE(kKinds[i].actor);
         CHECK(kKinds[i].age == Age::any);
         CHECK(kKinds[i].places);
@@ -924,6 +924,85 @@ TEST_CASE("enemy forms kinds P5: Baby Dodongo dives on A and comes up with Appea
     auto m = d.Step(p, at, 0);
     REQUIRE(m);
     CHECK(m->verb == 93);
+    d.Answer(true, 0);
+    CHECK(d.Sunk());
+    m = d.Step(p, at, k.a_ms);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kAppear);
+    d.Answer(true, k.a_ms);
+    CHECK_FALSE(d.Sunk());
+}
+
+TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
+    CHECK(kKinds.size() == 19);
+    const Kind& freezard = Row("CoopForm_Freezard");
+    CHECK(freezard.walk == verb::kRun);  // no Walk asked: the stick runs
+    CHECK(freezard.run == 0);
+    CHECK(freezard.attack == verb::kBasicAttack);
+    CHECK(freezard.a_press == APress::hide);
+    CHECK(freezard.a_verb == verb::kDisappear);
+    CHECK(freezard.a_back == verb::kAppear);
+    const Kind& liz = Row("CoopForm_MiddleBoss_Lizalfos");
+    CHECK(liz.walk == verb::kWalk);
+    CHECK(liz.run == verb::kRun);
+    CHECK(liz.attack == verb::kBasicAttack);
+    CHECK(liz.a_press == APress::move);
+    CHECK(liz.a_verb == 13);  // Jump
+    CHECK(liz.r_verb == 0);
+    for (const char* tek : {"CoopForm_Tektite_Blue", "CoopForm_Tektite_Red"}) {
+        CAPTURE(tek);
+        const Kind& k = Row(tek);
+        CHECK(k.walk == verb::kWalk);
+        CHECK(k.run == verb::kRun);
+        CHECK(k.attack == 13);  // Jump: no attack asked, B jumps
+        CHECK(k.a_verb == 0);
+        CHECK(k.r_verb == 0);
+    }
+    for (std::size_t i = 15; i < kKinds.size(); ++i) {
+        CAPTURE(kKinds[i].actor);
+        CHECK(kKinds[i].age == Age::any);
+        CHECK(kKinds[i].places);
+        CHECK(kKinds[i].camera_radius_m > 0);
+    }
+    for (const char* out : {"CoopForm_Lizalfos", "CoopForm_MiddleBoss_GerudoThief", "CoopForm_MiddleBoss_IronKnuckle_Nabooru",
+                            "CoopForm_MiddleBoss_BigOcto", "CoopForm_Freezard_Fixed"}) {
+        CAPTURE(out);
+        CHECK(KindOf(out) == nullptr);
+    }
+}
+
+TEST_CASE("enemy forms kinds P6: a Tektite jumps on B toward a place ahead, A and R do nothing") {
+    const Kind& k = Row("CoopForm_Tektite_Blue");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.sink = true;
+    p.second = true;
+    auto m = d.Step(p, at, 0);
+    CHECK_FALSE(m);  // A and R map nothing (standing: no Wait asked again)
+    p = Pad{};
+    p.attack = true;
+    m = d.Step(p, at, 100);
+    REQUIRE(m);
+    CHECK(m->verb == 13);
+    CHECK(m->place);
+    d.Answer(true, 100);
+    p = Pad{};
+    CHECK_FALSE(d.Step(p, at, 100 + k.attack_ms - 1));  // the jump still plays
+    m = d.Step(p, at, 100 + k.attack_ms);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWait);  // then it stands
+}
+
+TEST_CASE("enemy forms kinds P6: Freezard sinks on A and comes up with Appear") {
+    const Kind& k = Row("CoopForm_Freezard");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.sink = true;
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kDisappear);
     d.Answer(true, 0);
     CHECK(d.Sunk());
     m = d.Step(p, at, k.a_ms);
