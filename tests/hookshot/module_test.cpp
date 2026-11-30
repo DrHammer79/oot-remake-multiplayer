@@ -434,6 +434,22 @@ TEST_CASE("hookshot: co-op's per-frame work runs at each present, the game calls
     // The rare site does nothing, as before.
     CHECK_FALSE(WorkAt(HOS_COOP_SITE_RARE, false).on_frame);
     CHECK_FALSE(WorkAt(HOS_COOP_SITE_RARE, true).calls);
+    // crash-age-0130 (rc17 smoke 1 heap corruption): one OnFrame at a time; the second caller skips, never waits.
+    CoopHookshot::OnFrameGate gate;
+    CHECK(gate.TryEnter());
+    CHECK_FALSE(gate.TryEnter());  // the other site's call while one runs
+    gate.Leave();
+    CHECK(gate.TryEnter());
+    gate.Leave();
+    {
+        const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+        const auto at = src.find("if (w.on_frame) {");
+        REQUIRE(at != std::string::npos);
+        const auto body = src.substr(at, 400);
+        CHECK(body.find("gate.TryEnter()") != std::string::npos);
+        CHECK(body.find("gate.TryEnter()") < body.find("CoopHook::OnFrame(g_system);"));
+        CHECK(body.find("gate.Leave();") != std::string::npos);
+    }
     // The patch calls the present site from the game's present, only once the module is loaded.
     const std::string patch = Patch();
     CHECK(patch.find("+    hos_coop_present();") != std::string::npos);
