@@ -33,6 +33,7 @@
 #include "coop_native_player.h"
 #include "coop_ocarina.h"
 #include "coop_follow.h"
+#include "coop_lift_player.h"
 #include "coop_puppet_body.h"
 #include "coop_snap.h"
 #include "coop_link_sound.h"
@@ -912,6 +913,10 @@ private:
         // All of it starts again with each new actor (ResetBody).
         bool body = false;                  // this slot's actor has a body and is a player's copy
         CoopPuppetBody::Drive body_drive;
+        // Row 312 round 4 (coop_lift_player.h LiftYield): the game's own lift of this copy is left to the game
+        // from its first frame, before the Lifter asks; lift_yield_said: the 'left to the game' line was written.
+        CoopLiftPlayer::LiftYield lift_yield;
+        bool lift_yield_said = false;
         bool body_move = false;             // the game's setter is owed for the place last written
         bool body_said = false;             // the copy's first 'body:' line (its class) was written
         std::optional<Mat3> body_rotation;  // the rotation last handed to the physics
@@ -1493,6 +1498,10 @@ struct GamePlace {
 };
 void WatchGamePlaces(bool on);
 void SetGameHolds(std::uint8_t number);
+// Row 312 round 4: whether our Link plays its own lift now (CoopLiftPlayer::OurLinkLifts of its main animation),
+// set each frame by the lift glue; the director leaves a copy the game raises in our Link's hands to the game from
+// the first frame (Slot::lift_yield), before the Lifter asks. Not said for kOurLiftStaleMs: no lift. Any thread.
+void SetOurLinkLifts(bool lifts);
 std::uint8_t GameHolds();
 std::vector<GamePlace> GamePlaces();
 // Native puppets phase 4 (coop_pvp_native.h, docs/native-puppets.md 5.0): bit n set = player n's copy is the

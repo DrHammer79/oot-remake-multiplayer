@@ -580,3 +580,65 @@ TEST_CASE("lift player: row 312, a lifted player mashing breaks free, a held but
               proto::LiftRefusal::none);
     }
 }
+
+// Row 312 round 4 (rc17n): the game moved the copy into our Link's hands at the 'Pick Up' press and the director
+// warped it back the same frame, so the Lifter never saw two frames of the rise and nothing was asked.
+TEST_CASE("lift player: the director leaves the game's own lift to the game from its first frame (LiftYield)") {
+    const Vec3 floor{0.5f, 0.0f, 0.0f};
+    const Vec3 hands{0.3f, 1.1f, 0.0f};  // rc17n: 'snap 1.137 m' at the press
+    const std::optional<Vec3> ours = kLink;
+    SUBCASE("our Link lifts: left from the first frame until the Lifter holds it, then the hold") {
+        LiftYield y;
+        std::uint64_t now = 0;
+        CHECK_FALSE(y.Frame(floor, floor, ours, true, false, now));  // on the floor: placed
+        now += kFrame;
+        CHECK(y.Frame(hands, floor, ours, true, false, now));  // the first risen frame: not warped back
+        CHECK(y.Yielding());
+        // The Lifter, fed the same places, now sees kRiseFrames of the rise and asks.
+        Lifter l = Lifting();
+        auto out = l.Frame(kLink, {Copy(2, floor, hands)}, now);
+        CHECK_FALSE(out.ask);
+        now += kFrame;
+        CHECK(y.Frame(hands, floor, ours, true, false, now));
+        out = l.Frame(kLink, {Copy(2, floor, hands)}, now);
+        REQUIRE(out.ask);
+        now += kFrame;
+        CHECK_FALSE(y.Frame(hands, floor, ours, true, true, now));  // held: the hold leaves it (not the yield)
+        CHECK_FALSE(y.Yielding());
+    }
+    SUBCASE("our Link's lift said up to kLiftLagUs after the rise still keeps the copy") {
+        LiftYield y;
+        CHECK(y.Frame(hands, floor, ours, false, false, 0));
+        CHECK(y.Frame(hands, floor, ours, false, false, kLiftLagUs - 1));
+        CHECK(y.Frame(hands, floor, ours, true, false, kLiftLagUs + kFrame));
+    }
+    SUBCASE("raised while our Link never lifts (a platform, a settle): placed again after kLiftLagUs") {
+        LiftYield y;
+        CHECK(y.Frame(hands, floor, ours, false, false, 0));
+        CHECK_FALSE(y.Frame(hands, floor, ours, false, false, kLiftLagUs + 1));
+        CHECK_FALSE(y.Frame(hands, floor, ours, true, false, kLiftLagUs + kFrame));  // spent until down
+        CHECK_FALSE(y.Frame(floor, floor, ours, true, false, kLiftLagUs + 2 * kFrame));
+        CHECK(y.Frame(hands, floor, ours, true, false, kLiftLagUs + 3 * kFrame));  // down, then a new lift
+    }
+    SUBCASE("never asked for (blocked, no session): placed again after kYieldMaxUs") {
+        LiftYield y;
+        CHECK(y.Frame(hands, floor, ours, true, false, 0));
+        CHECK(y.Frame(hands, floor, ours, true, false, kYieldMaxUs));
+        CHECK_FALSE(y.Frame(hands, floor, ours, true, false, kYieldMaxUs + 1));
+    }
+    SUBCASE("the Lifter let go (refused, or the lift ended): spent until the copy is down") {
+        LiftYield y;
+        CHECK(y.Frame(hands, floor, ours, true, false, 0));
+        CHECK_FALSE(y.Frame(hands, floor, ours, true, true, kFrame));
+        CHECK_FALSE(y.Frame(hands, floor, ours, true, false, 2 * kFrame));  // refused: put back, not held on
+        CHECK_FALSE(y.Frame(floor, floor, ours, true, false, 3 * kFrame));
+        CHECK(y.Frame(hands, floor, ours, true, false, 4 * kFrame));
+    }
+    SUBCASE("out of our Link's reach, too low, not read, or our Link not read: never left") {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(Vec3{5.0f, 1.1f, 0.0f}, Vec3{5.0f, 0.0f, 0.0f}, ours, true, false, 0));
+        CHECK_FALSE(y.Frame(Vec3{0.5f, kRiseM - 0.01f, 0.0f}, floor, ours, true, false, kFrame));
+        CHECK_FALSE(y.Frame(std::nullopt, floor, ours, true, false, 2 * kFrame));
+        CHECK_FALSE(y.Frame(hands, floor, std::nullopt, true, false, 3 * kFrame));
+    }
+}
