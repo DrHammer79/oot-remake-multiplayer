@@ -164,6 +164,13 @@ struct PendingGive {
     std::uint64_t asked_ms = 0;
     bool replayed = false;
     bool write = true;  // false (phase 4 path B): never the life write, only the game's own hit
+    // Row 371: the replay was written into our Link's Life since this hurt was asked (the replayer's write count
+    // moved from `writes_at_ask`). Our Link's Life keeps its last hit id at 0xffffffff through a replay it takes,
+    // so its id never moves to ours: the replay's fall comes with no id, and was held, booked as harm, and the
+    // written fallback dealt the hit again (a 2-quarter slash cost 4). A fall with no id after the replay was
+    // written is its landing first (Follow).
+    std::uint32_t writes_at_ask = 0;
+    bool written = false;
 };
 
 // Our Link's life between two reads, against the PvP hurts waiting on it. `expect` is a life, so every change that
@@ -180,6 +187,10 @@ struct PendingGive {
 // - a fall with no id moved (id read): its id may come next read, so it is held one read (`Follow` returns true:
 //   nothing is booked or written that read); next read it is the landing if our replayed id came, else harm.
 // Id not read (`id_read` false): a fall is the landing, as before.
+// Row 371: a fall with no id moved while the replay of a waiting hurt has been written (`written`) is that replay's
+// landing first, up to their takes (our Link's Life does not move its id for our replay); only the rest is held.
+// A monster's hit (id moved, not ours) is still harm. At worst a harm of the same size landing in the wait while
+// our replay is refused is booked as the landing: one hit lost, never one dealt twice.
 // When our replayed id comes with a fall held last read, the held fall and this read's are booked as one change
 // (our replay's part first, the rest harm), never held again. A held fall is applied only to the gives waiting when
 // it was held: the caller takes no new PvP asks on a hold read (review-a38-4: a give pushed then, its expect taken
