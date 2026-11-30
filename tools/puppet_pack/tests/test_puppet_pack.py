@@ -819,10 +819,25 @@ class BuildPackTest(unittest.TestCase):
         # Adult: never.
         adult = fake_player_pack("Adult")
         self.assertEqual(build.build_pack(adult, "Adult", liftable=lift, lift_prompt=client), build.build_pack(adult, "Adult"))
-        # A copy with a sender of its own already (the `_Pvp` copy) keeps it.
+        # A sender that is not the copy's own (one of the game's) is left as it is.
         doc = {"Components": {"AttentionSenderRef": "?mine"}}
         self.assertIsNone(build.add_lift_prompt(doc, "CoopPuppet_Child_Pvp", {}, client))
         self.assertEqual(doc["Components"]["AttentionSenderRef"], "?mine")
+        # Row 312 (lift-child-312): the young `_Pvp` copy (PvP on by default since rc17: every young copy shown) keeps
+        # its LockOn and AutoAim clients and gets the Lift client after them, so the game offers Lift at it too.
+        clients = build.attention_clients(fake_attention_pack())
+        pvp_members = with_pvp(fake_player_pack("Child"))
+        pack, ap, names, _ = build.build_pack(pvp_members, "Child", actor="CoopPuppet_Child_Pvp", pvp=clients,
+                                              liftable=lift, lift_prompt=client)
+        sender, path = build.lift_prompt_paths("CoopPuppet_Child_Pvp")
+        self.assertEqual(sender, build.attention_paths("CoopPuppet_Child_Pvp")[0])
+        out = sarc.read(pack)
+        self.assertEqual(byml.loads(ap)["Components"]["AttentionSenderRef"], "?" + sender)
+        pvp_clients = [build._work_ref(c) for c in build.attention_paths("CoopPuppet_Child_Pvp")[1].values()]
+        self.assertEqual(byml.loads(out[sender]), {"ClientList": [*pvp_clients, build._work_ref(path)]})
+        self.assertEqual(byml.loads(out[path]), client)
+        for c in build.attention_paths("CoopPuppet_Child_Pvp")[1].values():
+            self.assertIn(c, out)
 
     def test_pack_pvp(self):
         # Native puppets phase 4 (--puppet-pvp): the _Pvp copy's pieces, cut from the player's and EnemyCommon's.
@@ -3075,13 +3090,16 @@ class FullBuildTest(unittest.TestCase):
                 comps = byml.loads(pack[build.actor_param_path(a["actor"])])["Components"]
                 self.assertEqual(comps["LiftableRef"], "?" + a["liftable"]["param"], a["actor"])
                 self.assertEqual(comps["ASRef"], "?" + asb_carry.CARRY_AS, a["actor"])
-                if a in twins:   # (row 317 a) the _Pvp twin keeps its own sender: no lift prompt
-                    self.assertNotIn("prompt", a["liftable"], a["actor"])
-                else:            # the plain young copy: its own sender with Ruto's Lift client, sized
-                    sender, client = build.lift_prompt_paths(a["actor"])
-                    self.assertEqual(a["liftable"]["prompt"]["sender"], sender, a["actor"])
-                    self.assertEqual(comps["AttentionSenderRef"], "?" + sender, a["actor"])
-                    self.assertIn(client, pack)
+                # Row 312: the plain young copy and its _Pvp twin both offer Lift: a sender with Ruto's Lift client,
+                # sized (the _Pvp twin's is its PvP sender, the Lift client after LockOn and AutoAim).
+                sender, client = build.lift_prompt_paths(a["actor"])
+                self.assertEqual(a["liftable"]["prompt"]["sender"], sender, a["actor"])
+                self.assertEqual(comps["AttentionSenderRef"], "?" + sender, a["actor"])
+                self.assertIn(client, pack)
+                self.assertIn(build._work_ref(client), byml.loads(pack[sender])["ClientList"], a["actor"])
+                if a in twins:
+                    self.assertEqual(len(byml.loads(pack[sender])["ClientList"]), 3, a["actor"])
+                    self.assertEqual(a["pvp"][sender], a["liftable"]["prompt"]["sizes"][0], a["actor"])
             elif a["from"] == "Player_Adult":
                 self.assertNotIn("liftable", a, a["actor"])
             if a in twins:

@@ -1226,7 +1226,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
 // (a bomb, a pot, another player: its main animation has "lift" or "carry", as phase 3 reads our own): its
 // actor is not re-made for a PvP mode change now.
 static bool CopyBusy(std::uint8_t number, const Target& t) {
-    if (GameHolds() == number) return true;
+    if (GameHolds() == PlayerOf(number)) return true;  // (row 312: a look donor is its player's copy)
     // Its player holds something, or is carried (lift-young: the carried pose on every copy of it).
     return t.anim && (CoopLiftPlayer::OurLinkLifts(std::string_view(t.anim->name)) ||
                       t.anim->name == CoopLiftPlayer::kCarriedPose);
@@ -1352,7 +1352,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // of this slot (a sound, a piece, an animation can wait a frame; a body left a frame behind its
         // picture is a wall where nobody is). Not while our Link holds the copy (phase 3).
         if (slot.body_move && !(g_watch_places.load(std::memory_order_relaxed) &&
-                                g_game_holds.load(std::memory_order_relaxed) == slot.number)) {
+                                g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number))) {
             if (auto c = Move(slot, guest)) {
                 return c;
             }
@@ -1448,7 +1448,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // pulled her back each frame against our write: a tug of war, a 'snap ~500 m (warp)' line a frame.
         if (matrix_call_ &&
             !(g_watch_places.load(std::memory_order_relaxed) && slot.number != 0 &&
-              g_game_holds.load(std::memory_order_relaxed) == slot.number)) {
+              g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number))) {
             if (auto c = Move(slot, guest)) {
                 return c;
             }
@@ -3044,10 +3044,14 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         if (!slot.meter_skip && ReadValue(guest, slot.actor + addr::kActorPosition, game)) {
             game_read = game;
         }
-        const bool left = g_game_holds.load(std::memory_order_relaxed) == slot.number;
+        // Row 312 (lift-child-312): keyed by the player (PlayerOf): a young player shown by their look donor
+        // (kDonorBase + n: a crawl, a downed player, a native Link parked near our Link) is player n's copy to the
+        // lifter (its young check, LIFT_ASK's number, SetGameHolds). Before, the donor's place went in as 0x40 + n:
+        // no player of that number, never young, never asked.
+        const bool left = g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number);
         {
             std::lock_guard lock(g_places_mutex);
-            KeptPlace& k = g_places[slot.number];
+            KeptPlace& k = g_places[PlayerOf(slot.number)];
             k.game = game_read;
             k.at_ms = now_ms;
         }
@@ -3255,7 +3259,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
     }
     if (g_watch_places.load(std::memory_order_relaxed) && slot.number != 0) {
         std::lock_guard lock(g_places_mutex);
-        KeptPlace& k = g_places[slot.number];
+        KeptPlace& k = g_places[PlayerOf(slot.number)];
         k.drawn = drawn;
         k.drawn_known = true;
     }
@@ -3664,6 +3668,14 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         bool native = NativeShows(r, show, why);
         if (r.number >= 1 && r.number < 32) {
             MovesHold& h = moves_hold_[r.number];
+            // Row 312 (lift-child-312): the real Player has no Lift prompt and no LiftableRef (native_copy.py: it is
+            // the game's Player, which the game never lifts), and the lifter watches only drawn copies. So a young
+            // player near our Link, with lifting on (a connected session, WatchGamePlaces) and a pack that lifts
+            // (its no-lift twins), is shown by their look donor, the young puppet that offers Lift; back to the
+            // real Player once they are out of reach and moving again (kNativeBackMs, below).
+            h.lift_near = LiftNear(h.lift_near, g_watch_places.load(std::memory_order_relaxed) &&
+                                                    !settings_.no_lift_actors.empty(), r, position);
+            if (h.lift_near) native = false;
             if (!native || !NativeMoves(r)) {  // (a hold counts as not moving: back after kNativeBackMs)
                 h.native = false;
                 h.moving_since_ms = 0;
@@ -4253,7 +4265,22 @@ bool Director::RemoteNative(const Slot& slot) {
 
 bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
     if (show != Show::show || (why != nullptr && std::string_view(why) == "riding")) return false;
+    if (g_watch_places.load(std::memory_order_relaxed) &&
+        g_game_holds.load(std::memory_order_relaxed) == r.number) {
+        // Our Link holds that copy (phase 3): parked, their look donor (the lifted puppet) stands in. Row 312: only
+        // parked, kept (NativeKept): before, a held player lost the real Player, so the director deleted the
+        // donor our Link was carrying and re-made slot n as a puppet: the carry dropped the frame it began.
+        return false;
+    }
     return NativeKept(r);
+}
+
+bool Planner::LiftNear(bool was, bool lifting, const Remote& r, const std::optional<Vec3>& ours) {
+    if (!lifting || !r.young || !ours) return false;
+    const float dx = r.position[0] - (*ours)[0], dy = r.position[1] - (*ours)[1], dz = r.position[2] - (*ours)[2];
+    if (std::fabs(dy) > kLiftNearUpM) return false;
+    const float reach = was ? kLiftLeaveM : kLiftNearM;
+    return dx * dx + dz * dz <= reach * reach;
 }
 
 bool Planner::NativeKept(const Remote& r) {
@@ -4264,11 +4291,7 @@ bool Planner::NativeKept(const Remote& r) {
     // keeps that player on the puppet's _Pvp copy. (rc17: PvP is on by default, so before this every session's
     // copies were puppets: 31fbd403e kept PvP copies off the real Player while both were off by default.)
     if ((PvpCopies() & (1u << r.number)) != 0 && !NativePvpCopies()) return false;
-    if (g_watch_places.load(std::memory_order_relaxed) &&
-        g_game_holds.load(std::memory_order_relaxed) == r.number) {
-        return false;  // our Link holds that copy (phase 3)
-    }
-    return true;
+    return true;  // (held by our Link: kept, only parked: NativeShows)
 }
 
 bool Planner::NativeMoves(const Remote& r) {
