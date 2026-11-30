@@ -285,9 +285,20 @@ class GameFilesTest(unittest.TestCase):
         self.assertEqual(ed.names()[:2], ["RootPane", pm.COLUMN])
         v = ed.pane(pm.COLUMN)
         self.assertFalse(v.visible)
-        self.assertEqual(v.size, (pm.COLUMN_WIDTH, 2200.0))   # (row 373: the title fits this width)
+        # (row 373: the title fits this width; row 374: it ends at the strip's header band, its bottom where it was)
+        self.assertEqual(v.size, (pm.COLUMN_WIDTH, pm.COLUMN_TOP + 1100.0))
         self.assertAlmostEqual(v.pos[0], ed.pane("Pa_Button_00").pos[0], delta=4.0)   # (the column at -1328, buttons -1330)
-        self.assertEqual(v.pos[1], 0.0)
+        self.assertEqual(v.pos[1] - v.size[1] / 2.0, -1100.0)
+        self.assertEqual(v.pos[1] + v.size[1] / 2.0, pm.COLUMN_TOP)
+        # COLUMN_TOP is the strip's header band's bottom edge: P_MenuHeader_00 (y 40, 658 high) under N_Header_00
+        strip = common[pm.OVERLAY_LAYOUT]
+        st = snail_uiedit.Editor(snail_layout.Layout(strip))
+        head = st.pane("P_MenuHeader_00")
+        self.assertEqual(st.pane("N_Header_00").pos[1] + head.pos[1] - head.size[1] / 2.0, pm.COLUMN_TOP)
+        # rc17b: the - page is the strip's LAST pane (add_minus_page): every pane of the strip keeps its index
+        made = snail_uiedit.Editor(snail_layout.Layout(pm.add_minus_page(strip, *pm.shown_page(pages))))
+        self.assertEqual(made.names()[:len(st.names())], st.names())
+        self.assertEqual(made.names()[-1], pm.MINUS_PAGE)
         src = snail_uiedit.Editor(snail_layout.Layout(pages))
         w = src.pane(pm.COLUMN_SOURCE)
         texs = lambda e, p: [[t.ptr[0x8].text for t in q.ptr[0x0].items if t is not None and 0x8 in t.ptr]
