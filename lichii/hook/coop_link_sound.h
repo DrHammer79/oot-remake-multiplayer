@@ -81,6 +81,10 @@ inline constexpr std::uint64_t kNaviAsset = 0x990;   // 8 bytes
 inline constexpr std::uint64_t kNaviText = 0x998;    // kNameMax + 1 bytes
 inline constexpr std::uint64_t kNaviHandle = 0x9d0;  // kHandleSlots handles of 8 bytes
 inline constexpr std::uint64_t kNaviEnd = 0xa10;
+// Row 316 (Status_Red): the command name the fairy's red is played with, and its play request, after the Navi's cells.
+inline constexpr std::uint64_t kNaviRedText = 0xa10;     // 0x20 bytes ("Mat_Status_Red" and the 0)
+inline constexpr std::uint64_t kNaviRedRequest = 0xa30;  // 0x30 bytes (CoopPuppet::block::kPlayRequest's layout)
+inline constexpr std::uint64_t kNaviRedEnd = 0xa60;
 }  // namespace block
 
 // Limits (one place, so the tests and docs/puppet.md say the same).
@@ -319,5 +323,73 @@ void Finish(Player& player, std::uint64_t result, CoopPuppet::Guest& guest, std:
             const std::string& who, const Say& say, bool debug);
 // Whether `name` is one of the names in a ", "-joined Playing list.
 bool AlreadyPlaying(std::string_view playing, std::string_view name);
+
+// --- Row 316: her Navi's red (Status_Red) ----------------------------------------------------------------------
+// The game's own Navi turns red at low life (AI/Navi.utility.root.ainb in Pack/Actor/Npc_Navi: OneShotASPlay of the
+// AS command Mat_Status_Red on the partial MaterialAnim; else OneShotASRemove of that partial's slot). It is a
+// material animation (Npc_Navi_Color, the clip Status_Red), not an ELink key, so the Navi keys (piece kNaviPiece)
+// never carried it. Sender: while one of our Navi's AS slots plays it, the key kNaviRedKey goes as piece kNaviPiece
+// (no protocol change), again every kNaviRedRepeatMs (a late joiner, a reconnect), and an end when it stops or she
+// is put away. Receiver: the key is not given to ELink; it turns the red on her player's fairy on (the game's own
+// play of Mat_Status_Red, kPlayAs, on the partial MaterialAnim found the game's way) and off (the game's own remove,
+// kRemoveAs). The fairy copies carry Navi's own AS file for it (tools/puppet_pack look_items.NAVI_COPY_AS).
+// A build before this one plays the key through ELink: its search finds no such key, nothing is shown.
+inline constexpr std::string_view kNaviRedKey = "Status_Red";
+inline constexpr std::string_view kNaviRedCommand = "Mat_Status_Red";
+inline constexpr std::string_view kNaviRedPartial = "MaterialAnim";
+inline constexpr std::uint64_t kNaviRedRepeatMs = 2000;
+inline constexpr std::uint64_t kNaviRedHoldMs = 5000;  // no start heard this long: the red goes (a lost end)
+namespace addr {
+// OneShotASRemove's call (its execute, vtable 0x84a0d4b0 slot 39 = main+0x7390c0): (controller, slot,
+// w2 = b == 1 ? 3 : (s8)b with b = u8 [controller + kAsBlendKind], s0 = blend frames, < 0 the controller's own).
+// It refuses a slot < 0 or >= the slot count. reports/navi-red-316.md (Session 2, item 6).
+inline constexpr std::uint64_t kRemoveAs = 0x739630;
+inline constexpr std::uint64_t kAsBlendKind = 0x131;
+// The game's partial lookup (OneShotASPlay's execute, main+0x201f80): r = [[controller + 0x48] + 0x10], the ASB
+// file [r + 8], its partial count s32 [file + 0x24], its string pool file + u32 [file + 0x3c], partial i's name
+// at pool + s32 [[r + 0x30] + 16 i]; its command count u32 [file + 0x0c] (the game's Dm_Npc_Navi file: 0).
+inline constexpr std::uint64_t kAsResource = 0x48;
+inline constexpr std::uint64_t kAsResourceInner = 0x10;
+inline constexpr std::uint64_t kAsFile = 0x8;
+inline constexpr std::uint64_t kAsPartials = 0x30;
+inline constexpr std::uint64_t kAsbCommandCount = 0x0c;
+inline constexpr std::uint64_t kAsbPartialCount = 0x24;
+inline constexpr std::uint64_t kAsbPool = 0x3c;
+}  // namespace addr
+
+// A slot command of our Navi's that is her red.
+bool IsNaviRed(std::string_view slot_command);
+// The sender's rule: what to send, given whether our Navi is red now (each kTrackEveryMs).
+class NaviRedSender {
+public:
+    std::optional<EffectOut> Step(bool red, std::uint64_t now_ms);
+
+private:
+    bool sent_ = false;
+    std::uint64_t sent_ms_ = 0;
+};
+// The calc thread, every kTrackEveryMs: our Navi red now (false: not red, or not out). Puts what Step gives with
+// the caught effects (sent next frame).
+void NoteOurNaviRed(bool red, std::uint64_t now_ms);
+
+// The receiver's state (one per puppet slot).
+struct NaviRed {
+    std::uint64_t until_ms = 0;  // red wanted until then (each start heard: now + kNaviRedHoldMs; an end: 0)
+    std::uint64_t fairy = 0;     // the fairy the last call was for (a new fairy: her AS starts with no red)
+    bool shown = false;          // the fairy plays it (the last call made)
+    bool asked = false;          // what the waiting call does
+    std::uint64_t unable = 0;    // a fairy with no command or no MaterialAnim partial (the game's file): not asked again
+};
+void HeardNaviRed(NaviRed& red, bool end, std::uint64_t now_ms);
+// The AS controller of an actor (CoopPuppet::addr::kControllerPath), 0 none.
+std::uint64_t AsController(CoopPuppet::Guest& guest, std::uint64_t actor);
+// The partial's slot as the game finds it; -1 not found or unreadable; -2 the file has no commands.
+std::int32_t PartialSlot(CoopPuppet::Guest& guest, std::uint64_t controller, std::string_view partial);
+// The next call for the fairy's red, if any: its play or its remove.
+std::optional<CoopPuppet::Call> NaviRedNext(NaviRed& red, CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                            std::uint64_t fairy, std::uint64_t block, std::uint64_t now_ms);
+// The call was made (Finish) or not (Dropped: asked again later).
+void NaviRedFinish(NaviRed& red);
+void NaviRedDropped(NaviRed& red);
 
 } // namespace CoopLinkSound

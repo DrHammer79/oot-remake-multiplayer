@@ -2159,6 +2159,31 @@ class FullBuildTest(unittest.TestCase):
         m = build.build(self.romfs, os.path.join(self.dir, "modb0"), log=lambda *_: None, tunics=(), blade_copies=0)
         self.assertIsNone(m["blade_items"])
 
+    def test_navi_copies_name_navis_own_as(self):
+        # Row 316 (Status_Red): the fairy copies (Dm_Npc_Navi_Look<k>) name Navi's own AS file (its Mat_Status_Red
+        # command), the game's own Dm_Npc_Navi file has none; every other item keeps its own ASRef.
+        from puppet_pack import look_items
+        mi = "Component/ModelInfo/{}.engine__component__ModelInfo.bgyml"
+
+        def members_of(item):
+            return {
+                f"Actor/{item}.engine__actor__ActorParam.bgyml": byml.dumps(
+                    {"$parent": "Work/Actor/Dm_Npc_Base.engine__actor__ActorParam.gyml",
+                     "Components": {"ModelInfoRef": "?" + mi.format(item), "ASRef": f"?AS/{item}.root.asb"}}),
+                mi.format(item): byml.dumps({"FmdbName": item, "ModelProjectName": "Npc_Navi",
+                                             "ModelVariationAnims": [{"Fmab": "Npc_Navi_Color.fmab", "Frame": 0.0}]}),
+            }
+
+        self.assertIn(look_items.NAVI_ITEM, look_items.ITEMS)
+        for slot in (1, 5):
+            _, ap, _ = look_items.copy_pack(members_of("Dm_Npc_Navi"), "Dm_Npc_Navi", slot)
+            comps = byml.loads(ap)["Components"]
+            self.assertEqual(comps["ASRef"], "?AS/Npc_Navi.root.asb")
+            self.assertEqual(comps["ModelInfoRef"], "?" + mi.format(f"Dm_Npc_Navi_Look{slot}"))
+        other = "Armor_Adult_Zora"
+        _, ap, _ = look_items.copy_pack(members_of(other), other, 1)
+        self.assertEqual(byml.loads(ap)["Components"]["ASRef"], f"?AS/{other}.root.asb")
+
     def test_look_copy_keeps_the_whole_model_info(self):
         # held-piece: a copy's ModelInfo is the item's own with only the model project renamed,
         # its `$parent`s merged in (the Giant's Knife names its model only through one), so the

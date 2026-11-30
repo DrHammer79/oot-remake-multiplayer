@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <mutex>
 #include <set>
 #include <utility>
@@ -35,6 +36,9 @@ static_assert(block::kNaviText == block::kNaviAsset + 8 && block::kNaviText + kN
 static_assert(block::kNaviHandle + 8 * block::kHandleSlots == block::kNaviEnd);
 static_assert(block::kNaviEnd <= CoopPuppet::block::kSize);
 static_assert(block::kEffectEnd <= CoopPuppet::block::kSize);
+static_assert(block::kNaviRedText == block::kNaviEnd && block::kNaviRedRequest == block::kNaviRedText + 0x20);
+static_assert(kNaviRedCommand.size() + 1 <= 0x20);
+static_assert(block::kNaviRedEnd == block::kNaviRedRequest + 0x30 && block::kNaviRedEnd <= CoopPuppet::block::kSize);
 
 namespace {
 
@@ -732,6 +736,161 @@ void Finish(Player& player, std::uint64_t result, CoopPuppet::Guest& guest, std:
     }
     player.assets[player.name] = asset;
     player.found = true;  // it plays as the next call
+}
+
+// --- Row 316: her Navi's red ------------------------------------------------------------------------------------
+
+bool IsNaviRed(std::string_view slot_command) {
+    // The slot keeps the command's name; its clip's name is accepted too (which one the slot holds is not proven).
+    return slot_command == kNaviRedCommand || slot_command == kNaviRedKey;
+}
+
+std::optional<EffectOut> NaviRedSender::Step(bool red, std::uint64_t now_ms) {
+    if (red) {
+        if (sent_ && now_ms >= sent_ms_ && now_ms - sent_ms_ < kNaviRedRepeatMs) {
+            return std::nullopt;
+        }
+        sent_ = true;
+        sent_ms_ = now_ms;
+        return EffectOut{std::string(kNaviRedKey), false, kNaviPiece};
+    }
+    if (!sent_) {
+        return std::nullopt;
+    }
+    sent_ = false;
+    return EffectOut{std::string(kNaviRedKey), true, kNaviPiece};
+}
+
+void NoteOurNaviRed(bool red, std::uint64_t now_ms) {
+    std::lock_guard lock(CaughtMutex());
+    static NaviRedSender sender;  // under CaughtMutex
+    if (auto out = sender.Step(red, now_ms)) {
+        if (CaughtEffects().size() < kCaughtMax) {
+            CaughtEffects().push_back(std::move(*out));
+        } else if (!out->end) {
+            sender = NaviRedSender{};  // not kept: the start goes again next time
+        }
+    }
+}
+
+void HeardNaviRed(NaviRed& red, bool end, std::uint64_t now_ms) {
+    red.until_ms = end ? 0 : now_ms + kNaviRedHoldMs;
+}
+
+namespace {
+template <typename T>
+bool GuestValue(CoopPuppet::Guest& guest, std::uint64_t at, T& out) {
+    return guest.Read(at, &out, sizeof out);
+}
+}  // namespace
+
+std::uint64_t AsController(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t at = actor;
+    for (const std::uint64_t step : CoopPuppet::addr::kControllerPath) {
+        std::uint64_t next = 0;
+        if (at == 0 || !GuestValue(guest, at + step, next) || next == 0) {
+            return 0;
+        }
+        at = next;
+    }
+    return at;
+}
+
+std::int32_t PartialSlot(CoopPuppet::Guest& guest, std::uint64_t controller, std::string_view partial) {
+    std::uint64_t res = 0, r = 0, file = 0, names = 0;
+    std::uint32_t commands = 0, pool = 0;
+    std::int32_t count = 0;
+    if (controller == 0 || !GuestValue(guest, controller + addr::kAsResource, res) || res == 0 ||
+        !GuestValue(guest, res + addr::kAsResourceInner, r) || r == 0 || !GuestValue(guest, r + addr::kAsFile, file) ||
+        file == 0 || !GuestValue(guest, file + addr::kAsbCommandCount, commands) ||
+        !GuestValue(guest, file + addr::kAsbPartialCount, count) || !GuestValue(guest, file + addr::kAsbPool, pool) ||
+        !GuestValue(guest, r + addr::kAsPartials, names) || names == 0) {
+        return -1;
+    }
+    if (commands == 0) {
+        return -2;  // the game's own Dm_Npc_Navi file: nothing to play
+    }
+    for (std::int32_t i = 0; i < count && i < 16; ++i) {
+        std::int32_t offset = 0;
+        if (!GuestValue(guest, names + 16u * static_cast<std::uint64_t>(i), offset)) {
+            return -1;
+        }
+        std::array<char, 32> text{};
+        const std::uint64_t at = file + pool + static_cast<std::uint64_t>(static_cast<std::int64_t>(offset));
+        if (!guest.Read(at, text.data(), partial.size() + 1)) {
+            continue;
+        }
+        if (std::string_view(text.data(), partial.size()) == partial && text[partial.size()] == '\0') {
+            return i;
+        }
+    }
+    return -1;
+}
+
+std::optional<CoopPuppet::Call> NaviRedNext(NaviRed& red, CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                            std::uint64_t fairy, std::uint64_t block, std::uint64_t now_ms) {
+    if (fairy != red.fairy) {
+        red.fairy = fairy;
+        red.shown = false;  // a new fairy (or none): her AS plays no red
+        red.unable = 0;
+    }
+    const bool want = now_ms < red.until_ms;
+    if (fairy == 0 || main_base == 0 || block == 0 || want == red.shown || fairy == red.unable) {
+        return std::nullopt;
+    }
+    const std::uint64_t controller = AsController(guest, fairy);
+    const std::int32_t slot = PartialSlot(guest, controller, kNaviRedPartial);
+    if (slot == -2) {
+        red.unable = fairy;  // the game's own file (no commands): the red cannot show on her, not asked again
+        return std::nullopt;
+    }
+    if (slot < 0) {
+        return std::nullopt;  // not readable yet (a fairy being made) or no such partial: asked again next frame
+    }
+    CoopPuppet::Call c;
+    if (want) {
+        std::array<char, 0x20> name{};
+        std::memcpy(name.data(), kNaviRedCommand.data(), kNaviRedCommand.size());
+        const std::uint64_t text = block + block::kNaviRedText;
+        // The play request (CoopPuppet::block::kPlayRequest's layout): +0 actor, +8 name, +0x10 slot, +0x14 rate,
+        // +0x18 and +0x1c -1.0, +0x20 skip-if-same (1, as OneShotASPlay's), +0x28 node 0.
+        std::array<std::uint8_t, 0x30> request{};
+        const float rate = 1.0f, unset = -1.0f;
+        std::memcpy(request.data() + 0x00, &fairy, 8);
+        std::memcpy(request.data() + 0x08, &text, 8);
+        std::memcpy(request.data() + 0x10, &slot, 4);
+        std::memcpy(request.data() + 0x14, &rate, 4);
+        std::memcpy(request.data() + 0x18, &unset, 4);
+        std::memcpy(request.data() + 0x1c, &unset, 4);
+        request[0x20] = 1;
+        const std::uint64_t at = block + block::kNaviRedRequest;
+        if (!guest.Write(text, name.data(), name.size()) || !guest.Write(at, request.data(), request.size())) {
+            return std::nullopt;
+        }
+        c.function = main_base + CoopPuppet::addr::kPlayAs;
+        c.x[0] = at;
+    } else {
+        std::uint8_t b = 0;
+        if (!GuestValue(guest, controller + addr::kAsBlendKind, b)) {
+            return std::nullopt;
+        }
+        const std::int32_t kind = b == 1 ? 3 : static_cast<std::int32_t>(static_cast<std::int8_t>(b));
+        c.function = main_base + addr::kRemoveAs;
+        c.x[0] = controller;
+        c.x[1] = static_cast<std::uint32_t>(slot);
+        c.x[2] = static_cast<std::uint32_t>(kind);
+        c.s0 = -1.0f;  // the controller's own blend
+    }
+    red.asked = want;
+    return c;
+}
+
+void NaviRedFinish(NaviRed& red) {
+    red.shown = red.asked;
+}
+
+void NaviRedDropped(NaviRed&) {
+    // shown is unchanged: the next Next asks again.
 }
 
 } // namespace CoopLinkSound
