@@ -24,13 +24,13 @@
 #include <string>
 #include <thread>
 
-#include "coop_exit_thread.h"
 #include <vector>
 
 
 #include "common/logging.h"
 #include "coop/host/game_items.hpp"
 #include "coop_camera.h"
+#include "coop_exit_thread.h"
 #include "coop_cheat_give.h"
 #include "coop_cheats.h"
 #include "coop_fairy.h"

@@ -12,11 +12,11 @@
 #include <string>
 #include <thread>
 
-#include "coop_exit_thread.h"
 #include <vector>
 
 #include <monocypher.h>
 
+#include "coop_exit_thread.h"
 #include "coop_hook.h"
 #include "coop_mod_plugins.h"
 #include "coop_mod_screens.h"

@@ -495,8 +495,7 @@ TEST_CASE("hookshot: crash-age-0130 row 377: a module-lifetime thread destroyed 
         const std::string src = ReadFile(kRepo / "hookshot" / "src" / file);
         INFO(file);
         CHECK(src.find(decl) != std::string::npos);
-        CHECK(src.find("
-std::thread g_") == std::string::npos);
+        CHECK(src.find("\nstd::thread g_") == std::string::npos);
     }
 }
 
