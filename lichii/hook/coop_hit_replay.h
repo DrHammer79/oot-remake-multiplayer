@@ -157,10 +157,20 @@ public:
         return it == ids_.end() ? 0xffffffffu : it->second;
     }
 
+    // Any thread: how many hits we have written into this Life component (row 371: our Link's Life keeps its last
+    // hit id at 0xffffffff through a replay it takes, so its id never says the replay landed; this count says
+    // a replay was written, so its fall can be told from harm).
+    std::uint32_t Writes(std::uint64_t life) {
+        std::lock_guard lock(ids_mutex_);
+        const auto it = writes_.find(life);
+        return it == writes_.end() ? 0u : it->second;
+    }
+
     // A new scene: its Life components may sit where the old ones were.
     void Forget() {
         std::lock_guard lock(ids_mutex_);
         ids_.clear();
+        writes_.clear();
     }
 
     std::size_t Waiting() {
@@ -194,6 +204,7 @@ private:
         {
             std::lock_guard lock(ids_mutex_);
             ids_[life] = id;
+            ++writes_[life];
         }
         guest.Write(life + kHitHeader, header.data(), sizeof(header));
         guest.Write(life + kHitAmount, amount.data(), sizeof(amount));
@@ -207,6 +218,7 @@ private:
     std::vector<Hit> hits_;  // under hits_mutex_
     std::mutex ids_mutex_;
     std::unordered_map<std::uint64_t, std::uint32_t> ids_;  // Life component: the hit id we wrote last
+    std::unordered_map<std::uint64_t, std::uint32_t> writes_;  // Life component: hits written (Writes)
 };
 
 } // namespace CoopHitReplay

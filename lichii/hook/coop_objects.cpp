@@ -740,6 +740,10 @@ public:
     u32 ReplayedId(u64 life) {
         return replayer_.ReplayedId(life);
     }
+    // Any thread: hits written into this Life component so far (row 371, GivePvp).
+    u32 ReplayWrites(u64 life) {
+        return replayer_.Writes(life);
+    }
     // A new scene: its Life components may sit where the old ones were (ReplaySeen would wait on an old id).
     void ForgetReplayed() {
         replayer_.Forget();  // (the ids' own lock, never the Mover's: boss-intro d58e663e)
@@ -5630,6 +5634,15 @@ private:
             }
         });
         TheLinkLife().store(life);
+        // Row 371: which waiting replays have been written into our Link's Life (read after the life: a fall read
+        // above comes from a write counted here). Our Link's last hit id stays 0xffffffff when it takes our replay,
+        // so the count, not the id, says its fall can be the landing (CoopPvp::PendingGive::written).
+        const auto link_table = r.Ptr(link + kActorComponents);
+        const u64 link_life = link_table ? r.Ptr(*link_table + kComponentLife).value_or(0) : 0;
+        const u32 writes = link_life != 0 ? TheMover().ReplayWrites(link_life) : 0;
+        for (CoopPvp::PendingGive& g : pvp_) {
+            g.written = g.written || (g.replayed && link_life != 0 && writes != g.writes_at_ask);
+        }
         const bool hold = pvp_watch_.Follow(pvp_, pvp_life_, life, hits.own_hit, hits.replay_hit, hits.hit_id_read);
         pvp_life_ = life;
         // A hold read takes no new asks (they wait in PvpAsks for the next read): the held fall is booked next read
@@ -5663,6 +5676,7 @@ private:
             h.write = !ask.native;
             h.expect = CoopPvp::NextExpect(pvp_, life, ask.take);
             h.asked_ms = now;
+            h.writes_at_ask = writes;
             if (replay_ && pvp_replay_) {
                 Mover::Hit hit;
                 hit.actor = link;
@@ -5707,6 +5721,7 @@ private:
                     CoopLifeGauge::TheRefresher().Want(SteadyNowMs());  // row 238: the HUD shows it
                     LOG_INFO(Core, "coop: pvp: our Link's life {} -> {}{}", life, to,
                              it->replayed ? " (the game's hit was not taken)" : "");
+                    WithdrawPvpReplay(r, link_life, it->replayed);
                     life = to;
                     pvp_life_ = to;
                 }
@@ -5714,6 +5729,24 @@ private:
                 continue;
             }
             ++it;
+        }
+    }
+
+    // Row 371: the written fallback dealt a replayed PvP hit the game had not taken; a replay record still waiting
+    // in our Link's Life (its id ours, its present word set) is withdrawn, so a damage step taking it later (after
+    // Link's invincible frames) cannot deal the same hit again (as the enemy path's Life step does,
+    // CoopActorEvents::WithdrawReplay).
+    void WithdrawPvpReplay(Reader& r, u64 life, bool replayed) {
+        if (!replayed || life == 0 || memory_ == nullptr) {
+            return;
+        }
+        const u32 ours = TheMover().ReplayedId(life);
+        const auto record_id = r.Get<u32>(life + CoopActorEvents::kLifeRecordId);
+        const auto present = r.Get<u32>(life + CoopActorEvents::kLifeRecordPresent);
+        if (record_id && present && CoopActorEvents::WithdrawReplay(ours, *record_id, *present) &&
+            memory_->IsValidVirtualAddressRange(life + CoopActorEvents::kLifeRecordPresent, 4)) {
+            memory_->Write32(life + CoopActorEvents::kLifeRecordPresent, 0);
+            LOG_INFO(Core, "coop: pvp: the replay still waiting in our Link's Life was withdrawn (id {:#x})", ours);
         }
     }
 
