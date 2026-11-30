@@ -198,6 +198,30 @@ def add_minus_page(d, place, size):
                                new_id=_new_id)
 
 
+def add_minus_page_under(d, place, size, log=print):
+    """add_minus_page with MINUS_PAGE the root's FIRST child (drawn first): under every pane of the strip, its tab row
+    and footer included, as co-op's own screen CoopMenu_00 is (drawn before the strip; coop_menu.py). Row 374 (owner,
+    rc17: "the banners overlap the top row again"): made last, our page drew over the strip's tab row, and the buttons'
+    column panel (add_column: the System page's P_SystemBg_00, 2200 high, the whole screen) hid Characters and Key
+    Items. This page is the strip's only when co-op's own screen is not made (a Character Select mod's Characters tab:
+    build.py, merge_tables.pack_edit). The move is snail_uiedit's insert (pane, part, animation and property indices
+    all moved with it, then checked). A strip it cannot read that way keeps the page last (said once in the pack's log):
+    the page then shows as before, never lost."""
+    out = add_minus_page(d, place, size)
+    from . import snail_layout, snail_uiedit
+    try:
+        made = snail_uiedit.Editor(snail_layout.Layout(bytes(out)))
+        page = made.clone(MINUS_PAGE, MINUS_PAGE)
+        dst = snail_uiedit.Editor(snail_layout.Layout(bytes(d)))
+        if MINUS_PAGE in dst.names() or dst.names()[0] != TAB_ROOT:
+            raise PauseMenuError("the strip's first pane is not %s" % TAB_ROOT)
+        dst.insert(TAB_ROOT, [page], at=1)
+        return snail_layout.build(dst.lay)
+    except (PauseMenuError, AssertionError, KeyError, IndexError, ValueError, TypeError, struct.error) as e:
+        log("pause menu: the - page is drawn over the strip's tabs (not moved under them: %s: %s)" % (type(e).__name__, e))
+        return out
+
+
 def add_page(d):
     """PlusMenu_00.buil with Longshot Settings' page: a copy of the System page (Pa_System_00) under
     N_InOut_00 where a shown page sits (the strip's slide taken off: x 0, the System page's y). (0.11.9, the
@@ -538,7 +562,7 @@ def make(reader, dicts, recompress, strings=ui_pack.STRINGS, minus_page=True):
         raise PauseMenuError("%s has no %s" % (COMMON_ARCHIVE, PAGES_LAYOUT))
     read = entries
     place, size = shown_page(pages[0])
-    overlay = (lambda d: add_guide_key(add_minus_page(add_tab(d), place, size))) if minus_page \
+    overlay = (lambda d: add_guide_key(add_minus_page_under(add_tab(d), place, size))) if minus_page \
         else (lambda d: add_guide_key(add_tab(d)))   # (row 339b: the footer's A key last, found by name)
     system = lambda d: with_column(_system_layout(d), pages[0])
     for layout, edit in ((OVERLAY_LAYOUT, overlay), (PAGES_LAYOUT, add_page), (SYSTEM_LAYOUT, system)):
