@@ -12,7 +12,7 @@
 // a kind that fails is left out of the pack, so FormActorFor never makes it. Verb numbers: the game's action verb
 // enum (coop_enemy_forms.h top), its names in decompressed main at file offset 0x3eea566: 1 Walk, 3 Strafe, 4 Run,
 // 9 BackStep, 10 BackFlip, 13 Jump, 22 Turn, 40 Wait, 72 LookAround, 95 Appear, 96 Disappear, 112 BasicAttack,
-// 116 RushAttack, 118 DodgeAttack.
+// 116 RushAttack, 118 DodgeAttack (P4: coord reports/forms-kinds-342-p4-tools/verbnames.json, the same enum read).
 //
 // Each kind's asked verbs (the dump romfs, read 2026-11-29):
 // - Stalchild: 1, 40, 95, 96, 112 (its pack: Enemy_Stalchild_LandBattle.actionseq.root and the RangeKeepMove's
@@ -25,6 +25,16 @@
 //   nodes). No Walk: the stick runs.
 // - Wolfos: 1, 4, 9, 10, 13, 22, 31, 40, 80, 95, 112, 174, 188, 202 (AI.Global Enemy_Wolfos_LandBattle, 19 nodes).
 // - Not a kind: the Moblin with club (Enemy_Moblin_Club): its AI asks only 40, 73, 112, no Walk or Run.
+// P4 (forms-kinds-p4, the dump romfs read 2026-11-30; each passes check_form, with this many ask nodes in its fight
+// AI): the moves its own AI asks that its action root has as a plain command (reports/forms-kinds-342-p4-tools
+// p4-scan.txt); the rows map only a walk, an attack and at most two more of them.
+// - Dinolfos (11): Walk, Run, Jump, BackStep, RushAttack (also Strafe, SideStep, Turn, Appear, Uproar ...).
+// - Iron Knuckle (black, 8): Walk, Run, BasicAttack, DodgeAttack (also Sit, StandUp, Turn).
+// - Like Like (3): Walk, BasicAttack (also Flee). Torch Slug (2): Walk, Run, BasicAttack (also Flee, Summon, Turn).
+// - ReDead, Gibdo (15 each): Walk, BasicAttack (also Crouch, Sit, Stand, Tired, TurnAround; no Run asked).
+// - Not kinds (yet): Lizalfos (Enemy_Lizalfos has no Enemy_Lizalfos_Name label in ActorMsg/Enemy.msbt and no
+//   museum entry, so the strip has no game name for it); Tektite (no attack verb), Keese/Bubble/Peahat (flying),
+//   Octorok/Deku Baba/Freezard/Amos/Scrub/Skulltula (no Walk or Run asked), Leever (no attack), Beamos (no BSA).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe. Variations (SideStep:Left, Jump:ToBehind)
@@ -66,7 +76,7 @@ struct Kind {
 
 // The rows (tools/puppet_pack/enemy_forms.py KINDS). Row 0 is the default kind (P1's Stalchild, unchanged); the
 // others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind, the swap strip's pick).
-inline constexpr std::array<Kind, 4> kKinds{{
+inline constexpr std::array<Kind, 10> kKinds{{
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 4,
      .attack = 112, .attack_ms = 900, .a_press = APress::hide, .a_verb = 96, .a_back = 95, .a_ms = 1200,
      .r_verb = 0, .r_ms = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f},
@@ -79,6 +89,26 @@ inline constexpr std::array<Kind, 4> kKinds{{
     {.enemy = "Enemy_Wolfos", .actor = "CoopForm_Wolfos", .age = Age::any, .walk = 1, .run = 4,
      .attack = 112, .attack_ms = 1000, .a_press = APress::move, .a_verb = 13, .a_back = 0, .a_ms = 1200,
      .r_verb = 10, .r_ms = 900, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f},
+    // P4 (forms-kinds-p4). The busy times are choices (NOT proven: no game run); camera radius from each
+    // Enemy_<X>_Dictionary EnemyDictionaryParam CharacterBoundingRadius.
+    {.enemy = "Enemy_Dinolfos", .actor = "CoopForm_Dinolfos", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 116, .attack_ms = 1500, .a_press = APress::move, .a_verb = 13, .a_back = 0, .a_ms = 1200,
+     .r_verb = 9, .r_ms = 800, .places = true, .reach_m = 4.0f, .camera_radius_m = 2.0f},
+    {.enemy = "Enemy_IronKnuckle_Black", .actor = "CoopForm_IronKnuckle_Black", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 112, .attack_ms = 1800, .a_press = APress::move, .a_verb = 118, .a_back = 0, .a_ms = 1800,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 2.5f, .camera_radius_m = 3.8f},
+    {.enemy = "Enemy_LikeLike", .actor = "CoopForm_LikeLike", .age = Age::any, .walk = 1, .run = 0,
+     .attack = 112, .attack_ms = 1500, .a_press = APress::move, .a_verb = 0, .a_back = 0, .a_ms = 0,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.5f},
+    {.enemy = "Enemy_TorchSlug", .actor = "CoopForm_TorchSlug", .age = Age::any, .walk = 1, .run = 4,
+     .attack = 112, .attack_ms = 1000, .a_press = APress::move, .a_verb = 0, .a_back = 0, .a_ms = 0,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 1.5f, .camera_radius_m = 1.4f},
+    {.enemy = "Enemy_ReDead", .actor = "CoopForm_ReDead", .age = Age::any, .walk = 1, .run = 0,
+     .attack = 112, .attack_ms = 1500, .a_press = APress::move, .a_verb = 0, .a_back = 0, .a_ms = 0,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 1.5f, .camera_radius_m = 2.0f},
+    {.enemy = "Enemy_Gibdo", .actor = "CoopForm_Gibdo", .age = Age::any, .walk = 1, .run = 0,
+     .attack = 112, .attack_ms = 1500, .a_press = APress::move, .a_verb = 0, .a_back = 0, .a_ms = 0,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 1.5f, .camera_radius_m = 2.0f},
 }};
 
 // The row of form actor `actor` (none: not a kind).
