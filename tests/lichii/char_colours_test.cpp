@@ -905,3 +905,42 @@ TEST_CASE("NaviBody: a model without the body materials gets no set") {
     CHECK(NaviBodyParam(0xFF8000u)[1] == doctest::Approx(128 / 255.0));
     CHECK(NaviBodyParam(0xFF8000u)[2] == doctest::Approx(0.0));
 }
+
+// Row 358 round 4 (rc17o): the other player's fairy (Dm_Npc_Navi / Dm_Npc_Navi_Look<k>) draws her body with Mt_Body_Dm
+// and Mt_Hair_Dm, whose ns_param_color1 is the file's cream too (WHITE up close on the other game). A fairy's NaviBody
+// sets exactly those two (never her wings, never our Navi's names); our own Navi's NaviBody finds nothing on her model.
+TEST_CASE("NaviBody: the other player's fairy gets her player's body on Mt_Body_Dm and Mt_Hair_Dm") {
+    FakeGame f({
+        {"Mt_Body_Dm", 1, 1, {"ns_param_color0", "ns_param_color1"}},
+        {"Mt_Hair_Dm", 1, 1, {"ns_param_color0", "ns_param_color1"}},
+        {"Mt_Wings", 1, 1, {"ns_param_color0", "ns_param_color1"}},
+    });
+    f.set_writes = true;
+    const Game g = f.AsGame();
+    NaviBody own;   // (our own Navi's materials: not on the fairy's model)
+    own.Frame(g, FakeGame::kActor, FakeGame::kCell, 0x2A1050u);
+    CHECK(f.sets.empty());
+    NaviBody fairy(kFairyBodyMaterials);
+    CHECK(fairy.Frame(g, FakeGame::kActor, FakeGame::kCell, std::nullopt) == 0);   // her player on Default: nothing
+    fairy.Frame(g, FakeGame::kActor, FakeGame::kCell, 0x2A1050u);                  // Dark
+    REQUIRE(f.sets.size() == 2);
+    for (std::size_t i = 0; i < 2; i++) {
+        CHECK(f.sets[i].mat == static_cast<std::int64_t>(i));   // Mt_Body_Dm, Mt_Hair_Dm; never Mt_Wings
+        CHECK(f.sets[i].param == 1);                            // ns_param_color1
+        CHECK(f.sets[i].f[0] == doctest::Approx(0x2A / 255.0));
+        CHECK(f.sets[i].f[1] == doctest::Approx(0x10 / 255.0));
+        CHECK(f.sets[i].f[2] == doctest::Approx(0x50 / 255.0));
+        CHECK(f.sets[i].f[3] == doctest::Approx(0.75));
+    }
+    CHECK(fairy.Active());
+    // every preset / picked colour the same way: another colour is set at once on both
+    fairy.Frame(g, FakeGame::kActor, FakeGame::kCell, 0xFF8000u);
+    REQUIRE(f.sets.size() == 4);
+    CHECK(f.sets[3].f[0] == doctest::Approx(1.0));
+    CHECK(f.sets[3].f[1] == doctest::Approx(128 / 255.0));
+    // her player back on Default: the file's own values back, then nothing more
+    fairy.Frame(g, FakeGame::kActor, FakeGame::kCell, std::nullopt);
+    REQUIRE(f.sets.size() == 6);
+    fairy.Frame(g, FakeGame::kActor, FakeGame::kCell, std::nullopt);
+    CHECK_FALSE(fairy.Active());
+}

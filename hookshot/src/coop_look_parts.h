@@ -72,8 +72,9 @@ std::size_t NaviPainted(CoopLookPaint::Format f, std::span<const std::uint8_t> t
 // scaled, encoded again). Round 2 thought the white body came from this texture; the rc14 hand shots showed it did
 // not: the white is her materials' ns_param_color1 (the file's cream), which round 3 sets to the chosen colour
 // (CoopCharColours::NaviBody, proven on lane 1). This dim paint stays: the lane-1 proof shots were taken with it
-// (body dim violet, never white). The puppets' fairy body (BC7 Mt_Hair_Dm_Npc_Navi_Alb, another material) reads in
-// its colour already and is painted as chosen.
+// (body dim violet, never white). The puppets' fairy body (BC7 Mt_Hair_Dm_Npc_Navi_Alb on Mt_Body_Dm/Mt_Hair_Dm) is
+// painted as chosen; her materials' ns_param_color1 holds the same cream, set per fairy too (row 358 round 4,
+// CoopCharColours::kFairyBodyMaterials).
 inline constexpr float kNaviSelfLitScale = 0.1f;
 bool IsNaviSelfLit(std::string_view texture);
 std::uint32_t NaviSelfLit(std::uint32_t colour);
