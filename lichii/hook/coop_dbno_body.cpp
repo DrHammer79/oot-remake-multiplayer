@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <mutex>
@@ -141,6 +142,18 @@ std::optional<AsSlot> ReadSlot0(CoopPuppet::Guest& guest, std::uint64_t actor) {
     out.name.assign(name.data(), strnlen(name.data(), name.size()));
     return out;
 }
+
+namespace {
+// Our Link's Player work [[actor+0x270]+0x358] (the x0 of the game's move + turn, main+0x2e78250), or 0.
+std::uint64_t ReadWork(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t parts = 0, work = 0;
+    if (actor == 0 || !guest.Read(actor + addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + addr::kComponentWork, &work, sizeof work)) {
+        return 0;
+    }
+    return work;
+}
+}  // namespace
 
 std::optional<std::uint32_t> ReadDoAction(CoopPuppet::Guest& guest, std::uint64_t actor) {
     std::uint64_t parts = 0, work = 0;
@@ -326,6 +339,10 @@ void Crawl::Want(const Wanted& w) {
         held_actor_.store(0, std::memory_order_release);
         play_noted_ = false;
         pick_receiver_.store(0, std::memory_order_release);  // (the game's own pick from this frame on: its get-up)
+        turn_actor_.store(0, std::memory_order_release);  // (the game's own axis from this frame on)
+        turn_noted_ = turn_camera_noted_ = false;
+        steer_noted_ = steer_camera_noted_ = false;
+        turn_last_us_ = 0;
     }
     want_ = w;
     bsa_.store(w.bsa, std::memory_order_release);
@@ -359,6 +376,90 @@ std::optional<std::string> UnseenWhy(bool downed_or_spectating, std::uint8_t sta
 void Crawl::SetPuppetActor(PuppetActor find) {
     std::lock_guard lock(mutex_);
     puppet_actor_ = std::move(find);
+}
+
+void Crawl::SetGroundOf(GroundOf ground) {
+    std::lock_guard lock(mutex_);
+    ground_of_ = std::move(ground);
+}
+
+std::optional<Crawl::Steer> Crawl::SteerFor(float stick_yaw, float stick_length) {
+    if (!std::isfinite(stick_yaw) || !std::isfinite(stick_length) || !(stick_length >= kCrawlTurnDeadZone)) {
+        return std::nullopt;
+    }
+    // (yaw as Pad::camera_yaw and TurnedAxis: x = sin, z = cos; the mover normalises it again)
+    Steer s;
+    s.dir = {std::sin(stick_yaw), 0.0f, std::cos(stick_yaw)};
+    s.speed = kSteerMetresPerS * std::min(stick_length, 1.0f) / 60.0f;
+    return s;
+}
+
+std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                                 std::uint64_t now_us) {
+    // (the lock is held; the block exists) Rows 44 + 337, patch 0056: our Link held lying is moved and turned along
+    // the stick by the game's own main+0x2e78250, once a frame; the wrap skips the game's own mover writes for him
+    // meanwhile (SkipMove), and a steer's end is one stop (the mover, speed 0).
+    if (steer_tried_) {
+        return std::nullopt;
+    }
+    steer_tried_ = true;
+    const std::uint64_t held = held_actor_.load(std::memory_order_acquire);
+    const std::uint64_t was = steer_work_.load(std::memory_order_acquire);
+    const bool on = held != 0 && held == want_.actor && want_.lying && !want_.event && !riding_;
+    std::optional<Steer> move;
+    if (on && !steer_wrapped_.load(std::memory_order_acquire)) {
+        if (!std::exchange(steer_unwrapped_noted_, true)) {
+            Note("our downed Link held lying: this Hookshot has no mover wrap (patch 0056): he is not moved by the stick");
+        }
+    } else if (on) {
+        if (const auto stick = FreshStick(now_us)) {
+            const std::optional<Ground> ground = ground_of_ ? ground_of_(stick->x, stick->y) : std::nullopt;
+            if (ground) {
+                move = SteerFor(ground->yaw, ground->length);
+            } else if (!std::exchange(steer_camera_noted_, true)) {  // (once a down)
+                Note("our downed Link held lying: no camera or stick this frame: he is not moved");
+            }
+        }
+    }
+    const std::uint64_t dir_at = block_ + addr::kBlockDir;
+    const std::uint64_t work = move ? ReadWork(guest, held) : 0;
+    if (move && work != 0 && guest.Write(dir_at, move->dir.data(), sizeof move->dir)) {
+        steer_dir_.store(dir_at, std::memory_order_release);
+        steer_at_us_.store(now_us == 0 ? 1 : now_us, std::memory_order_release);
+        steer_work_.store(work, std::memory_order_release);
+        steer_actor_ = held;
+        ++counts_.steers;
+        if (!std::exchange(steer_noted_, true)) {  // (once a down)
+            Note(std::string("our downed ") + (want_.adult ? "adult" : "child") +
+                 " Link held lying moves with the stick (the game's move + turn, main+0x2e78250; its own mover writes "
+                 "for him skipped while steered, patch 0056)");
+        }
+        CoopPuppet::Call c;
+        c.function = main_base + addr::kMoveTurn;
+        c.x[0] = work;
+        c.x[1] = dir_at;
+        c.s0 = move->speed;
+        pending_ = Pending::steer;
+        return c;
+    }
+    steer_work_.store(0, std::memory_order_release);
+    if (was == 0) {
+        return std::nullopt;
+    }
+    // The steer ended (stick let go, up, an event, a horse): one stop through the game's mover, along our last
+    // direction (as the game's own stop passes the mover's own, f_71026b20d0), only on the same live Link.
+    const std::uint64_t actor = std::exchange(steer_actor_, 0);
+    if (actor == 0 || actor != want_.actor || ReadWork(guest, actor) != was) {
+        return std::nullopt;  // (another Link, or none: his own mover is the game's)
+    }
+    ++counts_.steer_stops;
+    CoopPuppet::Call c;
+    c.function = main_base + addr::kMoverSet;
+    c.x[0] = was;
+    c.x[1] = dir_at;
+    c.s0 = 0.0f;
+    pending_ = Pending::steer;
+    return c;
 }
 
 bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool own) {
@@ -522,6 +623,86 @@ std::optional<std::uint64_t> Crawl::PickCrawl(std::uint64_t receiver, std::uint6
     return entry;
 }
 
+std::optional<std::array<float, 3>> Crawl::TurnedAxis(const std::array<float, 3>& axis, float stick_yaw,
+                                                      float stick_length, double dt_s) {
+    static constexpr double kPi = 3.14159265358979323846;
+    if (!std::isfinite(stick_yaw) || !std::isfinite(stick_length) || !(stick_length >= kCrawlTurnDeadZone) ||
+        !std::isfinite(dt_s) || !(dt_s > 0.0) || !std::isfinite(axis[0]) || !std::isfinite(axis[1]) ||
+        !std::isfinite(axis[2])) {
+        return std::nullopt;
+    }
+    const double h = std::hypot(static_cast<double>(axis[0]), static_cast<double>(axis[2]));
+    if (!(h > 1e-6)) {
+        return std::nullopt;  // (straight up or down, or no length: no direction on the ground to turn)
+    }
+    const auto wrap = [](double a) {
+        a = std::fmod(a + kPi, 2.0 * kPi);
+        return (a < 0 ? a + 2.0 * kPi : a) - kPi;  // (-pi, pi]
+    };
+    const double now = std::atan2(static_cast<double>(axis[0]), static_cast<double>(axis[2]));  // (as Pad::camera_yaw)
+    double delta = wrap(static_cast<double>(stick_yaw) - now);
+    // Only a stick clearly back (more than kCrawlBackRad from the axis) is the game's back crawl, along the line's
+    // other end; sideways (a real stick is noise around 90 degrees) always turns toward the stick. (Build 46325195086:
+    // with the tie at exactly pi/2, a float 90 degrees, a hair past the double pi/2, turned a stick right into a left
+    // turn.)
+    if (std::abs(delta) > static_cast<double>(kCrawlBackRad)) {
+        delta = wrap(delta - kPi);
+    }
+    const double step = static_cast<double>(kCrawlTurnRadPerS) * std::min(dt_s, kCrawlTurnMaxStepS);
+    delta = std::clamp(delta, -step, step);
+    const double yaw = now + delta;
+    return std::array<float, 3>{static_cast<float>(h * std::sin(yaw)), axis[1], static_cast<float>(h * std::cos(yaw))};
+}
+
+void Crawl::NoteStick(float x, float y, std::uint64_t now_us) {
+    stick_x_bits_.store(std::bit_cast<std::uint32_t>(x), std::memory_order_relaxed);
+    stick_y_bits_.store(std::bit_cast<std::uint32_t>(y), std::memory_order_relaxed);
+    stick_at_us_.store(now_us == 0 ? 1 : now_us, std::memory_order_release);
+}
+
+std::optional<Crawl::StickNow> Crawl::FreshStick(std::uint64_t now_us) const {
+    const std::uint64_t at = stick_at_us_.load(std::memory_order_acquire);
+    if (at == 0 || now_us < at || now_us - at > kCrawlStickFreshUs) {
+        return std::nullopt;
+    }
+    return StickNow{std::bit_cast<float>(stick_x_bits_.load(std::memory_order_relaxed)),
+                    std::bit_cast<float>(stick_y_bits_.load(std::memory_order_relaxed))};
+}
+
+std::optional<std::array<float, 3>> Crawl::TurnAxis(std::uint64_t actor, std::uint32_t state,
+                                                    const std::array<float, 3>& axis, std::optional<Ground> ground,
+                                                    std::uint64_t now_us) {
+    if (actor == 0 || actor != turn_actor_.load(std::memory_order_acquire)) {
+        return std::nullopt;  // (every other crawl: no lock)
+    }
+    std::lock_guard lock(mutex_);
+    if (actor != want_.actor || !want_.lying || want_.event || want_.adult || !crawling_ ||
+        !game_crawl_.load(std::memory_order_relaxed) || state != kCrawlMoveState) {
+        turn_last_us_ = 0;  // (the next move starts its own step)
+        return std::nullopt;
+    }
+    if (!ground) {
+        if (!std::exchange(turn_camera_noted_, true)) {  // (once a down)
+            Note("our downed Link: the crawl's turn has no camera or stick this frame: the game's own straight crawl");
+        }
+        turn_last_us_ = 0;
+        return std::nullopt;
+    }
+    const double dt_s = turn_last_us_ != 0 && now_us > turn_last_us_
+                            ? static_cast<double>(now_us - turn_last_us_) / 1e6
+                            : 0.0;
+    turn_last_us_ = now_us == 0 ? 1 : now_us;
+    const std::optional<std::array<float, 3>> turned = TurnedAxis(axis, ground->yaw, ground->length, dt_s);
+    if (!turned || *turned == axis) {
+        return std::nullopt;
+    }
+    ++counts_.crawl_turns;
+    if (!std::exchange(turn_noted_, true)) {  // (once a down)
+        Note("our downed Link: the game's crawl turns with the stick (its axis, the game's step crawls along it)");
+    }
+    return turned;
+}
+
 std::optional<CoopPuppet::Call> Crawl::Ask(CoopPuppet::Guest& guest, std::int32_t v, std::uint64_t main_base) {
     // (the lock is held; the block exists)
     coop::protocol::BossAction action;
@@ -650,6 +831,8 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
         }
         // Held in kChildLyingPose: the game's own slot-0 plays are skipped from now (SkipPlay), so the pose stays.
         held_actor_.store(lie_ && down && !now ? want_.actor : 0, std::memory_order_release);
+        // Rows 44 + 337 (patch 0055): the game's crawl runs on our downed child: its axis follows the stick (TurnAxis).
+        turn_actor_.store(now && down && !want_.adult ? want_.actor : 0, std::memory_order_release);
         if (lie_ && down && !now && !held) {
             pose_seen_ = slot ? slot->name : std::string("?");
             return Play(guest, kChildLyingPose, kPlayRate, main_base);
@@ -658,6 +841,7 @@ std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::u
     }
     game_crawl_.store(false, std::memory_order_release);
     held_actor_.store(0, std::memory_order_release);  // (set again below while the pose is wanted)
+    turn_actor_.store(0, std::memory_order_release);
     if (want_.actor == 0 || (!want_.lying && releases_left_ == 0)) {
         riding_ = false;
         return std::nullopt;
@@ -781,6 +965,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         held_back_ = std::exchange(slot_taken_, false);
         shield_.tried = false;
         pose_tried_ = false;
+        steer_tried_ = false;
         unseen_.tried = false;
         for (auto& [n, h] : puppets_) {
             h.tried = false;
@@ -892,6 +1077,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
             }
             return std::nullopt;  // (one action ask a frame)
         }
+        case Pending::steer:  // (the game's move: no result)
         case Pending::none:
             break;
         }
@@ -929,6 +1115,9 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         return c;
     }
     if (auto c = StepPose(guest, main_base)) {
+        return c;
+    }
+    if (auto c = StepSteer(guest, main_base, now_ms * 1000)) {
         return c;
     }
 

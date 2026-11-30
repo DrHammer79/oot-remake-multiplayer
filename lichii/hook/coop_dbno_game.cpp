@@ -687,8 +687,16 @@ Pad OnPad(const Pad& in) {
     g.button.store((in.buttons & pad::a) != 0, std::memory_order_relaxed);
     g.revive_button.store((in.buttons & pad::revive) != 0, std::memory_order_relaxed);
     switch (g.pad_mode.load(std::memory_order_relaxed)) {
-    case PadMode::downed:
+    case PadMode::downed: {
+        // Rows 44 + 337 (patch 0055): the whole left stick (before DownedPad) steers the game's crawl (TurnAxis).
+        constexpr float kFullStick = 32767.0f;  // (HID_JOYSTICK_MAX, coop_testinput.h kStickMax)
+        Body::TheCrawl().NoteStick(
+            static_cast<float>(in.stick[0]) / kFullStick, static_cast<float>(in.stick[1]) / kFullStick,
+            static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                           std::chrono::steady_clock::now().time_since_epoch())
+                                           .count()));
         return DownedPad(in, Body::TheCrawl().GameCrawl());
+    }
     case PadMode::reviver:
         return ReviverPad(in);
     case PadMode::spectating:
