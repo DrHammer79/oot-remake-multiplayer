@@ -538,7 +538,12 @@ bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool
         Note("our downed Link: the game's action verb " + std::to_string(a->verb) + " let through; crawl again after");
         return false;
     }
-    if (ground && our_slot && (want_.adult || lie_)) {
+    // Rows 44 + 337 (rc17 tour, crawl-44-4): with the mover wrap (patch 0056) StepSteer moves him lying through the
+    // game's own main+0x2e78250, and the mover's own frame update (main+0x932590, run by the game for every mover, not
+    // by a verb's node) applies it, as in the game's crawl. So his Walk / Wait stay skipped then, as in v0.12.0: in
+    // rc17 the game's Wait won slot 0 over the held pose every frame (SkipPlay never caught its play) and a downed
+    // child stood upright in a crouch-walk. Without 0056 the game's ground verb is still his only move.
+    if (ground && our_slot && (want_.adult || lie_) && !steer_wrapped_.load(std::memory_order_acquire)) {
         // 0.13.0 downed-move: a Link held in a lying pose (an adult's kLyingPose, a child's kChildLyingPose once the
         // game's crawl could not go on) has no crawl to move him: with the game's Walk / Wait skipped too, nothing
         // read the stick and he lay still. The game's own ground move runs (the pad's slow stick); its plays of
