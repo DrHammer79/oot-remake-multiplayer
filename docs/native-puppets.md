@@ -383,6 +383,8 @@ returns before anything when not connected).
     for 2 s every new ask is refused `busy` so the freed player is not caught again at once. About 1.3 s of
     mashing frees; a held button or a press every 0.6 s never does. Our numbers (the game's grab escape count is
     not read). The lifter's game gets `freed` as for every other free and lets the copy go (`Lifter::Drop`).
+    A downed player (row 317) struggles free the same way (struggle-312: the presses were dropped while downed);
+    freed, it falls still downed, and its crawl and anchor come back as when it is set down.
     Host test: `tests/lichii/lift_player_test.cpp` "row 312". Not proven in a game yet.
 - **The game's functions used:** the lifter's own lift, carry and throw (`PlayerLifterParam` `LiftThrowParams` on
   the copy's `LiftableRef`); the physics-aware setter `ExecuteActorForceSetMtx` (vtable slot 0x218,
