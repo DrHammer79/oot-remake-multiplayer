@@ -5,12 +5,15 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <mutex>
 #include <optional>
 #include <string_view>
 #include <variant>
 #include <vector>
+
+#include <fmt/format.h>
 
 #include "common/logging.h"
 #include "coop/host/session.hpp"
@@ -152,6 +155,39 @@ void Frame(coop::host::Session* session, std::uint64_t main_base) {
     // its actor is gone, so the game's queries never take it for the player meanwhile.
     for (std::uint8_t n = 1; n <= CoopNativeGuard::kSlots; ++n) {
         if (n > CoopPlayerInput::Wraps::kMaxPlayers || actors[n] == 0) CoopNativeGuard::Clear(n);
+    }
+    // Rows 368/369: the copies' asks for a controller (wrap 19) got the game's still controller, never our pad. A
+    // line when they changed (at most every 5 s); a manager without one, or one that is not still, fails the session.
+    {
+        static CoopPlayerInput::Wraps::AskCounts said{};
+        static std::uint64_t said_ms = 0;
+        const auto c = g.input.Asks();
+        const auto now_ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                           std::chrono::steady_clock::now().time_since_epoch())
+                                                           .count());
+        if (c.copy_asks != said.copy_asks && now_ms - said_ms >= 5000) {
+            LOG_INFO(Core, "coop: native player: wrap 19: {} copy asks for a controller given the game's still "
+                           "controller {:#x} (last caller main+{:#x}), {} other asks the game's own; {} not still, {} "
+                           "with none",
+                     c.copy_asks, c.still, c.last_copy_caller, c.other_asks, c.not_still, c.no_still);
+            said = c;
+            said_ms = now_ms;
+        }
+        static std::uint64_t probe_ms = 0;
+        if (now_ms - probe_ms >= 10000) {
+            probe_ms = now_ms;
+            std::string line;
+            for (const auto& p : g.input.Probes()) {
+                line += fmt::format(" main+{:#x}:{}x19={:#x}", p.caller, p.asks, p.x19);
+                if (p.copy_hits) line += fmt::format(",copy{}@x{}{}", p.copy_hits, p.reg, p.how == 1 ? "node" : "");
+            }
+            const auto calls = g.input.Calls();
+            const auto ids = g.input.ById();
+            LOG_INFO(Core, "coop: native player: wraps 16-19 calls {} {} {} {}; wrap 19 calls {} / {} (main {:#x}), "
+                           "callers:{}", ids[0], ids[1], ids[2], ids[3], calls[0], calls[1], main_base, line);
+        }
+        if (c.no_still != 0) Fail(0, "asked for a controller and the game had no still one for it (wrap 19)");
+        if (c.not_still != 0) Fail(0, "was given the game's still controller, but it had input (wrap 19)");
     }
     // Row 353: the events a copy asked for that the event-request wrap refused (coop_native_guard.h).
     for (const std::string& line : CoopNativeGuard::TakeRefusedLines()) {
