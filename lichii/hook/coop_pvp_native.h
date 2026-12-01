@@ -275,7 +275,22 @@ public:
     static constexpr std::size_t kObjects = 64;  // the oldest are dropped past this (16 players, 4 shots each)
     static constexpr std::size_t kPlaces = 64;   // per object: a 2 s flight at 30 samples a second
 
-    void Spawn(const proto::ObjectId& id, const Vec3& at, std::uint64_t now_us) { Place(id, at, std::nullopt, now_us); }
+    // `cause`: the made object's item (CoopProjectiles::CauseOf of its actor), for KeyOfStrike; 0 not known.
+    void Spawn(const proto::ObjectId& id, const Vec3& at, std::uint64_t now_us, std::uint8_t cause = 0) {
+        if (Place(id, at, std::nullopt, now_us) && cause != 0) {
+            for (auto& o : objects_) {
+                if (o.id == id) o.cause = cause;
+            }
+        }
+    }
+    // The cause its OBJECT_SPAWN named, while it is kept; nothing when not known.
+    std::optional<std::uint8_t> Cause(const proto::ObjectId& id, std::uint8_t maker, std::uint64_t now_us) const {
+        if (maker == 0 || id.maker != maker) return std::nullopt;
+        for (const auto& o : objects_) {
+            if (o.id == id && o.cause != 0 && now_us >= o.last_us && now_us - o.last_us <= kKeepUs) return o.cause;
+        }
+        return std::nullopt;
+    }
     void Sample(const proto::ObjectId& id, const std::optional<Vec3>& at, const std::optional<Vec3>& velocity,
                 std::uint64_t now_us) {
         if (at) Place(id, *at, velocity, now_us);
@@ -288,6 +303,10 @@ public:
         }
     }
     void Clear() { objects_.clear(); }
+    // Player `maker` left or joined: its objects go.
+    void Forget(std::uint8_t maker) {
+        std::erase_if(objects_, [maker](const Object& o) { return o.id.maker == maker; });
+    }
     std::size_t Size() const { return objects_.size(); }
 
     // The distance from `hit` to the path of `id`, or nothing when we do not have it as a made object of `maker`
@@ -319,6 +338,7 @@ private:
         std::optional<Vec3> velocity;
         std::uint64_t last_us = 0;
         bool gone = false;
+        std::uint8_t cause = 0;
     };
     static float Distance3(const Vec3& a, const Vec3& b) {
         const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
@@ -340,7 +360,7 @@ private:
         auto it = std::find_if(objects_.begin(), objects_.end(), [&](const Object& o) { return o.id == id; });
         if (it == objects_.end()) {
             if (objects_.size() >= kObjects) objects_.erase(objects_.begin());
-            objects_.push_back(Object{id, {}, std::nullopt, now_us, false});
+            objects_.push_back(Object{id, {}, std::nullopt, now_us, false, 0});
             it = std::prev(objects_.end());
         }
         if (it->gone) return true;  // its end is its last place
@@ -735,9 +755,9 @@ inline Tables FirstTables() {
 }
 
 // Path B takes life once its tables have the weapons (CountPathB: the game's own count where no kind row is
-// named). The victim then drops a native attacker's old PVP_HIT (242) of every kind a strike covers once that
-// attacker's strikes are seen (CoopPvpNativeGame::DropsLegacy), so no hit counts twice (proof 9); since gap 8
-// that is every kind: shots and blasts name their made object, Din's Fire is a cast (StrikeSource).
+// named). The victim then drops a native attacker's old PVP_HIT (242) of an item kind once a strike of that kind
+// is seen (CoopPvpNativeGame::DropsLegacy, LegacyLedger), so no hit counts twice (proof 9); since gap 8 every item
+// has its strike: shots and blasts name their made object, Din's Fire is a cast (StrikeSource).
 inline bool PathBLive(const Tables& t) { return !t.base_attack.empty(); }
 
 // The glue's switch (LICHII_COOP_PVP_NATIVE, row 309): on unless set to 0 or off (any case). Before row 309 it was
@@ -751,35 +771,109 @@ inline bool GlueOn(const char* v) {
     return true;
 }
 
-// The strike source that covers an old 242 cause (gap 8): the sword and the hammer (PvpSource::sword), every
-// arrow, the seed, the nut, the boomerang and the hookshot (shot), the bomb (blast) and magic (Din's Fire:
-// other). Nothing for unknown, killed or reflected (no item of a player's: kept as they were). The 242 of a cause
-// is dropped only once a strike of ITS source came from that player (and not sent once a strike of its source was
-// answered), so an item whose hits on a copy are never seen natively (U: a bomb's blast may be an actor of its
-// own) keeps today's PvP instead of losing it.
-inline std::optional<proto::PvpSource> LegacySource(std::uint8_t cause) {
+// --- One hit path per item (gap 8): the old PVP_HIT 242 per item kind ---
+
+// The item kind an old 242 cause names, and a strike's item kind: the 242 of a kind is dropped only once a strike
+// of THAT kind came from that player, and not sent once a strike of that kind was answered (review-b213-1: per
+// source was too coarse; a seed seen natively dropped the boomerang's 242 too). So an item whose hits on a copy are
+// never seen natively (U: a bomb's blast may be an actor of its own) keeps today's PvP instead of losing it. The
+// arrows of every element are one kind (one actor, NormalArrow; the element only changes the amount), the sword
+// and the hammer are one (melee: our Link's own record, PvpSource::sword). Unknown, killed and reflected are no
+// item of a player's: none.
+enum class LegacyKey : std::uint8_t { melee, arrow, seed, nut, boomerang, hookshot, bomb, magic };
+inline constexpr std::size_t kLegacyKeys = 8;
+
+inline std::optional<LegacyKey> KeyOfCause(std::uint8_t cause) {
     using C = proto::DamageCause;
     switch (static_cast<C>(cause)) {
-        case C::sword: case C::hammer:
-            return proto::PvpSource::sword;
-        case C::arrow: case C::fire_arrow: case C::ice_arrow: case C::light_arrow: case C::seed: case C::nut:
-        case C::boomerang: case C::hookshot:
-            return proto::PvpSource::shot;
-        case C::bomb:
-            return proto::PvpSource::blast;
-        case C::magic:
-            return proto::PvpSource::other;
-        default:
-            return std::nullopt;
+        case C::sword: case C::hammer: return LegacyKey::melee;
+        case C::arrow: case C::fire_arrow: case C::ice_arrow: case C::light_arrow: return LegacyKey::arrow;
+        case C::seed: return LegacyKey::seed;
+        case C::nut: return LegacyKey::nut;
+        case C::boomerang: return LegacyKey::boomerang;
+        case C::hookshot: return LegacyKey::hookshot;
+        case C::bomb: return LegacyKey::bomb;
+        case C::magic: return LegacyKey::magic;
+        default: return std::nullopt;
     }
 }
-inline bool LegacyCovered(std::uint8_t cause) { return LegacySource(cause).has_value(); }
+inline bool LegacyCovered(std::uint8_t cause) { return KeyOfCause(cause).has_value(); }
 
-// A source's index in a per-source table (source 1 to kPvpSourceMax; anything else: 0).
-inline std::size_t SourceIndex(proto::PvpSource s) {
-    const auto i = static_cast<std::size_t>(s);
-    return i >= 1 && i <= proto::kPvpSourceMax ? i - 1 : 0;
+// A strike's item kind: the sword source is melee, `other` (a cast) is magic; a shot or blast is its object's
+// kind (`object_cause`: the cause of the made object's actor, CoopProjectiles::CauseOf; nothing: not known, no key).
+inline std::optional<LegacyKey> KeyOfStrike(proto::PvpSource source, std::optional<std::uint8_t> object_cause) {
+    switch (source) {
+        case proto::PvpSource::sword: return LegacyKey::melee;
+        case proto::PvpSource::other: return LegacyKey::magic;
+        case proto::PvpSource::shot:
+        case proto::PvpSource::blast: return object_cause ? KeyOfCause(*object_cause) : std::nullopt;
+        default: return std::nullopt;
+    }
 }
+
+// Both sides of the 242 hand-over for one connection. The victim notes each kind a player struck us with
+// (Struck); the attacker notes each strike it sent (Sent: victim, seq, kind) and, when the victim answers that
+// seq (Answered), that the victim judges that kind natively. Reset on a new connection (seq starts again at 1, so
+// an old entry must never match a new answer: review-b213-1), Forget when a player leaves or joins.
+class LegacyLedger {
+public:
+    static constexpr std::size_t kSent = 64;
+
+    // True the first time player `attacker` struck us with `key` (logged).
+    bool Struck(std::uint8_t attacker, LegacyKey key) { return Set(struck_, attacker, key); }
+    void Sent(std::uint8_t victim, std::uint32_t seq, LegacyKey key) {
+        if (victim == 0 || victim > proto::kMaxPlayers) return;
+        sent_.push_back(SentStrike{victim, seq, key});
+        while (sent_.size() > kSent) sent_.pop_front();
+    }
+    // The kind of our strike `seq` to `victim` when it is newly known to judge it natively, else nothing.
+    std::optional<LegacyKey> Answered(std::uint8_t victim, std::uint32_t seq) {
+        for (const auto& e : sent_) {
+            if (e.victim == victim && e.seq == seq) {
+                if (Set(answered_, victim, e.key)) return e.key;
+                return std::nullopt;
+            }
+        }
+        return std::nullopt;
+    }
+    bool Drops(std::uint8_t attacker, std::uint8_t cause) const { return Has(struck_, attacker, cause); }
+    bool Judges(std::uint8_t victim, std::uint8_t cause) const { return Has(answered_, victim, cause); }
+    void Forget(std::uint8_t player) {
+        if (player == 0 || player > proto::kMaxPlayers) return;
+        struck_[player] = 0;
+        answered_[player] = 0;
+        std::erase_if(sent_, [player](const SentStrike& e) { return e.victim == player; });
+    }
+    void Reset() {
+        struck_.fill(0);
+        answered_.fill(0);
+        sent_.clear();
+    }
+    std::size_t SentSize() const { return sent_.size(); }
+
+private:
+    struct SentStrike {
+        std::uint8_t victim = 0;
+        std::uint32_t seq = 0;
+        LegacyKey key = LegacyKey::melee;
+    };
+    using Bits = std::array<std::uint8_t, proto::kMaxPlayers + 1>;  // per player: bit per LegacyKey
+    static bool Set(Bits& bits, std::uint8_t player, LegacyKey key) {
+        if (player == 0 || player > proto::kMaxPlayers) return false;
+        const auto bit = static_cast<std::uint8_t>(1u << static_cast<unsigned>(key));
+        const bool fresh = (bits[player] & bit) == 0;
+        bits[player] = static_cast<std::uint8_t>(bits[player] | bit);
+        return fresh;
+    }
+    static bool Has(const Bits& bits, std::uint8_t player, std::uint8_t cause) {
+        const auto key = KeyOfCause(cause);
+        if (!key || player == 0 || player > proto::kMaxPlayers) return false;
+        return (bits[player] & (1u << static_cast<unsigned>(*key))) != 0;
+    }
+    Bits struck_{};
+    Bits answered_{};
+    std::deque<SentStrike> sent_;
+};
 
 // Our Link guards toward the attacker (path B, 5.3): his main AS names a guard one (any case: "guard"; U5 reads
 // the game's names, the glue logs each one once) and the attacker stands within kGuardHalfDeg of his facing.
@@ -961,6 +1055,7 @@ struct CopyHit {
     Vec3 at{};                // the record's hit place
     Vec3 attacker_at{};       // the record's attacker place (our Link)
     bool own_shot = false;    // a shot, blast or cast of ours (OwnShots::Find; its record is logged, U2)
+    std::uint8_t cause = 0;   // a shot's or blast's item (OwnShots::Shot::cause), for the 242 ledger's kind
 };
 
 // The strike for one copy hit, or nothing when the record is not ours (5.4: an enemy's, another player's shot) or

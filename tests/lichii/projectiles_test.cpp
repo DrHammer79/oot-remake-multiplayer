@@ -1398,13 +1398,14 @@ TEST_CASE("shots: issue 133, a hit counts as ours from our Link or our own proje
 TEST_CASE("shots: PvP gap 8, our shot's address names its made object, a blast, or our cast") {
     shots::OwnShots own;
     const proto::ObjectId arrow{proto::ObjectKind::made, 1, 41};
-    own.Note(0x7000, 1'000'000, shots::OwnShots::Shot{arrow, false, false});
-    own.Note(0x7100, 1'000'000, shots::OwnShots::Shot{proto::ObjectId{proto::ObjectKind::made, 1, 42}, true, false});
-    own.Note(0x7200, 1'000'000, shots::OwnShots::Shot{std::nullopt, false, true});  // Din's Fire's dome
+    own.Note(0x7000, 1'000'000, shots::OwnShots::Shot{arrow, false, false, 2});
+    own.Note(0x7100, 1'000'000, shots::OwnShots::Shot{proto::ObjectId{proto::ObjectKind::made, 1, 42}, true, false, 7});
+    own.Note(0x7200, 1'000'000, shots::OwnShots::Shot{std::nullopt, false, true, 0});  // Din's Fire's dome
     const auto a = own.Find(0x7000, 1'500'000);
     REQUIRE(a);
     CHECK(a->made == arrow);
     CHECK_FALSE(a->blast);
+    CHECK(a->cause == static_cast<std::uint8_t>(proto::DamageCause::arrow));
     const auto b = own.Find(0x7100, 1'500'000);
     REQUIRE(b);
     CHECK(b->blast);

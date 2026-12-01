@@ -276,6 +276,7 @@ public:
         std::optional<coop::protocol::ObjectId> made;
         bool blast = false;  // a bomb or a bombchu (CoopProjectiles::Info::blasts)
         bool cast = false;   // a cast field, not a projectile: Was() does not name it
+        std::uint8_t cause = 0;  // a shot's or blast's DamageCause (CauseOf its kind), the 242 ledger's item kind
     };
 
     void Note(std::uint64_t address, std::uint64_t now_us);

@@ -557,8 +557,10 @@ screen shows it. No number here is ours where the game has one.
   its weapon and kind, else the count the attacker's game made on our copy (Life +0x228, Link's own
   DamageParameters), held under our per-weapon ceiling (`CountPathB`, 8 quarters per BaseAttack point); a sword
   counted 0 takes today's sword amount. A native attacker's `PVP_HIT` of an item is dropped once a strike of that
-  item's source (sword, shot, blast, cast: `LegacySource`) has come from it (`DropsLegacy`), and the attacker stops
-  sending 242 of a source to a victim once that victim answered a strike of it (`SendsLegacy`). Since gap 8
+  item kind (melee, arrow, seed, nut, boomerang, hookshot, bomb, magic: `KeyOfCause` / `KeyOfStrike`, a shot's kind
+  from its object's actor) has come from it (`DropsLegacy`), and the attacker stops sending 242 of a kind to a
+  victim once that victim answered a strike of it (`SendsLegacy`; both in `LegacyLedger`, reset with the
+  connection and per player on leave or join, since seq starts again). Since gap 8
   (pvp-ranged) every item has its strike: arrows, seeds, nuts, the boomerang and the hookshot name their made
   object, bombs and bombchus too (blast), Din's Fire is a cast (`other`, checked by `CastWatch`). An item whose hits
   on a copy are never seen natively keeps 242. A 0.12.0 peer never says `PVP_NATIVE`: its copy is the plain one and 242/243 both ways.
