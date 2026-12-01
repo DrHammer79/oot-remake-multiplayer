@@ -222,6 +222,11 @@ std::uint64_t SteadyMs() {
                                           .count());
 }
 
+// Guest reads for CoopHitReplay::ResolveAttacker (the Life step's hit attacker).
+bool CoopRuntimeRead(std::uint64_t address, void* out, std::size_t size) {
+    return CoopRuntime::Read(address, out, size);
+}
+
 class BridgeGuest final : public CoopPuppet::Guest {
 public:
     bool Read(std::uint64_t address, void* out, std::size_t size) override {
@@ -2976,8 +2981,14 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 // own game is noted as that player's credit, or refused (sum 0) while its gate is closed. Our own
                 // replay of a strike (the Mover's, CoopObjects::HurtOurLinkNative) names our Link as its attacker,
                 // never a copy, so it is never matched.
-                std::uint64_t attacker = 0;
-                std::memcpy(&attacker, rec.data(), sizeof attacker);
+                // The record's attacker word is a handle (CoopHitReplay::ResolveAttacker): the actor the game
+                // takes. Our own replay (CoopHitReplay::Replayer::Write) writes our Link's actor in that word
+                // itself: kept as written, so OnOurLinkStep still knows it as ours.
+                std::uint64_t raw = 0;
+                std::memcpy(&raw, rec.data(), sizeof raw);
+                const auto link = CoopObjects::OurLinkActor();
+                const std::uint64_t attacker =
+                    link && raw == *link ? raw : CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead);
                 CoopPvpNative::Vec3 from{};
                 std::memcpy(from.data(), &rec[CoopHitReplay::kRecFrom], sizeof from);
                 std::optional<std::int32_t> life_before;
@@ -2994,11 +3005,8 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another
         // game's hit gives (the life table) was scaled where that hit was dealt.
         const std::int32_t own = CoopDifficulty::TheKinds().Step(
-            a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(), [a] {
-                std::uint64_t attacker = 0;
-                return CoopRuntime::Read(a + CoopDifficulty::kHitAttacker, &attacker, sizeof attacker) ? attacker
-                                                                                                         : 0;
-            });
+            a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
+            [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); });
         t_life_pass = 0;
         t_life_dead = 0;
         bool judged = false;

@@ -676,6 +676,35 @@ private:
     Reader& r_;
 };
 
+// The actor in `actor`'s slot-0 equipment piece (its sword) while present, as Director::PieceIn reads it; else 0.
+// A sword hit's attacker (CoopHitReplay::ResolveAttacker) may be the sword or its wielder: both are the wielder's.
+u64 SlotZeroPiece(CoopPuppet::Guest& guest, u64 actor) {
+    namespace pa = CoopPuppet::addr;
+    const u64 link = pa::kEquipSlots + pa::kEquipSlotStride * CoopPvpNative::kBladeSlot;
+    u64 parts = 0;
+    u64 eu = 0;
+    u32 id = 0xFFFFFFFFu;
+    u64 holder = 0;
+    u64 piece = 0;
+    u32 state = 0;
+    if (actor != 0 && guest.Read(actor + pa::kActorParts, &parts, 8) && parts != 0 &&
+        guest.Read(parts + pa::kPartsEquipmentUser, &eu, 8) && eu != 0 &&
+        guest.Read(eu + link + pa::kEquipSlotId, &id, 4) && id != 0xFFFFFFFFu &&
+        guest.Read(eu + link + pa::kEquipSlotHolder, &holder, 8) && holder != 0 &&
+        guest.Read(holder + pa::kHolderActor, &piece, 8) && piece != 0 &&
+        guest.Read(piece + pa::kActorState, &state, 4) && state == pa::kStatePresent) {
+        return piece;
+    }
+    return 0;
+}
+
+// The actor the game takes as the attacker of the hit `life` (a Life component) holds (CoopHitReplay::ResolveAttacker:
+// the record's +0x240 word is a handle); 0: none.
+u64 HitAttacker(Reader& r, u64 life) {
+    return CoopHitReplay::ResolveLifeAttacker(
+        life, [&r](std::uint64_t address, void* out, std::size_t size) { return r.Read(address, out, size); });
+}
+
 // Rows 177/211 (row-177-ball): our own Link sent this rally ball back in our game: the game's own hit list of the
 // ball holds his sword's reflect-kind hit (CoopShotReflect::OurHit, the hit the maker's sensor query reads), or the
 // ball's Shootable state is Reflected (it flies back to its maker). The hit list holds a hit only for a moment and
@@ -2206,19 +2235,7 @@ public:
                     body.at = {NAN, NAN, NAN};
                 }
                 // The slot-0 piece, as Director::PieceIn reads it.
-                u64 parts = 0;
-                u64 eu = 0;
-                u32 id = 0xFFFFFFFFu;
-                u64 holder = 0;
-                u64 piece = 0;
-                u32 state = 0;
-                const u64 link = pa::kEquipSlots + pa::kEquipSlotStride * CoopPvpNative::kBladeSlot;
-                if (guest.Read(actor + pa::kActorParts, &parts, 8) && parts != 0 &&
-                    guest.Read(parts + pa::kPartsEquipmentUser, &eu, 8) && eu != 0 &&
-                    guest.Read(eu + link + pa::kEquipSlotId, &id, 4) && id != 0xFFFFFFFFu &&
-                    guest.Read(eu + link + pa::kEquipSlotHolder, &holder, 8) && holder != 0 &&
-                    guest.Read(holder + pa::kHolderActor, &piece, 8) && piece != 0 &&
-                    guest.Read(piece + pa::kActorState, &state, 4) && state == pa::kStatePresent) {
+                if (const u64 piece = SlotZeroPiece(guest, actor); piece != 0) {
                     body.sword = piece;
                     u64 piece_parts = 0;
                     u64 set = 0;
@@ -5749,9 +5766,9 @@ private:
     // game (DAMAGE's hit_at); the owner's game builds the rest of the hit itself (boss-intro).
     static constexpr float kHitNearBoss = 12.0f;
     static constexpr u64 kHitPlace = 0x27c;
-    // Issue 133 (whose hit): our game's own hit's attacker, the actor at the start of its Life component's hit record
-    // (+0x240): ours when our Link or one of our own projectiles made it (Seen::hit_ours).
-    static constexpr u64 kHitAttacker = kHitRecord;
+    // Issue 133 (whose hit): our game's own hit's attacker, the actor its Life component's hit record names (HitAttacker:
+    // the record's +0x240 word is a handle): ours when our Link, its sword or one of our own projectiles made it
+    // (Seen::hit_ours).
     std::unordered_map<u64, u32> boss_hit_ids_;  // actor: the last hit id seen (every actor with a Life component)
     std::unordered_map<u64, s32> hit_lives_;     // actor: its life the walk before (OwnHitTookLife), same actors
     // Whose hits reached this actor since the last walk (Seen::own_hit, Seen::replay_hit): its Life component's last
@@ -5792,8 +5809,10 @@ private:
             return std::nullopt;  // our replay of the owner's hit, not one of our game's
         }
         s.own_hit = true;
-        const u64 attacker = r.Get<u64>(*life + kHitAttacker).value_or(0);
-        s.hit_ours = CoopProjectiles::HitIsOurs(attacker, our_link_, CoopProjectiles::TheOwnShots(), CoopEvery::NowUs());
+        const u64 attacker = HitAttacker(r, *life);
+        ReaderGuest guest(r);
+        s.hit_ours = CoopProjectiles::HitIsOurs(attacker, our_link_, CoopProjectiles::TheOwnShots(), CoopEvery::NowUs(),
+                                                SlotZeroPiece(guest, our_link_));
         return *life;
     }
     // The incoming hit record its Life component holds (+0x240, 38 words), with the attacker pointer and the
@@ -5918,8 +5937,10 @@ private:
             }
             CoopPvpNative::CopyHit hit;
             hit.victim = n;
-            const u64 attacker = r.Get<u64>(*life + kHitAttacker).value_or(0);
-            hit.from.our_link = attacker != 0 && attacker == link;
+            // The actor the game takes as the attacker (HitAttacker): our Link or its sword is our Link's hit.
+            const u64 attacker = HitAttacker(r, *life);
+            ReaderGuest guest(r);
+            hit.from.our_link = attacker != 0 && (attacker == link || attacker == SlotZeroPiece(guest, link));
             // Gap 8: one of our shots, blasts or casts names its made object (or is a cast): sent as a strike.
             std::optional<CoopProjectiles::OwnShots::Shot> shot;
             if (!hit.from.our_link) {
@@ -7445,7 +7466,7 @@ private:
             return;
         }
         const auto rec = r.Get<coop::protocol::HitRecord>(*life + kHitRecord);
-        const u64 attacker = r.Get<u64>(*life + kHitRecord).value_or(0);
+        const u64 attacker = HitAttacker(r, *life);
         std::string words;
         if (rec) {
             for (std::size_t i = 0; i < kPvpKindWords; ++i) {
@@ -7574,7 +7595,7 @@ private:
 
     // Row 230: the hits our Link's Life step took since the last walk (NoteOurLinkStepHit: the step sets and clears
     // its hit id inside one frame, so the walk itself never reads one), each with its kind words, the life it took
-    // and the attacker's place (the record's +0x2a0; its +0x240 word is the hit's sensor, not an actor), for the
+    // and the attacker's place (the record's +0x2a0; its +0x240 word is a handle, not an actor), for the
     // Sync: a screamer of ours at that place shares its scream.
     void NoteOurLinkHit() {
         std::vector<LinkStepHit> hits;
