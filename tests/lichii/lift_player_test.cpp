@@ -1411,3 +1411,199 @@ TEST_CASE("lift-hold-0131, our carried Link's gravity is held at 0 while a lift 
         CHECK_FALSE(GravityCallOk(main, main + cg::kMainEnd, main + 0x4c6580));
     }
 }
+
+namespace {
+// A lift taken and carried overhead (verbs: picking, then carrying), for the throw cases below.
+Lifter Carrying(std::uint64_t& now) {
+    Lifter l;
+    l.SetOurLift(OurLift::picking);
+    const Vec3 floor{0.8f, 0.0f, 0.0f};
+    l.Frame(kLink, {Copy(2, floor, Vec3{0.4f, 0.3f, 0.0f})}, now += kFrame);
+    l.Frame(kLink, {Copy(2, floor, Vec3{0.4f, 0.3f, 0.0f})}, now += kFrame);
+    l.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 0}, now);
+    l.Frame(kLink, {Copy(2, floor, Vec3{0.4f, 0.3f, 0.0f})}, now += kFrame);
+    l.SetOurLift(OurLift::carrying);
+    l.Frame(kLink, {Copy(2, floor, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+    return l;
+}
+}  // namespace
+
+TEST_CASE("lift-throw-0131: our Link's flat facing from its rotation (column 2)") {
+    const auto ahead = FlatFacing({0.0f, 0.0f, 0.0f, 1.0f});
+    REQUIRE(ahead);
+    CHECK((*ahead)[0] == doctest::Approx(0.0f));
+    CHECK((*ahead)[2] == doctest::Approx(1.0f));
+    const float h = std::sqrt(0.5f);
+    const auto turned = FlatFacing({0.0f, h, 0.0f, h});  // 90 degrees about up: faces +x
+    REQUIRE(turned);
+    CHECK((*turned)[0] == doctest::Approx(1.0f));
+    CHECK((*turned)[2] == doctest::Approx(0.0f).epsilon(1e-5));
+    CHECK((*turned)[1] == 0.0f);
+    CHECK_FALSE(FlatFacing({h, 0.0f, 0.0f, h}));  // facing straight down
+    CHECK_FALSE(FlatFacing({std::nanf(""), 0.0f, 0.0f, 1.0f}));
+}
+
+TEST_CASE("lift-throw-0131: a throw's arc: forward at the game's throw speed, down to the floor it was thrown from") {
+    CHECK(throw_arc::kSpeedMps == doctest::Approx(120.0f / 19.0f));
+    const ThrowArc a{{1.0f, 1.25f, 2.0f}, {0.0f, 0.0f, 1.0f}, 0.0f, 1'000'000};
+    const float land = std::sqrt(2.0f * 1.25f / throw_arc::kGravityMps2);
+    CHECK(a.LandSeconds() == doctest::Approx(land));
+    CHECK(a.At(1'000'000) == Vec3{1.0f, 1.25f, 2.0f});
+    CHECK(a.At(500'000) == Vec3{1.0f, 1.25f, 2.0f});  // (a clock before the start: still in the hands)
+    CHECK_FALSE(a.Landed(1'000'000 + 100'000));
+    const Vec3 mid = a.At(1'000'000 + 200'000);
+    CHECK(mid[2] == doctest::Approx(2.0f + throw_arc::kSpeedMps * 0.2f));
+    CHECK(mid[1] == doctest::Approx(1.25f - 0.5f * throw_arc::kGravityMps2 * 0.04f));
+    const auto end_us = 1'000'000 + static_cast<std::uint64_t>(land * 1e6f) + 1;
+    CHECK(a.Landed(end_us));
+    const Vec3 end = a.At(end_us + 500'000);  // held at the landing: never under the floor, never further
+    CHECK(end[1] == doctest::Approx(0.0f));
+    CHECK(end[2] == doctest::Approx(2.0f + throw_arc::kSpeedMps * land));
+    CHECK(end[2] - 2.0f > 2.5f);  // about 3 m out from hand height: it goes somewhere
+    // From under the floor (thrown while standing lower than the copy was read): lands at once, where it is.
+    const ThrowArc low{{0.0f, -0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}, 0.0f, 0};
+    CHECK(low.Landed(0));
+    CHECK(low.At(0)[1] == doctest::Approx(0.0f));
+}
+
+TEST_CASE("lift-throw-0131: thrown, the copy flies the arc (placed by the director), then one landed place") {
+    std::uint64_t now = 0;
+    Lifter l = Carrying(now);
+    REQUIRE(l.Now() == Lifter::State::holding);
+    const Vec3 facing{1.0f, 0.0f, 0.0f};
+    // The throw verb runs while the copy is still in the hands: held, no flight yet.
+    l.SetOurLift(OurLift::releasing);
+    l.SetOurThrow(true, facing);
+    auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    CHECK_FALSE(out.copy_at);
+    // The game lets go (its Lifter holds nothing): the flight starts from the hands. The game's own drop of the copy
+    // (straight down: the owner's log) is not where it is drawn: the arc is.
+    auto let_go = Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.2f, 0.0f});
+    let_go.held = false;
+    out = l.Frame(kLink, {let_go}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
+    REQUIRE(out.copy_at);
+    REQUIRE(l.Flight());
+    CHECK(l.Flight()->from == Vec3{0.0f, 1.2f, 0.0f});
+    CHECK(l.Flight()->floor == kLink[1]);
+    float last_x = (*out.copy_at)[0];
+    int frames = 0;
+    while (!(out.place && out.place->phase == proto::LiftPhase::landed) && frames < 200) {
+        l.SetOurLift(OurLift::none);  // the throw is over on our Link's side; the flight goes on
+        l.SetOurThrow(false, facing);
+        // The game has the copy where the director put it last (out.copy_at), as a held copy's place reads back.
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, out.copy_at.value_or(Vec3{}))}, now += kFrame);
+        REQUIRE(out.place);
+        REQUIRE(out.copy_at);
+        CHECK((*out.copy_at)[0] >= last_x);  // always forward along our Link's facing
+        CHECK(out.place->position == *out.copy_at);
+        last_x = (*out.copy_at)[0];
+        ++frames;
+    }
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::landed);
+    CHECK(out.place->position[1] == doctest::Approx(0.0f));
+    CHECK(out.place->position[0] > 2.5f);  // landed out in front, not right where our Link is
+    CHECK(out.place->position[2] == doctest::Approx(0.0f));
+    CHECK(frames < 60);  // about half a second
+    CHECK(l.Held() == 0);
+    CHECK_FALSE(l.Flight());
+}
+
+TEST_CASE("lift-throw-0131: a set-down or a drop by a hit is not thrown: the game's place, at rest, as before") {
+    for (const bool hit : {false, true}) {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurThrow(false, Vec3{1.0f, 0.0f, 0.0f});  // Put 49, or sub LiftDrop 26: never the throw verb
+        l.SetOurLift(hit ? OurLift::releasing : OurLift::none);
+        const Vec3 down{0.5f, 0.0f, 0.0f};
+        auto c = Copy(2, {0.8f, 0.0f, 0.0f}, down);
+        c.held = false;
+        auto out = l.Frame(kLink, {c}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::flying);
+        CHECK_FALSE(out.copy_at);
+        CHECK_FALSE(l.Flight());
+        for (int i = 0; i < kRestFrames + 1 && out.place->phase != proto::LiftPhase::landed; ++i) {
+            out = l.Frame(kLink, {c}, now += kFrame);
+            REQUIRE(out.place);
+            CHECK_FALSE(out.copy_at);
+        }
+        CHECK(out.place->phase == proto::LiftPhase::landed);
+        CHECK(out.place->position == down);
+    }
+}
+
+TEST_CASE("lift-throw-0131: the throw verb a little after the let-go still throws; long after, or no facing, does not") {
+    SUBCASE("within kLatchUs") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::none);  // released by the verbs (no lift verb)
+        l.SetOurThrow(false, Vec3{0.0f, 0.0f, 1.0f});
+        auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);
+        CHECK(out.place->phase == proto::LiftPhase::flying);
+        CHECK_FALSE(out.copy_at);
+        l.SetOurThrow(true, Vec3{0.0f, 0.0f, 1.0f});
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.1f, 0.0f})}, now += kFrame);
+        REQUIRE(out.copy_at);
+        REQUIRE(l.Flight());
+        CHECK(l.Flight()->from == Vec3{0.0f, 1.25f, 0.0f});  // from the hands at the let-go
+        CHECK((*out.copy_at)[2] > 0.0f);
+    }
+    SUBCASE("too late") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::none);
+        l.SetOurThrow(false, Vec3{0.0f, 0.0f, 1.0f});
+        const auto c = Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f});
+        l.Frame(kLink, {c}, now += kFrame);
+        now += throw_arc::kLatchUs + kFrame;
+        l.SetOurThrow(true, Vec3{0.0f, 0.0f, 1.0f});
+        const auto out = l.Frame(kLink, {c}, now);
+        CHECK_FALSE(out.copy_at);
+        CHECK_FALSE(l.Flight());
+    }
+    SUBCASE("our Link's facing not read") {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::none);
+        l.SetOurThrow(true, std::nullopt);
+        const auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        CHECK_FALSE(out.copy_at);
+        CHECK_FALSE(l.Flight());
+    }
+}
+
+TEST_CASE("lift-throw-0131: every end of a flight ends the drawn throw (copy gone, grown up, a reset)") {
+    for (int end = 0; end < 3; ++end) {
+        std::uint64_t now = 0;
+        Lifter l = Carrying(now);
+        l.SetOurLift(OurLift::none);
+        l.SetOurThrow(true, Vec3{1.0f, 0.0f, 0.0f});
+        auto out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+        REQUIRE(out.copy_at);
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, *out.copy_at)}, now += kFrame);
+        REQUIRE(out.copy_at);
+        const Vec3 at = *out.copy_at;
+        if (end == 0) {
+            out = l.Frame(kLink, {}, now += kFrame);  // the copy gone (a load, the player left): landed at the last
+            REQUIRE(out.place);
+            CHECK(out.place->phase == proto::LiftPhase::landed);
+            CHECK(out.place->position == at);
+            CHECK_FALSE(out.copy_at);
+        } else if (end == 1) {
+            out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, at, false)}, now += kFrame);  // grown up
+            REQUIRE(out.place);
+            CHECK(out.place->phase == proto::LiftPhase::landed);
+            CHECK_FALSE(out.copy_at);
+        } else {
+            l.Reset();  // not connected
+        }
+        CHECK_FALSE(l.Flight());
+        CHECK(l.Held() == 0);
+    }
+}

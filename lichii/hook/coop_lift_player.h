@@ -427,6 +427,74 @@ inline bool SameLift(std::uint16_t message, std::uint16_t ours) { return message
 
 // One copy of another player's Link as the director left it this frame: where it drew the copy last, and
 // where the game had it when the director came back (before its write), if read.
+// lift-throw-0131 (owner 2026-12-01 on rc 6ed24e5e6: "Throwing them doesn't send them anywhere, they just fall right
+// where you are"; "just have it built like how the game holds Ruto"). The owner's B log (owner-final2 game-out-B
+// 891575-891648): main verb 46 Throw ('letting go'), 'flying at -119.24 97.93 58.90', 'landed at -119.10 96.68 58.86',
+// with B's own Link at -119.41 96.66 58.94: the copy dropped from the hands to the carrier's feet, nothing forward.
+// Root cause: the game's throw sends a thrown liftable forward through the thrown thing's own physics (the Lifter's
+// throw main+0x2e51640 calls main+0x2e511a0 with mode 3; the throw kind and speeds go to the Lifter: +0x268 kind,
+// +0x29c / +0x2a0, or +0x258..+0x260 by kind), but our copy's body is the player's character controller in
+// DefaultMoveState Free (puppet_pack build.py BODY_MOVE_STATE, so it does not fall between our places): it takes the
+// game's drop and not the throw's speed (Ruto has her own controller set). No speed can be handed to a copy's body (no
+// field known: native-puppets probe B2), so the flight is drawn: from the hands, along our Link's facing at the
+// game's own throw speed for this thing, down under gravity to the floor our Link threw from. The places go to the
+// carried game as before (it puts its Link on each, gravity 0; its own controller takes over at the landed place:
+// thrown off a ledge, it falls on from there).
+// - Speed: Player_Base / Player_Child Game/PlayerLifterParam/Player.game__component__PlayerLifterParam.bgyml,
+//   LiftThrowParams.Default (the child's own file inherits it): ImpulseBasedThrowSpdForwardMps 120, over the thrown
+//   thing's weight, Ruto's LiftableParam (Npc_Zora_Ruto_Child_001 Component/LiftableParam/NpcZoraRutoChild)
+//   WeightForCalcThrowPower 19, which is the copy's own (build.py add_liftable). NOT proven: that the game's speed is
+//   the impulse over this weight. Its ImpulseBasedThrowSpeedYMps 170 (the up part) is not drawn: with an unproven
+//   gravity it could throw a player metres high; the forward part from hand height lands about 3 m out. The director
+//   logs the Lifter's own throw words at each throw, so a log settles both.
+// - Gravity: the world's is not read (no param in the actor packs; the Player's controller has GravityScale 1.0), so
+//   kGravityMps2 is the standard 9.8, NOT proven in game. The landing point moves little with it (from hand height
+//   the fall takes about half a second).
+// - Only a THROW (main verb 46, seen at the let-go or within kLatchUs after it) flies. A set-down (Put 49) and a drop
+//   by a hit (sub LiftDrop 26) stay the game's own place, as before: the copy lands where the hands let it go.
+namespace throw_arc {
+inline constexpr float kImpulseForward = 120.0f;  // PlayerLifterParam LiftThrowParams.Default.ImpulseBasedThrowSpdForwardMps
+inline constexpr float kWeight = 19.0f;           // Ruto's LiftableParam WeightForCalcThrowPower (the copy's)
+inline constexpr float kSpeedMps = kImpulseForward / kWeight;  // about 6.3 m/s forward
+inline constexpr float kGravityMps2 = 9.8f;                    // NOT proven in game (above)
+inline constexpr std::uint64_t kLatchUs = 300'000;  // the throw verb seen this soon after the let-go still throws
+}  // namespace throw_arc
+
+// Our Link's facing, flat (x, z) and of length 1, from its rotation (x, y, z, w): a Link faces its rotation's column 2
+// (coop_local_view.h: actor +0x328 "it faces column 2"). Nothing when it faces straight up or down or is not finite.
+inline std::optional<Vec3> FlatFacing(const std::array<float, 4>& q) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float fx = 2.0f * (x * z + w * y);
+    const float fz = 1.0f - 2.0f * (x * x + y * y);
+    const float len = std::hypot(fx, fz);
+    if (!std::isfinite(len) || len < 1e-3f) return std::nullopt;
+    return Vec3{fx / len, 0.0f, fz / len};
+}
+
+// One throw's flight: from the hands (`from`, the copy's place on the let-go frame) along `dir` (flat, length 1) at
+// throw_arc::kSpeedMps, falling from rest under kGravityMps2 down to `floor` (our Link's feet height then).
+struct ThrowArc {
+    Vec3 from{};
+    Vec3 dir{};
+    float floor = 0.0f;
+    std::uint64_t start_us = 0;
+
+    float LandSeconds() const {
+        const float drop = std::max(0.0f, from[1] - floor);
+        return std::sqrt(2.0f * drop / throw_arc::kGravityMps2);
+    }
+    float Seconds(std::uint64_t now_us) const {
+        return now_us > start_us ? static_cast<float>(now_us - start_us) / 1e6f : 0.0f;
+    }
+    bool Landed(std::uint64_t now_us) const { return Seconds(now_us) >= LandSeconds(); }
+    Vec3 At(std::uint64_t now_us) const {
+        const float t = std::min(Seconds(now_us), LandSeconds());
+        const float ahead = throw_arc::kSpeedMps * t;
+        return Vec3{from[0] + dir[0] * ahead, std::max(floor, from[1] - 0.5f * throw_arc::kGravityMps2 * t * t),
+                    from[2] + dir[2] * ahead};
+    }
+};
+
 struct CopyView {
     std::uint8_t number = 0;
     Vec3 drawn{};
@@ -457,6 +525,9 @@ public:
         // per copy and reason until our Link's lift is over.
         std::uint8_t skipped = 0;
         const char* skip_why = nullptr;
+        // lift-throw-0131: a thrown copy's place on its flight (ThrowArc), for the director to put it there this
+        // frame; the same place goes out as the flying (or landed) LIFT_PLACE.
+        std::optional<Vec3> copy_at;
     };
 
     // Our Link's own lift state this frame, set before Frame. Row 312 round 5: from its action verbs (OurLift, read
@@ -464,6 +535,13 @@ public:
     // the carry ends only by the copy's place). Not set: no lift.
     void SetOurLift(std::optional<OurLift> lift) { our_lift_ = lift; }
     void SetOurLinkLifts(bool lifts) { our_lift_ = std::nullopt; anim_lifts_ = lifts; }
+    // lift-throw-0131: our Link throws now (main verb 46 Throw), and where it faces (FlatFacing; nothing: not read).
+    void SetOurThrow(bool throwing, std::optional<Vec3> facing) {
+        throwing_ = throwing;
+        facing_ = facing;
+    }
+    // The throw being drawn now (nothing: none).
+    const std::optional<ThrowArc>& Flight() const { return flight_; }
     bool OurLinkLiftsNow() const { return our_lift_ ? Lifts(*our_lift_) : anim_lifts_; }
     // Our Link's own lift is still going on by its verbs (not known: no).
     bool LiftGoesOn() const { return our_lift_ && *our_lift_ != OurLift::none; }
@@ -650,11 +728,29 @@ private:
                 state_ = State::flying;  // out of our Link's hands: thrown, or set down
                 since_us_ = now_us;
                 still_ = 0;
+                release_ = ThrowArc{at, Vec3{}, our_link[1], now_us};  // lift-throw-0131: the hands, our floor
             } else {
                 out.place = Place(proto::LiftPhase::held, at);
                 last_ = at;
                 return;
             }
+        }
+        // lift-throw-0131: a throw (its verb at the let-go or just after) flies the game's throw from the hands.
+        if (!flight_ && release_ && throwing_ && facing_ && now_us - release_->start_us <= throw_arc::kLatchUs) {
+            flight_ = *release_;
+            flight_->dir = *facing_;
+        }
+        if (flight_) {
+            const Vec3 p = flight_->At(now_us);
+            out.copy_at = p;
+            last_ = p;
+            if (flight_->Landed(now_us) || now_us - since_us_ >= kFlightMaxUs) {
+                out.place = Place(proto::LiftPhase::landed, p);
+                Drop();
+                return;
+            }
+            out.place = Place(proto::LiftPhase::flying, p);
+            return;
         }
         // Flying: on until it rests.
         still_ = last_ && Distance(at, *last_) < kRestM ? still_ + 1 : 0;
@@ -679,6 +775,8 @@ private:
         last_.reset();
         still_ = 0;
         rising_.clear();
+        release_.reset();
+        flight_.reset();
     }
 
     State state_ = State::idle;
@@ -696,6 +794,10 @@ private:
     std::optional<proto::LiftRefusal> last_refusal_;
     std::optional<OurLift> our_lift_;
     bool anim_lifts_ = false;
+    bool throwing_ = false;            // lift-throw-0131 (SetOurThrow)
+    std::optional<Vec3> facing_;
+    std::optional<ThrowArc> release_;  // the let-go: the hands' place, our Link's floor, when
+    std::optional<ThrowArc> flight_;   // a throw being drawn
 };
 
 // Row 312 (lift-child-312-4, -5): the director's side of the game's own lift, one per copy it draws.

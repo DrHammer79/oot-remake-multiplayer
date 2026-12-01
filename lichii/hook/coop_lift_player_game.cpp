@@ -91,6 +91,7 @@ struct Glue {
     std::uint64_t share_at_us = 0;          // present thread
     proto::LiftPhase last_phase = proto::LiftPhase::landed;
     bool none_said = false;                 // present thread: row 312 r8, 'no copy kept' said in this lift
+    bool flight_said = false;               // present thread: lift-throw-0131, this throw's flight said
 };
 
 Glue& TheGlue() {
@@ -192,6 +193,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.watcher.Reset();
         g.watch_count = 0;
         CoopPuppet::SetGameHolds(0);
+        CoopPuppet::SetLiftFlight(0, std::nullopt);  // lift-throw-0131
         CoopPuppet::SetThirdCarries(0, 0);
         CoopPuppet::SetThirdHolders({});
         CoopPuppet::SetOurLinkLifts(false);
@@ -269,7 +271,24 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             g.lifter.SetOurLinkLifts(anim_lifts);
         }
         CoopPuppet::SetOurLinkLifts(anim_lifts);  // the director's fallback when it cannot read the verbs
+        // lift-throw-0131: a throw flies the game's throw from the hands along where our Link faces (ThrowArc).
+        g.lifter.SetOurThrow(CoopPuppet::OurLinkThrows(), reading && reading->rotation
+                                                              ? FlatFacing(*reading->rotation)
+                                                              : std::nullopt);
         const auto out = g.lifter.Frame(our_link, copies, now_us);
+        CoopPuppet::SetLiftFlight(g.lifter.Held(), out.copy_at);  // the director puts the thrown copy there
+        if (out.copy_at && !g.flight_said) {
+            g.flight_said = true;
+            const auto& f = g.lifter.Flight();
+            LOG_INFO(Core, "coop: lift: P{} thrown: flies {:.2f} m/s along {:.2f} {:.2f} from {:.2f} {:.2f} {:.2f}, "
+                           "lands in {:.2f} s",
+                     g.lifter.Held() != 0 ? g.lifter.Held() : out.place ? out.place->lifted : 0,
+                     CoopLiftPlayer::throw_arc::kSpeedMps, f ? f->dir[0] : 0.0f, f ? f->dir[2] : 0.0f,
+                     f ? f->from[0] : 0.0f, f ? f->from[1] : 0.0f, f ? f->from[2] : 0.0f,
+                     f ? f->LandSeconds() : 0.0f);
+        } else if (!out.copy_at) {
+            g.flight_said = false;
+        }
         // Row 312 round 8: no copy to look at while our Link lifts (each skip is said, none silent).
         if (!g.lifter.OurLinkLiftsNow() || !copies.empty()) {
             g.none_said = false;
