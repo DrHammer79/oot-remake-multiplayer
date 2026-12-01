@@ -106,6 +106,7 @@
 #include "coop_objects_sync.h"
 #include "coop_off_frame.h"
 #include "coop_hit_replay.h"
+#include "coop_pvp_native_game.h"
 #include "coop_input.h"
 #include "coop_look.h"
 #include "coop_look_share.h"
@@ -2971,6 +2972,22 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             if (CoopRuntime::Read(a + CoopHitReplay::kLastHitId, &id, sizeof id) && id != 0xffffffffu &&
                 last_id.exchange(id, std::memory_order_relaxed) != id &&
                 CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec)) {
+                // PvP gap 4 (coop_pvp_native_game.h OnOurLinkStep): a hit of another player's copy's sword in our
+                // own game is noted as that player's credit, or refused (sum 0) while its gate is closed. Our own
+                // replay of a strike (the Mover's, CoopObjects::HurtOurLinkNative) names our Link as its attacker,
+                // never a copy, so it is never matched.
+                std::uint64_t attacker = 0;
+                std::memcpy(&attacker, rec.data(), sizeof attacker);
+                CoopPvpNative::Vec3 from{};
+                std::memcpy(from.data(), &rec[CoopHitReplay::kRecFrom], sizeof from);
+                std::optional<std::int32_t> life_before;
+                std::uint64_t value = 0;
+                std::int32_t life = 0;
+                if (CoopRuntime::Read(a + CoopDbno::kLifeValueEntry, &value, sizeof value) && value != 0 &&
+                    CoopRuntime::Read(value + 8, &life, sizeof life)) {
+                    life_before = life;
+                }
+                *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, from, *sum, life_before);
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
             }
         }
