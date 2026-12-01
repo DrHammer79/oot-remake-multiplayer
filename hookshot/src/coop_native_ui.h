@@ -174,6 +174,9 @@ public:
     static constexpr std::size_t kWaiting = 16;
     static constexpr std::uint64_t kSameMs = 500;
     static constexpr std::uint64_t kStaleMs = 20000;
+    // A line that came longer ago than this is never taken as new (its seen mark is forgotten; the hook still serves
+    // its last lines at any age).
+    static constexpr std::uint64_t kForgetMs = 10 * kStaleMs;
 
     ChatFeed() = default;
     // chat-box-340: `talk`: pages for the chat window (TalkPages: the speaker on its own plate; TalkSeconds).
@@ -191,7 +194,8 @@ public:
     void PutBack(Shown line);
     bool Busy(std::uint64_t now_ms) const { return now_ms < busy_until_; }
     std::size_t waiting() const { return waiting_.size(); }
-    // Lines dropped since the last call (too many waiting, or stale when their turn came): never shown, history only.
+    // Others' chat lines dropped since the last call (too many waiting, or stale when their turn came): never shown,
+    // history only. Our own ("you") and notices are not counted (msg-notice-0131).
     std::size_t TakeDropped() { return std::exchange(dropped_, 0); }
 
     // How long a page shows: 3 s and 60 ms a column, at most 6 s.

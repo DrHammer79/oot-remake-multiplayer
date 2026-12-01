@@ -1257,6 +1257,54 @@ TEST_CASE("native ui: chat-box-340: lines never shown (stale, too many) are coun
     CHECK(talk.TakeDropped() == 4);
 }
 
+TEST_CASE("native ui: msg-notice-0131: a line the hook still serves long after is never new again, never unread") {
+    // The owner's rc (owner-final3): CoopChat::Log::Lines serves its last kKeep lines at ANY age; 200 s after the
+    // last chat line its seen mark was forgotten, so it came again every frame, went stale and was counted: "1 new
+    // message (H)" without end.
+    ui::ChatFeed talk(true), banner;
+    const auto talk_only = [](const ui::ChatIn& c) { return !c.notice; };
+    const auto notices = [](const ui::ChatIn& c) { return c.notice; };
+    const std::uint64_t t0 = 1'000'000;
+    talk.Update({}, t0, talk_only);
+    banner.Update({}, t0, notices);
+    const std::vector<ui::ChatIn> at0 = {{"Saria: hello", false, 0, 0}, {"Mido joined", true, 0, 0}};
+    talk.Update(at0, t0, talk_only);
+    banner.Update(at0, t0, notices);
+    REQUIRE(talk.Next(t0));
+    REQUIRE(banner.Next(t0));
+    // Every frame (16 ms) for 10 minutes the hook serves the same two lines, older each time.
+    std::size_t dropped = 0;
+    for (std::uint64_t now = t0 + 16; now < t0 + 600'000; now += 16) {
+        std::vector<ui::ChatIn> in = at0;
+        for (auto& c : in) c.age_ms = now - t0;
+        talk.Update(in, now, talk_only);
+        banner.Update(in, now, notices);
+        CHECK_FALSE(talk.Next(now + 10'000));
+        CHECK_FALSE(banner.Next(now + 10'000));
+        dropped += talk.TakeDropped() + banner.TakeDropped();
+    }
+    CHECK(dropped == 0);
+    CHECK(talk.waiting() == 0);
+    CHECK(banner.waiting() == 0);
+}
+
+TEST_CASE("native ui: msg-notice-0131: our own line and notices that go stale are not counted as new messages") {
+    ui::ChatFeed talk(true), banner;
+    talk.Update({}, 1000);
+    banner.Update({}, 1000);
+    talk.Update({{"you: on my way", false, 0, 0}, {"Saria: wait", false, 0, 0}}, 2000);
+    banner.Update({{"Mido joined", true, 0, 0}}, 2000);
+    CHECK_FALSE(talk.Next(2000 + ui::ChatFeed::kStaleMs + 1));
+    CHECK_FALSE(banner.Next(2000 + ui::ChatFeed::kStaleMs + 1));
+    CHECK(talk.TakeDropped() == 1);   // Saria's only
+    CHECK(banner.TakeDropped() == 0);
+    std::vector<ui::ChatIn> burst;
+    for (int i = 0; i < 20; ++i) burst.push_back({"you: line " + std::to_string(i), false, 0, 0});
+    talk.Update(burst, 30000);
+    CHECK(talk.waiting() == ui::ChatFeed::kWaiting);
+    CHECK(talk.TakeDropped() == 0);
+}
+
 TEST_CASE("native ui: chat-box-340: H: the last lines again, in place of what waits, seen or not, never stale") {
     ui::ChatFeed talk(true);
     talk.Update({}, 1000);
