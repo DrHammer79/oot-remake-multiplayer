@@ -266,9 +266,31 @@ void Crawl::StepOffer(CoopPuppet::Guest& guest) {
         false_starts_ = 0;
         start_reads_ = 0;
         lie_ = false;
+        lie_no_offer_ = false;
+        late_offers_ = 0;
         crawl_ran_ = false;
         crawl_frames_ = 0;
         offer_waits_ = 0;
+    }
+    if (ours && lie_ && lie_no_offer_ && !crawl_ran_ && late_offers_ < kMaxLateOffers && AnchorReady()) {
+        // downed-move-0130: laid down only because no offer came, and the game offers Crawl now (the anchor got into
+        // the receiver's list late): the slot is the game's again for one frame (as a false start), then Crawl is
+        // asked on this offer (Next). Our Crawl is still the BSA's verb, and asking it again would not enter the crawl.
+        const std::optional<std::uint32_t> late = ReadDoAction(guest, want_.actor);
+        if (late && *late == addr::kDoActionCrawl) {
+            ++late_offers_;
+            ++counts_.late_offers;
+            lie_ = lie_no_offer_ = false;
+            crawling_ = false;
+            awaits_offer_ = true;  // (the next StepOffer reads the offer and lets Next ask)
+            offer_waits_ = 0;
+            start_reads_ = 0;
+            asks_ = 0;
+            next_ask_ms_ = 0;
+            Note("our downed Link: the game offers Crawl late (its do action is " + std::to_string(*late) +
+                 "): the lying pose is let go and Crawl is asked on the offer");
+            return;
+        }
     }
     if (!ours || crawling_) {
         awaits_offer_ = false;  // (no anchor wanted: asked as before; taken: StepPose watches slot 0)
@@ -299,6 +321,7 @@ void Crawl::StepOffer(CoopPuppet::Guest& guest) {
         Note("our downed Link: the game's attention receiver: " +
              (range ? DescribeAttention(*range) : std::string("not read")));
         LieDown("the game offered no Crawl in " + std::to_string(kOfferWaitReads) + " frames");
+        lie_no_offer_ = lie_;
         awaits_offer_ = false;
     }
 }
@@ -420,6 +443,8 @@ void Crawl::Want(const Wanted& w) {
     std::lock_guard lock(mutex_);
     if (w.lying && !want_.lying) {
         lie_ = false;  // (a new down: the game's crawl is tried first)
+        lie_no_offer_ = false;
+        late_offers_ = 0;
         crawl_ran_ = false;
         crawl_frames_ = 0;
         offer_waits_ = 0;
