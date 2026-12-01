@@ -3359,7 +3359,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
   const Message ask = LiftAsk{0, 2, 7};
   CHECK(check_received(ask, Sender::client, kChannelOwnership) == Error::none);
   CHECK(check_received(ask, Sender::client, kChannelSession) == Error::wrong_channel);
-  CHECK(check_received(LiftAsk{1, 2}, Sender::server, kChannelOwnership) == Error::none);
+  CHECK(check_received(LiftAsk{1, 2, 0}, Sender::server, kChannelOwnership) == Error::none);
   Bytes b = must_encode(ask);
   CHECK(b.size() == kHeaderSize + 4);  // lift-hot-model: u16 lift last
   Message back;
@@ -3399,10 +3399,10 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
 
   // Nobody lifts, answers or places itself.
   Bytes out;
-  CHECK(encode(LiftAsk{2, 2}, out) == Error::bad_value);
-  CHECK(encode(LiftAnswer{1, 1, LiftRefusal::none}, out) == Error::bad_value);
-  CHECK(encode(LiftPlace{0, 1, LiftPhase::held, {std::numeric_limits<float>::quiet_NaN(), 0, 0}}, out) == Error::bad_value);
-  Message self = LiftAsk{0, 2};
+  CHECK(encode(LiftAsk{2, 2, 0}, out) == Error::bad_value);
+  CHECK(encode(LiftAnswer{1, 1, LiftRefusal::none, 0}, out) == Error::bad_value);
+  CHECK(encode(LiftPlace{0, 1, LiftPhase::held, {std::numeric_limits<float>::quiet_NaN(), 0, 0}, 0}, out) == Error::bad_value);
+  Message self = LiftAsk{0, 2, 0};
   CHECK_FALSE(set_sender(self, 2));
   CHECK(set_sender(self, 1));
   CHECK(sender_of(self) == std::optional<std::uint8_t>(1));
