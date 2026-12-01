@@ -1214,22 +1214,22 @@ inline bool GuardsStrike(bool guarding_now, const GuardRing& ring, const proto::
 }
 
 // The attacker's side: a _Pvp copy's Life component took a new hit of our game's own (CoopHitReplay::MovesSince:
-// its last record id, +0x1b94, moved to one that is not our own third-game replay's; +0x1b18 is the attacker's link
-// id, never a hit id, replay-handle-0122). One watch per player number; a new actor (a re-make, a new scene)
+// the step's copy of the record it took last, Life+0x1b20.., moved to one that is not our own third-game replay's;
+// +0x1b18 is the attacker's link id, never a hit id, replay-handle-0122). One watch per player number; a new actor (a re-make, a new scene)
 // starts again without a strike.
 class CopyHitWatch {
 public:
-    // True when `now` (the copy's Life: its last record id and our TakenId) shows a new hit of our game's own on
-    // player `number`'s copy `actor`. `our_record`: the record id of our last replay on it (Replayer::RecordId).
+    // True when `now` (the copy's Life: the print of its step's copy and our TakenId) shows a new hit of our game's own on
+    // player `number`'s copy `actor`. `our_print`: the print of our last replay on it (Replayer::Print).
     bool Moved(std::uint8_t number, std::uint64_t actor, const CoopHitReplay::StepLook& now,
-               std::uint32_t our_record) {
+               std::uint64_t our_print) {
         auto [it, fresh] = last_.try_emplace(number, Last{actor, now});
         if (fresh || it->second.actor != actor) {
             it->second = Last{actor, now};
             return false;
         }
         const CoopHitReplay::StepLook before = std::exchange(it->second.look, now);
-        return CoopHitReplay::MovesSince(before, now, our_record).own;
+        return CoopHitReplay::MovesSince(before, now, our_print).own;
     }
     void Forget(std::uint8_t number) { last_.erase(number); }
     void Reset() { last_.clear(); }

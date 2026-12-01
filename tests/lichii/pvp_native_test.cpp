@@ -664,19 +664,19 @@ TEST_CASE("pvp native: guarding is a guard animation facing the attacker") {
     CHECK_FALSE(Guarding(guard, proto::Quat{nan, 0, 0, 1}, self, Vec3{0, 0, 2}));
 }
 
-TEST_CASE("pvp native: a copy's hit is a strike only when its last record id moved, on the same actor, not our replay") {
-    // replay-handle-0122 (B #214): the copy's Life+0x1b94 (the last taken record's attack id) with our TakenId;
-    // +0x1b18 is the attacker's link id, never a hit id (two strikes of one attacker kept it the same).
+TEST_CASE("pvp native: a copy's hit is a strike only when its step's copy moved, on the same actor, not our replay") {
+    // replay-handle-0122 (B #214): the print of the copy's Life+0x1b20.. (the step's copy of the whole record it took
+    // last; an attack id alone repeats, review-b213-1) with our TakenId; +0x1b18 is the attacker's link id.
     using CoopHitReplay::StepLook;
     constexpr std::uint32_t kNo = 0xffffffffu;
-    constexpr std::uint32_t kOurs = 0xbe;  // our replay's record id (Replayer::RecordId)
+    constexpr std::uint64_t kOurs = 0xbe0000000001ull;  // our replay's print (Replayer::Print)
     CopyHitWatch w;
     CHECK_FALSE(w.Moved(2, 0x100, StepLook{5, kNo}, kOurs));         // first sight: no strike
     CHECK_FALSE(w.Moved(2, 0x100, StepLook{5, kNo}, kOurs));         // unchanged
     CHECK(w.Moved(2, 0x100, StepLook{7, kNo}, kOurs));               // our game's own hit
     CHECK(w.Moved(2, 0x100, StepLook{8, kNo}, kOurs));               // another, same attacker
     CHECK_FALSE(w.Moved(2, 0x100, StepLook{kOurs, 0x1000}, kOurs));  // our own third-game replay on it
-    CHECK_FALSE(w.Moved(2, 0x100, StepLook{kOurs, 0x1001}, kOurs));  // and another (the record id stays)
+    CHECK_FALSE(w.Moved(2, 0x100, StepLook{kOurs, 0x1001}, kOurs));  // and another (the same copy)
     CHECK(w.Moved(2, 0x100, StepLook{9, 0x1001}, kOurs));            // our own hit after it
     CHECK_FALSE(w.Moved(2, 0x200, StepLook{11, kNo}, kOurs));        // a re-made copy: starts again
     CHECK(w.Moved(2, 0x200, StepLook{13, kNo}, kOurs));
