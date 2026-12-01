@@ -99,6 +99,16 @@ inline constexpr std::size_t kPvpKindWords = 11;
 // stays not taken (docs/native-puppets.md 5.5). `quarters` 0: a no-life kind, the game's hit only. Any thread.
 void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, const std::array<float, 3>& from,
                        const std::array<std::uint32_t, kPvpKindWords>& kind);
+// replay-handle-0122 (B #214): the LIFE_STEP hook, first thing for every Life step (game thread): the Mover's hit
+// replay notes whether this step took our last replay into `life` (CoopHitReplay::Replayer::StepRan), by the step's
+// copy of the record it took, read now: `taken_from` = Life+0x1b78 (u64), `taken_record` = Life+0x1b94 (u32).
+// Returns our replay id newly taken, else 0xffffffff.
+std::uint32_t ReplayStepRan(std::uint64_t life, std::uint64_t taken_from, std::uint32_t taken_record);
+// Any thread: our replay id the step of `life` has taken (Replayer::TakenId; 0xffffffff: none), and the replay last
+// written's own id (Replayer::ReplayedId), and its record id (+0x2c4, Replayer::RecordId).
+std::uint32_t ReplayTakenId(std::uint64_t life);
+std::uint32_t ReplayWrittenId(std::uint64_t life);
+std::uint32_t ReplayRecordId(std::uint64_t life);
 // Row 230: our own Link's Life step (patch 0007 LIFE_STEP, hookshot/src/coop_hookshot.cpp) saw a new hit id on it,
 // with its incoming hit record (+0x240..+0x2d8, CoopHitReplay::Record) and the frame's damage sum. The step sets and
 // clears our Link's hit id inside one frame, so the walk can never read it there; the next walk takes these.

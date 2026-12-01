@@ -664,19 +664,27 @@ TEST_CASE("pvp native: guarding is a guard animation facing the attacker") {
     CHECK_FALSE(Guarding(guard, proto::Quat{nan, 0, 0, 1}, self, Vec3{0, 0, 2}));
 }
 
-TEST_CASE("pvp native: a copy's hit id is a strike only when it moved, on the same actor, not to our replay") {
+TEST_CASE("pvp native: a copy's hit is a strike only when its last record id moved, on the same actor, not our replay") {
+    // replay-handle-0122 (B #214): the copy's Life+0x1b94 (the last taken record's attack id) with our TakenId;
+    // +0x1b18 is the attacker's link id, never a hit id (two strikes of one attacker kept it the same).
+    using CoopHitReplay::StepLook;
+    constexpr std::uint32_t kNo = 0xffffffffu;
+    constexpr std::uint32_t kOurs = 0xbe;  // our replay's record id (Replayer::RecordId)
     CopyHitWatch w;
-    CHECK_FALSE(w.Moved(2, 0x100, 5, 0xffffffffu));  // first sight: no strike
-    CHECK_FALSE(w.Moved(2, 0x100, 5, 0xffffffffu));  // unchanged
-    CHECK(w.Moved(2, 0x100, 7, 0xffffffffu));        // our game's own hit
-    CHECK_FALSE(w.Moved(2, 0x100, 9, 9));            // our own third-game replay on it
-    CHECK_FALSE(w.Moved(2, 0x200, 11, 0xffffffffu)); // a re-made copy: starts again
-    CHECK(w.Moved(2, 0x200, 13, 0xffffffffu));
-    CHECK_FALSE(w.Moved(3, 0x300, 1, 0xffffffffu));  // each player its own
+    CHECK_FALSE(w.Moved(2, 0x100, StepLook{5, kNo}, kOurs));         // first sight: no strike
+    CHECK_FALSE(w.Moved(2, 0x100, StepLook{5, kNo}, kOurs));         // unchanged
+    CHECK(w.Moved(2, 0x100, StepLook{7, kNo}, kOurs));               // our game's own hit
+    CHECK(w.Moved(2, 0x100, StepLook{8, kNo}, kOurs));               // another, same attacker
+    CHECK_FALSE(w.Moved(2, 0x100, StepLook{kOurs, 0x1000}, kOurs));  // our own third-game replay on it
+    CHECK_FALSE(w.Moved(2, 0x100, StepLook{kOurs, 0x1001}, kOurs));  // and another (the record id stays)
+    CHECK(w.Moved(2, 0x100, StepLook{9, 0x1001}, kOurs));            // our own hit after it
+    CHECK_FALSE(w.Moved(2, 0x200, StepLook{11, kNo}, kOurs));        // a re-made copy: starts again
+    CHECK(w.Moved(2, 0x200, StepLook{13, kNo}, kOurs));
+    CHECK_FALSE(w.Moved(3, 0x300, StepLook{1, kNo}, kOurs));         // each player its own
     w.Forget(2);
-    CHECK_FALSE(w.Moved(2, 0x200, 15, 0xffffffffu)); // forgotten: first sight again
+    CHECK_FALSE(w.Moved(2, 0x200, StepLook{15, kNo}, kOurs));        // forgotten: first sight again
     w.Reset();
-    CHECK_FALSE(w.Moved(3, 0x300, 2, 0xffffffffu));
+    CHECK_FALSE(w.Moved(3, 0x300, StepLook{2, kNo}, kOurs));
 }
 
 TEST_CASE("pvp native: a strike is made only from our own hit on another player's copy") {

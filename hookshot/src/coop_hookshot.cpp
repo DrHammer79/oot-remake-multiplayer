@@ -2965,23 +2965,33 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         if (!CoopActorEvents::LifeStepSeen().exchange(true, std::memory_order_relaxed)) {
             LOG_INFO(Core, "coop: actors: the game's Life step calls the module (patch 0007): hits go in through it");
         }
-        // Row 230: our own Link's hits, read here, where its step has them: the step sets our Link's hit id and
-        // clears it inside the frame, so the walk never saw one (scream-diag-230, 2026-11-23). A scream (no life)
-        // reaches this step too (sum 0). The walk hands them to the Sync (CoopObjects::NoteOurLinkStepHit).
+        // replay-handle-0122 (B #214): first, the hit replay's own table notes whether this Life's step took our last
+        // replay into it, by the step's copy of the record it took (CoopHitReplay::Replayer::StepRan): TakenId below
+        // and in the walk read it. No game word holds an id of ours.
+        std::uint32_t replay_taken = CoopHitReplay::kNoId;
+        if (const auto copy = CoopHitReplay::ReadTakenCopy(a, CoopRuntimeRead)) {
+            replay_taken = CoopObjects::ReplayStepRan(a, copy->from, copy->record);
+        }
+        // Row 230: our own Link's hits, read here, where its step has them (scream-diag-230, 2026-11-23). A scream
+        // (no life) reaches this step too (sum 0). The walk hands them to the Sync (CoopObjects::NoteOurLinkStepHit).
+        // A new hit is a new last taken record id (Life+0x1b94, the attack's own id; +0x1b18 is the attacker's link
+        // id, ~0 after a hit naming none, never a hit id) in a step that did not take our replay.
         if (a != 0 && a == CoopDbno::OurLifeComponent()) {
-            static std::atomic<std::uint32_t> last_id{0xffffffffu};
-            std::uint32_t id = 0xffffffffu;
+            static std::atomic<std::uint64_t> last_life{0};
+            static std::atomic<std::uint32_t> last_id{CoopHitReplay::kNoId};
+            std::uint32_t id = CoopHitReplay::kNoId;
             CoopHitReplay::Record rec{};
-            if (CoopRuntime::Read(a + CoopHitReplay::kLastHitId, &id, sizeof id) && id != 0xffffffffu &&
-                last_id.exchange(id, std::memory_order_relaxed) != id &&
+            const bool read = CoopRuntime::Read(a + CoopHitReplay::kLifeLastRecordId, &id, sizeof id);
+            const bool same_life = last_life.exchange(a, std::memory_order_relaxed) == a;  // (else: first sight)
+            const std::uint32_t before = read ? last_id.exchange(id, std::memory_order_relaxed) : id;
+            if (read && same_life && before != id && replay_taken == CoopHitReplay::kNoId &&
                 CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec)) {
                 // PvP gap 4 (coop_pvp_native_game.h OnOurLinkStep): a hit of another player's copy's sword in our
                 // own game is noted as that player's credit, or refused (sum 0) while its gate is closed. Our own
-                // replay of a strike (the Mover's, CoopObjects::HurtOurLinkNative) names our Link as its attacker,
-                // never a copy, so it is never matched.
+                // replay of a strike (the Mover's, CoopObjects::HurtOurLinkNative) never reaches here: its step
+                // took our replay (replay_taken), and it names no attacker (CoopHitReplay::Hit::attacker) either.
                 // The record's attacker word is a handle (CoopHitReplay::ResolveAttacker): the actor the game
-                // takes. Our own replay names no attacker (replay-handle-0122, CoopHitReplay::Hit::attacker), so its
-                // step leaves the Life's attacker id (+0x1b18) at ~0 and never reaches this read.
+                // takes.
                 const std::uint64_t attacker = CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead);
                 CoopPvpNative::Vec3 from{};
                 std::memcpy(from.data(), &rec[CoopHitReplay::kRecFrom], sizeof from);
@@ -3004,15 +3014,13 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         t_life_pass = 0;
         t_life_dead = 0;
         bool judged = false;
-        // enemy-late-kill: a fall given in place of our replayed hit is dropped once the component's last hit id
-        // reached the replay (its damage step took it, this frame or before); read only while something waits.
+        // enemy-late-kill: a fall given in place of our replayed hit is dropped once the component's step took the
+        // replay (this frame or before: the Replayer's TakenId, after ReplayStepRan above); read only while
+        // something waits. (Before, +0x1b18 was read as a hit id: it is the attacker's link id, B #214.)
         CoopActorEvents::LifeTable& table = CoopActorEvents::TheLifeTable();
         std::uint32_t last_id = CoopActorEvents::kNoHitId;
-        bool id_read = true;
-        if (table.Pending(a) != 0 &&
-            !CoopRuntime::Read(a + CoopActorEvents::kLifeLastHitId, &last_id, sizeof last_id)) {
-            id_read = false;
-            last_id = CoopActorEvents::kNoHitId;  // (not reached: the fall is taken, the safe side)
+        if (table.Pending(a) != 0) {
+            last_id = CoopObjects::ReplayTakenId(a);
         }
         std::uint32_t withdraw = CoopActorEvents::kNoHitId;
         *sum = CoopActorEvents::Step(CoopActorEvents::TheRing(), table, a, own, &judged, last_id, &withdraw);
@@ -3029,13 +3037,11 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             e.kind = CoopActorEvents::Kind::Refused;
             e.a = a;
             e.from = flags;
-            if (CoopActorEvents::WithdrawReplay(withdraw, record_id, present)) {
+            if (CoopActorEvents::WithdrawReplay(withdraw, CoopObjects::ReplayWrittenId(a), CoopObjects::ReplayTakenId(a),
+                                                present, record_id, CoopObjects::ReplayRecordId(a))) {
                 const std::uint32_t none = 0;
                 CoopRuntime::Write(a + CoopActorEvents::kLifeRecordPresent, &none, sizeof none);
                 e.flags |= CoopActorEvents::kWithdrawn;
-            }
-            if (!id_read) {
-                e.flags |= CoopActorEvents::kIdUnread;
             }
             CoopActorEvents::TheRing().Push(e);
         }

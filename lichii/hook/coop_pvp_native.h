@@ -35,6 +35,7 @@
 
 #include "coop/protocol/messages.hpp"
 #include "coop/protocol/scene_place.hpp"
+#include "coop_hit_taken.h"  // CopyHitWatch: StepLook, MovesSince
 #include "coop_pvp.h"
 
 namespace CoopPvpNative {
@@ -1212,21 +1213,23 @@ inline bool GuardsStrike(bool guarding_now, const GuardRing& ring, const proto::
     return guarding_now || (Finite(s.from) && ring.Toward(s.seen_us, kOwnRingSlackUs, s.from));
 }
 
-// The attacker's side: a _Pvp copy's Life component took a new hit (its last hit id, +0x1b18, moved to one that
-// is not our own third-game replay). One watch per player number; a new actor (a re-make, a new scene) starts
-// again without a strike.
+// The attacker's side: a _Pvp copy's Life component took a new hit of our game's own (CoopHitReplay::MovesSince:
+// its last record id, +0x1b94, moved to one that is not our own third-game replay's; +0x1b18 is the attacker's link
+// id, never a hit id, replay-handle-0122). One watch per player number; a new actor (a re-make, a new scene)
+// starts again without a strike.
 class CopyHitWatch {
 public:
-    // True when `id` is a new hit of our game's own on player `number`'s copy `actor`.
-    bool Moved(std::uint8_t number, std::uint64_t actor, std::uint32_t id, std::uint32_t replayed) {
-        auto [it, fresh] = last_.try_emplace(number, Last{actor, id});
+    // True when `now` (the copy's Life: its last record id and our TakenId) shows a new hit of our game's own on
+    // player `number`'s copy `actor`. `our_record`: the record id of our last replay on it (Replayer::RecordId).
+    bool Moved(std::uint8_t number, std::uint64_t actor, const CoopHitReplay::StepLook& now,
+               std::uint32_t our_record) {
+        auto [it, fresh] = last_.try_emplace(number, Last{actor, now});
         if (fresh || it->second.actor != actor) {
-            it->second = Last{actor, id};
+            it->second = Last{actor, now};
             return false;
         }
-        if (it->second.id == id) return false;
-        it->second.id = id;
-        return id != replayed;
+        const CoopHitReplay::StepLook before = std::exchange(it->second.look, now);
+        return CoopHitReplay::MovesSince(before, now, our_record).own;
     }
     void Forget(std::uint8_t number) { last_.erase(number); }
     void Reset() { last_.clear(); }
@@ -1234,7 +1237,7 @@ public:
 private:
     struct Last {
         std::uint64_t actor = 0;
-        std::uint32_t id = 0;
+        CoopHitReplay::StepLook look;
     };
     std::map<std::uint8_t, Last> last_;
 };
