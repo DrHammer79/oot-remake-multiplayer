@@ -3155,6 +3155,45 @@ class FullBuildTest(unittest.TestCase):
             self.assertEqual(build.read(os.path.join(self.dir, "mod_pvp_off", "romfs", a["pack"])),
                              build.read(os.path.join(self.dir, "mod_pvp", "romfs", a["pack"])), a["actor"])
 
+    def test_build_pvp_enemy_cursor(self):
+        # PvP gap 3 (pvp-cursor): every _Pvp actor has LockOnCursorAsEnemy in the pack's tag table (the game's enemy
+        # lock-on cursor), the plain puppets none (friendly co-op keeps the normal cursor), the size entry raised.
+        from puppet_pack import tag_table
+        zsdic = sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(self.dicts_raw))
+        z = zstandard.ZstdCompressor(dict_data=zstandard.ZstdCompressionDict(zsdic["pack.zsdic"]))
+        for v in ("Child", "Adult"):
+            self.write(f"Pack/Actor/Player_{v}.pack.zs", z.compress(sarc.write(with_pvp(fake_player_pack(v), v))))
+        self.add_perception_and_guards()
+        self.write(f"Pack/Actor/{build.ATTENTION_SOURCE}.pack.zs", z.compress(sarc.write(fake_attention_pack())))
+        rows = [(tag_table.ACTOR_PREFIX, n, tag_table.ACTOR_SUFFIX, frozenset(t)) for n, t in
+                (("Obj_AttentionRock_A_01", {tag_table.LOCK_ON_ENEMY}), ("Player_Child", {"IsGamePlayer"}))]
+        game_tags = byml.dumps(tag_table.table(rows, ["IsGamePlayer", tag_table.LOCK_ON_ENEMY]))
+        tag_rel = "RSDB/Tag.Product.999.rstbl.byml.zs"
+        self.write(tag_rel, zstandard.ZstdCompressor().compress(game_tags))
+        rs = "System/Resource/ResourceSizeTable.Product.999.Test.rsizetable.zs"
+        d = zs.Dicts.from_romfs(self.romfs)
+        sizes = rstb.Rstb.loads(d.decompress(build.read(os.path.join(self.romfs, rs))))
+        sizes.set(tag_rel[:-3], 300)
+        self.write(rs, zstandard.ZstdCompressor().compress(sizes.dumps()))
+        mod = os.path.join(self.dir, "mod_pvp_cursor")
+        m = build.build(self.romfs, mod, log=lambda *_: None, look_copies=0, pvp=True)
+        self.assertEqual(m["tag_table"], tag_rel)
+        out = d.decompress(build.read(os.path.join(mod, "romfs", tag_rel)))
+        names = [a["actor"] for a in m["actors"]]
+        pvp = [n for n in names if n.endswith(build.PVP_SUFFIX)]
+        self.assertTrue(pvp)
+        for n in names:
+            self.assertEqual(tag_table.has_tag(out, n), n in pvp, n)
+        self.assertTrue(tag_table.has_tag(out, "Obj_AttentionRock_A_01"))     # the game's own rows as they were
+        self.assertFalse(tag_table.has_tag(out, "Player_Child"))
+        got = rstb.Rstb.loads(d.decompress(build.read(os.path.join(mod, "romfs", rs))))
+        self.assertGreaterEqual(got.get(tag_rel[:-3]), 300 + len(out) - len(game_tags))
+        # PvP off: no _Pvp actor, the tag table untouched (not in the pack).
+        off = build.build(self.romfs, os.path.join(self.dir, "mod_pvp_cursor_off"), log=lambda *_: None,
+                          look_copies=0)
+        self.assertNotIn("tag_table", off)
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "mod_pvp_cursor_off", "romfs", tag_rel)))
+
     def test_build_pvp_auto(self):
         # Row 309: the kit asks for pvp="auto" (--puppet-pvp=auto, true PvP on by default). A romfs without a piece
         # (no attention source; a player file without the body's pieces) makes the pack with no _Pvp copy and no
