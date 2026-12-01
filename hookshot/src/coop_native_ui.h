@@ -293,6 +293,10 @@ bool SceneLoading();
 void SetTitleUp(bool up);
 // No play scene: a scene loads (SceneLoading) or the title's menu is up (SetTitleUp). Nothing is live then.
 bool PlayUiDown();
+// review-b212-2: how many times the play UI went down (PlayUiDown from false to true). Every play screen is freed then
+// and made again after it, perhaps at an old one's address: a screen is the same one only at the same address AND the
+// same generation. Any thread.
+std::uint64_t PlayUiGeneration();
 // Patch 0018's word this frame: the screens that ran in the last 100 ms, and whether its HUD screen ran (nullopt: this
 // exe's patch 0018 does not say them). A load (SetSceneLoading(true)) forgets that the HUD ran.
 void SetRunningScreens(std::optional<std::vector<std::uint64_t>> screens, std::optional<bool> hud_runs);
