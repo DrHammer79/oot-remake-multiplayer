@@ -1136,9 +1136,14 @@ def puppet_body(members, player_components, actor, sensors=False, cloth_path=Non
     if not own_cs["CColEntityNamePathAry"]:
         raise BuildError(f"the player's ControllerSet {cs_src} has no contact collection {user!r}")
     own_cs["PathCharacterController"] = _work_ref(cct_path)
+    extra = {}
     if sensors:
         own_cs.update(pvp_sensors(cs, cs_src))
-    extra = {}
+        # Row 383: the target sensor and collection on an enemy's layer and mask (native_copy.pvp_targets), so our
+        # Link's attacks reach the copy in the game's own collision.
+        made = {}
+        for path, t_src in native_copy.pvp_targets(members, actor, own_cs, PVP_SENSORS, made).items():
+            extra[path] = (made[path], t_src)
     matter = []
     for e in own_cs["MatterRigidBodyNamePathAry"]:
         m_src = ref_to_member(e.get("FilePath")) if isinstance(e, dict) else None
