@@ -84,6 +84,9 @@ struct Glue {
     std::atomic<int> presses{0};
     Lifter lifter;                          // present thread
     Victim victim;                          // present thread
+    Watcher watcher;                        // present thread: lift-hot-model-b, other pairs' lifts in our scene
+    std::optional<std::string> watch_scene; // present thread: the scene the watcher's lifts are in
+    std::size_t watch_count = 0;            // present thread: the carries last said
     std::uint64_t share_at_us = 0;          // present thread
     proto::LiftPhase last_phase = proto::LiftPhase::landed;
     bool none_said = false;                 // present thread: row 312 r8, 'no copy kept' said in this lift
@@ -185,7 +188,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
         g.lifter.Reset();
         g.victim.Reset();
+        g.watcher.Reset();
+        g.watch_count = 0;
         CoopPuppet::SetGameHolds(0);
+        CoopPuppet::SetThirdCarries(0, 0);
         CoopPuppet::SetOurLinkLifts(false);
         g.input_off_us.store(0);
         g.carried.store(false);
@@ -210,6 +216,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     // Lifter: our Link and the copies the director drew.
     for (const auto& a : answers) {
+        if (a.lifter != self) {
+            g.watcher.Answer(a);  // lift-hot-model-b: the server's copy of another pair's end
+            continue;
+        }
         const std::uint8_t was = g.lifter.Held();
         const std::uint16_t lift = g.lifter.Lift();
         if (g.lifter.Answer(a, now_us)) {
@@ -339,7 +349,44 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
     }
     for (const auto& p : places) {
-        g.victim.Place(p, now_us);
+        g.victim.Place(p, now_us);           // (only ours: it checks lifter and lifted)
+        g.watcher.Place(p, self, now_us);    // (only other pairs': it skips every lift our Link is in)
+    }
+    // lift-hot-model-b (third games): every end path of another pair's lift. Our scene changed: all end. Either player
+    // gone, in another place, or not a young Link now (the lifted): that lift ends. No place for kPlaceWaitUs: ends.
+    if (scene != g.watch_scene) {
+        g.watcher.Reset();
+        g.watch_scene = scene;
+    }
+    if (!g.watcher.Carries().empty()) {
+        std::vector<std::uint8_t> gone;
+        for (const auto& c : g.watcher.Carries()) {
+            bool lifter_here = false, lifted_here = false;
+            for (const auto& r : Remotes()) {
+                const bool here = scene && r.scene && coop::protocol::same_place(*r.scene, *scene);
+                if (r.number == c.lifter) lifter_here = here;
+                if (r.number == c.lifted) lifted_here = here && r.young;
+            }
+            if (!lifter_here) gone.push_back(c.lifter);
+            if (!lifted_here) gone.push_back(c.lifted);
+        }
+        for (const auto n : gone) g.watcher.Forget(n);
+        g.watcher.Frame(now_us);
+    }
+    {
+        std::uint32_t lifters = 0, lifted = 0;
+        for (const auto& c : g.watcher.Carries()) {
+            if (c.lifter < 32) lifters |= 1u << c.lifter;
+            if (c.lifted < 32) lifted |= 1u << c.lifted;
+        }
+        CoopPuppet::SetThirdCarries(lifters, lifted);
+        if (g.watcher.Carries().size() != g.watch_count) {
+            g.watch_count = g.watcher.Carries().size();
+            for (const auto& c : g.watcher.Carries()) {
+                LOG_INFO(Core, "coop: lift: watching P{} carry P{} (lift {})", c.lifter, c.lifted, c.lift);
+            }
+            if (g.watch_count == 0) LOG_INFO(Core, "coop: lift: no other lift watched in our scene");
+        }
     }
     const std::uint8_t by = g.victim.By();
     // Row 312: every lifted Link struggles free, downed (row 317) too: it falls, still downed, and crawls again.

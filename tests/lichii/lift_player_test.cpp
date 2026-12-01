@@ -1074,3 +1074,66 @@ TEST_CASE("lift-hot-model: a held copy is let go by the game's own drop before i
     CHECK(g.Frame(true, true) == LetGo::Do::nothing);
     CHECK(g.Frame(true, false) == LetGo::Do::let_go);
 }
+
+// lift-hot-model-b: a third game sees another pair's lift by the server's copies of its places and its end.
+TEST_CASE("player lift: a third game's watcher starts on a held place and ends on every end path") {
+    using P = proto::LiftPhase;
+    const std::uint8_t self = 3;
+    Watcher w;
+    // Not seen from a flying or landed place alone; never a lift our own Link is in.
+    w.Place(proto::LiftPlace{1, 2, P::flying, {1, 2, 3}, 4}, self, 0);
+    w.Place(proto::LiftPlace{3, 2, P::held, {1, 2, 3}, 4}, self, 0);
+    w.Place(proto::LiftPlace{1, 3, P::held, {1, 2, 3}, 4}, self, 0);
+    CHECK(w.Carries().empty());
+    // Held: P1 holds P2, at the last place.
+    w.Place(proto::LiftPlace{1, 2, P::held, {1, 2, 3}, 4}, self, 0);
+    REQUIRE(w.Carries().size() == 1);
+    CHECK(w.HolderOf(2) == 1);
+    w.Place(proto::LiftPlace{1, 2, P::flying, {4, 5, 6}, 4}, self, kFrame);
+    CHECK(w.Carries()[0].phase == P::flying);
+    CHECK(w.Carries()[0].at == Vec3{4, 5, 6});
+    // An older lift's late landed place does not end this one; this lift's does (set down, throw landed).
+    w.Place(proto::LiftPlace{1, 2, P::landed, {0, 0, 0}, 3}, self, kFrame);
+    CHECK(w.HolderOf(2) == 1);
+    w.Place(proto::LiftPlace{1, 2, P::landed, {0, 0, 0}, 4}, self, kFrame);
+    CHECK(w.HolderOf(2) == 0);
+    // An answer that ends it (struggled free, a drop, a revive, not young): only that lift's.
+    w.Place(proto::LiftPlace{1, 2, P::held, {1, 2, 3}, 5}, self, 0);
+    w.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 5});
+    w.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::freed, 4});
+    CHECK(w.HolderOf(2) == 1);
+    w.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::freed, 5});
+    CHECK(w.HolderOf(2) == 0);
+    // No place for kPlaceWaitUs (the lifter's game let go, left or lost the connection).
+    w.Place(proto::LiftPlace{1, 2, P::held, {1, 2, 3}, 6}, self, 0);
+    w.Frame(kPlaceWaitUs - 1);
+    CHECK(w.HolderOf(2) == 1);
+    w.Frame(kPlaceWaitUs);
+    CHECK(w.HolderOf(2) == 0);
+    // Either player gone (disconnect, scene change, grown up): Forget; our own reset: Reset.
+    w.Place(proto::LiftPlace{1, 2, P::held, {1, 2, 3}, 7}, self, 0);
+    w.Place(proto::LiftPlace{4, 5, P::held, {1, 2, 3}, 1}, self, 0);
+    w.Forget(2);
+    CHECK(w.HolderOf(2) == 0);
+    CHECK(w.HolderOf(5) == 4);
+    w.Reset();
+    CHECK(w.Carries().empty());
+}
+
+TEST_CASE("player lift: a third game's watcher keeps one lift per player") {
+    using P = proto::LiftPhase;
+    Watcher w;
+    w.Place(proto::LiftPlace{1, 2, P::held, {1, 2, 3}, 9}, 0, 0);
+    // An older lift's late held place is ignored; a newer lift of the same pair replaces it.
+    w.Place(proto::LiftPlace{1, 2, P::held, {7, 7, 7}, 8}, 0, kFrame);
+    CHECK(w.Carries()[0].at == Vec3{1, 2, 3});
+    w.Place(proto::LiftPlace{1, 2, P::held, {8, 8, 8}, 10}, 0, kFrame);
+    CHECK(w.Carries()[0].lift == 10);
+    // P1 now holds P4: its lift of P2 ended. P4 is not also a lifter.
+    w.Place(proto::LiftPlace{4, 5, P::held, {1, 2, 3}, 1}, 0, kFrame);
+    w.Place(proto::LiftPlace{1, 4, P::held, {1, 2, 3}, 11}, 0, kFrame);
+    CHECK(w.HolderOf(2) == 0);
+    CHECK(w.HolderOf(5) == 0);
+    CHECK(w.HolderOf(4) == 1);
+    CHECK(w.Carries().size() == 1);
+}

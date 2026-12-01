@@ -42,6 +42,8 @@ namespace {
 // Native puppets phase 3 (coop_lift_player.h, WatchGamePlaces): off unless the lift switch is on.
 std::atomic<bool> g_watch_places{false};
 std::atomic<std::uint8_t> g_game_holds{0};
+std::atomic<std::uint32_t> g_third_lifters{0};  // lift-hot-model-b: SetThirdCarries
+std::atomic<std::uint32_t> g_third_lifted{0};
 struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
@@ -3898,7 +3900,13 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             h.lift_near = LiftNear(h.lift_near, g_watch_places.load(std::memory_order_relaxed) &&
                                                     !settings_.no_lift_actors.empty(), r, position);
             if (h.lift_near) native = false;
-            if (!native || !NativeMoves(r)) {  // (a hold counts as not moving: back after kNativeBackMs)
+            // lift-hot-model-b: a player carrying another in our scene stays their real Player for the whole carry
+            // (its Lifter is the one that can hold the carried player's liftable donor), whatever their animation.
+            const bool third_lifter = (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
+            if (third_lifter && native) {
+                h.native = true;
+                h.moving_since_ms = 0;
+            } else if (!native || !NativeMoves(r)) {  // (a hold counts as not moving: back after kNativeBackMs)
                 h.native = false;
                 h.moving_since_ms = 0;
             } else if (!h.native && !h.seen) {
@@ -4488,7 +4496,9 @@ bool Director::RemoteNative(const Slot& slot) {
 bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
     if (show != Show::show || (why != nullptr && std::string_view(why) == "riding")) return false;
     if (g_watch_places.load(std::memory_order_relaxed) &&
-        g_game_holds.load(std::memory_order_relaxed) == r.number) {
+        (g_game_holds.load(std::memory_order_relaxed) == r.number ||
+         (r.number < 32 && (g_third_lifted.load(std::memory_order_relaxed) & (1u << r.number)) != 0))) {
+        // lift-hot-model-b: or another player carries them in our scene (SetThirdCarries): their liftable donor too.
         // Our Link holds that copy (phase 3): parked, their look donor (the lifted puppet) stands in. Row 312: only
         // parked, kept (NativeKept): before, a held player lost the real Player, so the director deleted the
         // donor our Link was carrying and re-made slot n as a puppet: the carry dropped the frame it began.
@@ -4868,6 +4878,8 @@ void WatchGamePlaces(bool on) {
     g_watch_places.store(on);
     if (!on) {
         g_game_holds.store(0);
+        g_third_lifters.store(0);
+        g_third_lifted.store(0);
         std::lock_guard lock(g_places_mutex);
         g_places.clear();
     }
@@ -4893,6 +4905,20 @@ std::optional<CoopLiftPlayer::OurLift> OurLinkLift() {
 
 std::uint8_t GameHolds() {
     return g_game_holds.load();
+}
+
+void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {
+    const bool on = g_watch_places.load();
+    g_third_lifters.store(on ? lifters : 0, std::memory_order_relaxed);
+    g_third_lifted.store(on ? lifted : 0, std::memory_order_relaxed);
+}
+
+std::uint32_t ThirdLifters() {
+    return g_third_lifters.load(std::memory_order_relaxed);
+}
+
+std::uint32_t ThirdLifted() {
+    return g_third_lifted.load(std::memory_order_relaxed);
 }
 
 namespace {

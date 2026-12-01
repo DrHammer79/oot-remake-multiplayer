@@ -1531,6 +1531,13 @@ void SetOurLinkLifts(bool lifts);
 // glue falls back to the animation gate). Any thread.
 std::optional<CoopLiftPlayer::OurLift> OurLinkLift();
 std::uint8_t GameHolds();
+// lift-hot-model-b (third games, CoopLiftPlayer::Watcher): bit n of `lifters` = player n carries another player in our
+// scene, bit n of `lifted` = player n is carried there (set each frame by the lift glue; 0, 0: none). The planner keeps
+// a carried player on their liftable look donor (their real Player parked, as for our own lift) and a carrying one on
+// their real Player, for the whole carry. Any thread.
+void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted);
+std::uint32_t ThirdLifters();
+std::uint32_t ThirdLifted();
 std::vector<GamePlace> GamePlaces();
 // Native puppets phase 4 (coop_pvp_native.h, docs/native-puppets.md 5.0): bit n set = player n's copy is the
 // `_Pvp` actor (CoopPvpNative::PvpActor). Set each frame by coop_pvp_native_game.cpp; 0 (the default, and with

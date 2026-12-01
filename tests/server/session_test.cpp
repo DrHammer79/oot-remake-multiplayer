@@ -8632,6 +8632,39 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
   CHECK(h.to(2).empty());
 }
 
+TEST_CASE("player lift: a third sharing game in the scene gets the places and the end, never the ask") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.join(3, "Saria");
+  h.join(4, "Darunia");
+  for (ConnectionId id = 1; id <= 4; ++id) {
+    h.receive(id, LiftShare{true}, kChannelOwnership);
+    h.receive(id, young_at(id == 4 ? "Kakariko" : "Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
+  }
+  h.clear();
+  h.receive(1, LiftAsk{0, 2, 5}, kChannelOwnership);
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 5});
+  CHECK(h.to(3).empty());  // an ask takes nothing on a third game
+  h.clear();
+  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 5}, kChannelPlayerSamples);
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 5});
+  CHECK(only_message_to<LiftPlace>(h, 3) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 5});
+  CHECK(h.to(4).empty());  // another scene
+  CHECK(h.to(1).empty());  // never back to the sender
+  h.clear();
+  h.receive(2, LiftAnswer{0, 1, LiftRefusal::freed, 5}, kChannelOwnership);
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::freed, 5});
+  CHECK(only_message_to<LiftAnswer>(h, 3) == LiftAnswer{2, 1, LiftRefusal::freed, 5});
+  CHECK(h.to(4).empty());
+  CHECK(h.session.stats().lifts_watched == 2);
+  // A third game that stops sharing gets nothing more.
+  h.receive(3, LiftShare{false}, kChannelOwnership);
+  h.clear();
+  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 5}, kChannelPlayerSamples);
+  CHECK(h.to(3).empty());
+}
+
 TEST_CASE("player lift: an ask whose lifter's place is not known, or not in the lifted's scene, is refused") {
   Harness h;
   h.join(1, "Link");

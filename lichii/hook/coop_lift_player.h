@@ -814,4 +814,115 @@ private:
     std::uint64_t free_us_ = 0;    // when our Link last struggled free (0 never)
 };
 
+// lift-hot-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
+// copies of its places and its end (server on_lift). Per lifted player: who holds them, since the first held place,
+// until the lift ends: a landed place, an answer that ends it (freed or any refusal), no place for kPlaceWaitUs, either
+// player gone or not a young Link now (Forget), our own Link in it (that game's Lifter/Victim decide), the scene
+// changed or the connection reset (Reset). A newer lift number replaces an older one; an older one's late place is
+// ignored (SameLift).
+class Watcher {
+public:
+    struct Carry {
+        std::uint8_t lifter = 0;
+        std::uint8_t lifted = 0;
+        std::uint16_t lift = 0;
+        proto::LiftPhase phase = proto::LiftPhase::held;
+        Vec3 at{};
+        std::uint64_t place_us = 0;
+    };
+
+    // A LIFT_PLACE copy (player_number: the lifter, written in by the server). `self`: our own number.
+    void Place(const proto::LiftPlace& m, std::uint8_t self, std::uint64_t now_us) {
+        const std::uint8_t lifter = m.player_number, lifted = m.lifted;
+        if (lifter == 0 || lifted == 0 || lifter == lifted || lifter == self || lifted == self) return;
+        Carry* c = Find(lifted);
+        if (m.phase == proto::LiftPhase::landed) {
+            if (c != nullptr && c->lifter == lifter && SameLift(m.lift, c->lift)) Erase(lifted);
+            return;
+        }
+        if (c != nullptr && c->lifter == lifter && !SameLift(m.lift, c->lift) && Older(m.lift, c->lift)) return;
+        if (c == nullptr) {
+            if (m.phase != proto::LiftPhase::held) return;  // a lift is seen from its first held place
+            // One lift per player: a lifter is never lifted, a lifted player never lifts (Victim/Lifter rules).
+            Erase(lifter);
+            for (std::size_t i = 0; i < carries_.size();) {
+                if (carries_[i].lifter == lifted || carries_[i].lifter == lifter) {
+                    carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
+                } else {
+                    ++i;
+                }
+            }
+            carries_.push_back(Carry{});
+            c = &carries_.back();
+        }
+        c->lifter = lifter;
+        c->lifted = lifted;
+        c->lift = m.lift;
+        c->phase = m.phase;
+        c->at = m.position;
+        c->place_us = now_us;
+    }
+
+    // A LIFT_ANSWER copy (player_number: the lifted, lifter: the lifter): any refusal ends that lift.
+    void Answer(const proto::LiftAnswer& m) {
+        if (m.refusal == proto::LiftRefusal::none) return;
+        const Carry* c = Find(m.player_number);
+        if (c != nullptr && c->lifter == m.lifter && SameLift(m.lift, c->lift)) Erase(m.player_number);
+    }
+
+    // Each frame: a lift with no place for kPlaceWaitUs ended (the lifter's game stopped sending: it let go, left,
+    // or lost the connection).
+    void Frame(std::uint64_t now_us) {
+        for (std::size_t i = 0; i < carries_.size();) {
+            if (now_us > carries_[i].place_us && now_us - carries_[i].place_us >= kPlaceWaitUs) {
+                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
+        }
+    }
+
+    // A player left, changed scene, or is not a young Link now: every lift they are in ends.
+    void Forget(std::uint8_t player) {
+        for (std::size_t i = 0; i < carries_.size();) {
+            if (carries_[i].lifter == player || carries_[i].lifted == player) {
+                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
+        }
+    }
+
+    const std::vector<Carry>& Carries() const { return carries_; }
+    // Who holds `lifted` (0: nobody we see).
+    std::uint8_t HolderOf(std::uint8_t lifted) const {
+        for (const auto& c : carries_) {
+            if (c.lifted == lifted) return c.lifter;
+        }
+        return 0;
+    }
+    void Reset() { carries_.clear(); }
+
+private:
+    // Lift numbers wrap (u16); a number 1..0x7fff behind ours is older. 0 (not numbered) is never older.
+    static bool Older(std::uint16_t a, std::uint16_t b) {
+        return a != 0 && b != 0 && static_cast<std::uint16_t>(b - a) != 0 && static_cast<std::uint16_t>(b - a) < 0x8000;
+    }
+    Carry* Find(std::uint8_t lifted) {
+        for (auto& c : carries_) {
+            if (c.lifted == lifted) return &c;
+        }
+        return nullptr;
+    }
+    void Erase(std::uint8_t lifted) {
+        for (std::size_t i = 0; i < carries_.size(); ++i) {
+            if (carries_[i].lifted == lifted) {
+                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
+                return;
+            }
+        }
+    }
+    std::vector<Carry> carries_;
+};
+
 } // namespace CoopLiftPlayer
