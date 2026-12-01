@@ -320,6 +320,27 @@ its own AI (`AnimeDriven`; the controller rumbles while it turns). Its direction
 - **Not checked yet:** a push in the game that followed (B grabbing a bar after its floor was turned for it: its AI
   may still count from the direction it loaded with), and the AI's `RequestDeathInPassage` (what a turn does to a
   player standing in a doorway gap) in the game that follows, where the AI does not run the turn.
+- **The floor's own AI** (row 362, read from `AI/Obj_ForestTemple_PivotedFloor_A_01.root.ainb` in its pack and the
+  shared `AI/Capstan.module.ainb`): its `ForceControl` and `Burn` inputs (the room graph feeds both from the basement
+  step switch's camera OR `ForestTemple_Room17_Switch_On_01`) only light its torches (off: put out); they do not
+  gate the grab. The bars' prompt (the module's attention) is on while the blackboard s32 `CurrentRotateState` is 0
+  and off while it is 1 or 2 (a push turning); the grab (its saddle) needs the bool `CanRidden`. A push counts from
+  the s32 `CurrentDirIndex` (set from the flag only when the floor is made): at its end the AI puts
+  `CurrentDirIndex` and `MovedDirIndex` to the push's target, snaps the body to that direction and writes it to the
+  flag. So after a turn we drove, the next push in that game snapped the floor to its old direction +-1 and sent
+  that wrong direction to every game. Now, when our turn ends, the Mover sets both keys to the shared direction
+  with the game's blackboard setter (`CoopBrainState::addr::kSetS32`; log `coop: pivot: our floor's AI counts
+  pushes from direction N now (was ...)`). The read-only line `coop: pivot: our floor's CurrentRotateState ...,
+  CanRidden ..., CurrentDirIndex ... (its bars offer the grab | no grab: ...)` says why a game's bars give no prompt.
+- **The receiver's side** (row 362, row362-grab-0130): the bars' two attention clients (`..._Grab_01`/`_02`) send
+  ActionType `Grab` (15 in the game's ActionType enum, after `Crawl` 14) with only an `AreaFan` and an `AreaBox`
+  check, 15 m; the room graph wires nothing else to them. The A press takes the first valid target in category 0 of
+  the player's sorted attention list (patch 0051's note), so another target sorted first (a Talk, or another
+  player's copy with its LockOn or Lift client) takes A from the bars while the floor's own gate is open. The note
+  adds, only while a Grab target is in our Link's list: `coop: pivot: our Link beside the bars: A does Grab (15)
+  (the grab prompt)`, or `A does <name> (n) (no grab prompt: another target is picked before the bars; mode ...,
+  N targets, pick range [S, E): i:type ...)`. No Grab line at all while standing at a bar means the bars sent none
+  (the floor line then says why).
 - Tests: `tests/lichii/pivot_test.cpp`.
 
 ## Locked doors (branch `locked-doors`)
