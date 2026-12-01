@@ -37,6 +37,13 @@ public:
         return true;
     }
     std::map<std::uint64_t, std::uint8_t> bytes;
+    // cam-shake-0131: the game's PlayerCamera switcher (patch 0064's wrap), set up by SetState. Each RunFrame the game
+    // rebuilds the camera's flags word to its own bits (game_word: the module's bit 20 gone), then the switcher's
+    // update runs once with its node (the wrap's phase 0: SwitcherCamera), as in the game's frame.
+    std::uint64_t switcher_node = 0;
+    std::uint64_t switcher_flags = 0;
+    std::uint32_t game_word = 0;
+    bool camera_wrapped = true;  // the hello saw patch 0064
 };
 
 constexpr std::uint64_t kBsa = 0x1000;
@@ -130,8 +137,16 @@ void MakeAs(Guest& g, const std::string& name, float rate, std::uint64_t actor =
 
 // One frame of the caller: action requests answered `result`, the malloc
 // kBlock, the rest 0. Returns every call made.
+void SwitcherFrame(Crawl& c, Guest& g) {
+    if (g.switcher_node == 0) {
+        return;
+    }
+    g.Write(g.switcher_flags, &g.game_word, sizeof g.game_word);
+    c.SwitcherCamera(g, g.switcher_node);
+}
 std::vector<Made> RunFrame(Crawl& c, Guest& g, std::uint64_t now_ms, std::uint64_t result = 0) {
     std::vector<Made> made;
+    c.SetCameraWrapped(g.camera_wrapped);
     auto call = c.Next(g, false, 0, now_ms, kMain);
     while (call) {
         Made m{call->function - kMain, call->x[0], call->x[1], call->x[2], 0, std::string(), -1.0f, -2.0f};
@@ -197,6 +212,7 @@ std::vector<Made> RunFrame(Crawl& c, Guest& g, std::uint64_t now_ms, std::uint64
         made.push_back(m);
         call = c.Next(g, true, r, now_ms, kMain);
     }
+    SwitcherFrame(c, g);
     return made;
 }
 
@@ -2827,6 +2843,14 @@ void SetState(Guest& g, std::uint32_t flags, std::uint64_t camera = kCamera, std
     g.Write(camera + addr::kActorComponents, &parts, sizeof parts);
     g.Write(parts + addr::kComponentState, &state, sizeof state);
     g.Write(state + addr::kStateFlags, &flags, sizeof flags);
+    // The camera's switcher node: [[[node+8]+8]+0x1f0] is the camera (c_228.cpp f_71027bf960).
+    const std::uint64_t node = camera + 0x3000, a = node + 0x100, b = node + 0x200;
+    g.Write(node + 8, &a, sizeof a);
+    g.Write(a + 8, &b, sizeof b);
+    g.Write(b + 0x1f0, &camera, sizeof camera);
+    g.switcher_node = node;
+    g.switcher_flags = state + addr::kStateFlags;
+    g.game_word = flags;
 }
 std::uint32_t Flags(Guest& g, std::uint64_t at = kFlags) {
     std::uint32_t f = 0;
@@ -2847,17 +2871,20 @@ TEST_CASE("dbno body (downed-fp-adult): a downed adult held lying gets the game'
     AdultHeld(c, g);
     CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
     CHECK(Lines(c, "the game's Crawl camera on (PlayerCamera state flags were 0x00001001)") == 1);
-    // Held on: the game clearing it is answered by setting it again (counted, logged once).
+    // cam-shake-0131: held on, the game rebuilds the word every frame (SwitcherFrame) and the switcher's wrap sets the
+    // bit again right before its read in EVERY frame (owner-final3: set from the present thread it was seen in some
+    // frames only, and the camera shook). The present thread writes nothing.
     SetAs(g, "DamageLStand", 0.0f);
     RunFrame(c, g, 1116);
-    CHECK(c.Totals().crawl_camera_set == 0);
-    g.Write(kFlags, &kOther, sizeof kOther);
-    RunFrame(c, g, 1132);
-    g.Write(kFlags, &kOther, sizeof kOther);
-    RunFrame(c, g, 1148);
-    CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
-    CHECK(c.Totals().crawl_camera_set == 2);
-    CHECK(Lines(c, "the game cleared the Crawl camera bit") == 1);
+    const std::uint64_t sets = c.Totals().crawl_camera_set;
+    for (std::uint64_t f = 0; f < 3; ++f) {
+        g.Write(kFlags, &kOther, sizeof kOther);  // (the game's rebuild, also in the middle of the module's step)
+        RunFrame(c, g, 1132 + 16 * f);
+        CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));  // at the switcher's read
+    }
+    RunFrame(c, g, 1180);
+    CHECK(c.Totals().crawl_camera_set >= sets + 3);
+    CHECK(c.CameraWant() == kFlags);
     // In an event: off (the event's own camera). After it, on again in the frame the pose is held again (the event
     // ended the crawl: it is asked again first), never before it.
     c.Want(Want(true, true, true, kActor));
@@ -3264,4 +3291,47 @@ TEST_CASE("dbno body (row 329): a frame with no component read at the up does no
     RunFrame(c, g, 1200);
     CHECK_FALSE(g_lists.Holds(kLife, addr::kOurKey));
     CHECK_FALSE(g_lists.Holds(kEmitter + addr::kEmitterKeys, addr::kOurKey));
+}
+
+TEST_CASE("dbno body (cam-shake-0131): without patch 0064's wrap no Crawl camera is asked and nothing is written, another camera's switcher is left as it is") {
+    constexpr std::uint32_t kOther = 0x1001u;
+    {
+        Guest g;
+        Crawl c;
+        MakeAs(g, "Wait", 1.0f);
+        SetState(g, kOther);
+        g.camera_wrapped = false;  // an older hookshot.exe
+        AdultHeld(c, g);
+        CHECK(Flags(g) == kOther);
+        CHECK(c.CameraWant() == 0);
+        CHECK(c.Totals().crawl_camera == 0);
+        CHECK(Lines(c, "no Crawl camera: the camera switcher is not wrapped in this hookshot.exe (patch 0064)") == 1);
+    }
+    {
+        Guest g;
+        Crawl c;
+        MakeAs(g, "Wait", 1.0f);
+        SetState(g, kOther);
+        AdultHeld(c, g);
+        REQUIRE(c.CameraWant() == kFlags);
+        // Another camera actor's switcher node (its own state word): not touched, not counted.
+        constexpr std::uint64_t kOtherCam = 0xc0000, kOtherState = kOtherCam + 0xe000;
+        const std::uint64_t node = kOtherCam + 0x3000, a = node + 0x100, b = node + 0x200, parts = kOtherCam + 0x1000;
+        g.Write(node + 8, &a, sizeof a);
+        g.Write(a + 8, &b, sizeof b);
+        g.Write(b + 0x1f0, &kOtherCam, sizeof kOtherCam);
+        g.Write(kOtherCam + addr::kActorComponents, &parts, sizeof parts);
+        g.Write(parts + addr::kComponentState, &kOtherState, sizeof kOtherState);
+        g.Write(kOtherState + addr::kStateFlags, &kOther, sizeof kOther);
+        const std::uint64_t sets = c.Totals().crawl_camera_set;
+        CHECK_FALSE(c.SwitcherCamera(g, node));
+        CHECK(Flags(g, kOtherState + addr::kStateFlags) == kOther);
+        CHECK_FALSE(c.SwitcherCamera(g, 0));
+        // Ours: set, and counted when the game had it off.
+        g.Write(kFlags, &kOther, sizeof kOther);
+        CHECK(c.SwitcherCamera(g, g.switcher_node));
+        CHECK(Flags(g) == (kOther | addr::kCrawlCameraBit));
+        RunFrame(c, g, 5000);
+        CHECK(c.Totals().crawl_camera_set > sets);
+    }
 }
