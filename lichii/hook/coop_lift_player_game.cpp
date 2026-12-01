@@ -11,6 +11,7 @@
 #include "coop_lift_player_game.h"
 
 #include "coop/protocol/scene_place.hpp"
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -192,6 +193,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.watch_count = 0;
         CoopPuppet::SetGameHolds(0);
         CoopPuppet::SetThirdCarries(0, 0);
+        CoopPuppet::SetThirdHolders({});
         CoopPuppet::SetOurLinkLifts(false);
         g.input_off_us.store(0);
         g.carried.store(false);
@@ -375,11 +377,16 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
     {
         std::uint32_t lifters = 0, lifted = 0;
+        std::array<std::uint8_t, 32> held_by{};  // step 2: the carrier's Lifter holds the donor while held (not thrown)
         for (const auto& c : g.watcher.Carries()) {
             if (c.lifter < 32) lifters |= 1u << c.lifter;
             if (c.lifted < 32) lifted |= 1u << c.lifted;
+            if (c.lifted < 32 && c.lifter < 31 && c.phase == proto::LiftPhase::held) {
+                held_by[c.lifted] = static_cast<std::uint8_t>(c.lifter + 1);
+            }
         }
         CoopPuppet::SetThirdCarries(lifters, lifted);
+        CoopPuppet::SetThirdHolders(held_by);
         if (g.watcher.Carries().size() != g.watch_count) {
             g.watch_count = g.watcher.Carries().size();
             for (const auto& c : g.watcher.Carries()) {
