@@ -496,19 +496,16 @@ public:
             break;
         }
         // A refused or ended copy is asked again only once the game lets it down.
-        for (auto it = blocked_.begin(); it != blocked_.end();) {
+        // (std::erase_if, never an erase by index: gcc 15 -O3 could not see an index erase's bounds, rc17r RED)
+        std::erase_if(blocked_, [&](std::uint8_t number) {
             const CopyView* c = nullptr;
             for (const auto& v : copies) {
-                if (v.number == *it) c = &v;
+                if (v.number == number) c = &v;
             }
             // Down again (placed where we draw it) once our Link's own lift is over: one ask per lift, not one per
             // frame of a refused press.
-            if (c == nullptr || !c->game || (Distance(*c->game, c->drawn) < kMovedM / 2 && !LiftGoesOn())) {
-                it = blocked_.erase(it);
-            } else {
-                ++it;
-            }
-        }
+            return c == nullptr || !c->game || (Distance(*c->game, c->drawn) < kMovedM / 2 && !LiftGoesOn());
+        });
         return out;
     }
 
@@ -962,14 +959,11 @@ public:
         if (c == nullptr) {
             if (m.phase != proto::LiftPhase::held) return;  // a lift is seen from its first held place
             // One lift per player: a lifter is never lifted, a lifted player never lifts (Victim/Lifter rules).
-            Erase(lifter);
-            for (std::size_t i = 0; i < carries_.size();) {
-                if (carries_[i].lifter == lifted || carries_[i].lifter == lifter) {
-                    carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
-                } else {
-                    ++i;
-                }
-            }
+            // rc17r RED (gcc 15 -O3 -Werror=stringop-overflow, Build 46569187628): an erase by index in a loop, then
+            // push_back, was inlined with bounds gcc could not see; one std::erase_if, then the push.
+            std::erase_if(carries_, [&](const Carry& k) {
+                return k.lifted == lifter || k.lifter == lifted || k.lifter == lifter;
+            });
             carries_.push_back(Carry{});
             c = &carries_.back();
         }
@@ -991,24 +985,14 @@ public:
     // Each frame: a lift with no place for kPlaceWaitUs ended (the lifter's game stopped sending: it let go, left,
     // or lost the connection).
     void Frame(std::uint64_t now_us) {
-        for (std::size_t i = 0; i < carries_.size();) {
-            if (now_us > carries_[i].place_us && now_us - carries_[i].place_us >= kPlaceWaitUs) {
-                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
-            } else {
-                ++i;
-            }
-        }
+        std::erase_if(carries_, [&](const Carry& k) {
+            return now_us > k.place_us && now_us - k.place_us >= kPlaceWaitUs;
+        });
     }
 
     // A player left, changed scene, or is not a young Link now: every lift they are in ends.
     void Forget(std::uint8_t player) {
-        for (std::size_t i = 0; i < carries_.size();) {
-            if (carries_[i].lifter == player || carries_[i].lifted == player) {
-                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
-            } else {
-                ++i;
-            }
-        }
+        std::erase_if(carries_, [&](const Carry& k) { return k.lifter == player || k.lifted == player; });
     }
 
     const std::vector<Carry>& Carries() const { return carries_; }
@@ -1032,13 +1016,9 @@ private:
         }
         return nullptr;
     }
+    // (one carry per lifted player: Place keeps it so)
     void Erase(std::uint8_t lifted) {
-        for (std::size_t i = 0; i < carries_.size(); ++i) {
-            if (carries_[i].lifted == lifted) {
-                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
-                return;
-            }
-        }
+        std::erase_if(carries_, [&](const Carry& k) { return k.lifted == lifted; });
     }
     std::vector<Carry> carries_;
 };
