@@ -546,6 +546,39 @@ class FormSizeTableTest(unittest.TestCase):
                 self.assertGreaterEqual(table.get(build.actor_param_path(actor)), self.GAME[AP] + self.GAME[BASE])
 
 
+    def test_size_guard_every_form_and_copy_file(self):
+        # pack-size-guard: every file of every CoopForm_* / CoopFormCopy_* pack with an entry has the room the game
+        # gives its kind (size_guard: the BSAParam and SchedulerParam of forms-pick-342, the ActorParam, any file a
+        # later change adds), with the game's files given game-like entries; one shrunk to its bytes and 4 KB fails.
+        from puppet_pack import sarc
+        from test_size_guard import assert_guarded, game_like
+        m, _ = checked_members()
+        pm, _ = player()
+        pm = dict(pm)
+        pm["Actor/Player_Child.engine__actor__ActorParam.bgyml"] = byml.dumps(
+            {"Components": {"AffiliationRef": "?" + PLAYER_AFF}})
+        game = {"Player_Child": pm, "Enemy_Stalchild": m}
+        table = game_like(game)
+        game_table = game_like(game)
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "Pack", "Actor"))
+            for actor, members in game.items():
+                with open(os.path.join(romfs, "Pack", "Actor", f"{actor}.pack.zs"), "wb") as f:
+                    f.write(sarc.write(members))
+            out = build.write_enemy_forms(romfs, os.path.join(romfs, "out"), _NoZs(), table,
+                                          {"Enemy_Stalchild": {"__RowId": "Enemy_Stalchild"}}, [], [],
+                                          log=lambda *_: None)
+            new = {}
+            for f in out:
+                with open(os.path.join(romfs, "out", f["pack"]), "rb") as fh:
+                    new[f["actor"]] = sarc.read(fh.read())
+        self.assertEqual(sorted(new), ["CoopFormCopy_Stalchild", "CoopForm_Stalchild"])
+        # (the form's own files: named after it, as its BSAParam and SchedulerParam and ActorParam)
+        own = [p for p in new["CoopForm_Stalchild"] if "/CoopForm_Stalchild." in p]
+        self.assertGreaterEqual(len(own), 3, own)
+        self.assertGreaterEqual(assert_guarded(self, game, game_table, new, table, want=own), 3)
+
+
 class FormCopyTest(unittest.TestCase):
     """Row 342 P3: the other games' copy of a form (enemy_forms.make_copy_variant)."""
 
