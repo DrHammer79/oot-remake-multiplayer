@@ -1064,12 +1064,23 @@ TEST_CASE("boss-copy-hot: no put-back while the copy runs its own changes, befor
     for (std::uint64_t i = 0; i <= 2 * kCopyBackFrames; ++i) {
         CHECK(Frame(t, g).empty());
     }
+    // review-b213-1: the owner's board changing elsewhere (its CCT move state, its roll target place, another key)
+    // does not ask the locked key again; only a new value of that key does.
+    const std::uint64_t refused = t.GetCounts().copy_refused;
+    for (std::int32_t m = 0; m < 4; ++m) {
+        t.Receive(kDodongo, State({C(2), R(0), S(0), {kCctMoveKey.id, m}, {KeyId("Coop_RollTargetPosX"), 10 + m}}));
+        for (std::uint64_t i = 0; i <= kCopyBackFrames; ++i) {
+            (void)Frame(t, g);
+        }
+    }
+    CHECK(t.GetCounts().copy_refused == refused);
+    CHECK(g.sets.size() == 2);  // (the corner put back once, refused once: none more)
     g.locked.clear();
-    t.Receive(kDodongo, State({C(2), R(0), S(1)}));  // (the owner's next values: asked again)
+    t.Receive(kDodongo, State({C(4), R(0), S(1)}));  // (the owner's next corner: asked again)
     for (std::uint64_t i = 0; i <= kCopyBackFrames; ++i) {
         (void)Frame(t, g);
     }
-    CHECK(g.S32(kBoard, 2) == 2);
+    CHECK(g.S32(kBoard, 2) == 4);
     CHECK(g.Bool(kBoard, 1));
     // Made ours: the hand-over's own plan (nothing differs), then our own game's values: never put back.
     const std::uint64_t back = t.GetCounts().copy_back;
