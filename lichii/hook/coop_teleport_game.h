@@ -42,8 +42,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
 // beside player `number` (`name` for the chat), as /teleport takes them
 // there. Any thread. False when teleport is off in this game.
 bool Beside(std::uint8_t number, std::string name);
-// The respawn's fallback: our scene again at its entrance nearest our Link
-// (the game's own scene change to a start point: its own respawn place).
+// The respawn's fallback: our scene again at its entrance nearest our Link, by a
+// place move to that start point (respawn-289: no load, nothing that can stay
+// black); the game's map change event only when the move cannot be asked.
 bool ToEntrance();
 // The play-test bridge's `warp` in free play (docs/playtest.md): our scene change to `scene` at its start point `start`
 // by the game's own map change event (Dm_SY_BancChangeGo), as an entrance does it, with no player to follow and no
