@@ -1075,6 +1075,16 @@ TEST_CASE("boss-copy-hot: no put-back while the copy runs its own changes, befor
     }
     CHECK(t.GetCounts().copy_refused == refused);
     CHECK(g.sets.size() == 2);  // (the corner put back once, refused once: none more)
+    // review-b213-2: the lock was only for a while: the game's own write of the key ends it, while the owner's value
+    // never changes. The key is asked again and goes back to the owner's.
+    g.locked.clear();
+    g.SetS32(kBoard, 2, 5);
+    for (std::uint64_t i = 0; i <= kCopyBackFrames; ++i) {
+        (void)Frame(t, g);
+    }
+    CHECK(g.S32(kBoard, 2) == 2);
+    CHECK(g.sets.size() == 3);
+    CHECK(t.GetCounts().copy_refused == refused);
     g.locked.clear();
     t.Receive(kDodongo, State({C(4), R(0), S(1)}));  // (the owner's next corner: asked again)
     for (std::uint64_t i = 0; i <= kCopyBackFrames; ++i) {

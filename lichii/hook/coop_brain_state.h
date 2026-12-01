@@ -391,6 +391,9 @@ private:
         bool copy_todo = false;
         std::map<std::uint32_t, std::uint64_t> differ;
         std::vector<BrainValue> left;
+        // review-b213-2: our own value of each refused key when the game refused it. A change of it (the game's own
+        // write: the lock may be over) drops the refused entry, so a lock held only for a while is not kept for good.
+        std::map<std::uint32_t, std::int32_t> left_own;
         bool copy_said = false;          // its first put-back's note
     };
     void Note(std::string text);

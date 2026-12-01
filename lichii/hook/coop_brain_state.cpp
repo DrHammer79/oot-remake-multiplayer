@@ -163,6 +163,7 @@ void Table::Publish(std::span<const Member> members) {
             e.copy_todo = false;  // (boss-copy-hot: a copy's put-back is not the new role's)
             e.differ.clear();
             e.left.clear();
+            e.left_own.clear();
             // Made ours: the old owner's last values go in before our brain decides (Step). Made a copy: the new
             // owner's come.
             e.due = m.role == Role::owner && !e.in.values.empty();
@@ -453,6 +454,9 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                     } else {
                         ++counts_.copy_refused;
                         e.left.push_back(asked);  // (a locked key: the game's own rule; not asked again for it)
+                        if (have != nullptr) {
+                            e.left_own[asked.key] = have->value;  // (our value then: its change ends the entry)
+                        }
                     }
                     e.differ.erase(asked.key);
                 } else if (asked.key == kCctMoveKey.id) {
@@ -524,6 +528,17 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 for (const Slot& s : e.slots) {
                     keys.push_back(s.key);
                 }
+                // review-b213-2: a refused key whose own value changed since (a write of the game's: its lock may have
+                // ended) is asked again; the owner's value may never change.
+                std::erase_if(e.left, [&e, &ours](const BrainValue& v) {
+                    const auto then = e.left_own.find(v.key);
+                    const BrainValue* now = ValueOf(*ours, v.key);
+                    return then == e.left_own.end() || now == nullptr || now->value != then->second;
+                });
+                std::erase_if(e.left_own, [&e](const auto& kv) {
+                    return std::none_of(e.left.begin(), e.left.end(),
+                                        [&kv](const BrainValue& v) { return v.key == kv.first; });
+                });
                 e.todo = CopyPlan(keys, e.in, *ours, e.differ, frame_);
                 std::erase_if(e.todo, [&e](const BrainValue& v) {
                     return std::find(e.left.begin(), e.left.end(), v) != e.left.end();
