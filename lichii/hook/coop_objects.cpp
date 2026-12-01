@@ -136,6 +136,8 @@
 #include "coop_world.h"
 #include "coop_race_mode.h"
 #include "coop_switch_stand_mode.h"
+#include "coop_lift_player.h"
+#include "coop_lift_player_game.h"
 #include "coop_lift_ride.h"
 #include "coop_platform_carry.h"
 #include "coop_room_objects.h"
@@ -160,6 +162,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 const std::string& scene);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
+std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest);  // lift-hold-0131, below
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
@@ -737,6 +740,11 @@ bool RallyBallSentBackByUs(Reader& r, u64 ball, u64 link) {
     return CoopShotReflect::OurHit(guest, ball, link, CoopShotReflect::Way::melee);
 }
 
+// main's base as the object walk found it for this game process (lift-hold-0131: CarriedGravityStep's checks).
+std::atomic<std::uint64_t>& TheWalkMain() {
+    static std::atomic<std::uint64_t> main{0};
+    return main;
+}
 // Native boss sync: main's base for the boss caller (set by the walk).
 std::atomic<std::uint64_t>& TheBossMain() {
     static std::atomic<std::uint64_t> main{0};
@@ -2748,6 +2756,13 @@ public:
                                       std::uint64_t now_ms) {
                                        return CoopLiftRide::TheRider().Step(guest, after_call, result, now_ms);
                                    });
+                // lift-hold-0131: while a lift places our Link, its controller's gravity is 0 (CarriedGravity).
+                CoopSvc::AddCaller(CoopCallerOrders::kLiftCarried,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
+                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
+                                       if (after_call) return std::nullopt;  // one call a frame at most
+                                       return CarriedGravityStep(guest);
+                                   });
                 // ai-switches: another player on our step switch: its contact bool through the game's set-bool.
                 CoopSvc::AddCaller(CoopCallerOrders::kSwitchStand,
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
@@ -4194,6 +4209,7 @@ private:
         if (process != process_) {
             process_ = process;
             main_ = FindMain(system, process);
+            TheWalkMain().store(main_);  // lift-hold-0131: CarriedGravityStep's main
             actors_.clear();
             first_ = true;
             list_said_ = false;  // row 267: the list head once per game process
@@ -7850,6 +7866,48 @@ std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t
     }
     return std::nullopt;
 }
+
+// lift-hold-0131 (CoopLiftPlayer::CarriedGravity, coop_lift_player.h): the calc thread's step. While a lift places
+// our Link (CoopLiftPlayerGame::OurInputOff: held, then flying until the landed place), its character controller's
+// gravity scale is 0 through the game's own SetGravityScale (vtable slot 0x1f0), renewed each frame; 1 once the lift
+// is over. Our Link not read or no controller: nothing called (said once).
+std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest) {
+    namespace cg = CoopLiftPlayer::carried_gravity;
+    static CoopLiftPlayer::CarriedGravity gravity;
+    static bool miss_said = false;
+    const auto link = OurLinkActor();
+    const auto want = gravity.Frame(CoopLiftPlayerGame::OurInputOff(), link.value_or(0));
+    if (!want) return std::nullopt;
+    const u64 main = TheWalkMain().load();
+    u64 p = *link;
+    for (const u64 offset : cg::kChain) {
+        if (p == 0 || !guest.Read(p + offset, &p, sizeof p)) p = 0;
+    }
+    u64 vtable = 0, function = 0;
+    if (p == 0 || !guest.Read(p, &vtable, sizeof vtable) ||
+        !guest.Read(vtable + cg::kSlotSetGravityScale, &function, sizeof function) ||
+        !CoopLiftPlayer::GravityCallOk(main, vtable, function)) {
+        gravity.NotGiven(*want);
+        if (!std::exchange(miss_said, true)) {
+            LOG_WARNING(Core, "coop: lift: our Link's character controller not found (controller {:#x}, vtable {:#x}, "
+                              "call {:#x}): its gravity is not held while carried", p, vtable, function);
+        }
+        return std::nullopt;
+    }
+    static float said = 1.0f;
+    if (std::exchange(said, *want) != *want) {
+        LOG_INFO(Core, "coop: lift: our Link's gravity scale {} ({})", *want,
+                 *want == 0.0f ? "held in the carrier's hands" : "its own again");
+    }
+    CoopPuppet::Call c;
+    c.function = function;
+    c.x[0] = p;
+    c.s0 = *want;
+    return c;
+}
+static_assert(CoopLiftPlayer::carried_gravity::kMainTextEnd == CoopPuppet::addr::kMainTextEnd &&
+              CoopLiftPlayer::carried_gravity::kMainDataStart == CoopPuppet::addr::kMainDataStart &&
+              CoopLiftPlayer::carried_gravity::kMainEnd == CoopPuppet::addr::kMainEnd);
 
 void PlaceOurLink(const std::array<float, 3>& at) {
     const u64 now = SteadyNowMs();
