@@ -748,3 +748,179 @@ TEST_CASE("navi sender: her place and turn in our Link's frame, out or not, at i
     std::vector<std::uint8_t> bytes;
     CHECK(proto::encode(proto::Message{*m}, bytes) == proto::Error::none);
 }
+
+namespace {
+
+// navi-pose-budget: an actor named `name` whose skeleton (model `model`) has `count` identity bones; the local array.
+std::uint64_t MakeSized(WingGuest& g, std::uint64_t actor, std::string_view name, std::string_view model,
+                        std::uint32_t count) {
+    const std::uint64_t parts = actor + 0x1000, first = actor + 0x2000, second = actor + 0x3000,
+                        holder = actor + 0x4000, skel = actor + 0x5000, res = actor + 0x7000, text = actor + 0x8000,
+                        local = actor + 0x10000;
+    for (std::uint64_t at : {actor, parts, first, second, holder, skel, res, text}) g.Map(at, 0x600);
+    g.Map(local, count * pa::kLocalStride);
+    g.Put(actor + fa::kActorState, fa::kStatePresent);
+    g.Put(actor + fa::kActorName, text);
+    REQUIRE(g.Write(text, name.data(), name.size()));
+    g.Put(actor + pa::kSkeletonPath[0], parts);
+    g.Put(parts + pa::kSkeletonPath[1], first);
+    g.Put(first + pa::kSkeletonPath[2], second);
+    g.Put(second + pa::kSkeletonPath[3], holder);
+    g.Put(holder + pa::kSkeletonPath[4], skel);
+    g.Put(holder + pa::kModelResource, res);
+    g.Put(res, std::array<char, 4>{'F', 'M', 'D', 'L'});
+    const std::uint64_t model_name = res + 0x100;
+    g.Put(res + pa::kModelName, model_name);
+    g.Put(model_name, static_cast<std::uint16_t>(model.size()));
+    REQUIRE(g.Write(model_name + 2, model.data(), model.size()));
+    g.Put(skel + pa::kBoneCount, static_cast<std::uint16_t>(count));
+    g.Put(skel + pa::kLocalArray, local);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint64_t b = local + i * pa::kLocalStride;
+        g.Put(b + 0x10, CoopPose::Vec3{1, 1, 1});
+        g.Put(b + 0x20, 1.0f);
+        g.Put(b + 0x34, 1.0f);
+        g.Put(b + 0x48, 1.0f);
+    }
+    return local;
+}
+
+void TurnBone(WingGuest& g, std::uint64_t bone, float a) {
+    const CoopPose::Rows r = CoopPose::QuatToRows({std::sin(a / 2), 0, 0, std::cos(a / 2)});
+    for (int row = 0; row < 3; ++row) {
+        g.Put(bone + 0x20 + row * 16, CoopPose::Vec3{r[row * 3], r[row * 3 + 1], r[row * 3 + 2]});
+    }
+}
+
+struct BudgetRun {
+    std::vector<std::size_t> link_bones;  // Link's bones in each send
+    std::size_t navi_sends = 0, most_bytes = 0;
+    std::uint64_t navi_gap = 0;  // the longest time between two of her poses (from the first one measured)
+};
+
+// One run of `ms` (after a second to settle) at `watchers` other players: a 300-bone Link (bones 0-199 turn
+// when `walking`, 0-59 also move) and, when `navi_out`, a 22-bone Navi whose every bone turns each frame (her
+// wings and hover). The motion depends on `now` % 100'000 only, so runs 100'000 ms apart move alike.
+BudgetRun RunBudget(WingGuest& g, std::uint64_t link, std::uint64_t navi, std::uint64_t now, std::size_t watchers,
+                    bool walking, bool navi_out, std::uint64_t ms) {
+    constexpr std::uint32_t kLink = 300, kNavi = 22;
+    const std::uint64_t link_local = link + 0x10000, navi_local = navi + 0x10000;
+    g.Put(navi + fa::kActorState, navi_out ? fa::kStatePresent : std::uint32_t{2});
+    const CoopPose::StreamPlan plan = CoopPose::PlanFor(watchers);
+    const std::uint64_t measure = now + 1000, end = measure + ms;
+    BudgetRun run;
+    std::uint64_t navi_last = 0;
+    for (int frame = 0; now < end; ++frame) {
+        now += frame % 3 ? 17 : 16;
+        const float t = static_cast<float>(now % 100'000) / 1000.0f;
+        if (walking) {
+            for (std::uint32_t i = 0; i < 200; ++i) {
+                const float a = 0.3f * std::sin(9.0f * t + 0.37f * static_cast<float>(i));
+                const std::uint64_t bone = link_local + i * pa::kLocalStride;
+                TurnBone(g, bone, a);
+                if (i < 60) g.Put(bone + 0x50, CoopPose::Vec3{0.1f * a, 0.0f, 0.0f});
+            }
+        }
+        for (std::uint32_t i = 0; i < kNavi; ++i) {
+            TurnBone(g, navi_local + i * pa::kLocalStride, 0.6f * std::sin(40.0f * t + static_cast<float>(i)));
+        }
+        for (std::size_t n = 1; n <= watchers; ++n) {
+            coop::protocol::PlayerPose m;
+            m.player_number = static_cast<std::uint8_t>(n);
+            m.skeleton = CoopPose::SkeletonId(kLink, "Player_Child");
+            m.bones.resize(1);
+            m.bones[0].rotation = std::array<std::int16_t, 4>{0, 0, 0, 32767};
+            CoopPose::Receive(m, now);
+        }
+        CoopPose::OnCalcFrame(g, kMain, {}, now);
+        const auto out = CoopPose::TakeOutgoing(now * 1000, now);
+        if (out.empty() || now < measure) continue;
+        std::size_t send = 0;
+        for (const auto& m : out) {
+            send += CoopPose::WireBytes(m);
+            if (m.skeleton != CoopPose::NaviSkeletonId(kNavi)) continue;
+            ++run.navi_sends;
+            if (navi_last != 0) run.navi_gap = std::max(run.navi_gap, now - navi_last);
+            navi_last = now;
+        }
+        CHECK(send <= plan.bytes);
+        run.most_bytes = std::max(run.most_bytes, send);
+        run.link_bones.push_back(out[0].bones.size());
+    }
+    return run;
+}
+
+}  // namespace
+
+// navi-pose-budget (next-audit F1): Navi's pose (row 316) went as a held piece, in up to half of each send,
+// and her wings change every frame, so at 3+ players Link's moving bones per send fell by about half (the
+// 864 B floor: ~46 -> ~23). Now, with Link WALKING at 2, 3, 4, 8 and 16 players (his moving bones fill every
+// send there): his bones over the run stay >= 90% of those without her (as on rc17c, no Navi pose); she
+// still goes at least every kNaviMinGapMs and a send (never kFreshMs without her: no flip to the other games'
+// local beat); every send fits plan.bytes.
+TEST_CASE("fairy: our Navi's pose keeps Link's body bones and her own stream, 2 to 16 players (navi-pose-budget)") {
+    WingGuest g;
+    const std::uint64_t navi = 0x700000000;
+    MakeSized(g, navi, "Npc_Navi", "Npc_Navi", 22);
+    CoopPose::SetLog({}, false);
+    std::uint64_t now = 90'000'000;
+    std::uint64_t link = 0x1000000000;
+    int run_n = 0;
+    for (const std::size_t watchers : {std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{7},
+                                       std::size_t{15}}) {
+        INFO("players " << watchers + 1);
+        BudgetRun alone, with;
+        for (const bool navi_out : {false, true}) {
+            // A Link of his own per run (a new skeleton: fresh pickers), the same motion 1'000'000 ms later.
+            link += 0x100000000;
+            const std::string model = "Player_navi_budget_" + std::to_string(run_n++);
+            MakeSized(g, link, "Player", model, 300);
+            MakeList(g, {link, navi});
+            MakePlayerChain(g, link);
+            now += 1'000'000;
+            (navi_out ? with : alone) = RunBudget(g, link, navi, now, watchers, true, navi_out, 3000);
+        }
+        REQUIRE(alone.link_bones.size() == with.link_bones.size());
+        REQUIRE(!alone.link_bones.empty());
+        CHECK(alone.navi_sends == 0);
+        std::size_t sum_alone = 0, sum_with = 0;
+        for (std::size_t i = 0; i < alone.link_bones.size(); ++i) {
+            sum_alone += alone.link_bones[i];
+            sum_with += with.link_bones[i];
+        }
+        const std::uint64_t interval = CoopPose::PlanFor(watchers).IntervalMs();
+        MESSAGE("players " << watchers + 1 << ": " << alone.link_bones.size() << " sends, Link bones "
+                           << sum_with << " with Navi out of " << sum_alone << " alone ("
+                           << sum_with * 100 / sum_alone << "%); Navi in " << with.navi_sends
+                           << " sends, longest gap " << with.navi_gap << " ms; fullest " << with.most_bytes
+                           << " of " << CoopPose::PlanFor(watchers).bytes);
+        CHECK(sum_with * 100 >= sum_alone * 90);
+        REQUIRE(with.navi_sends >= 2);
+        // Her slot comes on the first send after kNaviMinGapMs (a send beat late at most, and a frame).
+        CHECK(with.navi_gap <= CoopPose::kNaviMinGapMs + interval + 17);
+        CHECK(with.navi_gap < CoopPose::kFreshMs);
+    }
+}
+
+// She still goes when Link leaves room: standing (only the still-bone refresh and his aged bones), even at
+// the 16-player floor, nearly every send carries her, so her stream stays fresh (kFreshMs) and the
+// other games show her own animation.
+TEST_CASE("fairy: our Navi's pose goes in what a still Link leaves, even at 16 players (navi-pose-budget)") {
+    WingGuest g;
+    const std::uint64_t navi = 0x700000000, link = 0x1800000000;
+    MakeSized(g, navi, "Npc_Navi", "Npc_Navi", 22);
+    MakeSized(g, link, "Player", "Player_navi_still", 300);
+    MakeList(g, {link, navi});
+    MakePlayerChain(g, link);
+    CoopPose::SetLog({}, false);
+    std::uint64_t now = 95'000'000;
+    for (const std::size_t watchers : {std::size_t{1}, std::size_t{3}, std::size_t{15}}) {
+        INFO("players " << watchers + 1);
+        now += 1'000'000;
+        const BudgetRun run = RunBudget(g, link, navi, now, watchers, false, true, 3000);
+        REQUIRE(!run.link_bones.empty());
+        MESSAGE("players " << watchers + 1 << ", Link still: Navi in " << run.navi_sends << " of "
+                           << run.link_bones.size() << " sends");
+        CHECK(run.navi_sends * 10 >= run.link_bones.size() * 9);
+    }
+}
