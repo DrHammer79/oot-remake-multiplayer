@@ -384,13 +384,16 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
         used_.clear();  // a new screen (a load): the old parts went with the old one
         named_on_ = {};
         rgb_on_ = {};
-        // review-b212-2: the screen's root keeps its fade while no screen is found (0: the play UI down a moment,
-        // the title reached from play) and the same screen comes back: a root forgotten mid-fade stayed lit at own
-        // alpha 0, so no balloon (ours or the game's own) was ever seen again. Forgotten only for another screen.
-        if (screen != 0 && screen != root_screen_) {
+        // review-b212-2: the screen's root keeps its fade while no screen is found for a moment (a read, not
+        // live) and the same screen comes back: a root forgotten mid-fade stayed lit at own alpha 0, so no balloon
+        // (ours or the game's own) was ever seen again. The same screen = the same address in the same play-UI
+        // generation (CoopNativeUi::PlayUiGeneration): a load or the title frees every play screen, and one made
+        // again at the old address is a new screen whose root is not ours to fade or hide.
+        const std::uint64_t gen = CoopNativeUi::PlayUiGeneration();
+        if (screen != 0 && (screen != root_screen_ || gen != root_gen_)) {
             root_forced_ = false;
             root_fade_ = {};
-            root_screen_ = screen;
+            root_screen_ = screen, root_gen_ = gen;
         }
         part_fade_ = {};
         part_of_ = {};
