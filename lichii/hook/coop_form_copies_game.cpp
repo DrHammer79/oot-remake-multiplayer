@@ -111,7 +111,8 @@ std::string Hex(std::uint64_t v) {
     return text;
 }
 
-// The same switch as our own form (coop_enemy_forms.h SwitchOn: on unless LICHII_COOP_ENEMY_FORMS=0).
+// The same switch as our own form (coop_enemy_forms.h SwitchOn: on unless LICHII_COOP_ENEMY_FORMS=0; always off while
+// CoopEnemyForms::kBuilt is false, so a peer's PLAYER_FORM, FORM_MOVES and KILL_CREDIT are dropped unread in OnEvent).
 bool SwitchOnNow() {
     static const bool on = [] {
 #ifdef _WIN32

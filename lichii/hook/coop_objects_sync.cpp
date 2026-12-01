@@ -4970,7 +4970,7 @@ void Sync::NoteBroodDeaths(const std::map<std::uint64_t, const Seen*>& now_seen)
 }
 
 void Sync::CreditKill(Object& o, std::uint8_t killer, std::uint8_t self, std::vector<proto::Message>& send) {
-    if (o.kill_credited || killer == 0 || killer == self || killer > proto::kMaxPlayers || !o.name.starts_with("Enemy_") ||
+    if (!credit_kills || o.kill_credited || killer == 0 || killer == self || killer > proto::kMaxPlayers || !o.name.starts_with("Enemy_") ||
         o.name.size() > proto::kMaxActorNameChars) {
         return;
     }
