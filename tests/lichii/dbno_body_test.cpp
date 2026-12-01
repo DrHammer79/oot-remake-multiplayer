@@ -1649,6 +1649,114 @@ TEST_CASE("dbno body: issue 337 part 2, no offer (or no live anchor) in kOfferWa
     }
 }
 
+TEST_CASE("dbno body: downed-move-0130, a child laid down for want of an offer takes the game's late Crawl offer once") {
+    Guest g;
+    Crawl c;
+    ChildDown(c, g, true, 0);
+    std::uint64_t t = 1000;
+    for (int i = 0; i < Crawl::kOfferWaitReads + 30 && !c.LaidDown(); ++i) {
+        c.Skip(kBsa, Req(verb::kWait), false);
+        RunFrame(c, g, t += 16);
+    }
+    for (int i = 0; i < 40; ++i) {  // laid down, Crawl taken: the lying pose held
+        c.Skip(kBsa, Req(verb::kWait), false);
+        RunFrame(c, g, t += 16);
+    }
+    REQUIRE(c.LaidDown());
+    CHECK(ReadSlot0(g, kActor)->name == "Crouch");
+    CHECK(c.Totals().late_offers == 0);
+    // rc17b (:13011): the anchor gets into the receiver's list late and the game offers Crawl.
+    SetDoAction(g, addr::kDoActionCrawl);
+    c.Skip(kBsa, Req(verb::kWait), false);
+    RunFrame(c, g, t += 16);
+    CHECK_FALSE(c.LaidDown());
+    CHECK(c.Totals().late_offers == 1);
+    CHECK_FALSE(c.Skip(kBsa, Req(verb::kWait), false));  // the slot is the game's again for this frame
+    int asked = 0;
+    for (int i = 0; i < 4; ++i) {
+        c.Skip(kBsa, Req(verb::kWait), false);
+        for (const std::int32_t v : Verbs(RunFrame(c, g, t += 16))) {
+            asked += v == verb::kCrawl ? 1 : 0;
+        }
+    }
+    CHECK(asked == 1);  // Crawl asked again on the offer
+    SetAs(g, "CrouchLockOnMove", 1.0f);  // the game's crawl enters
+    RunFrame(c, g, t += 16);
+    CHECK(c.GameCrawl());
+    CHECK_FALSE(c.LaidDown());
+    SetAnchor(std::nullopt);
+}
+
+TEST_CASE("dbno body: downed-move-0130, no late offer taken while none comes, after a crawl that ran, or twice a down") {
+    {  // no offer: he stays laid down
+        Guest g;
+        Crawl c;
+        ChildDown(c, g, true, 0);
+        std::uint64_t t = 1000;
+        for (int i = 0; i < Crawl::kOfferWaitReads + 200; ++i) {
+            c.Skip(kBsa, Req(verb::kWait), false);
+            RunFrame(c, g, t += 16);
+        }
+        CHECK(c.LaidDown());
+        CHECK(c.Totals().late_offers == 0);
+        SetAnchor(std::nullopt);
+    }
+    {  // the game's crawl ran and ended by itself: laid down for good, the offer is not taken again
+        Guest g;
+        Crawl c;
+        ChildDown(c, g, true, addr::kDoActionCrawl);
+        std::uint64_t t = 1000;
+        c.Skip(kBsa, Req(verb::kWait), false);
+        RunFrame(c, g, t += 16);
+        c.Skip(kBsa, Req(verb::kWait), false);
+        REQUIRE(Verbs(RunFrame(c, g, t += 16)) == std::vector<std::int32_t>{verb::kCrawl});
+        SetAs(g, "CrouchLockOnMove", 1.0f);
+        RunFrame(c, g, t += 16);
+        REQUIRE(c.GameCrawl());
+        SetAs(g, "Wait", 1.0f);  // ended by itself
+        for (int i = 0; i < 10; ++i) {
+            RunFrame(c, g, t += 16);
+        }
+        REQUIRE(c.LaidDown());
+        for (int i = 0; i < 60; ++i) {  // the do action still reads Crawl
+            c.Skip(kBsa, Req(verb::kWait), false);
+            RunFrame(c, g, t += 16);
+        }
+        CHECK(c.LaidDown());
+        CHECK(c.Totals().late_offers == 0);
+        SetAnchor(std::nullopt);
+    }
+    {  // taken once; laid down again for want of an offer: not taken a second time this down
+        Guest g;
+        Crawl c;
+        ChildDown(c, g, true, 0);
+        std::uint64_t t = 1000;
+        for (int i = 0; i < Crawl::kOfferWaitReads + 30 && !c.LaidDown(); ++i) {
+            c.Skip(kBsa, Req(verb::kWait), false);
+            RunFrame(c, g, t += 16);
+        }
+        REQUIRE(c.LaidDown());
+        SetDoAction(g, addr::kDoActionCrawl);
+        c.Skip(kBsa, Req(verb::kWait), false);
+        RunFrame(c, g, t += 16);
+        REQUIRE(c.Totals().late_offers == 1);
+        SetDoAction(g, 0);  // the offer goes before the ask
+        for (int i = 0; i < Crawl::kOfferWaitReads + 60; ++i) {
+            c.Skip(kBsa, Req(verb::kWait), false);
+            RunFrame(c, g, t += 16);
+        }
+        REQUIRE(c.LaidDown());
+        SetDoAction(g, addr::kDoActionCrawl);
+        for (int i = 0; i < 60; ++i) {
+            c.Skip(kBsa, Req(verb::kWait), false);
+            RunFrame(c, g, t += 16);
+        }
+        CHECK(c.LaidDown());
+        CHECK(c.Totals().late_offers == 1);
+        SetAnchor(std::nullopt);
+    }
+}
+
 TEST_CASE("dbno body: issue 337 part 2, an adult is never played the child's lying wait") {
     Guest g;
     MakeAs(g, "Wait", 1.0f);

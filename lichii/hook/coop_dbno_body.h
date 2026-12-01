@@ -423,6 +423,7 @@ public:
         std::uint64_t game_crawl = 0;  // frames a child's slot 0 showed the game's own crawl (issue 337)
         std::uint64_t crawl_ended = 0; // downs in which the game's crawl ran and ended by itself (issue 337)
         std::uint64_t lie_downs = 0;   // downs a child was laid down by kChildLyingPose (any reason)
+        std::uint64_t late_offers = 0; // downed-move-0130: a laid-down child given back to the game's late Crawl offer
         std::uint64_t child_poses = 0; // kChildLyingPose played on our child Link (again: slot 0 showed another)
         std::uint64_t ground_moves = 0;   // the game's Walk / Wait let through for a Link held in a lying pose
         std::uint64_t kept_crawling = 0;  // the game's "room to stand up" answered "no room" (NoRoom, patch 0046)
@@ -597,6 +598,11 @@ public:
     // kChildLyingPose (180: the patience of the game's own crawl, the timers of ExecutePlayerCrawl's states
     // 0, 1 and 2). kCrawlEnd's clip is over when its frame stood still for kEndStallReads reads.
     static constexpr int kOfferWaitReads = 180;
+    // downed-move-0130 (rc17b game-out-B :12900 / :13011): the anchor can get into the receiver's list after the
+    // kOfferWaitReads wait (he slid there), and the game then offers Crawl. A child laid down only because no offer
+    // came (never after a crawl that ran) is given back to that late offer, as a false start gives the slot back:
+    // the game's verbs run one frame, then Crawl is asked on the offer. At most kMaxLateOffers times a down.
+    static constexpr int kMaxLateOffers = 1;
     static constexpr int kEndStallReads = 2;
     // Any thread: our child is laid down by kChildLyingPose in this down (the log, the tests).
     bool LaidDown() const;
@@ -734,6 +740,8 @@ private:
     int false_starts_ = 0;   // ... times in a row this down
     // Issue 337, part 2 (a child, this down).
     bool lie_ = false;         // laid down by kChildLyingPose: no offer is waited for, the slot is not given back
+    bool lie_no_offer_ = false;  // ... because the game offered no Crawl in kOfferWaitReads frames (a late one is taken)
+    int late_offers_ = 0;        // late offers taken this down (kMaxLateOffers)
     bool crawl_ran_ = false;   // slot 0 showed the game's crawl under our taken Crawl
     int crawl_frames_ = 0;     // ... for this many frames (the log)
     int offer_waits_ = 0;      // frames waited for the game's offer
