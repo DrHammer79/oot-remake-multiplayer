@@ -171,10 +171,21 @@ public:
     std::uint64_t screen() const { return screen_; }
     bool no_memory() const { return block_failed_; }
 
-    // The guest block: per part a 256-byte slot {ref (24 bytes), the name and its 0}, then 16 colour slots of 16
-    // bytes (rgba floats), then the pane name "T_Text_00".
+    // The guest block: per part kNameSlots 256-byte slots {ref (24 bytes), the name and its 0}, then 16 colour slots
+    // of 16 bytes (rgba floats), then the pane name "T_Text_00".
+    // give-revive-0130: the text box keeps only the pointer and the picture is drawn 1 to 3 frames after the step, so
+    // a new name (row 341: the typing / talking mark coming and going after it) is never written over the slot the
+    // box shows or showed within kNameReuseSteps steps: it goes into another of the part's slots, and waits a step
+    // with the old name shown when none is free. (One slot per part, rewritten in place, could show a frame of a
+    // half-written or wrong-length name.)
     static constexpr std::size_t kSlotBytes = 256;
-    static constexpr std::size_t kBlockBytes = kSlotBytes * addr::kParts + 16 * addr::kParts + 16;
+    static constexpr std::size_t kNameSlots = 3;
+    static constexpr std::uint64_t kNameReuseSteps = 4;
+    static constexpr std::size_t kBlockBytes = kSlotBytes * kNameSlots * addr::kParts + 16 * addr::kParts + 16;
+    // A part's name slot k (< kNameSlots), from the block's start.
+    static constexpr std::uint64_t NameSlot(std::size_t part_index, std::size_t k) {
+        return kSlotBytes * (part_index * kNameSlots + k);
+    }
 
 private:
     bool Block(Game& game);
@@ -191,6 +202,15 @@ private:
     std::array<std::uint64_t, addr::kParts> named_on_{};    // ... on which part object
     std::array<std::uint32_t, addr::kParts> rgb_{};         // the colour each part's text was given
     std::array<std::uint64_t, addr::kParts> rgb_on_{};
+    std::uint64_t steps_ = 0;                               // Steps on a screen with a block (the reuse clock)
+    // The name slot each part's box shows (kNameSlots: none).
+    std::array<std::size_t, addr::kParts> slot_ = [] {
+        std::array<std::size_t, addr::kParts> a{};
+        a.fill(kNameSlots);
+        return a;
+    }();
+    // When the box stopped showing each slot, steps_ + 1 (0: never shown, or not since the screen came).
+    std::array<std::array<std::uint64_t, kNameSlots>, addr::kParts> left_{};
 };
 
 }  // namespace CoopNativeTags
