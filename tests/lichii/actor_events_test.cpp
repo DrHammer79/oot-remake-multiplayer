@@ -348,6 +348,14 @@ TEST_CASE("actor events: review-b212-2: a raise is written as life by the hook, 
     // The game clamps a negative sum to 0 (main+0x49dcbc): without the write the raise was lost.
     CHECK(GameStepLife(1, -11) == 1);
     CHECK(GameStepLife(12, 5) == 7);
+    // review-b212-2 round 2: the game's own negative sum is clamped at the hook's entry, as the step clamps it, so it
+    // is never written as a heal; only a raise of ours (made after the entry) is.
+    using CoopActorEvents::EntrySum;
+    CHECK(EntrySum(-5) == 0);
+    CHECK(EntrySum(0) == 0);
+    CHECK(EntrySum(7) == 7);
+    CHECK_FALSE(HealInStep(12, EntrySum(-5)).write);
+    CHECK(GameStepLife(12, EntrySum(-5)) == GameStepLife(12, -5));  // the same life as the game's own step leaves
     // No overflow on an absurd raise.
     CHECK(HealInStep(0x7ffffff0, -0x100).life == 0x7fffffff);
 }

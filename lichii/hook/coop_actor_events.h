@@ -526,6 +526,10 @@ constexpr bool PassStops(std::int32_t sum, std::int32_t life, bool judged, bool 
 // revive (CoopDbno Raised) and a heal given to the step (RouteLife's heal) only came true by their fallback
 // writes, if they had one. The one heal path: the hook writes the raised life itself before the step reads it,
 // and passes the game 0. `life`: the life read now; `sum`: the frame's sum after every change of ours.
+// The game's own sum as our hook gets it, clamped as the step would clamp it (0 or more): a negative sum of the
+// game's own (whatever it means there) never reaches HealInStep, so only a raise of ours is ever written as life
+// (review-b212-2 round 2).
+constexpr std::int32_t EntrySum(std::int32_t game_sum) noexcept { return game_sum < 0 ? 0 : game_sum; }
 struct StepHeal {
     std::int32_t sum = 0;   // what the game's step gets
     std::int32_t life = 0;  // the life to write first (only when `write`)
