@@ -300,6 +300,9 @@ struct Member {
     Role role = Role::owner;
     std::uint8_t owner = 0;
     std::string name;
+    // A copy running its own changes now (CoopBossNative::Table::CopiesRunningOwn: our event, its reaction to our
+    // own hit, a new mid-boss's start, its death): its own blackboard writes are its own then, none is put back.
+    bool runs_own = false;
 };
 
 struct Counts {
@@ -310,7 +313,20 @@ struct Counts {
     std::uint64_t unread = 0;    // a boss whose blackboard or keys were not found
     std::uint64_t moves = 0;     // row 287: CCT move states put in through the game's change (counted in `put` too)
     std::uint64_t targets = 0;   // row 361: target place axes written into our Target slot (counted in `put` too)
+    std::uint64_t copy_back = 0;     // boss-copy-hot: a copy's own value put back to its owner's (not in `put`)
+    std::uint64_t copy_refused = 0;  // boss-copy-hot: ... that the game's setter left alone (a locked key)
 };
+
+// boss-copy-hot (rows 222, 286, 287): what a COPY puts back. Its own AI runs the owner's moves (the boss table puts
+// them in) but reads and writes its own blackboard: a value of a carried s32 or bool key that differs from the
+// owner's newest is the copy's own write, and is put back to the owner's once it has differed kCopyBackFrames frames
+// (the owner's next samples, 50 ms apart, may still bring the same change: no tug of war with them). Not the CCT move
+// state and not the target place (the copy's body and roll follow the owner's motion, coop_objects), not a key either
+// side did not read. `differ`: the frame each key was first seen differing (updated: keys that agree are dropped);
+// `frame` now. The values due, in key order; a bool as 0 or 1.
+inline constexpr std::uint64_t kCopyBackFrames = 6;
+std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
+                                 std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame);
 
 class Table {
 public:
@@ -321,7 +337,8 @@ public:
     void Publish(std::span<const Member> members);
 
     // The owner's values from its samples or the hand-over state (coop_objects_sync.cpp BrainStateIn). For a copy
-    // they are kept; for one of ours (a hand-over state that came after the news) they are put in as well.
+    // they are kept, and its own writes are put back to them (CopyPlan); for one of ours (a hand-over state that came
+    // after the news) they are put in as well.
     void Receive(std::uint64_t actor, const BrainState& board);
 
     // Ours: its values for its samples. While the old owner's are still to put in: those. Nothing: no key of it is
@@ -333,7 +350,8 @@ public:
     // battle state known for it. A hand-over's put-in still running goes first.
     bool PutBack(std::uint64_t actor);
 
-    // The caller (coop_callers.h contract): reads our bosses' values; puts the old owner's into a boss made ours.
+    // The caller (coop_callers.h contract): reads our bosses' values; puts the old owner's into a boss made ours;
+    // puts a copy's own writes back to its owner's values (CopyPlan).
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main_base);
 
@@ -368,6 +386,12 @@ private:
         std::optional<std::uint32_t> back;  // row 287: the battle move state to put in after this hand-over's plan
         bool put_back = false;           // row 287: the put-in is a fall guard's (its note)
         bool back_asked = false;         // row 287: put back while ours (until a role change; Receive)
+        // boss-copy-hot: a copy's put-back. `todo` then holds it (copy_todo true); `differ` as CopyPlan's; `left`:
+        // values the game's setter refused (a locked key), not asked again until the owner's values change.
+        bool copy_todo = false;
+        std::map<std::uint32_t, std::uint64_t> differ;
+        std::vector<BrainValue> left;
+        bool copy_said = false;          // its first put-back's note
     };
     void Note(std::string text);
     void DropGame();  // (mutex_ held)
@@ -391,6 +415,11 @@ private:
     bool malloc_failed_ = false;
     enum class Pending : std::uint8_t { none, malloc, set } pending_ = Pending::none;
     std::uint64_t pending_actor_ = 0;
+    std::uint64_t frame_ = 0;  // Step's frames (a call of Step with after_call false), for CopyPlan
+    // boss-copy-hot: the game's setter call for one s32 or bool value (the block written first). Nothing: no slot of
+    // it in this blackboard (dropped from `todo`), or the block was not written.
+    std::optional<CoopPuppet::Call> SetCall(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e,
+                                            std::uint64_t main_base);
 };
 
 Table& TheTable();
