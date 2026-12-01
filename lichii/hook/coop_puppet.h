@@ -1593,6 +1593,7 @@ struct GamePlace {
     std::optional<Vec3> game;
     bool left = false;  // row 312 round 6: the director left it to the game (LiftYield or the hold) on that frame
     std::optional<bool> held;  // round 7: our Link's Lifter holds it (its actor id); nothing: not read
+    std::optional<Vec3> facing;  // lift-view-0131: where the game has it face (flat); nothing: not read
 };
 void WatchGamePlaces(bool on);
 void SetGameHolds(std::uint8_t number);
