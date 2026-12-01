@@ -19,8 +19,9 @@
 //   sends kCarriedPose ("Eaten") as its Link's animation (CarriedAnimation), so every copy of it plays that
 //   command. On a young copy built with --puppet-liftable, "Eaten" plays Ruto's clip retargeted on Link's skeleton
 //   (the copy's own AS root, tools/puppet_pack/asb_carry.py); where that AS could not be made, the copy plays
-//   Link's own Eaten (a Like Like's hold), the fallback. Our own Link on our own screen plays what its own
-//   action AI picks (the game's AS, unchanged: solo play is untouched); CarriedPose logs it (UNKNOWN 7).
+//   Link's own Eaten (a Like Like's hold), the fallback. Our own Link on our own screen is held in the same
+//   "Eaten" on its slot 0 while carried (lift-anim-0131, coop_carried_pose.h: its own action AI's Fall / Slide are
+//   skipped, as the downed lying pose); solo play is untouched; CarriedPose logs what slot 0 shows (UNKNOWN 7).
 // - The lifter's game sees the lift on the copy: the game raised it kRiseM over the place the director drew
 //   it, within kReachM of our Link, kRiseFrames frames running, while our own Link's main animation slot plays a
 //   lift (OurLinkLifts: a copy raised by anything else, a rising platform under a --puppet-body copy, a step, our
