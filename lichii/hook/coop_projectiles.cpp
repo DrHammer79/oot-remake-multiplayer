@@ -529,11 +529,12 @@ OwnShots& TheOwnShots() {
     return shots;
 }
 
-bool HitIsOurs(std::uint64_t attacker, std::uint64_t our_link, const OwnShots& shots, std::uint64_t now_us) {
+bool HitIsOurs(std::uint64_t attacker, std::uint64_t our_link, const OwnShots& shots, std::uint64_t now_us,
+               std::uint64_t our_sword) {
     if (attacker == 0) {
         return false;
     }
-    return attacker == our_link || shots.Was(attacker, now_us);
+    return attacker == our_link || (our_sword != 0 && attacker == our_sword) || shots.Was(attacker, now_us);
 }
 
 bool IsLure(std::string_view actor) {
