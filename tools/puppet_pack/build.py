@@ -1448,15 +1448,30 @@ def puppet_pvp(members, player_components, actor, clients):
     own[sender] = (byml.dumps({"ClientList": [_work_ref(client_paths[c]) for c in ATTENTION_CLIENTS]}),
                    f"{ATTENTION_SENDER_DIR}EnemyCommon{ATTENTION_SENDER_SUFFIX}")
     own.update(pvp_life(members, ref_to_member(player_components["LifeRef"]), actor))  # row 367
+    react_src = ref_to_member(player_components["ReactionRef"])
+    try:
+        own[pvp_reaction_path(react_src, actor)] = (byml.dumps(native_copy.pvp_reaction(members, react_src)),
+                                                    react_src)  # row 383
+    except native_copy.NativeCopyError as e:
+        raise BuildError(str(e)) from e
     return own
 
 
+def pvp_reaction_path(reaction_src, actor):
+    """The `_Pvp` copy's own ReactionParam member path (native_copy.pvp_reaction, row 383)."""
+    return native_copy._own_path(reaction_src, actor)
+
+
 def add_pvp(doc, player_components, members, actor, files, clients):
-    """Gives the `_Pvp` copy's ActorParam `doc` the player's PVP_COMPONENTS (its Life one of its own, pvp_life),
+    """Gives the `_Pvp` copy's ActorParam `doc` the player's PVP_COMPONENTS (its Life one of its own, pvp_life; its
+    Reaction one of its own, native_copy.pvp_reaction: an enemy's hit effect and sound, row 383),
     the player's AttackParam rows and an attention sender of its own (puppet_pvp). Returns puppet_pvp's files."""
     for k in PVP_COMPONENTS:
         if k == "LifeRef":
             doc["Components"][k] = "?" + pvp_life_path(ref_to_member(player_components[k]), actor)  # row 367
+            continue
+        if k == "ReactionRef":
+            doc["Components"][k] = "?" + pvp_reaction_path(ref_to_member(player_components[k]), actor)  # row 383
             continue
         doc["Components"][k] = player_components[k]
         files.update(collect_members(members, {k: player_components[k]}))
