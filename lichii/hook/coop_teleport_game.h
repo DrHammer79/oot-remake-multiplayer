@@ -42,8 +42,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
 // beside player `number` (`name` for the chat), as /teleport takes them
 // there. Any thread. False when teleport is off in this game.
 bool Beside(std::uint8_t number, std::string name);
-// The respawn's fallback: our scene again at its entrance nearest our Link
-// (the game's own scene change to a start point: its own respawn place).
+// The respawn's fallback: our scene again at its entrance nearest our Link, by a
+// place move to that start point (respawn-289: no load, nothing that can stay
+// black); the game's map change event only when the move cannot be asked.
 bool ToEntrance();
 // The play-test bridge's `warp` in free play (docs/playtest.md): our scene change to `scene` at its start point `start`
 // by the game's own map change event (Dm_SY_BancChangeGo), as an entrance does it, with no player to follow and no
@@ -55,7 +56,7 @@ bool ToEntrance();
 bool MapChange(std::string scene, std::string start);
 // map-icons-255-4 (the --solo probe's warp SETUP-FAIL 2026-11-28 00:08): with no co-op session, Frame is not called by
 // the session's frame; the solo frame (coop_hook.cpp LocalFrameOff) calls it, with `session` null, while this is true:
-// a MapChange waits, its event window or a trip is open, or the arrival's starter is still kept. Present thread.
+// a MapChange waits, its event window or a trip is open, the arrival's starter is still kept, or an arrival is watched. Present thread.
 bool WantsSoloFrame();
 // How the last Beside / ToEntrance went, once known: true moved (or the
 // scene change asked), false not (refused, no answer, not moved, no start
