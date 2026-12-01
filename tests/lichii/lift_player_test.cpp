@@ -4,6 +4,8 @@
 // docs/native-puppets.md "Lifting another player").
 #include <doctest/doctest.h>
 
+#include <string>
+
 #include "coop_lift_player.h"
 
 namespace proto = coop::protocol;
@@ -891,5 +893,79 @@ TEST_CASE("lift player: round 7, the game's Lifter: held id match, another thing
         out = l.Frame(kLink, {c}, now += kFrame);
         REQUIRE(out.place);
         CHECK(out.place->phase == proto::LiftPhase::flying);
+    }
+}
+
+TEST_CASE("lift player: round 8, only the slot drawing a player's liftable copy keys the lift (rc17q: no ask)") {
+    // rc17q (A's log): P2's look donor 0x42 'CoopPuppet_Child_Red_Carry_Pvp' was left to the game and held by our
+    // Lifter, but the fairy's own Director drew P2's Navi as slot 2 in the same frame and its record (not left,
+    // nothing held, the fairy's place) replaced the donor's: the Lifter never asked.
+    CHECK(LiftKeyed(0x42, false, "CoopPuppet_Child_Red_Carry_Pvp"));
+    CHECK(LiftKeyed(2, false, "CoopPuppet_Child_Green"));
+    CHECK_FALSE(LiftKeyed(2, false, "Dm_Npc_Navi_Look1"));          // the fairy's Director: its Navi as slot 2
+    CHECK_FALSE(LiftKeyed(2, true, "CoopNative_Child_Pvp"));        // a real Player (run by the game)
+    CHECK_FALSE(LiftKeyed(2, true, "CoopPuppet_Child_Green"));      // native: never, whatever its actor
+    CHECK_FALSE(LiftKeyed(0x42, false, "CoopPuppet_Child_Green_NoLift_Pvp"));
+    CHECK_FALSE(LiftKeyed(2, false, "CoopPuppet_Adult_Green"));
+    CHECK_FALSE(LiftKeyed(0, false, "CoopPuppet_Child_Green"));     // our own Link
+
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 hands{0.1f, 0.6f, 0.0f};
+    Lifter l;
+    l.SetOurLift(OurLift::carrying);
+    std::uint64_t now = 0;
+    // The fairy's record in the donor's place (what the Lifter saw in rc17q): never an ask.
+    CopyView fairy = Copy(2, Vec3{0.4f, 1.0f, 0.3f}, Vec3{0.41f, 1.0f, 0.3f}, true, false);
+    for (int i = 0; i < 10; ++i) CHECK_FALSE(l.Frame(kLink, {fairy}, now += kFrame).ask);
+    // The donor's own record (round 8: the only one kept): asked after kRiseFrames.
+    CopyView donor = Copy(2, floor, hands);
+    donor.held = true;
+    CHECK_FALSE(l.Frame(kLink, {donor}, now += kFrame).ask);
+    const auto out = l.Frame(kLink, {donor}, now += kFrame);
+    REQUIRE(out.ask);
+    CHECK(out.ask->lifted == 2);
+}
+
+TEST_CASE("lift player: round 8, every skip of a copy our Link's lift is on is said once per lift") {
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 hands{0.1f, 0.6f, 0.0f};
+    std::uint64_t now = 0;
+    auto Said = [&](Lifter& l, const CopyView& c) {
+        const auto out = l.Frame(kLink, {c}, now += kFrame);
+        CHECK_FALSE(out.ask);
+        return out.skipped == c.number && out.skip_why != nullptr ? std::string(out.skip_why) : std::string();
+    };
+    Lifter l;
+    l.SetOurLift(OurLift::carrying);
+    SUBCASE("not young by its presence") {
+        CopyView c = Copy(2, floor, hands, false);
+        CHECK(Said(l, c).find("young") != std::string::npos);
+        CHECK(Said(l, c).empty());  // once
+    }
+    SUBCASE("the game's place not read, not moved, out of reach") {
+        CHECK(Said(l, Copy(2, floor, std::nullopt)).find("not read") != std::string::npos);
+        CHECK(Said(l, Copy(2, floor, Vec3{1.05f, 0.0f, 0.0f})).find("not moved") != std::string::npos);
+        CHECK(Said(l, Copy(2, Vec3{5.0f, 0.0f, 0.0f}, Vec3{3.0f, 0.0f, 0.0f})).find("reach") != std::string::npos);
+    }
+    SUBCASE("our Link's Lifter does not hold it") {
+        CopyView c = Copy(2, floor, hands);
+        c.held = false;
+        CHECK(Said(l, c).find("does not hold") != std::string::npos);
+        CHECK(Said(l, c).empty());
+    }
+    SUBCASE("not said while our Link does not lift, nor for a copy not left and not held") {
+        CopyView c = Copy(2, floor, std::nullopt, true, false);
+        CHECK(Said(l, c).empty());
+        Lifter idle;
+        idle.SetOurLift(OurLift::none);
+        CHECK(Said(idle, Copy(2, floor, std::nullopt)).empty());
+    }
+    SUBCASE("said again in the next lift") {
+        CopyView c = Copy(2, floor, hands, false);
+        CHECK_FALSE(Said(l, c).empty());
+        l.SetOurLift(OurLift::none);
+        CHECK(Said(l, c).empty());
+        l.SetOurLift(OurLift::picking);
+        CHECK_FALSE(Said(l, c).empty());
     }
 }

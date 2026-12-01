@@ -121,6 +121,17 @@ inline const char* LiftText(OurLift l) {
 inline bool LiftableCopy(std::string_view actor) {
     return actor.starts_with("CoopPuppet_Child") && actor.find("_NoLift") == std::string_view::npos;
 }
+// Row 312 round 8 (rc17q: standing lift overhead ~0.4 s then dropped, NO 'asking' line in any try): the place
+// record the Lifter reads (CoopPuppet::GamePlaces, one per player) and the hold (SetGameHolds, by player) belong
+// ONLY to the slot that draws that player's liftable copy. Every CoopPuppet::Director wrote them for every slot it
+// drew, keyed by PlayerOf(number): the fairy's own Director (coop_fairy.cpp) draws P2's Navi as slot 2 and the
+// main one draws P2's look donor as 0x42, so each frame the fairy's write (not left, nothing held, the fairy's
+// place) replaced the donor's (left to the game, held by our Lifter): the Lifter never saw the lift, never asked,
+// B kept sending its standing place and LiftYield's frame cap put the copy back. Same for a real Player
+// (native) of that player. `slot_number` 0 is our own Link.
+inline bool LiftKeyed(std::uint8_t slot_number, bool native, std::string_view actor) {
+    return slot_number != 0 && !native && LiftableCopy(actor);
+}
 inline constexpr std::uint64_t kAnswerWaitUs = 1'500'000;  // no answer: let go
 inline constexpr float kReleaseM = 0.6f;   // further out or lower than carried by this: thrown or set down
 inline constexpr float kRestM = 0.02f;     // a flying copy moving less than this a frame ...
@@ -273,6 +284,11 @@ public:
         // Row 312 round 6: a copy moved while our Link lifts, but the director did not leave it to the game (not
         // this lift's thing: LiftYield's pick-up start, toward and nearest checks): not asked.
         std::uint8_t not_this = 0;
+        // Row 312 round 8: while our Link lifts, a copy the director left to the game, or our Link's Lifter holds,
+        // was not asked for this frame for `skip_why` (a silent skip before: rc17q had no line at all). Said once
+        // per copy and reason until our Link's lift is over.
+        std::uint8_t skipped = 0;
+        const char* skip_why = nullptr;
     };
 
     // Our Link's own lift state this frame, set before Frame. Row 312 round 5: from its action verbs (OurLift, read
@@ -362,11 +378,26 @@ private:
         float height = 0.0f;  // over our Link
     };
 
+    // Round 8: a skip of a copy our Link's lift is on (left to the game, or held by our Link's Lifter), said once
+    // per copy and reason while our Link lifts.
+    void Skip(const CopyView& c, const char* why, Out& out) {
+        if (c.number == 0 || !OurLinkLiftsNow() || !(c.left || c.held.value_or(false))) return;
+        const char*& said = skip_said_[c.number];
+        if (said == why) return;
+        said = why;
+        if (out.skipped == 0) {
+            out.skipped = c.number;
+            out.skip_why = why;
+        }
+    }
+
     void Watch(const Vec3& our_link, const std::vector<CopyView>& copies, std::uint64_t now_us, Out& out) {
+        if (!OurLinkLiftsNow()) skip_said_.clear();  // a new lift says its skips again
         for (const auto& c : copies) {
             int& n = rising_[c.number];
             if (!c.young) {
                 n = 0;  // an adult (or age not known) is never lifted: no ask, no probe line
+                Skip(c, "not a young Link by its presence (age not known, or adult)", out);
                 continue;
             }
             // Row 312 round 5: moved by the game (any direction: the standing press moved it across into the hands,
@@ -385,8 +416,23 @@ private:
                 continue;
             }
             n = rose ? std::max(n, 0) + 1 : 0;
+            if (!rose) {
+                Skip(c, !c.game                                    ? "the game's place not read"
+                        : Distance(*c.game, c.drawn) < kMovedM      ? "not moved from where we drew it"
+                                                                    : "out of our Link's reach",
+                     out);
+                continue;
+            }
+            if (Blocked(c.number)) {
+                Skip(c, "asked already in this lift (refused or ended): not until it is down again", out);
+                continue;
+            }
+            if (!c.held.value_or(true)) {
+                Skip(c, "our Link's Lifter does not hold it (yet)", out);
+                continue;
+            }
             // Round 7: asked only once the game's Lifter holds THIS copy (when read); until then it waits.
-            if (n >= kRiseFrames && !Blocked(c.number) && c.number != 0 && c.held.value_or(true)) {
+            if (n >= kRiseFrames && c.number != 0) {
                 state_ = State::asking;
                 who_ = c.number;
                 since_us_ = now_us;
@@ -458,6 +504,7 @@ private:
     std::optional<Vec3> last_;
     int still_ = 0;
     std::map<std::uint8_t, int> rising_;
+    std::map<std::uint8_t, const char*> skip_said_;  // round 8: the last skip said per copy in this lift
     std::vector<std::uint8_t> blocked_;
     std::optional<proto::LiftRefusal> last_refusal_;
     std::optional<OurLift> our_lift_;
