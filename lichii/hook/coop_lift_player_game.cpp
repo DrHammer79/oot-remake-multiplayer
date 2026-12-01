@@ -86,6 +86,7 @@ struct Glue {
     Victim victim;                          // present thread
     std::uint64_t share_at_us = 0;          // present thread
     proto::LiftPhase last_phase = proto::LiftPhase::landed;
+    bool none_said = false;                 // present thread: row 312 r8, 'no copy kept' said in this lift
 };
 
 Glue& TheGlue() {
@@ -253,6 +254,20 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
         CoopPuppet::SetOurLinkLifts(anim_lifts);  // the director's fallback when it cannot read the verbs
         const auto out = g.lifter.Frame(our_link, copies, now_us);
+        // Row 312 round 8: no copy to look at while our Link lifts (each skip is said, none silent).
+        if (!g.lifter.OurLinkLiftsNow() || !copies.empty()) {
+            g.none_said = false;
+        } else if (!g.none_said && g.lifter.Held() == 0) {
+            g.none_said = true;
+            LOG_INFO(Core, "coop: lift: our Link lifts ({}), but no copy is watched: {}",
+                     our_lift ? LiftText(*our_lift) : "verbs not read",
+                     !reading ? "our Link not read" : !scene ? "the scene not read"
+                                                            : "none drawn in the last 250 ms");
+        }
+        if (out.skipped != 0 && out.skip_why != nullptr) {
+            LOG_INFO(Core, "coop: lift: P{}'s copy is left to our Link's lift ({}), not asked: {}", out.skipped,
+                     our_lift ? LiftText(*our_lift) : "verbs not read", out.skip_why);
+        }
         if (out.rose_alone != 0) {
             // A copy moved beside our Link while our Link's own lift was not going on (a push, a platform).
             LOG_INFO(Core, "coop: lift: P{}'s copy moved but our Link does not lift ({}; animation '{}'): not asked",
