@@ -505,12 +505,13 @@ inline std::int32_t Step(Ring& ring, LifeTable& table, std::uint64_t component, 
 // waiting in the component is withdrawn, so a damage step that takes it later cannot deal the same fall again.
 // replay-handle-0122 (review-b213-1): no game word holds an id of ours, so "still waiting" is the Replayer's own
 // table: `replayed` (ReplayedId) is that replay (no later write of ours), `taken` (TakenId) has not reached it, and
-// the game's record waits (`present`, Life + 0x24c, set) with the attack id we wrote (`record_id`, Life + 0x2c4,
-// equal to `our_record`, the Replayer's RecordId). True: clear the present word.
+// the game's record waits (`present`, Life + 0x24c, set) and is the one we wrote: `waiting_print`, the Fingerprint
+// of its words +0x250.. (CoopHitReplay::ReadWaitingCopy), equal to `our_print` (the Replayer's Print; an attack id
+// alone would not do: contact damage reuses its id, review-b213-1). True: clear the present word.
 constexpr bool WithdrawReplay(std::uint32_t withdraw, std::uint32_t replayed, std::uint32_t taken,
-                              std::uint32_t present, std::uint32_t record_id, std::uint32_t our_record) {
+                              std::uint32_t present, std::uint64_t waiting_print, std::uint64_t our_print) {
     return withdraw != kNoHitId && replayed == withdraw && !HitIdReached(taken, withdraw) && present != 0 &&
-           record_id == our_record;
+           waiting_print == our_print;
 }
 
 // Review-boss-0114 risk 2 (Gohma's copy held at life 1): the game's Life step

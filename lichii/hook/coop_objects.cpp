@@ -371,6 +371,14 @@ constexpr u64 kHitAmount = 0x224;
 // The record the Life step took last: its +0x2c4 (the attack's own id; +0x1b18 is the attacker's link id, never a
 // hit id: CoopHitReplay::kLifeLastRecordId, replay-handle-0122).
 constexpr u64 kLastRecordId = 0x1b94;
+// What a walker compares (CoopHitReplay::StepLook::print): the Fingerprint of the step's whole copy of the record it
+// took last (Life+0x1b20.., CoopHitReplay::kLifeTakenCopy); the attack id alone repeats across hits of one attack
+// (contact damage, review-b213-1). nullopt: not read.
+template <typename R>
+std::optional<u64> TakenPrint(R& r, u64 life) {
+    const auto copy = r.template Get<CoopHitReplay::TakenCopy>(life + CoopHitReplay::kLifeTakenCopy);
+    return copy ? std::optional<u64>(CoopHitReplay::Fingerprint(*copy)) : std::nullopt;
+}
   // the copy's own AI took over: play again at most this often
 constexpr u64 kDriftLogUs = 5'000'000;
 constexpr u64 kActorComponents = 0x270;
@@ -782,13 +790,13 @@ public:
     u32 ReplayedId(u64 life) {
         return replayer_.ReplayedId(life);
     }
-    // Any thread: our replay id this Life's step has taken (Replayer::TakenId), and the record id of our last
-    // write (Replayer::RecordId).
+    // Any thread: our replay id this Life's step has taken (Replayer::TakenId), and the print of our last write's
+    // copy (Replayer::Print).
     u32 TakenId(u64 life) {
         return replayer_.TakenId(life);
     }
-    u32 ReplayRecordId(u64 life) {
-        return replayer_.RecordId(life);
+    u64 ReplayPrint(u64 life) {
+        return replayer_.Print(life);
     }
     // Game thread, the LIFE_STEP hook (Replayer::StepRan; never the Mover's lock).
     u32 StepRan(u64 life, const CoopHitReplay::TakenCopy& taken_copy) {
@@ -2382,7 +2390,7 @@ std::mutex& PvpMutex() {
 // Row 230 (NoteOurLinkStepHit): our Link's hits as its Life step took them, for the next walk.
 constexpr u64 kLinkStepHitMs = 1000;
 struct LinkStepHit {
-    std::uint32_t id = 0;
+    std::uint64_t id = 0;  // the Fingerprint of the step's copy of the record (CoopHitReplay::Fingerprint)
     CoopHitReplay::Record record{};
     std::int32_t sum = 0;
     u64 at_ms = 0;  // (SteadyNowMs: a hit older than kLinkStepHitMs is not shared)
@@ -5803,10 +5811,10 @@ private:
     std::optional<u64> NewHits(Reader& r, u64 a, Seen& s, ReadLife&& read_life) {
         const auto table = r.Ptr(a + kActorComponents);
         const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
-        const auto first = life ? r.Get<u32>(*life + kLastRecordId) : std::nullopt;
+        const auto first = life ? TakenPrint(r, *life) : std::nullopt;
         const u32 first_taken = life ? TheMover().TakenId(*life) : CoopHitReplay::kNoId;
         read_life();
-        const auto id = life ? r.Get<u32>(*life + kLastRecordId) : std::nullopt;
+        const auto id = life ? TakenPrint(r, *life) : std::nullopt;
         const u32 taken = life ? TheMover().TakenId(*life) : CoopHitReplay::kNoId;
         if ((first && id && *first != *id) || first_taken != taken) {
             read_life();  // (a step landed between the reads: its life, after its id)
@@ -5821,7 +5829,7 @@ private:
             return std::nullopt;
         }
         const CoopHitReplay::StepLook before = std::exchange(it->second, now);
-        const CoopHitReplay::StepMoves moved = CoopHitReplay::MovesSince(before, now, TheMover().ReplayRecordId(*life));
+        const CoopHitReplay::StepMoves moved = CoopHitReplay::MovesSince(before, now, TheMover().ReplayPrint(*life));
         s.replay_hit = moved.replay;
         if (!moved.replay && !moved.own) {
             return std::nullopt;
@@ -5951,9 +5959,9 @@ private:
             }
             const auto table = r.Ptr(actor + kActorComponents);
             const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
-            const auto id = life ? r.Get<u32>(*life + kLastRecordId) : std::nullopt;
+            const auto id = life ? TakenPrint(r, *life) : std::nullopt;
             if (!id || !pvp_copy_watch_.Moved(n, actor, CoopHitReplay::StepLook{*id, TheMover().TakenId(*life)},
-                                              TheMover().ReplayRecordId(*life))) {
+                                              TheMover().ReplayPrint(*life))) {
                 continue;
             }
             const auto rec = r.Get<coop::protocol::HitRecord>(*life + kHitRecord);
@@ -6193,11 +6201,11 @@ private:
             return;
         }
         const u32 ours = TheMover().ReplayedId(life);
-        const auto record_id = r.Get<u32>(life + CoopActorEvents::kLifeRecordId);
+        const auto waiting = r.Get<CoopHitReplay::TakenCopy>(life + kHitRecord + 4 * CoopHitReplay::kRecKind);
         const auto present = r.Get<u32>(life + CoopActorEvents::kLifeRecordPresent);
-        if (record_id && present &&
-            CoopActorEvents::WithdrawReplay(ours, ours, TheMover().TakenId(life), *present, *record_id,
-                                            TheMover().ReplayRecordId(life)) &&
+        if (waiting && present &&
+            CoopActorEvents::WithdrawReplay(ours, ours, TheMover().TakenId(life), *present,
+                                            CoopHitReplay::Fingerprint(*waiting), TheMover().ReplayPrint(life)) &&
             memory_->IsValidVirtualAddressRange(life + CoopActorEvents::kLifeRecordPresent, 4)) {
             memory_->Write32(life + CoopActorEvents::kLifeRecordPresent, 0);
             LOG_INFO(Core, "coop: pvp: the replay still waiting in our Link's Life was withdrawn (id {:#x})", ours);
@@ -7485,15 +7493,15 @@ private:
         }
         const auto table = r.Ptr(link + kActorComponents);
         const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
-        // Its last taken record id (+0x1b94; +0x1b18 is the attacker's link id): a hit of our game's own, not our
-        // replay on our Link (CoopHitReplay::MovesSince, replay-handle-0122).
-        const auto id = life ? r.Get<u32>(*life + kLastRecordId) : std::nullopt;
+        // The step's copy of the record it took last (Life+0x1b20.., its Fingerprint; +0x1b18 is the attacker's link
+        // id): a hit of our game's own, not our replay on our Link (CoopHitReplay::MovesSince, replay-handle-0122).
+        const auto id = life ? TakenPrint(r, *life) : std::nullopt;
         if (!id) {
             return;
         }
         const CoopHitReplay::StepLook now{*id, TheMover().TakenId(*life)};
         const std::optional<CoopHitReplay::StepLook> before = std::exchange(link_hit_said_, now);
-        if (!before || !CoopHitReplay::MovesSince(*before, now, TheMover().ReplayRecordId(*life)).own) {
+        if (!before || !CoopHitReplay::MovesSince(*before, now, TheMover().ReplayPrint(*life)).own) {
             return;
         }
         const auto rec = r.Get<coop::protocol::HitRecord>(*life + kHitRecord);
@@ -7591,7 +7599,7 @@ private:
     CoopEvery::Every scan_{CoopEvery::kTwoFramesUs};
     CoopPivot::Follower pivot_;
     std::optional<CoopHitReplay::StepLook> link_hit_said_;  // the scream probe: our Link's Life, last look
-    u32 link_hit_id_ = 0xffffffffu;    // row 230 (NoteOurLinkHit): the last hit id of our Link taken from its Life step
+    u64 link_hit_id_ = CoopHitReplay::kNoPrint;  // row 230 (NoteOurLinkHit): the last take (print) of our Link's Life
     // Row 230: when to log our Link's reaction to a shared scream (0: none due).
     static constexpr u64 kScreamLookUs = 500'000;
     u64 scream_look_us_ = 0;
@@ -7887,8 +7895,8 @@ void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, co
     }
 }
 
-std::uint32_t ReplayStepRan(std::uint64_t life, std::uint64_t taken_from, std::uint32_t taken_record) {
-    return TheMover().StepRan(life, CoopHitReplay::TakenCopy{taken_from, taken_record});
+std::uint32_t ReplayStepRan(std::uint64_t life, const CoopHitReplay::TakenCopy& taken_copy) {
+    return TheMover().StepRan(life, taken_copy);
 }
 std::uint32_t ReplayTakenId(std::uint64_t life) {
     return TheMover().TakenId(life);
@@ -7896,11 +7904,11 @@ std::uint32_t ReplayTakenId(std::uint64_t life) {
 std::uint32_t ReplayWrittenId(std::uint64_t life) {
     return TheMover().ReplayedId(life);
 }
-std::uint32_t ReplayRecordId(std::uint64_t life) {
-    return TheMover().ReplayRecordId(life);
+std::uint64_t ReplayPrint(std::uint64_t life) {
+    return TheMover().ReplayPrint(life);
 }
 
-void NoteOurLinkStepHit(std::uint32_t id, const std::array<std::uint32_t, 0x98 / 4>& record, std::int32_t sum) {
+void NoteOurLinkStepHit(std::uint64_t id, const std::array<std::uint32_t, 0x98 / 4>& record, std::int32_t sum) {
     static_assert(std::tuple_size_v<CoopHitReplay::Record> == 0x98 / 4);
     std::lock_guard lock(LinkStepHitsMutex());
     if (TheLinkStepHits().size() < 16) {  // (a walk every two frames takes them; more would be a stuck walk)
