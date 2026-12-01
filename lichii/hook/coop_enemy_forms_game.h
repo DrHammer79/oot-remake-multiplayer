@@ -51,9 +51,11 @@ inline constexpr std::uint64_t stick_r_dirs = 0xFull << 20;
 inline constexpr float kStickMax = 32767.0f;       // (the play-test bridge's MoveHold::Apply scale)
 }  // namespace pad
 
-// LICHII_COOP_ENEMY_FORMS as the forms read it (on unless "0"; read once).
+// LICHII_COOP_ENEMY_FORMS as the forms read it (on unless "0"; read once). Always false while CoopEnemyForms::kBuilt
+// is false (forms-off-0131: out of 0.13.0).
 bool SwitchOn() noexcept;
 // LICHII_COOP_FORMS_ALL as the kill gate reads it (CoopEnemyFormsUnlock::AllSwitchOn: off unless "1"/"on"; read once).
+// Always false while CoopEnemyForms::kBuilt is false.
 bool AllUnlocked() noexcept;
 
 // The swap strip (coop_enemy_forms_ui.h) on the game's banner. StripCanShow (present thread, every frame): the

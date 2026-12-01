@@ -2069,7 +2069,8 @@ public:
                         });
         // Row 342 kill gate (coop_enemy_forms_unlock.h): the form kinds killed on this save, from the game's own
         // DefeatedEnemyNum.<kind> counters; another game's kills for us (KILL_CREDIT) are added to them here. The
-        // owner's playtest kit (LICHII_COOP_FORMS_ALL=1) has every kind unlocked from the start.
+        // owner's playtest kit (LICHII_COOP_FORMS_ALL=1) has every kind unlocked from the start. forms-off-0131: none of
+        // it runs while CoopEnemyForms::kBuilt is false (SwitchOn and AllUnlocked are false; 0.13.0 has no forms).
         {
             std::vector<std::string_view> kinds;
             for (const auto& form : CoopEnemyForms::kForms) {
