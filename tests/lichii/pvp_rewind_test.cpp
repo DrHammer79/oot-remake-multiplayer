@@ -91,6 +91,7 @@ PathBInput Kokiri() {
 // The rotation that turns the game's forward (+z) to +x: a quarter turn about y. And none: facing +z.
 constexpr proto::Quat kFacesX{0.0f, 0.70710678f, 0.0f, 0.70710678f};
 constexpr proto::Quat kFacesZ{0.0f, 0.0f, 0.0f, 1.0f};
+constexpr proto::Quat kFacesMinusX{0.0f, -0.70710678f, 0.0f, 0.70710678f};
 
 }  // namespace
 
@@ -235,11 +236,11 @@ TEST_CASE("pvp rewind: a shield raised or lowered just before") {
     const auto s = d.Swing();  // we stand at the origin, the attacker at +x
     const Vec3 us{0, 0, 0};
     GuardRing ring;
-    const auto fill = [&](bool guard_at_seen, bool guard_after, const proto::Quat& facing) {
+    const auto fill = [&](bool guard_at_seen, bool guard_after, const proto::Quat& facing, bool lock_on = false) {
         ring.Clear();
         for (std::uint64_t t = Duel::kStart; t <= d.Now(); t += 16'000) {
             const bool guard = t <= d.Seen() + 16'000 ? guard_at_seen : guard_after;
-            ring.Push(t, guard, facing, us);
+            ring.Push(t, guard, lock_on, facing, us);
         }
     };
     SUBCASE("up when the attacker saw us, lowered since: guarded (its game saw the shield)") {
@@ -253,7 +254,15 @@ TEST_CASE("pvp rewind: a shield raised or lowered just before") {
         CHECK(GuardsStrike(true, ring, s));
     }
     SUBCASE("up then, but facing away from the attacker: not guarded") {
+        fill(true, false, kFacesMinusX);
+        CHECK_FALSE(GuardsStrike(false, ring, s));
+    }
+    SUBCASE("up then, the attacker beside us (90 degrees): guarded, but not while Z-targeting (gap 5)") {
+        // The game's angle: GuardableAngleMaxDeg 120 from the facing; Z-targeting, an attacker from 90 degrees is
+        // behind (BackwardAtkAngleMinDegForToggle 90, IsGuardFailureAttackerBackward).
         fill(true, false, kFacesZ);
+        CHECK(GuardsStrike(false, ring, s));
+        fill(true, false, kFacesZ, true);
         CHECK_FALSE(GuardsStrike(false, ring, s));
     }
     SUBCASE("never up: not guarded") {
@@ -261,10 +270,10 @@ TEST_CASE("pvp rewind: a shield raised or lowered just before") {
         CHECK_FALSE(GuardsStrike(false, ring, s));
     }
     SUBCASE("no frame near seen_us (a load since), or no rotation read: not guarded") {
-        ring.Push(d.Now(), true, kFacesX, us);
+        ring.Push(d.Now(), true, false, kFacesX, us);
         CHECK_FALSE(GuardsStrike(false, ring, s));
         ring.Clear();
-        ring.Push(s.seen_us, true, std::nullopt, us);
+        ring.Push(s.seen_us, true, false, std::nullopt, us);
         CHECK_FALSE(GuardsStrike(false, ring, s));
     }
     SUBCASE("a strike with no finite place guards nothing") {
