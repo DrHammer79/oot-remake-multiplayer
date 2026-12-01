@@ -32,6 +32,21 @@
 
 namespace CoopEnemyFormsUnlock {
 
+// The owner's playtest switch (owner 2026-12-01, row 342: "my playtest having all the ones you have finished
+// included"): LICHII_COOP_FORMS_ALL=1 offers every form kind from the start, no kill needed. OFF unless set: the normal
+// kit has no such line, so a form still needs a kill there. The rc builder puts `LICHII_COOP_FORMS_ALL=1` in the owner
+// kit's coop-options.ini only (kit-paths.ps1 Read-KitOptions -> play.ps1 Set-KitOptionVariables -> this variable).
+// It writes nothing to the save (the game's DefeatedEnemyNum counters stay the player's own) and needs the forms on.
+inline constexpr const char* kAllSwitch = "LICHII_COOP_FORMS_ALL";
+// On only for "1", "on", "ON", "On"; unset, empty or anything else is off.
+constexpr bool AllSwitchOn(const char* value) {
+    if (value == nullptr) {
+        return false;
+    }
+    const std::string_view v(value);
+    return v == "1" || v == "on" || v == "ON" || v == "On";
+}
+
 // One actor and the game's kill counter it raises on death.
 struct Counter {
     std::string_view actor;
@@ -53,7 +68,8 @@ class Book {
 public:
     // Reads the counter of each of `kinds` (the form kinds, in their order). A kind with no counter is never unlocked;
     // a read that fails (none) keeps that kind as it was. True when the unlocked set changed (Generation goes up).
-    bool Read(const std::vector<std::string_view>& kinds, const ReadInt& read);
+    // `all` (LICHII_COOP_FORMS_ALL): every one of `kinds` is unlocked, counter or not, and nothing is read.
+    bool Read(const std::vector<std::string_view>& kinds, const ReadInt& read, bool all = false);
     // No game (the title, a load): nothing unlocked. True when that changed the set.
     bool Clear();
     bool Unlocked(std::string_view kind) const;
@@ -90,9 +106,11 @@ inline constexpr std::uint64_t kReadMs = 500;
 // The module frame (present thread), every frame. `switch_on`: forms on (LICHII_COOP_ENEMY_FORMS, CoopEnemyForms::
 // SwitchOn); off: nothing read, nothing written, nothing unlocked. `in_play`: a save is loaded and the game runs
 // (main_base != 0 and the flags are readable); not: nothing unlocked, waiting credits dropped. `kinds`: the form kinds.
-// Returns the lines to log (a kind unlocked or locked, a credit added); none most frames.
+// `all_unlocked` (AllSwitchOn(LICHII_COOP_FORMS_ALL)): in play, every one of `kinds` is unlocked (Book::Read `all`);
+// credits are still written as without it. Returns the lines to log (a kind unlocked or locked, a credit added); none
+// most frames.
 std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<std::string_view>& kinds,
-                               const ReadInt& read, const WriteInt& write, std::uint64_t now_ms);
+                               const ReadInt& read, const WriteInt& write, std::uint64_t now_ms, bool all_unlocked);
 
 // For forms-ui-342 and the start rules (any thread).
 bool Unlocked(std::string_view kind);

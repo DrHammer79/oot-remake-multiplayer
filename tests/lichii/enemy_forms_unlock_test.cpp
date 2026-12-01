@@ -188,37 +188,37 @@ TEST_CASE("forms gate: Frame reads every kReadMs, nothing with forms off or no s
         return save.Reader()(h);
     };
     // Forms off (LICHII_COOP_ENEMY_FORMS=0): no read, no write, nothing unlocked.
-    CHECK(Frame(false, true, kinds, read, save.Writer(), 1000).empty());
+    CHECK(Frame(false, true, kinds, read, save.Writer(), 1000, false).empty());
     CHECK(reads == 0);
-    CHECK(Frame(true, false, kinds, read, save.Writer(), 1000).empty());  // no save in play
+    CHECK(Frame(true, false, kinds, read, save.Writer(), 1000, false).empty());  // no save in play
     CHECK(reads == 0);
-    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000).empty());
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000, false).empty());
     CHECK(reads == 1);
     CHECK_FALSE(Unlocked("Enemy_Stalchild"));
     save.ints[stal] = 1;
-    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000 + kReadMs - 1).empty());  // not yet
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000 + kReadMs - 1, false).empty());  // not yet
     CHECK(reads == 1);
     const auto g = Generation();
-    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000 + kReadMs).size() == 1);
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000 + kReadMs, false).size() == 1);
     CHECK(Unlocked("Enemy_Stalchild"));
     CHECK(UnlockedKinds() == std::vector<std::string>{"Enemy_Stalchild"});
     CHECK(Generation() == g + 1);
     // A credit is written in the next frame and read back at once.
     CHECK(Credit(stal));
     CHECK_FALSE(Credit(12345u));
-    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000 + kReadMs + 1).empty());  // counted already: no write
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 1000 + kReadMs + 1, false).empty());  // counted already: no write
     CHECK(save.ints[stal] == 1);
     // A credit waiting when the save leaves is not written into the next save.
     save.ints[stal] = 0;
     CHECK(Credit(stal));
-    CHECK(Frame(true, false, kinds, read, save.Writer(), 2000).size() == 2);  // (locked + dropped)
-    CHECK(Frame(true, true, kinds, read, save.Writer(), 2001).empty());
+    CHECK(Frame(true, false, kinds, read, save.Writer(), 2000, false).size() == 2);  // (locked + dropped)
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 2001, false).empty());
     CHECK(save.ints[stal] == 0);
     CHECK(Credit(stal));  // in play: 0 -> 1
-    CHECK(Frame(true, true, kinds, read, save.Writer(), 2002).size() == 2);  // (credited + unlocked)
+    CHECK(Frame(true, true, kinds, read, save.Writer(), 2002, false).size() == 2);  // (credited + unlocked)
     CHECK(save.ints[stal] == 1);
     // Forms off again: nothing unlocked.
-    CHECK(Frame(false, true, kinds, read, save.Writer(), 5000).size() == 1);
+    CHECK(Frame(false, true, kinds, read, save.Writer(), 5000, false).size() == 1);
     CHECK_FALSE(Unlocked("Enemy_Stalchild"));
     CHECK(UnlockedKinds().empty());
 }
@@ -270,4 +270,71 @@ TEST_CASE("forms gate: P7 Big Octo counts its own kills") {
     const auto c = CounterFor("Enemy_MiddleBoss_BigOcto");
     REQUIRE(c);
     CHECK(c->counter == "Enemy_MiddleBoss_BigOcto");
+}
+
+TEST_CASE("forms gate: LICHII_COOP_FORMS_ALL is off unless 1/on") {
+    CHECK(std::string_view(kAllSwitch) == "LICHII_COOP_FORMS_ALL");
+    CHECK_FALSE(AllSwitchOn(nullptr));  // the normal kit: no line, no variable
+    CHECK_FALSE(AllSwitchOn(""));
+    CHECK_FALSE(AllSwitchOn("0"));
+    CHECK_FALSE(AllSwitchOn("off"));
+    CHECK_FALSE(AllSwitchOn("yes please"));
+    CHECK(AllSwitchOn("1"));  // the owner's playtest kit: LICHII_COOP_FORMS_ALL=1 in coop-options.ini
+    CHECK(AllSwitchOn("on"));
+    CHECK(AllSwitchOn("ON"));
+    CHECK(AllSwitchOn("On"));
+}
+
+TEST_CASE("forms gate: all unlocked offers every finished kind with no kill, and writes nothing") {
+    // Every kind of the forms table (kForms, the 20 finished kinds), nothing killed on this save.
+    std::vector<std::string_view> kinds;
+    Save save;
+    for (const auto& form : CoopEnemyForms::kForms) {
+        kinds.push_back(form.enemy);
+        if (const auto c = CounterFor(form.enemy)) {
+            save.ints[c->hash] = 0;
+        }
+    }
+    REQUIRE(kinds.size() == 20);
+    int reads = 0;
+    const ReadInt read = [&](std::uint32_t h) {
+        ++reads;
+        return save.Reader()(h);
+    };
+    const auto before = save.ints;
+
+    // The pure book: off -> nothing, all -> every kind (in the table's order), off again -> back to the save's record.
+    Book b;
+    CHECK_FALSE(b.Read(kinds, read));
+    CHECK(b.Kinds().empty());
+    reads = 0;
+    CHECK(b.Read(kinds, read, true));
+    CHECK(reads == 0);  // no counter read
+    std::vector<std::string> all(kinds.begin(), kinds.end());
+    CHECK(b.Kinds() == all);
+    for (const auto k : kinds) {
+        CAPTURE(k);
+        CHECK(b.Unlocked(k));
+    }
+    CHECK_FALSE(b.Unlocked("Enemy_NotAnEnemy"));  // only the listed kinds
+    CHECK(b.Read(kinds, read, false));
+    CHECK(b.Kinds().empty());
+
+    // The frame (the module's path): from a clean state, the first read in play unlocks all 20; no save write.
+    CHECK(Frame(false, true, kinds, read, save.Writer(), 100000, true).size() <= 1);  // (forms off: cleared)
+    CHECK(UnlockedKinds().empty());
+    CHECK(Frame(true, false, kinds, read, save.Writer(), 100001, true).empty());  // no save in play: none
+    CHECK(UnlockedKinds().empty());
+    const auto lines = Frame(true, true, kinds, read, save.Writer(), 100002, true);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("LICHII_COOP_FORMS_ALL=1") != std::string::npos);
+    CHECK(UnlockedKinds() == all);
+    for (const auto k : kinds) {
+        CAPTURE(k);
+        CHECK(Unlocked(k));
+    }
+    CHECK(save.ints == before);  // the save's own record is untouched
+    // Forms off (LICHII_COOP_ENEMY_FORMS=0) still wins over it: nothing unlocked.
+    CHECK(Frame(false, true, kinds, read, save.Writer(), 200000, true).size() == 1);
+    CHECK(UnlockedKinds().empty());
 }
