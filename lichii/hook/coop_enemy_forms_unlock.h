@@ -37,6 +37,8 @@ namespace CoopEnemyFormsUnlock {
 // kit has no such line, so a form still needs a kill there. The rc builder puts `LICHII_COOP_FORMS_ALL=1` in the owner
 // kit's coop-options.ini only (kit-paths.ps1 Read-KitOptions -> play.ps1 Set-KitOptionVariables -> this variable).
 // It writes nothing to the save (the game's DefeatedEnemyNum counters stay the player's own) and needs the forms on.
+// forms-off-0131 (owner 2026-12-01: forms out of 0.13.0): ignored while CoopEnemyForms::kBuilt is false
+// (CoopEnemyFormsGame::AllUnlocked is false); the owner kit carries no such line any more.
 inline constexpr const char* kAllSwitch = "LICHII_COOP_FORMS_ALL";
 // On only for "1", "on", "ON", "On"; unset, empty or anything else is off.
 constexpr bool AllSwitchOn(const char* value) {

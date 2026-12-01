@@ -736,7 +736,7 @@ bool AllUnlocked() noexcept {
         return CoopEnemyFormsUnlock::AllSwitchOn(std::getenv(CoopEnemyFormsUnlock::kAllSwitch));
 #endif
     }();
-    return on;
+    return ef::kBuilt && on;  // (forms-off-0131: out of this build, LICHII_COOP_FORMS_ALL is ignored)
 }
 
 void StripCanShow(bool can) noexcept {
@@ -832,7 +832,8 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
            std::optional<bool> adult, std::uint64_t now_ms) {
     if (!SwitchOnNow()) {
         static const bool said = [] {
-            Say("off (LICHII_COOP_ENEMY_FORMS=0): D-pad Down stays the game's");
+            Say(ef::kBuilt ? "off (LICHII_COOP_ENEMY_FORMS=0): D-pad Down stays the game's"
+                           : "not in this build (CoopEnemyForms::kBuilt): D-pad Down stays the game's");
             return true;
         }();
         (void)said;

@@ -31,10 +31,19 @@
 
 namespace CoopEnemyForms {
 
-// ON by default (owner 2026-11-29, "everything that works on as default"): LICHII_COOP_ENEMY_FORMS=0 turns it off;
-// unset, empty or any other value is on. The host's toggle may turn it off for a session (glue).
-constexpr bool SwitchOn(const char* env_value) {
-    return env_value == nullptr || std::string_view(env_value) != "0";
+// THE ONE SWITCH (forms-off-0131, OWNER 2026-12-01 on rc cf2afc107: "Swapping to playable enemies is really broken
+// and shouldn't be included"): enemy forms are OUT of 0.13.0. While kBuilt is false nothing of them runs in any kit:
+// no D-pad Down hold or swap strip (the pad goes to the game as with forms off), no kill gate (no counter read, no
+// unlock line, LICHII_COOP_FORMS_ALL ignored), no PLAYER_FORM/FORM_MOVES/KILL_CREDIT sent, and those messages from a
+// peer on an older build are dropped unread (coop_form_copies_game.cpp OnEvent). No env var or coop-options.ini line
+// turns it back on. The code is kept for the redo (owner row 342: full control, no AI, a proper menu); that redo sets
+// this to true (and puts --enemy-forms back in kit-paths.ps1 Get-KitPackArgs).
+inline constexpr bool kBuilt = false;
+
+// With kBuilt: LICHII_COOP_ENEMY_FORMS=0 turns forms off; unset, empty or any other value is on. Without it: off,
+// whatever the variable says. (`built` is for the unit tests of the rule only.)
+constexpr bool SwitchOn(const char* env_value, bool built = kBuilt) {
+    return built && (env_value == nullptr || std::string_view(env_value) != "0");
 }
 
 // The game's action verbs a form asks (see the top).
