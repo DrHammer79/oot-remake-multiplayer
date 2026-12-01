@@ -1275,3 +1275,31 @@ TEST_CASE("pvp native gap 4 (review-b213-1 #1): a sword credit settles only a sw
     CHECK(d->result.amount == 6);
     CHECK(ledger.Waiting(1) == 0);
 }
+
+TEST_CASE("pvp native: row 312: a copy a Lifter holds is no lock-on target (the Ruto model), again once let go") {
+    using B = CopyAim::Body;
+    constexpr std::uint32_t ours = 1u << kAimReason;
+    // Drawn and not held: the row-382 target, as before.
+    CHECK(AimBody(true, false));
+    // Held (the owner's game: P1's donor CoopPuppet_Child_Blue_Carry_Pvp in our Link's hands): no target, drawn or not.
+    CHECK_FALSE(AimBody(true, true));
+    CHECK_FALSE(AimBody(false, true));
+    CHECK_FALSE(AimBody(false, false));
+    // The carry: the real Player's twin is parked (no target) and the held donor goes out through the same switch.
+    CopyAim s;
+    const B twin_parked{0x100, 0x1160, false, ours};
+    const B held{0x200, 0x2160, AimBody(true, true), 0};  // valid before the carry
+    REQUIRE(s.Next({twin_parked, held}));
+    CHECK(s.Next({twin_parked, held})->actor == held.actor);
+    CHECK(CopyAim::Flag(held) == 0);  // our reason set: its LockOn and AutoAim clients go invalid
+    s.Called(held);
+    const B held_off{0x200, 0x2160, false, ours};
+    CHECK_FALSE(s.Next({twin_parked, held_off}));  // stays out for the whole carry: no call a frame
+    // Put down / thrown / dropped: drawn and not held, a target again (our reason cleared).
+    const B landed{0x200, 0x2160, AimBody(true, false), ours};
+    REQUIRE(s.Next({twin_parked, landed}));
+    CHECK(s.Next({twin_parked, landed})->actor == landed.actor);
+    CHECK(CopyAim::Flag(landed) == 1);
+    s.Called(landed);
+    CHECK_FALSE(s.Next({twin_parked, B{0x200, 0x2160, true, 0}}));
+}
