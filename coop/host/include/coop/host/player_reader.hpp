@@ -65,6 +65,10 @@ struct PlayerReading {
   // The player actor's own Life component at 0 (read_life): Game Over. Down but not out keeps a downed Link at a
   // quarter heart, so not then. Nothing: not read (the last value sent is kept).
   std::optional<bool> dead;
+  // Issue #341: the player actor was found this frame (find_player_actor). False when the position is only the GameUI
+  // copy's, which stays readable after the game destroyed Link (the title reached by Quit Game): no live Link. A
+  // reading built by hand (tests, a carried pose) is live.
+  bool link_actor = true;
   bool operator==(const PlayerReading&) const = default;
 };
 

@@ -175,7 +175,14 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     }
   }
   std::vector<Outgoing> out;
-  std::uint8_t flags = status_bits(flags_, reading, title_up);
+  // Issue #341: the title stay. It starts with the title's menu and ends only on a live Link with the menu down: the
+  // GameUI copy's pose (PlayerReader::read_position) is read on through the title and the next save's load.
+  if (title_up) {
+    title_stay_ = true;
+  } else if (reading && reading->link_actor) {
+    title_stay_ = false;
+  }
+  std::uint8_t flags = status_bits(flags_, reading, title_stay_);
   flags = static_cast<std::uint8_t>(typing_ ? (flags | protocol::status::typing)
                                             : (flags & ~protocol::status::typing));
   if (!status_sent_ || flags != flags_) {
@@ -183,8 +190,8 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     status_sent_ = true;
     push(out, protocol::PlayerStatus{protocol::kPlayerSelf, flags_});
   }
-  if (!reading) {
-    previous_.reset();  // no velocity across a gap in the readings
+  if (!reading || title_stay_) {
+    previous_.reset();  // no velocity across a gap in the readings; hold() sends nothing either
     return out;
   }
 
