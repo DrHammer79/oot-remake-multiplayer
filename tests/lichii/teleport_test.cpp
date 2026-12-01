@@ -1024,7 +1024,8 @@ TEST_CASE("teleport: arrival watch: a load with no arrival event after it is ret
     CHECK(w.Tick(kKakariko, false, false, end + ArrivalWatch::kStuckUs - 1) == Act::none);
     CHECK(w.Tick(kKakariko, false, false, end + ArrivalWatch::kStuckUs) == Act::retry);
     CHECK(w.retries() == 1);
-    CHECK_FALSE(w.active());  // until the glue asks again
+    CHECK(w.active());  // waits for the glue's ask
+    CHECK(w.retry_pending());
     CHECK(w.scene() == "KakarikoVillage_Child");
     CHECK(w.start() == "Kakariko_MountainTrailSide");
     // Retried and black again: the second retry, then given up.
@@ -1078,6 +1079,31 @@ TEST_CASE("teleport: arrival watch: a slow load is never retried, a change the g
     // Nothing to watch without a scene or start.
     w.Begin("", "Kakariko_MountainTrailSide", 0);
     CHECK_FALSE(w.active());
+}
+
+// review-b213-2: a retry that is never asked (row 329b: a scene with no Link, so no actor to bind the event to; or
+// no free frame) ended in silence: the watch was already off. Now it waits for the ask and gives up with its line.
+TEST_CASE("teleport: arrival watch: a retry never asked is given up, never silence") {
+    ArrivalWatch w;
+    const std::uint64_t end = ReserveAndLoad(w, 0);
+    const std::uint64_t retry_at = end + ArrivalWatch::kStuckUs;
+    REQUIRE(w.Tick(kNoFlag, false, false, retry_at) == Act::retry);
+    // No Link: nothing is asked, whatever the flags say, until kRetryWaitUs.
+    CHECK(w.Tick(kKakariko, false, false, retry_at + 1) == Act::none);
+    CHECK(w.Tick(kNoFlag, true, false, retry_at + kS) == Act::none);
+    CHECK(w.Tick(kNoFlag, false, true, retry_at + 2 * kS) == Act::none);  // not an arrival: our ask never went
+    CHECK(w.Tick(kNoFlag, false, false, retry_at + ArrivalWatch::kRetryWaitUs - 1) == Act::none);
+    CHECK(w.retry_pending());
+    CHECK(w.Tick(kNoFlag, false, false, retry_at + ArrivalWatch::kRetryWaitUs) == Act::gave_up);
+    CHECK_FALSE(w.active());
+    CHECK_FALSE(w.retry_pending());
+    CHECK(w.retries() == 1);
+    // Asked in time (Link came back): watched again as an arrival.
+    const std::uint64_t end2 = ReserveAndLoad(w, 100 * kS);
+    REQUIRE(w.Tick(kNoFlag, false, false, end2 + ArrivalWatch::kStuckUs) == Act::retry);
+    const std::uint64_t end3 = ReserveAndLoad(w, end2 + ArrivalWatch::kStuckUs + 5 * kS, true);
+    CHECK_FALSE(w.retry_pending());
+    CHECK(w.Tick(kKakariko, false, true, end3 + kS) == Act::arrived);
 }
 
 // The watch's retry empties the starter whatever the start (a start with its entrance actor too).

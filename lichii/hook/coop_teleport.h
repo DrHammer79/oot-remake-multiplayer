@@ -151,8 +151,9 @@ public:
     enum class Act : std::uint8_t {
         none,
         arrived,  // an event (the arrival) began after the load: over
-        retry,    // ask the map change event to scene()/start() again, its arrival starter emptied
-        gave_up,  // still no arrival after kMaxRetries asks: over
+        retry,    // ask the map change event to scene()/start() again, its arrival starter emptied (the watch waits
+                  // for that ask: Begin with retry; not asked within kRetryWaitUs = gave_up, never silence)
+        gave_up,  // still no arrival after kMaxRetries asks, or a retry never asked: over
         untaken,  // the game never reserved our scene: over (Link was never moved; nothing black)
     };
     static constexpr std::uint64_t kUnseenUs = ArrivalStarter::kUnseenUs;
@@ -163,6 +164,9 @@ public:
     static constexpr int kMaxRetries = 2;
     // A load that never ends (a slow PC loads for a minute, row 366): no retry in the middle of it; over after this.
     static constexpr std::uint64_t kLoadCapUs = 300'000'000;
+    // A retry not asked within this (no free frame, our Link's actor missing: row 329b's scene with no Link) is given
+    // up. The glue holds the retry while it cannot be asked (want_map, about 5 s of busy frames), so past that.
+    static constexpr std::uint64_t kRetryWaitUs = 15'000'000;
 
     // Our map change event was asked for `scene` at `start`. `retry`: our own Retry asked again (the count is kept).
     void Begin(std::string_view scene, std::string_view start, std::uint64_t now_us, bool retry = false);
@@ -170,6 +174,7 @@ public:
     // whether an event runs (our Link's or any).
     Act Tick(const std::optional<std::string>& reserved_banc, bool loading, bool event, std::uint64_t now_us);
     bool active() const { return active_; }
+    bool retry_pending() const { return pending_; }  // a retry was handed out and not asked yet
     int retries() const { return retries_; }
     const std::string& scene() const { return scene_; }
     const std::string& start() const { return start_; }
@@ -178,6 +183,7 @@ private:
     bool active_ = false;
     bool seen_ = false;     // the game's reservation of our scene was read
     bool loaded_ = false;   // a load ran since
+    bool pending_ = false;  // Act::retry handed out, waiting for its Begin(retry)
     int retries_ = 0;
     std::uint64_t since_us_ = 0;     // Begin, then the reservation seen, then the load's end
     std::uint64_t load_us_ = 0;      // the load began

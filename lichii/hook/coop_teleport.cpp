@@ -425,8 +425,13 @@ ArrivalWatch::Act ArrivalWatch::Tick(const std::optional<std::string>& reserved_
     }
     const auto over = [&](Act act) {
         active_ = false;
+        pending_ = false;
         return act;
     };
+    if (pending_) {
+        // Our retry was handed out and not asked yet (Begin ends this): given up after kRetryWaitUs, never silence.
+        return now_us - since_us_ >= kRetryWaitUs ? over(Act::gave_up) : Act::none;
+    }
     if (!seen_ && reserved_banc && *reserved_banc == scene_) {
         seen_ = true;  // the game's event reserved our scene
         since_us_ = now_us;
@@ -465,7 +470,8 @@ ArrivalWatch::Act ArrivalWatch::Tick(const std::optional<std::string>& reserved_
         return over(Act::gave_up);
     }
     ++retries_;
-    active_ = false;
+    pending_ = true;  // still active: waits for the glue's ask (Begin with retry)
+    since_us_ = now_us;
     return Act::retry;
 }
 
