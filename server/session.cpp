@@ -1291,8 +1291,10 @@ void Session::on_pvp_hit(ConnectionId id, Connection& c, Message& message) {
 void Session::on_lift(ConnectionId id, Connection& c, Message& message,
                       std::uint64_t now_us) {
   std::uint8_t to_number = 0;
+  std::uint16_t lift = 0;  // lift-hot-model: an answer of ours names the ask's lift
   if (const auto* a = std::get_if<LiftAsk>(&message)) {
     to_number = a->lifted;
+    lift = a->lift;
   } else if (const auto* b = std::get_if<LiftAnswer>(&message)) {
     to_number = b->lifter;
   } else if (const auto* p = std::get_if<LiftPlace>(&message)) {
@@ -1309,6 +1311,7 @@ void Session::on_lift(ConnectionId id, Connection& c, Message& message,
       LiftAnswer no;
       no.player_number = to_number;
       no.lifter = c.number;
+      no.lift = lift;
       no.refusal = LiftRefusal::not_sharing;
       send(id, kChannelOwnership, no);
       ++stats_.lifts_not_sharing;
@@ -1321,6 +1324,7 @@ void Session::on_lift(ConnectionId id, Connection& c, Message& message,
     LiftAnswer no;
     no.player_number = to_number;
     no.lifter = c.number;
+    no.lift = lift;
     no.refusal = LiftRefusal::too_far;
     send(id, kChannelOwnership, no);
     ++stats_.lifts_unplaced;
@@ -1333,6 +1337,7 @@ void Session::on_lift(ConnectionId id, Connection& c, Message& message,
       LiftAnswer no;
       no.player_number = to_number;
       no.lifter = c.number;
+      no.lift = lift;
       no.refusal = LiftRefusal::not_young;
       send(id, kChannelOwnership, no);
     }

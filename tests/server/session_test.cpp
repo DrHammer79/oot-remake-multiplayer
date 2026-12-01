@@ -8592,14 +8592,15 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
   h.join(3, "Saria");
   h.clear();
   // Nobody shares yet: the lifter's own ask is dropped.
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.sent.empty());
   CHECK(h.session.stats().lifts_dropped == 1);
   // The lifter shares, the lifted does not: the server answers not_sharing.
   h.receive(1, LiftShare{true}, kChannelOwnership);
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 6}, kChannelOwnership);
   CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_sharing});
+  // lift-hot-model: the server's own answer names the asked lift.
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_sharing, 6});
   CHECK(h.session.stats().lifts_not_sharing == 1);
   // Both share: the ask goes to the lifted only, with the lifter written in.
   h.clear();
@@ -8608,26 +8609,26 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
     h.receive(id, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   }
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 9}, kChannelOwnership);
   CHECK(h.to(3).empty());
-  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2});
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 9});  // lift-hot-model: the number passes through
   // The answer to the lifter only, and the places to the lifted only.
   h.clear();
-  h.receive(2, LiftAnswer{0, 1, LiftRefusal::none}, kChannelOwnership);
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::none});
+  h.receive(2, LiftAnswer{0, 1, LiftRefusal::none, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::none, 0});
   CHECK(h.to(3).empty());
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}}, kChannelPlayerSamples);
-  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}});
+  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 0}, kChannelPlayerSamples);
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 0});
   CHECK(h.to(3).empty());
   CHECK(h.session.stats().lifts_relayed == 3);
   // To a player who is not there, or to itself: dropped.
   h.clear();
-  h.receive(1, LiftAsk{0, 4}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 4, 0}, kChannelOwnership);
   CHECK(h.sent.empty());
   // A game that stops sharing gets nothing more.
   h.receive(2, LiftShare{false}, kChannelOwnership);
-  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}}, kChannelPlayerSamples);
+  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0}, kChannelPlayerSamples);
   CHECK(h.to(2).empty());
 }
 
@@ -8639,29 +8640,29 @@ TEST_CASE("player lift: an ask whose lifter's place is not known, or not in the 
   h.receive(2, LiftShare{true}, kChannelOwnership);
   h.clear();
   // No samples at all: answered too_far, nothing reaches the lifted.
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::too_far});
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::too_far, 0});
   CHECK(h.session.stats().lifts_unplaced == 1);
   // Another scene than the lifted's.
   h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.receive(2, young_at("Kakariko", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::too_far});
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::too_far, 0});
   // The same scene, but the lifter's position stale.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.now += 6'000'000;
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
   // Fresh and together: passed on.
   h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
-  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2});
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
   CHECK(h.session.stats().lifts_unplaced == 3);
 }
 
@@ -8853,26 +8854,26 @@ TEST_CASE("player lift: only a young Link is asked: an adult or an unknown age i
   h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young});
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
   // Adult: refused the same way.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young});
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
   CHECK(h.session.stats().lifts_not_young == 2);
   // Young (the lifter is adult: its age is never a reason): passed on.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
-  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2});
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
   // A later sample without an age keeps the last one (child).
   h.receive(2, sample_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
-  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2});
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
 }
 
 TEST_CASE("player lift: grown up while carried, the lifter's places stop at the server, its answers still go") {
@@ -8883,21 +8884,21 @@ TEST_CASE("player lift: grown up while carried, the lifter's places stop at the 
   h.receive(2, LiftShare{true}, kChannelOwnership);
   h.receive(1, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
-  h.receive(2, LiftAnswer{0, 1, LiftRefusal::none}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
+  h.receive(2, LiftAnswer{0, 1, LiftRefusal::none, 0}, kChannelOwnership);
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}}, kChannelPlayerSamples);
-  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}});
+  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 0}, kChannelPlayerSamples);
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 0});
   // The lifted player is adult now (the Master Sword): no place (flying or landed) reaches it.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}}, kChannelPlayerSamples);
-  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}}, kChannelPlayerSamples);
+  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0}, kChannelPlayerSamples);
+  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0}, kChannelPlayerSamples);
   CHECK(messages_to<LiftPlace>(h, 2).empty());
   CHECK(messages_to<LiftAnswer>(h, 1).empty());  // a place gets no answer from the server
   // Its own freed answer still reaches the lifter.
-  h.receive(2, LiftAnswer{0, 1, LiftRefusal::not_young}, kChannelOwnership);
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young});
+  h.receive(2, LiftAnswer{0, 1, LiftRefusal::not_young, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_young, 0});
 }
 
 TEST_CASE("lobby: the server console (coop_server --dedicated) lists, kicks, bans, unbans and mutes by number, never shows addresses") {
@@ -9013,14 +9014,14 @@ TEST_CASE("player lift by place: an adult lifts a child in the other era's scene
   h.receive(1, young_at("Graveyard_Adult", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.receive(2, young_at("Graveyard_Child", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
-  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2});
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 0});
   // Another place, either era: still too far.
   h.receive(2, young_at("Kakariko_Child", Vec3{1, 0, 0}), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::too_far});
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::too_far, 0});
 }
 
 TEST_CASE("pvp native by place: a strike and its result cross the two eras of one place, not two places (row 221)") {

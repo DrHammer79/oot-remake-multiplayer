@@ -928,6 +928,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             ClothProbe(guest, player, who + " our own Link's");  // the game's own cloth, beside it
                         }
                     }
+                } else if (t->show == Show::hide &&
+                           LetGoFirst(slot, guest,
+                                      g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) ||
+                                          slot.lift_yield.Yielding(),
+                                      "hidden")) {
+                    // lift-hot-model: our Link's Lifter holds it: parked only once the game let go (its own drop).
                 } else if (t->show == Show::hide) {
                     slot.smooth.Set(t->position);  // out of sight: comes back where they are
                     slot.follow.Reset();
@@ -1383,6 +1389,10 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // ends; the re-make would drop what it carries (CoopPvpNative::RemakeNow).
         if (!PvpHold(slot, t, input_.scene) && (t == nullptr || t->actor != slot.actor_name ||
                                                  input_.scene != slot.scene || slot.remake)) {
+            // lift-hot-model: a copy our Link's Lifter holds is let go by the game before it is deleted.
+            if (LetGoFirst(slot, guest, false, "deleted")) {
+                return LetGoCall(slot);  // (the delete is asked again on a later frame)
+            }
             slot.missing_ms = 0;
             Call c;
             c.function = input_.main_base + addr::kRequestDelete;
@@ -1405,6 +1415,10 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (auto c = NativeGravity(slot, guest)) return c;
             if (slot.body_move) return Move(slot, guest);
             return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
+        }
+        // lift-hot-model: the game's own let-go of a copy our Link's Lifter still holds goes first (LetGoFirst).
+        if (auto c = LetGoCall(slot)) {
+            return c;
         }
         // A copy with a body: the setter owed for the place written this frame goes before every other call
         // of this slot (a sound, a piece, an animation can wait a frame; a body left a frame behind its
@@ -2910,12 +2924,14 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     }
     // Round 7: what our Link's Lifter holds (coop_lift_player.h namespace held): its state and the held actor's id.
     own_held_.reset();
+    own_lifter_ = 0;
     std::uint64_t lifter = 0;
     CoopLiftPlayer::GameHeld g;
     if (table != 0 && ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
         ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
         ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id)) {
         own_held_ = g;
+        own_lifter_ = lifter;  // lift-hot-model: the let-go call's x0 (LetGoCall)
     }
     if (own_held_.has_value() != own_held_read_said_) {
         own_held_read_said_ = own_held_.has_value();
@@ -2933,6 +2949,57 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
         Say("our Link's action verbs not read (BSA): the lift falls back to its animation name");
     }
     return own_lift_;
+}
+
+// lift-hot-model (CoopLiftPlayer::LetGo, release::kLetGo): every way a held copy leaves our Link's hands that is not
+// the game's own (a refused or freed lift placed again, LiftYield's cap, a hide that parks it, its player gone or a
+// re-make that deletes it) first asks the game to let go by its own drop, while the copy still lives.
+bool Director::LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what) {
+    if (!g_watch_places.load(std::memory_order_relaxed) ||
+        !CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name) || slot.actor == 0) {
+        return false;
+    }
+    if (slot.let_go_frame == frames_ && frames_ != 0) {
+        return slot.let_go_now;  // judged already this frame (a re-make is both drawn and deleted)
+    }
+    slot.let_go_frame = frames_;
+    slot.let_go_now = false;
+    OwnLift(guest);  // own_held_ / own_lifter_ of this frame
+    bool held = false;
+    std::uint32_t copy_id = CoopLiftPlayer::held::kNoId;
+    if (own_held_ && own_lifter_ != 0 && ReadValue(guest, slot.actor + CoopLiftPlayer::held::kActorId, copy_id)) {
+        held = CoopLiftPlayer::HeldOf(*own_held_, copy_id) == CoopLiftPlayer::HeldBy::this_copy;
+    }
+    const std::string who = "P" + std::to_string(slot.number);
+    switch (slot.let_go.Frame(held, kept)) {
+    case CoopLiftPlayer::LetGo::Do::let_go:
+        slot.let_go_owed = true;
+        slot.let_go_now = true;
+        if (slot.let_go.Tries() == 1) {
+            Say(who + " lift: our Link's Lifter still holds this copy as it is " + what +
+                ": the game lets go first (its own drop)");
+        }
+        return true;
+    case CoopLiftPlayer::LetGo::Do::gave_up:
+        slot.let_go_owed = false;
+        Say(who + " lift: our Link's Lifter still holds this copy after " +
+            std::to_string(CoopLiftPlayer::release::kTries) + " let-go calls: " + what + " anyway");
+        return false;
+    case CoopLiftPlayer::LetGo::Do::nothing:
+        break;
+    }
+    return false;
+}
+
+std::optional<Call> Director::LetGoCall(Slot& slot) {
+    if (!slot.let_go_owed) return std::nullopt;
+    slot.let_go_owed = false;
+    if (own_lifter_ == 0 || own_lift_frame_ != frames_) return std::nullopt;  // the Lifter not read this frame
+    Call c;
+    c.function = input_.main_base + CoopLiftPlayer::release::kLetGo;
+    c.x[0] = own_lifter_;
+    c.x[1] = 1;  // drop (0 would only finish a pick-up)
+    return c;
 }
 
 // Probes B1 and B2 (docs/native-puppets.md), LICHII_COOP_DEBUG_BODY=1 only: beside each 'body:' line, what
@@ -3267,7 +3334,10 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                     ")");
             }
         }
-        const bool left = holds || yields;
+        // lift-hot-model: not kept by the lift, but our Link's Lifter still holds it (a refused or freed lift,
+        // LiftYield's cap): the game lets go by its own drop first; the copy is placed once it did.
+        const bool letting_go = LetGoFirst(slot, guest, holds || yields, "placed again");
+        const bool left = holds || yields || letting_go;
         if (left) {
             slot.meter.Reset();
             slot.follow.Reset();

@@ -924,6 +924,12 @@ private:
         CoopLiftPlayer::LiftYield lift_yield;
         bool lift_yield_said = false;
         CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
+        // lift-hot-model (CoopLiftPlayer::LetGo): our Link's Lifter holds this copy while we would place, park or
+        // delete it: the game's own let-go call is owed first (LetGoFirst, LetGoCall).
+        CoopLiftPlayer::LetGo let_go;
+        bool let_go_owed = false;
+        std::uint64_t let_go_frame = 0;  // the director frame LetGoFirst last judged (once a frame) ...
+        bool let_go_now = false;         // ... and its word then
         bool body_move = false;             // the game's setter is owed for the place last written
         bool body_said = false;             // the copy's first 'body:' line (its class) was written
         std::optional<Mat3> body_rotation;  // the rotation last handed to the physics
@@ -1086,6 +1092,10 @@ private:
     // Row 312 round 5: our own Link's lift from its BSA action verbs (CoopLiftPlayer::LiftOfVerbs), read once a
     // frame; nothing when its BSA could not be read. Published for the lift glue (OurLinkLift).
     std::optional<CoopLiftPlayer::OurLift> OwnLift(Guest& guest);
+    // lift-hot-model: true when our Link's Lifter holds this copy and the lift does not keep it (`kept`): the game's
+    // own let-go is owed (LetGoCall) and the caller leaves the copy where the game has it this frame.
+    bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
+    std::optional<Call> LetGoCall(Slot& slot);
     void BodyProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
     static bool ClothProbeOn();  // LICHII_COOP_DEBUG_CLOTH=1, read once
     void ClothProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
@@ -1128,6 +1138,7 @@ private:
     std::optional<CoopLiftPlayer::OurLift> own_lift_;
     std::optional<CoopLiftPlayer::OurLift> own_lift_before_;  // round 6: the reading of the director frame before
     std::optional<CoopLiftPlayer::GameHeld> own_held_;  // round 7: what our Link's Lifter holds (nothing: not read)
+    std::uint64_t own_lifter_ = 0;  // lift-hot-model: our Link's Lifter as OwnLift read it on own_lift_frame_ (0 none)
     bool own_held_read_said_ = false;
     std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
     bool own_lift_read_said_ = false;                       // 'verbs not read' logged

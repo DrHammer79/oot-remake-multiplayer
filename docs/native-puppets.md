@@ -301,6 +301,20 @@ or for `kYieldMaxUs` at most; a refused or ended hold is not held on (spent unti
 `P<n> lift: the game raised it ... left to the game for our lift` / `... placed again`. Link's Ruto clips
 (Player_Child/Adult AS: `Lift_Ready_Ruto`, `Lift_Up_Ruto`, `Pose_Ruto`, `Lift_Throw_Ruto` ...) all match `OurLinkLifts`.
 
+**Row 312, lift-hot-model (Heroes of Time's carried-thing model, part A).** Two rules HoT keeps for a carried thing
+that our player lift lacked (reports/lift-hot-model.md, the point-by-point table):
+- **A held copy leaves our Link's hands only by the game's own drop.** Before, a refused or freed lift (the carried
+  player struggled free, died, went into an event, grew up), LiftYield's cap, a hide that parks the copy, or the copy
+  deleted (its player left, a re-make) moved the copy out of the hands while our Link's Lifter still held it.
+  Now `Director::LetGoFirst` sees our Link's Lifter hold THIS copy (`HeldOf`) while the lift no longer keeps it, and
+  first calls the game's `main+0x2e50d00 (Lifter, 1)`: in the pick-up (state 2) it finishes the lift to the carry,
+  otherwise it calls the game's drop `main+0x2e50db0 (Lifter, 1, 1.0f, 0.0f)` with the same arguments every game
+  caller gives (`coop_lift_player.h` namespace `release`, each address read in dump/main.plain). The copy stays where the
+  game has it until the Lifter lets go (at most `release::kTries` calls, then placed as before and logged). Log:
+  `P<n> lift: our Link's Lifter still holds this copy as it is <placed again|hidden|deleted>: the game lets go first`.
+- **Each lift has a number** (protocol.md, "The lift's number"): a late `freed` or `landed` of an older lift no longer
+  ends the next one between the same two players.
+
 **Row 312, round 8 (lift-child-312-7, rc17q: the standing lift went overhead ~0.4 s and dropped; no 'asking' line in
 any try).** The place record the Lifter reads (`CoopPuppet::GamePlaces`, one per player) was written by every
 `CoopPuppet::Director` for every slot it drew, keyed by `PlayerOf(number)`: the fairy's own Director (`coop_fairy.cpp`)

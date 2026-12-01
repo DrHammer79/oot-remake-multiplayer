@@ -2320,9 +2320,17 @@ struct BombAnswer {
 //
 // LIFT_ASK: our Link lifted `lifted`'s copy (the game's own lift). To the
 // lifted player only; it answers with LIFT_ANSWER.
+//
+// `lift` (lift-hot-model, all three messages): the lift's number, as Heroes of
+// Time numbers each claim on a carried thing. The lifter's game counts its asks
+// from 1 (0 is never sent); the lifted game echoes it in every LIFT_ANSWER and
+// takes only the LIFT_PLACEs of the lift it took; the lifter takes only the
+// answers of its last ask. A late `freed` or `landed` of an older lift (they go
+// on two channels) never ends the next one. 0: not numbered (matches any).
 struct LiftAsk {
   std::uint8_t player_number = kPlayerSelf;  // the lifter
   std::uint8_t lifted = 0;                   // 1 to 4, not the lifter
+  std::uint16_t lift = 0;                    // the lift's number (above)
   bool operator==(const LiftAsk&) const = default;
 };
 
@@ -2349,6 +2357,7 @@ struct LiftAnswer {
   std::uint8_t player_number = kPlayerSelf;  // the lifted
   std::uint8_t lifter = 0;                   // 1 to 4, not the lifted
   LiftRefusal refusal = LiftRefusal::none;
+  std::uint16_t lift = 0;                    // the asked lift's number (LiftAsk::lift)
   bool operator==(const LiftAnswer&) const = default;
 };
 
@@ -2367,6 +2376,7 @@ struct LiftPlace {
   std::uint8_t lifted = 0;                   // 1 to 4, not the lifter
   LiftPhase phase = LiftPhase::held;
   Vec3 position{};
+  std::uint16_t lift = 0;                    // the taken lift's number (LiftAsk::lift)
   bool operator==(const LiftPlace&) const = default;
 };
 
