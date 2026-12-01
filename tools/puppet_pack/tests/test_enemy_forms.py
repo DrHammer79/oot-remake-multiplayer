@@ -118,16 +118,19 @@ def fake_ainb(commands=(), nodes=(), verbs=()):
     return bytes(head + body + strings)
 
 
-def fake_brain_root(selectors=((12, 44, 62),), other=True):
+def fake_brain_root(selectors=((12, 44, 62),), other=True, extra=()):
     """A minimal brain root as ainb.brain_verb_cases reads one (the game's layout, Enemy_Wolfos.brain.root of the dump):
     one SelectorBSABrainVerbUpdater per entry of `selectors` with a standard link `__CHILD_ENUM[k]` per brain verb
     (the game's BrainVerb enum number as the link's value) to one dummy child each, and its __CHILD_ENUM_OTHER link to
-    an Alert node (type 10) when `other`. Bodies after the nodes, the string pool last."""
+    an Alert node (type 10) when `other`, then one plain node per type name in `extra` (a node the brain root also
+    runs, e.g. a `<X>.module`). Bodies after the nodes, the string pool last."""
     import struct
     names = ["Root", "SelectorBSABrainVerbUpdater", "ExecuteGenericDummyAction", "", "__CHILD_ENUM[0]",
-             "__CHILD_ENUM_OTHER"]
+             "__CHILD_ENUM_OTHER"] + list(extra)
     offsets, strings = {}, b""
     for n in names:
+        if n in offsets:
+            continue
         offsets[n] = len(strings)
         strings += n.encode() + b"\0"
     nodes = []  # (type, name, cases or None)
@@ -137,6 +140,7 @@ def fake_brain_root(selectors=((12, 44, 62),), other=True):
     nodes += [(0, "ExecuteGenericDummyAction", None) for c in selectors for _ in c]
     alert = len(nodes)
     nodes.append((10, "", None))
+    nodes += [(0, n, None) for n in extra]
     base = 0x74 + 0x18
     out = bytearray(base + 0x3C * len(nodes))
     out[0:4] = b"AIB "
@@ -252,7 +256,7 @@ class CheckFormTest(unittest.TestCase):
         for node in ("BossCommon.StartEvent.module", "OneShotSetNonStructGameDataBool"):
             with self.subTest(node=node):
                 m, gai = checked_members()
-                m["AI/Enemy_Stalchild.brain.root.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction", node))
+                m[BRAIN] = fake_brain_root(extra=(node,))
                 with self.assertRaisesRegex(enemy_forms.FormError, "starts an event or writes GameData"):
                     check(m, gai)
                 # ... also in a file only AI.Global holds (a container's fight AI)
@@ -279,7 +283,7 @@ class CheckFormTest(unittest.TestCase):
                     check(m, gai)
         # A module in AI.Global, run from the pack's brain root, which runs another module that writes GameData.
         m, gai = checked_members()
-        m["AI/Enemy_Stalchild.brain.root.ainb"] = fake_ainb(nodes=("EnemyCommon.Die.module",))
+        m[BRAIN] = fake_brain_root(extra=("EnemyCommon.Die.module",))
         gai["AI/EnemyCommon.Die.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction", "Inner.Record.module"))
         gai["AI/Inner.Record.module.ainb"] = fake_ainb(nodes=(bad,))
         with self.assertRaisesRegex(enemy_forms.FormError, "Inner.Record.module.ainb " + bad):
@@ -291,11 +295,11 @@ class CheckFormTest(unittest.TestCase):
         m["AI/Inner.Record.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction",))
         self.assertEqual(check(m, gai), 1)
         m, gai = checked_members()
-        m["AI/Enemy_Stalchild.brain.root.ainb"] = fake_ainb(nodes=("Missing.Thing.module",))
+        m[BRAIN] = fake_brain_root(extra=("Missing.Thing.module",))
         self.assertEqual(check(m, gai), 1)
         # Only P2-P6's files count for asked moves: a verb a shared module asks is not the enemy's own ask.
         m, gai = checked_members(asks=(40, 96, 112))
-        m["AI/Enemy_Stalchild.brain.root.ainb"] = fake_ainb(nodes=("Shared.Walk.module",))
+        m[BRAIN] = fake_brain_root(extra=("Shared.Walk.module",))
         gai["AI/Shared.Walk.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction",), verbs=(1,))
         with self.assertRaisesRegex(enemy_forms.FormError, "asks Walk"):
             check(m, gai)
@@ -552,7 +556,8 @@ class FormSizeTableTest(unittest.TestCase):
         # later change adds), with the game's files given game-like entries; one shrunk to its bytes and 4 KB fails.
         from puppet_pack import sarc
         from test_size_guard import assert_guarded, game_like
-        m, _ = checked_members()
+        m, gai = checked_members()
+        m.update(gai)  # (no AI.Global pack here: its brain root in the enemy's own)
         pm, _ = player()
         pm = dict(pm)
         pm["Actor/Player_Child.engine__actor__ActorParam.bgyml"] = byml.dumps(
