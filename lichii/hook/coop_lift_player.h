@@ -1062,33 +1062,31 @@ inline constexpr std::uint64_t kMainEnd = 0x4ea0000;
 
 class CarriedGravity {
 public:
-    // One frame of the caller: `lifted`: a lift places our Link now (OurInputOff); `link`: our Link's actor (0 none).
-    // The scale to give this frame, or nothing. A new Link actor (a load, a scene) starts at the game's own 1.
+    // One frame of the caller: `lifted`: a lift places our Link now (OurInputOff); `link`: our Link's actor (0: not
+    // read this frame). The scale to give this frame, or nothing. The caller reports a call it made with Given();
+    // a call it could not make changes nothing, so the same scale is asked again next frame (review-b213-2).
+    // - Only a DIFFERENT non-zero actor (a load, a scene) starts again at the game's own 1. Our Link not read for a
+    //   while (the walk's 1500 ms stale gap, link 0) keeps what was given to the actor we know, so a lift that ends
+    //   in that gap still puts 1 back once the same actor is read again.
+    // - The scale the game holds is the one last GIVEN (applied_): 0 given then a failed renewal is still 0, and a
+    //   failed restore of 1 is asked again every frame until it is made.
     std::optional<float> Frame(bool lifted, std::uint64_t link) {
+        if (link == 0) return std::nullopt;
         if (link != link_) {
             link_ = link;
-            given_ = 1.0f;
+            applied_ = 1.0f;
         }
-        if (link == 0) return std::nullopt;
-        if (lifted) {
-            given_ = 0.0f;
-            return 0.0f;  // renewed every lifted frame
-        }
-        if (given_ != 1.0f) {
-            given_ = 1.0f;
-            return 1.0f;  // the lift is over: our Link falls by its own controller again
-        }
+        if (lifted) return 0.0f;                    // renewed every lifted frame
+        if (applied_ != 1.0f) return 1.0f;          // the lift is over: our Link falls by its own controller again
         return std::nullopt;
     }
-    // The call could not be made (no controller, or a pointer outside main): the scale stays as the game has it.
-    void NotGiven(float scale) {
-        if (scale == 0.0f) given_ = 1.0f;
-    }
-    float Given() const { return given_; }
+    // The call for `scale` on the current actor was made.
+    void Given(float scale) { applied_ = scale; }
+    float Applied() const { return applied_; }
 
 private:
     std::uint64_t link_ = 0;
-    float given_ = 1.0f;
+    float applied_ = 1.0f;
 };
 
 // The call's checks: a vtable in main's data and a function in main's text, 4-byte aligned (as NativeGravity).
