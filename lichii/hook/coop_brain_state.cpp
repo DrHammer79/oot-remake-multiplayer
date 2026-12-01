@@ -106,6 +106,35 @@ std::vector<BrainValue> Plan(std::span<const Key> keys, const BrainState& theirs
     return out;
 }
 
+std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
+                                 std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame) {
+    std::vector<BrainValue> out;
+    std::map<std::uint32_t, std::uint64_t> still;
+    for (const Key& k : keys) {
+        if (k.kind != Kind::s32 && k.kind != Kind::boolean) {
+            continue;  // (the CCT move state and the target place follow the owner's motion, not put back here)
+        }
+        const BrainValue* want = ValueOf(theirs, k.id);
+        const BrainValue* have = ValueOf(ours, k.id);
+        if (want == nullptr || have == nullptr) {
+            continue;
+        }
+        const std::int32_t value = k.kind == Kind::boolean ? (want->value != 0 ? 1 : 0) : want->value;
+        const std::int32_t now = k.kind == Kind::boolean ? (have->value != 0 ? 1 : 0) : have->value;
+        if (value == now) {
+            continue;
+        }
+        const auto seen = differ.find(k.id);
+        const std::uint64_t since = seen != differ.end() ? seen->second : frame;
+        still.emplace(k.id, since);
+        if (frame - since >= kCopyBackFrames) {
+            out.push_back({k.id, value});
+        }
+    }
+    differ = std::move(still);
+    return out;
+}
+
 void Table::Note(std::string text) {
     if (notes_.size() < 64) {
         notes_.push_back(std::move(text));
@@ -131,6 +160,9 @@ void Table::Publish(std::span<const Member> members) {
             e.back.reset();
             e.put_back = false;
             e.back_asked = false;
+            e.copy_todo = false;  // (boss-copy-hot: a copy's put-back is not the new role's)
+            e.differ.clear();
+            e.left.clear();
             // Made ours: the old owner's last values go in before our brain decides (Step). Made a copy: the new
             // owner's come.
             e.due = m.role == Role::owner && !e.in.values.empty();
@@ -154,6 +186,7 @@ void Table::Receive(std::uint64_t actor, const BrainState& board) {
     }
     Entry& e = it->second;
     e.in = board;
+    e.left.clear();  // (boss-copy-hot: a value the game refused is asked again for the owner's new values)
     if (e.member.role == Role::owner && !board.values.empty()) {
         // The hand-over state came after the news: put in as well.
         Note(e.member.name + ": blackboard: its old owner's move state came after it was ours: put in now");
@@ -373,6 +406,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         after_call = false;
     }
     if (!after_call) {
+        ++frame_;
         malloc_failed_ = false;
         if (pending_ == Pending::malloc) {
             allocating_ = false;  // last frame's call was not made: asked again
@@ -396,7 +430,20 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 e.todo.erase(e.todo.begin());
                 const std::optional<BrainState> now = ReadValues(guest, e);
                 const BrainValue* have = now ? ValueOf(*now, asked.key) : nullptr;
-                if (asked.key == kCctMoveKey.id) {
+                if (e.copy_todo) {
+                    // boss-copy-hot: a copy's own write put back to its owner's value.
+                    if (have != nullptr && have->value == asked.value) {
+                        ++counts_.copy_back;
+                        if (!std::exchange(e.copy_said, true)) {
+                            Note(e.member.name + ": blackboard: a copy: its own AI's write of key " + Hex(asked.key) +
+                                 " put back to its owner's value (a copy runs on its owner's move state)");
+                        }
+                    } else {
+                        ++counts_.copy_refused;
+                        e.left.push_back(asked);  // (a locked key: the game's own rule; not asked again for it)
+                    }
+                    e.differ.erase(asked.key);
+                } else if (asked.key == kCctMoveKey.id) {
                     // Row 287: the game's own result word, and the state its body is in now.
                     std::uint32_t word = 0;
                     const bool read = block_ != 0 && guest.Read(block_ + addr::kNodeAt + CoopMoveState::block::kResult,
@@ -444,6 +491,39 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     }
     for (auto& [actor, e] : entries_) {
         if (e.member.role != Role::owner) {
+            // boss-copy-hot (rows 222, 286, 287): a copy runs on its owner's move state. Its own AI's writes are put
+            // back to the owner's newest values (CopyPlan), except while it runs its own changes (runs_own) or
+            // before any value of the owner's came.
+            if (e.in.values.empty() || e.member.runs_own) {
+                e.todo.clear();
+                e.copy_todo = false;
+                e.differ.clear();
+                continue;
+            }
+            if (!Find(guest, e)) {
+                continue;
+            }
+            if (e.todo.empty()) {
+                const std::optional<BrainState> ours = ReadValues(guest, e);
+                if (!ours) {
+                    continue;
+                }
+                std::vector<Key> keys;
+                for (const Slot& s : e.slots) {
+                    keys.push_back(s.key);
+                }
+                e.todo = CopyPlan(keys, e.in, *ours, e.differ, frame_);
+                std::erase_if(e.todo, [&e](const BrainValue& v) {
+                    return std::find(e.left.begin(), e.left.end(), v) != e.left.end();
+                });
+                e.copy_todo = !e.todo.empty();
+            }
+            if (e.todo.empty() || block_ == 0) {
+                continue;  // (no block yet: asked again next frame)
+            }
+            if (auto call = SetCall(guest, actor, e, main_base)) {
+                return call;
+            }
             continue;
         }
         if (!Find(guest, e)) {
@@ -567,6 +647,32 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
         e.mine = ReadValues(guest, e);
     }
     return std::nullopt;
+}
+
+std::optional<CoopPuppet::Call> Table::SetCall(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e,
+                                               std::uint64_t main_base) {
+    const BrainValue v = e.todo.front();
+    const auto slot = std::find_if(e.slots.begin(), e.slots.end(), [&v](const Slot& s) {
+        return s.key.id == v.key && s.name_at != 0 && (s.key.kind == Kind::s32 || s.key.kind == Kind::boolean);
+    });
+    if (slot == e.slots.end()) {
+        e.todo.erase(e.todo.begin());  // (its key is gone with a new blackboard)
+        return std::nullopt;
+    }
+    // The value: an s32, or a bool in its first byte (as a hand-over's).
+    std::array<std::uint8_t, addr::kValueBytes> block{};
+    std::memcpy(block.data(), &v.value, sizeof v.value);
+    if (!guest.Write(block_, block.data(), block.size())) {
+        return std::nullopt;
+    }
+    CoopPuppet::Call c;
+    c.function = main_base + (slot->key.kind == Kind::s32 ? addr::kSetS32 : addr::kSetBool);
+    c.x[0] = e.blackboard;
+    c.x[1] = slot->name_at;
+    c.x[2] = block_;
+    pending_ = Pending::set;
+    pending_actor_ = actor;
+    return c;
 }
 
 void Table::DropGame() {

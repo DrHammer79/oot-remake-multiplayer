@@ -2801,11 +2801,13 @@ public:
                 CoopBrainState::Table& board = CoopBrainState::TheTable();
                 std::vector<CoopBrainState::Member> members;
                 members.reserve(list.size());
+                // boss-copy-hot: a copy running its own changes keeps its own blackboard writes meanwhile.
+                const std::vector<std::uint64_t> own = bosses.CopiesRunningOwn();
                 for (const CoopBossNative::Boss& b : list) {
                     members.push_back({b.actor,
                                        b.role == CoopBossNative::Role::owner ? CoopBrainState::Role::owner
                                                                              : CoopBrainState::Role::copy,
-                                       b.owner, b.name});
+                                       b.owner, b.name, std::find(own.begin(), own.end(), b.actor) != own.end()});
                 }
                 board.Publish(members);
                 for (const auto& [address, state] : sync_.BrainStateIn()) {

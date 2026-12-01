@@ -1117,7 +1117,8 @@ game made his owner rolls to its own stale corner from wherever he stands. Acros
 - the owner's game reads the carried keys of its boss each frame and sends them in the boss's samples (object
   component 25 `brain`, [protocol.md](protocol.md)); the server keeps them with the boss's last state and gives
   them to a new owner in `HANDOVER_STATE`;
-- a copy keeps the owner's last values and changes nothing in its own game;
+- a copy keeps the owner's last values, and its own AI's writes of them are put back to the owner's (below, "A copy
+  never runs ahead of its owner");
 - a game made the owner puts them into its own blackboard through the game's own setters (main+0x264f170 for an
   s32, main+0xd6cb40 for a bool: found by name, a locked key left alone, the change counted), called on the game's
   calc thread by a caller that runs before the boss table's (`kBrainState` 43 before `kBossTable` 45), so they are in
@@ -1173,6 +1174,49 @@ hand-over. Log: `<boss>: its old owner's move state differed from ours: the move
 from our stale state, its AI chooses again (row 149)`. Every boss with carried keys, every resume; a start-over
 (attack) and a re-choice already decide after the values. Tests: `boss_native_test` (row 149 resumed then
 differed), `brain_state_test` (a hand-over that changed a value names its boss once).
+
+## A copy never runs ahead of its owner (rows 222, 286 Twinrova, 287 Phantom Ganon, 0.12.1)
+
+**Seen.** "The sisters stay in an attack animation, the fight never ends" (222), "the others do not see the witches'
+attacks" (286), "Phantom Ganon unplayable" (287): a boss copy that runs part of the fight by itself. Four rules keep a
+copy behind its owner: (1) a copy starts no fight event of its own before the owner's, (2) its life is held at 1 until
+the owner's death, (3) it does not delete itself while the owner still runs it, (4) its blackboard is the owner's.
+
+**Checked, rule by rule (code read, base integrate-0121 7fb0ee35c).**
+1. Events: held. A copy's brain verb changes are skipped and the owner's put in, and its own changes run only in its
+   own time (our event, our own hit, a new mid-boss's start, its death: `OwnTime`). Twinrova's merge
+   (`SageOfSpirit_BossChange`, in Koume's and Kotake's packs) is asked by a dying sister's own death flow; a copy sister
+   dies only after the owner's sister did (rule 2), and the merge is then shared as a mid-fight scene (the table in
+   `coop_boss_scenes.cpp`). The boss deaths are shared the same way, with one death cutscene per game.
+2. Life: held (`HeldLifeStep`, "One boss death for everyone"): released only by the owner's life 0 or its dead remove.
+3. Self-delete: not changed. Patch 0007 sees a delete only after the game took it and cannot refuse one, so a guard
+   would need a new game patch. The deletes known for these bosses follow a death (the merge removes the dead
+   sisters), which rule 2 keeps behind the owner's. A body deleted with life left reads as removed alive, never as a
+   death (`BossAliveKept`). Not proven: that no boss AI deletes a live copy by itself.
+4. Blackboard: **missing until now.** A copy kept the owner's values only to put them in at a hand-over. Meanwhile its
+   own AI read and wrote its own blackboard inside the owner's moves: Phantom Ganon's light ball count and forced
+   special attack, his hits taken on the ground, King Dodongo's corner, Volvagia's hole and battle state, and so on
+   (the carried keys above). So a copy chose other sub-moves than its owner within the same move.
+
+**Now** (`CoopBrainState::CopyPlan`, `Table::Step`, module only, no patch, no protocol change). A copy puts its own
+writes back: every carried s32 or bool key whose value differs from the owner's newest for `kCopyBackFrames` (6)
+frames is set back to the owner's value through the same game setters a hand-over uses. The frames let the owner's
+next samples (50 ms apart) bring the same change first, so there is no tug of war. Not put back: the CCT move state
+and the roll target place (the copy's body follows the owner's motion), a key either side did not read, a key the
+game refuses (locked: asked again only when the owner's values change), and anything while the copy runs its own
+changes (`Member::runs_own`, from `CoopBossNative::Table::CopiesRunningOwn`). A copy still sends nothing; made ours,
+the hand-over's plan goes on as before. Log, once per boss: `<boss>: blackboard: a copy: its own AI's write of key
+0x... put back to its owner's value`; counts `copy_back`, `copy_refused`.
+
+**Every case with the same cause.** Every boss with carried keys (the table above: King Dodongo, Volvagia, Gohma,
+Phantom Ganon, Ganondorf, Morpha, Bongo Bongo, Ganon, Barinade), 2 to 4 players (each copy follows its own owner),
+late join and reconnect (no put-back until the owner's values came), every hand-over (the role change drops a copy's
+put-back). Twinrova's sisters carry no blackboard keys: their battle state is the manager's orders (row 222).
+Solo or co-op idle: no boss is listed, nothing is read or written.
+
+**Tests.** `brain_state_test` (boss-copy-hot cases: the plan's kinds and frames; the copy's writes go back through the
+setters, again after its own AI moves them, not when the owner's own change comes; nothing before the owner's values,
+while it runs its own, or for a locked key; nothing once made ours). **Not proven in game.**
 
 ## King Dodongo handed over mid-roll rolls on to his old owner's target (tracker row 361, 0.12.1)
 
