@@ -12,6 +12,7 @@
 #include "coop_look_share.h"
 #include "coop_pose.h"
 #include "coop_lift_player.h"
+#include "coop_carried_pose.h"
 #include "coop_boss_native.h"  // row 312 r5: the BSA action verbs (our Link's lift)
 #include "coop_pvp_native.h"
 #include "coop_puppet_own.h"
@@ -56,6 +57,7 @@ std::atomic<std::uint8_t> g_game_holds{0};
 std::atomic<std::uint32_t> g_third_lifters{0};  // lift-hot-model-b: SetThirdCarries
 std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-hot-model-b step 2: SetThirdHolders
 std::atomic<std::uint32_t> g_third_lifted{0};
+std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
@@ -981,7 +983,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         (!donor || t->show != Show::hide ? pvp_actors : pvp_parked)[owner] = slot.actor;
                         // Row 382: a target only while drawn at its place; parked under the floor for a hide (a
                         // donor standing by, or the plain puppet of a player in their cutscene) it is none.
-                        if (t->show != Show::hide) pvp_aim[owner] = slot.actor;
+                        // Row 312 (CoopPvpNative::AimBody): nor while a Lifter holds it (ours or a carrier's).
+                        if (CoopPvpNative::AimBody(t->show != Show::hide, LifterHolds(slot))) {
+                            pvp_aim[owner] = slot.actor;
+                        }
                     }
                 }
                 // Issue 194 (coop_snap.h): a held puppet (their cutscene) follows their
@@ -1313,6 +1318,7 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
     }
     case Pending::move:
     case Pending::gravity:
+    case Pending::carrier_pose:  // (lift-anim-0131: read back next frame by CarrierPoseCall)
         break;
     case Pending::sound:
         CoopPuppetSound::Finish(slot.sound, result, who, [this](const std::string& line) { Say(line); });
@@ -1505,6 +1511,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // the same rules as its donor, so the two wear the same pieces and CoopNativeLook::Copy matches them
             // piece for piece. A local co-op player's real Player is the game's own: never equipped by us.
             if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-hot-model-b step 2
+            if (auto c = CarrierPoseCall(slot, t, guest)) return c;     // lift-anim-0131 order 2
             if (auto c = NativeGravity(slot, guest)) return c;
             if (slot.body_move) return Move(slot, guest);
             return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
@@ -3130,6 +3137,74 @@ std::optional<Call> Director::LetGoCall(Slot& slot) {
     return c;
 }
 
+// lift-anim-0131 order 2 (CoopCarriedPose::Carriers has the rules): on a third game the carrier is its real Player,
+// whose Lifter holds the carried player's donor (ThirdHoldCall), but whose own action AI was never asked the game's
+// Lift, so it walked arms down. While its Lifter holds the donor and its player's sample names a Lift* command (the
+// carry on that player's own screen), the command is played on its slot 0 through the game's play call, as a puppet's
+// (Animate), and its AI's own slot-0 plays are skipped (hookshot's 0049/0059 wraps). Every other real Player: one bit
+// read. Released the frame its Lifter lets go or the sample leaves the carry.
+std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, Guest& guest) {
+    if (slot.number >= CoopCarriedPose::Carriers::kNumbers) return std::nullopt;
+    auto& carriers = CoopCarriedPose::TheCarriers();
+    const std::uint8_t number = static_cast<std::uint8_t>(slot.number);
+    const std::string command = target != nullptr && target->anim ? target->anim->name : std::string();
+    const bool carrying = slot.third_carried != 0 && slot.third_last_held && slot.actor != 0 && slot.block != 0 &&
+                          CoopCarriedPose::CarrierCommand(command) && command.size() < block::kAnimCapacity;
+    const bool was = carriers.Held(number);
+    if (!carrying && !was) return std::nullopt;
+    if (carriers.SteppedIn(number, frames_)) return std::nullopt;  // once a frame (Carriers::Frame), before any read
+    const std::uint64_t controller = carrying ? Controller(guest, slot.actor) : 0;
+    const std::optional<std::string> playing = controller != 0 ? Playing(guest, controller) : std::nullopt;
+    const auto d = carriers.Frame(number, frames_, carrying, slot.actor, controller, playing, command,
+                                  CoopCarriedPose::SteadyMs());
+    const std::string who = "P" + std::to_string(PlayerOf(slot.number));
+    using Do = CoopCarriedPose::Rule::Do;
+    if (!was && carriers.Held(number)) {
+        Say(who + " carries on this game: its real Player held in its carry '" + command + "' (was '" +
+            playing.value_or("?") + "')");
+    }
+    switch (d) {
+    case Do::nothing:
+        return std::nullopt;
+    case Do::release:
+        Say(who + "'s carry pose released: its own animation again");
+        return std::nullopt;
+    case Do::refused:
+        Say(who + "'s real Player never showed '" + command + "': its own animation this carry");
+        return std::nullopt;
+    case Do::flicker:
+        Say(who + "'s real Player: its own AI put '" + playing.value_or("?") + "' past the skips " +
+            std::to_string(CoopCarriedPose::kMaxReplays) + " times: its own animation this carry (no flashing)");
+        return std::nullopt;
+    case Do::play:
+        break;
+    }
+    const std::uint64_t text = slot.block + block::kAnimText + block::kAnimCapacity * slot.anim_buffer;
+    std::array<char, block::kAnimCapacity> name{};
+    std::memcpy(name.data(), command.data(), command.size());
+    if (!guest.Write(text, name.data(), name.size())) return std::nullopt;
+    slot.anim_buffer ^= 1;
+    std::array<std::uint8_t, 0x30> request{};
+    const float rate = 1.0f;
+    const float unset = -1.0f;
+    const float fade_in = addr::FadeInFrames(rate);
+    const std::int32_t index = 0;
+    std::memcpy(request.data() + 0x00, &slot.actor, 8);
+    std::memcpy(request.data() + 0x08, &text, 8);
+    std::memcpy(request.data() + 0x10, &index, 4);
+    std::memcpy(request.data() + addr::kPlayRate, &rate, 4);
+    std::memcpy(request.data() + addr::kPlayDefaultMorph, &unset, 4);
+    std::memcpy(request.data() + addr::kPlayFadeIn, &fade_in, 4);
+    const std::uint64_t at = slot.block + block::kPlayRequest;
+    if (!guest.Write(at, request.data(), request.size())) return std::nullopt;
+    slot.anim_name.clear();  // a puppet again later plays its own command anew (Animate)
+    Call c;
+    c.function = input_.main_base + addr::kPlayAs;
+    c.x[0] = at;
+    pending_ = Pending::carrier_pose;
+    return c;
+}
+
 // lift-hot-model-b step 2 (CoopLiftPlayer::ThirdHold, namespace third_hold for each address): on a third game, the
 // carrier's real Player (this slot) holds the carried player's liftable donor with its own Lifter for as long as the
 // carry is held (SetThirdHolders), by the game's own way into a carry; every end (set down, thrown, freed, a refusal,
@@ -3266,6 +3341,16 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
 static_assert(block::kNativeLook + 0x10 <= block::kThirdLink);  // CoopNativeLook::kCellBytes (0x10)
 static_assert(block::kThirdLink + CoopLiftPlayer::third_hold::kLinkBytes <= block::kThirdName);
 static_assert(block::kThirdName + 8 <= block::kSize);
+
+// Row 312: our Link's Lifter holds this copy (the hold and the game's own lift start, as the place and setter skips
+// read it) or another player's Lifter does (ThirdHeld).
+bool Director::LifterHolds(const Slot& slot) const {
+    return (g_watch_places.load(std::memory_order_relaxed) &&
+            ((g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) &&
+              CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) ||
+             slot.lift_yield.Yielding())) ||
+           ThirdHeld(slot);
+}
 
 bool Director::ThirdHeld(const Slot& slot) const {
     if (slot.native || !CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) return false;
@@ -4252,6 +4337,10 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             h.lift_near = LiftNear(h.lift_near, g_watch_places.load(std::memory_order_relaxed) &&
                                                     !settings_.no_lift_actors.empty(), r, position);
             if (h.lift_near) native = false;
+            // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
+            // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
+            // arms down. Back to the real Player after the carry as after any hold (kNativeBackMs, below).
+            if (g_our_carrier.load(std::memory_order_relaxed) == r.number) native = false;
             // lift-hot-model-b: a player carrying another in our scene stays their real Player for the whole carry
             // (its Lifter is the one that can hold the carried player's liftable donor), whatever their animation.
             const bool third_lifter = (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
@@ -5274,6 +5363,7 @@ void WatchGamePlaces(bool on) {
         g_game_holds.store(0);
         g_third_lifters.store(0);
         g_third_lifted.store(0);
+        g_our_carrier.store(0);
         for (auto& h : g_third_held_by) h.store(0);
         std::lock_guard lock(g_places_mutex);
         g_places.clear();
@@ -5312,6 +5402,10 @@ void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {
     const bool on = g_watch_places.load();
     g_third_lifters.store(on ? lifters : 0, std::memory_order_relaxed);
     g_third_lifted.store(on ? lifted : 0, std::memory_order_relaxed);
+}
+
+void SetOurCarrier(std::uint8_t number) {
+    g_our_carrier.store(g_watch_places.load() ? number : 0, std::memory_order_relaxed);
 }
 
 std::uint32_t ThirdLifters() {

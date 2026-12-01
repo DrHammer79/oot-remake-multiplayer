@@ -6,6 +6,7 @@
 
 #include <string>
 
+#include "coop_carried_pose.h"
 #include "coop_lift_player.h"
 
 namespace proto = coop::protocol;
@@ -1330,6 +1331,39 @@ TEST_CASE("lift player: row 378, the Lifter takes the copy before it moves: kept
     }
 }
 
+TEST_CASE("lift-anim-0131: every carried player is shown by its carried pose, and our carrier by its own carry") {
+    SUBCASE("nothing lifted: nobody") {
+        CHECK(ShownOfLifts(0, 0, {}) == LiftShown{});
+    }
+    SUBCASE("lifter game: the copy our Lifter holds or threw (2 players, host or client)") {
+        const LiftShown s = ShownOfLifts(2, 0, {});
+        CHECK(s.carried == (1u << 2));
+        CHECK(s.our_carrier == 0);
+    }
+    SUBCASE("lifted game: our carrier is shown by its donor, our own Link is no copy here") {
+        const LiftShown s = ShownOfLifts(0, 3, {});
+        CHECK(s.carried == 0);
+        CHECK(s.our_carrier == 3);
+    }
+    SUBCASE("third game (3 players): every watched lift, held or thrown") {
+        Watcher::Carry held, thrown;
+        held.lifter = 1;
+        held.lifted = 2;
+        thrown.lifter = 4;
+        thrown.lifted = 5;
+        thrown.phase = proto::LiftPhase::flying;
+        const LiftShown s = ShownOfLifts(0, 0, {held, thrown});
+        CHECK(s.carried == ((1u << 2) | (1u << 5)));
+        CHECK(s.our_carrier == 0);
+    }
+    SUBCASE("a number out of the mask's range is left out (never a shift past 31)") {
+        Watcher::Carry far;
+        far.lifter = 1;
+        far.lifted = 40;
+        CHECK(ShownOfLifts(32, 0, {far}).carried == 0);
+    }
+}
+
 // lift-hold-0131 (owner 12-01, rc 6ed24e5e6: "they don't stay in hand they fall through you and teleport back"): the
 // carried game's own Link fell by its controller between two LIFT_PLACEs (Fall / Slide / Land in its log). While a
 // lift places it, its gravity scale is 0, renewed every frame; 1 once, at any end; a new Link actor starts at 1.
@@ -1729,4 +1763,184 @@ TEST_CASE("lift-throw-0131-2: only the proven SetLinearVelocity of the Player co
     CHECK_FALSE(VelocityCallOk(main, vtable, main + 0x539df0));  // slot 0x70's SetForwardSpeed: not this call
     CHECK_FALSE(VelocityCallOk(0, vtable, main + tv::kSetLinearVelocity));
     CHECK_FALSE(VelocityCallOk(main, main + 0x1000, main + tv::kSetLinearVelocity));  // a vtable outside main's data
+}
+
+// lift-anim-0131 (B #216 order 1): our own carried Link on our own screen played Fall / Slide (owner-final2 A); while
+// carried it is held in the carried pose on slot 0 and the game's own slot-0 plays are skipped (no flashing).
+TEST_CASE("lift-anim-0131, our carried Link is held in the carried pose on our own screen") {
+    using CoopCarriedPose::Rule;
+    using Do = Rule::Do;
+    constexpr std::uint64_t link = 0x1000;
+    const std::optional<std::string> fall = std::string("Fall");
+    const std::optional<std::string> pose = std::string(CoopCarriedPose::kPose);
+    CHECK(CoopCarriedPose::kPose == kCarriedPose);  // our screen plays what the copies play
+    SUBCASE("not carried, solo: nothing held, nothing played") {
+        Rule r;
+        CHECK(r.Frame(false, link, false, fall) == Do::nothing);
+        CHECK(r.Held() == 0);
+        CHECK_FALSE(r.Skips(0, "Fall"));
+    }
+    SUBCASE("carried: the pose is played once, then held, the game's plays on slot 0 are skipped, never the pose") {
+        Rule r;
+        CHECK(r.Frame(true, link, false, fall) == Do::play);
+        CHECK(r.Held() == link);
+        CHECK(r.Skips(0, "Fall"));
+        CHECK(r.Skips(0, "Slide"));
+        CHECK_FALSE(r.Skips(0, CoopCarriedPose::kPose));  // our own play goes through
+        CHECK_FALSE(r.Skips(1, "Fall"));                  // other slots are the game's
+        for (int i = 0; i < 100; ++i) CHECK(r.Frame(true, link, false, pose) == Do::nothing);  // no replay: steady
+        CHECK(r.Replays() == 0);
+    }
+    SUBCASE("the lift ends: released at once, the game's own plays go through") {
+        Rule r;
+        REQUIRE(r.Frame(true, link, false, fall) == Do::play);
+        REQUIRE(r.Frame(true, link, false, pose) == Do::nothing);
+        CHECK(r.Frame(false, link, false, pose) == Do::release);
+        CHECK(r.Held() == 0);
+        CHECK_FALSE(r.Skips(0, "Land"));
+        CHECK(r.Frame(false, link, false, std::string("Land")) == Do::nothing);
+    }
+    SUBCASE("our downed Link's lying pose wins: no hold while it is held") {
+        Rule r;
+        CHECK(r.Frame(true, link, true, fall) == Do::nothing);
+        CHECK(r.Held() == 0);
+        REQUIRE(r.Frame(true, link, false, fall) == Do::play);
+        CHECK(r.Frame(true, link, true, pose) == Do::release);
+        CHECK(r.Held() == 0);
+    }
+    SUBCASE("slot 0 not read, or no Link: nothing played blind") {
+        Rule r;
+        CHECK(r.Frame(true, link, false, std::nullopt) == Do::nothing);
+        CHECK(r.Frame(true, 0, false, fall) == Do::release);  // (held from the frame before)
+        CHECK(r.Frame(true, 0, false, fall) == Do::nothing);
+    }
+    SUBCASE("a new Link actor mid-carry (a load): the old hold is let go, the new one held from the next frame") {
+        Rule r;
+        REQUIRE(r.Frame(true, link, false, fall) == Do::play);
+        CHECK(r.Frame(true, link + 0x10, false, fall) == Do::release);
+        CHECK(r.Held() == 0);
+        CHECK(r.Frame(true, link + 0x10, false, fall) == Do::play);
+        CHECK(r.Held() == link + 0x10);
+    }
+    SUBCASE("a pose the AS does not take: kMaxFirstTries plays, then left to the game this carry") {
+        Rule r;
+        for (int i = 0; i < CoopCarriedPose::kMaxFirstTries; ++i) CHECK(r.Frame(true, link, false, fall) == Do::play);
+        CHECK(r.Frame(true, link, false, fall) == Do::refused);
+        CHECK(r.Held() == 0);
+        CHECK_FALSE(r.Skips(0, "Fall"));
+        CHECK(r.Frame(true, link, false, fall) == Do::nothing);  // not again this carry
+        CHECK(r.Frame(false, link, false, fall) == Do::nothing);
+        CHECK(r.Frame(true, link, false, fall) == Do::play);     // the next carry tries again
+    }
+    SUBCASE("flicker guard: a game play past the skips is answered at most kMaxReplays times a carry") {
+        Rule r;
+        REQUIRE(r.Frame(true, link, false, fall) == Do::play);
+        REQUIRE(r.Frame(true, link, false, pose) == Do::nothing);
+        for (int i = 0; i < CoopCarriedPose::kMaxReplays; ++i) {
+            CHECK(r.Frame(true, link, false, fall) == Do::play);
+            CHECK(r.Frame(true, link, false, pose) == Do::nothing);
+        }
+        CHECK(r.Frame(true, link, false, fall) == Do::flicker);
+        CHECK(r.Held() == 0);
+        CHECK(r.Frame(true, link, false, fall) == Do::nothing);
+    }
+}
+
+// lift-anim-0131 order 2 (B #216): a third game's carrier (its real Player, whose Lifter holds the donor) plays its
+// player's sampled Lift* carry on slot 0, and its own AI's slot-0 plays are skipped while it holds.
+TEST_CASE("lift-anim-0131, a third game's carrier plays its carry, its own AI's plays skipped meanwhile") {
+    using CoopCarriedPose::Carriers;
+    using Do = CoopCarriedPose::Rule::Do;
+    std::uint64_t f = 0;  // the director frame: each step below is a new frame
+    constexpr std::uint64_t actor = 0x2000, controller = 0x3000;
+    constexpr std::uint64_t t = 1000;
+    const std::optional<std::string> walk = std::string("Walk");
+    SUBCASE("the Lift* commands only") {
+        CHECK(CoopCarriedPose::CarrierCommand("LiftWait"));
+        CHECK(CoopCarriedPose::CarrierCommand("LiftUp"));
+        CHECK(CoopCarriedPose::CarrierCommand("LiftThrow"));
+        CHECK_FALSE(CoopCarriedPose::CarrierCommand("Lift"));
+        CHECK_FALSE(CoopCarriedPose::CarrierCommand("Walk"));
+        CHECK_FALSE(CoopCarriedPose::CarrierCommand(""));
+    }
+    SUBCASE("not carrying: nothing held, every play the game's (lock-free)") {
+        Carriers c;
+        CHECK(c.Frame(3, ++f, false, actor, controller, walk, "Walk", t) == Do::nothing);
+        CHECK_FALSE(c.Any());
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Walk", t));
+    }
+    SUBCASE("carrying: played, then the AI's plays on its controller or actor are skipped, never the carry itself") {
+        Carriers c;
+        CHECK(c.Frame(3, ++f, true, actor, controller, walk, "LiftWait", t) == Do::play);
+        CHECK(c.Held(3));
+        CHECK_FALSE(c.Held(4));
+        CHECK(c.SkipSlotPlay(controller, 0, "Walk", t + 1));
+        CHECK(c.SkipPlay(actor, 0, "Run", t + 1));
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "LiftWait", t + 1));
+        CHECK_FALSE(c.SkipSlotPlay(controller, 1, "Walk", t + 1));   // other slots: the game's
+        CHECK_FALSE(c.SkipSlotPlay(controller + 8, 0, "Walk", t + 1));  // another actor: the game's
+        CHECK(c.Skipped(3) == 2);
+        CHECK(c.Frame(3, ++f, true, actor, controller, std::string("LiftWait"), "LiftWait", t + 16) == Do::nothing);
+    }
+    SUBCASE("the carry changes command (wait -> throw): played at once, the new one is held") {
+        Carriers c;
+        REQUIRE(c.Frame(3, ++f, true, actor, controller, walk, "LiftWait", t) == Do::play);
+        REQUIRE(c.Frame(3, ++f, true, actor, controller, std::string("LiftWait"), "LiftWait", t + 16) == Do::nothing);
+        CHECK(c.Frame(3, ++f, true, actor, controller, std::string("LiftWait"), "LiftThrow", t + 32) == Do::play);
+        CHECK(c.SkipSlotPlay(controller, 0, "LiftWait", t + 33));
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "LiftThrow", t + 33));
+    }
+    SUBCASE("its Lifter lets go: released the same frame") {
+        Carriers c;
+        REQUIRE(c.Frame(3, ++f, true, actor, controller, walk, "LiftWait", t) == Do::play);
+        CHECK(c.Frame(3, ++f, false, actor, controller, std::nullopt, "Walk", t + 16) == Do::release);
+        CHECK_FALSE(c.Any());
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Walk", t + 17));
+    }
+    SUBCASE("an entry not renewed (its slot deleted): skips nothing after kStaleMs") {
+        Carriers c;
+        REQUIRE(c.Frame(3, ++f, true, actor, controller, walk, "LiftWait", t) == Do::play);
+        CHECK(c.SkipSlotPlay(controller, 0, "Walk", t + Carriers::kStaleMs - 1));
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Walk", t + Carriers::kStaleMs));
+    }
+    SUBCASE("no controller read: nothing held, nothing played blind") {
+        Carriers c;
+        CHECK(c.Frame(3, ++f, true, actor, 0, walk, "LiftWait", t) == Do::nothing);
+        CHECK_FALSE(c.Any());
+    }
+    SUBCASE("two carriers at once, and a number out of range") {
+        Carriers c;
+        REQUIRE(c.Frame(2, ++f, true, actor, controller, walk, "LiftWait", t) == Do::play);
+        REQUIRE(c.Frame(5, ++f, true, actor + 0x100, controller + 0x100, walk, "LiftUp", t) == Do::play);
+        CHECK(c.SkipSlotPlay(controller + 0x100, 0, "Walk", t + 1));
+        CHECK(c.SkipSlotPlay(controller, 0, "Walk", t + 1));
+        CHECK(c.Frame(40, ++f, true, actor, controller, walk, "LiftWait", t) == Do::nothing);
+    }
+    SUBCASE("flicker guard: the AI past the skips kMaxReplays times, then its own animation this carry") {
+        Carriers c;
+        REQUIRE(c.Frame(3, ++f, true, actor, controller, walk, "LiftWait", t) == Do::play);
+        const std::optional<std::string> held = std::string("LiftWait");
+        REQUIRE(c.Frame(3, ++f, true, actor, controller, held, "LiftWait", t) == Do::nothing);
+        for (int i = 0; i < CoopCarriedPose::kMaxReplays; ++i) {
+            CHECK(c.Frame(3, ++f, true, actor, controller, walk, "LiftWait", t) == Do::play);
+            CHECK(c.Frame(3, ++f, true, actor, controller, held, "LiftWait", t) == Do::nothing);
+        }
+        CHECK(c.Frame(3, ++f, true, actor, controller, walk, "LiftWait", t) == Do::flicker);
+        CHECK_FALSE(c.Any());
+        CHECK_FALSE(c.SkipSlotPlay(controller, 0, "Walk", t));
+    }
+    SUBCASE("review-b212-1: the director's later steps in the same frame do nothing (no 'refused' on a carry's first frame)") {
+        Carriers c;
+        REQUIRE(c.Frame(3, 7, true, actor, controller, walk, "LiftWait", t) == Do::play);
+        CHECK(c.SteppedIn(3, 7));
+        CHECK_FALSE(c.SteppedIn(3, 8));
+        for (int i = 0; i < 10; ++i) {  // slot 0 still shows the AI's Walk this frame (the play shows from the next)
+            CHECK(c.Frame(3, 7, true, actor, controller, walk, "LiftWait", t) == Do::nothing);
+        }
+        CHECK(c.Held(3));
+        CHECK(c.SkipSlotPlay(controller, 0, "Walk", t + 1));
+        CHECK(c.Frame(3, 8, true, actor, controller, std::string("LiftWait"), "LiftWait", t + 16) == Do::nothing);
+        CHECK(c.Held(3));  // held, not refused
+        CHECK(c.Frame(3, 9, true, actor, controller, walk, "LiftWait", t + 32) == Do::play);  // a replay, next frame
+    }
 }

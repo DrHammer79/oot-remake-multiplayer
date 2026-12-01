@@ -1395,6 +1395,15 @@ inline constexpr std::uint32_t kAimReason = 31;                    // our reason
 inline constexpr std::array<std::uint32_t, 4> kGameAimReasons{0, 2, 7, 8};
 inline constexpr unsigned kAimTries = 3;  // calls for one body and want before it is given up (logged)
 
+// Row 312 (owner 2026-12-01: "The entire text on the bottom for throw and drop was flashing rapidly for the player
+// holding"), the Ruto model: a Liftable the game carries (Ruto) has no attention sender, so nothing in the holder's
+// hands is a lock-on or auto-aim target. A _Pvp copy our Lifter holds (the owner's game: P1's look donor
+// CoopPuppet_Child_Blue_Carry_Pvp, owner-final2 B 5016/5066) was drawn, so it stayed the row-382 aim body: its LockOn
+// and AutoAim clients valid in our Link's hands for the whole carry. A held copy is no target (the same switch,
+// CopyAim, reason kAimReason); the frame the hold ends (put down, thrown, dropped, freed, disconnect, scene change:
+// the hold is read again each frame) it is a target again if it is drawn.
+inline bool AimBody(bool drawn, bool held) { return drawn && !held; }
+
 class CopyAim {
 public:
     struct Body {
