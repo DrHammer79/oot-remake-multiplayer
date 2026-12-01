@@ -133,7 +133,8 @@ inline constexpr std::uint64_t kKeptUntilLetGo = b | left | up | right;
 // - Plain Link with at least one form to take: D-pad Down is held back from the game while the hold may become the
 //   strip's, and so are D-pad Left / Up / Right (none of the game's d-pad actions, Navi's talk, the ocarina, fire
 //   under the strip: forms-strip-fix, rc17). A tap (let go before kOpenMs) is given to the game on the let go, held
-//   kTapMs (the game's own d-pad bottom slot, PlayerStatus_00 Pa_GuideCross_00 N_Down_00, keeps its tap). Held
+//   as long as the player held it and at least kTapMs (give-revive-0130: the game's own d-pad bottom slot,
+//   PlayerStatus_00 Pa_GuideCross_00 N_Down_00, gets the whole press, a new press edge after reads without it). Held
 //   kOpenMs, the strip opens on Link and the whole hold is ours. With no form to take, the hold is the game's from
 //   its first read, as it comes.
 // - After the strip's hold (or a held-back one): B and D-pad Left / Up / Right that were kept from the game stay
@@ -152,7 +153,7 @@ public:
     static constexpr std::uint64_t kRepeatMs = 150;
     static constexpr float kStickOn = 0.5f;
     static constexpr float kStickOff = 0.3f;
-    static constexpr std::uint64_t kTapMs = 100;   // a held-back tap given to the game: >= 3 frames at 30 fps
+    static constexpr std::uint64_t kTapMs = 100;   // a held-back tap given to the game: at least this, >= 3 frames at 30 fps
 
     struct Out {
         bool down_to_game = false;  // the game gets D-pad Down this read
@@ -191,7 +192,7 @@ private:
     std::uint64_t next_repeat_ms_ = 0;
     bool stick_out_ = false;    // the stick is past kStickOn (until back under kStickOff)
     bool cancel_held_ = false;  // B was held at the last read while open (a close needs a new press)
-    std::uint64_t tap_until_ms_ = 0;  // a held-back tap of D-pad Down is the game's until then
+    std::uint64_t tap_until_ms_ = 0;  // a held-back tap of D-pad Down is the game's until then (its own length)
     std::uint64_t kept_ = 0;          // pad::kKeptUntilLetGo bits kept from the game, until each is let go
 };
 

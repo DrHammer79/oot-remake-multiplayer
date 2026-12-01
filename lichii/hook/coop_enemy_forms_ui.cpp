@@ -204,7 +204,8 @@ Strip::Out Strip::Step(const StripPad& p, std::uint64_t now_ms, bool armed, std:
     if (o.eat) {
         o.eat_mask |= pad::kEatenWhileOpen;
     }
-    // A held-back tap: the game gets D-pad Down from the let go for kTapMs (a new press ends it: held back again).
+    // A held-back tap: the game gets D-pad Down from the let go for as long as it was held, at least kTapMs (a new press
+    // ends it: held back again).
     if (p.down) {
         tap_until_ms_ = 0;
     } else if (tap_until_ms_ != 0) {
@@ -255,7 +256,9 @@ Strip::Out Strip::Decide(const StripPad& p, std::uint64_t now_ms, bool armed, st
         } else if (since_ms_ && !spent_ && in_form) {
             o.pick = 0;  // a tap in a form: back to Link
         } else if (since_ms_ && !spent_ && !ours_) {
-            tap_until_ms_ = now_ms + kTapMs;  // a tap held back from the game: the game's from now (Step)
+            // A tap held back from the game: the game's from now (Step), as long as the player held it (give-revive-0130:
+            // a fixed kTapMs cut a longer press the game's D-pad Down item reads while held), never under kTapMs.
+            tap_until_ms_ = now_ms + std::max(kTapMs, now_ms - *since_ms_);
         }
         since_ms_.reset();
         spent_ = false;

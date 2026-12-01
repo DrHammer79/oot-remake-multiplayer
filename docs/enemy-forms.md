@@ -71,8 +71,12 @@ keyboard gets a matching key).
   follow in the same main: Talk 1, OpenDoor 4, OpenShutter 5, Crawl 14 (issue 337's proven value), OpenForEvent 20,
   TalkOnRide 29, Climb 30, Open 33. While Link is carried under the form, any of these sends the player back to Link.
 - **D-pad Down** is the hold (0.5 s) that turns into the form and back. The game's HUD has a bottom slot in its d-pad
-  guide (`Pa_GuideCross_00`, `N_Down_00`), so the button is the game's too: every press reaches the game at once (a
-  short tap the same read), and only the rest of a hold that turned into the form (or back) is kept from it.
+  guide (`Pa_GuideCross_00`, `N_Down_00`), so the button is the game's too. Without the swap strip (P1, no native
+  banner) every press reaches the game at once and only the rest of a hold that turned into the form is kept from it.
+  With the strip (a form unlocked, plain Link) a press is held back while it may still open the strip (under
+  `Strip::kOpenMs`, with the rest of the D-pad); let go before that, it is a tap and the game gets the whole press from
+  the let go, as long as it was held and at least `Strip::kTapMs` (give-revive-0130: it was a fixed 100 ms, which cut a
+  longer press short), after reads without it, so the game sees a new press. A hold of `kOpenMs` is the strip's.
 - The pure part (switch, numbers, hold, pad-to-move, back-to-Link rules) is `lichii/hook/coop_enemy_forms.h`, tested
   in `tests/lichii/enemy_forms_test.cpp`. Forms are ON by default (`LICHII_COOP_ENEMY_FORMS=0`
   turns them off); a pack without the form actor keeps plain Link.

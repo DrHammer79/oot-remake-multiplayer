@@ -152,6 +152,36 @@ TEST_CASE("forms-strip-fix: no D-pad press reaches the game under the strip, bef
     CHECK(s.Step(r, Strip::kOpenMs + 2032, true, 4, false, 0).eat_mask == 0);
 }
 
+TEST_CASE("give-revive-0130: a held-back tap reaches the game as the whole press, after reads without it") {
+    // rc17s: a tap was given to the game for a fixed kTapMs from the let go, so a press held longer (the game's D-pad
+    // Down item, read while held) reached it cut short. Now the game gets the press as long as it was held.
+    Strip s;
+    // Held 300 ms (under kOpenMs): nothing for the game while held, then 300 ms of D-pad Down from the let go.
+    for (std::uint64_t t = 0; t < 300; t += 16) {
+        const auto o = s.Step(Down(), 1000 + t, true, 3, false, 0);
+        CHECK_FALSE(o.down_to_game);   // (the reads before the replay are without it: a new press edge for the game)
+        CHECK_FALSE(o.open);
+    }
+    CHECK(s.Step({}, 1300, true, 3, false, 0).down_to_game);
+    CHECK(s.Step({}, 1300 + 299, true, 3, false, 0).down_to_game);
+    CHECK_FALSE(s.Step({}, 1300 + 300, true, 3, false, 0).down_to_game);
+    // A very short tap (one read): still at least kTapMs.
+    s.Step(Down(), 3000, true, 3, false, 0);
+    CHECK(s.Step({}, 3016, true, 3, false, 0).down_to_game);
+    CHECK(s.Step({}, 3016 + Strip::kTapMs - 1, true, 3, false, 0).down_to_game);
+    CHECK_FALSE(s.Step({}, 3016 + Strip::kTapMs, true, 3, false, 0).down_to_game);
+    // A new press during a replay ends it (held back again: it may be the strip's), and is a tap of its own after.
+    s.Step(Down(), 5000, true, 3, false, 0);
+    CHECK(s.Step({}, 5400, true, 3, false, 0).down_to_game);
+    CHECK_FALSE(s.Step(Down(), 5450, true, 3, false, 0).down_to_game);
+    CHECK(s.Step({}, 5500, true, 3, false, 0).down_to_game);
+    CHECK_FALSE(s.Step({}, 5500 + Strip::kTapMs, true, 3, false, 0).down_to_game);
+    // A hold of kOpenMs is the strip's, never a replay.
+    s.Step(Down(), 7000, true, 3, false, 0);
+    CHECK(s.Step(Down(), 7000 + Strip::kOpenMs, true, 3, false, 0).open);
+    CHECK_FALSE(s.Step({}, 7000 + Strip::kOpenMs + 16, true, 3, false, 0).down_to_game);
+}
+
 TEST_CASE("forms-strip-fix: a B held through a closed strip stays kept until let go, a D-pad held over a tap too") {
     using namespace CoopEnemyFormsUi::pad;
     Strip s;
