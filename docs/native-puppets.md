@@ -625,7 +625,7 @@ shield, their own Z). Now only the body drawn at the player's place (`Director::
 `PvpShieldCaller` (coop_objects.cpp, after the shield) calls the attention valid switch main+0x6b9890
 (`OneShotAttentionSenderChangeValid`'s run: x0 the sender `[actor+0x270]+0x160`, w1 a reason bit, w2 bit 0 = clear
 it; the sender's reasons u32 +0x38, 0 = valid; going not 0 clears bit 0 of each client record's u16 +0x20, which the
-receiver's list and pick test) with a reason bit of our own (`CoopPvpNative::kAimReason` 7; the game passes 0):
+receiver's list and pick test) with a reason bit of our own (`CoopPvpNative::kAimReason` 31; the game's 45 calls pass 0, 2, 7 or 8):
 the body going out first, then the one shown, one call a frame (`CoopPvpNative::CopyAim`, tests/lichii/pvp_native_test.cpp).
 A lock on the body that goes out lets go as on any enemy the game takes out of targeting; Z picks the shown body.
 
