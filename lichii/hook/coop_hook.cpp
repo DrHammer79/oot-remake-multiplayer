@@ -74,6 +74,7 @@
 #include "coop_lobby_game.h"
 #include "coop_dbno_game.h"
 #include "coop_hallway.h"
+#include "coop_horse_call.h"  // row 294: the game's horse manager asked for Epona co-op registered mid-area
 #include "coop_mod_share.h"
 #include "coop_mod_data.h"
 #include "coop_pack_notice.h"
@@ -246,6 +247,9 @@ bool EnsureEpona(coop::host::WritableGameMemory& memory, const char* why) {
     }
     LOG_INFO(Core, "coop: story: Epona registered as this game's own horse (OwnedHorseList.ActorName[{}] = {}): "
                    "{} (row 294)", check.free, CoopQuests::kEponaActor, why);
+    // This area's horse manager was built before her: it is asked as an area load asks (coop_horse_call.h), so
+    // Epona's Song finds her here and not only after the next area load.
+    CoopHorseCall::TheAsker().Want();
     return true;
 }
 
@@ -733,6 +737,11 @@ public:
             c.x[1] = *slot;
             return c;
         });
+        // Row 294: Epona registered by co-op mid-area, asked of the game's horse manager as an area load asks.
+        CoopSvc::AddCaller(CoopCallerOrders::kHorseCall, [this](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
+            return CoopHorseCall::TheAsker().Step(guest, after_call, result, base_);
+        });
         // Test only (`dress`, tools/autotest): the game's own equip from the PlayerStatus.Equip* flags for our Link,
         // as the pause menu's equip and a save load make it, so a `wear` shows on our own Link too. Nothing is asked
         // unless a scenario's step queued a kind (CoopTestInput::DressAsk); a player's game never does.
@@ -1040,6 +1049,10 @@ public:
                     // Issue 190: a shared ocarina is equipped too, or D-pad
                     // Left takes nothing out.
                     MendOcarina(*memory, reading && reading->event_running.value_or(false));
+                    // Row 294: Epona registered by co-op in this area, asked of the game's horse manager once she
+                    // reads in the live list, outside events, menus and loads, while our Link is an adult.
+                    FollowHorseCall(*memory, reading && reading->event_running.value_or(true),
+                                    reading && reading->age == coop::protocol::Age::adult);
                     // issue 58: Zelda's Letter spent, Ruto's Letter for everyone;
                     // row 117: Ruto's Letter spent once shown in any game
                     MendLetters(*memory, reading && reading->event_running.has_value() &&
@@ -3733,6 +3746,33 @@ private:
     }
     bool ocarina_mend_failed_logged_ = false;
     coop::host::OcarinaEquip ocarina_equip_;  // rows 93/103: the game's own equip of a shared ocarina
+
+    // Row 294 (coop_horse_call.h): while Epona registered by co-op waits for the horse manager's ask, each frame says
+    // whether the live OwnedHorseList reads her and our Link is ready (an adult, no event, menu, pause or load).
+    void FollowHorseCall(EmulatorMemory& memory, bool in_event, bool adult) {
+        auto& asker = CoopHorseCall::TheAsker();
+        for (const auto& line : asker.TakeNotes()) {
+            LOG_INFO(Core, "coop: story: {}", line);
+        }
+        if (!asker.Waiting()) {
+            return;
+        }
+        coop::host::GameFlags flags(memory);
+        const bool owned = CoopQuests::CheckEpona([&](std::uint32_t i) {
+                               return flags.get_string64_array(CoopQuests::kOwnedHorseActorName, i);
+                           }).state == CoopQuests::EponaHorse::owned;
+        std::uint8_t status = 0;
+        if (session_) {
+            session_->with_client([&](coop::net::Client& c) {
+                if (const auto* me = c.find_player(c.player_number())) status = me->status.value_or(0);
+                return 0;
+            });
+        }
+        const bool busy = in_event || menu_world_runs_ ||
+                          (status & (coop::protocol::status::paused | coop::protocol::status::in_menu |
+                                     coop::protocol::status::loading)) != 0;
+        asker.Frame(owned, adult && !busy && CoopObjects::OurLinkActor().has_value());
+    }
 
     // Issue 58 (docs/items.md, "The letters"). Zelda's Letter: once the
     // Kakariko guard's Bool is set (by any player; shared story), the guard
