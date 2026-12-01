@@ -631,25 +631,25 @@ TEST_CASE("pvp native gap 4: whose hit on our Link: a body or its sword exactly,
 
 TEST_CASE("pvp native gap 4: the Life step credits an open gate, refuses a closed one's sword, leaves the rest") {
     const std::uint32_t open1 = 1u << 1;
-    auto c = NativeStep(NativeMatch{1, true}, 12, open1);
+    auto c = NativeStep(NativeMatch{1, true}, 12, open1, 0);
     CHECK(c.take == 12);
     CHECK(c.credit);
     CHECK_FALSE(c.refused);
-    c = NativeStep(NativeMatch{1, false}, 12, open1);  // by place, gate open: credited
+    c = NativeStep(NativeMatch{1, false}, 12, open1, 0);  // by place, gate open: credited
     CHECK(c.take == 12);
     CHECK(c.credit);
-    c = NativeStep(NativeMatch{3, true}, 12, open1);  // P3's own sword while its gate is closed: refused
+    c = NativeStep(NativeMatch{3, true}, 12, open1, 0);  // P3's own sword while its gate is closed: refused
     CHECK(c.take == 0);
     CHECK(c.refused);
     CHECK_FALSE(c.credit);
-    c = NativeStep(NativeMatch{3, false}, 12, open1);  // an enemy's hit beside P3's copy: untouched, no credit
+    c = NativeStep(NativeMatch{3, false}, 12, open1, 0);  // an enemy's hit beside P3's copy: untouched, no credit
     CHECK(c.take == 12);
     CHECK_FALSE(c.credit);
     CHECK_FALSE(c.refused);
-    c = NativeStep(NativeMatch{}, 12, ~0u);  // nobody's
+    c = NativeStep(NativeMatch{}, 12, ~0u, 0);  // nobody's
     CHECK(c.take == 12);
     CHECK_FALSE(c.credit);
-    c = NativeStep(NativeMatch{1, true}, 0, open1);  // a guarded touch: credit 0 (settles the strike as guarded)
+    c = NativeStep(NativeMatch{1, true}, 0, open1, 0);  // a guarded touch: credit 0 (settles the strike as guarded)
     CHECK(c.take == 0);
     CHECK(c.credit);
 }
@@ -798,4 +798,57 @@ TEST_CASE("pvp native gap 4: each copy sword's layer is asked once per change, a
     std::vector<Blade> none{Blade{1, 0, 0xa8, kLayerEnemyAttack}, Blade{1, 0xa, 0, kLayerEnemyAttack}};
     BladeGate fresh;
     CHECK_FALSE(fresh.Next(none, 0));
+}
+
+TEST_CASE("pvp native gap 4 (review-b213-1 #2): a strike first, then the same swing's touch before layer 7 lands") {
+    // The usual order: P1's strike arrives, path B takes it, P1's gate closes (Paid). Our ask for 7 is made but not
+    // landed, so P1's sword still touches our Link; the record's attacker word is a hit-sensor object (row 230), so
+    // only the place matches. Old: untouched, the game took it a second time. Now: refused while P1 is hot.
+    const std::uint32_t closed = 0;
+    const NativeMatch by_place{1, false};
+    BladeGate gate;
+    std::vector<Blade> live{Blade{1, 0xa, 0xa8, kLayerEnemyAttack}};
+    gate.Called(live[0], 1000);                // P1's sword on 8
+    CHECK(gate.Hot(live, 1500) == (1u << 1));  // still on 8: hot
+    live[0].layer = kLayerPlayerAttack;        // the gate closed (Paid)
+    gate.Called(live[0], 2000);                // our ask for 7 returned
+    CHECK(gate.Hot(live, 2000 + kLayerLandMs - 1) == (1u << 1));  // not landed yet
+    auto c = NativeStep(by_place, 12, closed, gate.Hot(live, 2010));
+    CHECK(c.take == 0);
+    CHECK(c.refused);
+    CHECK(gate.Hot(live, 2000 + kLayerLandMs) == 0);  // landed: P1's sword cannot touch us any more
+    // ... and from then on a place match beside P1's copy is an enemy's hit: untouched.
+    c = NativeStep(by_place, 12, closed, gate.Hot(live, 2000 + kLayerLandMs));
+    CHECK(c.take == 12);
+    CHECK_FALSE(c.refused);
+    // A sword never asked has the game's own 7: not hot. Another player's hot bit does not refuse P1.
+    std::vector<Blade> fresh{Blade{3, 0xc, 0xc8, kLayerEnemyAttack}};
+    CHECK(gate.Hot(fresh, 5000) == 0);
+    c = NativeStep(by_place, 12, closed, 1u << 3);
+    CHECK(c.take == 12);
+    // The open gate still credits (hot or not).
+    c = NativeStep(by_place, 12, 1u << 1, 1u << 1);
+    CHECK(c.credit);
+    CHECK(c.take == 12);
+}
+
+TEST_CASE("pvp native gap 4 (review-b213-1 #1): a sword credit settles only a sword strike") {
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    NativeLedger ledger;
+    const Tables t = KokiriTables();
+    ledger.Note(1, 6, kNow - 100'000);  // P1's sword touched us, no strike yet
+    proto::PvpStrike arrow = Strike(1);
+    arrow.source = proto::PvpSource::shot;
+    auto d = DecidePathB(arrow, true, sc.view, PathBInput{11}, t, seq, mercy, kNow, &ledger);
+    REQUIRE(d);
+    CHECK(d->from != CountFrom::native);  // old: the arrow ate the sword's credit and took nothing
+    CHECK(ledger.Waiting(1) == 1);        // the sword's credit still waits for the sword's strike
+    CHECK_FALSE(ledger.PaidNow(1, kNow));  // a shot does not close the sword
+    d = DecidePathB(Strike(2), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, &ledger);
+    REQUIRE(d);
+    CHECK(d->from == CountFrom::native);
+    CHECK(d->result.amount == 6);
+    CHECK(ledger.Waiting(1) == 0);
 }

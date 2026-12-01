@@ -93,6 +93,7 @@ struct Glue {
     // Under native_mutex: the calc thread's bodies, the Life step's hits (the game thread).
     std::mutex native_mutex;
     std::vector<CoopPvpNative::NativeBody> bodies;
+    std::uint32_t hot = 0;  // BladeGate::Hot
     std::deque<NativeHit> native_hits;
     // Present thread only.
     CoopPvpNative::NativeLedger ledger;
@@ -156,10 +157,11 @@ std::uint32_t BladesOpen() {
     return On() ? TheGlue().blades_open.load(std::memory_order_relaxed) : 0u;
 }
 
-void SetNativeBodies(std::vector<CoopPvpNative::NativeBody> bodies) {
+void SetNativeBodies(std::vector<CoopPvpNative::NativeBody> bodies, std::uint32_t hot) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.native_mutex);
     g.bodies = std::move(bodies);
+    g.hot = hot;
 }
 
 std::int32_t OnOurLinkStep(std::uint64_t attacker, const CoopPvpNative::Vec3& from, std::int32_t sum,
@@ -179,7 +181,7 @@ std::int32_t OnOurLinkStep(std::uint64_t attacker, const CoopPvpNative::Vec3& fr
         return sum;  // no _Pvp body in our game: no sword here is one of theirs
     }
     const CoopPvpNative::NativeMatch m = CoopPvpNative::NativeHitFrom(g.bodies, attacker, from);
-    const CoopPvpNative::NativeStepCall call = CoopPvpNative::NativeStep(m, sum, open);
+    const CoopPvpNative::NativeStepCall call = CoopPvpNative::NativeStep(m, sum, open, g.hot);
     if ((call.credit || call.refused) && g.native_hits.size() < kQueued) {
         NativeHit h;
         h.number = m.number;
