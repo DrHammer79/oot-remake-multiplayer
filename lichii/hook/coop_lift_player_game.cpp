@@ -93,6 +93,13 @@ struct Glue {
     std::uint64_t share_at_us = 0;          // present thread
     proto::LiftPhase last_phase = proto::LiftPhase::landed;
     bool none_said = false;                 // present thread: row 312 r8, 'no copy kept' said in this lift
+    // lift-throw-0131-2: the throw our Link flies now (Victim::Step::launch .. flying): its number (0: none) and
+    // velocity, for the calc thread's ThrowLaunch (OurThrow); the number whose flight it saw end (OurThrowLanded).
+    mutable std::mutex throw_mutex;
+    std::uint32_t throw_id = 0;
+    Vec3 throw_velocity{};
+    std::uint32_t throws = 0;                     // present thread: the last number given
+    std::atomic<std::uint32_t> throw_landed{0};
 };
 
 Glue& TheGlue() {
@@ -137,6 +144,18 @@ bool Carried() {
 
 bool OurInputOff() {
     return On() && InputOffFresh(TheGlue().input_off_us.load(std::memory_order_relaxed), SteadyUs());
+}
+
+std::optional<OurThrowNow> OurThrow() {
+    if (!On() || !OurInputOff()) return std::nullopt;  // (the flight keeps input off: stale glue is no throw)
+    const Glue& g = TheGlue();
+    std::lock_guard lock(g.throw_mutex);
+    if (g.throw_id == 0) return std::nullopt;
+    return OurThrowNow{g.throw_id, g.throw_velocity};
+}
+
+void OurThrowLanded(std::uint32_t id) {
+    TheGlue().throw_landed.store(id, std::memory_order_release);
 }
 
 void OnEvent(const coop::net::Event& event, coop::net::Client& /*client*/) {
@@ -223,6 +242,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.input_off_us.store(0);
         g.carried.store(false);
         CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
+        {
+            std::lock_guard lock(g.throw_mutex);
+            g.throw_id = 0;
+        }
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -295,7 +318,17 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             g.lifter.SetOurLinkLifts(anim_lifts);
         }
         CoopPuppet::SetOurLinkLifts(anim_lifts);  // the director's fallback when it cannot read the verbs
+        // lift-throw-0131-2: a throw sends the game's throw velocity along where our Link faces (CoopLiftPlayer::Throw).
+        g.lifter.SetOurThrow(CoopPuppet::OurLinkThrows(), reading && reading->rotation
+                                                              ? FlatFacing(*reading->rotation)
+                                                              : std::nullopt);
         const auto out = g.lifter.Frame(our_link, copies, now_us);
+        if (out.thrown) {  // lift-throw-0131-2: one flying place with the throw's velocity, then let go
+            LOG_INFO(Core, "coop: lift: P{} thrown: from {:.2f} {:.2f} {:.2f} at {:.2f} 0 {:.2f} m/s (its own game flies "
+                           "it; our copy follows its samples)",
+                     out.place ? out.place->lifted : 0, out.thrown->from[0], out.thrown->from[1], out.thrown->from[2],
+                     out.thrown->velocity[0], out.thrown->velocity[2]);
+        }
         // Row 312 round 8: no copy to look at while our Link lifts (each skip is said, none silent).
         if (!g.lifter.OurLinkLiftsNow() || !copies.empty()) {
             g.none_said = false;
@@ -424,9 +457,30 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const std::uint8_t by = g.victim.By();
     // Row 312: every lifted Link struggles free, downed (row 317) too: it falls, still downed, and crawls again.
     g.victim.Struggle(g.presses.exchange(0), now_us);
+    {
+        std::lock_guard lock(g.throw_mutex);
+        if (g.throw_id != 0 && g.throw_landed.load(std::memory_order_acquire) == g.throw_id) {
+            g.victim.ThrowLanded();  // lift-throw-0131-2: our Link's own Fall is over
+            LOG_INFO(Core, "coop: lift: our Link landed from P{}'s throw: its own again", by);
+        }
+    }
     const auto step = g.victim.Frame(local, now_us);
     if (step.put) {
         CoopObjects::PlaceOurLink(*step.put);
+    }
+    {
+        std::lock_guard lock(g.throw_mutex);
+        if (step.launch) {
+            if (++g.throws == 0) g.throws = 1;
+            g.throw_id = g.throws;
+            g.throw_velocity = step.launch->velocity;
+            LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies from {:.2f} {:.2f} {:.2f} at {:.2f} {:.2f} {:.2f} "
+                           "m/s (its controller's own SetLinearVelocity, then its own Fall)",
+                     by, step.launch->from[0], step.launch->from[1], step.launch->from[2], step.launch->velocity[0],
+                     step.launch->velocity[1], step.launch->velocity[2]);
+        } else if (!step.flying) {
+            g.throw_id = 0;
+        }
     }
     const bool was_off = g.input_off_us.exchange(step.input_off ? now_us : 0) != 0;
     if (was_off != step.input_off) {

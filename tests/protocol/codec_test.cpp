@@ -3383,7 +3383,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
   b[kHeaderSize + 2] = kLiftRefusalMax + 1;
   CHECK(decode(b, back) == Error::bad_value);
 
-  const Message place = LiftPlace{0, 3, LiftPhase::flying, {1.5f, 2.0f, -3.0f}, 7};
+  const Message place = LiftPlace{0, 3, LiftPhase::flying, {1.5f, 2.0f, -3.0f}, 7, {}};
   CHECK(check_received(place, Sender::client, kChannelPlayerSamples) == Error::none);
   CHECK(check_received(place, Sender::client, kChannelOwnership) == Error::wrong_channel);
   b = must_encode(place);
@@ -3407,7 +3407,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
   Bytes out;
   CHECK(encode(LiftAsk{2, 2, 0}, out) == Error::bad_value);
   CHECK(encode(LiftAnswer{1, 1, LiftRefusal::none, 0}, out) == Error::bad_value);
-  CHECK(encode(LiftPlace{0, 1, LiftPhase::held, {std::numeric_limits<float>::quiet_NaN(), 0, 0}, 0}, out) == Error::bad_value);
+  CHECK(encode(LiftPlace{0, 1, LiftPhase::held, {std::numeric_limits<float>::quiet_NaN(), 0, 0}, 0, {}}, out) == Error::bad_value);
   Message self = LiftAsk{0, 2, 0};
   CHECK_FALSE(set_sender(self, 2));
   CHECK(set_sender(self, 1));
@@ -3418,7 +3418,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
 // before it) reads as lift 0, which matches any lift.
 TEST_CASE("player lift messages: the lift number, and a body without it") {
   const Message messages[] = {LiftAsk{0, 2, 0x1234}, LiftAnswer{0, 1, LiftRefusal::freed, 0x1234},
-                              LiftPlace{0, 3, LiftPhase::landed, {1.0f, 2.0f, 3.0f}, 0x1234}};
+                              LiftPlace{0, 3, LiftPhase::landed, {1.0f, 2.0f, 3.0f}, 0x1234, {}}};
   for (const Message& m : messages) {
     Bytes b = must_encode(m);
     Message back;
@@ -3447,6 +3447,43 @@ TEST_CASE("player lift messages: the lift number, and a body without it") {
     b[2] = static_cast<std::uint8_t>((length + 1) & 0xff);
     CHECK(decode(b, back) == Error::truncated);
   }
+}
+
+// lift-throw-0131-2: a throw's first flying place carries the throw velocity after the lift number; a place without
+// it (every other place, and every game before it) reads as none.
+TEST_CASE("player lift messages: a throw's flying place carries its velocity") {
+  const LiftPlace thrown{0, 3, LiftPhase::flying, {1.0f, 2.0f, 3.0f}, 0x1234, Vec3{4.5f, 0.0f, -2.0f}};
+  Bytes b = must_encode(Message{thrown});
+  CHECK(b.size() == kHeaderSize + 17 + 12);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<LiftPlace>(back) == thrown);
+  REQUIRE(std::get<LiftPlace>(back).velocity.has_value());
+  CHECK((*std::get<LiftPlace>(back).velocity)[0] == 4.5f);
+  // A plain place: no velocity on the wire, none read.
+  LiftPlace plain = thrown;
+  plain.velocity.reset();
+  b = must_encode(Message{plain});
+  CHECK(b.size() == kHeaderSize + 17);
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK_FALSE(std::get<LiftPlace>(back).velocity.has_value());
+  // Only a flying place is thrown; a velocity must be finite; a cut velocity is truncated.
+  Bytes out;
+  LiftPlace held = thrown;
+  held.phase = LiftPhase::held;
+  CHECK(encode(Message{held}, out) == Error::bad_value);
+  LiftPlace nan = thrown;
+  nan.velocity = Vec3{std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f};
+  CHECK(encode(Message{nan}, out) == Error::bad_value);
+  b = must_encode(Message{thrown});
+  b[kHeaderSize + 2] = static_cast<std::uint8_t>(LiftPhase::landed);  // a landed place with a velocity
+  CHECK(decode(b, back) == Error::bad_value);
+  b = must_encode(Message{thrown});
+  b.resize(b.size() - 4);
+  const std::uint16_t length = static_cast<std::uint16_t>(b.size() - kHeaderSize);
+  b[2] = static_cast<std::uint8_t>(length & 0xff);
+  b[3] = static_cast<std::uint8_t>(length >> 8);
+  CHECK(decode(b, back) == Error::truncated);
 }
 
 TEST_CASE("pvp on real bodies: types 540 to 542, round-trip and refuse bad values") {

@@ -138,6 +138,7 @@ private:
     Rule rule_;
     Pending pending_ = Pending::none;
     std::uint64_t block_ = 0;
+    std::uint64_t block_main_ = 0;  // the game process (main) block_ is of (lift-throw-0131-2 review)
     bool tried_ = false;         // this frame's step done
     bool skip_said_ = false;     // the first skip of a carry logged
     std::uint64_t skipped_ = 0;  // the game's plays skipped this carry

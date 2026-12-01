@@ -84,6 +84,7 @@ bool OurLinkLiftsNow(std::uint64_t now_ms) {
 // (CoopLiftPlayer::OurLift as a number; -1 not read) and the steady ms it was read.
 std::atomic<int> g_our_lift{-1};
 std::atomic<std::uint64_t> g_our_lift_ms{0};
+std::atomic<bool> g_our_throw{false};  // lift-throw-0131: main verb Throw on that frame (g_our_lift_ms its time)
 } // namespace
 // The head show call's cell (#91) between the gear pointers and the Ocarina notes' cells.
 static_assert(block::kHeadOwnerEu >= block::kGearPtr + 8 * kGearCount);
@@ -3051,7 +3052,29 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
                       : "our Link's Lifter not read: the lift keys on the verbs alone");
     }
     g_our_lift.store(own_lift_ ? static_cast<int>(*own_lift_) : -1, std::memory_order_relaxed);
+    const bool throws = own_lift_.has_value() && main == CoopLiftPlayer::verb::kThrow;
+    g_our_throw.store(throws, std::memory_order_relaxed);
     g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
+    // lift-throw-0131: the Lifter's own throw words (main+0x2e511a0 writes them: mode +0x264, kind +0x268, the speed
+    // vector +0x258..+0x260, the two speeds +0x29c / +0x2a0), once per throw, beside the speed the throw sends (CoopLiftPlayer::throw_arc).
+    if (throws && !own_throw_said_ && own_lifter_ != 0) {
+        own_throw_said_ = true;
+        std::uint32_t mode = 0, kind = 0;
+        Vec3 v{};
+        float s1 = 0.0f, s2 = 0.0f;
+        ReadValue(guest, own_lifter_ + 0x264, mode);
+        ReadValue(guest, own_lifter_ + 0x268, kind);
+        ReadValue(guest, own_lifter_ + 0x258, v);
+        ReadValue(guest, own_lifter_ + 0x29c, s1);
+        ReadValue(guest, own_lifter_ + 0x2a0, s2);
+        char buf[200];
+        std::snprintf(buf, sizeof(buf),
+                      "our Link throws: its Lifter's throw mode %u kind %u, speed (%.2f %.2f %.2f), speeds %.2f %.2f",
+                      mode, kind, v[0], v[1], v[2], s1, s2);
+        Say(buf);
+    } else if (!throws) {
+        own_throw_said_ = false;
+    }
     if (own_lift_ && own_lift_ != own_lift_said_) {
         own_lift_said_ = own_lift_;
         Say(std::string("our Link's lift (action verbs main ") + std::to_string(main) + ", sub " +
@@ -5367,6 +5390,12 @@ std::optional<CoopLiftPlayer::OurLift> OurLinkLift() {
 
 std::uint8_t GameHolds() {
     return g_game_holds.load();
+}
+
+bool OurLinkThrows() {
+    const std::uint64_t at = g_our_lift_ms.load(std::memory_order_relaxed);
+    const std::uint64_t now = SteadyMs();
+    return at != 0 && (now <= at || now - at <= kOurLiftStaleMs) && g_our_throw.load(std::memory_order_relaxed);
 }
 
 void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {

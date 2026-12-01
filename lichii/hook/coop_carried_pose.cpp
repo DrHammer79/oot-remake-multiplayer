@@ -57,6 +57,12 @@ std::optional<CoopPuppet::Call> Body::Next(CoopPuppet::Guest& guest, bool after_
                                            std::uint64_t main_base, bool carried, std::uint64_t actor,
                                            bool other_hold) {
     std::lock_guard lock(mutex_);
+    // A new game process (another main): the old block is not its memory; a malloc asked of the old one is dropped.
+    if (main_base != 0 && main_base != block_main_) {
+        block_main_ = main_base;
+        block_ = 0;
+        pending_ = Pending::none;
+    }
     const Pending was = std::exchange(pending_, Pending::none);
     if (!after_call) {
         tried_ = false;
