@@ -155,3 +155,24 @@ TEST_CASE("chat box: T then its own character, then 'typing': all of 'typing' ke
     for (const char c : std::string("typing")) CHECK(box.Char(static_cast<unsigned char>(c)));
     CHECK(box.text() == "typing");
 }
+
+TEST_CASE("chat box: hidden (a game menu in front, ui-known-0130): T is the game's, an open box closes") {
+    Box b;
+    CHECK_FALSE(b.SetHidden(true));        // nothing open: nothing closed
+    CHECK_FALSE(b.Key(kKeyOpen, false));   // T under the - menu: the game's key, no box behind the menu
+    CHECK_FALSE(b.open());
+    CHECK_FALSE(b.Char('t'));              // its character is the game's too
+    CHECK_FALSE(b.KeysTaken(false));       // the menu keeps its keys
+    CHECK_FALSE(b.SetHidden(false));       // the menu went
+    CHECK(b.Key(kKeyOpen, false));         // T opens it again
+    CHECK(b.Char('t'));
+    Type(b, "hello");
+    CHECK(b.SetHidden(true));              // the pad's - opened the menu while the box was open: closed, as Esc
+    CHECK_FALSE(b.open());
+    CHECK(b.text().empty());
+    CHECK_FALSE(b.TakeSend());             // nothing is sent
+    CHECK_FALSE(b.KeysTaken(false));       // Esc / Enter not held: the menu's keys are its own
+    CHECK_FALSE(b.SetHidden(true));        // again while hidden: nothing more
+    b.SetHidden(false);
+    CHECK(b.Key(kKeyOpen, false));
+}
