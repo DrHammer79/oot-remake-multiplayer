@@ -1508,7 +1508,10 @@ inline std::optional<proto::PvpStrike> MakeStrike(const CopyHit& hit, std::uint8
     }
     if (!Finite(hit.at) || !Finite(hit.attacker_at) || !Finite(copy_at)) return std::nullopt;
     proto::PvpStrike s;
-    s.player_number = self;
+    // Row 379: a client's message carries 0 in its player field (proto::check_received, Sender::client); the server
+    // writes our number in when it relays the strike. With our own number here Client::send refused every strike,
+    // so no victim ever judged one (owner-final3: 46 strikes sent, 0 judged).
+    s.player_number = proto::kPlayerSelf;
     s.victim = hit.victim;
     s.seq = seq;
     s.seen_us = seen_us;

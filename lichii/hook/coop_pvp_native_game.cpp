@@ -761,7 +761,16 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
     session->with_client([&](coop::net::Client& client) {
         for (const auto& m : send) {
-            client.send(m);
+            if (!client.send(m)) {
+                // Row 379: a refused send (not connected, or a message the codec's client rules refuse) is said,
+                // never dropped without a word: every strike was once refused here unseen.
+                static std::atomic<std::uint32_t> refused{0};
+                const auto n = refused.fetch_add(1, std::memory_order_relaxed) + 1;
+                if ((n & (n - 1)) == 0) {
+                    LOG_INFO(Core, "coop: pvp native: the client refused to send message type {} ({} so far)",
+                             static_cast<int>(proto::type_of(m)), n);
+                }
+            }
         }
     });
 }
