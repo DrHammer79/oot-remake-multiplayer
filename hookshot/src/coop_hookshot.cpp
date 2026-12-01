@@ -77,6 +77,7 @@
 #include "coop_hallway.h"
 #include "coop_dbno_body.h"
 #include "coop_dbno_game.h"
+#include "coop_pvp_native.h"
 #include "coop_enemy_forms_game.h"
 #include "coop_form_copies_game.h"
 #include "coop_enemy_shots.h"
@@ -3036,6 +3037,15 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             if (const auto life = life_now()) {
                 *sum = bosses.HeldLifeStep(a, *life, *sum);
                 finishing = bosses.Finishes(a);
+            }
+        }
+        // PvP (gap 7, coop_pvp_native.h CopyLives): a _Pvp copy takes the hit and its reaction, never its death, and
+        // a step without a hit gives it back its full life (the attacker sees the game's own flinch on it).
+        if (CoopPvpNative::TheCopyLives().Holds(a)) {
+            if (const auto life = life_now()) {
+                if (const auto held = CoopPvpNative::TheCopyLives().Step(a, *life, *sum)) {
+                    *sum = *held;
+                }
             }
         }
         // Down but not out (coop_dbno_game.h): our Link's last life is held back, after every other

@@ -52,7 +52,7 @@ copy above with what the puppet's `_Pvp` copy has (build.py add_pvp / pvp_sensor
   shots and blasts hit it with the game's own collision (the Life's last hit id the hook reads, ReadPvpCopies);
   every other sensor, collection and non-ground body is on NoHit as above (its own attacks hit nothing here);
 - its damage rates are the player's (the hit's amount, as the puppet's pvp_life); the internal amounts stay 0 and
-  insta-kills forbidden; the hook keeps it invincible (CopyShield) and its death table ignores every reason;
+  insta-kills forbidden; the hook keeps it alive in the Life step (CopyLives) and its death table ignores every reason;
 - an attention sender of its own with EnemyCommon's LockOn and AutoAim clients (build.puppet_pvp): Z-targeting and
   aim assist find it;
 - the player's AttackParam rows (build.add_pvp).
