@@ -619,12 +619,6 @@ void Hud::StepLive(Game& game, int slot, const Plan& plan, float top, float alph
     ShowPane(game, v.root, v.shown, v.alpha, true);
 }
 
-ShowStep NextShow(int shown, bool want) {
-    if (want) return shown == 1 ? ShowStep::kNone : ShowStep::kShow;   // (2: still visible, shown again at once)
-    if (shown == 0) return ShowStep::kNone;
-    return shown == 2 ? ShowStep::kHide : ShowStep::kFadeOut;          // (-1 too: it may be visible)
-}
-
 void Hud::ShowPane(Game& game, std::uint64_t pane, int& shown, float& alpha, bool want) {
     if (pane == 0) return;   // (0: a slot an older pack does not have)
     const auto show = [&](bool on) { return game.Call(game.At(addr::kPaneShow), {pane, on ? 1u : 0u, 0, 0, 0}).has_value(); };

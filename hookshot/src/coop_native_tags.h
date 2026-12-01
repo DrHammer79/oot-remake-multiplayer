@@ -141,6 +141,22 @@ bool MovePane(Game& game, std::uint64_t pane, const std::array<float, 2>& at);
 // word of the pane written (coop_map_icons.cpp: the arrow's turn).
 bool MarkPaneMoved(Game& game, std::uint64_t pane);
 
+// Row 379 (one-frame flash): a pane of ours shown or hidden as CoopShowStep::NextShow says (coop_show_step.h): on a
+// hide its own alpha goes to 0 while it is still visible, and it is hidden at the next call (its own alpha then put
+// back as it was, so the next calc after any show, ours or the game's, has it; the stored one stays 0 while hidden).
+// Shown again, its one frame drawn with its last calc is that alpha 0: nothing at its old place, size or animation.
+// A pane already hidden (by the game too) is not faded. Call it every step until Fading() is false.
+namespace addr {
+inline constexpr std::uint64_t kPaneAlpha = 0x2d8ac0;   // (pane, s0 0..1): its own alpha, marked dirty (as coop_pause_tab.h)
+inline constexpr std::uint64_t kPaneOwnAlpha = 0x74;    // pane+: f32, its own alpha (main+0x2d8ac0: ldr s1, [x0, #0x74])
+}  // namespace addr
+struct Fade {
+    int shown = -1;      // CoopShowStep: -1 unknown, 0 hidden, 1 shown, 2 fading
+    float own = 1.0f;    // its own alpha before the fade, put back once hidden
+    bool Fading() const { return shown == 2; }
+};
+void FadeShow(Game& game, std::uint64_t pane, Fade& fade, bool want);
+
 // B8's probe (LICHII_COOP_MAP_PROBE=1, a run to learn how the game makes its map icons): the layouts a screen object
 // points at straight from its first `bytes` (8-byte words), with the name each layout's resource gives (layout+0xf8
 // -> resource, resource+0x18 -> its name), kept when the name has `contains`. Other pointers are left out by that
@@ -161,6 +177,8 @@ public:
               const std::vector<Box>& keep_out = {});
     void HideAll(Game& game);
     std::size_t shown() const { return used_.size(); }
+    // Row 379: no pane of ours still fading out (FadeShow): Step needs no more calls with no tags.
+    bool Settled() const;
     // Read back after the last Step (nametags-300): how many of our parts the game holds open (state 2, or 1 while
     // opening) and whether the balloon screen's root pane is shown. Tags are seen only when both hold.
     struct Seen {
@@ -186,6 +204,9 @@ private:
     bool block_failed_ = false;
     std::vector<std::uint64_t> used_;                       // the part objects opened last frame
     bool root_forced_ = false;                              // we showed the screen's root pane (it was hidden)
+    Fade root_fade_;                                        // row 379: the screen's root pane, while forced by us
+    std::array<Fade, addr::kParts> part_fade_{};            // ... each part's root pane (parts with no animations)
+    std::array<std::uint64_t, addr::kParts> part_of_{};     // the part object last used at each index
     Seen seen_;
     std::array<std::string, addr::kParts> named_{};         // the name each part was given
     std::array<std::uint64_t, addr::kParts> named_on_{};    // ... on which part object
