@@ -298,9 +298,9 @@ bool ArrivalHasStarter(std::string_view scene, std::string_view start) {
     return true;
 }
 
-void ArrivalStarter::Begin(std::string_view scene, std::string_view start, std::uint64_t now_us) {
+void ArrivalStarter::Begin(std::string_view scene, std::string_view start, std::uint64_t now_us, bool always) {
     *this = ArrivalStarter{};
-    if (scene.empty() || start.empty() || ArrivalHasStarter(scene, start)) {
+    if (scene.empty() || start.empty() || (!always && ArrivalHasStarter(scene, start))) {
         return;
     }
     active_ = true;
@@ -403,6 +403,96 @@ std::optional<std::string> NearestStart(std::string_view scene, const Vec& to) {
         return std::nullopt;
     }
     return std::string(best->name);
+}
+
+void ArrivalWatch::Begin(std::string_view scene, std::string_view start, std::uint64_t now_us, bool retry) {
+    const int retries = retry ? retries_ : 0;
+    *this = ArrivalWatch{};
+    retries_ = retries;
+    if (scene.empty() || start.empty()) {
+        return;
+    }
+    active_ = true;
+    since_us_ = now_us;
+    scene_ = scene;
+    start_ = start;
+}
+
+ArrivalWatch::Act ArrivalWatch::Tick(const std::optional<std::string>& reserved_banc, bool loading, bool event,
+                                     std::uint64_t now_us) {
+    if (!active_) {
+        return Act::none;
+    }
+    const auto over = [&](Act act) {
+        active_ = false;
+        pending_ = false;
+        return act;
+    };
+    if (pending_) {
+        // Our retry was handed out and not asked yet (Begin ends this): given up after kRetryWaitUs, never silence.
+        return now_us - since_us_ >= kRetryWaitUs ? over(Act::gave_up) : Act::none;
+    }
+    if (!seen_ && reserved_banc && *reserved_banc == scene_) {
+        seen_ = true;  // the game's event reserved our scene
+        since_us_ = now_us;
+    }
+    if (!seen_ && loading && !loaded_) {
+        loaded_ = true;  // (a load seen first: the reservation was missed between two reads)
+        seen_ = true;
+        load_us_ = now_us;
+    }
+    if (!seen_) {
+        return now_us - since_us_ >= kUnseenUs ? over(Act::untaken) : Act::none;
+    }
+    if (loading) {
+        if (!loaded_) {
+            loaded_ = true;
+            load_us_ = now_us;
+        }
+        since_us_ = now_us;  // the wait for the arrival counts from the load's end
+        return now_us - load_us_ >= kLoadCapUs ? over(Act::gave_up) : Act::none;
+    }
+    if (!loaded_) {
+        // Reserved, the load not begun yet (the Go event still runs its fade). A reservation that never loads is
+        // the game's to clear (the Trip gives up on it).
+        return now_us - since_us_ >= kLoadCapUs ? over(Act::gave_up) : Act::none;
+    }
+    // After the load: our Go event reserved its arrival event, so an event beginning is the arrival. Only that: in
+    // the black of row 289 the scene ran with our Link in it and no event (boss-respawn-289 point 5), which a Link
+    // reading alone cannot tell from free play; when the game clears its reservation is not proven either.
+    if (event) {
+        return over(Act::arrived);
+    }
+    if (now_us - since_us_ < kStuckUs) {
+        return Act::none;
+    }
+    if (retries_ >= kMaxRetries) {
+        return over(Act::gave_up);
+    }
+    ++retries_;
+    pending_ = true;  // still active: waits for the glue's ask (Begin with retry)
+    since_us_ = now_us;
+    return Act::retry;
+}
+
+std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local) {
+    if (!local.scene || !local.position) {
+        return std::nullopt;
+    }
+    const auto start = NearestStart(*local.scene, *local.position);
+    if (!start) {
+        return std::nullopt;
+    }
+    EntranceRespawn r;
+    r.scene = *local.scene;
+    r.start = *start;
+    for (const auto& p : kStartPoints) {
+        if (p.scene == r.scene && p.name == r.start) {
+            r.place = Vec{p.x, p.y, p.z};
+            break;
+        }
+    }
+    return r;
 }
 
 Trip::Actions Trip::Start(std::uint8_t number, std::string name, const Local& local, std::uint64_t now_us) {
