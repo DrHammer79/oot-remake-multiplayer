@@ -356,6 +356,7 @@ bool Icons::TurnMark(CoopNativeTags::Game& game) {
                                    U(kPaneScaleAt), scale_word, CopyName(0).c_str(), static_cast<double>(kOtherScale));
             }
             scale_proven_ = true;
+            scale_here_ = true;   // (this screen's panes: the mark read on them)
         } else if (!scale_proven_) {
             scale_proven_ = false;
             scale_note_ = Text("scale not proven (+%#llx holds %#x, not the mark %#x): the others' arrows keep the "
@@ -396,7 +397,7 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
     // Row 383: the game's own arrow as drawn now (kept from the last time seen while the game shows none), and the
     // clip's scale (the map's zoom) the copies sit under.
     const auto clip_scale = MatrixScale(m);
-    if (!plan.empty() && scale_proven_.value_or(false)) {
+    if (!plan.empty() && scale_here_) {
         if (const auto seen = GameArrowScale(game)) game_scale_ = seen;
     }
     for (const Slot& s : plan) {
@@ -541,7 +542,7 @@ std::optional<float> Icons::GameArrowScale(CoopNativeTags::Game& game) {
 }
 
 void Icons::Scale(CoopNativeTags::Game& game, Copy& c, float clip_scale) {
-    if (!scale_proven_.value_or(false) || !game_scale_ || c.turn == 0) return;
+    if (!scale_here_ || !game_scale_ || c.turn == 0) return;
     // The arrow's own scale under the copy's pane, measured once the game computed the scale written (two steps on)
     // and the arrow is fully in (its part's In animation over: alpha 1), within a sane range.
     if (++c.scale_age >= 2) {
@@ -818,6 +819,7 @@ void Icons::Forget() {
     copies_ = {};
     game_arrows_.clear();
     arrow_scan_wait_ = 0;
+    scale_here_ = false;   // (a new screen's panes: proven again by their own mark before any scale is written)
     shown_.clear();
 }
 
