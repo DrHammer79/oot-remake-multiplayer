@@ -837,3 +837,28 @@ TEST_CASE("map icons: row 383, no scale mark (an old pack) leaves every copy at 
     CHECK(ScaleAt(g, icons.copy(0)) == 1.0f);
     CHECK(ScaleAt(g, icons.copy(0), 1) == 1.0f);
 }
+
+TEST_CASE("map icons: row 383, a scale proof is per screen: a new screen without the mark gets no scale written") {
+    FakeGame g;
+    SetUp(g, 1);
+    g.Put<std::uint32_t>(CopyZero(g) + M::kPaneScaleAt, M::kScaleMarkBits);
+    GameArrowDrawn(g, 0.8f);
+    M::Icons icons;
+    M::Frame f;
+    f.marks = {At(2, 2020, 980, "Saria")};
+    REQUIRE(icons.Step(g, f));
+    CHECK(ScaleAt(g, icons.copy(0)) == doctest::Approx(0.6f));   // (0.75 x 0.8, the clip at 1)
+    // a load: the layout read again, this time with no mark (another pack's pane): the boot's proof writes nothing
+    icons.Forget();
+    g.Put<float>(CopyZero(g) + M::kPaneScaleAt, 1.0f);
+    REQUIRE(icons.Step(g, f));
+    CHECK(icons.ScaleProven() == std::optional<bool>(true));
+    CHECK(ScaleAt(g, icons.copy(0)) == 1.0f);
+    REQUIRE(icons.Step(g, f));
+    CHECK(ScaleAt(g, icons.copy(0)) == 1.0f);
+    // the next screen shows the mark again: proven there, scaled there
+    icons.Forget();
+    g.Put<std::uint32_t>(CopyZero(g) + M::kPaneScaleAt, M::kScaleMarkBits);
+    REQUIRE(icons.Step(g, f));
+    CHECK(ScaleAt(g, icons.copy(0)) == doctest::Approx(0.6f));
+}

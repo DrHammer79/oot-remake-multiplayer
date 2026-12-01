@@ -293,7 +293,10 @@ private:
     };
     std::vector<GameArrow> game_arrows_;   // (per screen: Forget drops them)
     int arrow_scan_wait_ = 0;
-    std::optional<bool> scale_proven_;     // (not reset by Forget, as turn_proven_)
+    std::optional<bool> scale_proven_;     // (not reset by Forget, as turn_proven_: the log's verdict for the boot)
+    // Review b212-2: the scale is written only on the screen whose copy 0 showed the mark (TurnMark sets it, Forget
+    // drops it): a proof from another screen or before a load never writes +0x60 into panes it did not prove.
+    bool scale_here_ = false;
     std::optional<float> game_scale_;      // the game's arrow's global scale last seen (kept while it is not shown)
     std::string scale_note_;
     bool scale_said_ = false;
