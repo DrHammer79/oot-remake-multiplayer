@@ -678,7 +678,16 @@ The game's lock-on is our Link's `AttentionReceiverRef` (`AttentionReceiverParam
 picks an enemy, and the game's own reticle (`Cursor_LockOn`), lock-on camera and strafing
 (`ExecutePlayerLockOnMove` / `ExecutePlayerLockOnWait`) follow; the `AutoAim` client gives the bow, slingshot,
 hookshot and boomerang their aim assist. Nothing of ours draws or moves. PvP off: the client is invalid, so a copy
-is never a target (today). Left out: Navi's enemy hint (`NaviAttentionParam`, which names an enemy's hint event).
+is never a target (today).
+
+**Enemy cursor (pvp-cursor, PvP gap 3).** The cursor manager's update (main+0x20ffc0) gives the reticle its enemy
+look when the target has the tag `LockOnCursorAsEnemy` (HasTag main+0x2c3a60, called at main+0x2108e0,
+main+0x2118a4, main+0x4980fc). Tags live in `RSDB/Tag.Product.<v>.rstbl.byml.zs` (layout: tools/puppet_pack/
+tag_table.py); in the game only 5 non-enemy objects have it (`Obj_AttentionRock_A_01..03`, the Jabu-Jabu switch hits).
+The pack gives every `_Pvp` actor (puppets, their twins, `CoopNative_*_Pvp`) a row with that tag; the plain actors
+have none, so a locked-on player shows the enemy cursor only while PvP is on (the hook makes `_Pvp` actors only then).
+The kit's start merges the tag table into a mod that ships its own (merge_tables merge_rows), as ActorInfo.
+Left out: Navi's enemy hint (`NaviAttentionParam`, which names an enemy's hint event).
 UNKNOWN U4.
 
 ### 5.3 Point 2: blocking (decided on the victim's game)
