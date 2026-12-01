@@ -54,7 +54,7 @@ In 0.13.0 (protocol 19; Longshot v3.2.0). Everything below is on in a new kit wi
 - **Bosses and enemies**: smooth boss movement and spawned enemies on every screen, Twinrova's beams, a boss keeps fighting when someone leaves.
 - **Navi, enemy forms and bosses**: the other player's Navi shows your lock-on and talk effects and turns red at low health; there are 20 enemy kinds (Freezard, the mid-boss Lizalfos, Tektites and Big Octo added); three players at a boss keep fighting when owners leave. None of these was seen in a real game yet.
 - **Character Select characters** are their own real Player on the other screen (on by default); name balloons stay off the party hearts and minimap; the host can grab the Forest Temple bars. Not seen in a real game yet.
-- **Fixes**: talking to a character no longer pulls the other players' Link copies into the talk, which froze both Links (row 353); crashes at start with Character Select, with an adult partner, in PvP, on becoming an enemy, on closing the game and from Market to Hyrule Field; freezes and frame spikes; a guest's ammo on load; an older save replaying story scenes.
+- **Fixes**: the Characters tab's hue and page markers, the chat typing indicator no longer blinking, a downed player moving and the view dropping low, and the revive message no longer flickering (all seen in my 0.12.0 game test, fixed in 0.13.0); talking to a character no longer pulls the other players' Link copies into the talk, which froze both Links (row 353); crashes at start with Character Select, with an adult partner, in PvP, on becoming an enemy, on closing the game and from Market to Hyrule Field; freezes and frame spikes; a guest's ammo on load; an older save replaying story scenes.
 - **Still open in 0.13.0**: tapping D-pad Down for a give-item does not show the item; a downed adult crawling off a ledge or into water is not checked; pressing T while the - menu is open opens the chat hidden behind the menu.
 
 ## New in 0.12.0
@@ -131,10 +131,6 @@ In 0.11.8. Watched working in a two-game run (marked *seen*): the Gold Skulltula
 
 ## Known issues
 
-- **Link customization, Characters tab: two markers are missing**: the marker that shows the exact hue you pick and the marker for changing the page do not show. The rows still work. To be fixed in 0.13.0.
-- **The typing indicator blinks**: while a player types in the chat, the indicator over them blinks in and out. To be fixed in 0.13.0.
-- **A downed player cannot crawl away**: at zero hearts the crawl animation plays, but the downed player cannot move, and the view does not go first person. A teammate can still help them up. To be fixed in 0.13.0.
-- **The revive message flickers**: while a player is being helped up, their message blinks rapidly. To be fixed in 0.13.0.
 - **A ceiling Gold Skulltula does not turn for the other player**: when a ceiling Gold Skulltula turns to face a player, it stays still on the other player's screen. Killing it and its token are shared as before.
 - **Gold Skulltulas Not shared: your race is kept on your computer**: your own tokens, the Skulltula House rewards you claimed and the wallets and Stone of Agony they gave you, with each of a host's saves, come back when you join again and after a load. A new game of the host's starts every race from 0. Not checked in a game yet.
 - **Linux: away/paused state, Map page and HUD refresh** ([#150](https://github.com/daurosk/oot-remake-multiplayer/issues/150)): fixed in the code, not yet checked on Linux.
