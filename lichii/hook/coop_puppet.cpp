@@ -284,10 +284,40 @@ bool Director::NativeReady(std::uint8_t number) const {
     return false;
 }
 
+bool Director::NativeParked(const Target& t) const {
+    // A local co-op player's real Player (no donor) is always its own; a remote one is parked while their action
+    // shows on their donor or until it wears their look.
+    return !t.donor.empty() && (t.native_parked || !NativeReady(t.number));
+}
+
+bool Director::NativeSettling(std::uint8_t number) const {
+    for (const auto& s : slots_) {
+        if (s.number == number) return s.native && s.native_settling;
+    }
+    return false;
+}
+
 bool Director::NativeShown(const Target& t) const {
-    // A local co-op player's real Player (no donor) is always its own; a remote one only while it shows their moves
-    // and wears their look.
-    return t.donor.empty() || (!t.native_parked && NativeReady(t.number));
+    // Shown only while it shows their moves, wears their look and does nothing of its own (row 381).
+    return t.donor.empty() || (!NativeParked(t) && !NativeSettling(t.number));
+}
+
+bool Director::NativeSettle(bool& settling, std::uint32_t& frames, const std::optional<std::string>& own) {
+    if (!own) {  // not read: shown as before row 381
+        settling = false;
+        frames = 0;
+        return false;
+    }
+    if (!Planner::IsNativeMoveCommand(*own)) {  // its own fall, landing, roll ...: their donor stands in
+        settling = true;
+        frames = 0;
+        return true;
+    }
+    if (settling && ++frames >= kNativeSettleFrames) {
+        settling = false;
+        frames = 0;
+    }
+    return settling;
 }
 
 std::vector<Director::LookView> Director::NativeLooks() const {
@@ -829,7 +859,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         NativeFails(slot, slot.probe.Failed());
                     } else if (slot.vtable != input_.main_base + addr::kActorVtable) {
                         NativeFails(slot, "is not of the actor class the game's setter is known for");
-                    } else if (const Target* t = Wanted(slot.number); t != nullptr && !NativeShown(*t)) {
+                    } else if (const Target* t = Wanted(slot.number); t != nullptr && NativeParked(*t)) {
                         // Row 11 animations: parked out of sight above their place while their donor stands in
                         // (no input: CoopPlayerInput::Wraps::SetParked), put back there by the setter only when
                         // it has moved off it (once a park, then as rarely as a stray). Row 353: above, not under
@@ -858,16 +888,23 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         }
                         slot.native_parked = true;
                         slot.native_far = 0;
+                        // Row 381: up there it is in the game's fall; once back it settles first (NativeSettle).
+                        slot.native_settling = true;
+                        slot.native_settle_frames = 0;
                         NativeHide(slot, guest);  // row 353: not drawn up there (no speck, no shadow)
                     } else if (t != nullptr && slot.native_parked) {
-                        // Shown again: on their place at once (a show, not a stray).
+                        // Back: on their place at once (a show, not a stray), its input and gravity live again,
+                        // but still not drawn (their donor drew this frame: NativeShown, settling since the park).
+                        // Row 381: it comes out of the game's fall, so it lands; its landing (a roll with the stick
+                        // held) is its own, not their player's. Drawn once its own command stands or moves
+                        // (NativeSettle, below on the next frames); not read: drawn on the next frame, as before.
                         native_live();
-                        Say("P" + std::to_string(slot.number) + " real Player shown");
-                        NativeUnhide(slot, guest);  // row 353: drawn again (only what we hid)
+                        Say("P" + std::to_string(slot.number) + " real Player back on their place");
                         Pose(slot, guest, t->position, &t->rotation, now_ms);
                         slot.body_move = true;
                         slot.native_parked = false;
                         slot.native_far = 0;
+                        NativeSettle(slot.native_settling, slot.native_settle_frames, OwnCommand(guest, slot.actor));
                     } else if (t != nullptr) {
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
@@ -882,6 +919,23 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             }
                         } else {
                             slot.native_far = 0;
+                        }
+                        // Row 381: drawn as this frame's donor was decided at the frame's start (NativeShown: settling
+                        // or not), so the swap has no frame with both or neither; then its settle for the next frame.
+                        if (slot.native_settling) {
+                            NativeHide(slot, guest);
+                        } else if (slot.native_hidden) {
+                            NativeUnhide(slot, guest);  // row 353: drawn again (only what we hid)
+                            Say("P" + std::to_string(slot.number) + " real Player shown");
+                        }
+                        const bool was_settling = slot.native_settling;
+                        const auto own = OwnCommand(guest, slot.actor);
+                        if (NativeSettle(slot.native_settling, slot.native_settle_frames, own) && !was_settling &&
+                            own && std::find(slot.native_own_said.begin(), slot.native_own_said.end(), *own) ==
+                                       slot.native_own_said.end()) {
+                            slot.native_own_said.push_back(*own);  // (once a command: a staircase has many steps)
+                            Say("P" + std::to_string(slot.number) + " real Player plays '" + *own +
+                                "' by itself (not their command): their donor stands in until it stands or moves");
                         }
                     }
                     // rc17 (native-pvp-0130, review-c123-34): LivePvpActor is the body that is SHOWN. The real
@@ -1694,6 +1748,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.actor_name = target.actor;
     slot.native = CoopNativePlayer::IsPlayerActor(target.actor);
     slot.native_parked = false;
+    slot.native_settling = false;  // row 381: a new actor has not fallen yet
+    slot.native_settle_frames = 0;
+    slot.native_hidden = false;
+    slot.native_own_said.clear();
     slot.native_gravity = 1.0f;
     slot.native_no_cct = false;
     slot.native_hid_bits = 0;  // row 353: a new actor: nothing of it hidden by us
@@ -2502,6 +2560,7 @@ bool Director::TeleportQueued(Guest& guest, std::uint64_t actor) const {
 // +0x2e70a54, +0x301a37c: fmov s0, #1.0 then that call), so shown = 1.0, parked = 0: no fall under the floor.
 void Director::NativeHide(Slot& slot, Guest& guest) {
     if (slot.actor == 0) return;
+    slot.native_hidden = true;
     std::uint32_t before = 0;
     if (guest.Fetch32(slot.actor + CoopCharColours::kActorFlags, 0, kNativeHideBits, &before)) {
         slot.native_hid_bits |= before & kNativeHideBits;
@@ -2533,6 +2592,7 @@ void Director::NativeHide(Slot& slot, Guest& guest) {
 
 void Director::NativeUnhide(Slot& slot, Guest& guest) {
     slot.native_hid_said = false;
+    slot.native_hidden = false;
     if (slot.actor == 0) {
         slot.native_hid_bits = 0;
         slot.native_hid_gear.clear();
@@ -2596,6 +2656,12 @@ std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
     pending_ = Pending::gravity;
     Say("P" + std::to_string(slot.number) + " real Player gravity scale " + (want == 0.0f ? "0 (parked)" : "1 (shown)"));
     return c;
+}
+
+std::optional<std::string> Director::OwnCommand(Guest& guest, std::uint64_t actor) {
+    const std::uint64_t controller = actor != 0 ? Controller(guest, actor) : 0;
+    if (controller == 0) return std::nullopt;
+    return Playing(guest, controller);
 }
 
 // The AS controller of an actor; 0 when the chain is not there.
@@ -4786,12 +4852,15 @@ bool Planner::NativeKept(const Remote& r) {
 
 bool Planner::NativeMoves(const Remote& r) {
     if (!r.anim) return true;
-    const std::string_view a = r.anim->name;
+    return IsNativeMoveCommand(r.anim->name);
+}
+
+bool Planner::IsNativeMoveCommand(std::string_view name) {
     // The commands the game's Player plays by itself from the stick and where it stands (coop_puppet.h).
     for (const std::string_view m : kNativeMoveCommands) {
-        if (a == m) return true;
+        if (name == m) return true;
     }
-    return a.empty();
+    return name.empty();
 }
 
 std::uint64_t Planner::LookKey(const Remote& r) {
