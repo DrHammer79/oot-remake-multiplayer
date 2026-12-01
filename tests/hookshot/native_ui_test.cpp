@@ -567,9 +567,10 @@ TEST_CASE("native ui: our page closes when its time is over, only while the bann
     // back. (Any other close in the page's time puts it back: the revive-bar-0131 test.)
     World v;
     ui::Banner c;
-    v.g.Put<std::uint64_t>(At(ui::addr::kMenuManagerAt), 0x99000000);
+    v.g.Put<std::uint64_t>(At(ui::addr::kMenuManagerAt), 0x9B000000);
+    v.g.Put<std::uint64_t>(0x9B000000 + ui::addr::kInfoQueue, 0x9C000000);   // (a pointer to the queue)
     REQUIRE(c.Show(v.g, v.ring, Line("Saria", "hi"), 0));
-    v.g.Put<std::int32_t>(0x99000000 + ui::addr::kInfoQueue + ui::addr::kInfoQueueCount, 1);
+    v.g.Put<std::int32_t>(0x9C000000 + ui::addr::kInfoQueueCount, 1);
     v.Shut();
     CHECK_FALSE(c.Step(v.g, v.ring, std::nullopt, 100));
     CHECK(v.g.CallsTo(kOpen).size() == 1);
@@ -809,16 +810,34 @@ TEST_CASE("native ui: the game closing the held line mid-revive puts it straight
 TEST_CASE("native ui: the game's banner queue never idles a line of ours shut, a game line wins (revive-bar-0131-2)") {
     // The cause of row 381 (main 1.1.1, f_833ce070): while nothing is posted the queue adds each frame's delta to its
     // +0x2c8 while the banner is open and, past 180 (about 3 s), closes the banner, whoever's it is.
-    constexpr std::uint64_t kMenu = 0x99000000;
+    constexpr std::uint64_t kMenu = 0x9B000000, kQueue = 0x9C000000;
     CHECK(kMain + ui::addr::kMenuManagerAt == 0x84e9cfa8);
     World w;
+    ui::Banner b;
+    // No queue yet (the manager's pointer null): nothing read through it, nothing written.
     w.g.Put<std::uint64_t>(At(ui::addr::kMenuManagerAt), kMenu);
-    const std::uint64_t queue = kMenu + ui::addr::kInfoQueue;
+    w.g.Put<std::uint64_t>(kMenu + ui::addr::kInfoQueue, 0);
+    {
+        ui::Banner n;
+        ui::HoldBanner("You are down  0:30");
+        REQUIRE(n.Step(w.g, w.ring, ui::HeldBanner(), 0));
+        w.Up();
+        CHECK(n.Step(w.g, w.ring, ui::HeldBanner(), 33));
+        CHECK(w.g.Get<std::uint64_t>(kMenu + ui::addr::kInfoQueue) == 0);
+        CHECK(w.g.mem.count(ui::addr::kInfoQueueIdle) == 0);
+        ui::EndBanner();
+        CHECK_FALSE(n.Step(w.g, w.ring, ui::HeldBanner(), 66));
+        w.Shut();
+        w.g.calls.clear();
+    }
+    // The manager holds a POINTER to its queue at +0x520 (every game use: 'ldr x0, [manager, #0x520]').
+    w.g.Put<std::uint64_t>(kMenu + ui::addr::kInfoQueue, kQueue);
+    w.g.Put<float>(kMenu + ui::addr::kInfoQueue + ui::addr::kInfoQueueIdle, 77.0f);   // manager+0x7e8: not ours
+    const std::uint64_t queue = kQueue;
     w.g.Put<std::int32_t>(queue + ui::addr::kInfoQueueCount, 0);
     w.g.Put<float>(queue + ui::addr::kInfoQueueIdle, 0.0f);
     const auto idle = [&] { return w.g.Get<float>(queue + ui::addr::kInfoQueueIdle); };
     const auto opens = [&] { return w.g.CallsTo(kOpen); };
-    ui::Banner b;
     // The game's own banner up: its idle clock is the game's, never touched.
     w.Up();
     w.g.Put<std::uint64_t>(kBox + ui::addr::kBoxText, 0x84000000);
@@ -878,6 +897,9 @@ TEST_CASE("native ui: the game's banner queue never idles a line of ours shut, a
     w.g.Put<float>(queue + ui::addr::kInfoQueueIdle, 120.0f);
     CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 27033));
     CHECK(idle() == 0.0f);
+    // The manager's own field at +0x520 + 0x2c8 never written (2dc3d2399 wrote it: one dereference short).
+    CHECK(w.g.Get<float>(kMenu + ui::addr::kInfoQueue + ui::addr::kInfoQueueIdle) == 77.0f);
+    CHECK(w.g.Get<std::uint64_t>(kMenu + ui::addr::kInfoQueue) == kQueue);
 }
 
 TEST_CASE("native ui: a held line whose text changes every frame never replays the banner (revive-flicker-0121)") {

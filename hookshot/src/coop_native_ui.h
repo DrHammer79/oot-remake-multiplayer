@@ -43,7 +43,8 @@ inline constexpr std::uint64_t kInfoVtable = 0x4bed7c8;       // 0x84c0d7c8
 inline constexpr std::uint64_t kInfoOpenMode = 2;             // slot 5's mode (the game's f_83419b10: 2 or 3)
 inline constexpr std::uint64_t kInfoOpenDirect = 3;           // slot 5's mode 3: 'open_Direct', up at once, no 'open' played
 inline constexpr std::uint8_t kStateClosing = 3;              // +0x1a6 while its 'close' plays
-// revive-bar-0131-2: the game's banner queue (main 1.1.1, read by disassembly). Game code posts its info lines with
+// revive-bar-0131-2: the game's banner queue (main 1.1.1, read by disassembly; the manager's +0x520 POINTS to it).
+// Game code posts its info lines with
 // f_804d4180(queue, kind, text) (8 slots of 0x58 at +0x8, their count at +0x4); f_833ce070, run each frame by the menu
 // manager's step (0x8342a8a0), shows them on SimpleInfo_00. While nothing is posted and the banner is open (state 2, no
 // close asked) it adds the frame's delta (the object at main+0x4e94b20, +0x10) to +0x2c8 and, past 180 (about 3 s;
@@ -52,7 +53,7 @@ inline constexpr std::uint8_t kStateClosing = 3;              // +0x1a6 while it
 // writes 0 to +0x2c8). A posted line while another banner is up: the queue closes it with request -4, then opens its
 // own (f_83419b10).
 inline constexpr std::uint64_t kMenuManagerAt = 0x4e7cfa8;    // main+: the global holding the menu manager (*0x84e9cfa8)
-inline constexpr std::uint64_t kInfoQueue = 0x520;            // the menu manager's banner queue
+inline constexpr std::uint64_t kInfoQueue = 0x520;            // the menu manager's pointer to its banner queue
 inline constexpr std::uint64_t kInfoQueueCount = 0x4;         // s32: lines posted, not shown yet
 inline constexpr std::uint64_t kInfoQueueIdle = 0x2c8;        // f32: the open banner's time; closed past 180
 inline constexpr int kCloseForQueued = -4;                    // +0x1a5 when the queue closes the banner for its own line
