@@ -17,7 +17,7 @@ const Vec3 kLink{0.0f, 0.0f, 0.0f};
 // A young (child) player's copy unless said otherwise: only those are ever lifted.
 // `left`: the director left it to the game (LiftYield; round 6: only such a copy is asked for).
 CopyView Copy(std::uint8_t number, Vec3 drawn, std::optional<Vec3> game, bool young = true, bool left = true) {
-    return CopyView{number, drawn, game, young, left};
+    return CopyView{number, drawn, game, young, left, std::nullopt};
 }
 
 // A copy the game lifted onto our Link's hands: drawn on the floor beside us, raised 0.9 m by the game.
