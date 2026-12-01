@@ -1329,3 +1329,36 @@ TEST_CASE("lift player: row 378, the Lifter takes the copy before it moves: kept
         CHECK(out.skipped == 0);
     }
 }
+
+TEST_CASE("lift-anim-0131: every carried player is shown by its carried pose, and our carrier by its own carry") {
+    SUBCASE("nothing lifted: nobody") {
+        CHECK(ShownOfLifts(0, 0, {}) == LiftShown{});
+    }
+    SUBCASE("lifter game: the copy our Lifter holds or threw (2 players, host or client)") {
+        const LiftShown s = ShownOfLifts(2, 0, {});
+        CHECK(s.carried == (1u << 2));
+        CHECK(s.our_carrier == 0);
+    }
+    SUBCASE("lifted game: our carrier is shown by its donor, our own Link is no copy here") {
+        const LiftShown s = ShownOfLifts(0, 3, {});
+        CHECK(s.carried == 0);
+        CHECK(s.our_carrier == 3);
+    }
+    SUBCASE("third game (3 players): every watched lift, held or thrown") {
+        Watcher::Carry held, thrown;
+        held.lifter = 1;
+        held.lifted = 2;
+        thrown.lifter = 4;
+        thrown.lifted = 5;
+        thrown.phase = proto::LiftPhase::flying;
+        const LiftShown s = ShownOfLifts(0, 0, {held, thrown});
+        CHECK(s.carried == ((1u << 2) | (1u << 5)));
+        CHECK(s.our_carrier == 0);
+    }
+    SUBCASE("a number out of the mask's range is left out (never a shift past 31)") {
+        Watcher::Carry far;
+        far.lifter = 1;
+        far.lifted = 40;
+        CHECK(ShownOfLifts(32, 0, {far}).carried == 0);
+    }
+}

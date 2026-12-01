@@ -1037,4 +1037,33 @@ private:
     std::vector<Carry> carries_;
 };
 
+// lift-anim-0131 (owner 2026-12-01: "get the native hold animation in too ... built like how the game holds Ruto").
+// How a lift is SHOWN on our screen, from what this game knows of every lift in it:
+// - `carried`, bit n: player n is carried now (held or thrown, until landed): its copy plays the AS command its
+//   samples name (CarriedAnimation: Ruto's carried pose on a _Carry twin, Link's own Eaten on a plain copy), never
+//   its bones. Cause (owner-final2, rc 6ed24e5e6): the full-body pose copy (coop_pose) wins over the AS commands,
+//   and the carried player's own Link, put on the lifter's places, plays Fall / Slide ('carried: our own Link plays
+//   ...'), so every copy of him flailed in those bones and the carried pose was never played. Our own copy held by
+//   our Lifter (`we_hold`, holding or flying) and every lift a third game watches (`watched`) are carried.
+// - `our_carrier`: the player carrying our Link (`carried_by`, Victim::By). Their copy is shown by their look donor
+//   (a puppet), which takes their bones: the game's own Ruto carry their Link plays on their screen (Lift_Up_Ruto,
+//   Pose_Ruto / _Run, Lift_Put_Ruto, Lift_Throw_Ruto). Their real Player copy takes no bones (Director::PoseFrame
+//   skips native slots) and runs its own AI on their pad, which holds nothing here: it walked arms down.
+struct LiftShown {
+    std::uint32_t carried = 0;
+    std::uint8_t our_carrier = 0;
+    bool operator==(const LiftShown&) const = default;
+};
+inline LiftShown ShownOfLifts(std::uint8_t we_hold, std::uint8_t carried_by,
+                              const std::vector<Watcher::Carry>& watched) {
+    LiftShown out;
+    const auto mark = [&out](std::uint8_t n) {
+        if (n != 0 && n < 32) out.carried |= 1u << n;
+    };
+    mark(we_hold);
+    for (const auto& c : watched) mark(c.lifted);
+    out.our_carrier = carried_by;
+    return out;
+}
+
 } // namespace CoopLiftPlayer

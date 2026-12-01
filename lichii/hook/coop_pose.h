@@ -396,5 +396,10 @@ inline constexpr std::uint64_t kFreshMs = 1000;
 // stream that stopped leave the puppet to its AS commands, never frozen in
 // the last pose written. The director goes by Drives && Writes.
 bool Writes(std::uint8_t number, std::uint64_t now_ms);
+// lift-anim-0131: players shown by their AS commands, never their bones (bit n: player n; CoopLiftPlayer::ShownOfLifts
+// .carried, a carried player). Their puppets take no body pose (written or not) and Drives says no at once, so
+// the director plays the carried pose their samples name the same frame. Any thread.
+void SetAsShown(std::uint32_t players);
+bool AsShown(std::uint8_t number);
 
 }  // namespace CoopPose
