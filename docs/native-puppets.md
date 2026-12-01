@@ -301,6 +301,16 @@ or for `kYieldMaxUs` at most; a refused or ended hold is not held on (spent unti
 `P<n> lift: the game raised it ... left to the game for our lift` / `... placed again`. Link's Ruto clips
 (Player_Child/Adult AS: `Lift_Ready_Ruto`, `Lift_Up_Ruto`, `Pose_Ruto`, `Lift_Throw_Ruto` ...) all match `OurLinkLifts`.
 
+**Row 312, round 8 (lift-child-312-7, rc17q: the standing lift went overhead ~0.4 s and dropped; no 'asking' line in
+any try).** The place record the Lifter reads (`CoopPuppet::GamePlaces`, one per player) was written by every
+`CoopPuppet::Director` for every slot it drew, keyed by `PlayerOf(number)`: the fairy's own Director (`coop_fairy.cpp`)
+draws P2's Navi as slot 2, so each frame its record (not left, nothing held, the fairy's place) replaced the look
+donor's (0x42: left to the game, held by our Lifter), and the Lifter never asked. Unasked, B kept sending its
+standing place and LiftYield's `kYieldMaxFrames` put the copy back; `GameHolds` stayed 0, so a downed B could be
+revived while carried. Now only a liftable, non-native copy slot (`CoopLiftPlayer::LiftKeyed`) writes that record or
+is held; the fairy and a real Player never are. Every skip of a copy our Link's lift is on is logged once a lift
+(`coop: lift: P<n>'s copy is left to our Link's lift (...), not asked: <why>`; `... no copy is watched: ...`).
+
 **Row 312, round 6 (lift-child-312-6): only THIS copy.** Rounds 4 and 5 left any young copy moved 0.25 m beside our
 Link to the game while his verbs lift, so a pot carried while another player was pushed into him could lift that
 player. Where the game records what our Link holds (the Lifter's actor, the copy's Liftable bind state) is not
