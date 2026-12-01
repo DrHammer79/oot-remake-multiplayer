@@ -179,6 +179,84 @@ TEST_CASE("pvp native: gap 8: the victim checks a shot or blast against the atta
     }
 }
 
+TEST_CASE("pvp native: review-b213-1: the 242 hand-over is per item kind and per connection") {
+    const auto c = [](proto::DamageCause cause) { return static_cast<std::uint8_t>(cause); };
+    SUBCASE("a seed seen natively drops only the seed's 242, not the boomerang's or the hookshot's") {
+        LegacyLedger l;
+        CHECK(l.Struck(2, LegacyKey::seed));
+        CHECK_FALSE(l.Struck(2, LegacyKey::seed));  // logged once
+        CHECK(l.Drops(2, c(proto::DamageCause::seed)));
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::boomerang)));
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::hookshot)));
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::nut)));
+        CHECK_FALSE(l.Drops(3, c(proto::DamageCause::seed)));  // another player
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::unknown)));
+    }
+    SUBCASE("an arrow of any element is one kind") {
+        LegacyLedger l;
+        l.Struck(2, LegacyKey::arrow);
+        CHECK(l.Drops(2, c(proto::DamageCause::fire_arrow)));
+        CHECK(l.Drops(2, c(proto::DamageCause::light_arrow)));
+    }
+    SUBCASE("an answer names the kind of our strike with that seq, for that victim only") {
+        LegacyLedger l;
+        l.Sent(2, 1, LegacyKey::seed);
+        l.Sent(3, 2, LegacyKey::arrow);
+        CHECK_FALSE(l.Answered(2, 2));  // our seq 2 went to 3, not to 2
+        CHECK(l.Answered(2, 1) == LegacyKey::seed);
+        CHECK_FALSE(l.Answered(2, 1));  // known already
+        CHECK(l.Judges(2, c(proto::DamageCause::seed)));
+        CHECK_FALSE(l.Judges(2, c(proto::DamageCause::boomerang)));
+        CHECK_FALSE(l.Judges(3, c(proto::DamageCause::arrow)));
+    }
+    SUBCASE("a reconnect: our seq starts at 1 again, an old entry never matches a new answer") {
+        LegacyLedger l;
+        l.Sent(2, 1, LegacyKey::seed);  // the last connection
+        l.Reset();
+        CHECK(l.SentSize() == 0);
+        // This connection: our strike 1 to P2 is a sword; P2's answer to it must not mark the seed.
+        l.Sent(2, 1, LegacyKey::melee);
+        CHECK(l.Answered(2, 1) == LegacyKey::melee);
+        CHECK_FALSE(l.Judges(2, c(proto::DamageCause::seed)));
+        CHECK(l.Judges(2, c(proto::DamageCause::sword)));
+    }
+    SUBCASE("a player leaves or joins: everything about it goes, the others' stays") {
+        LegacyLedger l;
+        l.Sent(2, 1, LegacyKey::seed);
+        l.Sent(3, 2, LegacyKey::seed);
+        l.Struck(2, LegacyKey::bomb);
+        CHECK(l.Answered(3, 2) == LegacyKey::seed);
+        l.Forget(2);
+        CHECK(l.SentSize() == 1);
+        CHECK_FALSE(l.Answered(2, 1));
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::bomb)));
+        CHECK(l.Judges(3, c(proto::DamageCause::seed)));
+        l.Forget(3);
+        CHECK_FALSE(l.Judges(3, c(proto::DamageCause::seed)));
+    }
+    SUBCASE("at most kSent strikes are kept; out-of-range players are ignored") {
+        LegacyLedger l;
+        for (std::uint32_t s = 1; s <= LegacyLedger::kSent + 5; ++s) l.Sent(2, s, LegacyKey::arrow);
+        CHECK(l.SentSize() == LegacyLedger::kSent);
+        CHECK_FALSE(l.Answered(2, 1));
+        l.Sent(0, 1, LegacyKey::arrow);
+        l.Sent(proto::kMaxPlayers + 1, 1, LegacyKey::arrow);
+        CHECK(l.SentSize() == LegacyLedger::kSent);
+        CHECK_FALSE(l.Struck(0, LegacyKey::arrow));
+    }
+    SUBCASE("the victim knows a shot's kind from the attacker's OBJECT_SPAWN") {
+        MadePaths paths;
+        const proto::ObjectId nut{proto::ObjectKind::made, 2, 7};
+        paths.Spawn(nut, Vec3{0, 1, 0}, 1'000'000, c(proto::DamageCause::nut));
+        CHECK(paths.Cause(nut, 2, 1'500'000) == c(proto::DamageCause::nut));
+        CHECK_FALSE(paths.Cause(nut, 3, 1'500'000));
+        CHECK_FALSE(paths.Cause(nut, 2, 1'000'001 + MadePaths::kKeepUs));
+        paths.Forget(2);
+        CHECK_FALSE(paths.Cause(nut, 2, 1'500'000));
+        CHECK(paths.Size() == 0);
+    }
+}
+
 TEST_CASE("pvp native: gap 8: Din's Fire counts only while its caster's cast is live or just ended") {
     CastWatch casts;
     constexpr std::uint64_t t0 = 20'000'000;
@@ -451,23 +529,31 @@ TEST_CASE("pvp native: row 309 switch: the glue is on by default, 0 or off turns
     CHECK_FALSE(GlueOn("0"));
     CHECK_FALSE(GlueOn("off"));
     CHECK_FALSE(GlueOn("OFF"));
-    // Gap 8: every item's 242 is covered by a native strike of its own source.
-    const auto source = [](proto::DamageCause c) { return LegacySource(static_cast<std::uint8_t>(c)); };
-    CHECK(source(proto::DamageCause::sword) == proto::PvpSource::sword);
-    CHECK(source(proto::DamageCause::hammer) == proto::PvpSource::sword);
+    // Gap 8: every item's 242 is covered by a native strike of its own item kind.
+    const auto key = [](proto::DamageCause c) { return KeyOfCause(static_cast<std::uint8_t>(c)); };
+    CHECK(key(proto::DamageCause::sword) == LegacyKey::melee);
+    CHECK(key(proto::DamageCause::hammer) == LegacyKey::melee);
     for (const auto cause : {proto::DamageCause::arrow, proto::DamageCause::fire_arrow, proto::DamageCause::ice_arrow,
-                             proto::DamageCause::light_arrow, proto::DamageCause::hookshot,
-                             proto::DamageCause::boomerang, proto::DamageCause::nut, proto::DamageCause::seed}) {
-        CHECK(source(cause) == proto::PvpSource::shot);
+                             proto::DamageCause::light_arrow}) {
+        CHECK(key(cause) == LegacyKey::arrow);
     }
-    CHECK(source(proto::DamageCause::bomb) == proto::PvpSource::blast);
-    CHECK(source(proto::DamageCause::magic) == proto::PvpSource::other);
+    CHECK(key(proto::DamageCause::seed) == LegacyKey::seed);
+    CHECK(key(proto::DamageCause::nut) == LegacyKey::nut);
+    CHECK(key(proto::DamageCause::boomerang) == LegacyKey::boomerang);
+    CHECK(key(proto::DamageCause::hookshot) == LegacyKey::hookshot);
+    CHECK(key(proto::DamageCause::bomb) == LegacyKey::bomb);
+    CHECK(key(proto::DamageCause::magic) == LegacyKey::magic);
     for (const auto cause : {proto::DamageCause::unknown, proto::DamageCause::killed, proto::DamageCause::reflected}) {
-        CHECK_FALSE(source(cause));
+        CHECK_FALSE(key(cause));
         CHECK_FALSE(LegacyCovered(static_cast<std::uint8_t>(cause)));
     }
-    CHECK(SourceIndex(proto::PvpSource::sword) == 0);
-    CHECK(SourceIndex(proto::PvpSource::other) == proto::kPvpSourceMax - 1);
+    const auto seed = static_cast<std::uint8_t>(proto::DamageCause::seed);
+    CHECK(KeyOfStrike(proto::PvpSource::sword, std::nullopt) == LegacyKey::melee);
+    CHECK(KeyOfStrike(proto::PvpSource::other, std::nullopt) == LegacyKey::magic);
+    CHECK(KeyOfStrike(proto::PvpSource::shot, seed) == LegacyKey::seed);
+    CHECK_FALSE(KeyOfStrike(proto::PvpSource::shot, std::nullopt));  // its object's kind not known: no key
+    CHECK(KeyOfStrike(proto::PvpSource::blast, static_cast<std::uint8_t>(proto::DamageCause::bomb)) ==
+          LegacyKey::bomb);
 }
 
 TEST_CASE("pvp native: life never goes under zero on path B") {

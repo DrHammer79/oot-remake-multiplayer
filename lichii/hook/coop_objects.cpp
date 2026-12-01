@@ -5722,6 +5722,7 @@ private:
                 hit.from.made = shot->made;
                 hit.from.blast = shot->blast;
                 hit.from.cast = shot->cast;
+                hit.cause = shot->cause;
                 hit.own_shot = true;
             }
             for (std::size_t i = 0; i < hit.kind.size(); ++i) {

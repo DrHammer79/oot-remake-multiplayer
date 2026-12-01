@@ -608,6 +608,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             what.made = m.id;
             const auto* info = CoopProjectiles::Find(m.name);
             what.blast = info != nullptr && info->blasts;
+            if (info != nullptr) {
+                what.cause = static_cast<std::uint8_t>(CoopProjectiles::CauseOf(info->kind));  // as CoopPvp::OwnShot
+            }
             CoopProjectiles::TheOwnShots().Note(address, steady_us, what);
         }
     }
