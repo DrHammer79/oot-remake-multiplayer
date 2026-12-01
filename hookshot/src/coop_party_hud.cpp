@@ -504,6 +504,13 @@ bool Hud::MakeLive(Game& game, int slot, std::vector<std::string>* log) {
                  {first[0] + 78.0f * static_cast<float>(i % kPerRow), first[1] - 61.0f * static_cast<float>(i / kPerRow)});
     }
     if (v.part2_pane != 0) game.Call(game.At(addr::kPaneShow), {v.part2_pane, 0, 0, 0, 0});
+    // Row 379: the gauge's new-heart effect (Pa_Born_00: the game's gauge set-up, main+0xc004c4, hangs its Born
+    // animation on it, gauge+0x730) is never ours to play: a copy's would show at the clone's place at its first frame.
+    if (const std::uint64_t n = Name(game, "Pa_Born_00"); n != 0) {
+        if (const std::uint64_t born = call(addr::kTablePane, {v.root, n, 0, 0, 0}); born != 0) {
+            game.Call(game.At(addr::kPaneShow), {born, 0, 0, 0, 0});
+        }
+    }
     HideLive(game, v);
     MakeLiveName(game, slot, log);
     if (log) {

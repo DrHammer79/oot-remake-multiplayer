@@ -108,40 +108,18 @@ std::uint64_t ScreenRoot(Game& game, std::uint64_t screen) {
 
 void FadeShow(Game& game, std::uint64_t pane, Fade& fade, bool want) {
     if (pane == 0) return;
-    const auto alpha = [&](float a) {
-        return game.CallFloat(game.MainBase() + addr::kPaneAlpha, pane, a).has_value();
-    };
-    switch (CoopShowStep::NextShow(fade.shown, want)) {
-    case CoopShowStep::ShowStep::kNone:
-        return;
-    case CoopShowStep::ShowStep::kShow:
-        if (fade.shown == 2) {   // still fading: its own alpha back (and shown, if the game hid it meanwhile)
-            if (!alpha(fade.own)) return;
-            if (PaneShown(game, pane) || ShowPane(game, pane, true)) fade.shown = 1;
-            return;
+    struct Ops {
+        Game& game;
+        std::uint64_t pane;
+        bool shown() { return PaneShown(game, pane); }
+        std::optional<float> own() {
+            float a = 0.0f;
+            return ReadValue(game, pane + addr::kPaneOwnAlpha, a) ? std::optional<float>(a) : std::nullopt;
         }
-        if (ShowPane(game, pane, true)) fade.shown = 1;
-        return;
-    case CoopShowStep::ShowStep::kFadeOut: {
-        if (!PaneShown(game, pane)) {   // hidden already (by the game, or never shown): nothing lit to fade
-            fade.shown = 0;
-            return;
-        }
-        float own = 0.0f;
-        if (ReadValue(game, pane + addr::kPaneOwnAlpha, own) && std::isfinite(own) && own > 0.0f && alpha(0.0f)) {
-            fade.own = own;
-            fade.shown = 2;
-            return;
-        }
-        if (ShowPane(game, pane, false)) fade.shown = 0;   // (its own alpha 0 already, or not set: hidden at once)
-        return;
-    }
-    case CoopShowStep::ShowStep::kHide:
-        ShowPane(game, pane, false);
-        alpha(fade.own);   // (hidden: no calc keeps it until the next show, whose stale frame is the stored 0)
-        fade.shown = 0;
-        return;
-    }
+        bool alpha(float a) { return game.CallFloat(game.MainBase() + addr::kPaneAlpha, pane, a).has_value(); }
+        bool show(bool on) { return ShowPane(game, pane, on); }
+    } ops{game, pane};
+    CoopShowStep::Step(ops, fade, want);
 }
 
 std::string Clean(std::string_view utf8, std::size_t max_bytes) {
