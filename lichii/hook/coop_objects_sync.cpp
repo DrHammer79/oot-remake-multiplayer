@@ -649,6 +649,14 @@ std::string_view PackFamily(std::string_view name) {
         return {};
     }
     if (name.starts_with("Enemy_Lizalfos") || name.starts_with("Enemy_Dinolfos")) return "lizalfos";
+    // lizalfos-sync-0131 (Arc, Dodongo's Cavern): the mid-boss pair runs the same pair AI (its actor pack loads
+    // Enemy_Lizalfos.brain.root and Lizalfos.action.CoopSwitch: reports/enemy-forms-342-ai.txt:1298-1310, 2512): one
+    // fights, the other waits at its safe place (ReturnToSafePosition) until its partner's coop message calls it in.
+    // As two bosses of their own they had an owner each, and boss turns moved each one alone, so the pair was split
+    // between games: the waiting one's owner never got its partner's call (a copy's held brain sends none) and it
+    // stayed out of reach for good, while the other game killed its half. One family of its own (bosses, not mixed
+    // with a plain pack): one owner for the pair, turns move both (MiddleBossPair).
+    if (name.starts_with("Enemy_MiddleBoss_Lizalfos")) return "middleboss_lizalfos";
     if (name.starts_with("Enemy_Stalfos")) return "stalfos";
     if (name.starts_with("Enemy_Wolfos")) return "wolfos";
     return {};
@@ -750,13 +758,17 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
             if (const std::string_view family = PackFamily(m.name); !family.empty()) {
                 // A pack (PackFamily): the root is the lowest id of its family within kPackReach (every game picks
                 // the same); a root linked before stays out to kGroupKeep times the reach.
+                // A mid-boss pair (MiddleBossPair) is one fight in one arena: every one of its family in the walk,
+                // at any distance (its waiting half stands at its safe place, away from the fight).
+                const bool boss_pair = MiddleBossPair(family);
                 const GroupInput* root = nullptr;
                 if (const auto was = linked.find(m.id); was != linked.end()) {
                     for (const GroupInput& r : walk) {
                         if (r.id != was->second) continue;
                         const float keep = kPackReach * kGroupKeep;
                         const float d2 = dist2(r, m);
-                        if (PackFamily(r.name) == family && !(m.id < r.id) && std::isfinite(d2) && d2 <= keep * keep) {
+                        if (PackFamily(r.name) == family && !(m.id < r.id) && std::isfinite(d2) &&
+                            (boss_pair || d2 <= keep * keep)) {
                             root = &r;
                         }
                         break;
@@ -767,8 +779,14 @@ std::vector<proto::ObjectGroupEntry> GroupsOf(
                     for (const GroupInput& r : walk) {
                         if (!(r.id < root->id) || PackFamily(r.name) != family) continue;
                         const float d2 = dist2(r, m);
-                        if (std::isfinite(d2) && d2 <= kPackReach * kPackReach) root = &r;
+                        if (std::isfinite(d2) && (boss_pair || d2 <= kPackReach * kPackReach)) root = &r;
                     }
+                }
+                if (boss_pair) {
+                    // Bosses: every one keeps its boss bit (its own boss lock, held life and turns, as before); a
+                    // member follows its root's owner (server run_ownership), so the turns move the pair together.
+                    out.push_back({m.id, root->id, proto::object_group::boss});
+                    continue;
                 }
                 // Never the boss bit: their AI is a plain enemy's (it chases only its owner's Link), and the boss
                 // rules would pass the pack between players, the mob shuttle the owner settled off (geno-fix-0119).
