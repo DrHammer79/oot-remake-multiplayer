@@ -484,7 +484,10 @@ TEST_CASE("twinrova-222: a kept record our AI never shoots goes back when the pa
     t.Publish(Part(Role::owner, 1));
     CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));  // 7 kept
     t.Publish(Part(Role::copy, 3));                  // handed on before our AI shot it
-    const auto call = t.Step(g, false, 0, kMain, 1200);
+    // boss-3p G3: our node may still hold it: it waits kOrphanMs for the new owner's prepare of that key.
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1200));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1200 + Table::kOrphanMs - 1));
+    const auto call = t.Step(g, false, 0, kMain, 1200 + Table::kOrphanMs);
     REQUIRE(call);
     CHECK(call->function == kMain + addr::kSleep);
     CHECK(static_cast<std::int32_t>(call->x[2]) == 7);
@@ -509,7 +512,9 @@ TEST_CASE("twinrova-222: handed to another player, our own AI's prepared and uns
     CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::sleep, kShooter, kOther, 0, false, &seen).skip);
     t.OnDone(seen, 1, 140);
     t.Publish(Part(Role::copy, 2));  // the owner is now player 2
-    auto call = t.Step(g, false, 0, kMain, 200);
+    // boss-3p G3: our node may hold 4: it waits kOrphanMs for the new owner's prepare of that key, unclaimed it goes.
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 200));
+    auto call = t.Step(g, false, 0, kMain, 200 + Table::kOrphanMs);
     REQUIRE(call);
     CHECK(call->function == kMain + addr::kSleep);
     CHECK(call->x[1] == kLightBall);
@@ -521,18 +526,28 @@ TEST_CASE("twinrova-222: handed to another player, our own AI's prepared and uns
     CHECK(t.GetCounts().copy_skipped == 0);
 }
 
-TEST_CASE("twinrova-222: a gap in the owner's list (still a copy) puts back even the record our AI was given") {
+TEST_CASE("boss-3p G3: a gap in the owner's list (still a copy) keeps the record our AI was given for the owner") {
+    // Before: put back, so our node waited on a sleeping record for good (nothing re-enters it while the owner's
+    // move goes on). Now the owner's open prepare of that key takes it and our node shoots it for the owner.
     Table t;
     t.SetOn(true);
     FakeGuest g;
     CopyWithPrepared(t, g);
     REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);
     t.Receive(kBoss, List(40, {PrepareShot(40, kLightBall, 5)}));  // seq 6 to 39 never came
-    const auto call = t.Step(g, false, 0, kMain, 1100);
-    REQUIRE(call);
-    CHECK(call->function == kMain + addr::kSleep);  // the owner's next move re-enters our node (native sync)
-    CHECK(static_cast<std::int32_t>(call->x[2]) == 7);
-    CHECK(t.GetCounts().kept_given == 0);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));  // no sleep of 7, and no prepare made: 5 is our 7
+    CHECK(t.GetCounts().put_back == 0);
+    CHECK(t.GetCounts().orphan_taken == 1);
+    t.Receive(kBoss, List(41, {PrepareShot(40, kLightBall, 5), ShootShot(41, kLightBall, 5)}));
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 7);
+    Seen seen;
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g)).skip);
+    CHECK(seen.carry);
+    CHECK(g.Get<std::int32_t>(kParams + addr::kShootIndex) == 7);
+    t.OnDone(seen, 1, 1200);
+    CHECK(t.GetCounts().own_carried == 1);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1200 + Table::kOrphanMs));  // nothing left to put back
 }
 
 // twinrova-286 (row 286 rest): attacks not seen on a copy with no hand-over, and a new owner's first shot of a kept
@@ -753,4 +768,98 @@ TEST_CASE("boss-3p G2: the session ends: records prepared for the old owner go b
     CHECK(t.GetCounts().kept_given == 1);
     CHECK(t.GetCounts().session_end_put_back == 1);
     CHECK_FALSE(t.Step(g, false, 0, kMain, 1200));      // the leftover is gone
+}
+
+// boss-3p G3 (boss-3p-audit): with 3+ players an A->B hand-over while we (C) stay a copy slept the record our own
+// AI's Prepare node held; the node waited for good, and a later made-ours resume (B leaves or goes down) went on with
+// it stuck: row 222's hang. Each case fails on c679113ee.
+TEST_CASE("boss-3p G3: A->B while we stay a copy: the record our node holds stays, B's prepare takes it, made ours it is ours") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);  // player 2 (A) owns it; our record 7 for A's 2
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);  // our node holds 7
+    t.Publish(Part(Role::copy, 4), 1100);  // A -> B (player 4); we stay a copy
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));  // 7 is not slept
+    CHECK(t.GetCounts().put_back == 0);
+    CHECK(t.GetCounts().orphan_kept == 1);
+    // Before B's list came, our node's own shoot of 7 does not run (B decides that bullet).
+    g.Put<std::uint32_t>(kParams + addr::kShootKey, kLightBall);
+    g.Put<std::int32_t>(kParams + addr::kShootIndex, 7);
+    Seen seen;
+    Answer a = t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g));
+    CHECK(a.skip);
+    CHECK(a.x0 == 0);
+    // B's first list: the prepare of the record B's own AI kept (its 9, A's place).
+    t.Receive(kBoss, List(1, {PrepareShot(1, kLightBall, 9)}));
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1150));  // taken by our 7: no prepare made
+    CHECK(t.GetCounts().orphan_taken == 1);
+    // B leaves: ours now. 7 stays with our node (not slept) and our first list holds its prepare.
+    t.Publish(Part(Role::owner, 3), 1200);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1200));
+    CHECK(t.GetCounts().put_back == 0);
+    CHECK(t.GetCounts().kept_given == 1);
+    a = t.OnCall(ReaderOf(g), Kind::shoot, kShooter, kParams, 0, false, &seen, WriterOf(g));
+    CHECK_FALSE(a.skip);  // our own shoot of 7 runs and is sent
+    t.OnDone(seen, 1, 1250);
+    const auto mine = t.OwnerShots(kBoss, 1250);
+    REQUIRE(mine);
+    REQUIRE(mine->recent.size() == 2);
+    CHECK(mine->recent[0].kind == Kind::prepare);
+    CHECK(mine->recent[0].index == 7);
+    CHECK(mine->recent[1].kind == Kind::shoot);
+    CHECK(mine->recent[1].asked == 7);
+}
+
+TEST_CASE("boss-3p G3: A->B, then made ours before B's list came: the record our node holds is kept for it") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);
+    t.Publish(Part(Role::copy, 4), 1100);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));
+    t.Publish(Part(Role::owner, 3), 1150);  // B went down at once
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1150 + Table::kOrphanMs));  // never slept
+    CHECK(t.GetCounts().put_back == 0);
+    CHECK(t.GetCounts().kept_given == 1);
+    const auto mine = t.OwnerShots(kBoss, 1150);
+    REQUIRE(mine);
+    REQUIRE(mine->recent.size() == 1);  // its prepare, A's place, for the copies
+    CHECK(mine->recent[0].index == 7);
+}
+
+TEST_CASE("boss-3p G3: our own AI asks prepare of that key again: the orphan it no longer holds goes back") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);
+    t.Publish(Part(Role::copy, 4), 1100);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100));
+    OwnPrepare(t, g, kOther, 0, 1110);  // another key: nothing
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1110));
+    OwnPrepare(t, g, kLightBall, 0, 1120);  // its node entered again (B's move put in): it holds no record
+    const auto call = t.Step(g, false, 0, kMain, 1120);
+    REQUIRE(call);
+    CHECK(call->function == kMain + addr::kSleep);
+    CHECK(static_cast<std::int32_t>(call->x[2]) == 7);
+    CHECK_FALSE(t.Step(g, true, 1, kMain, 1120));
+    CHECK(t.GetCounts().orphan_put_back == 1);
+    // Made ours now: nothing of it is kept.
+    t.Publish(Part(Role::owner, 3), 1200);
+    CHECK(t.GetCounts().kept_given == 0);
+}
+
+TEST_CASE("boss-3p G3: our own AI's sleep of the record it held lets it go (the game's own sleep runs)") {
+    Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    CopyWithPrepared(t, g);
+    REQUIRE(static_cast<std::int32_t>(OwnPrepare(t, g, kLightBall, 0, 1010).x0) == 7);
+    t.Publish(Part(Role::copy, 4), 1100);
+    Seen seen;
+    CHECK_FALSE(t.OnCall(ReaderOf(g), Kind::sleep, kShooter, kLightBall, 7, false, &seen).skip);
+    CHECK_FALSE(t.Step(g, false, 0, kMain, 1100 + Table::kOrphanMs));  // nothing left to put back
+    CHECK(t.GetCounts().orphan_put_back == 0);
 }
