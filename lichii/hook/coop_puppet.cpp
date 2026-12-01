@@ -886,7 +886,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     }
                     // rc17 (native-pvp-0130, review-c123-34): LivePvpActor is the body that is SHOWN. The real
                     // Player's PvP twin only while it is shown; while it is parked its _Pvp donor stands in (below).
-                    // Parked, it is that player's other _Pvp body (LivePvpParkedActor: kept shielded for the swap back).
+                    // Parked, it is that player's other _Pvp body (LivePvpParkedActor: its Life kept held for the swap back).
                     if (const Target* t = Wanted(slot.number); t != nullptr && RemoteNative(slot) &&
                         slot.probe.Failed().empty() && slot.number < pvp_actors.size() &&
                         CoopPvpNative::IsPvpActor(slot.actor_name)) {

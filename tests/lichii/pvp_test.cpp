@@ -451,3 +451,47 @@ TEST_CASE("pvp: row 371: our replay written, its fall with no hit id is taken on
     CHECK_FALSE(w.Follow(gives, 14, 14, false, true, true));
     CHECK(gives[0].expect == 12);
 }
+
+TEST_CASE("pvp: gap 10: no PvP hit while down or dead, nor for 3 s after getting up") {
+    // Out: downed or spectating, life 0, or the dead status bit; a life not read is not out.
+    CHECK(CoopPvp::OurLinkOut(true, 12, 0));
+    CHECK(CoopPvp::OurLinkOut(false, 0, 0));
+    CHECK(CoopPvp::OurLinkOut(false, 12, proto::status::dead));
+    CHECK_FALSE(CoopPvp::OurLinkOut(false, 12, 0));
+    CHECK_FALSE(CoopPvp::OurLinkOut(false, std::nullopt, proto::status::loading));
+
+    CoopPvp::UpWatch w;
+    CHECK_FALSE(w.Rising(kS));  // never down: hittable
+    w.See(false, kS);
+    CHECK_FALSE(w.Rising(kS));
+    w.See(true, kS);
+    CHECK(w.Rising(kS));
+    w.See(true, kS + 5'000'000);  // still down
+    CHECK(w.Rising(kS + 5'000'000));
+    const std::uint64_t up = kS + 6'000'000;
+    w.See(false, up);  // revived
+    CHECK(w.Rising(up));
+    CHECK(w.Rising(up + CoopPvp::kUpGraceUs - 1));
+    CHECK_FALSE(w.Rising(up + CoopPvp::kUpGraceUs));
+    CHECK_FALSE(w.Rising(up - 1));  // a clock gone back ends it
+    w.See(false, up + 100);         // up stays up: the grace runs from the getting up
+    CHECK_FALSE(w.Rising(up + CoopPvp::kUpGraceUs));
+    w.See(true, 0);  // no server clock: not seen
+    CHECK_FALSE(w.Rising(up + CoopPvp::kUpGraceUs));
+    w.See(true, up + 4'000'000);
+    w.Reset();
+    CHECK_FALSE(w.Rising(up + 4'000'000));
+
+    // Today's PVP_HIT path keeps such a hit off too (before, a hit downed a revived player again at once).
+    CoopPvp::Victim v;
+    auto me = Me(12);
+    me.rising = true;
+    const auto d = v.Hit(HitOn(2), true, me, Them(), kS);
+    REQUIRE(d);
+    CHECK(d->take == 0);
+    CHECK(d->hurt.flags == proto::pvp_hurt::guarded);
+    me.rising = false;
+    const auto e = v.Hit(HitOn(2), true, me, Them(), kS);
+    REQUIRE(e);
+    CHECK(e->take == 2);
+}

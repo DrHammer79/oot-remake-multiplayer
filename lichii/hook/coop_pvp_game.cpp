@@ -20,6 +20,7 @@
 #include "common/logging.h"
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
+#include "coop_dbno_game.h"
 #include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_pvp.h"
@@ -93,6 +94,38 @@ bool InMercy(std::uint64_t server_us) {
 
 std::uint64_t LastHurt() {
     return SharedLastHurt().load(std::memory_order_relaxed);
+}
+
+namespace {
+struct SharedUp {
+    std::mutex mutex;
+    UpWatch watch;
+    bool out = false;  // as last seen (for the log)
+};
+SharedUp& TheUp() {
+    static SharedUp up;
+    return up;
+}
+} // namespace
+
+void SeeOurLink(std::uint8_t status, std::uint64_t server_us) {
+    const auto dbno = CoopDbno::Shown();
+    const bool dbno_out = dbno && (dbno->kind == CoopDbno::View::Kind::downed ||
+                                   dbno->kind == CoopDbno::View::Kind::spectating);
+    const bool out = OurLinkOut(dbno_out, CoopObjects::OurLinkLife(), status);
+    SharedUp& up = TheUp();
+    std::lock_guard lock(up.mutex);
+    up.watch.See(out, server_us);
+    if (server_us != 0 && out != std::exchange(up.out, out)) {
+        LOG_INFO(Core, "coop: pvp: our Link {}", out ? "is down or dead: no PvP hit"
+                                                     : "got up: no PvP hit for 3 s (gap 10)");
+    }
+}
+
+bool Rising(std::uint64_t server_us) {
+    SharedUp& up = TheUp();
+    std::lock_guard lock(up.mutex);
+    return up.watch.Rising(server_us);
 }
 
 bool OnChat(std::string_view text, coop::host::Session& session) {
@@ -236,6 +269,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             status = me->status.value_or(0);
         }
     });
+    SeeOurLink(status, server_now_us);  // every frame (gap 10: since when we are up again)
 
     std::vector<Target> targets;
     for (const auto& r : CoopPuppet::Collect(session, server_now_us)) {
@@ -273,6 +307,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         local.event = reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
                                                                reading->event_whose);
         local.life = CoopObjects::OurLinkLife();
+        local.rising = Rising(server_now_us);
         if (!reading) {
             local.status |= proto::status::loading;  // no Link to read: a load
         }
@@ -300,7 +335,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 local.life = d->hurt.life;
             }
             LOG_INFO(Core, "coop: pvp: hit from P{} ({} quarter hearts): {}", h.player_number, h.amount,
-                     d->take > 0 ? "taken" : "kept off (cutscene, menu, load, or just hit)");
+                     d->take > 0 ? "taken" : "kept off (cutscene, menu, load, down or just up, or just hit)");
             send.emplace_back(d->hurt);
         }
     }

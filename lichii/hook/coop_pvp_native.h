@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -339,11 +340,12 @@ inline float SwordReach(std::optional<float> weapon_range) {
 }
 
 // The kept-off cases of today's PvP (coop_pvp.cpp Victim::Hit) plus a
-// downed or dead Link, and a copy of the attacker we do not know.
+// downed or dead Link, one up again under CoopPvp::kUpGraceUs (local.rising),
+// and a copy of the attacker we do not know.
 inline bool KeptOff(const StrikeView& v, std::uint64_t now_us) {
     const auto& l = v.local;
     const auto& a = v.attacker;
-    return v.downed || !l.life || *l.life <= 0 || l.event || CoopPvp::Guarded(l.status) || !l.scene ||
+    return v.downed || l.rising || !l.life || *l.life <= 0 || l.event || CoopPvp::Guarded(l.status) || !l.scene ||
            !a.known || AttackerAway(v, now_us) || !a.scene || !coop::protocol::same_place(*a.scene, *l.scene);
 }
 
@@ -435,7 +437,7 @@ struct PathBCount {
 // a Strong spin or jump more than a slash, the Master Sword more than the Kokiri Sword, a nut's or the boomerang's
 // stun 0). The probe that would key the tables by the game's kind words (U2/U7) is not run (B #176), so the
 // game's own count is what path B uses until it is. A sword or body strike the game counted 0 for (the copy's
-// invincible Life may count nothing: U1) takes today's sword amount (CoopPvp::AmountOf, the 242 path's), never 0,
+// Life may count nothing: U1, while it was invincible) takes today's sword amount (CoopPvp::AmountOf, the 242 path's), never 0,
 // so a slash between two native games never hurts less than before. A shot or blast keeps its 0: a stun.
 // The attacker's number is a modified game's to choose, so it is held under OUR ceiling (not a game value, an
 // anti-cheat bound set wide so no honest hit reaches it): kCountPerAttack quarter hearts per point of the
@@ -491,7 +493,10 @@ struct PathBInput {
 struct PathBDecision {
     proto::PvpResult result;      // to send (player field 0)
     std::int32_t take = 0;        // life to take off our Link through the hit replay
-    bool replay = false;          // replay the kind on our Link (knockback, hurt reaction)
+    // Replay the kind on our Link (knockback, hurt reaction). Also when guarded, with take 0 (gap 6 of
+    // reports/hot-pvp-study.md): the game's own hit meets our raised shield, so its guard push and clang play as
+    // when an enemy's blade meets it; before, a guarded strike played nothing on the victim's screen.
+    bool replay = false;
     CountFrom from = CountFrom::game;  // where `take` came from (CountPathB)
 };
 
@@ -519,6 +524,7 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     }
     if (in.guarding && !in.guard_fails) {
         d.result.outcome = proto::PvpOutcome::guarded;
+        d.replay = true;  // take 0: the game's guard push (gap 6); no mercy, nothing taken
         return d;
     }
     if (mercy.Refuses(now_us)) {
@@ -715,60 +721,85 @@ private:
     std::map<std::uint8_t, Last> last_;
 };
 
-// --- The copy's Life is invincible from its creation (5.1; review M1 of glue part 2) ---
+// --- The attacker's screen: the copy takes the hit as an enemy does, and never dies of it (gap 7) ---
 
-// The game's own named invincibility, as the AI node OneShotLifeSetInvincible gives it (coop_dbno_body.h read it:
-// IsNoReaction picks the list and so the function). IsNoReaction 0, the list a hit still REACTS on (flash,
-// sparks, sound, hit-stop) while nothing is taken: main+0xb34800 (Life+0x1c28), (x0 the Life component, w1 1 adds
-// the key, x2 -> the u32 key). Design r2 named main+0x8d75e0 for it, which is the no-reaction list
-// (IsNoReaction 1, the downed Link's): not this one. Whether the reaction shows is U1.
-inline constexpr std::uint64_t kInvincibleReacting = 0xb34800;  // main+
-inline constexpr std::uint32_t kCopyShieldKey = 0xC0DB0D02u;   // ours (no game name hashes to it); dbno uses ...01
-inline constexpr unsigned kCopyShieldTries = 3;               // calls per copy before it is given up (logged)
+// Before (5.1, review M1 of glue part 2) each _Pvp copy's Life was made invincible through the game's
+// OneShotLifeSetInvincible list (main+0xb34800): no life fell, so the game played no hit reaction on the copy and
+// the attacker saw his opponent stand through the slash until the victim's own pose came back a round trip later
+// (gap 7 of reports/hot-pvp-study.md). Now the copy's Life takes the hit as any enemy's does (flash, knockback,
+// hit-stop, the game's own), and the module's hook in the game's Life step (patch 0007, hookshot's
+// HOS_COOP_WORLD_LIFE_STEP) keeps it alive: a hit takes at most the copy's life less one, and a step with no hit
+// gives the copy back its full life through the game's own heal (a negative sum, as coop_dbno raises a revived
+// Link). Its hearts were never the player's (the victim's game decides those), so no game ever sees a copy die,
+// whatever hits it: our sword, a third game's replay, a fall. The pack keeps its death table ignoring every reason.
 
-// Which live _Pvp copies' Life components still need our key: each (actor, Life) once. A copy that goes (a
-// re-make, a load, PvP off) is forgotten with its component; a new one at the same address is shielded again.
-class CopyShield {
+// What the Life step takes off a _Pvp copy whose life is `life` and whose full life is `full` (the most seen),
+// for the frame's `sum`.
+inline std::int32_t CopyLifeStep(std::int32_t life, std::int32_t sum, std::int32_t full) {
+    if (sum > 0) return std::min(sum, std::max(0, life - 1));    // the hit and its reaction, never the death
+    if (sum == 0 && life > 0 && full > life) return life - full;  // no hit this step: back to its full life
+    return sum;                                                   // the game's own heal, or a life already 0
+}
+
+// The live _Pvp copies' Life components (both bodies of each player: the shown one and the parked twin or donor),
+// published by the calc thread each frame and read by the game's Life step on its own thread. Lock-free: one
+// writer, any readers.
+class CopyLives {
 public:
-    using Copy = std::pair<std::uint64_t, std::uint64_t>;  // (actor, its Life component)
-    // The live copies this frame; the next one to shield, if any.
-    std::optional<Copy> Next(const std::vector<Copy>& live) {
-        for (auto it = done_.begin(); it != done_.end();) {
-            it = std::find(live.begin(), live.end(), *it) == live.end() ? done_.erase(it) : std::next(it);
+    static constexpr std::size_t kSlots = 2 * coop::protocol::kMaxPlayers;
+
+    // The calc thread: these are the live copies' Life components now (0s skipped). A component that is no longer
+    // live is forgotten with its full life; a new one starts with none (its next step reads it).
+    void Publish(const std::vector<std::uint64_t>& live) {
+        for (Slot& s : slots_) {
+            const std::uint64_t c = s.component.load(std::memory_order_acquire);
+            if (c != 0 && std::find(live.begin(), live.end(), c) == live.end()) {
+                s.component.store(0, std::memory_order_release);
+                s.full.store(0, std::memory_order_relaxed);
+            }
         }
-        for (auto it = tries_.begin(); it != tries_.end();) {
-            it = std::find(live.begin(), live.end(), it->first) == live.end() ? tries_.erase(it) : std::next(it);
-        }
-        for (const Copy& c : live) {
-            if (c.first == 0 || c.second == 0 || done_.count(c) != 0) continue;
-            if (tries_[c] >= kCopyShieldTries) continue;  // given up: the glue logged it
-            return c;
-        }
-        return std::nullopt;
-    }
-    // A call was made for `c` (true: the game returned; false: no block, or the call failed).
-    void Called(const Copy& c, bool ok) {
-        if (ok) {
-            done_.insert(c);
-            tries_.erase(c);
-        } else {
-            ++tries_[c];
+        for (const std::uint64_t c : live) {
+            if (c == 0 || Find(c) != nullptr) continue;
+            for (Slot& s : slots_) {
+                if (s.component.load(std::memory_order_acquire) == 0) {
+                    s.full.store(0, std::memory_order_relaxed);
+                    s.component.store(c, std::memory_order_release);
+                    break;
+                }
+            }
         }
     }
-    bool Shielded(const Copy& c) const { return done_.count(c) != 0; }
-    bool GivenUp(const Copy& c) const {
-        const auto it = tries_.find(c);
-        return it != tries_.end() && it->second >= kCopyShieldTries;
+    // The game's Life step for `component` at `life`: the sum to take when it is a live copy's, else nothing.
+    std::optional<std::int32_t> Step(std::uint64_t component, std::int32_t life, std::int32_t sum) {
+        Slot* s = component != 0 ? Find(component) : nullptr;
+        if (s == nullptr) return std::nullopt;
+        std::int32_t full = s->full.load(std::memory_order_relaxed);
+        while (life > full && !s->full.compare_exchange_weak(full, life, std::memory_order_relaxed)) {
+        }
+        return CopyLifeStep(life, sum, std::max(full, life));
     }
-    void Reset() {
-        done_.clear();
-        tries_.clear();
-    }
+    bool Holds(std::uint64_t component) const { return component != 0 && Find(component) != nullptr; }
+    void Reset() { Publish({}); }
 
 private:
-    std::set<Copy> done_;
-    std::map<Copy, unsigned> tries_;
+    struct Slot {
+        std::atomic<std::uint64_t> component{0};
+        std::atomic<std::int32_t> full{0};
+    };
+    Slot* Find(std::uint64_t c) const {
+        for (Slot& s : slots_) {
+            if (s.component.load(std::memory_order_acquire) == c) return &s;
+        }
+        return nullptr;
+    }
+    mutable std::array<Slot, kSlots> slots_{};
 };
+
+// The one table (coop_objects.cpp publishes, hookshot's Life step reads).
+inline CopyLives& TheCopyLives() {
+    static CopyLives lives;
+    return lives;
+}
 
 // One new hit on a copy as the walk read it (the record words as CoopHitReplay::Record lays them out).
 struct CopyHit {
@@ -808,7 +839,7 @@ inline std::optional<proto::PvpStrike> MakeStrike(const CopyHit& hit, std::uint8
 
 // What a game that is not the victim does with a PVP_RESULT (5.4): the attacker plays the guard's recoil when
 // guarded (U6: its own game may already have clanged), everyone else replays a landed kind on its copy of the
-// victim (flash, sparks, sound; the copy's Life is invincible); nothing for the other outcomes.
+// victim (the game's own hit reaction; CopyLives keeps the copy alive); nothing for the other outcomes.
 enum class ResultPlay : std::uint8_t { none, replay_on_copy, attacker_recoil };
 
 inline ResultPlay PlayResult(const proto::PvpResult& r, std::uint8_t self) {

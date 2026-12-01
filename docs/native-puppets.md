@@ -602,12 +602,15 @@ U1 shows that list filters by the attacker's affiliation; else its `Tgt` sensor 
 `Atk` shapes do not hit (U1 reads which layer the player's own `Atk` and the enemies' use). Until one of them is
 shown, an enemy's hit on a `_Pvp` copy is a known false flash, written in the proof list, and never sent.
 
-The copy's Life is **invincible from its creation**, through the game's own call: `OneShotLifeSetInvincible`'s
-IsNoReaction **0** on-function, main+0xb34800 (Life, 1, &our key 0xC0DB0D02; the reacting list Life +0x1c28), the
-sibling of the main+0x8d75e0 no-reaction call down-crawl uses (coop_dbno_body.h read both; r2 named 0x8d75e0 here,
-which is the no-reaction list: corrected in glue part 2 r2). Built: coop_objects.cpp `PvpShieldCaller` (caller
-order 67), once per live `_Pvp` actor and Life component (`CopyShield`, 3 tries, logged), so nothing falls on a copy
-in any game; the third games' replay passes amount 0 too. UNKNOWN U1: the reaction still shows.
+The copy's Life **takes the hit and never dies** (gap 7 of the Heroes of Time study, pvp-feel): it was first made
+invincible through `OneShotLifeSetInvincible`'s reacting list (main+0xb34800, our key 0xC0DB0D02), but then no life
+fell and the attacker saw no hit reaction on the copy until the victim's pose came back a round trip later. Now
+coop_objects.cpp `PvpShieldCaller` (caller order 67) publishes each live `_Pvp` body's Life component (shown and
+parked) to `CoopPvpNative::TheCopyLives` every frame, and the module's hook in the game's Life step (patch 0007,
+hookshot `HOS_COOP_WORLD_LIFE_STEP`) runs `CopyLifeStep` on it: a hit takes at most the copy's life less one (the
+game's own flash, knockback and hit-stop play), and the next step without a hit gives back its full life through the
+game's heal (a negative sum, as coop_dbno raises a revived Link). The copy's hearts are never the player's, so no
+game sees a copy die; the third games' replay now passes the amount too, so every screen shows the same reaction.
 
 Runtime on/off per copy (at its creation and on every `PVP_MODE` change): attention sender valid = PvP on
 (`OneShotAttentionSenderChangeValid`'s run), sensors hit = PvP on (`OneShotChangeForceNoHitModeRigidBody`'s run).
@@ -799,7 +802,7 @@ Both kits: pack `--puppet-body --puppet-pvp`, `LICHII_COOP_PVP_NATIVE=1`, `/pvp 
 [shot] is a screenshot of the game named; scenarios 2 to 5 run both ways (A on B, then B on A).
 1. A Z-targets B's copy: [shot A] reticle on B, A strafes around B; bow, slingshot, hookshot, boomerang aim at B.
 2. A's Kokiri Sword on B: [shot A] at contact (flash, sparks); five slashes, the copy still reacts to the fifth
-   [shot A] (its Life invincible: A's log has `the game's invincibility on`); [shot B] B knocked back, hearts lost as B's game
+   [shot A] (its Life held alive: A's log has `held alive in the Life step`); [shot B] B knocked back, hearts lost as B's game
    counts them; [shot A] B's knockback by pose sync. Then B on A the same.
 3. B shields facing A, A slashes: [shot A] clang and recoil, [shot B] guard push, no hearts lost. B faces away: hit.
 4. Two slashes inside B's invincible frames: the second answered `invincible`, one fall only [shot B].
