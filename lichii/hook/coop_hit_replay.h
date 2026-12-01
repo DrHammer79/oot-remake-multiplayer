@@ -18,7 +18,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "coop_hit_taken.h"  // kNoId, StepLook, MovesSince
+#include "coop_hit_taken.h"  // kNoId, TakenCopy, Fingerprint, StepLook, MovesSince
 #include "coop_puppet.h"
 
 namespace CoopHitReplay {
@@ -37,15 +37,10 @@ inline constexpr std::uint64_t kHitRecord = 0x240;
 // +0x2c4 stays the record's own (kHitTemplate's), and the Replayer keeps its own ids (Write, StepRan, TakenId).
 inline constexpr std::uint64_t kLifeAttackerId = 0x1b18;    // (doc only)
 inline constexpr std::uint64_t kLifeLastRecordId = 0x1b94;  // u32: +0x2c4 of the record the Life step took last
-// u64: +0x2a8..+0x2af of that record (the attacker's place z and the word after it; c_026.cpp:27154 reads +680,
-// :27159 writes +7032 in the same take block, L_710049db18).
-inline constexpr std::uint64_t kLifeTakenFrom = 0x1b78;
-// The part of the step's copy of the record it took last that the Replayer checks (Replayer::StepRan).
-struct TakenCopy {
-    std::uint64_t from = 0;        // Life+0x1b78 (kLifeTakenFrom)
-    std::uint32_t record = kNoId;  // Life+0x1b94 (kLifeLastRecordId)
-    bool operator==(const TakenCopy&) const = default;
-};
+// The step's copy of the WHOLE record it took last (TakenCopy, kTakenWords words): the take block L_710049db18
+// (c_026.cpp 27125-27166) copies record +0x250..+0x2d7 to Life+0x1b20..+0x1ba7 and stores nothing else per take
+// (no counter). Replayer::StepRan and every walker (MovesSince) tell a take by this copy.
+inline constexpr std::uint64_t kLifeTakenCopy = 0x1b20;
 inline constexpr std::uint64_t kHitLateMs = 200;  // under Sync::kHurtWaitUs: a hit that waited longer is dropped
 
 // The Kokiri Sword hit a ReDead took (live dump, 2026-11-09): the incoming hit at +0x240..+0x2d8 (attacker
@@ -79,21 +74,50 @@ inline constexpr std::size_t kRecIdAgain = 0x2c4 / 4 - kHitRecord / 4;
 // links, ids of the other process) stays kHitTemplate's; attacker, id, present and places are ours.
 inline constexpr std::size_t kRecKindEnd = kRecPlace;
 
-// What the step's copy holds once it took `rec` (TakenCopy).
+static_assert(kRecKind + kTakenWords == std::tuple_size_v<Record>, "the step copies the record from +0x250 to its end");
+static_assert(kLifeTakenCopy + 4 * (kRecIdAgain - kRecKind) == kLifeLastRecordId);
+
+// What the step's copy holds once it took `rec` (TakenCopy): its words kRecKind.. to the end.
 inline TakenCopy CopyOf(const Record& rec) {
-    constexpr std::size_t kFromCopied = 0x2a8 / 4 - kHitRecord / 4;
-    return TakenCopy{rec[kFromCopied] | static_cast<std::uint64_t>(rec[kFromCopied + 1]) << 32, rec[kRecIdAgain]};
+    TakenCopy c{};
+    for (std::size_t i = 0; i < kTakenWords; ++i) {
+        c[i] = rec[kRecKind + i];
+    }
+    return c;
 }
 
 // The step's copy in a Life component now (`read(address, out, size)`; nullopt: not read).
 template <typename Read>
 std::optional<TakenCopy> ReadTakenCopy(std::uint64_t life, Read&& read) {
-    TakenCopy c;
-    if (life == 0 || !read(life + kLifeTakenFrom, &c.from, sizeof c.from) ||
-        !read(life + kLifeLastRecordId, &c.record, sizeof c.record)) {
+    TakenCopy c{};
+    if (life == 0 || !read(life + kLifeTakenCopy, c.data(), sizeof c)) {
         return std::nullopt;
     }
     return c;
+}
+
+// The same words of the record waiting in a Life component (Life+0x250..): what the copy becomes when it is taken.
+template <typename Read>
+std::optional<TakenCopy> ReadWaitingCopy(std::uint64_t life, Read&& read) {
+    TakenCopy c{};
+    if (life == 0 || !read(life + kHitRecord + 4 * kRecKind, c.data(), sizeof c)) {
+        return std::nullopt;
+    }
+    return c;
+}
+
+// review-b213-1 nit a: a write whose copy equals the copy the step holds already could not be told taken (the take
+// leaves the copy as it was). Only then the attacker's place z (kRecFrom + 2, a value of ours: Hit::from, the
+// hitter's puppet place as last heard, or the hit place) gets its lowest bit flipped: one ulp (|dz| <= 2^-23 |z|,
+// under a millionth of a unit for places in a scene), far below how far that place is off already (puppet places
+// come over the network, frames late). So our write's copy never equals the step's copy when written, and the copy
+// becoming ours means the step took this write. Returns whether it flipped.
+inline bool Distinguish(Record& rec, const std::optional<TakenCopy>& step_copy) {
+    if (!step_copy || CopyOf(rec) != *step_copy) {
+        return false;
+    }
+    rec[kRecFrom + 2] ^= 1u;
+    return true;
 }
 
 // kHitTemplate with another game's hit kind in it (words kRecKind up to kRecKindEnd), nothing else of it.
@@ -290,19 +314,20 @@ public:
         return it == lives_.end() ? kNoId : it->second.taken;
     }
 
-    // Any thread: the record id (+0x2c4, the record's own) of the replay we last wrote into this Life (kNoId:
-    // none): what the game's Life+0x1b94 holds after its step took that replay.
-    std::uint32_t RecordId(std::uint64_t life) {
+    // Any thread: the Fingerprint of the copy the step keeps once it took the replay we last wrote into this Life
+    // (kNoPrint: none written): StepLook::print after that take.
+    std::uint64_t Print(std::uint64_t life) {
         std::lock_guard lock(ids_mutex_);
         const auto it = lives_.find(life);
-        return it == lives_.end() ? kNoId : it->second.copy.record;
+        return it == lives_.end() ? kNoPrint : it->second.print;
     }
 
     // Game thread, the LIFE_STEP hook (every Life step, after its damage step, before anything there reads
     // TakenId). A record can wait across steps (the step skips it while its actor takes no hit, c_026.cpp
     // L_710049dac4), so a step running is not our record taken: the step copies the record it takes to Life+0x1b58..
-    // (block L_710049db18), and `taken_copy` = TakenCopy read now (Life+0x1b78: the record's +0x2a8, Life+0x1b94:
-    // its +0x2c4). Ours is taken when that copy is our last write's. Returns our id newly taken, else kNoId.
+    // (block L_710049db18), and `taken_copy` is that whole copy read now (ReadTakenCopy). Ours is taken when that
+    // copy is our last write's: Write made sure it was not that before (Distinguish). Returns our id newly taken,
+    // else kNoId.
     std::uint32_t StepRan(std::uint64_t life, const TakenCopy& taken_copy) {
         std::lock_guard lock(ids_mutex_);
         const auto it = lives_.find(life);
@@ -357,6 +382,10 @@ private:
         // The attack header names the same attack kind as the record (the template's: a sword).
         const std::array<std::uint32_t, 4> header{rec[kRecKind], rec[kRecKind + 1], rec[kRecIdAgain], 2};
         const std::array<std::int32_t, 2> amount{4, h.amount};
+        // The step's copy now (the game thread, before this Life's step): ours must differ from it (Distinguish).
+        Distinguish(rec, ReadTakenCopy(life, [&guest](std::uint64_t a, void* out, std::size_t size) {
+            return guest.Read(a, out, size);
+        }));
         std::uint32_t id = kNoId;
         {
             std::lock_guard lock(ids_mutex_);
@@ -364,6 +393,7 @@ private:
             Life& l = lives_[life];
             l.written = id;
             l.copy = CopyOf(rec);
+            l.print = Fingerprint(l.copy);
             ++l.writes;
         }
         guest.Write(life + kHitHeader, header.data(), sizeof(header));
@@ -384,7 +414,8 @@ private:
     struct Life {
         std::uint32_t written = kNoId;  // our id of the last write (ReplayedId)
         std::uint32_t taken = kNoId;    // our id of the last write its step took (TakenId, StepRan)
-        TakenCopy copy;                 // the step's copy once it took that write (StepRan; RecordId: its +0x2c4)
+        TakenCopy copy{};               // the step's copy once it took that write (StepRan)
+        std::uint64_t print = kNoPrint;  // its Fingerprint (Print)
         std::uint32_t writes = 0;       // writes so far (Writes)
     };
     std::mutex ids_mutex_;

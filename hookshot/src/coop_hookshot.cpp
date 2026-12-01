@@ -2971,21 +2971,22 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         // replay into it, by the step's copy of the record it took (CoopHitReplay::Replayer::StepRan): TakenId below
         // and in the walk read it. No game word holds an id of ours.
         std::uint32_t replay_taken = CoopHitReplay::kNoId;
-        if (const auto copy = CoopHitReplay::ReadTakenCopy(a, CoopRuntimeRead)) {
-            replay_taken = CoopObjects::ReplayStepRan(a, copy->from, copy->record);
+        const auto taken_copy = CoopHitReplay::ReadTakenCopy(a, CoopRuntimeRead);
+        if (taken_copy) {
+            replay_taken = CoopObjects::ReplayStepRan(a, *taken_copy);
         }
         // Row 230: our own Link's hits, read here, where its step has them (scream-diag-230, 2026-11-23). A scream
         // (no life) reaches this step too (sum 0). The walk hands them to the Sync (CoopObjects::NoteOurLinkStepHit).
-        // A new hit is a new last taken record id (Life+0x1b94, the attack's own id; +0x1b18 is the attacker's link
-        // id, ~0 after a hit naming none, never a hit id) in a step that did not take our replay.
+        // A new hit is a new copy of the record the step took last (Life+0x1b20.., CoopHitReplay::Fingerprint; the
+        // attack id alone repeats across hits of one attack, review-b213-1) in a step that did not take our replay.
         if (a != 0 && a == CoopDbno::OurLifeComponent()) {
             static std::atomic<std::uint64_t> last_life{0};
-            static std::atomic<std::uint32_t> last_id{CoopHitReplay::kNoId};
-            std::uint32_t id = CoopHitReplay::kNoId;
+            static std::atomic<std::uint64_t> last_print{CoopHitReplay::kNoPrint};
             CoopHitReplay::Record rec{};
-            const bool read = CoopRuntime::Read(a + CoopHitReplay::kLifeLastRecordId, &id, sizeof id);
+            const bool read = taken_copy.has_value();
+            const std::uint64_t id = read ? CoopHitReplay::Fingerprint(*taken_copy) : CoopHitReplay::kNoPrint;
             const bool same_life = last_life.exchange(a, std::memory_order_relaxed) == a;  // (else: first sight)
-            const std::uint32_t before = read ? last_id.exchange(id, std::memory_order_relaxed) : id;
+            const std::uint64_t before = read ? last_print.exchange(id, std::memory_order_relaxed) : id;
             if (read && same_life && before != id && replay_taken == CoopHitReplay::kNoId &&
                 CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec)) {
                 // PvP gap 4 (coop_pvp_native_game.h OnOurLinkStep): a hit of another player's copy's sword in our
@@ -3029,10 +3030,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         if (withdraw != CoopActorEvents::kNoHitId) {
             // The fall was taken in the replay's place: a replay still waiting is withdrawn (its present word
             // cleared), so its damage step cannot deal the same fall again later. Said (LICHII_COOP_HIT_PROBE).
-            std::uint32_t record_id = 0;
+            const auto waiting = CoopHitReplay::ReadWaitingCopy(a, CoopRuntimeRead);
             std::uint32_t present = 0;
             std::uint32_t flags = 0;
-            CoopRuntime::Read(a + CoopActorEvents::kLifeRecordId, &record_id, sizeof record_id);
             CoopRuntime::Read(a + CoopActorEvents::kLifeRecordPresent, &present, sizeof present);
             CoopRuntime::Read(a + CoopBossNative::addr::kLifeFlags, &flags, sizeof flags);
             CoopActorEvents::Event e;
@@ -3040,7 +3040,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             e.a = a;
             e.from = flags;
             if (CoopActorEvents::WithdrawReplay(withdraw, CoopObjects::ReplayWrittenId(a), CoopObjects::ReplayTakenId(a),
-                                                present, record_id, CoopObjects::ReplayRecordId(a))) {
+                                                present,
+                                                waiting ? CoopHitReplay::Fingerprint(*waiting) : CoopHitReplay::kNoPrint,
+                                                CoopObjects::ReplayPrint(a))) {
                 const std::uint32_t none = 0;
                 CoopRuntime::Write(a + CoopActorEvents::kLifeRecordPresent, &none, sizeof none);
                 e.flags |= CoopActorEvents::kWithdrawn;
