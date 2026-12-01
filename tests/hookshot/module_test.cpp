@@ -1658,6 +1658,10 @@ TEST_CASE("hookshot: a guest that joins with a file loaded asks for the host's s
     // Both choices reach it: the first one of a run, and a new session after one that ended during play.
     const std::string frame = body("void SwitchFrame(coop::net::Client& client) {");
     CHECK(frame.find("choice == save::FolderChoice::coop_later") != std::string::npos);
+    // Row 378b: each choice says whether it was race mode's, and an ask for the host's save ends that.
+    CHECK(in_game.find("g_own_race = !client.is_host() && client.race();") != std::string::npos);
+    CHECK(frame.find("g_own_race = choice == save::FolderChoice::coop && client.race();") != std::string::npos);
+    CHECK(ask.find("g_own_race = false;") != std::string::npos);
     CHECK(frame.find("save::rejoined_in_game(g_decided, g_ended, connected, g_in_game)") != std::string::npos);
     // Row 273: a role change in the same client (host migration, a reconnect to a restarted server) ends the choice,
     // every choice records its role, and on the title a game that is no live guest goes home through RemountLocked.
