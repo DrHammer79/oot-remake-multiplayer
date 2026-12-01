@@ -161,6 +161,7 @@
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
 #include "hos_coop_pose_slot.h"
+#include "hos_coop_crawl_camera.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -2837,6 +2838,11 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             LOG_INFO(Core, "coop: down but not out: the game's slot play {}",
                      WrapIn(HOS_COOP_WRAP_POSE_SLOT) ? "wrapped (the Player's own state steps do not stand a held Link up)"
                                                      : "not wrapped in this hookshot.exe (patch 0059)");
+            CoopDbno::Body::TheCrawl().SetCameraWrapped(WrapIn(HOS_COOP_WRAP_CRAWL_CAMERA));
+            LOG_INFO(Core, "coop: down but not out: the game's camera switcher {}",
+                     WrapIn(HOS_COOP_WRAP_CRAWL_CAMERA)
+                         ? "wrapped (a downed Link's Crawl view is set on the game's thread)"
+                         : "not wrapped in this hookshot.exe (patch 0064): no Crawl view for a downed Link");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -3558,6 +3564,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             x[0] = 1;
             return 1;
         }
+        return 0;
+    }
+    if (id == HOS_COOP_WRAP_CRAWL_CAMERA && phase == 0) {
+        // cam-shake-0131 (patch 0064, hos_coop_crawl_camera.h): the PlayerCamera switcher's update (x0 its node), right
+        // before it reads its owner's flags word. For our downed Link's PlayerCamera the dbno body sets the Crawl bit
+        // in that word here, on the game's thread, so every switcher read sees it (set from the present thread it was
+        // seen in some frames only and the camera shook). The game's function always runs. Fast: one load otherwise.
+        BridgeGuest guest;
+        CoopDbno::Body::TheCrawl().SwitcherCamera(guest, x[0]);
         return 0;
     }
     if (id == HOS_COOP_WRAP_POSE_SLOT && phase == 0) {
