@@ -186,6 +186,16 @@ float PlayedFrame(std::uint64_t ms, std::int32_t last, bool loop);
 inline constexpr std::uint64_t kGlowMs = 600;     // a glow's time when its animation has no last frame we could read
 inline constexpr float kGlowState = 3.0f;         // GlowState while glowing (f_833dc830)
 
+// Row 379 (one-frame flash): showing and hiding our panes. The game's layout calc (main+0x1526240) skips a hidden pane
+// and everything under it, and our frame hook runs after that calc and before the draw (docs/native-puppets.md). So a
+// pane shown in the hook is drawn that frame with what its LAST visible calc left (place, size, animation, alpha):
+// before, our hearts and lines came back one frame where and as they last were. A pane therefore never goes from
+// shown straight to hidden: its own alpha goes to 0 first while it is still visible (the calc keeps alpha 0), and it
+// is hidden at the next step. Shown again, its one stale frame is that alpha 0 (nothing drawn); the next calc has its
+// new place and alpha. `shown`: -1 unknown, 0 hidden, 1 shown, 2 fading (visible, own alpha 0, hidden at the next step).
+enum class ShowStep { kNone, kShow, kFadeOut, kHide };
+ShowStep NextShow(int shown, bool want);
+
 // Where a heart of a block goes, and a block's height, in the parent's frame; `top` is the block's top edge.
 std::array<float, 2> HeartAt(float top, int index);
 float BlockHeight(int hearts);
@@ -248,7 +258,7 @@ private:
         std::array<std::uint64_t, 2> defence{};
         std::array<std::int32_t, 2> defence_last{};
         std::array<float, 2> defence_at{-1.0f, -1.0f};
-        int shown = -1;                                 // what was last set: -1 unknown
+        int shown = -1;                                 // what was last set (NextShow): -1 unknown
         float alpha = -1.0f;
         int state = -1;
         float frame = -1.0f;
@@ -270,6 +280,8 @@ private:
     bool Find(Game& game, std::uint64_t layout, std::vector<std::string>* log);
     void Show(Game& game, Pane& p, bool shown);
     void Show(Game& game, Label& l, bool shown);
+    // Row 379: a pane shown or hidden as NextShow says, `shown` and its own `alpha` kept with it.
+    static void ShowPane(Game& game, std::uint64_t pane, int& shown, float& alpha, bool want);
     void Set(Game& game, Pane& p, int state, float frame, const std::array<float, 2>& at, float alpha);
     void Effects(Game& game, Pane& p, bool glowing, std::uint64_t glow_ms, bool pinch, std::uint64_t now_ms,
                  bool defence);
@@ -312,7 +324,7 @@ private:
         std::int32_t gauge_last = -1;
         std::array<int, kHearts> state{};
         int part_frame = -1, shown = -1, part_shown = -1, part_on = -1;
-        float alpha = -1.0f;
+        float alpha = -1.0f, part_alpha = -1.0f;
         std::array<float, 2> root_at{};
         bool placed = false;
         std::uint64_t name_root = 0;                  // its name line's clone root (MakeLiveName; 0: none)
