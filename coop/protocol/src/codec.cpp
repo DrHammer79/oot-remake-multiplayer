@@ -400,6 +400,11 @@ Error encode_body(const PlayerSample& m, Writer& w) {
                     !std::isfinite(m.as_vars->xz_speed))) {
     return Error::bad_value;
   }
+  if (m.as_vars && m.as_vars->move) {
+    for (const float f : m.as_vars->move->f) {
+      if (!std::isfinite(f)) return Error::bad_value;
+    }
+  }
 
   auto component = [&w](SampleComponent id, auto&& write) {
     w.u16(static_cast<std::uint16_t>(id));
@@ -435,6 +440,13 @@ Error encode_body(const PlayerSample& m, Writer& w) {
     if (m.as_vars->ints) {
       component(SampleComponent::as_ints, [&] {
         for (const std::int32_t v : *m.as_vars->ints) w.u32(static_cast<std::uint32_t>(v));
+      });
+    }
+    if (m.as_vars->move) {
+      component(SampleComponent::as_move, [&] {
+        w.u8(static_cast<std::uint8_t>(m.as_vars->move->f.size()));
+        for (const float f : m.as_vars->move->f) w.f32(f);
+        w.u32(m.as_vars->move->bits);
       });
     }
   }
@@ -1490,10 +1502,12 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       return Error::none;
     }
     case SampleComponent::as_vars: {
-      // Row 324: as_ints may come first; its values are kept.
+      // Row 324: as_ints may come first; its values are kept (row 380: as_move's too).
       auto ints = m.as_vars ? m.as_vars->ints : std::nullopt;
+      auto move = m.as_vars ? m.as_vars->move : std::nullopt;
       auto& v = m.as_vars.emplace();
       v.ints = ints;
+      v.move = move;
       COOP_READ(c.f32(v.left_stick_length));
       COOP_READ(c.f32(v.linear_vel_xz));
       COOP_READ(c.f32(v.xz_speed));
@@ -1518,6 +1532,24 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
       }
       if (!m.as_vars) m.as_vars.emplace();
       m.as_vars->ints = ints;
+      return Error::none;
+    }
+    case SampleComponent::as_move: {
+      // Row 380: a count, one f32 per name (kAsVarMoveFloatNames; a newer build's further ones are read and
+      // dropped), then the bools' u32.
+      std::uint8_t count = 0;
+      COOP_READ(c.u8(count));
+      if (count < kAsVarMoveFloatNames.size() || c.left() != 4u * count + 4u) return Error::bad_length;
+      AsMove move;
+      for (std::size_t i = 0; i < count; ++i) {
+        float f = 0.0f;
+        COOP_READ(c.f32(f));
+        if (!std::isfinite(f)) return Error::bad_value;
+        if (i < move.f.size()) move.f[i] = f;
+      }
+      COOP_READ(c.u32(move.bits));
+      if (!m.as_vars) m.as_vars.emplace();
+      m.as_vars->move = move;
       return Error::none;
     }
   }

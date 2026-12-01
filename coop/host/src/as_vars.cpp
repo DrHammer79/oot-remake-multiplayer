@@ -191,6 +191,14 @@ std::optional<protocol::AsVars> read_as_vars(GameMemory& memory, std::uint64_t a
       // -2: the lookup could not be made (an override, a failed read): no s32 values are sent then.
       fresh.s32[i] = as_var_handle(memory, as, protocol::kAsVarIntNames[i], AsVarKind::s32).value_or(-2);
     }
+    // Row 380: the rest of Move's variables. As for the s32 ones, a lookup that cannot be made (-2) sends no move
+    // values at all; a name this AS has not (-1) sends 0.
+    for (std::size_t i = 0; i < protocol::kAsVarMoveFloatNames.size(); ++i) {
+      fresh.move_f32[i] = as_var_handle(memory, as, protocol::kAsVarMoveFloatNames[i], AsVarKind::f32).value_or(-2);
+    }
+    for (std::size_t i = 0; i < protocol::kAsVarMoveBools.size(); ++i) {
+      fresh.move_bool[i] = as_var_handle(memory, as, protocol::kAsVarMoveBools[i], AsVarKind::boolean).value_or(-2);
+    }
     fresh.as = as;
     fresh.resource = *resource;
     memo = fresh;
@@ -204,7 +212,7 @@ std::optional<protocol::AsVars> read_as_vars(GameMemory& memory, std::uint64_t a
     f[i] = *v;
     any = true;
   }
-  protocol::AsVars out{f[0], f[1], f[2], 0, std::nullopt};  // (ints set below, row 324)
+  protocol::AsVars out{f[0], f[1], f[2], 0, std::nullopt, std::nullopt};  // (ints and move set below, rows 324/380)
   for (std::size_t i = 0; i < protocol::kAsVarBools.size(); ++i) {
     if (memo.boolean[i] < 0) continue;
     const auto v = as_bool(memory, as, memo.boolean[i]);
@@ -230,6 +238,37 @@ std::optional<protocol::AsVars> read_as_vars(GameMemory& memory, std::uint64_t a
     any = true;
   }
   if (ints_ok) out.ints = ints;
+  // Row 380: Move's other variables (a failed lookup or read sends none, so the receiver keeps its own).
+  protocol::AsMove move;
+  bool move_ok = true;
+  for (std::size_t i = 0; move_ok && i < move.f.size(); ++i) {
+    if (memo.move_f32[i] == -2) {
+      move_ok = false;
+    } else if (memo.move_f32[i] >= 0) {
+      const auto v = as_f32(memory, as, memo.move_f32[i]);
+      if (!v || !std::isfinite(*v)) {
+        move_ok = false;
+      } else {
+        move.f[i] = *v;
+      }
+    }
+  }
+  for (std::size_t i = 0; move_ok && i < protocol::kAsVarMoveBools.size(); ++i) {
+    if (memo.move_bool[i] == -2) {
+      move_ok = false;
+    } else if (memo.move_bool[i] >= 0) {
+      const auto v = as_bool(memory, as, memo.move_bool[i]);
+      if (!v) {
+        move_ok = false;
+      } else if (*v) {
+        move.bits |= 1u << i;
+      }
+    }
+  }
+  if (move_ok) {
+    out.move = move;
+    any = true;
+  }
   if (!any) return std::nullopt;
   return out;
 }

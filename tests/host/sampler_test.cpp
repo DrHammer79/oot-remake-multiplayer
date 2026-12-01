@@ -887,7 +887,7 @@ TEST_CASE("host sampler: a 10 fps game read at 60 presents a second") {
 TEST_CASE("host sampler: row 307's AS variables ride on the sample, and a change of them alone is sent") {
   Sampler s;
   auto r = at(1.0f);
-  r.as_vars = proto::AsVars{1.0f, 6.25f, 6.5f, proto::kAsVarDash, std::nullopt};
+  r.as_vars = proto::AsVars{1.0f, 6.25f, 6.5f, proto::kAsVarDash, std::nullopt, std::nullopt};
   auto d = decode(s.frame(r, kStart));
   REQUIRE(d.samples.size() == 1);
   CHECK(d.samples[0].as_vars == r.as_vars);
@@ -913,7 +913,7 @@ TEST_CASE("host sampler: row 307's AS variables ride on the sample, and a change
 TEST_CASE("host sampler: a change of row 324's WaitServiceType alone is sent") {
   Sampler s;
   auto r = at(1.0f);
-  r.as_vars = proto::AsVars{0.0f, 0.0f, 0.0f, 0, std::nullopt};
+  r.as_vars = proto::AsVars{0.0f, 0.0f, 0.0f, 0, std::nullopt, std::nullopt};
   r.as_vars->ints = std::array<std::int32_t, proto::kAsVarIntNames.size()>{0};
   auto d = decode(s.frame(r, kStart));
   REQUIRE(d.samples.size() == 1);
@@ -930,4 +930,41 @@ TEST_CASE("host sampler: a change of row 324's WaitServiceType alone is sent") {
   REQUIRE(d.samples.size() == 1);
   REQUIRE(d.samples[0].as_vars->ints);
   CHECK((*d.samples[0].as_vars->ints)[0] == 4);
+}
+
+TEST_CASE("host sampler: a change of row 380's Move variables alone is sent (the full-stick run's rate, a turn)") {
+  Sampler s;
+  auto r = at(1.0f);
+  r.as_vars = proto::AsVars{1.0f, 0.0f, 0.0f, 0, std::nullopt, proto::AsMove{}};
+  auto d = decode(s.frame(r, kStart));
+  REQUIRE(d.samples.size() == 1);
+  CHECK(d.samples[0].as_vars == r.as_vars);
+  std::uint64_t t = kStart;
+  for (int i = 0; i < 30; ++i) {
+    t += kFrameUs;
+    (void)s.frame(r, t);
+  }
+  t += kFrameUs;
+  CHECK(decode(s.frame(r, t)).samples.empty());
+  r.as_vars->move->f[0] = 0.01f;  // a wobble: not a change
+  t += kFrameUs;
+  CHECK(decode(s.frame(r, t)).samples.empty());
+  r.as_vars->move->f[0] = 1.0f;  // LeftStickLengthClampMin at full stick
+  t += kFrameUs;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  REQUIRE(d.samples[0].as_vars->move);
+  CHECK(d.samples[0].as_vars->move->f[0] == 1.0f);
+  t += kFrameUs * 4;
+  (void)s.frame(r, t);
+  r.as_vars->move->bits = 1u << 6;  // onto ice
+  t += kFrameUs * 4;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  CHECK(d.samples[0].as_vars->move->bits == (1u << 6));
+  r.as_vars->move.reset();  // a read that failed: that is a change too
+  t += kFrameUs * 4;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  CHECK_FALSE(d.samples[0].as_vars->move);
 }

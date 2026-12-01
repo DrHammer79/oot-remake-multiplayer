@@ -198,3 +198,37 @@ TEST_CASE("as vars: WaitServiceType, the idle fidget's pick, by the game's s32 l
   m.put_u64(kVt + as_addr::kVtS32Get, 0x1234);
   CHECK_FALSE(as_s32(m, kAs, 1));
 }
+
+TEST_CASE("as vars: Move's other variables, the full-stick run's rate among them, by name (row 380)") {
+  FakeMemory m;
+  make_as(m);
+  AsVarsMemo none;
+  const auto before = read_as_vars(m, kAs, none);
+  REQUIRE(before);
+  REQUIRE(before->move);  // the names are not in this AS: sent as 0, so the puppet's own are put back to rest
+  CHECK(before->move->f[0] == 0.0f);
+  CHECK(before->move->bits == 0u);
+  CHECK(none.move_f32[0] == -1);
+  // Entry 4 ("Other") now names LeftStickLengthClampMin, entry 7 ("ServiceWait") IsIce.
+  std::uint32_t at = 0x300;
+  for (const auto& [entry, name] : {std::pair<std::uint32_t, std::string>{4, "LeftStickLengthClampMin"},
+                                    std::pair<std::uint32_t, std::string>{7, "IsIce"}}) {
+    m.put(kStrings + at, name.c_str(), name.size() + 1);
+    m.put_u32(kTable + 0x38 + 4 * entry, at);
+    at += static_cast<std::uint32_t>(name.size() + 1);
+  }
+  m.put_f32(kFloats + 16, 0.8f);
+  static_assert(proto::kAsVarMoveFloatNames[0] == "LeftStickLengthClampMin");
+  static_assert(proto::kAsVarMoveBools[6] == "IsIce");
+  AsVarsMemo memo;
+  const auto v = read_as_vars(m, kAs, memo);
+  REQUIRE(v);
+  REQUIRE(v->move);
+  CHECK(memo.move_f32[0] == 3);
+  CHECK(memo.move_bool[6] == 2);
+  CHECK(v->move->f[0] == 0.8f);
+  CHECK(v->move->f[1] == 0.0f);  // RadDiffDirAndLeftStick: not in this AS
+  CHECK(v->move->bits == (1u << 6));
+  CHECK(v->bits == proto::kAsVarDash);  // ServiceWait's entry is gone
+  CHECK(v->left_stick_length == 1.0f);
+}
