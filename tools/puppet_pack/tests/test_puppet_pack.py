@@ -380,6 +380,9 @@ PVP_REFS = {
     "TargetRef": "?Component/TargetParam/Player.game__component__TargetParam.bgyml",
 }
 PVP_ATTACK = "GameBalance/AttackParam/Player.game__gamebalance__AttackParam.bgyml"
+# The player's position calculator (Player_Child pack: Player_Child -> Player; values from the dump romfs)
+PVP_CALC = "Component/ActorPositionCalculatorParam/Player_Child.game__component__ActorPositionCalculatorParam.bgyml"
+PVP_CALC_PARENT = "Component/ActorPositionCalculatorParam/Player.game__component__ActorPositionCalculatorParam.bgyml"
 PVP_DAMAGE = "GameParameter/DamageParameters/Player.game__DamageParameters.bgyml"
 # The player's Life params as the game's Player_Child / Player_Adult packs have them (dump romfs, row 367): the
 # LifeParam (its $parent outside the pack) names three params; every calculator extension is "Player".
@@ -396,6 +399,11 @@ def pvp_life_files(actor):
     """The `_Pvp` copy's own Life files (row 367): its LifeParam and the three params it names."""
     return [build.pvp_life_path(PVP_REFS["LifeRef"][1:], actor),
             *(build.native_copy._own_path(PVP_LIFE[k], actor) for k in ("DamageParameters", "LifeParameters"))]
+
+
+def pvp_calc_file(actor):
+    """The `_Pvp` copy's own position calculator (pvp-aim-pos), cut from the player's PVP_CALC."""
+    return build.native_copy._own_path(PVP_CALC, actor)
 
 
 def pvp_ref(k, actor):
@@ -436,7 +444,12 @@ def with_pvp(members, variant="Child"):
     ap = f"Actor/Player_{variant}.engine__actor__ActorParam.bgyml"
     actor = byml.loads(out[ap])
     actor["Components"].update(PVP_REFS)
+    actor["Components"]["ActorPositionCalculatorRef"] = "?" + PVP_CALC
     out[ap] = byml.dumps(actor)
+    out[PVP_CALC_PARENT] = byml.dumps({"AttackPosBone": "Root", "AttackPosOffset": {"X": 0.0, "Y": 1.2, "Z": 0.0},
+                                       "CursorNoticeIconBasePosBone": "Head", "AttentionPosBone": ""})
+    out[PVP_CALC] = byml.dumps({"$parent": build._work_ref(PVP_CALC_PARENT),
+                                "AttackPosOffset": {"X": 0.0, "Y": 0.8, "Z": 0.0}})
     out[PVP_REFS["SensorHitRef"][1:]] = byml.dumps({"TgHitInfoBufferSize": 8, "IsThroughSameAffiliation": False})
     out[PVP_REFS["LifeRef"][1:]] = byml.dumps({
         "$parent": "Work/Component/LifeParam/Default.game__component__LifeParam.gyml",
@@ -868,6 +881,26 @@ class BuildPackTest(unittest.TestCase):
         for k in PVP_REFS:
             self.assertEqual(comps[k], pvp_ref(k, actor))
             self.assertIn(pvp_ref(k, actor)[1:], names)
+        # pvp-aim-pos (row 382, hot-pvp-study F2): its own position calculator, so the lock-on cursor, Navi and the
+        # lock-on camera point at the body, not the feet (the player's calculator names no Navi / next-attention /
+        # lock-on camera point). Child: Navi Skl_Root + 1.125, the cursor 0.125 above; camera at the player's AttackPos.
+        calc_path = pvp_calc_file(actor)
+        self.assertEqual(comps["ActorPositionCalculatorRef"], "?" + calc_path)
+        calc = byml.loads(out[calc_path])
+        self.assertNotIn("$parent", calc)   # (the player's chain merged)
+        self.assertEqual((calc["NaviPosBone"], calc["NaviPosYOffset"]), ("Skl_Root", 1.125))
+        self.assertEqual((calc["NextAttentionPosBone"], calc["NextAttentionPosYOffset"]), ("Skl_Root", 1.25))
+        self.assertEqual(calc["NaviPosOffset"], {"X": 0.0, "Y": 0.0, "Z": 0.0})
+        for cam in ("LockOnCameraLookPos", "BowLockOnCameraLookPos"):
+            self.assertEqual(calc[cam + "Bone"], "Root")
+            self.assertEqual(calc[cam + "Offset"]["Y"], 0.800000011920929)   # Player_Child's AttackPosOffset
+        self.assertEqual(calc["CursorNoticeIconBasePosBone"], "Head")   # the player's own fields kept
+        self.assertEqual(byml.loads(out[PVP_CALC] if PVP_CALC in out else members[PVP_CALC])["AttackPosOffset"]["Y"],
+                         0.800000011920929)   # the player's own file untouched
+        with self.assertRaises(build.BuildError):
+            build.pvp_position_calculator(members, {}, actor, "Child")
+        with self.assertRaises(build.BuildError):
+            build.pvp_position_calculator(members, {"ActorPositionCalculatorRef": "?" + PVP_CALC}, actor, "Teen")
         # Row 367: the copy's own Life, nothing in it needs a Player part (the game's Player life helper read
         # [[actor + 0x270] + 0x358] on a puppet and crashed), the damage rates the player's, no save sync.
         life = byml.loads(out[pvp_ref("LifeRef", actor)[1:]])
@@ -3075,7 +3108,7 @@ class FullBuildTest(unittest.TestCase):
         for a in m["actors"]:
             if a["actor"].endswith(build.PVP_SUFFIX):
                 sender, clients = build.attention_paths(a["actor"])
-                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"])]),
+                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"])]),
                                  a["actor"])
                 self.assertTrue(all(size >= build.PACK_SIZE_MARGIN for size in a["pvp"].values()))
                 self.assertEqual(sorted(a["body"]), sorted(build.body_paths(a["actor"])))
@@ -3201,7 +3234,7 @@ class FullBuildTest(unittest.TestCase):
                 self.assertNotIn("liftable", a, a["actor"])
             if a in twins:
                 sender, clients = build.attention_paths(a["actor"])
-                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"])]), a["actor"])
+                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"])]), a["actor"])
             else:
                 self.assertNotIn("pvp", a)
 
