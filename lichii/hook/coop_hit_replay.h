@@ -10,6 +10,7 @@
 // ids each have their own mutex, taken only around their own containers, and never while writing the guest.
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -111,9 +112,12 @@ std::optional<TakenCopy> ReadWaitingCopy(std::uint64_t life, Read&& read) {
 // hitter's puppet place as last heard, or the hit place) gets its lowest bit flipped: one ulp (|dz| <= 2^-23 |z|,
 // under a millionth of a unit for places in a scene), far below how far that place is off already (puppet places
 // come over the network, frames late). So our write's copy never equals the step's copy when written, and the copy
-// becoming ours means the step took this write. Returns whether it flipped.
+// becoming ours means the step took this write. Returns whether it flipped. A non-finite z is never flipped (the
+// LSB of inf is NaN's): left as it is, such a write can only be told taken as before (B #214).
 inline bool Distinguish(Record& rec, const std::optional<TakenCopy>& step_copy) {
-    if (!step_copy || CopyOf(rec) != *step_copy) {
+    float z = 0.0f;
+    std::memcpy(&z, &rec[kRecFrom + 2], sizeof z);
+    if (!step_copy || !std::isfinite(z) || CopyOf(rec) != *step_copy) {
         return false;
     }
     rec[kRecFrom + 2] ^= 1u;

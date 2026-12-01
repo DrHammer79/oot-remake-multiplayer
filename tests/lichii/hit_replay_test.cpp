@@ -432,6 +432,13 @@ TEST_CASE("hit replay: Distinguish flips our z bit only when the write equals th
     for (std::size_t i = 0; i < rec.size(); ++i) {
         if (i != CoopHitReplay::kRecFrom + 2) CHECK(rec[i] == CoopHitReplay::kHitTemplate[i]);
     }
+    // B #214: a non-finite z is never flipped (inf's LSB flipped is a NaN).
+    for (const std::uint32_t bad : {0x7f800000u, 0xff800000u, 0x7fc00000u}) {
+        CoopHitReplay::Record odd = CoopHitReplay::kHitTemplate;
+        odd[CoopHitReplay::kRecFrom + 2] = bad;
+        CHECK_FALSE(CoopHitReplay::Distinguish(odd, CoopHitReplay::CopyOf(odd)));
+        CHECK(odd[CoopHitReplay::kRecFrom + 2] == bad);
+    }
 }
 
 TEST_CASE("hit replay: what a Life took since a walker's last look (MovesSince)") {
