@@ -68,6 +68,10 @@ In 0.13.0 (protocol 19; Longshot v3.2.0). Everything below is on in a new kit wi
 - **The carrier's button text is steady**: the Throw / Put Down text no longer flashes while you carry a player, and the bottom button text stays steady beside another player when you aim, hold a bomb or ride Epona. Not seen in a game yet.
 - **"1 new message (H)" no longer comes back**: an old chat line is no longer announced again and again as a new message; messages that arrive during a long cutscene show once as "N new messages (H)". Not seen in a game yet.
 - **Another player's bomb**: when you pick up a bomb another player threw and put it away, it no longer explodes on either screen and you have one more bomb; thrown back, it explodes once where your throw lands. Not seen in a game yet.
+- **Other players move smoothly**: their Link follows you without catch-up jumps or half-second freezes and stands where they really are, not pushed aside; their map arrows are about 3/4 the size of yours with their name beside them (no view cone). Not seen in a game yet.
+- **Hits and lifts, round 4**: a sword hit from normal reach lands (it costs hearts and knocks back); a lifted player stays in the carrier's hands facing as he is held, on his own screen too. Not seen in a game yet.
+- **The revive banner stays on** the whole time you are being helped up, and a long typed chat line no longer blinks. Not seen in a game yet.
+- **Character Select adult arms**: with Character Select, an adult character's arms bend at the elbow like Link's when you aim, ride or climb, not at the wrist. Not seen in a game yet.
 - **collect-logs** now includes the game's crash records, so the zip you send after a crash holds what we need.
 - **Still open in 0.13.0**: Auto-rejoin (join the last game at start) stays Off by default on purpose; boss final blows can drop frames for a guest (row 283: send `/bugreport` right after it happens); and enemies in some fights may be right only for the player they target (needs logs: send `/bugreport` right after you see it).
 
