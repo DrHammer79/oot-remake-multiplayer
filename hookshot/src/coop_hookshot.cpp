@@ -2953,6 +2953,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         if (sum == nullptr) {
             return 0;
         }
+        // The game's own negative sum stays the game's: clamped here as its step clamps it (main+0x49dcbc), so the
+        // heal path below writes only a raise of ours (CoopActorEvents::EntrySum, review-b212-2).
+        *sum = CoopActorEvents::EntrySum(*sum);
         if (!CoopActorEvents::LifeStepSeen().exchange(true, std::memory_order_relaxed)) {
             LOG_INFO(Core, "coop: actors: the game's Life step calls the module (patch 0007): hits go in through it");
         }
