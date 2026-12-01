@@ -5814,9 +5814,18 @@ private:
             hit.victim = n;
             const u64 attacker = r.Get<u64>(*life + kHitAttacker).value_or(0);
             hit.from.our_link = attacker != 0 && attacker == link;
-            hit.own_shot = !hit.from.our_link && CoopProjectiles::HitIsOurs(attacker, link,
-                                                                            CoopProjectiles::TheOwnShots(),
-                                                                            CoopEvery::NowUs());
+            // Gap 8: one of our shots, blasts or casts names its made object (or is a cast): sent as a strike.
+            std::optional<CoopProjectiles::OwnShots::Shot> shot;
+            if (!hit.from.our_link) {
+                shot = CoopProjectiles::TheOwnShots().Find(attacker, CoopEvery::NowUs());
+            }
+            if (shot) {
+                hit.from.made = shot->made;
+                hit.from.blast = shot->blast;
+                hit.from.cast = shot->cast;
+                hit.cause = shot->cause;
+                hit.own_shot = true;
+            }
             for (std::size_t i = 0; i < hit.kind.size(); ++i) {
                 hit.kind[i] = (*rec)[CoopHitReplay::kRecKind + i];
             }

@@ -247,6 +247,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     if (reading && scene && self != 0) {
         for (const auto& cut : swings) {
             for (auto& h : g.attacker.Swing(cut, reading->position, *scene, self, targets, now_us)) {
+                if (!CoopPvpNativeGame::SendsLegacy(h.victim, h.cause)) continue;  // it judges our strikes (gap 8)
                 LOG_INFO(Core, "coop: pvp: our sword reached P{} at {:.2f} {:.2f} {:.2f}", h.victim, h.at[0],
                          h.at[1], h.at[2]);
                 send.emplace_back(h);
@@ -254,6 +255,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
         for (const auto& s : shots) {
             for (auto& h : g.attacker.Shot(s.cause, s.at, reading->position, *scene, self, targets, now_us)) {
+                if (!CoopPvpNativeGame::SendsLegacy(h.victim, h.cause)) continue;  // it judges our strikes (gap 8)
                 LOG_INFO(Core, "coop: pvp: our shot (cause {}) reached P{}", static_cast<int>(s.cause),
                          h.victim);
                 send.emplace_back(h);
@@ -277,11 +279,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             local.status |= proto::status::loading;  // no Link to read: a load
         }
         for (const auto& h : hits) {
-            if (CoopPvpNative::LegacyMelee(h.cause) && CoopPvpNativeGame::DropsLegacyMelee(h.player_number)) {
-                // PvP on real bodies judges this player's melee (PVP_STRIKE): this one would count twice. Its
-                // shots, blasts and magic are not sent as strikes yet, so they still hurt here.
-                LOG_INFO(Core, "coop: pvp: hit from P{} dropped: its sword strikes are judged natively",
-                         h.player_number);
+            if (CoopPvpNativeGame::DropsLegacy(h.player_number, h.cause)) {
+                // PvP on real bodies judges this player's hits (PVP_STRIKE: every weapon, shot, blast and magic,
+                // gap 8): this one would count twice.
+                LOG_INFO(Core, "coop: pvp: hit from P{} (cause {}) dropped: its strikes are judged natively",
+                         h.player_number, static_cast<int>(h.cause));
                 continue;
             }
             Hitter who;

@@ -94,9 +94,11 @@ constexpr proto::Quat kFacesZ{0.0f, 0.0f, 0.0f, 1.0f};
 
 }  // namespace
 
-TEST_CASE("pvp rewind: lag: fair up to 200 ms pings, late past them") {
+TEST_CASE("pvp rewind: lag: fair up to 400 ms pings, late past them") {
+    // Gap 9: 250, 300 and 400 ms were `late` with the 550 ms window (a hit the attacker saw land, refused).
     for (const std::uint64_t trip : {std::uint64_t{20'000}, std::uint64_t{100'000}, std::uint64_t{150'000},
-                                     std::uint64_t{200'000}}) {
+                                     std::uint64_t{200'000}, std::uint64_t{250'000}, std::uint64_t{300'000},
+                                     std::uint64_t{400'000}}) {
         CAPTURE(trip);
         {
             Duel d;  // both stand
@@ -134,10 +136,12 @@ TEST_CASE("pvp rewind: lag: fair up to 200 ms pings, late past them") {
             CHECK(Distance(*then, s.from) > kJitterM);
         }
     }
-    // The longest fair age: two trips of 200 ms and the 100 ms display delay.
-    CHECK(kStrikeLateUs >= 2 * 200'000 + 100'000);
+    // The longest fair age: two trips of 400 ms and the 100 ms display delay (gap 9), never past Source's 1 s.
+    CHECK(kStrikeLateUs >= 2 * 400'000 + 100'000);
+    CHECK(kStrikeLateUs <= 1'000'000);
+    CHECK(kRingUs > kStrikeLateUs + kCopyRingSlackUs);
     Duel slow;
-    slow.trip_us = 250'000;
+    slow.trip_us = 460'000;
     const auto s = slow.Swing();
     CHECK(Refusal(s, slow.view, slow.Now()) == proto::PvpOutcome::late);
 }

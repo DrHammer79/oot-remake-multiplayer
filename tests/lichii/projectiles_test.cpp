@@ -1395,6 +1395,37 @@ TEST_CASE("shots: issue 133, a hit counts as ours from our Link or our own proje
     CHECK_FALSE(own.Was(0x9001 + 1, 6'000'000));
 }
 
+TEST_CASE("shots: PvP gap 8, our shot's address names its made object, a blast, or our cast") {
+    shots::OwnShots own;
+    const proto::ObjectId arrow{proto::ObjectKind::made, 1, 41};
+    own.Note(0x7000, 1'000'000, shots::OwnShots::Shot{arrow, false, false, 2});
+    own.Note(0x7100, 1'000'000, shots::OwnShots::Shot{proto::ObjectId{proto::ObjectKind::made, 1, 42}, true, false, 7});
+    own.Note(0x7200, 1'000'000, shots::OwnShots::Shot{std::nullopt, false, true, 0});  // Din's Fire's dome
+    const auto a = own.Find(0x7000, 1'500'000);
+    REQUIRE(a);
+    CHECK(a->made == arrow);
+    CHECK_FALSE(a->blast);
+    CHECK(a->cause == static_cast<std::uint8_t>(proto::DamageCause::arrow));
+    const auto b = own.Find(0x7100, 1'500'000);
+    REQUIRE(b);
+    CHECK(b->blast);
+    const auto c = own.Find(0x7200, 1'500'000);
+    REQUIRE(c);
+    CHECK(c->cast);
+    CHECK_FALSE(c->made);
+    // A cast is no projectile: issue 133's whose-hit for enemies is as before.
+    CHECK_FALSE(own.Was(0x7200, 1'500'000));
+    CHECK(own.Was(0x7000, 1'500'000));
+    CHECK_FALSE(own.Find(0x7000, 1'000'001 + shots::OwnShots::kKeepUs));
+    CHECK_FALSE(own.Find(0x7300, 1'500'000));
+    CHECK_FALSE(own.Find(0, 1'500'000));
+    own.Note(0x7400, 2'000'000);  // the old call: a projectile with no id
+    const auto d = own.Find(0x7400, 2'000'000);
+    REQUIRE(d);
+    CHECK_FALSE(d->made);
+    CHECK_FALSE(d->cast);
+}
+
 TEST_CASE("objects: issue 133, a lifeless enemy's death here is a kill only when it is ours") {
     using CoopObjects::LifelessKillHere;
     CHECK(LifelessKillHere("Enemy_Scrub_Deku_Leaf", true, false, true, "Wait", false));

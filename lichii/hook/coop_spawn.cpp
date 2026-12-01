@@ -601,10 +601,17 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
 
     // Issue 133 (whose hit): an enemy's hit record naming one of these is our hit, also just after it went.
     const std::uint64_t steady_us = CoopEvery::NowUs();
-    for (const auto& entry : mine_) {
-        const std::uint64_t address = entry.first;
+    // PvP gap 8: with its made object id, so a hit of it on a player's _Pvp copy is sent as a strike that names it.
+    for (const auto& [address, m] : mine_) {
         if (on_list.count(address) != 0) {
-            CoopProjectiles::TheOwnShots().Note(address, steady_us);
+            CoopProjectiles::OwnShots::Shot what;
+            what.made = m.id;
+            const auto* info = CoopProjectiles::Find(m.name);
+            what.blast = info != nullptr && info->blasts;
+            if (info != nullptr) {
+                what.cause = static_cast<std::uint8_t>(CoopProjectiles::CauseOf(info->kind));  // as CoopPvp::OwnShot
+            }
+            CoopProjectiles::TheOwnShots().Note(address, steady_us, what);
         }
     }
     for (auto& [address, m] : mine_) {
@@ -872,6 +879,10 @@ void Sync::CastFields(const std::vector<Seen>& fields) {
             CoopLinkSound::NoteOurCastField(std::string(key), false);
         }
         now.emplace(s.address, std::string(key));
+        // PvP gap 8: a hit of our cast on a player's _Pvp copy names this actor (sent as a cast strike).
+        CoopProjectiles::OwnShots::Shot what;
+        what.cast = true;
+        CoopProjectiles::TheOwnShots().Note(s.address, CoopEvery::NowUs(), what);
     }
     for (const auto& [address, key] : our_fields_) {
         if (now.count(address) == 0) {
