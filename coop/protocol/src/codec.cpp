@@ -2295,7 +2295,7 @@ Error decode_body(Reader& r, LinkSound& m) {
 
 Error check_link_effect(const LinkEffect& m) {
   if (!valid_player_or_self(m.player_number) || (m.flags & ~kLinkEffectFlags) != 0 ||
-      !valid_link_sound_name(m.name) || m.piece > kLinkEffectPieces) {
+      !valid_link_sound_name(m.name) || m.piece > kLinkEffectNavi) {
     return Error::bad_value;
   }
   return Error::none;
