@@ -480,13 +480,21 @@ class NativePvpTwinTest(unittest.TestCase):
         _, files, doc, report = make(pvp=True)
         cs = self.cs(files, doc)
         sensors = {e["Name"]: e["FilePath"] for e in cs["RigidBodySensorNamePathAry"]}
-        self.assertEqual(sensors["Body_Tgt"], work(TGT))  # the player's own: our sword, shots and blasts hit it
+        # Row 383: the player's target on an enemy's layer and mask (PhiveConfig: PlayerAttack never hits Player)
+        self.assertIn("CoopNative_Adult_Pvp_Tgt_Player_Tgt_Body", sensors["Body_Tgt"])
+        tgt = load(files, sensors["Body_Tgt"])
+        self.assertEqual((tgt["LayerSensor"], tgt["EnableLayerHitMask"]), ("Enemy", "EnemyReceipt"))
+        self.assertEqual(tgt["ShapeName"], "Player_Tgt_Body")
+        self.assertNotIn("EnableSubLayerHitMask", tgt)
         self.assertEqual(report["sensors"], ["ForArea", "Punch_L"])
         for name in ("ForArea", "Punch_L"):
             self.assertIn("CoopNative_Adult_Pvp_", sensors[name])
             self.assertEqual(load(files, sensors[name])["LayerSensor"], "NoHit")
         cols = {e["Name"]: e["FilePath"] for e in cs["CColSensorNamePathAry"]}
-        self.assertEqual(cols["Tgt"], work(RECEIPT))
+        self.assertIn("CoopNative_Adult_Pvp_Tgt_PlayerReceipt", cols["Tgt"])
+        self.assertEqual(load(files, cols["Tgt"])["LayerHitMask"], "EnemyReceipt")
+        self.assertEqual(report["pvp_target"], sorted(p for p in files if "CoopNative_Adult_Pvp_Tgt_" in p
+                                                      and ("Tgt_Body" in p or "PlayerReceipt" in p)))
         self.assertEqual(load(files, cols["ForArea"])["LayerHitMask"], "NoHit")
         ent = {e["Name"]: e["FilePath"] for e in cs["RigidBodyEntityNamePathAry"]}
         self.assertEqual(load(files, ent["Body"])["LayerEntity"], "NoHit")  # as the plain copy

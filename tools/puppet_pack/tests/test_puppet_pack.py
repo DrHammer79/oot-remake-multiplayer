@@ -901,7 +901,16 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual([e["Name"] for e in cs["ControllerSensorNamePathAry"]], ["Tgt"])
         self.assertEqual([e["Name"] for e in cs["RigidBodySensorNamePathAry"]], ["Body_Tgt"])
         self.assertEqual([e["AliasSensor"] for e in cs["AliasSensorList"]], ["Tgt"])
-        self.assertIn("Phive/RigidBodySensorParam/Player_Tgt_Body.phive__RigidBodySensorParam.bgyml", names)
+        # Row 383: the target sensor and its collection are its own, on an enemy's layer and mask (the game's
+        # PhiveConfig never pairs PlayerAttack with the Player layer, so the player's own was never hit).
+        tgt_path = "Phive/RigidBodySensorParam/CoopPuppet_Child_Pvp_Tgt_Player_Tgt_Body.phive__RigidBodySensorParam.bgyml"
+        col_path = ("Phive/ContactCollectionSensorParam/CoopPuppet_Child_Pvp_Tgt_PlayerReceipt"
+                    ".phive__ContactCollectionSensorParam.bgyml")
+        self.assertEqual(cs["RigidBodySensorNamePathAry"][0]["FilePath"], build.native_copy._work(tgt_path))
+        self.assertEqual(cs["CColSensorNamePathAry"][0]["FilePath"], build.native_copy._work(col_path))
+        tgt = byml.loads(out[tgt_path])
+        self.assertEqual((tgt["LayerSensor"], tgt["EnableLayerHitMask"]), ("Enemy", "EnemyReceipt"))
+        self.assertEqual(byml.loads(out[col_path])["LayerHitMask"], "EnemyReceipt")
         for p in ("Phive/ContactCollectionSensorParam/PlayerAttackReceipt.phive__ContactCollectionSensorParam.bgyml",
                   "Phive/RigidBodySensorParam/Player_Atk_AtkPlayerBody.phive__RigidBodySensorParam.bgyml",
                   "Phive/RigidBodyControllerSensorParam/Atk.phive__RigidBodyControllerSensorParam.bgyml"):
@@ -2005,6 +2014,17 @@ class TunicTest(unittest.TestCase):
             self.assertTrue(tunic.tile_name(c).endswith("_Alb"))
 
 
+def pvp_body_files(actor):
+    """A _Pvp copy's body files in its manifest: body_paths and (row 383) its own target sensor and collection
+    (native_copy.pvp_targets: `<actor>_Tgt_<the player's file>`), cut from the test romfs' player files."""
+    own = build.native_copy._own_path
+    tgt = f"{actor}_{build.native_copy.PVP_TGT_INFIX}"
+    return sorted([*build.body_paths(actor),
+                   own("Phive/RigidBodySensorParam/Player_Tgt_Body.phive__RigidBodySensorParam.bgyml", tgt),
+                   own("Phive/ContactCollectionSensorParam/PlayerReceipt.phive__ContactCollectionSensorParam.bgyml",
+                       tgt)])
+
+
 class FullBuildTest(unittest.TestCase):
     """The whole tool on a made-up romfs with made-up dictionaries."""
 
@@ -3078,7 +3098,7 @@ class FullBuildTest(unittest.TestCase):
                 self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"])]),
                                  a["actor"])
                 self.assertTrue(all(size >= build.PACK_SIZE_MARGIN for size in a["pvp"].values()))
-                self.assertEqual(sorted(a["body"]), sorted(build.body_paths(a["actor"])))
+                self.assertEqual(sorted(a["body"]), pvp_body_files(a["actor"]))  # row 383: + its own Tgt files
             else:
                 self.assertNotIn("pvp", a)
                 self.assertIsNone(a["body"])  # the plain puppet has no body without --puppet-body
@@ -3307,7 +3327,7 @@ class FullBuildTest(unittest.TestCase):
             self.assertNotIn("LiftableRef", comps, twin)
             self.assertNotIn(build.lift_prompt_paths(twin)[1], pack, twin)
             if pvp:   # the _Pvp twin keeps its PvP body and files
-                self.assertEqual(sorted(t["body"]), sorted(build.body_paths(twin)), twin)
+                self.assertEqual(sorted(t["body"]), pvp_body_files(twin), twin)
                 self.assertTrue(t["pvp"], twin)
             else:     # the config of the runs that made young puppets: no body
                 self.assertIsNone(t["body"], twin)
