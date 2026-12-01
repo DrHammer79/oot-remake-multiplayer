@@ -3819,7 +3819,10 @@ TEST_CASE("objects: a pair or pack of one family is one group under its lowest i
     CHECK(CoopObjects::PackFamily("Enemy_Stalfos_Weak") == "stalfos");
     CHECK(CoopObjects::PackFamily("Enemy_Lizalfos_Dictionary").empty());
     CHECK(CoopObjects::PackFamily("Enemy_Stalfos_Haribote").empty());
-    CHECK(CoopObjects::PackFamily("Enemy_MiddleBoss_Lizalfos").empty());  // a boss of its own already
+    // lizalfos-sync-0131: the Dodongo's Cavern mid-boss pair is one pair AI (CoopSwitch), never mixed with a plain pack.
+    CHECK(CoopObjects::PackFamily("Enemy_MiddleBoss_Lizalfos") == "middleboss_lizalfos");
+    CHECK(CoopObjects::MiddleBossPair(CoopObjects::PackFamily("Enemy_MiddleBoss_Lizalfos")));
+    CHECK_FALSE(CoopObjects::MiddleBossPair(CoopObjects::PackFamily("Enemy_Lizalfos")));
     CHECK(CoopObjects::PackFamily("Enemy_Keese").empty());
     {  // a Lizalfos pair 5 m apart: one group, never the boss bit (geno-fix-0119); one 40 m off stays alone (nothing sent)
         const std::vector<GroupInput> walk{{id(4), "Enemy_Lizalfos", {0, 0, 0}},
@@ -3829,6 +3832,29 @@ TEST_CASE("objects: a pair or pack of one family is one group under its lowest i
         REQUIRE(g.size() == 1);
         CHECK(g[0] == proto::ObjectGroupEntry{id(9), id(4), 0});
         for (const auto& e : g) CHECK((e.flags & kBoss) == 0);
+    }
+    {  // lizalfos-sync-0131 (Arc): the mid-boss pair, one fighting and one 60 m off at its safe place: one group
+       // under the lowest id, every entry with the boss bit (the root's own lock too), so one game owns both and
+       // its turns move both; a plain Lizalfos beside them stays out of it (its own family, no boss bit).
+        const std::vector<GroupInput> walk{{id(8), "Enemy_MiddleBoss_Lizalfos", {0, 0, 0}},
+                                           {id(5), "Enemy_MiddleBoss_Lizalfos", {60, 0, 0}},
+                                           {id(1), "Enemy_Lizalfos", {2, 0, 0}}};
+        const auto g = CoopObjects::GroupsOf(walk);
+        REQUIRE(g.size() == 2);
+        CHECK(g[0] == proto::ObjectGroupEntry{id(5), id(5), kBoss});
+        CHECK(g[1] == proto::ObjectGroupEntry{id(8), id(5), kBoss});
+        // Its partner dead and gone: the one left is a boss of its own again (its own boss lock).
+        const std::vector<GroupInput> alone{{id(8), "Enemy_MiddleBoss_Lizalfos", {0, 0, 0}}};
+        const std::map<proto::ObjectId, proto::ObjectId> linked{{id(8), id(5)}};
+        const auto a = CoopObjects::GroupsOf(alone, linked);
+        REQUIRE(a.size() == 1);
+        CHECK(a[0] == proto::ObjectGroupEntry{id(8), id(8), kBoss});
+        // A late entrant whose walk has the pair under the other's place picks the same root (lowest id).
+        const std::vector<GroupInput> late{{id(5), "Enemy_MiddleBoss_Lizalfos", {3, 0, 0}},
+                                           {id(8), "Enemy_MiddleBoss_Lizalfos", {-40, 0, 0}}};
+        const auto l = CoopObjects::GroupsOf(late);
+        REQUIRE(l.size() == 2);
+        CHECK(l[1] == proto::ObjectGroupEntry{id(8), id(5), kBoss});
     }
     {  // three plain Wolfos: one group under the lowest id, no boss bit; the root itself sends nothing new
         const std::vector<GroupInput> walk{{id(7), "Enemy_Wolfos", {0, 0, 0}},
