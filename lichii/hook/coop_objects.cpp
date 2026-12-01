@@ -368,7 +368,9 @@ constexpr u64 kPlayLogMs = 1000;  // a copy's replays of one name: one log line 
 constexpr u64 kHitRecord = 0x240;
 constexpr u64 kHitHeader = 0x1f8;
 constexpr u64 kHitAmount = 0x224;
-constexpr u64 kLastHitId = 0x1b18;
+// The record the Life step took last: its +0x2c4 (the attack's own id; +0x1b18 is the attacker's link id, never a
+// hit id: CoopHitReplay::kLifeLastRecordId, replay-handle-0122).
+constexpr u64 kLastRecordId = 0x1b94;
   // the copy's own AI took over: play again at most this often
 constexpr u64 kDriftLogUs = 5'000'000;
 constexpr u64 kActorComponents = 0x270;
@@ -428,7 +430,7 @@ constexpr u64 kComponentLife = 0x2b8;
 static_assert(sizeof(CoopHitReplay::Record) == sizeof(coop::protocol::HitRecord));
 static_assert(kComponentLife == CoopHitReplay::kComponentLife && kActorComponents == CoopHitReplay::kActorComponents &&
               kHitRecord == CoopHitReplay::kHitRecord && kHitHeader == CoopHitReplay::kHitHeader &&
-              kHitAmount == CoopHitReplay::kHitAmount && kLastHitId == CoopHitReplay::kLastHitId);
+              kHitAmount == CoopHitReplay::kHitAmount && kLastRecordId == CoopHitReplay::kLifeLastRecordId);
 constexpr u64 kLifeValue = 0x1c10;
 constexpr u64 kLifeMax = 0x1c18;
 constexpr u64 kLifeCopy = 0x1ca8;  // life and max as last mirrored
@@ -779,6 +781,18 @@ public:
     // a hit of our game's).
     u32 ReplayedId(u64 life) {
         return replayer_.ReplayedId(life);
+    }
+    // Any thread: our replay id this Life's step has taken (Replayer::TakenId), and the record id of our last
+    // write (Replayer::RecordId).
+    u32 TakenId(u64 life) {
+        return replayer_.TakenId(life);
+    }
+    u32 ReplayRecordId(u64 life) {
+        return replayer_.RecordId(life);
+    }
+    // Game thread, the LIFE_STEP hook (Replayer::StepRan; never the Mover's lock).
+    u32 StepRan(u64 life, const CoopHitReplay::TakenCopy& taken_copy) {
+        return replayer_.StepRan(life, taken_copy);
     }
     // Any thread: hits written into this Life component so far (row 371, GivePvp).
     u32 ReplayWrites(u64 life) {
@@ -3190,7 +3204,7 @@ public:
                     }
                     Mover::Hit h;
                     h.actor = hit.address;
-                    h.attacker = link;
+                    h.attacker = 0;  // no attacker named (as the game always took it: replay-handle-0122)
                     h.amount = 1;
                     h.at = hit.at;
                     h.from = hit.from;
@@ -4542,12 +4556,11 @@ private:
                     const auto actor = life_components_.find(e.a);
                     const u64 address = actor != life_components_.end() ? actor->second : 0;
                     LOG_INFO(Core, "coop: hit probe: {:#x} '{}': its Life step took the fall in place of our "
-                                   "replayed hit, which {} (life flags {:#x}{})",
+                                   "replayed hit, which {} (life flags {:#x})",
                              address, NameOf(address),
                              (e.flags & CoopActorEvents::kWithdrawn) != 0 ? "still waited: withdrawn"
                                                                           : "no longer waited",
-                             e.from,
-                             (e.flags & CoopActorEvents::kIdUnread) != 0 ? ", its last hit id not read" : "");
+                             e.from);
                 }
                 break;
             default:
@@ -4668,17 +4681,20 @@ private:
         bool kept = false;  // an enemy's, kept for its next Life step (GivenFate::keep)
         ActorStamp stamp;   // the actor's when given: another stamp at the address is another actor (GivenAsk)
     };
-    // Has the enemy's own damage step seen the hit we replayed last on this Life component? (Its last hit id,
-    // Life + 0x1b18, reached our id: hit ids only grow.) True when we never replayed one.
-    static_assert(CoopActorEvents::kLifeLastHitId == CoopHitReplay::kLastHitId &&
-                  CoopActorEvents::kLifeRecordId == CoopHitReplay::kHitRecord + 8 &&
-                  CoopActorEvents::kLifeRecordPresent == CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecPresent);
-    bool ReplaySeen(Reader& r, u64 life) const {
+    // Has the enemy's own damage step seen the hit we replayed last on this Life component? (The Replayer's own
+    // table: the replay its LIFE_STEP hook saw the step take reached our last write; our ids only grow. No game
+    // word holds an id of ours, replay-handle-0122.) True when we never replayed one.
+    static_assert(CoopActorEvents::kLifeAttackerId == CoopHitReplay::kLifeAttackerId &&
+                  CoopActorEvents::kLifeLastRecordId == CoopHitReplay::kLifeLastRecordId &&
+                  CoopActorEvents::kLifeRecordId == CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecIdAgain &&
+                  CoopActorEvents::kLifeRecordPresent == CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecPresent &&
+                  CoopActorEvents::kNoHitId == CoopHitReplay::kNoId);
+    bool ReplaySeen(Reader&, u64 life) const {
         const u32 ours = TheMover().ReplayedId(life);
         if (ours == CoopActorEvents::kNoHitId) {
             return true;
         }
-        return CoopActorEvents::HitIdReached(r.Get<u32>(life + kLastHitId).value_or(CoopActorEvents::kNoHitId), ours);
+        return CoopActorEvents::HitIdReached(TheMover().TakenId(life), ours);
     }
     std::string life_scene_;
     bool life_table_full_said_ = false;
@@ -5760,8 +5776,8 @@ private:
     }
 
     // The life and max value entries ([life + 0x1c10], [life + 0x1c18]).
-    // Where a boss's incoming hit our game took since the last walk landed: its Life component's last hit id
-    // moved (+0x1b18), not to one we replayed, and the record's hit place (+0x240 + 0x3c, kHitTemplate's
+    // Where a boss's incoming hit our game took since the last walk landed: its Life component took a hit of our
+    // game's own (NewHits), and the record's hit place (+0x240 + 0x3c, kHitTemplate's
     // "the hit's place") is finite and within kHitNearBoss of the boss. Only that one named field leaves this
     // game (DAMAGE's hit_at); the owner's game builds the rest of the hit itself (boss-intro).
     static constexpr float kHitNearBoss = 12.0f;
@@ -5769,11 +5785,14 @@ private:
     // Issue 133 (whose hit): our game's own hit's attacker, the actor its Life component's hit record names (HitAttacker:
     // the record's +0x240 word is a handle): ours when our Link, its sword or one of our own projectiles made it
     // (Seen::hit_ours).
-    std::unordered_map<u64, u32> boss_hit_ids_;  // actor: the last hit id seen (every actor with a Life component)
+    // actor: its Life's last look (every actor with a Life component): the game's last taken record id (+0x1b94)
+    // and our replay its step took (CoopHitReplay::StepLook, replay-handle-0122)
+    std::unordered_map<u64, CoopHitReplay::StepLook> boss_hit_ids_;
     std::unordered_map<u64, s32> hit_lives_;     // actor: its life the walk before (OwnHitTookLife), same actors
-    // Whose hits reached this actor since the last walk (Seen::own_hit, Seen::replay_hit): its Life component's last
-    // hit id moved (hit ids only grow); to one we did not replay is our game's own hit. Returns its Life component
-    // when our game's own hit came (for a boss's hit place).
+    // Whose hits reached this actor since the last walk (Seen::own_hit, Seen::replay_hit, CoopHitReplay::MovesSince):
+    // the Replayer's table says its step took a replay of ours; a new last record id (+0x1b94, the attack's own id)
+    // that is not that replay's is our game's own hit. Returns its Life component when our game's own hit came (for
+    // a boss's hit place). (+0x1b18 is the attacker's link id, never a hit id: B #214.)
     //
     // `read_life` reads the actor's life. It runs between two reads of the hit id: the game's Life step sets both on
     // the calc thread while this walk reads them one after the other, so a step landing between the reads would
@@ -5784,28 +5803,33 @@ private:
     std::optional<u64> NewHits(Reader& r, u64 a, Seen& s, ReadLife&& read_life) {
         const auto table = r.Ptr(a + kActorComponents);
         const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
-        const auto first = life ? r.Get<u32>(*life + kLastHitId) : std::nullopt;
+        const auto first = life ? r.Get<u32>(*life + kLastRecordId) : std::nullopt;
+        const u32 first_taken = life ? TheMover().TakenId(*life) : CoopHitReplay::kNoId;
         read_life();
-        const auto id = life ? r.Get<u32>(*life + kLastHitId) : std::nullopt;
-        if (first && id && *first != *id) {
+        const auto id = life ? r.Get<u32>(*life + kLastRecordId) : std::nullopt;
+        const u32 taken = life ? TheMover().TakenId(*life) : CoopHitReplay::kNoId;
+        if ((first && id && *first != *id) || first_taken != taken) {
             read_life();  // (a step landed between the reads: its life, after its id)
         }
         if (!id) {
             return std::nullopt;
         }
-        const auto [it, fresh] = boss_hit_ids_.try_emplace(a, *id);
+        const CoopHitReplay::StepLook now{*id, taken};
+        const auto [it, fresh] = boss_hit_ids_.try_emplace(a, now);
         s.hit_id_read = !fresh;
-        if (fresh || it->second == *id) {
+        if (fresh) {
             return std::nullopt;
         }
-        const u32 before = std::exchange(it->second, *id);
-        const u32 ours = TheMover().ReplayedId(*life);
-        // (our replay inside the move: before < ours <= now, in the ids' own wrap-around order)
-        s.replay_hit = ours != 0xffffffffu && static_cast<s32>(ours - before) > 0 && static_cast<s32>(*id - ours) >= 0;
+        const CoopHitReplay::StepLook before = std::exchange(it->second, now);
+        const CoopHitReplay::StepMoves moved = CoopHitReplay::MovesSince(before, now, TheMover().ReplayRecordId(*life));
+        s.replay_hit = moved.replay;
+        if (!moved.replay && !moved.own) {
+            return std::nullopt;
+        }
         // Protocol 14 (every hit shows on every screen): the hit its damage step took, as it took it (our own on
         // a copy goes with our DAMAGE; any on our own enemy, replays too, goes in its samples for the copies).
         s.hit_record = ReadHitRecord(r, *life);
-        if (*id == ours) {
+        if (!moved.own) {
             return std::nullopt;  // our replay of the owner's hit, not one of our game's
         }
         s.own_hit = true;
@@ -5927,8 +5951,9 @@ private:
             }
             const auto table = r.Ptr(actor + kActorComponents);
             const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
-            const auto id = life ? r.Get<u32>(*life + kLastHitId) : std::nullopt;
-            if (!id || !pvp_copy_watch_.Moved(n, actor, *id, TheMover().ReplayedId(*life))) {
+            const auto id = life ? r.Get<u32>(*life + kLastRecordId) : std::nullopt;
+            if (!id || !pvp_copy_watch_.Moved(n, actor, CoopHitReplay::StepLook{*id, TheMover().TakenId(*life)},
+                                              TheMover().ReplayRecordId(*life))) {
                 continue;
             }
             const auto rec = r.Get<coop::protocol::HitRecord>(*life + kHitRecord);
@@ -6089,7 +6114,7 @@ private:
                 // A no-life kind (a nut's, the boomerang's stun): the game's hit, nothing taken, no life to wait for.
                 Mover::Hit hit;
                 hit.actor = link;
-                hit.attacker = link;
+                hit.attacker = 0;  // none: our Link named on its own Life would be a hit of ours (Hit::attacker)
                 hit.at = ask.at;
                 hit.from = ask.from;
                 hit.exact = true;
@@ -6107,7 +6132,7 @@ private:
             if (replay_ && pvp_replay_) {
                 Mover::Hit hit;
                 hit.actor = link;
-                hit.attacker = link;  // the attacker's puppet is another game's; our Link stands in
+                hit.attacker = 0;  // none (Hit::attacker): the attacker's puppet is another game's, never our Link
                 hit.amount = ask.take;
                 hit.at = ask.at;
                 hit.from = ask.from;
@@ -6160,9 +6185,9 @@ private:
     }
 
     // Row 371: the written fallback dealt a replayed PvP hit the game had not taken; a replay record still waiting
-    // in our Link's Life (its id ours, its present word set) is withdrawn, so a damage step taking it later (after
-    // Link's invincible frames) cannot deal the same hit again (as the enemy path's Life step does,
-    // CoopActorEvents::WithdrawReplay).
+    // in our Link's Life (not taken by its step in the Replayer's own table, its present word set) is withdrawn, so
+    // a damage step taking it later (after Link's invincible frames) cannot deal the same hit again (as the enemy
+    // path's Life step does, CoopActorEvents::WithdrawReplay).
     void WithdrawPvpReplay(Reader& r, u64 life, bool replayed) {
         if (!replayed || life == 0 || memory_ == nullptr) {
             return;
@@ -6170,7 +6195,9 @@ private:
         const u32 ours = TheMover().ReplayedId(life);
         const auto record_id = r.Get<u32>(life + CoopActorEvents::kLifeRecordId);
         const auto present = r.Get<u32>(life + CoopActorEvents::kLifeRecordPresent);
-        if (record_id && present && CoopActorEvents::WithdrawReplay(ours, *record_id, *present) &&
+        if (record_id && present &&
+            CoopActorEvents::WithdrawReplay(ours, ours, TheMover().TakenId(life), *present, *record_id,
+                                            TheMover().ReplayRecordId(life)) &&
             memory_->IsValidVirtualAddressRange(life + CoopActorEvents::kLifeRecordPresent, 4)) {
             memory_->Write32(life + CoopActorEvents::kLifeRecordPresent, 0);
             LOG_INFO(Core, "coop: pvp: the replay still waiting in our Link's Life was withdrawn (id {:#x})", ours);
@@ -6560,27 +6587,29 @@ private:
             Mover::Hit h;
             h.actor = w.address;
             // Row 177: the hitter's puppet, so the game's battle AI turns on the player who hit (else our Link).
-            // A killing blow keeps our Link (the game's kill consequences may want the Player as the killer), and so
-            // does every boss (row 178: its attacks need the game's attack permission, the Player's only).
-            h.attacker = CoopHitReplay::ReplayAttacker(player, w.hitter, CoopPuppet::TheDirector().LiveSeenActor(w.hitter),
-                                                       CoopDbno::Body::TheCrawl().PuppetUnseen(w.hitter),
-                                                       CoopHitReplay::LethalHit(old, w.hurt, w.life),
-                                                       CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address));
+            // A killing blow and every boss (row 178) get no puppet (ReplayAttacker gives our Link: no attacker named).
+            // replay-handle-0122: the game names the puppet by its own handle (CoopHitReplay::AttackerHandle); where
+            // our Link stands in, no attacker is named (Hit::attacker: never our Link, as the game always took it).
+            const u64 stand_in = CoopHitReplay::ReplayAttacker(
+                player, w.hitter, CoopPuppet::TheDirector().LiveSeenActor(w.hitter),
+                CoopDbno::Body::TheCrawl().PuppetUnseen(w.hitter), CoopHitReplay::LethalHit(old, w.hurt, w.life),
+                CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address));
+            h.attacker = stand_in == player ? 0 : stand_in;
             if (static std::atomic<int> said_kill{0};
-                h.attacker == player && w.hitter != 0 && CoopHitReplay::LethalHit(old, w.hurt, w.life) &&
+                stand_in == player && w.hitter != 0 && CoopHitReplay::LethalHit(old, w.hurt, w.life) &&
                 said_kill.fetch_add(1) < 40) {
-                LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s killing blow replayed with our Link as the "
-                               "attacker (row 177 review: the game's kill consequences see the Player)",
+                LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s killing blow replayed with no attacker named "
+                               "(row 177 review: never our Link, replay-handle-0122)",
                          w.address, NameOf(w.address), w.hitter);
             }
             if (static std::atomic<int> said_boss{0};
-                h.attacker == player && w.hitter != 0 && CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address) &&
+                stand_in == player && w.hitter != 0 && CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address) &&
                 said_boss.fetch_add(1) < 40) {
-                LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s hit on a boss replayed with our Link as "
-                               "the attacker (row 178: a boss attacks only a target with the game's attack permission)",
+                LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s hit on a boss replayed with no attacker named "
+                               "(row 178: a boss attacks only a target with the game's attack permission)",
                          w.address, NameOf(w.address), w.hitter);
             }
-            if (static std::atomic<int> said{0}; h.attacker != player && said.fetch_add(1) < 40) {
+            if (static std::atomic<int> said{0}; stand_in != player && said.fetch_add(1) < 40) {
                 LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s hit replayed with their puppet {:#x} as "
                                "the attacker (row 177: its AI turns on them)",
                          w.address, NameOf(w.address), w.hitter, h.attacker);
@@ -7456,13 +7485,15 @@ private:
         }
         const auto table = r.Ptr(link + kActorComponents);
         const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
-        const auto id = life ? r.Get<u32>(*life + kLastHitId) : std::nullopt;
-        if (!id || *id == link_hit_said_) {
+        // Its last taken record id (+0x1b94; +0x1b18 is the attacker's link id): a hit of our game's own, not our
+        // replay on our Link (CoopHitReplay::MovesSince, replay-handle-0122).
+        const auto id = life ? r.Get<u32>(*life + kLastRecordId) : std::nullopt;
+        if (!id) {
             return;
         }
-        const bool first = link_hit_said_ == 0xffffffffu;
-        link_hit_said_ = *id;
-        if (first) {
+        const CoopHitReplay::StepLook now{*id, TheMover().TakenId(*life)};
+        const std::optional<CoopHitReplay::StepLook> before = std::exchange(link_hit_said_, now);
+        if (!before || !CoopHitReplay::MovesSince(*before, now, TheMover().ReplayRecordId(*life)).own) {
             return;
         }
         const auto rec = r.Get<coop::protocol::HitRecord>(*life + kHitRecord);
@@ -7559,7 +7590,7 @@ private:
     CoopRejoinEase::RejoinEase rejoin_;  // row 347: boss copies eased back to their owner's place
     CoopEvery::Every scan_{CoopEvery::kTwoFramesUs};
     CoopPivot::Follower pivot_;
-    u32 link_hit_said_ = 0xffffffffu;  // the scream probe: our Link's last hit id seen
+    std::optional<CoopHitReplay::StepLook> link_hit_said_;  // the scream probe: our Link's Life, last look
     u32 link_hit_id_ = 0xffffffffu;    // row 230 (NoteOurLinkHit): the last hit id of our Link taken from its Life step
     // Row 230: when to log our Link's reaction to a shared scream (0: none due).
     static constexpr u64 kScreamLookUs = 500'000;
@@ -7856,6 +7887,19 @@ void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, co
     }
 }
 
+std::uint32_t ReplayStepRan(std::uint64_t life, std::uint64_t taken_from, std::uint32_t taken_record) {
+    return TheMover().StepRan(life, CoopHitReplay::TakenCopy{taken_from, taken_record});
+}
+std::uint32_t ReplayTakenId(std::uint64_t life) {
+    return TheMover().TakenId(life);
+}
+std::uint32_t ReplayWrittenId(std::uint64_t life) {
+    return TheMover().ReplayedId(life);
+}
+std::uint32_t ReplayRecordId(std::uint64_t life) {
+    return TheMover().ReplayRecordId(life);
+}
+
 void NoteOurLinkStepHit(std::uint32_t id, const std::array<std::uint32_t, 0x98 / 4>& record, std::int32_t sum) {
     static_assert(std::tuple_size_v<CoopHitReplay::Record> == 0x98 / 4);
     std::lock_guard lock(LinkStepHitsMutex());
@@ -7872,7 +7916,7 @@ void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<flo
     }
     Mover::Hit hit;
     hit.actor = actor;
-    hit.attacker = *link;  // the attacker's Link is another game's; ours stands in (as protocol 14)
+    hit.attacker = 0;  // none (Hit::attacker): the attacker's Link is another game's, never ours
     // The game's own hit with its amount, so this copy reacts as the attacker's and the victim's screens do (gap 7);
     // its Life step never lets it die (CoopPvpNative::CopyLives).
     hit.amount = std::max<std::int32_t>(0, amount);
