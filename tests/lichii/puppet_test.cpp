@@ -1747,22 +1747,24 @@ TEST_CASE("puppet move: the game's setter once a frame when asked for") {
 }
 
 
-TEST_CASE("puppet body: shown after a park, the setter waits while the game has a teleport queued, then goes on its place (carry-body-0121-2)") {
-    // The setter's queue: actor +0x270 -> components, +0x50 -> physics, +0x20 -> controller set, +0x228 & 3 waiting.
-    constexpr std::uint64_t kParts = 0x400010000;
-    constexpr std::uint64_t kPhysics = 0x400011000;
-    constexpr std::uint64_t kSet = 0x400012000;
+static void PointFindPlayerAt(Game& g, std::uint64_t actor);  // (below)
+namespace {
+// The setter's queue: actor +0x270 -> components, +0x50 -> physics, +0x20 -> controller set, +0x228 & 3 waiting.
+constexpr std::uint64_t kQueueParts = 0x400010000;
+constexpr std::uint64_t kQueuePhysics = 0x400011000;
+constexpr std::uint64_t kQueueSet = 0x400012000;
+
+// A live body copy of player 1 at rest on (4, 5, 6), the setter's queue mapped.
+void LiveBodyCopy(Director& d, Game& g, Target& t, std::uint64_t& now) {
     namespace m = CoopMoveProbe::addr;
-    Game g;
-    g.guest.Map(kParts, 0x100);
-    g.guest.Map(kPhysics, 0x100);
-    g.guest.Map(kSet, 0x400);
-    g.guest.Set(kActor + m::kActorComponents, kParts);
-    g.guest.Set(kParts + m::kComponentPhysics, kPhysics);
-    g.guest.Set(kPhysics + m::kPhysicsInner, kSet);
-    Director d;
+    g.guest.Map(kQueueParts, 0x100);
+    g.guest.Map(kQueuePhysics, 0x100);
+    g.guest.Map(kQueueSet, 0x400);
+    g.guest.Set(kActor + m::kActorComponents, kQueueParts);
+    g.guest.Set(kQueueParts + m::kComponentPhysics, kQueuePhysics);
+    g.guest.Set(kQueuePhysics + m::kPhysicsInner, kQueueSet);
     d.SetBodyActors({"Animal_Cow_LinkHouse"});
-    Target t = At(1, 4, 5, 6);
+    t = At(1, 4, 5, 6);
     d.SetInput(Wants({t}));
     auto calls = Frame(d, g, 0);
     REQUIRE(calls.size() == 2);
@@ -1771,95 +1773,137 @@ TEST_CASE("puppet body: shown after a park, the setter waits while the game has 
     Frame(d, g, 10);
     Frame(d, g, 15);
     REQUIRE(d.Slots()[0].phase == Phase::live);
-    const auto setters = [](const std::vector<Call>& cs) {
-        return std::count_if(cs.begin(), cs.end(), [](const Call& c) { return c.function == kBase + addr::kSetMatrix; });
-    };
-    std::uint64_t now = 20;
+    now = 20;
     for (int i = 0; i < 20; ++i) Frame(d, g, now += 10);  // at rest on its place
+}
 
+std::ptrdiff_t Setters(const std::vector<Call>& cs) {
+    return std::count_if(cs.begin(), cs.end(), [](const Call& c) { return c.function == kBase + addr::kSetMatrix; });
+}
+
+std::ptrdiff_t Said(const std::vector<std::string>& log, const char* what) {
+    return std::count_if(log.begin(), log.end(),
+                         [&](const std::string& l) { return l.find(what) != std::string::npos; });
+}
+}  // namespace
+
+TEST_CASE("puppet body: shown after a park while the game has a teleport queued, the setter is asked every frame, never held (carry-body-0121-2, sync-lag-0131-2)") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    Target t;
+    std::uint64_t now = 0;
+    LiveBodyCopy(d, g, t, now);
     // Hidden: parked 500 m down through the setter, once.
     t.show = CoopPuppet::Show::hide;
     d.SetInput(Wants({t}));
-    CHECK(setters(Frame(d, g, now += 10)) == 1);
-    CHECK(setters(Frame(d, g, now += 10)) == 0);
-    // The game has not taken the park's teleport yet when the copy is shown again: ours is not asked (the game
-    // would drop it), and the park's place must not be the last one the game takes.
-    g.guest.Set(kSet + Director::kSetQueueWord, std::uint32_t{3});
+    CHECK(Setters(Frame(d, g, now += 10)) == 1);
+    CHECK(Setters(Frame(d, g, now += 10)) == 0);
+    // The game has not taken the park's teleport yet when the copy is shown again: ours is asked anyway each frame
+    // (the game may drop it; the next frame asks again), and the copy is drawn on its place every frame.
+    g.guest.Set(kQueueSet + Director::kSetQueueWord, std::uint32_t{3});
     t.show = CoopPuppet::Show::show;
     d.SetInput(Wants({t}));
-    for (int i = 0; i < 3; ++i) CHECK(setters(Frame(d, g, now += 10)) == 0);
-    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);  // the place is written, the setter owed
-    // The queue is taken: the setter goes on the place, and again for the settle frames.
-    g.guest.Set(kSet + Director::kSetQueueWord, std::uint32_t{0});
+    for (int i = 0; i < 3; ++i) {
+        CHECK(Setters(Frame(d, g, now += 10)) == 1);
+        CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    }
+    CHECK(Said(log, "teleport queued: ours asked anyway") == 1);
+    // The queue is taken: the setter goes on for the rest of the settle frames, then nothing at rest.
+    g.guest.Set(kQueueSet + Director::kSetQueueWord, std::uint32_t{0});
     int after = 0;
-    for (int i = 0; i < 30; ++i) after += static_cast<int>(setters(Frame(d, g, now += 10)));
-    CHECK(after >= 2);
-    CHECK(after <= Director::kBodySettleFrames + 1);
+    for (int i = 0; i < 30; ++i) after += static_cast<int>(Setters(Frame(d, g, now += 10)));
+    CHECK(after >= 1);
+    CHECK(3 + after <= Director::kBodySettleFrames + 1);
     CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
-    // Then at rest again: no more calls.
-    for (int i = 0; i < 5; ++i) CHECK(setters(Frame(d, g, now += 10)) == 0);
+    for (int i = 0; i < 5; ++i) CHECK(Setters(Frame(d, g, now += 10)) == 0);
 }
 
-TEST_CASE("puppet body: a teleport queue word that never clears holds the setter at most kQueueWaitFrames, then it is called anyway (carry-body-0121-3)") {
-    constexpr std::uint64_t kParts = 0x400010000;
-    constexpr std::uint64_t kPhysics = 0x400011000;
-    constexpr std::uint64_t kSet = 0x400012000;
-    namespace m = CoopMoveProbe::addr;
+TEST_CASE("puppet body: a teleport queue word that never clears never holds a move, said once a busy run (sync-lag-0131-2)") {
     Game g;
-    g.guest.Map(kParts, 0x100);
-    g.guest.Map(kPhysics, 0x100);
-    g.guest.Map(kSet, 0x400);
-    g.guest.Set(kActor + m::kActorComponents, kParts);
-    g.guest.Set(kParts + m::kComponentPhysics, kPhysics);
-    g.guest.Set(kPhysics + m::kPhysicsInner, kSet);
     std::vector<std::string> log;
     Director d([&](const std::string& line) { log.push_back(line); });
-    d.SetBodyActors({"Animal_Cow_LinkHouse"});
-    Target t = At(1, 4, 5, 6);
-    d.SetInput(Wants({t}));
-    auto calls = Frame(d, g, 0);
-    REQUIRE(calls.size() == 2);
-    g.Spawn(calls[1].x[3]);
-    g.guest.Set(kActor, kBase + addr::kActorVtable);
-    Frame(d, g, 10);
-    Frame(d, g, 15);
-    REQUIRE(d.Slots()[0].phase == Phase::live);
-    const auto setters = [](const std::vector<Call>& cs) {
-        return std::count_if(cs.begin(), cs.end(), [](const Call& c) { return c.function == kBase + addr::kSetMatrix; });
-    };
-    const auto said = [&](const char* what) {
-        return std::count_if(log.begin(), log.end(),
-                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
-    };
-    std::uint64_t now = 20;
-    for (int i = 0; i < 20; ++i) Frame(d, g, now += 10);  // at rest on its place
-
-    // Parked, then shown again while the game's queue word reads 'waiting' and never clears.
-    t.show = CoopPuppet::Show::hide;
-    d.SetInput(Wants({t}));
-    CHECK(setters(Frame(d, g, now += 10)) == 1);
-    g.guest.Set(kSet + Director::kSetQueueWord, std::uint32_t{1});
-    t.show = CoopPuppet::Show::show;
-    d.SetInput(Wants({t}));
-    for (std::uint32_t i = 0; i < Director::kQueueWaitFrames; ++i) {
-        INFO("waited frame " << i);
-        CHECK(setters(Frame(d, g, now += 10)) == 0);
+    Target t;
+    std::uint64_t now = 0;
+    LiveBodyCopy(d, g, t, now);
+    g.guest.Set(kQueueSet + Director::kSetQueueWord, std::uint32_t{1});
+    // Walking: every frame a new place, every frame drawn there and its setter asked (rc1 held it up to 30 frames).
+    float x = 4.0f;
+    for (int i = 1; i <= 40; ++i) {
+        x += 0.1f;
+        t = At(1, x, 5, 6);
+        d.SetInput(Wants({t}));
+        INFO("walk frame " << i);
+        CHECK(Setters(Frame(d, g, now += 33)) == 1);
+        float drawn_x = 0.0f;
+        REQUIRE(g.guest.Read(kActor + addr::kActorPosition, &drawn_x, 4));
+        CHECK(drawn_x > x - 0.5f);   // (the follower eases it; never left behind the way a held setter left it)
     }
-    CHECK(said("did not clear") == 0);
-    // The cap: the setter is called anyway on the shown place, and that is said once.
-    CHECK(setters(Frame(d, g, now += 10)) == 1);
+    CHECK(Said(log, "ours asked anyway") == 1);
+    CHECK(Said(log, "did not clear") == 0);
+    CHECK(Said(log, "ours waits") == 0);
+}
+
+TEST_CASE("puppet body: drawn on the synced place every frame, also at rest and after the game moved it (sync-lag-0131-2, row 380)") {
+    Game g;
+    Director d;
+    Target t;
+    std::uint64_t now = 0;
+    LiveBodyCopy(d, g, t, now);
+    // The game's physics moved it 1 mm (under kRestM: no setter owed). rc1 wrote nothing at rest, so it was drawn
+    // where the physics had it; now the synced place is written every frame.
+    g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{4.001f, 5.0f, 6.0f});
+    CHECK(Setters(Frame(d, g, now += 10)) == 0);
     CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
-    CHECK(said("queue did not clear in 30 frames: called anyway") == 1);
-    // Still stuck: the line is not said again.
-    for (int i = 0; i < 20; ++i) Frame(d, g, now += 10);
-    CHECK(said("did not clear") == 1);
-    // A move while it is still stuck is not held either.
-    t = At(1, 9, 5, 6);
-    d.SetInput(Wants({t}));
-    int moved = 0;
-    for (int i = 0; i < 3; ++i) moved += static_cast<int>(setters(Frame(d, g, now += 10)));
-    CHECK(moved >= 1);
-    CHECK(said("ours waits") == 1);
+    // Pushed 20 cm: drawn back on the place this frame, and the body is teleported there.
+    g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{4.2f, 5.0f, 6.0f});
+    CHECK(Setters(Frame(d, g, now += 10)) == 1);
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+}
+
+TEST_CASE("puppet body: only the body gives way to our Link, the picture stays on their place (sync-lag-0131-2, row 380)") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    Target t;
+    std::uint64_t now = 0;
+    LiveBodyCopy(d, g, t, now);
+    // Our Link stands on the copy's spot: CoopPose::FindPlayer's chain to our own Link (named, so OwnBody reads it).
+    constexpr std::uint64_t kOurLink = 0x400030000;
+    g.guest.Map(kOurLink, 0x1000);
+    PointFindPlayerAt(g, kOurLink);
+    g.guest.Set(kOurLink + addr::kActorPosition, std::array<float, 3>{4.0f, 5.0f, 6.0f});
+    g.guest.Set(kOurLink + 0x260, kOurLink + 0x800);
+    g.guest.Set(kOurLink + 0x800, std::array<char, 8>{'P', 'l', 'a', 'y', 'e', 'r', 0, 0});
+    // The setter takes the give-way place from the transform at its call; after the frame the transform is their
+    // synced place again (drawn there) and the engine's request keeps the body's.
+    d.SetStallGuard(g_stall_guard);
+    std::optional<std::array<float, 3>> at_setter;
+    auto call = d.Step(g.guest, false, 0, now += 10);
+    int calls = 0;
+    while (call) {
+        if (call->function == kBase + addr::kSetMatrix) {
+            std::array<float, 3> p{};
+            REQUIRE(g.guest.Read(kActor + addr::kActorPosition, p.data(), sizeof p));
+            at_setter = p;
+        }
+        call = d.Step(g.guest, true, 0, now);
+        REQUIRE(++calls < 16);
+    }
+    REQUIRE(at_setter.has_value());
+    const float side = CoopPuppetBody::kChildRadius * 2;   // both young capsules on one spot: it goes along x
+    CHECK((*at_setter)[0] == doctest::Approx(4.0f + side).epsilon(0.001));
+    CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    std::array<float, 3> request{};
+    REQUIRE(g.guest.Read(kActor + addr::kActorPositionRequest, request.data(), sizeof request));
+    CHECK(request[0] == doctest::Approx(4.0f + side).epsilon(0.001));
+    // Next frames (the physics has the body beside our Link): no setter owed, the picture still on their place.
+    for (int i = 0; i < 3; ++i) {
+        g.guest.Set(kActor + addr::kActorPosition, std::array<float, 3>{4.0f + side, 5.0f, 6.0f});
+        CHECK(Setters(Frame(d, g, now += 10)) == 0);
+        CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
+    }
+    CHECK(Said(log, "gave way") == 0);   // (the 'body:' line comes every 300 frames)
 }
 
 TEST_CASE("puppet: parking a hidden puppet takes its held pieces with it") {
