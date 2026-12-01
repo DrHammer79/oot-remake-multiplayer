@@ -1701,6 +1701,34 @@ exit 0
         $got = @(Get-KitHookshotLogFiles $lf)
         Check ($got.Count -eq 3 -and @($got | Where-Object { $_.Sub -eq '' }).Count -eq 2) 'hookshot log files: rc.3 beside the exe too, other files left out'
         Check (@(Get-KitHookshotLogFiles '').Count -eq 0) 'hookshot log files: no folder, none'
+        # A game's crash records for collect-logs (player report fabosteo 12-01: 'the game crashed last time
+        # (crash-<UTC>.txt)', and that record was not in the zip)
+        Check (@(Get-KitGameCrashFiles $lf).Count -eq 0) 'crash files: none yet'
+        Write-File (Join-Path $lf 'bug-reports\pending\crash-20261201T154110Z.txt') 'crash'
+        Write-File (Join-Path $lf 'bug-reports\pending\unclean-20261201T154110Z.txt') 'unclean'
+        Write-File (Join-Path $lf 'bug-reports\pending\report-20261201T154110Z.txt') 'report'
+        Write-File (Join-Path $lf 'bug-reports\pending\sending-x.json') 'not a record'
+        Write-File (Join-Path $lf 'bug-reports\coop-stuck\stuck-20261201T154110Z.txt') 'stuck'
+        Write-File (Join-Path $lf 'cache\longshot_driver_faults.txt') 'faults'
+        Write-File (Join-Path $lf 'cache\longshot_programs.bin') 'cache'
+        Write-File (Join-Path $lf 'bug-reports\local-only\1.dmp') 'dump1'
+        Write-File (Join-Path $lf 'bug-reports\local-only\1.outcome.txt') 'outcome1'
+        $got = @(Get-KitGameCrashFiles $lf)
+        $names = @($got | ForEach-Object { "$($_.Sub)\$($_.File.Name)" } | Sort-Object)
+        Check ($got.Count -eq 5 -and ($names -join ',') -eq 'bug-reports\coop-stuck\stuck-20261201T154110Z.txt,bug-reports\pending\crash-20261201T154110Z.txt,bug-reports\pending\report-20261201T154110Z.txt,bug-reports\pending\unclean-20261201T154110Z.txt,cache\longshot_driver_faults.txt' -and @($got | Where-Object Binary).Count -eq 0) "crash files: records, report, stuck record, driver faults; no dump without -WithDumps, other files left out [$($names -join ', ')]"
+        Start-Sleep -Milliseconds 20
+        Write-File (Join-Path $lf 'bug-reports\local-only\2.dmp') 'dump2'
+        Start-Sleep -Milliseconds 20
+        Write-File (Join-Path $lf 'bug-reports\local-only\3.dmp') 'dump3'
+        $dumps = @(Get-KitGameCrashFiles $lf -WithDumps | Where-Object { $_.Sub -eq 'bug-reports\local-only' })
+        $dn = @($dumps | ForEach-Object { $_.File.Name })
+        Check ($dn.Count -eq 2 -and $dn -contains '3.dmp' -and $dn -contains '2.dmp' -and @($dumps | Where-Object Binary).Count -eq 2) "crash files -WithDumps: the newest 2 dumps, binary [$($dn -join ', ')]"
+        (Get-Item -LiteralPath (Join-Path $lf 'bug-reports\local-only\1.dmp')).LastWriteTime = (Get-Date).AddMinutes(1)
+        $dn = @(Get-KitGameCrashFiles $lf -WithDumps | Where-Object { $_.Sub -eq 'bug-reports\local-only' } | ForEach-Object { $_.File.Name })
+        Check ($dn -contains '1.dmp' -and $dn -contains '1.outcome.txt' -and $dn.Count -eq 3) "crash files -WithDumps: a dump's .outcome.txt with it [$($dn -join ', ')]"
+        Check (@(Get-KitGameCrashFiles '').Count -eq 0 -and @(Get-KitGameCrashFiles (Join-Path $lf 'gone')).Count -eq 0) 'crash files: no folder, none'
+        $cl = [System.IO.File]::ReadAllText((Join-Path $kitSrc 'scripts\collect-logs.ps1'))
+        Check (([regex]::Matches($cl, 'Get-GameCrashPicks \$')).Count -eq 3) 'collect-logs: crash files from the game, each Nucleus instance and each local-players\playerN'
     } finally {
         Remove-Item -LiteralPath $lf -Recurse -Force -ErrorAction SilentlyContinue
     }
