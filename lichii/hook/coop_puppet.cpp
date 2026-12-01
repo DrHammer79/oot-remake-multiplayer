@@ -980,7 +980,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         (!donor || t->show != Show::hide ? pvp_actors : pvp_parked)[owner] = slot.actor;
                         // Row 382: a target only while drawn at its place; parked under the floor for a hide (a
                         // donor standing by, or the plain puppet of a player in their cutscene) it is none.
-                        if (t->show != Show::hide) pvp_aim[owner] = slot.actor;
+                        // Row 312 (CoopPvpNative::AimBody): nor while a Lifter holds it (ours or a carrier's).
+                        if (CoopPvpNative::AimBody(t->show != Show::hide, LifterHolds(slot))) {
+                            pvp_aim[owner] = slot.actor;
+                        }
                     }
                 }
                 // Issue 194 (coop_snap.h): a held puppet (their cutscene) follows their
@@ -3243,6 +3246,16 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
 static_assert(block::kNativeLook + 0x10 <= block::kThirdLink);  // CoopNativeLook::kCellBytes (0x10)
 static_assert(block::kThirdLink + CoopLiftPlayer::third_hold::kLinkBytes <= block::kThirdName);
 static_assert(block::kThirdName + 8 <= block::kSize);
+
+// Row 312: our Link's Lifter holds this copy (the hold and the game's own lift start, as the place and setter skips
+// read it) or another player's Lifter does (ThirdHeld).
+bool Director::LifterHolds(const Slot& slot) const {
+    return (g_watch_places.load(std::memory_order_relaxed) &&
+            ((g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) &&
+              CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) ||
+             slot.lift_yield.Yielding())) ||
+           ThirdHeld(slot);
+}
 
 bool Director::ThirdHeld(const Slot& slot) const {
     if (slot.native || !CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) return false;
