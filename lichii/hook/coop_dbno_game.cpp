@@ -662,7 +662,7 @@ std::int32_t LifeStep(std::uint64_t component, std::int32_t life, std::int32_t s
     }
     sum = g.guard.Step(life, sum);
     sum = Lowered(life, sum, g.take_to.Take());
-    // A raise (revive, respawn) as a negative sum: the game's heal. Kept until
+    // A raise (revive, respawn) as a negative sum, which the hook writes as life (HealInStep). Kept until
     // the frame sees the life reached (Raising::Frame), as the step may not
     // apply it this frame.
     return Body::Raised(life, sum, Body::TheRaising().Peek());

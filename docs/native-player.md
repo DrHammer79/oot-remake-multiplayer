@@ -359,6 +359,18 @@ code picks its animation every frame from its own state, so a played command wou
   still pad (`CoopPlayerInput::Wraps::SetParked`: no input, their frames meanwhile dropped) and draws the donor as
   their puppet (its target a copy of the player's: animation, gear, sounds; counted as player n's shown copy in
   `LiveMask`/`LiveSeenActor`). Back: the donor is parked again and the real Player put on their place, the same frame.
+- Row 381 (owner, rc17s: "Link puppet sometimes does a roll walking down stairs", "puppets roll randomly"): the real
+  Player is run by the game, so it also plays commands of its own. Parked 500 m up with gravity 0 it is in the game's
+  fall; it came back only while its player moved (`kNativeBackMs`), so it landed with the stick held: the game's
+  landing roll, which their player never did. Now it **settles** first (`Slot::native_settling`, set at every park):
+  back on their place, input and gravity live, but not drawn while their donor stands in (`Director::NativeShown`),
+  until its own AS command (slot 0, read by `Director::OwnCommand` through the chain `PlayerReader::read_animation`
+  reads our Link by) has been one of `Planner::kNativeMoveCommands` for `kNativeSettleFrames` (4) frames in a row
+  (`Director::NativeSettle`). The same while shown: a fall, landing or roll of its own (a stair step, a ledge) hands
+  it to their donor from the next frame, and back once it stands or moves again; the swap follows the donor's choice
+  at the frame's start, so there is no frame with both or neither drawn. Each own command that does this is logged
+  once a copy: `Pn real Player plays '<command>' by itself`. Not read (no AS chain): drawn on the frame after it is
+  back, as before. Related: row 382 (a parked twin keeps game state of its own: the lock-on target).
 - The real Player is shown only once it wears their look (`Director::NativeReady`: live and
   `CoopNativeLook::Dresser::Dressed`, passed by `CoopPuppet::NativeDressed`); until then the donor stands in.
 - Each park/show is logged: `Pn real Player parked (<why>)` / `Pn real Player shown`. A command the real Player

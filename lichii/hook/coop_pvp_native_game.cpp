@@ -395,6 +395,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             status = me->status.value_or(0);
         }
     });
+    CoopPvp::SeeOurLink(status, server_now_us);  // every frame (gap 10: since when we are up again)
     std::array<Shown, proto::kMaxPlayers + 1> shown{};
     if (server_now_us != 0) {
         session->with_presence([&](coop::presence::Presence& p) {
@@ -465,6 +466,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     local.event = reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
                                                            reading->event_whose);
     local.life = CoopObjects::OurLinkLife();
+    local.rising = CoopPvp::Rising(server_now_us);  // pvp-feel: just up again, kept off (KeptOff) for the gate too
     if (!reading) {
         local.status |= proto::status::loading;  // no Link to read: a load
     }

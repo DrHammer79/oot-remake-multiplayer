@@ -506,7 +506,8 @@ bool NativeOnlyName(std::string_view name) {
 
 LifeRouted RouteLife(const LifeAsk& a) {
     if (a.heal) {
-        // Only through the game's own Life step (a negative sum), never a write; nothing to do when not lower.
+        // Only through the game's own Life step (a negative sum, written there as life by the hook before the step
+        // reads it: CoopActorEvents::HealInStep), never a write from here; nothing to do when not lower.
         if (a.step_seen && a.has_component && a.old >= 0 && a.life > a.old) {
             return {LifeRoute::step, a.old - a.life};  // (a stale give was taken back: the whole raise again)
         }
