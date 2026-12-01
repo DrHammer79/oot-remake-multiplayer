@@ -68,11 +68,17 @@ public:
     // The key that opens the box (kKeyOpen unless set; 0: none).
     void SetOpenKey(std::uint32_t vk) { open_key_ = vk; }
     std::uint32_t open_key() const { return open_key_; }
+    // ui-known-0130: the box's line cannot show now (the game's menu is in front of the game's windows that show it,
+    // or the title is up). Meanwhile the open key is the game's (not taken), and a box open when it comes closes as
+    // Esc closes it: a box nobody sees would take every key behind the menu. True when this call closed the box.
+    bool SetHidden(bool hidden);
+    bool hidden() const { return hidden_; }
 
 private:
     void Close();
 
     bool open_ = false;
+    bool hidden_ = false;
     bool failed_ = false;
     std::uint32_t open_key_ = kKeyOpen;
     bool skip_open_char_ = false;  // the opening key's own character, right after it opened the box
