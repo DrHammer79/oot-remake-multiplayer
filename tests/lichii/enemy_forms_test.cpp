@@ -968,7 +968,7 @@ TEST_CASE("enemy forms kinds P5: Baby Dodongo dives on A and comes up with Appea
 }
 
 TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
-    CHECK(kKinds.size() == 19);
+    CHECK(kKinds.size() >= 19);
     const Kind& freezard = Row("CoopForm_Freezard");
     CHECK(freezard.walk == verb::kRun);  // no Walk asked: the stick runs
     CHECK(freezard.run == 0);
@@ -992,14 +992,13 @@ TEST_CASE("enemy forms kinds P6: each new kind maps only moves its own AI asks (
         CHECK(k.a_verb == 0);
         CHECK(k.r_verb == 0);
     }
-    for (std::size_t i = 15; i < kKinds.size(); ++i) {
+    for (std::size_t i = 15; i < 19; ++i) {
         CAPTURE(kKinds[i].actor);
         CHECK(kKinds[i].age == Age::any);
         CHECK(kKinds[i].places);
         CHECK(kKinds[i].camera_radius_m > 0);
     }
-    for (const char* out : {"CoopForm_Lizalfos", "CoopForm_MiddleBoss_GerudoThief", "CoopForm_MiddleBoss_IronKnuckle_Nabooru",
-                            "CoopForm_MiddleBoss_BigOcto", "CoopForm_Freezard_Fixed"}) {
+    for (const char* out : {"CoopForm_Lizalfos", "CoopForm_Freezard_Fixed"}) {
         CAPTURE(out);
         CHECK(KindOf(out) == nullptr);
     }
@@ -1044,4 +1043,48 @@ TEST_CASE("enemy forms kinds P6: Freezard sinks on A and comes up with Appear") 
     CHECK(m->verb == verb::kAppear);
     d.Answer(true, k.a_ms);
     CHECK_FALSE(d.Sunk());
+}
+
+TEST_CASE("enemy forms kinds P7: Big Octo maps only moves its own AI asks (coop_enemy_forms_kinds.h top)") {
+    CHECK(kKinds.size() == 20);
+    const Kind& octo = Row("CoopForm_MiddleBoss_BigOcto");
+    CHECK(octo.walk == verb::kWalk);
+    CHECK(octo.run == 0);  // no Run asked: the stick walks
+    CHECK(octo.attack == 117);  // SpinAttack
+    CHECK(octo.a_press == APress::move);
+    CHECK(octo.a_verb == 13);  // Jump
+    CHECK(octo.r_verb == 0);
+    CHECK(octo.age == Age::any);
+    CHECK(octo.places);
+    CHECK(octo.camera_radius_m > 0);
+    // Left out: their AI starts an event or writes GameData (enemy_forms.py FORM_REFUSED_NODES), or the reasons at
+    // the top of coop_enemy_forms_kinds.h.
+    for (const char* out : {"CoopForm_MiddleBoss_IronKnuckle_Nabooru", "CoopForm_MiddleBoss_GerudoThief",
+                            "CoopForm_Leever_Big", "CoopForm_MiddleBoss_DarkLink", "CoopForm_MiddleBoss_FlareDancer",
+                            "CoopForm_MiddleBoss_Poe_Meg", "CoopForm_Poe", "CoopForm_Keese", "CoopForm_Stinger"}) {
+        CAPTURE(out);
+        CHECK(KindOf(out) == nullptr);
+    }
+}
+
+TEST_CASE("enemy forms kinds P7: Big Octo walks at a full push, stops with Wait, spins on B") {
+    const Kind& k = Row("CoopForm_MiddleBoss_BigOcto");
+    Driver d(k);
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.stick_y = 1.0f;  // a full push: walk (no Run asked)
+    auto m = d.Step(p, at, 0);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWalk);
+    d.Answer(true, 0);
+    p = Pad{};
+    m = d.Step(p, at, 10);
+    REQUIRE(m);
+    CHECK(m->verb == verb::kWait);
+    p.attack = true;
+    d.Answer(true, 10);
+    m = d.Step(p, at, 20);
+    REQUIRE(m);
+    CHECK(m->verb == 117);  // B spins
+    CHECK(m->place);
 }

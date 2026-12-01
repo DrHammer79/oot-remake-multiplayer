@@ -265,3 +265,9 @@ TEST_CASE("forms gate: P4 kinds count their own kills, their variants fold to th
     REQUIRE(redead);
     CHECK(redead->counter == "Enemy_ReDead");
 }
+
+TEST_CASE("forms gate: P7 Big Octo counts its own kills") {
+    const auto c = CounterFor("Enemy_MiddleBoss_BigOcto");
+    REQUIRE(c);
+    CHECK(c->counter == "Enemy_MiddleBoss_BigOcto");
+}

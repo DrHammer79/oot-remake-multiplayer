@@ -79,12 +79,21 @@ KINDS = (
      (("Walk", 1), ("Run", 4), ("Jump", 13))),
     ("Enemy_Tektite_Red", "CoopForm_Tektite_Red",
      (("Walk", 1), ("Run", 4), ("Jump", 13))),
+    # P7 (forms-kinds-p7): the one kind P5/P6 left out that passes with its own asks and its AI starts no event and
+    # writes no GameData (coop_enemy_forms_kinds.h top).
+    ("Enemy_MiddleBoss_BigOcto", "CoopForm_MiddleBoss_BigOcto",
+     (("Walk", 1), ("SpinAttack", 117), ("Jump", 13))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
 MOVES = {actor: moves for _, actor, moves in KINDS}
 # Asked of every kind: Wait when the stick is let go (coop_enemy_forms.h verb::kWait, Move's default).
 COMMON_MOVES = (("Wait", 40),)
+# AI node types a form's kept AI must not hold (forms-kinds-p7, review-a105-6): a node starting an event (the
+# mid-bosses' brain roots: BossCommon.StartEvent.module) or writing the save's GameData (the Gerudo Thief's
+# InterruptDie: OneShotSetNonStructGameDataBool, its "defeated" record). A form is the player, made by the game
+# at his place: it must never start its enemy's fight event or change the save. Matched as parts of the type name.
+FORM_REFUSED_NODES = ("StartEvent", "SetNonStructGameData", "SetGameData")
 # Moves kept exactly as P1 shipped them (0.13.0, A #105 21:57: row 0 stays as it is): checked against the action root
 # only, not by asked_verbs. The Stalchild's Run is asked by none of its AI (dump romfs, 2026-11-29); no game run has
 # shown it either way.
@@ -218,18 +227,64 @@ def _ai_file(members, ai_global, ain_path):
     return members.get(member) if member in members else ai_global.get(member)
 
 
-def asked_verbs(members, ai_global, bsa, ref_to_member, names):
-    """The action verbs the enemy's own AI asks: every `ActionVerb` parameter of its AI files (the pack's, and those
-    its BSAParam roots and action-sequence containers name, from its pack or AI.Global: the ask nodes'
-    ExecuteBSAInvokeActionVerbWithArgs and the AI's verb checks), and each container ActionSeq's own ActionVerb /
-    ApproachMoveActionVerb (murmur3 of the verb's name: an ActionSeq_Simple asks it), matched by `names`
-    ({name: number})."""
-    by_hash = {murmur3(n): v for n, v in names.items()}
-    files = {k for k in members if k.endswith(".ainb")}
-    for key in ("ActionSlotMainAin", "BrainAinPath", "UtilityAinPath"):
+ASKED_ROOT_KEYS = ("ActionSlotMainAin", "BrainAinPath", "UtilityAinPath")
+
+
+def _from(members, ai_global, f):
+    return members.get(f) if f in members else ai_global.get(f)
+
+
+def _asked_files(members, ai_global, bsa):
+    """{member: bytes} of the AI files asked_verbs reads (as P2-P6): the pack's own .ainb, the BSAParam roots
+    ASKED_ROOT_KEYS and every action-sequence container's AinPath, from its pack or else AI.Global."""
+    names = {k for k in members if k.endswith(".ainb")}
+    for key in ASKED_ROOT_KEYS:
         if _ai_member(bsa.get(key)):
-            files.add(_ai_member(bsa.get(key)))
-    out = set()
+            names.add(_ai_member(bsa.get(key)))
+    for _, seq in _container_seqs(members):
+        if _ai_member(seq.get("AinPath")):
+            names.add(_ai_member(seq.get("AinPath")))
+    return {f: data for f in names if (data := _from(members, ai_global, f))}
+
+
+def _module_member(node_type):
+    """`BossCommon.StartEvent.module` (a node that runs a module) as its file: `AI/BossCommon.StartEvent.module.ainb`;
+    else None."""
+    return "AI/" + node_type + ".ainb" if node_type.endswith(".module") else None
+
+
+def kept_ai_files(members, ai_global, bsa):
+    """{member: bytes} of every AI file a form made from these `members` keeps and can run: the pack's own .ainb, every
+    BSAParam root (each key ending in `Ain` or `AinPath` with a value: ActionSlotMainAin/SubAin/SPAin..., BrainAinPath,
+    UtilityAinPath, PostSensorUtilityAinPath, NoCalcSkipUtilityAin ...), every action-sequence container's AinPath,
+    and, followed recursively, every module their nodes run (a node type `<X>.module`), each from its pack or else
+    AI.Global (`ai_global`); a file in neither is left out."""
+    todo = {k for k in members if k.endswith(".ainb")}
+    for key, value in bsa.items():
+        if isinstance(key, str) and (key.endswith("Ain") or key.endswith("AinPath")) and _ai_member(value):
+            todo.add(_ai_member(value))
+    for _, seq in _container_seqs(members):
+        if _ai_member(seq.get("AinPath")):
+            todo.add(_ai_member(seq.get("AinPath")))
+    out = {}
+    while todo:
+        f = todo.pop()
+        if f in out:
+            continue
+        data = _from(members, ai_global, f)
+        if not data:
+            continue
+        out[f] = data
+        try:
+            types = ainb.node_names(data)
+        except ainb.AinbError:
+            continue
+        todo.update(m for m in map(_module_member, types) if m and m not in out)
+    return out
+
+
+def _container_seqs(members):
+    """(member, ActionSeq dict) of every action-sequence container in the pack."""
     for k, data in members.items():
         if "ActionSeqContainer/" not in k or not k.endswith(".bgyml"):
             continue
@@ -238,30 +293,52 @@ def asked_verbs(members, ai_global, bsa, ref_to_member, names):
         except byml.BymlError:
             continue
         for seq in seqs:
-            if not isinstance(seq, dict):
-                continue
-            for key in ("ActionVerb", "ApproachMoveActionVerb"):
-                v = by_hash.get(_num(seq.get(key)))
-                if v is not None:
-                    out.add(v)
-            if _ai_member(seq.get("AinPath")):
-                files.add(_ai_member(seq.get("AinPath")))
-    for f in files:
-        data = members.get(f) if f in members else ai_global.get(f)
-        if data:
-            try:
-                out.update(ainb.int_params(data, "ActionVerb"))
-            except ainb.AinbError:
-                pass
+            if isinstance(seq, dict):
+                yield k, seq
+
+
+def asked_verbs(members, ai_global, bsa, ref_to_member, names):
+    """The action verbs the enemy's own AI asks: every `ActionVerb` parameter of its AI files (_asked_files: the
+    pack's, and those its BSAParam roots ASKED_ROOT_KEYS and action-sequence containers name, from its pack or
+    AI.Global: the ask nodes' ExecuteBSAInvokeActionVerbWithArgs and the AI's verb checks), and each container
+    ActionSeq's own ActionVerb / ApproachMoveActionVerb (murmur3 of the verb's name: an ActionSeq_Simple asks it),
+    matched by `names` ({name: number}). (The same files as P2-P6: not kept_ai_files' wider set, so a verb only a
+    shared module asks does not count.)"""
+    by_hash = {murmur3(n): v for n, v in names.items()}
+    out = set()
+    for _, seq in _container_seqs(members):
+        for key in ("ActionVerb", "ApproachMoveActionVerb"):
+            v = by_hash.get(_num(seq.get(key)))
+            if v is not None:
+                out.add(v)
+    for data in _asked_files(members, ai_global, bsa).values():
+        try:
+            out.update(ainb.int_params(data, "ActionVerb"))
+        except ainb.AinbError:
+            pass
     return out
+
+
+def refused_nodes(members, ai_global, bsa):
+    """[(AI file, node type)] of the form's kept AI files whose node type holds a FORM_REFUSED_NODES part, sorted."""
+    out = set()
+    for f, data in kept_ai_files(members, ai_global, bsa).items():
+        try:
+            types = ainb.node_names(data)
+        except ainb.AinbError:
+            continue
+        out.update((f, t) for t in types if any(part in t for part in FORM_REFUSED_NODES))
+    return sorted(out)
 
 
 def check_form(members, source, name, ai_global, flatten, ref_to_member):
     """Raise FormError unless form `name` (made from enemy `source`, its pack `members`) can be driven: the enemy's
     fight container (FIGHT_BRAIN_VERB) has an AI with an ASK_NODE (else the hook never learns a node: back to Link
     after Session::kMakeMs + kNodeMs, the 0.13.0 rc2 lesson), and its action root (BSAParam ActionSlotMainAin) has a
-    command for each of the kind's MOVES (else the game has no such move to play). `ai_global` is the game's
-    AI.Global pack ({member: bytes}, empty when the romfs has none)."""
+    command for each of the kind's MOVES (else the game has no such move to play), each asked by the enemy's own AI
+    (asked_verbs), and none of its kept AI files (kept_ai_files) holds a FORM_REFUSED_NODES node (an event start or
+    a GameData write). `ai_global` is the game's AI.Global pack ({member: bytes}, empty when the romfs has
+    none)."""
     moves = MOVES.get(name)
     if moves is None:
         raise FormError(f"{name} is not a kind")
@@ -307,6 +384,10 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
     unasked = [c for c, v in every if v not in asked and c not in P1_KEPT.get(name, ())]
     if unasked:
         raise FormError(f"no AI of {source} asks {', '.join(unasked)}")
+    refused = refused_nodes(members, ai_global, bsa)
+    if refused:
+        raise FormError(f"{source}'s AI starts an event or writes GameData: "
+                        + ", ".join(f"{f} {t}" for f, t in refused))
     return asks
 
 
