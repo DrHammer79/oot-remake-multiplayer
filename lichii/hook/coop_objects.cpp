@@ -4809,8 +4809,14 @@ private:
             if (!members_wanted || actor == our_link_) {
                 return;
             }
-            const CoopEventMember::MemberRead m = CoopEventMember::ReadMember(read_word, actor);
             const auto said = members_said_.find(actor);
+            if (said == members_said_.end() && members_said_.size() >= kMembersSaidMax) {
+                // Row 283: the cap is full and this actor was never said: nothing of it can be said in this event, so
+                // it is not read (a boss's death binds every Area of the room: ~350 actors read and texted every
+                // frame of the death for a line that never came, on the game's present thread).
+                return;
+            }
+            const CoopEventMember::MemberRead m = CoopEventMember::ReadMember(read_word, actor);
             if (!m.SomeReason() && m.state == 0 && said == members_said_.end()) {
                 return;  // in no event and asking for none since this one began: nothing to say
             }
