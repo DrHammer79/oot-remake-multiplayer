@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -510,11 +511,12 @@ inline float SwordReach(std::optional<float> weapon_range) {
 }
 
 // The kept-off cases of today's PvP (coop_pvp.cpp Victim::Hit) plus a
-// downed or dead Link, and a copy of the attacker we do not know.
+// downed or dead Link, one up again under CoopPvp::kUpGraceUs (local.rising),
+// and a copy of the attacker we do not know.
 inline bool KeptOff(const StrikeView& v, std::uint64_t now_us) {
     const auto& l = v.local;
     const auto& a = v.attacker;
-    return v.downed || !l.life || *l.life <= 0 || l.event || CoopPvp::Guarded(l.status) || !l.scene ||
+    return v.downed || l.rising || !l.life || *l.life <= 0 || l.event || CoopPvp::Guarded(l.status) || !l.scene ||
            !a.known || AttackerAway(v, now_us) || !a.scene || !coop::protocol::same_place(*a.scene, *l.scene);
 }
 
@@ -614,7 +616,7 @@ struct PathBCount {
 // a Strong spin or jump more than a slash, the Master Sword more than the Kokiri Sword, a nut's or the boomerang's
 // stun 0). The probe that would key the tables by the game's kind words (U2/U7) is not run (B #176), so the
 // game's own count is what path B uses until it is. A sword or body strike the game counted 0 for (the copy's
-// invincible Life may count nothing: U1) takes today's sword amount (CoopPvp::AmountOf, the 242 path's), never 0,
+// Life may count nothing: U1, while it was invincible) takes today's sword amount (CoopPvp::AmountOf, the 242 path's), never 0,
 // so a slash between two native games never hurts less than before. A shot or blast keeps its 0: a stun.
 // The attacker's number is a modified game's to choose, so it is held under OUR ceiling (not a game value, an
 // anti-cheat bound set wide so no honest hit reaches it): kCountPerAttack quarter hearts per point of the
@@ -749,7 +751,9 @@ struct NativeStepCall {
 };
 inline NativeStepCall NativeStep(const NativeMatch& m, std::int32_t sum, std::uint32_t open_bits,
                                  std::uint32_t hot_bits) {
-    if (m.number == 0 || m.number > proto::kMaxPlayers) return {sum, false, false};
+    // A negative sum is a heal or a raise (pvp-feel's one heal path, CoopActorEvents::HealInStep, writes it as life
+    // after us): never a copy's touch, never ours to change.
+    if (m.number == 0 || m.number > proto::kMaxPlayers || sum < 0) return {sum, false, false};
     const std::uint32_t bit = 1u << m.number;
     if ((open_bits & bit) != 0) return {sum, true, false};
     if (m.exact || (hot_bits & bit) != 0) return {0, false, true};
@@ -896,7 +900,10 @@ struct PathBInput {
 struct PathBDecision {
     proto::PvpResult result;      // to send (player field 0)
     std::int32_t take = 0;        // life to take off our Link through the hit replay
-    bool replay = false;          // replay the kind on our Link (knockback, hurt reaction)
+    // Replay the kind on our Link (knockback, hurt reaction). Also when guarded, with take 0 (gap 6 of
+    // reports/hot-pvp-study.md): the game's own hit meets our raised shield, so its guard push and clang play as
+    // when an enemy's blade meets it; before, a guarded strike played nothing on the victim's screen.
+    bool replay = false;
     CountFrom from = CountFrom::game;  // where `take` came from (CountPathB)
 };
 
@@ -936,6 +943,7 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     }
     if (in.guarding && !in.guard_fails) {
         d.result.outcome = proto::PvpOutcome::guarded;
+        d.replay = true;  // take 0: the game's guard push (gap 6); no mercy, nothing taken
         return d;
     }
     if (mercy.Refuses(now_us)) {
@@ -1231,60 +1239,203 @@ private:
     std::map<std::uint8_t, Last> last_;
 };
 
-// --- The copy's Life is invincible from its creation (5.1; review M1 of glue part 2) ---
+// --- The attacker's screen: the copy takes the hit as an enemy does, and never dies of it (gap 7) ---
 
-// The game's own named invincibility, as the AI node OneShotLifeSetInvincible gives it (coop_dbno_body.h read it:
-// IsNoReaction picks the list and so the function). IsNoReaction 0, the list a hit still REACTS on (flash,
-// sparks, sound, hit-stop) while nothing is taken: main+0xb34800 (Life+0x1c28), (x0 the Life component, w1 1 adds
-// the key, x2 -> the u32 key). Design r2 named main+0x8d75e0 for it, which is the no-reaction list
-// (IsNoReaction 1, the downed Link's): not this one. Whether the reaction shows is U1.
-inline constexpr std::uint64_t kInvincibleReacting = 0xb34800;  // main+
-inline constexpr std::uint32_t kCopyShieldKey = 0xC0DB0D02u;   // ours (no game name hashes to it); dbno uses ...01
-inline constexpr unsigned kCopyShieldTries = 3;               // calls per copy before it is given up (logged)
+// Before (5.1, review M1 of glue part 2) each _Pvp copy's Life was made invincible through the game's
+// OneShotLifeSetInvincible list (main+0xb34800): no life fell, so the game played no hit reaction on the copy and
+// the attacker saw his opponent stand through the slash until the victim's own pose came back a round trip later
+// (gap 7 of reports/hot-pvp-study.md). Now the copy's Life takes the hit as any enemy's does (flash, knockback,
+// hit-stop, the game's own), and the module's hook in the game's Life step (patch 0007, hookshot's
+// HOS_COOP_WORLD_LIFE_STEP) keeps it alive: a hit takes at most the copy's life less one, and a step with no hit
+// gives the copy back its full life (a negative sum, which the hook writes as life before the game's step reads
+// it: the step clamps a negative sum to 0, CoopActorEvents::HealInStep, review-b212-2). Its hearts were never the player's (the victim's game decides those), so no game ever sees a copy die,
+// whatever hits it: our sword, a third game's replay, a fall. The pack keeps its death table ignoring every reason.
 
-// Which live _Pvp copies' Life components still need our key: each (actor, Life) once. A copy that goes (a
-// re-make, a load, PvP off) is forgotten with its component; a new one at the same address is shielded again.
-class CopyShield {
+// What the Life step takes off a _Pvp copy whose life is `life` and whose full life is `full` (the most seen),
+// for the frame's `sum`.
+inline std::int32_t CopyLifeStep(std::int32_t life, std::int32_t sum, std::int32_t full) {
+    if (sum > 0) return std::min(sum, std::max(0, life - 1));    // the hit and its reaction, never the death
+    if (sum == 0 && life > 0 && full > life) return life - full;  // no hit: back to full (HealInStep writes it)
+    return sum;                                                   // the game's own heal, or a life already 0
+}
+
+// The live _Pvp copies' Life components (both bodies of each player: the shown one and the parked twin or donor),
+// published by the calc thread each frame and read by the game's Life step on its own thread. Lock-free: one
+// writer, any readers.
+class CopyLives {
 public:
-    using Copy = std::pair<std::uint64_t, std::uint64_t>;  // (actor, its Life component)
-    // The live copies this frame; the next one to shield, if any.
-    std::optional<Copy> Next(const std::vector<Copy>& live) {
-        for (auto it = done_.begin(); it != done_.end();) {
-            it = std::find(live.begin(), live.end(), *it) == live.end() ? done_.erase(it) : std::next(it);
+    static constexpr std::size_t kSlots = 2 * coop::protocol::kMaxPlayers;
+
+    // The calc thread: these are the live copies' Life components now (0s skipped). A component that is no longer
+    // live is forgotten with its full life; a new one starts with none (its next step reads it).
+    void Publish(const std::vector<std::uint64_t>& live) {
+        for (Slot& s : slots_) {
+            const std::uint64_t c = s.component.load(std::memory_order_acquire);
+            if (c != 0 && std::find(live.begin(), live.end(), c) == live.end()) {
+                s.component.store(0, std::memory_order_release);
+                s.full.store(0, std::memory_order_relaxed);
+            }
         }
+        for (const std::uint64_t c : live) {
+            if (c == 0 || Find(c) != nullptr) continue;
+            for (Slot& s : slots_) {
+                if (s.component.load(std::memory_order_acquire) == 0) {
+                    s.full.store(0, std::memory_order_relaxed);
+                    s.component.store(c, std::memory_order_release);
+                    break;
+                }
+            }
+        }
+    }
+    // The game's Life step for `component` at `life`: the sum to take when it is a live copy's, else nothing.
+    std::optional<std::int32_t> Step(std::uint64_t component, std::int32_t life, std::int32_t sum) {
+        Slot* s = component != 0 ? Find(component) : nullptr;
+        if (s == nullptr) return std::nullopt;
+        std::int32_t full = s->full.load(std::memory_order_relaxed);
+        while (life > full && !s->full.compare_exchange_weak(full, life, std::memory_order_relaxed)) {
+        }
+        return CopyLifeStep(life, sum, std::max(full, life));
+    }
+    bool Holds(std::uint64_t component) const { return component != 0 && Find(component) != nullptr; }
+    void Reset() { Publish({}); }
+
+private:
+    struct Slot {
+        std::atomic<std::uint64_t> component{0};
+        std::atomic<std::int32_t> full{0};
+    };
+    Slot* Find(std::uint64_t c) const {
+        for (Slot& s : slots_) {
+            if (s.component.load(std::memory_order_acquire) == c) return &s;
+        }
+        return nullptr;
+    }
+    mutable std::array<Slot, kSlots> slots_{};
+};
+
+// The one table (coop_objects.cpp publishes, hookshot's Life step reads).
+inline CopyLives& TheCopyLives() {
+    static CopyLives lives;
+    return lives;
+}
+
+// --- Row 382: only the body a player is SHOWN as can be locked on to ---
+//
+// Owner (rc17s): "targeting players makes the camera go crazy". Root cause: a PvP player has two live _Pvp bodies
+// (their real Player's twin and its _Pvp look donor), and the one not shown is parked 500 m above (a real Player,
+// kNativeParkLift) or under (a donor or a hidden puppet, kHideDrop) their place. Both carried a valid attention
+// sender (LockOn, AutoAim), so the game's lock-on stayed on whichever body it had picked: at every swap (any AS
+// command that is not a stand-or-move one: a swing, a roll, the shield, their own Z-target) that body flew 500 m
+// away and the lock-on camera turned after it, and back at the next swap. A plain _Pvp puppet hidden for a hide
+// (their cutscene, another room) was the same: parked under the floor, still a target.
+//
+// The fix is the game's own valid switch of an attention sender, the run of the AI node
+// OneShotAttentionSenderChangeValid (fable-puppet-pvp-2 U3, read again for row 382): main+0x6b9890(x0 sender =
+// [actor+0x270]+0x160, w1 a reason bit, w2 bit 0: 1 clears the reason, 0 sets it). The sender's reasons are the u32
+// at +0x38: 0 = valid. Only when it goes between 0 and not 0 does the game act: going not 0 clears bit 0 (valid) of
+// the u16 at +0x20 of each of its client records (array +0x98, count +0x90, 0x90 bytes each), which is what the
+// receiver's list and pick test (hos_coop_attention_pick.h); going 0 sets them again. The game's own 45 calls
+// (every bl/b to main+0x6b9890 in main; no data slot holds it) each pass a constant reason: 0 (29 calls), 8 (14:
+// main+0x2f96e94 .. 0x2f9b7cc, 0x31fa2b8, 0x31fa46c), 2 (main+0x295e74c) and 7 (main+0x2c1d0b4, set and cleared
+// from a flag of its own, so it could undo a switch made with 7: review-c123-35). Ours is bit 31, which no game
+// call uses, so we never clear a reason the game set, and the game never clears ours.
+inline constexpr std::uint64_t kComponentAttentionSender = 0x160;  // component table -> the AttentionSender
+inline constexpr std::uint64_t kSenderReasons = 0x38;              // u32 in the sender: 0 = valid
+inline constexpr std::uint64_t kSenderChangeValid = 0x6b9890;      // main+
+inline constexpr std::uint32_t kAimReason = 31;                    // our reason bit (no game call uses it)
+// The reason bits the game's own calls pass (above), for the test that pins ours out of them.
+inline constexpr std::array<std::uint32_t, 4> kGameAimReasons{0, 2, 7, 8};
+inline constexpr unsigned kAimTries = 3;  // calls for one body and want before it is given up (logged)
+
+class CopyAim {
+public:
+    struct Body {
+        std::uint64_t actor = 0;
+        std::uint64_t sender = 0;
+        bool aim = false;           // wanted: a target (the shown body) or not (parked, hidden)
+        std::uint32_t reasons = 0;  // the sender's reasons as read this frame
+    };
+    // Whether `b` already is as wanted: our reason clear for a target, set for one that is not.
+    static bool AsWanted(const Body& b) { return ((b.reasons >> kAimReason) & 1u) == (b.aim ? 0u : 1u); }
+    // The live _Pvp bodies this frame; the next one to switch, if any: the body shown is made a target FIRST, so the
+    // lock can be handed to it (LockHandOverTo) before the body going out is taken out (round 3: B #212, the lock
+    // stays on the player over a swap instead of letting go).
+    std::optional<Body> Next(const std::vector<Body>& bodies) {
         for (auto it = tries_.begin(); it != tries_.end();) {
-            it = std::find(live.begin(), live.end(), it->first) == live.end() ? tries_.erase(it) : std::next(it);
+            const std::pair<std::uint64_t, bool> key = it->first;
+            const auto live = std::find_if(bodies.begin(), bodies.end(), [&key](const Body& b) {
+                return b.sender == key.first && b.aim == key.second && !AsWanted(b);
+            });
+            it = live == bodies.end() ? tries_.erase(it) : std::next(it);
         }
-        for (const Copy& c : live) {
-            if (c.first == 0 || c.second == 0 || done_.count(c) != 0) continue;
-            if (tries_[c] >= kCopyShieldTries) continue;  // given up: the glue logged it
-            return c;
+        for (const bool aim : {true, false}) {
+            for (const Body& b : bodies) {
+                if (b.actor == 0 || b.sender == 0 || b.aim != aim || AsWanted(b)) continue;
+                const auto t = tries_.find({b.sender, b.aim});
+                if (t != tries_.end() && t->second >= kAimTries) continue;  // given up: the glue logged it
+                return b;
+            }
         }
         return std::nullopt;
     }
-    // A call was made for `c` (true: the game returned; false: no block, or the call failed).
-    void Called(const Copy& c, bool ok) {
-        if (ok) {
-            done_.insert(c);
-            tries_.erase(c);
-        } else {
-            ++tries_[c];
-        }
+    // A call was made for `b` (counted until the read shows it as wanted, which forgets it).
+    void Called(const Body& b) { ++tries_[{b.sender, b.aim}]; }
+    bool GivenUp(const Body& b) const {
+        const auto it = tries_.find({b.sender, b.aim});
+        return it != tries_.end() && it->second >= kAimTries;
     }
-    bool Shielded(const Copy& c) const { return done_.count(c) != 0; }
-    bool GivenUp(const Copy& c) const {
-        const auto it = tries_.find(c);
-        return it != tries_.end() && it->second >= kCopyShieldTries;
-    }
-    void Reset() {
-        done_.clear();
-        tries_.clear();
-    }
+    // The call's arguments for `b`: (reason, w2) as the game's own node passes them.
+    static std::uint64_t Flag(const Body& b) { return b.aim ? 1u : 0u; }
+    void Reset() { tries_.clear(); }
 
 private:
-    std::set<Copy> done_;
-    std::map<Copy, unsigned> tries_;
+    std::map<std::pair<std::uint64_t, bool>, unsigned> tries_;
 };
+
+// --- Row 382 round 3: our lock-on goes with the player when their shown body swaps ---
+//
+// With only the switch above, a held lock let go at every swap (their swing, roll, shield; row 381's settle makes
+// swaps more frequent): press Z again. The game keeps our Link's lock-on target in ONE place, the ActorLink at +0xb38
+// of its lock-on (cursor) manager, the object at the global main+0x4e24b28 (its frame update main+0x20ffc0 is reached
+// through main+0x20ffa0, a data slot at main+0x4b2a750; it resolves the link each frame, main+0x2100ac / 0x20e220,
+// and checks the target's "LockOnCursorAsEnemy" tag on it, main+0x2108e0). The game's own write of a new lock target
+// is main+0x211154: ActorLink::Set main+0x2bc440(x0 = manager + 0xb38, x1 = the actor, w2 = 0). Set stores the
+// actor's u32 id ([actor + 0x18], main+0x2bc45c / 0x2bc4a0) at link + 0x10 (-1 = no target, the manager's test at
+// main+0x210018) and its ref holder [actor + 0x1b0] at link + 0x8; a link that held another actor is released
+// first (main+0x2bc620 -> main+0x20b6f0). So at a swap, once the body shown is a target again (CopyAim: in first),
+// if our lock names the body going out, the glue calls that Set with the body shown, then takes the old one out:
+// the camera keeps framing the player and never sees the body parked 500 m away.
+inline constexpr std::uint64_t kCursorManagerSlot = 0x4e24b28;  // main+: -> the lock-on (cursor) manager
+inline constexpr std::uint64_t kCursorLockLink = 0xb38;         // manager: the ActorLink of our lock-on target
+inline constexpr std::uint64_t kLinkActorId = 0x10;             // ActorLink: u32 the actor's id (-1: none)
+inline constexpr std::uint64_t kActorId = 0x18;                 // actor: u32 its id (what Set stores)
+inline constexpr std::uint64_t kActorLinkSet = 0x2bc440;        // main+: ActorLink::Set(link, actor, u16 0)
+inline constexpr std::uint32_t kNoLockId = 0xffffffffu;
+inline constexpr unsigned kHandOverTries = 3;  // Set calls for one hand-over before it is given up (logged)
+
+struct LockBody {
+    std::uint64_t actor = 0;
+    std::uint32_t id = kNoLockId;  // [actor + kActorId]
+    std::uint8_t player = 0;       // whose body
+    bool aim = false;              // CopyAim's want: the body shown at the player's place
+    bool valid = false;            // its sender's reasons are all clear (the game's and ours): a target now
+};
+// The body to hand our lock to: when the lock (`lock_id`, the manager's link id) names a body that is not wanted as
+// a target, the same player's shown body if it is a target now; else nothing (no lock, a lock on someone else, or
+// the shown body not valid yet: the switch-on comes first).
+inline std::optional<std::uint64_t> LockHandOverTo(std::uint32_t lock_id, const std::vector<LockBody>& bodies) {
+    if (lock_id == kNoLockId) return std::nullopt;
+    const auto held = std::find_if(bodies.begin(), bodies.end(),
+                                   [lock_id](const LockBody& b) { return b.actor != 0 && b.id == lock_id; });
+    if (held == bodies.end() || held->aim) return std::nullopt;
+    for (const LockBody& b : bodies) {
+        if (b.actor != 0 && b.actor != held->actor && b.player == held->player && b.aim && b.valid &&
+            b.id != kNoLockId) {
+            return b.actor;
+        }
+    }
+    return std::nullopt;
+}
 
 // One new hit on a copy as the walk read it (the record words as CoopHitReplay::Record lays them out).
 struct CopyHit {
@@ -1325,7 +1476,7 @@ inline std::optional<proto::PvpStrike> MakeStrike(const CopyHit& hit, std::uint8
 
 // What a game that is not the victim does with a PVP_RESULT (5.4): the attacker plays the guard's recoil when
 // guarded (U6: its own game may already have clanged), everyone else replays a landed kind on its copy of the
-// victim (flash, sparks, sound; the copy's Life is invincible); nothing for the other outcomes.
+// victim (the game's own hit reaction; CopyLives keeps the copy alive); nothing for the other outcomes.
 enum class ResultPlay : std::uint8_t { none, replay_on_copy, attacker_recoil };
 
 inline ResultPlay PlayResult(const proto::PvpResult& r, std::uint8_t self) {

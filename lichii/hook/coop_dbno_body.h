@@ -92,7 +92,7 @@
 //   it is perceived) or attack a talking player mid-event, which the game never
 //   does to its own Link in an event. Out again when the bit clears.
 // - Heal. The revive's life goes in through the game's own Life step (patch
-//   0007) as a negative sum, the game's heal (as LifeWrite::heal for bosses);
+//   0007) as a negative sum, written as life by the hook (HealInStep; as LifeWrite::heal for bosses);
 //   written directly only when the step has not taken it in kHealWaitUs.
 //
 // The crawl needs Hookshot's action verb wrap (patch 0013) to learn our
@@ -338,9 +338,11 @@ constexpr bool Passes(std::int32_t v) {
     return false;
 }
 
-// A raise of our Link's life (a revive, a respawn) for the Life step: the
-// step takes it as a negative sum; the frame writes it directly when the step
-// has not within kHealWaitUs (it skips frames with no life value).
+// A raise of our Link's life (a revive, a respawn) for the Life step: given
+// as a negative sum, which the hook writes to the life itself (the game clamps
+// a negative sum to 0: CoopActorEvents::HealInStep, review-b212-2); the frame
+// writes it directly when the step has not within kHealWaitUs (it skips frames
+// with no life value).
 inline constexpr std::uint64_t kHealWaitUs = 250'000;
 
 constexpr std::int32_t Raised(std::int32_t life, std::int32_t sum, std::int32_t to) {

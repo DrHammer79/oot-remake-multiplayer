@@ -4972,6 +4972,10 @@ TEST_CASE("native PvP: LivePvpActor is the shown body, the _Pvp donor while the 
     CHECK(d.LivePvpActor(1) == donor);
     CHECK(d.LivePvpParkedActor(1) == twin);
     d.SetInput(Wants({t}));
+    // Row 381: back on their place this frame, still settling (not drawn): the drawn _Pvp donor is the one hit.
+    FrameBlocks(d, g, now += 33, heaps);
+    CHECK(d.LivePvpActor(1) == donor);
+    // Drawn from the next frame (its own command is not read here: no settle beyond that frame).
     FrameBlocks(d, g, now += 33, heaps);
     CHECK(d.LivePvpActor(1) == twin);
     CHECK(d.LivePvpActor(CoopPuppet::kDonorBase + 1) == 0);   // (never a number of its own)
@@ -5171,6 +5175,10 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK_FALSE(player().parked);
     CHECK((gravity == std::vector<float>{0.0f, 0.0f, 1.0f}));   // shown: the game's own 1.0 back
+    // Row 381: back on their place this frame, their donor still drawn (it settles); its own command is not read
+    // here (no AS chain), so it is drawn on the next frame, as before.
+    CHECK(d.LiveMask() == (1u << 1));
+    take(FrameBlocks(d, g, now += 33, heaps));
     std::uint32_t shown_flags = 0;   // row 353: drawn again, only the bits we turned off back (0x1 the game's own)
     REQUIRE(g.guest.Read(kActor + 0x4AC, &shown_flags, 4));
     CHECK(shown_flags == 0x00810001u);
@@ -5222,6 +5230,110 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     REQUIRE(slots.size() == 2);
     CHECK(player().actor == kActor);
     CHECK(player().phase == Phase::live);
+
+    // ---- Row 381 (owner rc17s: "Link puppet sometimes does a roll walking down stairs", "puppets roll randomly"):
+    // the real Player's own AS command (slot 0 by kControllerPath, as PlayerReader reads our Link) is read now.
+    constexpr std::uint64_t kAs = 0x7c000;   // [[[parts + 0x40] + 0x18] + 0x18] = the controller
+    g.guest.Map(kAs, 0x1000);
+    g.guest.Set(std::uint64_t{0x500000000} + 0x40, kAs);
+    g.guest.Set(kAs + 0x18, kAs + 0x100);
+    g.guest.Set(kAs + 0x100 + 0x18, kAs + 0x200);
+    g.guest.Set(kAs + 0x200 + addr::kSlotCount, std::int32_t{1});
+    g.guest.Set(kAs + 0x200 + addr::kSlots, kAs + 0x300);
+    g.guest.Set(kAs + 0x300, kAs + 0x400);   // slot 0
+    const auto own = [&](const char* name) {   // the command its slot 0 plays now
+        static std::uint64_t at = kAs + 0x800;
+        at += 0x40;
+        REQUIRE(g.guest.Write(at, name, std::strlen(name) + 1));
+        g.guest.Set(kAs + 0x400 + addr::kSlotName, at);
+    };
+    const auto drawn = [&]() {
+        std::uint32_t f = 0;
+        REQUIRE(g.guest.Read(kActor + 0x4AC, &f, 4));
+        return (f & Director::kNativeHideBits) == Director::kNativeHideBits;
+    };
+    own("Move");
+    for (int i = 0; i < 2; ++i, now += 33) take(FrameBlocks(d, g, now, heaps));
+    REQUIRE(drawn());   // walking with them: their real Player
+    // Shown, it lands by itself on a step (their player walks on): drawn this frame, then their donor from the next.
+    own("Land");
+    take(FrameBlocks(d, g, now += 33, heaps));
+    CHECK(drawn());
+    for (int i = 0; i < 5; ++i, now += 33) {
+        take(FrameBlocks(d, g, now, heaps));
+        CHECK_FALSE(drawn());
+        CHECK_FALSE(player().parked);              // on their place, input live (not parked)
+        CHECK(d.LiveMask() == (1u << 1));          // their donor is their shown copy meanwhile
+    }
+    own("LandRoll");   // (any command not one of the Player's stand-and-move ones)
+    for (int i = 0; i < 3; ++i, now += 33) {
+        take(FrameBlocks(d, g, now, heaps));
+        CHECK_FALSE(drawn());
+    }
+    own("Move");   // standing or moving again: drawn after kNativeSettleFrames frames of it
+    for (std::uint32_t i = 0; i < Director::kNativeSettleFrames; ++i, now += 33) {
+        take(FrameBlocks(d, g, now, heaps));
+        CHECK_FALSE(drawn());
+    }
+    take(FrameBlocks(d, g, now += 33, heaps));
+    CHECK(drawn());
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("P1 real Player plays 'Land' by itself") != std::string::npos;
+          }) == 1);
+    // Back from a park (a swing): it comes out of the game's fall and lands with the stick held, the roll the owner
+    // saw. It is not drawn until its own command stands or moves; their donor shows their walk meanwhile.
+    d.SetInput(Wants({swing}));
+    for (int i = 0; i < 3; ++i, now += 33) take(FrameBlocks(d, g, now, heaps));
+    REQUIRE(player().parked);
+    own("Fall");
+    d.SetInput(Wants({t}));
+    for (int i = 0; i < 4; ++i, now += 33) {
+        take(FrameBlocks(d, g, now, heaps));
+        CHECK_FALSE(player().parked);
+        CHECK_FALSE(drawn());
+        CHECK(d.LiveMask() == (1u << 1));
+    }
+    own("LandRoll");
+    for (int i = 0; i < 4; ++i, now += 33) {
+        take(FrameBlocks(d, g, now, heaps));
+        CHECK_FALSE(drawn());
+    }
+    own("Wait");
+    for (std::uint32_t i = 0; i < Director::kNativeSettleFrames; ++i, now += 33) take(FrameBlocks(d, g, now, heaps));
+    take(FrameBlocks(d, g, now += 33, heaps));
+    CHECK(drawn());
+    CHECK(d.LiveMask() == (1u << 1));
+}
+
+TEST_CASE("row 381: a real Player settles while its own command is not a stand-and-move one") {
+    using CoopPuppet::Director;
+    bool settling = false;
+    std::uint32_t frames = 0;
+    CHECK_FALSE(Director::NativeSettle(settling, frames, std::string("Move")));   // shown: nothing
+    CHECK(Director::NativeSettle(settling, frames, std::string("Land")));         // its own landing
+    CHECK(Director::NativeSettle(settling, frames, std::string("LandRoll")));
+    for (std::uint32_t i = 1; i < Director::kNativeSettleFrames; ++i) {
+        CHECK(Director::NativeSettle(settling, frames, std::string("Move")));
+    }
+    CHECK_FALSE(Director::NativeSettle(settling, frames, std::string("Move")));   // kNativeSettleFrames in a row
+    // A one-frame blend back to its own command starts the count again.
+    CHECK(Director::NativeSettle(settling, frames, std::string("Fall")));
+    CHECK(Director::NativeSettle(settling, frames, std::string("Wait")));
+    CHECK(Director::NativeSettle(settling, frames, std::string("Fall")));
+    for (std::uint32_t i = 1; i < Director::kNativeSettleFrames; ++i) {
+        CHECK(Director::NativeSettle(settling, frames, std::string("Wait")));
+    }
+    CHECK_FALSE(Director::NativeSettle(settling, frames, std::string("Wait")));
+    // Not read (no AS chain): never settles, as before row 381.
+    settling = true;
+    CHECK_FALSE(Director::NativeSettle(settling, frames, std::nullopt));
+    CHECK_FALSE(settling);
+    // Every stand-and-move command and none playing ("") count as standing or moving.
+    for (const auto name : CoopPuppet::Planner::kNativeMoveCommands) {
+        CHECK(CoopPuppet::Planner::IsNativeMoveCommand(name));
+    }
+    CHECK(CoopPuppet::Planner::IsNativeMoveCommand(""));
+    CHECK_FALSE(CoopPuppet::Planner::IsNativeMoveCommand("Land"));
 }
 
 // ---- stall 352b (rc8 smoke and tours 2/3): every first real Player create timed out because the 10 s ran while the

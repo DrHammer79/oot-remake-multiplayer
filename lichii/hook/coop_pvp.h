@@ -115,6 +115,50 @@ struct Local {
     std::uint8_t status = 0;          // our PLAYER_STATUS flags
     bool event = false;               // an event (cutscene, talk) has control
     std::optional<std::int32_t> life; // our Link's life, quarter hearts; nothing: not read
+    // Our Link is down or dead, or got up again under kUpGraceUs ago (UpWatch): no PvP hit at all, on either path.
+    bool rising = false;
+};
+
+// --- Up again (gap 10 of reports/hot-pvp-study.md) ---
+
+// After our Link gets up (a revive, the bottle fairy, a respawn after the game's death), no PvP hit for this long,
+// so a revived player is never downed again before he can move: about the 180 frames Heroes of Time keeps a
+// player off after getting up. The game's own enemies are not held off by it (the down guard's 2 s
+// CoopDbno::kMercyUs covers those, and holds only the life: a PvP hit in it still knocked Link down again).
+inline constexpr std::uint64_t kUpGraceUs = 3'000'000;
+
+// Whether our Link is out of the fight: downed or spectating (coop_dbno), or dead (life 0, or the dead status bit
+// our game sends). A life not read is not out (a load is kept off by its own status bit).
+inline bool OurLinkOut(bool dbno_out, const std::optional<std::int32_t>& life, std::uint8_t status) {
+    return dbno_out || (life && *life <= 0) || (status & coop::protocol::status::dead) != 0;
+}
+
+// Our Link down or dead, and since when he is up again, on the server clock (both PvP paths read one watch,
+// coop_pvp_game.cpp SeeOurLink / Rising). See is called every frame; a time 0 (no server clock yet) is not seen.
+class UpWatch {
+public:
+    void See(bool out, std::uint64_t now_us) {
+        if (now_us == 0) return;
+        if (out) {
+            out_ = true;
+            up_us_ = 0;
+        } else if (out_) {
+            out_ = false;
+            up_us_ = now_us;
+        }
+    }
+    // Out now, or up again under kUpGraceUs ago. A clock that went back before the getting up ends the grace.
+    bool Rising(std::uint64_t now_us) const {
+        return out_ || (up_us_ != 0 && now_us >= up_us_ && now_us - up_us_ < kUpGraceUs);
+    }
+    void Reset() {
+        out_ = false;
+        up_us_ = 0;
+    }
+
+private:
+    bool out_ = false;
+    std::uint64_t up_us_ = 0;
 };
 
 // The attacker as presence knows it.

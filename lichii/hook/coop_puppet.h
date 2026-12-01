@@ -658,10 +658,16 @@ public:
         return number < live_pvp_actor_.size() ? live_pvp_actor_[number].load(std::memory_order_relaxed) : 0;
     }
     // rc17 (native-pvp-0130): player `number`'s other live _Pvp body, parked (the hidden twin or the hidden donor),
-    // 0 otherwise. Only the copies' shield (CopyShield) takes it, so the body shown at the next swap is already
-    // invincible: the swap is show/hide, a frame apart, and a shield call takes a frame or two.
+    // 0 otherwise. Only the copies' Life hold (CopyLives) takes it, so the body shown at the next swap is already
+    // held: the swap is show/hide, a frame apart.
     std::uint64_t LivePvpParkedActor(std::uint8_t number) const {
         return number < live_pvp_parked_.size() ? live_pvp_parked_[number].load(std::memory_order_relaxed) : 0;
+    }
+    // Row 382: player `number`'s _Pvp body that is DRAWN at their place (the shown twin, a drawn donor, or their
+    // plain _Pvp puppet while it is not hidden), 0 when none is. Every other live _Pvp body of theirs (the parked
+    // twin or donor, a plain puppet parked for a hide) is no target: the lock-on must never follow it away.
+    std::uint64_t LivePvpAimActor(std::uint8_t number) const {
+        return number < live_pvp_aim_.size() ? live_pvp_aim_[number].load(std::memory_order_relaxed) : 0;
     }
     // Any thread (row 177): player `number`'s puppet actor while it is live, shown and seen by enemies here (a
     // pack with perception, not its quiet copy), as of the last calc frame; 0 otherwise. A hit that player made
@@ -725,6 +731,13 @@ public:
     // put back this many frames in a row, it does not follow its player's input: the session's real Players end.
     static constexpr float kNativeFarM = 1.5f;
     static constexpr std::uint32_t kNativeFarFrames = 90;
+    // Row 381: one frame of a real Player's settle (Slot::native_settling) from its own AS command `own` (slot 0, as
+    // PlayerReader::read_animation reads the sender's: nothing = not read). A command that is not one of the Player's
+    // stand-and-move ones (Planner::IsNativeMoveCommand) starts or restarts it; it ends once the command has been one
+    // of those for kNativeSettleFrames frames in a row (a one-frame blend between two commands does not show it).
+    // Not read: no settle (as before row 381). Returns whether it settles after this frame.
+    static bool NativeSettle(bool& settling, std::uint32_t& frames, const std::optional<std::string>& own);
+    static constexpr std::uint32_t kNativeSettleFrames = 4;
     // A create the game refuses (it returns 0: the scene is still being
     // unloaded or loaded) made nothing; it is asked again after this, not
     // after the create timeout and the 5 s wait.
@@ -859,6 +872,18 @@ private:
         bool native = false;                // a real Player_<Age> (coop_native_player.h): run by the game
         std::uint32_t native_far = 0;       // its frames in a row put back on its player's place (row 11)
         bool native_parked = false;         // row 11 animations: a real Player parked out of sight (NativeShown)
+        // Row 381 (owner rc17s: "Link puppet sometimes does a roll walking down stairs", "puppets roll randomly"):
+        // the real Player is run by the game, so it plays commands of its own. Parked 500 m up with gravity 0 it is
+        // in the game's fall; shown again only while its player moves (Planner::kNativeBackMs), it landed with the
+        // stick held: the game's landing roll, which their player never did. Settling: put on their place, its
+        // input live, gravity 1, but not drawn while their donor stands in (NativeShown), until its own AS command
+        // has been a stand-and-move one (Planner::kNativeMoveCommands) for kNativeSettleFrames (NativeSettle). Set
+        // at every park; also while shown, whenever its own command leaves that list (a fall and landing of its own
+        // on stairs or a ledge).
+        bool native_settling = false;
+        std::uint32_t native_settle_frames = 0;  // its frames in a row on a stand-and-move command while settling
+        bool native_hidden = false;              // NativeHide is in force (NativeUnhide not yet called)
+        std::vector<std::string> native_own_said;  // its own commands that made it settle, logged once each
         // Row 11 animations: the gravity scale last given to the real Player's character controller (NativeGravity):
         // 0 while parked (it stays where it is put), 1 shown (the value the game's own resets give it); a new actor
         // starts at 1. `native_no_cct`: its controller was not found (said once; parked by re-pose only then).
@@ -1007,8 +1032,13 @@ private:
     // Row 11 animations: player `number`'s real Player is live and wears its player's look (NativeDressed), so it
     // may be shown; until then their donor stands in, drawn as their puppet.
     bool NativeReady(std::uint8_t number) const;
-    // Row 11 animations: whether a remote real Player is shown for `t` (else parked out of sight, no input).
+    // Row 11 animations: whether a remote real Player is shown for `t` (else parked out of sight, no input, or
+    // settling on their place, not drawn: row 381, Slot::native_settling). Their donor stands in when it is not.
     bool NativeShown(const Target& t) const;
+    // Row 11 animations: whether a remote real Player is parked out of sight for `t` (their action, not dressed yet).
+    bool NativeParked(const Target& t) const;
+    // Row 381: player `number`'s real Player settles (Slot::native_settling).
+    bool NativeSettling(std::uint8_t number) const;
     // Row 353: a parked real Player is not drawn (500 m up it was a speck in the sky and its shadow on open
     // ground), by the game's own visibility switch, as our Link under an enemy form (coop_enemy_forms.h BodyHide):
     // ExecuteModelSetVisible (main+0x2737e50) sets/clears bit 0x800000 of actor+0x4ac, with the shown bit 0x10000
@@ -1074,6 +1104,9 @@ private:
     bool TeleportQueued(Guest& guest, std::uint64_t actor) const;
     std::optional<Call> SetFrame(Slot& slot, std::uint64_t controller, float frame);
     static std::uint64_t Controller(Guest& guest, std::uint64_t actor);
+    // Row 381: the AS command an actor plays in its slot 0 (its controller by kControllerPath, the chain
+    // PlayerReader::read_animation reads our own Link by); nothing when the chain or the name is not there.
+    static std::optional<std::string> OwnCommand(Guest& guest, std::uint64_t actor);
     static std::optional<float> Frame(Guest& guest, std::uint64_t controller);
     // The colour into the live puppet's model (coop_colors.h), every frame
     // it is not there yet (a new actor, or the game wrote its own).
@@ -1207,6 +1240,7 @@ private:
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> native_dressed_{};  // SetNativeDressed
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_actor_{};  // LivePvpActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_parked_{};  // LivePvpParkedActor()
+    std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_aim_{};  // LivePvpAimActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
     std::array<std::atomic<std::uint64_t>, kDressedMax> dressed_actor_{};  // DressedByUs()
     std::atomic<bool> perceived_{false};  // SetPerceived
@@ -1494,6 +1528,9 @@ public:
     // handed to it at once and back once they have been moving for kNativeBackMs (Plan; no flicker, Director's
     // swap keeps the copy drawn). No animation known yet: moves.
     static bool NativeMoves(const Remote& r);
+    // Whether AS command `name` is one of the Player's own stand-and-move commands (kNativeMoveCommands; "" = none
+    // playing counts as one). NativeMoves for the sender's command; Director::NativeSettle for the real Player's own.
+    static bool IsNativeMoveCommand(std::string_view name);
     // The real Player's own stand-and-move commands (NativeMoves): its AS command table's standing ("Wait" and the
     // ground's WaitAgainst / WaitUnbalanced / WaitUnsteady; the idle animations "Wait_..." stay the puppet's), moving
     // ("Move": walk, run and dash in one blend; "Turn", "Brake", "MoveIceEd" on ice), and "Walk" / "Run", the

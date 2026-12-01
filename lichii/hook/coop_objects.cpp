@@ -230,7 +230,7 @@ constexpr int kScrubsCallerOrder = CoopCallerOrders::kScrubs;
 constexpr int kLiftRideCallerOrder = CoopCallerOrders::kLiftRide;  // jabu-lifts (#65): after the boss table (45), before the boss rooms (50)
 constexpr int kSwitchShareCallerOrder = CoopCallerOrders::kSwitchShare;  // room-objects: another player's timed switch held on ours
 constexpr int kKeptShieldCallerOrder = CoopCallerOrders::kKeptShield;  // row 160 (b): kept kills' copies
-constexpr int kPvpShieldCallerOrder = CoopCallerOrders::kPvpShield;  // phase 4: the _Pvp copies' Life invincible
+constexpr int kPvpShieldCallerOrder = CoopCallerOrders::kPvpShield;  // phase 4: the _Pvp copies' Life held alive
 constexpr int kPvpBladeCallerOrder = CoopCallerOrders::kPvpBlade;  // gap 4: the _Pvp copies' swords' attack layer
 constexpr int kDbnoBodyCallerOrder = CoopCallerOrders::kDbnoBody;  // down but not out: our downed Link's crawl, shield, unseen (coop_dbno_body.h)
 
@@ -1976,84 +1976,188 @@ std::atomic<u64>& TheLinkGuardWords() {
 constexpr u64 kGuardPartPlayer = 0x358;   // component table -> the player part (coop_native_player.h kPartPlayer)
 constexpr u64 kGuardPartByte = 0x32;      // its guard byte (U5 read: bit 4 = guards to the front)
 constexpr u64 kGuardEuWord = 0x13a0;      // EquipmentUser (table + kPartsEquipmentUser) -> the word (U5 read: bit 5)
-// Native puppets phase 4 (docs/native-puppets.md 5.1; review M1 of glue part 2): each live _Pvp copy's Life is
-// made invincible once, through the game's own call (CoopPvpNative::kInvincibleReacting with our key), so no hit
-// in any game (our own, an enemy's, a third game's replay) ever takes the copy's hearts. The calc thread, at the
-// svc cave, after the down-crawl's caller; one call a frame.
+// Native puppets phase 4, gap 7 of reports/hot-pvp-study.md: each live _Pvp copy's Life component (both bodies of
+// a player, so each stays held over every show/hide swap) goes into CoopPvpNative::TheCopyLives each frame, where the
+// game's Life step (hookshot's HOS_COOP_WORLD_LIFE_STEP) lets it take a hit and its reaction but never die. No game
+// call: the copy's Life is no longer made invincible (that list hid the hit reaction on the attacker's screen).
+// Row 382: then the lock-on switches of the same bodies (NextAim: the shown one a target, the parked one none, and
+// our lock handed to the shown one at a swap). The calc thread, at the svc cave.
 class PvpShieldCaller {
 public:
-    std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+    std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t /*result*/,
                                          std::uint64_t main_base) {
         if (after_call) {
             const Pending was = std::exchange(pending_, Pending::none);
-            if (was == Pending::malloc) {
-                block_ = result;
-            } else if (was == Pending::shield) {
-                shield_.Called(asked_, true);
-                LOG_INFO(Core, "coop: pvp native: P{}'s _Pvp copy {:#x}: the game's invincibility on (Life {:#x})",
-                         asked_number_, asked_.first, asked_.second);
-                return std::nullopt;  // one a frame
+            if (was == Pending::aim) {
+                // Row 382: each swap is two of these (a swing, a roll, the shield ...): the first few are said, then
+                // one in 200, so a long fight does not fill the log.
+                if (++aim_calls_ <= 8 || aim_calls_ % 200 == 0) {
+                    LOG_INFO(Core, "coop: pvp native: P{}'s _Pvp body {:#x}: {} (the game's attention valid switch; "
+                             "{} so far)", aim_number_, aim_asked_.actor,
+                             aim_asked_.aim ? "a target again (drawn at their place)"
+                                            : "no target (parked or hidden: the lock-on lets go of it)",
+                             aim_calls_);
+                }
+                // Round 3: a swap's on, hand-over and off go in the SAME frame (chained), so the game's lock-on
+                // never runs a frame with our lock on the parked body.
+                if (++aim_chain_ >= kAimChain) return std::nullopt;
+                return NextAim(guest, main_base);
+            } else if (was == Pending::hand) {
+                if (++hand_calls_ <= 8 || hand_calls_ % 200 == 0) {
+                    LOG_INFO(Core, "coop: pvp native: P{}'s lock-on handed to their shown _Pvp body {:#x} (the "
+                             "game's ActorLink set; {} so far)", hand_number_, hand_to_, hand_calls_);
+                }
+                if (++aim_chain_ >= kAimChain) return std::nullopt;
+                return NextAim(guest, main_base);
             }
+        } else {
+            aim_chain_ = 0;
+            PublishLives(guest);  // gap 7: once a frame, also with PvP off (then none)
         }
         if (main_base == 0 || pending_ != Pending::none || !CoopPvpNativeGame::On()) {
             return std::nullopt;
         }
-        std::vector<CoopPvpNative::CopyShield::Copy> live;
-        std::vector<std::uint8_t> numbers;
-        for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
-            // rc17 (native-pvp-0130): both of the player's _Pvp bodies (the shown one and the parked twin or donor),
-            // so each stays shielded over every show/hide swap.
-            for (const u64 actor : {CoopPuppet::TheDirector().LivePvpActor(n),
-                                    CoopPuppet::TheDirector().LivePvpParkedActor(n)}) {
-                u64 table = 0;
-                u64 life = 0;
-                if (actor == 0 || !guest.Read(actor + kActorComponents, &table, 8) || table == 0 ||
-                    !guest.Read(table + kComponentLife, &life, 8) || life == 0) {
-                    continue;
-                }
-                live.emplace_back(actor, life);
-                numbers.push_back(n);
-            }
-        }
-        const auto next = shield_.Next(live);
-        if (!next) {
-            return std::nullopt;
-        }
-        CoopPuppet::Call c;
-        if (block_ == 0) {
-            if (after_call && result == 0) {
-                return std::nullopt;  // the game had no memory: next frame
-            }
-            c.function = main_base + CoopBossNative::addr::kMalloc;
-            c.x[0] = 16;
-            pending_ = Pending::malloc;
-            return c;
-        }
-        const std::uint32_t key = CoopPvpNative::kCopyShieldKey;
-        if (!guest.Write(block_, &key, sizeof key)) {
-            shield_.Called(*next, false);
-            if (shield_.GivenUp(*next)) {
-                LOG_INFO(Core, "coop: pvp native: _Pvp copy {:#x}: could not make it invincible: given up", next->first);
-            }
-            return std::nullopt;
-        }
-        asked_ = *next;
-        asked_number_ = numbers[static_cast<std::size_t>(std::find(live.begin(), live.end(), *next) - live.begin())];
-        c.function = main_base + CoopPvpNative::kInvincibleReacting;
-        c.x[0] = next->second;  // the Life component
-        c.x[1] = 1;             // add our key
-        c.x[2] = block_;        // -> the key
-        pending_ = Pending::shield;
-        return c;
+        return NextAim(guest, main_base);  // row 382
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, shield };
+    // Gap 7: every live _Pvp body's Life component (both bodies of a player, so each stays held over every
+    // show/hide swap) to CoopPvpNative::TheCopyLives, which the game's Life step reads.
+    void PublishLives(CoopPuppet::Guest& guest) {
+        std::vector<std::uint64_t> live;
+        if (CoopPvpNativeGame::On()) {
+            for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+                for (const u64 actor : {CoopPuppet::TheDirector().LivePvpActor(n),
+                                        CoopPuppet::TheDirector().LivePvpParkedActor(n)}) {
+                    u64 table = 0;
+                    u64 life = 0;
+                    if (actor == 0 || !guest.Read(actor + kActorComponents, &table, 8) || table == 0 ||
+                        !guest.Read(table + kComponentLife, &life, 8) || life == 0) {
+                        continue;
+                    }
+                    live.push_back(life);
+                }
+            }
+        }
+        CoopPvpNative::TheCopyLives().Publish(live);
+        if (live.size() != published_) {
+            LOG_INFO(Core, "coop: pvp native: {} _Pvp copy Life component(s) held alive in the Life step (gap 7)",
+                     live.size());
+            published_ = live.size();
+        }
+    }
+
+    // Row 382 (coop_pvp_native.h CopyAim): each player's _Pvp body drawn at their place is a lock-on target, every
+    // other live _Pvp body of theirs (the parked twin or donor, a puppet hidden for a hide) is none, through the
+    // game's own valid switch. The reasons word is read each frame, so a body the game re-made is seen as it is.
+    std::optional<CoopPuppet::Call> NextAim(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+        std::vector<CoopPvpNative::CopyAim::Body> bodies;
+        std::vector<CoopPvpNative::LockBody> lock_bodies;
+        std::vector<std::uint8_t> numbers;
+        const auto& director = CoopPuppet::TheDirector();
+        for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+            const u64 aim = director.LivePvpAimActor(n);
+            for (const u64 actor : {director.LivePvpActor(n), director.LivePvpParkedActor(n)}) {
+                CoopPvpNative::CopyAim::Body b;
+                b.actor = actor;
+                b.aim = actor == aim;
+                u64 table = 0;
+                if (actor == 0 || !guest.Read(actor + kActorComponents, &table, 8) || table == 0 ||
+                    !guest.Read(table + CoopPvpNative::kComponentAttentionSender, &b.sender, 8) || b.sender == 0 ||
+                    !guest.Read(b.sender + CoopPvpNative::kSenderReasons, &b.reasons, sizeof b.reasons)) {
+                    continue;
+                }
+                bodies.push_back(b);
+                numbers.push_back(n);
+                CoopPvpNative::LockBody lb;
+                lb.actor = actor;
+                lb.player = n;
+                lb.aim = b.aim;
+                lb.valid = b.reasons == 0;
+                if (!guest.Read(actor + CoopPvpNative::kActorId, &lb.id, sizeof lb.id)) {
+                    lb.id = CoopPvpNative::kNoLockId;
+                }
+                lock_bodies.push_back(lb);
+            }
+        }
+        const auto next = aim_.Next(bodies);  // the shown bodies first (made targets), then the ones going out
+        if (!next || !next->aim) {
+            if (auto hand = NextHandOver(guest, main_base, lock_bodies)) return hand;
+        }
+        if (!next) {
+            return std::nullopt;
+        }
+        aim_asked_ = *next;
+        for (std::size_t i = 0; i < bodies.size(); ++i) {
+            if (bodies[i].actor == next->actor && bodies[i].sender == next->sender) aim_number_ = numbers[i];
+        }
+        aim_.Called(*next);  // counted until a read shows it as wanted (CopyAim::Next forgets it then)
+        if (aim_.GivenUp(*next)) {
+            LOG_INFO(Core, "coop: pvp native: P{}'s _Pvp body {:#x}: its attention would not switch {} after {} "
+                     "calls: given up", aim_number_, next->actor, next->aim ? "on" : "off", CoopPvpNative::kAimTries);
+        }
+        CoopPuppet::Call c;
+        c.function = main_base + CoopPvpNative::kSenderChangeValid;
+        c.x[0] = next->sender;
+        c.x[1] = CoopPvpNative::kAimReason;
+        c.x[2] = CoopPvpNative::CopyAim::Flag(*next);
+        pending_ = Pending::aim;
+        return c;
+    }
+
+    // Round 3 (coop_pvp_native.h LockHandOverTo): our lock-on names a body going out and the same player's shown
+    // body is a target now: the game's ActorLink::Set on the lock-on manager's link, before the old one is taken out.
+    std::optional<CoopPuppet::Call> NextHandOver(CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                                 const std::vector<CoopPvpNative::LockBody>& bodies) {
+        u64 manager = 0;
+        std::uint32_t lock_id = CoopPvpNative::kNoLockId;
+        if (bodies.empty() || !guest.Read(main_base + CoopPvpNative::kCursorManagerSlot, &manager, 8) ||
+            manager == 0 ||
+            !guest.Read(manager + CoopPvpNative::kCursorLockLink + CoopPvpNative::kLinkActorId, &lock_id,
+                        sizeof lock_id)) {
+            return std::nullopt;
+        }
+        const auto to = CoopPvpNative::LockHandOverTo(lock_id, bodies);
+        if (!to) {
+            hand_tries_ = 0;
+            return std::nullopt;
+        }
+        if (hand_key_ != std::pair<std::uint32_t, u64>{lock_id, *to}) {
+            hand_key_ = {lock_id, *to};
+            hand_tries_ = 0;
+        }
+        if (hand_tries_ >= CoopPvpNative::kHandOverTries) return std::nullopt;  // given up: logged once below
+        if (++hand_tries_ == CoopPvpNative::kHandOverTries) {
+            LOG_INFO(Core, "coop: pvp native: our lock-on would not move to _Pvp body {:#x} after {} calls: given up "
+                     "(the lock lets go when the old body is taken out)", *to, CoopPvpNative::kHandOverTries);
+        }
+        for (const auto& b : bodies) {
+            if (b.actor == *to) hand_number_ = b.player;
+        }
+        hand_to_ = *to;
+        CoopPuppet::Call c;
+        c.function = main_base + CoopPvpNative::kActorLinkSet;
+        c.x[0] = manager + CoopPvpNative::kCursorLockLink;
+        c.x[1] = *to;
+        c.x[2] = 0;
+        pending_ = Pending::hand;
+        return c;
+    }
+
+    enum class Pending : std::uint8_t { none, aim, hand };
+    static constexpr unsigned kAimChain = 8;  // calls chained in one frame (a swap is 3: on, hand-over, off)
+    unsigned aim_chain_ = 0;
+    std::pair<std::uint32_t, u64> hand_key_{CoopPvpNative::kNoLockId, 0};
+    unsigned hand_tries_ = 0;
+    u64 hand_to_ = 0;
+    std::uint8_t hand_number_ = 0;
+    std::uint64_t hand_calls_ = 0;
     Pending pending_ = Pending::none;
-    u64 block_ = 0;
-    CoopPvpNative::CopyShield shield_;
-    CoopPvpNative::CopyShield::Copy asked_{};
-    std::uint8_t asked_number_ = 0;
+    std::size_t published_ = 0;  // gap 7: copies held, as last said
+    CoopPvpNative::CopyAim aim_;
+    CoopPvpNative::CopyAim::Body aim_asked_{};
+    std::uint8_t aim_number_ = 0;
+    std::uint64_t aim_calls_ = 0;
 };
 PvpShieldCaller& ThePvpShield() {
     static PvpShieldCaller caller;
@@ -7746,8 +7850,9 @@ void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<flo
     Mover::Hit hit;
     hit.actor = actor;
     hit.attacker = *link;  // the attacker's Link is another game's; ours stands in (as protocol 14)
-    (void)amount;
-    hit.amount = 0;  // the effect only: a copy never takes life in any game (review M1; its Life is invincible too)
+    // The game's own hit with its amount, so this copy reacts as the attacker's and the victim's screens do (gap 7);
+    // its Life step never lets it die (CoopPvpNative::CopyLives).
+    hit.amount = std::max<std::int32_t>(0, amount);
     hit.at = at;
     hit.from = at;
     hit.exact = true;

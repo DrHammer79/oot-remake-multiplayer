@@ -330,3 +330,32 @@ TEST_CASE("actor events: a give waits through walks that miss its component, and
     CHECK(table.Pending(0x900) == 4);
     table.Clear();
 }
+
+TEST_CASE("actor events: review-b212-2: a raise is written as life by the hook, the game's step gets 0") {
+    using CoopActorEvents::GameStepLife;
+    using CoopActorEvents::HealInStep;
+    // A hurt or nothing: passed on as it is, nothing written.
+    CHECK_FALSE(HealInStep(12, 3).write);
+    CHECK(HealInStep(12, 3).sum == 3);
+    CHECK(HealInStep(12, 0).sum == 0);
+    // A raise (a revive 1 -> 12, CoopDbno Raised's -11; a boss heal given to the step, RouteLife's old - life):
+    // written first, the step gets 0, so the life the step leaves is the raised one.
+    const auto revive = HealInStep(1, -11);
+    CHECK(revive.write);
+    CHECK(revive.life == 12);
+    CHECK(revive.sum == 0);
+    CHECK(GameStepLife(revive.life, revive.sum) == 12);
+    // The game clamps a negative sum to 0 (main+0x49dcbc): without the write the raise was lost.
+    CHECK(GameStepLife(1, -11) == 1);
+    CHECK(GameStepLife(12, 5) == 7);
+    // review-b212-2 round 2: the game's own negative sum is clamped at the hook's entry, as the step clamps it, so it
+    // is never written as a heal; only a raise of ours (made after the entry) is.
+    using CoopActorEvents::EntrySum;
+    CHECK(EntrySum(-5) == 0);
+    CHECK(EntrySum(0) == 0);
+    CHECK(EntrySum(7) == 7);
+    CHECK_FALSE(HealInStep(12, EntrySum(-5)).write);
+    CHECK(GameStepLife(12, EntrySum(-5)) == GameStepLife(12, -5));  // the same life as the game's own step leaves
+    // No overflow on an absurd raise.
+    CHECK(HealInStep(0x7ffffff0, -0x100).life == 0x7fffffff);
+}

@@ -197,7 +197,7 @@ std::optional<Decision> Victim::Hit(const proto::PvpHit& hit, bool pvp_on, const
     const std::int32_t life = std::clamp<std::int32_t>(local.life.value_or(0), 0, proto::kMaxPvpLife);
     d.hurt.life = life;
     const bool mercy = shared_mercy || (last_hurt_us_ && now_us < *last_hurt_us_ + kMercyUs);
-    const bool guarded = !local.life || life <= 0 || local.event || Guarded(local.status) ||
+    const bool guarded = !local.life || life <= 0 || local.rising || local.event || Guarded(local.status) ||
                          !local.scene || !attacker.known || Guarded(attacker.status) ||
                          !attacker.scene || !coop::protocol::same_place(*attacker.scene, *local.scene) || mercy;
     if (guarded) {

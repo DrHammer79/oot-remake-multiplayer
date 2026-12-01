@@ -7,6 +7,7 @@
 #include <ostream>
 #include <vector>
 
+#include "coop_actor_events.h"
 #include "coop_pvp_native.h"
 
 namespace proto = coop::protocol;
@@ -379,6 +380,7 @@ TEST_CASE("pvp native: forged or laggy strikes are refused") {
 TEST_CASE("pvp native: kept off as today, and while downed") {
     Scene sc;
     SUBCASE("downed") { sc.view.downed = true; }
+    SUBCASE("up again under 3 s (gap 10)") { sc.view.local.rising = true; }
     SUBCASE("an event") { sc.view.local.event = true; }
     SUBCASE("life not read") { sc.view.local.life.reset(); }
     SUBCASE("dead") { sc.view.local.life = 0; }
@@ -442,12 +444,15 @@ TEST_CASE("pvp native: path B guards, guard breaks, mercy and drops") {
     Scene sc;
     SeqGate seq;
     Mercy mercy;
-    // Guarded: no life falls, the game's guard push plays.
+    // Guarded: no life falls, and the game's own hit (take 0) meets our shield, so its guard push and clang play
+    // on our screen (gap 6: before, nothing played). A guard is no hurt: no mercy starts.
     auto d = DecidePathB(Strike(1), true, sc.view, PathBInput{11, true, false}, t, seq, mercy, kNow);
     REQUIRE(d);
     CHECK(d->result.outcome == proto::PvpOutcome::guarded);
     CHECK(d->take == 0);
-    CHECK_FALSE(d->replay);
+    CHECK(d->replay);
+    CHECK(d->result.amount == 0);
+    CHECK_FALSE(mercy.Refuses(kNow));
     // A guard that fails: guard broken, taken.
     d = DecidePathB(Strike(2), true, sc.view, PathBInput{12, true, true}, t, seq, mercy, kNow);
     REQUIRE(d);
@@ -755,38 +760,176 @@ TEST_CASE("pvp native: what a game that is not the victim does with a result") {
     }
 }
 
-TEST_CASE("pvp native: each live _Pvp copy's Life is made invincible once (review M1)") {
-    CopyShield s;
-    using C = CopyShield::Copy;
-    const C a{0x100, 0x1100};
-    const C b{0x200, 0x1200};
-    CHECK_FALSE(s.Next({}));
-    REQUIRE(s.Next({a, b}));
-    CHECK(*s.Next({a, b}) == a);  // the first not yet shielded
-    s.Called(a, true);
-    CHECK(s.Shielded(a));
-    CHECK(*s.Next({a, b}) == b);  // a is not asked again
-    s.Called(b, true);
-    CHECK_FALSE(s.Next({a, b}));  // all shielded: no call
-    // a goes (a re-make, a load): forgotten with its component; a new copy at the same Life is shielded again.
-    CHECK_FALSE(s.Next({b}));
-    CHECK_FALSE(s.Shielded(a));
-    const C a2{0x300, 0x1100};
-    CHECK(*s.Next({a2, b}) == a2);
-    // A call that fails is tried kCopyShieldTries times, then given up (logged by the caller).
-    for (unsigned i = 0; i < kCopyShieldTries; ++i) {
-        REQUIRE(s.Next({a2, b}));
-        s.Called(a2, false);
+TEST_CASE("pvp native: gap 11: a zero-life kind (a nut's, the boomerang's stun) still plays the game's hit") {
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    auto s = Strike(1);
+    s.source = proto::PvpSource::other;
+    s.kind[1] = 9;  // not in our tables: the attacker's game's count, 0
+    s.amount = 0;
+    const auto d = DecidePathB(s, true, sc.view, PathBInput{11}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(d->take == 0);
+    CHECK(d->replay);  // the impact plays, nothing falls (Heroes of Time's floor too)
+}
+
+TEST_CASE("pvp native: gap 7: a _Pvp copy's Life step takes the hit, never the death, and heals back") {
+    // A hit takes what it takes while the copy keeps one quarter.
+    CHECK(CopyLifeStep(12, 2, 12) == 2);
+    CHECK(CopyLifeStep(12, 40, 12) == 11);  // Biggoron's spin on 3 hearts: down to 1, the reaction plays
+    CHECK(CopyLifeStep(1, 4, 12) == 0);     // at 1: nothing more falls (never 0, never the game's death)
+    CHECK(CopyLifeStep(0, 4, 12) == 0);
+    // No hit this step: back to the full life through the game's heal (a negative sum).
+    CHECK(CopyLifeStep(10, 0, 12) == -2);
+    CHECK(CopyLifeStep(12, 0, 12) == 0);
+    CHECK(CopyLifeStep(0, 0, 12) == 0);     // a life already 0 is not raised here
+    CHECK(CopyLifeStep(10, -3, 12) == -3);  // the game's own heal goes as it is
+}
+
+TEST_CASE("pvp native: gap 7: the live copies' Life components are held, others are the game's") {
+    CopyLives lives;
+    CHECK_FALSE(lives.Step(0x1100, 12, 4));  // nothing published: the game's own step
+    lives.Publish({0x1100, 0, 0x1200});
+    CHECK(lives.Holds(0x1100));
+    CHECK(lives.Holds(0x1200));
+    CHECK_FALSE(lives.Holds(0));
+    CHECK_FALSE(lives.Step(0x1300, 12, 4));
+    // The first step reads the full life; a hit is held at one quarter; the next step heals back to it.
+    REQUIRE(lives.Step(0x1100, 12, 0));
+    CHECK(*lives.Step(0x1100, 12, 99) == 11);
+    CHECK(*lives.Step(0x1100, 1, 0) == -11);
+    // The full life is the most seen (a copy whose hearts grew).
+    CHECK(*lives.Step(0x1200, 16, 0) == 0);
+    CHECK(*lives.Step(0x1200, 12, 0) == -4);
+    // A copy that goes (a re-make, PvP off) is forgotten with its full life; one made at the same address starts
+    // again from its own.
+    lives.Publish({0x1200});
+    CHECK_FALSE(lives.Holds(0x1100));
+    CHECK_FALSE(lives.Step(0x1100, 12, 4));
+    lives.Publish({0x1200, 0x1100});
+    CHECK(*lives.Step(0x1100, 8, 0) == 0);
+    CHECK(*lives.Step(0x1100, 6, 0) == -2);
+    // Every slot of every player's two bodies fits.
+    std::vector<std::uint64_t> all;
+    for (std::uint64_t i = 1; i <= CopyLives::kSlots; ++i) all.push_back(0x10000 * i);
+    lives.Publish(all);
+    for (const auto c : all) CHECK(lives.Holds(c));
+    lives.Reset();
+    for (const auto c : all) CHECK_FALSE(lives.Holds(c));
+}
+
+TEST_CASE("pvp native: review-b212-2: a copy flinches at every hit, not only the first ones (the step clamps a heal)") {
+    // The hook's whole step for one copy: CopyLives, then the one heal path, then the game's own step (which clamps
+    // a negative sum to 0 at main+0x49dcbc before it takes the sum off the life).
+    CopyLives lives;
+    lives.Publish({0x1100});
+    const auto step = [&](std::int32_t life, std::int32_t sum) {
+        const std::int32_t held = *lives.Step(0x1100, life, sum);
+        const auto heal = CoopActorEvents::HealInStep(life, held);
+        const std::int32_t written = heal.write ? heal.life : life;
+        return std::pair{CoopActorEvents::GameStepLife(written, heal.sum), heal.sum};
+    };
+    std::int32_t life = 12;
+    life = step(life, 0).first;  // the first step reads the full life
+    for (int hit = 0; hit < 5; ++hit) {
+        const auto [after_hit, taken] = step(life, 8);  // a Master Sword spin each time
+        CHECK(taken == 8);                              // the game takes it: its reaction plays, every hit
+        CHECK(after_hit == 4);
+        life = step(after_hit, 0).first;  // the next frame, no hit
+        CHECK(life == 12);               // back to full (a negative sum alone stuck it at 1: 11, 0, 0, ...)
     }
-    CHECK(s.GivenUp(a2));
-    CHECK_FALSE(s.Next({a2, b}));
-    // Zero actors or Life components are never asked.
-    CHECK_FALSE(s.Next({C{0, 0x1}, C{0x1, 0}, b}));
-    s.Reset();
-    CHECK(*s.Next({b}) == b);
-    // The key and the function: ours, not the downed Link's, on the reacting list (IsNoReaction 0).
-    CHECK(kCopyShieldKey != 0xC0DB0D01u);
-    CHECK(kInvincibleReacting == 0xb34800);
+    // The negative sum alone, as before this fix, is lost in the game's clamp.
+    CHECK(CoopActorEvents::GameStepLife(4, CopyLifeStep(4, 0, 12)) == 4);
+}
+
+TEST_CASE("pvp native: row 382: only the body drawn at the player's place is a lock-on target") {
+    using B = CopyAim::Body;
+    constexpr std::uint32_t ours = 1u << kAimReason;
+    static_assert(kAimReason < 32);
+    CopyAim s;
+    // A twin shown (a target, valid: reasons 0) and its donor parked (still valid: the bug's state).
+    const B twin{0x100, 0x1160, true, 0};
+    const B donor{0x200, 0x2160, false, 0};
+    CHECK(CopyAim::AsWanted(twin));
+    CHECK_FALSE(CopyAim::AsWanted(donor));
+    REQUIRE(s.Next({twin, donor}));
+    CHECK(s.Next({twin, donor})->actor == donor.actor);
+    CHECK(CopyAim::Flag(donor) == 0);  // w2 bit 0 clear: our reason is set, the sender goes invalid
+    s.Called(donor);
+    const B donor_off{0x200, 0x2160, false, ours};
+    CHECK(CopyAim::AsWanted(donor_off));
+    CHECK_FALSE(s.Next({twin, donor_off}));  // as wanted: no call
+    // The swap (a swing): the donor is drawn, the twin parked. Round 3: the drawn one is made a target FIRST (so
+    // our lock can be handed to it, LockHandOverTo), then the parked one is taken out. (Out first was the old
+    // order: the lock let go at every swap.)
+    const B twin_parked{0x100, 0x1160, false, 0};
+    const B donor_drawn{0x200, 0x2160, true, ours};
+    REQUIRE(s.Next({twin_parked, donor_drawn}));
+    CHECK(s.Next({twin_parked, donor_drawn})->actor == donor_drawn.actor);
+    CHECK(CopyAim::Flag(donor_drawn) == 1);  // w2 bit 0 set: our reason is cleared
+    s.Called(donor_drawn);
+    const B donor_on{0x200, 0x2160, true, 0};
+    REQUIRE(s.Next({twin_parked, donor_on}));
+    CHECK(s.Next({twin_parked, donor_on})->actor == twin_parked.actor);
+    s.Called(twin_parked);
+    const B twin_off{0x100, 0x1160, false, ours};
+    CHECK_FALSE(s.Next({donor_on, twin_off}));
+    // The game's own reasons (bit 0) are never ours to clear: a target whose sender the game turned off stays off.
+    CHECK(CopyAim::AsWanted(B{0x300, 0x3160, true, 1u}));
+    // Ours is a bit no game call passes (review-c123-35: 7 is one of them), and one the u32 reasons word has.
+    CHECK(kAimReason == 31);
+    for (const std::uint32_t game : kGameAimReasons) CHECK(kAimReason != game);
+    CHECK(CopyAim::AsWanted(B{0x300, 0x3160, false, (1u << 31) | (1u << 7)}));  // ours set: out, whatever the game's
+    CHECK_FALSE(CopyAim::AsWanted(B{0x300, 0x3160, false, 1u << 7}));          // the game's 7 alone is not ours
+    // A switch that does not take is tried kAimTries times, then given up (logged by the caller); it is asked
+    // again once a read shows it as wanted (a re-made body at the same sender).
+    for (unsigned i = 0; i < kAimTries; ++i) {
+        REQUIRE(s.Next({donor}));
+        s.Called(donor);
+    }
+    CHECK(s.GivenUp(donor));
+    CHECK_FALSE(s.Next({donor}));
+    CHECK_FALSE(s.Next({donor_off}));  // read as wanted: forgotten
+    CHECK_FALSE(s.GivenUp(donor));
+    CHECK(s.Next({donor})->actor == donor.actor);
+    // No actor or no sender: never asked.
+    CHECK_FALSE(s.Next({B{0, 0x1, false, 0}, B{0x1, 0, false, 0}}));
+    // The game's own switch (OneShotAttentionSenderChangeValid's run calls it) and its words.
+    CHECK(kSenderChangeValid == 0x6b9890);
+    CHECK(kComponentAttentionSender == 0x160);
+    CHECK(kSenderReasons == 0x38);
+}
+
+TEST_CASE("pvp native: row 382: our lock-on is handed to the player's shown body at a swap, not dropped") {
+    using L = LockBody;
+    // P2's twin (id 7) was shown and is our lock; the swap draws their donor (id 9), now a target (valid).
+    const L twin_out{0x100, 7, 2, false, true};
+    const L donor_in{0x200, 9, 2, true, true};
+    REQUIRE(LockHandOverTo(7, {twin_out, donor_in}));
+    CHECK(*LockHandOverTo(7, {twin_out, donor_in}) == donor_in.actor);
+    // Once handed (the lock names the donor) nothing more; the twin is then taken out by CopyAim.
+    CHECK_FALSE(LockHandOverTo(9, {twin_out, donor_in}));
+    // The shown body not a target yet (CopyAim makes it one first): no hand-over this step.
+    CHECK_FALSE(LockHandOverTo(7, {twin_out, L{0x200, 9, 2, true, false}}));
+    // No lock, a lock on someone else (an enemy, id 5), or on the shown body: nothing.
+    CHECK_FALSE(LockHandOverTo(kNoLockId, {twin_out, donor_in}));
+    CHECK_FALSE(LockHandOverTo(5, {twin_out, donor_in}));
+    CHECK_FALSE(LockHandOverTo(9, {L{0x100, 7, 2, false, true}, L{0x200, 9, 2, true, true}}));
+    // Never to another player's body: P3's shown body is not P2's.
+    CHECK_FALSE(LockHandOverTo(7, {twin_out, L{0x300, 11, 3, true, true}}));
+    // A plain _Pvp puppet hidden for a hide has no shown body: the lock lets go (CopyAim takes it out).
+    CHECK_FALSE(LockHandOverTo(7, {twin_out}));
+    // A body whose id could not be read is never a hand-over target.
+    CHECK_FALSE(LockHandOverTo(7, {twin_out, L{0x200, kNoLockId, 2, true, true}}));
+    // The game's words (the lock-on manager and its ActorLink::Set, read from main; see coop_pvp_native.h).
+    CHECK(kCursorManagerSlot == 0x4e24b28);
+    CHECK(kCursorLockLink == 0xb38);
+    CHECK(kLinkActorId == 0x10);
+    CHECK(kActorId == 0x18);
+    CHECK(kActorLinkSet == 0x2bc440);
 }
 
 // --- Gap 4: native hits on the victim (reports/pvp-native-hit.md) ---
@@ -1037,6 +1180,14 @@ TEST_CASE("pvp native gap 4 (review-b213-1 #2): a strike first, then the same sw
     CHECK(gate.Hot(fresh, 5000) == 0);
     c = NativeStep(by_place, 12, closed, 1u << 3);
     CHECK(c.take == 12);
+    // A heal or raise in the same step (a negative sum, HealInStep's) is never touched, even by a closed hot sword.
+    c = NativeStep(by_place, -8, closed, 1u << 1);
+    CHECK(c.take == -8);
+    CHECK_FALSE(c.refused);
+    CHECK_FALSE(c.credit);
+    c = NativeStep(NativeMatch{1, true}, -8, 1u << 1, 0);
+    CHECK(c.take == -8);
+    CHECK_FALSE(c.credit);
     // The open gate still credits (hot or not).
     c = NativeStep(by_place, 12, 1u << 1, 1u << 1);
     CHECK(c.credit);
