@@ -1208,6 +1208,11 @@ unset OOT_COOP_UPDATE_API
 # --- collect-logs.sh -------------------------------------------------------------------------
 printf 'coop: joined 192.168.1.20\npassword = hunter2\n' >"$D/game/longshot_log.txt"
 mkdir -p "$D/game/mods/oot-remake-randomizer" && printf 'error: seed failed at 192.168.1.20\n' >"$D/game/mods/oot-remake-randomizer/last-build.txt"
+mkdir -p "$D/game/bug-reports/pending" "$D/game/bug-reports/coop-stuck" "$D/game/cache"
+printf 'crash at 192.168.1.20\n' >"$D/game/bug-reports/pending/crash-20261201T154110Z.txt"
+printf 'stuck\n' >"$D/game/bug-reports/coop-stuck/stuck-20261201T154110Z.txt"
+printf 'faults\n' >"$D/game/cache/longshot_driver_faults.txt"
+printf 'not a record\n' >"$D/game/bug-reports/pending/sending-x.json"
 bash "$kit/scripts/collect-logs.sh" >"$tmp/logs.txt" 2>&1
 out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
 check 'collect-logs: a .zip beside start-squadala.sh (the /bugreport bot takes a .zip only)' [ -n "$out" ]
@@ -1215,6 +1220,9 @@ if [[ -n $out ]]; then
     mkdir -p "$tmp/logs" && python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$out" "$tmp/logs"
     check 'collect-logs: the game log is in, its password and LAN address masked' bash -c 'grep -q "<lan-1>" "$1" && grep -q "(removed)" "$1" && ! grep -q hunter2 "$1"' _ "$tmp/logs/game/longshot_log.txt"
     check 'collect-logs: OOTRR'"'"'s last-build.txt is in, masked' bash -c 'grep -q "<lan-1>" "$1" && grep -q "seed failed" "$1"' _ "$tmp/logs/game/last-build.txt"
+    check 'collect-logs: the crash record is in, masked (player report fabosteo 12-01)' bash -c 'grep -q "<lan-1>" "$1"' _ "$tmp/logs/game/bug-reports/pending/crash-20261201T154110Z.txt"
+    check 'collect-logs: the stuck record and the driver faults are in, other bug-reports files left out' bash -c \
+        '[ -f "$1/game/bug-reports/coop-stuck/stuck-20261201T154110Z.txt" ] && [ -f "$1/game/cache/longshot_driver_faults.txt" ] && [ ! -e "$1/game/bug-reports/pending/sending-x.json" ]' _ "$tmp/logs"
 fi
 check 'collect-logs: the last line names the file to send' bash -c '[ "$(tail -n1 "$1")" = "Send this file: $2" ]' _ "$tmp/logs.txt" "$out"
 check 'collect-logs: it says to attach it to /bugreport on the Discord, no DM' bash -c 'grep -q "type /bugreport" "$1" && grep -q "discord.gg/GwtRKAqng5" "$1" && ! grep -qw "DM" "$1"' _ "$tmp/logs.txt"
