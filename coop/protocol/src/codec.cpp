@@ -3392,12 +3392,20 @@ Error decode_body(Reader& r, LiftAnswer& m) {
 
 // LIFT_PLACE: u8 player, u8 lifted (1 to 4, not the player), u8 phase (1 to 3), 3 x f32 place, u16 lift (as
 // LIFT_ASK's), then only on a throw's flying place 3 x f32 velocity (lift-throw-0131-2; a body without it is a plain
-// place, as every game before it sends).
+// place, as every game before it sends); or only on a held place (lift-view-0131) 3 x f32 hold offset and 2 x f32
+// hold facing (right, forward; about unit length).
+bool lift_hold_ok(const LiftHold& h) {
+  if (!all_finite(h.offset) || !all_finite(h.facing) || h.facing[1] != 0.0f) return false;
+  const float len2 = h.facing[0] * h.facing[0] + h.facing[2] * h.facing[2];
+  return len2 >= 0.81f && len2 <= 1.21f;  // a unit facing, rounded
+}
+
 Error encode_body(const LiftPlace& m, Writer& w) {
   const auto phase = static_cast<std::uint8_t>(m.phase);
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifted) || m.lifted == m.player_number ||
       phase == 0 || phase > kLiftPhaseMax || !all_finite(m.position) ||
-      (m.velocity && (m.phase != LiftPhase::flying || !all_finite(*m.velocity)))) {
+      (m.velocity && (m.phase != LiftPhase::flying || !all_finite(*m.velocity))) ||
+      (m.hold && (m.phase != LiftPhase::held || !lift_hold_ok(*m.hold)))) {
     return Error::bad_value;
   }
   w.u8(m.player_number);
@@ -3407,6 +3415,11 @@ Error encode_body(const LiftPlace& m, Writer& w) {
   w.u16(m.lift);
   if (m.velocity) {
     for (float f : *m.velocity) w.f32(f);
+  }
+  if (m.hold) {
+    for (float f : m.hold->offset) w.f32(f);
+    w.f32(m.hold->facing[0]);
+    w.f32(m.hold->facing[2]);
   }
   return Error::none;
 }
@@ -3419,14 +3432,22 @@ Error decode_body(Reader& r, LiftPlace& m) {
   COOP_READ(r.u8(phase));
   for (float& f : m.position) COOP_READ(r.f32(f));
   if (r.left() != 0) COOP_READ(r.u16(m.lift));
-  if (r.left() != 0) {
+  if (r.left() != 0 && phase == static_cast<std::uint8_t>(LiftPhase::held)) {
+    LiftHold h{};
+    for (float& f : h.offset) COOP_READ(r.f32(f));
+    COOP_READ(r.f32(h.facing[0]));
+    COOP_READ(r.f32(h.facing[2]));
+    h.facing[1] = 0.0f;
+    m.hold = h;
+  } else if (r.left() != 0) {
     Vec3 v{};
     for (float& f : v) COOP_READ(r.f32(f));
     m.velocity = v;
   }
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifted) || m.lifted == m.player_number ||
       phase == 0 || phase > kLiftPhaseMax || !all_finite(m.position) ||
-      (m.velocity && (phase != static_cast<std::uint8_t>(LiftPhase::flying) || !all_finite(*m.velocity)))) {
+      (m.velocity && (phase != static_cast<std::uint8_t>(LiftPhase::flying) || !all_finite(*m.velocity))) ||
+      (m.hold && !lift_hold_ok(*m.hold))) {
     return Error::bad_value;
   }
   m.phase = static_cast<LiftPhase>(phase);

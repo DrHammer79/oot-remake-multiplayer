@@ -64,6 +64,7 @@ struct KeptPlace {
     std::optional<Vec3> game;
     bool left = false;  // row 312 round 6: left to the game on that frame (CoopLiftPlayer::CopyView::left)
     std::optional<bool> held;  // round 7: our Link's Lifter holds it (CopyView::held); nothing: not read
+    std::optional<Vec3> facing;  // lift-view-0131: the game's facing of it, read with `game` (GamePlace::facing)
     std::uint64_t at_ms = 0;
 };
 std::mutex g_places_mutex;
@@ -3616,8 +3617,13 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         // Link holds it (SetGameHolds): no place, turn or setter call of ours then.
         Vec3 game{};
         std::optional<Vec3> game_read;
+        std::optional<Vec3> game_facing;  // lift-view-0131: the held copy's facing goes out in its LIFT_PLACE hold
         if (!slot.meter_skip && ReadValue(guest, slot.actor + addr::kActorPosition, game)) {
             game_read = game;
+            std::array<float, 9> rows{};
+            if (ReadValue(guest, slot.actor + addr::kActorRotation, rows)) {
+                game_facing = CoopLiftPlayer::FlatFacingOfRows(rows);
+            }
         }
         // Row 312 (lift-child-312): keyed by the player (PlayerOf): a young player shown by their look donor
         // (kDonorBase + n: a crawl, a downed player, a native Link parked near our Link) is player n's copy to the
@@ -3682,6 +3688,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             std::lock_guard lock(g_places_mutex);
             KeptPlace& k = g_places[PlayerOf(slot.number)];
             k.game = game_read;
+            k.facing = game_facing;
             k.at_ms = now_ms;
             k.left = holds || yields;
             k.held.reset();
@@ -5502,7 +5509,7 @@ std::vector<GamePlace> GamePlaces() {
     std::lock_guard lock(g_places_mutex);
     for (const auto& [number, k] : g_places) {
         if (k.drawn_known && now - k.at_ms <= 250) {
-            out.push_back(GamePlace{number, k.drawn, k.game, k.left, k.held});
+            out.push_back(GamePlace{number, k.drawn, k.game, k.left, k.held, k.facing});
         }
     }
     return out;

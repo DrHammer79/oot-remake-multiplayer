@@ -2418,6 +2418,7 @@ std::vector<LinkStepHit>& TheLinkStepHits() {
 struct OurLinkPut {
     std::array<float, 3> at{};
     u64 asked_ms = 0;
+    std::optional<std::array<float, 3>> facing;  // lift-view-0131: turned to face it (flat); nothing: its own facing
 };
 std::mutex& OurLinkPutMutex() {
     static std::mutex m;
@@ -7314,6 +7315,13 @@ private:
                     p.transform[0] = put.at[0];
                     p.transform[1] = put.at[1];
                     p.transform[2] = put.at[2];
+                    if (put.facing) {
+                        // lift-view-0131: a turn about up only, rows as MatOf writes them (column 2 = the facing).
+                        const float fx = (*put.facing)[0], fz = (*put.facing)[2];
+                        const std::array<float, 9> rows{fz, 0.0f, fx, 0.0f, 1.0f, 0.0f, -fx, 0.0f, fz};
+                        std::copy(rows.begin(), rows.end(), p.transform.begin() + 3);
+                        p.rotation = true;
+                    }
                     wish.insert(wish.begin(), p);
                 }
             }
@@ -8039,10 +8047,10 @@ static_assert(CoopLiftPlayer::carried_gravity::kMainTextEnd == CoopPuppet::addr:
               CoopLiftPlayer::carried_gravity::kMainDataStart == CoopPuppet::addr::kMainDataStart &&
               CoopLiftPlayer::carried_gravity::kMainEnd == CoopPuppet::addr::kMainEnd);
 
-void PlaceOurLink(const std::array<float, 3>& at) {
+void PlaceOurLink(const std::array<float, 3>& at, const std::optional<std::array<float, 3>>& facing) {
     const u64 now = SteadyNowMs();
     std::lock_guard lock(OurLinkPutMutex());
-    TheOurLinkPut() = OurLinkPut{at, now == 0 ? 1 : now};
+    TheOurLinkPut() = OurLinkPut{at, now == 0 ? 1 : now, facing};
 }
 
 void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,

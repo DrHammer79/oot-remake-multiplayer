@@ -3383,7 +3383,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
   b[kHeaderSize + 2] = kLiftRefusalMax + 1;
   CHECK(decode(b, back) == Error::bad_value);
 
-  const Message place = LiftPlace{0, 3, LiftPhase::flying, {1.5f, 2.0f, -3.0f}, 7, {}};
+  const Message place = LiftPlace{0, 3, LiftPhase::flying, {1.5f, 2.0f, -3.0f}, 7, {}, {}};
   CHECK(check_received(place, Sender::client, kChannelPlayerSamples) == Error::none);
   CHECK(check_received(place, Sender::client, kChannelOwnership) == Error::wrong_channel);
   b = must_encode(place);
@@ -3407,7 +3407,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
   Bytes out;
   CHECK(encode(LiftAsk{2, 2, 0}, out) == Error::bad_value);
   CHECK(encode(LiftAnswer{1, 1, LiftRefusal::none, 0}, out) == Error::bad_value);
-  CHECK(encode(LiftPlace{0, 1, LiftPhase::held, {std::numeric_limits<float>::quiet_NaN(), 0, 0}, 0, {}}, out) == Error::bad_value);
+  CHECK(encode(LiftPlace{0, 1, LiftPhase::held, {std::numeric_limits<float>::quiet_NaN(), 0, 0}, 0, {}, {}}, out) == Error::bad_value);
   Message self = LiftAsk{0, 2, 0};
   CHECK_FALSE(set_sender(self, 2));
   CHECK(set_sender(self, 1));
@@ -3418,7 +3418,7 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
 // before it) reads as lift 0, which matches any lift.
 TEST_CASE("player lift messages: the lift number, and a body without it") {
   const Message messages[] = {LiftAsk{0, 2, 0x1234}, LiftAnswer{0, 1, LiftRefusal::freed, 0x1234},
-                              LiftPlace{0, 3, LiftPhase::landed, {1.0f, 2.0f, 3.0f}, 0x1234, {}}};
+                              LiftPlace{0, 3, LiftPhase::landed, {1.0f, 2.0f, 3.0f}, 0x1234, {}, {}}};
   for (const Message& m : messages) {
     Bytes b = must_encode(m);
     Message back;
@@ -3447,6 +3447,33 @@ TEST_CASE("player lift messages: the lift number, and a body without it") {
     b[2] = static_cast<std::uint8_t>((length + 1) & 0xff);
     CHECK(decode(b, back) == Error::truncated);
   }
+}
+
+// lift-view-0131: a held place carries its hold (the lifter's frame) after the lift number; only a held one.
+TEST_CASE("player lift messages: a held place carries its hold") {
+  LiftPlace held{0, 3, LiftPhase::held, {1.0f, 2.0f, 3.0f}, 0x1234, {}, LiftHold{{0.1f, 1.2f, 0.4f}, {0.6f, 0.0f, 0.8f}}};
+  Bytes b = must_encode(Message{held});
+  CHECK(b.size() == kHeaderSize + 17 + 20);
+  Message back;
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(std::get<LiftPlace>(back) == held);
+  CHECK_FALSE(std::get<LiftPlace>(back).velocity.has_value());
+  Bytes out;
+  LiftPlace flying = held;
+  flying.phase = LiftPhase::flying;  // only a held place has a hold
+  CHECK(encode(Message{flying}, out) == Error::bad_value);
+  LiftPlace bad = held;
+  bad.hold->facing = Vec3{0.0f, 0.0f, 0.2f};  // not a unit facing
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = held;
+  bad.hold->offset[0] = std::numeric_limits<float>::infinity();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  // A cut hold does not decode.
+  b.resize(b.size() - 4);
+  const std::uint16_t length = static_cast<std::uint16_t>(b.size() - kHeaderSize);
+  b[2] = static_cast<std::uint8_t>(length & 0xff);
+  b[3] = static_cast<std::uint8_t>(length >> 8);
+  CHECK(decode(b, back) != Error::none);
 }
 
 // lift-throw-0131-2: a throw's first flying place carries the throw velocity after the lift number; a place without

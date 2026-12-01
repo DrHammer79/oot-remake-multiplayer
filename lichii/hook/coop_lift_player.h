@@ -481,11 +481,69 @@ inline std::optional<Vec3> FlatFacing(const std::array<float, 4>& q) {
     return Vec3{fx / len, 0.0f, fz / len};
 }
 
+// lift-view-0131: an actor's flat facing from its rotation rows (actor +0x328, 3x3 row-major as the Mover writes it:
+// coop_objects_sync.cpp MatOf), column 2 like FlatFacing. Nothing: facing straight up or down, or not finite.
+inline std::optional<Vec3> FlatFacingOfRows(const std::array<float, 9>& m) {
+    const float len = std::hypot(m[2], m[8]);
+    if (!std::isfinite(len) || len < 1e-3f) return std::nullopt;
+    return Vec3{m[2] / len, 0.0f, m[8] / len};
+}
+
 // One throw as the carrier sent it: from the hands, at this velocity (flat, throw_arc::kSpeedMps long).
 struct Throw {
     Vec3 from{};
     Vec3 velocity{};
 };
+
+// lift-view-0131 (row 382, owner on rc1: "on their screen ... they are floating off to the side"). The carried game put
+// its Link at the WORLD place the carrier's game had the copy (LIFT_PLACE position), but it draws the carrier where the
+// carrier's samples were a show delay ago (CoopShowDelay, coop/presence show_delay.hpp: kMarginUs 60 ms over the
+// samples' ages), turned its own way (the Mover kept our Link's own facing). So while the carrier walks our Link is ahead
+// of the carrier we see by its speed times that delay, and faces wherever it faced at the pick-up. Owner-final3 B (the
+// carried game) lift 27: our Link 0.39-0.44 m ahead of P1 along P1's walk (game-out-B 243476 on).
+// The place is sent in the carrier's own frame (HoldOf, proto::LiftHold) and put on the carrier as WE draw it
+// (OnCarrier): the same hands on both screens, whatever the delay, the age or the walk.
+// A flat frame from a facing (x, 0, z) of length 1: right, up, forward. right = (z, 0, -x), as long as the inverse
+// below uses the same one (OnCarrier), any handedness gives back the same place.
+inline Vec3 RightOf(const Vec3& facing) {
+    return Vec3{facing[2], 0.0f, -facing[0]};
+}
+// The copy's place and facing on the lifter's game in the lifter's frame. Nothing: the lifter's facing not read.
+// The copy's facing not read: it faces as the lifter (forward).
+inline std::optional<proto::LiftHold> HoldOf(const Vec3& copy_at, const std::optional<Vec3>& copy_facing,
+                                             const Vec3& lifter_at, const std::optional<Vec3>& lifter_facing) {
+    if (!lifter_facing) return std::nullopt;
+    const Vec3& f = *lifter_facing;
+    const Vec3 r = RightOf(f);
+    const Vec3 d{copy_at[0] - lifter_at[0], copy_at[1] - lifter_at[1], copy_at[2] - lifter_at[2]};
+    proto::LiftHold h;
+    h.offset = Vec3{d[0] * r[0] + d[2] * r[2], d[1], d[0] * f[0] + d[2] * f[2]};
+    if (copy_facing) {
+        const Vec3& c = *copy_facing;
+        const float x = c[0] * r[0] + c[2] * r[2];
+        const float z = c[0] * f[0] + c[2] * f[2];
+        const float len = std::hypot(x, z);
+        if (std::isfinite(len) && len >= 1e-3f) h.facing = Vec3{x / len, 0.0f, z / len};
+    }
+    for (const float v : h.offset) {
+        if (!std::isfinite(v)) return std::nullopt;
+    }
+    return h;
+}
+// Our Link's place and facing in the carrier's hands as we draw the carrier (at, facing: its shown place and flat facing).
+struct OnHands {
+    Vec3 at{};
+    Vec3 facing{};
+};
+inline OnHands OnCarrier(const proto::LiftHold& h, const Vec3& carrier_at, const Vec3& carrier_facing) {
+    const Vec3& f = carrier_facing;
+    const Vec3 r = RightOf(f);
+    OnHands o;
+    o.at = Vec3{carrier_at[0] + r[0] * h.offset[0] + f[0] * h.offset[2], carrier_at[1] + h.offset[1],
+                carrier_at[2] + r[2] * h.offset[0] + f[2] * h.offset[2]};
+    o.facing = Vec3{r[0] * h.facing[0] + f[0] * h.facing[2], 0.0f, r[2] * h.facing[0] + f[2] * h.facing[2]};
+    return o;
+}
 
 struct CopyView {
     std::uint8_t number = 0;
@@ -749,7 +807,7 @@ private:
     }
 
     proto::LiftPlace Place(proto::LiftPhase phase, const Vec3& at) const {
-        return proto::LiftPlace{proto::kPlayerSelf, who_, phase, at, lift_, {}};
+        return proto::LiftPlace{proto::kPlayerSelf, who_, phase, at, lift_, {}, {}};
     }
 
     void Drop() {
@@ -922,6 +980,9 @@ public:
         // handed the velocity (ThrowLaunch); `flying` every frame of the flight, until our Link's own landing.
         std::optional<Throw> launch;
         bool flying = false;
+        // lift-view-0131: held, our Link's facing (flat) as the carrier's copy holds it on our screen; nothing: keep
+        // our Link's own (no carrier pose, or a place without a hold).
+        std::optional<Vec3> facing;
     };
 
     // A LIFT_ASK; `lifter_at` is the lifter's Link as presence has it in our place, either era (unset: not known, or
@@ -952,6 +1013,7 @@ public:
             since_us_ = now_us;
             place_us_ = now_us;
             at_.reset();
+            hold_.reset();
             landed_ = false;
             meter_ = 0.0f;
             meter_us_ = now_us;
@@ -975,8 +1037,16 @@ public:
             return;
         }
         at_ = m.position;
+        hold_ = m.phase == proto::LiftPhase::held ? m.hold : std::nullopt;  // lift-view-0131
         place_us_ = now_us;
         landed_ = m.phase == proto::LiftPhase::landed;
+    }
+
+    // lift-view-0131: the carrier as we draw it this frame (its shown place and flat facing; CoopPuppet::Collect),
+    // set before each Frame. Nothing: not drawn or not read here (the place is put as sent).
+    void ShowCarrier(const std::optional<Vec3>& at, const std::optional<Vec3>& facing) {
+        carrier_at_ = at;
+        carrier_facing_ = facing;
     }
 
     // The new presses and pushes our player made since the last call (while lifted: else nothing).
@@ -1033,12 +1103,21 @@ public:
             return s;
         }
         s.put = at_;
+        // lift-view-0131: held, in the hands of the carrier as we draw it (the world place leads it by the show
+        // delay). Flying and landed stay the world places: the landing is where the carrier's game let it rest.
+        if (hold_ && carrier_at_ && carrier_facing_) {
+            const OnHands o = OnCarrier(*hold_, *carrier_at_, *carrier_facing_);
+            s.put = o.at;
+            s.facing = o.facing;
+        }
         s.input_off = true;
         return s;
     }
 
     std::uint8_t By() const { return by_; }
     std::uint16_t Lift() const { return by_ == 0 ? 0 : lift_; }
+    // lift-view-0131: the last place as the carrier's game had it (world), for the log. Nothing: none yet.
+    const std::optional<Vec3>& WorldPlace() const { return at_; }
     // Lifted now (asked yes, not ended), not thrown: our Link's samples carry CarriedAnimation. Thrown, they carry
     // our Link's own flight (its Fall), which the carrier's copy follows.
     bool Carried() const { return by_ != 0 && !thrown_; }
@@ -1054,6 +1133,7 @@ private:
     void End() {
         by_ = 0;
         at_.reset();
+        hold_.reset();
         landed_ = false;
         meter_ = 0.0f;
         thrown_.reset();
@@ -1066,6 +1146,9 @@ private:
     std::uint64_t since_us_ = 0;
     std::uint64_t place_us_ = 0;
     std::optional<Vec3> at_;
+    std::optional<proto::LiftHold> hold_;  // lift-view-0131: the last held place's hold (Place)
+    std::optional<Vec3> carrier_at_;       // lift-view-0131: ShowCarrier
+    std::optional<Vec3> carrier_facing_;
     bool landed_ = false;
     float meter_ = 0.0f;           // the struggle (Struggle)
     std::uint64_t meter_us_ = 0;
