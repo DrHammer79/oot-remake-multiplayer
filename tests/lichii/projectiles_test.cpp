@@ -1681,3 +1681,15 @@ TEST_CASE("objects: row 175, the Mover's report of a painting's own death marks 
     CHECK(Of<proto::Damage>(send).empty());
     own.NoteOwnDeath(0x999, 50 * kMs, "Pct_Die");  // not in the walk: ignored
 }
+
+TEST_CASE("shots: pvp-attacker-handle, a hit whose attacker is our Link's sword piece is ours") {
+    // The game's attacker of a sword hit (CoopHitReplay::ResolveAttacker) may be the sword actor, not its wielder.
+    shots::OwnShots own;
+    const std::uint64_t link = 0x5000;
+    const std::uint64_t sword = 0x5800;
+    CHECK(shots::HitIsOurs(sword, link, own, 0, sword));
+    CHECK(shots::HitIsOurs(link, link, own, 0, sword));
+    CHECK_FALSE(shots::HitIsOurs(sword, link, own, 0));         // no sword known: not ours
+    CHECK_FALSE(shots::HitIsOurs(0x7100, link, own, 0, sword));  // a copy's sword
+    CHECK_FALSE(shots::HitIsOurs(0, link, own, 0, 0));           // no attacker, no sword: never ours
+}

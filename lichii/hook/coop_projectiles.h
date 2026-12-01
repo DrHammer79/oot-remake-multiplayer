@@ -298,10 +298,12 @@ private:
 
 OwnShots& TheOwnShots();
 
-// Whose hit an enemy's newest hit record names (its attacker actor): ours when our Link (a sword, a stick, the
-// hammer, a shield bash) or one of our own projectiles made it. Anything else (a projectile copy's blast, an
-// explosion actor, another enemy) is not known to be ours.
-bool HitIsOurs(std::uint64_t attacker, std::uint64_t our_link, const OwnShots& shots, std::uint64_t now_us);
+// Whose hit an enemy's newest hit record names (its attacker actor, CoopHitReplay::ResolveAttacker): ours when our
+// Link (a sword, a stick, the hammer, a shield bash), the piece in our Link's sword slot (`our_sword`, 0: none) or one
+// of our own projectiles made it. Anything else (a projectile copy's blast, an explosion actor, another enemy) is not
+// known to be ours.
+bool HitIsOurs(std::uint64_t attacker, std::uint64_t our_link, const OwnShots& shots, std::uint64_t now_us,
+               std::uint64_t our_sword = 0);
 
 // Issue 151 (fishing-2). A cast lure: Weapon_Lure or Weapon_SinkingLure. The
 // spawn sync shares ours (copies are model-only stand-ins, so another

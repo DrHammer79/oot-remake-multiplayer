@@ -196,3 +196,44 @@ TEST_CASE("hit replay (row 178): a hit on a boss keeps our Link as the attacker,
     CHECK(CoopHitReplay::ReplayAttacker(link, 2, puppet, false, true, true) == link);
     CHECK(CoopHitReplay::ReplayAttacker(link, 2, puppet, false, false, false) == puppet);  // a plain enemy
 }
+
+TEST_CASE("hit replay: the record's +0x240 word is a handle, the attacker is the actor the game's Life step takes") {
+    // pvp-attacker-handle (B #213): f_710049d8c0 (c_026.cpp L_710049de68) takes h = [Life+0x240], id = [Life+0x248];
+    // the attacker is [h+0x40] only when id != ~0 and [h+0x48] == id, and that actor's state [+0x2c] is not 7..11.
+    // Every co-op compare of the raw word with an actor (our Link, a copy's sword, our shots) never matched.
+    constexpr std::uint64_t kHandle = 0x4000'0000;
+    constexpr std::uint64_t kHitter = 0x5000'0000;
+    constexpr std::uint32_t kId = 0xb9;
+    FakeGuest g = WithCopy();
+    g.Put<std::uint64_t>(kHandle + CoopHitReplay::kHandleActor, kHitter);
+    g.Put<std::uint32_t>(kHandle + CoopHitReplay::kHandleId, kId);
+    g.Put<std::uint32_t>(kHitter + CoopHitReplay::kAttackerState, 4);  // present
+    g.Put<std::uint64_t>(kLife + CoopHitReplay::kHitRecord, kHandle);
+    g.Put<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 8, kId);
+    const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+
+    // The raw word is not the hitter (the old compare): the resolved one is.
+    CHECK(g.Get<std::uint64_t>(kLife + CoopHitReplay::kHitRecord) != kHitter);
+    CHECK(CoopHitReplay::ResolveLifeAttacker(kLife, read) == kHitter);
+    CHECK(CoopHitReplay::ResolveAttacker(kHandle, kId, read) == kHitter);
+    CoopHitReplay::Record rec{};
+    g.Read(kLife + CoopHitReplay::kHitRecord, rec.data(), sizeof rec);
+    CHECK(CoopHitReplay::ResolveAttacker(rec, read) == kHitter);
+
+    // The game names no attacker: no handle, no id (~0), a handle that holds another id now (reused), no actor.
+    CHECK(CoopHitReplay::ResolveAttacker(0, kId, read) == 0);
+    CHECK(CoopHitReplay::ResolveAttacker(kHandle, CoopHitReplay::kNoHandleId, read) == 0);
+    CHECK(CoopHitReplay::ResolveAttacker(kHandle, kId + 1, read) == 0);
+    CHECK(CoopHitReplay::ResolveLifeAttacker(0, read) == 0);
+    // The attacker going away (states 7..11): none; 6 and 12 are kept, as the game's (state - 7) < 5 test.
+    for (std::uint32_t state = 6; state <= 12; ++state) {
+        g.Put<std::uint32_t>(kHitter + CoopHitReplay::kAttackerState, state);
+        CHECK(CoopHitReplay::ResolveAttacker(kHandle, kId, read) == (state >= 7 && state <= 11 ? 0 : kHitter));
+    }
+    g.Put<std::uint32_t>(kHitter + CoopHitReplay::kAttackerState, 4);
+    g.Put<std::uint64_t>(kHandle + CoopHitReplay::kHandleActor, 0);
+    CHECK(CoopHitReplay::ResolveAttacker(kHandle, kId, read) == 0);
+    // A read that fails: none.
+    const auto fails = [](std::uint64_t, void*, std::size_t) { return false; };
+    CHECK(CoopHitReplay::ResolveAttacker(kHandle, kId, fails) == 0);
+}

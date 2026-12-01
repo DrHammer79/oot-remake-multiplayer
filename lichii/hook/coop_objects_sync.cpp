@@ -3326,7 +3326,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
     }
 
     // Row 230: each hit our Link took (NoteOurLinkHit) goes to the screamer standing at its attacker's place (the
-    // nearest within kScreamerAtM): the hit record names no actor (its +0x240 word is the hit's sensor).
+    // nearest within kScreamerAtM): by place (the record's +0x240 word is a handle, not an actor: CoopHitReplay::ResolveAttacker).
     std::unordered_map<std::uint64_t, LinkHit> scream_hits;
     for (const LinkHit& hit : link_hits_) {
         if (const std::uint64_t at = ScreamerAt(objects_, hit.from); at != 0) {
