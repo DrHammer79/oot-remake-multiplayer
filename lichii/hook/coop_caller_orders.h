@@ -36,6 +36,7 @@ inline constexpr int kTeleportEvent = 61; // after the live events (coop_telepor
 inline constexpr int kScrubs = 62;        // issue 149 (coop_objects.cpp)
 inline constexpr int kCounters = 63;      // the pause counters' ring (coop_objects.cpp)
 inline constexpr int kStory = 64;         // issue 171: shared quest steps (coop_hook.cpp)
+inline constexpr int kHorseCall = 65;     // row 294: Epona registered by co-op mid-area, the horse manager asked (coop_horse_call.h)
 inline constexpr int kOcarinaEquip = 66;  // rows 93/103: the shared ocarina's equip (coop_hook.cpp)
 inline constexpr int kPvpShield = 67;     // phase 4: the _Pvp copies' Life invincible (coop_objects.cpp)
 inline constexpr int kTestDress = 68;     // test only: `dress` asks the game's own equip for our Link (coop_hook.cpp)
@@ -47,7 +48,7 @@ inline constexpr int kFormCopies = 73;    // row 342 P3: the others' forms' copi
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShooter, kEventResult, kEyeSwitch,
-                                 kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kOcarinaEquip, kPvpShield,
+                                 kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies};
 
 constexpr bool Unique() {
