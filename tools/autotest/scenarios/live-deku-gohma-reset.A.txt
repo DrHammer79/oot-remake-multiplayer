@@ -24,3 +24,5 @@ setflag InsideTheDekuTree_BossArea_ChangeENVForBoss 0
 setflag Gohma_IsLightingForBattle 0
 wait 120
 mark a-ready
+# smoke-pause-b-0130: the host's title presses wait for B's own save load (live-kakariko-child.A.txt, the same line).
+#! after title B 7200 coop: save: the game (starts loading a save|loaded a save)
