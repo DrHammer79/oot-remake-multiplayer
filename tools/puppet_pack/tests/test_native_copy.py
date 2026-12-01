@@ -37,6 +37,9 @@ ATTACK = "GameBalance/AttackParam/Player_Sword.game__gamebalance__AttackParam.bg
 CLIENTS = {"LockOn": {"ActionType": byml.UInt(1), "Distance": 20.0},
            "AutoAim": {"ActionType": byml.UInt(2), "Distance": 30.0}}
 ANIM = "Component/AnimationParam/Player_Adult.engine__component__AnimationParam.bgyml"
+# The player's position calculator chain as the romfs has it (Player_Adult pack: Player -> BattleTargetBase)
+CALC = "Component/ActorPositionCalculatorParam/Player.game__component__ActorPositionCalculatorParam.bgyml"
+CALC_BASE = "Component/ActorPositionCalculatorParam/BattleTargetBase.game__component__ActorPositionCalculatorParam.bgyml"
 
 
 def work(member):
@@ -50,7 +53,10 @@ def fake_members():
                               "AffiliationRef": "?" + AFF, "DeathRef": "?" + DEATH,
                               "ModelInfoRef": "?nothing", "PlayerRef": "?Component/PlayerParam/Player.bgyml",
                               "SensorHitRef": "?" + SENSOR_HIT, "ReactionRef": "?" + REACTION,
-                              "TargetRef": "?" + TARGET}},
+                              "TargetRef": "?" + TARGET, "ActorPositionCalculatorRef": "?" + CALC}},
+        CALC_BASE: {"ActorPositionData": [{"BoneName": "Skl_Root"}]},
+        CALC: {"$parent": work(CALC_BASE), "AttackPosBone": "Root", "AttackPosOffset": {"X": 0.0, "Y": 1.2, "Z": 0.0},
+               "AttentionPosBone": "", "OtherActorLookPosBone": "Head"},
         SENSOR_HIT: {"x": 1}, REACTION: {"x": 2}, TARGET: {"x": 3}, ATTACK: {"Power": 2},
         MODEL: {"ModelProjectName": "Player_Adult"},
         AFF: {"DefaultAffiliation": byml.UInt(145979025), "TargetAffiliations": [byml.UInt(2194130537)]},
@@ -490,6 +496,21 @@ class NativePvpTwinTest(unittest.TestCase):
         self.assertEqual(load(files, cols["ForArea"])["LayerHitMask"], "NoHit")
         ent = {e["Name"]: e["FilePath"] for e in cs["RigidBodyEntityNamePathAry"]}
         self.assertEqual(load(files, ent["Body"])["LayerEntity"], "NoHit")  # as the plain copy
+
+    def test_own_position_calculator(self):
+        # pvp-aim-pos: the twin's own calculator (adult: Navi Skl_Root + 1.75, cursor + 1.875, camera at Root + 1.2);
+        # the plain copy keeps the player's.
+        _, files, doc, report = make(pvp=True)
+        ref = doc["Components"]["ActorPositionCalculatorRef"]
+        self.assertTrue(ref[1:].split("/")[-1].startswith("CoopNative_Adult_Pvp_Player"), ref)
+        calc = load(files, ref)
+        self.assertEqual((calc["NaviPosBone"], calc["NaviPosYOffset"]), ("Skl_Root", 1.75))
+        self.assertEqual((calc["NextAttentionPosBone"], calc["NextAttentionPosYOffset"]), ("Skl_Root", 1.875))
+        self.assertEqual((calc["LockOnCameraLookPosBone"], round(calc["LockOnCameraLookPosOffset"]["Y"], 6)), ("Root", 1.2))
+        self.assertEqual(calc["ActorPositionData"], [{"BoneName": "Skl_Root"}])   # the parent's merged in
+        self.assertIn("ActorPositionCalculatorRef", report["components"])
+        _, _, plain, _ = make()
+        self.assertEqual(plain["Components"]["ActorPositionCalculatorRef"], "?" + CALC)
 
     def test_damage_rates_kept_internal_zero(self):
         _, files, doc, _ = make(pvp=True)
