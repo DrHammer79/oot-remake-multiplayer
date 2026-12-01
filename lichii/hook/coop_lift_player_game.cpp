@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <string_view>
 #include <utility>
@@ -294,8 +295,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     };
     {
         std::vector<CopyView> copies;
+        std::map<std::uint8_t, Vec3> copy_facings;  // lift-view-0131: the game's facing of each copy (HoldOf)
         if (reading && scene) {
             for (const auto& p : CoopPuppet::GamePlaces()) {
+                if (p.facing) copy_facings[p.number] = *p.facing;
                 bool young = false;
                 for (const auto& r : Remotes()) {
                     if (r.number == p.number) young = r.young;
@@ -322,7 +325,15 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.lifter.SetOurThrow(CoopPuppet::OurLinkThrows(), reading && reading->rotation
                                                               ? FlatFacing(*reading->rotation)
                                                               : std::nullopt);
-        const auto out = g.lifter.Frame(our_link, copies, now_us);
+        auto out = g.lifter.Frame(our_link, copies, now_us);
+        // lift-view-0131 (row 382): a held place also goes in our Link's own frame, so the carried game puts its Link
+        // in the hands of our copy as it draws it (Victim::ShowCarrier), not ahead of it by the show delay.
+        if (out.place && out.place->phase == proto::LiftPhase::held && reading && reading->rotation) {
+            const auto f = copy_facings.find(out.place->lifted);
+            out.place->hold = HoldOf(out.place->position,
+                                     f != copy_facings.end() ? std::optional<Vec3>(f->second) : std::nullopt, our_link,
+                                     FlatFacing(*reading->rotation));
+        }
         if (out.thrown) {  // lift-throw-0131-2: one flying place with the throw's velocity, then let go
             LOG_INFO(Core, "coop: lift: P{} thrown: from {:.2f} {:.2f} {:.2f} at {:.2f} 0 {:.2f} m/s (its own game flies "
                            "it; our copy follows its samples)",
@@ -464,9 +475,35 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             LOG_INFO(Core, "coop: lift: our Link landed from P{}'s throw: its own again", by);
         }
     }
+    // lift-view-0131 (row 382): the carrier as we draw it now (the same Collect as the director's: its shown place and
+    // turn), so a held place is put in ITS hands, turned as it holds us.
+    {
+        std::optional<Vec3> carrier_at;
+        std::optional<Vec3> carrier_facing;
+        if (by != 0 && scene) {
+            for (const auto& r : Remotes()) {
+                if (r.number == by && r.scene && coop::protocol::same_place(*r.scene, *scene)) {
+                    carrier_at = Vec3{r.position[0], r.position[1], r.position[2]};
+                    if (r.rotation) carrier_facing = FlatFacing(*r.rotation);
+                }
+            }
+        }
+        if (!carrier_facing) carrier_at.reset();
+        g.victim.ShowCarrier(carrier_at, carrier_facing);
+    }
+    const auto world = g.victim.WorldPlace();
+    const std::uint16_t lift_now = g.victim.Lift();
     const auto step = g.victim.Frame(local, now_us);
     if (step.put) {
-        CoopObjects::PlaceOurLink(*step.put);
+        CoopObjects::PlaceOurLink(*step.put, step.facing);
+        // lift-view-0131: said once a lift, so the owner's log shows the hands used and how far off the world place was.
+        static std::uint16_t said_lift = 0;
+        if (step.facing && world && lift_now != said_lift) {
+            said_lift = lift_now;
+            LOG_INFO(Core, "coop: lift: our Link in P{}'s hands as we draw P{} (lift {}): at {:.2f} {:.2f} {:.2f}, the "
+                           "carrier's world place {:.2f} m off (its show delay)",
+                     by, by, lift_now, (*step.put)[0], (*step.put)[1], (*step.put)[2], Distance(*step.put, *world));
+        }
     }
     {
         std::lock_guard lock(g.throw_mutex);

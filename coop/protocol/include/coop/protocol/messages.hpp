@@ -2390,6 +2390,16 @@ enum class LiftPhase : std::uint8_t {
 };
 inline constexpr std::uint8_t kLiftPhaseMax = 3;
 
+// lift-view-0131 (row 382): where the lifter's game has the lifted copy in the
+// lifter's own frame: `offset` from the lifter's Link along its right, up and
+// forward (metres), and the copy's facing in that frame (flat: right, 0,
+// forward; unit). Both read on the lifter's frame of the place.
+struct LiftHold {
+  Vec3 offset{};
+  Vec3 facing{0.0f, 0.0f, 1.0f};
+  bool operator==(const LiftHold&) const = default;
+};
+
 // LIFT_PLACE: the lifted player's place as the lifter's game shows it, each
 // frame of a taken lift; to the lifted player only.
 struct LiftPlace {
@@ -2403,6 +2413,11 @@ struct LiftPlace {
   // at it (its own controller and fall), and no more places follow. Nothing:
   // a plain place. Sent only after `lift`.
   std::optional<Vec3> velocity;
+  // lift-view-0131 (row 382): a held place in the lifter's own frame, so the
+  // lifted game puts its Link in the hands of the lifter's copy as IT draws
+  // that copy (its shown pose lags the lifter's own game by the show delay).
+  // Only on a held place; nothing: put at `position` (as every game before).
+  std::optional<LiftHold> hold;
   bool operator==(const LiftPlace&) const = default;
 };
 

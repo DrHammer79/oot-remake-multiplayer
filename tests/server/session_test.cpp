@@ -8618,8 +8618,8 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
   CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::none, 0});
   CHECK(h.to(3).empty());
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 0, {}}, kChannelPlayerSamples);
-  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 0, {}});
+  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 0, {}, {}});
   CHECK(h.to(3).empty());
   CHECK(h.session.stats().lifts_relayed == 3);
   // To a player who is not there, or to itself: dropped.
@@ -8628,7 +8628,7 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
   CHECK(h.sent.empty());
   // A game that stops sharing gets nothing more.
   h.receive(2, LiftShare{false}, kChannelOwnership);
-  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0, {}}, kChannelPlayerSamples);
+  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
   CHECK(h.to(2).empty());
 }
 
@@ -8647,9 +8647,9 @@ TEST_CASE("player lift: a third sharing game in the scene gets the places and th
   CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 5});
   CHECK(h.to(3).empty());  // an ask takes nothing on a third game
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 5, {}}, kChannelPlayerSamples);
-  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 5, {}});
-  CHECK(only_message_to<LiftPlace>(h, 3) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 5, {}});
+  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 5, {}, {}}, kChannelPlayerSamples);
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 5, {}, {}});
+  CHECK(only_message_to<LiftPlace>(h, 3) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 5, {}, {}});
   CHECK(h.to(4).empty());  // another scene
   CHECK(h.to(1).empty());  // never back to the sender
   h.clear();
@@ -8661,7 +8661,7 @@ TEST_CASE("player lift: a third sharing game in the scene gets the places and th
   // A third game that stops sharing gets nothing more.
   h.receive(3, LiftShare{false}, kChannelOwnership);
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 5, {}}, kChannelPlayerSamples);
+  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 5, {}, {}}, kChannelPlayerSamples);
   CHECK(h.to(3).empty());
 }
 
@@ -8920,17 +8920,17 @@ TEST_CASE("player lift: grown up while carried, the lifter's places stop at the 
   h.receive(1, LiftAsk{0, 2, 0}, kChannelOwnership);
   h.receive(2, LiftAnswer{0, 1, LiftRefusal::none, 0}, kChannelOwnership);
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 0, {}}, kChannelPlayerSamples);
-  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 0, {}});
+  h.receive(1, LiftPlace{0, 2, LiftPhase::held, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::held, {1, 2, 3}, 0, {}, {}});
   // lift-throw-0131-2: a throw's flying place reaches the lifted player with its velocity.
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}}, kChannelPlayerSamples);
-  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}});
+  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}, {}}, kChannelPlayerSamples);
+  CHECK(only_message_to<LiftPlace>(h, 2) == LiftPlace{1, 2, LiftPhase::flying, {1, 2, 3}, 0, Vec3{5, 0, -1}, {}});
   // The lifted player is adult now (the Master Sword): no place (flying or landed) reaches it.
   h.receive(2, young_at("Graveyard", Vec3{1, 0, 0}, Age::adult), kChannelPlayerSamples);
   h.clear();
-  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, {}}, kChannelPlayerSamples);
-  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0, {}}, kChannelPlayerSamples);
+  h.receive(1, LiftPlace{0, 2, LiftPhase::flying, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
+  h.receive(1, LiftPlace{0, 2, LiftPhase::landed, {1, 2, 3}, 0, {}, {}}, kChannelPlayerSamples);
   CHECK(messages_to<LiftPlace>(h, 2).empty());
   CHECK(messages_to<LiftAnswer>(h, 1).empty());  // a place gets no answer from the server
   // Its own freed answer still reaches the lifter.
