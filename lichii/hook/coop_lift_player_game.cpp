@@ -28,6 +28,7 @@
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_dbno_game.h"
+#include "coop_lift_prompt.h"
 #include "coop_lift_player.h"
 #include "coop_objects.h"
 #include "coop_pose.h"
@@ -221,6 +222,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         ShowLifts(g.lifter, 0, {});
         g.input_off_us.store(0);
         g.carried.store(false);
+        CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -431,6 +433,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         LOG_INFO(Core, "coop: lift: our Link's input {} (held by P{})", step.input_off ? "off" : "back", by);
     }
     g.carried.store(g.victim.Carried());
+    // Row 312 (patch 0062, coop_lift_prompt.h): no action prompt while our Link is carried (Hookshot's guard).
+    CoopLiftPrompt::Set(CoopLiftPrompt::ModeOf(g.victim.Carried()));
     if (step.freed) {
         LOG_INFO(Core, "coop: lift: our Link freed itself from P{}{}", step.freed->lifter,
                  step.freed->refusal == proto::LiftRefusal::not_young ? " (not a young Link now)"
