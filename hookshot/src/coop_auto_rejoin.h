@@ -68,4 +68,18 @@ private:
     bool kept_ = false;   // (a start finds it off: it is read and cleared first)
 };
 
+// What a join does once it is in (CoopPause::Joined, from a later update than the Join itself: row 385).
+enum class AfterJoin {
+    own_save,     // race mode: this game's own save, at the title or played on
+    title_load,   // at the title: the host's save loads there
+    to_title,     // a file is loaded: back to the title, where the host's save loads
+    stay,         // the game being played goes on; the host's save is used from the title on
+};
+// `keeps_game`: a join made again after a drop (the planner's tries, a name taken on the way back in), not a new one.
+constexpr AfterJoin AfterJoined(bool race, bool title_up, bool keeps_game) {
+    if (race) return AfterJoin::own_save;
+    if (title_up) return AfterJoin::title_load;
+    return keeps_game ? AfterJoin::stay : AfterJoin::to_title;
+}
+
 }  // namespace CoopAutoRejoin

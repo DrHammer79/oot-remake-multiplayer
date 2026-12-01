@@ -354,6 +354,32 @@ TEST_CASE("auto-rejoin: reconnect = off with the setting off: a drop is not trie
 
 // defaults-0130 (B #197): the host's own stop counts as a refusal (Seen::refusals via StopsRejoin(host_ended)): with
 // reconnect on by default, the guest makes no tries at all; it says "The host ended the session." instead.
+TEST_CASE("auto-rejoin: a join made again after a drop keeps the game being played (row 385)") {
+    static_assert(AfterJoined(false, false, false) == AfterJoin::to_title);   // (the player's own join, a file loaded)
+    static_assert(AfterJoined(false, false, true) == AfterJoin::stay);
+    for (const bool keeps : {false, true}) {
+        CAPTURE(keeps);
+        CHECK(AfterJoined(false, true, keeps) == AfterJoin::title_load);   // (at the title: the host's save)
+        CHECK(AfterJoined(true, true, keeps) == AfterJoin::own_save);      // (race mode: never)
+        CHECK(AfterJoined(true, false, keeps) == AfterJoin::own_save);
+    }
+    // What the join is told (Retrying, right after Tick says join): the start's join is a first one, a drop's try not.
+    Planner p;
+    const Facts f = IdleOn();
+    p.Tick(f, 1000);
+    REQUIRE(p.Tick(f, 1000 + kStartDelayMs));
+    CHECK_FALSE(p.Retrying());
+    Facts in = f;
+    in.idle = false, in.guest_in = true;
+    p.Tick(in, 10000);
+    p.Tick(f, 20000);   // (the drop)
+    for (int i = 0; i < kTries; ++i) {
+        CAPTURE(i);
+        REQUIRE(p.Tick(f, 20000 + kFirstRetryMs + static_cast<std::uint64_t>(i) * kRetryMs));
+        CHECK(p.Retrying());
+    }
+}
+
 TEST_CASE("auto-rejoin: the host ended the session: no reconnect tries, with reconnect on and Auto-rejoin on or off") {
     for (const bool setting : {false, true}) {
         CAPTURE(setting);
