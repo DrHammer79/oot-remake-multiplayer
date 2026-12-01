@@ -234,7 +234,7 @@ TEST_CASE("pvp native: review-b213-1: the 242 hand-over is per item kind and per
         l.Forget(3);
         CHECK_FALSE(l.Judges(3, c(proto::DamageCause::seed)));
     }
-    SUBCASE("at most kSent strikes are kept; out-of-range players are ignored") {
+    SUBCASE("at most kSent strikes are kept, out-of-range players are ignored") {
         LegacyLedger l;
         for (std::uint32_t s = 1; s <= LegacyLedger::kSent + 5; ++s) l.Sent(2, s, LegacyKey::arrow);
         CHECK(l.SentSize() == LegacyLedger::kSent);
