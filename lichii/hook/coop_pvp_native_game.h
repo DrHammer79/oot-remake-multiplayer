@@ -12,8 +12,9 @@
 // CoopObjects::HurtOurLinkNative, never a life write) and PVP_RESULT. Every
 // other game: a landed result is replayed on its copy of the victim. Path B
 // takes the game's own count (CoopPvpNative::CountPathB); today's sword
-// PVP_HIT from a native attacker is dropped once its strikes are seen
-// (DropsLegacyMelee), its shots and magic still hurt by PVP_HIT.
+// PVP_HIT of every item from a native attacker is dropped once its strikes are
+// seen (DropsLegacy), and we stop sending 242 to a victim once it answered one
+// of our strikes (SendsLegacy): one hit path for every item (gap 8).
 #pragma once
 
 #include <cstdint>
@@ -44,11 +45,15 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
            coop::host::Session* session, std::uint64_t server_now_us);
 // Any thread: player `number`'s copy is to be the _Pvp actor now.
 bool Wants(std::uint8_t number);
-// Any thread: today's melee PVP_HIT (242, sword or hammer: CoopPvpNative::LegacyMelee) from player `number` is
-// dropped (coop_pvp_game.cpp) because our game judges that player's melee as strikes: its copy is the _Pvp actor,
-// path B takes life, and a strike of it has come in this connection (its game hits our copy natively; until then
-// 242 keeps hurting, so a game whose copy hits are never seen loses no PvP). A hit never counts twice (proof 9).
-bool DropsLegacyMelee(std::uint8_t number);
+// Any thread: today's PVP_HIT (242) of `cause` (CoopPvpNative::KeyOfCause: every weapon, shot, blast and magic,
+// per item kind) from player `number` is dropped (coop_pvp_game.cpp) because our game judges that player's hits
+// of that item as strikes: its copy is the _Pvp actor, path B takes life, and a strike of that item has come in
+// this connection (until then 242 keeps hurting, so an item whose copy hits are never seen loses no PvP). A hit
+// never counts twice (proof 9).
+bool DropsLegacy(std::uint8_t number, std::uint8_t cause);
+// Any thread: false once victim `number` answered one of our strikes of `cause`'s item kind (PVP_RESULT) in this
+// connection: its game judges those hits natively, so our 242 of it is not sent any more. True before that.
+bool SendsLegacy(std::uint8_t number, std::uint8_t cause);
 // The object walk (coop_objects.cpp ReadPvpCopies): our game's own new hit on a _Pvp copy, for the next Frame.
 void NoteCopyHit(const CoopPvpNative::CopyHit& hit);
 

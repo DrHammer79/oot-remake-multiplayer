@@ -556,9 +556,14 @@ screen shows it. No number here is ours where the game has one.
   is on unless `LICHII_COOP_PVP_NATIVE=0`. Path B takes life: a strike takes our own table's count where a row names
   its weapon and kind, else the count the attacker's game made on our copy (Life +0x228, Link's own
   DamageParameters), held under our per-weapon ceiling (`CountPathB`, 8 quarters per BaseAttack point); a sword
-  counted 0 takes today's sword amount. Only melee `PVP_HIT` (sword, hammer) from a native attacker is dropped, and
-  only once a strike of it has come (`DropsLegacyMelee`): shots, blasts and magic keep 242 until native strikes name
-  their made object. A 0.12.0 peer never says `PVP_NATIVE`: its copy is the plain one and 242/243 both ways.
+  counted 0 takes today's sword amount. A native attacker's `PVP_HIT` of an item is dropped once a strike of that
+  item kind (melee, arrow, seed, nut, boomerang, hookshot, bomb, magic: `KeyOfCause` / `KeyOfStrike`, a shot's kind
+  from its object's actor) has come from it (`DropsLegacy`), and the attacker stops sending 242 of a kind to a
+  victim once that victim answered a strike of it (`SendsLegacy`; both in `LegacyLedger`, reset with the
+  connection and per player on leave or join, since seq starts again). Since gap 8
+  (pvp-ranged) every item has its strike: arrows, seeds, nuts, the boomerang and the hookshot name their made
+  object, bombs and bombchus too (blast), Din's Fire is a cast (`other`, checked by `CastWatch`). An item whose hits
+  on a copy are never seen natively keeps 242. A 0.12.0 peer never says `PVP_NATIVE`: its copy is the plain one and 242/243 both ways.
 - Session value: `PVP_MODE` (241, host only; the host's option at every start).
 - Pack `--puppet-pvp` (implies `--puppet-body`): the copy gets the pieces in 5.1. Without it the pack is byte for
   byte as before (the pack test checks it). `--puppet-pvp=auto` (the kit's): a missing piece makes the pack with no
@@ -751,14 +756,16 @@ hit on a guarding copy, and the copy's owner's hit on our guarding Link.
 - The victim decides. A strike names `seen_us`: the server-clock time of the victim's own sample the copy showed
   when it was hit (the director knows which sample it drew; samples carry server-clock times, protocol.md). No
   clock of the attacker's is trusted.
-- **Time.** Taken only if `0 <= now - seen_us <= 550 ms` (`kStrikeLateUs`). Between the two lie one trip of the
+- **Time.** Taken only if `0 <= now - seen_us <= 1 s` (`kStrikeLateUs`). Between the two lie one trip of the
   victim's sample to the attacker (both games' way to the server), the attacker's display delay of that copy
-  (100 ms or more) and one trip of the strike back: with both games at a 200 ms ping that is 200 + 100 + 200,
-  plus 50 ms of jitter. (The first value, 350 ms, answered `late` to every strike between two games at 150 ms
-  pings: fable-puppet-pvp, 2026-11-25.) A `seen_us` after now is `late` too (never wrapped as u64). So the
-  victim is hit where the attacker saw it up to 0.55 s ago, also when it has moved on since: the known price of
-  judging what the attacker saw.
-- **The victim's place.** The victim keeps a 1 s ring of its own places (each frame). The hit's place must be
+  (100 ms or more) and one trip of the strike back: with both games at a 400 ms ping that is 400 + 100 + 400,
+  plus 100 ms of jitter. 1 s is the rewind bound of Valve's Source engine lag compensation (`sv_maxunlag`,
+  default 1.0 s). (350 ms, the first value, answered `late` to every strike between two games at 150 ms pings:
+  fable-puppet-pvp, 2026-11-25; 550 ms, row 309, did the same past 200 ms pings: gap 9, pvp-ranged. Heroes of
+  Time checks no time at all.) A `seen_us` after now is `late` too (never wrapped as u64). So the victim is hit
+  where the attacker saw it up to 1 s ago, also when it has moved on since: the known price of judging what the
+  attacker saw. Each refusal logs this connection's counts (late, out of reach, kept off, of all judged).
+- **The victim's place.** The victim keeps a 1.5 s ring (`kRingUs`) of its own places (each frame). The hit's place must be
   within 0.5 m (sample interpolation and jitter) plus the body (1.0 m level, -0.4 to 2.2 m high: today's body
   numbers) of the ring's place at `seen_us` (review L1: no `speed x elapsed` term, which would widen it for a
   rolling victim, just when lag hurts the victim). Else `out of reach`.
@@ -774,8 +781,14 @@ hit on a guarding copy, and the copy's owner's hit on our guarding Link.
     from the game's data (`WeaponParam.Range` of the weapon the attacker has equipped as `PLAYER_EQUIP` says: the
     Deku Stick's 1.8 m, ...; a weapon without one: today's 1.3 m) + 0.5 m; never less than 1.3 m;
   - shot or blast: the strike names the shot's or blast's object id; that object must be one the victim's game has
-    (spawn sync: a made object of the attacker), and its last place within 1.5 m (shot) or 3 m (blast, today's bomb
-    reach) of the hit place.
+    (`MadePaths`, from the attacker's own `OBJECT_SPAWN` / `OBJECT_SAMPLE` / `OBJECT_REMOVE`: a made object of the
+    attacker), and its path (its places joined, the remove's end place, and its last place carried on along its
+    velocity for the time since, at most 1 s: the strike can come before the next sample) within 1.5 m (shot) or
+    3 m (blast, today's bomb reach) of the hit place;
+  - Din's Fire (`other` with no object): the attacker's cast is live here or ended no longer than 1 s ago
+    (`CastWatch`, from its `LINK_EFFECT` `DinFire`); its dome's size is not read from the game, so no reach is
+    guessed: the hit place on the victim's body and the attacker's place are the checks. Without a cast, `other`
+    is the body's own reach.
   Else `out of reach`.
 - **Replays and floods.** A strike's `seq` must be newer than the last one taken from that attacker; an old or
   repeated one is dropped (no result). The server lets through at most 10 strikes a second per attacker (the
@@ -892,9 +905,10 @@ Every game address U2/U3/U5 need is read before its glue lands; until then the g
     one that moved, on the same actor, not to our own third-game replay (`CopyHitWatch`), hands the record (kind
     words +0x250..+0x27c, hit place, attacker place, +0x228 amount) to the glue. `MakeStrike` sends it only when
     its attacker is our Link (`StrikeSource`), with `seen_us` / `copy_at` = presence's shown pose of the victim
-    this frame (its sample's server time). An enemy's hit is not sent (counted). **Our shots and blasts are not
-    sent yet**: the walk cannot name the shot's made object (CoopSpawn keeps it by address, not shared), and a
-    strike without one is refused by the victim anyway; today's PvP gives shots meanwhile.
+    this frame (its sample's server time). An enemy's hit is not sent (counted). Our shots and blasts (gap 8): the
+    spawn sync notes each of our projectiles' address with its made object id and whether it blasts
+    (`OwnShots::Note`), and our cast field's address as a cast; the walk names the record's attacker by it
+    (`OwnShots::Find`), so the strike names its object (or is a cast).
   - **Victim, path B.** Our own ring (each frame, server time) and a ring per player (each new shown sample);
     `DecidePathB` with the attacker's weapon from `PLAYER_EQUIP` (`WeaponOf`), guarding = the game's guard bit (EquipmentUser
     +0x13a0 bit 5; the main AS name's "guard" only when it is not read) and the attacker within 120 degrees of our

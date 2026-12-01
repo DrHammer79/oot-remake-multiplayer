@@ -84,24 +84,216 @@ TEST_CASE("pvp native: a copy that is lifted or holding a bomb is not re-made un
     CHECK_FALSE(RemakeNow(CopyActor::pvp, CopyActor::pvp, false));
 }
 
-TEST_CASE("pvp native: only our Link's hits and our own shots or blasts are sent") {
-    CHECK(StrikeSource(RecordFrom{true, std::nullopt, false}, 1) == proto::PvpSource::sword);
+TEST_CASE("pvp native: only our Link's hits and our own shots, blasts or casts are sent") {
+    CHECK(StrikeSource(RecordFrom{true, std::nullopt, false, false}, 1) == proto::PvpSource::sword);
     const proto::ObjectId ours{proto::ObjectKind::made, 1, 5};
     const proto::ObjectId theirs{proto::ObjectKind::made, 3, 5};
     const proto::ObjectId placed{proto::ObjectKind::placed, 0, 5};
-    CHECK(StrikeSource(RecordFrom{false, ours, false}, 1) == proto::PvpSource::shot);
-    CHECK(StrikeSource(RecordFrom{false, ours, true}, 1) == proto::PvpSource::blast);
-    CHECK_FALSE(StrikeSource(RecordFrom{false, theirs, false}, 1));
-    CHECK_FALSE(StrikeSource(RecordFrom{false, placed, false}, 1));
+    CHECK(StrikeSource(RecordFrom{false, ours, false, false}, 1) == proto::PvpSource::shot);
+    CHECK(StrikeSource(RecordFrom{false, ours, true, false}, 1) == proto::PvpSource::blast);
+    CHECK_FALSE(StrikeSource(RecordFrom{false, theirs, false, false}, 1));
+    CHECK_FALSE(StrikeSource(RecordFrom{false, placed, false, false}, 1));
     CHECK_FALSE(StrikeSource(RecordFrom{}, 1));  // an enemy's hit on a copy
-    CHECK_FALSE(StrikeSource(RecordFrom{false, ours, false}, 0));
+    CHECK_FALSE(StrikeSource(RecordFrom{false, ours, false, false}, 0));
+    // Gap 8: Din's Fire, our cast's own actor (no made object): `other`.
+    CHECK(StrikeSource(RecordFrom{false, std::nullopt, false, true}, 1) == proto::PvpSource::other);
+    CHECK_FALSE(StrikeSource(RecordFrom{false, std::nullopt, false, true}, 0));
 }
 
-TEST_CASE("pvp native: the place ring keeps a second and answers the nearest place") {
+TEST_CASE("pvp native: gap 8: our arrow's hit on a copy becomes a strike that names its made object") {
+    // Before gap 8 the walk could not name the shot's object (own_shot, not sent; 242 guessed it instead).
+    CopyHit hit;
+    hit.victim = 2;
+    hit.from.made = proto::ObjectId{proto::ObjectKind::made, 1, 77};
+    hit.own_shot = true;
+    hit.at = {0, 1.0f, 0};
+    hit.attacker_at = {6.0f, 0, 0};
+    const auto s = MakeStrike(hit, 1, 1, 5'000'000, Vec3{0, 0, 0});
+    REQUIRE(s);
+    CHECK(s->source == proto::PvpSource::shot);
+    CHECK(s->object == *hit.from.made);
+    hit.from.blast = true;
+    const auto b = MakeStrike(hit, 1, 2, 5'000'000, Vec3{0, 0, 0});
+    REQUIRE(b);
+    CHECK(b->source == proto::PvpSource::blast);
+    CopyHit din;
+    din.victim = 2;
+    din.from.cast = true;
+    din.own_shot = true;
+    din.at = {0, 1.0f, 0};
+    din.attacker_at = {2.0f, 0, 0};
+    const auto c = MakeStrike(din, 1, 3, 5'000'000, Vec3{0, 0, 0});
+    REQUIRE(c);
+    CHECK(c->source == proto::PvpSource::other);
+    CHECK(c->object == proto::ObjectId{});  // the codec's rule: only a shot or blast names an object
+}
+
+TEST_CASE("pvp native: gap 8: the victim checks a shot or blast against the attacker's own object path") {
+    MadePaths paths;
+    const proto::ObjectId arrow{proto::ObjectKind::made, 1, 9};
+    constexpr std::uint64_t t0 = 50'000'000;
+    paths.Spawn(arrow, Vec3{10, 1, 0}, t0);
+    paths.Sample(arrow, Vec3{7, 1, 0}, Vec3{-30, 0, 0}, t0 + 100'000);
+    SUBCASE("on its sampled path") {
+        const auto gap = paths.Gap(arrow, 1, Vec3{8.5f, 1.2f, 0}, t0 + 150'000);
+        REQUIRE(gap);
+        CHECK(*gap < 0.3f);
+    }
+    SUBCASE("past its last sample, carried on along its velocity (the strike outran the next sample)") {
+        const auto gap = paths.Gap(arrow, 1, Vec3{0.2f, 1.0f, 0}, t0 + 400'000);
+        REQUIRE(gap);
+        CHECK(*gap < 0.3f);
+        // Not yet that far 50 ms after its sample: 1.5 m on, 5.3 m short.
+        const auto soon = paths.Gap(arrow, 1, Vec3{0.2f, 1.0f, 0}, t0 + 150'000);
+        REQUIRE(soon);
+        CHECK(*soon > kShotReachM);
+    }
+    SUBCASE("its remove's end place ends the path") {
+        paths.Remove(arrow, Vec3{4, 1, 0}, t0 + 200'000);
+        CHECK(*paths.Gap(arrow, 1, Vec3{4, 1.5f, 0}, t0 + 300'000) < 0.6f);
+        CHECK(*paths.Gap(arrow, 1, Vec3{0, 1, 0}, t0 + 900'000) > kShotReachM);  // no carry past its end
+        paths.Sample(arrow, Vec3{-20, 1, 0}, Vec3{}, t0 + 250'000);  // a late sample after the end: not taken
+        CHECK(*paths.Gap(arrow, 1, Vec3{-20, 1, 0}, t0 + 300'000) > kShotReachM);
+    }
+    SUBCASE("another player's object, a placed one, or one we never had: nothing") {
+        CHECK_FALSE(paths.Gap(arrow, 3, Vec3{8, 1, 0}, t0 + 150'000));
+        CHECK_FALSE(paths.Gap(proto::ObjectId{proto::ObjectKind::made, 1, 10}, 1, Vec3{8, 1, 0}, t0 + 150'000));
+        CHECK_FALSE(paths.Gap(proto::ObjectId{proto::ObjectKind::placed, 0, 9}, 1, Vec3{8, 1, 0}, t0 + 150'000));
+        paths.Spawn(proto::ObjectId{proto::ObjectKind::placed, 0, 9}, Vec3{8, 1, 0}, t0);
+        CHECK(paths.Size() == 1);
+    }
+    SUBCASE("kept kKeepUs after its last news, then forgotten") {
+        CHECK(paths.Gap(arrow, 1, Vec3{7, 1, 0}, t0 + 100'000 + MadePaths::kKeepUs));
+        CHECK_FALSE(paths.Gap(arrow, 1, Vec3{7, 1, 0}, t0 + 100'001 + MadePaths::kKeepUs));
+    }
+    SUBCASE("Refusal: a shot on its path passes, one off it is out of reach") {
+        Scene sc;
+        auto s = Strike();
+        s.source = proto::PvpSource::shot;
+        s.object = arrow;
+        sc.view.object_gap = paths.Gap(arrow, 1, s.at, t0 + 400'000);
+        REQUIRE(sc.view.object_gap);
+        CHECK_FALSE(Refusal(s, sc.view, kNow));
+        sc.view.object_gap = paths.Gap(arrow, 1, Vec3{0, 1.0f, 4.0f}, t0 + 400'000);
+        CHECK(Refusal(s, sc.view, kNow) == proto::PvpOutcome::out_of_reach);
+    }
+}
+
+TEST_CASE("pvp native: review-b213-1: the 242 hand-over is per item kind and per connection") {
+    const auto c = [](proto::DamageCause cause) { return static_cast<std::uint8_t>(cause); };
+    SUBCASE("a seed seen natively drops only the seed's 242, not the boomerang's or the hookshot's") {
+        LegacyLedger l;
+        CHECK(l.Struck(2, LegacyKey::seed));
+        CHECK_FALSE(l.Struck(2, LegacyKey::seed));  // logged once
+        CHECK(l.Drops(2, c(proto::DamageCause::seed)));
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::boomerang)));
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::hookshot)));
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::nut)));
+        CHECK_FALSE(l.Drops(3, c(proto::DamageCause::seed)));  // another player
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::unknown)));
+    }
+    SUBCASE("an arrow of any element is one kind") {
+        LegacyLedger l;
+        l.Struck(2, LegacyKey::arrow);
+        CHECK(l.Drops(2, c(proto::DamageCause::fire_arrow)));
+        CHECK(l.Drops(2, c(proto::DamageCause::light_arrow)));
+    }
+    SUBCASE("an answer names the kind of our strike with that seq, for that victim only") {
+        LegacyLedger l;
+        l.Sent(2, 1, LegacyKey::seed);
+        l.Sent(3, 2, LegacyKey::arrow);
+        CHECK_FALSE(l.Answered(2, 2));  // our seq 2 went to 3, not to 2
+        CHECK(l.Answered(2, 1) == LegacyKey::seed);
+        CHECK_FALSE(l.Answered(2, 1));  // known already
+        CHECK(l.Judges(2, c(proto::DamageCause::seed)));
+        CHECK_FALSE(l.Judges(2, c(proto::DamageCause::boomerang)));
+        CHECK_FALSE(l.Judges(3, c(proto::DamageCause::arrow)));
+    }
+    SUBCASE("a reconnect: our seq starts at 1 again, an old entry never matches a new answer") {
+        LegacyLedger l;
+        l.Sent(2, 1, LegacyKey::seed);  // the last connection
+        l.Reset();
+        CHECK(l.SentSize() == 0);
+        // This connection: our strike 1 to P2 is a sword; P2's answer to it must not mark the seed.
+        l.Sent(2, 1, LegacyKey::melee);
+        CHECK(l.Answered(2, 1) == LegacyKey::melee);
+        CHECK_FALSE(l.Judges(2, c(proto::DamageCause::seed)));
+        CHECK(l.Judges(2, c(proto::DamageCause::sword)));
+    }
+    SUBCASE("a player leaves or joins: everything about it goes, the others' stays") {
+        LegacyLedger l;
+        l.Sent(2, 1, LegacyKey::seed);
+        l.Sent(3, 2, LegacyKey::seed);
+        l.Struck(2, LegacyKey::bomb);
+        CHECK(l.Answered(3, 2) == LegacyKey::seed);
+        l.Forget(2);
+        CHECK(l.SentSize() == 1);
+        CHECK_FALSE(l.Answered(2, 1));
+        CHECK_FALSE(l.Drops(2, c(proto::DamageCause::bomb)));
+        CHECK(l.Judges(3, c(proto::DamageCause::seed)));
+        l.Forget(3);
+        CHECK_FALSE(l.Judges(3, c(proto::DamageCause::seed)));
+    }
+    SUBCASE("at most kSent strikes are kept, out-of-range players are ignored") {
+        LegacyLedger l;
+        for (std::uint32_t s = 1; s <= LegacyLedger::kSent + 5; ++s) l.Sent(2, s, LegacyKey::arrow);
+        CHECK(l.SentSize() == LegacyLedger::kSent);
+        CHECK_FALSE(l.Answered(2, 1));
+        l.Sent(0, 1, LegacyKey::arrow);
+        l.Sent(proto::kMaxPlayers + 1, 1, LegacyKey::arrow);
+        CHECK(l.SentSize() == LegacyLedger::kSent);
+        CHECK_FALSE(l.Struck(0, LegacyKey::arrow));
+    }
+    SUBCASE("the victim knows a shot's kind from the attacker's OBJECT_SPAWN") {
+        MadePaths paths;
+        const proto::ObjectId nut{proto::ObjectKind::made, 2, 7};
+        paths.Spawn(nut, Vec3{0, 1, 0}, 1'000'000, c(proto::DamageCause::nut));
+        CHECK(paths.Cause(nut, 2, 1'500'000) == c(proto::DamageCause::nut));
+        CHECK_FALSE(paths.Cause(nut, 3, 1'500'000));
+        CHECK_FALSE(paths.Cause(nut, 2, 1'000'001 + MadePaths::kKeepUs));
+        paths.Forget(2);
+        CHECK_FALSE(paths.Cause(nut, 2, 1'500'000));
+        CHECK(paths.Size() == 0);
+    }
+}
+
+TEST_CASE("pvp native: gap 8: Din's Fire counts only while its caster's cast is live or just ended") {
+    CastWatch casts;
+    constexpr std::uint64_t t0 = 20'000'000;
+    CHECK_FALSE(casts.Casting(1, t0));
+    casts.See(1, false, t0);
+    CHECK(casts.Casting(1, t0 + 3'000'000));
+    CHECK_FALSE(casts.Casting(2, t0));
+    casts.See(1, true, t0 + 3'000'000);
+    CHECK(casts.Casting(1, t0 + 3'000'000 + CastWatch::kAfterUs));
+    CHECK_FALSE(casts.Casting(1, t0 + 3'000'001 + CastWatch::kAfterUs));
+    casts.See(1, true, t0 + 9'000'000);  // an end without a start opens nothing
+    CHECK_FALSE(casts.Casting(1, t0 + 9'000'000));
+    casts.See(1, false, t0 + 10'000'000);
+    casts.Forget(1);
+    CHECK_FALSE(casts.Casting(1, t0 + 10'000'000));
+    casts.See(0, false, t0);
+    casts.See(proto::kMaxPlayers + 1, false, t0);
+    CHECK_FALSE(casts.Casting(0, t0));
+
+    Scene sc;
+    sc.attacker.Clear();
+    for (std::uint64_t t = kNow - 900'000; t <= kNow; t += 50'000) sc.attacker.Push(t, Vec3{3, 0, 0});
+    auto s = Strike();
+    s.source = proto::PvpSource::other;
+    s.from = {3, 0, 0};  // 3 m off: past the body's reach
+    CHECK(Refusal(s, sc.view, kNow) == proto::PvpOutcome::out_of_reach);
+    sc.view.attacker_cast = true;  // its dome
+    CHECK_FALSE(Refusal(s, sc.view, kNow));
+    s.at = {2.0f, 1.0f, 0};  // still only a hit on our body
+    CHECK(Refusal(s, sc.view, kNow) == proto::PvpOutcome::out_of_reach);
+}
+
+TEST_CASE("pvp native: the place ring keeps kRingUs and answers the nearest place") {
     PlaceRing r;
     r.Push(1'000'000, Vec3{1, 0, 0});
     r.Push(1'500'000, Vec3{2, 0, 0});
-    r.Push(2'100'000, Vec3{3, 0, 0});  // the first is now older than a second
+    r.Push(1'000'000 + kRingUs + 100'000, Vec3{3, 0, 0});  // the first is now older than kRingUs
     CHECK_FALSE(r.At(1'000'000, 100'000));
     CHECK(r.At(1'450'000, 100'000) == Vec3{2, 0, 0});
     CHECK_FALSE(r.At(1'800'000, 100'000));
@@ -161,13 +353,15 @@ TEST_CASE("pvp native: forged or laggy strikes are refused") {
         s.source = proto::PvpSource::shot;
         s.object = {proto::ObjectKind::made, 1, 4};
         CHECK(Refusal(s, sc.view, kNow) == proto::PvpOutcome::out_of_reach);
-        sc.view.object_at = Vec3{0, 1.0f, 2.5f};
+        sc.view.object_gap = 2.5f;
         CHECK(Refusal(s, sc.view, kNow) == proto::PvpOutcome::out_of_reach);
         s.source = proto::PvpSource::blast;  // a blast reaches 3 m
         CHECK_FALSE(Refusal(s, sc.view, kNow));
         s.source = proto::PvpSource::shot;
-        sc.view.object_at = Vec3{0.5f, 1.0f, 0};
+        sc.view.object_gap = 0.5f;
         CHECK_FALSE(Refusal(s, sc.view, kNow));
+        sc.view.object_gap = std::numeric_limits<float>::quiet_NaN();
+        CHECK(Refusal(s, sc.view, kNow) == proto::PvpOutcome::out_of_reach);
     }
     SUBCASE("not finite places") {
         auto s = Strike();
@@ -274,7 +468,7 @@ TEST_CASE("pvp native: path B guards, guard breaks, mercy and drops") {
     CHECK_FALSE(DecidePathB(own, true, sc.view, PathBInput{11}, t, seq, mercy, kNow));
     // A late strike still answers (late) and spends its seq.
     auto late = Strike(7);
-    late.seen_us = kNow - 1'000'000;
+    late.seen_us = kNow - kStrikeLateUs - 1;
     d = DecidePathB(late, true, sc.view, PathBInput{11}, t, seq, mercy, kNow);
     REQUIRE(d);
     CHECK(d->result.outcome == proto::PvpOutcome::late);
@@ -335,14 +529,31 @@ TEST_CASE("pvp native: row 309 switch: the glue is on by default, 0 or off turns
     CHECK_FALSE(GlueOn("0"));
     CHECK_FALSE(GlueOn("off"));
     CHECK_FALSE(GlueOn("OFF"));
-    // Only melee 242 is covered by a native strike: shots, blasts and magic keep the old path.
-    CHECK(LegacyMelee(static_cast<std::uint8_t>(proto::DamageCause::sword)));
-    CHECK(LegacyMelee(static_cast<std::uint8_t>(proto::DamageCause::hammer)));
-    for (const auto cause : {proto::DamageCause::arrow, proto::DamageCause::fire_arrow, proto::DamageCause::bomb,
-                             proto::DamageCause::magic, proto::DamageCause::hookshot, proto::DamageCause::boomerang,
-                             proto::DamageCause::nut, proto::DamageCause::seed}) {
-        CHECK_FALSE(LegacyMelee(static_cast<std::uint8_t>(cause)));
+    // Gap 8: every item's 242 is covered by a native strike of its own item kind.
+    const auto key = [](proto::DamageCause c) { return KeyOfCause(static_cast<std::uint8_t>(c)); };
+    CHECK(key(proto::DamageCause::sword) == LegacyKey::melee);
+    CHECK(key(proto::DamageCause::hammer) == LegacyKey::melee);
+    for (const auto cause : {proto::DamageCause::arrow, proto::DamageCause::fire_arrow, proto::DamageCause::ice_arrow,
+                             proto::DamageCause::light_arrow}) {
+        CHECK(key(cause) == LegacyKey::arrow);
     }
+    CHECK(key(proto::DamageCause::seed) == LegacyKey::seed);
+    CHECK(key(proto::DamageCause::nut) == LegacyKey::nut);
+    CHECK(key(proto::DamageCause::boomerang) == LegacyKey::boomerang);
+    CHECK(key(proto::DamageCause::hookshot) == LegacyKey::hookshot);
+    CHECK(key(proto::DamageCause::bomb) == LegacyKey::bomb);
+    CHECK(key(proto::DamageCause::magic) == LegacyKey::magic);
+    for (const auto cause : {proto::DamageCause::unknown, proto::DamageCause::killed, proto::DamageCause::reflected}) {
+        CHECK_FALSE(key(cause));
+        CHECK_FALSE(LegacyCovered(static_cast<std::uint8_t>(cause)));
+    }
+    const auto seed = static_cast<std::uint8_t>(proto::DamageCause::seed);
+    CHECK(KeyOfStrike(proto::PvpSource::sword, std::nullopt) == LegacyKey::melee);
+    CHECK(KeyOfStrike(proto::PvpSource::other, std::nullopt) == LegacyKey::magic);
+    CHECK(KeyOfStrike(proto::PvpSource::shot, seed) == LegacyKey::seed);
+    CHECK_FALSE(KeyOfStrike(proto::PvpSource::shot, std::nullopt));  // its object's kind not known: no key
+    CHECK(KeyOfStrike(proto::PvpSource::blast, static_cast<std::uint8_t>(proto::DamageCause::bomb)) ==
+          LegacyKey::bomb);
 }
 
 TEST_CASE("pvp native: life never goes under zero on path B") {
