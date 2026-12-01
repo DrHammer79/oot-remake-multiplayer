@@ -3531,12 +3531,14 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // read and a compare for every other actor. Row 44 (patch 0057, hos_coop_pose_play2.h): the game's other
         // play request main+0xace1b0 takes the same request and answer; the Player's own 'Move' (and the adult's
         // 'DamageS') play through it, so without it the held Link was drawn upright every frame (rc17d).
-        // lift-anim-0131 (coop_carried_pose.h): the same for our carried Link held in the carried pose.
+        // lift-anim-0131 (coop_carried_pose.h): the same for our carried Link held in the carried pose, and for a third
+        // game's carriers' real Players held in their carry (TheCarriers, only while one is held).
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldActor();
         const std::uint64_t carried = CoopCarriedPose::TheBody().HeldActor();
+        const bool carriers = CoopCarriedPose::TheCarriers().Any();
         std::uint64_t actor = 0;
-        if ((held == 0 && carried == 0) || !CoopRuntime::Read(x[0], &actor, sizeof actor) || actor == 0 ||
-            (actor != held && actor != carried)) {
+        if ((held == 0 && carried == 0 && !carriers) || !CoopRuntime::Read(x[0], &actor, sizeof actor) || actor == 0 ||
+            (actor != held && actor != carried && !carriers)) {
             return 0;
         }
         std::int32_t slot = -1;
@@ -3547,8 +3549,10 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             !CoopRuntime::Read(text, name, sizeof name - 1)) {
             return 0;
         }
-        if (actor == held ? CoopDbno::Body::TheCrawl().SkipPlay(actor, slot, std::string_view(name))
-                          : CoopCarriedPose::TheBody().SkipPlay(actor, slot, std::string_view(name))) {
+        if (actor == held      ? CoopDbno::Body::TheCrawl().SkipPlay(actor, slot, std::string_view(name))
+            : actor == carried ? CoopCarriedPose::TheBody().SkipPlay(actor, slot, std::string_view(name))
+                               : CoopCarriedPose::TheCarriers().SkipPlay(actor, slot, std::string_view(name),
+                                                                         CoopCarriedPose::SteadyMs())) {
             x[0] = 1;
             return 1;
         }
@@ -3560,11 +3564,13 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // straight, past 0049's and 0057's requests: rc17f, a held downed Link drawn upright, 0 skips). On our downed
         // Link held in a lying pose (his controller), slot 0, the game's own command is answered "played" (1) and not
         // played. Fast: one compare for every other controller.
-        // lift-anim-0131: the same for our carried Link's controller (coop_carried_pose.h).
+        // lift-anim-0131: the same for our carried Link's controller and a third game's held carriers'
+        // (coop_carried_pose.h).
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldController();
         const std::uint64_t carried = CoopCarriedPose::TheBody().HeldController();
+        const bool carriers = CoopCarriedPose::TheCarriers().Any();
         const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
-        if (x[0] == 0 || (x[0] != held && x[0] != carried) || slot != 0) {
+        if (x[0] == 0 || (x[0] != held && x[0] != carried && !carriers) || slot != 0) {
             return 0;
         }
         std::uint64_t text = 0;
@@ -3573,8 +3579,10 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             !CoopRuntime::Read(text, name, sizeof name - 1)) {
             return 0;
         }
-        if (x[0] == held ? CoopDbno::Body::TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))
-                         : CoopCarriedPose::TheBody().SkipSlotPlay(x[0], slot, std::string_view(name))) {
+        if (x[0] == held      ? CoopDbno::Body::TheCrawl().SkipSlotPlay(x[0], slot, std::string_view(name))
+            : x[0] == carried ? CoopCarriedPose::TheBody().SkipSlotPlay(x[0], slot, std::string_view(name))
+                              : CoopCarriedPose::TheCarriers().SkipSlotPlay(x[0], slot, std::string_view(name),
+                                                                            CoopCarriedPose::SteadyMs())) {
             x[0] = 1;
             return 1;
         }
