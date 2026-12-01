@@ -33,7 +33,6 @@ enum class Kind : std::uint32_t {
 inline constexpr std::uint32_t kOwn = 1;      // asked inside one of the module's own game calls (a copy, a remove)
 inline constexpr std::uint32_t kStopped = 2;  // Create: the module had the game refuse it (a copy enemy's own shot)
 inline constexpr std::uint32_t kWithdrawn = 4;  // Refused: our replay was still waiting, withdrawn (present cleared)
-inline constexpr std::uint32_t kIdUnread = 8;   // Refused: the last hit id could not be read (taken as not reached)
 
 // Whether a create or delete the game asks for is the module's own (kOwn: a copy, a remove; never stopped): asked
 // inside one of the module's game calls, unless that call runs a copy's own game code (CoopPuppet::Call::copy_game:
@@ -159,15 +158,19 @@ constexpr std::int32_t Amount(std::uint64_t b) {
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(b));
 }
 
-// No hit id (a Life component's last hit id before its first hit, and "no replay of ours").
+// No hit id ("no replay of ours", "none taken yet": CoopHitReplay::kNoId).
 inline constexpr std::uint32_t kNoHitId = 0xffffffffu;
-// In the Life component (coop_hit_replay.h names the same: kLastHitId, kHitRecord + 8 and + 0xc; checked there):
-inline constexpr std::uint64_t kLifeLastHitId = 0x1b18;     // u32, the last hit its damage step took
-inline constexpr std::uint64_t kLifeRecordId = 0x248;       // u32, the waiting hit record's id
-inline constexpr std::uint64_t kLifeRecordPresent = 0x24c;  // u32, != 0 while that record waits
+// In the Life component (coop_hit_replay.h names the same: kLifeAttackerId, kLifeLastRecordId, kHitRecord + 0x84 and
+// + 0xc; checked there). replay-handle-0122 (B #214): +0x1b18 is the attacker's link id, never a hit id (doc only).
+inline constexpr std::uint64_t kLifeAttackerId = 0x1b18;     // u32, the attacker's link id (~0: none)
+inline constexpr std::uint64_t kLifeLastRecordId = 0x1b94;   // u32, +0x2c4 of the record its step took last
+inline constexpr std::uint64_t kLifeRecordId = 0x2c4;        // u32, the waiting hit record's own attack id (the game's;
+                                                             // never ours: the Replayer keeps its own ids)
+inline constexpr std::uint64_t kLifeRecordPresent = 0x24c;   // u32, != 0 while that record waits
 
-// Has a Life component whose last hit id (Life + 0x1b18) is `last` taken the hit `ours` we replayed into it?
-// Hit ids only grow (compared as a wrapping difference). No id read, or no replay of ours: no.
+// Has a Life component whose taken replay id is `last` (the Replayer's own TakenId, set by its StepRan from the
+// LIFE_STEP hook) taken the hit `ours` we replayed into it? Our ids only grow (compared as a wrapping difference).
+// None taken, or no replay of ours: no.
 constexpr bool HitIdReached(std::uint32_t last, std::uint32_t ours) {
     return last != kNoHitId && ours != kNoHitId && static_cast<std::int32_t>(last - ours) >= 0;
 }
@@ -278,7 +281,8 @@ public:
     }
     // What the step adds this frame (0 for a component never given any).
     // judged (when given): whether any of it was a judged give.
-    // `last_id`: the component's last hit id now (kNoHitId: not read): a tied give whose replay it reached is dropped.
+    // `last_id`: our replay id the component has taken (TakenId; kNoHitId: none): a tied give whose replay it reached
+    // is dropped.
     // `withdraw` (when given): the replay's hit id when a tied give was taken (its replay to withdraw), else kNoHitId.
     std::int32_t Take(std::uint64_t component, bool* judged = nullptr, std::uint32_t last_id = kNoHitId,
                       std::uint32_t* withdraw = nullptr) noexcept {
@@ -481,7 +485,8 @@ inline bool SkipRevive(KeptDeaths& kept, std::uint64_t component, bool passed) n
 // One Life step through the module: the damage the game dealt this frame
 // (pushed as a Damage event when not 0) and the sum the step then takes.
 // judged: whether the given part was a judged give (LifeTable::Give).
-// last_id: the component's last hit id (Life + 0x1b18) as the step runs, after this frame's damage step; withdraw:
+// last_id: our replay id the component's step has taken (the Replayer's TakenId, after its StepRan for this step,
+// so "this frame or before"); withdraw:
 // the hit id of our replay to withdraw (a tied give was taken in its place), else kNoHitId (LifeTable::Take).
 inline std::int32_t Step(Ring& ring, LifeTable& table, std::uint64_t component, std::int32_t sum,
                          bool* judged = nullptr, std::uint32_t last_id = kNoHitId,
@@ -497,11 +502,15 @@ inline std::int32_t Step(Ring& ring, LifeTable& table, std::uint64_t component, 
 }
 
 // enemy-late-kill: a give tied to our replay was taken in the replay's place (Step's `withdraw`). The replay still
-// waiting in the component (its record's hit id is the replay's and its present word is set) is withdrawn, so a
-// damage step that takes it later cannot deal the same fall again. `record_id`/`present`: the record's hit id
-// (Life + 0x248) and present word (Life + 0x24c) as read now. True: clear the present word.
-constexpr bool WithdrawReplay(std::uint32_t withdraw, std::uint32_t record_id, std::uint32_t present) {
-    return withdraw != kNoHitId && record_id == withdraw && present != 0;
+// waiting in the component is withdrawn, so a damage step that takes it later cannot deal the same fall again.
+// replay-handle-0122 (review-b213-1): no game word holds an id of ours, so "still waiting" is the Replayer's own
+// table: `replayed` (ReplayedId) is that replay (no later write of ours), `taken` (TakenId) has not reached it, and
+// the game's record waits (`present`, Life + 0x24c, set) with the attack id we wrote (`record_id`, Life + 0x2c4,
+// equal to `our_record`, the Replayer's RecordId). True: clear the present word.
+constexpr bool WithdrawReplay(std::uint32_t withdraw, std::uint32_t replayed, std::uint32_t taken,
+                              std::uint32_t present, std::uint32_t record_id, std::uint32_t our_record) {
+    return withdraw != kNoHitId && replayed == withdraw && !HitIdReached(taken, withdraw) && present != 0 &&
+           record_id == our_record;
 }
 
 // Review-boss-0114 risk 2 (Gohma's copy held at life 1): the game's Life step
