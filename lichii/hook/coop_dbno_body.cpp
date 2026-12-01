@@ -679,6 +679,41 @@ std::optional<CoopPuppet::Call> Crawl::StepSteer(CoopPuppet::Guest& guest, std::
     return c;
 }
 
+std::optional<CoopPuppet::Call> Crawl::StepWorld(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    // (the lock is held; the block exists) downed-ledge-0122. The game's crawl scheduler (Player.scheduler.crawl)
+    // picks only Crawl / Wait / Walk / LockOn*: never Fall or Swim, which the other schedulers get from the game's
+    // next-verb judgment (main+0x7fb090). In the game a crawl is inside a tunnel; a downed Link crawls (or is steered,
+    // StepSteer) on open ground, over a ledge, into deep water or onto a steep slope, and the game never let the world
+    // have him: no fall, no swim, no void. So while our Crawl is his action we call the judgment's own checks for him
+    // (kWorldChecks, its order, up to the first yes) and ask the verb of a yes on his slot, through the same request
+    // as our Crawl; Next's Pending::world_ask then hands him to the world as Skip does a kPassVerbs verb.
+    const bool on = want_.lying && crawling_ && !want_.event && !riding_ && !airborne_ && !standing_ && learnt_ &&
+                    want_.actor != 0 && want_.bsa != 0 && !held_back_;
+    if (!on) {
+        world_next_ = kWorldChecks.size();
+        world_verb_ = 0;
+        return std::nullopt;
+    }
+    if (world_verb_ != 0) {
+        const std::int32_t v = std::exchange(world_verb_, 0);
+        auto c = Ask(guest, v, main_base);
+        if (c) {
+            pending_ = Pending::world_ask;
+        }
+        return c;
+    }
+    if (world_next_ >= kWorldChecks.size()) {
+        return std::nullopt;
+    }
+    ++counts_.world_checks;
+    CoopPuppet::Call c;
+    c.function = main_base + kWorldChecks[world_next_].function;
+    c.x[0] = want_.actor;
+    c.x[1] = 0;
+    pending_ = Pending::world;
+    return c;
+}
+
 bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool own) {
     if (bsa == 0 || own || bsa != bsa_.load(std::memory_order_acquire)) {
         return false;  // (every other actor's request: no lock)
@@ -1361,6 +1396,8 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         pose_tried_ = false;
         steer_tried_ = false;
         up_tried_ = false;
+        world_next_ = 0;
+        world_verb_ = 0;
         unseen_.tried = false;
         for (auto& [n, h] : puppets_) {
             h.tried = false;
@@ -1472,6 +1509,38 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
             }
             return std::nullopt;  // (one action ask a frame)
         }
+        case Pending::world:
+            // (the game's check: w0 bit 0)
+            if (world_next_ < kWorldChecks.size()) {
+                if ((result & 1) != 0) {
+                    world_verb_ = kWorldChecks[world_next_].verb;
+                    world_next_ = kWorldChecks.size();  // (the first yes, as the game's judgment)
+                } else {
+                    ++world_next_;
+                }
+            }
+            break;
+        case Pending::world_ask:
+            if (result == CoopBossNative::addr::kActionTaken) {
+                // As a kPassVerbs verb the game let through (Skip): the world moves our Link now.
+                crawling_ = false;
+                airborne_ = true;
+                ReleaseMover();
+                moved_ = true;
+                ++counts_.world_moves;
+                Note("our downed Link: the game's own check wants " + Named(asked_verb_) +
+                     " where he crawls (the game's crawl never asks it): asked and taken; crawl again after");
+            } else if (result == kSlotBusy) {
+                ++counts_.busy;  // (the checks run again next frame)
+            } else {
+                ++counts_.refused;
+                if (++world_refusals_noted_ <= 3) {
+                    Note("our downed Link: the game's own check wants " + Named(asked_verb_) + ", refused (" +
+                         std::to_string(result) + ")" +
+                         (world_refusals_noted_ == 3 ? "; more while down are not noted" : ""));
+                }
+            }
+            break;  // (on: StepPose drops the held pose this frame when the crawl ended)
         case Pending::steer:  // (the game's move: no result)
         case Pending::none:
             break;
@@ -1509,6 +1578,9 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
     if (auto c = StepPuppets(guest, main_base)) {
         return c;
     }
+    if (auto c = StepWorld(guest, main_base)) {
+        return c;
+    }
     if (auto c = StepPose(guest, main_base)) {
         return c;
     }
@@ -1528,6 +1600,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
     if (want_.lying != was_lying_) {
         was_lying_ = want_.lying;
         refusals_noted_ = 0;  // (the first few misses noted again each time our Link goes down, not each round)
+        world_refusals_noted_ = 0;
         new_round();
         spot_rounds_ = 0;
         airborne_ = false;

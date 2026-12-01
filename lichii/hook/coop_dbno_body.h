@@ -173,6 +173,14 @@ inline constexpr std::size_t kBlockSize = kBlockDir + 0x10;
 // wanted move alone (the same args; speed 0 = a stop). c_266.cpp f_7102e78250, c_053.cpp f_71009352f0.
 inline constexpr std::uint64_t kMoveTurn = 0x2e78250;
 inline constexpr std::uint64_t kMoverSet = 0x9352f0;
+// downed-ledge-0122: the game's own "the world moves Link" checks, (actor[, 0]) -> bool in w0 bit 0. Its next-verb
+// judgment main+0x7fb090 (c_046.cpp f_71007fb090, asked by Player.scheduler.wait / walk / fall ...) asks them in
+// this order and answers Swim (84) / Fall (33) / Slide (35) (L_71007fb23c -> L_71007fb4d4 / 4dc / 4e4). x0 is the
+// Player actor itself (each reads [x0+0x270]+0x358, the work object). Reads only, but for the Fall check's own
+// bit 0x8000 in work+0x1c34 (the write the game makes on each such ask).
+inline constexpr std::uint64_t kWantsSwim = 0x7f5390;   // c_045.cpp f_71007f5390
+inline constexpr std::uint64_t kWantsFall = 0x7f76b0;   // c_046.cpp f_71007f76b0
+inline constexpr std::uint64_t kWantsSlide = 0x7f7c80;  // c_046.cpp f_71007f7c80 (x1 = 0, as the judgment)
 }  // namespace addr
 
 // Player action verbs (Player.scheduler.*.module.ainb, ExecuteBSASetActionVerb).
@@ -211,8 +219,25 @@ inline constexpr std::array<std::int32_t, 10> kPassVerbs{verb::kFall,     verb::
 constexpr std::int32_t DownVerb(bool /*adult*/) { return verb::kCrawl; }
 constexpr std::int32_t UpVerb(bool lying_pose) { return lying_pose ? verb::kLDamageStandUp : verb::kWait; }
 constexpr const char* VerbName(std::int32_t v) {
-    return v == verb::kCrawl ? "Crawl" : v == verb::kLDamageStandUp ? "LDamageStandUp" : "Wait";
+    return v == verb::kCrawl            ? "Crawl"
+           : v == verb::kLDamageStandUp ? "LDamageStandUp"
+           : v == verb::kSwim           ? "Swim"
+           : v == verb::kFall           ? "Fall"
+           : v == verb::kSlide          ? "Slide"
+                                        : "Wait";
 }
+// downed-ledge-0122: the game's own checks for a move of the world (addr::kWantsSwim ...), in the order of its
+// next-verb judgment, each with the verb it answers. Player.scheduler.crawl's selector (SelectorPlayerSchedulerCrawl,
+// c_248.cpp f_7102b34290) never asks that judgment (its children: Crawl, Wait, Walk, LockOnWait, LockOnMove, nothing
+// else): in the game a crawl is inside a tunnel, its walls the only edge. So a downed Link in our Crawl over a ledge or
+// in deep water was never asked Fall or Swim; we ask them for him, the way the game's own Walk / Wait would.
+struct WorldCheck {
+    std::uint64_t function;  // main+
+    std::int32_t verb;
+};
+inline constexpr std::array<WorldCheck, 3> kWorldChecks{WorldCheck{addr::kWantsSwim, verb::kSwim},
+                                                        WorldCheck{addr::kWantsFall, verb::kFall},
+                                                        WorldCheck{addr::kWantsSlide, verb::kSlide}};
 // The adult's lying pose: the game's own AS command, held at frame 0. Every leaf of its tree
 // (Damage_Down_{F,B,L,R,Half}_StandUp, per weapon and slope) has Link lying at frame 0 (the clips'
 // base frame in Player_Adult_01_Animation: Skl_Root turned 90 degrees, 0.15-0.4 m up; standing is
@@ -439,6 +464,8 @@ public:
         std::uint64_t crawl_camera_set = 0;  // ... of them, frames it had to be set again (the game had cleared it)
         std::uint64_t up_leftovers = 0;   // row 329: stand-ups asked because our Crawl was still his action after up
         std::uint64_t up_holds = 0;       // row 329: holds of ours found still set after up (and let go)
+        std::uint64_t world_checks = 0;   // downed-ledge-0122: the game's own Swim / Fall / Slide checks called
+        std::uint64_t world_moves = 0;    // ... a yes, its verb asked for our crawling Link and taken
         std::vector<std::int32_t> skipped_verbs;  // the first distinct ones (the log)
     };
     Counts Totals() const;
@@ -644,7 +671,12 @@ public:
     bool UpWatching() const;
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, crawl, stand, shield, unseen, puppet, pose, steer };
+    enum class Pending : std::uint8_t { none, malloc, crawl, stand, shield, unseen, puppet, pose, steer, world, world_ask };
+    // downed-ledge-0122 (the lock is held): while our Crawl is his action (crawling_, either age), the game's own
+    // Swim / Fall / Slide checks (kWorldChecks) once a frame, in its order, up to the first yes; a yes asks that
+    // verb on his slot (Ask), and taken it is handled as a kPassVerbs verb the game let through (Skip): the crawl
+    // ends, the mover is the game's (ReleaseMover), airborne_ until a ground verb, the crawl asked again there.
+    std::optional<CoopPuppet::Call> StepWorld(CoopPuppet::Guest& guest, std::uint64_t main_base);
     // Our held Link's move this frame (SteerFor through main+0x2e78250), his still frame (the mover at speed 0, the
     // stick let go: adult-slide-0130), or the stop once he is not held any more.
     std::optional<CoopPuppet::Call> StepSteer(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t now_us);
@@ -733,6 +765,9 @@ private:
     std::uint64_t last_ask_ms_ = 0;
     bool blocked_ = false;      // this round's crawl was really refused (not kSlotBusy)
     bool airborne_ = false;     // a kPassVerbs verb let through, no Walk/Wait since
+    std::size_t world_next_ = 0;   // StepWorld: this frame's next check (kWorldChecks.size(): done)
+    std::int32_t world_verb_ = 0;  // ... the verb of this frame's yes (0: none)
+    int world_refusals_noted_ = 0; // ... its asks refused, noted (the first three a down)
     bool moved_ = false;        // the world moved our Link since this round started
     bool ground_seen_ = false;  // a Walk/Wait of the game's while not crawling (Next may start a round)
     bool cleared_noted_ = false;
