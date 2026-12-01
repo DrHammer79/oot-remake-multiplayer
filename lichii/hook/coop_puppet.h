@@ -333,10 +333,16 @@ constexpr bool CopyRefused(std::string_view worn, std::string_view made) {
 // that is drawn or put away.
 inline constexpr std::array<int, kGearCount> kGearSlots{0, 4, -1, -1, -1, 3, -1, 1, 2, 5, 6, -1, -1};
 
+// Row 316: player n's live fairy in our game (0: none), where their Navi's LINK_EFFECT keys play. Set by the
+// fairies' glue (coop_fairy.cpp, CoopFairy::FairyActor) when it starts; none set (a test, fairies off): her keys wait
+// and go stale. Any thread sets it; the calc thread calls it.
+using FairyOf = std::uint64_t (*)(std::uint8_t number);
+void SetFairyOf(FairyOf of);
+
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0x990;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook
+inline constexpr std::uint64_t kSize = 0xa10;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316)
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
@@ -943,6 +949,7 @@ private:
         // the player's own effects on it (row 310: spin charge, trail, Din's Fire), on its ELink user
         CoopLinkSound::Player link_effect = CoopLinkSound::EffectPlayer();
         CoopLinkSound::Player link_piece = CoopLinkSound::PieceEffectPlayer();  // its held pieces' (the sword trail)
+        CoopLinkSound::Player link_navi = CoopLinkSound::NaviEffectPlayer();  // row 316: their Navi's, on their fairy
         CoopPuppetFlame::State flame;       // their lit Deku stick's flame on it (issue 248)
         CoopAsVars::Writer as_vars;         // row 307: the player's AS variables on a character's AS
         coop::host::AsVarsMemo as_vars_memo;  // the probe's 'vars' line: its AS's handles (reads only)
@@ -993,7 +1000,7 @@ private:
     void NativeUnhide(Slot& slot, Guest& guest);
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
-        hold_check, move, sound, link_sound, link_effect, link_piece, stray, own_state, head_show, head_hair, flame, dress, as_var,
+        hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, stray, own_state, head_show, head_hair, flame, dress, as_var,
         late_take, late_drop
     };
     // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.

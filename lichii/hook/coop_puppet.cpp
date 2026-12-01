@@ -39,6 +39,17 @@
 namespace CoopPuppet {
 
 namespace {
+std::atomic<FairyOf>& TheFairyOf() {
+    static std::atomic<FairyOf> of{nullptr};
+    return of;
+}
+}  // namespace
+
+void SetFairyOf(FairyOf of) {
+    TheFairyOf().store(of, std::memory_order_relaxed);
+}
+
+namespace {
 // Native puppets phase 3 (coop_lift_player.h, WatchGamePlaces): off unless the lift switch is on.
 std::atomic<bool> g_watch_places{false};
 std::atomic<std::uint8_t> g_game_holds{0};
@@ -497,6 +508,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLinkSound::Dropped(slot.link_effect);
         } else if (pending_ == Pending::link_piece) {
             CoopLinkSound::Dropped(slot.link_piece);
+        } else if (pending_ == Pending::link_navi) {
+            CoopLinkSound::Dropped(slot.link_navi);
         } else if (pending_ == Pending::flame) {
             CoopPuppetFlame::Dropped(slot.flame);
         }
@@ -540,6 +553,18 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         for (auto& slot : slots_) {
             if (slot.number == t.number && !t.sounds.empty()) {
                 for (auto& s : t.sounds) {
+                    if (s.effect && s.piece == CoopLinkSound::kNaviPiece) {
+                        // Row 316: their Navi's key (lock-on, talk): on their fairy's own ELink user. Only the
+                        // player's own slot plays it (a look donor standing in gets a copy of the same keys).
+                        if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
+                            if (s.end) {
+                                CoopLinkSound::End(slot.link_navi, std::move(s.name));
+                            } else {
+                                slot.link_navi.heard.Push(std::move(s.name), s.at_ms);
+                            }
+                        }
+                        continue;
+                    }
                     if (s.effect && s.piece != 0) {  // a held piece's key (the sword trail): on that piece's user
                         if (s.end) {
                             CoopLinkSound::End(slot.link_piece, std::move(s.name));
@@ -1218,6 +1243,10 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         CoopLinkSound::Finish(slot.link_piece, result, guest, slot.block, who,
                               [this](const std::string& line) { Say(line); }, anim_);
         break;
+    case Pending::link_navi:
+        CoopLinkSound::Finish(slot.link_navi, result, guest, slot.block, who,
+                              [this](const std::string& line) { Say(line); }, anim_);
+        break;
     case Pending::head_show:
         slot.head_show = false;
         slot.head_shown = true;
@@ -1441,6 +1470,22 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                         [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
                     pending_ = Pending::link_piece;
                     return c;
+                }
+            }
+            // Row 316: their Navi's effects, on their fairy (CoopFairy::FairyActor) and its own ELink user. With no
+            // fairy live the keys wait in the queue (Heard drops stale ones); a new fairy forgets the old one's
+            // handles (Next: another actor), as a puppet made again does.
+            if (slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
+                const FairyOf of = TheFairyOf().load(std::memory_order_relaxed);
+                const std::uint64_t fairy = of != nullptr ? of(slot.number) : 0;
+                const std::uint64_t user = fairy != 0 ? CoopPuppetSound::EffectUser(guest, fairy) : 0;
+                if (fairy != 0 && user != 0) {
+                    if (auto c = CoopLinkSound::Next(
+                            slot.link_navi, effect_budget_, guest, input_.main_base, fairy, user, slot.block, now_ms,
+                            [&guest, user] { return CoopPuppetSound::Playing(guest, user); }, who, say, anim_)) {
+                        pending_ = Pending::link_navi;
+                        return c;
+                    }
                 }
             }
         }
@@ -4725,7 +4770,9 @@ void OnEvent(const coop::net::Event& event) {
                 std::chrono::steady_clock::now().time_since_epoch())
                 .count());
         const bool end = (effect->flags & coop::protocol::kLinkEffectEnd) != 0;
-        CoopLinkSound::NoteEffect(effect->player_number, effect->name, end, now_ms);
+        if (effect->piece != coop::protocol::kLinkEffectNavi) {  // row 316: her Navi's keys are not her Link's casts
+            CoopLinkSound::NoteEffect(effect->player_number, effect->name, end, now_ms);
+        }
         std::lock_guard lock(g_anim_mutex);
         auto& queue = g_sounds[effect->player_number];
         CoopLinkSound::MakeRoom(queue, 2 * CoopLinkSound::kHeardMax);  // the newest kept, and every effect's end
