@@ -2821,5 +2821,54 @@ class LaneFilesProof(unittest.TestCase):
             self.B._lane_files_proof(self.tmp, self.folders, 1)
 
 
+class BootSaveOrderTest(unittest.TestCase):
+    """smoke-pause-b-0130: Pair.boot_ready's save-order proof. rc17s 4ae70a92e smoke: the host's save came in on B
+    (game-out-B.txt:1656) before B's own load (:1912 slot_03; A slot_00), so smoke-pause-B FAILED on B's other save's
+    rupees and ammo. Such a boot is a SETUP-FAIL naming the race, never a later test's FAIL."""
+
+    IN = "[hos host] coop: save: the host's save is in (172231 bytes, the host loaded a save, transfer 3128234533)"
+
+    @staticmethod
+    def plays(slot):
+        return "[hos Presentation Thread] coop: save: our game plays %s (the game loaded it)" % slot
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def pair(self, a_lines, b_lines):
+        pair = P.Pair.__new__(P.Pair)
+        pair.c, pair.log = {"A": None, "B": None}, {}
+        for x, lines in (("A", a_lines), ("B", b_lines)):
+            path = os.path.join(self.tmp, "game-out-%s.txt" % x)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            pair.log[x] = P.Log(path)       # (from the end: the proof reads since 0, the whole boot)
+        return pair
+
+    def test_the_rc17s_race_is_a_setup_fail(self):
+        pair = self.pair(["coop: title", self.plays("slot_00")], ["coop: title", self.IN, "x", self.plays("slot_03")])
+        with self.assertRaisesRegex(P.SetupFail, r"boot: B played slot_03, A slot_00: the host's save came in on B "
+                                                 r"\(its log line 2\) before B's own load \(line 4\)"):
+            pair._boot_save_order()
+
+    def test_the_passing_order_is_fine(self):
+        # (rc17q f5c11a38c: B loaded slot_00 at :2780, the host's save came in at :2905)
+        self.pair([self.plays("slot_00")], [self.plays("slot_00"), self.IN])._boot_save_order()
+
+    def test_same_slot_or_no_lines_is_fine(self):
+        self.pair([self.plays("slot_00")], [self.IN, self.plays("slot_00")])._boot_save_order()
+        self.pair(["coop: title"], [self.IN, self.plays("slot_03")])._boot_save_order()   # (no patch 0025 line)
+        # (another slot by the test's own choice, with no host's save before it: not this race)
+        self.pair([self.plays("slot_00")], [self.plays("slot_03"), self.IN])._boot_save_order()
+
+    def test_one_game_only_is_fine(self):
+        pair = self.pair([self.plays("slot_00")], [self.IN, self.plays("slot_03")])
+        pair.c = {"A": None}
+        pair._boot_save_order()
+
+
 if __name__ == "__main__":
     unittest.main()

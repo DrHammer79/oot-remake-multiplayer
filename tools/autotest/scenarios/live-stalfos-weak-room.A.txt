@@ -20,3 +20,5 @@ mark a-in
 event DreamBossStage_Rematch_Arrive   # an RSDB EventSetting row (romfs RSDB/EventSetting.Product.111), the one live-meg-room asks
 wait 600
 mark a-ready
+# smoke-pause-b-0130: the host's title presses wait for B's own save load (live-kakariko-child.A.txt, the same line).
+#! after title B 7200 coop: save: the game (starts loading a save|loaded a save)
