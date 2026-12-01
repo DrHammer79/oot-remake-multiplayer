@@ -779,6 +779,64 @@ TEST_CASE("native ui: a held line's next text never rewrites the text the box sh
     ui::EndBanner();
 }
 
+TEST_CASE("native ui: a held line changing every frame never rewrites a slot shown within kFixedReuseMs (give-revive-0130)") {
+    // rc17s: with two fixed slots the revive's share ('Saria is reviving you  0:45  NN%', a new text each frame) went
+    // back into the slot the box showed one frame before, while the picture of that frame (drawn 1 to 3 frames after
+    // the game's step, from the pointer the box keeps) could still read it: the line blinked while being helped up.
+    for (const std::uint64_t frame_ms : {std::uint64_t{33}, std::uint64_t{16}, std::uint64_t{7}}) {
+        CAPTURE(frame_ms);
+        World w;
+        ui::Banner b;
+        ui::HoldBanner("Saria is reviving you  0:45  0%");
+        REQUIRE(b.Step(w.g, w.ring, ui::HeldBanner(), 1000));
+        w.Up();
+        std::map<std::uint64_t, std::uint64_t> set_ms;        // slot -> when it was set last
+        std::map<std::uint64_t, std::uint64_t> left_box_ms;   // slot -> when the box stopped showing it
+        std::uint64_t shown = w.g.CallsTo(At(ui::addr::kSetPaneText)).back().x[2];
+        std::size_t sets = 1;
+        std::uint64_t now = 1000;
+        set_ms[shown] = now;
+        for (int frame = 1; frame <= 150; ++frame) {
+            now += frame_ms;
+            ui::HoldBanner("Saria is reviving you  0:45  " + std::to_string(frame) + "%");
+            REQUIRE(b.Step(w.g, w.ring, ui::HeldBanner(), now));
+            const auto calls = w.g.CallsTo(At(ui::addr::kSetPaneText));
+            if (calls.size() == sets) {
+                CHECK(w.g.Text(w.RefAt(shown).text) == w.LastText());   // waited: the box's text untouched
+                continue;
+            }
+            REQUIRE(calls.size() == sets + 1);
+            sets = calls.size();
+            const std::uint64_t slot = calls.back().x[2];
+            CHECK(slot != shown);
+            CHECK(w.ring.Owns(slot));
+            if (const auto it = set_ms.find(slot); it != set_ms.end()) {
+                // set again only kFixedReuseMs after the box stopped showing it: never while a picture 3 frames of
+                // 33 ms behind the box could still be drawing it
+                CHECK(now >= left_box_ms.at(slot) + ui::TextRing::kFixedReuseMs);
+                CHECK(ui::TextRing::kFixedReuseMs >= 100);
+            }
+            set_ms[slot] = now;
+            left_box_ms[shown] = now;
+            shown = slot;
+        }
+        // The line still follows: at 30 fps every frame's text is set; faster, at least one every 2 * (kFixedReuseMs /
+        // (kFixed - 1) + a frame), about 45 ms at 144 fps.
+        const std::uint64_t pace = ui::TextRing::kFixedReuseMs / (ui::TextRing::kFixed - 1) + 1;
+        CHECK(sets * 2 * (pace + frame_ms) >= 150 * frame_ms);
+        if (frame_ms == 33) CHECK(sets == 151);
+        ui::HoldBanner("Saria is reviving you  0:45  100%");
+        for (int k = 0; k < 40 && w.LastText() != "Saria is reviving you  0:45  100%"; ++k) {
+            now += frame_ms;
+            REQUIRE(b.Step(w.g, w.ring, ui::HeldBanner(), now));
+        }
+        CHECK(w.LastText() == "Saria is reviving you  0:45  100%");
+        CHECK(w.g.CallsTo(kOpen).size() == 1);   // never opened again meanwhile
+        CHECK(w.ring.Put(w.g, "chat") == kBlock);   // the ring untouched
+        ui::EndBanner();
+    }
+}
+
 TEST_CASE("native ui: a page of ours up already: the next page changes only the text (revive-flicker-0121)") {
     World w;
     ui::Banner b;
