@@ -52,6 +52,7 @@ def check_source(src):
         return "texture_gpu_wrote does not pass its drawn list and the present to GpuWriteHistory::record"
     for need, why in (("gpu_wrote.drew(tex->id, tex->gpu, end, rec_value, 0, frame_no);", "drew() is not given the present"),
                       ("gpu_wrote.written_parts(", "the texture check does not ask for the parts written over a drawn image"),
+                      ("gpu_wrote.uploaded_parts(", "an upload does not drop the parts it took (kMaxParts reached: a whole upload)"),
                       ("tl_drawn_exact = drawn_partial;", "the upload of a drawn image's parts is not exact"),
                       ("if (!tl_drawn_exact && !coop_over && !(tex.gpu < (1ull << 40)",
                        "the GPU unswizzle (whole levels) is not skipped for a drawn image's parts"),
