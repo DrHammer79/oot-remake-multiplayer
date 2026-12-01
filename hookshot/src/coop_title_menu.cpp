@@ -1026,6 +1026,9 @@ SaveWait::Tick SaveWait::Step(std::uint64_t now_ms, const Input& in) {
     } else if (live_seen_ && waiting()) {
         phase_ = Phase::kHostGone;   // (the host dropped before the save came: nothing more comes)
         return t;
+    } else if (live_seen_ && phase_ == Phase::kOwnSaves) {
+        phase_ = Phase::kDone;   // (the race session ended: the line goes with it)
+        return t;
     }
     if (phase_ == Phase::kChose) {
         if (!in.title_up) {
@@ -1068,6 +1071,8 @@ std::string SaveWait::Line() const {
                        "New Game starts a new one.";
     case Phase::kReady:
         return host_ + "'s save is in: load any save.";
+    case Phase::kOwnSaves:
+        return "Race mode is on: Continue plays your own save, New Game starts a new one.";
     case Phase::kHostNone:
         return host_ + " has no save yet: New Game starts one, Continue plays your own.";
     case Phase::kHostGone:

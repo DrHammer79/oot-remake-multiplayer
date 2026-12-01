@@ -348,7 +348,12 @@ void Joined() {
     coop = CoopTitleMenu::IniSet(coop, "last_invite", g_join_text, true);
     coop = CoopTitleMenu::IniSet(coop, "last_host", host, true);
     WriteText(CoopIni(), coop);
-    if (CoopTitle::StartSaveWait(host)) {
+    // Row 378b: race mode (this session's setting, told with the welcome: what the folder choice reads): its own save,
+    // so no save to load at the title, and no way back to the title for one. The title says it (SaveWait's own saves).
+    if (CoopRaceMode::InForce()) {
+        if (CoopTitle::StartSaveWait(host)) g_wanted = HOS_COOP_MENU_WANT_CLOSE;
+        LOG_INFO(Core, "coop: multiplayer tab: joined in race mode: this game plays its own save");
+    } else if (CoopTitle::StartSaveWait(host)) {
         g_wanted = HOS_COOP_MENU_WANT_CLOSE;
         CoopTitle::LoadHostSaveOnTitle();   // (the host's save, once in, loads by itself: Continue pressed for them)
         LOG_INFO(Core, "coop: multiplayer tab: joined at the title: the host's save loads once it is in");

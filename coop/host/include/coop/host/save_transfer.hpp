@@ -507,6 +507,8 @@ class GuestNotices {
       "title and load a save once the chat says Success.";
   // A guest back on the title after playing in the session (save::title_resync_due): the host's save is asked for.
   static constexpr std::string_view kTitleAsked = "The host's save is coming: load a save once the chat says Success.";
+  // A guest of a session in race mode (it keeps its own saves; row 378b): no host's save is asked or waited for.
+  static constexpr std::string_view kRaceOwn = "Race mode is on: you play your own save, not the host's.";
   // A part of transfer `transfer_id` (of `count` parts) came: kLoading when it is a new transfer of a save, else "".
   // A "no save" answer is one part (pack_no_save: a few bytes); a save slot is about 170 KB, many parts.
   std::string on_part(std::uint32_t transfer_id, std::size_t count);
