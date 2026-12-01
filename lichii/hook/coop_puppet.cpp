@@ -1371,7 +1371,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // of this slot (a sound, a piece, an animation can wait a frame; a body left a frame behind its
         // picture is a wall where nobody is). Not while our Link holds the copy (phase 3).
         if (slot.body_move && !(g_watch_places.load(std::memory_order_relaxed) &&
-                                (g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) ||
+                                ((g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) &&
+                                  CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) ||
                                  slot.lift_yield.Yielding()))) {
             if (auto c = Move(slot, guest)) {
                 return c;
@@ -1467,8 +1468,9 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // show; without the setter in hold her body stayed where the last hide parked it (500 m down) and
         // pulled her back each frame against our write: a tug of war, a 'snap ~500 m (warp)' line a frame.
         if (matrix_call_ &&
-            !(g_watch_places.load(std::memory_order_relaxed) && slot.number != 0 &&
-              (g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) ||
+            !(g_watch_places.load(std::memory_order_relaxed) &&
+              ((g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) &&
+                CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) ||
                slot.lift_yield.Yielding()))) {
             if (auto c = Move(slot, guest)) {
                 return c;
@@ -3110,7 +3112,10 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
     const bool held = target.show == Show::hold;
     Vec3 at{};
     std::optional<Vec3> read;
-    if (g_watch_places.load(std::memory_order_relaxed) && slot.number != 0) {
+    // Row 312 round 8 (CoopLiftPlayer::LiftKeyed): only the slot drawing a player's liftable copy keeps that
+    // player's place record and is held; the fairy's Director (its Navi as slot n) and a real Player never are.
+    const bool lift_keyed = CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name);
+    if (g_watch_places.load(std::memory_order_relaxed) && lift_keyed) {
         // Native puppets phase 3: where the game had the copy before this write; left to the game while our
         // Link holds it (SetGameHolds): no place, turn or setter call of ours then.
         Vec3 game{};
@@ -3135,7 +3140,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         bool yields = false;
         std::optional<CoopLiftPlayer::OurLift> our_lift;
         std::optional<CoopLiftPlayer::HeldBy> game_held;
-        if (drawn_before && !slot.native && CoopLiftPlayer::LiftableCopy(slot.actor_name)) {
+        if (drawn_before) {
             std::optional<Vec3> ours;
             if (const auto body = OwnBody(guest)) ours = body->feet;
             our_lift = OwnLift(guest);
@@ -3146,9 +3151,8 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                 {
                     std::lock_guard lock(g_places_mutex);
                     for (const auto& other : slots_) {
-                        if (&other == &slot || other.number == 0 || other.native ||
-                            PlayerOf(other.number) == PlayerOf(slot.number) ||
-                            !CoopLiftPlayer::LiftableCopy(other.actor_name)) {
+                        if (&other == &slot || PlayerOf(other.number) == PlayerOf(slot.number) ||
+                            !CoopLiftPlayer::LiftKeyed(other.number, other.native, other.actor_name)) {
                             continue;
                         }
                         const auto it = g_places.find(PlayerOf(other.number));
@@ -3405,7 +3409,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
     } else {
         Pose(slot, guest, drawn, &rotation, now_ms);
     }
-    if (g_watch_places.load(std::memory_order_relaxed) && slot.number != 0) {
+    if (g_watch_places.load(std::memory_order_relaxed) && lift_keyed) {
         std::lock_guard lock(g_places_mutex);
         KeptPlace& k = g_places[PlayerOf(slot.number)];
         k.drawn = drawn;
