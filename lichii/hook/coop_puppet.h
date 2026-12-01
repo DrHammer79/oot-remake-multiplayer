@@ -1604,10 +1604,6 @@ std::optional<CoopLiftPlayer::OurLift> OurLinkLift();
 // lift-throw-0131: our Link's main action verb is the throw (CoopLiftPlayer::verb::kThrow), as the director read it on
 // its last frame (not read or stale: no). Any thread.
 bool OurLinkThrows();
-// lift-throw-0131: the place of player `number`'s thrown copy on its flight this frame (CoopLiftPlayer::ThrowArc, set
-// each frame by the lift glue; nothing: no flight). While the copy is left to the game (SetGameHolds), the director
-// puts it there (place, then the game's setter for its body) instead of leaving it where the game has it.
-void SetLiftFlight(std::uint8_t number, std::optional<Vec3> at);
 std::uint8_t GameHolds();
 // lift-hot-model-b (third games, CoopLiftPlayer::Watcher): bit n of `lifters` = player n carries another player in our
 // scene, bit n of `lifted` = player n is carried there (set each frame by the lift glue; 0, 0: none). The planner keeps

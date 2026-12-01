@@ -87,6 +87,7 @@ inline constexpr std::int32_t kPreLift = 42;   // main: the pick-up
 inline constexpr std::int32_t kLift = 43;      // sub: carrying
 inline constexpr std::int32_t kThrow = 46;     // main: the throw (ThrowObject)
 inline constexpr std::int32_t kPut = 49;       // main: the set-down (PutObject)
+inline constexpr std::int32_t kFall = 33;      // main: Fall (coop_dbno_body.h verb::kFall; lift-throw-0131-2)
 }  // namespace verb
 inline constexpr std::size_t kMainSlot = 0;
 inline constexpr std::size_t kSubSlot = 1;
@@ -139,6 +140,7 @@ inline constexpr int kRestFrames = 8;      // ... this many frames running is at
 inline constexpr std::uint64_t kFlightMaxUs = 2'000'000;   // a flight ends by this anyway
 inline constexpr std::uint64_t kPlaceWaitUs = 1'000'000;   // lifted, no place this long: free
 inline constexpr std::uint64_t kMaxHeldUs = 15'000'000;    // lifted this long: wriggles free
+inline constexpr std::uint64_t kThrownMaxUs = 4'000'000;  // lift-throw-0131-2: a thrown flight ends by this (ThrowLaunch::kMaxUs)
 inline constexpr float kStruggleFull = 10.0f;              // break free: this many presses/pushes ...
 inline constexpr float kStruggleDrainPerS = 2.0f;          // ... less this much a second of the hold
 inline constexpr std::uint64_t kFreeGraceUs = 2'000'000;   // struggled free: no new lift this long
@@ -431,32 +433,39 @@ inline bool SameLift(std::uint16_t message, std::uint16_t ours) { return message
 // where you are"; "just have it built like how the game holds Ruto"). The owner's B log (owner-final2 game-out-B
 // 891575-891648): main verb 46 Throw ('letting go'), 'flying at -119.24 97.93 58.90', 'landed at -119.10 96.68 58.86',
 // with B's own Link at -119.41 96.66 58.94: the copy dropped from the hands to the carrier's feet, nothing forward.
-// Root cause: the game's throw sends a thrown liftable forward through the thrown thing's own physics (the Lifter's
-// throw main+0x2e51640 calls main+0x2e511a0 with mode 3; the throw kind and speeds go to the Lifter: +0x268 kind,
-// +0x29c / +0x2a0, or +0x258..+0x260 by kind), but our copy's body is the player's character controller in
-// DefaultMoveState Free (puppet_pack build.py BODY_MOVE_STATE, so it does not fall between our places): it takes the
-// game's drop and not the throw's speed (Ruto has her own controller set). No speed can be handed to a copy's body (no
-// field known: native-puppets probe B2), so the flight is drawn: from the hands, along our Link's facing at the
-// game's own throw speed for this thing, down under gravity to the floor our Link threw from. The places go to the
-// carried game as before (it puts its Link on each, gravity 0; its own controller takes over at the landed place:
-// thrown off a ledge, it falls on from there).
+// Root cause: the game's throw hands the thrown thing a speed, and the THROWN thing's own AI flies it; nothing of the
+// throw ever reached the carried player's real Link (its game only put it on the copy's places, and the copy's Free
+// body takes no speed). How the game flies a thrown Ruto (Npc_Zora_Ruto_Child_001 pack,
+// AI/NpcZoraRutoChild.action.InterruptThrown.module.ainb): QueryLiftableGetLastCalcedThrownVelocity, then
+// ExecutePhysicsCctSetForwardSpeedMps + ExecutePhysicsSetForwardDir on her own character controller; her controller
+// then moves her with its own gravity and collision until InterruptThrownToOnGround.
+// lift-throw-0131-2: the same on the carried game, on its own Link's controller (read from main, dump/main.plain):
+// - ExecutePhysicsCctSetLinearVelocityMps's execute (main+0x278be90; its name main+0x3d22ae6) walks
+//   [[[[[actor+0x270]+0x50]+0x20]+0x10]+8] (carried_gravity::kChain) to the controller and calls its vtable slot
+//   0x78 with x1 = the velocity (3 x f32). The Player controller's class (vtable main+0x4c34f10: its slot 0x70 is
+//   main+0x539df0, the SetForwardSpeed ExecutePhysicsCctSetForwardSpeedMps main+0x278bcc0 inlines for that class;
+//   its slot 0x1f0 is main+0x38941e0, the SetGravityScale CarriedGravity gives) has slot 0x78 = main+0x539cd0:
+//   SetMoveDir (slot 0x50, main+0x539e20: the unit direction at [cct+0x28]+0x1c0), then SetForwardSpeed (slot 0x70:
+//   the length at [cct+0x28]+0x1d8).
+// - The Player's own fall (ExecutePlayerFall, update main+0x92c6d0) reads that forward speed every frame (slot 0x68
+//   main+0x13d480), slows it by its own air drag (main+0x92c4e0) and moves along [cct+0x28]+0x1c0 (the mover
+//   main+0x9352f0): a Link handed this velocity flies on in its own Fall, with its own gravity, walls, ceilings,
+//   floor, water and void, as a thrown Ruto does.
+// So the carrier sends ONE flying place (the hands) with the throw's velocity and lets go (its copy follows the
+// thrown player's own samples again); the carried game puts its Link there, gives gravity 1 and this velocity
+// (ThrowLaunch) until its own Fall has it, and the lift ends at its own landing (Victim).
 // - Speed: Player_Base / Player_Child Game/PlayerLifterParam/Player.game__component__PlayerLifterParam.bgyml,
 //   LiftThrowParams.Default (the child's own file inherits it): ImpulseBasedThrowSpdForwardMps 120, over the thrown
 //   thing's weight, Ruto's LiftableParam (Npc_Zora_Ruto_Child_001 Component/LiftableParam/NpcZoraRutoChild)
 //   WeightForCalcThrowPower 19, which is the copy's own (build.py add_liftable). NOT proven: that the game's speed is
-//   the impulse over this weight. Its ImpulseBasedThrowSpeedYMps 170 (the up part) is not drawn: with an unproven
-//   gravity it could throw a player metres high; the forward part from hand height lands about 3 m out. The director
-//   logs the Lifter's own throw words at each throw, so a log settles both.
-// - Gravity: the world's is not read (no param in the actor packs; the Player's controller has GravityScale 1.0), so
-//   kGravityMps2 is the standard 9.8, NOT proven in game. The landing point moves little with it (from hand height
-//   the fall takes about half a second).
+//   the impulse over this weight (the director logs the Lifter's own throw words at each throw: a log settles it).
+//   Its ImpulseBasedThrowSpeedYMps 170 (the up part) is not sent: a thrown Ruto is given a forward speed and dir only.
 // - Only a THROW (main verb 46, seen at the let-go or within kLatchUs after it) flies. A set-down (Put 49) and a drop
 //   by a hit (sub LiftDrop 26) stay the game's own place, as before: the copy lands where the hands let it go.
 namespace throw_arc {
 inline constexpr float kImpulseForward = 120.0f;  // PlayerLifterParam LiftThrowParams.Default.ImpulseBasedThrowSpdForwardMps
 inline constexpr float kWeight = 19.0f;           // Ruto's LiftableParam WeightForCalcThrowPower (the copy's)
 inline constexpr float kSpeedMps = kImpulseForward / kWeight;  // about 6.3 m/s forward
-inline constexpr float kGravityMps2 = 9.8f;                    // NOT proven in game (above)
 inline constexpr std::uint64_t kLatchUs = 300'000;  // the throw verb seen this soon after the let-go still throws
 }  // namespace throw_arc
 
@@ -471,28 +480,10 @@ inline std::optional<Vec3> FlatFacing(const std::array<float, 4>& q) {
     return Vec3{fx / len, 0.0f, fz / len};
 }
 
-// One throw's flight: from the hands (`from`, the copy's place on the let-go frame) along `dir` (flat, length 1) at
-// throw_arc::kSpeedMps, falling from rest under kGravityMps2 down to `floor` (our Link's feet height then).
-struct ThrowArc {
+// One throw as the carrier sent it: from the hands, at this velocity (flat, throw_arc::kSpeedMps long).
+struct Throw {
     Vec3 from{};
-    Vec3 dir{};
-    float floor = 0.0f;
-    std::uint64_t start_us = 0;
-
-    float LandSeconds() const {
-        const float drop = std::max(0.0f, from[1] - floor);
-        return std::sqrt(2.0f * drop / throw_arc::kGravityMps2);
-    }
-    float Seconds(std::uint64_t now_us) const {
-        return now_us > start_us ? static_cast<float>(now_us - start_us) / 1e6f : 0.0f;
-    }
-    bool Landed(std::uint64_t now_us) const { return Seconds(now_us) >= LandSeconds(); }
-    Vec3 At(std::uint64_t now_us) const {
-        const float t = std::min(Seconds(now_us), LandSeconds());
-        const float ahead = throw_arc::kSpeedMps * t;
-        return Vec3{from[0] + dir[0] * ahead, std::max(floor, from[1] - 0.5f * throw_arc::kGravityMps2 * t * t),
-                    from[2] + dir[2] * ahead};
-    }
+    Vec3 velocity{};
 };
 
 struct CopyView {
@@ -525,9 +516,8 @@ public:
         // per copy and reason until our Link's lift is over.
         std::uint8_t skipped = 0;
         const char* skip_why = nullptr;
-        // lift-throw-0131: a thrown copy's place on its flight (ThrowArc), for the director to put it there this
-        // frame; the same place goes out as the flying (or landed) LIFT_PLACE.
-        std::optional<Vec3> copy_at;
+        // lift-throw-0131-2: our Link threw it this frame (out.place is the throw's flying place, with velocity).
+        std::optional<Throw> thrown;
     };
 
     // Our Link's own lift state this frame, set before Frame. Row 312 round 5: from its action verbs (OurLift, read
@@ -540,8 +530,6 @@ public:
         throwing_ = throwing;
         facing_ = facing;
     }
-    // The throw being drawn now (nothing: none).
-    const std::optional<ThrowArc>& Flight() const { return flight_; }
     bool OurLinkLiftsNow() const { return our_lift_ ? Lifts(*our_lift_) : anim_lifts_; }
     // Our Link's own lift is still going on by its verbs (not known: no).
     bool LiftGoesOn() const { return our_lift_ && *our_lift_ != OurLift::none; }
@@ -728,28 +716,24 @@ private:
                 state_ = State::flying;  // out of our Link's hands: thrown, or set down
                 since_us_ = now_us;
                 still_ = 0;
-                release_ = ThrowArc{at, Vec3{}, our_link[1], now_us};  // lift-throw-0131: the hands, our floor
+                release_ = at;  // lift-throw-0131: the hands
+                release_us_ = now_us;
             } else {
                 out.place = Place(proto::LiftPhase::held, at);
                 last_ = at;
                 return;
             }
         }
-        // lift-throw-0131: a throw (its verb at the let-go or just after) flies the game's throw from the hands.
-        if (!flight_ && release_ && throwing_ && facing_ && now_us - release_->start_us <= throw_arc::kLatchUs) {
-            flight_ = *release_;
-            flight_->dir = *facing_;
-        }
-        if (flight_) {
-            const Vec3 p = flight_->At(now_us);
-            out.copy_at = p;
-            last_ = p;
-            if (flight_->Landed(now_us) || now_us - since_us_ >= kFlightMaxUs) {
-                out.place = Place(proto::LiftPhase::landed, p);
-                Drop();
-                return;
-            }
-            out.place = Place(proto::LiftPhase::flying, p);
+        // lift-throw-0131-2: a throw (its verb at the let-go or just after): one flying place, the hands, with the
+        // throw's velocity; the thrown game flies its own Link from there (ThrowLaunch) and ends the lift itself at
+        // its landing. Our lift is over: the copy follows the thrown player's own samples again.
+        if (release_ && throwing_ && facing_ && now_us - release_us_ <= throw_arc::kLatchUs) {
+            const Throw t{*release_, Vec3{(*facing_)[0] * throw_arc::kSpeedMps, 0.0f,
+                                          (*facing_)[2] * throw_arc::kSpeedMps}};
+            out.place = Place(proto::LiftPhase::flying, t.from);
+            out.place->velocity = t.velocity;
+            out.thrown = t;
+            Drop();
             return;
         }
         // Flying: on until it rests.
@@ -764,7 +748,7 @@ private:
     }
 
     proto::LiftPlace Place(proto::LiftPhase phase, const Vec3& at) const {
-        return proto::LiftPlace{proto::kPlayerSelf, who_, phase, at, lift_};
+        return proto::LiftPlace{proto::kPlayerSelf, who_, phase, at, lift_, {}};
     }
 
     void Drop() {
@@ -776,7 +760,7 @@ private:
         still_ = 0;
         rising_.clear();
         release_.reset();
-        flight_.reset();
+        release_us_ = 0;
     }
 
     State state_ = State::idle;
@@ -796,8 +780,8 @@ private:
     bool anim_lifts_ = false;
     bool throwing_ = false;            // lift-throw-0131 (SetOurThrow)
     std::optional<Vec3> facing_;
-    std::optional<ThrowArc> release_;  // the let-go: the hands' place, our Link's floor, when
-    std::optional<ThrowArc> flight_;   // a throw being drawn
+    std::optional<Vec3> release_;      // the let-go: the hands' place ...
+    std::uint64_t release_us_ = 0;     // ... and when
 };
 
 // Row 312 (lift-child-312-4, -5): the director's side of the game's own lift, one per copy it draws.
@@ -933,6 +917,10 @@ public:
         bool input_off = false;                    // our Link's own input check answers "off"
         std::optional<proto::LiftAnswer> freed;    // the lift ended here: tell the lifter
         bool struggled = false;                    // freed by the player's own struggle
+        // lift-throw-0131-2: thrown. `launch` on the throw's first frame (put is its place, the hands): our Link is
+        // handed the velocity (ThrowLaunch); `flying` every frame of the flight, until our Link's own landing.
+        std::optional<Throw> launch;
+        bool flying = false;
     };
 
     // A LIFT_ASK; `lifter_at` is the lifter's Link as presence has it in our place, either era (unset: not known, or
@@ -974,6 +962,17 @@ public:
     void Place(const proto::LiftPlace& m, std::uint64_t now_us) {
         if (by_ == 0 || m.player_number != by_ || m.lifted == 0) return;
         if (!SameLift(m.lift, lift_)) return;  // lift-hot-model: a place of an older lift (its late 'landed')
+        // lift-throw-0131-2: thrown, our own game flies our Link: no place is put on it any more (the carrier sends
+        // none; a late one is not taken).
+        if (thrown_) return;
+        if (m.phase == proto::LiftPhase::flying && m.velocity) {
+            thrown_ = Throw{m.position, *m.velocity};
+            thrown_us_ = now_us;
+            launched_ = false;
+            thrown_landed_ = false;
+            at_ = m.position;
+            return;
+        }
         at_ = m.position;
         place_us_ = now_us;
         landed_ = m.phase == proto::LiftPhase::landed;
@@ -981,7 +980,7 @@ public:
 
     // The new presses and pushes our player made since the last call (while lifted: else nothing).
     void Struggle(int presses, std::uint64_t now_us) {
-        if (by_ == 0 || landed_) return;
+        if (by_ == 0 || landed_ || thrown_) return;
         if (now_us > meter_us_) {
             meter_ -= kStruggleDrainPerS * static_cast<float>(now_us - meter_us_) / 1e6f;
         }
@@ -996,6 +995,23 @@ public:
         if (landed_) {
             s.put = at_;  // the last place, then our Link is its own
             End();
+            return s;
+        }
+        if (thrown_) {
+            // lift-throw-0131-2: the flight is our game's own. It ends at our Link's landing (ThrowLanded: its Fall
+            // is over), or by kThrownMaxUs, a down, an event, or grown up: no answer (the carrier let go already).
+            if (thrown_landed_ || now_us - thrown_us_ >= kThrownMaxUs || !local.young || local.down || local.event ||
+                !local.our_link) {
+                End();
+                return s;
+            }
+            s.input_off = true;  // as in the hands: the throw is not steered
+            s.flying = true;
+            if (!launched_) {
+                launched_ = true;
+                s.put = thrown_->from;
+                s.launch = *thrown_;
+            }
             return s;
         }
         proto::LiftRefusal why = proto::LiftRefusal::none;
@@ -1022,8 +1038,15 @@ public:
 
     std::uint8_t By() const { return by_; }
     std::uint16_t Lift() const { return by_ == 0 ? 0 : lift_; }
-    // Lifted now (asked yes, not ended): our Link's samples carry CarriedAnimation.
-    bool Carried() const { return by_ != 0; }
+    // Lifted now (asked yes, not ended), not thrown: our Link's samples carry CarriedAnimation. Thrown, they carry
+    // our Link's own flight (its Fall), which the carrier's copy follows.
+    bool Carried() const { return by_ != 0 && !thrown_; }
+    // lift-throw-0131-2: thrown, flying now.
+    bool Thrown() const { return by_ != 0 && thrown_.has_value(); }
+    // Our Link's own Fall is over (ThrowLaunch): the thrown flight ends on the next Frame.
+    void ThrowLanded() {
+        if (thrown_) thrown_landed_ = true;
+    }
     void Reset() { *this = Victim{}; }
 
 private:
@@ -1032,6 +1055,9 @@ private:
         at_.reset();
         landed_ = false;
         meter_ = 0.0f;
+        thrown_.reset();
+        launched_ = false;
+        thrown_landed_ = false;
     }
 
     std::uint8_t by_ = 0;
@@ -1043,6 +1069,10 @@ private:
     float meter_ = 0.0f;           // the struggle (Struggle)
     std::uint64_t meter_us_ = 0;
     std::uint64_t free_us_ = 0;    // when our Link last struggled free (0 never)
+    std::optional<Throw> thrown_;  // lift-throw-0131-2: the throw we fly (Place)
+    std::uint64_t thrown_us_ = 0;
+    bool launched_ = false;
+    bool thrown_landed_ = false;
 };
 
 // lift-hot-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
@@ -1196,6 +1226,83 @@ inline bool GravityCallOk(std::uint64_t main, std::uint64_t vtable, std::uint64_
     namespace g = carried_gravity;
     return main != 0 && vtable >= main + g::kMainDataStart && vtable < main + g::kMainEnd && function >= main &&
            function < main + g::kMainTextEnd && (function & 3) == 0;
+}
+
+// lift-throw-0131-2 (the throw_arc comment above): the thrown Link's velocity, through its controller's own
+// SetLinearVelocity (the call of the game's ExecutePhysicsCctSetLinearVelocityMps, main+0x278be90). Only the proven
+// code is called: the controller's slot 0x78 must be main+0x539cd0 (the Player controller class, vtable
+// main+0x4c34f10); any other class is not called (said once). x1 points at 3 x f32 in a block of the game's malloc
+// (main+0x14c6c90, as CoopLogicSet / CoopBossNative), made once.
+namespace thrown_velocity {
+inline constexpr std::uint64_t kSlotSetLinearVelocity = 0x78;
+inline constexpr std::uint64_t kSetLinearVelocity = 0x539cd0;  // main+
+inline constexpr std::uint64_t kControllerVtable = 0x4c34f10;  // main+ (the class of the proof)
+inline constexpr std::uint64_t kMalloc = 0x14c6c90;            // main+, as coop_logic_set.h
+inline constexpr std::uint64_t kBlockSize = 16;
+}  // namespace thrown_velocity
+
+// The calc thread's side of a throw: when to hand our Link the velocity, and when its own flight is over.
+// - From the throw's first frame, the velocity is given every frame (the game's carried state, the place and the
+//   gravity change may set its forward speed on the way) until kFallGives gives are made while our Link's main verb
+//   is Fall (two: the Fall's own first frame may run after our first give): from then the Player's own Fall carries
+//   it (its drag, gravity, collision). At most kMaxGives gives.
+// - Landed: our Link was in Fall and its main verb is something else now (Land, Wait, Swim, a ledge grab: the
+//   game's own end of the fall), or kMaxUs passed (verbs not read).
+class ThrowLaunch {
+public:
+    static constexpr int kMaxGives = 30;                // about half a second of frames
+    static constexpr int kFallGives = 2;
+    static constexpr std::uint64_t kMaxUs = 4'000'000;  // a throw's flight at most (then our Link is its own)
+    struct Out {
+        std::optional<Vec3> give;  // hand our Link this velocity now (then Given)
+        bool landed = false;       // its flight is over (once per throw)
+    };
+    // `id`: the throw (0: none); `verb`: our Link's main action verb this frame (nothing: not read).
+    Out Frame(std::uint32_t id, const Vec3& velocity, std::optional<std::int32_t> verb, std::uint64_t now_us) {
+        Out o;
+        if (id != id_) {
+            id_ = id;
+            start_us_ = now_us;
+            gives_ = 0;
+            falling_ = false;
+            fall_gives_ = 0;
+            over_ = false;
+        }
+        if (id == 0 || over_) return o;
+        const bool fall = verb && *verb == verb::kFall;
+        if (fall) {
+            falling_ = true;
+        } else if (falling_ || now_us - start_us_ >= kMaxUs) {
+            over_ = true;
+            o.landed = true;
+            return o;
+        }
+        if (fall_gives_ < kFallGives && gives_ < kMaxGives) {
+            o.give = velocity;
+            in_fall_ = fall;
+        }
+        return o;
+    }
+    // The give of this frame was made.
+    void Given() {
+        ++gives_;
+        if (in_fall_) ++fall_gives_;
+    }
+    int Gives() const { return gives_; }
+
+private:
+    std::uint32_t id_ = 0;
+    std::uint64_t start_us_ = 0;
+    int gives_ = 0;
+    bool falling_ = false;
+    int fall_gives_ = 0;
+    bool in_fall_ = false;
+    bool over_ = false;
+};
+
+// The velocity call's checks: GravityCallOk, and the controller's slot is the proven SetLinearVelocity.
+inline bool VelocityCallOk(std::uint64_t main, std::uint64_t vtable, std::uint64_t function) {
+    return GravityCallOk(main, vtable, function) && function == main + thrown_velocity::kSetLinearVelocity;
 }
 
 } // namespace CoopLiftPlayer
