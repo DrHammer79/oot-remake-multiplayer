@@ -53,6 +53,11 @@ void NoteHurt(std::uint64_t server_us);
 bool InMercy(std::uint64_t server_us);
 std::uint64_t LastHurt();
 
+// Present thread (both PvP glues, every frame): our Link's down/dead state into the one UpWatch (gap 10), from
+// coop_dbno's screen state, our Link's life and `status` (our PLAYER_STATUS). Rising: kept off for that (Local).
+void SeeOurLink(std::uint8_t status, std::uint64_t server_us);
+bool Rising(std::uint64_t server_us);
+
 // The chat notices since the last call (for the chat box).
 std::vector<std::string> TakeLines();
 
