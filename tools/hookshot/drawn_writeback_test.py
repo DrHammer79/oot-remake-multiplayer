@@ -48,8 +48,17 @@ def check_source(src):
     """3. The order in the source the cut-out test cannot see."""
     tex = (src / "gpu/vk/vk_texture.cpp").read_text(encoding="utf-8")
     wrote = block(tex, "void texture_gpu_wrote(uint64_t gpu, uint64_t size, std::vector<std::pair<uint64_t, uint64_t>>* drawn) {")
-    if "gpu_wrote.record(lo, hi, rec_value, 0, drawn);" not in wrote:
-        return "texture_gpu_wrote does not pass its drawn list to GpuWriteHistory::record"
+    if "gpu_wrote.record(lo, hi, rec_value, 0, drawn, frame_no);" not in wrote:
+        return "texture_gpu_wrote does not pass its drawn list and the present to GpuWriteHistory::record"
+    for need, why in (("gpu_wrote.drew(tex->id, tex->gpu, end, rec_value, 0, frame_no);", "drew() is not given the present"),
+                      ("gpu_wrote.written_parts(", "the texture check does not ask for the parts written over a drawn image"),
+                      ("tl_drawn_exact = drawn_partial;", "the upload of a drawn image's parts is not exact"),
+                      ("if (!tl_drawn_exact && !coop_over && !(tex.gpu < (1ull << 40)",
+                       "the GPU unswizzle (whole levels) is not skipped for a drawn image's parts"),
+                      ("drawn_parts::blocks(*dirty, src_off, row_bytes, nrows,", "the CPU route does not copy only the written GOB blocks"),
+                      ("tex->gpu_written = drawn_partial && was_drawn;", "a partial upload drops the image's drawn state")):
+        if need not in tex:
+            return why
     mem = (src / "gpu/vk/vk_memory.cpp").read_text(encoding="utf-8")
     bind = block(mem, "BufferRef gpu_buffer_bind(")
     top = bind.index("if (written) texture_gpu_wrote(gpu, size, &drawn);") if "if (written) texture_gpu_wrote(gpu, size, &drawn);" in bind else -1
