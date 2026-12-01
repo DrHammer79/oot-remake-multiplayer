@@ -80,6 +80,16 @@ struct GameLists {
 };
 GameLists g_lists;
 
+// downed-ledge-0122: the game's own Swim / Fall / Slide checks (kWorldChecks) as the game answers them now: a check
+// in the set says yes (w0 1). RunFrame answers them and keeps them out of its calls (in g_world_calls instead: main+
+// function, x0), so the other tests' call lists stay as they were.
+std::set<std::uint64_t> g_world_yes;
+std::vector<std::pair<std::uint64_t, std::uint64_t>> g_world_calls;
+bool IsWorldCheck(std::uint64_t function) {
+    return std::any_of(kWorldChecks.begin(), kWorldChecks.end(),
+                       [function](const WorldCheck& w) { return w.function == function; });
+}
+
 struct Made {
     std::uint64_t function = 0;  // main+
     std::uint64_t x0 = 0, x1 = 0, x2 = 0;
@@ -126,6 +136,12 @@ std::vector<Made> RunFrame(Crawl& c, Guest& g, std::uint64_t now_ms, std::uint64
     while (call) {
         Made m{call->function - kMain, call->x[0], call->x[1], call->x[2], 0, std::string(), -1.0f, -2.0f};
         std::uint64_t r = 0;
+        if (IsWorldCheck(m.function)) {
+            CHECK(m.x1 == 0);
+            g_world_calls.emplace_back(m.function, m.x0);
+            call = c.Next(g, true, g_world_yes.count(m.function) != 0 ? 1 : 0, now_ms, kMain);
+            continue;
+        }
         if (m.function == bn::addr::kMalloc) {
             CHECK(call->x[0] == addr::kBlockSize);
             r = kBlock;
@@ -765,6 +781,156 @@ TEST_CASE("dbno body: a fall or water while crawling passes, and the crawl is as
     // Swimming: passes the same way.
     CHECK_FALSE(c.Skip(kBsa, Req(verb::kSwim), false));
     CHECK(c.Totals().passed == 2);
+}
+
+namespace {
+
+// downed-ledge-0122: Crawling, for our Link's own actor (either age): his Crawl asked and taken at 1000 ms.
+void CrawlingAs(Crawl& c, Guest& g, bool adult) {
+    SetAnchor(std::nullopt);  // (no CrawlAnchor wanted: a child's Crawl is asked at once, as before row 337)
+    g_world_yes.clear();
+    g_world_calls.clear();
+    c.Want(Want(false, false, adult, kActor));
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    c.Want(Want(true, false, adult, kActor));
+    REQUIRE(Verbs(RunFrame(c, g, 984)).empty());
+    REQUIRE(c.Skip(kBsa, Req(verb::kWait, 2), false));
+    REQUIRE(Verbs(RunFrame(c, g, 1000)) == std::vector<std::int32_t>{verb::kCrawl});
+}
+
+}  // namespace
+
+TEST_CASE("dbno body (downed-ledge-0122): crawling, the game's own Swim / Fall / Slide checks are asked for him each frame") {
+    for (const bool adult : {false, true}) {
+        CAPTURE(adult);
+        Guest g;
+        MakeAs(g, "Wait", 1.0f);
+        Crawl c;
+        CrawlingAs(c, g, adult);
+        // Every frame while crawling: the three checks in the game's own order, on our Link, nothing asked on a no.
+        for (std::uint64_t ms = 1100; ms <= 1500; ms += 100) {
+            g_world_calls.clear();
+            CHECK(Verbs(RunFrame(c, g, ms)).empty());
+            REQUIRE(g_world_calls.size() == kWorldChecks.size());
+            for (std::size_t i = 0; i < kWorldChecks.size(); ++i) {
+                CHECK(g_world_calls[i].first == kWorldChecks[i].function);
+                CHECK(g_world_calls[i].second == kActor);
+            }
+        }
+        CHECK(c.Totals().world_moves == 0);
+        // The checks are the game's judgment's own (main+0x7fb090: Swim, then Fall, then Slide).
+        CHECK(kWorldChecks[0].function == 0x7f5390);
+        CHECK(kWorldChecks[0].verb == 84);
+        CHECK(kWorldChecks[1].function == 0x7f76b0);
+        CHECK(kWorldChecks[1].verb == 33);
+        CHECK(kWorldChecks[2].function == 0x7f7c80);
+        CHECK(kWorldChecks[2].verb == 35);
+    }
+}
+
+TEST_CASE("dbno body (downed-ledge-0122): over a ledge, in deep water or on a steep slope he is given to the world, and crawls again on the ground") {
+    for (const bool adult : {false, true}) {
+        for (const WorldCheck& w : kWorldChecks) {
+            CAPTURE(adult);
+            CAPTURE(w.verb);
+            Guest g;
+            MakeAs(g, "Wait", 1.0f);
+            Crawl c;
+            CrawlingAs(c, g, adult);
+            RunFrame(c, g, 1100);
+            // He is steered (or crawls) off the edge: the game's check says yes, its verb is asked on his slot.
+            g_world_yes = {w.function};
+            g_world_calls.clear();
+            CHECK(Verbs(RunFrame(c, g, 1200)) == std::vector<std::int32_t>{w.verb});
+            CHECK(g_world_calls.back().first == w.function);  // (no check after the first yes)
+            CHECK(c.Totals().world_moves == 1);
+            // Taken: the crawl is over, the world moves him: no check, no crawl, no steer of ours while it does.
+            for (std::uint64_t ms = 1300; ms < 3000; ms += 100) {
+                g_world_calls.clear();
+                const auto f = RunFrame(c, g, ms, 2);
+                CHECK(Verbs(f).empty());
+                CHECK(g_world_calls.empty());
+                CHECK(Count(f, addr::kMoveTurn) == 0);
+                CHECK(Count(f, addr::kMoverSet) == 0);
+            }
+            // The game's own fall / swim / slide verbs on his slot run (they are the world's).
+            CHECK_FALSE(c.Skip(kBsa, Req(verb::kLand), false));
+            CHECK_FALSE(c.Skip(kBsa, Req(verb::kSwim), false));
+            CHECK_FALSE(c.Skip(kBsa, Req(verb::kSlideLand), false));
+            // On the ground again (the game's own Wait): the crawl is asked again, and the checks run again.
+            g_world_yes.clear();
+            CHECK(c.Skip(kBsa, Req(verb::kWait), false));
+            CHECK(Verbs(RunFrame(c, g, 3000)) == std::vector<std::int32_t>{verb::kCrawl});
+            g_world_calls.clear();
+            CHECK(Verbs(RunFrame(c, g, 3100)).empty());
+            CHECK(g_world_calls.size() == kWorldChecks.size());
+            CHECK(c.Totals().world_moves == 1);
+        }
+    }
+}
+
+TEST_CASE("dbno body (downed-ledge-0122): the first yes wins, a busy slot is asked again, a refusal keeps the crawl") {
+    Guest g;
+    MakeAs(g, "Wait", 1.0f);
+    Crawl c;
+    CrawlingAs(c, g, true);
+    // Deep water at a ledge: Swim and Fall both yes: Swim, as the game's judgment answers.
+    g_world_yes = {addr::kWantsSwim, addr::kWantsFall};
+    g_world_calls.clear();
+    CHECK(Verbs(RunFrame(c, g, 1100, Crawl::kSlotBusy)) == std::vector<std::int32_t>{verb::kSwim});
+    CHECK(g_world_calls.size() == 1);
+    CHECK(c.Totals().world_moves == 0);  // the slot took another request this frame: still crawling
+    CHECK(Verbs(RunFrame(c, g, 1200, 2)) == std::vector<std::int32_t>{verb::kSwim});  // asked again next frame
+    CHECK(c.Totals().world_moves == 0);  // a real refusal: the game keeps him in its crawl
+    CHECK(Verbs(RunFrame(c, g, 1300)) == std::vector<std::int32_t>{verb::kSwim});
+    CHECK(c.Totals().world_moves == 1);
+    bool noted = false;
+    for (const std::string& line : c.TakeNotes()) {
+        noted = noted || line.find("the game's own check wants Swim (84) where he crawls") != std::string::npos;
+    }
+    CHECK(noted);
+}
+
+TEST_CASE("dbno body (downed-ledge-0122): no check while not in our crawl (up, an event, carried, no Link, a fall)") {
+    Guest g;
+    MakeAs(g, "Wait", 1.0f);
+    Crawl c;
+    CrawlingAs(c, g, false);
+    g_world_yes = {addr::kWantsFall};
+    // An event of ours (a carry is one: row 317): the event moves him.
+    c.Want(Want(true, true, false, kActor));
+    g_world_calls.clear();
+    CHECK(Verbs(RunFrame(c, g, 1100)).empty());
+    CHECK(g_world_calls.empty());
+    // Up again (revived): no check.
+    c.Want(Want(false, false, false, kActor));
+    for (std::uint64_t ms = 1200; ms < 1600; ms += 100) {
+        RunFrame(c, g, ms);
+    }
+    g_world_calls.clear();
+    RunFrame(c, g, 1700);
+    CHECK(g_world_calls.empty());
+    // A down with no Link actor known: nothing called.
+    Crawl d;
+    SetAnchor(std::nullopt);
+    d.Want(Want(false));
+    d.Skip(kBsa, Req(verb::kWait, 2), false);
+    d.Want(Want(true));
+    RunFrame(d, g, 984);
+    d.Skip(kBsa, Req(verb::kWait, 2), false);
+    REQUIRE(Verbs(RunFrame(d, g, 1000)) == std::vector<std::int32_t>{verb::kCrawl});
+    g_world_calls.clear();
+    CHECK(Verbs(RunFrame(d, g, 1100)).empty());
+    CHECK(g_world_calls.empty());
+    // The game's own Fall let through while crawling (Skip): no check of ours on top while it moves him.
+    Crawl e;
+    CrawlingAs(e, g, true);
+    CHECK_FALSE(e.Skip(kBsa, Req(verb::kFall), false));
+    g_world_yes = {addr::kWantsFall};
+    g_world_calls.clear();
+    CHECK(Verbs(RunFrame(e, g, 1100)).empty());
+    CHECK(g_world_calls.empty());
+    g_world_yes.clear();
 }
 
 TEST_CASE("dbno body: nothing is asked before our Link's own node is known, nor when up") {
