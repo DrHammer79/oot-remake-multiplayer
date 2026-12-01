@@ -772,7 +772,8 @@ void MapIcons(void* ctx) {
         }
     }
     const std::uint64_t place = CoopMapIcons::TurnPlace(turn_env, proven);
-    const bool stepping = place != 0 && !(frame.marks.empty() && g_map_icons.shown() == 0);
+    // (row 379: also while a copy fades out, so it is hidden at the next step)
+    const bool stepping = place != 0 && !(frame.marks.empty() && g_map_icons.shown() == 0 && g_map_icons.Settled());
     // The turn place's probe (play-test bridge only, test_map_turn_probe.py): while the copies are not stepped (no
     // place known, solo, nobody on the map) the game's own arrow's words still go into map_native, every 30 frames,
     // read only, every pane looked up fresh (a load drops nothing it keeps).
@@ -880,7 +881,8 @@ void NativeTags(void* ctx) {
         }
     }
     static std::uint64_t last_tags_ms = 0;
-    if (spots.empty() && g_balloons.shown() == 0) {   // solo, or nobody near: the balloons are not touched
+    // (row 379: stepped while a pane of ours fades out, so it is hidden at the next step)
+    if (spots.empty() && g_balloons.shown() == 0 && g_balloons.Settled()) {   // solo, or nobody near: not touched
         NoteSlow(g_tags_slow, last_tags_ms, SteadyMs(), 0);
         std::lock_guard lock(g_slow_mutex);
         g_tags_now = {};

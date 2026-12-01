@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "coop_native_ui.h"
+#include "coop_show_step.h"
 
 namespace CoopPartyHud {
 
@@ -186,6 +187,11 @@ float PlayedFrame(std::uint64_t ms, std::int32_t last, bool loop);
 inline constexpr std::uint64_t kGlowMs = 600;     // a glow's time when its animation has no last frame we could read
 inline constexpr float kGlowState = 3.0f;         // GlowState while glowing (f_833dc830)
 
+// Row 379 (one-frame flash): every show and hide of our panes goes through NextShow (coop_show_step.h: own alpha 0
+// while still visible, hidden at the next step, so a re-shown pane's one stale frame draws nothing).
+using CoopShowStep::NextShow;
+using CoopShowStep::ShowStep;
+
 // Where a heart of a block goes, and a block's height, in the parent's frame; `top` is the block's top edge.
 std::array<float, 2> HeartAt(float top, int index);
 float BlockHeight(int hearts);
@@ -248,7 +254,7 @@ private:
         std::array<std::uint64_t, 2> defence{};
         std::array<std::int32_t, 2> defence_last{};
         std::array<float, 2> defence_at{-1.0f, -1.0f};
-        int shown = -1;                                 // what was last set: -1 unknown
+        int shown = -1;                                 // what was last set (NextShow): -1 unknown
         float alpha = -1.0f;
         int state = -1;
         float frame = -1.0f;
@@ -270,6 +276,8 @@ private:
     bool Find(Game& game, std::uint64_t layout, std::vector<std::string>* log);
     void Show(Game& game, Pane& p, bool shown);
     void Show(Game& game, Label& l, bool shown);
+    // Row 379: a pane shown or hidden as NextShow says, `shown` and its own `alpha` kept with it.
+    static void ShowPane(Game& game, std::uint64_t pane, int& shown, float& alpha, bool want);
     void Set(Game& game, Pane& p, int state, float frame, const std::array<float, 2>& at, float alpha);
     void Effects(Game& game, Pane& p, bool glowing, std::uint64_t glow_ms, bool pinch, std::uint64_t now_ms,
                  bool defence);
@@ -312,7 +320,7 @@ private:
         std::int32_t gauge_last = -1;
         std::array<int, kHearts> state{};
         int part_frame = -1, shown = -1, part_shown = -1, part_on = -1;
-        float alpha = -1.0f;
+        float alpha = -1.0f, part_alpha = -1.0f;
         std::array<float, 2> root_at{};
         bool placed = false;
         std::uint64_t name_root = 0;                  // its name line's clone root (MakeLiveName; 0: none)
