@@ -656,11 +656,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     std::uint32_t live = 0;  // LiveMask(): rebuilt each frame
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
+    std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_aim{};  // LivePvpAimActor(): the same (row 382)
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> seen_actors{};  // LiveSeenActor(): the same
     if (input_.main_base == 0) {
         live_mask_.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_actor_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_parked_) a.store(0, std::memory_order_relaxed);
+        for (auto& a : live_pvp_aim_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_seen_actor_) a.store(0, std::memory_order_relaxed);
         for (auto& a : dressed_actor_) a.store(0, std::memory_order_relaxed);
         return;
@@ -945,6 +947,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         slot.probe.Failed().empty() && slot.number < pvp_actors.size() &&
                         CoopPvpNative::IsPvpActor(slot.actor_name)) {
                         (NativeShown(*t) ? pvp_actors : pvp_parked)[slot.number] = slot.actor;
+                        if (NativeShown(*t)) pvp_aim[slot.number] = slot.actor;  // row 382: drawn here, a target
                     }
                 }
             } else if (const Target* t = Wanted(slot.number);
@@ -975,6 +978,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     const bool donor = owner != slot.number;
                     if (owner < pvp_actors.size()) {
                         (!donor || t->show != Show::hide ? pvp_actors : pvp_parked)[owner] = slot.actor;
+                        // Row 382: a target only while drawn at its place; parked under the floor for a hide (a
+                        // donor standing by, or the plain puppet of a player in their cutscene) it is none.
+                        if (t->show != Show::hide) pvp_aim[owner] = slot.actor;
                     }
                 }
                 // Issue 194 (coop_snap.h): a held puppet (their cutscene) follows their
@@ -1052,6 +1058,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     live_mask_.store(live, std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_actors.size(); ++n) live_pvp_actor_[n].store(pvp_actors[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_parked.size(); ++n) live_pvp_parked_[n].store(pvp_parked[n], std::memory_order_relaxed);
+    for (std::size_t n = 0; n < pvp_aim.size(); ++n) live_pvp_aim_[n].store(pvp_aim[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < seen_actors.size(); ++n) live_seen_actor_[n].store(seen_actors[n], std::memory_order_relaxed);
     // gear-refused-0130 (patch 0058, DressedByUs): every actor whose gear we wear, the same rule as Next's Equip
     // (a puppet or donor, or another player's real Player; a local co-op player's real Player wears its own save).
