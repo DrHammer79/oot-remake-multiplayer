@@ -353,7 +353,7 @@ bool MapChange(std::string scene, std::string start) {
 
 bool WantsSoloFrame() {
     Glue& g = TheGlue();
-    if (g.starter.active() || g.trip.phase() != Trip::Phase::idle) {
+    if (g.starter.active() || g.watch.active() || g.trip.phase() != Trip::Phase::idle) {
         return true;   // (present-thread state: read where Frame writes it)
     }
     {
@@ -494,6 +494,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             LOG_WARNING(Core, "coop: teleport: arrival watch: no arrival at {} of {} after {} retry(s): given up",
                         g.watch.start(), g.watch.scene(), g.watch.retries());
             std::lock_guard lock(g.mutex);
+            if (std::exchange(g.map_retry, false)) {
+                g.want_map.reset();  // a retry still held (no free frame, no Link) is not asked after this
+            }
             g.Line(kNoArrivalLine);
         }
             break;
@@ -568,18 +571,24 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     }
     if (want_map) {
         // The bridge's warp: the same map change event as the respawn's entrance, with the scene and start asked for.
-        if (main_base == 0 || local.loading_banc || local.event || LoadReserved(local)) {
+        // The arrival watch's retry is also held while our Link's actor is missing (row 329b: a scene with no Link):
+        // asked once he exists. Not asked in time, the watch gives it up (kRetryWaitUs) with its line.
+        bool no_link = false;
+        if (map_retry && main_base != 0) {
+            CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
+            no_link = coop::host::PlayerReader(memory).find_player_actor().value_or(0) == 0;
+        }
+        if (main_base == 0 || local.loading_banc || local.event || LoadReserved(local) || no_link) {
             std::lock_guard lock(g.mutex);
             if (--g.map_frames_left <= 0) {
                 g.want_map.reset();
-                if (std::exchange(g.map_retry, false)) {
-                    g.Line(kNoArrivalLine);  // the watch's retry found no free frame: nothing more to try
-                }
+                g.map_retry = false;
                 LOG_INFO(Core, "coop: teleport: map change to {} at {}: dropped, no free frame for 5 s ({})",
                          want_map->first, want_map->second,
                          main_base == 0         ? "no game"
                          : local.loading_banc   ? "a load runs"
                          : local.event          ? "an event runs"
+                         : no_link              ? "our Link's actor is missing"
                                                 : "a scene load is reserved");
             }
         } else {
@@ -687,6 +696,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             if (g.event_scene.empty() || g.event_start.empty() || link == 0) {
                 LOG_WARNING(Core, "coop: teleport: the map change event not asked ({})",
                             link == 0 ? "our Link's actor was not found" : "no scene or start point");
+                // An arrival watch retry not asked here: the watch still waits for it (retry_pending) and gives it
+                // up with its line after kRetryWaitUs, never in silence.
             } else {
                 LOG_INFO(Core, "coop: teleport: asking the game's map change event {} for {} at {} (arrival {})",
                          kBancChangeEvent, g.event_scene, g.event_start, ArrivalEvent(g.event_scene, g.event_start));
