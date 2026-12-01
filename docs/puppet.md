@@ -484,7 +484,7 @@ What each case does now. "Handled" is by code and unit tests; none of these is p
 
 | Bit | Set while | Read from (the game's own state) |
 |---|---|---|
-| `loading` | No Link to read (a scene or save load, the title), or the title's menu is up | `PlayerReader` finds no player actor; Hookshot/Longshot's title menu (`CoopSave::TitleUp`) |
+| `loading` | No Link to read (a scene or save load, the title), or the title stay (issue #341): from the title's menu coming up until a live Link is read with the menu down | `PlayerReader` finds no player actor; Hookshot/Longshot's title menu (`CoopSave::TitleUp`); `Sampler::title_stay` (no samples while it lasts: the GameUI copy of Link's pose stays readable after the game destroyed Link, so before 0.12.1 a player who quit to the title kept sending it and stood frozen in the others' games) |
 | `in_cutscene` | Our Link is in an event (G1) | The event manager's running word or our Link's bound performer (`PlayerReading::event_running`, `our_link_in_event`) |
 | `in_menu` | A game menu is in front | Longshot's patch 0018 `hos_coop_menu_state().menu_open`: one of the game's menu screens (their update f_802f1380) has a focused button: the pause menu, the Key Items / Threads of Time / Map panel, a dialog. Also the quick-switch item menu: a running screen (patch 0018's row 141 list) that is a `UIShortCutScreen` opening or open (`CoopMapPage::QuickSwitchOpen`) |
 | `paused` | A game menu is in front and our Link is in no event | The same; the pause menu, the panel and the quick-switch menu stop the game's world, a talk's choices (a menu inside an event) do not. (`WorldStill`, opt-in only, below) |

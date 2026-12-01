@@ -569,6 +569,7 @@ std::optional<PlayerReading> PlayerReader::read() {
   if (!position) return std::nullopt;
   PlayerReading reading;
   reading.position = *position;
+  reading.link_actor = find_player_actor().has_value();  // issue #341: the GameUI copy outlives Link
   reading.rotation = read_rotation();
   reading.age = read_age();
   reading.scene = read_scene();
