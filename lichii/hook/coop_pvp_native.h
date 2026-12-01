@@ -709,8 +709,8 @@ struct NativeBody {
     Vec3 at{};
 };
 
-// Whose a new hit on our Link is: `exact` when the record's attacker word is a body or its sword; else the nearest
-// body within kNativeFromM of the record's attacker place (a hit's attacker word may be its sensor: row 230).
+// Whose a new hit on our Link is: `exact` when the hit's attacker (CoopHitReplay::ResolveAttacker of the record's
+// handle) is a body or its sword; else the nearest body within kNativeFromM of the record's attacker place.
 struct NativeMatch {
     std::uint8_t number = 0;
     bool exact = false;
@@ -740,8 +740,8 @@ inline NativeMatch NativeHitFrom(const std::vector<NativeBody>& bodies, std::uin
 // - a copy's hit while its gate is open: taken as the game counted it, and noted as credit;
 // - a copy's hit while its gate is closed but its sword can still be on the enemy layer (`hot_bits`, BladeGate::Hot:
 //   the layer we last asked is 8, or our 7 has not landed yet): refused, sum 0 (the game still plays the reaction,
-//   takes nothing). Matched by its sword or body word, or by place alone: the record's attacker word is a hit-sensor
-//   object, never the actor (row 230's probe, reports/enemies-proof-230.md), so in the game the place is the match;
+//   takes nothing). Matched by its sword or body (the actor the game takes from the record's attacker handle,
+//   CoopHitReplay::ResolveAttacker; the raw +0x240 word is a handle, never the actor), or by place alone;
 // - a place match of a player whose sword is surely on 7 (gate closed, nothing pending): an enemy's hit beside its
 //   copy, untouched. An exact word match while closed is refused all the same.
 struct NativeStepCall {
