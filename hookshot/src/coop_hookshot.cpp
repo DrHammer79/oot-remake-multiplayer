@@ -106,6 +106,7 @@
 #include "coop_objects_sync.h"
 #include "coop_off_frame.h"
 #include "coop_hit_replay.h"
+#include "coop_pvp_native_game.h"
 #include "coop_input.h"
 #include "coop_look.h"
 #include "coop_look_share.h"
@@ -219,6 +220,11 @@ std::uint64_t SteadyMs() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                           std::chrono::steady_clock::now().time_since_epoch())
                                           .count());
+}
+
+// Guest reads for CoopHitReplay::ResolveAttacker (the Life step's hit attacker).
+bool CoopRuntimeRead(std::uint64_t address, void* out, std::size_t size) {
+    return CoopRuntime::Read(address, out, size);
 }
 
 class BridgeGuest final : public CoopPuppet::Guest {
@@ -2971,17 +2977,36 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
             if (CoopRuntime::Read(a + CoopHitReplay::kLastHitId, &id, sizeof id) && id != 0xffffffffu &&
                 last_id.exchange(id, std::memory_order_relaxed) != id &&
                 CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec)) {
+                // PvP gap 4 (coop_pvp_native_game.h OnOurLinkStep): a hit of another player's copy's sword in our
+                // own game is noted as that player's credit, or refused (sum 0) while its gate is closed. Our own
+                // replay of a strike (the Mover's, CoopObjects::HurtOurLinkNative) names our Link as its attacker,
+                // never a copy, so it is never matched.
+                // The record's attacker word is a handle (CoopHitReplay::ResolveAttacker): the actor the game
+                // takes. Our own replay (CoopHitReplay::Replayer::Write) writes our Link's actor in that word
+                // itself: kept as written, so OnOurLinkStep still knows it as ours.
+                std::uint64_t raw = 0;
+                std::memcpy(&raw, rec.data(), sizeof raw);
+                const auto link = CoopObjects::OurLinkActor();
+                const std::uint64_t attacker =
+                    link && raw == *link ? raw : CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead);
+                CoopPvpNative::Vec3 from{};
+                std::memcpy(from.data(), &rec[CoopHitReplay::kRecFrom], sizeof from);
+                std::optional<std::int32_t> life_before;
+                std::uint64_t value = 0;
+                std::int32_t life = 0;
+                if (CoopRuntime::Read(a + CoopDbno::kLifeValueEntry, &value, sizeof value) && value != 0 &&
+                    CoopRuntime::Read(value + 8, &life, sizeof life)) {
+                    life_before = life;
+                }
+                *sum = CoopPvpNativeGame::OnOurLinkStep(attacker, from, *sum, life_before);
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
             }
         }
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another
         // game's hit gives (the life table) was scaled where that hit was dealt.
         const std::int32_t own = CoopDifficulty::TheKinds().Step(
-            a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(), [a] {
-                std::uint64_t attacker = 0;
-                return CoopRuntime::Read(a + CoopDifficulty::kHitAttacker, &attacker, sizeof attacker) ? attacker
-                                                                                                         : 0;
-            });
+            a, *sum, CoopDifficulty::Now(), CoopDifficulty::SteadyMs(),
+            [a] { return CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead); });
         t_life_pass = 0;
         t_life_dead = 0;
         bool judged = false;

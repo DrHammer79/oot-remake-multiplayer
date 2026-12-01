@@ -870,6 +870,54 @@ TEST_CASE("spawn: a seed copy is the stand-in the pack has, placed as the puppet
     CHECK(d.Live().at(7) == R::actor);
 }
 
+// downed-move-0130-2: the game's own actor with no physics body (the downed child's CrawlAnchor, a SimpleActor) is
+// placed with the engine's pending transform too, as the setter main+0xc6fd60 stores it for such an actor: with the
+// place alone its calc put it back where it was made. One with a body gets the place only, as before.
+TEST_CASE("spawn: a real copy with no body is placed with the pending transform, one with a body is not") {
+    namespace addr = CoopPuppet::addr;
+    using R = StandInRig;
+    for (const bool body : {false, true}) {
+        CAPTURE(body);
+        StandInRig rig;
+        constexpr std::uint64_t parts = 0x60000000;
+        rig.guest.Map(parts, 0x100);
+        rig.guest.Set(R::actor + addr::kActorParts, parts);
+        rig.guest.Set(parts + addr::kPartsPhysics, std::uint64_t{body ? 0x61000000u : 0u});
+        CoopSpawn::Director d;
+        Copy copy;
+        copy.key = 9;
+        copy.actor = "CrawlAnchor";
+        copy.real = true;
+        copy.position = {1.0f, 2.0f, 3.0f};
+        copy.rotation = std::array<float, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1};
+        d.SetInput(R::base, {copy});
+        REQUIRE(d.Step(rig.guest, false, 0, 0));  // malloc
+        auto c = d.Step(rig.guest, true, R::block, 0);
+        REQUIRE(c);
+        REQUIRE(c->function == R::base + addr::kCreate);
+        CHECK(rig.Name(*c) == "CrawlAnchor");
+        const std::uint64_t handle = c->x[3];
+        d.Step(rig.guest, true, 0, 0);
+        rig.guest.Set(handle, R::request);
+        rig.guest.Set(R::request, std::uint32_t{addr::kRequestReady});
+        REQUIRE(d.Step(rig.guest, false, 0, 16));  // take
+        d.Step(rig.guest, true, R::actor, 16);
+
+        // Our Link slid: the anchor is wanted elsewhere, turned.
+        copy.position = {5.0f, 6.0f, 7.0f};
+        copy.rotation = std::array<float, 9>{0, 0, 1, 0, 1, 0, -1, 0, 0};
+        d.SetInput(R::base, {copy});
+        d.Step(rig.guest, false, 0, 33);
+        REQUIRE(d.Live().count(9) == 1);
+        CHECK(d.Live().at(9) == R::actor);
+        CHECK(rig.guest.Get<float>(R::actor + addr::kActorPosition) == doctest::Approx(5.0f));
+        CHECK(rig.guest.Get<float>(R::actor + addr::kActorRotation + 8) == doctest::Approx(1.0f));
+        CHECK(rig.guest.Get<float>(R::actor + addr::kActorPositionRequest) == doctest::Approx(body ? 0.0f : 5.0f));
+        CHECK(rig.guest.Get<float>(R::actor + addr::kActorPositionRequest + 8) == doctest::Approx(body ? 0.0f : 7.0f));
+        CHECK(rig.guest.Get<float>(R::actor + addr::kActorRotationRequest + 8) == doctest::Approx(body ? 0.0f : 1.0f));
+    }
+}
+
 // A name the pack does not list is never asked for (an old pack, or no pack):
 // straight to the game's own actor.
 TEST_CASE("spawn: without the stand-in in the pack, the copy is the game's own seed") {
