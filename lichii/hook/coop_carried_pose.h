@@ -23,7 +23,9 @@
 // AS does not take (slot 0 never shows it after kMaxFirstTries plays) is left the same way.
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -52,8 +54,11 @@ public:
         flicker,   // kMaxReplays replays this carry: left to the game this carry (say it once)
     };
     // `carried`: a lift places our Link now; `actor`: our Link (0 none); `other_hold`: our downed Link is held in its
-    // lying pose (CoopDbno::Body::Crawl::HeldActor); `slot0`: our Link's slot-0 command (nothing: not read).
-    Do Frame(bool carried, std::uint64_t actor, bool other_hold, const std::optional<std::string>& slot0) {
+    // lying pose (CoopDbno::Body::Crawl::HeldActor); `slot0`: our Link's slot-0 command (nothing: not read); `pose`:
+    // the command to hold (order 2: a third game's carrier holds its player's sampled Lift* command, which changes
+    // from LiftUp to LiftWait to LiftThrow: a new command is played at once, not counted as a replay).
+    Do Frame(bool carried, std::uint64_t actor, bool other_hold, const std::optional<std::string>& slot0,
+             std::string_view pose = kPose) {
         const bool want = carried && actor != 0 && !other_hold;
         if (!carried) {
             given_up_ = false;  // the next carry tries again
@@ -72,8 +77,13 @@ public:
             return was ? Do::release : Do::nothing;
         }
         held_ = actor;
+        if (pose != pose_) {
+            pose_ = pose;
+            shown_ = false;
+            first_tries_ = 0;
+        }
         if (!slot0) return Do::nothing;  // not read: nothing played blind
-        if (*slot0 == kPose) {
+        if (*slot0 == pose_) {
             shown_ = true;
             return Do::nothing;
         }
@@ -90,8 +100,9 @@ public:
     std::uint64_t Held() const { return held_; }
     // Whether the game's play of `command` on `slot` of the held Link is skipped (the pose itself never is).
     bool Skips(std::int32_t slot, std::string_view command) const {
-        return held_ != 0 && slot == 0 && command != kPose;
+        return held_ != 0 && slot == 0 && command != pose_;
     }
+    const std::string& Pose() const { return pose_; }
     int Replays() const { return replays_; }
 
 private:
@@ -101,6 +112,7 @@ private:
         return why;
     }
     std::uint64_t held_ = 0;
+    std::string pose_{kPose};
     int first_tries_ = 0;
     int replays_ = 0;
     bool shown_ = false;
@@ -135,5 +147,98 @@ private:
 };
 
 Body& TheBody();
+
+// Order 2 (B #216, lift-anim-0131-2): the carrier seen on a third game. There the carrier is its real Player (the
+// planner's third_lifter: its Lifter holds the carried player's liftable donor, ThirdHold), which takes no bones
+// (Director::PoseFrame skips native slots), and its own action AI is never asked the game's Lift (verb 43, the
+// action that plays Lift_Up_Ruto / Pose_Ruto / Lift_Throw_Ruto on the carrier's own screen): ThirdHold only puts its
+// Lifter into the carry (state 3). So it walked arms down under the held donor. While its Lifter holds the donor
+// (Slot::third_carried + third_last_held) and the carrier's own sample names a Lift* command (its own screen's carry,
+// PLAYER_SAMPLE slot 0), that command is played on the real Player's slot 0 (the game's play call, as a puppet's) and
+// its AI's own slot-0 plays are skipped by the same wraps, with the same Rule (flicker guard included). An entry not
+// renewed for kStaleMs (its slot deleted or no longer native) skips nothing: a reused actor address is never held.
+// The AS root's Lift* commands (LiftReady, LiftUp, LiftWait, LiftPut, LiftThrow, LiftDrop).
+inline bool CarrierCommand(std::string_view command) {
+    return command.size() > 4 && command.substr(0, 4) == "Lift";
+}
+inline std::uint64_t SteadyMs() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
+class Carriers {
+public:
+    static constexpr std::size_t kNumbers = 32;
+    static constexpr std::uint64_t kStaleMs = 250;
+    // The calc thread (Director), one frame of player `number`'s real Player: `carrying`: its Lifter holds a donor
+    // and its sample is a Lift* `command`; `actor` / `controller`: the real Player and its AS controller; `slot0`:
+    // what its slot 0 plays (nothing: not read).
+    Rule::Do Frame(std::uint8_t number, bool carrying, std::uint64_t actor, std::uint64_t controller,
+                   const std::optional<std::string>& slot0, std::string_view command, std::uint64_t now_ms) {
+        if (number >= kNumbers) return Rule::Do::nothing;
+        std::lock_guard lock(mutex_);
+        Entry& e = e_[number];
+        const Rule::Do d = e.rule.Frame(carrying && controller != 0, actor, false, slot0, command);
+        const std::uint64_t held = e.rule.Held();
+        if (held == 0) e.skipped = 0;
+        e.controller.store(held != 0 ? controller : 0, std::memory_order_release);
+        e.actor.store(held, std::memory_order_release);
+        e.until_ms.store(held != 0 ? now_ms + kStaleMs : 0, std::memory_order_release);
+        std::uint32_t mask = any_.load(std::memory_order_relaxed);
+        mask = held != 0 ? (mask | (1u << number)) : (mask & ~(1u << number));
+        any_.store(mask, std::memory_order_release);
+        return d;
+    }
+    // Whether player `number`'s entry holds now (the director's cheap path: nothing to read when false).
+    bool Held(std::uint8_t number) const {
+        return number < kNumbers && (any_.load(std::memory_order_acquire) & (1u << number)) != 0;
+    }
+    // Game threads: the game's play of `command` on `slot` of `actor` (by request) or `controller` (slot play):
+    // skipped when a fresh entry holds it and `command` is not its pose. Lock-free while no carrier is held.
+    bool SkipPlay(std::uint64_t actor, std::int32_t slot, std::string_view command, std::uint64_t now_ms) {
+        return Skip(&Entry::actor, actor, slot, command, now_ms);
+    }
+    bool SkipSlotPlay(std::uint64_t controller, std::int32_t slot, std::string_view command, std::uint64_t now_ms) {
+        return Skip(&Entry::controller, controller, slot, command, now_ms);
+    }
+    bool Any() const { return any_.load(std::memory_order_acquire) != 0; }
+    std::uint64_t Skipped(std::uint8_t number) {
+        if (number >= kNumbers) return 0;
+        std::lock_guard lock(mutex_);
+        return e_[number].skipped;
+    }
+
+private:
+    struct Entry {
+        std::atomic<std::uint64_t> actor{0};
+        std::atomic<std::uint64_t> controller{0};
+        std::atomic<std::uint64_t> until_ms{0};
+        Rule rule;
+        std::uint64_t skipped = 0;
+    };
+    bool Skip(std::atomic<std::uint64_t> Entry::*key, std::uint64_t value, std::int32_t slot, std::string_view command,
+              std::uint64_t now_ms) {
+        std::uint32_t mask = any_.load(std::memory_order_acquire);
+        if (mask == 0 || value == 0 || slot != 0) return false;
+        for (std::size_t n = 0; n < kNumbers && mask != 0; ++n, mask >>= 1) {
+            if ((mask & 1u) == 0 || (e_[n].*key).load(std::memory_order_acquire) != value) continue;
+            if (now_ms >= e_[n].until_ms.load(std::memory_order_acquire)) return false;  // stale: not ours any more
+            std::lock_guard lock(mutex_);
+            if (!e_[n].rule.Skips(slot, command)) return false;
+            ++e_[n].skipped;
+            return true;
+        }
+        return false;
+    }
+    std::mutex mutex_;
+    std::array<Entry, kNumbers> e_{};
+    std::atomic<std::uint32_t> any_{0};
+};
+
+// (inline, no log: the director's test build links coop_puppet.cpp without this file's .cpp)
+inline Carriers& TheCarriers() {
+    static Carriers carriers;
+    return carriers;
+}
 
 }  // namespace CoopCarriedPose

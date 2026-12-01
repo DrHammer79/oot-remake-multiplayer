@@ -1052,7 +1052,7 @@ private:
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, navi_red, stray, own_state, head_show, head_hair, flame, dress, as_var,
-        late_take, late_drop
+        late_take, late_drop, carrier_pose
     };
     // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.
     std::optional<Call> LateStep(Slot& slot, Guest& guest);
@@ -1144,6 +1144,9 @@ private:
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
     // lift-hot-model-b step 2: the carrier's real Player's Lifter holds the carried player's donor (third games).
     std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
+    // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
+    // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
+    std::optional<Call> CarrierPoseCall(Slot& slot, const Target* target, Guest& guest);
     bool ThirdHeld(const Slot& slot) const;  // a donor slot a carrier's Lifter holds (no place, park or setter of ours)
     bool ThirdLetGoFirst(Slot& slot, const char* what);  // a held donor to be deleted or parked: let go first
     std::optional<Call> LetGoCall(Slot& slot);
