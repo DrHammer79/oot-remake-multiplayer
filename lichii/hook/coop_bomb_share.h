@@ -8,8 +8,8 @@
 // tests/lichii/bomb_share_test.cpp, the wiring in spawn_test.cpp.
 //
 // - Our Link lifts the copy of another player's bomb (the game's own lift on
-//   the real Item_Bomb copy: its animation says Lifted while its owner's does
-//   not): BOMB_TAKE once, and the copy is no longer put at the owner's place
+//   the real Item_Bomb copy: our Link's Lifter holds its id, TakenByOurLift;
+//   or its animation says Lifted while its owner's does not): BOMB_TAKE once, and the copy is no longer put at the owner's place
 //   (the game's lift holds it). The server asks the owner.
 // - HANDOVER_STATE for it: ours. The copy's actor becomes our own bomb (the
 //   director lets go of it without deleting it), with the epoch and the fuse
@@ -105,6 +105,22 @@ inline constexpr float kTakeReachM = 2.5f;
 // bomb plays Lifted on every copy through the director).
 inline bool LiftedHere(std::optional<bool> held_by_animation, bool owner_holds) {
     return held_by_animation.value_or(false) && !owner_holds;
+}
+
+// bomb-putaway-0131: the game's own word on a lift is our Link's Lifter: the id of the actor it holds
+// (Lifter+0x1a8, state +0x2b0 not 0; coop_lift_player.h namespace held) against the copy actor's own id
+// (+0x458), as row 312 keys a carried player (proven: owner-final3 B 72056 'our Link's Lifter holds this
+// copy'). The copy's own slot 0 'Lifted' was a phase-0 guess never seen in a game (proof-0116, owner-final3:
+// B picked up, carried and put away P1's bomb, verbs PreLift 42 -> Lift 43 -> putaway 56, with no BOMB_TAKE,
+// so the bomb stayed P1's and blew on P1's fuse on both games after B's pouch had taken it). Our Lifter
+// holding the copy is our lift wherever the copy is drawn; the animation stays a second way in, beside our
+// Link only. Never a copy its owner holds (`owner_holds`: the held stand-in is not the bomb).
+inline bool TakenByOurLift(bool lifter_holds, std::optional<bool> held_by_animation, bool owner_holds,
+                           bool near_our_link) {
+    if (owner_holds) {
+        return false;
+    }
+    return lifter_holds || (LiftedHere(held_by_animation, owner_holds) && near_our_link);
 }
 
 // Row 308: a copy our Link may be lifting. The director placed it at the
