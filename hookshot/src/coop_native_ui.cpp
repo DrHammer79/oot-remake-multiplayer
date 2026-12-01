@@ -546,21 +546,25 @@ namespace {
 std::atomic<bool> g_scene_loading{false};
 std::atomic<bool> g_title_up{false};   // (party-hud-crash-c126-6: the title's menu is up)
 std::atomic<bool> g_ui_up{false};        // patch 0018's HUD screen ran since the last scene load ended
+std::atomic<std::uint64_t> g_down_gen{0};   // PlayUiGeneration: +1 each time the play UI goes down
 std::mutex g_running_mutex;
 std::vector<std::uint64_t> g_running;   // patch 0018's running screens (empty: none, or not said)
 }  // namespace
 
 void SetSceneLoading(bool on) {
+    if (on && !g_scene_loading.exchange(true) && !g_title_up.load()) g_down_gen.fetch_add(1);
     g_scene_loading.store(on);
     if (on) g_ui_up.store(false);   // (a load: the play UI is up again only once the HUD screen has run after it)
 }
 bool SceneLoading() { return g_scene_loading.load(); }
 
 void SetTitleUp(bool up) {
+    if (up && !g_title_up.exchange(true) && !g_scene_loading.load()) g_down_gen.fetch_add(1);
     g_title_up.store(up);
     if (up) g_ui_up.store(false);   // (the title: the play UI is up again only once the HUD screen has run after it)
 }
 bool PlayUiDown() { return g_scene_loading.load() || g_title_up.load(); }
+std::uint64_t PlayUiGeneration() { return g_down_gen.load(); }
 
 void SetRunningScreens(std::optional<std::vector<std::uint64_t>> screens, std::optional<bool> hud_runs) {
     {

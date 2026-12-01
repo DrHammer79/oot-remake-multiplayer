@@ -686,3 +686,47 @@ TEST_CASE("review-b212-2: the balloon screen gone a step mid-fade and back: its 
     CHECK(lit(screen_root));
     CHECK(own(screen_root) == 1.0f);
 }
+
+TEST_CASE("review-b212-2: a new balloon screen made at an old one's address after a load is not faded or hidden by the old fade") {
+    FakeGame g;
+    SetUp(g);
+    CoopNativeUi::SetSceneLoading(false);
+    CoopNativeUi::SetRunningScreens(std::vector<std::uint64_t>{}, true);   // (the play UI up)
+    T::Balloons b;
+    const std::uint64_t screen_root = kLayout + 0x1000;
+    const auto lit = [&](std::uint64_t p) { return (g.Get<std::uint32_t>(p + T::addr::kPaneFlags) & 1u) != 0; };
+    const auto own = [&](std::uint64_t p) { return g.Get<float>(p + T::addr::kPaneOwnAlpha); };
+    const std::vector<T::Spot> one = {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}};
+    REQUIRE(b.Step(g, one, 1280, 720));
+    REQUIRE(lit(screen_root));
+    b.Step(g, {}, 1280, 720);   // ours gone: the root we showed fades
+    REQUIRE(own(screen_root) == 0.0f);
+    // A load: every play screen freed; the new balloon screen made at the same address, its root lit by the game for
+    // its own NPC balloon, at its own alpha.
+    CoopNativeUi::SetSceneLoading(true);
+    b.Step(g, {}, 1280, 720);
+    CoopNativeUi::SetSceneLoading(false);
+    CoopNativeUi::SetRunningScreens(std::vector<std::uint64_t>{}, true);
+    g.Put<std::uint32_t>(screen_root + T::addr::kPaneFlags, 1u);
+    g.Put<float>(screen_root + T::addr::kPaneOwnAlpha, 1.0f);
+    b.Step(g, {}, 1280, 720);
+    b.Step(g, {}, 1280, 720);
+    CHECK(lit(screen_root));                  // the game's to show: not hidden by our old fade
+    CHECK(own(screen_root) == 1.0f);          // nor faded
+    CHECK(b.Settled());
+    // Not a load (the screen not found for a step): the same screen, its fade kept and ended (as before).
+    REQUIRE(b.Step(g, one, 1280, 720));
+    g.Put<std::uint32_t>(screen_root + T::addr::kPaneFlags, 0u);   // (the game hid it: ours shows it)
+    b.Step(g, one, 1280, 720);
+    REQUIRE(lit(screen_root));
+    b.Step(g, {}, 1280, 720);
+    REQUIRE(own(screen_root) == 0.0f);
+    g.Put<std::uint32_t>(kManager + T::addr::kUiCount, 0);
+    b.Step(g, {}, 1280, 720);
+    g.Put<std::uint32_t>(kManager + T::addr::kUiCount, 2);
+    b.Step(g, {}, 1280, 720);
+    b.Step(g, {}, 1280, 720);
+    CHECK_FALSE(lit(screen_root));
+    CHECK(own(screen_root) == 1.0f);
+    CHECK(b.Settled());
+}
