@@ -523,8 +523,37 @@ class NativePvpTwinTest(unittest.TestCase):
             self.assertEqual(byml.loads(files[path]), CLIENTS[c])
             self.assertEqual(report["attention"][path], build._client_src(c))
         self.assertIn(ATTACK, files)
-        for key, ref in (("SensorHitRef", SENSOR_HIT), ("ReactionRef", REACTION), ("TargetRef", TARGET)):
+        for key, ref in (("SensorHitRef", SENSOR_HIT), ("TargetRef", TARGET)):
             self.assertEqual(doc["Components"][key], "?" + ref)  # the player's own (a real Player)
+
+    def test_enemy_hit_effect(self):
+        """Row 383: a hit on the twin plays an enemy's hit effect and sound (the slash), not Link's hurt flash:
+        its own ReactionParam, the player's with HitSetting IsFollowAffiliation false on the user "Enemy"."""
+        _, files, doc, report = make(pvp=True)
+        ref = doc["Components"]["ReactionRef"]
+        self.assertEqual(ref, "?" + native_copy._own_path(REACTION, "CoopNative_Adult_Pvp"))
+        react = load(files, ref)
+        self.assertEqual(react["x"], 2)  # the player's own params kept
+        self.assertEqual(react["ExtendedSettings"]["HitSetting"],
+                         {"$type": "game__reaction__HitSettingParam", "IsFollowAffiliation": False,
+                          "HitReactionUserNameEffect": "Enemy", "HitReactionUserNameSound": "Enemy"})
+        self.assertIn("ReactionRef", report["components"])
+        self.assertEqual(byml.loads(files[REACTION]), {"x": 2})  # the player's own file untouched
+        _, plain, pdoc, _ = make()
+        self.assertEqual(pdoc["Components"]["ReactionRef"], "?" + REACTION)  # plain copy: the player's
+
+    def test_enemy_hit_effect_keeps_the_players_hit_setting(self):
+        m = fake_members()
+        m[REACTION] = byml.dumps({"ExtendedSettings": {"HitSetting": {"$type": "game__reaction__HitSettingParam",
+                                                                       "IgnoreGuardResult": False}},
+                                  "OverwritePropertiesSound": [{"OverwriteValue": "Player"}]})
+        doc = native_copy.pvp_reaction(m, REACTION)
+        self.assertFalse(doc["ExtendedSettings"]["HitSetting"]["IgnoreGuardResult"])
+        self.assertEqual(doc["ExtendedSettings"]["HitSetting"]["HitReactionUserNameEffect"], "Enemy")
+        self.assertEqual(doc["OverwritePropertiesSound"], [{"OverwriteValue": "Player"}])
+        m[REACTION] = byml.dumps({"ExtendedSettings": {"HitSetting": {"$type": "other__Param"}}})
+        with self.assertRaises(native_copy.NativeCopyError):
+            native_copy.pvp_reaction(m, REACTION)
 
     def test_missing_piece_fails(self):
         for drop in ("ReactionRef", "TargetRef"):
