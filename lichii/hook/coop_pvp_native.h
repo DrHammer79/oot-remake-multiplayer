@@ -484,7 +484,7 @@ private:
 
 struct PathBInput {
     std::uint32_t weapon = 0;     // the attacker's weapon id (PLAYER_EQUIP)
-    bool guarding = false;        // our Link's main AS is a guard one (U5), facing the attacker within 120 deg
+    bool guarding = false;        // our Link guards toward the attacker, the game's rule (Guarding)
     bool guard_fails = false;     // the shield fails for this kind (BadConditionAttackGuard) or GuardBreakPower
 };
 
@@ -599,14 +599,29 @@ inline bool LegacyMelee(std::uint8_t cause) {
            cause == static_cast<std::uint8_t>(proto::DamageCause::hammer);
 }
 
-// Our Link guards toward the attacker (path B, 5.3): his main AS names a guard one (any case: "guard"; U5 reads
-// the game's names, the glue logs each one once) and the attacker stands within kGuardHalfDeg of his facing.
-// The game's GuardableAngleMaxDeg is 120 (DamageParameters/Player); it is taken as the whole cone (60 each side)
-// until U5's run shows otherwise.
-inline constexpr float kGuardHalfDeg = 60.0f;
+// Our Link guards toward the attacker (path B, 5.3; gap 5 of reports/hot-pvp-study.md): the game's own rule for a
+// Link, read from main and the romfs (reports/pvp-guard.md):
+// - The guard state is the game's: EquipmentUser +0x13a0 bit 5. The EquipmentUser's frame step clears it
+//   (main+0x20f430) and sets it (main+0x20f5e8, its only setter) when the shield in hand slot 4 is up (its component
+//   +0x3c8 state 1) and the command playing in ANY of the wearer's AS slots is a guard one (each slot's command
+//   flags, main+0x20f6b4..0x20f78c): the upper-body slot that raises the shield while Link walks, strafes or
+//   crouches counts as much as the main one. QueryTargetIsGuarding (main+0x2af2b30 -> main+0x2d0aae0) reads this
+//   bit for the game's enemies. No shield, no guard, the game's way; every shield, child or adult, the same step.
+// - The angle is the game's (DamageParameters/Player, romfs): GuardableAngleMaxDeg 120, an angle from Link's facing
+//   (0-180, as BackwardAttackAngleMinDeg 150 in the same table), and IsGuardFailureAttackerBackward: an attacker
+//   behind Link breaks the guard. Behind is from 150 degrees, or from 90 while Link is Z-targeting
+//   (IsUseBackwardAtkAngleForToggle, BackwardAtkAngleMinDegForToggle 90; Player is the one table with them). So a
+//   guard holds within 120 degrees of the facing, within 90 while Z-targeting.
+// - The guard words not read (no Link this walk, PvP off): the main AS name's "guard" is the rule (the old one).
+inline constexpr float kGuardableAngleMaxDeg = 120.0f;            // GuardableAngleMaxDeg
+inline constexpr float kBackwardAttackAngleMinDeg = 150.0f;       // BackwardAttackAngleMinDeg
+inline constexpr float kBackwardAtkAngleMinDegForToggle = 90.0f;  // BackwardAtkAngleMinDegForToggle
+inline constexpr std::uint64_t kGuardWordsRead = std::uint64_t{1} << 63;  // CoopObjects::OurLinkGuardWords' read bit
+inline constexpr unsigned kGuardWordsEuShift = 8;                  // the EquipmentUser word's place in the words
+inline constexpr std::uint64_t kEuGuarding = std::uint64_t{1} << 5;  // EquipmentUser +0x13a0 bit 5
 
-inline bool GuardAnim(std::string_view name) {
-    constexpr std::string_view word = "guard";
+namespace detail {
+inline bool HasWord(std::string_view name, std::string_view word) {
     for (std::size_t i = 0; i + word.size() <= name.size(); ++i) {
         bool same = true;
         for (std::size_t k = 0; k < word.size() && same; ++k) {
@@ -617,6 +632,31 @@ inline bool GuardAnim(std::string_view name) {
         if (same) return true;
     }
     return false;
+}
+}  // namespace detail
+
+// The old rule, kept for when the game's words are not read: a main AS name with "guard" (any case).
+inline bool GuardAnim(std::string_view name) { return detail::HasWord(name, "guard"); }
+
+// Link is Z-targeting: his main AS is one of the lock-on moves (LockOnWait, LockOnMove, CrouchLockOnMove, ...).
+inline bool LockOnStance(std::string_view name) { return detail::HasWord(name, "lockon"); }
+
+// The game's guard bit in CoopObjects::OurLinkGuardWords' packing; nullopt when the words were not read.
+inline std::optional<bool> GameGuardBit(const std::optional<std::uint64_t>& words) {
+    if (!words || (*words & kGuardWordsRead) == 0) return std::nullopt;
+    return ((*words >> kGuardWordsEuShift) & kEuGuarding) != 0;
+}
+
+// Our Link's guard as the game has it this frame: its bit when read, else the old AS name rule.
+inline bool GuardOn(const std::optional<std::uint64_t>& words, const std::optional<std::string_view>& main_anim) {
+    if (const auto bit = GameGuardBit(words)) return *bit;
+    return main_anim && GuardAnim(*main_anim);
+}
+
+// The widest angle from the facing a guard holds at (degrees): GuardableAngleMaxDeg, cut by the backward angle
+// (IsGuardFailureAttackerBackward).
+inline float GuardHalfDeg(bool lock_on) {
+    return std::min(kGuardableAngleMaxDeg, lock_on ? kBackwardAtkAngleMinDegForToggle : kBackwardAttackAngleMinDeg);
 }
 
 // Link's facing on the ground: his rotation (x, y, z, w) turning +z (the game's forward), y dropped.
@@ -631,18 +671,20 @@ inline std::optional<std::array<float, 2>> FacingXZ(const proto::Quat& q) {
     return std::array<float, 2>{fx / len, fz / len};
 }
 
-inline bool FacesToward(const proto::Quat& rotation, const Vec3& self, const Vec3& other) {
+// `other` is less than `half_deg` off the facing (an attacker at exactly 90 degrees while Z-targeting is behind:
+// the game's backward angle is a "MinDeg", it starts there).
+inline bool FacesToward(const proto::Quat& rotation, const Vec3& self, const Vec3& other, float half_deg) {
     const auto f = FacingXZ(rotation);
     const float dx = other[0] - self[0], dz = other[2] - self[2];
     const float len = std::sqrt(dx * dx + dz * dz);
     if (!f || !(len > 1e-4f)) return false;
     const float cos = ((*f)[0] * dx + (*f)[1] * dz) / len;
-    return cos >= std::cos(kGuardHalfDeg * 3.14159265f / 180.0f);
+    return cos > std::cos(half_deg * 3.14159265f / 180.0f) + 1e-6f;
 }
 
-inline bool Guarding(const std::optional<std::string_view>& main_anim, const std::optional<proto::Quat>& rotation,
-                     const Vec3& self, const Vec3& attacker) {
-    return main_anim && rotation && GuardAnim(*main_anim) && FacesToward(*rotation, self, attacker);
+inline bool Guarding(bool guard_on, bool lock_on, const std::optional<proto::Quat>& rotation, const Vec3& self,
+                     const Vec3& attacker) {
+    return guard_on && rotation && FacesToward(*rotation, self, attacker, GuardHalfDeg(lock_on));
 }
 
 // Whether our Link guarded toward a place, each frame over the last second (5.6, "a shield raised just before"):
@@ -653,9 +695,10 @@ inline bool Guarding(const std::optional<std::string_view>& main_anim, const std
 // still guards: lag is paid by the attacker, never by a hit through a shield.
 class GuardRing {
 public:
-    void Push(std::uint64_t t_us, bool guard_anim, const std::optional<proto::Quat>& rotation, const Vec3& at) {
+    void Push(std::uint64_t t_us, bool guard_on, bool lock_on, const std::optional<proto::Quat>& rotation,
+              const Vec3& at) {
         if (!states_.empty() && t_us < states_.back().t_us) states_.clear();  // a clock step: start again
-        states_.push_back({t_us, guard_anim && rotation.has_value(), rotation.value_or(proto::Quat{}), at});
+        states_.push_back({t_us, guard_on && rotation.has_value(), lock_on, rotation.value_or(proto::Quat{}), at});
         while (!states_.empty() && t_us - states_.front().t_us > kRingUs) states_.pop_front();
     }
     void Clear() { states_.clear(); }
@@ -670,15 +713,17 @@ public:
                 best_gap = gap;
             }
         }
-        return best != nullptr && best->guard && FacesToward(best->rotation, best->at, attacker);
+        return best != nullptr && best->guard &&
+               FacesToward(best->rotation, best->at, attacker, GuardHalfDeg(best->lock_on));
     }
 
 private:
     struct State {
-        std::uint64_t t_us;
-        bool guard;
-        proto::Quat rotation;
-        Vec3 at;
+        std::uint64_t t_us = 0;
+        bool guard = false;
+        bool lock_on = false;
+        proto::Quat rotation{};
+        Vec3 at{};
     };
     std::deque<State> states_;
 };

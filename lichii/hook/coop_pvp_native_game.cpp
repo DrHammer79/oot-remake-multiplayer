@@ -299,8 +299,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
         if (reading) {
             g.own.Push(server_now_us, reading->position);
-            g.guard.Push(server_now_us, reading->animation && CoopPvpNative::GuardAnim(reading->animation->name),
-                         reading->rotation, reading->position);
+            // The game's guard (EquipmentUser +0x13a0 bit 5: the shield up in any AS slot, the upper body's too) and
+            // the Z-target stance that narrows its angle (CoopPvpNative::Guarding, gap 5).
+            std::optional<std::string_view> main_anim;
+            if (reading->animation) main_anim = reading->animation->name;
+            g.guard.Push(server_now_us, CoopPvpNative::GuardOn(CoopObjects::OurLinkGuardWords(), main_anim),
+                         main_anim && CoopPvpNative::LockOnStance(*main_anim), reading->rotation, reading->position);
         }
     }
     // The attacker's weapon as PLAYER_EQUIP names it (path B's BaseAttack).
@@ -377,26 +381,32 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             in.weapon = weapon_of(a);
             const proto::Vec3 at_self = reading ? reading->position : proto::Vec3{};
             // Now, or when the attacker's copy of us showed it (5.6: a shield raised or lowered just before).
+            // The game's guard rule (gap 5): its guard bit, its angle, narrower while Z-targeting.
+            const auto words = CoopObjects::OurLinkGuardWords();
+            const bool guard_on = CoopPvpNative::GuardOn(words, anim);
+            const bool lock_on = anim && CoopPvpNative::LockOnStance(*anim);
             in.guarding = CoopPvpNative::GuardsStrike(
-                reading && CoopPvpNative::Guarding(anim, reading->rotation, at_self, s.from), g.guard, s);
+                reading && CoopPvpNative::Guarding(guard_on, lock_on, reading->rotation, at_self, s.from), g.guard, s);
             if (anim && g.guard_names.size() < 64 && g.guard_names.insert(std::string(*anim)).second) {
-                LOG_INFO(Core, "coop: pvp native: U5: our Link's main AS at a strike: {} (guard {})", *anim,
-                         CoopPvpNative::GuardAnim(*anim) ? "yes" : "no");
+                LOG_INFO(Core, "coop: pvp native: U5: our Link's main AS at a strike: {} (name guard {}, lock-on {})",
+                         *anim, CoopPvpNative::GuardAnim(*anim) ? "yes" : "no", lock_on ? "yes" : "no");
             }
-            // The U5 probe of the game's own guard bits (reports/fable-puppet-pvp-2.md step 2), every strike (at most
-            // 256 lines a run): measured against the AS name above before Guarding uses them.
+            // The game's own guard bits at each strike (at most 256 lines a run): what Guarding used, beside the
+            // old AS name rule, for the owner's logs.
             static std::uint32_t guard_bit_lines = 0;
             if (guard_bit_lines < 256) {
                 ++guard_bit_lines;
-                if (const auto w = CoopObjects::OurLinkGuardWords()) {
-                    const auto part = static_cast<std::uint32_t>(*w & 0xff);
-                    const auto eu = static_cast<std::uint32_t>((*w >> 8) & 0xffffffffu);
+                if (words) {
+                    const auto part = static_cast<std::uint32_t>(*words & 0xff);
+                    const auto eu = static_cast<std::uint32_t>((*words >> 8) & 0xffffffffu);
                     const bool as_guard = anim && CoopPvpNative::GuardAnim(*anim);
                     LOG_INFO(Core, "coop: pvp native: U5 bits at P{}'s strike {}: player +0x32 {:#04x} (bit 4 {}), "
-                                   "EquipmentUser +0x13a0 {:#010x} (bit 5 {}), AS guard {}", a, s.seq, part,
-                             (part >> 4) & 1u, eu, (eu >> 5) & 1u, as_guard ? "yes" : "no");
+                                   "EquipmentUser +0x13a0 {:#010x} (bit 5 {}), AS guard {}, lock-on {}, guarded {}",
+                             a, s.seq, part, (part >> 4) & 1u, eu, (eu >> 5) & 1u, as_guard ? "yes" : "no",
+                             lock_on ? "yes" : "no", in.guarding ? "yes" : "no");
                 } else {
-                    LOG_INFO(Core, "coop: pvp native: U5 bits at P{}'s strike {}: not read", a, s.seq);
+                    LOG_INFO(Core, "coop: pvp native: U5 bits at P{}'s strike {}: not read (the AS name rule; guarded "
+                                   "{})", a, s.seq, in.guarding ? "yes" : "no");
                 }
             }
             g.mercy.Since(CoopPvp::LastHurt());  // one mercy for both paths (row 309, review-c123-25)
