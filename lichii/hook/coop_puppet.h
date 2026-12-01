@@ -663,6 +663,12 @@ public:
     std::uint64_t LivePvpParkedActor(std::uint8_t number) const {
         return number < live_pvp_parked_.size() ? live_pvp_parked_[number].load(std::memory_order_relaxed) : 0;
     }
+    // Row 382: player `number`'s _Pvp body that is DRAWN at their place (the shown twin, a drawn donor, or their
+    // plain _Pvp puppet while it is not hidden), 0 when none is. Every other live _Pvp body of theirs (the parked
+    // twin or donor, a plain puppet parked for a hide) is no target: the lock-on must never follow it away.
+    std::uint64_t LivePvpAimActor(std::uint8_t number) const {
+        return number < live_pvp_aim_.size() ? live_pvp_aim_[number].load(std::memory_order_relaxed) : 0;
+    }
     // Any thread (row 177): player `number`'s puppet actor while it is live, shown and seen by enemies here (a
     // pack with perception, not its quiet copy), as of the last calc frame; 0 otherwise. A hit that player made
     // on an enemy of ours names it as the attacker (CoopHitReplay::ReplayAttacker).
@@ -1234,6 +1240,7 @@ private:
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> native_dressed_{};  // SetNativeDressed
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_actor_{};  // LivePvpActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_parked_{};  // LivePvpParkedActor()
+    std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_aim_{};  // LivePvpAimActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
     std::array<std::atomic<std::uint64_t>, kDressedMax> dressed_actor_{};  // DressedByUs()
     std::atomic<bool> perceived_{false};  // SetPerceived
