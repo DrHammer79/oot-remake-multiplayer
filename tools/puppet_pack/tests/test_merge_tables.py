@@ -899,6 +899,38 @@ class MergeRowsTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.path(SEED, mt.ROWS_MARK)))
         self.assertFalse(os.path.exists(self.path(SEED, mt.ROWS_KEEP)))
 
+    def test_a_seed_with_its_own_tag_table_gets_the_pvp_rows(self):
+        # pvp-cursor: the pack ships the tag table (its _Pvp actors' LockOnCursorAsEnemy). A mod with its own copy wins
+        # it; unmerged, the module's OutsideActorRows would show the others as fairies. Merged as rows by full path,
+        # written back as a tag table: the seed's rows and tags kept, the pack's _Pvp rows added.
+        from puppet_pack import tag_table as tt
+        tag = "Tag.Product.111.rstbl.byml.zs"
+
+        def put_tags(mod, rows, tags):
+            p = self.path(mod, "romfs", "RSDB", tag)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(zstandard.ZstdCompressor(write_content_size=True).compress(byml.dumps(tt.table(
+                    [(tt.ACTOR_PREFIX, n, tt.ACTOR_SUFFIX, frozenset(t)) for n, t in rows], tags))))
+            return p
+        game = [("Npc_Mido", ()), ("Obj_AttentionRock_A_01", (tt.LOCK_ON_ENEMY,))]
+        put_tags(PACK, game + [("CoopPuppet_Child_Pvp", (tt.LOCK_ON_ENEMY,))], [tt.LOCK_ON_ENEMY, "Npc"])
+        own = read(put_tags(SEED, game + [("Rando_Item", ("Rando",))], [tt.LOCK_ON_ENEMY, "Npc", "Rando"]))
+        self.put_sizes(PACK, 5000)
+        self.put_sizes(SEED, 4000)
+        failed, _ = self.run_all()
+        self.assertEqual(failed, 0, self.lines)
+        with open(self.path(SEED, "romfs", "RSDB", tag), "rb") as f:
+            data = mt.Codec(self.romfs).unpack(f.read())
+        rows = {r[1]: r[3] for r in tt.rows_of(byml.loads(data))}
+        self.assertEqual(rows, {"Npc_Mido": set(), "Obj_AttentionRock_A_01": {tt.LOCK_ON_ENEMY},
+                                "Rando_Item": {"Rando"}, "CoopPuppet_Child_Pvp": {tt.LOCK_ON_ENEMY}})
+        self.assertEqual(byml.loads(data)["TagList"], sorted([tt.LOCK_ON_ENEMY, "Npc", "Rando"]))
+        mark = read(self.path(SEED, mt.ROWS_MARK)).decode("utf-8")
+        self.assertIn(f"table {tag} ", mark)   # (coop_rando RowsMergedByKit: no fairies)
+        mt.undo(self.mods, self.say)
+        self.assertEqual(read(self.path(SEED, "romfs", "RSDB", tag)), own)
+
     def test_a_pack_made_again_is_merged_again_from_the_kept_copy(self):
         self.seed_with_own_tables()
         self.run_all()

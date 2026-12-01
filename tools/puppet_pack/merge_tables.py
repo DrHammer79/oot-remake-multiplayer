@@ -59,9 +59,9 @@ import sys
 
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from puppet_pack import byml, charsel_names, msbt, pause_menu, rstb, sarc, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
+    from puppet_pack import byml, charsel_names, msbt, pause_menu, rstb, sarc, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs  # noqa: E402
 else:
-    from . import byml, charsel_names, msbt, pause_menu, rstb, sarc, title_menu, tunic, tunic_extra, ui_pack, zs
+    from . import byml, charsel_names, msbt, pause_menu, rstb, sarc, tag_table, title_menu, tunic, tunic_extra, ui_pack, zs
 
 LIST_FILE = "coop-mods.list"
 KEEP_DIR = "_coop-size-table"
@@ -581,15 +581,24 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
             pack_raw = f.read()
         pack_data = codec.unpack(pack_raw)
     orig_data = codec.unpack(orig_raw)
-    rows = rows_of(orig_data)
+    # pvp-cursor: the tag table (Tag.Product: the _Pvp actors' LockOnCursorAsEnemy, tag_table.py) is no list of rows;
+    # as rows keyed by their full path it merges as the others, and is written back as a tag table.
+    tags = tag_table.is_tag_table(fname)
+    parse = tag_table.merge_rows if tags else rows_of
+    tag_lists = []
+    rows = parse(orig_data)
+    if tags:
+        tag_lists.append(tag_table.tag_list(orig_data))
     have = {row_id(r) for r in rows}
-    pack_rows = rows_of(pack_data) if pack_table else []
+    pack_rows = parse(pack_data) if pack_table else []
+    if tags and pack_table:
+        tag_lists.append(tag_table.tag_list(pack_data))
     added = [r for r in pack_rows if row_id(r) not in have]
     taken, both, lengths = {}, [], []
     games = {}
     if os.path.isfile(game):
         with open(game, "rb") as f:
-            games = {row_id(r): r for r in rows_of(codec.unpack(f.read()))}
+            games = {row_id(r): r for r in parse(codec.unpack(f.read()))}
     # The pack's changed rows of the game's own (UIScreen's Title_00 with Common added to its archives): taken where
     # the winner's row is still the game's own, as another mod's changed row is.
     mine = {row_id(r): r for r in rows}
@@ -602,8 +611,10 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
         for (_, p), t in reversed(list(zip(others, more))):
             with open(t, "rb") as f:
                 their_data = codec.unpack(f.read())
+            if tags:
+                tag_lists.append(tag_table.tag_list(their_data))
             lengths.append((p, len(their_data)))
-            take, b = changed_entries({row_id(r): r for r in rows_of(their_data)}, games, mine,
+            take, b = changed_entries({row_id(r): r for r in parse(their_data)}, games, mine,
                                       skip={row_id(r) for r in added})
             both += [k for k in b if k not in both]
             for k, r in take.items():
@@ -612,7 +623,8 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
         by_id = {row_id(r): r for r in rows + added}
         by_id.update(taken)
         # (sorted by the key's bytes, as the game's own tables are: __RowId, or Name in UIScreen)
-        new_data = byml.dumps([by_id[k] for k in sorted(by_id, key=lambda s: s.encode("utf-8"))])
+        merged = [by_id[k] for k in sorted(by_id, key=lambda s: s.encode("utf-8"))]
+        new_data = tag_table.merge_dumps(merged, tag_lists) if tags else byml.dumps(merged)
         data = codec.pack(new_data, orig_raw)
     else:
         new_data, data = orig_data, orig_raw

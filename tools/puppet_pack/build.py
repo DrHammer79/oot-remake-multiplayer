@@ -1350,6 +1350,42 @@ def pvp_name(actor):
     return actor + PVP_SUFFIX
 
 
+# PvP gap 3 (pvp-cursor, OWNER 12-01 "make PvP perfect"): a player you lock on gets the game's ENEMY lock-on cursor
+# while PvP is on. The cursor manager's update (main+0x20ffc0) takes the enemy look when HasTag(target,
+# "LockOnCursorAsEnemy") (main+0x2c3a60 at main+0x2108e0); the tag lives in RSDB/Tag.Product.<v>.rstbl.byml.zs
+# (tag_table.py), which the pack never touched, so no puppet had it. Every `_Pvp` actor the pack makes (puppets, their
+# twins, the native copies' CoopNative_*_Pvp) gets a row with that tag. The hook makes a `_Pvp` actor only while PvP is
+# on (coop_pvp_native_game.cpp Frame: CoopPvp::On() and the player up -> SetPvpCopies), so friendly co-op and a downed
+# player keep the plain actor and the game's normal cursor. A romfs without the table, or one this cannot read, makes
+# the pack without it (a note): the cursor stays the normal one, nothing else changes.
+def pvp_cursor_tags(romfs, dicts, table, new_rows, log):
+    """(the tag table's path, its new bytes) with LockOnCursorAsEnemy on every `_Pvp` actor of `new_rows` (the new
+    ActorInfo row ids), its size-table entry raised as the ActorInfo's; None when there is no `_Pvp` actor or no table."""
+    from . import tag_table
+    actors = sorted({r for r in new_rows if r.endswith(PVP_SUFFIX)})
+    if not actors:
+        return None
+    hits = sorted(glob.glob(os.path.join(romfs, tag_table.GLOB)))
+    if len(hits) != 1:
+        log(f"note: {len(hits)} files for {tag_table.GLOB}: the _Pvp players keep the normal lock-on cursor")
+        return None
+    path = hits[0]
+    try:
+        old = dicts.decompress(read(path))
+        new, added = tag_table.with_tag(old, actors)
+    except (ValueError, KeyError, IndexError, struct.error) as e:   # (TagError, BymlError and zstd's are ValueErrors)
+        log(f"note: {rel(romfs, path)}: {e}: the _Pvp players keep the normal lock-on cursor")
+        return None
+    key = strip_zs(rel(romfs, path))
+    size = table.get(key)
+    if size is None:
+        log(f"note: the size table has no {key}: the _Pvp players keep the normal lock-on cursor")
+        return None
+    table.set(key, size + max(0, len(new) - len(old)) + PACK_SIZE_MARGIN)
+    log(f"{rel(romfs, path)}: {tag_table.LOCK_ON_ENEMY} on {len(actors)} _Pvp actors ({len(added)} new rows)")
+    return path, new
+
+
 # Row 367 (0.13.0 rc15 crash, reports/crash-pvp-367.md): the `_Pvp` copy had the player's LifeParam as it is. Its
 # DamageParameters says DamageCalculatorExtensionType and GuardCalculatorExtensionType "Player" (murmur3 145979025),
 # its HealParameters HealCalculatorExtensionType "Player". With them the game's Life set-up (main+0x2e44600, its
@@ -3462,7 +3498,9 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                 else:
                     write(os.path.join(out_romfs, r), data)
             log(f"wrote {len(voiced['files'])} voice files")
-    for path, new in ((ai_path, ai_new), (gai_path, gai_new), (rs_path, table.dumps())):
+    tag_file = pvp_cursor_tags(romfs, dicts, table, [r["__RowId"] for r in new_ai], log)
+    for path, new in ((ai_path, ai_new), (gai_path, gai_new), *((tag_file,) if tag_file else ()),
+                      (rs_path, table.dumps())):
         r = rel(romfs, path)
         write(os.path.join(out_romfs, r), recompress(dicts, read(path), new))
         log(f"wrote {r}")
@@ -3510,6 +3548,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         **({"sound_lists": sound_lists} if sound_lists else {}),   # (no voices: the manifest as before)
         "xlink": "player" if sound and not basic_xlink else "basic",
         "tables": [rel(romfs, p) for p in (ai_path, gai_path, rs_path)],
+        **({"tag_table": rel(romfs, tag_file[0])} if tag_file else {}),   # (pvp-cursor: the _Pvp rows' enemy cursor)
         "title_rows": bool(title_rows),  # asked for (--title-rows); title_menu: what was made
         "title_menu": title_files,
         "pause_menu": pause_files,
