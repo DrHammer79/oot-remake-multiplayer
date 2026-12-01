@@ -51,6 +51,39 @@ int main() {
         CHECK(drawn_parts.written_parts(0x1000, 0x3000, 1, 10, parts) && parts.size() == 1 && parts[0].first == 0 &&
               parts[0].second == 0x1000);
     }
+    {   // review-b212-2: a finalized target never drawn again, 1-3 writes per pause open: each upload drops the parts it
+        // took, so 17 write + upload rounds never reach kMaxParts (never the whole image, the flash)
+        mkwvk::GpuWriteHistory rounds;
+        std::vector<std::pair<uint64_t, uint64_t>> parts;
+        rounds.watch(1, 0x100000, 0x200000);
+        rounds.drew(1, 0x100000, 0x200000, 1);
+        uint64_t v = 1;
+        for (int round = 0; round < 17; ++round) {
+            const uint64_t at = 0x100000 + (uint64_t)round * 0x2000;
+            rounds.record(at, at + 0x1000, ++v);
+            rounds.record(at + 0x8000 * 3, at + 0x8000 * 3 + 0x800, ++v);
+            rounds.complete(v);
+            CHECK(rounds.written_parts(0x100000, 0x200000, 1, v, parts) && parts.size() == 2);
+            rounds.uploaded_parts(0x100000, 0x200000, 1, v);
+            CHECK(!rounds.written_parts(0x100000, 0x200000, 1, v, parts));   // (nothing left to take)
+        }
+        // a part still running is kept for the next upload
+        rounds.record(0x100000, 0x101000, v + 1);
+        rounds.uploaded_parts(0x100000, 0x200000, 1, v + 1);
+        rounds.complete(v + 1);
+        CHECK(rounds.written_parts(0x100000, 0x200000, 1, v + 1, parts) && parts.size() == 1);
+    }
+    {   // more than kMaxParts writes between uploads: one part covering them all, still not the whole image
+        mkwvk::GpuWriteHistory many;
+        std::vector<std::pair<uint64_t, uint64_t>> parts;
+        many.watch(1, 0x100000, 0x200000);
+        many.drew(1, 0x100000, 0x200000, 1);
+        for (uint64_t i = 0; i <= 16; ++i)
+            many.record(0x110000 + i * 0x2000, 0x110000 + i * 0x2000 + 0x100, 2 + i);
+        many.complete(2 + 16);
+        CHECK(many.written_parts(0x100000, 0x200000, 1, 2 + 16, parts) && parts.size() == 1 &&
+              parts[0].first == 0x10000 && parts[0].second == 0x10000 + 16 * 0x2000 + 0x100);
+    }
     {   // row 322: an image drawn in this present is not reported for write-back; one drawn before is
         mkwvk::GpuWriteHistory frames;
         std::vector<std::pair<uint64_t, uint64_t>> wb;
