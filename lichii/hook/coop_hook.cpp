@@ -2551,14 +2551,14 @@ private:
         if (!view.game) {
             return;
         }
-        // tags-jitter-0121: the finished frame's camera moved onto the view the game builds now (CoopCamera::Now).
+        // tags-jitter-0121: the finished frame's camera moved by how the game's view changed since (CoopCamera::Now).
         CoopCamera::Rebased how = CoopCamera::Rebased::none;
         const auto camera = CoopCamera::Now(&how);
         const bool fresh = camera && view.at - camera->at < kCameraStale;
         if (const unsigned bit = 1u << static_cast<unsigned>(how); fresh && !(rebased_said_ & bit)) {
             rebased_said_ |= bit;   // (each once: a camera cut is refused for a frame or two, every door)
             LOG_INFO(Core, "coop: camera: {}", how == CoopCamera::Rebased::rebased
-                ? "placed by the view the game builds this frame (hos_coop_view), the lens from the renderer's"
+                ? "the renderer's last frame moved by how the game's view (hos_coop_view) changed since it was drawn"
                 : how == CoopCamera::Rebased::refused
                     ? "the game's view is not the renderer's camera a frame on: placed by the renderer's last frame"
                     : "placed by the renderer's last frame (no view from the game)");
