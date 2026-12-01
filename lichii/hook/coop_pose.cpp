@@ -795,6 +795,12 @@ struct State {
     std::uint64_t navi = 0, navi_search_ms = 0;
     bool navi_searched = false;
     unsigned navi_written = 0;
+    // navi-pose-budget: her pose (NaviSkeletonId), apart from the held pieces: she goes after Link's
+    // body, in what his moving bones leave, and at least every kNaviMinGapMs in a small slot
+    // (TakeOutgoing). Her picker is pieces_sent[her id].
+    std::optional<Pose> navi_outbox;
+    std::uint64_t navi_sent_ms = 0;  // her last pose sent
+    unsigned navi_sent_n = 0;
     // Which of Link's moving bones go in the next pose (what plan.bytes leaves them).
     BonePicker picker;
     // Every bone whole (StillPicker), from the same read as outbox.
@@ -891,6 +897,7 @@ std::optional<Pose> ReadLocal(State& s, CoopPuppet::Guest& guest, std::uint64_t 
 }
 
 inline constexpr std::uint64_t kNaviSearchMs = 500;  // as CoopFairy::Wings::kSearchMs
+static_assert(kNaviMinGapMs * 2 < kFreshMs, "her slot comes well inside kFreshMs");
 
 std::atomic<std::uint64_t>& OurNaviCell() {
     static std::atomic<std::uint64_t> navi{0};
@@ -1126,13 +1133,14 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
             }
             const bool navi_out = s.navi != 0 && CoopFairy::ActorPresent(guest, s.navi);
             OurNaviCell().store(navi_out ? s.navi : 0, std::memory_order_relaxed);
-            // Her pose, as one more piece (NaviSkeletonId), while she is out.
+            // Her pose (NaviSkeletonId), while she is out: not a held piece (navi-pose-budget, TakeOutgoing).
+            s.navi_outbox.reset();
             if (NaviPoseOn()) {
                 if (navi_out) {
                     if (const auto skel = FindSkeleton(guest, s.navi)) {
                         if (auto pose = ReadPiece(guest, *skel)) {
                             pose->skeleton = NaviSkeletonId(skel->count);
-                            s.pieces_outbox.push_back(std::move(*pose));
+                            s.navi_outbox = std::move(*pose);
                         }
                     }
                 }
@@ -1179,11 +1187,11 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
                    " written/s, " + std::to_string(s.refused) + " refused/s; held pieces " +
                    std::to_string(s.pieces_outbox.size()) + " ours, " +
                    std::to_string(s.pieces_sent_n) + " sent/s, " + std::to_string(s.pieces_written) +
-                   " written/s; last write kept " +
+                   " written/s; Navi " + std::to_string(s.navi_sent_n) + " sent/s; last write kept " +
                    std::to_string(s.kept) + ", overwritten " + std::to_string(s.overwritten) +
                    facing);
         s.sent = s.received = s.written = s.refused = s.kept = s.overwritten = 0;
-        s.pieces_sent_n = s.pieces_written = 0;
+        s.pieces_sent_n = s.pieces_written = s.navi_sent_n = 0;
     }
 }
 
@@ -1267,7 +1275,8 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
     // puppet-budget: everything this send carries fits plan.bytes on the wire (headers included):
     // first up to kStillBones whole bones (issue 152: a bone held still at its own value), then
     // the held pieces (issue 158) in at most half of what is left, then Link's moving bones in the
-    // rest. A bone that goes whole is not sent again as a moving one.
+    // rest, then our Navi (row 316) in what those leave. A bone that goes whole is not sent again as
+    // a moving one.
     std::size_t left = s.plan.bytes - kPoseHeaderBytes;
     std::vector<proto::PoseBone> whole;
     if (s.still_outbox && s.still_outbox->skeleton == body.skeleton) {
@@ -1300,7 +1309,37 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
         left -= WireBytes(m);
         pieces.push_back(std::move(m));
     }
-    body.bones = MergeBones(s.picker.Pick(body.skeleton, Encode(*s.outbox), now_ms, left, going), whole);
+    // navi-pose-budget (next-audit F1): our Navi apart from the held pieces. Her wings and hover change
+    // every frame, so as a held piece she took her whole share of every send (~420 B of the 864 B floor)
+    // and Link's moving bones per send fell by half at 3+ players. Now she goes in what his moving bones
+    // leave, plus, when that left her out for kNaviMinGapMs (Link walking on a small share fills it all),
+    // one slot of at most 1 / kNaviSlotDiv of what is left before his moving bones: her most-changed bones,
+    // the rest a send later. Her stream so never stops for kFreshMs while she is out (no flip to the other
+    // games' local beat and back), and his body gives her about a quarter of one send in ~4.
+    const auto& navi = s.navi_outbox;
+    State::PieceSent* navi_p = nullptr;
+    proto::PlayerPose navi_m;
+    const auto pick_navi = [&](std::size_t bytes) {
+        if (navi_p == nullptr || !navi_m.bones.empty() || bytes <= kPoseHeaderBytes) return;
+        navi_m.time = {server_now_us, 0};
+        navi_m.skeleton = navi->skeleton;
+        navi_m.bones = navi_p->picker.Pick(navi->skeleton, Encode(*navi), now_ms, bytes - kPoseHeaderBytes);
+        if (!navi_m.bones.empty()) left -= WireBytes(navi_m);
+    };
+    if (navi) {
+        navi_p = &s.pieces_sent[navi->skeleton];
+        navi_p->out_ms = now_ms;
+        if (now_ms - std::min(now_ms, s.navi_sent_ms) >= kNaviMinGapMs) pick_navi(left / kNaviSlotDiv);
+    }
+    const std::vector<proto::PoseBone> moving = s.picker.Pick(body.skeleton, Encode(*s.outbox), now_ms, left, going);
+    for (const proto::PoseBone& b : moving) left -= WireBytes(b);
+    body.bones = MergeBones(moving, whole);
+    pick_navi(left);  // not yet in this send: what his moving bones left
+    if (!navi_m.bones.empty()) {
+        s.navi_sent_ms = now_ms;
+        pieces.push_back(std::move(navi_m));
+        ++s.navi_sent_n;
+    }
     s.last_bones = body.bones.size();
     s.last_bytes = WireBytes(body);
     out.push_back(std::move(body));
@@ -1308,8 +1347,9 @@ std::vector<proto::PlayerPose> TakeOutgoing(std::uint64_t server_now_us, std::ui
     for (proto::PlayerPose& m : pieces) {
         m.time.sequence = ++s.sequence;
         s.last_bytes += WireBytes(m);
+        const bool navi = s.navi_outbox && m.skeleton == s.navi_outbox->skeleton;
         out.push_back(std::move(m));
-        ++s.pieces_sent_n;
+        if (!navi) ++s.pieces_sent_n;
     }
     std::erase_if(s.pieces_sent, [&](const auto& kv) {
         return now_ms - kv.second.out_ms > 10 * kPieceRefreshMs;  // put away long ago
