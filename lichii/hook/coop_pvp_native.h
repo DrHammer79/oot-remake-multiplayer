@@ -770,6 +770,124 @@ private:
     std::map<Copy, unsigned> tries_;
 };
 
+// --- Row 382: only the body a player is SHOWN as can be locked on to ---
+//
+// Owner (rc17s): "targeting players makes the camera go crazy". Root cause: a PvP player has two live _Pvp bodies
+// (their real Player's twin and its _Pvp look donor), and the one not shown is parked 500 m above (a real Player,
+// kNativeParkLift) or under (a donor or a hidden puppet, kHideDrop) their place. Both carried a valid attention
+// sender (LockOn, AutoAim), so the game's lock-on stayed on whichever body it had picked: at every swap (any AS
+// command that is not a stand-or-move one: a swing, a roll, the shield, their own Z-target) that body flew 500 m
+// away and the lock-on camera turned after it, and back at the next swap. A plain _Pvp puppet hidden for a hide
+// (their cutscene, another room) was the same: parked under the floor, still a target.
+//
+// The fix is the game's own valid switch of an attention sender, the run of the AI node
+// OneShotAttentionSenderChangeValid (fable-puppet-pvp-2 U3, read again for row 382): main+0x6b9890(x0 sender =
+// [actor+0x270]+0x160, w1 a reason bit, w2 bit 0: 1 clears the reason, 0 sets it). The sender's reasons are the u32
+// at +0x38: 0 = valid. Only when it goes between 0 and not 0 does the game act: going not 0 clears bit 0 (valid) of
+// the u16 at +0x20 of each of its client records (array +0x98, count +0x90, 0x90 bytes each), which is what the
+// receiver's list and pick test (hos_coop_attention_pick.h); going 0 sets them again. The game's own 45 calls
+// (every bl/b to main+0x6b9890 in main; no data slot holds it) each pass a constant reason: 0 (29 calls), 8 (14:
+// main+0x2f96e94 .. 0x2f9b7cc, 0x31fa2b8, 0x31fa46c), 2 (main+0x295e74c) and 7 (main+0x2c1d0b4, set and cleared
+// from a flag of its own, so it could undo a switch made with 7: review-c123-35). Ours is bit 31, which no game
+// call uses, so we never clear a reason the game set, and the game never clears ours.
+inline constexpr std::uint64_t kComponentAttentionSender = 0x160;  // component table -> the AttentionSender
+inline constexpr std::uint64_t kSenderReasons = 0x38;              // u32 in the sender: 0 = valid
+inline constexpr std::uint64_t kSenderChangeValid = 0x6b9890;      // main+
+inline constexpr std::uint32_t kAimReason = 31;                    // our reason bit (no game call uses it)
+// The reason bits the game's own calls pass (above), for the test that pins ours out of them.
+inline constexpr std::array<std::uint32_t, 4> kGameAimReasons{0, 2, 7, 8};
+inline constexpr unsigned kAimTries = 3;  // calls for one body and want before it is given up (logged)
+
+class CopyAim {
+public:
+    struct Body {
+        std::uint64_t actor = 0;
+        std::uint64_t sender = 0;
+        bool aim = false;           // wanted: a target (the shown body) or not (parked, hidden)
+        std::uint32_t reasons = 0;  // the sender's reasons as read this frame
+    };
+    // Whether `b` already is as wanted: our reason clear for a target, set for one that is not.
+    static bool AsWanted(const Body& b) { return ((b.reasons >> kAimReason) & 1u) == (b.aim ? 0u : 1u); }
+    // The live _Pvp bodies this frame; the next one to switch, if any: the body shown is made a target FIRST, so the
+    // lock can be handed to it (LockHandOverTo) before the body going out is taken out (round 3: B #212, the lock
+    // stays on the player over a swap instead of letting go).
+    std::optional<Body> Next(const std::vector<Body>& bodies) {
+        for (auto it = tries_.begin(); it != tries_.end();) {
+            const std::pair<std::uint64_t, bool> key = it->first;
+            const auto live = std::find_if(bodies.begin(), bodies.end(), [&key](const Body& b) {
+                return b.sender == key.first && b.aim == key.second && !AsWanted(b);
+            });
+            it = live == bodies.end() ? tries_.erase(it) : std::next(it);
+        }
+        for (const bool aim : {true, false}) {
+            for (const Body& b : bodies) {
+                if (b.actor == 0 || b.sender == 0 || b.aim != aim || AsWanted(b)) continue;
+                const auto t = tries_.find({b.sender, b.aim});
+                if (t != tries_.end() && t->second >= kAimTries) continue;  // given up: the glue logged it
+                return b;
+            }
+        }
+        return std::nullopt;
+    }
+    // A call was made for `b` (counted until the read shows it as wanted, which forgets it).
+    void Called(const Body& b) { ++tries_[{b.sender, b.aim}]; }
+    bool GivenUp(const Body& b) const {
+        const auto it = tries_.find({b.sender, b.aim});
+        return it != tries_.end() && it->second >= kAimTries;
+    }
+    // The call's arguments for `b`: (reason, w2) as the game's own node passes them.
+    static std::uint64_t Flag(const Body& b) { return b.aim ? 1u : 0u; }
+    void Reset() { tries_.clear(); }
+
+private:
+    std::map<std::pair<std::uint64_t, bool>, unsigned> tries_;
+};
+
+// --- Row 382 round 3: our lock-on goes with the player when their shown body swaps ---
+//
+// With only the switch above, a held lock let go at every swap (their swing, roll, shield; row 381's settle makes
+// swaps more frequent): press Z again. The game keeps our Link's lock-on target in ONE place, the ActorLink at +0xb38
+// of its lock-on (cursor) manager, the object at the global main+0x4e24b28 (its frame update main+0x20ffc0 is reached
+// through main+0x20ffa0, a data slot at main+0x4b2a750; it resolves the link each frame, main+0x2100ac / 0x20e220,
+// and checks the target's "LockOnCursorAsEnemy" tag on it, main+0x2108e0). The game's own write of a new lock target
+// is main+0x211154: ActorLink::Set main+0x2bc440(x0 = manager + 0xb38, x1 = the actor, w2 = 0). Set stores the
+// actor's u32 id ([actor + 0x18], main+0x2bc45c / 0x2bc4a0) at link + 0x10 (-1 = no target, the manager's test at
+// main+0x210018) and its ref holder [actor + 0x1b0] at link + 0x8; a link that held another actor is released
+// first (main+0x2bc620 -> main+0x20b6f0). So at a swap, once the body shown is a target again (CopyAim: in first),
+// if our lock names the body going out, the glue calls that Set with the body shown, then takes the old one out:
+// the camera keeps framing the player and never sees the body parked 500 m away.
+inline constexpr std::uint64_t kCursorManagerSlot = 0x4e24b28;  // main+: -> the lock-on (cursor) manager
+inline constexpr std::uint64_t kCursorLockLink = 0xb38;         // manager: the ActorLink of our lock-on target
+inline constexpr std::uint64_t kLinkActorId = 0x10;             // ActorLink: u32 the actor's id (-1: none)
+inline constexpr std::uint64_t kActorId = 0x18;                 // actor: u32 its id (what Set stores)
+inline constexpr std::uint64_t kActorLinkSet = 0x2bc440;        // main+: ActorLink::Set(link, actor, u16 0)
+inline constexpr std::uint32_t kNoLockId = 0xffffffffu;
+inline constexpr unsigned kHandOverTries = 3;  // Set calls for one hand-over before it is given up (logged)
+
+struct LockBody {
+    std::uint64_t actor = 0;
+    std::uint32_t id = kNoLockId;  // [actor + kActorId]
+    std::uint8_t player = 0;       // whose body
+    bool aim = false;              // CopyAim's want: the body shown at the player's place
+    bool valid = false;            // its sender's reasons are all clear (the game's and ours): a target now
+};
+// The body to hand our lock to: when the lock (`lock_id`, the manager's link id) names a body that is not wanted as
+// a target, the same player's shown body if it is a target now; else nothing (no lock, a lock on someone else, or
+// the shown body not valid yet: the switch-on comes first).
+inline std::optional<std::uint64_t> LockHandOverTo(std::uint32_t lock_id, const std::vector<LockBody>& bodies) {
+    if (lock_id == kNoLockId) return std::nullopt;
+    const auto held = std::find_if(bodies.begin(), bodies.end(),
+                                   [lock_id](const LockBody& b) { return b.actor != 0 && b.id == lock_id; });
+    if (held == bodies.end() || held->aim) return std::nullopt;
+    for (const LockBody& b : bodies) {
+        if (b.actor != 0 && b.actor != held->actor && b.player == held->player && b.aim && b.valid &&
+            b.id != kNoLockId) {
+            return b.actor;
+        }
+    }
+    return std::nullopt;
+}
+
 // One new hit on a copy as the walk read it (the record words as CoopHitReplay::Record lays them out).
 struct CopyHit {
     std::uint8_t victim = 0;
