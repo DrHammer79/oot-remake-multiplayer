@@ -1238,3 +1238,41 @@ TEST_CASE("lift-hot-model-b step 2 (review-c123-35): a held donor stays left to 
     CHECK_FALSE(CarrierHolds(true, 0, 0, true, false));
     CHECK(CarrierHolds(true, 2, 2, true, false));
 }
+
+TEST_CASE("lift-hot-model-b (review-c123-35 nit): a carrier that goes idle without a delete starts its next carry clean") {
+    using D = ThirdHold::Do;
+    // A carrier mid-carry: bound cell, carries P2, its Lifter held P2's donor when last read, the gate line said.
+    ThirdHold h;
+    std::uint8_t carried = 2;
+    bool gate_said = true;
+    bool last_held = true;
+    bool going = true;  // (a donor's flag; the same slot rule)
+    CHECK(h.Frame(true, false, false) == D::bind);
+    REQUIRE(h.Bound());
+    // The actor is gone (state 7, or freed and its address reused as our Link): live -> idle, no delete path.
+    // Before the fix the slot kept all of it: re-made live, it said it held P2 before its new Lifter was read,
+    // and its first try was a lift on a cell never bound for the new carry.
+    CHECK(CarrierHolds(true, carried, 2, last_held, h.GaveUp()));
+    ForgetThirdCarry(h, carried, gate_said, last_held, going);  // the slot loop, for any slot not live
+    CHECK(carried == 0);
+    CHECK_FALSE(gate_said);
+    CHECK_FALSE(last_held);
+    CHECK_FALSE(going);
+    CHECK_FALSE(h.Bound());
+    CHECK_FALSE(h.GaveUp());
+    CHECK(h.LetGoTries() == 0);
+    // Re-made live: no hold until its own Lifter is read, and the next carry starts with a bind.
+    CHECK_FALSE(CarrierHolds(true, carried, 2, last_held, h.GaveUp()));
+    CHECK(h.Frame(true, false, false) == D::bind);
+    CHECK(h.Frame(true, false, false) == D::lift);
+    CHECK(h.Frame(true, false, false) == D::unbind);
+    // A carrier that had given up its let-go is a fresh carrier too.
+    ThirdHold spent;
+    for (int i = 0; i <= release::kTries; ++i) spent.Frame(false, true, false);
+    REQUIRE(spent.GaveUp());
+    std::uint8_t c2 = 3;
+    bool g2 = false, l2 = true, o2 = false;
+    ForgetThirdCarry(spent, c2, g2, l2, o2);
+    CHECK_FALSE(spent.GaveUp());
+    CHECK(spent.Frame(false, true, false) == D::let_go);
+}

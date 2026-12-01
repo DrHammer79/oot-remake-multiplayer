@@ -396,6 +396,20 @@ private:
     int let_go_tries_ = 0;
 };
 
+// review-c123-35 nit (B #210): a slot's third-carry state (a carrier's ThirdHold, the player it carries, its gate line
+// said, its Lifter's last read; a donor's going flag) belongs to the slot's LIVE actor. A slot that is not live, by
+// any end (gone, freed and its address reused as our Link, deleted, re-made), keeps none, so its next carry starts
+// clean: one place, Director::Frame's slot loop, for every slot not live (never per caller). The link cell is ours
+// (the slot block) and the unbind only writes generation -1 (a weak link, no count kept), so a bound cell forgotten
+// owes the game nothing; the next bind writes it whole.
+inline void ForgetThirdCarry(ThirdHold& hold, std::uint8_t& carried, bool& gate_said, bool& last_held, bool& going) {
+    hold = ThirdHold{};
+    carried = 0;
+    gate_said = false;
+    last_held = false;
+    going = false;
+}
+
 // - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one
 //   we drew nearest to him can be it; another copy moved beside it at the same time is not this lift. `others`: the
 //   other liftable copies' drawn places. A tie counts as nearest.
