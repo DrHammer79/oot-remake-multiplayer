@@ -107,7 +107,13 @@ class Sampler {
   // One emulated frame. `server_now_us` is coop::net::Client::server_now_us();
   // call only once the client is welcomed (it has a clock offset). The
   // status, if any, comes first in the result. No reading (no Link) sends no
-  // sample, only the status `loading`; so does `title_up` (status_bits).
+  // sample, only the status `loading`; so does the title stay (issue #341):
+  // from the frame `title_up` comes until a reading of a live Link
+  // (PlayerReading::link_actor) with the title's menu down. The game's
+  // GameUI copy of Link's pose stays readable after Link is destroyed, so a
+  // reading alone does not end it: the others would keep a frozen Link where
+  // this player quit, kept alive by every keep-alive, or see it pop back at
+  // the old spot while the save loads.
   std::vector<Outgoing> frame(const std::optional<PlayerReading>& reading,
                               std::uint64_t server_now_us, bool title_up = false);
   std::vector<Outgoing> frame(PlayerReader& reader, std::uint64_t server_now_us) {
@@ -153,6 +159,9 @@ class Sampler {
   // sent after set_color went back to unset.
   void set_player_number(std::uint8_t number) { player_number_ = number; }
 
+  // Issue #341: the title stay is on (frame()): no samples go out.
+  bool title_stay() const { return title_stay_; }
+
   // The last messages built, for tests and the debug overlay.
   const std::optional<protocol::PlayerSample>& last_sample() const { return last_sent_; }
   std::uint8_t status_flags() const { return flags_; }
@@ -170,6 +179,7 @@ class Sampler {
   std::uint32_t sequence_ = 0;
   std::uint8_t flags_ = 0;
   bool status_sent_ = false;
+  bool title_stay_ = false;          // issue #341: frame()'s title stay (kept over reset(): the game's, not the link's)
   std::optional<PlayerReading> previous_;   // last frame's reading
   std::uint64_t previous_time_us_ = 0;
   std::optional<protocol::PlayerSample> last_sent_;

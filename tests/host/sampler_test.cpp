@@ -610,6 +610,56 @@ TEST_CASE("host sampler: each away bit goes out once on its change and back") {
   CHECK(s.last_sample().has_value());
 }
 
+TEST_CASE("host sampler: issue #341, the title stay sends no samples until a live Link with the menu down") {
+  namespace st = proto::status;
+  Sampler s;
+  std::uint64_t now = kStart;
+  auto step = [&](const std::optional<PlayerReading>& r, bool title) { return decode(s.frame(r, now += kFrameUs, title)); };
+  PlayerReading r = at(1.0f, false);
+  CHECK(step(r, false).samples.size() == 1);
+
+  // Quit Game: the title's menu comes up; the GameUI copy still gives Link's last pose with no actor behind it.
+  PlayerReading copy = r;
+  copy.link_actor = false;
+  copy.rotation.reset();
+  auto up = step(copy, true);
+  CHECK(up.samples.empty());
+  REQUIRE(up.statuses.size() == 1);
+  CHECK(up.statuses[0].flags == st::loading);
+  CHECK(s.title_stay());
+  // A minute on the title: no sample, no keep-alive (the others' presence fades the pose out and drops the puppet).
+  for (int i = 0; i < 60 * 60; ++i) {
+    const auto d = step(copy, true);
+    REQUIRE(d.samples.empty());
+    REQUIRE(d.statuses.empty());
+  }
+  CHECK_FALSE(s.hold(now + 10'000'000).has_value());  // nor from a bridge hold
+
+  // Continue: the menu goes down while the save loads; the copy is still the old spot: the stay holds.
+  CHECK(step(copy, false).samples.empty());
+  CHECK(step(std::nullopt, false).samples.empty());
+  CHECK(step(copy, false).samples.empty());
+  CHECK(s.status_flags() == st::loading);
+  CHECK(s.title_stay());
+
+  // A live Link with the menu down ends it: samples and play again.
+  PlayerReading back = at(9.0f, false);
+  auto live = step(back, false);
+  CHECK_FALSE(s.title_stay());
+  REQUIRE(live.samples.size() == 1);
+  CHECK(live.samples[0].position == Vec3{9.0f, 0.0f, 0.0f});
+  REQUIRE(live.statuses.size() == 1);
+  CHECK(live.statuses[0].flags == 0);
+
+  // A live Link while the menu is still up (the title's own demo Link) does not end it.
+  CHECK(step(back, true).samples.empty());
+  CHECK(s.title_stay());
+  s.reset();  // a reconnect keeps it: it is the game's state, not the connection's
+  CHECK(s.title_stay());
+  CHECK(step(back, true).samples.empty());
+  CHECK(step(back, false).samples.size() == 1);
+}
+
 TEST_CASE("host sampler: status on every change") {
   Sampler s;
   std::uint64_t now = kStart;
