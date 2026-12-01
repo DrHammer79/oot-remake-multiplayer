@@ -2126,7 +2126,7 @@ public:
                 bodies.push_back(body);
             }
         }
-        CoopPvpNativeGame::SetNativeBodies(bodies);
+        CoopPvpNativeGame::SetNativeBodies(bodies, gate_.Hot(blades, now_ms));
         const auto next = gate_.Next(blades, now_ms);
         if (!next) {
             return std::nullopt;

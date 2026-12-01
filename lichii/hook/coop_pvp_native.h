@@ -502,6 +502,9 @@ inline constexpr std::uint64_t kCreditUs = 2'000'000;   // a native hit waits th
 inline constexpr std::uint64_t kNetPaidUs = 1'000'000;  // after a strike path B took: that player's sword refused
 inline constexpr float kNativeFromM = 1.0f;             // a hit's attacker place this near a copy's body is its
 inline constexpr std::size_t kCreditsPerPlayer = 16;
+// The game puts a new layer on a sensor at its next physics step after main+0x8d52f0 returned (main+0x8d53c0 only
+// marks it pending, flag 0x1000): two frames at 30 fps cover it.
+inline constexpr std::uint64_t kLayerLandMs = 67;
 
 // When player n's copy's sword may hit our Link in our game.
 struct GateInput {
@@ -553,19 +556,25 @@ inline NativeMatch NativeHitFrom(const std::vector<NativeBody>& bodies, std::uin
 }
 
 // What our Link's Life step does with a new hit (`sum` the frame's damage the game is about to take):
-// - nobody's, or a place match while the gate is closed (an enemy's hit beside a copy): untouched;
+// - nobody's: untouched;
 // - a copy's hit while its gate is open: taken as the game counted it, and noted as credit;
-// - a copy's own sword or body while its gate is closed (the layer change lands one physics step after the call, or
-//   the net-paid second): refused, sum 0 (the game still plays the reaction, takes nothing).
+// - a copy's hit while its gate is closed but its sword can still be on the enemy layer (`hot_bits`, BladeGate::Hot:
+//   the layer we last asked is 8, or our 7 has not landed yet): refused, sum 0 (the game still plays the reaction,
+//   takes nothing). Matched by its sword or body word, or by place alone: the record's attacker word is a hit-sensor
+//   object, never the actor (row 230's probe, reports/enemies-proof-230.md), so in the game the place is the match;
+// - a place match of a player whose sword is surely on 7 (gate closed, nothing pending): an enemy's hit beside its
+//   copy, untouched. An exact word match while closed is refused all the same.
 struct NativeStepCall {
     std::int32_t take = 0;
     bool credit = false;
     bool refused = false;
 };
-inline NativeStepCall NativeStep(const NativeMatch& m, std::int32_t sum, std::uint32_t open_bits) {
+inline NativeStepCall NativeStep(const NativeMatch& m, std::int32_t sum, std::uint32_t open_bits,
+                                 std::uint32_t hot_bits) {
     if (m.number == 0 || m.number > proto::kMaxPlayers) return {sum, false, false};
-    if ((open_bits & (1u << m.number)) != 0) return {sum, true, false};
-    if (m.exact) return {0, false, true};
+    const std::uint32_t bit = 1u << m.number;
+    if ((open_bits & bit) != 0) return {sum, true, false};
+    if (m.exact || (hot_bits & bit) != 0) return {0, false, true};
     return {sum, false, false};
 }
 
@@ -665,7 +674,22 @@ public:
         if (again != nullptr) return *again;
         return std::nullopt;
     }
-    void Called(const Blade& b, std::uint64_t now_ms) { asked_[{b.sword, b.set}] = Asked{b.layer, now_ms}; }
+    void Called(const Blade& b, std::uint64_t now_ms) {
+        asked_[{b.sword, b.set}] = Asked{b.number, b.layer, now_ms};
+    }
+    // Bit n: one of player n's live swords may still be on the enemy layer: the layer we last asked for it is 8, or
+    // our ask for 7 has not had kLayerLandMs to land. A sword never asked has the game's own 7.
+    std::uint32_t Hot(const std::vector<Blade>& live, std::uint64_t now_ms) const {
+        std::uint32_t hot = 0;
+        for (const Blade& b : live) {
+            const auto it = asked_.find({b.sword, b.set});
+            if (b.number == 0 || b.number > proto::kMaxPlayers || it == asked_.end()) continue;
+            const Asked& a = it->second;
+            const bool landing = now_ms >= a.at_ms && now_ms - a.at_ms < kLayerLandMs;
+            if (a.layer == kLayerEnemyAttack || landing) hot |= 1u << b.number;
+        }
+        return hot;
+    }
     // The layer last asked for that sword, if any.
     std::optional<std::uint32_t> LastAsked(std::uint64_t sword, std::uint64_t set) const {
         const auto it = asked_.find({sword, set});
@@ -676,6 +700,7 @@ public:
 
 private:
     struct Asked {
+        std::uint8_t number = 0;
         std::uint32_t layer = 0;
         std::uint64_t at_ms = 0;
     };
@@ -717,7 +742,9 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     d.result.life = life;
     // Gap 4: our own game already dealt this swing (the copy's sword on our Link). The strike only settles it: the
     // game's count is the answer, nothing is taken again and no rewind check applies (the hit happened here).
-    if (ledger != nullptr) {
+    // Only a sword strike: a credit is a sword's touch, never the same hit as a shot, a blast or magic (review-b213-1).
+    const bool sword = s.source == proto::PvpSource::sword;
+    if (ledger != nullptr && sword) {
         if (const auto credit = ledger->Settle(s.player_number, now_us)) {
             d.from = CountFrom::native;
             d.result.outcome = credit->amount > 0 ? proto::PvpOutcome::taken : proto::PvpOutcome::guarded;
@@ -745,7 +772,7 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     d.result.amount = d.take;
     d.result.life = life - d.take;
     mercy.Taken(now_us);
-    if (ledger != nullptr) ledger->Paid(s.player_number, now_us);  // a late native hit of this swing is refused
+    if (ledger != nullptr && sword) ledger->Paid(s.player_number, now_us);  // a late native hit of this swing: refused
     return d;
 }
 

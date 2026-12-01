@@ -56,8 +56,9 @@ void NoteCopyHit(const CoopPvpNative::CopyHit& hit);
 // Gap 4 (native hits on the victim; reports/pvp-native-hit.md, coop_pvp_native.h "Native hits on the victim").
 // Any thread: bit n set while player n's copy's sword may hit our Link (CoopPvpNative::GateOpen), set by Frame.
 std::uint32_t BladesOpen();
-// The calc thread (coop_objects.cpp PvpBladeCaller): the other players' live _Pvp bodies and their swords.
-void SetNativeBodies(std::vector<CoopPvpNative::NativeBody> bodies);
+// The calc thread (coop_objects.cpp PvpBladeCaller): the other players' live _Pvp bodies and their swords, and bit n
+// while one of n's swords may still be on the enemy layer (CoopPvpNative::BladeGate::Hot).
+void SetNativeBodies(std::vector<CoopPvpNative::NativeBody> bodies, std::uint32_t hot);
 // The game thread, our Link's Life step (hookshot, patch 0007), once per NEW hit id: the record's attacker word and
 // attacker place, the frame's damage `sum` and our life before it. Returns the damage the game takes (the sum, or 0
 // when a copy's sword hit while its gate is closed) and queues a credit for Frame.
