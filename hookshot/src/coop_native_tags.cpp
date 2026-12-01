@@ -108,40 +108,18 @@ std::uint64_t ScreenRoot(Game& game, std::uint64_t screen) {
 
 void FadeShow(Game& game, std::uint64_t pane, Fade& fade, bool want) {
     if (pane == 0) return;
-    const auto alpha = [&](float a) {
-        return game.CallFloat(game.MainBase() + addr::kPaneAlpha, pane, a).has_value();
-    };
-    switch (CoopShowStep::NextShow(fade.shown, want)) {
-    case CoopShowStep::ShowStep::kNone:
-        return;
-    case CoopShowStep::ShowStep::kShow:
-        if (fade.shown == 2) {   // still fading: its own alpha back (and shown, if the game hid it meanwhile)
-            if (!alpha(fade.own)) return;
-            if (PaneShown(game, pane) || ShowPane(game, pane, true)) fade.shown = 1;
-            return;
+    struct Ops {
+        Game& game;
+        std::uint64_t pane;
+        bool shown() { return PaneShown(game, pane); }
+        std::optional<float> own() {
+            float a = 0.0f;
+            return ReadValue(game, pane + addr::kPaneOwnAlpha, a) ? std::optional<float>(a) : std::nullopt;
         }
-        if (ShowPane(game, pane, true)) fade.shown = 1;
-        return;
-    case CoopShowStep::ShowStep::kFadeOut: {
-        if (!PaneShown(game, pane)) {   // hidden already (by the game, or never shown): nothing lit to fade
-            fade.shown = 0;
-            return;
-        }
-        float own = 0.0f;
-        if (ReadValue(game, pane + addr::kPaneOwnAlpha, own) && std::isfinite(own) && own > 0.0f && alpha(0.0f)) {
-            fade.own = own;
-            fade.shown = 2;
-            return;
-        }
-        if (ShowPane(game, pane, false)) fade.shown = 0;   // (its own alpha 0 already, or not set: hidden at once)
-        return;
-    }
-    case CoopShowStep::ShowStep::kHide:
-        ShowPane(game, pane, false);
-        alpha(fade.own);   // (hidden: no calc keeps it until the next show, whose stale frame is the stored 0)
-        fade.shown = 0;
-        return;
-    }
+        bool alpha(float a) { return game.CallFloat(game.MainBase() + addr::kPaneAlpha, pane, a).has_value(); }
+        bool show(bool on) { return ShowPane(game, pane, on); }
+    } ops{game, pane};
+    CoopShowStep::Step(ops, fade, want);
 }
 
 std::string Clean(std::string_view utf8, std::size_t max_bytes) {
@@ -406,8 +384,14 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
         used_.clear();  // a new screen (a load): the old parts went with the old one
         named_on_ = {};
         rgb_on_ = {};
-        root_forced_ = false;
-        root_fade_ = {};
+        // review-b212-2: the screen's root keeps its fade while no screen is found (0: the play UI down a moment,
+        // the title reached from play) and the same screen comes back: a root forgotten mid-fade stayed lit at own
+        // alpha 0, so no balloon (ours or the game's own) was ever seen again. Forgotten only for another screen.
+        if (screen != 0 && screen != root_screen_) {
+            root_forced_ = false;
+            root_fade_ = {};
+            root_screen_ = screen;
+        }
         part_fade_ = {};
         part_of_ = {};
         slot_.fill(kNameSlots);   // (the old screen's boxes went with it: every slot free)
