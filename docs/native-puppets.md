@@ -626,8 +626,14 @@ shield, their own Z). Now only the body drawn at the player's place (`Director::
 (`OneShotAttentionSenderChangeValid`'s run: x0 the sender `[actor+0x270]+0x160`, w1 a reason bit, w2 bit 0 = clear
 it; the sender's reasons u32 +0x38, 0 = valid; going not 0 clears bit 0 of each client record's u16 +0x20, which the
 receiver's list and pick test) with a reason bit of our own (`CoopPvpNative::kAimReason` 31; the game's 45 calls pass 0, 2, 7 or 8):
-the body going out first, then the one shown, one call a frame (`CoopPvpNative::CopyAim`, tests/lichii/pvp_native_test.cpp).
-A lock on the body that goes out lets go as on any enemy the game takes out of targeting; Z picks the shown body.
+the one shown first, then the body going out (`CoopPvpNative::CopyAim`, tests/lichii/pvp_native_test.cpp).
+Between the two, our lock-on goes with the player (round 3, `CoopPvpNative::LockHandOverTo`): the game keeps our
+lock-on target in one ActorLink, +0xb38 of its lock-on (cursor) manager (the global main+0x4e24b28; frame update
+main+0x20ffc0; link + 0x10 the actor's u32 id `[actor+0x18]`, -1 none). When that id names the body going out and the
+same player's shown body is a target, the glue calls the game's own write of a new lock target, ActorLink::Set
+main+0x2bc440 (x0 the link, x1 the actor, w2 0; the game's call at main+0x211154), with the shown body. On, hand-over
+and off are chained in the same frame, so the lock-on camera never frames the parked body. A puppet hidden for a hide
+has no shown body: a lock on it lets go as on any enemy the game takes out of targeting.
 
 ### 5.2 Point 1: targeting
 

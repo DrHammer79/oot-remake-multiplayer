@@ -594,19 +594,21 @@ TEST_CASE("pvp native: row 382: only the body drawn at the player's place is a l
     const B donor_off{0x200, 0x2160, false, ours};
     CHECK(CopyAim::AsWanted(donor_off));
     CHECK_FALSE(s.Next({twin, donor_off}));  // as wanted: no call
-    // The swap (a swing): the donor is drawn, the twin parked. The parked one is taken out FIRST (the lock-on must
-    // let go of it before it flies off), then the drawn one is made a target again.
+    // The swap (a swing): the donor is drawn, the twin parked. Round 3: the drawn one is made a target FIRST (so
+    // our lock can be handed to it, LockHandOverTo), then the parked one is taken out. (Out first was the old
+    // order: the lock let go at every swap.)
     const B twin_parked{0x100, 0x1160, false, 0};
     const B donor_drawn{0x200, 0x2160, true, ours};
-    REQUIRE(s.Next({donor_drawn, twin_parked}));
-    CHECK(s.Next({donor_drawn, twin_parked})->actor == twin_parked.actor);
-    s.Called(twin_parked);
-    const B twin_off{0x100, 0x1160, false, ours};
-    REQUIRE(s.Next({donor_drawn, twin_off}));
-    CHECK(s.Next({donor_drawn, twin_off})->actor == donor_drawn.actor);
+    REQUIRE(s.Next({twin_parked, donor_drawn}));
+    CHECK(s.Next({twin_parked, donor_drawn})->actor == donor_drawn.actor);
     CHECK(CopyAim::Flag(donor_drawn) == 1);  // w2 bit 0 set: our reason is cleared
     s.Called(donor_drawn);
-    CHECK_FALSE(s.Next({B{0x200, 0x2160, true, 0}, twin_off}));
+    const B donor_on{0x200, 0x2160, true, 0};
+    REQUIRE(s.Next({twin_parked, donor_on}));
+    CHECK(s.Next({twin_parked, donor_on})->actor == twin_parked.actor);
+    s.Called(twin_parked);
+    const B twin_off{0x100, 0x1160, false, ours};
+    CHECK_FALSE(s.Next({donor_on, twin_off}));
     // The game's own reasons (bit 0) are never ours to clear: a target whose sender the game turned off stays off.
     CHECK(CopyAim::AsWanted(B{0x300, 0x3160, true, 1u}));
     // Ours is a bit no game call passes (review-c123-35: 7 is one of them), and one the u32 reasons word has.
@@ -631,4 +633,33 @@ TEST_CASE("pvp native: row 382: only the body drawn at the player's place is a l
     CHECK(kSenderChangeValid == 0x6b9890);
     CHECK(kComponentAttentionSender == 0x160);
     CHECK(kSenderReasons == 0x38);
+}
+
+TEST_CASE("pvp native: row 382: our lock-on is handed to the player's shown body at a swap, not dropped") {
+    using L = LockBody;
+    // P2's twin (id 7) was shown and is our lock; the swap draws their donor (id 9), now a target (valid).
+    const L twin_out{0x100, 7, 2, false, true};
+    const L donor_in{0x200, 9, 2, true, true};
+    REQUIRE(LockHandOverTo(7, {twin_out, donor_in}));
+    CHECK(*LockHandOverTo(7, {twin_out, donor_in}) == donor_in.actor);
+    // Once handed (the lock names the donor) nothing more; the twin is then taken out by CopyAim.
+    CHECK_FALSE(LockHandOverTo(9, {twin_out, donor_in}));
+    // The shown body not a target yet (CopyAim makes it one first): no hand-over this step.
+    CHECK_FALSE(LockHandOverTo(7, {twin_out, L{0x200, 9, 2, true, false}}));
+    // No lock, a lock on someone else (an enemy, id 5), or on the shown body: nothing.
+    CHECK_FALSE(LockHandOverTo(kNoLockId, {twin_out, donor_in}));
+    CHECK_FALSE(LockHandOverTo(5, {twin_out, donor_in}));
+    CHECK_FALSE(LockHandOverTo(9, {L{0x100, 7, 2, false, true}, L{0x200, 9, 2, true, true}}));
+    // Never to another player's body: P3's shown body is not P2's.
+    CHECK_FALSE(LockHandOverTo(7, {twin_out, L{0x300, 11, 3, true, true}}));
+    // A plain _Pvp puppet hidden for a hide has no shown body: the lock lets go (CopyAim takes it out).
+    CHECK_FALSE(LockHandOverTo(7, {twin_out}));
+    // A body whose id could not be read is never a hand-over target.
+    CHECK_FALSE(LockHandOverTo(7, {twin_out, L{0x200, kNoLockId, 2, true, true}}));
+    // The game's words (the lock-on manager and its ActorLink::Set, read from main; see coop_pvp_native.h).
+    CHECK(kCursorManagerSlot == 0x4e24b28);
+    CHECK(kCursorLockLink == 0xb38);
+    CHECK(kLinkActorId == 0x10);
+    CHECK(kActorId == 0x18);
+    CHECK(kActorLinkSet == 0x2bc440);
 }
