@@ -1537,7 +1537,7 @@ TEST_CASE("lift-throw-0131: a set-down or a drop by a hit is not thrown: the gam
     }
 }
 
-TEST_CASE("lift-throw-0131: the throw verb a little after the let-go still throws; long after, or no facing, does not") {
+TEST_CASE("lift-throw-0131: the throw verb a little after the let-go still throws, long after, or no facing, does not") {
     SUBCASE("within kLatchUs") {
         std::uint64_t now = 0;
         Lifter l = Carrying(now);
