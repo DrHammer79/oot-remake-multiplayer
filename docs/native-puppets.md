@@ -617,6 +617,18 @@ reaches the copy's equipment actors (its shield and sword have their own `Tgt` s
 director toggles them too. A downed or dead player's copy is made invalid and no-hit too (nobody locks on to a
 downed player).
 
+Row 382 (owner, rc17s: "targeting players makes the camera go crazy"), live: a PvP player has two live `_Pvp`
+bodies (their real Player's twin and its `_Pvp` look donor); the one not shown waits 500 m above (the twin) or
+under (the donor, or a plain `_Pvp` puppet hidden for a hide) their place. Both had a valid sender, so the lock-on
+stayed on the body it had picked and the lock-on camera turned after it at every swap (a swing, a roll, the
+shield, their own Z). Now only the body drawn at the player's place (`Director::LivePvpAimActor`) is a target:
+`PvpShieldCaller` (coop_objects.cpp, after the shield) calls the attention valid switch main+0x6b9890
+(`OneShotAttentionSenderChangeValid`'s run: x0 the sender `[actor+0x270]+0x160`, w1 a reason bit, w2 bit 0 = clear
+it; the sender's reasons u32 +0x38, 0 = valid; going not 0 clears bit 0 of each client record's u16 +0x20, which the
+receiver's list and pick test) with a reason bit of our own (`CoopPvpNative::kAimReason` 7; the game passes 0):
+the body going out first, then the one shown, one call a frame (`CoopPvpNative::CopyAim`, tests/lichii/pvp_native_test.cpp).
+A lock on the body that goes out lets go as on any enemy the game takes out of targeting; Z picks the shown body.
+
 ### 5.2 Point 1: targeting
 
 The game's lock-on is our Link's `AttentionReceiverRef` (`AttentionReceiverParam/Player`: `HasLockOnState`,

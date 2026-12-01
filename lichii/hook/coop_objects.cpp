@@ -1992,6 +1992,17 @@ public:
                 LOG_INFO(Core, "coop: pvp native: P{}'s _Pvp copy {:#x}: the game's invincibility on (Life {:#x})",
                          asked_number_, asked_.first, asked_.second);
                 return std::nullopt;  // one a frame
+            } else if (was == Pending::aim) {
+                // Row 382: each swap is two of these (a swing, a roll, the shield ...): the first few are said, then
+                // one in 200, so a long fight does not fill the log.
+                if (++aim_calls_ <= 8 || aim_calls_ % 200 == 0) {
+                    LOG_INFO(Core, "coop: pvp native: P{}'s _Pvp body {:#x}: {} (the game's attention valid switch; "
+                             "{} so far)", aim_number_, aim_asked_.actor,
+                             aim_asked_.aim ? "a target again (drawn at their place)"
+                                            : "no target (parked or hidden: the lock-on lets go of it)",
+                             aim_calls_);
+                }
+                return std::nullopt;  // one a frame
             }
         }
         if (main_base == 0 || pending_ != Pending::none || !CoopPvpNativeGame::On()) {
@@ -2016,7 +2027,7 @@ public:
         }
         const auto next = shield_.Next(live);
         if (!next) {
-            return std::nullopt;
+            return NextAim(guest, main_base);  // row 382: nothing to shield this frame
         }
         CoopPuppet::Call c;
         if (block_ == 0) {
@@ -2047,12 +2058,61 @@ public:
     }
 
 private:
-    enum class Pending : std::uint8_t { none, malloc, shield };
+    // Row 382 (coop_pvp_native.h CopyAim): each player's _Pvp body drawn at their place is a lock-on target, every
+    // other live _Pvp body of theirs (the parked twin or donor, a puppet hidden for a hide) is none, through the
+    // game's own valid switch. The reasons word is read each frame, so a body the game re-made is seen as it is.
+    std::optional<CoopPuppet::Call> NextAim(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+        std::vector<CoopPvpNative::CopyAim::Body> bodies;
+        std::vector<std::uint8_t> numbers;
+        const auto& director = CoopPuppet::TheDirector();
+        for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+            const u64 aim = director.LivePvpAimActor(n);
+            for (const u64 actor : {director.LivePvpActor(n), director.LivePvpParkedActor(n)}) {
+                CoopPvpNative::CopyAim::Body b;
+                b.actor = actor;
+                b.aim = actor == aim;
+                u64 table = 0;
+                if (actor == 0 || !guest.Read(actor + kActorComponents, &table, 8) || table == 0 ||
+                    !guest.Read(table + CoopPvpNative::kComponentAttentionSender, &b.sender, 8) || b.sender == 0 ||
+                    !guest.Read(b.sender + CoopPvpNative::kSenderReasons, &b.reasons, sizeof b.reasons)) {
+                    continue;
+                }
+                bodies.push_back(b);
+                numbers.push_back(n);
+            }
+        }
+        const auto next = aim_.Next(bodies);
+        if (!next) {
+            return std::nullopt;
+        }
+        aim_asked_ = *next;
+        for (std::size_t i = 0; i < bodies.size(); ++i) {
+            if (bodies[i].actor == next->actor && bodies[i].sender == next->sender) aim_number_ = numbers[i];
+        }
+        aim_.Called(*next);  // counted until a read shows it as wanted (CopyAim::Next forgets it then)
+        if (aim_.GivenUp(*next)) {
+            LOG_INFO(Core, "coop: pvp native: P{}'s _Pvp body {:#x}: its attention would not switch {} after {} "
+                     "calls: given up", aim_number_, next->actor, next->aim ? "on" : "off", CoopPvpNative::kAimTries);
+        }
+        CoopPuppet::Call c;
+        c.function = main_base + CoopPvpNative::kSenderChangeValid;
+        c.x[0] = next->sender;
+        c.x[1] = CoopPvpNative::kAimReason;
+        c.x[2] = CoopPvpNative::CopyAim::Flag(*next);
+        pending_ = Pending::aim;
+        return c;
+    }
+
+    enum class Pending : std::uint8_t { none, malloc, shield, aim };
     Pending pending_ = Pending::none;
     u64 block_ = 0;
     CoopPvpNative::CopyShield shield_;
     CoopPvpNative::CopyShield::Copy asked_{};
     std::uint8_t asked_number_ = 0;
+    CoopPvpNative::CopyAim aim_;
+    CoopPvpNative::CopyAim::Body aim_asked_{};
+    std::uint8_t aim_number_ = 0;
+    std::uint64_t aim_calls_ = 0;
 };
 PvpShieldCaller& ThePvpShield() {
     static PvpShieldCaller caller;

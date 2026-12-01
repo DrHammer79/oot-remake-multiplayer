@@ -770,6 +770,74 @@ private:
     std::map<Copy, unsigned> tries_;
 };
 
+// --- Row 382: only the body a player is SHOWN as can be locked on to ---
+//
+// Owner (rc17s): "targeting players makes the camera go crazy". Root cause: a PvP player has two live _Pvp bodies
+// (their real Player's twin and its _Pvp look donor), and the one not shown is parked 500 m above (a real Player,
+// kNativeParkLift) or under (a donor or a hidden puppet, kHideDrop) their place. Both carried a valid attention
+// sender (LockOn, AutoAim), so the game's lock-on stayed on whichever body it had picked: at every swap (any AS
+// command that is not a stand-or-move one: a swing, a roll, the shield, their own Z-target) that body flew 500 m
+// away and the lock-on camera turned after it, and back at the next swap. A plain _Pvp puppet hidden for a hide
+// (their cutscene, another room) was the same: parked under the floor, still a target.
+//
+// The fix is the game's own valid switch of an attention sender, the run of the AI node
+// OneShotAttentionSenderChangeValid (fable-puppet-pvp-2 U3, read again for row 382): main+0x6b9890(x0 sender =
+// [actor+0x270]+0x160, w1 a reason bit, w2 bit 0: 1 clears the reason, 0 sets it). The sender's reasons are the u32
+// at +0x38: 0 = valid. Only when it goes between 0 and not 0 does the game act: going not 0 clears bit 0 (valid) of
+// the u16 at +0x20 of each of its client records (array +0x98, count +0x90, 0x90 bytes each), which is what the
+// receiver's list and pick test (hos_coop_attention_pick.h); going 0 sets them again. The game itself calls it
+// with reason 0 (every one of its callers read: x1 = 0); ours is a reason bit of its own, so the game's own reason,
+// if it ever uses it on a copy, is never cleared by us.
+inline constexpr std::uint64_t kComponentAttentionSender = 0x160;  // component table -> the AttentionSender
+inline constexpr std::uint64_t kSenderReasons = 0x38;              // u32 in the sender: 0 = valid
+inline constexpr std::uint64_t kSenderChangeValid = 0x6b9890;      // main+
+inline constexpr std::uint32_t kAimReason = 7;                     // our reason bit (the game uses 0)
+inline constexpr unsigned kAimTries = 3;  // calls for one body and want before it is given up (logged)
+
+class CopyAim {
+public:
+    struct Body {
+        std::uint64_t actor = 0;
+        std::uint64_t sender = 0;
+        bool aim = false;           // wanted: a target (the shown body) or not (parked, hidden)
+        std::uint32_t reasons = 0;  // the sender's reasons as read this frame
+    };
+    // Whether `b` already is as wanted: our reason clear for a target, set for one that is not.
+    static bool AsWanted(const Body& b) { return ((b.reasons >> kAimReason) & 1u) == (b.aim ? 0u : 1u); }
+    // The live _Pvp bodies this frame; the next one to switch, if any: bodies to take out first (the lock must
+    // let go of a parked body before anything else), then the ones to make a target again.
+    std::optional<Body> Next(const std::vector<Body>& bodies) {
+        for (auto it = tries_.begin(); it != tries_.end();) {
+            const std::pair<std::uint64_t, bool> key = it->first;
+            const auto live = std::find_if(bodies.begin(), bodies.end(), [&key](const Body& b) {
+                return b.sender == key.first && b.aim == key.second && !AsWanted(b);
+            });
+            it = live == bodies.end() ? tries_.erase(it) : std::next(it);
+        }
+        for (const bool aim : {false, true}) {
+            for (const Body& b : bodies) {
+                if (b.actor == 0 || b.sender == 0 || b.aim != aim || AsWanted(b)) continue;
+                const auto t = tries_.find({b.sender, b.aim});
+                if (t != tries_.end() && t->second >= kAimTries) continue;  // given up: the glue logged it
+                return b;
+            }
+        }
+        return std::nullopt;
+    }
+    // A call was made for `b` (counted until the read shows it as wanted, which forgets it).
+    void Called(const Body& b) { ++tries_[{b.sender, b.aim}]; }
+    bool GivenUp(const Body& b) const {
+        const auto it = tries_.find({b.sender, b.aim});
+        return it != tries_.end() && it->second >= kAimTries;
+    }
+    // The call's arguments for `b`: (reason, w2) as the game's own node passes them.
+    static std::uint64_t Flag(const Body& b) { return b.aim ? 1u : 0u; }
+    void Reset() { tries_.clear(); }
+
+private:
+    std::map<std::pair<std::uint64_t, bool>, unsigned> tries_;
+};
+
 // One new hit on a copy as the walk read it (the record words as CoopHitReplay::Record lays them out).
 struct CopyHit {
     std::uint8_t victim = 0;
