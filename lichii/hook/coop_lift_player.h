@@ -582,7 +582,11 @@ private:
             }
             // Row 312 round 5: moved by the game (any direction: the standing press moved it across into the hands,
             // 1.136 m in rc17o, not up by kRiseM), within our Link's reach, while our Link's own verbs lift.
-            const bool rose = c.game && Distance(*c.game, c.drawn) >= kMovedM && Distance(*c.game, our_link) <= kReachM;
+            // Row 378: or the director left it to the game because our Link's Lifter holds THIS copy (LiftYield's
+            // `taken`): the game's own word, before any move (the move may come frames later, or never while we wait).
+            const bool taken = c.left && c.held.value_or(false);
+            const bool rose = taken || (c.game && Distance(*c.game, c.drawn) >= kMovedM &&
+                                        Distance(*c.game, our_link) <= kReachM);
             if (rose && !OurLinkLiftsNow()) {
                 // Raised, but not by our Link's own lift (a platform, a step, a push): never an ask.
                 if (n >= 0 && c.number != 0) out.rose_alone = c.number;
@@ -750,17 +754,27 @@ public:
             spent_ = false;  // down again and our Link's lift over (or not read): a new lift may begin
         }
         const bool near = moved && our_link && Distance(*game, *our_link) <= kReachM;
-        if (!near || spent_) {
+        // Row 378 (owner, rc17s: "sometimes it picks up for a frame"): the game's Lifter takes the copy on the pick-up
+        // frame, BEFORE it moves it (A's log: 'holds this copy' then, the same frame, 'still holds this copy as it is
+        // placed again: the game lets go first'; the move 0.32 m came frames later, if at all). Waiting for the move
+        // left the copy 'not kept', so LetGoFirst called the game's own drop on the very frame of the take and every
+        // carry ended at 'carrying -> no lift'. The Lifter holding THIS copy while our Link's lift goes on is the
+        // game's own word that our lift took it: it starts and keeps the yield with no move (a refused or ended lift
+        // is still spent, so it is let go).
+        const bool taken = game_held == HeldBy::this_copy && lifting && !spent_;
+        if (!taken && (!near || spent_)) {
             frames_ = -1;
             return false;
         }
-        if (frames_ < 0) {
+        if (frames_ < 0 && !taken) {
             if (lift && !starts) return false;  // moved while our Link does not take anything: not our lift
             // Round 6: not this lift's thing: our Link already carried something the frame before (a pot), the
             // copy moved away from him, or another copy is nearer. Placed again; a new move may be tried.
             if (lift && !PickUpStarts(before)) return false;
             if (!nearest || !MovedTowardUs(*game, drawn, *our_link)) return false;
             if (game_held == HeldBy::other) return false;  // round 7: our Link's Lifter holds another thing
+        }
+        if (frames_ < 0) {
             frames_ = 0;
             confirmed_ = false;
         }
