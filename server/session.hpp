@@ -590,6 +590,7 @@ struct Stats {
   std::uint64_t bomb_handed_on = 0;       // a bomb whose owner left went on
   std::uint64_t lifts_relayed = 0;        // LIFT_ASK / LIFT_ANSWER / LIFT_PLACE passed to the player named
   std::uint64_t lifts_dropped = 0;        // to nobody, to the sender, or from a game not sharing
+  std::uint64_t lifts_watched = 0;        // LIFT_PLACE / LIFT_ANSWER copies to a third sharing game in the scene
   std::uint64_t lifts_not_sharing = 0;    // LIFT_ASK answered not_sharing by the server
   std::uint64_t lifts_unplaced = 0;       // LIFT_ASK answered too_far: the lifter's place not known there
   std::uint64_t lifts_not_young = 0;      // LIFT_ASK answered not_young / LIFT_PLACE dropped: not a child Link
