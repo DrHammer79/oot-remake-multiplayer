@@ -721,6 +721,24 @@ bool SwitchOn() noexcept {
     return SwitchOnNow();
 }
 
+bool AllUnlocked() noexcept {
+    static const bool on = [] {
+#ifdef _WIN32
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, CoopEnemyFormsUnlock::kAllSwitch) != 0 || value == nullptr) {
+            return CoopEnemyFormsUnlock::AllSwitchOn(nullptr);
+        }
+        const bool v = CoopEnemyFormsUnlock::AllSwitchOn(value);
+        std::free(value);
+        return v;
+#else
+        return CoopEnemyFormsUnlock::AllSwitchOn(std::getenv(CoopEnemyFormsUnlock::kAllSwitch));
+#endif
+    }();
+    return on;
+}
+
 void StripCanShow(bool can) noexcept {
     TheShared().can_show.store(can && SwitchOnNow(), std::memory_order_release);
 }

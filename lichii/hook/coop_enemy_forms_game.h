@@ -53,6 +53,8 @@ inline constexpr float kStickMax = 32767.0f;       // (the play-test bridge's Mo
 
 // LICHII_COOP_ENEMY_FORMS as the forms read it (on unless "0"; read once).
 bool SwitchOn() noexcept;
+// LICHII_COOP_FORMS_ALL as the kill gate reads it (CoopEnemyFormsUnlock::AllSwitchOn: off unless "1"/"on"; read once).
+bool AllUnlocked() noexcept;
 
 // The swap strip (coop_enemy_forms_ui.h) on the game's banner. StripCanShow (present thread, every frame): the
 // game's banner works (CoopNativeUi up); while it does not, hold D-pad Down toggles the chosen kind as in P1 and no

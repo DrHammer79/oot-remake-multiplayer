@@ -175,6 +175,9 @@ camera distance setter is cited). Leave rules are the same for every kind.
   the Int's queued set, only while it is 0 (a copy's own death here already counts; a credit twice writes once). That
   is the only save change of ours. Credits still waiting when the save leaves (title, load) are dropped.
 - With `LICHII_COOP_ENEMY_FORMS=0` nothing is read or written.
+- `LICHII_COOP_FORMS_ALL=1` (or `on`): every kind is offered from the start, no kill needed, and nothing is written
+  to the save (the log says `unlocked kinds (all: LICHII_COOP_FORMS_ALL=1, no kill needed): ...`). Off unless set.
+  The normal kit never sets it; the rc builder puts that line in the owner's playtest kit's `coop-options.ini` only.
 
 ## Co-op: the others see the enemy (P3, `lichii/hook/coop_form_copies.h`, `coop_form_copies_game.h`)
 

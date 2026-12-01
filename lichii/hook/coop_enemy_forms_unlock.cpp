@@ -54,7 +54,7 @@ bool IsCounter(std::uint32_t hash) {
            std::any_of(kCounters.begin(), kCounters.end(), [hash](const Counter& c) { return c.hash == hash; });
 }
 
-bool Book::Read(const std::vector<std::string_view>& kinds, const ReadInt& read) {
+bool Book::Read(const std::vector<std::string_view>& kinds, const ReadInt& read, bool all) {
     bool changed = false;
     std::vector<std::string> order;
     std::map<std::string, bool, std::less<>> now;
@@ -63,8 +63,8 @@ bool Book::Read(const std::vector<std::string_view>& kinds, const ReadInt& read)
         if (now.count(k) != 0) {
             continue;
         }
-        bool on = false;
-        if (const auto c = CounterFor(kind)) {
+        bool on = all;  // (LICHII_COOP_FORMS_ALL: every kind, no counter read)
+        if (const auto c = all ? std::nullopt : CounterFor(kind)) {
             const auto n = read ? read(c->hash) : std::nullopt;
             if (n) {
                 on = *n > 0;
@@ -155,7 +155,7 @@ std::vector<std::uint32_t> Credits::Apply(const ReadInt& read, const WriteInt& w
 }
 
 std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<std::string_view>& kinds,
-                               const ReadInt& read, const WriteInt& write, std::uint64_t now_ms) {
+                               const ReadInt& read, const WriteInt& write, std::uint64_t now_ms, bool all_unlocked) {
     std::vector<std::string> lines;
     auto& s = The();
     std::lock_guard lock(s.mutex);
@@ -187,8 +187,9 @@ std::vector<std::string> Frame(bool switch_on, bool in_play, const std::vector<s
     }
     s.next_read_ms = now_ms + kReadMs;
     const auto before = s.book.Kinds();
-    if (s.book.Read(kinds, read)) {
-        lines.push_back("unlocked kinds (killed on this save): " + Join(s.book.Kinds()) + " (were " + Join(before) +
+    if (s.book.Read(kinds, read, all_unlocked)) {
+        lines.push_back(std::string(all_unlocked ? "unlocked kinds (all: LICHII_COOP_FORMS_ALL=1, no kill needed): "
+                                                 : "unlocked kinds (killed on this save): ") + Join(s.book.Kinds()) + " (were " + Join(before) +
                         ")");
     }
     return lines;
