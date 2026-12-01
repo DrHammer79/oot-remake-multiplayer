@@ -19,8 +19,9 @@
 //   sends kCarriedPose ("Eaten") as its Link's animation (CarriedAnimation), so every copy of it plays that
 //   command. On a young copy built with --puppet-liftable, "Eaten" plays Ruto's clip retargeted on Link's skeleton
 //   (the copy's own AS root, tools/puppet_pack/asb_carry.py); where that AS could not be made, the copy plays
-//   Link's own Eaten (a Like Like's hold), the fallback. Our own Link on our own screen plays what its own
-//   action AI picks (the game's AS, unchanged: solo play is untouched); CarriedPose logs it (UNKNOWN 7).
+//   Link's own Eaten (a Like Like's hold), the fallback. Our own Link on our own screen is held in the same
+//   "Eaten" on its slot 0 while carried (lift-anim-0131, coop_carried_pose.h: its own action AI's Fall / Slide are
+//   skipped, as the downed lying pose); solo play is untouched; CarriedPose logs what slot 0 shows (UNKNOWN 7).
 // - The lifter's game sees the lift on the copy: the game raised it kRiseM over the place the director drew
 //   it, within kReachM of our Link, kRiseFrames frames running, while our own Link's main animation slot plays a
 //   lift (OurLinkLifts: a copy raised by anything else, a rising platform under a --puppet-body copy, a step, our
@@ -1036,6 +1037,35 @@ private:
     }
     std::vector<Carry> carries_;
 };
+
+// lift-anim-0131 (owner 2026-12-01: "get the native hold animation in too ... built like how the game holds Ruto").
+// How a lift is SHOWN on our screen, from what this game knows of every lift in it:
+// - `carried`, bit n: player n is carried now (held or thrown, until landed): its copy plays the AS command its
+//   samples name (CarriedAnimation: Ruto's carried pose on a _Carry twin, Link's own Eaten on a plain copy), never
+//   its bones. Cause (owner-final2, rc 6ed24e5e6): the full-body pose copy (coop_pose) wins over the AS commands,
+//   and the carried player's own Link, put on the lifter's places, plays Fall / Slide ('carried: our own Link plays
+//   ...'), so every copy of him flailed in those bones and the carried pose was never played. Our own copy held by
+//   our Lifter (`we_hold`, holding or flying) and every lift a third game watches (`watched`) are carried.
+// - `our_carrier`: the player carrying our Link (`carried_by`, Victim::By). Their copy is shown by their look donor
+//   (a puppet), which takes their bones: the game's own Ruto carry their Link plays on their screen (Lift_Up_Ruto,
+//   Pose_Ruto / _Run, Lift_Put_Ruto, Lift_Throw_Ruto). Their real Player copy takes no bones (Director::PoseFrame
+//   skips native slots) and runs its own AI on their pad, which holds nothing here: it walked arms down.
+struct LiftShown {
+    std::uint32_t carried = 0;
+    std::uint8_t our_carrier = 0;
+    bool operator==(const LiftShown&) const = default;
+};
+inline LiftShown ShownOfLifts(std::uint8_t we_hold, std::uint8_t carried_by,
+                              const std::vector<Watcher::Carry>& watched) {
+    LiftShown out;
+    const auto mark = [&out](std::uint8_t n) {
+        if (n != 0 && n < 32) out.carried |= 1u << n;
+    };
+    mark(we_hold);
+    for (const auto& c : watched) mark(c.lifted);
+    out.our_carrier = carried_by;
+    return out;
+}
 
 // lift-hold-0131 (owner 2026-12-01, final rc 6ed24e5e6: "they don't stay in hand, they fall through you and teleport
 // back to your hand"; "just have it built like how the game holds Ruto"). The carried game's log (owner-final2 A,

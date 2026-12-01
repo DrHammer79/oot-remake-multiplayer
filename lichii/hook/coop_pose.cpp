@@ -1033,7 +1033,18 @@ void SetLog(std::function<void(const std::string&)> log, bool debug, bool as_too
     s.no_as = !as_too;
 }
 
+namespace {
+std::atomic<std::uint32_t> g_as_shown{0};
+}  // namespace
+
+void SetAsShown(std::uint32_t players) { g_as_shown.store(players, std::memory_order_relaxed); }
+
+bool AsShown(std::uint8_t number) {
+    return number != 0 && number < 32 && (g_as_shown.load(std::memory_order_relaxed) & (1u << number)) != 0;
+}
+
 bool Drives(std::uint8_t number, std::uint64_t now_ms) {
+    if (AsShown(number)) return false;  // lift-anim-0131: a carried player plays its carried pose
     State& s = S();
     std::lock_guard lock(s.mutex);
     if (!s.no_as || number == 0 || number >= s.tracks.size()) return false;
@@ -1153,6 +1164,7 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
     }
     for (const auto& [number, actor] : puppets) {
         if (actor == 0 || number >= s.tracks.size()) continue;
+        if (AsShown(number)) continue;  // lift-anim-0131: carried: its AS command shows it, not its bones
         const Wrote body = WriteFor(s, guest, number, actor, now_ms, true);
         if (body == Wrote::written) {
             ++s.written;

@@ -80,6 +80,7 @@
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
 #include "coop_emote_body.h"
+#include "coop_carried_pose.h"
 #include "coop_fairy.h"
 #include "coop_dbno_game.h"
 #include "coop_svc.h"
@@ -6076,6 +6077,20 @@ private:
             return true;
         }();
         (void)emote_caller;
+        // lift-anim-0131: our carried Link held in the carried pose on our own screen (coop_carried_pose.h); asks the
+        // game for nothing until a lift carries our Link.
+        static const bool carried_pose_caller = [] {
+            CoopSvc::AddCaller(CoopCallerOrders::kCarriedPose, [](CoopPuppet::Guest& guest, bool after_call,
+                                                                  std::uint64_t result, std::uint64_t) {
+                const bool carried = CoopLiftPlayerGame::Carried();
+                const auto link = carried ? OurLinkActor() : std::nullopt;
+                return CoopCarriedPose::TheBody().Next(guest, after_call, result, TheBossMain().load(), carried,
+                                                       link.value_or(0),
+                                                       CoopDbno::Body::TheCrawl().HeldActor() != 0);
+            });
+            return true;
+        }();
+        (void)carried_pose_caller;
         const auto want = CoopDbno::TakeLifeWrite();
         if (!want || life < 0 || *want == life || memory_ == nullptr ||
             !memory_->IsValidVirtualAddressRange(life_at, 4)) {
