@@ -791,9 +791,11 @@ public:
     // +0x228 & 3 is a teleport still waiting, and the setter DROPS a new one while it waits (main+0x4c6630,
     // docs/native-puppets.md 'What the game's setter does').
     static constexpr std::uint64_t kSetQueueWord = 0x228;
-    // carry-body-0121-3: the longest Move waits on that queue; then the setter is called anyway (a word that
-    // never clears must not stop the copy's moves for good).
-    static constexpr std::uint32_t kQueueWaitFrames = 30;
+    // sync-lag-0131-2 (row 380): Move no longer waits on that queue (carry-body-0121-3 waited up to 30 frames: the
+    // body, and with it the picture on frames we did not write, stood still up to 0.5 s, then jumped). A call the
+    // game drops is asked again the next frame: every frame the body is off its place owes one (Drive, body_settle).
+    // The 'queue busy' line is said once a busy run and then every kSayEvery frames of it.
+    static constexpr std::uint32_t kSayEvery = 300;
     static constexpr std::uint32_t kClothProbeFrames = 60;  // LICHII_COOP_DEBUG_CLOTH: one cloth line a second per copy
     // Row 375: a copy's cloth is checked every frame until 3 checks in a row found it running (the game's update
     // writes the same word from its own thread, so one write may be lost), then once a second.
@@ -894,6 +896,11 @@ private:
         static constexpr float kGravityUnknown = -1.0f;  // (no scale wanted is negative: given again)
         bool native_no_cct = false;
         bool native_drift_said = false;     // a parked real Player found off its spot (said once a park)
+        // sync-lag-0131-2: where the park last put it (Pose). Only a move off THAT spot is a drift that wants gravity 0
+        // again; their walking moves the park spot itself and is only followed (no gravity call, no line a frame).
+        std::optional<Vec3> native_park_at;
+        float native_gravity_said = kGravityUnknown;  // the scale last said (a repeat counts in native_gravity_again)
+        std::uint32_t native_gravity_again = 0;  // gravity calls with the scale already said (the line every kSayEvery)
         std::uint32_t native_hid_bits = 0;  // row 353: the visible bits WE cleared on the parked real Player
         std::vector<CoopCharColours::GearPiece> native_hid_gear;  // row 353: its gear pieces WE hid
         bool native_hid_said = false;       // (said once a park)
@@ -972,6 +979,13 @@ private:
         bool body_move = false;             // the game's setter is owed for the place last written
         bool body_said = false;             // the copy's first 'body:' line (its class) was written
         std::optional<Mat3> body_rotation;  // the rotation last handed to the physics
+        // sync-lag-0131-2 (row 380): the picture is their synced place every frame, as 0.12.0's body-less copy (a plain
+        // write in the frame hook, drawn this frame). Only the body gives way to our Link: the setter takes the
+        // give-way place from the transform, so it is written for the setter and the synced place written back
+        // right after the call (Finish, Pending::move). Unset: nothing to write back.
+        std::optional<Vec3> body_shown_at;
+        std::optional<Mat3> body_shown_rotation;
+        std::uint32_t body_shown_back = 0;  // frames the synced place was written back after the setter (body: line)
         std::uint32_t cloth_frames = 0;     // frames since the last 'cloth:' line (LICHII_COOP_DEBUG_CLOTH)
         // Row 375 (coop_cloth.h): the game's paused cloth of this slot's actor is let run.
         std::uint64_t cloth_actor = 0;      // the actor the counts below are for (a new actor starts them again)
@@ -983,8 +997,7 @@ private:
         std::uint32_t body_set = 0;         // setter calls really made
         std::uint32_t body_yield = 0;       // frames the place gave way to our own Link
         std::uint8_t body_settle = 0;       // shown again after a park: setter calls still owed (kBodySettleFrames)
-        std::uint32_t body_queued = 0;      // frames our setter call waited for a teleport the game still had queued
-        bool body_queue_capped = false;     // waited kQueueWaitFrames and called anyway ('did not clear' said)
+        std::uint32_t body_queued = 0;      // frames in a row the game still had a teleport queued at our setter call
         bool lift_carried = false;          // N5: last frame's place was carried by one of our lifts
         float body_moved_max = 0.0f;        // the furthest the game had the body from our last place
         std::optional<Vec3> body_last;      // the place last written
@@ -1114,8 +1127,9 @@ private:
     // The colour into the live puppet's model (coop_colors.h), every frame
     // it is not there yet (a new actor, or the game wrote its own).
     void Tint(Slot& slot, Guest& guest, std::uint32_t color);
+    // request false (sync-lag-0131-2): the drawn transform only (+0x31c/+0x328), not the engine's pending one.
     void Pose(Slot& slot, Guest& guest, const Vec3& position, const Mat3* rotation,
-              std::uint64_t now_ms);
+              std::uint64_t now_ms, bool request = true);
     // Park the puppet under the floor with everything it holds: a held piece is an
     // actor of its own (the Hookshot's claw is bound to a bone, a bottle to the hand),
     // and moving only the puppet leaves the pieces where they were. The game keeps
