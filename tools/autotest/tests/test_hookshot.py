@@ -1392,6 +1392,108 @@ class LoadSaveTest(unittest.TestCase):
             self.assertEqual(f.read().split("\n")[6], "warp KakarikoVillage_Child Kakariko_WellSide")
 
 
+class AfterHeaderTest(unittest.TestCase):
+    """smoke-pause-b-0130: `#! after MARK GAME TICKS REGEX`, a script held after its mark until the OTHER game's log
+    has the line (rc17s smoke: A's save reached B on its title, B's own presses loaded slot_03, smoke-pause-B FAIL)."""
+
+    B_LOAD = "[hos Presentation Thread] coop: save: the game starts loading a save (its own load node)"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def header(self, *lines):
+        path = os.path.join(self.tmp, "x.A.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\nmark title\npress A\n")
+        return path
+
+    @staticmethod
+    def a_presses(game):
+        return [t for t, r in game.got if r.get("cmd") == "press" and r.get("buttons") == ["A"]]
+
+    def test_parses(self):
+        got = hs.header_after(self.header("#! after title B 7200 coop: save: the game (starts loading|loaded) a save"))
+        self.assertEqual(got, {"title": ("B", 7200, "coop: save: the game (starts loading|loaded) a save")})
+        self.assertEqual(hs.header_after(self.header("# after title B 60 x", "#! timeout 900")), {})
+        for bad in ("#! after title C 60 x", "#! after title B x60 x", "#! after title B 60", "#! after title B 60 (",
+                    "#! after title"):
+            with self.assertRaises(hs.ScriptError, msg=bad):
+                hs.header_after(self.header(bad))
+        with self.assertRaises(hs.ScriptError):
+            hs.header_after(self.header("#! after title B 60 x", "#! after title B 60 y"))
+
+    def test_the_module_never_sees_it(self):
+        # (the module's parser and hookshot.parse share one grammar: a '#' line is a comment to both)
+        steps = hs.parse("#! after title B 60 coop: x\nmark title\npress A\n")
+        self.assertEqual([s.kind for s in steps], [s.kind for s in hs.parse("mark title\npress A\n")])
+
+    def test_holds_until_the_other_games_line(self):
+        game = FakeGame()
+        t0 = game.clock()
+        b_log = ["coop: title"]
+
+        def read_b():
+            if game.clock() >= t0 + 5.0 and len(b_log) == 1:
+                b_log.append(self.B_LOAD)   # (B's own load starts 5 s in)
+            return "\n".join(b_log)
+
+        _, log, shots, _, _ = play("mark title\npress A\n", game, after={"title": ("B", 7200, hs.SAVE_LOAD_LINE.pattern)},
+                                   other_logs={"B": read_b})
+        presses = self.a_presses(game)
+        self.assertEqual(len(presses), 1, log.lines)
+        self.assertGreaterEqual(presses[0] - t0, 5.0)       # never on the title before B loaded
+        self.assertTrue(any(ln.startswith("coop: test after title: B seen after") for ln in log.lines), log.lines)
+        self.assertEqual(shots, ["title"])
+
+    def test_a_line_already_there_holds_nothing(self):
+        game = FakeGame()
+        t0 = game.clock()
+        _, log, _, _, _ = play("mark title\npress A\n", game, after={"title": ("B", 7200, hs.SAVE_LOAD_LINE.pattern)},
+                               other_logs={"B": lambda: "coop: hi\n" + self.B_LOAD})
+        self.assertLess(self.a_presses(game)[0] - t0, 1.0)
+
+    def test_timeout_goes_on_and_says_so(self):
+        game = FakeGame()
+        t0 = game.clock()
+        _, log, _, _, _ = play("mark title\npress A\n", game, after={"title": ("B", 600, hs.SAVE_LOAD_LINE.pattern)},
+                               other_logs={"B": lambda: "coop: title"})
+        presses = self.a_presses(game)
+        self.assertEqual(len(presses), 1)
+        self.assertGreaterEqual(presses[0] - t0, 10.0)      # 600 ticks
+        self.assertTrue(any("coop: test after title: B timed out" in ln for ln in log.lines), log.lines)
+
+    def test_other_game_not_in_the_run_is_skipped(self):
+        game = FakeGame()
+        t0 = game.clock()
+        _, log, _, _, _ = play("mark title\npress A\n", game, after={"title": ("B", 600, "x")})
+        self.assertLess(self.a_presses(game)[0] - t0, 1.0)
+        self.assertTrue(any("coop: test after title skipped (game B is not in this run)" in ln for ln in log.lines))
+
+    def test_the_lane_boot_holds_the_host_for_the_guests_load(self):
+        here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scenarios")
+        got = hs.header_after(os.path.join(here, "live-kakariko-child.A.txt"))
+        self.assertEqual(list(got), ["title"])
+        game, ticks, pattern = got["title"]
+        self.assertEqual((game, pattern), ("B", hs.SAVE_LOAD_LINE.pattern))
+        self.assertGreaterEqual(ticks, 5400 + 840)          # B's loadsave 5400 + its 4 presses' 840 ticks
+        self.assertEqual(hs.header_after(os.path.join(here, "live-kakariko-child.B.txt")), {})
+
+    def test_every_live_boot_with_a_guest_load_holds_the_host(self):
+        # (every live-*.A.txt whose B checks its own load presses the title open loop the same way: the same race)
+        here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scenarios")
+        seen = 0
+        for a in sorted(glob.glob(os.path.join(here, "live-*.A.txt"))):
+            b = a[:-len(".A.txt")] + ".B.txt"
+            if not os.path.isfile(b) or "loadsave" not in [s.kind for s in hs.parse(hs.read_script(b))]:
+                continue
+            seen += 1
+            self.assertEqual(hs.header_after(a), {"title": ("B", 7200, hs.SAVE_LOAD_LINE.pattern)}, a)
+        self.assertGreaterEqual(seen, 15)
+
+
 class BurstTest(unittest.TestCase):
     """Issue 166: `burst NAME FRAMES [TICKS REGEX]`, the game held and shot frame by frame (the runner's own step)."""
 

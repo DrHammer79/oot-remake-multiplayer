@@ -150,6 +150,41 @@ def header_switches(path):
     return out
 
 
+# `#! after MARK GAME TICKS REGEX` (smoke-pause-b-0130): when this script has played `mark MARK`, it holds until the
+# other game GAME's log (this run's, from its start) has a line matching REGEX (the rest of the line), at most TICKS;
+# timed out, it says so and goes on. The runner's own (a header: the module's parser never sees it), so one game's
+# open-loop title presses wait for the other game's save load. Cause, rc17s 4ae70a92e smoke (rc0121-4ae70a92e-smoke):
+# B's frame-timed boot ran 10 s behind A's (player-B.txt 'mark title' 20:49:32, player-A.txt 20:49:22), so A loaded,
+# warped and sent its save and the host's flag reset (game-out-B.txt:1648-1657, 1595 flags) while B was still on its
+# title / file select; B's own presses then loaded slot_03 (:1912; rupees 26, seeds 44, nuts 12) where A and every
+# other lane run loaded slot_00 (31 / 43 / 10): smoke-pause-B SSIM 0.778. The guest loads first, as in every passing run.
+AFTER_HEADER = re.compile(r"^#!\s*after\s+(\S+)\s+(\S+)\s+(\S+)\s+(.+?)\s*$")
+
+
+def header_after(path):
+    """The `#! after MARK GAME TICKS REGEX` header lines of a scenario file as {MARK: (GAME, TICKS, REGEX)}.
+    ScriptError on a line that names no game A/B, a bad TICKS or a bad REGEX (nothing is played then)."""
+    out = {}
+    if not path:
+        return out
+    with open(path, encoding="utf-8-sig") as f:
+        for number, line in enumerate(f.read().split("\n"), 1):
+            if not re.match(r"^#!\s*after\b", line):
+                continue
+            where = "%s line %d" % (os.path.basename(path), number)
+            m = AFTER_HEADER.match(line.rstrip("\r"))
+            if not m or m.group(2) not in ("A", "B") or _await_ticks(m.group(3)) is None:
+                raise ScriptError(where + ": want: #! after MARK GAME(A|B) TICKS REGEX")
+            try:
+                re.compile(m.group(4))
+            except re.error as e:
+                raise ScriptError(where + ": #! after: bad REGEX: %s" % e)
+            if m.group(1) in out:
+                raise ScriptError(where + ": #! after %s: a second line for that mark" % m.group(1))
+            out[m.group(1)] = (m.group(2), _await_ticks(m.group(3)), m.group(4))
+    return out
+
+
 # `#! server ARG ...` (the old scenarios' header, run.ps1's; e.g. hs-difficulty-lobby.steps.txt '#! server --difficulty
 # hard'): more coop_server arguments, read from the A script as the switches are, so a live.py boot (--boot NAME of the
 # in-game tests) can make the lobby it needs. The runner's own (--port, --password-env, the delays) cannot be given here.
@@ -739,8 +774,10 @@ class Player:
 
     def __init__(self, bridge, log, shot=None, connect=None, clock=time.monotonic, sleep=time.sleep,
                  main_base=MAIN_BASE, steer_every=0.1, warp_for=90.0, commands=None, take_for=5.0, read_log=None,
-                 await_every=0.25, burst_path=None, late_for=60.0, name=""):
+                 await_every=0.25, burst_path=None, late_for=60.0, name="", after=None, other_logs=None):
         self.b = bridge
+        self.after = after or {}      # header_after: {MARK: (GAME, TICKS, REGEX)}: held after that mark
+        self.other_logs = other_logs or {}   # {GAME: () -> that game's log text so far}: the `#! after` reads
         self.name = name              # the game's tag (A, B): said in a loadsave's SETUP-FAIL
         self.burst_path = burst_path  # burst_path(name) -> a PNG path for one of this game's burst shots, or None
         self.read_log = read_log      # () -> this game's log text so far ('' if none yet), or None: await skipped
@@ -1108,6 +1145,33 @@ class Player:
         found = [ln.rstrip("\r") for ln in text.split("\n") if rx.search(ln.rstrip("\r"))]
         return len(found), (found[-1] if found else "")
 
+    def after_other(self, mark, t0):
+        """`#! after MARK GAME TICKS REGEX` (header_after): from t0 until GAME's log (this run's, from its start) has a
+        line matching REGEX, at most TICKS. Logs the line seen, the timeout or the skip; the script goes on either
+        way (a game that never loads fails its own loadsave; the boot proof checks the slots: Pair.boot_ready)."""
+        game, ticks, pattern = self.after[mark]
+        read = self.other_logs.get(game)
+        if read is None:
+            self.log("coop: test after %s skipped (game %s is not in this run)" % (mark, game))
+            return t0
+        self._until(t0)
+        rx = re.compile(pattern)
+        end = t0 + ticks / TICKS
+        while True:
+            try:
+                text = read() or ""
+            except OSError:
+                text = ""
+            hit = next((ln.rstrip("\r") for ln in text.split("\n") if rx.search(ln.rstrip("\r"))), None)
+            now = self.clock()
+            if hit is not None:
+                self.log("coop: test after %s: %s seen after %.1f s: %s" % (mark, game, now - t0, hit.strip()))
+                return now
+            if now >= end:
+                self.log("coop: test after %s: %s timed out after %.1f s (%s)" % (mark, game, now - t0, pattern))
+                return now
+            self._until(min(end, now + self.await_every))
+
     def await_line(self, s, t0):
         """await TICKS REGEX (row 325): from t0 until this game's log has more lines matching REGEX than it had at t0
         (a line written since), at most s.ticks. Logs the line seen or the timeout; the script goes on either way."""
@@ -1261,6 +1325,8 @@ class Player:
                 # The mark waits for the module to take it (usually a quarter second, at most 2 x take_for): the
                 # next step starts after it, or a short press scheduled before it is let go at once (a title press lost).
                 t = max(t, self.clock())
+                if s.name in self.after:
+                    t = max(t, self.after_other(s.name, t))
             elif s.kind in ("goto", "toward"):
                 t = max(t, self.steer(s, max(t, self.clock())))
             elif s.kind == "await":
@@ -1814,11 +1880,17 @@ def run(a):
         say("windows go to %s (work area %s)" % (mon["name"], mon["work"]))
     started = {}
     scripts = {"A": a.script_a, "B": a.script_b}
-    parsed = {}
+    parsed, afters = {}, {}
     try:   # (before any game starts: a bad line, a bad `song` among them, is a setup failure, not a 30-min run)
         for x in tags:
             if scripts[x]:
                 parsed[x] = parse(read_script(scripts[x]))
+                afters[x] = header_after(scripts[x])
+                for mark, (game, _, _) in afters[x].items():
+                    if game == x or not any(st.kind == "mark" and st.name == mark for st in parsed[x]):
+                        raise ScriptError("%s: #! after %s %s: %s" % (
+                            os.path.basename(scripts[x]), mark, game,
+                            "its own game" if game == x else "no 'mark %s' in the script" % mark))
         load = None
         if a.load:
             load = parse(read_script(a.load))   # (checked; the load itself is "A until play", see to_play)
@@ -2018,7 +2090,8 @@ def run(a):
                     p = Player(pb, Log(os.path.join(out, "player-%s.txt" % x)), shot=shooter(x, a.name),
                                connect=lambda: Bridge.connect(bridges[x][0]), commands=commands[x],
                                read_log=game_log(x),
-                               late_for=a.mark_late, name=x,
+                               late_for=a.mark_late, name=x, after=afters.get(x),
+                               other_logs={y: game_log(y) for y in tags if y != x},
                                burst_path=lambda m, x=x: os.path.join(out, "%s-%s-%s-%s.png" % (a.name, x, m, x)))
                     players[x] = p
                     p.play(parsed[x])

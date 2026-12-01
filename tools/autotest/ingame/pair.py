@@ -882,6 +882,7 @@ class Pair:
         the lane is SETUP-FAIL boot and nothing runs on a pair that is not where the tests assume."""
         try:
             self._boot_load(max_frames)
+            self._boot_save_order()
             for x in self.c:
                 have = (self.state(x).get("scene") or "")
                 if scene and have.lower() != scene.lower():
@@ -899,6 +900,37 @@ class Pair:
         if wrong:
             raise SetupFail("boot: not in the boot's scene %s: %s" % (scene, "; ".join(wrong)))
         return {x: self.state(x) for x in self.c}
+
+    # smoke-pause-b-0130: the guest's own boot load must come before the host's save reaches it. rc17s 4ae70a92e smoke
+    # (rc0121-4ae70a92e-smoke): B's frame-timed boot ran 10 s late, A's save and flag reset came in on B's title
+    # (game-out-B.txt:1656 'the host's save is in') and B's own presses then loaded slot_03 (:1912) where A played
+    # slot_00: B showed slot_03's rupees / ammo and test_pause FAILED on smoke-pause-B (SSIM 0.778), a false game FAIL.
+    # The boot scripts hold the host until the guest loaded (live-kakariko-child.A.txt '#! after title B'); this check
+    # makes any boot that still races a SETUP-FAIL naming it, never a FAIL of a later test. Lines: lichii/hook/
+    # coop_save.cpp (the host's save is in; our game plays slot_NN, patch 0025's opens).
+    HOST_SAVE_IN = re.compile(r"coop: save: the host's save is in ")
+    PLAYS_SLOT = re.compile(r"coop: save: our game plays (slot_\d+)")
+
+    def _boot_save_order(self):
+        """SetupFail when the guest (B) played another slot than the host (A) at its first load AND the host's save had
+        come in on B before that load (the race above). Nothing to check on a log without those lines (a fake game, an
+        exe without patch 0025) or a pair without A and B."""
+        if not {"A", "B"} <= set(self.c) or not isinstance(getattr(self, "log", None), dict):
+            return
+        first, host_in = {}, None
+        for x in ("A", "B"):
+            lines = self.log[x].since(0) if x in self.log else []
+            first[x] = next(((i, m.group(1)) for i, m in ((i, self.PLAYS_SLOT.search(ln)) for i, ln in enumerate(lines))
+                             if m), None)
+            if x == "B":
+                host_in = next((i for i, ln in enumerate(lines) if self.HOST_SAVE_IN.search(ln)), None)
+        if first["A"] is None or first["B"] is None or first["A"][1] == first["B"][1]:
+            return
+        if host_in is not None and host_in < first["B"][0]:
+            raise SetupFail("boot: B played %s, A %s: the host's save came in on B (its log line %d) before B's own "
+                            "load (line %d), so B's title presses loaded another save (the boot's save order: "
+                            "scenarios '#! after title B'; smoke-pause-b-0130)" % (
+                                first["B"][1], first["A"][1], host_in + 1, first["B"][0] + 1))
 
     # A game the boot script left at the title or its file select (no scene, no load running, the title's line in its
     # log): smoke-load-0130. The boot scripts (scenarios/live-*.B.txt) press A four times on fixed frame counts, open

@@ -21,3 +21,5 @@ mark a-in
 event DreamBossStage_Rematch_Arrive   # hs-deadhand-grab-232.A.txt: a bare warp has none and places no boss
 wait 600
 mark a-ready
+# smoke-pause-b-0130: the host's title presses wait for B's own save load (live-kakariko-child.A.txt, the same line).
+#! after title B 7200 coop: save: the game (starts loading a save|loaded a save)
