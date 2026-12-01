@@ -123,7 +123,7 @@ TEST_CASE("as-vars writer: a character's AS gets each name's handle once, then t
     // Row 324: ServiceWait (the idle fidget) rides in the same bits.
     const coop::protocol::AsVars v{1.0f, 6.25f, 6.5f,
                                    static_cast<std::uint8_t>(coop::protocol::kAsVarDash | coop::protocol::kAsVarServiceWait),
-                                   std::nullopt};
+                                   std::nullopt, std::nullopt};
     // Lookups: f32 names through vt+0x2f8, bools through vt+0x300, x1 = the cell holding the name's address.
     // XZSpeed and the bools after ServiceWait are not in this AS.
     std::array<std::uint32_t, CoopAsVars::kVars> handles{};
@@ -220,9 +220,9 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
         return true;
     };
     static_assert(CoopAsVars::kIntVars == 1);
-    static_assert(CoopAsVars::NameOf(CoopAsVars::kVars - 1) == "WaitServiceType");
-    static_assert(CoopAsVars::IsInt(CoopAsVars::kVars - 1));
-    static_assert(!CoopAsVars::IsBool(CoopAsVars::kVars - 1));
+    static_assert(CoopAsVars::NameOf(CoopAsVars::kIntsAt) == "WaitServiceType");
+    static_assert(CoopAsVars::IsInt(CoopAsVars::kIntsAt));
+    static_assert(!CoopAsVars::IsBool(CoopAsVars::kIntsAt));
     CoopAsVars::Writer w;
     coop::protocol::AsVars v{};
     v.ints = std::array<std::int32_t, 1>{3};
@@ -231,7 +231,7 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
     for (std::size_t i = 0; i < CoopAsVars::kVars; ++i) {
         const auto a = w.Next(read, write, actor, block, v, ++frame);
         REQUIRE(a);
-        w.Finish(i == CoopAsVars::kVars - 1 ? 16u : 0xffffffffu);
+        w.Finish(i == CoopAsVars::kIntsAt ? 16u : 0xffffffffu);
     }
     const auto set = w.Next(read, write, actor, block, v, ++frame);
     REQUIRE(set);
@@ -249,4 +249,78 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
     const auto again = w.Next(read, write, actor, block, v, ++frame);
     REQUIRE(again);
     CHECK(again->x2 == 0xffffffffu);
+}
+
+TEST_CASE("as-vars writer: Move's other variables (the full-stick run's rate, row 380) are written when sent") {
+    Memory m;
+    constexpr std::uint64_t actor = 0x10000, comps = 0x11000, comp = 0x12000, inner = 0x13000, ctl = 0x14000;
+    constexpr std::uint64_t as = 0x15000, vt = 0x16000, block = 0x17000;
+    m.Word(actor + 0x270, comps);
+    m.Word(comps + 0x40, comp);
+    m.Word(comp + 0x18, inner);
+    m.Word(inner + 0x18, ctl);
+    m.Word(ctl + 0x40, as);
+    m.Word(as, vt);
+    m.Word(vt + 0x80, 0xf32500);
+    m.Word(vt + 0x88, 0xb00500);
+    m.Word(vt + 0x78, 0x532500);
+    m.Word(vt + 0x2f8, 0xf32400);
+    m.Word(vt + 0x300, 0xb00400);
+    m.Word(vt + 0x2f0, 0x532400);
+    m.Word(block, 0);
+    const auto read = m.Reader();
+    const CoopAsVars::Writer::Write write = [&m](std::uint64_t at, const void* in, std::size_t size) {
+        m.Write(at, in, size);
+        return true;
+    };
+    // The table: the run's rate source first, the bools after the floats, every index named once.
+    constexpr std::size_t clamp_min = CoopAsVars::kMoveFloatsAt;
+    constexpr std::size_t ice = CoopAsVars::kMoveBoolsAt + 6;
+    static_assert(CoopAsVars::NameOf(clamp_min) == "LeftStickLengthClampMin");
+    static_assert(CoopAsVars::IsMove(clamp_min) && !CoopAsVars::IsBool(clamp_min) && !CoopAsVars::IsInt(clamp_min));
+    static_assert(CoopAsVars::HandleSlot(clamp_min) == CoopAsVars::kVtF32Handle);
+    static_assert(CoopAsVars::NameOf(ice) == "IsIce");
+    static_assert(CoopAsVars::IsMove(ice) && CoopAsVars::IsBool(ice));
+    static_assert(CoopAsVars::SetSlot(ice) == CoopAsVars::kVtBoolSet);
+    static_assert(ice == CoopAsVars::kVars - 1);
+    static_assert(!CoopAsVars::IsMove(CoopAsVars::kIntsAt));
+    CoopAsVars::Writer w;
+    coop::protocol::AsVars v{};
+    coop::protocol::AsMove move;
+    move.f[0] = 1.0f;   // LeftStickLengthClampMin at full stick
+    move.f[1] = 35.0f;  // RadDiffDirAndLeftStick: a turn
+    move.bits = 1u << 6;  // IsIce
+    v.move = move;
+    std::uint64_t frame = 10;
+    // Every name looked up; this AS has only the two (handles 21 and 40).
+    for (std::size_t i = 0; i < CoopAsVars::kVars; ++i) {
+        const auto a = w.Next(read, write, actor, block, v, ++frame);
+        REQUIRE(a);
+        CHECK(a->function == (CoopAsVars::IsInt(i) ? 0x532400u : CoopAsVars::IsBool(i) ? 0xb00400u : 0xf32400u));
+        w.Finish(i == clamp_min ? 21u : i == ice ? 40u : 0xffffffffu);
+    }
+    std::vector<CoopAsVars::Ask> asks;
+    for (int k = 0; k < 2; ++k) {
+        const auto a = w.Next(read, write, actor, block, v, ++frame);
+        REQUIRE(a);
+        asks.push_back(*a);
+        w.Finish(0);
+    }
+    CHECK_FALSE(w.Next(read, write, actor, block, v, ++frame));  // all written
+    CHECK(asks[0].function == 0xf32500u);
+    CHECK(asks[0].x0 == as);
+    CHECK(asks[0].x1 == 21);
+    CHECK(asks[0].s0 == 1.0f);
+    CHECK(asks[1].function == 0xb00500u);
+    CHECK(asks[1].x1 == 40);
+    CHECK(asks[1].x2 == 1);
+    // A sample from an older sender (no as_move) leaves the puppet's values alone.
+    coop::protocol::AsVars old_sender{};
+    CHECK_FALSE(w.Next(read, write, actor, block, old_sender, ++frame));
+    // The stick eased off: the rate source written again, alone.
+    v.move->f[0] = 0.55f;
+    const auto again = w.Next(read, write, actor, block, v, ++frame);
+    REQUIRE(again);
+    CHECK(again->x1 == 21);
+    CHECK(again->s0 == 0.55f);
 }

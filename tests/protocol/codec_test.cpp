@@ -3649,7 +3649,8 @@ TEST_CASE("player sample: the row 307 AS variables round trip, an older build sk
   PlayerSample s;
   s.time = {100, 1};
   s.animation = Animation{"Move", 3.0f, 1.0f};
-  s.as_vars = AsVars{0.8f, 4.5f, 4.25f, static_cast<std::uint8_t>(kAsVarLeftStickInput | kAsVarDash | 0x80), std::nullopt};
+  s.as_vars = AsVars{0.8f, 4.5f, 4.25f, static_cast<std::uint8_t>(kAsVarLeftStickInput | kAsVarDash | 0x80), std::nullopt,
+                    std::nullopt};
   const Bytes raw = encoded_sample(s);
   Message back;
   REQUIRE(decode(raw, back) == Error::none);
@@ -3678,7 +3679,7 @@ TEST_CASE("player sample: the row 307 AS variables round trip, an older build sk
 TEST_CASE("player sample: row 324's s32 AS variables ride in their own component, an older build skips it") {
   PlayerSample s;
   s.time = {100, 1};
-  s.as_vars = AsVars{0.0f, 0.0f, 0.0f, kAsVarServiceWait, std::nullopt};
+  s.as_vars = AsVars{0.0f, 0.0f, 0.0f, kAsVarServiceWait, std::nullopt, std::nullopt};
   s.as_vars->ints = std::array<std::int32_t, kAsVarIntNames.size()>{-3};
   const Bytes raw = encoded_sample(s);
   Message back;
@@ -3700,6 +3701,63 @@ TEST_CASE("player sample: row 324's s32 AS variables ride in their own component
   cut[at + 2] = 2;
   cut.resize(cut.size() - 2);
   CHECK(decode_bytes(cut) != Error::none);
+}
+
+TEST_CASE("player sample: row 380's Move variables ride in their own component, an older build skips it") {
+  PlayerSample s;
+  s.time = {100, 1};
+  s.as_vars = AsVars{1.0f, 0.0f, 0.0f, 0, std::array<std::int32_t, kAsVarIntNames.size()>{2}, AsMove{}};
+  for (std::size_t i = 0; i < kAsVarMoveFloatNames.size(); ++i) s.as_vars->move->f[i] = 0.5f + static_cast<float>(i);
+  s.as_vars->move->bits = (1u << 6) | 0x80000000u;  // IsIce, and a newer build's bit (kept raw)
+  const Bytes raw = encoded_sample(s);
+  Message back;
+  REQUIRE(decode(raw, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back) == s);
+  // Written last: u16 id 10, u16 length 49 = u8 count 11 + 11 x f32 + u32 bits.
+  constexpr std::size_t kLen = 1 + 4 * kAsVarMoveFloatNames.size() + 4;
+  static_assert(kLen == 49);
+  REQUIRE(raw.size() > kLen + 4);
+  const std::size_t at = raw.size() - kLen - 4;
+  CHECK(raw[at] == 10);
+  CHECK(raw[at + 2] == kLen);
+  CHECK(raw[at + 4] == kAsVarMoveFloatNames.size());
+  // An older build skips id 10 and keeps the rest (row 307's and 324's values).
+  Bytes older = raw;
+  older[at] = 202;
+  PlayerSample without = s;
+  without.as_vars->move.reset();
+  REQUIRE(decode(older, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back) == without);
+  // A newer build with one more name: it is read and dropped, the bits still arrive.
+  Bytes newer = raw;
+  newer.insert(newer.end() - 4, {0x00, 0x00, 0x80, 0x3f});  // a 12th float, 1.0
+  newer[at + 2] = static_cast<std::uint8_t>(kLen + 4);
+  newer[at + 4] = static_cast<std::uint8_t>(kAsVarMoveFloatNames.size() + 1);
+  const std::uint16_t body = static_cast<std::uint16_t>(newer[2] | (newer[3] << 8)) + 4;
+  newer[2] = static_cast<std::uint8_t>(body);
+  newer[3] = static_cast<std::uint8_t>(body >> 8);
+  REQUIRE(decode(newer, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back) == s);
+  // Fewer names than this build knows, or a length that does not match the count: refused.
+  Bytes fewer = raw;
+  fewer[at + 4] = static_cast<std::uint8_t>(kAsVarMoveFloatNames.size() - 1);
+  CHECK(decode_bytes(fewer) == Error::bad_length);
+  // Floats must be finite, on encode and on the wire.
+  PlayerSample bad = s;
+  bad.as_vars->move->f[3] = std::numeric_limits<float>::infinity();
+  CHECK(encode(Message{bad}) == std::nullopt);
+  Bytes wire = raw;
+  wire[at + 5 + 3] = 0x7f;  // the first float's top bytes to 0x7FC0: NaN
+  wire[at + 5 + 2] = 0xc0;
+  CHECK(decode_bytes(wire) == Error::bad_value);
+  // Only the move values set (row 307 values at rest): they round trip.
+  PlayerSample only_move;
+  only_move.time = {100, 2};
+  only_move.as_vars = AsVars{};
+  only_move.as_vars->move = AsMove{};
+  only_move.as_vars->move->f[0] = 1.0f;
+  REQUIRE(decode(encoded_sample(only_move), back) == Error::none);
+  CHECK(std::get<PlayerSample>(back) == only_move);
 }
 
 TEST_CASE("player form + form moves: types 570/571, session and samples channels, both ways (row 342 P3)") {
