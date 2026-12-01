@@ -67,6 +67,7 @@ In 0.13.0 (protocol 19; Longshot v3.2.0). Everything below is on in a new kit wi
 - **Reconnect keeps your game**: when your connection drops and the game joins again by itself, you keep playing where you are instead of going back to the title (row 385). Not seen in a game yet.
 - **The carrier's button text is steady**: the Throw / Put Down text no longer flashes while you carry a player, and the bottom button text stays steady beside another player when you aim, hold a bomb or ride Epona. Not seen in a game yet.
 - **"1 new message (H)" no longer comes back**: an old chat line is no longer announced again and again as a new message; messages that arrive during a long cutscene show once as "N new messages (H)". Not seen in a game yet.
+- **Another player's bomb**: when you pick up a bomb another player threw and put it away, it no longer explodes on either screen and you have one more bomb; thrown back, it explodes once where your throw lands. Not seen in a game yet.
 - **collect-logs** now includes the game's crash records, so the zip you send after a crash holds what we need.
 - **Still open in 0.13.0**: Auto-rejoin (join the last game at start) stays Off by default on purpose; boss final blows can drop frames for a guest (row 283: send `/bugreport` right after it happens); and enemies in some fights may be right only for the player they target (needs logs: send `/bugreport` right after you see it).
 
