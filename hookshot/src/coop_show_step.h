@@ -49,6 +49,13 @@ void Step(Ops& ops, Fade& fade, bool want) {
             if (ops.shown() || ops.show(true)) fade.shown = 1;
             return;
         }
+        // review-b212-2: never trust the state before it. A fade cut short (its Fade reset mid-fade: a page or
+        // screen forgotten, a step skipped) left the pane at own alpha 0; shown as it is, it would stay unseen for
+        // good. Its alpha back first (the one before the fade, else 1). Safe for the stale frame: that frame is drawn
+        // from the last calc, which had alpha 0, whatever is written now.
+        if (const std::optional<float> now = ops.own(); now && *now == 0.0f) {
+            ops.alpha(fade.own > 0.0f && std::isfinite(fade.own) ? fade.own : 1.0f);
+        }
         if (ops.show(true)) fade.shown = 1;
         return;
     case ShowStep::kFadeOut: {

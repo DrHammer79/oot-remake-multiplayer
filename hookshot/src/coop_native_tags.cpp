@@ -384,8 +384,14 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
         used_.clear();  // a new screen (a load): the old parts went with the old one
         named_on_ = {};
         rgb_on_ = {};
-        root_forced_ = false;
-        root_fade_ = {};
+        // review-b212-2: the screen's root keeps its fade while no screen is found (0: the play UI down a moment,
+        // the title reached from play) and the same screen comes back: a root forgotten mid-fade stayed lit at own
+        // alpha 0, so no balloon (ours or the game's own) was ever seen again. Forgotten only for another screen.
+        if (screen != 0 && screen != root_screen_) {
+            root_forced_ = false;
+            root_fade_ = {};
+            root_screen_ = screen;
+        }
         part_fade_ = {};
         part_of_ = {};
         slot_.fill(kNameSlots);   // (the old screen's boxes went with it: every slot free)

@@ -214,6 +214,7 @@ private:
     std::vector<std::uint64_t> used_;                       // the part objects opened last frame
     bool root_forced_ = false;                              // we showed the screen's root pane (it was hidden)
     Fade root_fade_;                                        // row 379: the screen's root pane, while forced by us
+    std::uint64_t root_screen_ = 0;                         // the screen root_fade_ / root_forced_ are of (kept over a 0)
     std::array<Fade, addr::kParts> part_fade_{};            // ... each part's root pane (parts with no animations)
     std::array<std::uint64_t, addr::kParts> part_of_{};     // the part object last used at each index
     Seen seen_;
