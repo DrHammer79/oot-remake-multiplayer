@@ -48,12 +48,12 @@ In 0.13.0 (protocol 19; Longshot v3.2.0). Everything below is on in a new kit wi
 
 - **The other player is the game's own Link**: own walk and run, sword, roll, shield, swinging cap, hair and tunic; their colours, sword and shield keep their look after scene changes; Character Select characters stay themselves.
 - **PvP and Wait for the party are on by default.** A sword slash costs half a heart; you can lock on to the other player.
-- **Down, not out**: a downed Link lies down and crawls slowly (child and adult; the adult gets the low crawl view). The last one down wipes the party. A child can lift a child.
+- **Down, not out**: a downed Link lies down and crawls slowly (child and adult; the adult gets the low crawl view). The last one down wipes the party. A child can lift and carry a downed child (lifting a standing player is a known issue below).
 - **Enemy forms**: kill a Stalchild, Wolfos, Stalfos, Moblin, Dinolfos, Iron Knuckle, ReDead, Gibdo, Like Like or Torch Slug, hold D-pad Down, pick it with Right and you become that enemy; the other player sees it.
 - **Co-op menus**: in-game Host and Join, Players, Let in and Chat on the game's own look, titles and help inside the banner, reconnect after a drop (Auto-rejoin at start stays Off on purpose), "Session ended" when the host leaves.
 - **Bosses and enemies**: smooth boss movement and spawned enemies on every screen, Twinrova's beams, a boss keeps fighting when someone leaves.
 - **Fixes**: talking to a character no longer pulls the other players' Link copies into the talk, which froze both Links (row 353); crashes at start with Character Select, with an adult partner, in PvP, on becoming an enemy, on closing the game and from Market to Hyrule Field; freezes and frame spikes; a guest's ammo on load; an older save replaying story scenes.
-- **Still open in 0.13.0**: tapping D-pad Down for a give-item does not show the item; a downed adult crawling off a ledge or into water is not checked; pressing T while the - menu is open opens the chat hidden behind the menu.
+- **Still open in 0.13.0**: a child cannot lift a standing player (row 312; a downed one works); tapping D-pad Down for a give-item does not show the item; a downed adult crawling off a ledge or into water is not checked; pressing T while the - menu is open opens the chat hidden behind the menu.
 
 ## New in 0.12.0
 
