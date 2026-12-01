@@ -105,7 +105,32 @@ struct PartTag {
     std::array<float, 2> at{};
     std::uint32_t rgb = 0xFFFFFF;
 };
-std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height);
+// tag-hud-0130: a tag never sits over a co-op HUD panel (the party HUD, the minimap): `keep_out` are those panels'
+// boxes this frame; a tag whose balloon would touch one is moved just out of it (Avoid), or left out when it cannot be.
+struct Box {
+    float left = 0.0f, right = 0.0f, bottom = 0.0f, top = 0.0f;   // on the layout's canvas (centre 0, y up)
+};
+std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height,
+                               const std::vector<Box>& keep_out = {});
+
+// A pane as the game draws it, as a Box: its global matrix (pane+0x28, 3 x 4 by column: x axis [0] [1], y axis [3]
+// [4], its place [9] [10] on the canvas, centre 0, y up; as coop::overlay::map::pane_point reads it) and its own size
+// (pane+0x58 / +0x5c, docs/game-ui.md), taken around its place. Nothing for a matrix or size that is not finite, no
+// size, or a box larger than the canvas (not believable: it would keep every tag out).
+std::optional<Box> PaneBox(const float m[12], float w, float h);
+
+// A tag's balloon, measured on rc17's hand shot 368-A-moves-A.png (1280 x 720, so x3 on the canvas): the balloon of
+// "B" is 70 x 42 px with its tail (210 x 126), its letters the size of the party HUD's line (coop_party_hud.h
+// kLabelEm). Where the tag's point sits on its balloon is not read (the part's N_Position_00), so a tag keeps a whole
+// balloon's height clear above AND below its point, half its width (plus kTagMargin) on each side.
+inline constexpr float kTagWidthOne = 210.0f, kTagHeight = 126.0f, kTagEm = 45.0f, kTagMargin = 24.0f;
+// The balloon's width for a name (kTagWidthOne for "B", wider by the name's width in the game's font).
+float TagWidth(const std::string& name);
+// Where a tag's point goes so its balloon is clear of every box: unchanged when it already is; else moved out of the
+// box it is in across that box's nearest side that keeps the point on the canvas and out of the other boxes (a few
+// rounds, for boxes next to each other). Nothing (the tag left out) when no such place is found.
+std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::array<float, 2>& at,
+                                          const std::vector<Box>& keep_out);
 
 // A screen the UI manager has, by its vtable (main offset); 0 when none.
 std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset);
@@ -132,7 +157,8 @@ std::vector<Held> LayoutsHeld(Game& game, std::uint64_t screen, std::size_t byte
 class Balloons {
 public:
     // False when the balloon screen is not there (the title, a load) or the game gave no memory for the names.
-    bool Step(Game& game, const std::vector<Spot>& far_to_near, float width, float height);
+    bool Step(Game& game, const std::vector<Spot>& far_to_near, float width, float height,
+              const std::vector<Box>& keep_out = {});
     void HideAll(Game& game);
     std::size_t shown() const { return used_.size(); }
     // Read back after the last Step (nametags-300): how many of our parts the game holds open (state 2, or 1 while
