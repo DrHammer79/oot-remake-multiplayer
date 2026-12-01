@@ -1254,6 +1254,44 @@ written place. Check: 3 players at King Dodongo; the owner quits or voids out in
 screens he rolls on to the wall, the log shows `made ours mid-roll ... (row 361)` and `blackboard: put in:
 ...Coop_RollTargetPos...`, no roll into the pit.
 
+## A late arrival is no owner while its copy runs its own event (Arc, Dodongo's Cavern, 0.13.0)
+
+**Seen.** Arc, two players over the internet (version not stated, likely 0.12.0): King Dodongo sometimes kept
+rolling in the centre for good, and a boss fight begun while one player came in earlier than the other went out of
+sync. No logs.
+
+**The roll.** King Dodongo's roll downs Links; in 0.12.0 a downed owner gave him up mid-roll, and the new owner's AI
+chose again from mid-arena, so its roll could cross the lava pit, where no wall ends it. That is row 361 (above),
+fixed in 0.13.0 (the roll held with a downed owner until its end, the roll target carried at a hand-over). Not in
+0.12.0, so it fits this report.
+
+**Why the late start went out of sync (root cause, read in the code).** A late arrival walks in through the door;
+its own game makes the boss (the appear setting) and plays the intro, which is skipped at once to follow the fight.
+While that event runs, and `kAfterEventSteps` (2 s) after it, its copy runs its own (`Table::SetEvent`, `OwnTime`):
+its body is the event's (King Dodongo at his appear place, the intro's end in his own AI), and the objects layer puts
+none of the owner's place on it. But the game said it was ready to own the boss the tick its event fell
+(`Sync::InIntro` needs an event running; seen in piscesgamer97's 0.11.9 log: `ready to own the boss` before `intro
+ended (skipped to follow the others)`). A hand-over in that time (a turn at the owner's attack end, the near rule, a
+chase) made the copy ours in its own time, and `PlanMadeOurs` runs only out of it (`!OwnTime`): nothing of the
+owner's move or place was taken, and the fight went on from the event's place on every screen.
+
+**Now** (module only). `CoopBossNative::Table::CopyInOwnEvent(bodies)`: a copy of the room's boss runs its own
+because of our event (the event, or `Entry::event_until`, `kAfterEventSteps` after it). The readiness step
+(`coop_boss_game.cpp`) then says not ready (`object_presence::unready`), so the server's turn, near, hitter, chase
+and ready rules skip this game until its copy takes the owner's state again; only when no other game is left does
+it get the boss (as before). Log: `not ready to own the boss: our copy of it runs our event`.
+
+**Cases sharing the cause.** Every boss in the room table (Gohma, King Dodongo, Barinade, Phantom Ganon, Volvagia,
+Morpha, Bongo Bongo, Twinrova): one reading. A late arrival's own intro (this report); a session joiner, or a player
+back from a Game Over or a reload, entering the room mid-fight; any event of ours mid-fight with a copy boss (an
+item get, Navi): the copy runs its own then, and is no owner. Not changed: our own boss in our event (the server's
+cutscene rule, 3 s), a copy in our own hit's reaction (the stunner's hand-over stays), a copy's death, a mid-boss's
+start (no readiness: mid-bosses have no room; item 4's worker), Ganondorf and Ganon (no room). Solo or co-op idle:
+no copy, nothing changes.
+
+**Tests.** `boss_native_test` ("a copy in our event is named, so our game is not ready to own it"). **Not proven
+in game.**
+
 ## Gohma stuck on the ceiling: only her owner's Link could start her fight (tracker row 303, 0.13.0)
 
 **Seen.** Owner, 0.12.0: "There are still bugs with bosses like gohma getting stuck." The lane logs had it since

@@ -1216,6 +1216,7 @@ void Table::SetEvent(bool running) {
             if (!running) {
                 e.react_until = std::max(e.react_until, steps_ + kAfterEventSteps);
                 e.place_until = std::max(e.place_until, e.react_until);  // row 347: its place is its own too
+                e.event_until = steps_ + kAfterEventSteps;  // (not ready to own it meanwhile: CopyInOwnEvent)
             }
             Note(e.name + (running ? ": our event: the copy runs its own (the owner's wait)"
                                    : ": our event is over (its own still runs for a moment)"));
@@ -1524,6 +1525,20 @@ std::vector<std::uint64_t> Table::CopiesRunningOwn() const {
         }
     }
     return out;
+}
+
+bool Table::CopyInOwnEvent(std::span<const std::string_view> names) const {
+    std::lock_guard lock(mutex_);
+    if (!brain_on_) {
+        return false;
+    }
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.role == Role::copy && e.wanted && (event_ || steps_ < e.event_until) &&
+            std::find(names.begin(), names.end(), e.name) != names.end()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::vector<std::uint64_t> Table::CopiesLeavingPlace() const {
