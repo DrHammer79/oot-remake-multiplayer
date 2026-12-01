@@ -580,6 +580,7 @@ TEST_CASE("pvp native: each live _Pvp copy's Life is made invincible once (revie
 TEST_CASE("pvp native: row 382: only the body drawn at the player's place is a lock-on target") {
     using B = CopyAim::Body;
     constexpr std::uint32_t ours = 1u << kAimReason;
+    static_assert(kAimReason < 32);
     CopyAim s;
     // A twin shown (a target, valid: reasons 0) and its donor parked (still valid: the bug's state).
     const B twin{0x100, 0x1160, true, 0};
@@ -608,7 +609,11 @@ TEST_CASE("pvp native: row 382: only the body drawn at the player's place is a l
     CHECK_FALSE(s.Next({B{0x200, 0x2160, true, 0}, twin_off}));
     // The game's own reasons (bit 0) are never ours to clear: a target whose sender the game turned off stays off.
     CHECK(CopyAim::AsWanted(B{0x300, 0x3160, true, 1u}));
-    CHECK(kAimReason != 0);
+    // Ours is a bit no game call passes (review-c123-35: 7 is one of them), and one the u32 reasons word has.
+    CHECK(kAimReason == 31);
+    for (const std::uint32_t game : kGameAimReasons) CHECK(kAimReason != game);
+    CHECK(CopyAim::AsWanted(B{0x300, 0x3160, false, (1u << 31) | (1u << 7)}));  // ours set: out, whatever the game's
+    CHECK_FALSE(CopyAim::AsWanted(B{0x300, 0x3160, false, 1u << 7}));          // the game's 7 alone is not ours
     // A switch that does not take is tried kAimTries times, then given up (logged by the caller); it is asked
     // again once a read shows it as wanted (a re-made body at the same sender).
     for (unsigned i = 0; i < kAimTries; ++i) {

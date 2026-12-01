@@ -785,13 +785,17 @@ private:
 // [actor+0x270]+0x160, w1 a reason bit, w2 bit 0: 1 clears the reason, 0 sets it). The sender's reasons are the u32
 // at +0x38: 0 = valid. Only when it goes between 0 and not 0 does the game act: going not 0 clears bit 0 (valid) of
 // the u16 at +0x20 of each of its client records (array +0x98, count +0x90, 0x90 bytes each), which is what the
-// receiver's list and pick test (hos_coop_attention_pick.h); going 0 sets them again. The game itself calls it
-// with reason 0 (every one of its callers read: x1 = 0); ours is a reason bit of its own, so the game's own reason,
-// if it ever uses it on a copy, is never cleared by us.
+// receiver's list and pick test (hos_coop_attention_pick.h); going 0 sets them again. The game's own 45 calls
+// (every bl/b to main+0x6b9890 in main; no data slot holds it) each pass a constant reason: 0 (29 calls), 8 (14:
+// main+0x2f96e94 .. 0x2f9b7cc, 0x31fa2b8, 0x31fa46c), 2 (main+0x295e74c) and 7 (main+0x2c1d0b4, set and cleared
+// from a flag of its own, so it could undo a switch made with 7: review-c123-35). Ours is bit 31, which no game
+// call uses, so we never clear a reason the game set, and the game never clears ours.
 inline constexpr std::uint64_t kComponentAttentionSender = 0x160;  // component table -> the AttentionSender
 inline constexpr std::uint64_t kSenderReasons = 0x38;              // u32 in the sender: 0 = valid
 inline constexpr std::uint64_t kSenderChangeValid = 0x6b9890;      // main+
-inline constexpr std::uint32_t kAimReason = 7;                     // our reason bit (the game uses 0)
+inline constexpr std::uint32_t kAimReason = 31;                    // our reason bit (no game call uses it)
+// The reason bits the game's own calls pass (above), for the test that pins ours out of them.
+inline constexpr std::array<std::uint32_t, 4> kGameAimReasons{0, 2, 7, 8};
 inline constexpr unsigned kAimTries = 3;  // calls for one body and want before it is given up (logged)
 
 class CopyAim {
