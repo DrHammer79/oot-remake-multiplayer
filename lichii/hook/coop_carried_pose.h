@@ -170,14 +170,21 @@ class Carriers {
 public:
     static constexpr std::size_t kNumbers = 32;
     static constexpr std::uint64_t kStaleMs = 250;
-    // The calc thread (Director), one frame of player `number`'s real Player: `carrying`: its Lifter holds a donor
-    // and its sample is a Lift* `command`; `actor` / `controller`: the real Player and its AS controller; `slot0`:
-    // what its slot 0 plays (nothing: not read).
-    Rule::Do Frame(std::uint8_t number, bool carrying, std::uint64_t actor, std::uint64_t controller,
-                   const std::optional<std::string>& slot0, std::string_view command, std::uint64_t now_ms) {
+    // The calc thread (Director), one frame of player `number`'s real Player: `frame` the director's frame count
+    // (Director::Frames); `carrying`: its Lifter holds a donor and its sample is a Lift* `command`; `actor` /
+    // `controller`: the real Player and its AS controller; `slot0`: what its slot 0 plays (nothing: not read).
+    // Once a frame (review-b212-1): the director calls Next for a slot again after each call in a frame, and a play
+    // shows on slot 0 only from the next frame, so a second step in the same frame would count the play just made
+    // as a miss (three of them: 'refused' on the first frame of every carry). Later steps of a frame do nothing.
+    Rule::Do Frame(std::uint8_t number, std::uint64_t frame, bool carrying, std::uint64_t actor,
+                   std::uint64_t controller, const std::optional<std::string>& slot0, std::string_view command,
+                   std::uint64_t now_ms) {
         if (number >= kNumbers) return Rule::Do::nothing;
         std::lock_guard lock(mutex_);
         Entry& e = e_[number];
+        if (e.stepped && e.frame == frame) return Rule::Do::nothing;
+        e.stepped = true;
+        e.frame = frame;
         const Rule::Do d = e.rule.Frame(carrying && controller != 0, actor, false, slot0, command);
         const std::uint64_t held = e.rule.Held();
         if (held == 0) e.skipped = 0;
@@ -188,6 +195,12 @@ public:
         mask = held != 0 ? (mask | (1u << number)) : (mask & ~(1u << number));
         any_.store(mask, std::memory_order_release);
         return d;
+    }
+    // Whether player `number`'s entry already stepped in director frame `frame` (the director's cheap path).
+    bool SteppedIn(std::uint8_t number, std::uint64_t frame) {
+        if (number >= kNumbers) return true;
+        std::lock_guard lock(mutex_);
+        return e_[number].stepped && e_[number].frame == frame;
     }
     // Whether player `number`'s entry holds now (the director's cheap path: nothing to read when false).
     bool Held(std::uint8_t number) const {
@@ -215,6 +228,8 @@ private:
         std::atomic<std::uint64_t> until_ms{0};
         Rule rule;
         std::uint64_t skipped = 0;
+        std::uint64_t frame = 0;  // the director frame of its last step
+        bool stepped = false;     // ... set once it stepped
     };
     bool Skip(std::atomic<std::uint64_t> Entry::*key, std::uint64_t value, std::int32_t slot, std::string_view command,
               std::uint64_t now_ms) {

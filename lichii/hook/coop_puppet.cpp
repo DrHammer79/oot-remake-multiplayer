@@ -3126,9 +3126,10 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                           CoopCarriedPose::CarrierCommand(command) && command.size() < block::kAnimCapacity;
     const bool was = carriers.Held(number);
     if (!carrying && !was) return std::nullopt;
+    if (carriers.SteppedIn(number, frames_)) return std::nullopt;  // once a frame (Carriers::Frame), before any read
     const std::uint64_t controller = carrying ? Controller(guest, slot.actor) : 0;
     const std::optional<std::string> playing = controller != 0 ? Playing(guest, controller) : std::nullopt;
-    const auto d = carriers.Frame(number, carrying, slot.actor, controller, playing, command,
+    const auto d = carriers.Frame(number, frames_, carrying, slot.actor, controller, playing, command,
                                   CoopCarriedPose::SteadyMs());
     const std::string who = "P" + std::to_string(PlayerOf(slot.number));
     using Do = CoopCarriedPose::Rule::Do;
