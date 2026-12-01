@@ -313,8 +313,7 @@ class Codec:
         if raw[:4] != zs.ZSTD_MAGIC:
             return raw
         if zs.frame_dict_id(raw) == 0:
-            z = zs._zstd()
-            return z.ZstdDecompressor().decompressobj().decompress(raw)
+            return zs.decompress_plain(raw)
         return self.dicts().decompress(raw)
 
     def load(self, raw):
