@@ -22,6 +22,7 @@
 #pragma once
 
 #include <algorithm>
+#include "coop_enemy_forms.h"
 #include "coop/host/game_items.hpp"
 #include <array>
 #include <cmath>
@@ -876,6 +877,9 @@ public:
     static constexpr std::uint64_t kBehindUs = 100'000;       // copies show the owner at least this late
     // Report 37: as late as that owner's puppet (coop_show_delay.h: from its samples' ages), never under kBehindUs.
     static std::uint64_t BehindUs(std::uint8_t owner) { return std::max(kBehindUs, CoopShowDelay::Us(owner)); }
+    // Row 342 P3: KILL_CREDIT sent for another player's kill (CreditKill). Only while enemy forms are in the build
+    // (forms-off-0131: CoopEnemyForms::kBuilt, false for 0.13.0: no form needs it); the unit tests set it.
+    bool credit_kills = CoopEnemyForms::kBuilt;
     // A hold that waits for the owner's answer to our hit (kHitHoldUs, kReactHoldUs) is set for a LAN; over a
     // slower line the answer is later by the extra delay both ways (report 37: at 300 ms ping it came after the
     // hold, the copy played its old animation again and the hit was sent once more).

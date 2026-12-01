@@ -13,11 +13,20 @@
 
 using namespace CoopEnemyForms;
 
-TEST_CASE("enemy forms: on by default, LICHII_COOP_ENEMY_FORMS=0 turns them off") {
-    CHECK(SwitchOn(nullptr));
-    CHECK(SwitchOn(""));
-    CHECK(SwitchOn("1"));
+TEST_CASE("enemy forms: out of 0.13.0, no variable turns them on (forms-off-0131)") {
+    static_assert(!kBuilt, "enemy forms are out of 0.13.0 (owner 2026-12-01); the row 342 redo turns this on");
+    CHECK_FALSE(SwitchOn(nullptr));
+    CHECK_FALSE(SwitchOn(""));
+    CHECK_FALSE(SwitchOn("1"));
+    CHECK_FALSE(SwitchOn("on"));
     CHECK_FALSE(SwitchOn("0"));
+}
+
+TEST_CASE("enemy forms: when built, on by default and LICHII_COOP_ENEMY_FORMS=0 turns them off") {
+    CHECK(SwitchOn(nullptr, true));
+    CHECK(SwitchOn("", true));
+    CHECK(SwitchOn("1", true));
+    CHECK_FALSE(SwitchOn("0", true));
 }
 
 TEST_CASE("enemy forms: the game's verb and attention numbers") {

@@ -645,8 +645,24 @@ TEST_CASE("objects: the owner writes DAMAGE into its enemy, never below 0") {
     CHECK(Tick(sync, 100 * kMs, {Enemy(0x100, 0x11, 0)}).writes.empty());
 }
 
+TEST_CASE("objects: no KILL_CREDIT while enemy forms are out of the build (forms-off-0131)") {
+    Sync sync;
+    CHECK(sync.credit_kills == CoopEnemyForms::kBuilt);
+    CHECK_FALSE(sync.credit_kills);  // 0.13.0: forms are out, nothing of them goes on the wire
+    Tick(sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, "Enemy_Stalchild_Big")});
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 1);
+    proto::Damage d;
+    d.player_number = 2;
+    d.id = id;
+    d.amount = 5;
+    sync.Receive(d);
+    CHECK(All<proto::KillCredit>(Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 2, 0.0f, "Enemy_Stalchild_Big")})).empty());
+}
+
 TEST_CASE("objects: another player's DAMAGE that kills our enemy sends them KILL_CREDIT, once (row 342 P3)") {
     Sync sync;
+    sync.credit_kills = true;  // (the rule, for when forms are built again)
     Tick(sync, 0, {Enemy(0x100, 0x11, 3, 0.0f, "Enemy_Stalchild_Big")});
     const proto::ObjectId id = *sync.IdOf(0x100);
     Own(sync, id, 1);
@@ -672,6 +688,7 @@ TEST_CASE("objects: another player's DAMAGE that kills our enemy sends them KILL
 
 TEST_CASE("objects: our own kill, or a kill of a non-enemy, sends no KILL_CREDIT") {
     Sync sync;
+    sync.credit_kills = true;
     Tick(sync, 0, {Enemy(0x100, 0x11, 1), Enemy(0x200, 0x12, 1, 5.0f, "Obj_Pot")});
     const proto::ObjectId id = *sync.IdOf(0x100);
     Own(sync, id, 1);
