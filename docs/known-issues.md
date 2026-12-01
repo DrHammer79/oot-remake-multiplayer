@@ -65,8 +65,10 @@ In 0.13.0 (protocol 19; Longshot v3.2.0). Everything below is on in a new kit wi
 - **King Dodongo**: a player who joins late joins the fight where it is, without the intro, and waits before taking it over; his roll stays consistent on both screens. **Dodongo's Cavern**: the Lizalfos pair jump in, take turns and die on both screens. Not seen in a game yet.
 - **Throwing a lifted player**: they fly forward about 3 m from your hands, stop at a wall or under a low ceiling, and land on their own feet; the same flight shows on both screens. Not seen in a game yet.
 - **Race mode joins**: with Race mode on, a guest who joins at the title sees the race line at once (no "Getting ...'s save") and Continue loads their own save; a guest who joins with a file loaded stays in the game. Not seen in a game yet.
+- **Reconnect keeps your game**: when your connection drops and the game joins again by itself, you keep playing where you are instead of going back to the title (row 385). Not seen in a game yet.
+- **The carrier's button text is steady**: the Throw / Put Down text no longer flashes while you carry a player, and the bottom button text stays steady beside another player when you aim, hold a bomb or ride Epona. Not seen in a game yet.
 - **collect-logs** now includes the game's crash records, so the zip you send after a crash holds what we need.
-- **Still open in 0.13.0**: Auto-rejoin (join the last game at start) stays Off by default on purpose; boss final blows can drop frames for a guest (row 283: send `/bugreport` right after it happens); the Throw / Put Down text can still flash for the player who carries (being worked on); and enemies in some fights may be right only for the player they target (needs logs: send `/bugreport` right after you see it).
+- **Still open in 0.13.0**: Auto-rejoin (join the last game at start) stays Off by default on purpose; boss final blows can drop frames for a guest (row 283: send `/bugreport` right after it happens); and enemies in some fights may be right only for the player they target (needs logs: send `/bugreport` right after you see it).
 
 ## New in 0.12.0
 
