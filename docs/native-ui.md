@@ -87,7 +87,7 @@ own layout (`W_Bg_00`, shown), no option, and the game shows its own short notic
   the text box has not shown for at least 150 ms (`TextRing::kFixedReuseMs`), so neither the game nor a picture drawn
   1 to 3 frames later reads a text we are rewriting, and a clock that changes each second never walks round the ring;
   banner-steady-0121. With two slots the revive's share, a new text each frame, went back into the slot shown one frame
-  before and the line blinked while a player was helped up: give-revive-0130), and it is closed (slot 6) when let go, only while the banner is ours. Chat and the typed line
+  before and the line blinked while a player was helped up: give-revive-0130), and it is closed (slot 6) when let go, only while the banner is ours. When the game closes the held line while it is up (a close asked that is not ours, its `close` playing, or shut), it is put straight back with the game's own `open_Direct` (slot 5 mode 3), its text and `Type` as they are; before, it was opened again only once shut, with the `Type` reset and the `open` played after the game's `close`, and the line blinked out and back while a player was helped up (row 381, revive-bar-0131; the log line "the game closed the held line", bridge `banner.put_back`). Chat and the typed line
   wait meanwhile.
 - **Typing**: while the chat box is open the typed line is on the banner, set again on each change (no opening
   again); chat that comes meanwhile waits; closing the box closes the line at once.

@@ -41,6 +41,8 @@ namespace addr {
 // The banner (UISimpleInfoScreen; what its constructor at 0x8069c778 stores in the object).
 inline constexpr std::uint64_t kInfoVtable = 0x4bed7c8;       // 0x84c0d7c8
 inline constexpr std::uint64_t kInfoOpenMode = 2;             // slot 5's mode (the game's f_83419b10: 2 or 3)
+inline constexpr std::uint64_t kInfoOpenDirect = 3;           // slot 5's mode 3: 'open_Direct', up at once, no 'open' played
+inline constexpr std::uint8_t kStateClosing = 3;              // +0x1a6 while its 'close' plays
 inline constexpr std::uint64_t kInfoType = 0x2b0;             // its "Type" animation (slot 93 f_80de2490 finds it)
 inline constexpr std::uint64_t kAnimFirstFrame = 0x2d0fe0;    // f_802f0fe0 (animation): at its first frame, stopped
 // A screen's request and state.
@@ -364,6 +366,7 @@ struct BannerStats {
     std::uint64_t taken_by_game = 0;  // ours, then showing a text that is not ours
     std::uint64_t sets = 0;           // texts set
     std::uint64_t type_resets = 0;    // the Type animation put back at its first frame (only when it is put up)
+    std::uint64_t put_back = 0;       // revive-bar-0131: the held line the game closed, put back up at once (open_Direct)
     int state = -1, request = 0;      // the screen's +0x1a6 and +0x1a5 at the last step (-1: no banner)
     Holds holds = Holds::kNothing;    // at the last step
     bool page = false, held = false;  // a page of ours is up; the held line is up
@@ -405,6 +408,9 @@ private:
     bool Set(Game& game, std::uint64_t screen, std::uint64_t ref, bool opening);
     void Close(Game& game, std::uint64_t screen);
     bool Raise(Game& game, std::uint64_t screen);   // our open call (counted; see BannerStats)
+    // revive-bar-0131: the held line is up and the game closes it (a close not ours asked, closing, or shut): put back
+    // up at once with the game's own open_Direct (slot 5 mode 3), its text and Type as they are: nothing replayed.
+    bool KeepHeldUp(Game& game, std::uint64_t screen, int state, int request);
     // True when the banner shows or is about to (state 1/2 with no close of ours pending, or an open asked): then it is
     // neither opened again nor its Type reset, only its text set (counted as `reopens`; typing-blink-0121).
     bool KeptUp(Game& game, std::uint64_t screen);

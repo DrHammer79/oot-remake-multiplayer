@@ -756,7 +756,7 @@ std::string StatsJson(const BannerStats& s) {
     const auto b = [](bool v) { return v ? "true" : "false"; };
     return std::string("{\"opens\":") + std::to_string(s.opens) + ",\"reopens\":" + std::to_string(s.reopens) +
            ",\"shut_by_game\":" + std::to_string(s.shut_by_game) + ",\"taken_by_game\":" +
-           std::to_string(s.taken_by_game) + ",\"sets\":" + std::to_string(s.sets) + ",\"type_resets\":" + std::to_string(s.type_resets) + ",\"state\":" +
+           std::to_string(s.taken_by_game) + ",\"put_back\":" + std::to_string(s.put_back) + ",\"sets\":" + std::to_string(s.sets) + ",\"type_resets\":" + std::to_string(s.type_resets) + ",\"state\":" +
            std::to_string(s.state) + ",\"request\":" + std::to_string(s.request) + ",\"holds\":\"" +
            (s.holds == Holds::kOurs ? "ours" : s.holds == Holds::kGames ? "game" : "shut") + "\",\"page\":" +
            b(s.page) + ",\"held\":" + b(s.held) + "}";
@@ -779,6 +779,22 @@ bool Banner::KeptUp(Game& game, std::uint64_t screen) {
     AddLine("open asked while up (state " + std::to_string(state) + ", request " + std::to_string(request) + ", " +
             (up_ ? "held line" : page_ ? "page" : "new") + "): kept up, not opened again");
     return true;
+}
+
+bool Banner::KeepHeldUp(Game& game, std::uint64_t screen, int state, int request) {
+    {
+        std::lock_guard lock(g_stats_mutex);
+        ++g_stats.put_back;
+        // (its own count: the banner's log is sampled after 300 lines, these are the proof of who closed it)
+        static std::uint64_t said = 0;
+        if ((said < 50 || said % 100 == 0) && g_lines.size() < 64) {
+            g_lines.push_back("coop: native ui: banner: the game closed the held line (state " + std::to_string(state) +
+                              ", request " + std::to_string(request) + "): put back up at once (open_Direct)");
+        }
+        ++said;
+    }
+    closed_ = false;
+    return Open(game, screen, addr::kInfoOpenDirect);
 }
 
 bool Banner::Raise(Game& game, std::uint64_t screen) {
@@ -927,7 +943,18 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
         shown_.clear();
         return true;
     }
-    const bool shut = holds == Holds::kNothing;  // closed (by itself, or never opened) and no open asked
+    // revive-bar-0131: the held line was up and the game closes it (no close of ours: we never close a held line):
+    // before, it was put up again only once shut, with the Type reset and the 'open' played after the game's
+    // 'close': the line blinked out and back while a player was helped up (row 381, owner-final3 game-out-A 218710:
+    // "ours -> shut (state 0, request 0, held line)" mid-revive). Now it goes straight back up as it was.
+    bool shut = holds == Holds::kNothing;  // closed (by itself, or never opened) and no open asked
+    if (up_ && !closed_) {
+        const auto [state, request] = Look(game, screen);
+        if (shut || state == addr::kStateClosing || request < 0) {
+            if (!KeepHeldUp(game, screen, state, request)) return true;
+            shut = false;   // (up again: only its text may change below)
+        }
+    }
     if (text != shown_ || !up_ || shut) {
         // Up with the held line already: only its text changes (the revive's share, the clock), nothing replayed.
         const bool opening = (!up_ || shut) && !KeptUp(game, screen);   // (shows already: typing-blink-0121)
