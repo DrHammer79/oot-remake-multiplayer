@@ -296,6 +296,8 @@ std::vector<std::string> VpnLines(const std::vector<LanAddress>& vpn, std::uint1
 //   new game): wait again (Tick::rearm: the host's save is offered again).
 // - ready: the save is in and the game plays from the co-op folder: "load any
 //   save" until Link is in the game (done).
+// - own saves: race mode is on, so no host's save comes (row 378b): the line says whose save Continue plays, until
+//   Link is in the game or the session ends. Nothing waits.
 // - host none: the host has no save yet. host gone: the session ended while it
 //   waited. done: Link is in the game.
 class SaveWait {
@@ -319,10 +321,16 @@ public:
     void NoSave() {
         if (waiting()) phase_ = Phase::kHostNone;
     }
+    // Race mode: this guest plays its own save (CoopSave::KeepsOwnSaves): stop waiting, say so.
+    void OwnSaves() {
+        if (waiting()) phase_ = Phase::kOwnSaves;
+    }
     // Waiting with nothing late yet (the title's co-op rows wait).
     bool active() const { return phase_ == Phase::kWait; }
-    // Step is called: wait, late, chose or ready.
-    bool watching() const { return waiting() || phase_ == Phase::kChose || phase_ == Phase::kReady; }
+    // Step is called: wait, late, chose, ready or own saves.
+    bool watching() const {
+        return waiting() || phase_ == Phase::kChose || phase_ == Phase::kReady || phase_ == Phase::kOwnSaves;
+    }
     // For the host's save: wait or late.
     bool waiting() const { return phase_ == Phase::kWait || phase_ == Phase::kLate; }
     // The player picked a file on the title while it waited: no line (their choice), until Link is in the game or
@@ -351,7 +359,7 @@ public:
     }
 
 private:
-    enum class Phase { kOff, kWait, kLate, kChose, kReady, kDone, kHostNone, kHostGone };
+    enum class Phase { kOff, kWait, kLate, kChose, kReady, kDone, kOwnSaves, kHostNone, kHostGone };
     Phase phase_ = Phase::kOff;
     std::string host_;
     std::uint64_t last_ms_ = 0;          // the last look

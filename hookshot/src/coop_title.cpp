@@ -1792,6 +1792,10 @@ void WatchHostSave(bool title) {
         g_wait.NoSave();
         LOG_INFO(Core, "coop: title: host's save: {}", g_wait.Line());
     }
+    if (g_wait.waiting() && CoopSave::KeepsOwnSaves()) {   // (row 378b: race mode, no host's save comes)
+        g_wait.OwnSaves();
+        LOG_INFO(Core, "coop: title: host's save: {}", g_wait.Line());
+    }
     if (g_wait.watching()) {
         // What the title says while the host's save comes. Nothing is pressed: the player loads a save
         // themselves when the chat says Success (CoopSave, save::GuestNotices).
@@ -1879,7 +1883,10 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) {
         else if (g_title_since == 0) g_title_since = NowMs();
         if (const std::uint64_t until = g_auto_load_until.load(); until != 0) {
             const bool test = g_auto_load_test.load();
-            if (NowMs() > until || (!test && (!CoopSave::SessionLive() || CoopSave::HostHasNoSave()))) {
+            if (!test && CoopSave::KeepsOwnSaves()) {
+                g_auto_load_until = 0;
+                LOG_INFO(Core, "coop: title: race mode: no host's save comes: the player loads their own");
+            } else if (NowMs() > until || (!test && (!CoopSave::SessionLive() || CoopSave::HostHasNoSave()))) {
                 g_auto_load_until = 0;
                 LOG_INFO(Core, "coop: title: the host's save did not come to load by itself: the player loads one");
             } else if (title && (g_sub.load() || g_native_page >= 0) && !InGame() &&
