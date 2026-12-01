@@ -321,30 +321,13 @@ inline constexpr std::uint64_t kRecordActor = 0x40;
 inline constexpr std::uint64_t kRecordGeneration = 0x48;
 inline constexpr int kLiftTries = 4;  // a try is three frames (bind, lift, unbind); after these: not held (said once)
 }  // namespace third_hold
-// Which donors a carrier's Lifter holds, and which donors are going (deleted or parked), by player, as director frames
-// (review-c123-35). A mark lives for the frame it was made and the next (a donor may be judged before its carrier in a
-// frame), so every end of the carrier (its slot deleted or no longer real, the let-go calls run out, the watch off, a
-// disconnect) frees the donor by itself: nothing to clear per path. A going donor makes the carrier's Lifter let go
-// first (its want false); the donor is deleted or parked once it is not held any more.
-class ThirdMarks {
-public:
-    static constexpr std::size_t kPlayers = 32;
-    void Held(std::uint8_t p, std::uint64_t frame) { Mark(held_, p, frame); }
-    void Going(std::uint8_t p, std::uint64_t frame) { Mark(going_, p, frame); }
-    bool IsHeld(std::uint8_t p, std::uint64_t frame) const { return Live(held_, p, frame); }
-    bool IsGoing(std::uint8_t p, std::uint64_t frame) const { return Live(going_, p, frame); }
-
-private:
-    using Frames = std::array<std::uint64_t, kPlayers>;  // frame + 1, 0: never
-    static void Mark(Frames& f, std::uint8_t p, std::uint64_t frame) {
-        if (p < kPlayers) f[p] = frame + 1;
-    }
-    static bool Live(const Frames& f, std::uint8_t p, std::uint64_t frame) {
-        return p < kPlayers && f[p] != 0 && f[p] - 1 <= frame && frame - (f[p] - 1) <= 1;
-    }
-    Frames held_{};
-    Frames going_{};
-};
+// review-c123-35: whether a carrier's Lifter holds player p's donor, from the carrier slot's own evidence, never from a
+// mark the director must refresh (a slot may get no call for several frames under the call budget): the carrier slot
+// is a live real Player, it carries p, its Lifter held p's donor when last read, and its let-go calls did not run out.
+// Every end of the carrier (its slot deleted or no longer real, gave up, the carry over and let go) makes it false.
+inline bool CarrierHolds(bool live_real_player, std::uint8_t carries, std::uint8_t p, bool last_read_held, bool gave_up) {
+    return live_real_player && p != 0 && carries == p && last_read_held && !gave_up;
+}
 inline bool LinkGateOk(std::uint64_t actor, std::uint64_t record_actor, std::uint32_t record_generation,
                        std::uint32_t actor_generation) {
     return actor != 0 && record_actor == actor && record_generation == actor_generation &&
