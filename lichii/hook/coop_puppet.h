@@ -1607,6 +1607,10 @@ std::uint8_t GameHolds();
 // their real Player, for the whole carry. Any thread.
 void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted);
 std::uint32_t ThirdLifters();
+// lift-anim-0131 (CoopLiftPlayer::ShownOfLifts .our_carrier): the player carrying our Link, 0 none (set each frame by
+// the lift glue). The planner shows them by their look donor for the whole carry, never their real Player: the donor
+// takes their bones, the game's own Ruto carry their Link plays. Any thread.
+void SetOurCarrier(std::uint8_t number);
 std::uint32_t ThirdLifted();
 // lift-hot-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
 // is held (not thrown), 0 none (set each frame by the lift glue). Any thread.

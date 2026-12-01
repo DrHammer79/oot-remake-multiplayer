@@ -56,6 +56,7 @@ std::atomic<std::uint8_t> g_game_holds{0};
 std::atomic<std::uint32_t> g_third_lifters{0};  // lift-hot-model-b: SetThirdCarries
 std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-hot-model-b step 2: SetThirdHolders
 std::atomic<std::uint32_t> g_third_lifted{0};
+std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
@@ -4229,6 +4230,10 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             h.lift_near = LiftNear(h.lift_near, g_watch_places.load(std::memory_order_relaxed) &&
                                                     !settings_.no_lift_actors.empty(), r, position);
             if (h.lift_near) native = false;
+            // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
+            // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
+            // arms down. Back to the real Player after the carry as after any hold (kNativeBackMs, below).
+            if (g_our_carrier.load(std::memory_order_relaxed) == r.number) native = false;
             // lift-hot-model-b: a player carrying another in our scene stays their real Player for the whole carry
             // (its Lifter is the one that can hold the carried player's liftable donor), whatever their animation.
             const bool third_lifter = (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
@@ -5251,6 +5256,7 @@ void WatchGamePlaces(bool on) {
         g_game_holds.store(0);
         g_third_lifters.store(0);
         g_third_lifted.store(0);
+        g_our_carrier.store(0);
         for (auto& h : g_third_held_by) h.store(0);
         std::lock_guard lock(g_places_mutex);
         g_places.clear();
@@ -5283,6 +5289,10 @@ void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {
     const bool on = g_watch_places.load();
     g_third_lifters.store(on ? lifters : 0, std::memory_order_relaxed);
     g_third_lifted.store(on ? lifted : 0, std::memory_order_relaxed);
+}
+
+void SetOurCarrier(std::uint8_t number) {
+    g_our_carrier.store(g_watch_places.load() ? number : 0, std::memory_order_relaxed);
 }
 
 std::uint32_t ThirdLifters() {
