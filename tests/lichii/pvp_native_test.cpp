@@ -7,6 +7,7 @@
 #include <ostream>
 #include <vector>
 
+#include "coop/protocol/codec.hpp"
 #include "coop_actor_events.h"
 #include "coop_pvp_native.h"
 
@@ -750,9 +751,14 @@ TEST_CASE("pvp native: a strike is made only from our own hit on another player'
     hit.at = {0.3f, 1.0f, 0};
     hit.attacker_at = {1, 0, 0};
     const Vec3 copy_at{0, 0, 0};
-    const auto s = MakeStrike(hit, 1, 3, kSeen, copy_at);
+    auto s = MakeStrike(hit, 1, 3, kSeen, copy_at);
     REQUIRE(s);
-    CHECK(s->player_number == 1);
+    // Row 379: sent with 0 in the player field, as every client message: Client::send refuses anything else (with
+    // our number there no strike ever left the game). The server writes the attacker's number in.
+    CHECK(s->player_number == proto::kPlayerSelf);
+    CHECK(proto::check_received(*s, proto::Sender::client, proto::channel_of(*s)) == proto::Error::none);
+    s->player_number = 1;  // as the server relays it
+    CHECK(proto::check_received(*s, proto::Sender::server, proto::channel_of(*s)) == proto::Error::none);
     CHECK(s->victim == 2);
     CHECK(s->seq == 3);
     CHECK(s->seen_us == kSeen);
@@ -786,6 +792,7 @@ TEST_CASE("pvp native: a strike is made only from our own hit on another player'
     REQUIRE(ns);
     CHECK(ns->source == proto::PvpSource::shot);
     CHECK(ns->object == *named.from.made);
+    CHECK(proto::check_received(*ns, proto::Sender::client, proto::channel_of(*ns)) == proto::Error::none);
     CHECK_FALSE(MakeStrike(hit, 2, 4, kSeen, copy_at));  // our own copy? never
     CHECK_FALSE(MakeStrike(hit, 1, 4, 0, copy_at));      // no sample shown: no seen time
     CopyHit far = hit;
