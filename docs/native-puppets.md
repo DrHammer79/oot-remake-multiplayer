@@ -594,7 +594,7 @@ screen shows it. No number here is ours where the game has one.
 
 Never on the copy (alt-b's rule): `PlayerRef`, `ActorNameRef Player`, `PlayerCameraTargetRef`, `DeathRef`,
 `ConditionRef`, `ChemicalRef`, any active `Atk` shape (the copy runs no attack of its own: its sword never hits
-anything in our game; its owner's hits come from its owner's game as messages).
+anything in our game but our own Link, 5.11; its owner's hits on everything else come from its owner's game).
 
 **Row 383 (owner rc17s, "attacking other players lacks the enemy hit effect").** Until then the copy's target was
 the player's own sensor (`Player_Tgt_Body`, `LayerSensor Player`, collection `PlayerReceipt`). The game's
@@ -903,6 +903,36 @@ Every game address U2/U3/U5 need is read before its glue lands; until then the g
     the gap.
   - Left: U3's runtime toggles; path A (U2); shots and blasts (the made object's id from CoopSpawn); the kinds'
     table (U2/U7); WeaponParam.Range (the 1.3 m floor until then).
+
+### 5.11 The victim feels the hit at once (gap 4, pvp-native-hit)
+
+Before, the victim's Link reacted only when the attacker's `PVP_STRIKE` came (path B): one trip plus the copy's show
+delay after the victim saw the blade pass. Now the victim's own game swings the attacker's copy's sword at it.
+
+- **The layer.** A sword's attack sensor (`WeaponAtk`, data layer `NoHit`) gets its live layer when it is put on its
+  wielder: main+0x100a1e0 calls main+0x8d52f0 (x0 the sword's controller set, actor+0x270 -> +0x3b8; x1 0; x2 the
+  layer from main+0x3e59e00 = {8, 8, 7, 9} by the wielder's affiliation kind). A Player wielder: 7 (PlayerAttack),
+  which `PhiveConfig.byml`'s LayerSensorFilterTable never pairs with Player. 8 (EnemyAttack) pairs with Player, and
+  `PlayerReceipt` (42487745) has bit 8 while row 383's `EnemyReceipt` (42487489) does not: a `_Pvp` copy's sword on 8
+  touches our Link and nothing of the copies or the enemies. The calc-thread caller `PvpBladeCaller`
+  (coop_objects.cpp, order `kPvpBlade`) calls the game's main+0x8d52f0 on each live `_Pvp` body's slot-0 piece: 8
+  while that player's gate is open, 7 (the game's own) while closed, again every 250 ms (the game's equip sets 7).
+  main+0x8d53c0 does nothing when the layer is the same. So the line above ("its sword never hits anything in our
+  game") now has one exception: our own Link, while PvP is on and the gate is open.
+- **The gate** (`CoopPvpNative::GateOpen`, Frame): PvP on, the copy is the `_Pvp` actor, `KeptOff` false as for a
+  strike of that player, our mercy not running, that player's net-paid second over.
+- **The Life step** (patch 0007's `HOS_COOP_WORLD_LIFE_STEP`, hookshot coop_hookshot.cpp, with row 230's read of our
+  Link's new hit): `CoopPvpNativeGame::OnOurLinkStep` matches the record's attacker word to a body or its sword
+  (else the attacker place within 1 m of a body; our own replays name our Link and never match). Gate open: the game
+  takes its own count and a CREDIT is noted; gate closed and the sword or body itself: the sum is 0 (the reaction
+  plays, nothing is taken). The effect is the game's own enemy hit on our Link; nothing of ours is drawn.
+- **The ledger** (`CoopPvpNative::NativeLedger`): a strike of a player with a credit (<= 2 s) only settles it
+  (`DecidePathB`'s `ledger`: PVP_RESULT taken with the game's count, or guarded for 0; no replay, no rewind check);
+  a credit no strike settles stays taken (logged); a strike path B takes closes that player's gate for 1 s, so a
+  late native hit of the same swing is refused. PVP_HURT goes at the native hit; the mercy of both paths starts
+  then; the player's sword `PVP_HIT` 242 is dropped from then on.
+- Unknown U8: whether the copy's swing switches its sword's attack sensor on. If it does not, nothing changes:
+  no credit, path B as before.
 
 ## 6. Risks
 
