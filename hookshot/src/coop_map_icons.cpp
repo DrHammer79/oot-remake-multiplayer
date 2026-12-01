@@ -188,7 +188,7 @@ bool Icons::Block(CoopNativeTags::Game& game) {
     for (const char* n : kIconHidden) names_.emplace_back(n);
     for (const char* n : kEntranceHidden) names_.emplace_back(n);
     for (const char* n : {"N_Player_00", "Pa_Player_00", "N_Entrance_00", "Pa_Entrance_00", "N_Location_00",
-                          "T_Location_00", "N_Type_00", "N_Type_01", "N_PlayerRotate_00", kGamePart}) {
+                          "T_Location_00", "N_Type_00", "N_Type_01", "N_PlayerRotate_00", kGamePart, kOwnOnlyPane}) {
         names_.emplace_back(n);
     }
     const auto got = game.Call(game.MainBase() + addr::kMalloc, {kBlockBytes, 0, 0, 0, 0});
@@ -253,6 +253,7 @@ bool Icons::Ready(CoopNativeTags::Game& game, std::size_t i) {
     for (const char* n : kEntranceHidden) Show(game, Own(game, c.entrance, n), false);
     Show(game, Own(game, c.player, "N_Type_01"), false);   // N_Type_00: Link's look
     Show(game, Own(game, c.player, "N_Type_00"), true);
+    Show(game, Own(game, c.player, kOwnOnlyPane), false);   // row 383: the view cone is the own player's only
     Show(game, Own(game, c.entrance, "N_Location_00"), true);
     Show(game, c.label, true);
     c.arrow = Own(game, c.icon, "N_Player_00");
@@ -343,6 +344,25 @@ bool Icons::TurnMark(CoopNativeTags::Game& game) {
         turn_proven_ = false;
     }
     turn_seen_ = word;
+    // Row 383: the pack's scale mark (kScaleMarkBits as copy 0's scale x) read on the same pane, put back to 1.
+    std::uint32_t scale_word = 0;
+    if (game.Read(c.pane + kPaneScaleAt, &scale_word, sizeof scale_word)) {
+        const float one = 1.0f;
+        if (scale_word == kScaleMarkBits && game.Write(c.pane + kPaneScaleAt, &one, sizeof one)) {
+            CoopNativeTags::MarkPaneMoved(game, c.pane);
+            if (!scale_proven_.value_or(false)) {
+                scale_note_ = Text("scale +%#llx proven (the pack's mark %#x read on %s): the others' arrows are drawn "
+                                   "%.2f of the game's own, without its view cone",
+                                   U(kPaneScaleAt), scale_word, CopyName(0).c_str(), static_cast<double>(kOtherScale));
+            }
+            scale_proven_ = true;
+            scale_here_ = true;   // (this screen's panes: the mark read on them)
+        } else if (!scale_proven_) {
+            scale_proven_ = false;
+            scale_note_ = Text("scale not proven (+%#llx holds %#x, not the mark %#x): the others' arrows keep the "
+                               "pack's scale", U(kPaneScaleAt), scale_word, kScaleMarkBits);
+        }
+    }
     c.mark_checked = true;
     return true;
 }
@@ -373,7 +393,14 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
     FadeRest(game);        // (row 379: the copies faded out on the step before hidden now)
     std::string miss;      // (a copy that could not be used: said, never a silent zero icons)
     std::vector<std::size_t> now;
-    for (const Slot& s : Plan(frame, *inverse)) {
+    const std::vector<Slot> plan = Plan(frame, *inverse);
+    // Row 383: the game's own arrow as drawn now (kept from the last time seen while the game shows none), and the
+    // clip's scale (the map's zoom) the copies sit under.
+    const auto clip_scale = MatrixScale(m);
+    if (!plan.empty() && scale_here_) {
+        if (const auto seen = GameArrowScale(game)) game_scale_ = seen;
+    }
+    for (const Slot& s : plan) {
         if (!Ready(game, s.copy)) {
             if (miss.empty()) miss = why_;
             continue;
@@ -426,6 +453,7 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
         if (CoopNativeTags::MovePane(game, c.pane, s.at)) {
             CoopNativeTags::FadeShow(game, c.pane, c.fade, true);
             Open(game, c);   // (a closed part is never seen: map-icons-0121)
+            if (clip_scale && s.arrow) Scale(game, c, *clip_scale);
             c.placed_before = c.placed;
             c.placed = s.at;
             now.push_back(s.copy);
@@ -445,6 +473,100 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
     shown_ = std::move(now);
     why_ = miss;
     return true;
+}
+
+std::optional<float> MatrixScale(const float m[12]) {
+    for (const int i : {0, 1, 3, 4}) {
+        if (!std::isfinite(m[i])) return std::nullopt;
+    }
+    const float det = std::fabs(m[0] * m[4] - m[3] * m[1]);
+    if (!(det > 1e-12f) || !std::isfinite(det)) return std::nullopt;
+    return std::sqrt(det);
+}
+
+std::optional<float> CopyScale(float clip, float inner, float game) {
+    for (const float v : {clip, inner, game}) {
+        if (!std::isfinite(v) || !(v > 0.0f)) return std::nullopt;
+    }
+    const float k = kOtherScale * game / (clip * inner);
+    if (!std::isfinite(k)) return std::nullopt;
+    return std::clamp(k, kMinScale, kMaxScale);
+}
+
+std::optional<float> Icons::GameArrowScale(CoopNativeTags::Game& game) {
+    auto shown = [&](std::uint64_t pane) {
+        std::uint32_t flags = 0;
+        return pane != 0 && ReadValue(game, pane + addr::kPaneFlags, flags) && (flags & 1u) != 0;
+    };
+    auto seen = [&]() -> std::optional<float> {
+        for (const GameArrow& a : game_arrows_) {
+            float alpha = 0.0f, mat[12] = {};
+            if (!shown(a.part) || !shown(a.holder) || !shown(a.arrow) ||
+                !game.Read(a.arrow + kPaneGlobalAlpha, &alpha, sizeof alpha) || !std::isfinite(alpha) ||
+                alpha <= kDrawnAlpha || !game.Read(a.arrow + kPaneMatrix, mat, sizeof mat)) {
+                continue;
+            }
+            if (const auto s = MatrixScale(mat)) return s;
+        }
+        return std::nullopt;
+    };
+    // (looked for again every kArrowRescan steps, seen or not: the game makes and drops its run-time copies, and an
+    // arrow kept past its drop must not decide the size for long)
+    if (arrow_scan_wait_ > 0 && !game_arrows_.empty()) {
+        --arrow_scan_wait_;
+        return seen();
+    }
+    arrow_scan_wait_ = kArrowRescan;
+    game_arrows_.clear();
+    // The layout's own icon part (when the game shows Link through it) ...
+    const std::uint64_t own = PartIn(game, table_, kGamePart);
+    game_arrows_.push_back({Own(game, table_, kGamePart), Own(game, own, "N_Player_00"), ArrowTurnPane(game, table_)});
+    // ... and the game's run-time icon copies, held in the map screen's first 0x3000 bytes (as Probe finds them).
+    std::vector<std::uint64_t> words(0x3000 / 8), seen_at;
+    if (screen_ != 0 && game.Read(screen_, words.data(), words.size() * 8)) {
+        for (const std::uint64_t p : words) {
+            if (game_arrows_.size() >= 9) break;
+            if (p < 0x80000000ull || (p & 7) != 0 || std::find(seen_at.begin(), seen_at.end(), p) != seen_at.end()) {
+                continue;
+            }
+            seen_at.push_back(p);
+            if (LayoutName(game, p + kPartLayoutAt).rfind(kIconLayout, 0) != 0) continue;
+            const auto root = game.Call(game.MainBase() + addr::kPartRootPane, {p + kPartLayoutAt, 0, 0, 0, 0});
+            const std::uint64_t arrow = Find(game, PartObjectLayout(game, p, kPlayerLayout), "N_PlayerRotate_00");
+            if (root && *root != 0 && arrow != 0) {
+                game_arrows_.push_back({*root, Find(game, p + kPartLayoutAt, "N_Player_00"), arrow});
+            }
+        }
+    }
+    return seen();
+}
+
+void Icons::Scale(CoopNativeTags::Game& game, Copy& c, float clip_scale) {
+    if (!scale_here_ || !game_scale_ || c.turn == 0) return;
+    // The arrow's own scale under the copy's pane, measured once the game computed the scale written (two steps on)
+    // and the arrow is fully in (its part's In animation over: alpha 1), within a sane range.
+    if (++c.scale_age >= 2) {
+        float alpha = 0.0f, a[12] = {};
+        if (game.Read(c.turn + kPaneGlobalAlpha, &alpha, sizeof alpha) && alpha >= 0.95f &&
+            game.Read(c.turn + kPaneMatrix, a, sizeof a)) {
+            if (const auto ours = MatrixScale(a)) {
+                const float inner = *ours / (clip_scale * c.scale);
+                if (std::isfinite(inner) && inner >= 0.25f && inner <= 4.0f) c.inner = inner;
+            }
+        }
+    }
+    const auto k = CopyScale(clip_scale, c.inner, *game_scale_);
+    if (!k || std::fabs(*k - c.scale) <= kScaleSlack * c.scale) return;
+    const float both[2] = {*k, *k};
+    if (!game.Write(c.pane + kPaneScaleAt, both, sizeof both)) return;
+    CoopNativeTags::MarkPaneMoved(game, c.pane);
+    c.scale = *k;
+    c.scale_age = 0;
+    if (!scale_said_) {
+        scale_said_ = true;
+        scale_note_ = Text("scaled: the game's arrow drawn at %.3f, the map's zoom %.3f: a copy's pane at %.3f",
+                           static_cast<double>(*game_scale_), static_cast<double>(clip_scale), static_cast<double>(*k));
+    }
 }
 
 void Icons::CheckDrawn(CoopNativeTags::Game& game, const float clip[12]) {
@@ -695,6 +817,9 @@ std::vector<std::string> Icons::Probe(CoopNativeTags::Game& game) {
 void Icons::Forget() {
     screen_ = layout_ = clip_ = table_ = 0;
     copies_ = {};
+    game_arrows_.clear();
+    arrow_scan_wait_ = 0;
+    scale_here_ = false;   // (a new screen's panes: proven again by their own mark before any scale is written)
     shown_.clear();
 }
 

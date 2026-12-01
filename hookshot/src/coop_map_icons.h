@@ -99,6 +99,36 @@ inline constexpr std::uint64_t kAnimStopAt = 0x2d2d90;     // (animation, s0 fra
 // The frame of a turn (radians counter-clockwise from up) on an animation of `last` frames: [0, last).
 float RotateFrame(float turn, std::int32_t last);
 
+// Row 383 (owner, 0.13.0 rc1 owner-final3: "the other players' map icons are huge and don't have any difference to the
+// main player's icon"). Read from the romfs (MapMenu_00, PaMapIcon_00, PaMapIconPlayer_00; tools/puppet_pack/
+// map_icons.py): a copy sits under S_MapIcon_00, at the end of the chain N_MapIcon_00 > N_PatternField_01 > ... >
+// N_PatternDungeonMini_01 that follows the map shown, its pan AND its zoom, with every scale in its own part at 1; so
+// its arrow was drawn at whatever scale that chain has, never at the game's own arrow's size. And it showed all the
+// game's arrow shows, the view cone too (PaMapIconPlayer_00's N_IsCurrentLayer_01: N_LightRotate_00 and its P_Light_*
+// pictures), so nothing told it from the own player's arrow but a name.
+// The fix: each step, a shown copy's pane scale is set so its arrow (N_PlayerRotate_00's global matrix) is drawn
+// kOtherScale of the game's own arrow as the game draws it now (GameArrowScale, CopyScale): on the minimap and the -
+// menu's Map page, field and dungeon, at any zoom. And the copies hide N_IsCurrentLayer_01: the view cone, the game's
+// own mark of the player you play, stays on your arrow only.
+inline constexpr float kOtherScale = 0.75f;
+inline constexpr char kOwnOnlyPane[] = "N_IsCurrentLayer_01";
+// The pane's scale (f32 x, y): pane+0x60, the record's +0x10/+0x14 loaded with the same 0x50 shift as its turn (+0x18
+// -> kTurnMarkAt, proven by the turn mark) and its translate (+0x1c -> kPaneXY +0x6c). Proven per screen as the turn:
+// the pack stores copy 0 with scale x kScaleMarkBits (map_icons.py SCALE_MARK_BITS: 1.0000001f, an exact word, drawn as
+// 1); seen at kPaneScaleAt on the loaded pane, it is put back to 1.0 and the copies are scaled. Any other word (an old
+// pack) leaves every copy at the pack's scale, nothing written (as rc1).
+inline constexpr std::uint64_t kPaneScaleAt = 0x60;
+inline constexpr std::uint32_t kScaleMarkBits = 0x3F800001;
+inline constexpr float kMinScale = 0.02f, kMaxScale = 4.0f;
+inline constexpr float kScaleSlack = 0.02f;   // a change under 2% is not written (no rewrite every frame)
+inline constexpr int kArrowRescan = 120;      // steps between looks for the game's own arrows (about 2 s)
+// The uniform scale of a 3 x 4 by column global matrix (sqrt |det| of its 2D part); none for one that is not real.
+std::optional<float> MatrixScale(const float m[12]);
+// A copy's pane scale for its arrow to be drawn kOtherScale of the game's own: `clip` the clip's global scale, `inner`
+// the arrow's scale under the copy's pane (its global scale over clip x pane scale, 1 until measured), `game` the
+// game's own arrow's global scale. None when one is not usable; else within [kMinScale, kMaxScale].
+std::optional<float> CopyScale(float clip, float inner, float game);
+
 // One other player on the map shown, in the layout's units (3840 x 2160, x right, y down from the top left).
 struct Mark {
     std::uint8_t number = 0;
@@ -181,6 +211,11 @@ public:
     std::optional<bool> CheckTurn(CoopNativeTags::Game& game);
     std::optional<bool> TurnProven() const { return turn_proven_; }
     std::uint32_t TurnMarkSeen() const { return turn_seen_; }   // the word CheckTurn read (for the log)
+    // Row 383: the pack's scale mark on copy 0 (kScaleMarkBits at kPaneScaleAt), read with the turn mark: none before,
+    // true once seen (the copies are then scaled to the game's arrow), false for an old pack (left at its scale).
+    std::optional<bool> ScaleProven() const { return scale_proven_; }
+    // One line for the log when the scaling is decided or first applied (empty before; changes at most a few times).
+    const std::string& ScaleNote() const { return scale_note_; }
     const std::string& why() const { return why_; }
     // True once the game was seen drawing a shown copy (kDrawnChecks in a row; for the boot, not reset by Forget):
     // only then may the overlay leave the others' arrows to the copies (coop_hookshot.cpp MapIcons, g_map_native).
@@ -229,6 +264,10 @@ private:
         // the spots written on the last two steps (the game may have computed the frame with either): the draw check
         std::optional<std::array<float, 2>> placed, placed_before;
         std::optional<float> turned;
+        // Row 383: the scale written at kPaneScaleAt (the pack's 1 before), the arrow's own scale under it as measured
+        // (1 until measured), steps since the write (the game's matrix is read only once it computed the new scale)
+        float scale = 1.0f, inner = 1.0f;
+        int scale_age = 0;
         std::string named;
         std::uint32_t rgb = 0;
         bool rgb_set = false;
@@ -245,6 +284,22 @@ private:
     void Open(CoopNativeTags::Game& game, const Copy& c);   // its closed parts opened (outer first)
     // The draw check over the copies shown on the last step, `clip` the clip's global matrix read now.
     void CheckDrawn(CoopNativeTags::Game& game, const float clip[12]);
+    // Row 383: the game's own arrow (the template's or a run-time icon copy's N_PlayerRotate_00, shown, its part and
+    // N_Player_00 shown, lit) as the game draws it now: its global scale; none while the game shows no arrow.
+    std::optional<float> GameArrowScale(CoopNativeTags::Game& game);
+    void Scale(CoopNativeTags::Game& game, Copy& c, float clip_scale);   // a shown copy to kOtherScale of game_scale_
+    struct GameArrow {
+        std::uint64_t part = 0, holder = 0, arrow = 0;   // the icon's pane, its N_Player_00, the arrow's turn pane
+    };
+    std::vector<GameArrow> game_arrows_;   // (per screen: Forget drops them)
+    int arrow_scan_wait_ = 0;
+    std::optional<bool> scale_proven_;     // (not reset by Forget, as turn_proven_: the log's verdict for the boot)
+    // Review b212-2: the scale is written only on the screen whose copy 0 showed the mark (TurnMark sets it, Forget
+    // drops it): a proof from another screen or before a load never writes +0x60 into panes it did not prove.
+    bool scale_here_ = false;
+    std::optional<float> game_scale_;      // the game's arrow's global scale last seen (kept while it is not shown)
+    std::string scale_note_;
+    bool scale_said_ = false;
 
     std::uint64_t screen_ = 0, layout_ = 0, clip_ = 0, table_ = 0;
     std::uint64_t block_ = 0;
