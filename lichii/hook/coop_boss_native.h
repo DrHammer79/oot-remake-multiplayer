@@ -710,6 +710,13 @@ public:
     // frame (the teleports the owner saw on a non-owner's Gohma, each seed or nut near her). Its stun, once its
     // animation plays (NoteOwnStun), releases the place as before (Gohma falls from the ceiling here).
     std::vector<std::uint64_t> CopiesLeavingPlace() const;
+    // Dodongo-roll-0131 (Arc, Dodongo's Cavern): a copy of a boss named one of `names` runs its own because of our
+    // event (the event, or kAfterEventSteps after it): its body is the event's (a late arrival's own intro, skipped:
+    // King Dodongo at his appear place, his own AI in the intro's end), not the fight's. Such a game is not ready to
+    // own that boss (coop_boss_game Readiness): a turn, the near rule, a hitter or a chase handed to it took the
+    // copy as it was, its own time never planned (PlanMadeOurs needs !OwnTime), so the fight went on from the
+    // event's place on every screen. False while the native sync is off.
+    bool CopyInOwnEvent(std::span<const std::string_view> names) const;
 
     // The owner's state to send for one of our bosses; nothing before its
     // first change was seen.
@@ -884,6 +891,9 @@ private:
         // Row 347: until when its place is its own too (CopiesLeavingPlace): every own time but a hit's or shot's
         // reaction alone (NoteOwnHit), whose copy stays where its owner's boss is.
         std::uint64_t place_until = 0;
+        // Dodongo-roll-0131: until when its own time is our event's (kAfterEventSteps after it ended); a hit's
+        // reaction or a start is not (CopyInOwnEvent).
+        std::uint64_t event_until = 0;
         std::uint64_t seen_since = 0;   // the step it was first seen in our walk (its start's: #238)
         bool held = false;
         // Owner: our event ended: send our brain verb as a change.

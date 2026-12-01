@@ -1025,6 +1025,42 @@ function Get-KitHookshotLogFiles([string]$Dir) {
     }
 }
 
+# What a game folder keeps about its crashes and hangs, for collect-logs (player report fabosteo 12-01: the crash
+# record of an earlier crash, named by 'coop: title: the game crashed last time (crash-<UTC>.txt)', was not in the
+# zip). Each as @{ File; Sub; Binary }, Sub the folder under $Dir:
+# - bug-reports\pending: Longshot's crash records crash-<UTC>.txt and unclean-<UTC>.txt (host/hos_crash_record.c,
+#   at most 15 kept) and the report its crash window saved, report-<UTC>.txt (host/hos_crash_dialog.c)
+# - bug-reports\coop-stuck: ours, stuck-<UTC>.txt (a game that stopped, hookshot/src/coop_problem_ask.h)
+# - cache: longshot_driver_faults.txt, the shaders the graphics driver crashed on (gpu/vk/vk_draw.cpp; row 154);
+#   beside the game too, where a game from before cache\ (host/game_layout.c) left it
+# - bug-reports\local-only: Longshot's minidumps *.dmp, only with -WithDumps (memory images: they cannot be masked),
+#   the newest 2, and the .outcome.txt beside each
+function Get-KitGameCrashFiles([string]$Dir, [switch]$WithDumps) {
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return @() }
+    $take = {
+        param([string]$Sub, [string[]]$Include, [bool]$Binary)
+        $d = if ($Sub) { Join-Path $Dir $Sub } else { $Dir }
+        if (Test-Path -LiteralPath $d -PathType Container) {
+            Get-ChildItem (Join-Path $d '*') -Include $Include -File -ErrorAction SilentlyContinue |
+                ForEach-Object { [pscustomobject]@{ File = $_; Sub = $Sub; Binary = $Binary } }
+        }
+    }
+    & $take 'bug-reports\pending' @('crash-*.txt', 'unclean-*.txt', 'report-*.txt') $false
+    & $take 'bug-reports\coop-stuck' @('stuck-*.txt') $false
+    & $take 'cache' @('longshot_driver_faults.txt') $false
+    & $take '' @('longshot_driver_faults.txt') $false
+    if ($WithDumps) {
+        $dumps = @(& $take 'bug-reports\local-only' @('*.dmp') $true | Sort-Object { $_.File.LastWriteTime } -Descending | Select-Object -First 2)
+        foreach ($dmp in $dumps) {
+            $dmp
+            $outcome = Join-Path $dmp.File.DirectoryName ($dmp.File.BaseName + '.outcome.txt')
+            if (Test-Path -LiteralPath $outcome -PathType Leaf) {
+                [pscustomobject]@{ File = (Get-Item -LiteralPath $outcome); Sub = $dmp.Sub; Binary = $false }
+            }
+        }
+    }
+}
+
 # The mods' code patches the game in $Game would be built with (patches 0034/0035: <game>\mods\...\exefs\*.ips and
 # *.pchtxt, folders starting with '-', '_' or '.' left out, up to four deep), as one more stamp line:
 # "`nexefs=<mod path>/exefs/<file>:<sha256>,...;list=<sha256 of coop-mods.list's rows for those mods>" (the Mods

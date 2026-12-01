@@ -2,6 +2,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -1388,6 +1389,60 @@ TEST_CASE("native boss: the copies that run their own now are named for the obje
         t.SetEvent(true);
         t.SetOn(false, false);
         CHECK(t.CopiesRunningOwn().empty());
+    }
+}
+
+// Dodongo-roll-0131 (Arc, Dodongo's Cavern, 2 players: King Dodongo rolling in the centre for good; a fight begun
+// while one player came in late). A late arrival's own intro (skipped) and kAfterEventSteps after it, the copy runs
+// its own (its body is the event's). CopyInOwnEvent names that time so the game says it is not ready to own the
+// boss; a hit's reaction, a start or a death is no event of ours and keeps the game ready.
+TEST_CASE("native boss: a copy in our event is named, so our game is not ready to own it (dodongo-roll-0131)") {
+    constexpr std::uint64_t kOwned = kActor + 0x100;
+    const std::array<std::string_view, 1> gohma{"Enemy_DungeonBoss_Gohma"};
+    const std::array<std::string_view, 1> dodongo{"Enemy_DungeonBoss_Dodongo"};
+    const std::array<std::string_view, 1> stalfos{"Enemy_MiddleBoss_Stalfos"};
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy), Boss{kOwned, kBsa + 0x100, Role::owner, "Enemy_MiddleBoss_Stalfos", 1}});
+    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+    FakeGuest g;
+    const std::int32_t at = 4;
+    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    CHECK_FALSE(t.CopyInOwnEvent(gohma));  // a copy taking its owner's verbs: ready as before
+
+    SUBCASE("our event, then kAfterEventSteps after it, then ready again") {
+        t.SetEvent(true);
+        CHECK(t.CopyInOwnEvent(gohma));
+        CHECK_FALSE(t.CopyInOwnEvent(dodongo));  // another room's boss: not named
+        CHECK_FALSE(t.CopyInOwnEvent(stalfos));  // our own boss in our event: the server's cutscene rule's
+        t.SetEvent(false);
+        for (std::uint64_t i = 0; i < Table::kAfterEventSteps - 1; ++i) {
+            (void)t.Step(g, false, 0, kMain);
+        }
+        CHECK(t.CopyInOwnEvent(gohma));  // its own still runs after the event: still no owner
+        (void)t.Step(g, false, 0, kMain);
+        (void)t.Step(g, false, 0, kMain);
+        CHECK_FALSE(t.CopyInOwnEvent(gohma));
+    }
+    SUBCASE("our own hit's reaction is no event: ready (the stunner's hand-over stays)") {
+        t.NoteOwnHit(kActor);
+        CHECK(t.CopiesRunningOwn() == std::vector<std::uint64_t>{kActor});
+        CHECK_FALSE(t.CopyInOwnEvent(gohma));
+    }
+    SUBCASE("its death is no event of ours") {
+        t.SetDying({"Enemy_DungeonBoss_Gohma"});
+        CHECK_FALSE(t.CopyInOwnEvent(gohma));
+    }
+    SUBCASE("made ours: never named (an owner is not unready by its event here)") {
+        t.SetEvent(true);
+        t.Publish({Gohma(Role::owner)});
+        CHECK_FALSE(t.CopyInOwnEvent(gohma));
+    }
+    SUBCASE("native sync off: never") {
+        t.SetEvent(true);
+        t.SetOn(false, false);
+        CHECK_FALSE(t.CopyInOwnEvent(gohma));
     }
 }
 

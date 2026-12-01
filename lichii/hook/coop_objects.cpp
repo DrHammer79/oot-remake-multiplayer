@@ -80,6 +80,7 @@
 #include "coop_dbno_body.h"
 #include "coop_enemy_forms.h"
 #include "coop_emote_body.h"
+#include "coop_carried_pose.h"
 #include "coop_fairy.h"
 #include "coop_dbno_game.h"
 #include "coop_svc.h"
@@ -6084,6 +6085,20 @@ private:
             return true;
         }();
         (void)emote_caller;
+        // lift-anim-0131: our carried Link held in the carried pose on our own screen (coop_carried_pose.h); asks the
+        // game for nothing until a lift carries our Link.
+        static const bool carried_pose_caller = [] {
+            CoopSvc::AddCaller(CoopCallerOrders::kCarriedPose, [](CoopPuppet::Guest& guest, bool after_call,
+                                                                  std::uint64_t result, std::uint64_t) {
+                const bool carried = CoopLiftPlayerGame::Carried();
+                const auto link = carried ? OurLinkActor() : std::nullopt;
+                return CoopCarriedPose::TheBody().Next(guest, after_call, result, TheBossMain().load(), carried,
+                                                       link.value_or(0),
+                                                       CoopDbno::Body::TheCrawl().HeldActor() != 0);
+            });
+            return true;
+        }();
+        (void)carried_pose_caller;
         const auto want = CoopDbno::TakeLifeWrite();
         if (!want || life < 0 || *want == life || memory_ == nullptr ||
             !memory_->IsValidVirtualAddressRange(life_at, 4)) {
@@ -7883,6 +7898,14 @@ std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest, boo
     static CoopLiftPlayer::CarriedGravity gravity;
     static bool miss_said = false;
     static std::optional<float> pending;  // the scale of the call handed over, given once the game ran it
+    static u64 seen_main = 0;
+    // lift-throw-0131-2 review: a new game process (another main) starts from the game's own scale, nothing pending.
+    if (const u64 m = TheWalkMain().load(); m != 0 && m != seen_main) {
+        seen_main = m;
+        gravity = CoopLiftPlayer::CarriedGravity{};
+        pending.reset();
+        miss_said = false;
+    }
     if (after_call) {  // one call a frame at most; the call ran: that scale is the game's now (review-b213-2)
         if (pending) gravity.Given(*pending);
         pending.reset();
@@ -7931,6 +7954,17 @@ std::optional<CoopPuppet::Call> ThrownVelocityStep(CoopPuppet::Guest& guest, boo
     static CoopLiftPlayer::ThrowLaunch launch;
     static u64 block = 0;
     static bool asked_block = false, pending_give = false, miss_said = false, give_said = false;
+    static u64 block_main = 0;
+    // review-b213-2: a new game process (another main): the old block is not its memory (as brain_state DropGame).
+    if (const u64 m = TheWalkMain().load(); m != 0 && m != block_main) {
+        block_main = m;
+        block = 0;
+        asked_block = false;
+        pending_give = false;
+        launch = CoopLiftPlayer::ThrowLaunch{};
+        miss_said = false;
+        give_said = false;
+    }
     if (after_call) {
         if (asked_block) {
             asked_block = false;
