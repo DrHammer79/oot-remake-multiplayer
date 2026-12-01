@@ -161,9 +161,10 @@ constexpr std::int32_t Amount(std::uint64_t b) {
 
 // No hit id (a Life component's last hit id before its first hit, and "no replay of ours").
 inline constexpr std::uint32_t kNoHitId = 0xffffffffu;
-// In the Life component (coop_hit_replay.h names the same: kLastHitId, kHitRecord + 8 and + 0xc; checked there):
+// In the Life component (coop_hit_replay.h names the same: kLastHitId, kHitRecord + 0x84 and + 0xc; checked there):
 inline constexpr std::uint64_t kLifeLastHitId = 0x1b18;     // u32, the last hit its damage step took
-inline constexpr std::uint64_t kLifeRecordId = 0x248;       // u32, the waiting hit record's id
+inline constexpr std::uint64_t kLifeRecordId = 0x2c4;       // u32, the waiting hit record's own id (ours: our replay id;
+                                                            // +0x248 is its attacker handle's id, replay-handle-0122)
 inline constexpr std::uint64_t kLifeRecordPresent = 0x24c;  // u32, != 0 while that record waits
 
 // Has a Life component whose last hit id (Life + 0x1b18) is `last` taken the hit `ours` we replayed into it?
@@ -499,7 +500,7 @@ inline std::int32_t Step(Ring& ring, LifeTable& table, std::uint64_t component, 
 // enemy-late-kill: a give tied to our replay was taken in the replay's place (Step's `withdraw`). The replay still
 // waiting in the component (its record's hit id is the replay's and its present word is set) is withdrawn, so a
 // damage step that takes it later cannot deal the same fall again. `record_id`/`present`: the record's hit id
-// (Life + 0x248) and present word (Life + 0x24c) as read now. True: clear the present word.
+// (Life + 0x2c4, kLifeRecordId) and present word (Life + 0x24c) as read now. True: clear the present word.
 constexpr bool WithdrawReplay(std::uint32_t withdraw, std::uint32_t record_id, std::uint32_t present) {
     return withdraw != kNoHitId && record_id == withdraw && present != 0;
 }

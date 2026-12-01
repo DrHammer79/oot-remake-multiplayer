@@ -3188,7 +3188,7 @@ public:
                     }
                     Mover::Hit h;
                     h.actor = hit.address;
-                    h.attacker = link;
+                    h.attacker = 0;  // no attacker named (as the game always took it: replay-handle-0122)
                     h.amount = 1;
                     h.at = hit.at;
                     h.from = hit.from;
@@ -4669,7 +4669,7 @@ private:
     // Has the enemy's own damage step seen the hit we replayed last on this Life component? (Its last hit id,
     // Life + 0x1b18, reached our id: hit ids only grow.) True when we never replayed one.
     static_assert(CoopActorEvents::kLifeLastHitId == CoopHitReplay::kLastHitId &&
-                  CoopActorEvents::kLifeRecordId == CoopHitReplay::kHitRecord + 8 &&
+                  CoopActorEvents::kLifeRecordId == CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecIdAgain &&
                   CoopActorEvents::kLifeRecordPresent == CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecPresent);
     bool ReplaySeen(Reader& r, u64 life) const {
         const u32 ours = TheMover().ReplayedId(life);
@@ -6087,7 +6087,7 @@ private:
                 // A no-life kind (a nut's, the boomerang's stun): the game's hit, nothing taken, no life to wait for.
                 Mover::Hit hit;
                 hit.actor = link;
-                hit.attacker = link;
+                hit.attacker = 0;  // none: our Link named on its own Life would be a hit of ours (Hit::attacker)
                 hit.at = ask.at;
                 hit.from = ask.from;
                 hit.exact = true;
@@ -6105,7 +6105,7 @@ private:
             if (replay_ && pvp_replay_) {
                 Mover::Hit hit;
                 hit.actor = link;
-                hit.attacker = link;  // the attacker's puppet is another game's; our Link stands in
+                hit.attacker = 0;  // none (Hit::attacker): the attacker's puppet is another game's, never our Link
                 hit.amount = ask.take;
                 hit.at = ask.at;
                 hit.from = ask.from;
@@ -6558,27 +6558,29 @@ private:
             Mover::Hit h;
             h.actor = w.address;
             // Row 177: the hitter's puppet, so the game's battle AI turns on the player who hit (else our Link).
-            // A killing blow keeps our Link (the game's kill consequences may want the Player as the killer), and so
-            // does every boss (row 178: its attacks need the game's attack permission, the Player's only).
-            h.attacker = CoopHitReplay::ReplayAttacker(player, w.hitter, CoopPuppet::TheDirector().LiveSeenActor(w.hitter),
-                                                       CoopDbno::Body::TheCrawl().PuppetUnseen(w.hitter),
-                                                       CoopHitReplay::LethalHit(old, w.hurt, w.life),
-                                                       CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address));
+            // A killing blow and every boss (row 178) get no puppet (ReplayAttacker gives our Link: no attacker named).
+            // replay-handle-0122: the game names the puppet by its own handle (CoopHitReplay::AttackerHandle); where
+            // our Link stands in, no attacker is named (Hit::attacker: never our Link, as the game always took it).
+            const u64 stand_in = CoopHitReplay::ReplayAttacker(
+                player, w.hitter, CoopPuppet::TheDirector().LiveSeenActor(w.hitter),
+                CoopDbno::Body::TheCrawl().PuppetUnseen(w.hitter), CoopHitReplay::LethalHit(old, w.hurt, w.life),
+                CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address));
+            h.attacker = stand_in == player ? 0 : stand_in;
             if (static std::atomic<int> said_kill{0};
-                h.attacker == player && w.hitter != 0 && CoopHitReplay::LethalHit(old, w.hurt, w.life) &&
+                stand_in == player && w.hitter != 0 && CoopHitReplay::LethalHit(old, w.hurt, w.life) &&
                 said_kill.fetch_add(1) < 40) {
-                LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s killing blow replayed with our Link as the "
-                               "attacker (row 177 review: the game's kill consequences see the Player)",
+                LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s killing blow replayed with no attacker named "
+                               "(row 177 review: never our Link, replay-handle-0122)",
                          w.address, NameOf(w.address), w.hitter);
             }
             if (static std::atomic<int> said_boss{0};
-                h.attacker == player && w.hitter != 0 && CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address) &&
+                stand_in == player && w.hitter != 0 && CoopBossNative::TheTable().KeepsLinkAsAttacker(w.address) &&
                 said_boss.fetch_add(1) < 40) {
-                LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s hit on a boss replayed with our Link as "
-                               "the attacker (row 178: a boss attacks only a target with the game's attack permission)",
+                LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s hit on a boss replayed with no attacker named "
+                               "(row 178: a boss attacks only a target with the game's attack permission)",
                          w.address, NameOf(w.address), w.hitter);
             }
-            if (static std::atomic<int> said{0}; h.attacker != player && said.fetch_add(1) < 40) {
+            if (static std::atomic<int> said{0}; stand_in != player && said.fetch_add(1) < 40) {
                 LOG_INFO(Core, "coop: objects: share life {:#x} '{}': P{}'s hit replayed with their puppet {:#x} as "
                                "the attacker (row 177: its AI turns on them)",
                          w.address, NameOf(w.address), w.hitter, h.attacker);
@@ -7870,7 +7872,7 @@ void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<flo
     }
     Mover::Hit hit;
     hit.actor = actor;
-    hit.attacker = *link;  // the attacker's Link is another game's; ours stands in (as protocol 14)
+    hit.attacker = 0;  // none (Hit::attacker): the attacker's Link is another game's, never ours
     // The game's own hit with its amount, so this copy reacts as the attacker's and the victim's screens do (gap 7);
     // its Life step never lets it die (CoopPvpNative::CopyLives).
     hit.amount = std::max<std::int32_t>(0, amount);

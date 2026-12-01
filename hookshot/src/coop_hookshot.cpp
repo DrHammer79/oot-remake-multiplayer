@@ -2980,13 +2980,9 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 // replay of a strike (the Mover's, CoopObjects::HurtOurLinkNative) names our Link as its attacker,
                 // never a copy, so it is never matched.
                 // The record's attacker word is a handle (CoopHitReplay::ResolveAttacker): the actor the game
-                // takes. Our own replay (CoopHitReplay::Replayer::Write) writes our Link's actor in that word
-                // itself: kept as written, so OnOurLinkStep still knows it as ours.
-                std::uint64_t raw = 0;
-                std::memcpy(&raw, rec.data(), sizeof raw);
-                const auto link = CoopObjects::OurLinkActor();
-                const std::uint64_t attacker =
-                    link && raw == *link ? raw : CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead);
+                // takes. Our own replay names no attacker (replay-handle-0122, CoopHitReplay::Hit::attacker), so its
+                // step leaves the Life's attacker id (+0x1b18) at ~0 and never reaches this read.
+                const std::uint64_t attacker = CoopHitReplay::ResolveAttacker(rec, CoopRuntimeRead);
                 CoopPvpNative::Vec3 from{};
                 std::memcpy(from.data(), &rec[CoopHitReplay::kRecFrom], sizeof from);
                 std::optional<std::int32_t> life_before;

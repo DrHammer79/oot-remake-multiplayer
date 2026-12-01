@@ -81,8 +81,11 @@ TEST_CASE("hit replay: run under the caller's own lock, as the Mover's Step does
     CHECK(written[0].life == kLife);
     CHECK(r.ReplayedId(kLife) == 0x22);
     CHECK(r.Waiting() == 0);
-    // The record: our id, present, the hit landed exactly where it was asked (no +1 for an exact place).
-    CHECK(g.Get<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 8) == 0x22);
+    // The record: our id (+0x2c4), present, the hit landed exactly where it was asked (no +1 for an exact place).
+    // 0x5000 has no handle of the game's: no attacker named (replay-handle-0122), never the raw actor.
+    CHECK(g.Get<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecIdAgain) == 0x22);
+    CHECK(g.Get<std::uint64_t>(kLife + CoopHitReplay::kHitRecord) == 0);
+    CHECK(g.Get<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 8) == CoopHitReplay::kNoHandleId);
     CHECK(g.Get<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 0xc) == 1);
     CHECK(g.Get<float>(kLife + 0x27c + 4) == doctest::Approx(61.5f));
     CHECK(g.Get<std::int32_t>(kLife + CoopHitReplay::kHitAmount + 4) == 3);
@@ -129,8 +132,9 @@ TEST_CASE("hit replay (protocol 14): only the other game's hit kind is taken, on
     REQUIRE(written.size() == 1);
     CHECK(written[0].real);
     const std::uint64_t at = kLife + CoopHitReplay::kHitRecord;
-    CHECK(g.Get<std::uint64_t>(at) == 0x5000);  // our attacker
-    CHECK(g.Get<std::uint32_t>(at + 8) == 0x22);
+    // Our attacker word, never the other game's: 0x5000 has no handle here, so none (replay-handle-0122).
+    CHECK(g.Get<std::uint64_t>(at) == 0);
+    CHECK(g.Get<std::uint32_t>(at + 8) == CoopHitReplay::kNoHandleId);
     CHECK(g.Get<std::uint32_t>(at + 0xc) == 1);
     CHECK(g.Get<std::uint32_t>(kLife + 0x2c4) == 0x22);
     CHECK(g.Get<std::uint32_t>(kLife + 0x250) == 0x00090003);
@@ -236,4 +240,58 @@ TEST_CASE("hit replay: the record's +0x240 word is a handle, the attacker is the
     // A read that fails: none.
     const auto fails = [](std::uint64_t, void*, std::size_t) { return false; };
     CHECK(CoopHitReplay::ResolveAttacker(kHandle, kId, fails) == 0);
+}
+
+TEST_CASE("hit replay (replay-handle-0122): the written attacker is the game's handle of the actor, or none") {
+    // The game names an actor in a hit its own way (ActorLink set, f_71002bc440): handle [actor+0x1b0], id
+    // [actor+0x18]. Before, Write put the actor itself in +0x240 and our replay id in +0x248: the Life step
+    // (L_710049de68) read [actor+0x48] as the id and [actor+0x40] as the attacker, so the puppet was never named
+    // (row 177 inert) and a chance match took garbage as an actor.
+    constexpr std::uint64_t kPuppet = 0x5000'0000;
+    constexpr std::uint64_t kHandle = 0x6000'0000;
+    constexpr std::uint32_t kPuppetId = 0x3c7;
+    FakeGuest g = WithCopy();
+    g.Put<std::uint64_t>(kPuppet + CoopHitReplay::kActorHandle, kHandle);
+    g.Put<std::uint32_t>(kPuppet + CoopHitReplay::kActorHandleId, kPuppetId);
+    g.Put<std::uint32_t>(kPuppet + CoopHitReplay::kAttackerState, 4);
+    g.Put<std::uint64_t>(kHandle + CoopHitReplay::kHandleActor, kPuppet);
+    g.Put<std::uint32_t>(kHandle + CoopHitReplay::kHandleId, kPuppetId);
+    // A chance match on the old write: the actor's own +0x48 word held our replay id (0x22) and +0x40 garbage.
+    g.Put<std::uint32_t>(kPuppet + CoopHitReplay::kHandleId, 0x22);
+    g.Put<std::uint64_t>(kPuppet + CoopHitReplay::kHandleActor, 0xdead'beef);
+    const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+
+    CoopHitReplay::Replayer r;
+    CoopHitReplay::Hit h;
+    h.actor = kActor;
+    h.attacker = kPuppet;
+    h.amount = 2;
+    r.Add(h, 1000);
+    REQUIRE(r.Run(g, 1010, [](std::uint64_t) { return true; }).size() == 1);
+    CHECK(g.Get<std::uint64_t>(kLife + CoopHitReplay::kHitRecord) == kHandle);
+    CHECK(g.Get<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 8) == kPuppetId);
+    CHECK(CoopHitReplay::ResolveLifeAttacker(kLife, read) == kPuppet);  // the game names the puppet
+    CHECK(g.Get<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecIdAgain) == r.ReplayedId(kLife));
+
+    // None, so nothing the Life step reads can match: no attacker, no handle yet, a handle that is another
+    // actor's now, the actor going away.
+    const auto none = [&](std::uint64_t attacker) {
+        const CoopHitReplay::Handle n = CoopHitReplay::AttackerHandle(attacker, read);
+        return n.handle == 0 && n.id == CoopHitReplay::kNoHandleId;
+    };
+    CHECK(none(0));
+    CHECK_FALSE(none(kPuppet));
+    g.Put<std::uint32_t>(kHandle + CoopHitReplay::kHandleId, kPuppetId + 1);
+    CHECK(none(kPuppet));
+    g.Put<std::uint32_t>(kHandle + CoopHitReplay::kHandleId, kPuppetId);
+    g.Put<std::uint32_t>(kPuppet + CoopHitReplay::kAttackerState, 8);
+    CHECK(none(kPuppet));
+    g.Put<std::uint32_t>(kPuppet + CoopHitReplay::kAttackerState, 4);
+    g.Put<std::uint64_t>(kPuppet + CoopHitReplay::kActorHandle, 0);
+    CHECK(none(kPuppet));
+    r.Add(h, 2000);
+    REQUIRE(r.Run(g, 2010, [](std::uint64_t) { return true; }).size() == 1);
+    CHECK(g.Get<std::uint64_t>(kLife + CoopHitReplay::kHitRecord) == 0);
+    CHECK(g.Get<std::uint32_t>(kLife + CoopHitReplay::kHitRecord + 8) == CoopHitReplay::kNoHandleId);
+    CHECK(CoopHitReplay::ResolveLifeAttacker(kLife, read) == 0);
 }

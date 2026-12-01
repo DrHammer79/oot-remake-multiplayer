@@ -33,7 +33,8 @@ inline constexpr std::uint64_t kHitLateMs = 200;  // under Sync::kHurtWaitUs: a 
 
 // The Kokiri Sword hit a ReDead took (live dump, 2026-11-09): the incoming hit at +0x240..+0x2d8 (attacker
 // handle +0x240 (ResolveAttacker), hit id +0x248, present +0x24c, attack kind +0x250, the hit's place +0x27c, the attacker's place
-// +0x2a0). The list links from +0x2d8 on are left alone. Our own player stands in as the attacker.
+// +0x2a0). The list links from +0x2d8 on are left alone. Words 0..2 (the dump's handle and its id) are never
+// written as they are: Write puts the hit's own attacker handle there (AttackerHandle), or none.
 inline constexpr std::array<std::uint32_t, 0x98 / 4> kHitTemplate{
     0x472d7288, 0x00000021, 0x000000b9, 0x00000001,  // +0x240 attacker, id, present
     0x00060001, 0x40040000, 0x00000014, 0x00000000,  // +0x250
@@ -83,6 +84,36 @@ inline constexpr std::uint64_t kAttackerState = 0x2c;
 inline constexpr std::uint32_t kAttackerGoneFirst = 7;  // states 7..11: the game names no attacker
 inline constexpr std::uint32_t kAttackerGoneCount = 5;
 
+// replay-handle-0122: the game's own way to name an actor in a hit (its ActorLink set, f_71002bc440: the Life step
+// calls it at L_710049de98 with the attacker it resolved, into Life+0x1b08): the actor's handle is [actor+0x1b0]
+// (u64, read with acquire), its id [actor+0x18] (u32), and no handle is taken while [actor+0x1b0] is 0 or the
+// actor's state [actor+0x2c] is 7..11. The handle is the game's own lockable object (the Life step calls host
+// imports 137/138 on it around its id read, L_710049e65c), never an actor: an actor in that word had the game
+// treat the actor's first words as that object.
+inline constexpr std::uint64_t kActorHandle = 0x1b0;
+inline constexpr std::uint64_t kActorHandleId = 0x18;
+
+template <typename Read>
+std::uint64_t ResolveAttacker(std::uint64_t handle, std::uint32_t id, Read&& read);
+
+// The handle and id that name `actor` as a hit's attacker, the game's own way, checked by resolving them back to
+// `actor` (ResolveAttacker). None (handle 0, id kNoHandleId) for actor 0, an unreadable or unset handle, or an
+// actor going away: the Life step then names no attacker (h == 0: L_710049dda0 skips the handle; id ~0: the
+// id check at L_710049de68 fails), so nothing it reads can match.
+struct Handle {
+    std::uint64_t handle = 0;
+    std::uint32_t id = kNoHandleId;
+};
+template <typename Read>
+Handle AttackerHandle(std::uint64_t actor, Read&& read) {
+    Handle h;
+    if (actor == 0 || !read(actor + kActorHandle, &h.handle, sizeof h.handle) ||
+        !read(actor + kActorHandleId, &h.id, sizeof h.id) || ResolveAttacker(h.handle, h.id, read) != actor) {
+        return Handle{};
+    }
+    return h;
+}
+
 template <typename Read>
 std::uint64_t ResolveAttacker(std::uint64_t handle, std::uint32_t id, Read&& read) {
     if (handle == 0 || id == kNoHandleId) {
@@ -125,7 +156,10 @@ std::uint64_t ResolveLifeAttacker(std::uint64_t life, Read&& read) {
 
 struct Hit {
     std::uint64_t actor = 0;      // the copy
-    std::uint64_t attacker = 0;   // our player, or the hitter's puppet (ReplayAttacker)
+    // The actor the game names as the hit's attacker (written as its handle, AttackerHandle): the hitter's puppet
+    // (ReplayAttacker), or 0: none. Never our own Link: a replay naming it would resolve as our own hit
+    // (HitAttacker, CoopProjectiles::HitIsOurs) and be sent back as one.
+    std::uint64_t attacker = 0;
     std::int32_t amount = 0;
     std::array<float, 3> at{};    // the copy's place
     std::array<float, 3> from{};  // the hitter's place (ours when not known)
@@ -148,6 +182,8 @@ struct Hit {
 // game's attack permission for its target (target info isForbidAttackPermission), given to the Player only, so a
 // puppet in its target memory held Phantom Ganon's phase 2 Fly with no throw (~22 s, until our stall check). Its
 // own perception still picks every player's puppet it sees (Gohma's turn to player 2, issue 150).
+// replay-handle-0122: `our_link` back means the caller names no attacker (Hit::attacker 0): a handle of our Link
+// would resolve the replay as our own hit. Before, the actor word never resolved, so the game named none either.
 inline std::uint64_t ReplayAttacker(std::uint64_t our_link, std::uint8_t hitter, std::uint64_t hitter_puppet,
                                     bool hitter_unseen, bool lethal = false, bool boss = false) {
     return !lethal && !boss && hitter != 0 && hitter_puppet != 0 && !hitter_unseen ? hitter_puppet : our_link;
@@ -245,8 +281,13 @@ private:
         const std::uint32_t id = (last == 0xffffffffu ? 0x1000u : last + 2u) & 0x7fffffffu;
         const bool real = h.record.has_value();
         Record rec = real ? WithHitKind(*h.record) : kHitTemplate;
-        std::memcpy(&rec[0], &h.attacker, 8);
-        rec[2] = id;
+        // The attacker word is the game's handle (+0x240) with its id (+0x248), never an actor; our own replay id
+        // goes in +0x2c4 (kRecIdAgain, the word the Life step keeps at Life+0x1b94) and the header.
+        const Handle named = AttackerHandle(h.attacker, [&guest](std::uint64_t a, void* out, std::size_t size) {
+            return guest.Read(a, out, size);
+        });
+        std::memcpy(&rec[0], &named.handle, 8);
+        rec[kRecHandleId] = named.id;
         rec[kRecIdAgain] = id;
         const std::array<float, 3> at{h.at[0], h.at[1] + (h.exact ? 0.0f : 1.0f), h.at[2]};
         std::memcpy(&rec[kRecPlace], at.data(), 12);
