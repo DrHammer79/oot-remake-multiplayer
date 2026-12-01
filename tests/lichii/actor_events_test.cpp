@@ -167,11 +167,18 @@ TEST_CASE("actor events: a fall given in place of a replay its damage step never
     CHECK(withdraw == 0x1000);
     CHECK(CoopActorEvents::Step(ring, table, 0x900, 0, &judged, kNoHitId, &withdraw) == 0);  // (once)
     CHECK(withdraw == kNoHitId);
-    // The replay still waiting in the record (its id, present set) is withdrawn; another, or one taken, is not.
-    CHECK(WithdrawReplay(0x1000, 0x1000, 1));
-    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, 0));
-    CHECK_FALSE(WithdrawReplay(0x1000, 0x1002, 1));
-    CHECK_FALSE(WithdrawReplay(kNoHitId, kNoHitId, 1));
+    // The replay still waiting is withdrawn: by the Replayer's own table (it is our last write and not taken,
+    // replay-handle-0122: no id of ours in the record), with the game's record present and its attack id the one
+    // we wrote (0xbe). A later write of ours, one taken, no record waiting, or another record (a game hit's attack
+    // id): not.
+    constexpr std::uint32_t kRec = 0xbe;
+    CHECK(WithdrawReplay(0x1000, 0x1000, kNoHitId, 1, kRec, kRec));
+    CHECK(WithdrawReplay(0x1000, 0x1000, 0x0ffe, 1, kRec, kRec));       // (an older replay taken)
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1002, kNoHitId, 1, kRec, kRec));  // a later write of ours waits
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, 0x1000, 1, kRec, kRec));    // taken
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, kNoHitId, 0, kRec, kRec));  // nothing waits
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, kNoHitId, 1, 0x77, kRec));  // the game's own record waits
+    CHECK_FALSE(WithdrawReplay(kNoHitId, kNoHitId, kNoHitId, 1, kRec, kRec));
     // The replay landed after all (the damage step took it this frame: the id reached it, its hit dealt the fall):
     // the tied give is dropped, a plain give with it is still taken.
     CHECK(table.Give(0x900, 2, true, 0x1002));

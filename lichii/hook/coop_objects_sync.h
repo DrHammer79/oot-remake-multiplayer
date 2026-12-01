@@ -101,15 +101,16 @@ struct Seen {
     // Where a boss copy's own new hit landed (its game's hit record, +0x27c; IsBoss only, never one we replayed,
     // checked near the boss): sent with our DAMAGE so the owner's replay lands there (boss-intro).
     std::optional<coop::protocol::Vec3> hit_at{};
-    // Since the last walk its Life component's last hit id (+0x1b18) moved: own_hit when it moved to an id we did
-    // not replay (our game's own hit: our Link's sword, arrow, bomb), replay_hit when our last replayed id was
-    // reached in that move. A fall while a replay waits is the replay landing only without own_hit (g2-bosses
-    // probe 20261117-114108: two of A's hits on Gohma's copy were booked as B's refused replay and never sent).
+    // Since the last walk its Life component took a hit (CoopHitReplay::MovesSince, replay-handle-0122): own_hit for
+    // a new record id (+0x1b94) not of our replay (our game's own hit: our Link's sword, arrow, bomb), replay_hit when
+    // its step took our replay (the Replayer's own table). A fall while a replay waits is the replay landing only
+    // without own_hit (g2-bosses probe 20261117-114108: two of A's hits on Gohma's copy were booked as B's
+    // refused replay and never sent).
     bool own_hit = false;
     bool replay_hit = false;
-    // Protocol 14: with a moved hit id, the hit record its damage step took (CoopObjects' ReadHitRecord).
+    // Protocol 14: with a hit taken, the hit record its damage step took (CoopObjects' ReadHitRecord).
     std::optional<coop::protocol::HitRecord> hit_record{};
-    // Its last hit id was read in this walk and in the one before (so "did not move" is known; PvP's FollowLife).
+    // Its last record id was read in this walk and in the one before (so "did not move" is known; PvP's FollowLife).
     bool hit_id_read = false;
     // Issue 133 (whose hit): a new hit in its game's own hit record (not our replay of the owner's), and whether
     // its attacker was our Link or one of our own projectiles (CoopProjectiles::HitIsOurs). Not set: no new hit.
