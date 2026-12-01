@@ -605,6 +605,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     }
     for (auto& slot : slots_) {
         KeepStrays(slot, guest);
+        // review-c123-35 nit: every end of a slot's actor (deleted, gone, freed, re-made) passes here: a slot not
+        // live keeps no third-carry state (CoopLiftPlayer::ForgetThirdCarry), so its next carry starts clean.
+        if (slot.phase != Phase::live) {
+            CoopLiftPlayer::ForgetThirdCarry(slot.third_hold, slot.third_carried, slot.third_gate_said,
+                                             slot.third_last_held, slot.third_going);
+        }
         if (slot.phase != Phase::creating && slot.phase != Phase::live &&
             slot.phase != Phase::deleting) {
             continue;
@@ -1366,11 +1372,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (slot.native && (slot.third_carried != 0 || slot.third_hold.Bound())) {
                 if (auto c = ThirdHoldCall(slot, guest, true)) return c;
             }
-            // Its actor goes: no evidence of a hold is left with the slot (CarrierHolds), whatever the let-go did.
-            slot.third_carried = 0;
-            slot.third_last_held = false;
-            slot.third_hold = CoopLiftPlayer::ThirdHold{};
-            slot.third_going = false;
+            // Its actor goes: not live from here, so the slot loop forgets its third-carry state (ForgetThirdCarry);
+            // CarrierHolds already needs a live slot.
             slot.missing_ms = 0;
             Call c;
             c.function = input_.main_base + addr::kRequestDelete;
