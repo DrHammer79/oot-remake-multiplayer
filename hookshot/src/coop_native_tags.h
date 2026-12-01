@@ -13,6 +13,8 @@
 // steps go through the Game interface.
 #pragma once
 
+#include "coop_show_step.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -150,11 +152,7 @@ namespace addr {
 inline constexpr std::uint64_t kPaneAlpha = 0x2d8ac0;   // (pane, s0 0..1): its own alpha, marked dirty (as coop_pause_tab.h)
 inline constexpr std::uint64_t kPaneOwnAlpha = 0x74;    // pane+: f32, its own alpha (main+0x2d8ac0: ldr s1, [x0, #0x74])
 }  // namespace addr
-struct Fade {
-    int shown = -1;      // CoopShowStep: -1 unknown, 0 hidden, 1 shown, 2 fading
-    float own = 1.0f;    // its own alpha before the fade, put back once hidden
-    bool Fading() const { return shown == 2; }
-};
+using Fade = CoopShowStep::Fade;   // (coop_show_step.h: shared with the pause menu)
 void FadeShow(Game& game, std::uint64_t pane, Fade& fade, bool want);
 
 // B8's probe (LICHII_COOP_MAP_PROBE=1, a run to learn how the game makes its map icons): the layouts a screen object
