@@ -336,11 +336,15 @@ inline constexpr std::array<int, kGearCount> kGearSlots{0, 4, -1, -1, -1, 3, -1,
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0x990;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook
+inline constexpr std::uint64_t kSize = 0x9b0;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
 inline constexpr std::uint64_t kNativeLook = 0x980;
+// lift-hot-model-b step 2: a carrier's real Player's actor link to the donor it holds (CoopLiftPlayer::third_hold,
+// 0x18 bytes), and the const char* name its lift call is given a pointer to.
+inline constexpr std::uint64_t kThirdLink = 0x990;
+inline constexpr std::uint64_t kThirdName = 0x9a8;
 inline constexpr std::uint64_t kCreateArg = 0x000;  // 0x100 bytes
 inline constexpr std::uint64_t kName = 0x100;       // {char*, u32 capacity}
 inline constexpr std::uint64_t kHandles = 0x110;    // kHandleCount slots of 8 bytes
@@ -921,6 +925,11 @@ private:
         // lift-hot-model (CoopLiftPlayer::LetGo): our Link's Lifter holds this copy while we would place, park or
         // delete it: the game's own let-go call is owed first (LetGoFirst, LetGoCall).
         CoopLiftPlayer::LetGo let_go;
+        // lift-hot-model-b step 2 (a real Player only): its Lifter holds the donor of the player it carries on a third
+        // game (ThirdHoldCall); `third_carried`: that player's number while the hold is kept or let go (0 none).
+        CoopLiftPlayer::ThirdHold third_hold;
+        std::uint8_t third_carried = 0;
+        bool third_gate_said = false;
         bool let_go_owed = false;
         std::uint64_t let_go_frame = 0;  // the director frame LetGoFirst last judged (once a frame) ...
         bool let_go_now = false;         // ... and its word then
@@ -1087,6 +1096,9 @@ private:
     // lift-hot-model: true when our Link's Lifter holds this copy and the lift does not keep it (`kept`): the game's
     // own let-go is owed (LetGoCall) and the caller leaves the copy where the game has it this frame.
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
+    // lift-hot-model-b step 2: the carrier's real Player's Lifter holds the carried player's donor (third games).
+    std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
+    bool ThirdHeld(const Slot& slot) const;  // a donor slot a carrier's Lifter holds (no place, park or setter of ours)
     std::optional<Call> LetGoCall(Slot& slot);
     void BodyProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
     static bool ClothProbeOn();  // LICHII_COOP_DEBUG_CLOTH=1, read once
@@ -1130,6 +1142,7 @@ private:
     std::optional<CoopLiftPlayer::OurLift> own_lift_;
     std::optional<CoopLiftPlayer::OurLift> own_lift_before_;  // round 6: the reading of the director frame before
     std::optional<CoopLiftPlayer::GameHeld> own_held_;  // round 7: what our Link's Lifter holds (nothing: not read)
+    std::uint32_t third_held_ = 0;  // lift-hot-model-b: bit n: player n's donor is held by a carrier's Lifter (ThirdHoldCall)
     std::uint64_t own_lifter_ = 0;  // lift-hot-model: our Link's Lifter as OwnLift read it on own_lift_frame_ (0 none)
     bool own_held_read_said_ = false;
     std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
@@ -1538,6 +1551,9 @@ std::uint8_t GameHolds();
 void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted);
 std::uint32_t ThirdLifters();
 std::uint32_t ThirdLifted();
+// lift-hot-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
+// is held (not thrown), 0 none (set each frame by the lift glue). Any thread.
+void SetThirdHolders(const std::array<std::uint8_t, 32>& held_by);
 std::vector<GamePlace> GamePlaces();
 // Native puppets phase 4 (coop_pvp_native.h, docs/native-puppets.md 5.0): bit n set = player n's copy is the
 // `_Pvp` actor (CoopPvpNative::PvpActor). Set each frame by coop_pvp_native_game.cpp; 0 (the default, and with

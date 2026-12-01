@@ -43,6 +43,7 @@ namespace {
 std::atomic<bool> g_watch_places{false};
 std::atomic<std::uint8_t> g_game_holds{0};
 std::atomic<std::uint32_t> g_third_lifters{0};  // lift-hot-model-b: SetThirdCarries
+std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-hot-model-b step 2: SetThirdHolders
 std::atomic<std::uint32_t> g_third_lifted{0};
 struct KeptPlace {
     Vec3 drawn{};
@@ -906,6 +907,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                           slot.lift_yield.Yielding(),
                                       "hidden")) {
                     // lift-hot-model: our Link's Lifter holds it: parked only once the game let go (its own drop).
+                } else if (t->show == Show::hide && ThirdHeld(slot)) {
+                    // lift-hot-model-b step 2: a carrier's Lifter holds it: parked once it let go (ThirdHoldCall).
                 } else if (t->show == Show::hide) {
                     slot.smooth.Set(t->position);  // out of sight: comes back where they are
                     slot.follow.Reset();
@@ -1356,6 +1359,10 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (LetGoFirst(slot, guest, false, "deleted")) {
                 return LetGoCall(slot);  // (the delete is asked again on a later frame)
             }
+            // lift-hot-model-b step 2: a carrier's real Player lets go of the donor (and its link) before it goes.
+            if (slot.native && (slot.third_carried != 0 || slot.third_hold.Bound())) {
+                if (auto c = ThirdHoldCall(slot, guest, true)) return c;
+            }
             slot.missing_ms = 0;
             Call c;
             c.function = input_.main_base + addr::kRequestDelete;
@@ -1375,6 +1382,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // DressedByUs); it now wears theirs with the same equip call and
             // the same rules as its donor, so the two wear the same pieces and CoopNativeLook::Copy matches them
             // piece for piece. A local co-op player's real Player is the game's own: never equipped by us.
+            if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-hot-model-b step 2
             if (auto c = NativeGravity(slot, guest)) return c;
             if (slot.body_move) return Move(slot, guest);
             return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
@@ -1386,10 +1394,11 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // A copy with a body: the setter owed for the place written this frame goes before every other call
         // of this slot (a sound, a piece, an animation can wait a frame; a body left a frame behind its
         // picture is a wall where nobody is). Not while our Link holds the copy (phase 3).
-        if (slot.body_move && !(g_watch_places.load(std::memory_order_relaxed) &&
-                                ((g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) &&
-                                  CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) ||
-                                 slot.lift_yield.Yielding()))) {
+        if (slot.body_move && !ThirdHeld(slot) &&
+            !(g_watch_places.load(std::memory_order_relaxed) &&
+              ((g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) &&
+                CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) ||
+               slot.lift_yield.Yielding()))) {
             if (auto c = Move(slot, guest)) {
                 return c;
             }
@@ -1483,7 +1492,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // Row 268: held too (their cutscene). Navi's physics body undoes a plain write of her place in any
         // show; without the setter in hold her body stayed where the last hide parked it (500 m down) and
         // pulled her back each frame against our write: a tug of war, a 'snap ~500 m (warp)' line a frame.
-        if (matrix_call_ &&
+        if (matrix_call_ && !ThirdHeld(slot) &&
             !(g_watch_places.load(std::memory_order_relaxed) &&
               ((g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) &&
                 CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) ||
@@ -2943,6 +2952,142 @@ std::optional<Call> Director::LetGoCall(Slot& slot) {
     return c;
 }
 
+// lift-hot-model-b step 2 (CoopLiftPlayer::ThirdHold, namespace third_hold for each address): on a third game, the
+// carrier's real Player (this slot) holds the carried player's liftable donor with its own Lifter for as long as the
+// carry is held (SetThirdHolders), by the game's own way into a carry; every end (set down, thrown, freed, a refusal,
+// no place, either player gone or elsewhere, our scene changed, disconnect: the glue's Watcher and Reset clear the
+// holder; this slot deleted: `ending`) is the game's own drop while the donor still lives. Never ours: our own Link's
+// Lifter (LetGoFirst) and a donor no carrier's Lifter holds.
+std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool ending) {
+    namespace th = CoopLiftPlayer::third_hold;
+    const std::uint8_t a = PlayerOf(slot.number);
+    std::uint8_t now = 0;  // the player this one carries now (held), 0: none
+    if (!ending && g_watch_places.load(std::memory_order_relaxed)) {
+        for (std::size_t n = 1; n < g_third_held_by.size(); ++n) {
+            if (g_third_held_by[n].load(std::memory_order_relaxed) == a + 1) {
+                now = static_cast<std::uint8_t>(n);
+                break;
+            }
+        }
+    }
+    if (now == 0 && slot.third_carried == 0 && !slot.third_hold.Bound()) return std::nullopt;
+    if (slot.actor == 0 || slot.block == 0) return std::nullopt;
+    // Another carry than the one held: the old one ends first (its let-go), then the new one is taken.
+    const std::uint8_t carried = slot.third_carried != 0 ? slot.third_carried : now;
+    const std::string who = "P" + std::to_string(a);
+    const std::string whom = "P" + std::to_string(carried);
+    const Slot* donor = nullptr;
+    for (const Slot& d : slots_) {
+        if (d.number == kDonorBase + carried && d.phase == Phase::live && d.actor != 0 &&
+            CoopLiftPlayer::LiftKeyed(d.number, d.native, d.actor_name)) {
+            donor = &d;
+            break;
+        }
+    }
+    namespace ba = CoopBossNative::addr;
+    std::uint64_t table = 0, lifter = 0;
+    CoopLiftPlayer::GameHeld g;
+    const bool lifter_read = ReadValue(guest, slot.actor + ba::kActorComponents, table) && table != 0 &&
+                             ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+                             ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+                             ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id);
+    std::uint32_t copy_id = CoopLiftPlayer::held::kNoId;
+    bool held = false, other = false;
+    if (lifter_read) {
+        const bool id_read = donor != nullptr && ReadValue(guest, donor->actor + CoopLiftPlayer::held::kActorId, copy_id);
+        const auto h = CoopLiftPlayer::HeldOf(g, id_read ? copy_id : CoopLiftPlayer::held::kNoId);
+        held = h == CoopLiftPlayer::HeldBy::this_copy;
+        other = h == CoopLiftPlayer::HeldBy::other;
+    }
+    // The gate: the donor's record names it with its generation (as the game's resolver takes a link), and both
+    // vtables read from the GOT; else no lift (said once a carry).
+    std::uint64_t vt = 0, base_vt = 0;
+    const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
+                         ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
+    bool gate = false;
+    if (donor != nullptr && vt_read) {
+        std::uint64_t record = 0, record_actor = 0;
+        std::uint32_t record_gen = 0, actor_gen = 0;
+        gate = ReadValue(guest, donor->actor + th::kActorRecord, record) && record != 0 &&
+               ReadValue(guest, record + th::kRecordActor, record_actor) &&
+               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
+               ReadValue(guest, donor->actor + th::kActorGeneration, actor_gen) &&
+               CoopLiftPlayer::LinkGateOk(donor->actor, record_actor, record_gen, actor_gen);
+    }
+    const bool want = now != 0 && now == carried && lifter_read && gate;
+    if (now != 0 && now == carried && !want && !slot.third_gate_said) {
+        slot.third_gate_said = true;
+        Say(who + " carries " + whom + ": not held by its Lifter (" +
+            (!lifter_read ? "its Lifter not read" : donor == nullptr ? "no live liftable donor" : "the link gate failed") +
+            "): the donor follows " + whom + "'s own places");
+    }
+    const auto step = slot.third_hold.Frame(want, held, other);
+    const std::uint32_t bit = carried < 32 ? 1u << carried : 0u;
+    third_held_ = held ? (third_held_ | bit) : (third_held_ & ~bit);
+    if (!want && !held && !slot.third_hold.Bound()) {
+        if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + "'s donor no longer held");
+        slot.third_carried = 0;
+        slot.third_gate_said = false;
+    } else {
+        slot.third_carried = carried;
+    }
+    const std::uint64_t cell = slot.block + block::kThirdLink;
+    Call c;
+    switch (step) {
+    case CoopLiftPlayer::ThirdHold::Do::nothing:
+        return std::nullopt;
+    case CoopLiftPlayer::ThirdHold::Do::bind:
+        WriteValue(guest, cell, vt + th::kVtableOffset);
+        WriteValue(guest, cell + 8, std::uint64_t{0});
+        WriteValue(guest, cell + 0x10, th::kLinkGeneration);
+        WriteValue(guest, slot.block + block::kThirdName, input_.main_base + th::kEmptyName);
+        c.function = input_.main_base + th::kBind;
+        c.x[0] = cell;
+        c.x[1] = donor->actor;  // want: donor read
+        c.x[2] = 0;
+        return c;
+    case CoopLiftPlayer::ThirdHold::Do::lift:
+        Say(who + "'s Lifter takes " + whom + "'s donor (the game's own carry)");
+        c.function = input_.main_base + th::kLift;
+        c.x[0] = lifter;
+        c.x[1] = cell;
+        c.x[2] = slot.block + block::kThirdName;
+        c.x[3] = 1;
+        return c;
+    case CoopLiftPlayer::ThirdHold::Do::unbind:
+        if (vt_read) WriteValue(guest, cell, base_vt + th::kVtableOffset);
+        c.function = input_.main_base + th::kUnbind;
+        c.x[0] = cell;
+        return c;
+    case CoopLiftPlayer::ThirdHold::Do::let_go:
+        if (!lifter_read) return std::nullopt;
+        Say(who + "'s Lifter lets go of " + whom + "'s donor (the game's own drop)");
+        c.function = input_.main_base + CoopLiftPlayer::release::kLetGo;
+        c.x[0] = lifter;
+        c.x[1] = 1;
+        return c;
+    case CoopLiftPlayer::ThirdHold::Do::lift_gave_up:
+        Say(who + "'s Lifter did not take " + whom + "'s donor after " + std::to_string(th::kLiftTries) +
+            " lift calls: it follows " + whom + "'s own places");
+        return std::nullopt;
+    case CoopLiftPlayer::ThirdHold::Do::gave_up:
+        Say(who + "'s Lifter still holds " + whom + "'s donor after " +
+            std::to_string(CoopLiftPlayer::release::kTries) + " let-go calls: left to the game");
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+static_assert(block::kNativeLook + 0x10 <= block::kThirdLink);  // CoopNativeLook::kCellBytes (0x10)
+static_assert(block::kThirdLink + CoopLiftPlayer::third_hold::kLinkBytes <= block::kThirdName);
+static_assert(block::kThirdName + 8 <= block::kSize);
+
+bool Director::ThirdHeld(const Slot& slot) const {
+    if (slot.native || !CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) return false;
+    const std::uint8_t p = PlayerOf(slot.number);
+    return slot.number != p && p < 32 && (third_held_ & (1u << p)) != 0;  // a donor (kDonorBase + p) only
+}
+
 // Probes B1 and B2 (docs/native-puppets.md), LICHII_COOP_DEBUG_BODY=1 only: beside each 'body:' line, what
 // the game itself holds for the copy's body, read and never written. The actor's place is a field we write
 // ourselves; the controller set's request (flags at +0x228, the 3x4 at +0x1d0) and the character controller's
@@ -3278,7 +3423,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         // lift-hot-model: not kept by the lift, but our Link's Lifter still holds it (a refused or freed lift,
         // LiftYield's cap): the game lets go by its own drop first; the copy is placed once it did.
         const bool letting_go = LetGoFirst(slot, guest, holds || yields, "placed again");
-        const bool left = holds || yields || letting_go;
+        const bool left = holds || yields || letting_go || ThirdHeld(slot);  // (step 2: a carrier's Lifter)
         if (left) {
             slot.meter.Reset();
             slot.follow.Reset();
@@ -4880,6 +5025,7 @@ void WatchGamePlaces(bool on) {
         g_game_holds.store(0);
         g_third_lifters.store(0);
         g_third_lifted.store(0);
+        for (auto& h : g_third_held_by) h.store(0);
         std::lock_guard lock(g_places_mutex);
         g_places.clear();
     }
@@ -4919,6 +5065,13 @@ std::uint32_t ThirdLifters() {
 
 std::uint32_t ThirdLifted() {
     return g_third_lifted.load(std::memory_order_relaxed);
+}
+
+void SetThirdHolders(const std::array<std::uint8_t, 32>& held_by) {
+    const bool on = g_watch_places.load();
+    for (std::size_t n = 0; n < held_by.size(); ++n) {
+        g_third_held_by[n].store(on ? held_by[n] : 0, std::memory_order_relaxed);
+    }
 }
 
 namespace {

@@ -292,6 +292,101 @@ private:
     int tries_ = 0;
 };
 
+// lift-hot-model-b step 2 (third games): while another pair's carry is held, the carrier's real Player's own Lifter
+// holds the carried player's liftable donor, as the game holds any carried thing (no place of ours). The game's own
+// way into a carry (dump/main.plain, the caller main+0xdd920..0xdd99c): an actor link (0x18 bytes) made on its stack
+// by main+0x8954a0: +0 vtable [GOT main+0x4c7db48]+0x10, +8 record 0, +0x10 u32 generation -1, +0x14 u8 1, +0x15 u8 0,
+// +0x16 u16 0 (the one 64-bit store 0x1ffffffff at +0x10), bound to the actor by main+0xbc960 (link, actor, 0: it takes
+// the actor's record [actor+0x1b0] and generation [actor+0x18]); then main+0x2e50e40 (Lifter, link*, const char**
+// name, 1): its try step main+0x2e50570 takes the link, and on success SetState main+0xff10f0 puts the Lifter in state
+// 3, the carry; the name is the empty string main+0x3cddd43 (the NUL ending the string before it). Then the link is
+// put back to its base vtable [GOT main+0x4c7db50]+0x10 and main+0x20b6f0 lets it go (with +0x15 0 and +0x16 0 it
+// only writes generation -1: a weak link, no count kept). The end is the game's own drop (release::kLetGo).
+namespace third_hold {
+inline constexpr std::uint64_t kLift = 0x2e50e40;          // (Lifter*, link*, const char** name, bool 1)
+inline constexpr std::uint64_t kBind = 0xbc960;            // (link*, actor*, u16 0)
+inline constexpr std::uint64_t kUnbind = 0x20b6f0;         // (link*)
+inline constexpr std::uint64_t kLinkVtableGot = 0x4c7db48;  // GOT cell: the bound link's vtable - 0x10
+inline constexpr std::uint64_t kLinkBaseVtableGot = 0x4c7db50;  // GOT cell: the base vtable - 0x10 (before unbind)
+inline constexpr std::uint64_t kVtableOffset = 0x10;
+inline constexpr std::uint64_t kEmptyName = 0x3cddd43;     // "" (rodata)
+inline constexpr std::uint64_t kLinkBytes = 0x18;
+inline constexpr std::uint64_t kLinkGeneration = 0xffffffffu | (std::uint64_t{1} << 32);  // +0x10 u32 -1, +0x14 u8 1
+// The bind's own source of the actor (main+0xbc960 reads [actor+0x1b0] and [actor+0x18]); the try step's resolver
+// main+0x379ca0 takes the link only when [record+0x48] == generation and [record+0x40] == actor. Not read for a
+// donor in a dump: checked live before each try (Director::ThirdHoldCall), never assumed.
+inline constexpr std::uint64_t kActorRecord = 0x1b0;
+inline constexpr std::uint64_t kActorGeneration = 0x18;
+inline constexpr std::uint64_t kRecordActor = 0x40;
+inline constexpr std::uint64_t kRecordGeneration = 0x48;
+inline constexpr int kLiftTries = 4;  // a try is three frames (bind, lift, unbind); after these: not held (said once)
+}  // namespace third_hold
+inline bool LinkGateOk(std::uint64_t actor, std::uint64_t record_actor, std::uint32_t record_generation,
+                       std::uint32_t actor_generation) {
+    return actor != 0 && record_actor == actor && record_generation == actor_generation &&
+           actor_generation != 0xffffffffu;
+}
+class ThirdHold {
+public:
+    enum class Do : std::uint8_t {
+        nothing,
+        bind,          // write the link cell, call third_hold::kBind(cell, donor, 0)
+        lift,          // call third_hold::kLift(lifter, cell, &name, 1)
+        unbind,        // base vtable, call third_hold::kUnbind(cell) (always the frame after a lift, or a bind unused)
+        let_go,        // call release::kLetGo(lifter, 1): the carry is over and the Lifter still holds the donor
+        lift_gave_up,  // kLiftTries lifts and it is still not held: no more tries this carry (say it once)
+        gave_up,       // release::kTries let-go calls and it still holds it: left to the game (say it once)
+    };
+    // One director frame of the carrier's real Player. `want`: the carry is held now, both copies live and the link
+    // gate passed; `held`: its Lifter holds THIS donor (HeldOf this_copy); `other`: it holds something else.
+    Do Frame(bool want, bool held, bool other) {
+        if (cell_ == Cell::used || (cell_ == Cell::bound && (!want || held || other))) {
+            cell_ = Cell::empty;
+            return Do::unbind;  // as the game's caller: the link let go right after its call (or a bind unused)
+        }
+        if (want) {
+            let_go_tries_ = 0;
+            if (held) {
+                lift_tries_ = 0;
+                return Do::nothing;
+            }
+            if (other || lift_tries_ > third_hold::kLiftTries) return Do::nothing;
+            if (lift_tries_ == third_hold::kLiftTries) {
+                ++lift_tries_;
+                return Do::lift_gave_up;
+            }
+            if (cell_ == Cell::empty) {
+                cell_ = Cell::bound;
+                return Do::bind;
+            }
+            ++lift_tries_;
+            cell_ = Cell::used;
+            return Do::lift;
+        }
+        lift_tries_ = 0;
+        if (!held) {
+            let_go_tries_ = 0;
+            return Do::nothing;
+        }
+        if (let_go_tries_ < release::kTries) {
+            ++let_go_tries_;
+            return Do::let_go;
+        }
+        if (let_go_tries_ == release::kTries) {
+            ++let_go_tries_;
+            return Do::gave_up;
+        }
+        return Do::nothing;
+    }
+    bool Bound() const { return cell_ != Cell::empty; }  // the link cell is bound: unbind owed
+
+private:
+    enum class Cell : std::uint8_t { empty, bound, used };
+    Cell cell_ = Cell::empty;
+    int lift_tries_ = 0;
+    int let_go_tries_ = 0;
+};
+
 // - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one
 //   we drew nearest to him can be it; another copy moved beside it at the same time is not this lift. `others`: the
 //   other liftable copies' drawn places. A tie counts as nearest.

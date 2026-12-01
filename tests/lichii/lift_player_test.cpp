@@ -1137,3 +1137,59 @@ TEST_CASE("player lift: a third game's watcher keeps one lift per player") {
     CHECK(w.HolderOf(4) == 1);
     CHECK(w.Carries().size() == 1);
 }
+
+TEST_CASE("lift-hot-model-b step 2: a carrier's Lifter takes the donor by the game's own carry and drops it at every end") {
+    using D = ThirdHold::Do;
+    ThirdHold h;
+    // Held carry, not held yet: bind, lift, then the link is let go the frame after (as the game's caller does).
+    CHECK(h.Frame(true, false, false) == D::bind);
+    CHECK(h.Bound());
+    CHECK(h.Frame(true, false, false) == D::lift);
+    CHECK(h.Frame(true, true, false) == D::unbind);
+    CHECK_FALSE(h.Bound());
+    CHECK(h.Frame(true, true, false) == D::nothing);  // held: nothing of ours
+    // The carry ends (set down, thrown, freed, refused, no place, a player gone, scene, disconnect, deleted): the
+    // game's own drop while it still holds the donor, capped; then nothing.
+    for (int i = 0; i < release::kTries; ++i) CHECK(h.Frame(false, true, false) == D::let_go);
+    CHECK(h.Frame(false, true, false) == D::gave_up);
+    CHECK(h.Frame(false, true, false) == D::nothing);
+    CHECK(h.Frame(false, false, false) == D::nothing);
+
+    // A lift that never takes: kLiftTries tries, said once, then nothing until the next carry.
+    ThirdHold n;
+    for (int i = 0; i < third_hold::kLiftTries; ++i) {
+        CHECK(n.Frame(true, false, false) == D::bind);
+        CHECK(n.Frame(true, false, false) == D::lift);
+        CHECK(n.Frame(true, false, false) == D::unbind);
+    }
+    CHECK(n.Frame(true, false, false) == D::lift_gave_up);
+    CHECK(n.Frame(true, false, false) == D::nothing);
+    CHECK(n.Frame(false, false, false) == D::nothing);
+    CHECK(n.Frame(true, false, false) == D::bind);  // a new carry tries again
+
+    // The carry ends between bind and lift: the bound link is let go, no lift.
+    ThirdHold e;
+    CHECK(e.Frame(true, false, false) == D::bind);
+    CHECK(e.Frame(false, false, false) == D::unbind);
+    CHECK(e.Frame(false, false, false) == D::nothing);
+    // The Lifter holds something else (a pot): never taken from it.
+    ThirdHold o;
+    CHECK(o.Frame(true, false, true) == D::nothing);
+    CHECK_FALSE(o.Bound());
+    // The carry ends after the lift call: the link is let go first, then the drop.
+    ThirdHold l;
+    CHECK(l.Frame(true, false, false) == D::bind);
+    CHECK(l.Frame(true, false, false) == D::lift);
+    CHECK(l.Frame(false, true, false) == D::unbind);
+    CHECK(l.Frame(false, true, false) == D::let_go);
+    CHECK(l.Frame(false, false, false) == D::nothing);
+}
+
+TEST_CASE("lift-hot-model-b step 2: the link gate takes a donor only when its record names it with its generation") {
+    CHECK(LinkGateOk(0x1000, 0x1000, 7, 7));
+    CHECK_FALSE(LinkGateOk(0x1000, 0x2000, 7, 7));       // the record is another actor's
+    CHECK_FALSE(LinkGateOk(0x1000, 0x1000, 6, 7));       // an older generation
+    CHECK_FALSE(LinkGateOk(0, 0, 7, 7));                 // no actor
+    CHECK_FALSE(LinkGateOk(0x1000, 0x1000, 0xffffffffu, 0xffffffffu));  // a dead link's generation
+    CHECK(third_hold::kLinkGeneration == 0x1ffffffffull);  // main+0x8954a0's one store at +0x10
+}
