@@ -1037,4 +1037,63 @@ private:
     std::vector<Carry> carries_;
 };
 
+// lift-hold-0131 (owner 2026-12-01, final rc 6ed24e5e6: "they don't stay in hand, they fall through you and teleport
+// back to your hand"; "just have it built like how the game holds Ruto"). The carried game's log (owner-final2 A,
+// lift 1-4) shows our own Link playing Fall / Slide / Fall ... Land through every carry: each LIFT_PLACE puts our Link
+// in the carrier's hands with the game's setter (PlaceOurLink, the Mover), and between two places its own character
+// controller pulls it down. A Liftable the game carries (Ruto) does not fall: the Lifter holds it and nothing pulls it
+// out of the hands. Our Link is a Player, not a Liftable, so the hold is the same in effect: while a lift places our
+// Link (held, and flying until the landed place: Victim keeps our input off exactly then), its character
+// controller's gravity scale is 0, given through the game's own call (the controller's vtable slot 0x1f0, the call
+// the director already gives the parked real Player copies: Director::NativeGravity, proven in game, owner-final2 B
+// 'real Player gravity scale 0 (parked)'); renewed each frame while lifted (the game may set its own), 1 again once
+// the lift ends by any way (landed, freed, struggled, an event, the places stopped, disconnect: all end input-off),
+// so our Link falls and lands by its own controller only then. Chain (coop_move_probe.h, CoopMoveProbe::addr):
+// [[[[[actor+0x270]+0x50]+0x20]+0x10]+8] = the controller; vtable slot 0x1f0 = SetGravityScale(cct, s0).
+namespace carried_gravity {
+inline constexpr std::array<std::uint64_t, 5> kChain{0x270, 0x50, 0x20, 0x10, 8};  // actor -> character controller
+inline constexpr std::uint64_t kSlotSetGravityScale = 0x1f0;
+// Main's text end and data range (CoopPuppet::addr kMainTextEnd / kMainDataStart / kMainEnd): only a vtable in main's
+// data and a function in main's text is called.
+inline constexpr std::uint64_t kMainTextEnd = 0x3c47000;
+inline constexpr std::uint64_t kMainDataStart = 0x484d000;
+inline constexpr std::uint64_t kMainEnd = 0x4ea0000;
+}  // namespace carried_gravity
+
+class CarriedGravity {
+public:
+    // One frame of the caller: `lifted`: a lift places our Link now (OurInputOff); `link`: our Link's actor (0: not
+    // read this frame). The scale to give this frame, or nothing. The caller reports a call it made with Given();
+    // a call it could not make changes nothing, so the same scale is asked again next frame (review-b213-2).
+    // - Only a DIFFERENT non-zero actor (a load, a scene) starts again at the game's own 1. Our Link not read for a
+    //   while (the walk's 1500 ms stale gap, link 0) keeps what was given to the actor we know, so a lift that ends
+    //   in that gap still puts 1 back once the same actor is read again.
+    // - The scale the game holds is the one last GIVEN (applied_): 0 given then a failed renewal is still 0, and a
+    //   failed restore of 1 is asked again every frame until it is made.
+    std::optional<float> Frame(bool lifted, std::uint64_t link) {
+        if (link == 0) return std::nullopt;
+        if (link != link_) {
+            link_ = link;
+            applied_ = 1.0f;
+        }
+        if (lifted) return 0.0f;                    // renewed every lifted frame
+        if (applied_ != 1.0f) return 1.0f;          // the lift is over: our Link falls by its own controller again
+        return std::nullopt;
+    }
+    // The call for `scale` on the current actor was made.
+    void Given(float scale) { applied_ = scale; }
+    float Applied() const { return applied_; }
+
+private:
+    std::uint64_t link_ = 0;
+    float applied_ = 1.0f;
+};
+
+// The call's checks: a vtable in main's data and a function in main's text, 4-byte aligned (as NativeGravity).
+inline bool GravityCallOk(std::uint64_t main, std::uint64_t vtable, std::uint64_t function) {
+    namespace g = carried_gravity;
+    return main != 0 && vtable >= main + g::kMainDataStart && vtable < main + g::kMainEnd && function >= main &&
+           function < main + g::kMainTextEnd && (function & 3) == 0;
+}
+
 } // namespace CoopLiftPlayer

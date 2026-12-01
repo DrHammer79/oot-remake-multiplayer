@@ -1329,3 +1329,85 @@ TEST_CASE("lift player: row 378, the Lifter takes the copy before it moves: kept
         CHECK(out.skipped == 0);
     }
 }
+
+// lift-hold-0131 (owner 12-01, rc 6ed24e5e6: "they don't stay in hand they fall through you and teleport back"): the
+// carried game's own Link fell by its controller between two LIFT_PLACEs (Fall / Slide / Land in its log). While a
+// lift places it, its gravity scale is 0, renewed every frame; 1 once, at any end; a new Link actor starts at 1.
+TEST_CASE("lift-hold-0131, our carried Link's gravity is held at 0 while a lift places it") {
+    constexpr std::uint64_t link = 0x1000;
+    // The caller's part: a call handed over and run is Given; one not made is not.
+    auto run = [](CarriedGravity& g, bool lifted, std::uint64_t l, bool made = true) {
+        const auto s = g.Frame(lifted, l);
+        if (s && made) g.Given(*s);
+        return s;
+    };
+    SUBCASE("not lifted: nothing called") {
+        CarriedGravity g;
+        CHECK_FALSE(run(g, false, link));
+        CHECK_FALSE(run(g, false, link));
+        CHECK_FALSE(run(g, true, 0));  // our Link not read: nothing
+    }
+    SUBCASE("lifted: 0 every frame, then 1 once at the end") {
+        CarriedGravity g;
+        for (int i = 0; i < 5; ++i) {
+            const auto s = run(g, true, link);
+            REQUIRE(s);
+            CHECK(*s == 0.0f);
+        }
+        const auto back = run(g, false, link);
+        REQUIRE(back);
+        CHECK(*back == 1.0f);
+        CHECK_FALSE(run(g, false, link));
+    }
+    SUBCASE("a new Link actor (a load mid-lift) starts at the game's own 1") {
+        CarriedGravity g;
+        REQUIRE(run(g, true, link));
+        CHECK_FALSE(run(g, false, link + 0x10));  // the new actor was never given 0
+        CHECK_FALSE(run(g, false, 0));
+    }
+    SUBCASE("a call not made leaves nothing owed") {
+        CarriedGravity g;
+        REQUIRE(run(g, true, link, false));
+        CHECK_FALSE(run(g, false, link));  // never given 0: no 1 to put back
+    }
+    SUBCASE("review-b213-2: our Link not read for a while, the lift ends in that gap: 1 still goes back") {
+        CarriedGravity g;
+        REQUIRE(run(g, true, link));
+        CHECK_FALSE(run(g, true, 0));   // the walk is stale: nothing, and nothing forgotten
+        CHECK_FALSE(run(g, false, 0));  // the lift ends while not read
+        const auto back = run(g, false, link);  // the same actor read again
+        REQUIRE(back);
+        CHECK(*back == 1.0f);
+        CHECK_FALSE(run(g, false, link));
+    }
+    SUBCASE("review-b213-2: 0 given, then a renewal not made: the game still holds 0, so 1 goes back") {
+        CarriedGravity g;
+        REQUIRE(run(g, true, link));
+        REQUIRE(run(g, true, link, false));
+        const auto back = run(g, false, link);
+        REQUIRE(back);
+        CHECK(*back == 1.0f);
+    }
+    SUBCASE("review-b213-2: a restore not made is asked again every frame until made") {
+        CarriedGravity g;
+        REQUIRE(run(g, true, link));
+        for (int i = 0; i < 3; ++i) {
+            const auto s = run(g, false, link, false);
+            REQUIRE(s);
+            CHECK(*s == 1.0f);
+        }
+        REQUIRE(run(g, false, link));
+        CHECK(g.Applied() == 1.0f);
+        CHECK_FALSE(run(g, false, link));
+    }
+    SUBCASE("the call's pointers: vtable in main's data, function in main's text") {
+        constexpr std::uint64_t main = 0x8000000;
+        namespace cg = carried_gravity;
+        CHECK(GravityCallOk(main, main + cg::kMainDataStart, main + 0x4c6580));
+        CHECK_FALSE(GravityCallOk(0, main + cg::kMainDataStart, main + 0x4c6580));
+        CHECK_FALSE(GravityCallOk(main, main + 0x100, main + 0x4c6580));               // vtable in text
+        CHECK_FALSE(GravityCallOk(main, main + cg::kMainDataStart, main + cg::kMainTextEnd));  // function past text
+        CHECK_FALSE(GravityCallOk(main, main + cg::kMainDataStart, main + 0x4c6582));  // unaligned
+        CHECK_FALSE(GravityCallOk(main, main + cg::kMainEnd, main + 0x4c6580));
+    }
+}
