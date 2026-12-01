@@ -292,6 +292,124 @@ private:
     int tries_ = 0;
 };
 
+// lift-hot-model-b step 2 (third games): while another pair's carry is held, the carrier's real Player's own Lifter
+// holds the carried player's liftable donor, as the game holds any carried thing (no place of ours). The game's own
+// way into a carry (dump/main.plain, the caller main+0xdd920..0xdd99c): an actor link (0x18 bytes) made on its stack
+// by main+0x8954a0: +0 vtable [GOT main+0x4c7db48]+0x10, +8 record 0, +0x10 u32 generation -1, +0x14 u8 1, +0x15 u8 0,
+// +0x16 u16 0 (the one 64-bit store 0x1ffffffff at +0x10), bound to the actor by main+0xbc960 (link, actor, 0: it takes
+// the actor's record [actor+0x1b0] and generation [actor+0x18]); then main+0x2e50e40 (Lifter, link*, const char**
+// name, 1): its try step main+0x2e50570 takes the link, and on success SetState main+0xff10f0 puts the Lifter in state
+// 3, the carry; the name is the empty string main+0x3cddd43 (the NUL ending the string before it). Then the link is
+// put back to its base vtable [GOT main+0x4c7db50]+0x10 and main+0x20b6f0 lets it go (with +0x15 0 and +0x16 0 it
+// only writes generation -1: a weak link, no count kept). The end is the game's own drop (release::kLetGo).
+namespace third_hold {
+inline constexpr std::uint64_t kLift = 0x2e50e40;          // (Lifter*, link*, const char** name, bool 1)
+inline constexpr std::uint64_t kBind = 0xbc960;            // (link*, actor*, u16 0)
+inline constexpr std::uint64_t kUnbind = 0x20b6f0;         // (link*)
+inline constexpr std::uint64_t kLinkVtableGot = 0x4c7db48;  // GOT cell: the bound link's vtable - 0x10
+inline constexpr std::uint64_t kLinkBaseVtableGot = 0x4c7db50;  // GOT cell: the base vtable - 0x10 (before unbind)
+inline constexpr std::uint64_t kVtableOffset = 0x10;
+inline constexpr std::uint64_t kEmptyName = 0x3cddd43;     // "" (rodata)
+inline constexpr std::uint64_t kLinkBytes = 0x18;
+inline constexpr std::uint64_t kLinkGeneration = 0xffffffffu | (std::uint64_t{1} << 32);  // +0x10 u32 -1, +0x14 u8 1
+// The bind's own source of the actor (main+0xbc960 reads [actor+0x1b0] and [actor+0x18]); the try step's resolver
+// main+0x379ca0 takes the link only when [record+0x48] == generation and [record+0x40] == actor. Not read for a
+// donor in a dump: checked live before each try (Director::ThirdHoldCall), never assumed.
+inline constexpr std::uint64_t kActorRecord = 0x1b0;
+inline constexpr std::uint64_t kActorGeneration = 0x18;
+inline constexpr std::uint64_t kRecordActor = 0x40;
+inline constexpr std::uint64_t kRecordGeneration = 0x48;
+inline constexpr int kLiftTries = 4;  // a try is three frames (bind, lift, unbind); after these: not held (said once)
+}  // namespace third_hold
+// review-c123-35: whether a carrier's Lifter holds player p's donor, from the carrier slot's own evidence, never from a
+// mark the director must refresh (a slot may get no call for several frames under the call budget): the carrier slot
+// is a live real Player, it carries p, its Lifter held p's donor when last read, and its let-go calls did not run out.
+// Every end of the carrier (its slot deleted or no longer real, gave up, the carry over and let go) makes it false.
+inline bool CarrierHolds(bool live_real_player, std::uint8_t carries, std::uint8_t p, bool last_read_held, bool gave_up) {
+    return live_real_player && p != 0 && carries == p && last_read_held && !gave_up;
+}
+inline bool LinkGateOk(std::uint64_t actor, std::uint64_t record_actor, std::uint32_t record_generation,
+                       std::uint32_t actor_generation) {
+    return actor != 0 && record_actor == actor && record_generation == actor_generation &&
+           actor_generation != 0xffffffffu;
+}
+class ThirdHold {
+public:
+    enum class Do : std::uint8_t {
+        nothing,
+        bind,          // write the link cell, call third_hold::kBind(cell, donor, 0)
+        lift,          // call third_hold::kLift(lifter, cell, &name, 1)
+        unbind,        // base vtable, call third_hold::kUnbind(cell) (always the frame after a lift, or a bind unused)
+        let_go,        // call release::kLetGo(lifter, 1): the carry is over and the Lifter still holds the donor
+        lift_gave_up,  // kLiftTries lifts and it is still not held: no more tries this carry (say it once)
+        gave_up,       // release::kTries let-go calls and it still holds it: left to the game (say it once)
+    };
+    // One director frame of the carrier's real Player. `want`: the carry is held now, both copies live and the link
+    // gate passed; `held`: its Lifter holds THIS donor (HeldOf this_copy); `other`: it holds something else.
+    Do Frame(bool want, bool held, bool other) {
+        if (cell_ == Cell::used || (cell_ == Cell::bound && (!want || held || other))) {
+            cell_ = Cell::empty;
+            return Do::unbind;  // as the game's caller: the link let go right after its call (or a bind unused)
+        }
+        if (want) {
+            let_go_tries_ = 0;
+            if (held) {
+                lift_tries_ = 0;
+                return Do::nothing;
+            }
+            if (other || lift_tries_ > third_hold::kLiftTries) return Do::nothing;
+            if (lift_tries_ == third_hold::kLiftTries) {
+                ++lift_tries_;
+                return Do::lift_gave_up;
+            }
+            if (cell_ == Cell::empty) {
+                cell_ = Cell::bound;
+                return Do::bind;
+            }
+            ++lift_tries_;
+            cell_ = Cell::used;
+            return Do::lift;
+        }
+        lift_tries_ = 0;
+        if (!held) {
+            let_go_tries_ = 0;
+            return Do::nothing;
+        }
+        if (let_go_tries_ < release::kTries) {
+            ++let_go_tries_;
+            return Do::let_go;
+        }
+        if (let_go_tries_ == release::kTries) {
+            ++let_go_tries_;
+            return Do::gave_up;
+        }
+        return Do::nothing;
+    }
+    bool Bound() const { return cell_ != Cell::empty; }  // the link cell is bound: unbind owed
+    bool GaveUp() const { return let_go_tries_ > release::kTries; }  // the let-go calls ran out: no longer ours
+    int LetGoTries() const { return let_go_tries_; }
+
+private:
+    enum class Cell : std::uint8_t { empty, bound, used };
+    Cell cell_ = Cell::empty;
+    int lift_tries_ = 0;
+    int let_go_tries_ = 0;
+};
+
+// review-c123-35 nit (B #210): a slot's third-carry state (a carrier's ThirdHold, the player it carries, its gate line
+// said, its Lifter's last read; a donor's going flag) belongs to the slot's LIVE actor. A slot that is not live, by
+// any end (gone, freed and its address reused as our Link, deleted, re-made), keeps none, so its next carry starts
+// clean: one place, Director::Frame's slot loop, for every slot not live (never per caller). The link cell is ours
+// (the slot block) and the unbind only writes generation -1 (a weak link, no count kept), so a bound cell forgotten
+// owes the game nothing; the next bind writes it whole.
+inline void ForgetThirdCarry(ThirdHold& hold, std::uint8_t& carried, bool& gate_said, bool& last_held, bool& going) {
+    hold = ThirdHold{};
+    carried = 0;
+    gate_said = false;
+    last_held = false;
+    going = false;
+}
+
 // - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one
 //   we drew nearest to him can be it; another copy moved beside it at the same time is not this lift. `others`: the
 //   other liftable copies' drawn places. A tie counts as nearest.
@@ -812,6 +930,117 @@ private:
     float meter_ = 0.0f;           // the struggle (Struggle)
     std::uint64_t meter_us_ = 0;
     std::uint64_t free_us_ = 0;    // when our Link last struggled free (0 never)
+};
+
+// lift-hot-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
+// copies of its places and its end (server on_lift). Per lifted player: who holds them, since the first held place,
+// until the lift ends: a landed place, an answer that ends it (freed or any refusal), no place for kPlaceWaitUs, either
+// player gone or not a young Link now (Forget), our own Link in it (that game's Lifter/Victim decide), the scene
+// changed or the connection reset (Reset). A newer lift number replaces an older one; an older one's late place is
+// ignored (SameLift).
+class Watcher {
+public:
+    struct Carry {
+        std::uint8_t lifter = 0;
+        std::uint8_t lifted = 0;
+        std::uint16_t lift = 0;
+        proto::LiftPhase phase = proto::LiftPhase::held;
+        Vec3 at{};
+        std::uint64_t place_us = 0;
+    };
+
+    // A LIFT_PLACE copy (player_number: the lifter, written in by the server). `self`: our own number.
+    void Place(const proto::LiftPlace& m, std::uint8_t self, std::uint64_t now_us) {
+        const std::uint8_t lifter = m.player_number, lifted = m.lifted;
+        if (lifter == 0 || lifted == 0 || lifter == lifted || lifter == self || lifted == self) return;
+        Carry* c = Find(lifted);
+        if (m.phase == proto::LiftPhase::landed) {
+            if (c != nullptr && c->lifter == lifter && SameLift(m.lift, c->lift)) Erase(lifted);
+            return;
+        }
+        if (c != nullptr && c->lifter == lifter && !SameLift(m.lift, c->lift) && Older(m.lift, c->lift)) return;
+        if (c == nullptr) {
+            if (m.phase != proto::LiftPhase::held) return;  // a lift is seen from its first held place
+            // One lift per player: a lifter is never lifted, a lifted player never lifts (Victim/Lifter rules).
+            Erase(lifter);
+            for (std::size_t i = 0; i < carries_.size();) {
+                if (carries_[i].lifter == lifted || carries_[i].lifter == lifter) {
+                    carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
+                } else {
+                    ++i;
+                }
+            }
+            carries_.push_back(Carry{});
+            c = &carries_.back();
+        }
+        c->lifter = lifter;
+        c->lifted = lifted;
+        c->lift = m.lift;
+        c->phase = m.phase;
+        c->at = m.position;
+        c->place_us = now_us;
+    }
+
+    // A LIFT_ANSWER copy (player_number: the lifted, lifter: the lifter): any refusal ends that lift.
+    void Answer(const proto::LiftAnswer& m) {
+        if (m.refusal == proto::LiftRefusal::none) return;
+        const Carry* c = Find(m.player_number);
+        if (c != nullptr && c->lifter == m.lifter && SameLift(m.lift, c->lift)) Erase(m.player_number);
+    }
+
+    // Each frame: a lift with no place for kPlaceWaitUs ended (the lifter's game stopped sending: it let go, left,
+    // or lost the connection).
+    void Frame(std::uint64_t now_us) {
+        for (std::size_t i = 0; i < carries_.size();) {
+            if (now_us > carries_[i].place_us && now_us - carries_[i].place_us >= kPlaceWaitUs) {
+                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
+        }
+    }
+
+    // A player left, changed scene, or is not a young Link now: every lift they are in ends.
+    void Forget(std::uint8_t player) {
+        for (std::size_t i = 0; i < carries_.size();) {
+            if (carries_[i].lifter == player || carries_[i].lifted == player) {
+                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
+            } else {
+                ++i;
+            }
+        }
+    }
+
+    const std::vector<Carry>& Carries() const { return carries_; }
+    // Who holds `lifted` (0: nobody we see).
+    std::uint8_t HolderOf(std::uint8_t lifted) const {
+        for (const auto& c : carries_) {
+            if (c.lifted == lifted) return c.lifter;
+        }
+        return 0;
+    }
+    void Reset() { carries_.clear(); }
+
+private:
+    // Lift numbers wrap (u16); a number 1..0x7fff behind ours is older. 0 (not numbered) is never older.
+    static bool Older(std::uint16_t a, std::uint16_t b) {
+        return a != 0 && b != 0 && static_cast<std::uint16_t>(b - a) != 0 && static_cast<std::uint16_t>(b - a) < 0x8000;
+    }
+    Carry* Find(std::uint8_t lifted) {
+        for (auto& c : carries_) {
+            if (c.lifted == lifted) return &c;
+        }
+        return nullptr;
+    }
+    void Erase(std::uint8_t lifted) {
+        for (std::size_t i = 0; i < carries_.size(); ++i) {
+            if (carries_[i].lifted == lifted) {
+                carries_.erase(carries_.begin() + static_cast<std::ptrdiff_t>(i));
+                return;
+            }
+        }
+    }
+    std::vector<Carry> carries_;
 };
 
 } // namespace CoopLiftPlayer

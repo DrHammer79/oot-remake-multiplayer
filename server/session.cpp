@@ -1347,6 +1347,18 @@ void Session::on_lift(ConnectionId id, Connection& c, Message& message,
   send(*target, channel_of(message), message);
   ++stats_.lifts_relayed;
   ++stats_.relayed;
+  // lift-hot-model-b (third games): a lift's places and its end (an answer) also go to every other sharing game in
+  // the sender's scene (either era), so a third game can show the carry with the game's own hold
+  // (CoopLiftPlayer::Watcher). An ask stays the named player's only: it takes nothing on a third game.
+  if (std::holds_alternative<LiftAsk>(message)) return;
+  for (auto& [other, o] : connections_) {
+    if (other == id || other == *target || o.state != State::joined || !o.lift_share ||
+        !same_place(o.scene, c.scene)) {
+      continue;
+    }
+    send(other, channel_of(message), message);
+    ++stats_.lifts_watched;
+  }
 }
 
 namespace {
