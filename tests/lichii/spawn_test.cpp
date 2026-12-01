@@ -2334,6 +2334,69 @@ TEST_CASE("bomb share: a lit taken bomb put away before its fuse ran out is a st
     CHECK(run.sync.BlowOwn().empty());
 }
 
+TEST_CASE("bomb share: bomb-putaway-0131: our Lifter holding the copy is the take, and its put-away a stash") {
+    // owner-final3: B lifted, carried and put away P1's bomb while the copy's slot 0 never said Lifted (it played
+    // the owner's Bomb_Blink): no BOMB_TAKE, so it stayed P1's and blew on P1's fuse on both games.
+    BombRun run;
+    run.sync.SetBombShare(true);
+    run.Tick();
+    const std::uint64_t key = TheirBomb(run);
+    // Before the fix's input: the animation alone, Bomb_Blink, asks for nothing (the bug's path).
+    run.Tick({BombAt(0x9000, "Bomb_Blink")});
+    CHECK(Of<proto::BombTake>(run.send).empty());
+    // The game's own word: our Link's Lifter holds this copy (Director::LiftedByUs), our Link's place not even
+    // read: one BOMB_TAKE, and the copy is left to the game's lift.
+    run.sync.SetLink(std::nullopt);
+    run.sync.SetLiftedByUs({key});
+    run.Tick({BombAt(0x9000, "Bomb_Blink")});
+    auto takes = Of<proto::BombTake>(run.send);
+    REQUIRE(takes.size() == 1);
+    CHECK(takes[0].id == kTheirs);
+    REQUIRE(run.CopyOf(key) != nullptr);
+    CHECK_FALSE(run.CopyOf(key)->place);
+    CHECK_FALSE(run.CopyOf(key)->animation);
+    run.Tick({BombAt(0x9000, "Bomb_Blink")});
+    CHECK(Of<proto::BombTake>(run.send).empty());  // once per lift
+    // The hand-over (2.5 s left), then the game's put-away: gone, the pouch up by one: picked up, never blown.
+    run.sync.Receive(Wire(HandedTo(run.now, 2.5f), 1));
+    run.Tick({BombAt(0x9000, "Bomb_Blink")});
+    REQUIRE(run.sync.Mine() == 1);
+    CHECK(run.sync.Copies() == 0);
+    run.sync.SetLiftedByUs({});
+    run.sync.SetPouch(10, run.now);
+    run.sync.SetPouch(11, run.now + 10 * kMs);
+    run.Tick();
+    run.Tick();
+    auto removes = Of<proto::ObjectRemove>(run.send);
+    REQUIRE(removes.size() == 1);
+    CHECK(removes[0].reason == proto::RemoveReason::picked_up);
+    CHECK(removes[0].epoch == 1);
+    CHECK(run.sync.BlowOwn().empty());
+}
+
+TEST_CASE("bomb share: bomb-putaway-0131: a copy its owner holds is never our take, Lifter or not") {
+    BombRun run;
+    run.sync.SetBombShare(true);
+    run.Tick();
+    proto::ObjectSpawn spawn;
+    spawn.id = kTheirs;
+    spawn.actor = "Item_Bomb";
+    spawn.flags = proto::object_spawn::projectile;
+    spawn.state.time = {run.now, 0};
+    spawn.state.position = proto::Vec3{10.0f, 1.0f, 2.0f};
+    spawn.state.fuse = 3.0f;
+    spawn.state.state = proto::object_state::held;
+    run.sync.Receive(Wire(spawn, 1));
+    run.Tick();
+    REQUIRE(run.copies.size() == 1);
+    const std::uint64_t key = run.copies[0].key;
+    run.live[key] = 0x9000;
+    run.sync.SetLiftedByUs({key});
+    run.Tick({BombAt(0x9000, "Lifted")});
+    run.Tick({BombAt(0x9000, "Lifted")});
+    CHECK(Of<proto::BombTake>(run.send).empty());
+}
+
 TEST_CASE("bomb share: a taken bomb whose fuse ran out went off, even with the pouch up") {
     BombRun run;
     run.sync.SetBombShare(true);
