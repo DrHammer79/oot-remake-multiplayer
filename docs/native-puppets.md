@@ -586,7 +586,7 @@ screen shows it. No number here is ours where the game has one.
 | Piece | From (romfs) | Why |
 |---|---|---|
 | `SensorHitRef` | `SensorHitParam/Player` (`TgHitInfoBufferSize 8`, `IsThroughSameAffiliation false`: a Player-affiliation sword hits a Player-affiliation body) | the game records hits on the copy |
-| Sensor `Tgt` (`PlayerReceipt`) with its shapes | `Phive/ControllerSetParam/Player` `CColSensorNamePathAry` (`Atk` receipt and `ForArea` left out) | the attacker's sword, shot or blast touches the copy. The `Atk` receipt (`PlayerAttackReceipt`, sword meets sword) is left out until a later phase syncs clashes: a clash would give the attacker the game's recoil while the victim knows nothing |
+| Sensor `Tgt` with its shapes, on an enemy's target layer (row 383: `LayerSensor Enemy`, `EnableLayerHitMask EnemyReceipt`, its `Tgt` collection `EnemyReceipt`; own files `<copy>_Tgt_<file>`, native_copy.pvp_targets) | `Phive/ControllerSetParam/Player` `CColSensorNamePathAry` (`Atk` receipt and `ForArea` left out) | the attacker's sword, shot or blast touches the copy. The `Atk` receipt (`PlayerAttackReceipt`, sword meets sword) is left out until a later phase syncs clashes: a clash would give the attacker the game's recoil while the victim knows nothing |
 | `GameBalance/AttackParam/Player(_Child)` | the player's own rows | only so a hit info whose attacker is this copy resolves in the victim's game (5.3 A, option i, if U2 picks it); the copy has no active `Atk` shape, so it never hits anything by itself |
 | `LifeRef` + `ReactionRef` | the copy's own LifeParam cut from `LifeParam/Player` (DamageParameters/Player: `GuardableAngleMaxDeg 120`, every `DamageRates` 1.0; row 367: its damage and guard calculator extensions `None`, no HealParameters, no save sync, because the game's `Player` life helper reads the actor's Player part and crashed the copy on its first frame, build.py `pvp_life`), `Reaction/Player` | the attacker's game runs its own hit step on the copy (hit-stop, flash, sparks, the Reaction's `Hit` sound) and writes the incoming hit record (Life +0x240) that is read and sent |
 | `AttentionSenderRef` | a new param whose `ClientList` is the copy's own `LockOn` and `AutoAim` clients, cut from `Attention/ClientParam/EnemyCommon_LockOn` / `_AutoAim` (`ClientName` LockOn / AutoAim; `AttentionType` 3016662870 = murmur3 "LockOn"; `CheckAffiliation Player`: who may lock on) | Z-targeting and item aim assist find the copy as they find an enemy |
@@ -595,6 +595,17 @@ screen shows it. No number here is ours where the game has one.
 Never on the copy (alt-b's rule): `PlayerRef`, `ActorNameRef Player`, `PlayerCameraTargetRef`, `DeathRef`,
 `ConditionRef`, `ChemicalRef`, any active `Atk` shape (the copy runs no attack of its own: its sword never hits
 anything in our game; its owner's hits come from its owner's game as messages).
+
+**Row 383 (owner rc17s, "attacking other players lacks the enemy hit effect").** Until then the copy's target was
+the player's own sensor (`Player_Tgt_Body`, `LayerSensor Player`, collection `PlayerReceipt`). The game's
+`Phive/Config/PhiveConfig.byml` (Bootup pack) never pairs Link's attacks with that layer: `LayerSensorFilterTable` row
+`PlayerAttack` hits Object, SmallObject, Enemy, NPC, Animal, TgtHitAll, Tree and CustomReceiver, never Player, and
+Link's `Atk` collection `PlayerAttackReceipt` holds no Player. So no sword ever touched a `_Pvp` copy: no hit-stop,
+flash, sparks or sound, no Life record (0 `U2 record` / `strike` lines in the owner's rc17s logs), and the hit came only
+from the old `PVP_HIT` path. The copy's target now uses an enemy's (`Enemy_Amos_Tgt`): `LayerSensor Enemy`,
+`EnableLayerHitMask EnemyReceipt` (Object, TgtHitAll, PlayerAttack, NPCAttack, AttackAll, ChemicalObject, QueryOnly:
+no EnemyAttack), its `Tgt` collection `EnemyReceipt`. Our sword, shots and blasts reach it; an enemy's swing does not,
+which also settles the false flash below.
 
 **Only our own attacks reach the copy** (review M3: an enemy's slash must not flash a copy whose owner took
 nothing). The copy's `SensorHitParam` keeps the player's, with `DamageWhiteList` set to the Player affiliation if

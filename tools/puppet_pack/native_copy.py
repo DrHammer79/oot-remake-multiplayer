@@ -48,8 +48,9 @@ the `$parent` chain merged, so the same class, AI, AS, model, equipment and comp
 the hook shows a player whose copy must take PvP hits as their copy's `_Pvp` actor. Before this twin the native copy
 had none, so with PvP on every copy was the puppet's `_Pvp` one and nobody saw the native Link. The twin is the native
 copy above with what the puppet's `_Pvp` copy has (build.py add_pvp / pvp_sensors), and nothing else:
-- its `Tgt` sensor (`Body_Tgt`) and `Tgt` contact collection stay the player's (build.PVP_SENSORS): our Link's sword,
-  shots and blasts hit it with the game's own collision (the Life's last hit id the hook reads, ReadPvpCopies);
+- its `Tgt` sensor (`Body_Tgt`) and `Tgt` contact collection (build.PVP_SENSORS) are the player's on an enemy's
+  target layer and mask (pvp_targets, row 383: the player's own layer is never hit by Link's attacks): our Link's
+  sword, shots and blasts hit it with the game's own collision (the Life's last hit id the hook reads, ReadPvpCopies);
   every other sensor, collection and non-ground body is on NoHit as above (its own attacks hit nothing here);
 - its damage rates are the player's (the hit's amount, as the puppet's pvp_life); the internal amounts stay 0 and
   insta-kills forbidden; the hook keeps it invincible (CopyShield) and its death table ignores every reason;
@@ -179,6 +180,69 @@ def _collection(doc):
     return out
 
 
+# Row 383 (owner rc17s: "attacking other players lacks the enemy hit effect"): the `_Pvp` copy's target sensor was the
+# player's own (Phive/RigidBodySensorParam/Player_Tgt_Body: LayerSensor "Player") with the player's `Tgt` contact
+# collection (PlayerReceipt). The game's PhiveConfig (Bootup pack, Phive/Config/PhiveConfig.byml) never pairs our
+# Link's attacks with that layer: LayerSensorFilterTable row PlayerAttack hits Object, SmallObject, Enemy, NPC,
+# Animal, TgtHitAll, Tree, CustomReceiver, never Player, and Link's `Atk` collection (PlayerAttackReceipt) holds no
+# Player either. So our sword never touched the copy in the game: no hit-stop, flash, sparks or sound, no Life record
+# (owner rc17s logs: 0 `U2 record` / `strike` lines), and the hit came only from the old PVP_HIT path. The copy's
+# target now takes an enemy's (Enemy_Amos_Tgt: LayerSensor "Enemy", EnableLayerHitMask "EnemyReceipt"; its `Tgt`
+# collection EnemyReceipt): PlayerAttack, AttackAll (blasts), NPCAttack, Object and TgtHitAll reach it, EnemyAttack
+# does not (LayerHitMaskSensorCollection EnemyReceipt), so an enemy's swing no longer flashes a copy (review M3).
+PVP_TGT_LAYER = "Enemy"          # PhiveConfig LayerSensorCollection[3]
+PVP_TGT_MASK = "EnemyReceipt"    # PhiveConfig LayerHitMaskSensorCollection (Enemy_Amos_Tgt, EnemyReceipt collection)
+PVP_TGT_LISTS = {"RigidBodySensorNamePathAry": "sensor", "CColSensorNamePathAry": "collection"}
+# Its own files are `<actor>_Tgt_<the player's file>`: the player's `Tgt` and `ForArea` collections are one file
+# (PlayerReceipt), and ForArea's NoHit copy is `<actor>_<file>`. pvp_target_game gives the game file back (sizes).
+PVP_TGT_INFIX = "Tgt"
+
+
+def pvp_target_game(file_name):
+    """`Tgt_<file>` (an own file's name after its `<actor>_`) -> `<file>`; any other name as it is."""
+    head = PVP_TGT_INFIX + "_"
+    return file_name[len(head):] if file_name.startswith(head) else file_name
+
+
+def pvp_target_sensor(doc):
+    """The `_Pvp` copy's target sensor: the player's shape and motion on an enemy's target layer and mask (row 383)."""
+    out = {k: v for k, v in doc.items() if k not in HIT_MASK_KEYS}
+    out["LayerSensor"] = PVP_TGT_LAYER
+    out["EnableLayerHitMask"] = PVP_TGT_MASK
+    return out
+
+
+def pvp_target_collection(doc):
+    """The `_Pvp` copy's `Tgt` contact collection: an enemy's receipt (row 383)."""
+    out = {k: v for k, v in doc.items() if k != "SubLayerHitMask"}
+    out["LayerHitMask"] = PVP_TGT_MASK
+    return out
+
+
+def pvp_targets(members, actor, cs, names, files):
+    """Puts the entries of ControllerSet `cs` that `names` ({list key: names}, build.PVP_SENSORS) names in a
+    PVP_TGT_LISTS list on own copies made by pvp_target_sensor / pvp_target_collection (row 383), each written to
+    `files` at `_own_path(src, actor + "_Tgt")` (PVP_TGT_INFIX). Returns {own path: the player's member it is cut from}."""
+    made = {"sensor": pvp_target_sensor, "collection": pvp_target_collection}
+    out = {}
+    for key, kind in PVP_TGT_LISTS.items():
+        want = names.get(key) or ()
+        entries = []
+        for e in cs.get(key) or ():
+            if isinstance(e, dict) and e.get("Name") in want and e.get("FilePath"):
+                src = _ref(e["FilePath"])
+                if src not in members:
+                    raise NativeCopyError(f"{e['FilePath']} is not in the pack")
+                dst = _own_path(src, f"{actor}_{PVP_TGT_INFIX}")
+                files[dst] = byml.dumps(made[kind](_merged(members, src)))
+                out[dst] = src
+                e = {**e, "FilePath": _work(dst)}
+            entries.append(e)
+        if key in cs:
+            cs[key] = entries
+    return out
+
+
 def _retarget(members, actor, entries, make, files, keep=None, keep_names=()):
     """The ControllerSet list `entries` with each FilePath pointing at a copy of its own (made by `make`)
     in `files`; an entry `keep(doc)` says True for, or whose Name is in `keep_names`, stays the player's.
@@ -225,6 +289,8 @@ def native_controller_set(members, cs_src, actor, files, pvp_keep=None):
     cs["RigidBodyEntityNamePathAry"], changes["entities"] = _retarget(
         members, actor, cs.get("RigidBodyEntityNamePathAry"), _entity, files,
         keep=lambda d: d.get("LayerEntity") != PLAYER_ENTITY)
+    if keep:
+        changes["pvp_target"] = sorted(pvp_targets(members, actor, cs, keep, files))  # row 383
     return cs, changes
 
 
@@ -561,7 +627,8 @@ def _add_native_copy(members, age, pvp, pvp_clients, client_chains, dicts, out_r
     for path, data in files.items():  # our own params: the room of the game files each was made from
         if path in (ap_path, info_path) or path in attention or not path.split("/")[-1].startswith(name + "_"):
             continue
-        game = path.replace(name + "_", "", 1)
+        folder, _, own = path.replace(name + "_", "", 1).rpartition("/")
+        game = f"{folder}/{pvp_target_game(own)}" if folder else pvp_target_game(own)  # (row 383's Tgt_ files)
         table.add_new(path, _entry(table, members, b.chain_paths(members, game), data, b.PACK_SIZE_MARGIN))
     log(f"{name}: {len(files)} files, {len(pack)} bytes -> {dst_rel} (sensors, contact collections and "
         f"non-ground bodies on NoHit, the puppet's ground body, life off the save, no damage or death, "
