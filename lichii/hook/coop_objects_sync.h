@@ -238,7 +238,8 @@ struct LifeWrite {
     // Life step (Hookshot, patch 0007), so the game still runs its own death. For the test kill: a boss takes no
     // plain hit outside its weak point (Gohma on the ceiling). Never written directly: not taken, nothing happens.
     bool direct = false;
-    // Raise its life to `life` through the game's own Life step (a negative sum: the game's heal), never a write:
+    // Raise its life to `life` through the game's own Life step (a negative sum the hook writes as life:
+    // CoopActorEvents::HealInStep), never a write:
     // a boss copy that becomes ours with less life than its old owner's had (held at 1 by HeldLifeStep, or
     // lowered by its own hits) takes the old owner's life, so one hit never kills a near-full boss (Barinade).
     bool heal = false;

@@ -729,15 +729,15 @@ private:
 // (gap 7 of reports/hot-pvp-study.md). Now the copy's Life takes the hit as any enemy's does (flash, knockback,
 // hit-stop, the game's own), and the module's hook in the game's Life step (patch 0007, hookshot's
 // HOS_COOP_WORLD_LIFE_STEP) keeps it alive: a hit takes at most the copy's life less one, and a step with no hit
-// gives the copy back its full life through the game's own heal (a negative sum, as coop_dbno raises a revived
-// Link). Its hearts were never the player's (the victim's game decides those), so no game ever sees a copy die,
+// gives the copy back its full life (a negative sum, which the hook writes as life before the game's step reads
+// it: the step clamps a negative sum to 0, CoopActorEvents::HealInStep, review-b212-2). Its hearts were never the player's (the victim's game decides those), so no game ever sees a copy die,
 // whatever hits it: our sword, a third game's replay, a fall. The pack keeps its death table ignoring every reason.
 
 // What the Life step takes off a _Pvp copy whose life is `life` and whose full life is `full` (the most seen),
 // for the frame's `sum`.
 inline std::int32_t CopyLifeStep(std::int32_t life, std::int32_t sum, std::int32_t full) {
     if (sum > 0) return std::min(sum, std::max(0, life - 1));    // the hit and its reaction, never the death
-    if (sum == 0 && life > 0 && full > life) return life - full;  // no hit this step: back to its full life
+    if (sum == 0 && life > 0 && full > life) return life - full;  // no hit: back to full (HealInStep writes it)
     return sum;                                                   // the game's own heal, or a life already 0
 }
 

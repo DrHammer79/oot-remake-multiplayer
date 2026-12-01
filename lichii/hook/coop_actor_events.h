@@ -520,4 +520,25 @@ constexpr bool PassStops(std::int32_t sum, std::int32_t life, bool judged, bool 
     return life > 0 && sum >= life && (judged || finishing);
 }
 
+// review-b212-2 (pvp-feel): a raise never goes through the game's Life step as a negative sum. Right after our
+// hook (main+0x49dcb0) the step clamps the sum to 0 or more (`bic w9, w9, w9, asr #31`, main+0x49dcbc) before it
+// takes it off the life, so every negative sum we gave was dropped: a _Pvp copy stuck at life 1 (CopyLifeStep), a
+// revive (CoopDbno Raised) and a heal given to the step (RouteLife's heal) only came true by their fallback
+// writes, if they had one. The one heal path: the hook writes the raised life itself before the step reads it,
+// and passes the game 0. `life`: the life read now; `sum`: the frame's sum after every change of ours.
+struct StepHeal {
+    std::int32_t sum = 0;   // what the game's step gets
+    std::int32_t life = 0;  // the life to write first (only when `write`)
+    bool write = false;
+};
+constexpr StepHeal HealInStep(std::int32_t life, std::int32_t sum) noexcept {
+    if (sum >= 0) return {sum, life, false};
+    const std::int64_t raised = static_cast<std::int64_t>(life) - sum;
+    return {0, raised > 0x7fffffff ? 0x7fffffff : static_cast<std::int32_t>(raised), true};
+}
+// What the game's step leaves of `life` for the sum our hook gave it (the clamp, then the subtraction).
+constexpr std::int32_t GameStepLife(std::int32_t life, std::int32_t sum) noexcept {
+    return life - (sum < 0 ? 0 : sum);
+}
+
 } // namespace CoopActorEvents

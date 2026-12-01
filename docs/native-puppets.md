@@ -608,8 +608,10 @@ fell and the attacker saw no hit reaction on the copy until the victim's pose ca
 coop_objects.cpp `PvpShieldCaller` (caller order 67) publishes each live `_Pvp` body's Life component (shown and
 parked) to `CoopPvpNative::TheCopyLives` every frame, and the module's hook in the game's Life step (patch 0007,
 hookshot `HOS_COOP_WORLD_LIFE_STEP`) runs `CopyLifeStep` on it: a hit takes at most the copy's life less one (the
-game's own flash, knockback and hit-stop play), and the next step without a hit gives back its full life through the
-game's heal (a negative sum, as coop_dbno raises a revived Link). The copy's hearts are never the player's, so no
+game's own flash, knockback and hit-stop play), and the next step without a hit gives back its full life. That raise
+is a negative sum, which the step itself would clamp to 0 (`bic w9, w9, w9, asr #31`, main+0x49dcbc), so the hook
+writes it as life before the step reads it (`CoopActorEvents::HealInStep`, the one heal path, also for a revive and
+a heal given to the step). The copy's hearts are never the player's, so no
 game sees a copy die; the third games' replay now passes the amount too, so every screen shows the same reaction.
 
 Runtime on/off per copy (at its creation and on every `PVP_MODE` change): attention sender valid = PvP on

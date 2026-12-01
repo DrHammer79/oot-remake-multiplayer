@@ -3058,6 +3058,20 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 *sum = CoopDbno::LifeStep(a, life, *sum);
             }
         }
+        // review-b212-2: one heal path. The game clamps a negative sum to 0 right after this hook (main+0x49dcbc),
+        // so a raise of ours (a _Pvp copy back to full, a revive, a heal given to the step) is written here, before
+        // the step reads the life, and the game gets 0 (CoopActorEvents::HealInStep).
+        if (*sum < 0) {
+            std::uint64_t value = 0;
+            std::int32_t life = 0;
+            if (CoopRuntime::Read(a + CoopDbno::kLifeValueEntry, &value, sizeof value) && value != 0 &&
+                CoopRuntime::Read(value + 8, &life, sizeof life)) {
+                const CoopActorEvents::StepHeal heal = CoopActorEvents::HealInStep(life, *sum);
+                if (!heal.write || CoopRuntime::Write(value + 8, &heal.life, sizeof heal.life)) {
+                    *sum = heal.sum;
+                }
+            }
+        }
         // The owner's death goes past the copy's own life stops (CoopActorEvents::PassStops; LIFE_STOPS below).
         if (*sum > 0 && (judged || finishing)) {
             if (const auto life = life_now(); life && CoopActorEvents::PassStops(*sum, *life, judged, finishing)) {
