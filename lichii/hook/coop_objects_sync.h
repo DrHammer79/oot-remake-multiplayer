@@ -664,6 +664,9 @@ bool TurnsAsEnemy(std::string_view name);
 // (root: the lowest id), so the pack has one owner and its teamwork runs in one game; never the boss bit (plain enemies).
 std::string_view PackFamily(std::string_view name);
 inline constexpr float kPackReach = 25.0f;
+// lizalfos-sync-0131: a PackFamily of mid-bosses (the Dodongo's Cavern Lizalfos pair, "middleboss_lizalfos"): one
+// group of every one of the family in the walk (no reach), each entry with the boss bit (the root's own one too).
+constexpr bool MiddleBossPair(std::string_view family) { return family == "middleboss_lizalfos"; }
 // An enemy that keeps its target (no attack read sent, so no turns): Anubis, which mirrors its target.
 bool KeepsTarget(std::string_view name);
 // Row 287: Phantom Ganon's phase 1, the ride through the paintings (his AS slot 0 'Appear', 'Run' and the ride-jump
