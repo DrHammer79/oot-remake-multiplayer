@@ -44,6 +44,7 @@
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
 #include "hos_coop_pose_slot.h"
+#include "hos_coop_crawl_camera.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -1351,6 +1352,35 @@ TEST_CASE("hookshot: the game's equip from the save (patch 0058, gear-refused-01
     CHECK(branch.find("Write(") == std::string::npos);
     CHECK(branch.find("find(\"") == std::string::npos);
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the camera switcher (patch 0064, cam-shake-0131) is one row after 0059's, the Crawl bit is set there, on the game's thread") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0064-coop-crawl-camera.patch");
+    CHECK(NewFile(patch, "host/hos_coop_crawl_camera.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_crawl_camera.h"));
+    // main+0x27bf960's first words, from dump/main.plain (text at file offset 0x100): pacibsp; sub sp, sp, #0x1a0;
+    // stp d13, d12, [sp, #0x110]; stp d11, d10, [sp, #0x120]; stp d9, d8, [sp, #0x130]; stp x29, x30, [sp, #0x140].
+    CHECK(patch.find("+    (41, 0x27bf960, (0xd503237f, 0xd10683ff, 0x6d1133ed, 0x6d122beb, 0x6d1323e9, 0xa9147bfd)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (40, 0x2028f0,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_CRAWL_CAMERA == 41);  // the next id after 0059's 40; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_CRAWL_CAMERA && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    CHECK(branch.find("SwitcherCamera(guest, x[0])") != std::string::npos);
+    CHECK(branch.find("return 1") == std::string::npos);  // the game's switcher always runs
+    CHECK(module.find("SetCameraWrapped(WrapIn(HOS_COOP_WRAP_CRAWL_CAMERA))") != std::string::npos);
+    // The present thread no longer writes the bit: CrawlCamera only publishes the word (no Fetch32 / Write in it).
+    const std::string body = ReadFile(kRepo / "lichii" / "hook" / "coop_dbno_body.cpp");
+    const std::size_t a = body.find("void Crawl::CrawlCamera(");
+    const std::size_t b = body.find("bool Crawl::SwitcherCamera(");
+    REQUIRE(a != std::string::npos);
+    REQUIRE(b != std::string::npos);
+    const std::string crawl_camera = body.substr(a, b - a);
+    CHECK(crawl_camera.find("Fetch32(") == std::string::npos);
+    CHECK(crawl_camera.find("Write(") == std::string::npos);
 }
 
 TEST_CASE("hookshot: the game's AS slot play (patch 0059, row 44) is one row after 0051's, skipped on our held Link's controller, slot 0") {
