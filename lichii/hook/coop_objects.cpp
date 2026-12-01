@@ -2002,8 +2002,20 @@ public:
                                             : "no target (parked or hidden: the lock-on lets go of it)",
                              aim_calls_);
                 }
-                return std::nullopt;  // one a frame
+                // Round 3: a swap's on, hand-over and off go in the SAME frame (chained), so the game's lock-on
+                // never runs a frame with our lock on the parked body.
+                if (++aim_chain_ >= kAimChain) return std::nullopt;
+                return NextAim(guest, main_base);
+            } else if (was == Pending::hand) {
+                if (++hand_calls_ <= 8 || hand_calls_ % 200 == 0) {
+                    LOG_INFO(Core, "coop: pvp native: P{}'s lock-on handed to their shown _Pvp body {:#x} (the "
+                             "game's ActorLink set; {} so far)", hand_number_, hand_to_, hand_calls_);
+                }
+                if (++aim_chain_ >= kAimChain) return std::nullopt;
+                return NextAim(guest, main_base);
             }
+        } else {
+            aim_chain_ = 0;
         }
         if (main_base == 0 || pending_ != Pending::none || !CoopPvpNativeGame::On()) {
             return std::nullopt;
@@ -2063,6 +2075,7 @@ private:
     // game's own valid switch. The reasons word is read each frame, so a body the game re-made is seen as it is.
     std::optional<CoopPuppet::Call> NextAim(CoopPuppet::Guest& guest, std::uint64_t main_base) {
         std::vector<CoopPvpNative::CopyAim::Body> bodies;
+        std::vector<CoopPvpNative::LockBody> lock_bodies;
         std::vector<std::uint8_t> numbers;
         const auto& director = CoopPuppet::TheDirector();
         for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
@@ -2079,9 +2092,21 @@ private:
                 }
                 bodies.push_back(b);
                 numbers.push_back(n);
+                CoopPvpNative::LockBody lb;
+                lb.actor = actor;
+                lb.player = n;
+                lb.aim = b.aim;
+                lb.valid = b.reasons == 0;
+                if (!guest.Read(actor + CoopPvpNative::kActorId, &lb.id, sizeof lb.id)) {
+                    lb.id = CoopPvpNative::kNoLockId;
+                }
+                lock_bodies.push_back(lb);
             }
         }
-        const auto next = aim_.Next(bodies);
+        const auto next = aim_.Next(bodies);  // the shown bodies first (made targets), then the ones going out
+        if (!next || !next->aim) {
+            if (auto hand = NextHandOver(guest, main_base, lock_bodies)) return hand;
+        }
         if (!next) {
             return std::nullopt;
         }
@@ -2103,7 +2128,53 @@ private:
         return c;
     }
 
-    enum class Pending : std::uint8_t { none, malloc, shield, aim };
+    // Round 3 (coop_pvp_native.h LockHandOverTo): our lock-on names a body going out and the same player's shown
+    // body is a target now: the game's ActorLink::Set on the lock-on manager's link, before the old one is taken out.
+    std::optional<CoopPuppet::Call> NextHandOver(CoopPuppet::Guest& guest, std::uint64_t main_base,
+                                                 const std::vector<CoopPvpNative::LockBody>& bodies) {
+        u64 manager = 0;
+        std::uint32_t lock_id = CoopPvpNative::kNoLockId;
+        if (bodies.empty() || !guest.Read(main_base + CoopPvpNative::kCursorManagerSlot, &manager, 8) ||
+            manager == 0 ||
+            !guest.Read(manager + CoopPvpNative::kCursorLockLink + CoopPvpNative::kLinkActorId, &lock_id,
+                        sizeof lock_id)) {
+            return std::nullopt;
+        }
+        const auto to = CoopPvpNative::LockHandOverTo(lock_id, bodies);
+        if (!to) {
+            hand_tries_ = 0;
+            return std::nullopt;
+        }
+        if (hand_key_ != std::pair<std::uint32_t, u64>{lock_id, *to}) {
+            hand_key_ = {lock_id, *to};
+            hand_tries_ = 0;
+        }
+        if (hand_tries_ >= CoopPvpNative::kHandOverTries) return std::nullopt;  // given up: logged once below
+        if (++hand_tries_ == CoopPvpNative::kHandOverTries) {
+            LOG_INFO(Core, "coop: pvp native: our lock-on would not move to _Pvp body {:#x} after {} calls: given up "
+                     "(the lock lets go when the old body is taken out)", *to, CoopPvpNative::kHandOverTries);
+        }
+        for (const auto& b : bodies) {
+            if (b.actor == *to) hand_number_ = b.player;
+        }
+        hand_to_ = *to;
+        CoopPuppet::Call c;
+        c.function = main_base + CoopPvpNative::kActorLinkSet;
+        c.x[0] = manager + CoopPvpNative::kCursorLockLink;
+        c.x[1] = *to;
+        c.x[2] = 0;
+        pending_ = Pending::hand;
+        return c;
+    }
+
+    enum class Pending : std::uint8_t { none, malloc, shield, aim, hand };
+    static constexpr unsigned kAimChain = 8;  // calls chained in one frame (a swap is 3: on, hand-over, off)
+    unsigned aim_chain_ = 0;
+    std::pair<std::uint32_t, u64> hand_key_{CoopPvpNative::kNoLockId, 0};
+    unsigned hand_tries_ = 0;
+    u64 hand_to_ = 0;
+    std::uint8_t hand_number_ = 0;
+    std::uint64_t hand_calls_ = 0;
     Pending pending_ = Pending::none;
     u64 block_ = 0;
     CoopPvpNative::CopyShield shield_;
