@@ -125,6 +125,7 @@
 #include "coop_puppet_config.h"
 #include "coop_pack_notice.h"
 #include "coop_frame_clock.h"
+#include "coop_frame_cost.h"
 #include "coop_original.h"
 #include "coop/protocol/messages.hpp"
 #include "coop_runtime.h"
@@ -4230,9 +4231,21 @@ COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {
 }
 COOP_HOOKSHOT_EXPORT void hos_coop_frame(void* ctx, int site) {
     static CoopBoundary::Site guard_site{"hos_coop_frame"};
+    // Row 283: co-op's own share of a slow frame, said at most once in 5 s (coop_frame_cost.h). Per thread: the sites
+    // may come from more than one of the game's threads.
+    thread_local CoopFrameCost::Tally cost;
+    const auto began = std::chrono::steady_clock::now();
     CoopExportGuard::Guard(guard_site, [&] {
         CoopHookshot::Frame(ctx, site);
     });
+    const auto ended = std::chrono::steady_clock::now();
+    const auto us = [](std::chrono::steady_clock::time_point t) {
+        return static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count());
+    };
+    if (auto line = cost.Note(site, us(ended) - us(began), us(ended))) {
+        LOG_INFO(Core, "{}", *line);
+    }
 }
 COOP_HOOKSHOT_EXPORT uint32_t hos_coop_hold(uint64_t component, uint32_t bits) {
     static CoopBoundary::Site site{"hos_coop_hold"};
