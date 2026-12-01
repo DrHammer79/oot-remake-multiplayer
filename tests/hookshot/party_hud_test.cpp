@@ -817,6 +817,15 @@ TEST_CASE("party hud: no pack: a run-time gauge per player, none in solo, forgot
     }
     CHECK(said);
     CHECK(no_names);
+    // Row 379: each copy's new-heart effect (Pa_Born_00) hidden when it is made: never drawn at its first frame.
+    int born = 0;
+    for (const auto& [pane, name] : game.clone_panes) {
+        if (name != "Pa_Born_00") continue;
+        ++born;
+        CHECK(game.shown.count(pane) == 1);
+        CHECK(game.shown[pane] == 0);
+    }
+    CHECK(born == 2);
     // Back to solo: hidden, nothing new made.
     CHECK(hud.Step(game, {}, std::nullopt, &log));
     CHECK(game.alphas[kLive + 0x1000] == 0.0f);   // (row 379: alpha 0 first, hidden at the next step)

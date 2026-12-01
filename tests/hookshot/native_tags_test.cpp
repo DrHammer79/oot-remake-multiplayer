@@ -7,6 +7,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -558,4 +559,130 @@ TEST_CASE("native tags: the map probe lists the MapIcon layouts a screen points 
     CHECK(held[0].name == "PaMapIconPlayer_00");
     CHECK(T::LayoutsHeld(g, screen, 0x100, "").size() == 2);
     CHECK(T::LayoutsHeld(g, 0, 0x100, "").empty());
+}
+
+// Row 379 (flash-379-big): CoopShowStep::Step, the one fade step the pause menu's - page (the Players rows' hearts,
+// lines, title, note, help, column) and the + page's lists now share with the tags. A pane on a page that slid or
+// changed words while it was hidden must never come back for a frame as its last calc left it.
+namespace {
+struct StepPane {
+    bool visible = false;
+    float own = 1.0f;
+    int hidden_lit = 0;       // hidden while lit (visible, own alpha not 0): its next show draws the old frame
+    int calls = 0;
+};
+struct StepOps {
+    StepPane& p;
+    bool shown() { return p.visible; }
+    std::optional<float> own() { return p.own; }
+    bool alpha(float a) { return ++p.calls, p.own = a, true; }
+    bool show(bool on) {
+        ++p.calls;
+        if (!on && p.visible && p.own != 0.0f) ++p.hidden_lit;
+        p.visible = on;
+        return true;
+    }
+};
+}  // namespace
+
+TEST_CASE("row 379: CoopShowStep::Step fades a pane to alpha 0 before it hides it, and gives its alpha back") {
+    StepPane p;
+    StepOps ops{p};
+    CoopShowStep::Fade f;
+    f.shown = 0;
+    CoopShowStep::Step(ops, f, true);   // shown
+    CHECK(p.visible);
+    CHECK(f.shown == 1);
+    p.own = 0.55f;                      // (the page's dim line alpha)
+    CoopShowStep::Step(ops, f, false);  // hide: alpha 0 first, still visible
+    CHECK(p.visible);
+    CHECK(p.own == 0.0f);
+    CHECK(f.Fading());
+    CoopShowStep::Step(ops, f, false);  // hidden at the next step, its alpha back for the next calc
+    CHECK_FALSE(p.visible);
+    CHECK(p.own == doctest::Approx(0.55f));
+    CHECK(f.shown == 0);
+    CHECK(p.hidden_lit == 0);
+    const int calls = p.calls;
+    CoopShowStep::Step(ops, f, false);  // settled: no calls every frame
+    CHECK(p.calls == calls);
+    // Shown again while fading: its alpha back at once, never left at 0.
+    CoopShowStep::Step(ops, f, true);
+    CoopShowStep::Step(ops, f, false);
+    CHECK(f.Fading());
+    CoopShowStep::Step(ops, f, true);
+    CHECK(p.visible);
+    CHECK(p.own == doctest::Approx(0.55f));
+    CHECK(f.shown == 1);
+    CHECK(p.hidden_lit == 0);
+    // Unknown state (-1, a page found again): a visible pane is faded too, a hidden one left alone.
+    CoopShowStep::Fade u;
+    CoopShowStep::Step(ops, u, false);
+    CHECK(u.Fading());
+    CoopShowStep::Step(ops, u, false);
+    CHECK(p.hidden_lit == 0);
+    CoopShowStep::Fade h;
+    const int before = p.calls;
+    CoopShowStep::Step(ops, h, false);
+    CHECK(h.shown == 0);
+    CHECK(p.calls == before);
+}
+
+TEST_CASE("review-b212-2: a fade cut short (its Fade forgotten mid-fade) never leaves the pane unseen when shown") {
+    StepPane p;
+    StepOps ops{p};
+    CoopShowStep::Fade f;
+    f.shown = 0;
+    p.own = 0.8f;
+    CoopShowStep::Step(ops, f, true);
+    CoopShowStep::Step(ops, f, false);   // fading: visible, own alpha 0
+    REQUIRE(f.Fading());
+    REQUIRE(p.own == 0.0f);
+    f = {};                              // forgotten (a page closed, a screen looked up again)
+    CoopShowStep::Step(ops, f, true);    // shown from "unknown"
+    CHECK(p.visible);
+    CHECK(p.own == doctest::Approx(1.0f));
+    // The pane hidden by its owner at alpha 0 (a page's look-up), its state "hidden": shown again, seen.
+    CoopShowStep::Step(ops, f, false);
+    p.visible = false;
+    CoopShowStep::Fade g;
+    g.shown = 0;
+    CoopShowStep::Step(ops, g, true);
+    CHECK(p.visible);
+    CHECK(p.own > 0.0f);
+    // A pane whose own alpha is not 0 is left as its caller set it.
+    p.visible = false, p.own = 0.45f;
+    CoopShowStep::Fade h;
+    h.shown = 0;
+    CoopShowStep::Step(ops, h, true);
+    CHECK(p.own == doctest::Approx(0.45f));
+}
+
+TEST_CASE("review-b212-2: the balloon screen gone a step mid-fade and back: its root is never left lit at alpha 0") {
+    FakeGame g;
+    SetUp(g);
+    T::Balloons b;
+    const std::uint64_t screen_root = kLayout + 0x1000;
+    const auto lit = [&](std::uint64_t p) { return (g.Get<std::uint32_t>(p + T::addr::kPaneFlags) & 1u) != 0; };
+    const auto own = [&](std::uint64_t p) { return g.Get<float>(p + T::addr::kPaneOwnAlpha); };
+    const std::vector<T::Spot> one = {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}};
+    REQUIRE(b.Step(g, one, 1280, 720));
+    REQUIRE(lit(screen_root));
+    b.Step(g, {}, 1280, 720);   // ours gone: the root we showed fades
+    REQUIRE(lit(screen_root));
+    REQUIRE(own(screen_root) == 0.0f);
+    g.Put<std::uint32_t>(kManager + T::addr::kUiCount, 0);   // no screen found this step
+    b.Step(g, {}, 1280, 720);
+    g.Put<std::uint32_t>(kManager + T::addr::kUiCount, 2);   // the same screen back
+    b.Step(g, {}, 1280, 720);
+    b.Step(g, {}, 1280, 720);
+    CHECK_FALSE((lit(screen_root) && own(screen_root) == 0.0f));
+    CHECK(own(screen_root) == 1.0f);
+    // The game shows its root for its own balloon: seen (its alpha was put back).
+    g.Put<std::uint32_t>(screen_root + T::addr::kPaneFlags, 1u);
+    CHECK(own(screen_root) == 1.0f);
+    // A tag again: the root lit and seen.
+    b.Step(g, one, 1280, 720);
+    CHECK(lit(screen_root));
+    CHECK(own(screen_root) == 1.0f);
 }

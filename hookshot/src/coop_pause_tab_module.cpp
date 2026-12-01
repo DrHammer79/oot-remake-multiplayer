@@ -14,6 +14,7 @@
 #include "coop_browse.h"
 #include "coop_title.h"
 #include "coop_game_clock.h"
+#include "coop_show_step.h"
 
 #include <algorithm>
 #include <array>
@@ -266,6 +267,33 @@ bool IsPart(std::uint64_t pane) {
 
 void SetVisible(void* ctx, std::uint64_t pane, bool on) {
     Call(ctx, kSetVisible, pane, on ? 1 : 0);
+}
+
+// Row 379 (one-frame flash, as the party HUD, map icons and name tags): one of our panes on these pages shown or hidden
+// through CoopShowStep::Step. The game's calc skips a hidden pane, and the pages slide and their words change while one
+// is hidden, so a pane shown straight after a plain hide drew one frame as its last calc left it (old place, old words).
+// A hide fades its own alpha to 0 first and hides it at the next call; called every step until Fading() is false.
+void FadeVisible(void* ctx, std::uint64_t pane, CoopShowStep::Fade& fade, bool want) {
+    if (pane == 0) return;
+    struct Ops {
+        void* ctx;
+        std::uint64_t pane;
+        bool shown() { return (Read<std::uint32_t>(pane + 0xa8) & 1u) != 0; }
+        std::optional<float> own() {
+            float a = 0.0f;
+            return CoopRuntime::Read(pane + 0x74, &a, sizeof a) ? std::optional<float>(a) : std::nullopt;
+        }
+        bool alpha(float a) {
+            HosCoopCall k{};
+            k.function = CoopRuntime::MainBase() + kPaneAlpha;
+            k.x[0] = pane;
+            k.s0 = a;
+            std::uint64_t r = 0;
+            return g_api->call(ctx, &k, &r);
+        }
+        bool show(bool on) { return Call(ctx, kSetVisible, pane, on ? 1 : 0); }
+    } ops{ctx, pane};
+    CoopShowStep::Step(ops, fade, want);
 }
 
 // A text pane's text from a label of the pack's (LayoutMsg/<file>), the way the game sets its own (coop_title.cpp's
@@ -1065,7 +1093,7 @@ std::uint64_t g_cells_gen = 0;
 // (the list's panes: kListRows, and the eighth, Pa_List_07, only Settings and look shows: kMenuMost a page)
 constexpr int kLinePanes = kMenuMost + 1;
 std::array<std::uint64_t, kLinePanes> g_list_panes{};
-std::array<int, kLinePanes> g_list_vis{};
+std::array<CoopShowStep::Fade, kLinePanes> g_list_vis{};   // row 379: FadeVisible
 std::array<float, kLinePanes> g_list_alpha{};
 std::array<float, kLinePanes> g_list_home{};   // their own x (+0x6c) as the layout puts them (Settings and look moves them)
 // Our page's five rows: dimmed while the list has the pad (the game's cursor frame stays on its row there); on the
@@ -1221,7 +1249,7 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
             g_list_panes[k] = IsPart(pane) ? pane : 0;
             if (i > 0) g_cell_pane_at[k - 1] = g_list_panes[k];
             if (i == 0) g_head_pane_at = g_list_panes[k];
-            g_list_vis[k] = -1, g_list_alpha[k] = -1, g_list_box_vis[k] = -1, g_list_box[k] = {};
+            g_list_vis[k] = {}, g_list_alpha[k] = -1, g_list_box_vis[k] = -1, g_list_box[k] = {};
             g_list_arrows[k] = 0, g_list_arrows_vis[k] = 0;
             g_list_home[k] = IsPart(pane) ? Read<float>(pane + 0x6c) : 0.0f;
             if (!IsPart(pane)) continue;
@@ -1315,7 +1343,7 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
                 g_list_box_vis[k] = box;
             }
         }
-        if (g_list_vis[k] != (on ? 1 : 0)) SetVisible(ctx, pane, on), g_list_vis[k] = on ? 1 : 0;
+        FadeVisible(ctx, pane, g_list_vis[k], on);
         if (const int arrows = on && lines[k].arrows ? 1 : 0; g_list_arrows[k] != 0 && g_list_arrows_vis[k] != arrows) {
             SetVisible(ctx, g_list_arrows[k], arrows != 0), g_list_arrows_vis[k] = arrows;
         }
@@ -1536,7 +1564,7 @@ void ChangeSetting(int index, int dir) {
 std::uint64_t g_set_gen = 0;
 std::array<std::uint64_t, kSettingListRows> g_set_list{};
 std::array<std::uint64_t, kSettingRows> g_set_rows{};
-std::array<int, kSettingListRows> g_set_vis{};
+std::array<CoopShowStep::Fade, kSettingListRows> g_set_vis{};   // row 379: FadeVisible
 std::array<float, kSettingListRows> g_set_alpha{};
 // Settings a page: seven when the pack's page has its eighth list row (Pa_List_07), else six. Any thread.
 std::atomic<int> g_set_per_page{kSettingsPerPage};
@@ -1557,7 +1585,7 @@ void LiveSettings(void* ctx, std::uint64_t layout, std::uint64_t gen) {
             std::snprintf(name, sizeof name, "Pa_List_%02d", i);
             const std::uint64_t pane = PaneIn(ctx, page, name);
             g_set_list[static_cast<std::size_t>(i)] = IsPart(pane) ? pane : 0;
-            g_set_vis[static_cast<std::size_t>(i)] = -1, g_set_alpha[static_cast<std::size_t>(i)] = -1;
+            g_set_vis[static_cast<std::size_t>(i)] = {}, g_set_alpha[static_cast<std::size_t>(i)] = -1;
             if (const std::uint64_t mark = PaneIn(ctx, PartLayout(page, name), "P_CheckMark_00"); mark != 0) {
                 SetVisible(ctx, mark, false);   // (an Options row's check mark: never ours)
             }
@@ -1606,7 +1634,7 @@ void LiveSettings(void* ctx, std::uint64_t layout, std::uint64_t gen) {
             LiveText(ctx, layout, gen, path, SetValueSlot(i),
                      lines[k].value.empty() ? std::string(" ") : CoopI18n::Tr(lines[k].value));
         }
-        if (g_set_vis[k] != (on ? 1 : 0)) SetVisible(ctx, pane, on), g_set_vis[k] = on ? 1 : 0;
+        FadeVisible(ctx, pane, g_set_vis[k], on);
         // (the header a little dim, as the browser's; a setting bright when picked, or all while the rows have the pad)
         const std::size_t at = static_cast<std::size_t>(at_page * per_page + i - 1);
         const bool fixed = i > 0 && at < rows.size() && rows[at].fixed;
@@ -2596,7 +2624,8 @@ struct MinusList {
     std::uint64_t pane = 0, arrows = 0;
     std::array<std::uint64_t, 2> box{};
     std::array<bool, 2> box_own{};
-    int vis = -1, box_vis = -1, arrows_vis = -1;
+    CoopShowStep::Fade vis;   // row 379: FadeVisible
+    int box_vis = -1, arrows_vis = -1;
     float alpha = -1.0f;
 };
 std::array<MinusList, kLinePanes> g_minus_lists{};
@@ -2689,11 +2718,11 @@ constexpr const char* kMinusTitlePath = "Pa_CoopMinus_00/Pa_CoopTitle_00/Pa_Name
 std::array<LiveSlot, kMinusSlots + 3> g_minus_live{};
 std::uint64_t g_minus_help = 0;     // Pa_CoopHelp_00's pane (LookMinusPage; 0: an older pack). g_mutex
 std::string g_minus_help_text;      // the help shown ("" none: hidden), MinusWords. g_mutex
-int g_minus_help_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+CoopShowStep::Fade g_minus_help_vis;   // row 379: FadeVisible (shown as last set)
 std::uint64_t g_minus_note = 0;     // Pa_Message_00's pane (LookMinusPage, co-op's own screen; 0: none). g_mutex
 float g_minus_note_x = 0.0f;        // its own x as the pack placed it (the page's slide added, as the rows')
 std::string g_minus_note_text;      // the note shown in it ("" none: hidden), MinusWords. g_mutex
-int g_minus_note_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+CoopShowStep::Fade g_minus_note_vis;   // row 379: FadeVisible (shown as last set)
 // Row 339b: the list heading's ornament (pause_menu.py's Pa_CoopDeco_00, the game's list separator under the heading
 // row), stored hidden in the pack. Row 365: no heading above the list any more (CoopPauseTab::BottomHeading), so it
 // is kept hidden (LookMinusPage). 0: an older pack, none.
@@ -2710,14 +2739,14 @@ float g_minus_head_drop = 0.0f;
 // 0: an older pack, none (0.12.0's rows).
 std::array<std::uint64_t, CoopPauseTab::kHeartRows> g_minus_hearts{};   // g_mutex
 std::array<bool, CoopPauseTab::kHeartRows> g_minus_hearts_want{};       // MinusWords' last say. g_mutex
-std::array<int, CoopPauseTab::kHeartRows> g_minus_hearts_vis{};         // shown (1) or not (0) as last set; -1 not set
+std::array<CoopShowStep::Fade, CoopPauseTab::kHeartRows> g_minus_hearts_vis{};   // row 379: FadeVisible
 // Row 339b: the buttons' column's panel (pause_menu.py's P_CoopColumn_00, a copy of the System page's own P_SystemBg_00
 // behind its buttons), stored hidden; shown while any of the page's rows shows. 0: an older pack, none.
 std::uint64_t g_minus_column = 0;   // its pane in our page's part (LookMinusPage). g_mutex
-int g_minus_column_vis = -1;        // shown (1) or not (0) as last set; -1 not set
+CoopShowStep::Fade g_minus_column_vis;   // row 379: FadeVisible (shown as last set)
 std::uint64_t g_minus_title = 0;    // Pa_CoopTitle_00's pane in our page's part (LookMinusPage; 0: an older pack). g_mutex
 std::string g_minus_title_text;     // its words shown ("" none: hidden), MinusWords. g_mutex
-int g_minus_title_vis = -1;         // shown (1) or not (0) as last set; -1 not set
+CoopShowStep::Fade g_minus_title_vis;   // row 379: FadeVisible (shown as last set)
 std::atomic<bool> g_map_hide{false};                    // the Map page under ours to be hidden
 std::atomic<bool> g_minus_on{false};                    // our page shown, its slide out back to the Map included
 std::uint64_t g_map_layout = 0, g_map_screen = 0;   // the Map screen its panes were looked up in
@@ -2893,7 +2922,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
         const std::uint64_t q = PaneIn(ctx, part, name);
         if (!IsPart(q)) continue;
         l.pane = q, ++lists;
-        SetVisible(ctx, q, false);   // (shown line by line: ApplyMinusPage)
+        SetVisible(ctx, q, false), l.vis.shown = 0;   // (shown line by line: ApplyMinusPage)
         const std::uint64_t row = PartLayout(part, name);
         if (const std::uint64_t mark = PaneIn(ctx, row, "P_CheckMark_00"); mark != 0) SetVisible(ctx, mark, false);
         l.arrows = PaneIn(ctx, row, "N_Content_00");
@@ -2929,8 +2958,8 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     g_minus_lines = {}, g_minus_line_alpha.fill(1.0f), g_minus_rows_set.fill(-1.0f);
     LookMinusKeys(ctx, part);
     if (found == kRows) g_minus_page = page, g_minus_part = part, g_minus_page_x = Read<float>(page + 0x6c);
-    g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = -1;
-    if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis = 0;   // (shown with a help: ApplyMinusPage)
+    g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = {};
+    if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis.shown = 0;   // (shown with a help: ApplyMinusPage)
     // (row 339b: the heading's ornament, a part of the game's list separator; hidden until a heading shows)
     g_minus_deco = PaneIn(ctx, part, "Pa_CoopDeco_00");
     g_minus_card_want = false, g_minus_keys_want = false;
@@ -2939,7 +2968,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     // (row 339b, 2b: the Players rows' hearts; the heart inside each is stored hidden in the game's layout: shown here
     // once, the part itself hidden until a row names a player)
     int hearts = 0;
-    g_minus_hearts_want = {}, g_minus_hearts_vis.fill(-1);
+    g_minus_hearts_want = {}, g_minus_hearts_vis = {};
     for (int i = 0; i < CoopPauseTab::kHeartRows; ++i) {
         char name[24];
         std::snprintf(name, sizeof name, "Pa_CoopHeart_%02d", i);
@@ -2954,7 +2983,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
             continue;
         }
         SetVisible(ctx, node, true), SetVisible(ctx, whole, true);
-        SetVisible(ctx, h, false), g_minus_hearts_vis[static_cast<std::size_t>(i)] = 0;
+        SetVisible(ctx, h, false), g_minus_hearts_vis[static_cast<std::size_t>(i)].shown = 0;
         ++hearts;
     }
     if (hearts != CoopPauseTab::kHeartRows) g_minus_hearts.fill(0);   // (all or none: never a heart on some rows only)
@@ -2962,24 +2991,24 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
              hearts == CoopPauseTab::kHeartRows ? "found" : "not in the pack (or not whole)");
     // (row 339b: the page's title, the game's item-name heading; its caption under the name is not ours: hidden for
     // good, so the heading's alignment stacks the name and its underline alone. Hidden until its words are set)
-    g_minus_title = PaneIn(ctx, part, "Pa_CoopTitle_00"), g_minus_title_text.clear(), g_minus_title_vis = -1;
+    g_minus_title = PaneIn(ctx, part, "Pa_CoopTitle_00"), g_minus_title_text.clear(), g_minus_title_vis = {};
     if (!IsPart(g_minus_title)) g_minus_title = 0;
-    g_minus_column = PaneIn(ctx, part, "P_CoopColumn_00"), g_minus_column_vis = -1;   // (row 339b: with the rows)
-    if (g_minus_column != 0) SetVisible(ctx, g_minus_column, false), g_minus_column_vis = 0;
+    g_minus_column = PaneIn(ctx, part, "P_CoopColumn_00"), g_minus_column_vis = {};   // (row 339b: with the rows)
+    if (g_minus_column != 0) SetVisible(ctx, g_minus_column, false), g_minus_column_vis.shown = 0;
     LOG_INFO(Core, "coop: pause tab: the - menu's page: the buttons' column panel {}", g_minus_column != 0 ? "found" : "not in the pack");
     if (g_minus_title != 0) {
         if (const std::uint64_t cap = PaneIn(ctx, PartLayout(part, "Pa_CoopTitle_00"), "Pa_Caption_00"); cap != 0) {
             SetVisible(ctx, cap, false);
         }
-        SetVisible(ctx, g_minus_title, false), g_minus_title_vis = 0;
+        SetVisible(ctx, g_minus_title, false), g_minus_title_vis.shown = 0;
     }
     // (row 339b: the empty-page message box, only in co-op's own screen's layout: the strip's is the game's own)
     g_minus_note = g_minus_native ? FindOwnPane(ctx, layout, "Pa_Message_00") : 0;
     if (!IsPart(g_minus_note)) g_minus_note = 0;
-    g_minus_note_text.clear(), g_minus_note_vis = -1;
+    g_minus_note_text.clear(), g_minus_note_vis = {};
     if (g_minus_note != 0) {
         g_minus_note_x = Read<float>(g_minus_note + 0x6c);
-        SetVisible(ctx, g_minus_note, false), g_minus_note_vis = 0;   // (shown with a note: ApplyMinusPage)
+        SetVisible(ctx, g_minus_note, false), g_minus_note_vis.shown = 0;   // (shown with a note: ApplyMinusPage)
     }
     int frames = 0, anims = 0, line_frames = 0, line_anims = 0;
     for (const FocusFrame& q : g_minus_row_frames) frames += q.select != 0 ? 1 : 0, anims += q.anim != 0 ? 1 : 0;
@@ -3044,29 +3073,25 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     }
     if (!on) {
         g_minus_page_tab = -1;
-        if (g_minus_note != 0 && g_minus_note_vis != 0) SetVisible(ctx, g_minus_note, false), g_minus_note_vis = 0;
+        FadeVisible(ctx, g_minus_note, g_minus_note_vis, false);
         return -1;
     }
     // (row 339b: the empty list's message box slides with the rows)
-    if (g_minus_note != 0 && g_minus_note_vis == 1) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
+    if (g_minus_note != 0 && g_minus_note_vis.shown != 0) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
     if (tab < 0) return -1;   // (leaving: its rows as they were)
     if (tab != g_minus_page_tab) {   // (another tab: its rows read again before they show)
         g_minus_page_tab = tab, g_minus_rows_ms = 0, g_minus_shown_rows = ~0u, g_minus_cursor_set = false;
         g_minus_pickable = 0, g_minus_words_picked = -1, g_minus_raw = false;   // (the last tab's pick not this one's cursor)
         g_minus_texts = {}, g_minus_help_text.clear(), g_minus_note_text.clear(), g_minus_title_text.clear();
     }
-    if (const int note = g_minus_note_text.empty() ? 0 : 1; g_minus_note != 0 && note != g_minus_note_vis) {
-        if (note != 0) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
-        SetVisible(ctx, g_minus_note, note != 0), g_minus_note_vis = note;
+    if (const bool note = !g_minus_note_text.empty(); g_minus_note != 0) {
+        if (note && g_minus_note_vis.shown != 1) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
+        FadeVisible(ctx, g_minus_note, g_minus_note_vis, note);
     }
     // (row 339b: the page's title, shown once MinusWords set its words)
-    if (const int title = g_minus_title_text.empty() ? 0 : 1; g_minus_title != 0 && title != g_minus_title_vis) {
-        SetVisible(ctx, g_minus_title, title != 0), g_minus_title_vis = title;
-    }
+    FadeVisible(ctx, g_minus_title, g_minus_title_vis, !g_minus_title_text.empty());
     // (the help: shown while what is selected has one, its words set by MinusWords)
-    if (const int help = g_minus_help_text.empty() ? 0 : 1; g_minus_help != 0 && help != g_minus_help_vis) {
-        SetVisible(ctx, g_minus_help, help != 0), g_minus_help_vis = help;
-    }
+    FadeVisible(ctx, g_minus_help, g_minus_help_vis, !g_minus_help_text.empty());
     std::uint32_t rows = 0;
     for (int r = 0; r < kRows; ++r) rows |= g_minus_texts[static_cast<std::size_t>(r)].empty() ? 0u : 1u << r;
     g_page.SetMinusRows(rows);
@@ -3075,9 +3100,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
         g_minus_shown_rows = rows, g_minus_cursor_set = false;
     }
     // (row 339b: the column's panel behind the rows while any shows, as the System page's behind its buttons)
-    if (const int column = rows != 0 ? 1 : 0; g_minus_column != 0 && column != g_minus_column_vis) {
-        SetVisible(ctx, g_minus_column, column != 0), g_minus_column_vis = column;
-    }
+    FadeVisible(ctx, g_minus_column, g_minus_column_vis, rows != 0);
     // The page's one cursor (player report 276), read from the Page at this update: the rows' (MinusRow) or, while
     // the list or a field's keys have the pad, the list's line (the Page's MinusLine, or co-op's menu's own pick and a
     // key as MinusWords read them). The frame and every alpha below come from it, so the outline is on the one row or
@@ -3129,7 +3152,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
         if (l.pane == 0) continue;
         const ListLine& line = g_minus_lines[k];
         const bool shown = !line.name.empty();
-        if (l.vis != (shown ? 1 : 0)) SetVisible(ctx, l.pane, shown), l.vis = shown ? 1 : 0;
+        FadeVisible(ctx, l.pane, l.vis, shown);
         if (!shown) continue;
         if (const int box = line.value.empty() ? 0 : 1; l.box_vis != box) {
             for (std::size_t j = 0; j < 2; ++j) {
@@ -3144,10 +3167,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     }
     // (row 339b, 2b: a heart beside each Players row that names a player)
     for (std::size_t i = 0; i < g_minus_hearts.size(); ++i) {
-        const int want = g_minus_hearts_want[i] ? 1 : 0;
-        if (g_minus_hearts[i] != 0 && want != g_minus_hearts_vis[i]) {
-            SetVisible(ctx, g_minus_hearts[i], want != 0), g_minus_hearts_vis[i] = want;
-        }
+        FadeVisible(ctx, g_minus_hearts[i], g_minus_hearts_vis[i], g_minus_hearts_want[i]);
     }
     // (the heading's ZL and ZR icons beside it while its list has pages)
     // (and the list's card behind it while any line shows, ListCardShown)
@@ -3626,9 +3646,9 @@ void ForgetCoopMenu(const char* why) {
     for (MinusList& l : g_minus_lists) l = MinusList{};
     g_minus_keys = MinusKeys{};
     g_minus_help = 0, g_minus_vis = -1, g_minus_page_tab = -1, g_minus_cursor_set = false;
-    g_minus_note = 0, g_minus_note_text.clear(), g_minus_note_vis = -1;
-    g_minus_title = 0, g_minus_title_text.clear(), g_minus_title_vis = -1;
-    g_minus_column = 0, g_minus_column_vis = -1;
+    g_minus_note = 0, g_minus_note_text.clear(), g_minus_note_vis = {};
+    g_minus_title = 0, g_minus_title_text.clear(), g_minus_title_vis = {};
+    g_minus_column = 0, g_minus_column_vis = {};
     g_map_hide = false, g_minus_on = false, g_coop_open_ms = 0;
     LOG_INFO(Core, "coop: pause tab: CoopMenu_00 {}: its page forgotten", why);
 }
