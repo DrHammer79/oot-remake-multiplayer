@@ -19,3 +19,8 @@ press A
 loadsave 5400
 wait 600
 mark a-in
+# smoke-pause-b-0130: after 'mark title' the host's title presses wait for B's own save load (hookshot.py header_after),
+# so the host's save and flag reset never reach B on its title / file select (rc17s smoke: B then loaded slot_03 and
+# smoke-pause-B FAILED). 7200 ticks (120 s): B's 4 presses (~14 s) + its loadsave (at most 90 s) + slack. The REGEX is
+# hookshot.py SAVE_LOAD_LINE's. (Kept at the end: the warp stays on line 7, which tests cite.)
+#! after title B 7200 coop: save: the game (starts loading a save|loaded a save)
