@@ -658,8 +658,8 @@ public:
         return number < live_pvp_actor_.size() ? live_pvp_actor_[number].load(std::memory_order_relaxed) : 0;
     }
     // rc17 (native-pvp-0130): player `number`'s other live _Pvp body, parked (the hidden twin or the hidden donor),
-    // 0 otherwise. Only the copies' shield (CopyShield) takes it, so the body shown at the next swap is already
-    // invincible: the swap is show/hide, a frame apart, and a shield call takes a frame or two.
+    // 0 otherwise. Only the copies' Life hold (CopyLives) takes it, so the body shown at the next swap is already
+    // held: the swap is show/hide, a frame apart.
     std::uint64_t LivePvpParkedActor(std::uint8_t number) const {
         return number < live_pvp_parked_.size() ? live_pvp_parked_[number].load(std::memory_order_relaxed) : 0;
     }
