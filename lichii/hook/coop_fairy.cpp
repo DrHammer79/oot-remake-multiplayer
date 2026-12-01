@@ -465,6 +465,7 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 #include "coop_navi_probe.h"
 #include "coop_core_switches.h"
 #include "coop_svc.h"
+#include "coop_link_sound.h"
 #include "coop_look_share.h"
 #include "coop_puppet_config.h"
 
@@ -537,6 +538,24 @@ struct Glue {
     std::uint64_t probe_ms = 0;
     std::uint64_t probe_search_ms = 0;
     std::uint64_t probe_frames = 0;
+    std::uint64_t red_ms = 0;
+
+    // Row 316 (Status_Red): the calc thread, at a frame's start, every CoopLinkSound::kTrackEveryMs: whether our own
+    // Navi (CoopPose::OurNavi, 0 while put away) plays her red on an AS slot (the game's OneShotASPlay of
+    // Mat_Status_Red on her MaterialAnim partial at low life); CoopLinkSound sends it to the others as her key.
+    void NoteNaviRed(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
+        if (red_ms != 0 && now_ms - std::min(now_ms, red_ms) < CoopLinkSound::kTrackEveryMs) {
+            return;
+        }
+        red_ms = now_ms;
+        bool red = false;
+        if (const std::uint64_t navi = CoopPose::OurNavi(); navi != 0) {
+            for (const auto& slot : CoopNaviProbe::ReadActor(guest, navi).slots) {
+                red = red || CoopLinkSound::IsNaviRed(slot.name);
+            }
+        }
+        CoopLinkSound::NoteOurNaviRed(red, now_ms);
+    }
 
     // The calc thread, at a frame's start: our Navi and the live fairies, read only, for the bridge's `navi` member.
     // Only after a bridge `state` asked (CoopNaviProbe::Wanted), at most every kEveryMs; the Navi re-looked for at most
@@ -616,6 +635,7 @@ struct Glue {
             auto call = director->Step(guest, after_call, result, now_ms);
             if (!after_call) {
                 ProbeNavi(guest, now_ms);
+                NoteNaviRed(guest, now_ms);
             }
             if (!after_call && wings) {
                 // The start of a frame: the director has just found its live
