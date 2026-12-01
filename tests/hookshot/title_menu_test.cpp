@@ -335,6 +335,56 @@ TEST_CASE("title menu: only title time with nothing coming counts toward late, a
     CHECK(a.Line() == "your friend's save is in: load any save.");
 }
 
+TEST_CASE("title menu: race mode: nothing waits for a host's save, the line says whose save it is (row 378b)") {
+    const std::string line = "Race mode is on: Continue plays your own save, New Game starts a new one.";
+    SaveWait a;
+    a.OwnSaves();   // (no join: nothing)
+    CHECK(a.Line().empty());
+    a.Start(0, "Saria");
+    a.Step(100, Look(false, true));
+    CHECK(a.active());
+    a.OwnSaves();
+    CHECK_FALSE(a.active());   // (the title's co-op rows work)
+    CHECK_FALSE(a.waiting());
+    CHECK(a.watching());
+    CHECK(a.Line() == line);
+    Run(a, 200, 3 * SaveWait::kWaitSaveMs, Look(false, true));   // (never late)
+    CHECK(a.Line() == line);
+    a.Step(3 * SaveWait::kWaitSaveMs + 100, Look(false, false, false, true));   // (their own save loaded)
+    CHECK(a.Line().empty());
+    CHECK_FALSE(a.watching());
+    // the session ends on the title: the line goes; a session not on yet is no end
+    SaveWait b;
+    SaveWait::Input off = Look(false, true);
+    off.session_live = false;
+    b.Start(0, "Saria");
+    b.OwnSaves();
+    b.Step(100, off);
+    CHECK(b.Line() == line);
+    b.Step(200, Look(false, true));
+    b.Step(300, off);
+    CHECK(b.Line().empty());
+    // late: the setting came after the wait
+    SaveWait c;
+    c.Start(0, "Saria");
+    Run(c, 100, SaveWait::kWaitSaveMs + 2000, Look(false, true));
+    c.OwnSaves();
+    CHECK(c.Line() == line);
+    // a player's own pick stays theirs
+    SaveWait d;
+    d.Start(0, "Saria");
+    d.PlayerChose();
+    d.OwnSaves();
+    CHECK(d.chose());
+    CHECK(d.Line().empty());
+    // the host's save in: nothing changes
+    SaveWait e;
+    e.Start(0, "Saria");
+    e.Step(100, Look(true, true));
+    e.OwnSaves();
+    CHECK(e.Line() == "Saria's save is in: load any save.");
+}
+
 TEST_CASE("title menu: a host with no save: the wait stops at once (hostsave-fix)") {
     SaveWait a;
     a.Start(0, "Saria");

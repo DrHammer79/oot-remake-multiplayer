@@ -83,6 +83,10 @@ bool HostSaveComing();
 // The host said it has no save yet (a new game): nothing to wait for.
 bool HostHasNoSave();
 
+// Row 378b: this guest's session chose its own saves because the host's race mode is on (the folder choice itself says
+// so): no host's save is asked or comes, so nothing may wait for one. LICHII_COOP_TEST_OWN_SAVE (a test) is not this.
+bool KeepsOwnSaves();
+
 // Hookshot: a session has chosen its save folder and is still connected (false before that, and once it ended:
 // the host dropped, the link went, Leave). A title waiting for the host's save stops when it goes off.
 bool SessionLive();
