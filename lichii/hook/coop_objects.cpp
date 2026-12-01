@@ -1966,8 +1966,8 @@ std::atomic<u64>& TheLinkActorAt() {
 // True PvP's guard probe (docs/native-puppets.md 5.3 B, U5; reports/fable-puppet-pvp-2.md step 2): our Link's two
 // guard words as the last walk read them, packed: bits 0-7 the player part's byte +0x32 (QueryDynamicEquipmentIs
 // PlayerGuardFront's bit 4), bits 8-39 the low word at EquipmentUser +0x13a0 (QueryTargetIsGuarding's bit 5), bit 63
-// read. 0: not read (PvP native off, or no Link). Read only while the PvP glue is on; logged at each strike, never used
-// for a decision until the probe has measured both.
+// read. 0: not read (PvP native off, or no Link). Read only while the PvP glue is on. Bit 5 is path B's guard state
+// (CoopPvpNative::GuardOn, gap 5: the game's own guard, set by the EquipmentUser's step main+0x20f5e8 from any AS slot).
 std::atomic<u64>& TheLinkGuardWords() {
     static std::atomic<u64> words{0};
     return words;
