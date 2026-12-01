@@ -186,7 +186,19 @@ void Table::Receive(std::uint64_t actor, const BrainState& board) {
     }
     Entry& e = it->second;
     e.in = board;
-    e.left.clear();  // (boss-copy-hot: a value the game refused is asked again for the owner's new values)
+    // boss-copy-hot (review-b213-1): a value the game refused is asked again only when the owner's value of THAT key
+    // changed. The board changes much more often (its CCT move state, its target place): a locked key is not asked
+    // again for those.
+    std::erase_if(e.left, [&board, &e](const BrainValue& v) {
+        const BrainValue* want = ValueOf(board, v.key);
+        if (want == nullptr) {
+            return true;
+        }
+        const bool boolean = std::any_of(e.slots.begin(), e.slots.end(), [&v](const Slot& s) {
+            return s.key.id == v.key && s.key.kind == Kind::boolean;
+        });
+        return (boolean ? (want->value != 0 ? 1 : 0) : want->value) != v.value;  // (left: as CopyPlan asked it)
+    });
     if (e.member.role == Role::owner && !board.values.empty()) {
         // The hand-over state came after the news: put in as well.
         Note(e.member.name + ": blackboard: its old owner's move state came after it was ours: put in now");
