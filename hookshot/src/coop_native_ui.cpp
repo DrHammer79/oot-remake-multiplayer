@@ -745,6 +745,37 @@ std::pair<int, int> Look(Game& game, std::uint64_t screen) {
     }
     return {state, request};
 }
+
+// revive-bar-0131-2: the game's banner queue, 0 when unreadable (no menu manager or queue yet). The manager holds a
+// POINTER to it at addr::kInfoQueue (every game use: 'ldr x0, [manager, #0x520]', a null check, then the queue).
+std::uint64_t InfoQueue(Game& game) {
+    std::uint64_t manager = 0, queue = 0;
+    if (!ReadValue(game, game.At(addr::kMenuManagerAt), manager) || manager == 0 ||
+        !ReadValue(game, manager + addr::kInfoQueue, queue)) {
+        return 0;
+    }
+    return queue;
+}
+
+// A line of ours is up: its time on the queue's idle clock back to 0, as the game does for a line of its own it
+// posts again (f_804d4180), so the queue's idle close (past 180, about 3 s) never shuts it. Never for the game's own.
+void HoldIdle(Game& game) {
+    const std::uint64_t queue = InfoQueue(game);
+    float idle = 0.0f;
+    if (queue != 0 && ReadValue(game, queue + addr::kInfoQueueIdle, idle) && idle != 0.0f) {
+        WriteValue(game, queue + addr::kInfoQueueIdle, 0.0f);
+    }
+}
+
+// The game wants the banner for a line of its own: the queue closes ours for it (request -4), or the banner is shut
+// and the queue holds a line it is about to show. Then the game wins: ours waits and comes back once it is gone.
+bool GameLineWaits(Game& game, int request, bool shut) {
+    if (request == addr::kCloseForQueued) return true;
+    if (!shut) return false;
+    const std::uint64_t queue = InfoQueue(game);
+    std::int32_t count = 0;
+    return queue != 0 && ReadValue(game, queue + addr::kInfoQueueCount, count) && count > 0;
+}
 }  // namespace
 
 BannerStats Stats() {
@@ -756,7 +787,7 @@ std::string StatsJson(const BannerStats& s) {
     const auto b = [](bool v) { return v ? "true" : "false"; };
     return std::string("{\"opens\":") + std::to_string(s.opens) + ",\"reopens\":" + std::to_string(s.reopens) +
            ",\"shut_by_game\":" + std::to_string(s.shut_by_game) + ",\"taken_by_game\":" +
-           std::to_string(s.taken_by_game) + ",\"sets\":" + std::to_string(s.sets) + ",\"type_resets\":" + std::to_string(s.type_resets) + ",\"state\":" +
+           std::to_string(s.taken_by_game) + ",\"put_back\":" + std::to_string(s.put_back) + ",\"sets\":" + std::to_string(s.sets) + ",\"type_resets\":" + std::to_string(s.type_resets) + ",\"state\":" +
            std::to_string(s.state) + ",\"request\":" + std::to_string(s.request) + ",\"holds\":\"" +
            (s.holds == Holds::kOurs ? "ours" : s.holds == Holds::kGames ? "game" : "shut") + "\",\"page\":" +
            b(s.page) + ",\"held\":" + b(s.held) + "}";
@@ -779,6 +810,23 @@ bool Banner::KeptUp(Game& game, std::uint64_t screen) {
     AddLine("open asked while up (state " + std::to_string(state) + ", request " + std::to_string(request) + ", " +
             (up_ ? "held line" : page_ ? "page" : "new") + "): kept up, not opened again");
     return true;
+}
+
+bool Banner::KeepUp(Game& game, std::uint64_t screen, int state, int request, const char* what) {
+    {
+        std::lock_guard lock(g_stats_mutex);
+        ++g_stats.put_back;
+        // (its own count: the banner's log is sampled after 300 lines, these are the proof of who closed it)
+        static std::uint64_t said = 0;
+        if ((said < 50 || said % 100 == 0) && g_lines.size() < 64) {
+            g_lines.push_back(std::string("coop: native ui: banner: the game closed the ") + what + " (state " +
+                              std::to_string(state) + ", request " + std::to_string(request) +
+                              "): put back up at once (open_Direct)");
+        }
+        ++said;
+    }
+    closed_ = false;
+    return Open(game, screen, addr::kInfoOpenDirect);
 }
 
 bool Banner::Raise(Game& game, std::uint64_t screen) {
@@ -846,6 +894,8 @@ bool Banner::Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t n
     const Holds holds = Holding(game, ring);
     if (holds == Holds::kGames) return false;  // the game's own banner (or none): the page waits
     const std::uint64_t screen = BannerScreen(game);
+    // revive-bar-0131-2: the game is about to show a line of its own (or closes ours for it): the page waits too.
+    if (screen != 0 && GameLineWaits(game, Look(game, screen).second, holds == Holds::kNothing)) return false;
     const std::uint64_t ref = ring.Put(game, BannerText(page));
     // (a page of ours up already, or a banner of ours that shows: only the text changes, typing-blink-0121)
     const bool reopen = !(page_ && holds == Holds::kOurs) && !(screen != 0 && KeptUp(game, screen));
@@ -903,11 +953,25 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
         shown_.clear();
         return held.has_value();
     }
-    const Holds holds = Holding(game, ring);
+    Holds holds = Holding(game, ring);
     Note(game, screen, holds);
     if (holds != Holds::kOurs && tint_.tinted()) {
         tint_.Restore(game, ring);   // (the game's own banner, or shut: its own colour)
     }
+    // revive-bar-0131-2: a page of ours in its time (a chat page, a notice, the typed line Show keeps up) that the game
+    // closes, not for a line of its own: back up at once, nothing replayed (before, the typed line came back with its
+    // 'open' played again). For a game line it goes (pages are one-shot; the typed line comes back by Show after it).
+    if (page_ && !held && !closed_ && now_ms < until_ && holds != Holds::kGames) {
+        const auto [state, request] = Look(game, screen);
+        const bool shut = holds == Holds::kNothing;
+        if (!GameLineWaits(game, request, shut) && (shut || state == addr::kStateClosing || request < 0) &&
+            KeepUp(game, screen, state, request, "page")) {
+            holds = Holds::kOurs;
+        }
+    }
+    // The root cause of the blinks (revive-bar-0131-2): the game's queue closes ANY open banner after about 3 s idle.
+    // While a line of ours is up, its idle clock stays at 0, as the game's own repost does: never for the game's own.
+    if (holds == Holds::kOurs && (page_ || up_)) HoldIdle(game);
     if (holds == Holds::kNothing) page_ = false;   // (our page closed by itself)
     if (page_ && !held && now_ms >= until_) End(game, ring);   // the page's time is over
     if (!held) {
@@ -927,7 +991,25 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
         shown_.clear();
         return true;
     }
-    const bool shut = holds == Holds::kNothing;  // closed (by itself, or never opened) and no open asked
+    // revive-bar-0131: the held line was up and the game closed it (no close of ours: we never close a held line):
+    // it was put up again only once shut, with the Type reset and the 'open' played after the game's 'close': the
+    // line blinked out and back while a player was helped up (row 381, owner-final3 game-out-A 218710: "ours -> shut
+    // (state 0, request 0, held line)" mid-revive). revive-bar-0131-2: that close was the queue's idle close (HoldIdle
+    // above stops it at its source).
+    bool shut = holds == Holds::kNothing;  // closed (by itself, or never opened) and no open asked
+    const auto [state, request] = Look(game, screen);
+    if (GameLineWaits(game, request, shut)) {
+        // The game wants the banner for a line of its own: it wins, the held line waits (as for kGames above) and is
+        // put up again once the game's line is gone. Never fought over (an open of ours now: closed again, -4).
+        up_ = false;
+        shown_.clear();
+        return true;
+    }
+    // Any other close not ours (none known once the idle close is held off): back up at once, nothing replayed.
+    if (up_ && !closed_ && (shut || state == addr::kStateClosing || request < 0)) {
+        if (!KeepUp(game, screen, state, request, "held line")) return true;
+        shut = false;   // (up again: only its text may change below)
+    }
     if (text != shown_ || !up_ || shut) {
         // Up with the held line already: only its text changes (the revive's share, the clock), nothing replayed.
         const bool opening = (!up_ || shut) && !KeptUp(game, screen);   // (shows already: typing-blink-0121)
