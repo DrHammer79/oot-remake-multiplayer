@@ -499,6 +499,16 @@ def build_native_copy(members, age, collect, flatten, pvp_clients=None, file=Non
     if pvp:
         report["attention"] = native_pvp_attention(members, comps, actor, files, pvp_clients)
         report["components"].append("AttentionSenderRef")
+        # pvp-aim-pos: its own position calculator (Navi, the lock-on cursor and camera at the body, not the feet)
+        from .build import pvp_position_calculator, BuildError, POSITION_CALCULATOR_REF
+        try:
+            calc = pvp_position_calculator(members, comps, actor, age)
+        except BuildError as e:
+            raise NativeCopyError(str(e)) from e
+        for path, (data, _) in calc.items():
+            files[path] = data
+            comps[POSITION_CALCULATOR_REF] = "?" + path
+        report["components"].append(POSITION_CALCULATOR_REF)
         react_src = _ref(comps["ReactionRef"])  # (native_pvp_attention checked it is in the pack)
         comps["ReactionRef"] = _put(files, react_src, actor, pvp_reaction(members, react_src))  # row 383
         report["components"].append("ReactionRef")
