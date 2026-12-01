@@ -431,20 +431,73 @@ TEST_CASE("pvp native: guarding is a guard animation facing the attacker") {
     CHECK(GuardAnim("Act_Guard_Wait"));
     CHECK(GuardAnim("reactionGUARD"));
     CHECK_FALSE(GuardAnim("Act_Walk"));
-    CHECK(FacesToward(ahead, self, Vec3{0, 0, 2}));
-    CHECK(FacesToward(ahead, self, Vec3{1, 0, 2}));          // 27 degrees off
-    CHECK_FALSE(FacesToward(ahead, self, Vec3{2, 0, 0.5f})); // 76 degrees off
-    CHECK_FALSE(FacesToward(back, self, Vec3{0, 0, 2}));
-    CHECK(FacesToward(right, self, Vec3{2, 0, 0}));
-    CHECK_FALSE(FacesToward(ahead, self, self));              // on top of us: no direction
-    const std::optional<std::string_view> guard{"Act_Guard_Wait"};
-    CHECK(Guarding(guard, ahead, self, Vec3{0, 0, 2}));
-    CHECK_FALSE(Guarding(guard, back, self, Vec3{0, 0, 2}));
-    CHECK_FALSE(Guarding(std::optional<std::string_view>{"Act_Run"}, ahead, self, Vec3{0, 0, 2}));
-    CHECK_FALSE(Guarding(std::nullopt, ahead, self, Vec3{0, 0, 2}));
-    CHECK_FALSE(Guarding(guard, std::nullopt, self, Vec3{0, 0, 2}));
+    const float d60 = 60.0f, d120 = 120.0f;
+    CHECK(FacesToward(ahead, self, Vec3{0, 0, 2}, d60));
+    CHECK(FacesToward(ahead, self, Vec3{1, 0, 2}, d60));          // 27 degrees off
+    CHECK_FALSE(FacesToward(ahead, self, Vec3{2, 0, 0.5f}, d60)); // 76 degrees off
+    CHECK(FacesToward(ahead, self, Vec3{2, 0, 0.5f}, d120));
+    CHECK_FALSE(FacesToward(back, self, Vec3{0, 0, 2}, d120));
+    CHECK(FacesToward(right, self, Vec3{2, 0, 0}, d60));
+    CHECK_FALSE(FacesToward(ahead, self, self, d120));              // on top of us: no direction
     const float nan = std::numeric_limits<float>::quiet_NaN();
-    CHECK_FALSE(Guarding(guard, proto::Quat{nan, 0, 0, 1}, self, Vec3{0, 0, 2}));
+    CHECK_FALSE(Guarding(true, false, proto::Quat{nan, 0, 0, 1}, self, Vec3{0, 0, 2}));
+    CHECK_FALSE(Guarding(true, false, std::nullopt, self, Vec3{0, 0, 2}));
+    CHECK_FALSE(Guarding(false, false, ahead, self, Vec3{0, 0, 2}));
+}
+
+// Gap 5 (reports/hot-pvp-study.md, reports/pvp-guard.md): blocking failed while strafing. The game's guard is
+// EquipmentUser +0x13a0 bit 5, set from ANY AS slot (main+0x20f430..0x20f5e8), and its angle is
+// GuardableAngleMaxDeg 120 from the facing, cut to BackwardAtkAngleMinDegForToggle 90 while Z-targeting.
+TEST_CASE("pvp native: guarding is the game's guard bit at the game's angle (gap 5)") {
+    const proto::Quat ahead{0, 0, 0, 1};  // facing +z
+    const Vec3 self{0, 0, 0};
+    // Packed as CoopObjects::OurLinkGuardWords: bit 63 read, bits 8-39 EquipmentUser +0x13a0, bits 0-7 part +0x32.
+    const std::uint64_t up = kGuardWordsRead | (std::uint64_t{0x20} << kGuardWordsEuShift);
+    const std::uint64_t down = kGuardWordsRead | (std::uint64_t{0x40} << kGuardWordsEuShift) | 0x10;
+    CHECK(GameGuardBit(up) == std::optional<bool>{true});
+    CHECK(GameGuardBit(down) == std::optional<bool>{false});
+    CHECK_FALSE(GameGuardBit(std::uint64_t{0x20} << kGuardWordsEuShift));  // no read bit: not read
+    CHECK_FALSE(GameGuardBit(std::nullopt));
+
+    // Z-strafing with the shield up: the main AS is the lock-on walk, the shield is the upper body's. The game's bit
+    // is set, so it guards (the old main-AS-name rule said no: the bug).
+    const std::optional<std::string_view> strafe{"LockOnMove"};
+    CHECK_FALSE(GuardAnim(*strafe));
+    CHECK(GuardOn(up, strafe));
+    CHECK(LockOnStance(*strafe));
+    CHECK(Guarding(GuardOn(up, strafe), LockOnStance(*strafe), ahead, self, Vec3{0, 0, 2}));
+    // Crouch guard and the crouching lock-on walk: the same bit.
+    CHECK(GuardOn(up, std::optional<std::string_view>{"CrouchLockOnMove"}));
+    CHECK(GuardOn(up, std::optional<std::string_view>{"Wait"}));
+    // A guard name but the game says no (the shield down, broken, or none in hand): no guard.
+    CHECK_FALSE(GuardOn(down, std::optional<std::string_view>{"ReactionGuardBreak"}));
+    // Words not read: the AS name rule.
+    CHECK(GuardOn(std::nullopt, std::optional<std::string_view>{"CrouchGuard"}));
+    CHECK_FALSE(GuardOn(std::nullopt, strafe));
+    CHECK_FALSE(GuardOn(std::nullopt, std::nullopt));
+
+    // The angle: 120 degrees from the facing, 90 while Z-targeting (IsGuardFailureAttackerBackward).
+    CHECK(GuardHalfDeg(false) == kGuardableAngleMaxDeg);
+    CHECK(GuardHalfDeg(true) == kBackwardAtkAngleMinDegForToggle);
+    const auto at_deg = [&](float deg) {
+        const float r = deg * 3.14159265f / 180.0f;
+        return Vec3{2.0f * std::sin(r), 0, 2.0f * std::cos(r)};
+    };
+    CHECK(Guarding(true, false, ahead, self, at_deg(75)));    // the old 60 degrees refused it
+    CHECK(Guarding(true, true, ahead, self, at_deg(75)));
+    CHECK(Guarding(true, false, ahead, self, at_deg(-110)));
+    CHECK_FALSE(Guarding(true, true, ahead, self, at_deg(-110)));  // beside/behind while Z-targeting
+    CHECK_FALSE(Guarding(true, true, ahead, self, at_deg(90)));
+    CHECK_FALSE(Guarding(true, false, ahead, self, at_deg(130)));
+    CHECK_FALSE(Guarding(true, false, ahead, self, at_deg(180)));
+
+    // The ring keeps each frame's guard and stance: a strike seen while Z-strafing with the shield up is guarded.
+    GuardRing ring;
+    ring.Push(1'000'000, GuardOn(up, strafe), true, ahead, self);
+    ring.Push(1'016'000, GuardOn(down, strafe), true, ahead, self);
+    CHECK(ring.Toward(1'000'000, 8'000, at_deg(30)));
+    CHECK_FALSE(ring.Toward(1'000'000, 8'000, at_deg(100)));   // Z-targeting: 90 at most
+    CHECK_FALSE(ring.Toward(1'016'000, 8'000, at_deg(30)));    // lowered
 }
 
 TEST_CASE("pvp native: a copy's hit id is a strike only when it moved, on the same actor, not to our replay") {
