@@ -270,13 +270,30 @@ public:
     static constexpr std::uint64_t kKeepUs = 1'500'000;
     static constexpr std::size_t kKeep = 64;
 
+    // What one of our actors is (PvP gap 8: a hit on a player's _Pvp copy names it): a shot's or blast's made
+    // object id (the spawn sync's own), or our Link's cast field (Din's Fire's dome, CoopSpawn::CastFieldKey).
+    struct Shot {
+        std::optional<coop::protocol::ObjectId> made;
+        bool blast = false;  // a bomb or a bombchu (CoopProjectiles::Info::blasts)
+        bool cast = false;   // a cast field, not a projectile: Was() does not name it
+        std::uint8_t cause = 0;  // a shot's or blast's DamageCause (CauseOf its kind), the 242 ledger's item kind
+    };
+
     void Note(std::uint64_t address, std::uint64_t now_us);
+    void Note(std::uint64_t address, std::uint64_t now_us, const Shot& what);
     bool Was(std::uint64_t address, std::uint64_t now_us) const;
+    // The shot, blast or cast at `address`, kept as Was keeps it; nothing when it is none of ours.
+    std::optional<Shot> Find(std::uint64_t address, std::uint64_t now_us) const;
     void Reset();
 
 private:
+    struct Seen {
+        std::uint64_t address = 0;
+        std::uint64_t last_us = 0;
+        Shot what;
+    };
     mutable std::mutex mutex_;
-    std::deque<std::pair<std::uint64_t, std::uint64_t>> seen_;  // address, last seen
+    std::deque<Seen> seen_;
 };
 
 OwnShots& TheOwnShots();
