@@ -1928,8 +1928,9 @@ $script:KitCharselIpsShift = 0x8001FF00L
 # has them is made again. cz3, row 280: the default part keeps Model/Player_Dark_Animation.Skeleton, which his adult Link
 # packs name; a default part stamped with an older one has no adult Link, so it is made again. cz3g, row 280: each part
 # is checked (tools\puppet_pack\part_check.py: a kept file naming a file neither the part nor the game has is left out,
-# the game's own used); a part stamped with an older one was never checked, so it is made again.)
-$script:KitCharselStrip = 'cz3g'
+# the game's own used); a part stamped with an older one was never checked, so it is made again. cz4a, row 314: every
+# character's arm stubs are folded for the hand IK (charsel_arms.py); a copy stamped with an older one was not.)
+$script:KitCharselStrip = 'cz4a'
 
 # An IPS32 file's records: @{ At (offset); Size (bytes it changes); From; To (the record's bytes in the file) }, or a
 # throw when it is not one. IPS32: 'IPS32', records (u32 BE offset, u16 BE size, the bytes; size 0: u16 BE run length
@@ -2157,6 +2158,18 @@ function Get-KitGameRomfs([string]$ModsDir) {
 # its release, <mod>\coop-release-files.txt) or 'check' (after: a kept file naming a released file neither the part nor
 # the game has is left out, the game's own used, and <mod>\coop-fallback.txt holds one line the module shows).
 # @{ Code (0 done, 2 could not, -1 no tool or Python); Lines }.
+# Row 314: tools\puppet_pack\charsel_arms.py on a Character Select folder the kit makes: each character's arm stubs
+# (Fx_Arm_2 / Fx_Wrist, Snail's rig) folded into their joints, so the game's hand IK (Wrist's parent and grandparent:
+# the bow, hookshot, hammer, Epona, lifts, climbing) bends the elbow and the shoulder as on Link. Nothing moves at rest.
+# @{ Code (0 done, 2 could not, -1 no tool or Python); Lines }.
+function Invoke-KitCharselArms([string]$Kit, [string]$Mod, [string]$Romfs) {
+    $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
+    $tool = Join-Path $Kit 'tools\puppet_pack\charsel_arms.py'
+    if (-not (Test-Path -LiteralPath $tool) -or -not (Test-Path -LiteralPath $python)) { return @{ Code = -1; Lines = @() } }
+    $out = @(& $python -I -B $tool --mod $Mod --romfs $Romfs 2>&1 | ForEach-Object { "$_" })
+    return @{ Code = $LASTEXITCODE; Lines = $out }
+}
+
 function Invoke-KitPartCheck([string]$Kit, [string]$What, [string]$Mod, [string[]]$More = @()) {
     $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
     $tool = Join-Path $Kit 'tools\puppet_pack\part_check.py'
@@ -2293,6 +2306,8 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
             # models are guarded by the module itself (coop_char_slots). Never stops the install.)
             $gr = Get-KitGameRomfs $ModsDir
             if ($gr) {
+                $ar = Invoke-KitCharselArms $Kit $new $gr
+                if ($ar.Code -eq 2) { $r.Lines += "Character Select: $(@($ar.Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1); the characters' arms stay as his release has them." }
                 $pc = Invoke-KitPartCheck $Kit 'check' $new @('--romfs', $gr, '--name', 'Character Select', '--guarded', '^Model/Player_(Adult|Child)_C\d{3}\.')
                 if ($pc.Code -eq 2) { $r.Lines += "Character Select: its files could not be checked ($(@($pc.Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1)); it is put in as it is." }
                 elseif ($pc.Code -eq 0) {
