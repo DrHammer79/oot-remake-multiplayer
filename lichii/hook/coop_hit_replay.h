@@ -32,7 +32,7 @@ inline constexpr std::uint64_t kLastHitId = 0x1b18;
 inline constexpr std::uint64_t kHitLateMs = 200;  // under Sync::kHurtWaitUs: a hit that waited longer is dropped
 
 // The Kokiri Sword hit a ReDead took (live dump, 2026-11-09): the incoming hit at +0x240..+0x2d8 (attacker
-// actor +0x240, hit id +0x248, present +0x24c, attack kind +0x250, the hit's place +0x27c, the attacker's place
+// handle +0x240 (ResolveAttacker), hit id +0x248, present +0x24c, attack kind +0x250, the hit's place +0x27c, the attacker's place
 // +0x2a0). The list links from +0x2d8 on are left alone. Our own player stands in as the attacker.
 inline constexpr std::array<std::uint32_t, 0x98 / 4> kHitTemplate{
     0x472d7288, 0x00000021, 0x000000b9, 0x00000001,  // +0x240 attacker, id, present
@@ -50,6 +50,7 @@ inline constexpr std::array<std::uint32_t, 0x98 / 4> kHitTemplate{
 using Record = std::array<std::uint32_t, 0x98 / 4>;  // the incoming hit, +0x240..+0x2d8 (protocol 14's HitRecord)
 
 // Indexes into a Record.
+inline constexpr std::size_t kRecHandleId = 2;  // +0x248: the id the attacker handle must still hold
 inline constexpr std::size_t kRecPresent = 3;
 inline constexpr std::size_t kRecKind = 0x250 / 4 - kHitRecord / 4;   // attack kind, two words (the header's too)
 inline constexpr std::size_t kRecPlace = 0x27c / 4 - kHitRecord / 4;  // the hit's place, 3 floats
@@ -67,6 +68,59 @@ inline Record WithHitKind(const Record& other) {
         rec[i] = other[i];
     }
     return rec;
+}
+
+// pvp-attacker-handle (B #213): the record's first word (Life +0x240) is a HANDLE to the hit's attacker, never the
+// actor. The game's own Life step (f_710049d8c0, c_026.cpp L_710049de68) takes h = [Life+0x240], id = [Life+0x248]
+// (u32); only when id != ~0 and [h+0x48] (u32) == id is the attacker the actor [h+0x40], and then only while that
+// actor's state [actor+0x2c] is not 7..11 (going away); else the hit has no attacker. Every co-op read of the
+// attacker goes through ResolveAttacker, so it names the same actor the game does (0: none). `read(address, out,
+// size)` reads guest memory and returns false when it cannot.
+inline constexpr std::uint64_t kHandleActor = 0x40;
+inline constexpr std::uint64_t kHandleId = 0x48;
+inline constexpr std::uint32_t kNoHandleId = 0xffffffffu;
+inline constexpr std::uint64_t kAttackerState = 0x2c;
+inline constexpr std::uint32_t kAttackerGoneFirst = 7;  // states 7..11: the game names no attacker
+inline constexpr std::uint32_t kAttackerGoneCount = 5;
+
+template <typename Read>
+std::uint64_t ResolveAttacker(std::uint64_t handle, std::uint32_t id, Read&& read) {
+    if (handle == 0 || id == kNoHandleId) {
+        return 0;
+    }
+    std::uint32_t held = 0;
+    if (!read(handle + kHandleId, &held, sizeof held) || held != id) {
+        return 0;
+    }
+    std::uint64_t actor = 0;
+    if (!read(handle + kHandleActor, &actor, sizeof actor) || actor == 0) {
+        return 0;
+    }
+    std::uint32_t state = 0;
+    if (!read(actor + kAttackerState, &state, sizeof state) || state - kAttackerGoneFirst < kAttackerGoneCount) {
+        return 0;
+    }
+    return actor;
+}
+
+// The same from a record copy (its words 0..1 the handle, word 2 the id).
+template <typename Read>
+std::uint64_t ResolveAttacker(const Record& rec, Read&& read) {
+    std::uint64_t handle = 0;
+    std::memcpy(&handle, rec.data(), sizeof handle);
+    return ResolveAttacker(handle, rec[kRecHandleId], read);
+}
+
+// The same from a Life component in guest memory.
+template <typename Read>
+std::uint64_t ResolveLifeAttacker(std::uint64_t life, Read&& read) {
+    std::uint64_t handle = 0;
+    std::uint32_t id = kNoHandleId;
+    if (life == 0 || !read(life + kHitRecord, &handle, sizeof handle) ||
+        !read(life + kHitRecord + 4 * kRecHandleId, &id, sizeof id)) {
+        return 0;
+    }
+    return ResolveAttacker(handle, id, read);
 }
 
 struct Hit {

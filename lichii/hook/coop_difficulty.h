@@ -175,9 +175,9 @@ enum class Kind : std::uint8_t {
 // An attacker whose hit on Link is the enemies' damage: an enemy or a boss
 // (Enemy_*), or an enemy's shot (`enemy_shot`: coop_enemy_shots.h).
 bool IsEnemy(std::string_view actor_name, bool enemy_shot);
-// The incoming hit's attacker actor: a u64 at this offset in a Life component
-// (the hit record the Life step reads; coop_objects.cpp kHitTemplate).
-inline constexpr std::uint64_t kHitAttacker = 0x240;
+// The incoming hit's attacker actor is the one the game's Life step takes
+// from its record's handle (CoopHitReplay::ResolveLifeAttacker; the Life
+// component's +0x240 word is a handle, never the actor itself).
 
 // Addresses and their Kind, with each Life component's carry. One writer
 // (the object walk, present thread: Mark and Clear), any number of readers

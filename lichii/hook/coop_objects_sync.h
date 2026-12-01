@@ -1038,7 +1038,7 @@ public:
     void SetPlayer(std::optional<coop::protocol::Vec3> player) { player_ = player; }
 
     // Row 230. Present thread, before Tick: our own Link took a new hit (its Life step, CoopObjects::NoteOurLinkStepHit)
-    // whose attacker stood at `from` (the hit record's +0x2a0; its +0x240 word is a sensor, not an actor), with these
+    // whose attacker stood at `from` (the hit record's +0x2a0; its +0x240 word is a handle, not an actor), with these
     // kind words (+0x250..) and `took` quarters. The next Tick shares it when a screamer we own stands at `from`
     // (ScreamerAt) and the hit is its scream (IsScream).
     void NoteOurLinkHit(const coop::protocol::Vec3& from,
