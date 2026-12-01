@@ -1276,3 +1276,56 @@ TEST_CASE("lift-hot-model-b (review-c123-35 nit): a carrier that goes idle witho
     CHECK_FALSE(spent.GaveUp());
     CHECK(spent.Frame(false, true, false) == D::let_go);
 }
+
+TEST_CASE("lift player: row 378, the Lifter takes the copy before it moves: kept, never let go, and asked") {
+    // rc17s (owner, A's log 10608-10624, B's 12973-12999): 'picking up' -> 'our Link's Lifter holds this copy' ->
+    // the same frame 'still holds this copy as it is placed again: the game lets go first' -> 'carrying' -> 'no lift'.
+    // The take comes before the move: LiftYield waited for kMovedM, so LetGoFirst dropped every carry.
+    const Vec3 floor{0.5f, 0.0f, 0.0f};
+    const std::optional<Vec3> ours = kLink;
+    const auto picking = std::optional<OurLift>(OurLift::picking);
+    const auto carrying = std::optional<OurLift>(OurLift::carrying);
+    const auto none = std::optional<OurLift>(OurLift::none);
+    SUBCASE("standing: held this copy where we drew it: the yield starts, so LetGo calls nothing") {
+        LiftYield y;
+        const bool kept = y.Frame(floor, floor, ours, picking, none, false, false, true, HeldBy::this_copy);
+        CHECK(kept);  // old code: false (not moved), and LetGo's first frame was a drop
+        LetGo g;
+        CHECK(g.Frame(true, kept) == LetGo::Do::nothing);
+        // Kept while the game carries it, moved or not, until the Lifter's hold (SetGameHolds) takes over.
+        CHECK(y.Frame(floor, floor, ours, carrying, picking, false, false, true, HeldBy::this_copy));
+        CHECK(y.Frame(Vec3{0.0f, 0.9f, 0.0f}, floor, ours, carrying, carrying, false, false, true,
+                      HeldBy::this_copy));
+        CHECK_FALSE(y.Frame(Vec3{0.0f, 0.9f, 0.0f}, floor, ours, carrying, carrying, false, true, true,
+                            HeldBy::this_copy));  // the hold itself (asked, yes)
+    }
+    SUBCASE("downed: the same, the copy on the ground under our Link") {
+        LiftYield y;
+        CHECK(y.Frame(kLink, kLink, ours, picking, none, false, false, true, HeldBy::this_copy));
+    }
+    SUBCASE("still never for a copy our Link does not take, nor once the lift is spent (refused): let go") {
+        LiftYield y;
+        CHECK_FALSE(y.Frame(floor, floor, ours, picking, none, false, false, true, HeldBy::nothing));
+        CHECK_FALSE(y.Frame(floor, floor, ours, picking, none, false, false, true, HeldBy::other));
+        CHECK_FALSE(y.Frame(floor, floor, ours, none, none, false, false, true, HeldBy::this_copy));  // no lift
+        LiftYield r;
+        CHECK(r.Frame(floor, floor, ours, picking, none, false, false, true, HeldBy::this_copy));
+        CHECK_FALSE(r.Frame(floor, floor, ours, carrying, picking, false, true, true, HeldBy::this_copy));  // held
+        const bool kept = r.Frame(floor, floor, ours, carrying, carrying, false, false, true, HeldBy::this_copy);
+        CHECK_FALSE(kept);  // the hold ended (refused): spent, so the game is asked to let go
+        LetGo g;
+        CHECK(g.Frame(true, kept) == LetGo::Do::let_go);
+    }
+    SUBCASE("the Lifter asks from the take, before any move") {
+        Lifter l;
+        l.SetOurLift(OurLift::picking);
+        std::uint64_t now = 0;
+        CopyView c = Copy(2, floor, floor);  // left to the game, not moved
+        c.held = true;
+        CHECK_FALSE(l.Frame(kLink, {c}, now += kFrame).ask);
+        const auto out = l.Frame(kLink, {c}, now += kFrame);
+        REQUIRE(out.ask);  // old code: never ('not moved from where we drew it')
+        CHECK(out.ask->lifted == 2);
+        CHECK(out.skipped == 0);
+    }
+}
