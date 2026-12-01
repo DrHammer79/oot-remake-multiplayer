@@ -1197,6 +1197,7 @@ private:
     bool own_held_read_said_ = false;
     std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
     bool own_lift_read_said_ = false;                       // 'verbs not read' logged
+    bool own_throw_said_ = false;  // lift-throw-0131: the Lifter's throw words logged for this throw
     float tint_ = 0.0f;
     std::atomic<bool> null_reads_zero_{true};
     mutable std::mutex tunic_mutex_;
@@ -1604,6 +1605,9 @@ void SetOurLinkLifts(bool lifts);
 // director read it on its last frame; nothing when not read or older than kOurLiftStaleMs (no director frame: the
 // glue falls back to the animation gate). Any thread.
 std::optional<CoopLiftPlayer::OurLift> OurLinkLift();
+// lift-throw-0131: our Link's main action verb is the throw (CoopLiftPlayer::verb::kThrow), as the director read it on
+// its last frame (not read or stale: no). Any thread.
+bool OurLinkThrows();
 std::uint8_t GameHolds();
 // lift-hot-model-b (third games, CoopLiftPlayer::Watcher): bit n of `lifters` = player n carries another player in our
 // scene, bit n of `lifted` = player n is carried there (set each frame by the lift glue; 0, 0: none). The planner keeps
