@@ -326,7 +326,7 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     CHECK(b.shown() == 2);
     // Saria (the nearest) on part 15: her name from the block's slot 15, as the game's text setter takes it.
     const std::uint64_t block = g.next_malloc;
-    const std::uint64_t slot = block + 15 * T::Balloons::kSlotBytes;
+    const std::uint64_t slot = block + T::Balloons::NameSlot(15, 0);
     CHECK(g.Get<std::uint64_t>(slot) == slot + 24);
     CHECK(g.Get<std::uint32_t>(slot + 8) == 5);
     CHECK(g.Get<std::int64_t>(slot + 16) == -1);
@@ -341,7 +341,7 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     // Her colour on both of the text box's colours.
     CHECK(g.Count(T::addr::kTextColour0) == 2);
     CHECK(g.Count(T::addr::kTextColour1) == 2);
-    const std::uint64_t rgba = block + T::Balloons::kSlotBytes * 16 + 15 * 16;
+    const std::uint64_t rgba = block + T::Balloons::NameSlot(16, 0) + 15 * 16;
     CHECK(g.Get<float>(rgba) == 1.0f);
     CHECK(g.Get<float>(rgba + 4) == 0.0f);
     // Her part's root pane at her layout point, shown.
@@ -371,7 +371,9 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     REQUIRE(b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}}, 1280, 720));
     CHECK(g.Count(T::addr::kMalloc) == 0);
     CHECK(b.shown() == 1);
-    CHECK(g.Str(slot + 24) == "Mido");
+    // give-revive-0130: renamed in the part's next slot; the one the box showed (Saria) is not written over.
+    CHECK(g.Str(slot + 24) == "Saria");
+    CHECK(g.Str(block + T::Balloons::NameSlot(15, 1) + 24) == "Mido");
     CHECK(g.Get<float>(PartObj(14) + 0x1000 + T::addr::kPaneOwnAlpha) == 0.0f);
     CHECK_FALSE(b.Settled());
     REQUIRE(b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}}, 1280, 720));
@@ -445,6 +447,57 @@ TEST_CASE("native tags: row 379, a tag's root and the forced screen root are nev
     CHECK(lit(screen_root));
     CHECK(own(screen_root) == 1.0f);
     CHECK(g.hidden_lit == 0);
+}
+
+TEST_CASE("native tags: give-revive-0130, a name whose typing mark comes and goes never rewrites a slot still drawn") {
+    // Balloons::Name rewrote the part's ONE slot in place on each change of the name (row 341's mark " …" coming and
+    // going while a player types), while the box (which keeps the pointer) and a picture drawn 1 to 3 frames later
+    // could still read it.
+    FakeGame g;
+    T::Balloons b;
+    SetUp(g);
+    const std::uint64_t text = 0xd0000000;
+    g.text_pane = text;
+    g.Put<std::uint32_t>(text + T::addr::kPaneFlags, 2u << 22);
+    g.Put<std::uint64_t>(text + 8, text + 0x100);
+    g.Put<std::uint64_t>(text + 0x108, 0xd0001000);
+    std::uint64_t shown = 0;                       // the slot the box points at
+    std::string shown_name;
+    std::map<std::uint64_t, int> left_at;          // slot -> the step the box stopped showing it
+    std::string want;
+    int sets = 0;
+    for (int step = 0; step < 60; ++step) {
+        // The mark changes every step, every 2nd step, then every 5th: each pattern a player's typing can make.
+        const int every = step < 20 ? 1 : step < 40 ? 2 : 5;
+        const bool typing = (step / every) % 2 == 1;
+        g.calls.clear();
+        REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, typing ? " …" : ""}}, 1280, 720));
+        want = typing ? "Saria …" : "Saria";
+        if (shown != 0) CHECK(g.Str(shown + 24) == shown_name);   // the box's text is never written under it
+        for (const auto& c : g.calls) {
+            if (c.f != kBase + T::addr::kSetPaneText || c.x[0] != PartObj(15)) continue;
+            const std::uint64_t slot = c.x[2];
+            ++sets;
+            CHECK(slot != shown);
+            if (const auto it = left_at.find(slot); it != left_at.end()) {
+                CHECK(step - it->second >= static_cast<int>(T::Balloons::kNameReuseSteps));
+            }
+            if (shown != 0) left_at[shown] = step;
+            shown = slot;
+            shown_name = g.Str(slot + 24);
+        }
+        CHECK(shown_name.rfind("Saria", 0) == 0);
+    }
+    CHECK(sets >= 12);   // (the name still follows: at most a few steps behind)
+    // Steady: the last name is set within kNameReuseSteps steps.
+    for (int k = 0; k < 8; ++k) {
+        g.calls.clear();
+        b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, ""}}, 1280, 720);
+        for (const auto& c : g.calls) {
+            if (c.f == kBase + T::addr::kSetPaneText && c.x[0] == PartObj(15)) shown = c.x[2];
+        }
+    }
+    CHECK(g.Str(shown + 24) == "Saria");
 }
 
 TEST_CASE("native tags: a part with animations: opened by the game's call, its root left to the animation") {
