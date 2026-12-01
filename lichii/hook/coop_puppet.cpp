@@ -875,21 +875,28 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         Vec3 at{};
                         if (!slot.native_parked || !ReadValue(guest, slot.actor + addr::kActorPosition, at) ||
                             CoopNativePlayer::Distance(at, parked) > kNativeFarM) {
+                            // sync-lag-0131-2 (row 380): their walking moves the park spot (above their place)
+                            // every frame; that is followed, not a drift. Only a move off the spot the park last
+                            // put it on is one (rc1 A: 68,357 'gravity scale 0 (parked)' lines, a gravity call and a
+                            // setter call nearly every frame of the 8 a frame has).
+                            const bool drifted = slot.native_parked && slot.native_park_at &&
+                                                 CoopNativePlayer::Distance(at, *slot.native_park_at) > kNativeFarM;
                             if (!slot.native_parked) {
                                 Say("P" + std::to_string(slot.number) + " real Player parked (" + t->why + ")");
                                 slot.native_drift_said = false;
-                            } else {
+                            } else if (drifted) {
                                 // review-c123-27 nit: moved although parked (the game may have set its own scale
                                 // again): gravity 0 is given again with this re-pose (NativeGravity; one call a drift).
                                 slot.native_gravity = Slot::kGravityUnknown;
                             }
-                            if (slot.native_parked && !slot.native_drift_said) {
+                            if (drifted && !slot.native_drift_said) {
                                 // (gravity scale 0 should keep it still: a drift is logged once a park)
                                 Say("P" + std::to_string(slot.number) + " parked real Player moved off its spot to " +
                                     VecText(at) + ": put back");
                                 slot.native_drift_said = true;
                             }
                             Pose(slot, guest, parked, &t->rotation, now_ms);
+                            slot.native_park_at = parked;
                             slot.body_move = true;
                         }
                         slot.native_parked = true;
@@ -909,6 +916,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         Pose(slot, guest, t->position, &t->rotation, now_ms);
                         slot.body_move = true;
                         slot.native_parked = false;
+                        slot.native_park_at.reset();
                         slot.native_far = 0;
                         NativeSettle(slot.native_settling, slot.native_settle_frames, OwnCommand(guest, slot.actor));
                     } else if (t != nullptr) {
@@ -1318,6 +1326,15 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         break;
     }
     case Pending::move:
+        // sync-lag-0131-2: the setter has taken the body's (give-way) place from the transform: the picture goes
+        // back on their synced place for this frame's draw (DrawAt).
+        if (slot.body_shown_at) {
+            Pose(slot, guest, *slot.body_shown_at, slot.body_shown_rotation ? &*slot.body_shown_rotation : nullptr,
+                 now_ms, false);  // (the picture only: the request fields keep the body's place)
+            slot.body_shown_at.reset();
+            ++slot.body_shown_back;
+        }
+        break;
     case Pending::gravity:
     case Pending::carrier_pose:  // (lift-anim-0131: read back next frame by CarrierPoseCall)
         break;
@@ -1769,6 +1786,9 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.native_hidden = false;
     slot.native_own_said.clear();
     slot.native_gravity = 1.0f;
+    slot.native_gravity_said = Slot::kGravityUnknown;
+    slot.native_gravity_again = 0;
+    slot.native_park_at.reset();
     slot.native_no_cct = false;
     slot.native_hid_bits = 0;  // row 353: a new actor: nothing of it hidden by us
     slot.native_hid_gear.clear();
@@ -2518,33 +2538,18 @@ std::optional<Call> Director::Move(Slot& slot, Guest& guest) {
     if (slot.vtable != input_.main_base + addr::kActorVtable) {
         return std::nullopt;  // not the actor class the setter is known for (a copy: said in its 'body:' line)
     }
-    const bool queued = TeleportQueued(guest, slot.actor);
-    if (queued && slot.body_queued < kQueueWaitFrames) {
-        // carry-body-0121-2: the game drops a teleport asked for while another waits (the park's, 500 m down,
-        // when the copy is shown again before its physics stepped): ours would be lost and the body and its
-        // model left at the old place. Owed again next frame, once the queue has been taken.
-        // carry-body-0121-3: at most kQueueWaitFrames, so a queue word that never clears cannot stop every
-        // move of this copy for good (frozen body, Navi, native shown-again move).
-        slot.body_move = owed;
-        if (slot.body_queued++ == 0 && owed) {
-            Say("P" + std::to_string(slot.number) + " body: the game still has a teleport queued: ours waits");
+    // sync-lag-0131-2 (row 380): never held for the game's queue. While a teleport of the game's still waits the
+    // setter drops ours (main+0x4c6630); the body is then still off its place next frame, so the call is owed and
+    // asked again (Drive: any gap over kRestM; body_settle after a park). The picture does not wait for it: it is
+    // written on their place every frame (DrawAt). carry-body-0121-3 waited up to 30 frames here: rc1 63 'did not
+    // clear' / 'went after' lines, the body (and its frames at rest) up to 0.5 s behind.
+    if (TeleportQueued(guest, slot.actor)) {
+        if (slot.body_queued++ % kSayEvery == 0) {
+            Say("P" + std::to_string(slot.number) + " body: the game still has a teleport queued: ours asked anyway (" +
+                std::to_string(slot.body_queued) + " frames in a row; asked again next frame while off its place)");
         }
-        return std::nullopt;
-    }
-    if (queued) {
-        // Waited kQueueWaitFrames and still queued: the setter is called anyway, every frame, until it clears.
-        if (!slot.body_queue_capped) {
-            slot.body_queue_capped = true;
-            Say("P" + std::to_string(slot.number) + " body: the game's teleport queue did not clear in " +
-                std::to_string(kQueueWaitFrames) + " frames: called anyway");
-        }
-    } else if (slot.body_queued != 0) {
-        if (slot.body_queued > 1) {
-            Say("P" + std::to_string(slot.number) + " body: our teleport went after " +
-                std::to_string(slot.body_queued) + " frames of the game's queue");
-        }
+    } else {
         slot.body_queued = 0;
-        slot.body_queue_capped = false;
     }
     if (owed) {
         ++slot.body_set;
@@ -2668,9 +2673,17 @@ std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
     c.function = function;
     c.x[0] = p;
     c.s0 = want;
+    // (sync-lag-0131-2: the same scale given again is said once, then every kSayEvery calls)
+    const bool again = slot.native_gravity == Slot::kGravityUnknown && slot.native_gravity_said == want;
     slot.native_gravity = want;
+    slot.native_gravity_said = want;
     pending_ = Pending::gravity;
-    Say("P" + std::to_string(slot.number) + " real Player gravity scale " + (want == 0.0f ? "0 (parked)" : "1 (shown)"));
+    if (!again) slot.native_gravity_again = 0;
+    if (!again || ++slot.native_gravity_again % kSayEvery == 0) {
+        Say("P" + std::to_string(slot.number) + " real Player gravity scale " +
+            (want == 0.0f ? "0 (parked)" : "1 (shown)") +
+            (again ? " again (" + std::to_string(slot.native_gravity_again) + " times since said)" : std::string()));
+    }
     return c;
 }
 
@@ -2986,9 +2999,10 @@ void Director::ResetBody(Slot& slot) {
     slot.body_rest = slot.body_warp = slot.body_set = slot.body_yield = 0;
     slot.body_settle = 0;
     slot.body_queued = 0;
-    slot.body_queue_capped = false;
     slot.body_moved_max = 0.0f;
     slot.body_last.reset();
+    slot.body_shown_at.reset();
+    slot.body_shown_rotation.reset();
     slot.body_parked.reset();
 }
 
@@ -3853,12 +3867,14 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         // Never inside the Link this game simulates: the place gives way to him before the rule sees it
         // (the setter is a teleport, and a body teleported into his would trap or throw him).
         in.place = drawn;
+        bool gave_way = false;  // sync-lag-0131-2: the body only; the picture stays on their place
         if (const auto ours = OwnBody(guest)) {
             float moved = 0.0f;
             in.place = CoopPuppetBody::Yield(
                 CoopPuppetBody::LinkBody(drawn, CoopPuppetBody::AdultName(slot.actor_name)), *ours, &moved);
             if (moved > 0.0f) {
                 ++slot.body_yield;
+                gave_way = true;
             }
         }
         if (target.velocity && !held) {
@@ -3885,7 +3901,6 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             ++slot.body_rest;
         } else {
             ++slot.body_warp;
-            Pose(slot, guest, cmd.place, &rotation, now_ms);
             slot.body_last = cmd.place;
             slot.body_rotation = rotation;
             slot.body_move = true;
@@ -3894,6 +3909,23 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             --slot.body_settle;
             slot.body_move = true;  // the place written last (a warp this frame or before): asked again
         }
+        // sync-lag-0131-2 (row 380): the picture is their synced place EVERY frame, written here in the frame hook as
+        // 0.12.0 wrote its body-less copy (the actors of this frame have run, its draw has not: drawn this frame). rc1
+        // wrote only on frames the body was moved, and wrote the give-way place: at rest, while the game's queue
+        // held our teleport and near our Link the copy was drawn where the physics or the give-way had it.
+        // The setter takes its place from this transform, so on a frame it is owed the body's place (the give-way
+        // one) is written for it and the synced place written back right after the call (Finish, Pending::move).
+        if (slot.body_move && slot.body_last) {
+            Pose(slot, guest, *slot.body_last, slot.body_rotation ? &*slot.body_rotation : &rotation, now_ms);
+            slot.body_shown_at = drawn;
+            slot.body_shown_rotation = rotation;
+            if (*slot.body_last == drawn) slot.body_shown_at.reset();  // (nothing to write back)
+        } else {
+            // (giving way: the picture only, +0x31c/+0x328; the request fields would hand the body their place,
+            // inside our Link)
+            Pose(slot, guest, drawn, &rotation, now_ms, !gave_way);
+            slot.body_shown_at.reset();
+        }
         if (slot.body_rest + slot.body_warp >= 300) {
             // 'waited': frames the setter could not be called (the frame's call budget, kMaxCallsPerFrame,
             // went to other copies): the picture is right, the body is a frame behind.
@@ -3901,15 +3933,16 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             char buf[240];
             std::snprintf(buf, sizeof(buf),
                           " body: %u frames at rest, %u moved (%u setter calls made, %u waited a frame for one), "
-                          "%u gave way to our Link; the game had it up to %.3f m from our place",
+                          "%u gave way to our Link (drawn on their place: %u written back after the setter); the "
+                          "game had it up to %.3f m from our place",
                           slot.body_rest, slot.body_warp, slot.body_set, waited, slot.body_yield,
-                          slot.body_moved_max);
+                          slot.body_shown_back, slot.body_moved_max);
             Say(who + buf);
             BodyProbe(guest, slot.actor, who);
             if (const std::uint64_t player = CoopPose::FindPlayer(guest, input_.main_base)) {
                 BodyProbe(guest, player, who + " our own Link's");  // B2: his speed field, against the copy's
             }
-            slot.body_rest = slot.body_warp = slot.body_set = slot.body_yield = 0;
+            slot.body_rest = slot.body_warp = slot.body_set = slot.body_yield = slot.body_shown_back = 0;
             slot.body_moved_max = 0.0f;
         }
     } else {
@@ -3944,7 +3977,7 @@ void Director::Tint(Slot& slot, Guest& guest, std::uint32_t color) {
 }
 
 void Director::Pose(Slot& slot, Guest& guest, const Vec3& position, const Mat3* rotation,
-                    std::uint64_t now_ms) {
+                    std::uint64_t now_ms, bool request) {
     if (anim_ && now_ms - slot.pose_log_ms >= 1000) {
         slot.pose_log_ms = now_ms;
         Vec3 at{};
@@ -3955,10 +3988,10 @@ void Director::Pose(Slot& slot, Guest& guest, const Vec3& position, const Mat3* 
             VecText(asked) + ", now to " + VecText(position));
     }
     WriteValue(guest, slot.actor + addr::kActorPosition, position);
-    WriteValue(guest, slot.actor + addr::kActorPositionRequest, position);
+    if (request) WriteValue(guest, slot.actor + addr::kActorPositionRequest, position);
     if (rotation != nullptr) {
         WriteValue(guest, slot.actor + addr::kActorRotation, *rotation);
-        WriteValue(guest, slot.actor + addr::kActorRotationRequest, *rotation);
+        if (request) WriteValue(guest, slot.actor + addr::kActorRotationRequest, *rotation);
     }
 }
 
