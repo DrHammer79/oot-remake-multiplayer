@@ -210,6 +210,10 @@ The plan (phase 2):
   `HANDOVER_ASK` for one of these bombs to the spawn sync. A bomb handed to us because its owner left is
   adopted too (made as the game's own bomb first if it was shown held). Only `Item_Bomb` changes hands:
   bombchus, pots, rocks and other liftables are not shared this way (`CoopBombShare::IsBomb`).
+- **Lift detection (bomb-putaway-0131):** the take keys on our Link's Lifter holding the copy (Lifter+0x1a8 held id ==
+  the copy actor's id +0x458, as row 312 keys a carried player; `Director::LiftedByUs`, `CoopBombShare::TakenByOurLift`).
+  The copy's own `Lifted` below was never seen in a game: in owner-final3 B lifted, carried and put away A's bomb
+  (verbs PreLift 42, Lift 43, putaway 56) with no `BOMB_TAKE`, so it blew on A's fuse on both games.
 - **The game facts this leans on (phase 0 probe):** that a lifted copy plays `Lifted` on its own AS slot 0
   (the copy is the game's real `Item_Bomb`, with its `LiftableRef`); that the director must stop placing it
   while our Link holds it; whether the game can stash a held unlit bomb at all (if not, the stash path is

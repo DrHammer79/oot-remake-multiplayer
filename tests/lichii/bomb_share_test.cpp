@@ -51,6 +51,18 @@ TEST_CASE("bomb share: our lift is a Lifted copy its owner does not hold") {
     CHECK_FALSE(LiftedHere(std::nullopt, false));
 }
 
+TEST_CASE("bomb share: bomb-putaway-0131: our Lifter holding the copy is our lift, wherever it is drawn") {
+    // The game's own word (Lifter held id == the copy's id): no animation, our Link far or not read.
+    CHECK(TakenByOurLift(true, std::nullopt, false, false));
+    CHECK(TakenByOurLift(true, false, false, false));
+    // Never a copy its owner holds.
+    CHECK_FALSE(TakenByOurLift(true, true, true, true));
+    // Without the Lifter: the old way in, Lifted beside our Link only.
+    CHECK(TakenByOurLift(false, true, false, true));
+    CHECK_FALSE(TakenByOurLift(false, true, false, false));
+    CHECK_FALSE(TakenByOurLift(false, std::nullopt, false, true));
+}
+
 TEST_CASE("bomb share: row 308: the director yields a lying bomb copy to our lift until the take or a refusal") {
     // share on, Item_Bomb, owner does not hold it, not taking, not refused, not removed
     CHECK(YieldsToLift(true, "Item_Bomb", false, false, false, false));

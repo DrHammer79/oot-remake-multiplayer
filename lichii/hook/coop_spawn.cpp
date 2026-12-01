@@ -399,20 +399,18 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 continue;
             }
         }
-        if (bomb_share_ && s.animation && CoopBombShare::IsBomb(s.name) &&
-            copy_addresses_.count(s.address) != 0) {
-            // Phase 2: our Link lifted the copy of another player's bomb (the
-            // copy's own animation says Lifted while its owner's does not).
+        if (bomb_share_ && CoopBombShare::IsBomb(s.name) && copy_addresses_.count(s.address) != 0) {
+            // Phase 2: our Link lifted the copy of another player's bomb: our Link's Lifter holds it
+            // (bomb-putaway-0131, the game's own word: Director::LiftedByUs), or the copy's own animation says
+            // Lifted while its owner's does not, beside our own Link, its place known.
             for (auto& [id, r] : copies_) {
                 if (r.address != s.address) {
                     continue;
                 }
-                // ... and only beside our own Link, its place known (a Lifted
-                // copy away from our Link, or with our Link not read, is not
-                // our lift).
-                const bool lifted =
-                    CoopBombShare::LiftedHere(CoopProjectiles::HeldByAnimation(s.animation->name), r.held) &&
-                    CoopBombShare::NearOurLink(link_, s.position);
+                const bool lifted = CoopBombShare::TakenByOurLift(
+                    lifted_by_us_.count(r.key) != 0,
+                    s.animation ? CoopProjectiles::HeldByAnimation(s.animation->name) : std::nullopt, r.held,
+                    CoopBombShare::NearOurLink(link_, s.position));
                 if (!lifted) {
                     r.refused = false;
                 } else if (!r.removed && !r.taking && !r.refused && !r.adopt) {
@@ -420,7 +418,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                         send.emplace_back(*take);
                         r.taking = true;
                         bomb_notes_.push_back("lifted the copy #" + Hex(id.value) + ": BOMB_TAKE epoch " +
-                                              std::to_string(r.epoch));
+                                              std::to_string(r.epoch) +
+                                              (lifted_by_us_.count(r.key) != 0 ? " (our Lifter holds it)"
+                                                                               : " (its animation)"));
                     }
                 }
                 break;
@@ -1325,6 +1325,11 @@ std::vector<std::uint64_t> Director::TakeReflected() {
     return std::exchange(reflected_, {});
 }
 
+std::set<std::uint64_t> Director::LiftedByUs() const {
+    std::lock_guard lock(mutex_);
+    return lifted_by_us_;
+}
+
 void Sync::SendReflected(const std::vector<std::uint64_t>& keys, std::vector<proto::Message>& send) {
     for (const std::uint64_t key : keys) {
         for (const auto& [id, r] : copies_) {
@@ -1915,6 +1920,20 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     }
     std::erase_if(remade_, [this](const auto& e) { return Wanted(e.first) == nullptr; });
     std::map<std::uint64_t, std::uint64_t> live;
+    // bomb-putaway-0131: what our Link's Lifter holds this frame (its state and the held actor's id, as row 312
+    // reads it: CoopLiftPlayer namespace held), read once; a bomb copy whose own id it is, is our lift.
+    std::optional<CoopLiftPlayer::GameHeld> our_held;
+    if (const std::uint64_t link = our_link_.load(std::memory_order_relaxed); link != 0) {
+        std::uint64_t table = 0, lifter = 0;
+        CoopLiftPlayer::GameHeld g;
+        if (ReadValue(guest, link + kActorComponents, table) && table != 0 &&
+            ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+            ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+            ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id)) {
+            our_held = g;
+        }
+    }
+    std::set<std::uint64_t> lifted_by_us;
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         Slot& slot = slots_[i];
         if (slot.key == 0) {
@@ -1965,9 +1984,11 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
             } else if (const Copy* c = Wanted(slot.key);
                        c != nullptr && c->act != Act::remove && c->place &&
                        !(c->yields_to_lift && c->act == Act::show &&
-                         CoopProjectiles::HeldByAnimation(PlayingName(guest, slot.taken)).value_or(false))) {
-                // Row 308: a bomb copy our Link is lifting (its slot 0 plays Lifted) is not put back
-                // at the owner's place nor given the owner's animation: the walk sees the lift.
+                         (OurLifterHolds(guest, our_held, slot, lifted_by_us) ||
+                          CoopProjectiles::HeldByAnimation(PlayingName(guest, slot.taken)).value_or(false)))) {
+                // Row 308: a bomb copy our Link is lifting (our Link's Lifter holds it, bomb-putaway-0131; or its
+                // slot 0 plays Lifted) is not put back at the owner's place nor given the owner's animation: the
+                // game's lift goes on and the walk sends the take.
                 if (c->rotation) {
                     // Place and turn are one block at +0x31c, as the Mover writes them.
                     std::array<float, 12> transform{};
@@ -2097,10 +2118,38 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         }
         if (slot.phase == Phase::live) {
             live[slot.key] = slot.taken;
+            if (const Copy* c = Wanted(slot.key); c != nullptr && CoopBombShare::IsBomb(c->actor)) {
+                // Also once taken (place off): the walk keeps seeing the lift until the hand-over.
+                OurLifterHolds(guest, our_held, slot, lifted_by_us);
+            }
         }
     }
+    for (const std::uint64_t key : lifted_by_us) {
+        if (lifted_said_.count(key) == 0) {
+            Say("bomb copy " + std::to_string(key) + ": our Link's Lifter holds it (the game's lift: the take)");
+        }
+    }
+    lifted_said_ = lifted_by_us;
     std::lock_guard lock(mutex_);
     live_ = std::move(live);
+    lifted_by_us_ = std::move(lifted_by_us);
+}
+
+// bomb-putaway-0131: our Link's Lifter (`held`, read this frame) holds this bomb copy's own actor: its id
+// (+0x458, CoopLiftPlayer::held::kActorId) is the Lifter's held id (CoopLiftPlayer::HeldOf this_copy). Noted in
+// `lifted` (the walk's take); not a stand-in (the held stand-in is the owner's hold).
+bool Director::OurLifterHolds(CoopPuppet::Guest& guest, const std::optional<CoopLiftPlayer::GameHeld>& held,
+                              const Slot& slot, std::set<std::uint64_t>& lifted) const {
+    if (!held || slot.stand_in || slot.taken == 0 || slot.phase != Phase::live) {
+        return false;
+    }
+    std::uint32_t id = CoopLiftPlayer::held::kNoId;
+    if (!ReadValue(guest, slot.taken + CoopLiftPlayer::held::kActorId, id) ||
+        CoopLiftPlayer::HeldOf(*held, id) != CoopLiftPlayer::HeldBy::this_copy) {
+        return false;
+    }
+    lifted.insert(slot.key);
+    return true;
 }
 
 std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
@@ -2395,6 +2444,7 @@ public:
         sync_.SetShooters(CoopEnemyShots::Shooters(now_us));
         sync_.SetHide(CoopEnemyShots::HideOn());
         sync_.CastFields(fields);  // row 343: our Link's casts, before Tick (a scene change ends them there)
+        sync_.SetLiftedByUs(TheDirector().LiftedByUs());  // bomb-putaway-0131: our Lifter's hold, the take
         sync_.Tick(*scene, self, now_us, seen, TheDirector().Live(), send, copies);
         // Row 177 (coop_shot_reflect.h): shots sent back. Ours in another game: the game's own call here (the
         // caller below); another player's sent back by our Link here: told to its owner.
