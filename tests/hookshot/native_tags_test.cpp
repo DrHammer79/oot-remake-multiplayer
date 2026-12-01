@@ -627,3 +627,62 @@ TEST_CASE("row 379: CoopShowStep::Step fades a pane to alpha 0 before it hides i
     CHECK(h.shown == 0);
     CHECK(p.calls == before);
 }
+
+TEST_CASE("review-b212-2: a fade cut short (its Fade forgotten mid-fade) never leaves the pane unseen when shown") {
+    StepPane p;
+    StepOps ops{p};
+    CoopShowStep::Fade f;
+    f.shown = 0;
+    p.own = 0.8f;
+    CoopShowStep::Step(ops, f, true);
+    CoopShowStep::Step(ops, f, false);   // fading: visible, own alpha 0
+    REQUIRE(f.Fading());
+    REQUIRE(p.own == 0.0f);
+    f = {};                              // forgotten (a page closed, a screen looked up again)
+    CoopShowStep::Step(ops, f, true);    // shown from "unknown"
+    CHECK(p.visible);
+    CHECK(p.own == doctest::Approx(1.0f));
+    // The pane hidden by its owner at alpha 0 (a page's look-up), its state "hidden": shown again, seen.
+    CoopShowStep::Step(ops, f, false);
+    p.visible = false;
+    CoopShowStep::Fade g;
+    g.shown = 0;
+    CoopShowStep::Step(ops, g, true);
+    CHECK(p.visible);
+    CHECK(p.own > 0.0f);
+    // A pane whose own alpha is not 0 is left as its caller set it.
+    p.visible = false, p.own = 0.45f;
+    CoopShowStep::Fade h;
+    h.shown = 0;
+    CoopShowStep::Step(ops, h, true);
+    CHECK(p.own == doctest::Approx(0.45f));
+}
+
+TEST_CASE("review-b212-2: the balloon screen gone a step mid-fade and back: its root is never left lit at alpha 0") {
+    FakeGame g;
+    SetUp(g);
+    T::Balloons b;
+    const std::uint64_t screen_root = kLayout + 0x1000;
+    const auto lit = [&](std::uint64_t p) { return (g.Get<std::uint32_t>(p + T::addr::kPaneFlags) & 1u) != 0; };
+    const auto own = [&](std::uint64_t p) { return g.Get<float>(p + T::addr::kPaneOwnAlpha); };
+    const std::vector<T::Spot> one = {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}};
+    REQUIRE(b.Step(g, one, 1280, 720));
+    REQUIRE(lit(screen_root));
+    b.Step(g, {}, 1280, 720);   // ours gone: the root we showed fades
+    REQUIRE(lit(screen_root));
+    REQUIRE(own(screen_root) == 0.0f);
+    g.Put<std::uint32_t>(kManager + T::addr::kUiCount, 0);   // no screen found this step
+    b.Step(g, {}, 1280, 720);
+    g.Put<std::uint32_t>(kManager + T::addr::kUiCount, 2);   // the same screen back
+    b.Step(g, {}, 1280, 720);
+    b.Step(g, {}, 1280, 720);
+    CHECK_FALSE((lit(screen_root) && own(screen_root) == 0.0f));
+    CHECK(own(screen_root) == 1.0f);
+    // The game shows its root for its own balloon: seen (its alpha was put back).
+    g.Put<std::uint32_t>(screen_root + T::addr::kPaneFlags, 1u);
+    CHECK(own(screen_root) == 1.0f);
+    // A tag again: the root lit and seen.
+    b.Step(g, one, 1280, 720);
+    CHECK(lit(screen_root));
+    CHECK(own(screen_root) == 1.0f);
+}
