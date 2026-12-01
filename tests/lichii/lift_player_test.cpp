@@ -1329,3 +1329,51 @@ TEST_CASE("lift player: row 378, the Lifter takes the copy before it moves: kept
         CHECK(out.skipped == 0);
     }
 }
+
+// lift-hold-0131 (owner 12-01, rc 6ed24e5e6: "they don't stay in hand they fall through you and teleport back"): the
+// carried game's own Link fell by its controller between two LIFT_PLACEs (Fall / Slide / Land in its log). While a
+// lift places it, its gravity scale is 0, renewed every frame; 1 once, at any end; a new Link actor starts at 1.
+TEST_CASE("lift-hold-0131, our carried Link's gravity is held at 0 while a lift places it") {
+    constexpr std::uint64_t link = 0x1000;
+    SUBCASE("not lifted: nothing called") {
+        CarriedGravity g;
+        CHECK_FALSE(g.Frame(false, link));
+        CHECK_FALSE(g.Frame(false, link));
+        CHECK_FALSE(g.Frame(true, 0));  // our Link not read: nothing
+    }
+    SUBCASE("lifted: 0 every frame, then 1 once at the end") {
+        CarriedGravity g;
+        for (int i = 0; i < 5; ++i) {
+            const auto s = g.Frame(true, link);
+            REQUIRE(s);
+            CHECK(*s == 0.0f);
+        }
+        const auto back = g.Frame(false, link);
+        REQUIRE(back);
+        CHECK(*back == 1.0f);
+        CHECK_FALSE(g.Frame(false, link));
+    }
+    SUBCASE("a new Link actor (a load mid-lift) starts at the game's own 1") {
+        CarriedGravity g;
+        REQUIRE(g.Frame(true, link));
+        CHECK_FALSE(g.Frame(false, link + 0x10));  // the new actor was never given 0
+        CHECK_FALSE(g.Frame(false, 0));
+    }
+    SUBCASE("a call not made leaves nothing owed") {
+        CarriedGravity g;
+        const auto s = g.Frame(true, link);
+        REQUIRE(s);
+        g.NotGiven(*s);
+        CHECK_FALSE(g.Frame(false, link));  // never given 0: no 1 to put back
+    }
+    SUBCASE("the call's pointers: vtable in main's data, function in main's text") {
+        constexpr std::uint64_t main = 0x8000000;
+        namespace cg = carried_gravity;
+        CHECK(GravityCallOk(main, main + cg::kMainDataStart, main + 0x4c6580));
+        CHECK_FALSE(GravityCallOk(0, main + cg::kMainDataStart, main + 0x4c6580));
+        CHECK_FALSE(GravityCallOk(main, main + 0x100, main + 0x4c6580));               // vtable in text
+        CHECK_FALSE(GravityCallOk(main, main + cg::kMainDataStart, main + cg::kMainTextEnd));  // function past text
+        CHECK_FALSE(GravityCallOk(main, main + cg::kMainDataStart, main + 0x4c6582));  // unaligned
+        CHECK_FALSE(GravityCallOk(main, main + cg::kMainEnd, main + 0x4c6580));
+    }
+}
