@@ -434,6 +434,8 @@ public:
         std::uint64_t still_holds = 0;    // frames our held lying Link was kept still, the stick let go (adult-slide)
         std::uint64_t crawl_camera = 0;   // frames the Crawl camera bit was held on our downed Link (CrawlCamera)
         std::uint64_t crawl_camera_set = 0;  // ... of them, frames it had to be set again (the game had cleared it)
+        std::uint64_t up_leftovers = 0;   // row 329: stand-ups asked because our Crawl was still his action after up
+        std::uint64_t up_holds = 0;       // row 329: holds of ours found still set after up (and let go)
         std::vector<std::int32_t> skipped_verbs;  // the first distinct ones (the log)
     };
     Counts Totals() const;
@@ -608,6 +610,30 @@ public:
     static constexpr int kSpotRounds = 3;
     // The request's result when the slot already took one this frame.
     static constexpr std::uint64_t kSlotBusy = CoopBossNative::addr::kActionSlotBusy;
+    // Row 329 ("revived, stuck in place": a revived Link who cannot move until a reload) + hot-ideas-study item 3
+    // (a revive is watched through to the end, and what the down left behind is cleared). Our Crawl (verb 234) holds
+    // our Link's main action slot for the whole down (the adult has no crawl clips: it only holds the slot; a laid
+    // down child's crawl node ended or never started). Getting up was left to ONE ask (Wait, or the adult's
+    // LDamageStandUp), and to no ask at all when the game's own request ran on the slot that frame (held_back_: any
+    // request, also one the BSA refused) or the stand-up was refused: whether the action really left our Crawl was
+    // never read. If it did not, the game's crawl node with no anchor and no clips kept him where he lay.
+    // The after-up watch: from the up of a down in which our Crawl was taken, for kUpWatchReads frames (not counted
+    // while an event drives him), once kUpSettleReads frames have passed (the game's own stand-up has its frames),
+    // our Link's main action verb is read where the game keeps it (the BSA's action verbs, CoopBossNative::addr::
+    // ActionVerbAt: +0x54 + 4 x slot, as the game's own action queries read them). Still our Crawl: the game's own
+    // stand-up is asked through its request (UpVerb: LDamageStandUp while slot 0 shows the adult's kLyingPose, else
+    // Wait), at most kUpFixes times kUpFixEveryReads frames apart, each noted. Any other verb: the watch is over.
+    // Not for a child whose game crawl ran at the up (CrawlCommand in slot 0, not laid down): that crawl is the
+    // game's own, its "room to stand up" check is the game's again (NoRoom), it ends where he fits.
+    // The same settle frame checks the holds the down put on him (SkipPlay's held Link, TurnAxis's, PickCrawl's
+    // receiver, SkipMove's steer, the Crawl camera bit, the shield and the unseen key): one still set is noted and
+    // let go.
+    static constexpr int kUpWatchReads = 180;
+    static constexpr int kUpSettleReads = 20;
+    static constexpr int kUpFixEveryReads = 20;
+    static constexpr int kUpFixes = 3;
+    // Any thread: the after-up watch is on (for tests and the log).
+    bool UpWatching() const;
 
 private:
     enum class Pending : std::uint8_t { none, malloc, crawl, stand, shield, unseen, puppet, pose, steer };
@@ -637,6 +663,18 @@ private:
     std::optional<CoopPuppet::Call> Play(CoopPuppet::Guest& guest, std::string_view command, float rate,
                                          std::uint64_t main_base);
     void LieDown(std::string why);  // (the lock is held) lie_ on, noted once a down
+    // (the lock is held; the block exists) Row 329: the after-up watch's step this frame (kUpWatchReads).
+    std::optional<CoopPuppet::Call> UpWatch(CoopPuppet::Guest& guest, std::uint64_t main_base);
+    void UpHolds();             // (the lock is held) the settle frame's check of our own holds
+    int up_watch_ = 0;          // frames the after-up watch still reads (0: off)
+    bool up_tried_ = false;     // ... this frame's step done
+    int up_reads_ = 0;          // ... frames read since the up
+    int up_fixes_ = 0;          // ... stand-ups it asked
+    int up_next_fix_ = 0;       // ... the up_reads_ of its next ask
+    bool up_ours_ = false;      // ... the Crawl at the up was ours (not the game's crawl running on a child)
+    // ... its ask is due but the game's own request took the slot first: Skip clears our slot for it (one frame).
+    // Read by Skip under the lock.
+    bool up_clear_ = false;
 
     mutable std::mutex mutex_;
     Wanted want_;

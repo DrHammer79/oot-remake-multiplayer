@@ -317,6 +317,105 @@ bool Crawl::LaidDown() const {
     return lie_;
 }
 
+bool Crawl::UpWatching() const {
+    std::lock_guard lock(mutex_);
+    return up_watch_ != 0;
+}
+
+void Crawl::UpHolds() {
+    // (the lock is held) Row 329: the settle frame after up. Each of these is let go by its own step the frame he is
+    // up (Want, StepPose, StepSteer, Step); one still set here kept a game function answering for a Link who is up.
+    std::string left;
+    const auto mark = [&left](bool on, const char* what) {
+        if (on) {
+            left += left.empty() ? what : std::string(", ") + what;
+        }
+    };
+    const bool held = held_actor_.load(std::memory_order_acquire) != 0;
+    const bool turn = turn_actor_.load(std::memory_order_acquire) != 0;
+    const bool pick = pick_receiver_.load(std::memory_order_acquire) != 0;
+    const bool steer = steer_work_.load(std::memory_order_acquire) != 0;
+    mark(held, "the held pose (SkipPlay)");
+    mark(turn, "the crawl's turn (TurnAxis)");
+    mark(pick, "the Crawl pick (PickCrawl)");
+    mark(steer, "the steer (SkipMove)");
+    mark(camera_actor_ != 0, "the Crawl camera bit (taken off by StepPose)");
+    mark(shield_.on_at != 0, "the invincibility key (taken out by its step)");
+    mark(unseen_.on_at != 0, "the unseen key (taken out by its step)");
+    if (left.empty()) {
+        return;
+    }
+    ++counts_.up_holds;
+    Note("after getting up: still set from the down: " + left);
+    if (held) {
+        SetHeld(nullptr, 0);
+    }
+    pick_receiver_.store(0, std::memory_order_release);
+    turn_actor_.store(0, std::memory_order_release);
+    if (steer) {
+        ReleaseMover();
+    }
+}
+
+std::optional<CoopPuppet::Call> Crawl::UpWatch(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    // (the lock is held; the block exists; our Link's BSA and slot are known) Row 329 (kUpWatchReads).
+    if (up_watch_ == 0 || want_.lying || std::exchange(up_tried_, true)) {
+        return std::nullopt;  // (once a frame: Next runs again after each call)
+    }
+    --up_watch_;
+    if (++up_reads_ == kUpSettleReads) {
+        UpHolds();
+    }
+    if (up_reads_ < up_next_fix_) {
+        return std::nullopt;
+    }
+    std::int32_t now = 0;
+    namespace ba = CoopBossNative::addr;
+    if (slot_ < 0 || static_cast<std::size_t>(slot_) >= ba::kBsaActionSlots ||
+        !guest.Read(ba::ActionVerbAt(want_.bsa, static_cast<std::size_t>(slot_)), &now, sizeof now)) {
+        up_watch_ = 0;
+        up_clear_ = false;
+        Note("after getting up: our Link's main action could not be read: not watched");
+        return std::nullopt;
+    }
+    if (now != verb::kCrawl) {
+        if (up_fixes_ > 0) {
+            Note("after getting up: our Link's main action is " + std::to_string(now) +
+                 " now: the Crawl left from the down is cleared");
+        }
+        up_watch_ = 0;
+        up_clear_ = false;
+        return std::nullopt;
+    }
+    if (!up_ours_) {
+        // A child's game crawl at the up: its own (its room check is the game's again), it ends where he fits.
+        up_watch_ = 0;
+        return std::nullopt;
+    }
+    if (up_fixes_ >= kUpFixes) {
+        Note("after getting up: our Link's main action is still Crawl (234) after " + std::to_string(up_fixes_) +
+             " stand-ups: left to the game");
+        up_watch_ = 0;
+        up_clear_ = false;
+        return std::nullopt;
+    }
+    if (held_back_ && !up_clear_) {
+        // The game's own request took the slot this frame (ours would get kSlotBusy): the next frame's is skipped.
+        up_clear_ = true;
+        return std::nullopt;
+    }
+    up_clear_ = false;
+    ++up_fixes_;
+    up_next_fix_ = up_reads_ + kUpFixEveryReads;
+    ++counts_.up_leftovers;
+    const std::optional<AsSlot> slot = want_.adult && want_.actor != 0 ? ReadSlot0(guest, want_.actor) : std::nullopt;
+    const bool pose = slot && slot->name == kLyingPose;
+    Note("after getting up: our Link's main action is still our Crawl (234), left from the down: the game's " +
+         std::string(VerbName(UpVerb(pose))) + " asked (" + std::to_string(up_fixes_) + " of " +
+         std::to_string(kUpFixes) + ")");
+    return Ask(guest, UpVerb(pose), main_base);
+}
+
 void Crawl::Want(const Wanted& w) {
     std::lock_guard lock(mutex_);
     if (w.lying && !want_.lying) {
@@ -341,6 +440,19 @@ void Crawl::Want(const Wanted& w) {
     }
     if (w.lying || w.event || w.actor != posed_actor_) {
         standing_ = false;
+    }
+    // Row 329: the after-up watch (kUpWatchReads) starts on the up of a down in which our Crawl held the slot, on
+    // the same Link. Ours unless a child's game crawl runs (not laid down): that crawl gets him up by itself.
+    if (want_.lying && !w.lying && crawling_ && w.actor == want_.actor && w.bsa == want_.bsa) {
+        up_watch_ = kUpWatchReads;
+        up_reads_ = 0;
+        up_fixes_ = 0;
+        up_next_fix_ = kUpSettleReads;
+        up_clear_ = false;
+        up_ours_ = w.adult || lie_ || !game_crawl_.load(std::memory_order_acquire);
+    } else if (w.lying || w.actor != want_.actor || w.bsa != want_.bsa) {
+        up_watch_ = 0;  // (down again, or another Link: a reload, an age change)
+        up_clear_ = false;
     }
     if (!w.lying || w.event || w.actor != want_.actor) {
         // Up again, in an event or another Link: the game's plays run from this frame on (an adult's
@@ -569,6 +681,11 @@ bool Crawl::Skip(std::uint64_t bsa, const CoopBossNative::Request& request, bool
     if (standing_ && our_slot && !want_.lying && !want_.event && !Passes(a->verb) &&
         a->verb != verb::kLDamageStandUp) {
         // Our adult gets up from the pose: the slot is left to our LDamageStandUp.
+        ++counts_.cleared;
+        return true;
+    }
+    if (up_clear_ && our_slot && !want_.lying && !want_.event && !Passes(a->verb)) {
+        // Row 329: our Crawl is still his action after up and the watch's stand-up is due: the slot is left to it.
         ++counts_.cleared;
         return true;
     }
@@ -1139,7 +1256,13 @@ std::optional<CoopPuppet::Call> Crawl::Step(CoopPuppet::Guest& guest, Hold& h, P
         return std::nullopt;
     }
     if (!want_on && h.on_at != now_at) {
-        h.on_at = 0;  // (that component is gone)
+        if (now_at == 0 && kind != Pending::puppet) {
+            // Row 329 (hot-ideas item 3: "impossible to hurt after the revive"): our Link's component not read this
+            // frame is not a gone one: our key stays noted, and is taken out the frame it is read again. (Before, a
+            // frame with no read at the up forgot the key, and our revived Link could stay invincible and unseen.)
+            return std::nullopt;
+        }
+        h.on_at = 0;  // (that component is gone: another Link's, or the puppet's left)
         return std::nullopt;
     }
     const std::uint32_t key = addr::kOurKey;
@@ -1212,6 +1335,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
         shield_.tried = false;
         pose_tried_ = false;
         steer_tried_ = false;
+        up_tried_ = false;
         unseen_.tried = false;
         for (auto& [n, h] : puppets_) {
             h.tried = false;
@@ -1446,6 +1570,9 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
             return std::nullopt;
         }
         return Ask(guest, UpVerb(false), main_base);
+    }
+    if (auto c = UpWatch(guest, main_base)) {
+        return c;
     }
     if (want_.lying && !crawling_ && !airborne_ && !blocked_ && !riding_ && asks_ < kMaxAsks && now_ms >= next_ask_ms_) {
         if (!want_.adult && !lie_ && Anchor() && !AnchorReady()) {  // (laid down: asked as for an adult)

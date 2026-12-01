@@ -2826,3 +2826,167 @@ TEST_CASE("dbno body (downed-fp-adult): the Crawl camera bit is never written on
         }
     }
 }
+
+// Row 329 ("revived, stuck in place") + hot-ideas-study item 3: after up, our Link's main action is read where the
+// game keeps it (the BSA's action verbs, bn::addr::ActionVerbAt); our Crawl still there is cleared by the game's own
+// stand-up, bounded; the holds of the down are checked once.
+namespace {
+// Our Link's action verb on the slot the tests learn (Req(..., 2)), as the game keeps it.
+void SetMainVerb(Guest& g, std::int32_t v) { g.Write(bn::addr::ActionVerbAt(kBsa, 2), &v, sizeof v); }
+
+// Frames after up until a request is made (or `frames` run): the frame's verbs, the frame count.
+std::pair<std::vector<std::int32_t>, int> UpUntilAsked(Crawl& c, Guest& g, std::uint64_t& ms, int frames,
+                                                       std::uint64_t result = bn::addr::kActionTaken,
+                                                       bool game_wait_each_frame = false) {
+    for (int i = 1; i <= frames; ++i) {
+        if (game_wait_each_frame) {
+            c.Skip(kBsa, Req(verb::kWait, 2), false);  // the game's own scheduler asks Wait every frame
+        }
+        const auto v = Verbs(RunFrame(c, g, ms += 16, result));
+        if (!v.empty()) {
+            return {v, i};
+        }
+    }
+    return {{}, frames};
+}
+
+bool Said(Crawl& c, const char* text) {
+    bool said = false;
+    for (const auto& n : c.TakeNotes()) {
+        said = said || n.find(text) != std::string::npos;
+    }
+    return said;
+}
+}  // namespace
+
+TEST_CASE("dbno body (row 329): up in a frame the game's own request ran, our Crawl still his action: Wait asked") {
+    // v0.12.0 / integrate-0121 before: the game's own request on the slot at the up was taken to stand him up, and
+    // nothing read whether it did: with our Crawl (234) still his main action he stayed where he lay.
+    Guest g;
+    Crawl c;
+    Crawling(c, g);
+    SetMainVerb(g, verb::kCrawl);  // the BSA keeps our Crawl (the game's own Wait did not replace it)
+    c.Want(Want(false));
+    CHECK(c.UpWatching());
+    CHECK_FALSE(c.Skip(kBsa, Req(verb::kWait, 2), false));  // up: the game's own runs, it takes the slot
+    std::uint64_t ms = 6000;
+    CHECK(Verbs(RunFrame(c, g, ms, Crawl::kSlotBusy)).empty());  // (as before: none of ours on top that frame)
+    // The game asks its Wait every frame, and the BSA keeps refusing it (our Crawl stays).
+    const auto [asked, frames] = UpUntilAsked(c, g, ms, Crawl::kUpSettleReads + 10, bn::addr::kActionTaken, true);
+    CHECK(asked == std::vector<std::int32_t>{verb::kWait});
+    CHECK(frames <= Crawl::kUpSettleReads + 2);  // the settle frames, then one frame for the slot (Skip cleared it)
+    CHECK(c.Totals().up_leftovers == 1);
+    CHECK(Said(c, "still our Crawl (234), left from the down"));
+    SetMainVerb(g, verb::kWait);  // taken: his action is the game's Wait now
+    UpUntilAsked(c, g, ms, Crawl::kUpFixEveryReads + 2);
+    CHECK_FALSE(c.UpWatching());
+    CHECK(c.Totals().up_leftovers == 1);
+    CHECK(Said(c, "the Crawl left from the down is cleared"));
+    CHECK_FALSE(c.Skip(kBsa, Req(verb::kWait, 2), false));  // the game's own again
+}
+
+TEST_CASE("dbno body (row 329): up with his action already out of our Crawl: nothing asked, the watch ends") {
+    Guest g;
+    Crawl c;
+    Crawling(c, g);
+    SetMainVerb(g, verb::kWait);
+    c.Want(Want(false));
+    std::uint64_t ms = 6000;
+    const auto first = Verbs(RunFrame(c, g, ms));
+    CHECK(first == std::vector<std::int32_t>{verb::kWait});  // the up's own Wait, as before
+    const auto [asked, frames] = UpUntilAsked(c, g, ms, Crawl::kUpWatchReads + 5);
+    CHECK(asked.empty());
+    CHECK_FALSE(c.UpWatching());
+    CHECK(c.Totals().up_leftovers == 0);
+}
+
+TEST_CASE("dbno body (row 329): an adult whose stand-up is refused: LDamageStandUp asked again, at most kUpFixes") {
+    Guest g;
+    MakeAs(g, "Wait", 1.0f);
+    Crawl c;
+    c.Want(Want(false, false, true, kActor));
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    c.Want(Want(true, false, true, kActor));
+    RunFrame(c, g, 984);
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    RunFrame(c, g, 1000);
+    RunFrame(c, g, 1100);
+    SetMainVerb(g, verb::kCrawl);
+    c.Want(Want(false, false, true, kActor));
+    std::uint64_t ms = 2000;
+    CHECK(Verbs(RunFrame(c, g, ms, 2)) == std::vector<std::int32_t>{verb::kLDamageStandUp});  // refused (2)
+    SetAs(g, "DamageLStand", 0.0f);  // the game kept the held pose (the release plays are done)
+    std::vector<std::int32_t> all;
+    for (int i = 0; i < Crawl::kUpWatchReads + 10; ++i) {
+        const auto v = Verbs(RunFrame(c, g, ms += 16, 2));
+        all.insert(all.end(), v.begin(), v.end());
+    }
+    CHECK(all == std::vector<std::int32_t>(Crawl::kUpFixes, verb::kLDamageStandUp));
+    CHECK(c.Totals().up_leftovers == static_cast<std::uint64_t>(Crawl::kUpFixes));
+    CHECK_FALSE(c.UpWatching());
+    CHECK(Said(c, "left to the game"));
+}
+
+TEST_CASE("dbno body (row 329): a child whose game crawl ran at the up is left to the game's crawl") {
+    Guest g;
+    MakeAs(g, "Wait", 1.0f);
+    Crawl c;
+    c.Want(Want(false, false, false, kActor));
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    c.Want(Want(true, false, false, kActor));
+    RunFrame(c, g, 984);
+    c.Skip(kBsa, Req(verb::kWait, 2), false);
+    REQUIRE(Verbs(RunFrame(c, g, 1000)) == std::vector<std::int32_t>{verb::kCrawl});
+    SetAs(g, std::string(kCrawlMove), 1.0f);
+    RunFrame(c, g, 1100);
+    REQUIRE(c.GameCrawl());
+    SetMainVerb(g, verb::kCrawl);  // in a crawlspace: the game's crawl, its own get-up where he fits
+    c.Want(Want(false, false, false, kActor));
+    CHECK_FALSE(c.Skip(kBsa, Req(verb::kWait, 2), false));
+    std::uint64_t ms = 4000;
+    RunFrame(c, g, ms);
+    const auto [asked, frames] = UpUntilAsked(c, g, ms, Crawl::kUpWatchReads + 5);
+    CHECK(asked.empty());
+    CHECK(c.Totals().up_leftovers == 0);
+    CHECK_FALSE(c.UpWatching());
+}
+
+TEST_CASE("dbno body (row 329): the watch ends when he is down again or another Link takes his place") {
+    Guest g;
+    Crawl c;
+    Crawling(c, g);
+    SetMainVerb(g, verb::kCrawl);
+    c.Want(Want(false));
+    CHECK(c.UpWatching());
+    c.Want(Want(true));
+    CHECK_FALSE(c.UpWatching());
+    Crawl d;
+    Crawling(d, g);
+    d.Want(Want(false));
+    REQUIRE(d.UpWatching());
+    Crawl::Wanted other = Want(false);
+    other.bsa = 0x1100;  // a reload's new Link
+    d.Want(other);
+    CHECK_FALSE(d.UpWatching());
+}
+
+TEST_CASE("dbno body (row 329): a frame with no component read at the up does not forget our keys") {
+    // Hot-ideas item 3 ("impossible to hurt after the revive"): our key went with a component read as 0 for one
+    // frame, so the next frame's read never took it out: the revived Link stayed invincible and unseen.
+    Guest g;
+    Crawl c;
+    g_lists = {};
+    c.Want(Want(true));
+    RunFrame(c, g, 1000);
+    REQUIRE(g_lists.Holds(kLife, addr::kOurKey));
+    REQUIRE(g_lists.Holds(kEmitter + addr::kEmitterKeys, addr::kOurKey));
+    Crawl::Wanted unread = Want(false);
+    unread.life = 0;
+    unread.emitter = 0;
+    c.Want(unread);
+    RunFrame(c, g, 1100);
+    c.Want(Want(false));  // read again: the same components
+    RunFrame(c, g, 1200);
+    CHECK_FALSE(g_lists.Holds(kLife, addr::kOurKey));
+    CHECK_FALSE(g_lists.Holds(kEmitter + addr::kEmitterKeys, addr::kOurKey));
+}
