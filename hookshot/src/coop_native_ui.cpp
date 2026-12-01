@@ -390,14 +390,27 @@ namespace {
 std::size_t TextWidth(std::string_view speaker) {
     return speaker.empty() ? kBannerWidth : kBannerWidth - std::min(Width(std::string(speaker) + ": "), kBannerWidth);
 }
+// A dropped line the unread notice counts: chat from others. Our own line ("you: ", lichii/hook/coop_hook.cpp SendChat)
+// was typed here, and a notice is never in the chat window (msg-notice-0131: "N new messages" names only lines
+// H brings back that the player has not read).
+bool Unread(const Shown& page) {
+    return !page.notice && page.speaker != "you";
+}
 }  // namespace
 
 void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, const Take& take) {
+    // What is older than this is forgotten below. The hook serves its last few lines at ANY age (CoopChat::Log::Lines,
+    // kKeep), so a line past it is never new: taken as new it came again every frame once forgotten, was dropped as
+    // stale and counted unread, and "1 new message (H)" never stopped (msg-notice-0131).
+    const std::uint64_t keep_from = now_ms > kForgetMs ? (now_ms - kForgetMs) / kSameMs : 0;
     for (const auto& line : lines) {
         const std::uint64_t came = now_ms >= line.age_ms ? now_ms - line.age_ms : 0;
         // Two looks at one line can differ by a frame in age: the step absorbs it, and the step either side is
         // checked too.
         const std::uint64_t step = came / kSameMs;
+        // (seen long ago, or from before: never shown, never counted; the step at the edge too, as a look a frame
+        // older finds its mark forgotten)
+        if (keep_from > 0 && step <= keep_from) continue;
         if (seen_.count({line.text, step}) != 0 || seen_.count({line.text, step + 1}) != 0 ||
             (step > 0 && seen_.count({line.text, step - 1}) != 0)) {
             continue;
@@ -408,8 +421,7 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, co
         Queue(line, came);
     }
     primed_ = true;
-    // Forget what can no longer come back (the hook keeps a few lines only).
-    const std::uint64_t keep_from = now_ms > 10 * kStaleMs ? (now_ms - 10 * kStaleMs) / kSameMs : 0;
+    // Forget what is past keep_from: such a line is skipped above whenever it comes again.
     for (auto it = seen_.begin(); it != seen_.end();) {
         it = it->second < keep_from ? seen_.erase(it) : std::next(it);
     }
@@ -448,7 +460,7 @@ void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
         }
         // Too many waiting: the oldest line goes, all of it (never half a line).
         while (waiting_.size() > kWaiting) {
-            if (waiting_.front().first) ++dropped_;
+            if (waiting_.front().first && Unread(waiting_.front())) ++dropped_;
             waiting_.pop_front();
             while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
         }
@@ -467,7 +479,7 @@ std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms) {
         waiting_.pop_front();
         if (w.first && now_ms > w.came_ms + kStaleMs) {
             // Stale before it began: the whole line goes.
-            ++dropped_;
+            if (Unread(w)) ++dropped_;
             while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
             continue;
         }
