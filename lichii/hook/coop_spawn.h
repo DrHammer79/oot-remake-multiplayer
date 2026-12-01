@@ -29,6 +29,7 @@
 #include "coop/protocol/messages.hpp"
 #include "coop_bomb_share.h"
 #include "coop_enemy_shots.h"
+#include "coop_lift_player.h"
 #include "coop_projectiles.h"
 #include "coop_puppet.h"
 
@@ -140,9 +141,9 @@ struct Copy {
     // Always the game's own actor of that name, never the pack's stand-in:
     // the shootable the game makes has the effect user the key belongs to.
     bool real = false;
-    // Row 308 (CoopBombShare::YieldsToLift): while the copy's own slot 0 plays
-    // Lifted (our Link's lift), the director leaves its place, setter and
-    // animation alone, so the walk sees the lift and the take is sent.
+    // Row 308 (CoopBombShare::YieldsToLift): while our Link's Lifter holds the copy
+    // (bomb-putaway-0131) or its own slot 0 plays Lifted, the director leaves its
+    // place, setter and animation alone, so the game's lift goes on and the take is sent.
     bool yields_to_lift = false;
 };
 
@@ -179,6 +180,9 @@ public:
     bool BombShare() const { return bomb_share_; }
     // Present thread, before Tick: the pouch's "Bomb" count (a stash).
     void SetPouch(std::optional<int> count, std::uint64_t now_us) { pouch_.Read(count, now_us); }
+    // Present thread, before Tick (bomb-putaway-0131): the copies (Copy::key) our Link's Lifter holds now, as the
+    // director read them on the game's thread (Director::LiftedByUs): the game's own word on our lift.
+    void SetLiftedByUs(std::set<std::uint64_t> keys) { lifted_by_us_ = std::move(keys); }
     // Our taken bombs whose fuse ran out this Tick: the director sets their
     // life to 0 (the game's own explosion) if the actor still has `vtable`.
     const std::vector<Doomed>& BlowOwn() const { return blow_own_; }
@@ -505,6 +509,7 @@ private:
     std::vector<coop::protocol::Message> bomb_inbox_;  // under inbox_mutex_
     CoopBombShare::Takes takes_;
     CoopBombShare::PouchWatch pouch_;
+    std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs
     CoopBombShare::Announce announce_;
     std::vector<Doomed> blow_own_;
     std::vector<std::string> bomb_notes_;
@@ -636,6 +641,9 @@ public:
     // downed child's Crawl waits for the CrawlAnchor copy to be live (coop_dbno_body.h AnchorLive). Set once at start.
     void SetOnMade(std::function<void(std::uint64_t key)> on_made) { on_made_ = std::move(on_made); }
     std::vector<std::uint64_t> TakeReflected();
+    // bomb-putaway-0131: the bomb copies (Copy::key) our Link's Lifter holds this frame (its held id is the copy
+    // actor's own id, CoopLiftPlayer::HeldOf): the take's trigger, and the director leaves them to the game's lift.
+    std::set<std::uint64_t> LiftedByUs() const;
     // A stand-in that failed this many times in a row (create failed, timed
     // out or dropped, or no actor taken) is not asked for again this session.
     static constexpr int kStandInTries = 3;
@@ -743,6 +751,10 @@ private:
     std::vector<Doomed> doomed_;                     // guarded
     std::vector<Doomed> blow_own_;                   // guarded
     std::vector<std::uint64_t> reflected_;           // guarded (row 177)
+    std::set<std::uint64_t> lifted_by_us_;           // guarded (bomb-putaway-0131, LiftedByUs)
+    std::set<std::uint64_t> lifted_said_;            // the director's own: logged once a hold
+    bool OurLifterHolds(CoopPuppet::Guest& guest, const std::optional<CoopLiftPlayer::GameHeld>& held,
+                        const Slot& slot, std::set<std::uint64_t>& lifted) const;
     std::atomic<std::uint64_t> our_link_{0};
     std::map<std::uint64_t, std::uint64_t> done_doomed_;  // address to when deleted (ms)
     std::size_t deleted_ = 0;                        // guarded
