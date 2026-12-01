@@ -306,9 +306,29 @@ TEST_CASE("hit replay (replay-handle-0122): the written attacker is the game's h
     CHECK(CoopHitReplay::ResolveLifeAttacker(kLife, read) == 0);
 }
 
+namespace {
+
+// The Life step taking the record that waits (c_026.cpp L_710049db18): it copies the record's +0x250..+0x2d7 to
+// Life+0x1b20..+0x1ba7, nothing else per take.
+void StepTakes(FakeGuest& g) {
+    CoopHitReplay::TakenCopy c{};
+    g.Read(kLife + CoopHitReplay::kHitRecord + 4 * CoopHitReplay::kRecKind, c.data(), sizeof c);
+    g.Write(kLife + CoopHitReplay::kLifeTakenCopy, c.data(), sizeof c);
+}
+
+std::uint32_t Bits(float f) {
+    std::uint32_t u = 0;
+    std::memcpy(&u, &f, 4);
+    return u;
+}
+
+constexpr std::uint64_t kFromZ = kLife + CoopHitReplay::kHitRecord + 4 * (CoopHitReplay::kRecFrom + 2);
+
+} // namespace
+
 TEST_CASE("hit replay: our ids live in the Replayer's own table, taken only when the step's copy is our record") {
     // replay-handle-0122 (B #214, review-b213-1): no id of ours goes into the game; the LIFE_STEP hook tells the
-    // Replayer whether the step took our record by the step's own copy of the record it took (Life+0x1b78/+0x1b94).
+    // Replayer whether the step took our record by the step's own copy of the whole record it took (Life+0x1b20..).
     CoopHitReplay::Replayer r;
     FakeGuest g = WithCopy();
     const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
@@ -317,11 +337,15 @@ TEST_CASE("hit replay: our ids live in the Replayer's own table, taken only when
     h.amount = 2;
     h.from = {1.0f, 2.0f, 3.5f};
     CHECK(r.StepRan(kLife, CoopHitReplay::TakenCopy{}) == CoopHitReplay::kNoId);  // nothing of ours
+    CHECK(r.Print(kLife) == CoopHitReplay::kNoPrint);
     r.Add(h, 1000);
     REQUIRE(r.Run(g, 1010, [](std::uint64_t) { return true; }).size() == 1);
     const std::uint32_t first = r.ReplayedId(kLife);
     CHECK(r.TakenId(kLife) == CoopHitReplay::kNoId);
-    CHECK(r.RecordId(kLife) == CoopHitReplay::kHitTemplate[CoopHitReplay::kRecIdAgain]);
+    CHECK(g.Get<std::uint32_t>(kFromZ) == Bits(3.5f));  // the step's copy (none yet) differs: no nudge
+    const auto waiting = CoopHitReplay::ReadWaitingCopy(kLife, read);
+    REQUIRE(waiting.has_value());
+    CHECK(r.Print(kLife) == CoopHitReplay::Fingerprint(*waiting));
     CHECK(r.Writes(kLife) == 1);
 
     // A step that did not take it (the record waits: the copy is still the one before).
@@ -330,16 +354,11 @@ TEST_CASE("hit replay: our ids live in the Replayer's own table, taken only when
     CHECK(r.StepRan(kLife, *copy) == CoopHitReplay::kNoId);
     CHECK(r.TakenId(kLife) == CoopHitReplay::kNoId);
 
-    // The step takes it: it copies the record's +0x2a8 and +0x2c4 (c_026.cpp L_710049db18).
-    std::array<std::uint32_t, 2> from_words{};
-    std::memcpy(from_words.data(), &h.from[2], 4);
-    from_words[1] = CoopHitReplay::kHitTemplate[0x2ac / 4 - CoopHitReplay::kHitRecord / 4];
-    std::uint64_t from_copy = 0;
-    std::memcpy(&from_copy, from_words.data(), 8);
-    g.Put<std::uint64_t>(kLife + CoopHitReplay::kLifeTakenFrom, from_copy);
-    g.Put<std::uint32_t>(kLife + CoopHitReplay::kLifeLastRecordId, r.RecordId(kLife));
+    // The step takes it.
+    StepTakes(g);
     copy = CoopHitReplay::ReadTakenCopy(kLife, read);
     REQUIRE(copy.has_value());
+    CHECK(CoopHitReplay::Fingerprint(*copy) == r.Print(kLife));
     CHECK(r.StepRan(kLife, *copy) == first);
     CHECK(r.TakenId(kLife) == first);
     CHECK(r.StepRan(kLife, *copy) == CoopHitReplay::kNoId);  // (once)
@@ -358,29 +377,114 @@ TEST_CASE("hit replay: our ids live in the Replayer's own table, taken only when
     CHECK(r.ReplayedId(kLife) == CoopHitReplay::kNoId);
 }
 
+TEST_CASE("hit replay: two identical replays in a row, the second waits a step: taken only when the step takes it") {
+    // review-b213-1 nit a: the second write's copy equalled the copy the step kept of the first, so a step that
+    // skipped the second (its actor took no hit) fired StepRan for it one step early. Write flips the lowest bit
+    // of our own attacker place z only then (Distinguish), so the copy can become ours only by taking this write.
+    CoopHitReplay::Replayer r;
+    FakeGuest g = WithCopy();
+    const auto read = [&g](std::uint64_t a, void* out, std::size_t n) { return g.Read(a, out, n); };
+    CoopHitReplay::Hit h;
+    h.actor = kActor;
+    h.amount = 2;
+    h.from = {1.0f, 2.0f, 3.5f};
+    const auto write = [&](std::uint64_t now) {
+        r.Add(h, now);
+        REQUIRE(r.Run(g, now + 10, [](std::uint64_t) { return true; }).size() == 1);
+        return r.ReplayedId(kLife);
+    };
+    const std::uint32_t first = write(1000);
+    StepTakes(g);
+    REQUIRE(r.StepRan(kLife, *CoopHitReplay::ReadTakenCopy(kLife, read)) == first);
+
+    const std::uint32_t second = write(2000);  // the same hit again
+    CHECK(g.Get<std::uint32_t>(kFromZ) == (Bits(3.5f) ^ 1u));  // one ulp of our own z
+    CHECK(CoopHitReplay::ReadWaitingCopy(kLife, read) != CoopHitReplay::ReadTakenCopy(kLife, read));
+    // A step that skips it: the copy is still the first write's.
+    CHECK(r.StepRan(kLife, *CoopHitReplay::ReadTakenCopy(kLife, read)) == CoopHitReplay::kNoId);
+    CHECK(r.TakenId(kLife) == first);
+    // The step that takes it.
+    StepTakes(g);
+    CHECK(r.StepRan(kLife, *CoopHitReplay::ReadTakenCopy(kLife, read)) == second);
+    CHECK(r.TakenId(kLife) == second);
+
+    // A third, the same hit: the step's copy now holds the nudged one, so this one goes in as it is.
+    const std::uint32_t third = write(3000);
+    CHECK(g.Get<std::uint32_t>(kFromZ) == Bits(3.5f));
+    CHECK(r.StepRan(kLife, *CoopHitReplay::ReadTakenCopy(kLife, read)) == CoopHitReplay::kNoId);
+    StepTakes(g);
+    CHECK(r.StepRan(kLife, *CoopHitReplay::ReadTakenCopy(kLife, read)) == third);
+}
+
+TEST_CASE("hit replay: Distinguish flips our z bit only when the write equals the step's copy") {
+    CoopHitReplay::Record rec = CoopHitReplay::kHitTemplate;
+    const std::uint32_t z = rec[CoopHitReplay::kRecFrom + 2];
+    CHECK_FALSE(CoopHitReplay::Distinguish(rec, std::nullopt));  // (not read: left as it is)
+    CoopHitReplay::TakenCopy other = CoopHitReplay::CopyOf(rec);
+    other[0] ^= 1u;
+    CHECK_FALSE(CoopHitReplay::Distinguish(rec, other));
+    CHECK(rec[CoopHitReplay::kRecFrom + 2] == z);
+    const CoopHitReplay::TakenCopy same = CoopHitReplay::CopyOf(rec);
+    CHECK(CoopHitReplay::Distinguish(rec, same));
+    CHECK(rec[CoopHitReplay::kRecFrom + 2] == (z ^ 1u));
+    CHECK(CoopHitReplay::CopyOf(rec) != same);
+    // Only that one word changed.
+    for (std::size_t i = 0; i < rec.size(); ++i) {
+        if (i != CoopHitReplay::kRecFrom + 2) CHECK(rec[i] == CoopHitReplay::kHitTemplate[i]);
+    }
+}
+
 TEST_CASE("hit replay: what a Life took since a walker's last look (MovesSince)") {
+    using CoopHitReplay::Fingerprint;
     using CoopHitReplay::kNoId;
     using CoopHitReplay::MovesSince;
     using CoopHitReplay::StepLook;
-    constexpr std::uint32_t kOurs = 0xbe;  // our replay's record id (the template's)
+    using CoopHitReplay::TakenCopy;
+    const TakenCopy a = CoopHitReplay::CopyOf(CoopHitReplay::kHitTemplate);
+    TakenCopy b = a;
+    b[CoopHitReplay::kRecIdAgain - CoopHitReplay::kRecKind] = 0x41;  // another attack
+    TakenCopy ours = a;
+    ours[CoopHitReplay::kRecFrom + 2 - CoopHitReplay::kRecKind] ^= 0x400u;  // our replay's copy
+    const std::uint64_t pa = Fingerprint(a);
+    const std::uint64_t pb = Fingerprint(b);
+    const std::uint64_t kOurs = Fingerprint(ours);
+    CHECK(pa != pb);
+    CHECK(pa != kOurs);
     // Nothing moved.
-    auto m = MovesSince(StepLook{0x40, kNoId}, StepLook{0x40, kNoId}, kOurs);
+    auto m = MovesSince(StepLook{pa, kNoId}, StepLook{pa, kNoId}, kOurs);
     CHECK_FALSE(m.replay);
     CHECK_FALSE(m.own);
-    // Our game's own hit: a new attack id, no replay taken.
-    m = MovesSince(StepLook{0x40, kNoId}, StepLook{0x41, kNoId}, kOurs);
+    // Our game's own hit: a new copy, no replay taken.
+    m = MovesSince(StepLook{pa, kNoId}, StepLook{pb, kNoId}, kOurs);
     CHECK_FALSE(m.replay);
     CHECK(m.own);
-    // Our replay taken: its record id now, our taken id moved.
-    m = MovesSince(StepLook{0x41, kNoId}, StepLook{kOurs, 0x1000}, kOurs);
+    // Our replay taken: its copy now, our taken id moved.
+    m = MovesSince(StepLook{pb, kNoId}, StepLook{kOurs, 0x1000}, kOurs);
     CHECK(m.replay);
     CHECK_FALSE(m.own);
-    // A second replay of ours: the record id does not move (the same template id), the taken id does.
+    // A second replay of ours with the same copy (Write made it differ from the step's copy when written).
     m = MovesSince(StepLook{kOurs, 0x1000}, StepLook{kOurs, 0x1001}, kOurs);
     CHECK(m.replay);
     CHECK_FALSE(m.own);
     // Our replay, then our game's own hit in the same span: both.
-    m = MovesSince(StepLook{0x41, 0x1000}, StepLook{0x42, 0x1001}, kOurs);
+    m = MovesSince(StepLook{pb, 0x1000}, StepLook{pa, 0x1001}, kOurs);
     CHECK(m.replay);
     CHECK(m.own);
+}
+
+TEST_CASE("hit replay: a hit reusing its attack id (contact damage) is a new take when its places moved") {
+    // review-b213-1 nit b: walkers watched only the attack id (+0x2c4, copied to +0x1b94); contact damage keeps
+    // one id, so its second hit showed nothing. The whole copy differs: the hit place and the attacker's place.
+    using CoopHitReplay::kNoId;
+    using CoopHitReplay::StepLook;
+    const CoopHitReplay::TakenCopy first = CoopHitReplay::CopyOf(CoopHitReplay::kHitTemplate);
+    CoopHitReplay::TakenCopy again = first;
+    std::memcpy(&again[CoopHitReplay::kRecPlace - CoopHitReplay::kRecKind], "\x00\x00\x80\x3f", 4);  // hit place x 1.0
+    REQUIRE(again[CoopHitReplay::kRecIdAgain - CoopHitReplay::kRecKind] ==
+            first[CoopHitReplay::kRecIdAgain - CoopHitReplay::kRecKind]);  // the same attack id
+    const auto m = CoopHitReplay::MovesSince(StepLook{CoopHitReplay::Fingerprint(first), kNoId},
+                                             StepLook{CoopHitReplay::Fingerprint(again), kNoId},
+                                             CoopHitReplay::kNoPrint);
+    CHECK(m.own);
+    CHECK_FALSE(m.replay);
 }
