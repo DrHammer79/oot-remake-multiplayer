@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -110,22 +111,47 @@ inline bool SayNative(bool glue_on, bool pack_pvp) { return glue_on && pack_pvp;
 struct RecordFrom {
     bool our_link = false;                 // the record's attacker is our real Link
     std::optional<proto::ObjectId> made;   // else: the shot's or blast's object, if our spawn sync has it
-    bool blast = false;                    // that object is a bomb's, a bombchu's or Din's Fire's blast
+    bool blast = false;                    // that object is a bomb's or a bombchu's blast
+    bool cast = false;                     // else: our Link's cast field (Din's Fire's dome, CoopSpawn::CastFieldKey)
 };
 
 // The strike's source, or nothing when the record is not ours (an enemy's,
-// another player's shot, an object of no one).
+// another player's shot, an object of no one). Every item that can hit a
+// player is one of these (gap 8, reports/hot-pvp-study.md): the sword, the
+// stick, the hammer and the body (our Link); arrows of every element, seeds,
+// nuts, the boomerang and the hookshot's tip (a shot: a made object); bombs
+// and bombchus (a blast: a made object); Din's Fire (a cast: `other`, no
+// object, the victim checks that the attacker cast one: CastWatch).
 inline std::optional<proto::PvpSource> StrikeSource(const RecordFrom& r, std::uint8_t self) {
     if (r.our_link) return proto::PvpSource::sword;
     if (r.made && r.made->kind == proto::ObjectKind::made && self != 0 && r.made->maker == self) {
         return r.blast ? proto::PvpSource::blast : proto::PvpSource::shot;
     }
+    if (r.cast && !r.made && self != 0) return proto::PvpSource::other;
     return std::nullopt;
 }
 
+// --- Time (5.6, gap 9) ---
+
+// How old a strike's `seen_us` may be when it reaches the victim. What passes between the two is: the victim's
+// sample going to the attacker (one trip: both games' way to the server), the attacker's display delay for that
+// copy (presence's show delay, 100 ms or more), and the strike coming back (one trip).
+// - 350 ms (the first value) answered `late` to every strike from two games at 150 ms pings or more.
+// - 550 ms (row 309) covered both games at 200 ms ping (200 + 100 + 200 + 50) and nothing past it: a hit the
+//   attacker saw land was refused for anyone on a 250 ms+ line, or on Wi-Fi jitter (gap 9: "my hit didn't count").
+// - 1 s now. It is the rewind bound of Valve's Source engine lag compensation (sv_maxunlag, default 1.0 s,
+//   "Source Multiplayer Networking", developer.valvesoftware.com), the long-standing bound that a shooter's
+//   view is honoured up to and no further. Ours: both games at 400 ms ping is 400 + 100 + 400 = 900 ms, plus
+//   100 ms for jitter and a frame on each side. Heroes of Time trusts the attacker with no time bound at all
+//   (reports/hot-pvp-study.md, gap 9); we keep one so a strike held back by a stalled game or a replay from
+//   seconds ago is still refused (a bound against abuse, not a lag tax). The rings below keep places for
+//   longer than this, so a strike near the bound still finds where both players were.
+inline constexpr std::uint64_t kStrikeLateUs = 1'000'000;
+
 // --- Rings of places (5.6) ---
 
-inline constexpr std::uint64_t kRingUs = 1'000'000;  // a ring keeps this long
+inline constexpr std::uint64_t kRingUs = kStrikeLateUs + 500'000;  // a ring keeps this long (past kStrikeLateUs
+                                                                    // by the copy's slack and a display delay)
 
 // Places over the last second, oldest first: the victim's own Link (each
 // frame) and its copy of each player (each sample it received).
@@ -227,13 +253,6 @@ private:
 
 // --- The victim's checks (5.6) ---
 
-// How old a strike's `seen_us` may be when it reaches the victim. What passes between the two is: the victim's
-// sample going to the attacker (one trip: both games' way to the server), the attacker's display delay for that
-// copy (presence's show delay, 100 ms or more), and the strike coming back (one trip). With both games at a
-// 200 ms ping (100 ms each way to the server) a trip is 200 ms: 200 + 100 + 200 = 500 ms, plus 50 ms for jitter
-// and a frame on each side. (350 ms, the first value, answered `late` to every strike from two games at 150 ms
-// pings or more: not fair at 200 ms.) Past it the strike is `late`: nobody is hit from more than 0.55 s ago.
-inline constexpr std::uint64_t kStrikeLateUs = 550'000;
 inline constexpr std::uint64_t kOwnRingSlackUs = 50'000;  // our own ring has a place each frame
 inline constexpr std::uint64_t kCopyRingSlackUs = 100'000;
 inline constexpr float kJitterM = 0.5f;      // sample interpolation and jitter
@@ -241,6 +260,135 @@ inline constexpr float kBodyLevelM = 1.0f;   // the body, level (today's numbers
 inline constexpr float kSwordReachFloorM = CoopPvp::kSwordReachM;  // a weapon without a Range: 1.3 m
 inline constexpr float kShotReachM = 1.5f;
 inline constexpr float kBlastReachM = 3.0f;  // today's bomb reach
+
+// The victim's view of every other player's made objects (shots and blasts), from the spawn sync's own
+// messages (OBJECT_SPAWN, OBJECT_SAMPLE, OBJECT_REMOVE of a made object; docs/objects.md), so a shot or blast
+// strike is checked against the object it names (5.6): it must be the attacker's, our game must have had it, and
+// the hit place must be on or near its path. The path is its places in order (the spawn place, each sample, the
+// remove's end place) joined by straight lines, plus the last place carried on along its velocity for the time
+// since that sample came, at most kStrikeLateUs: an arrow's next sample, or its remove, may come after the strike
+// (they are sent by the spawn sync a walk or two after the hit), and an arrow flies 3 m or more between two
+// samples. Times are the victim's own steady clock at receipt. Objects are kept kKeepUs after their last news.
+class MadePaths {
+public:
+    static constexpr std::uint64_t kKeepUs = kStrikeLateUs + 1'000'000;
+    static constexpr std::size_t kObjects = 64;  // the oldest are dropped past this (16 players, 4 shots each)
+    static constexpr std::size_t kPlaces = 64;   // per object: a 2 s flight at 30 samples a second
+
+    void Spawn(const proto::ObjectId& id, const Vec3& at, std::uint64_t now_us) { Place(id, at, std::nullopt, now_us); }
+    void Sample(const proto::ObjectId& id, const std::optional<Vec3>& at, const std::optional<Vec3>& velocity,
+                std::uint64_t now_us) {
+        if (at) Place(id, *at, velocity, now_us);
+    }
+    void Remove(const proto::ObjectId& id, const Vec3& at, std::uint64_t now_us) {
+        if (Place(id, at, std::nullopt, now_us)) {
+            for (auto& o : objects_) {
+                if (o.id == id) o.gone = true;
+            }
+        }
+    }
+    void Clear() { objects_.clear(); }
+    std::size_t Size() const { return objects_.size(); }
+
+    // The distance from `hit` to the path of `id`, or nothing when we do not have it as a made object of `maker`
+    // (another player's, never seen here, or kept past kKeepUs).
+    std::optional<float> Gap(const proto::ObjectId& id, std::uint8_t maker, const Vec3& hit,
+                             std::uint64_t now_us) const {
+        if (id.kind != proto::ObjectKind::made || maker == 0 || id.maker != maker) return std::nullopt;
+        for (const auto& o : objects_) {
+            if (o.id != id || o.places.empty() || now_us < o.last_us || now_us - o.last_us > kKeepUs) continue;
+            float best = Distance3(o.places.front(), hit);
+            for (std::size_t i = 0; i + 1 < o.places.size(); ++i) {
+                best = std::min(best, Segment(o.places[i], o.places[i + 1], hit));
+            }
+            if (!o.gone && o.velocity) {
+                const float s = static_cast<float>(std::min(now_us - o.last_us, kStrikeLateUs)) * 1e-6f;
+                const Vec3& p = o.places.back();
+                const Vec3& v = *o.velocity;
+                best = std::min(best, Segment(p, Vec3{p[0] + v[0] * s, p[1] + v[1] * s, p[2] + v[2] * s}, hit));
+            }
+            return best;
+        }
+        return std::nullopt;
+    }
+
+private:
+    struct Object {
+        proto::ObjectId id;
+        std::vector<Vec3> places;
+        std::optional<Vec3> velocity;
+        std::uint64_t last_us = 0;
+        bool gone = false;
+    };
+    static float Distance3(const Vec3& a, const Vec3& b) {
+        const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+        return std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    static float Segment(const Vec3& a, const Vec3& b, const Vec3& p) {
+        const float ex = b[0] - a[0], ey = b[1] - a[1], ez = b[2] - a[2];
+        const float len2 = ex * ex + ey * ey + ez * ez;
+        if (!(len2 > 1e-8f)) return Distance3(a, p);
+        const float u =
+            std::clamp(((p[0] - a[0]) * ex + (p[1] - a[1]) * ey + (p[2] - a[2]) * ez) / len2, 0.0f, 1.0f);
+        return Distance3(Vec3{a[0] + u * ex, a[1] + u * ey, a[2] + u * ez}, p);
+    }
+    static bool FiniteV(const Vec3& v) { return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]); }
+    // False when the place is not taken (not a made object, not finite).
+    bool Place(const proto::ObjectId& id, const Vec3& at, const std::optional<Vec3>& velocity, std::uint64_t now_us) {
+        if (id.kind != proto::ObjectKind::made || id.maker == 0 || !FiniteV(at)) return false;
+        std::erase_if(objects_, [&](const Object& o) { return now_us < o.last_us || now_us - o.last_us > kKeepUs; });
+        auto it = std::find_if(objects_.begin(), objects_.end(), [&](const Object& o) { return o.id == id; });
+        if (it == objects_.end()) {
+            if (objects_.size() >= kObjects) objects_.erase(objects_.begin());
+            objects_.push_back(Object{id, {}, std::nullopt, now_us, false});
+            it = std::prev(objects_.end());
+        }
+        if (it->gone) return true;  // its end is its last place
+        if (it->places.size() >= kPlaces) it->places.erase(it->places.begin());
+        it->places.push_back(at);
+        if (velocity && FiniteV(*velocity)) it->velocity = velocity;
+        it->last_us = now_us;
+        return true;
+    }
+    std::vector<Object> objects_;
+};
+
+// Din's Fire (a cast, source other): which players cast one, from their LINK_EFFECT "DinFire" start and end
+// (row 343, CoopSpawn::CastFieldKey; the cast's dome is an actor of its own, not a made object). A strike from a
+// cast counts only while that player's cast is live here or ended no longer than kAfterUs ago (its end can come
+// before the strike: the dome goes as it hits). Times: the victim's steady clock at receipt.
+class CastWatch {
+public:
+    static constexpr std::uint64_t kAfterUs = kStrikeLateUs;
+
+    void See(std::uint8_t player, bool end, std::uint64_t now_us) {
+        if (player == 0 || player > proto::kMaxPlayers) return;
+        auto& c = casts_[player];
+        if (end) {
+            if (c.live) c.ended_us = now_us == 0 ? 1 : now_us;
+            c.live = false;
+        } else {
+            c.live = true;
+            c.ended_us = 0;
+        }
+    }
+    bool Casting(std::uint8_t player, std::uint64_t now_us) const {
+        if (player == 0 || player > proto::kMaxPlayers) return false;
+        const auto& c = casts_[player];
+        return c.live || (c.ended_us != 0 && now_us >= c.ended_us && now_us - c.ended_us <= kAfterUs);
+    }
+    void Forget(std::uint8_t player) {
+        if (player != 0 && player <= proto::kMaxPlayers) casts_[player] = {};
+    }
+    void Clear() { casts_ = {}; }
+
+private:
+    struct Cast {
+        bool live = false;
+        std::uint64_t ended_us = 0;
+    };
+    std::array<Cast, proto::kMaxPlayers + 1> casts_{};
+};
 
 // What the victim's game knows for one strike.
 struct StrikeView {
@@ -252,9 +400,12 @@ struct StrikeView {
     // The weapon's reach from the game's data (WeaponParam.Range of the
     // weapon PLAYER_EQUIP says the attacker holds); nothing: it has none.
     std::optional<float> weapon_range;
-    // A shot or blast: the last place our game has for the strike's object;
-    // nothing when our game does not have that object.
-    std::optional<Vec3> object_at;
+    // A shot or blast: how far the hit place is from the path our game has for the strike's object
+    // (MadePaths::Gap); nothing when our game does not have that object as the attacker's.
+    std::optional<float> object_gap;
+    // Din's Fire (source other): the attacker cast one that is live here or ended no longer than
+    // CastWatch::kAfterUs ago (CastWatch::Casting).
+    bool attacker_cast = false;
     // The server time at which we saw the attacker FALL (FallWatch::Since: its status went from here to dead);
     // 0: it did not fall, or since when is not known.
     std::uint64_t attacker_fell_us = 0;
@@ -368,13 +519,20 @@ inline std::optional<proto::PvpOutcome> Refusal(const proto::PvpStrike& s, const
     switch (s.source) {
         case proto::PvpSource::shot:
         case proto::PvpSource::blast: {
-            if (!v.object_at) return proto::PvpOutcome::out_of_reach;
+            // The attacker's own object (MadePaths::Gap: made by it, had here), its path within the reach.
+            if (!v.object_gap) return proto::PvpOutcome::out_of_reach;
             const float reach = s.source == proto::PvpSource::shot ? kShotReachM : kBlastReachM;
-            if (Distance(*v.object_at, s.at) > reach) return proto::PvpOutcome::out_of_reach;
+            if (!(*v.object_gap <= reach)) return proto::PvpOutcome::out_of_reach;
             break;
         }
+        case proto::PvpSource::other:
+            // Din's Fire: the attacker cast one (CastWatch). Its dome's size is not read from the game, so no
+            // reach is guessed: the hit place on our body and the attacker's place above are the checks (as
+            // Heroes of Time, which checks no reach). Without a cast: the body's own reach, as a sword without a
+            // Range (older games never send `other`).
+            if (v.attacker_cast) break;
+            [[fallthrough]];
         case proto::PvpSource::sword:
-        case proto::PvpSource::other:  // the body's own reach, as a sword without a Range
         default:
             if (Distance(*they, s.at) > SwordReach(s.source == proto::PvpSource::sword ? v.weapon_range
                                                                                      : std::nullopt)) {
@@ -577,9 +735,9 @@ inline Tables FirstTables() {
 }
 
 // Path B takes life once its tables have the weapons (CountPathB: the game's own count where no kind row is
-// named). The victim then drops a native attacker's old sword PVP_HIT (242) once that attacker's strikes are
-// seen (CoopPvpNativeGame::DropsLegacyMelee), so a slash never counts twice (proof 9); shots, blasts and magic
-// keep 242 until native strikes name their made object.
+// named). The victim then drops a native attacker's old PVP_HIT (242) of every kind a strike covers once that
+// attacker's strikes are seen (CoopPvpNativeGame::DropsLegacy), so no hit counts twice (proof 9); since gap 8
+// that is every kind: shots and blasts name their made object, Din's Fire is a cast (StrikeSource).
 inline bool PathBLive(const Tables& t) { return !t.base_attack.empty(); }
 
 // The glue's switch (LICHII_COOP_PVP_NATIVE, row 309): on unless set to 0 or off (any case). Before row 309 it was
@@ -593,10 +751,34 @@ inline bool GlueOn(const char* v) {
     return true;
 }
 
-// The old 242 causes a native strike covers (PvpSource::sword: a sword, a stick, the hammer, the body).
-inline bool LegacyMelee(std::uint8_t cause) {
-    return cause == static_cast<std::uint8_t>(proto::DamageCause::sword) ||
-           cause == static_cast<std::uint8_t>(proto::DamageCause::hammer);
+// The strike source that covers an old 242 cause (gap 8): the sword and the hammer (PvpSource::sword), every
+// arrow, the seed, the nut, the boomerang and the hookshot (shot), the bomb (blast) and magic (Din's Fire:
+// other). Nothing for unknown, killed or reflected (no item of a player's: kept as they were). The 242 of a cause
+// is dropped only once a strike of ITS source came from that player (and not sent once a strike of its source was
+// answered), so an item whose hits on a copy are never seen natively (U: a bomb's blast may be an actor of its
+// own) keeps today's PvP instead of losing it.
+inline std::optional<proto::PvpSource> LegacySource(std::uint8_t cause) {
+    using C = proto::DamageCause;
+    switch (static_cast<C>(cause)) {
+        case C::sword: case C::hammer:
+            return proto::PvpSource::sword;
+        case C::arrow: case C::fire_arrow: case C::ice_arrow: case C::light_arrow: case C::seed: case C::nut:
+        case C::boomerang: case C::hookshot:
+            return proto::PvpSource::shot;
+        case C::bomb:
+            return proto::PvpSource::blast;
+        case C::magic:
+            return proto::PvpSource::other;
+        default:
+            return std::nullopt;
+    }
+}
+inline bool LegacyCovered(std::uint8_t cause) { return LegacySource(cause).has_value(); }
+
+// A source's index in a per-source table (source 1 to kPvpSourceMax; anything else: 0).
+inline std::size_t SourceIndex(proto::PvpSource s) {
+    const auto i = static_cast<std::size_t>(s);
+    return i >= 1 && i <= proto::kPvpSourceMax ? i - 1 : 0;
 }
 
 // Our Link guards toward the attacker (path B, 5.3): his main AS names a guard one (any case: "guard"; U5 reads
@@ -778,7 +960,7 @@ struct CopyHit {
     std::int32_t amount = 0;  // Life +0x228: what our game counted (compared on the victim, never used)
     Vec3 at{};                // the record's hit place
     Vec3 attacker_at{};       // the record's attacker place (our Link)
-    bool own_shot = false;    // a shot or blast of ours whose made object the walk cannot name yet (logged)
+    bool own_shot = false;    // a shot, blast or cast of ours (OwnShots::Find; its record is logged, U2)
 };
 
 // The strike for one copy hit, or nothing when the record is not ours (5.4: an enemy's, another player's shot) or
