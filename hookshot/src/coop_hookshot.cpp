@@ -112,6 +112,7 @@
 #include "coop_look_share.h"
 #include "coop_look_view.h"
 #include "coop_lift_player_game.h"
+#include "coop_lift_prompt.h"
 #include "coop_objects.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
@@ -164,6 +165,7 @@
 #include "coop_navi_glow.h"
 #include "coop_fairy.h"
 #include "hos_coop_native_guard.h"
+#include "hos_coop_lift_prompt.h"
 #include "hos_coop_pads.h"
 #include "hos_coop_save_load.h"
 #include "hos_coop_sound.h"
@@ -4357,6 +4359,13 @@ COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_native_copies(void) {
     return CoopNativeGuard::Words();
 }
 static_assert(CoopNativeGuard::kSlots == HOS_COOP_NATIVE_GUARD_SLOTS);
+// Row 312 (patch 0062, hos_coop_lift_prompt.h): the lift's mode word for Hookshot's action-prompt guard (no prompt
+// on a carried Link).
+COOP_HOOKSHOT_EXPORT const uint32_t* hos_coop_lift_prompt_word(void) {
+    return CoopLiftPrompt::Word();
+}
+static_assert(static_cast<uint32_t>(CoopLiftPrompt::Mode::none) == HOS_COOP_LIFT_PROMPT_NONE &&
+              static_cast<uint32_t>(CoopLiftPrompt::Mode::carried) == HOS_COOP_LIFT_PROMPT_CARRIED);
 COOP_HOOKSHOT_EXPORT void hos_coop_stop(void) {
     static CoopBoundary::Site site{"hos_coop_stop"};
     CoopExportGuard::Guard(site, [&] {
