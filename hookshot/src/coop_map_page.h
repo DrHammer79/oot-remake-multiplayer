@@ -192,6 +192,7 @@ std::optional<Picture> Shown(bool dungeon);
 // since the screen came up), so no icons are drawn where the game draws no
 // minimap. Any thread. Also logs, a few times a run, the panes' state bytes
 // whenever the minimap comes or goes (to learn the game's own shown flag).
-std::optional<coop::overlay::map::MinimapPanes> Minimap(bool dungeon);
+// `diagnose` false: no log (tag-hud-0130: the name tags ask for both kinds each frame).
+std::optional<coop::overlay::map::MinimapPanes> Minimap(bool dungeon, bool diagnose = true);
 
 }  // namespace CoopMapPage
