@@ -1839,12 +1839,33 @@ void NativeTalk(CoopNativeUi::Game& game, std::uint64_t now, bool blocked, bool 
     }
 }
 
+// ui-known-0130: the game's - or + menu is in front, any page of its tab strip (row 199: patch 0018's menu_open is a
+// screen that had the mouse, which a mod's page such as Character Select's never has; GameMenuUp is the strip). The
+// chat's line (banner or chat window) is behind it then. Any thread.
+bool GameMenuCovers() {
+    const auto menu = CoopMapPage::MenuState();
+    return (menu && menu->menu_open) || CoopPauseTab::GameMenuUp();
+}
+
+// ui-known-0130: the chat box's typed line cannot show (the game's windows carry it, and a game menu covers them or
+// the title is up): the chat key is the game's meanwhile and an open box closes (CoopChatBox::Box::SetHidden). The
+// ImGui box (no native chat) draws over everything: never hidden. Any thread; the box itself under g_box_mutex.
+bool ChatBoxHidden() {
+    return g_native_chat.load() && (CoopTitle::Up() || GameMenuCovers());
+}
+void HideChatBox(bool hidden) {   // under g_box_mutex
+    if (g_box.SetHidden(hidden)) {
+        CoopHook::SetTyping(false);
+        LOG_INFO(Core, "coop: chat box closed: a game menu (or the title) is in front of the chat");
+    }
+}
+
 // Whether the chat window must wait now (NativeTalk).
 bool TalkBlocked(CoopNativeUi::Game& game) {
     if (CoopNativeUi::PlayUiDown()) return true;
     thread_local CoopHook::MapView view;
     if (!CoopHook::CurrentMapView(view) || view.event) return true;   // (a load, no Link; a cutscene or a talk)
-    if (const auto menu = CoopMapPage::MenuState(); menu && menu->menu_open) return true;
+    if (GameMenuCovers()) return true;
     return CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameTalkVtable) ||
            CoopNativeUi::ScreenShows(game, CoopNativeUi::kGameOverVtable);
 }
@@ -1974,7 +1995,9 @@ void NativeStep(void* ctx) {
     const bool held = g_native.banner.Step(game, g_native.ring, CoopNativeUi::HeldBanner(), now);
     bool box_open = false;
     {
+        const bool hidden = ChatBoxHidden();   // (read before the lock: the menu's and title's own state)
         std::lock_guard lock(g_box_mutex);
+        HideChatBox(hidden);   // (a menu came while the box was open, e.g. by the pad's -: the box closes)
         box_open = g_box.open();
     }
     // (looked at only with something to show: solo and a quiet session read nothing more each frame)
@@ -2273,8 +2296,10 @@ bool TypeKey(std::uint32_t vk, bool repeat) {
     if (!g_on) {
         return false;
     }
+    const bool hidden = ChatBoxHidden();   // (ui-known-0130: T under the - menu is the game's, no box behind it)
     std::lock_guard lock(g_box_mutex);
     const TypingSaid said_typing;  // (after the lock: says the box's state before the lock goes)
+    HideChatBox(hidden);
     // The cheats panel (F8, LICHII_COOP_CHEATS=1) when it is open or the chat box is not.
     // Release kits have no panel (coop_debug_panels.h): F8 opens nothing and takes no keys.
     if (CoopDebugPanels::kOn && (g_cheats.open() || (!g_box.open() && CoopCheats::On()))) {
