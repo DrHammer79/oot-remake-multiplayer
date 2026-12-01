@@ -1438,7 +1438,45 @@ def attention_paths(actor):
             {c: f"{ATTENTION_CLIENT_DIR}{actor}_{c}{ATTENTION_CLIENT_SUFFIX}" for c in ATTENTION_CLIENTS})
 
 
-def puppet_pvp(members, player_components, actor, clients):
+# pvp-aim-pos (row 382, hot-pvp-study F2): Z-targeting, Navi and the lock-on camera read a target's points from its
+# ActorPositionCalculatorParam. An enemy names them (Enemy_MiddleBoss_DarkLink: NaviPos / NextAttentionPos on
+# Spine_2 + 0.75, LockOnCameraLookPos Root + 1.0); the player's own (Player_<Age> -> Player -> BattleTargetBase) names
+# none, so on a `_Pvp` copy the lock-on cursor, Navi and the lock-on camera's look point sat at its feet. Each `_Pvp`
+# copy gets its own calculator: the player's, plus Navi and the next-attention cursor over Skl_Root (a bone the
+# player's own calculator names, so every Character Select skeleton has it) at Heroes of Time's player-tuned heights
+# (1.5 / 2.25 were too high), and the lock-on camera (and bow lock-on) looking at the player's own AttackPos (Root +
+# 0.8 child / 1.2 adult: the chest point the game itself aims at on Link).
+PVP_POS_BONE = "Skl_Root"
+PVP_NAVI_Y = {"Child": 1.125, "Adult": 1.75}   # exact in float32
+PVP_NEXT_ATTENTION_ABOVE_NAVI = 0.125
+POSITION_CALCULATOR_REF = "ActorPositionCalculatorRef"
+
+
+def pvp_position_calculator(members, player_components, actor, age):
+    """The `_Pvp` copy's own ActorPositionCalculatorParam (pvp-aim-pos): {member path: (bytes, the player's member it
+    is cut from)}, at native_copy._own_path(the player's, actor)."""
+    if age not in PVP_NAVI_Y:
+        raise BuildError(f"no PvP Navi height for age {age!r}")
+    src = ref_to_member(player_components.get(POSITION_CALCULATOR_REF))
+    if not src or src not in members:
+        raise BuildError(f"the player's ActorParam has no {POSITION_CALCULATOR_REF} in the pack")
+    doc = _merged_chain(members, src)
+    if not doc.get("AttackPosBone") or not isinstance(doc.get("AttackPosOffset"), dict):
+        raise BuildError(f"the player's position calculator {src} has no AttackPosBone / AttackPosOffset")
+    navi = PVP_NAVI_Y[age]
+    zero = {"X": 0.0, "Y": 0.0, "Z": 0.0}
+    doc.update({
+        "NaviPosBone": PVP_POS_BONE, "NaviPosOffset": dict(zero), "NaviPosYOffset": navi,
+        "NextAttentionPosBone": PVP_POS_BONE, "NextAttentionPosOffset": dict(zero),
+        "NextAttentionPosYOffset": navi + PVP_NEXT_ATTENTION_ABOVE_NAVI,
+        "LockOnCameraLookPosBone": doc["AttackPosBone"], "LockOnCameraLookPosOffset": dict(doc["AttackPosOffset"]),
+        "BowLockOnCameraLookPosBone": doc["AttackPosBone"],
+        "BowLockOnCameraLookPosOffset": dict(doc["AttackPosOffset"]),
+    })
+    return {native_copy._own_path(src, actor): (byml.dumps(doc), src)}
+
+
+def puppet_pvp(members, player_components, actor, clients, age):
     """The `_Pvp` copy's own files besides its body: {member path: (bytes, the member it is cut from)}."""
     missing = [k for k in PVP_COMPONENTS if ref_to_member(player_components.get(k)) not in members]
     if missing:
@@ -1448,6 +1486,7 @@ def puppet_pvp(members, player_components, actor, clients):
     own[sender] = (byml.dumps({"ClientList": [_work_ref(client_paths[c]) for c in ATTENTION_CLIENTS]}),
                    f"{ATTENTION_SENDER_DIR}EnemyCommon{ATTENTION_SENDER_SUFFIX}")
     own.update(pvp_life(members, ref_to_member(player_components["LifeRef"]), actor))  # row 367
+    own.update(pvp_position_calculator(members, player_components, actor, age))  # pvp-aim-pos
     react_src = ref_to_member(player_components["ReactionRef"])
     try:
         own[pvp_reaction_path(react_src, actor)] = (byml.dumps(native_copy.pvp_reaction(members, react_src)),
@@ -1462,7 +1501,7 @@ def pvp_reaction_path(reaction_src, actor):
     return native_copy._own_path(reaction_src, actor)
 
 
-def add_pvp(doc, player_components, members, actor, files, clients):
+def add_pvp(doc, player_components, members, actor, files, clients, age):
     """Gives the `_Pvp` copy's ActorParam `doc` the player's PVP_COMPONENTS (its Life one of its own, pvp_life; its
     Reaction one of its own, native_copy.pvp_reaction: an enemy's hit effect and sound, row 383),
     the player's AttackParam rows and an attention sender of its own (puppet_pvp). Returns puppet_pvp's files."""
@@ -1478,10 +1517,12 @@ def add_pvp(doc, player_components, members, actor, files, clients):
     for path in sorted(members):
         if path.startswith(ATTACK_PARAM_DIR) and path.endswith(ATTACK_PARAM_SUFFIX):
             files[path] = members[path]
-    own = puppet_pvp(members, player_components, actor, clients)
+    own = puppet_pvp(members, player_components, actor, clients, age)
     for path, (data, _) in own.items():
         files[path] = data
     doc["Components"]["AttentionSenderRef"] = "?" + attention_paths(actor)[0]
+    calc = native_copy._own_path(ref_to_member(player_components[POSITION_CALCULATOR_REF]), actor)
+    doc["Components"][POSITION_CALCULATOR_REF] = "?" + calc  # pvp-aim-pos
     return own
 
 
@@ -1608,7 +1649,7 @@ def build_pack(members, variant, sound=True, player_footsteps=False, sound_user=
     elif cloth:
         add_cloth(doc, player_components, members, actor, files, cloth_path)
     if pvp:
-        add_pvp(doc, player_components, members, actor, files, pvp)
+        add_pvp(doc, player_components, members, actor, files, pvp, variant)
     if liftable and variant in LIFTABLE_VARIANTS:
         add_liftable(doc, actor, files, liftable)
         if lift_prompt is not None:
@@ -3040,7 +3081,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
             try:
                 flat = flatten_actor_param(members, player)
                 puppet_body(members, flat, actor, sensors=True, cloth_path=cloth_path)
-                puppet_pvp(members, flat, actor, clients)
+                puppet_pvp(members, flat, actor, clients, player[len("Player_"):])
             except BuildError as e:
                 log(f"note: --puppet-pvp auto: {actor}: {e}: no _Pvp copies in this pack (today's PvP)")
                 pvp_failed.append(actor)
@@ -3197,7 +3238,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         if pvp_copy:
             pvp_files = {}
             for path, (data, src) in puppet_pvp(members, flatten_actor_param(members, player), actor,
-                                                clients).items():
+                                                clients, player[len("Player_"):]).items():
                 # Sized as the file it is cut from and every `$parent` merged into it (chain_entry; the
                 # sender is a file of our own beside EnemyCommon's), with room for what it grew by over them: the
                 # sender and clients against ATTENTION_SOURCE's files they are cut from, not the player's (where
