@@ -746,11 +746,15 @@ std::pair<int, int> Look(Game& game, std::uint64_t screen) {
     return {state, request};
 }
 
-// revive-bar-0131-2: the game's banner queue (addr::kInfoQueue), 0 when unreadable (no menu manager yet).
+// revive-bar-0131-2: the game's banner queue, 0 when unreadable (no menu manager or queue yet). The manager holds a
+// POINTER to it at addr::kInfoQueue (every game use: 'ldr x0, [manager, #0x520]', a null check, then the queue).
 std::uint64_t InfoQueue(Game& game) {
-    std::uint64_t manager = 0;
-    if (!ReadValue(game, game.At(addr::kMenuManagerAt), manager) || manager == 0) return 0;
-    return manager + addr::kInfoQueue;
+    std::uint64_t manager = 0, queue = 0;
+    if (!ReadValue(game, game.At(addr::kMenuManagerAt), manager) || manager == 0 ||
+        !ReadValue(game, manager + addr::kInfoQueue, queue)) {
+        return 0;
+    }
+    return queue;
 }
 
 // A line of ours is up: its time on the queue's idle clock back to 0, as the game does for a line of its own it
