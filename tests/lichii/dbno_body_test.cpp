@@ -842,6 +842,7 @@ TEST_CASE("dbno body (downed-ledge-0122): over a ledge, in deep water or on a st
             g_world_yes = {w.function};
             g_world_calls.clear();
             CHECK(Verbs(RunFrame(c, g, 1200)) == std::vector<std::int32_t>{w.verb});
+            REQUIRE_FALSE(g_world_calls.empty());
             CHECK(g_world_calls.back().first == w.function);  // (no check after the first yes)
             CHECK(c.Totals().world_moves == 1);
             // Taken: the crawl is over, the world moves him: no check, no crawl, no steer of ours while it does.
