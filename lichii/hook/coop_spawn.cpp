@@ -81,6 +81,20 @@ bool Gone(std::uint32_t state) {
     return state >= 7 && state <= 11;  // as the puppet director
 }
 
+// downed-move-0130-2: the engine's matrix setter main+0xc6fd60 hands a new place to the actor's physics body
+// ([[actor+0x270]+0x50]) and, for an actor with none (no component table, or no physics there), stores it as the
+// pending transform (+0x358 / +0x364) that the actor's calc applies over +0x31c / +0x328. So a copy with no body
+// keeps a place only when that pending transform is written with it (as the puppets are, cc82743f0). Read the way
+// the setter tests it; not read: not taken for bodyless (the bare place, as before).
+bool Bodyless(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::uint64_t parts = 0;
+    if (!ReadValue(guest, actor + CoopPuppet::addr::kActorParts, parts)) {
+        return false;
+    }
+    std::uint64_t physics = 0;
+    return parts == 0 || (ReadValue(guest, parts + CoopPuppet::addr::kPartsPhysics, physics) && physics == 0);
+}
+
 std::string Hex(std::uint64_t v) {
     char buf[24];
     std::snprintf(buf, sizeof(buf), "%#llx", static_cast<unsigned long long>(v));
@@ -1963,9 +1977,12 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                 } else {
                     WriteValue(guest, slot.taken + addr::kActorPosition, c->position);
                 }
-                if (slot.stand_in) {
+                if (slot.stand_in || Bodyless(guest, slot.taken)) {
                     // No physics to hand the place to: the engine's pending
                     // transform too, as the puppet is placed (CoopPuppet::Director::Pose).
+                    // downed-move-0130-2: also the game's own actor with no body (the downed child's
+                    // CrawlAnchor): with the place alone its calc put it back where it was made each frame,
+                    // and the attention's fan (r 1.5 m, from 0 to 1.5 m above it) lost our Link as he slid.
                     WriteValue(guest, slot.taken + addr::kActorPositionRequest, c->position);
                     if (c->rotation) {
                         WriteValue(guest, slot.taken + addr::kActorRotationRequest, *c->rotation);
