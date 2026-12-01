@@ -139,6 +139,9 @@ inline constexpr std::uint64_t kEquip = 0x2df7b20;
 inline constexpr std::uint32_t kBootsKind = 9;
 inline constexpr std::uint32_t kBootsWriteFlag = 0x68a52a09;
 inline constexpr std::uint64_t kActorParts = 0x270;
+// [parts + 0x50]: the actor's physics (0: no body). The engine's setter main+0xc6fd60 tests it to choose between the
+// body and the pending transform (kActorPositionRequest).
+inline constexpr std::uint64_t kPartsPhysics = 0x50;
 inline constexpr std::uint64_t kActorName = 0x260;  // -> the actor's name, a C string
 inline constexpr std::uint64_t kPartsEquipmentUser = 0x200;
 // In hand or put away: 0xe34c40(eu, slot, state) is the game's own change of
