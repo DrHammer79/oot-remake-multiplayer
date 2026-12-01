@@ -8597,9 +8597,10 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
   CHECK(h.session.stats().lifts_dropped == 1);
   // The lifter shares, the lifted does not: the server answers not_sharing.
   h.receive(1, LiftShare{true}, kChannelOwnership);
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 6}, kChannelOwnership);
   CHECK(h.to(2).empty());
-  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_sharing});
+  // lift-hot-model: the server's own answer names the asked lift.
+  CHECK(only_message_to<LiftAnswer>(h, 1) == LiftAnswer{2, 1, LiftRefusal::not_sharing, 6});
   CHECK(h.session.stats().lifts_not_sharing == 1);
   // Both share: the ask goes to the lifted only, with the lifter written in.
   h.clear();
@@ -8608,9 +8609,9 @@ TEST_CASE("player lift: passed to the one player named, only between sharing gam
     h.receive(id, young_at("Graveyard", Vec3{1, 0, 0}), kChannelPlayerSamples);
   }
   h.clear();
-  h.receive(1, LiftAsk{0, 2}, kChannelOwnership);
+  h.receive(1, LiftAsk{0, 2, 9}, kChannelOwnership);
   CHECK(h.to(3).empty());
-  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2});
+  CHECK(only_message_to<LiftAsk>(h, 2) == LiftAsk{1, 2, 9});  // lift-hot-model: the number passes through
   // The answer to the lifter only, and the places to the lifted only.
   h.clear();
   h.receive(2, LiftAnswer{0, 1, LiftRefusal::none}, kChannelOwnership);

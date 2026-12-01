@@ -53,7 +53,7 @@ TEST_CASE("lift player: a copy the game raises beside our Link is asked for once
     CHECK_FALSE(lifter.Frame(kLink, {Lifted()}, now += kFrame).ask);
     const auto out = lifter.Frame(kLink, {Lifted()}, now += kFrame);
     REQUIRE(out.ask);
-    CHECK(*out.ask == proto::LiftAsk{proto::kPlayerSelf, 2});
+    CHECK(*out.ask == proto::LiftAsk{proto::kPlayerSelf, 2, 1});  // lift-hot-model: the first lift is number 1
     CHECK(lifter.Held() == 2);
     CHECK(lifter.Now() == Lifter::State::asking);
     // Waiting: no second ask, no place before the yes.
@@ -968,4 +968,109 @@ TEST_CASE("lift player: round 8, every skip of a copy our Link's lift is on is s
         l.SetOurLift(OurLift::picking);
         CHECK_FALSE(Said(l, c).empty());
     }
+}
+
+// lift-hot-model: Heroes of Time's carried-thing model, our player lift. Each lift has a number; a stale answer or
+// place of an older lift never ends the next one; the game lets go of a held copy by its own drop.
+TEST_CASE("lift-hot-model: a late 'freed' of the last lift does not end the next one") {
+    Lifter lifter = Lifting();
+    std::uint64_t now = 0;
+    lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    const auto first = lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    REQUIRE(first.ask);
+    CHECK(first.ask->lift == 1);
+    CHECK(lifter.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 1}, now));
+    lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    CHECK(lifter.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::event, 1}, now));  // lift 1 ends
+    CHECK(lifter.Held() == 0);
+    for (int i = 0; i < 20; ++i) lifter.Frame(kLink, {}, now += kFrame);  // down again: unblocked
+    lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    const auto second = lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    REQUIRE(second.ask);
+    CHECK(second.ask->lift == 2);
+    CHECK(lifter.Lift() == 2);
+    // Lift 1's 'freed' comes late (another channel than the places): not for this lift.
+    CHECK_FALSE(lifter.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::freed, 1}, now));
+    CHECK(lifter.Now() == Lifter::State::asking);
+    CHECK(lifter.Held() == 2);
+    // Lift 2's yes is taken; its places carry its number.
+    CHECK(lifter.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 2}, now));
+    CHECK(lifter.Now() == Lifter::State::holding);
+    const auto out = lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->lift == 2);
+    // A game before the number (0) still answers as before.
+    CHECK(lifter.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::freed, 0}, now));
+    CHECK(lifter.Held() == 0);
+}
+
+TEST_CASE("lift-hot-model: the lift count goes on over a reset (a reconnect)") {
+    Lifter lifter = Lifting();
+    std::uint64_t now = 0;
+    lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    REQUIRE(lifter.Frame(kLink, {Lifted()}, now += kFrame).ask->lift == 1);
+    lifter.Reset();
+    lifter.SetOurLinkLifts(true);
+    lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    const auto out = lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    REQUIRE(out.ask);
+    CHECK(out.ask->lift == 2);
+    CHECK_FALSE(lifter.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 1}, now));  // the old lift's yes
+    CHECK(lifter.Now() == Lifter::State::asking);
+}
+
+TEST_CASE("lift-hot-model: the lifted game echoes the lift and takes only its places") {
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    Victim v;
+    // A refusal names the asked lift too.
+    Local adult = Here();
+    adult.young = false;
+    CHECK(v.Ask(proto::LiftAsk{1, 2, 4}, adult, close_by, 0) ==
+          proto::LiftAnswer{proto::kPlayerSelf, 1, proto::LiftRefusal::not_young, 4});
+    std::uint64_t now = kFrame;
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 5}, Here(), close_by, now) ==
+            proto::LiftAnswer{proto::kPlayerSelf, 1, proto::LiftRefusal::none, 5});
+    CHECK(v.Lift() == 5);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 5}, now += kFrame);
+    // Lift 4's late 'landed' does not end lift 5.
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {9, 9, 9}, 4}, now += kFrame);
+    auto s = v.Frame(Here(), now);
+    REQUIRE(s.put);
+    CHECK(*s.put == Vec3{1, 2, 3});
+    CHECK(s.input_off);
+    CHECK(v.By() == 1);
+    // Freed (no place for kPlaceWaitUs): the answer names lift 5.
+    s = v.Frame(Here(), now + kPlaceWaitUs);
+    REQUIRE(s.freed);
+    CHECK(*s.freed == proto::LiftAnswer{proto::kPlayerSelf, 1, proto::LiftRefusal::freed, 5});
+    CHECK(v.Lift() == 0);
+}
+
+TEST_CASE("lift-hot-model: SameLift: 0 (a game before the number) matches any") {
+    CHECK(SameLift(3, 3));
+    CHECK_FALSE(SameLift(3, 4));
+    CHECK(SameLift(0, 4));
+    CHECK(SameLift(4, 0));
+}
+
+TEST_CASE("lift-hot-model: a held copy is let go by the game's own drop before it is placed, parked or deleted") {
+    // The game's own functions (dump/main.plain, coop_lift_player.h namespace release).
+    CHECK(release::kLetGo == 0x2e50d00);
+    CHECK(release::kGetLifter == 0x973230);
+    LetGo g;
+    // Not held, or kept by the lift: nothing (the old ways).
+    CHECK(g.Frame(false, false) == LetGo::Do::nothing);
+    CHECK(g.Frame(true, true) == LetGo::Do::nothing);
+    // Held and about to be moved: the let-go, each frame until the game let go (a pick-up takes two).
+    CHECK(g.Frame(true, false) == LetGo::Do::let_go);
+    CHECK(g.Frame(true, false) == LetGo::Do::let_go);
+    CHECK(g.Frame(false, false) == LetGo::Do::nothing);  // the game let go: placed now
+    CHECK(g.Tries() == 0);
+    // A game that never lets go: kTries calls, then said once, then placed as before.
+    for (int i = 0; i < release::kTries; ++i) CHECK(g.Frame(true, false) == LetGo::Do::let_go);
+    CHECK(g.Frame(true, false) == LetGo::Do::gave_up);
+    CHECK(g.Frame(true, false) == LetGo::Do::nothing);
+    // Kept again (a new lift): counts from 0.
+    CHECK(g.Frame(true, true) == LetGo::Do::nothing);
+    CHECK(g.Frame(true, false) == LetGo::Do::let_go);
 }

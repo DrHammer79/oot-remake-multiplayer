@@ -211,9 +211,13 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Lifter: our Link and the copies the director drew.
     for (const auto& a : answers) {
         const std::uint8_t was = g.lifter.Held();
-        g.lifter.Answer(a, now_us);
-        if (was == a.player_number) {
-            LOG_INFO(Core, "coop: lift: P{} answered our lift: {}", a.player_number, RefusalText(a.refusal));
+        const std::uint16_t lift = g.lifter.Lift();
+        if (g.lifter.Answer(a, now_us)) {
+            LOG_INFO(Core, "coop: lift: P{} answered our lift {}: {}", a.player_number, lift, RefusalText(a.refusal));
+        } else if (was == a.player_number) {
+            // lift-hot-model: the answer to an older lift (its late 'freed'): it does not end this one.
+            LOG_INFO(Core, "coop: lift: P{}'s answer ({}) is for our lift {}, not for lift {}: ignored",
+                     a.player_number, RefusalText(a.refusal), a.lift, lift);
         }
     }
     // Each remote player's presence (age, scene, place): only a young Link's copy is liftable, re-read every frame
@@ -281,7 +285,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      out.not_this, our_lift ? LiftText(*our_lift) : "verbs not read");
         }
         if (out.ask) {
-            LOG_INFO(Core, "coop: lift: our Link lifted P{}'s copy: asking", out.ask->lifted);
+            LOG_INFO(Core, "coop: lift: our Link lifted P{}'s copy: asking (lift {})", out.ask->lifted, out.ask->lift);
             send.emplace_back(*out.ask);
         }
         if (out.place) {
@@ -329,7 +333,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 }
             }
             const auto answer = g.victim.Ask(a, local, lifter_at, now_us);
-            LOG_INFO(Core, "coop: lift: P{} lifts our Link: {}", a.player_number, RefusalText(answer.refusal));
+            LOG_INFO(Core, "coop: lift: P{} lifts our Link (lift {}): {}", a.player_number, a.lift,
+                     RefusalText(answer.refusal));
             send.emplace_back(answer);
         }
     }

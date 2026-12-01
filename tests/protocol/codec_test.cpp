@@ -3356,32 +3356,32 @@ TEST_CASE("bomb hand-over messages round-trip and refuse bad values") {
 }
 
 TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad values") {
-  const Message ask = LiftAsk{0, 2};
+  const Message ask = LiftAsk{0, 2, 7};
   CHECK(check_received(ask, Sender::client, kChannelOwnership) == Error::none);
   CHECK(check_received(ask, Sender::client, kChannelSession) == Error::wrong_channel);
   CHECK(check_received(LiftAsk{1, 2}, Sender::server, kChannelOwnership) == Error::none);
   Bytes b = must_encode(ask);
-  CHECK(b.size() == kHeaderSize + 2);
+  CHECK(b.size() == kHeaderSize + 4);  // lift-hot-model: u16 lift last
   Message back;
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<LiftAsk>(back) == std::get<LiftAsk>(ask));
   b[kHeaderSize + 1] = 0;  // nobody lifted
   CHECK(decode(b, back) == Error::bad_value);
 
-  const Message answer = LiftAnswer{0, 1, LiftRefusal::event};
+  const Message answer = LiftAnswer{0, 1, LiftRefusal::event, 7};
   CHECK(check_received(answer, Sender::client, kChannelOwnership) == Error::none);
   b = must_encode(answer);
-  CHECK(b.size() == kHeaderSize + 3);
+  CHECK(b.size() == kHeaderSize + 5);
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<LiftAnswer>(back) == std::get<LiftAnswer>(answer));
   b[kHeaderSize + 2] = kLiftRefusalMax + 1;
   CHECK(decode(b, back) == Error::bad_value);
 
-  const Message place = LiftPlace{0, 3, LiftPhase::flying, {1.5f, 2.0f, -3.0f}};
+  const Message place = LiftPlace{0, 3, LiftPhase::flying, {1.5f, 2.0f, -3.0f}, 7};
   CHECK(check_received(place, Sender::client, kChannelPlayerSamples) == Error::none);
   CHECK(check_received(place, Sender::client, kChannelOwnership) == Error::wrong_channel);
   b = must_encode(place);
-  CHECK(b.size() == kHeaderSize + 15);
+  CHECK(b.size() == kHeaderSize + 17);
   REQUIRE(decode(b, back) == Error::none);
   CHECK(std::get<LiftPlace>(back) == std::get<LiftPlace>(place));
   b[kHeaderSize + 2] = 0;  // no such phase
@@ -3406,6 +3406,41 @@ TEST_CASE("player lift messages: types 535 to 538, round-trip and refuse bad val
   CHECK_FALSE(set_sender(self, 2));
   CHECK(set_sender(self, 1));
   CHECK(sender_of(self) == std::optional<std::uint8_t>(1));
+}
+
+// lift-hot-model: the lift's number is the last u16 of LIFT_ASK, LIFT_ANSWER and LIFT_PLACE; a body without it (a game
+// before it) reads as lift 0, which matches any lift.
+TEST_CASE("player lift messages: the lift number, and a body without it") {
+  const Message messages[] = {LiftAsk{0, 2, 0x1234}, LiftAnswer{0, 1, LiftRefusal::freed, 0x1234},
+                              LiftPlace{0, 3, LiftPhase::landed, {1.0f, 2.0f, 3.0f}, 0x1234}};
+  for (const Message& m : messages) {
+    Bytes b = must_encode(m);
+    Message back;
+    REQUIRE(decode(b, back) == Error::none);
+    CHECK(back == m);
+    CHECK(b[b.size() - 2] == 0x34);  // little-endian, last
+    CHECK(b[b.size() - 1] == 0x12);
+    // Without the number: as an older game sends it.
+    b.resize(b.size() - 2);
+    const std::uint16_t length = static_cast<std::uint16_t>(b.size() - kHeaderSize);
+    b[2] = static_cast<std::uint8_t>(length & 0xff);
+    b[3] = static_cast<std::uint8_t>(length >> 8);
+    REQUIRE(decode(b, back) == Error::none);
+    std::visit(
+        [](const auto& v) {
+          using T = std::decay_t<decltype(v)>;
+          if constexpr (std::is_same_v<T, LiftAsk> || std::is_same_v<T, LiftAnswer> || std::is_same_v<T, LiftPlace>) {
+            CHECK(v.lift == 0);
+          } else {
+            FAIL("not a lift message");
+          }
+        },
+        back);
+    // One byte of a number: truncated, not read as a number.
+    b.push_back(0x34);
+    b[2] = static_cast<std::uint8_t>((length + 1) & 0xff);
+    CHECK(decode(b, back) == Error::truncated);
+  }
 }
 
 TEST_CASE("pvp on real bodies: types 540 to 542, round-trip and refuse bad values") {

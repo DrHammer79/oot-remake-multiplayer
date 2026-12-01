@@ -246,6 +246,52 @@ inline HeldBy HeldOf(const GameHeld& g, std::uint32_t copy_id) {
     return g.id == copy_id && copy_id != held::kNoId ? HeldBy::this_copy : HeldBy::other;
 }
 
+// lift-hot-model (Heroes of Time: a replica leaves a puppet's hands only by the game's own drop, its door D3b): the
+// game lets go of a copy only by its own drop, never by our moving the copy out of its hands (rc17n-q: placed again,
+// parked or deleted while our Link's Lifter still held it; the game's Lifter kept a link to a copy that was gone or
+// elsewhere). main+0x2e50d00 (Lifter*, bool drop), dump/main.plain: in state 2 (the pick-up) with its held link alive
+// it sets state 3 (the carry: SetState main+0xff10f0; the game's own callers main+0xd3b28, +0x268fed0, +0x26b529c,
+// +0x2794df0 call it with 0 for that); else with drop 1 it calls the drop main+0x2e50db0 (Lifter, 1, 1.0f, 0.0f),
+// the arguments every game caller of the drop gives (main+0x26b11d8, +0x2794d20, +0x28e872c, +0x2e0af54); no float
+// of ours (the call cave passes s0 only). The drop runs only while the held actor's link resolves (main+0x37a9e0 on
+// Lifter+0x1a8) and the state is 2 or 3: so it is called while the copy still lives, before the director places,
+// parks or deletes a copy our Link's Lifter holds. The game's own GetLifter main+0x973230 reads
+// [[actor+0x270]+0x2c8]: held::kComponentLifter.
+namespace release {
+inline constexpr std::uint64_t kLetGo = 0x2e50d00;      // (Lifter*, bool drop)
+inline constexpr std::uint64_t kGetLifter = 0x973230;   // (actor) -> its Lifter (the path we read, for the record)
+inline constexpr int kTries = 8;  // a pick-up takes two calls (carry, then drop); after these the copy is placed anyway
+}  // namespace release
+class LetGo {
+public:
+    enum class Do : std::uint8_t {
+        nothing,  // not held, or kept by the lift: as before
+        let_go,   // call release::kLetGo(lifter, 1); leave the copy where the game has it this frame
+        gave_up,  // kTries calls and the game still holds it: placed, parked or deleted anyway (say it once)
+    };
+    // One director frame of one copy: `held`: our Link's Lifter holds THIS copy (HeldOf this_copy); `kept`: the lift
+    // keeps it the game's this frame (the Lifter's hold, SetGameHolds, or LiftYield).
+    Do Frame(bool held, bool kept) {
+        if (!held || kept) {
+            tries_ = 0;
+            return Do::nothing;
+        }
+        if (tries_ < release::kTries) {
+            ++tries_;
+            return Do::let_go;
+        }
+        if (tries_ == release::kTries) {
+            ++tries_;
+            return Do::gave_up;
+        }
+        return Do::nothing;
+    }
+    int Tries() const { return tries_; }
+
+private:
+    int tries_ = 0;
+};
+
 // - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one
 //   we drew nearest to him can be it; another copy moved beside it at the same time is not this lift. `others`: the
 //   other liftable copies' drawn places. A tie counts as nearest.
@@ -256,6 +302,10 @@ inline bool NearestCopy(const Vec3& drawn, const std::vector<Vec3>& others, cons
     }
     return true;
 }
+
+// lift-hot-model (Heroes of Time numbers each claim on a carried thing): a message names the same lift as ours, or one
+// of them is not numbered (0: a game before the number; it matches any, as before).
+inline bool SameLift(std::uint16_t message, std::uint16_t ours) { return message == 0 || ours == 0 || message == ours; }
 
 // One copy of another player's Link as the director left it this frame: where it drew the copy last, and
 // where the game had it when the director came back (before its write), if read.
@@ -344,21 +394,26 @@ public:
         return out;
     }
 
-    // The lifted game's answer (or the server's not_sharing).
-    void Answer(const proto::LiftAnswer& a, std::uint64_t now_us) {
-        if (a.player_number != who_ || who_ == 0) return;
+    // The lifted game's answer (or the server's not_sharing). False: not for our lift now (another player's, or
+    // lift-hot-model: an older lift's, e.g. the `freed` of the last lift arriving after this ask).
+    bool Answer(const proto::LiftAnswer& a, std::uint64_t now_us) {
+        if (a.player_number != who_ || who_ == 0) return false;
+        if (!SameLift(a.lift, lift_)) return false;
         if (state_ == State::asking && a.refusal == proto::LiftRefusal::none) {
             state_ = State::holding;
             since_us_ = now_us;
             carried_.reset();
             picked_ = false;
-            return;
+            return true;
         }
         if (a.refusal != proto::LiftRefusal::none) {
             last_refusal_ = a.refusal;
             Drop();
         }
+        return true;
     }
+    // The number of our lift now (0: none asked yet).
+    std::uint16_t Lift() const { return state_ == State::idle ? 0 : lift_; }
 
     // The copy the director leaves to the game (asking, holding or flying); 0 none.
     std::uint8_t Held() const { return state_ == State::idle ? 0 : who_; }
@@ -370,9 +425,19 @@ public:
         }
         return false;
     }
-    void Reset() { *this = Lifter{}; }
+    // (lift-hot-model: the lift count goes on over a reset, so a late answer to a lift before it is never taken.)
+    void Reset() {
+        const std::uint16_t count = count_;
+        *this = Lifter{};
+        count_ = count;
+    }
 
 private:
+    std::uint16_t NextLift() {
+        if (++count_ == 0) count_ = 1;  // 0 is "not numbered"
+        return count_;
+    }
+
     struct Carried {
         float flat = 0.0f;    // from our Link, across
         float height = 0.0f;  // over our Link
@@ -437,7 +502,8 @@ private:
                 who_ = c.number;
                 since_us_ = now_us;
                 last_ = c.game;
-                out.ask = proto::LiftAsk{proto::kPlayerSelf, c.number};
+                lift_ = NextLift();
+                out.ask = proto::LiftAsk{proto::kPlayerSelf, c.number, lift_};
                 rising_.clear();
                 return;
             }
@@ -483,7 +549,7 @@ private:
     }
 
     proto::LiftPlace Place(proto::LiftPhase phase, const Vec3& at) const {
-        return proto::LiftPlace{proto::kPlayerSelf, who_, phase, at};
+        return proto::LiftPlace{proto::kPlayerSelf, who_, phase, at, lift_};
     }
 
     void Drop() {
@@ -498,6 +564,8 @@ private:
 
     State state_ = State::idle;
     std::uint8_t who_ = 0;
+    std::uint16_t lift_ = 0;   // lift-hot-model: the number of the lift asked last
+    std::uint16_t count_ = 0;  // the last number given
     std::uint64_t since_us_ = 0;
     std::optional<Carried> carried_;
     bool picked_ = false;  // the carried place was last taken during the pick-up
@@ -640,7 +708,7 @@ public:
     // another place: refused too_far).
     proto::LiftAnswer Ask(const proto::LiftAsk& m, const Local& local, const std::optional<Vec3>& lifter_at,
                           std::uint64_t now_us) {
-        proto::LiftAnswer a{proto::kPlayerSelf, m.player_number, proto::LiftRefusal::none};
+        proto::LiftAnswer a{proto::kPlayerSelf, m.player_number, proto::LiftRefusal::none, m.lift};
         if (m.lifted != local.self || m.player_number == local.self || m.player_number == 0) {
             a.refusal = proto::LiftRefusal::busy;  // not for us (the server names us; kept for safety)
         } else if (!local.young) {
@@ -660,6 +728,7 @@ public:
         }
         if (a.refusal == proto::LiftRefusal::none) {
             by_ = m.player_number;
+            lift_ = m.lift;
             since_us_ = now_us;
             place_us_ = now_us;
             at_.reset();
@@ -673,6 +742,7 @@ public:
     // A LIFT_PLACE: only the lifter's, only while lifted.
     void Place(const proto::LiftPlace& m, std::uint64_t now_us) {
         if (by_ == 0 || m.player_number != by_ || m.lifted == 0) return;
+        if (!SameLift(m.lift, lift_)) return;  // lift-hot-model: a place of an older lift (its late 'landed')
         at_ = m.position;
         place_us_ = now_us;
         landed_ = m.phase == proto::LiftPhase::landed;
@@ -710,7 +780,7 @@ public:
             free_us_ = now_us;
         }
         if (why != proto::LiftRefusal::none) {
-            s.freed = proto::LiftAnswer{proto::kPlayerSelf, by_, why};
+            s.freed = proto::LiftAnswer{proto::kPlayerSelf, by_, why, lift_};
             End();
             return s;
         }
@@ -720,6 +790,7 @@ public:
     }
 
     std::uint8_t By() const { return by_; }
+    std::uint16_t Lift() const { return by_ == 0 ? 0 : lift_; }
     // Lifted now (asked yes, not ended): our Link's samples carry CarriedAnimation.
     bool Carried() const { return by_ != 0; }
     void Reset() { *this = Victim{}; }
@@ -733,6 +804,7 @@ private:
     }
 
     std::uint8_t by_ = 0;
+    std::uint16_t lift_ = 0;  // lift-hot-model: the number of the lift we took
     std::uint64_t since_us_ = 0;
     std::uint64_t place_us_ = 0;
     std::optional<Vec3> at_;

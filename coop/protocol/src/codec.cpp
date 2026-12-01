@@ -3306,13 +3306,15 @@ Error decode_body(Reader& r, BombShare& m) {
   return Error::none;
 }
 
-// LIFT_ASK: u8 player, u8 lifted (1 to 4, not the player).
+// LIFT_ASK: u8 player, u8 lifted (1 to 4, not the player), u16 lift (the lift's number; lift-hot-model: always
+// written; a body without it, from a game before it, reads as 0).
 Error encode_body(const LiftAsk& m, Writer& w) {
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifted) || m.lifted == m.player_number) {
     return Error::bad_value;
   }
   w.u8(m.player_number);
   w.u8(m.lifted);
+  w.u16(m.lift);
   return Error::none;
 }
 
@@ -3320,13 +3322,14 @@ Error decode_body(Reader& r, LiftAsk& m) {
   m = LiftAsk{};
   COOP_READ(r.u8(m.player_number));
   COOP_READ(r.u8(m.lifted));
+  if (r.left() != 0) COOP_READ(r.u16(m.lift));
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifted) || m.lifted == m.player_number) {
     return Error::bad_value;
   }
   return Error::none;
 }
 
-// LIFT_ANSWER: u8 player, u8 lifter (1 to 4, not the player), u8 refusal (0 to 6).
+// LIFT_ANSWER: u8 player, u8 lifter (1 to 4, not the player), u8 refusal (0 to 7), u16 lift (as LIFT_ASK's).
 Error encode_body(const LiftAnswer& m, Writer& w) {
   const auto refusal = static_cast<std::uint8_t>(m.refusal);
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifter) || m.lifter == m.player_number ||
@@ -3336,6 +3339,7 @@ Error encode_body(const LiftAnswer& m, Writer& w) {
   w.u8(m.player_number);
   w.u8(m.lifter);
   w.u8(refusal);
+  w.u16(m.lift);
   return Error::none;
 }
 
@@ -3345,6 +3349,7 @@ Error decode_body(Reader& r, LiftAnswer& m) {
   COOP_READ(r.u8(m.player_number));
   COOP_READ(r.u8(m.lifter));
   COOP_READ(r.u8(refusal));
+  if (r.left() != 0) COOP_READ(r.u16(m.lift));
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifter) || m.lifter == m.player_number ||
       refusal > kLiftRefusalMax) {
     return Error::bad_value;
@@ -3353,7 +3358,8 @@ Error decode_body(Reader& r, LiftAnswer& m) {
   return Error::none;
 }
 
-// LIFT_PLACE: u8 player, u8 lifted (1 to 4, not the player), u8 phase (1 to 3), 3 x f32 place.
+// LIFT_PLACE: u8 player, u8 lifted (1 to 4, not the player), u8 phase (1 to 3), 3 x f32 place, u16 lift (as
+// LIFT_ASK's).
 Error encode_body(const LiftPlace& m, Writer& w) {
   const auto phase = static_cast<std::uint8_t>(m.phase);
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifted) || m.lifted == m.player_number ||
@@ -3364,6 +3370,7 @@ Error encode_body(const LiftPlace& m, Writer& w) {
   w.u8(m.lifted);
   w.u8(phase);
   for (float f : m.position) w.f32(f);
+  w.u16(m.lift);
   return Error::none;
 }
 
@@ -3374,6 +3381,7 @@ Error decode_body(Reader& r, LiftPlace& m) {
   COOP_READ(r.u8(m.lifted));
   COOP_READ(r.u8(phase));
   for (float& f : m.position) COOP_READ(r.f32(f));
+  if (r.left() != 0) COOP_READ(r.u16(m.lift));
   if (!valid_player_or_self(m.player_number) || !valid_player(m.lifted) || m.lifted == m.player_number ||
       phase == 0 || phase > kLiftPhaseMax || !all_finite(m.position)) {
     return Error::bad_value;
