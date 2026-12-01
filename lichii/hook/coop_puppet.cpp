@@ -907,7 +907,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                           slot.lift_yield.Yielding(),
                                       "hidden")) {
                     // lift-hot-model: our Link's Lifter holds it: parked only once the game let go (its own drop).
-                } else if (t->show == Show::hide && ThirdHeld(slot)) {
+                } else if (t->show == Show::hide && ThirdLetGoFirst(slot, "hidden")) {
                     // lift-hot-model-b step 2: a carrier's Lifter holds it: parked once it let go (ThirdHoldCall).
                 } else if (t->show == Show::hide) {
                     slot.smooth.Set(t->position);  // out of sight: comes back where they are
@@ -1358,6 +1358,9 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // lift-hot-model: a copy our Link's Lifter holds is let go by the game before it is deleted.
             if (LetGoFirst(slot, guest, false, "deleted")) {
                 return LetGoCall(slot);  // (the delete is asked again on a later frame)
+            }
+            if (ThirdLetGoFirst(slot, "deleted")) {
+                return std::nullopt;  // a carrier's Lifter lets go first (ThirdHoldCall); the delete is asked again
             }
             // lift-hot-model-b step 2: a carrier's real Player lets go of the donor (and its link) before it goes.
             if (slot.native && (slot.third_carried != 0 || slot.third_hold.Bound())) {
@@ -3014,7 +3017,8 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
                ReadValue(guest, donor->actor + th::kActorGeneration, actor_gen) &&
                CoopLiftPlayer::LinkGateOk(donor->actor, record_actor, record_gen, actor_gen);
     }
-    const bool want = now != 0 && now == carried && lifter_read && gate;
+    // A donor going (deleted or parked: ThirdLetGoFirst) is let go first, as any end of the carry.
+    const bool want = now != 0 && now == carried && lifter_read && gate && !third_marks_.IsGoing(carried, frames_);
     if (now != 0 && now == carried && !want && !slot.third_gate_said) {
         slot.third_gate_said = true;
         Say(who + " carries " + whom + ": not held by its Lifter (" +
@@ -3022,8 +3026,9 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
             "): the donor follows " + whom + "'s own places");
     }
     const auto step = slot.third_hold.Frame(want, held, other);
-    const std::uint32_t bit = carried < 32 ? 1u << carried : 0u;
-    third_held_ = held ? (third_held_ | bit) : (third_held_ & ~bit);
+    // The donor stays ours to leave alone only while this Lifter holds it and the let-go calls have not run out; the
+    // mark lapses by itself on every other end (ThirdMarks).
+    if (held && !slot.third_hold.GaveUp()) third_marks_.Held(carried, frames_);
     if (!want && !held && !slot.third_hold.Bound()) {
         if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + "'s donor no longer held");
         slot.third_carried = 0;
@@ -3060,8 +3065,11 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         c.x[0] = cell;
         return c;
     case CoopLiftPlayer::ThirdHold::Do::let_go:
-        if (!lifter_read) return std::nullopt;
-        Say(who + "'s Lifter lets go of " + whom + "'s donor (the game's own drop)");
+        if (!lifter_read) {
+            if (slot.third_hold.LetGoTries() == 1) Say(who + "'s Lifter not read: no let-go call for " + whom + "'s donor");
+            return std::nullopt;
+        }
+        if (slot.third_hold.LetGoTries() == 1) Say(who + "'s Lifter lets go of " + whom + "'s donor (the game's own drop)");
         c.function = input_.main_base + CoopLiftPlayer::release::kLetGo;
         c.x[0] = lifter;
         c.x[1] = 1;
@@ -3085,7 +3093,19 @@ static_assert(block::kThirdName + 8 <= block::kSize);
 bool Director::ThirdHeld(const Slot& slot) const {
     if (slot.native || !CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) return false;
     const std::uint8_t p = PlayerOf(slot.number);
-    return slot.number != p && p < 32 && (third_held_ & (1u << p)) != 0;  // a donor (kDonorBase + p) only
+    return slot.number != p && third_marks_.IsHeld(p, frames_);  // a donor (kDonorBase + p) only
+}
+
+// review-c123-35: every delete or park of a donor a carrier's Lifter holds goes through here: the donor is marked going
+// (the carrier's want false: its own drop, capped by release::kTries) and the delete or park waits until it is not held.
+bool Director::ThirdLetGoFirst(const Slot& slot, const char* what) {
+    if (!ThirdHeld(slot)) return false;
+    const std::uint8_t p = PlayerOf(slot.number);
+    if (!third_marks_.IsGoing(p, frames_ == 0 ? 0 : frames_ - 1)) {
+        Say("P" + std::to_string(p) + "'s donor is " + what + " while a carrier's Lifter holds it: let go first");
+    }
+    third_marks_.Going(p, frames_);
+    return true;
 }
 
 // Probes B1 and B2 (docs/native-puppets.md), LICHII_COOP_DEBUG_BODY=1 only: beside each 'body:' line, what

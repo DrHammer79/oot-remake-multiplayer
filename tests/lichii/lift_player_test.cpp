@@ -1193,3 +1193,49 @@ TEST_CASE("lift-hot-model-b step 2: the link gate takes a donor only when its re
     CHECK_FALSE(LinkGateOk(0x1000, 0x1000, 0xffffffffu, 0xffffffffu));  // a dead link's generation
     CHECK(third_hold::kLinkGeneration == 0x1ffffffffull);  // main+0x8954a0's one store at +0x10
 }
+
+TEST_CASE("lift-hot-model-b step 2 (review-c123-35): a held donor is freed on every end of its carrier, and goes only after its let-go") {
+    using D = ThirdHold::Do;
+    ThirdMarks m;
+    // Held while the carrier marks it each frame; one frame of slack (the donor judged before its carrier).
+    m.Held(2, 10);
+    CHECK(m.IsHeld(2, 10));
+    CHECK(m.IsHeld(2, 11));
+    // The carrier's slot ends (deleted, no longer real, watch off, disconnect): no more marks, so the donor is free.
+    CHECK_FALSE(m.IsHeld(2, 12));
+    CHECK_FALSE(m.IsHeld(3, 10));
+    CHECK_FALSE(m.IsHeld(40, 10));  // not a player number
+    // The let-go calls run out: GaveUp, so the carrier stops marking it (the director marks only !GaveUp()).
+    ThirdHold h;
+    CHECK(h.Frame(true, false, false) == D::bind);
+    CHECK(h.Frame(true, false, false) == D::lift);
+    CHECK(h.Frame(true, true, false) == D::unbind);
+    for (int i = 0; i < release::kTries; ++i) {
+        CHECK(h.Frame(false, true, false) == D::let_go);
+        CHECK_FALSE(h.GaveUp());
+    }
+    CHECK(h.Frame(false, true, false) == D::gave_up);
+    CHECK(h.GaveUp());
+    CHECK(h.Frame(false, false, false) == D::nothing);
+    CHECK_FALSE(h.GaveUp());
+
+    // The donor is deleted or parked (re-make, its player gone) while held: it is marked going, the carrier's want is
+    // false (its own drop first), and the delete waits while the Lifter still holds it.
+    ThirdMarks g;
+    ThirdHold c;
+    std::uint64_t f = 100;
+    c.Frame(true, false, false);
+    c.Frame(true, false, false);
+    c.Frame(true, true, false);
+    g.Held(5, f);
+    g.Going(5, f);  // the donor's delete path (ThirdLetGoFirst), held: the delete waits
+    CHECK(g.IsHeld(5, f));
+    const bool want = !g.IsGoing(5, f);
+    CHECK_FALSE(want);
+    CHECK(c.Frame(want, true, false) == D::let_go);
+    // The game let go: the carrier marks it no more, so the delete goes out a frame later.
+    ++f;
+    CHECK(c.Frame(!g.IsGoing(5, f), false, false) == D::nothing);
+    ++f;
+    CHECK_FALSE(g.IsHeld(5, f));
+}
