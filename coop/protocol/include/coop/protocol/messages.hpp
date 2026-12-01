@@ -237,6 +237,7 @@ enum class SampleComponent : std::uint16_t {
   animation = 7,
   as_vars = 8,  // row 307: AsVars (older builds skip it as unknown)
   as_ints = 9,  // row 324: AsVars::ints, s32 each (older builds skip it as unknown)
+  as_move = 10,  // row 380: AsVars::move, u8 count + f32 each + u32 bits (older builds skip it as unknown)
 };
 
 // PLAYER_EQUIP component ids. 1 to 8 are the game's equipped actor names
@@ -585,12 +586,32 @@ inline constexpr std::array<AsVarBool, 8> kAsVarBools{{{"IsLeftStickInput", kAsV
 // puppet without it stands in the plain wait. Sent as component as_ints: one s32 per name; a receiver reads the
 // names it knows and skips any more (a newer build's), and a sample without it leaves the puppet's values alone.
 inline constexpr std::array<std::string_view, 1> kAsVarIntNames{"WaitServiceType"};
+// Row 380 (a character's puppet stands still in its full-stick run while its half-stick jog animates): the rest of
+// what the game's 'Move' command reads (AS/Player_Child.root.asb, the same in Player_Adult's: the command's tree, its
+// value references and blackboard indices, reports/jog-anim-380.md). The full-stick run's frame controller plays
+// Move_Run at a rate from LeftStickLengthClampMin, which only the player's code writes: on a puppet it stayed 0. The
+// others pick Move's clip the same way: the turn (RadDiffDirAndLeftStick: the _Curve_ clips), slopes (PerimeterGrade,
+// PerimeterGradeSide: _U30/_D30/_LU30/_RU30), ground (sand, ice, grass, water, lava, a narrow ledge, poison water).
+// Sent as component as_move: a count, one f32 per name, then a u32 with bit i for kAsVarMoveBools[i]. A receiver reads
+// the names it knows and skips any more (a newer build's); a sample without it leaves the puppet's values alone.
+inline constexpr std::array<std::string_view, 11> kAsVarMoveFloatNames{
+    "LeftStickLengthClampMin", "RadDiffDirAndLeftStick", "PerimeterGrade", "PerimeterGradeSide",
+    "Strain", "RadDiffDirAndForwardDir", "DriftingSandRate", "MoveOnIceRate",
+    "WaterSurfaceVel", "RadDiffDirAndWaterSurfaceVel", "TouchGrassHeight"};
+inline constexpr std::array<std::string_view, 7> kAsVarMoveBools{
+    "InAir", "InWater", "IsMoveOnLava", "IsEnableGuardAnim", "IsOnNarrowGround", "IsTouchPoisonBogWater", "IsIce"};
+struct AsMove {
+  std::array<float, kAsVarMoveFloatNames.size()> f{};
+  std::uint32_t bits = 0;  // bit i: kAsVarMoveBools[i]; kept raw (a newer build's bit still arrives)
+  bool operator==(const AsMove&) const = default;
+};
 struct AsVars {
   float left_stick_length = 0.0f;  // LeftStickLength
   float linear_vel_xz = 0.0f;      // LinearVelXZ
   float xz_speed = 0.0f;           // XZSpeed
   std::uint8_t bits = 0;
   std::optional<std::array<std::int32_t, kAsVarIntNames.size()>> ints;  // row 324; nothing: an older sender
+  std::optional<AsMove> move;  // row 380; nothing: an older sender (or a read that failed)
   bool operator==(const AsVars&) const = default;
 };
 

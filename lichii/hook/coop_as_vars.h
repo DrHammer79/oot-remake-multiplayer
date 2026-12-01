@@ -284,18 +284,29 @@ inline constexpr std::uint64_t kVtBoolHandle = 0x300;
 // Row 324: the s32 ones (coop/host/as_vars.hpp as_addr: vt+0x78 set w1 handle w2 value, vt+0x2f0 name lookup).
 inline constexpr std::uint64_t kVtS32Set = 0x78;
 inline constexpr std::uint64_t kVtS32Handle = 0x2f0;
-// Variable i: the floats first, then the bools, then the s32 ones (row 324) (coop::protocol::kAsVarFloatNames,
-// kAsVarBools and kAsVarIntNames, the one table).
+// Variable i: the floats first, then the bools, then the s32 ones (row 324), then Move's other floats and bools
+// (row 380) (coop::protocol::kAsVarFloatNames, kAsVarBools, kAsVarIntNames, kAsVarMoveFloatNames and
+// kAsVarMoveBools, the one table).
 inline constexpr std::size_t kFloatVars = coop::protocol::kAsVarFloatNames.size();
 inline constexpr std::size_t kBoolVars = coop::protocol::kAsVarBools.size();
 inline constexpr std::size_t kIntVars = coop::protocol::kAsVarIntNames.size();
-inline constexpr std::size_t kVars = kFloatVars + kBoolVars + kIntVars;
-inline constexpr bool IsInt(std::size_t i) { return i >= kFloatVars + kBoolVars; }
-inline constexpr bool IsBool(std::size_t i) { return i >= kFloatVars && !IsInt(i); }
+inline constexpr std::size_t kMoveFloatVars = coop::protocol::kAsVarMoveFloatNames.size();
+inline constexpr std::size_t kMoveBoolVars = coop::protocol::kAsVarMoveBools.size();
+inline constexpr std::size_t kIntsAt = kFloatVars + kBoolVars;
+inline constexpr std::size_t kMoveFloatsAt = kIntsAt + kIntVars;
+inline constexpr std::size_t kMoveBoolsAt = kMoveFloatsAt + kMoveFloatVars;
+inline constexpr std::size_t kVars = kMoveBoolsAt + kMoveBoolVars;
+inline constexpr bool IsInt(std::size_t i) { return i >= kIntsAt && i < kMoveFloatsAt; }
+inline constexpr bool IsMove(std::size_t i) { return i >= kMoveFloatsAt; }
+inline constexpr bool IsBool(std::size_t i) {
+    return (i >= kFloatVars && i < kIntsAt) || (i >= kMoveBoolsAt && i < kVars);
+}
 inline constexpr std::string_view NameOf(std::size_t i) {
-    return IsInt(i)    ? coop::protocol::kAsVarIntNames[i - kFloatVars - kBoolVars]
-           : IsBool(i) ? coop::protocol::kAsVarBools[i - kFloatVars].name
-                       : coop::protocol::kAsVarFloatNames[i];
+    return i >= kMoveBoolsAt    ? coop::protocol::kAsVarMoveBools[i - kMoveBoolsAt]
+           : i >= kMoveFloatsAt ? coop::protocol::kAsVarMoveFloatNames[i - kMoveFloatsAt]
+           : IsInt(i)           ? coop::protocol::kAsVarIntNames[i - kIntsAt]
+           : IsBool(i)          ? coop::protocol::kAsVarBools[i - kFloatVars].name
+                                : coop::protocol::kAsVarFloatNames[i];
 }
 inline constexpr std::uint64_t HandleSlot(std::size_t i) {
     return IsInt(i) ? kVtS32Handle : IsBool(i) ? kVtBoolHandle : kVtF32Handle;
@@ -307,6 +318,14 @@ inline constexpr std::uint64_t kNameText = 0x180;  // 0x20 bytes: the name being
 inline constexpr std::uint64_t kNameTextCapacity = 0x20;
 inline constexpr std::uint64_t kNamePtr = 0x1a0;   // 8 bytes: its address (the call's x1 points here)
 }  // namespace block
+// Every name fits the block's name text with its NUL (Writer::Next writes it there for the lookup).
+inline constexpr bool NamesFit() {
+    for (std::size_t i = 0; i < kVars; ++i) {
+        if (NameOf(i).size() >= block::kNameTextCapacity) return false;
+    }
+    return true;
+}
+static_assert(NamesFit(), "an AS variable name is longer than the puppet block's name text");
 
 // One game call to make (Director turns it into a Call).
 struct Ask {
@@ -417,12 +436,20 @@ public:
         return a;
     }
 
-    // Row 324: the s32 ones only when the sender sent them.
-    static bool Has(const coop::protocol::AsVars& v, std::size_t i) { return !IsInt(i) || v.ints.has_value(); }
+    // Row 324: the s32 ones only when the sender sent them; row 380: Move's others the same.
+    static bool Has(const coop::protocol::AsVars& v, std::size_t i) {
+        return IsMove(i) ? v.move.has_value() : !IsInt(i) || v.ints.has_value();
+    }
 
     static float Value(const coop::protocol::AsVars& v, std::size_t i) {
+        if (i >= kMoveBoolsAt) {
+            return v.move && (v.move->bits & (1u << (i - kMoveBoolsAt))) != 0 ? 1.0f : 0.0f;
+        }
+        if (i >= kMoveFloatsAt) {
+            return v.move ? v.move->f[i - kMoveFloatsAt] : 0.0f;
+        }
         if (IsInt(i)) {
-            return v.ints ? static_cast<float>((*v.ints)[i - kFloatVars - kBoolVars]) : 0.0f;
+            return v.ints ? static_cast<float>((*v.ints)[i - kIntsAt]) : 0.0f;
         }
         switch (i) {
         case 0: return v.left_stick_length;

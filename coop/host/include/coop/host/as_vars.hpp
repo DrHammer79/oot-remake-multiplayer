@@ -67,6 +67,16 @@ struct AsVarsMemo {
   std::array<std::int32_t, protocol::kAsVarFloatNames.size()> f32{-1, -1, -1};
   std::array<std::int32_t, protocol::kAsVarBools.size()> boolean{-1, -1, -1, -1, -1, -1, -1, -1};
   std::array<std::int32_t, protocol::kAsVarIntNames.size()> s32{-1};  // row 324 (-2: no lookup possible)
+  // Row 380: kAsVarMoveFloatNames and kAsVarMoveBools (-1: not in this AS; -2: no lookup possible).
+  std::array<std::int32_t, protocol::kAsVarMoveFloatNames.size()> move_f32 = filled<protocol::kAsVarMoveFloatNames.size()>();
+  std::array<std::int32_t, protocol::kAsVarMoveBools.size()> move_bool = filled<protocol::kAsVarMoveBools.size()>();
+
+  template <std::size_t N>
+  static constexpr std::array<std::int32_t, N> filled() {
+    std::array<std::int32_t, N> a{};
+    for (auto& h : a) h = -1;
+    return a;
+  }
 };
 
 // Row 324: the AS variable kinds the game's lookups know.

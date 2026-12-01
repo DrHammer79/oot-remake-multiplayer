@@ -40,8 +40,18 @@ constexpr float kAsVarsStep = 0.05f;
 bool as_vars_changed(const std::optional<protocol::AsVars>& a, const std::optional<protocol::AsVars>& b) {
   if (a.has_value() != b.has_value()) return true;
   if (!a) return false;
-  return a->bits != b->bits || a->ints != b->ints || std::fabs(a->left_stick_length - b->left_stick_length) > kAsVarsStep ||
-         std::fabs(a->linear_vel_xz - b->linear_vel_xz) > kAsVarsStep || std::fabs(a->xz_speed - b->xz_speed) > kAsVarsStep;
+  if (a->bits != b->bits || a->ints != b->ints || std::fabs(a->left_stick_length - b->left_stick_length) > kAsVarsStep ||
+      std::fabs(a->linear_vel_xz - b->linear_vel_xz) > kAsVarsStep || std::fabs(a->xz_speed - b->xz_speed) > kAsVarsStep) {
+    return true;
+  }
+  // Row 380: the rest of Move's variables (the full-stick run's rate, a turn, a slope, the ground).
+  if (a->move.has_value() != b->move.has_value()) return true;
+  if (!a->move) return false;
+  if (a->move->bits != b->move->bits) return true;
+  for (std::size_t i = 0; i < a->move->f.size(); ++i) {
+    if (std::fabs(a->move->f[i] - b->move->f[i]) > kAsVarsStep) return true;
+  }
+  return false;
 }
 
 void push(std::vector<Outgoing>& out, const protocol::Message& message) {
