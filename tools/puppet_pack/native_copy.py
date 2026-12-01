@@ -243,6 +243,41 @@ def pvp_targets(members, actor, cs, names, files):
     return out
 
 
+# Row 383 (OWNER 12-01: "When you hit an enemy there's a slash effect that happens on the enemy. This should happen
+# in pvp too."). The hit effect and sound are the game's Reaction tables (Bootup pack Reaction/TableParam/HitEffect
+# and HitSound): a cell per `<hit result>___<target>`, the target being the property エフェクト攻撃先所属 /
+# サウンド攻撃先所属. With HitSetting IsFollowAffiliation true (the default, the player's ReactionParam) the target
+# is the receiver's affiliation: the `_Pvp` copy keeps the player's (Player, enemies must still go for it), so our
+# sword's HitDamaged___Player cell called ELink ReactionHit `被ダメージ` (RctHit_PlayerDamage_00, Link's own hurt
+# flash) and sound `Player_Damage`, and arrows, slingshot, boomerang, hookshot, hammer and Din's fire called ''
+# (nothing). An enemy's cell, HitDamaged___Enemy, is `ダメージ` (RctHit_Damage_00, the slash with its hit-stop) +
+# `Hit_Sword`; every weapon has an Enemy key. The game's enemies that are not plain "Enemy" pick their row the same
+# way: IsFollowAffiliation false + HitReactionUserNameEffect / ...Sound (Enemy_Stalfos, Enemy_Keese, Enemy_Anubis,
+# Enemy_DungeonBoss_Ganon; Stalfos's sound user is "Enemy"). So the `_Pvp` copy's own ReactionParam is the player's
+# with that HitSetting on "Enemy" (a Targets element of both tables).
+PVP_HIT_SETTING_TYPE = "game__reaction__HitSettingParam"
+PVP_HIT_USER = "Enemy"  # HitEffect/HitSound Targets element (murmur3 2194130537, the Enemy affiliation)
+PVP_HIT_SETTING = {"IsFollowAffiliation": False, "HitReactionUserNameEffect": PVP_HIT_USER,
+                   "HitReactionUserNameSound": PVP_HIT_USER}
+
+
+def pvp_reaction(members, src):
+    """The `_Pvp` copy's own ReactionParam: the player's `src` (its `$parent` chain merged) with
+    ExtendedSettings.HitSetting on PVP_HIT_SETTING, so a hit on it plays an enemy's hit effect and sound (row 383)."""
+    doc = _merged(members, src)
+    ext = doc.get("ExtendedSettings")
+    ext = dict(ext) if isinstance(ext, dict) else {}
+    hit = ext.get("HitSetting")
+    hit = dict(hit) if isinstance(hit, dict) else {}
+    if hit.get("$type", PVP_HIT_SETTING_TYPE) != PVP_HIT_SETTING_TYPE:
+        raise NativeCopyError(f"{src}: its HitSetting is a {hit['$type']}, not a {PVP_HIT_SETTING_TYPE}")
+    hit["$type"] = PVP_HIT_SETTING_TYPE
+    hit.update(PVP_HIT_SETTING)
+    ext["HitSetting"] = hit
+    doc["ExtendedSettings"] = ext
+    return doc
+
+
 def _retarget(members, actor, entries, make, files, keep=None, keep_names=()):
     """The ControllerSet list `entries` with each FilePath pointing at a copy of its own (made by `make`)
     in `files`; an entry `keep(doc)` says True for, or whose Name is in `keep_names`, stays the player's.
@@ -474,12 +509,16 @@ def build_native_copy(members, age, collect, flatten, pvp_clients=None, file=Non
             files[path] = data
             comps[POSITION_CALCULATOR_REF] = "?" + path
         report["components"].append(POSITION_CALCULATOR_REF)
+        react_src = _ref(comps["ReactionRef"])  # (native_pvp_attention checked it is in the pack)
+        comps["ReactionRef"] = _put(files, react_src, actor, pvp_reaction(members, react_src))  # row 383
+        report["components"].append("ReactionRef")
     return files, doc, report
 
 
 def native_pvp_attention(members, comps, actor, files, clients):
     """The PvP twin's attention sender and the player's AttackParam rows (build.add_pvp, for a real Player: its
-    SensorHit, Reaction and Target params are already the player's). Returns {made file: EnemyCommon file}."""
+    SensorHit and Target params are already the player's; its Reaction gets its own after this, pvp_reaction).
+    Returns {made file: EnemyCommon file}."""
     from .build import (ATTACK_PARAM_DIR, ATTACK_PARAM_SUFFIX, ATTENTION_CLIENTS, ATTENTION_SENDER_DIR,
                         ATTENTION_SENDER_SUFFIX, _client_src, attention_paths)
     for key in ("SensorHitRef", "ReactionRef", "TargetRef"):

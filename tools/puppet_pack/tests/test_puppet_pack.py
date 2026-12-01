@@ -407,9 +407,12 @@ def pvp_calc_file(actor):
 
 
 def pvp_ref(k, actor):
-    """The `_Pvp` copy's ref for PVP_REFS key `k`: the player's, but its Life is its own (row 367)."""
+    """The `_Pvp` copy's ref for PVP_REFS key `k`: the player's, but its Life (row 367) and Reaction (row 383) are
+    its own."""
     if k == "LifeRef":
         return "?" + build.pvp_life_path(PVP_REFS["LifeRef"][1:], actor)
+    if k == "ReactionRef":
+        return "?" + build.pvp_reaction_path(PVP_REFS["ReactionRef"][1:], actor)
     return PVP_REFS[k]
 
 
@@ -921,6 +924,14 @@ class BuildPackTest(unittest.TestCase):
                 doc = byml.loads(out[path])
                 self.assertNotIn(byml.UInt(EXT_PLAYER), list(doc.values()), path)
         self.assertIn(PVP_ATTACK, names)  # option i: the player's AttackParam rows
+        # Row 383: a hit on it plays an enemy's hit effect + sound (the game's HitEffect/HitSound tables pick their
+        # row by HitSetting: an enemy's slash `ダメージ`, not Link's hurt `被ダメージ`); the player's params kept.
+        react = byml.loads(out[pvp_ref("ReactionRef", actor)[1:]])
+        self.assertEqual(react["R"], 1)
+        self.assertEqual(react["ExtendedSettings"]["HitSetting"],
+                         {"$type": "game__reaction__HitSettingParam", "IsFollowAffiliation": False,
+                          "HitReactionUserNameEffect": "Enemy", "HitReactionUserNameSound": "Enemy"})
+        self.assertNotIn(PVP_REFS["ReactionRef"][1:], names)  # never the player's own Reaction file
         sender, client_paths = build.attention_paths(actor)
         self.assertEqual(comps["AttentionSenderRef"], "?" + sender)
         self.assertEqual(byml.loads(out[sender]), {"ClientList": [
@@ -3128,7 +3139,7 @@ class FullBuildTest(unittest.TestCase):
         for a in m["actors"]:
             if a["actor"].endswith(build.PVP_SUFFIX):
                 sender, clients = build.attention_paths(a["actor"])
-                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"])]),
+                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"]), pvp_ref("ReactionRef", a["actor"])[1:]]),
                                  a["actor"])
                 self.assertTrue(all(size >= build.PACK_SIZE_MARGIN for size in a["pvp"].values()))
                 self.assertEqual(sorted(a["body"]), pvp_body_files(a["actor"]))  # row 383: + its own Tgt files
@@ -3254,7 +3265,7 @@ class FullBuildTest(unittest.TestCase):
                 self.assertNotIn("liftable", a, a["actor"])
             if a in twins:
                 sender, clients = build.attention_paths(a["actor"])
-                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"])]), a["actor"])
+                self.assertEqual(sorted(a["pvp"]), sorted([sender, *clients.values(), *pvp_life_files(a["actor"]), pvp_calc_file(a["actor"]), pvp_ref("ReactionRef", a["actor"])[1:]]), a["actor"])
             else:
                 self.assertNotIn("pvp", a)
 

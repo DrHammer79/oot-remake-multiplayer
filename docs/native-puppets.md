@@ -593,7 +593,7 @@ screen shows it. No number here is ours where the game has one.
 | `SensorHitRef` | `SensorHitParam/Player` (`TgHitInfoBufferSize 8`, `IsThroughSameAffiliation false`: a Player-affiliation sword hits a Player-affiliation body) | the game records hits on the copy |
 | Sensor `Tgt` with its shapes, on an enemy's target layer (row 383: `LayerSensor Enemy`, `EnableLayerHitMask EnemyReceipt`, its `Tgt` collection `EnemyReceipt`; own files `<copy>_Tgt_<file>`, native_copy.pvp_targets) | `Phive/ControllerSetParam/Player` `CColSensorNamePathAry` (`Atk` receipt and `ForArea` left out) | the attacker's sword, shot or blast touches the copy. The `Atk` receipt (`PlayerAttackReceipt`, sword meets sword) is left out until a later phase syncs clashes: a clash would give the attacker the game's recoil while the victim knows nothing |
 | `GameBalance/AttackParam/Player(_Child)` | the player's own rows | only so a hit info whose attacker is this copy resolves in the victim's game (5.3 A, option i, if U2 picks it); the copy has no active `Atk` shape, so it never hits anything by itself |
-| `LifeRef` + `ReactionRef` | the copy's own LifeParam cut from `LifeParam/Player` (DamageParameters/Player: `GuardableAngleMaxDeg 120`, every `DamageRates` 1.0; row 367: its damage and guard calculator extensions `None`, no HealParameters, no save sync, because the game's `Player` life helper reads the actor's Player part and crashed the copy on its first frame, build.py `pvp_life`), `Reaction/Player` | the attacker's game runs its own hit step on the copy (hit-stop, flash, sparks, the Reaction's `Hit` sound) and writes the incoming hit record (Life +0x240) that is read and sent |
+| `LifeRef` + `ReactionRef` | the copy's own LifeParam cut from `LifeParam/Player` (DamageParameters/Player: `GuardableAngleMaxDeg 120`, every `DamageRates` 1.0; row 367: its damage and guard calculator extensions `None`, no HealParameters, no save sync, because the game's `Player` life helper reads the actor's Player part and crashed the copy on its first frame, build.py `pvp_life`); the copy's own ReactionParam cut from `Reaction/Player` (row 383: HitSetting `IsFollowAffiliation false`, `HitReactionUserNameEffect`/`Sound` `Enemy`, native_copy.pvp_reaction) | the attacker's game runs its own hit step on the copy (hit-stop, flash, sparks, the Reaction's `Hit` sound) and writes the incoming hit record (Life +0x240) that is read and sent |
 | `AttentionSenderRef` | a new param whose `ClientList` is the copy's own `LockOn` and `AutoAim` clients, cut from `Attention/ClientParam/EnemyCommon_LockOn` / `_AutoAim` (`ClientName` LockOn / AutoAim; `AttentionType` 3016662870 = murmur3 "LockOn"; `CheckAffiliation Player`: who may lock on) | Z-targeting and item aim assist find the copy as they find an enemy |
 | `TargetRef` | `TargetParam/Player` | the target slot the attention and the camera look at |
 
@@ -611,6 +611,21 @@ from the old `PVP_HIT` path. The copy's target now uses an enemy's (`Enemy_Amos_
 `EnableLayerHitMask EnemyReceipt` (Object, TgtHitAll, PlayerAttack, NPCAttack, AttackAll, ChemicalObject, QueryOnly:
 no EnemyAttack), its `Tgt` collection `EnemyReceipt`. Our sword, shots and blasts reach it; an enemy's swing does not,
 which also settles the false flash below.
+
+**Row 383, the slash (OWNER 12-01: "When you hit an enemy there's a slash effect that happens on the enemy. This
+should happen in pvp too.").** With the hit landing, the copy still showed Link's own hurt flash, not an enemy's
+slash. The hit effect and sound come from the Bootup pack's `Reaction/TableParam/HitEffect` and `HitSound` tables: one
+cell per `<hit result>___<target>`, the target being the property `エフェクト攻撃先所属` / `サウンド攻撃先所属`. With the
+player's ReactionParam (HitSetting `IsFollowAffiliation` left at its default, true) the target is the receiver's
+affiliation, and the copy keeps the player's (Player: enemies must still go for it). So a sword hit took
+`HitDamaged___Player`: ELink `ReactionHit` key `被ダメージ` (`RctHit_PlayerDamage_00`) and sound `Player_Damage`; arrows,
+slingshot, boomerang, hookshot, hammer and Din's Fire took `''` (nothing). An enemy's cell is `ダメージ` (its children
+pick `RctHit_Damage_00`, the slash with the hit-stop, by the weapon type) and sound `Hit_Sword`, and every weapon has an
+Enemy key (`ダメージ_射出物`, `ダメージ_ハンマー`, `ダメージ_ディンの炎`, `ダメージ_爆発` ...). The game's own enemies
+that are not a plain "Enemy" pick their column the same way: HitSetting `IsFollowAffiliation false` with
+`HitReactionUserNameEffect` / `HitReactionUserNameSound` (Enemy_Stalfos, Enemy_Keese, Enemy_Anubis,
+Enemy_DungeonBoss_Ganon). The `_Pvp` copy (puppet and native twin) now has its own ReactionParam: the player's, with
+that HitSetting on `Enemy` (a Targets element of both tables).
 
 **Only our own attacks reach the copy** (review M3: an enemy's slash must not flash a copy whose owner took
 nothing). The copy's `SensorHitParam` keeps the player's, with `DamageWhiteList` set to the Player affiliation if
