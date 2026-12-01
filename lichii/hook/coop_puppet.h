@@ -1148,7 +1148,6 @@ private:
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
     std::optional<Call> CarrierPoseCall(Slot& slot, const Target* target, Guest& guest);
     bool ThirdHeld(const Slot& slot) const;  // a donor slot a carrier's Lifter holds (no place, park or setter of ours)
-    bool LifterHolds(const Slot& slot) const;  // row 312: our Lifter or a carrier's holds it (no lock-on target)
     bool ThirdLetGoFirst(Slot& slot, const char* what);  // a held donor to be deleted or parked: let go first
     std::optional<Call> LetGoCall(Slot& slot);
     void BodyProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
