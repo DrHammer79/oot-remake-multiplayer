@@ -259,6 +259,7 @@ bool Icons::Ready(CoopNativeTags::Game& game, std::size_t i) {
     Show(game, Own(game, c.icon, "N_Entrance_00"), true);
     Show(game, c.arrow, true);
     c.arrow_shown = true;
+    c.arrow_fade.shown = 1;   // (under the copy's pane, stored hidden: never computed yet, nothing stale to draw)
     // The parts' own layout objects (opened when shown: Open) and the arrow's turn animation, found by its path on the
     // map layout (written into the copy's slot where the label's path goes later: Step writes that one again).
     const std::uint64_t nodes[3] = {c.icon, c.player, c.entrance};
@@ -369,6 +370,7 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
     if (!Ready(game, 0)) return up_ = false;   // (copy 0 missing: no pack; the rest are made with it)
     up_ = true;
     CheckDrawn(game, m);   // (what the game made of the copies placed on the steps before)
+    FadeRest(game);        // (row 379: the copies faded out on the step before hidden now)
     std::string miss;      // (a copy that could not be used: said, never a silent zero icons)
     std::vector<std::size_t> now;
     for (const Slot& s : Plan(frame, *inverse)) {
@@ -404,10 +406,9 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
                 }
             }
         }
-        if (c.arrow_shown != s.arrow) {   // (the arrow and the label panes found once in Ready, shown on a change)
-            Show(game, c.arrow, s.arrow);
-            c.arrow_shown = s.arrow;
-        }
+        // (the arrow and the label panes found once in Ready; the arrow faded out before it is hidden: row 379)
+        CoopNativeTags::FadeShow(game, c.arrow, c.arrow_fade, s.arrow);
+        c.arrow_shown = s.arrow;
         c.turned.reset();
         if (s.turn && c.rotate != 0 && c.rotate_last > 0) {   // (the game's own way: its PlayerRotate animation)
             const float frame = RotateFrame(*s.turn, c.rotate_last);
@@ -423,7 +424,7 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
             }
         }
         if (CoopNativeTags::MovePane(game, c.pane, s.at)) {
-            Show(game, c.pane, true);
+            CoopNativeTags::FadeShow(game, c.pane, c.fade, true);
             Open(game, c);   // (a closed part is never seen: map-icons-0121)
             c.placed_before = c.placed;
             c.placed = s.at;
@@ -436,7 +437,7 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
     }
     for (const std::size_t old : shown_) {
         if (std::find(now.begin(), now.end(), old) == now.end()) {
-            Show(game, copies_[old].pane, false);
+            CoopNativeTags::FadeShow(game, copies_[old].pane, copies_[old].fade, false);
             copies_[old].placed.reset();
             copies_[old].placed_before.reset();
         }
@@ -697,9 +698,31 @@ void Icons::Forget() {
     shown_.clear();
 }
 
+// Row 379: one fade step (the copies' own alpha 0 while still shown); the next call, or Step, hides them.
 void Icons::HideAll(CoopNativeTags::Game& game) {
-    for (const std::size_t i : shown_) Show(game, copies_[i].pane, false);
+    FadeRest(game);
+    for (const std::size_t i : shown_) {
+        CoopNativeTags::FadeShow(game, copies_[i].pane, copies_[i].fade, false);
+        copies_[i].placed.reset();
+        copies_[i].placed_before.reset();
+    }
     shown_.clear();
+}
+
+// The copies faded out on a step before (not shown since: not in shown_) hidden; called before this step's fades.
+void Icons::FadeRest(CoopNativeTags::Game& game) {
+    for (std::size_t i = 0; i < kCopies; ++i) {
+        Copy& c = copies_[i];
+        const bool shown = std::find(shown_.begin(), shown_.end(), i) != shown_.end();
+        if (!shown && c.fade.Fading()) CoopNativeTags::FadeShow(game, c.pane, c.fade, false);
+    }
+}
+
+bool Icons::Settled() const {
+    for (const Copy& c : copies_) {
+        if (c.fade.Fading()) return false;
+    }
+    return true;
 }
 
 }  // namespace CoopMapIcons

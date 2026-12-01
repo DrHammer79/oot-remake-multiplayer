@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "coop_native_ui.h"
+#include "coop_show_step.h"
 
 namespace CoopPartyHud {
 
@@ -186,15 +187,10 @@ float PlayedFrame(std::uint64_t ms, std::int32_t last, bool loop);
 inline constexpr std::uint64_t kGlowMs = 600;     // a glow's time when its animation has no last frame we could read
 inline constexpr float kGlowState = 3.0f;         // GlowState while glowing (f_833dc830)
 
-// Row 379 (one-frame flash): showing and hiding our panes. The game's layout calc (main+0x1526240) skips a hidden pane
-// and everything under it, and our frame hook runs after that calc and before the draw (docs/native-puppets.md). So a
-// pane shown in the hook is drawn that frame with what its LAST visible calc left (place, size, animation, alpha):
-// before, our hearts and lines came back one frame where and as they last were. A pane therefore never goes from
-// shown straight to hidden: its own alpha goes to 0 first while it is still visible (the calc keeps alpha 0), and it
-// is hidden at the next step. Shown again, its one stale frame is that alpha 0 (nothing drawn); the next calc has its
-// new place and alpha. `shown`: -1 unknown, 0 hidden, 1 shown, 2 fading (visible, own alpha 0, hidden at the next step).
-enum class ShowStep { kNone, kShow, kFadeOut, kHide };
-ShowStep NextShow(int shown, bool want);
+// Row 379 (one-frame flash): every show and hide of our panes goes through NextShow (coop_show_step.h: own alpha 0
+// while still visible, hidden at the next step, so a re-shown pane's one stale frame draws nothing).
+using CoopShowStep::NextShow;
+using CoopShowStep::ShowStep;
 
 // Where a heart of a block goes, and a block's height, in the parent's frame; `top` is the block's top edge.
 std::array<float, 2> HeartAt(float top, int index);

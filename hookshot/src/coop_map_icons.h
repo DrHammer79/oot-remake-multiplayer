@@ -199,6 +199,8 @@ public:
     std::vector<std::string> Probe(CoopNativeTags::Game& game);                      // what Step last missed (the log)
     bool Up() const { return up_; }
     std::size_t shown() const { return shown_.size(); }
+    // Row 379: no copy or arrow still fading out (FadeShow): Step needs no more calls with nobody on the map.
+    bool Settled() const;
     std::uint64_t copy(std::size_t i) const { return i < kCopies ? copies_[i].pane : 0; }
 
     // The guest block: the pane names (0-ended, kNameBytes each), then per copy a 256-byte text slot {ref, text}, then
@@ -219,6 +221,9 @@ private:
         std::int32_t rotate_last = 0;
         std::optional<float> rotate_frame;
         bool arrow_shown = false;
+        // Row 379: the copy's pane and its arrow shown and hidden through CoopNativeTags::FadeShow (alpha 0 first,
+        // hidden at the next step), so a copy or arrow shown again never draws one frame where and as it last was.
+        CoopNativeTags::Fade fade, arrow_fade;
         bool ready = false, name_set = false;
         bool mark_checked = false;   // copy 0: its pane's turn mark read (and cleared) on this screen
         // the spots written on the last two steps (the game may have computed the frame with either): the draw check
@@ -236,6 +241,7 @@ private:
     bool Screen(CoopNativeTags::Game& game);      // the map screen and its layout (a new one: Forget); false: none
     bool TurnMark(CoopNativeTags::Game& game);    // copy 0's mark read + cleared once per screen; false: not yet
     void Show(CoopNativeTags::Game& game, std::uint64_t pane, bool shown);
+    void FadeRest(CoopNativeTags::Game& game);   // row 379: copies faded on a step before, not shown since: hidden
     void Open(CoopNativeTags::Game& game, const Copy& c);   // its closed parts opened (outer first)
     // The draw check over the copies shown on the last step, `clip` the clip's global matrix read now.
     void CheckDrawn(CoopNativeTags::Game& game, const float clip[12]);
