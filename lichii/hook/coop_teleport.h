@@ -111,8 +111,9 @@ bool ArrivalHasStarter(std::string_view scene, std::string_view start);
 // the game's event wrote it: the same reservation the game makes. Pure: the glue reads the flags and writes.
 class ArrivalStarter {
 public:
-    // Our map change event was asked for `scene` at `start`. Nothing to do (not active) when that start has a starter.
-    void Begin(std::string_view scene, std::string_view start, std::uint64_t now_us);
+    // Our map change event was asked for `scene` at `start`. Nothing to do (not active) when that start has a starter,
+    // unless `always` (ArrivalWatch's retry: the arrival never began with the starter the game reserved).
+    void Begin(std::string_view scene, std::string_view start, std::uint64_t now_us, bool always = false);
     // Once a frame while active, with the game's Sequence_ReservedNextBanc, Sequence_ReservedEventStarterName and
     // Sequence_IsLoadingBanc (nothing: not read). True: write '' into Sequence_ReservedEventStarterName now.
     bool Tick(const std::optional<std::string>& reserved_banc, const std::optional<std::string>& reserved_starter,
@@ -135,6 +136,66 @@ private:
     std::uint64_t since_us_ = 0;
     std::string scene_, start_;
 };
+
+// Rows 289 + 329b (respawn-289): a watchdog on every map change event of ours (a /teleport to another scene, the
+// respawn beside a partner elsewhere, the respawn's entrance when it could not be a place move, the play-test warp).
+// Our Go event always reserves its arrival event (BootEventName), so a trip that arrived always has an event begin
+// after its load; the black of rows 289/329b is a load that ended with no event ever beginning and the loading fade
+// kept closed (Sequence/AfterChangeBanc's SeqExecuteWaitEventStart). Nothing watched that before: black for good.
+// Now, kStuckUs after the load ended with no event begun and the game's reservation of our scene still standing, the
+// map change is asked again (Retry) with the arrival's starter emptied: the reservation the game's own entries make
+// where no entrance actor answers, the one that let the arrival begin in game (row 289). At most kMaxRetries; then
+// given up with a line for the player. Pure: the glue reads the flags and acts.
+class ArrivalWatch {
+public:
+    enum class Act : std::uint8_t {
+        none,
+        arrived,  // an event (the arrival) began after the load: over
+        retry,    // ask the map change event to scene()/start() again, its arrival starter emptied
+        gave_up,  // still no arrival after kMaxRetries asks: over
+        untaken,  // the game never reserved our scene: over (Link was never moved; nothing black)
+    };
+    static constexpr std::uint64_t kUnseenUs = ArrivalStarter::kUnseenUs;
+    // A load ended with no event begun for this long. The arrival event begins within about a second after a load
+    // (dungeon respawns, warps in the logs); AfterChangeBanc's own fallback for a starter it cannot get waits 120
+    // frames (4 s at 30 fps) and then asks the event with no starter: past both.
+    static constexpr std::uint64_t kStuckUs = 8'000'000;
+    static constexpr int kMaxRetries = 2;
+    // A load that never ends (a slow PC loads for a minute, row 366): no retry in the middle of it; over after this.
+    static constexpr std::uint64_t kLoadCapUs = 300'000'000;
+
+    // Our map change event was asked for `scene` at `start`. `retry`: our own Retry asked again (the count is kept).
+    void Begin(std::string_view scene, std::string_view start, std::uint64_t now_us, bool retry = false);
+    // Each frame while active: the game's Sequence_ReservedNextBanc (nothing: not read), Sequence_IsLoadingBanc and
+    // whether an event runs (our Link's or any).
+    Act Tick(const std::optional<std::string>& reserved_banc, bool loading, bool event, std::uint64_t now_us);
+    bool active() const { return active_; }
+    int retries() const { return retries_; }
+    const std::string& scene() const { return scene_; }
+    const std::string& start() const { return start_; }
+
+private:
+    bool active_ = false;
+    bool seen_ = false;     // the game's reservation of our scene was read
+    bool loaded_ = false;   // a load ran since
+    int retries_ = 0;
+    std::uint64_t since_us_ = 0;     // Begin, then the reservation seen, then the load's end
+    std::uint64_t load_us_ = 0;      // the load began
+    std::string scene_, start_;
+};
+
+// The respawn 'to the entrance' (Down but not out): always our own scene again, so a place move to the entrance's
+// start point nearest us (CoopBoss::MoveLink: the move loads Link's room), not a map change: no load, no arrival
+// event, nothing that can stay black (respawn-289; the map change it was before stayed black in boss stages, row
+// 289). The map change event is kept only as the fallback when the move cannot be asked.
+struct EntranceRespawn {
+    std::string scene;
+    std::string start;
+    std::optional<Vec> place;  // the start point's position: the place move
+};
+// Nothing when our scene, place or a start point of the scene is not known.
+struct Local;
+std::optional<EntranceRespawn> PlanEntranceRespawn(const Local& local);
 
 // A chat line that is a command, not chat. "/teleport" alone lists players.
 struct Command {
@@ -265,6 +326,7 @@ public:
         bool release = false;                // the game took it: drop only the free-play switch
         bool game_cleared = false;           // the game emptied our request itself (after its arrival): log only
         bool start_event = false;            // map_event: ask the map change event to scene/start (no event runs)
+        bool no_starter = false;             // with start_event: ArrivalWatch's retry: the arrival starter emptied, kept count
         // With cancel_scene, not arrived (given up, the player left, a new
         // /teleport) and no load ran in this trip: put back the start name the
         // game had before our first ask, so it does not keep a start of a
