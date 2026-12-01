@@ -1194,48 +1194,47 @@ TEST_CASE("lift-hot-model-b step 2: the link gate takes a donor only when its re
     CHECK(third_hold::kLinkGeneration == 0x1ffffffffull);  // main+0x8954a0's one store at +0x10
 }
 
-TEST_CASE("lift-hot-model-b step 2 (review-c123-35): a held donor is freed on every end of its carrier, and goes only after its let-go") {
+TEST_CASE("lift-hot-model-b step 2 (review-c123-35): a held donor stays left to the game while its carrier gets no call, and is freed on every end") {
     using D = ThirdHold::Do;
-    ThirdMarks m;
-    // Held while the carrier marks it each frame; one frame of slack (the donor judged before its carrier).
-    m.Held(2, 10);
-    CHECK(m.IsHeld(2, 10));
-    CHECK(m.IsHeld(2, 11));
-    // The carrier's slot ends (deleted, no longer real, watch off, disconnect): no more marks, so the donor is free.
-    CHECK_FALSE(m.IsHeld(2, 12));
-    CHECK_FALSE(m.IsHeld(3, 10));
-    CHECK_FALSE(m.IsHeld(40, 10));  // not a player number
-    // The let-go calls run out: GaveUp, so the carrier stops marking it (the director marks only !GaveUp()).
-    ThirdHold h;
-    CHECK(h.Frame(true, false, false) == D::bind);
-    CHECK(h.Frame(true, false, false) == D::lift);
-    CHECK(h.Frame(true, true, false) == D::unbind);
-    for (int i = 0; i < release::kTries; ++i) {
-        CHECK(h.Frame(false, true, false) == D::let_go);
-        CHECK_FALSE(h.GaveUp());
-    }
-    CHECK(h.Frame(false, true, false) == D::gave_up);
-    CHECK(h.GaveUp());
-    CHECK(h.Frame(false, false, false) == D::nothing);
-    CHECK_FALSE(h.GaveUp());
-
-    // The donor is deleted or parked (re-make, its player gone) while held: it is marked going, the carrier's want is
-    // false (its own drop first), and the delete waits while the Lifter still holds it.
-    ThirdMarks g;
-    ThirdHold c;
-    std::uint64_t f = 100;
-    c.Frame(true, false, false);
-    c.Frame(true, false, false);
-    c.Frame(true, true, false);
-    g.Held(5, f);
-    g.Going(5, f);  // the donor's delete path (ThirdLetGoFirst), held: the delete waits
-    CHECK(g.IsHeld(5, f));
-    const bool want = !g.IsGoing(5, f);
-    CHECK_FALSE(want);
-    CHECK(c.Frame(want, true, false) == D::let_go);
-    // The game let go: the carrier marks it no more, so the delete goes out a frame later.
-    ++f;
-    CHECK(c.Frame(!g.IsGoing(5, f), false, false) == D::nothing);
-    ++f;
-    CHECK_FALSE(g.IsHeld(5, f));
+    // A small director: the carrier slot (live real Player carrying P2) and the game's Lifter. The carrier is judged
+    // only on the frames the call budget reaches it; the donor every frame: placed or deleted only when not held.
+    struct Carrier {
+        bool live = true;
+        std::uint8_t carries = 2;
+        bool last_held = false;
+        ThirdHold h;
+    } c;
+    bool game_holds = false;
+    auto judge = [&](bool want) {  // ThirdHoldCall: read the Lifter, step, keep the evidence
+        const auto d = c.h.Frame(want, game_holds, false);
+        if (d == D::lift) game_holds = true;
+        c.last_held = game_holds;
+        return d;
+    };
+    auto donor_free = [&] { return !CarrierHolds(c.live, c.carries, 2, c.last_held, c.h.GaveUp()); };
+    CHECK(judge(true) == D::bind);
+    CHECK(judge(true) == D::lift);
+    CHECK(judge(true) == D::unbind);
+    CHECK_FALSE(donor_free());
+    // The budget goes to earlier slots for 5 frames: no call for the carrier, the Lifter still holds: never placed.
+    for (int f = 0; f < 5; ++f) CHECK_FALSE(donor_free());
+    // The donor is to be deleted (its player left): the carrier's want is false at its next call; the delete waits.
+    for (int f = 0; f < 3; ++f) CHECK_FALSE(donor_free());  // skipped again
+    CHECK(judge(false) == D::let_go);
+    game_holds = false;  // the game's own drop
+    CHECK_FALSE(donor_free());  // not read since: still waits (the read is the evidence)
+    CHECK(judge(false) == D::nothing);
+    CHECK(donor_free());
+    // The let-go calls run out: the donor is no longer ours to wait for.
+    Carrier g;
+    g.last_held = true;
+    for (int i = 0; i < release::kTries; ++i) CHECK(g.h.Frame(false, true, false) == D::let_go);
+    CHECK(CarrierHolds(g.live, g.carries, 2, g.last_held, g.h.GaveUp()));
+    CHECK(g.h.Frame(false, true, false) == D::gave_up);
+    CHECK_FALSE(CarrierHolds(g.live, g.carries, 2, g.last_held, g.h.GaveUp()));
+    // The carrier slot is deleted or no longer a live real Player, or carries another player: free.
+    CHECK_FALSE(CarrierHolds(false, 2, 2, true, false));
+    CHECK_FALSE(CarrierHolds(true, 3, 2, true, false));
+    CHECK_FALSE(CarrierHolds(true, 0, 0, true, false));
+    CHECK(CarrierHolds(true, 2, 2, true, false));
 }

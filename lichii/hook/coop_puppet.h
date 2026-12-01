@@ -930,6 +930,8 @@ private:
         CoopLiftPlayer::ThirdHold third_hold;
         std::uint8_t third_carried = 0;
         bool third_gate_said = false;
+        bool third_last_held = false;  // its Lifter held that player's donor when last read (CarrierHolds)
+        bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         bool let_go_owed = false;
         std::uint64_t let_go_frame = 0;  // the director frame LetGoFirst last judged (once a frame) ...
         bool let_go_now = false;         // ... and its word then
@@ -1099,7 +1101,7 @@ private:
     // lift-hot-model-b step 2: the carrier's real Player's Lifter holds the carried player's donor (third games).
     std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
     bool ThirdHeld(const Slot& slot) const;  // a donor slot a carrier's Lifter holds (no place, park or setter of ours)
-    bool ThirdLetGoFirst(const Slot& slot, const char* what);  // a held donor to be deleted or parked: let go first
+    bool ThirdLetGoFirst(Slot& slot, const char* what);  // a held donor to be deleted or parked: let go first
     std::optional<Call> LetGoCall(Slot& slot);
     void BodyProbe(Guest& guest, std::uint64_t actor, const std::string& who) const;
     static bool ClothProbeOn();  // LICHII_COOP_DEBUG_CLOTH=1, read once
@@ -1143,7 +1145,6 @@ private:
     std::optional<CoopLiftPlayer::OurLift> own_lift_;
     std::optional<CoopLiftPlayer::OurLift> own_lift_before_;  // round 6: the reading of the director frame before
     std::optional<CoopLiftPlayer::GameHeld> own_held_;  // round 7: what our Link's Lifter holds (nothing: not read)
-    CoopLiftPlayer::ThirdMarks third_marks_;  // lift-hot-model-b: donors a carrier's Lifter holds / going (ThirdHoldCall)
     std::uint64_t own_lifter_ = 0;  // lift-hot-model: our Link's Lifter as OwnLift read it on own_lift_frame_ (0 none)
     bool own_held_read_said_ = false;
     std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
