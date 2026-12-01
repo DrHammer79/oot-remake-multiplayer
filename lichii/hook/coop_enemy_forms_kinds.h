@@ -57,6 +57,23 @@
 //   Knuckle (Nabooru) (the black one's moves; a fourth "Iron Knuckle" slot, with no _Name label in EUde), Big Octo
 //   (Walk, SpinAttack, Jump; 5.5 m and bound to its water arena), Dark Link and Flare Dancer (no attack asked), Poe
 //   Meg and the other Poes, Bubbles, Keese, Guay (floating: the flying camera rule), Stinger (water), the bosses.
+// P7 (forms-kinds-p7, the dump romfs read 2026-11-30: P5/P6's left-out kinds again; coord
+// reports/forms-kinds-342-p7-tools p7scan.py, p7names.py, p7model.py, p7verbfiles.py, p7risky.py): 117 SpinAttack.
+// - Big Octo (3): Walk, SpinAttack, Jump (also TurnAround, Warp). Its arena's water is not its move: its Walk is the
+//   game's own; 5.5 m wide (the camera distance is still not applied, as for every kind).
+// - New pack rule (review-a105-6): a kind whose kept AI starts an event or writes the save's GameData is left out
+//   (enemy_forms.py FORM_REFUSED_NODES). It leaves out Iron Knuckle (Nabooru) (its brain root: BossCommon.StartEvent)
+//   and the Gerudo Thief (its brain root: BossCommon.StartEvent; its InterruptDie: OneShotSetNonStructGameDataBool),
+//   though both ask their moves (the Thief asks no Wait: its fight AI asks Search 73 instead). No shipped kind has
+//   such a node.
+// - Still not kinds (P7): Big Leever (asks only Run, RushAttack, Disappear, Appear: no stand-still move to ask on
+//   let go), Dark Link (no attack asked: its swings come from mirroring Link, no AI asks them), Flare Dancer (no
+//   attack asked; its fire is the second actor _FireBody, whose RideFireBody_* moves no AI asks), Poe Meg (no Walk
+//   or Run asked), the floaters that do pass (Poe, Keese, Bubbles, Guay: Walk, BasicAttack, Wait) and the water
+//   ones (Stinger: Walk, BasicAttack, Wait): Link is put on the form's own place every frame
+//   (coop_enemy_forms_game.cpp, the setter), so a hovering form holds Link in the air and a water form puts him in
+//   deep water (a form ends there); they wait for a cited ground/water rule for Link's place. Biri (no Wait asked),
+//   Peahat (no attack), Shell Blade (Swim only), Octorok/Skulltula/Amos/Deku Baba (no Walk or Run asked).
 // Every kind is held in the fight brain verb LandBattle (860217336, kDrivenBrainVerb), whose AI names the node our
 // moves are asked with. Every ask node passes a TargetPos (the node's input of that name, same files): the moves get
 // a place ahead of the form (`places`), where the enemy's AI puts its foe. Variations (SideStep:Left, Jump:ToBehind)
@@ -98,7 +115,7 @@ struct Kind {
 
 // The rows (tools/puppet_pack/enemy_forms.py KINDS). Row 0 is the default kind (P1's Stalchild, unchanged); the
 // others are made only once a kind is chosen (CoopEnemyFormsGame::ChooseKind, the swap strip's pick).
-inline constexpr std::array<Kind, 19> kKinds{{
+inline constexpr std::array<Kind, 20> kKinds{{
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 4,
      .attack = 112, .attack_ms = 900, .a_press = APress::hide, .a_verb = 96, .a_back = 95, .a_ms = 1200,
      .r_verb = 0, .r_ms = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f},
@@ -163,6 +180,11 @@ inline constexpr std::array<Kind, 19> kKinds{{
     {.enemy = "Enemy_Tektite_Red", .actor = "CoopForm_Tektite_Red", .age = Age::any, .walk = 1, .run = 4,
      .attack = 13, .attack_ms = 1200, .a_press = APress::move, .a_verb = 0, .a_back = 0, .a_ms = 0,
      .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 3.0f, .camera_radius_m = 1.75f},
+    // P7 (forms-kinds-p7). Busy times are choices (NOT proven: no game run); camera radius as P4.
+    // Big Octo: no Run asked, the stick walks; B spins (SpinAttack), A jumps.
+    {.enemy = "Enemy_MiddleBoss_BigOcto", .actor = "CoopForm_MiddleBoss_BigOcto", .age = Age::any, .walk = 1,
+     .run = 0, .attack = 117, .attack_ms = 1800, .a_press = APress::move, .a_verb = 13, .a_back = 0, .a_ms = 1500,
+     .r_verb = 0, .r_ms = 0, .places = true, .reach_m = 4.0f, .camera_radius_m = 5.5f},
 }};
 
 // The row of form actor `actor` (none: not a kind).
