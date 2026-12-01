@@ -231,6 +231,7 @@ constexpr int kLiftRideCallerOrder = CoopCallerOrders::kLiftRide;  // jabu-lifts
 constexpr int kSwitchShareCallerOrder = CoopCallerOrders::kSwitchShare;  // room-objects: another player's timed switch held on ours
 constexpr int kKeptShieldCallerOrder = CoopCallerOrders::kKeptShield;  // row 160 (b): kept kills' copies
 constexpr int kPvpShieldCallerOrder = CoopCallerOrders::kPvpShield;  // phase 4: the _Pvp copies' Life invincible
+constexpr int kPvpBladeCallerOrder = CoopCallerOrders::kPvpBlade;  // gap 4: the _Pvp copies' swords' attack layer
 constexpr int kDbnoBodyCallerOrder = CoopCallerOrders::kDbnoBody;  // down but not out: our downed Link's crawl, shield, unseen (coop_dbno_body.h)
 
 std::string EnvText(const char* name);  // below EnvOn  // after the live events (60) and the teleport's (61)
@@ -2056,6 +2057,98 @@ private:
 };
 PvpShieldCaller& ThePvpShield() {
     static PvpShieldCaller caller;
+    return caller;
+}
+
+// Gap 4 (reports/pvp-native-hit.md; coop_pvp_native.h "Native hits on the victim"): each live _Pvp body's slot-0
+// piece (its sword, hammer or stick) gets its attack layer through the game's own setter (CoopPvpNative::kSetLayer,
+// main+0x8d52f0(the piece's controller set, 0, layer), as the game's equip calls it at main+0x100a1e0): the enemy's
+// (8) while that player's gate is open (CoopPvpNativeGame::BladesOpen), so the copy's swing hits our Link in our own
+// game at once; a Player's (7, the game's own for it) while closed. The calc thread, at the svc cave, one call a
+// frame; every frame it also hands the bodies (actors, swords, places) to the Life step's match.
+class PvpBladeCaller {
+public:
+    std::optional<CoopPuppet::Call> Next(CoopPuppet::Guest& guest, bool after_call, std::uint64_t now_ms,
+                                         std::uint64_t main_base) {
+        if (after_call) {
+            if (std::exchange(pending_, false)) {
+                gate_.Called(asked_, now_ms);
+                if (asked_.layer != logged_layer_[asked_.number]) {
+                    logged_layer_[asked_.number] = asked_.layer;
+                    LOG_INFO(Core, "coop: pvp native: P{}'s copy's sword {:#x}: attack layer {} ({})", asked_.number,
+                             asked_.sword, asked_.layer,
+                             asked_.layer == CoopPvpNative::kLayerEnemyAttack ? "hits our Link" : "the game's own");
+                }
+            }
+            return std::nullopt;  // one a frame
+        }
+        if (main_base == 0 || pending_ || !CoopPvpNativeGame::On()) {
+            return std::nullopt;
+        }
+        namespace pa = CoopPuppet::addr;
+        const std::uint32_t open = CoopPvpNativeGame::BladesOpen();
+        std::vector<CoopPvpNative::NativeBody> bodies;
+        std::vector<CoopPvpNative::Blade> blades;
+        for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+            for (const u64 actor : {CoopPuppet::TheDirector().LivePvpActor(n),
+                                    CoopPuppet::TheDirector().LivePvpParkedActor(n)}) {
+                if (actor == 0) {
+                    continue;
+                }
+                CoopPvpNative::NativeBody body;
+                body.number = n;
+                body.actor = actor;
+                if (!guest.Read(actor + pa::kActorPosition, body.at.data(), sizeof body.at)) {
+                    body.at = {NAN, NAN, NAN};
+                }
+                // The slot-0 piece, as Director::PieceIn reads it.
+                u64 parts = 0;
+                u64 eu = 0;
+                u32 id = 0xFFFFFFFFu;
+                u64 holder = 0;
+                u64 piece = 0;
+                u32 state = 0;
+                const u64 link = pa::kEquipSlots + pa::kEquipSlotStride * CoopPvpNative::kBladeSlot;
+                if (guest.Read(actor + pa::kActorParts, &parts, 8) && parts != 0 &&
+                    guest.Read(parts + pa::kPartsEquipmentUser, &eu, 8) && eu != 0 &&
+                    guest.Read(eu + link + pa::kEquipSlotId, &id, 4) && id != 0xFFFFFFFFu &&
+                    guest.Read(eu + link + pa::kEquipSlotHolder, &holder, 8) && holder != 0 &&
+                    guest.Read(holder + pa::kHolderActor, &piece, 8) && piece != 0 &&
+                    guest.Read(piece + pa::kActorState, &state, 4) && state == pa::kStatePresent) {
+                    body.sword = piece;
+                    u64 piece_parts = 0;
+                    u64 set = 0;
+                    if (guest.Read(piece + pa::kActorParts, &piece_parts, 8) && piece_parts != 0 &&
+                        guest.Read(piece_parts + CoopPvpNative::kPartsControllerSet, &set, 8) && set != 0) {
+                        blades.push_back({n, piece, set, CoopPvpNative::BladeLayer((open & (1u << n)) != 0)});
+                    }
+                }
+                bodies.push_back(body);
+            }
+        }
+        CoopPvpNativeGame::SetNativeBodies(bodies);
+        const auto next = gate_.Next(blades, now_ms);
+        if (!next) {
+            return std::nullopt;
+        }
+        asked_ = *next;
+        pending_ = true;
+        CoopPuppet::Call c;
+        c.function = main_base + CoopPvpNative::kSetLayer;
+        c.x[0] = next->set;
+        c.x[1] = 0;
+        c.x[2] = next->layer;
+        return c;
+    }
+
+private:
+    bool pending_ = false;
+    CoopPvpNative::Blade asked_{};
+    CoopPvpNative::BladeGate gate_;
+    std::array<std::uint32_t, coop::protocol::kMaxPlayers + 1> logged_layer_{};
+};
+PvpBladeCaller& ThePvpBlades() {
+    static PvpBladeCaller caller;
     return caller;
 }
 
@@ -5693,6 +5786,14 @@ private:
             return true;
         }();
         (void)shield_caller;
+        static const bool blade_caller = [] {
+            CoopSvc::AddCaller(kPvpBladeCallerOrder, [](CoopPuppet::Guest& guest, bool after_call,
+                                                        std::uint64_t /*result*/, std::uint64_t now_ms) {
+                return ThePvpBlades().Next(guest, after_call, now_ms, TheBossMain().load());
+            });
+            return true;
+        }();
+        (void)blade_caller;
         for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
             const u64 actor = CoopPuppet::TheDirector().LivePvpActor(n);
             if (actor == 0) {

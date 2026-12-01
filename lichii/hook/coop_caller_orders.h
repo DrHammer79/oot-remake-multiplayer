@@ -44,11 +44,12 @@ inline constexpr int kLifeGauge = 70;     // row 238: HUD gauges refreshed after
 inline constexpr int kEmote = 71;         // our Link's gesture and the Navis' calls (coop_emote_body.h)
 inline constexpr int kEnemyForms = 72;    // row 342: our enemy form, after the spawn copies made it (coop_enemy_forms_game.h)
 inline constexpr int kFormCopies = 73;    // row 342 P3: the others' forms' copies, after the spawn copies made them (coop_form_copies_game.h)
+inline constexpr int kPvpBlade = 74;      // gap 4: the _Pvp copies' swords' attack layer (coop_objects.cpp)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kOcarinaEquip, kPvpShield,
-                                 kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies};
+                                 kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {

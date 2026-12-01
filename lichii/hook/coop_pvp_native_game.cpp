@@ -4,6 +4,7 @@
 
 #include "coop_pvp_native_game.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -46,6 +47,15 @@ void Queue(std::deque<T>& q, const T& v) {
     if (q.size() < kQueued) q.push_back(v);
 }
 
+// One native hit our Link's Life step saw from another player's copy (OnOurLinkStep), for the next Frame.
+struct NativeHit {
+    std::uint8_t number = 0;
+    std::int32_t amount = 0;                 // what the game takes (the step's sum)
+    std::optional<std::int32_t> life_after;  // our life after it
+    bool refused = false;                    // its gate was closed: the game took 0
+    bool exact = false;                      // matched by the record's attacker word (else by its place)
+};
+
 struct Glue {
     std::mutex mutex;
     // Under mutex (network thread, the walk, the present thread).
@@ -78,6 +88,18 @@ struct Glue {
     CoopPvpNative::Tables tables = CoopPvpNative::FirstTables();
     std::set<std::string> guard_names;  // U5: each main AS name logged once while a strike is judged
     std::uint64_t not_ours = 0;         // copy hits not ours (an enemy's, ...): counted, logged on powers of 2
+    // Gap 4 (native hits on the victim). Bit n: n's copy's sword may hit our Link (Frame writes, any thread reads).
+    std::atomic<std::uint32_t> blades_open{0};
+    // Under native_mutex: the calc thread's bodies, the Life step's hits (the game thread).
+    std::mutex native_mutex;
+    std::vector<CoopPvpNative::NativeBody> bodies;
+    std::deque<NativeHit> native_hits;
+    // Present thread only.
+    CoopPvpNative::NativeLedger ledger;
+    std::uint32_t blades_logged = 0;
+    std::uint64_t native_taken = 0;      // native hits credited this session
+    std::uint64_t native_unsettled = 0;  // credits no strike settled in kCreditUs (they stay taken)
+    std::uint64_t native_refused = 0;    // a copy's sword while its gate was closed: the game took 0
 };
 
 Glue& TheGlue() {
@@ -128,6 +150,48 @@ bool DropsLegacyMelee(std::uint8_t number) {
     // The tables are fixed at start (FirstTables), so reading them from any thread is safe.
     return Wants(number) && CoopPvpNative::PathBLive(TheGlue().tables) &&
            (TheGlue().struck_us.load(std::memory_order_relaxed) & Bit(number)) != 0;
+}
+
+std::uint32_t BladesOpen() {
+    return On() ? TheGlue().blades_open.load(std::memory_order_relaxed) : 0u;
+}
+
+void SetNativeBodies(std::vector<CoopPvpNative::NativeBody> bodies) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.native_mutex);
+    g.bodies = std::move(bodies);
+}
+
+std::int32_t OnOurLinkStep(std::uint64_t attacker, const CoopPvpNative::Vec3& from, std::int32_t sum,
+                           std::optional<std::int32_t> life_before) {
+    if (!On()) {
+        return sum;
+    }
+    // Our own replay of a strike (CoopObjects::HurtOurLinkNative, the Mover) names our Link as its attacker: never
+    // a copy's hit, whatever its attacker place.
+    if (const auto link = CoopObjects::OurLinkActor(); link && attacker == *link) {
+        return sum;
+    }
+    Glue& g = TheGlue();
+    const std::uint32_t open = g.blades_open.load(std::memory_order_relaxed);
+    std::lock_guard lock(g.native_mutex);
+    if (g.bodies.empty()) {
+        return sum;  // no _Pvp body in our game: no sword here is one of theirs
+    }
+    const CoopPvpNative::NativeMatch m = CoopPvpNative::NativeHitFrom(g.bodies, attacker, from);
+    const CoopPvpNative::NativeStepCall call = CoopPvpNative::NativeStep(m, sum, open);
+    if ((call.credit || call.refused) && g.native_hits.size() < kQueued) {
+        NativeHit h;
+        h.number = m.number;
+        h.amount = call.take;
+        if (life_before) {
+            h.life_after = std::max(*life_before - std::max(call.take, 0), 0);
+        }
+        h.refused = call.refused;
+        h.exact = m.exact;
+        g.native_hits.push_back(h);
+    }
+    return call.take;
 }
 
 void NoteCopyHit(const CoopPvpNative::CopyHit& hit) {
@@ -187,6 +251,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const bool pack_pvp = g.pack_pvp.load(std::memory_order_relaxed);
     if (session == nullptr) {
         CoopPuppet::SetPvpCopies(0);
+        g.blades_open.store(0, std::memory_order_relaxed);
         return;
     }
     std::uint32_t peers = 0;
@@ -217,9 +282,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.copy_scene.fill(std::nullopt);
         g.copy_from_seq.fill(std::nullopt);
         g.falls.fill({});
+        g.ledger.Reset();
     }
     for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) {
         if ((forget & Bit(n)) != 0) {
+            g.ledger.Forget(n);
             g.seq_gate.Forget(n);
             g.copies[n].Clear();
             g.copy_pushed_us[n] = 0;
@@ -316,6 +383,105 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     std::vector<proto::Message> send;
 
+    // Our game this frame, as every strike and every sword gate sees it.
+    CoopPvp::Local local;
+    local.self = self;
+    local.scene = scene;
+    local.status = status;
+    local.event = reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
+                                                           reading->event_whose);
+    local.life = CoopObjects::OurLinkLife();
+    if (!reading) {
+        local.status |= proto::status::loading;  // no Link to read: a load
+    }
+    const auto dbno = CoopDbno::Shown();
+    const bool downed = dbno && dbno->kind == CoopDbno::View::Kind::downed;
+    const auto view_of = [&](std::uint8_t a) {
+        CoopPvpNative::StrikeView view;
+        view.local = local;
+        view.attacker = CoopPvp::Hitter{shown[a].scene, shown[a].status, a != 0 && shown[a].known};
+        view.downed = downed;
+        view.own = &g.own;
+        view.attacker_ring = a != 0 ? &g.copies[a] : nullptr;
+        view.attacker_fell_us = g.falls[a].Since();
+        return view;
+    };
+    g.mercy.Since(CoopPvp::LastHurt());  // one mercy for both paths (row 309, review-c123-25)
+
+    // 0. Gap 4: the hits our Life step took from the others' copies' swords since the last frame (the game dealt
+    //    them already: knockback, hurt, its own count), then each player's gate for the next ones.
+    std::deque<NativeHit> natives;
+    {
+        std::lock_guard lock(g.native_mutex);
+        natives.swap(g.native_hits);
+    }
+    for (const NativeHit& h : natives) {
+        if (h.refused) {
+            ++g.native_refused;
+            LOG_INFO(Core, "coop: pvp native: P{}'s copy's sword reached our Link while its gate is closed: the game "
+                           "took 0 ({} refused so far)", h.number, g.native_refused);
+            continue;
+        }
+        ++g.native_taken;
+        g.ledger.Note(h.number, h.amount, server_now_us);
+        if (h.amount > 0 && server_now_us != 0) {
+            g.mercy.Taken(server_now_us);
+            CoopPvp::NoteHurt(server_now_us);  // today's PVP_HIT path's mercy too
+        }
+        if ((g.struck_us.fetch_or(Bit(h.number), std::memory_order_relaxed) & Bit(h.number)) == 0) {
+            LOG_INFO(Core, "coop: pvp native: P{}'s copy hits our Link in our game: its sword PVP_HIT is dropped from "
+                           "now on", h.number);
+        }
+        LOG_INFO(Core, "coop: pvp native: P{}'s copy's sword hit our Link here (matched by its {}): the game took {}, "
+                       "life {}; the credit waits for its strike ({} native hits so far)", h.number,
+                 h.exact ? "actor" : "place", h.amount, h.life_after ? *h.life_after : -1, g.native_taken);
+        if (h.amount > 0) {
+            proto::PvpHurt hurt;  // the chat line (PVP_HURT 243, docs 5.7), at once
+            hurt.attacker = h.number;
+            hurt.amount = std::clamp<std::int32_t>(h.amount, 0, proto::kMaxPvpLife);
+            hurt.life =
+                std::clamp<std::int32_t>(h.life_after.value_or(local.life.value_or(0)), 0, proto::kMaxPvpLife);
+            hurt.flags = hurt.life <= 0 ? proto::pvp_hurt::died : 0;
+            send.emplace_back(hurt);
+        }
+        if (h.life_after) {
+            local.life = h.life_after;
+        }
+    }
+    for (const auto& [n, c] : g.ledger.Expire(server_now_us)) {
+        ++g.native_unsettled;
+        LOG_INFO(Core, "coop: pvp native: P{}'s native hit ({} taken) had no strike in {} ms: its game did not see "
+                       "it; it stays taken ({} so far)", n, c.amount, CoopPvpNative::kCreditUs / 1000,
+                 g.native_unsettled);
+    }
+    // Each player's gate (GateOpen), again after the strikes: a strike path B took closes its player's gate and our
+    // mercy this same frame, before the replay of it reaches our Life step.
+    const auto update_gates = [&] {
+        std::uint32_t open = 0;
+        for (std::uint8_t n = 1; server_now_us != 0 && n <= proto::kMaxPlayers; ++n) {
+            if (n == self) {
+                continue;
+            }
+            CoopPvpNative::GateInput in;
+            in.pvp_on = pvp_on;
+            in.wanted = (wants & Bit(n)) != 0;
+            in.kept_off = CoopPvpNative::KeptOff(view_of(n), server_now_us);
+            in.mercy = g.mercy.Refuses(server_now_us);
+            in.paid = g.ledger.PaidNow(n, server_now_us);
+            if (CoopPvpNative::GateOpen(in)) {
+                open |= Bit(n);
+            }
+        }
+        g.blades_open.store(open, std::memory_order_relaxed);
+        if (open != g.blades_logged) {
+            // (each change: a hit's mercy closes and opens it; a few lines a fight)
+            LOG_INFO(Core, "coop: pvp native: the copies' swords that can hit our Link here: players {:#x}",
+                     open >> 1);
+            g.blades_logged = open;
+        }
+    };
+    update_gates();
+
     // 1. Ours hitting them: our game's own hit on a _Pvp copy (the walk read its record) is a strike.
     for (const auto& hit : copy_hits) {
         const Shown& v = shown[hit.victim <= proto::kMaxPlayers ? hit.victim : 0];
@@ -346,18 +512,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 
     // 2. Theirs hitting us: path B, our game decides (5.6).
     if (!strikes.empty()) {
-        CoopPvp::Local local;
-        local.self = self;
-        local.scene = scene;
-        local.status = status;
-        local.event = reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
-                                                               reading->event_whose);
-        local.life = CoopObjects::OurLinkLife();
-        if (!reading) {
-            local.status |= proto::status::loading;  // no Link to read: a load
-        }
-        const auto dbno = CoopDbno::Shown();
-        const bool downed = dbno && dbno->kind == CoopDbno::View::Kind::downed;
         std::optional<std::string_view> anim;
         if (reading && reading->animation) {
             anim = reading->animation->name;
@@ -365,13 +519,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         const std::uint64_t now_us = server_now_us;
         for (const auto& s : strikes) {
             const std::uint8_t a = s.player_number <= proto::kMaxPlayers ? s.player_number : 0;
-            CoopPvpNative::StrikeView view;
-            view.local = local;
-            view.attacker = CoopPvp::Hitter{shown[a].scene, shown[a].status, a != 0 && shown[a].known};
-            view.downed = downed;
-            view.own = &g.own;
-            view.attacker_ring = a != 0 ? &g.copies[a] : nullptr;
-            view.attacker_fell_us = g.falls[a].Since();
+            CoopPvpNative::StrikeView view = view_of(a);
             // weapon_range: WeaponParam.Range is not read yet (the 1.3 m floor); object_at: shots are not sent yet.
             CoopPvpNative::PathBInput in;
             in.weapon = weapon_of(a);
@@ -400,7 +548,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 }
             }
             g.mercy.Since(CoopPvp::LastHurt());  // one mercy for both paths (row 309, review-c123-25)
-            const auto d = CoopPvpNative::DecidePathB(s, pvp_on, view, in, g.tables, g.seq_gate, g.mercy, now_us);
+            const auto d =
+                CoopPvpNative::DecidePathB(s, pvp_on, view, in, g.tables, g.seq_gate, g.mercy, now_us, &g.ledger);
             if (!d) {
                 continue;  // not ours, a repeated seq, PvP off: no answer
             }
@@ -415,7 +564,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
             LOG_INFO(Core, "coop: pvp native: P{}'s strike {}: outcome {}, take {} ({}; attacker's game counted {}), "
                            "life {}", a, s.seq, static_cast<int>(d->result.outcome), d->take,
-                     d->from == CoopPvpNative::CountFrom::table    ? "our tables"
+                     d->from == CoopPvpNative::CountFrom::native   ? "settled: our game dealt it already"
+                     : d->from == CoopPvpNative::CountFrom::table  ? "our tables"
                      : d->from == CoopPvpNative::CountFrom::game   ? "the game's count"
                      : d->from == CoopPvpNative::CountFrom::capped ? "over our ceiling for its weapon: capped"
                                                                    : "today's sword amount: the game counted 0",
@@ -432,6 +582,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
         }
     }
+
+    update_gates();
 
     // 3. Results about others: the third game replays a landed kind on its copy of the victim; the attacker
     //    notes a guard (U6: its own game may have clanged on the copy's shield already).

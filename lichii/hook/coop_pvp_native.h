@@ -421,7 +421,8 @@ inline std::optional<std::int32_t> PathBAmount(const Tables& t, std::uint32_t we
 }
 
 // Where a path B take came from (logged with each strike).
-enum class CountFrom : std::uint8_t { table, game, fallback, capped };
+// `native`: no take at all; the strike settled a hit our own game already dealt (NativeLedger).
+enum class CountFrom : std::uint8_t { table, game, fallback, capped, native };
 
 struct PathBCount {
     std::int32_t amount = 0;
@@ -480,6 +481,207 @@ private:
     std::optional<std::uint64_t> last_;
 };
 
+// --- Native hits on the victim (gap 4, reports/pvp-native-hit.md "Design") ---
+//
+// In the victim's game, the attacker's `_Pvp` copy swings the attacker's real sword actor. The game gives a sword
+// its attack layer when it is put on its wielder (main+0x100a1e0 calls main+0x8d52f0(the sword's controller set, 0,
+// layer); the layer from main+0x3e59e00 = {8, 8, 7, 9} by the wielder's affiliation): 7 (PlayerAttack) for a Player
+// wielder, which never pairs with layer Player, so today a copy's sword never touches our Link. On layer 8
+// (EnemyAttack) it touches our Link (PlayerReceipt holds bit 8) and nothing of the copies or enemies (EnemyReceipt,
+// row 383, does not): our own game hits our Link the moment our screen shows the blade there, with the game's own
+// guard check, knockback, invincible time and enemy-hit effect. These are the rules for it; coop_objects.cpp and
+// the Life step (hookshot, patch 0007) run them.
+
+inline constexpr std::uint32_t kLayerPlayerAttack = 7;  // PhiveConfig LayerSensorCollection[7]: a Player's weapon
+inline constexpr std::uint32_t kLayerEnemyAttack = 8;   // [8]: pairs with layer Player (our Link)
+inline constexpr std::uint64_t kSetLayer = 0x8d52f0;    // main+: (controller set, 0, layer); same layer: nothing
+inline constexpr std::uint64_t kPartsControllerSet = 0x3b8;  // actor parts (actor+0x270) -> the controller set
+inline constexpr std::uint32_t kBladeSlot = 0;          // EquipmentUser slot 0: the sword (hammer, stick)
+inline constexpr std::uint64_t kBladeAgainMs = 250;     // a sword's layer asked again this often (the equip sets 7)
+inline constexpr std::uint64_t kCreditUs = 2'000'000;   // a native hit waits this long for its strike
+inline constexpr std::uint64_t kNetPaidUs = 1'000'000;  // after a strike path B took: that player's sword refused
+inline constexpr float kNativeFromM = 1.0f;             // a hit's attacker place this near a copy's body is its
+inline constexpr std::size_t kCreditsPerPlayer = 16;
+
+// When player n's copy's sword may hit our Link in our game.
+struct GateInput {
+    bool pvp_on = false;    // the session's PvP
+    bool wanted = false;    // n's copy is the _Pvp actor (both native, pvp pack, n up)
+    bool kept_off = false;  // KeptOff as for a strike of n: our Link downed or dead, event, menu, load, scene, n away
+    bool mercy = false;     // our one invincible time for every path (Mercy::Refuses)
+    bool paid = false;      // n's net-paid second (NativeLedger::PaidNow)
+};
+inline bool GateOpen(const GateInput& in) {
+    return in.pvp_on && in.wanted && !in.kept_off && !in.mercy && !in.paid;
+}
+// The layer player n's copy's sword gets: the enemy's while the gate is open, else what the game gives a Player.
+inline std::uint32_t BladeLayer(bool open) { return open ? kLayerEnemyAttack : kLayerPlayerAttack; }
+
+// One `_Pvp` body of another player in our game, as the calc thread read it (its actor, the actor in its slot 0,
+// its place). A player has up to two (the shown one and the parked twin or donor).
+struct NativeBody {
+    std::uint8_t number = 0;
+    std::uint64_t actor = 0;
+    std::uint64_t sword = 0;
+    Vec3 at{};
+};
+
+// Whose a new hit on our Link is: `exact` when the record's attacker word is a body or its sword; else the nearest
+// body within kNativeFromM of the record's attacker place (a hit's attacker word may be its sensor: row 230).
+struct NativeMatch {
+    std::uint8_t number = 0;
+    bool exact = false;
+};
+inline NativeMatch NativeHitFrom(const std::vector<NativeBody>& bodies, std::uint64_t attacker, const Vec3& from) {
+    if (attacker != 0) {
+        for (const NativeBody& b : bodies) {
+            if (b.number != 0 && (attacker == b.actor || attacker == b.sword)) return {b.number, true};
+        }
+    }
+    NativeMatch best;
+    if (!Finite(from)) return best;
+    float best_m = kNativeFromM;
+    for (const NativeBody& b : bodies) {
+        if (b.number == 0 || !Finite(b.at)) continue;
+        const float m = Distance(from, b.at);
+        if (m <= best_m) {
+            best_m = m;
+            best = {b.number, false};
+        }
+    }
+    return best;
+}
+
+// What our Link's Life step does with a new hit (`sum` the frame's damage the game is about to take):
+// - nobody's, or a place match while the gate is closed (an enemy's hit beside a copy): untouched;
+// - a copy's hit while its gate is open: taken as the game counted it, and noted as credit;
+// - a copy's own sword or body while its gate is closed (the layer change lands one physics step after the call, or
+//   the net-paid second): refused, sum 0 (the game still plays the reaction, takes nothing).
+struct NativeStepCall {
+    std::int32_t take = 0;
+    bool credit = false;
+    bool refused = false;
+};
+inline NativeStepCall NativeStep(const NativeMatch& m, std::int32_t sum, std::uint32_t open_bits) {
+    if (m.number == 0 || m.number > proto::kMaxPlayers) return {sum, false, false};
+    if ((open_bits & (1u << m.number)) != 0) return {sum, true, false};
+    if (m.exact) return {0, false, true};
+    return {sum, false, false};
+}
+
+// The victim's ledger (present thread): native hits taken, waiting for the attacker's strike that settles each.
+class NativeLedger {
+public:
+    struct Credit {
+        std::int32_t amount = 0;
+        std::uint64_t at_us = 0;
+    };
+    void Note(std::uint8_t number, std::int32_t amount, std::uint64_t at_us) {
+        if (number < 1 || number > proto::kMaxPlayers) return;
+        auto& q = credits_[number];
+        if (q.size() >= kCreditsPerPlayer) q.pop_front();
+        q.push_back({std::max(amount, 0), at_us});
+    }
+    // The oldest credit of `number` still waiting (taken off the ledger), or nothing.
+    std::optional<Credit> Settle(std::uint8_t number, std::uint64_t now_us) {
+        if (number < 1 || number > proto::kMaxPlayers) return std::nullopt;
+        auto& q = credits_[number];
+        while (!q.empty() && Old(q.front(), now_us)) q.pop_front();
+        if (q.empty()) return std::nullopt;
+        const Credit c = q.front();
+        q.pop_front();
+        return c;
+    }
+    // The credits no strike settled in kCreditUs (they stay taken: our screen showed the blade on our Link).
+    std::vector<std::pair<std::uint8_t, Credit>> Expire(std::uint64_t now_us) {
+        std::vector<std::pair<std::uint8_t, Credit>> gone;
+        for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) {
+            auto& q = credits_[n];
+            while (!q.empty() && Old(q.front(), now_us)) {
+                gone.emplace_back(n, q.front());
+                q.pop_front();
+            }
+        }
+        return gone;
+    }
+    // Path B took a strike of `number` (no credit): its sword is refused for kNetPaidUs.
+    void Paid(std::uint8_t number, std::uint64_t now_us) {
+        if (number >= 1 && number <= proto::kMaxPlayers) paid_us_[number] = now_us == 0 ? 1 : now_us;
+    }
+    bool PaidNow(std::uint8_t number, std::uint64_t now_us) const {
+        if (number < 1 || number > proto::kMaxPlayers || paid_us_[number] == 0) return false;
+        return now_us >= paid_us_[number] && now_us - paid_us_[number] < kNetPaidUs;
+    }
+    std::size_t Waiting(std::uint8_t number) const {
+        return number >= 1 && number <= proto::kMaxPlayers ? credits_[number].size() : 0;
+    }
+    void Forget(std::uint8_t number) {
+        if (number < 1 || number > proto::kMaxPlayers) return;
+        credits_[number].clear();
+        paid_us_[number] = 0;
+    }
+    void Reset() {
+        for (auto& q : credits_) q.clear();
+        paid_us_.fill(0);
+    }
+
+private:
+    // Never wrapped: a credit from after now (a clock step back) is as old as one past its time.
+    static bool Old(const Credit& c, std::uint64_t now_us) { return c.at_us > now_us || now_us - c.at_us > kCreditUs; }
+    std::array<std::deque<Credit>, proto::kMaxPlayers + 1> credits_{};
+    std::array<std::uint64_t, proto::kMaxPlayers + 1> paid_us_{};
+};
+
+// Which copy sword's layer to ask the game for next (calc thread, one call a frame): a sword whose wanted layer is
+// not the one we last asked for (new, or its gate changed) first, else the one asked longest ago once kBladeAgainMs
+// have gone (the game's own equip sets 7 again).
+struct Blade {
+    std::uint8_t number = 0;
+    std::uint64_t sword = 0;  // the sword actor
+    std::uint64_t set = 0;    // its controller set (parts + kPartsControllerSet)
+    std::uint32_t layer = 0;  // wanted
+};
+class BladeGate {
+public:
+    std::optional<Blade> Next(const std::vector<Blade>& live, std::uint64_t now_ms) {
+        for (auto it = asked_.begin(); it != asked_.end();) {
+            const bool here = std::any_of(live.begin(), live.end(), [&](const Blade& b) {
+                return b.sword == it->first.first && b.set == it->first.second;
+            });
+            it = here ? std::next(it) : asked_.erase(it);
+        }
+        const Blade* again = nullptr;
+        std::uint64_t again_ms = 0;
+        for (const Blade& b : live) {
+            if (b.sword == 0 || b.set == 0) continue;
+            const auto it = asked_.find({b.sword, b.set});
+            if (it == asked_.end() || it->second.layer != b.layer) return b;
+            const std::uint64_t at = it->second.at_ms;
+            if ((now_ms < at || now_ms - at >= kBladeAgainMs) && (again == nullptr || at < again_ms)) {
+                again = &b;
+                again_ms = at;
+            }
+        }
+        if (again != nullptr) return *again;
+        return std::nullopt;
+    }
+    void Called(const Blade& b, std::uint64_t now_ms) { asked_[{b.sword, b.set}] = Asked{b.layer, now_ms}; }
+    // The layer last asked for that sword, if any.
+    std::optional<std::uint32_t> LastAsked(std::uint64_t sword, std::uint64_t set) const {
+        const auto it = asked_.find({sword, set});
+        if (it == asked_.end()) return std::nullopt;
+        return it->second.layer;
+    }
+    void Reset() { asked_.clear(); }
+
+private:
+    struct Asked {
+        std::uint32_t layer = 0;
+        std::uint64_t at_ms = 0;
+    };
+    std::map<std::pair<std::uint64_t, std::uint64_t>, Asked> asked_;
+};
+
 // --- One strike, path B, start to end ---
 
 struct PathBInput {
@@ -500,7 +702,7 @@ struct PathBDecision {
 // PvP off).
 inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool pvp_on, const StrikeView& v,
                                                 const PathBInput& in, const Tables& t, SeqGate& seq,
-                                                Mercy& mercy, std::uint64_t now_us) {
+                                                Mercy& mercy, std::uint64_t now_us, NativeLedger* ledger = nullptr) {
     const std::uint8_t self = v.local.self;
     if (!pvp_on || self == 0 || s.victim != self || s.player_number == self || s.player_number < 1 ||
         s.player_number > proto::kMaxPlayers || !seq.Take(s.player_number, s.seq)) {
@@ -513,6 +715,16 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     d.result.at = s.at;
     const std::int32_t life = std::clamp<std::int32_t>(v.local.life.value_or(0), 0, proto::kMaxPvpLife);
     d.result.life = life;
+    // Gap 4: our own game already dealt this swing (the copy's sword on our Link). The strike only settles it: the
+    // game's count is the answer, nothing is taken again and no rewind check applies (the hit happened here).
+    if (ledger != nullptr) {
+        if (const auto credit = ledger->Settle(s.player_number, now_us)) {
+            d.from = CountFrom::native;
+            d.result.outcome = credit->amount > 0 ? proto::PvpOutcome::taken : proto::PvpOutcome::guarded;
+            d.result.amount = std::clamp<std::int32_t>(credit->amount, 0, proto::kMaxPvpLife);
+            return d;
+        }
+    }
     if (const auto no = Refusal(s, v, now_us)) {
         d.result.outcome = *no;
         return d;
@@ -533,6 +745,7 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     d.result.amount = d.take;
     d.result.life = life - d.take;
     mercy.Taken(now_us);
+    if (ledger != nullptr) ledger->Paid(s.player_number, now_us);  // a late native hit of this swing is refused
     return d;
 }
 
