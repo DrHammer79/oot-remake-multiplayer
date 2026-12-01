@@ -234,9 +234,15 @@ public:
     static constexpr std::size_t kSlotText = kSlotBytes - sizeof(Ref) - 1;
     static constexpr std::size_t kSlots = 48;
     static constexpr std::size_t kScratchBytes = 64;
-    // Slots after the ring for the held banner line, used in turn (banner-steady-0121): a new text goes into the one the
-    // text box does not show, so the game never reads a text of ours while we rewrite it.
-    static constexpr std::size_t kFixed = 2;
+    // Slots after the ring for the held banner line, used in turn (banner-steady-0121): a new text goes into one the
+    // text box does not show, so the game never reads a text of ours while we rewrite it. give-revive-0130: the text
+    // box keeps only the pointer (game-ui.md Text, +0xf0) and the picture is drawn 1 to 3 frames after the game's step,
+    // so a slot the box showed a frame ago may still be read: with two slots and the revive's share changing every
+    // frame ("Saria is reviving you  0:45  NN%"), each slot was rewritten one frame after it left the box and the line
+    // blinked while a player was helped up. Eight slots, each written again only kFixedReuseMs after the box stopped
+    // showing it (Banner::Step: three frames at 30 fps and more), whatever the frame rate.
+    static constexpr std::size_t kFixed = 8;
+    static constexpr std::uint64_t kFixedReuseMs = 150;
     static constexpr std::size_t kBlockBytes = kSlotBytes * (kSlots + kFixed) + kScratchBytes;
 
     void SetBlock(std::uint64_t base) { base_ = base; }
@@ -401,7 +407,9 @@ private:
     std::uint64_t until_ = 0;  // the page's time
     std::string shown_;
     std::uint64_t ours_ = 0;   // the text box's pointer after our last set (the game may copy the text)
-    std::size_t held_slot_ = TextRing::kFixed - 1;   // the fixed slot of the held line set last (the next set: the other)
+    std::size_t held_slot_ = TextRing::kFixed - 1;   // the fixed slot of the held line set last (the next set: the next)
+    // When the box stopped showing each fixed slot, + 1 (0: never shown): written again only kFixedReuseMs after.
+    std::array<std::uint64_t, TextRing::kFixed> fixed_left_ms_{};
     TextTint tint_;
 };
 
