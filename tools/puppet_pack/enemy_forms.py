@@ -59,6 +59,26 @@ KINDS = (
      (("Walk", 1), ("BasicAttack", 112))),
     ("Enemy_Gibdo", "CoopForm_Gibdo",
      (("Walk", 1), ("BasicAttack", 112))),
+    # P5 (forms-kinds-p5): the next ground movers of the same scan, each with its own kill counter and game name.
+    ("Enemy_IronKnuckle_Silver", "CoopForm_IronKnuckle_Silver",
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("DodgeAttack", 118))),
+    ("Enemy_IronKnuckle_White", "CoopForm_IronKnuckle_White",
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("DodgeAttack", 118))),
+    ("Enemy_Wolfos_White", "CoopForm_Wolfos_White",
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("Jump", 13), ("BackFlip", 10))),
+    ("Enemy_Dodongo", "CoopForm_Dodongo",
+     (("Walk", 1), ("BasicAttack", 112), ("SpinAttack", 117))),
+    ("Enemy_BabyDodongo", "CoopForm_BabyDodongo",
+     (("Walk", 1), ("BasicAttack", 112), ("Dive", 93), ("Appear", 95))),
+    # P6 (forms-kinds-p6): the scan of every Enemy_* pack (coop_enemy_forms_kinds.h top: the rows and those left out).
+    ("Enemy_Freezard", "CoopForm_Freezard",
+     (("Run", 4), ("BasicAttack", 112), ("Disappear", 96), ("Appear", 95))),
+    ("Enemy_MiddleBoss_Lizalfos", "CoopForm_MiddleBoss_Lizalfos",
+     (("Walk", 1), ("Run", 4), ("BasicAttack", 112), ("Jump", 13))),
+    ("Enemy_Tektite_Blue", "CoopForm_Tektite_Blue",
+     (("Walk", 1), ("Run", 4), ("Jump", 13))),
+    ("Enemy_Tektite_Red", "CoopForm_Tektite_Red",
+     (("Walk", 1), ("Run", 4), ("Jump", 13))),
 )
 # (the enemy's actor, the form's actor). The hook (coop_enemy_forms.h kForms) makes these same ones.
 FORMS = tuple((enemy, actor) for enemy, actor, _ in KINDS)
