@@ -757,3 +757,172 @@ TEST_CASE("link effect: ends waiting are kept once each, and a full list drops a
     CHECK(std::find(p.ended.begin(), p.ended.end(), "NotStarted_1") == p.ended.end());
     CHECK(p.ended.back() == "Blur_Default");
 }
+
+// --- Row 316: her Navi's red (Status_Red) --------------------------------------------------------------------------
+
+TEST_CASE("navi red: the sender sends the start, again every kNaviRedRepeatMs while red, and one end (row 316)") {
+    CHECK(IsNaviRed("Mat_Status_Red"));
+    CHECK(IsNaviRed("Status_Red"));
+    CHECK_FALSE(IsNaviRed("Mat_Status_Default"));
+    CHECK_FALSE(IsNaviRed(""));
+    NaviRedSender s;
+    CHECK_FALSE(s.Step(false, 1000).has_value());  // never red: nothing
+    CHECK(s.Step(true, 1000) == EffectOut{"Status_Red", false, kNaviPiece});
+    CHECK_FALSE(s.Step(true, 1100).has_value());
+    CHECK_FALSE(s.Step(true, 1000 + kNaviRedRepeatMs - 1).has_value());
+    CHECK(s.Step(true, 1000 + kNaviRedRepeatMs) == EffectOut{"Status_Red", false, kNaviPiece});  // a late joiner
+    CHECK(s.Step(false, 3200) == EffectOut{"Status_Red", true, kNaviPiece});
+    CHECK_FALSE(s.Step(false, 3300).has_value());  // one end only
+    CHECK(s.Step(true, 3400) == EffectOut{"Status_Red", false, kNaviPiece});  // red again: at once
+    // The module's sender puts them with the caught effects (sent next frame); not on the ELink tracker.
+    Clean clean;
+    NoteOurNaviRed(true, 5000);
+    CHECK(TakeCaughtEffects() == std::vector<EffectOut>{{"Status_Red", false, kNaviPiece}});
+    TrackOurEffects("", ~std::uint64_t{0}, kNaviPiece);  // her ELink list never has it: no end from the tracker
+    CHECK(TakeCaughtEffects().empty());
+    NoteOurNaviRed(false, 5100);
+    CHECK(TakeCaughtEffects() == std::vector<EffectOut>{{"Status_Red", true, kNaviPiece}});
+}
+
+namespace {
+// A fairy with an AS controller (CoopPuppet::addr::kControllerPath) and an ASB file of `commands` commands whose
+// partials are `partials` (as OneShotASPlay's lookup reads them).
+constexpr std::uint64_t kRedFairy = 0x40000;
+constexpr std::uint64_t kRedCtrl = 0x45000;
+constexpr std::uint64_t kAsFileAt = 0x48000;
+constexpr std::uint64_t kRedBlock = 0x50000;
+constexpr std::uint64_t kRedMain = 0x7100000000;
+
+void PutFairy(FakeGuest& g, std::uint32_t commands, const std::vector<std::string>& partials, std::uint8_t blend = 0,
+              std::uint64_t fairy = kRedFairy) {
+    namespace pa = CoopPuppet::addr;
+    std::uint64_t at = fairy;
+    std::uint64_t next = 0x41000;
+    for (std::size_t i = 0; i < pa::kControllerPath.size(); ++i) {
+        const std::uint64_t to = i + 1 == pa::kControllerPath.size() ? kRedCtrl : next;
+        g.Put<std::uint64_t>(at + pa::kControllerPath[i], to);
+        at = to;
+        next += 0x1000;
+    }
+    g.Put<std::uint8_t>(kRedCtrl + addr::kAsBlendKind, blend);
+    constexpr std::uint64_t kRes = 0x46000, kR = 0x47000, kNames = 0x47800;
+    g.Put<std::uint64_t>(kRedCtrl + addr::kAsResource, kRes);
+    g.Put<std::uint64_t>(kRes + addr::kAsResourceInner, kR);
+    g.Put<std::uint64_t>(kR + addr::kAsFile, kAsFileAt);
+    g.Put<std::uint64_t>(kR + addr::kAsPartials, kNames);
+    g.Put<std::uint32_t>(kAsFileAt + addr::kAsbCommandCount, commands);
+    g.Put<std::int32_t>(kAsFileAt + addr::kAsbPartialCount, static_cast<std::int32_t>(partials.size()));
+    constexpr std::uint32_t kPool = 0x400;
+    g.Put<std::uint32_t>(kAsFileAt + addr::kAsbPool, kPool);
+    std::int32_t offset = 0x10;
+    for (std::size_t i = 0; i < partials.size(); ++i) {
+        g.Put<std::int32_t>(kNames + 16 * i, offset);
+        g.PutText(kAsFileAt + kPool + static_cast<std::uint64_t>(offset), partials[i]);
+        offset += static_cast<std::int32_t>(partials[i].size()) + 1;
+    }
+    g.Map(kRedBlock, CoopPuppet::block::kSize);
+}
+}  // namespace
+
+TEST_CASE("navi red: the partial's slot is found the game's way, and the game's own fairy file has no commands") {
+    FakeGuest g;
+    PutFairy(g, 40, {"Upper", "MaterialAnim"});
+    CHECK(AsController(g, kRedFairy) == kRedCtrl);
+    CHECK(PartialSlot(g, kRedCtrl, "MaterialAnim") == 1);
+    CHECK(PartialSlot(g, kRedCtrl, "Upper") == 0);
+    CHECK(PartialSlot(g, kRedCtrl, "Material") == -1);  // a whole name only
+    CHECK(PartialSlot(g, 0, "MaterialAnim") == -1);
+    FakeGuest dm;
+    PutFairy(dm, 0, {"Upper", "MaterialAnim"});  // AS/Dm_Npc_Navi.root.asb: 0 commands
+    CHECK(PartialSlot(dm, kRedCtrl, "MaterialAnim") == -2);
+}
+
+TEST_CASE("navi red: a heard start plays Mat_Status_Red on the fairy's MaterialAnim slot, and an end removes it") {
+    FakeGuest g;
+    PutFairy(g, 40, {"Upper", "MaterialAnim"}, 1);
+    NaviRed red;
+    CHECK_FALSE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1000).has_value());  // nothing heard
+    HeardNaviRed(red, false, 1000);
+    auto c = NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1000);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kRedMain + CoopPuppet::addr::kPlayAs);
+    const std::uint64_t at = kRedBlock + block::kNaviRedRequest;
+    CHECK(c->x[0] == at);
+    CHECK(g.Get<std::uint64_t>(at + 0x00) == kRedFairy);
+    CHECK(g.TextAt(g.Get<std::uint64_t>(at + 0x08)) == "Mat_Status_Red");
+    CHECK(g.Get<std::int32_t>(at + 0x10) == 1);
+    CHECK(g.Get<float>(at + 0x14) == 1.0f);
+    CHECK(g.Get<float>(at + 0x18) == -1.0f);
+    CHECK(g.Get<float>(at + 0x1c) == -1.0f);
+    CHECK(g.Get<std::uint8_t>(at + 0x20) == 1);
+    CHECK(g.Get<std::uint64_t>(at + 0x28) == 0);
+    NaviRedDropped(red);  // not made: asked again
+    REQUIRE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1010).has_value());
+    NaviRedFinish(red);
+    CHECK(red.shown);
+    CHECK_FALSE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1020).has_value());  // shown: nothing more
+    HeardNaviRed(red, false, 3000);  // the sender's repeat keeps it
+    CHECK_FALSE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 3000 + kNaviRedHoldMs - 1).has_value());
+    HeardNaviRed(red, true, 4000);
+    c = NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 4000);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kRedMain + addr::kRemoveAs);
+    CHECK(c->x[0] == kRedCtrl);
+    CHECK(c->x[1] == 1);
+    CHECK(c->x[2] == 3);  // b == 1: 3, as OneShotASRemove
+    CHECK(c->s0 == -1.0f);
+    NaviRedFinish(red);
+    CHECK_FALSE(red.shown);
+    CHECK_FALSE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 4010).has_value());
+}
+
+TEST_CASE("navi red: a new fairy plays it again, a lost end ends at kNaviRedHoldMs, the remove keeps the blend byte") {
+    FakeGuest g;
+    PutFairy(g, 40, {"Upper", "MaterialAnim"}, 0xff);
+    constexpr std::uint64_t kOther = 0x60000;
+    PutFairy(g, 40, {"Upper", "MaterialAnim"}, 0xff, kOther);  // a second fairy (made again), same controller
+    NaviRed red;
+    HeardNaviRed(red, false, 1000);
+    REQUIRE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1000).has_value());
+    NaviRedFinish(red);
+    CHECK(red.shown);
+    // The fairy made again at another address: her AS has no red, so it is played on her.
+    auto c = NaviRedNext(red, g, kRedMain, kOther, kRedBlock, 1100);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kRedMain + CoopPuppet::addr::kPlayAs);
+    CHECK(g.Get<std::uint64_t>(kRedBlock + block::kNaviRedRequest) == kOther);
+    NaviRedFinish(red);
+    // No fairy: nothing, and nothing shown.
+    CHECK_FALSE(NaviRedNext(red, g, kRedMain, 0, kRedBlock, 1200).has_value());
+    CHECK_FALSE(red.shown);
+    // Her AS not readable (a fairy being made): nothing now, asked again later.
+    FakeGuest empty;
+    empty.Map(kRedBlock, CoopPuppet::block::kSize);
+    CHECK_FALSE(NaviRedNext(red, empty, kRedMain, kRedFairy, kRedBlock, 1250).has_value());
+    CHECK(red.unable == 0);
+    c = NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1300);
+    REQUIRE(c.has_value());
+    NaviRedFinish(red);
+    // No start for kNaviRedHoldMs (the end was lost): removed, with w2 = (s8)b (here -1, as the game's own call).
+    c = NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1000 + kNaviRedHoldMs);
+    REQUIRE(c.has_value());
+    CHECK(c->function == kRedMain + addr::kRemoveAs);
+    CHECK(c->x[2] == 0xffffffffu);
+}
+
+TEST_CASE("navi red: a fairy of the game's own file (no commands) is never asked") {
+    FakeGuest g;
+    PutFairy(g, 0, {"Upper", "MaterialAnim"});
+    NaviRed red;
+    HeardNaviRed(red, false, 1000);
+    CHECK_FALSE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1000).has_value());
+    CHECK(red.unable == kRedFairy);
+    CHECK_FALSE(NaviRedNext(red, g, kRedMain, kRedFairy, kRedBlock, 1100).has_value());
+    CHECK_FALSE(red.shown);
+}
+
+TEST_CASE("navi red: its cells sit after the Navi's effect cells, inside the puppet's block") {
+    CHECK(block::kNaviRedText == block::kNaviEnd);
+    CHECK(block::kNaviRedRequest == block::kNaviRedText + 0x20);
+    CHECK(block::kNaviRedEnd <= CoopPuppet::block::kSize);
+}
