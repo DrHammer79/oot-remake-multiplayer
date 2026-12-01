@@ -460,8 +460,8 @@ public:
         std::uint64_t steers = 0;         // frames our held lying Link was moved along the stick (StepSteer, 0056)
         std::uint64_t steer_stops = 0;    // ... and steers ended by a stop
         std::uint64_t still_holds = 0;    // frames our held lying Link was kept still, the stick let go (adult-slide)
-        std::uint64_t crawl_camera = 0;   // frames the Crawl camera bit was held on our downed Link (CrawlCamera)
-        std::uint64_t crawl_camera_set = 0;  // ... of them, frames it had to be set again (the game had cleared it)
+        std::uint64_t crawl_camera = 0;   // frames the Crawl camera bit was wanted for our downed Link (CrawlCamera)
+        std::uint64_t crawl_camera_set = 0;  // switcher updates that set it (SwitcherCamera, patch 0064: it was off)
         std::uint64_t up_leftovers = 0;   // row 329: stand-ups asked because our Crawl was still his action after up
         std::uint64_t up_holds = 0;       // row 329: holds of ours found still set after up (and let go)
         std::uint64_t world_checks = 0;   // downed-ledge-0122: the game's own Swim / Fall / Slide checks called
@@ -616,6 +616,16 @@ public:
     std::uint64_t SteerWork() const noexcept { return steer_work_.load(std::memory_order_acquire); }
     // Whether the hello saw patch 0056 (without it the steer is not asked: the game's stops would cancel it).
     void SetSteerWrapped(bool on) noexcept { steer_wrapped_.store(on, std::memory_order_release); }
+    // cam-shake-0131 (patch 0064, wrap 41): the PlayerCamera switcher's update (main+0x27bf960, x0 its node), on the
+    // game's thread right before it reads its owner's flags word (main+0x27bfba8). The game rebuilds that word every
+    // frame (owner-final3 B: 2618 of 2619 frames found bit 20 cleared again), so a set from the present thread landed
+    // before or after the read by chance and the view flipped between Crawl and the normal camera: the camera shook.
+    // Here bit 20 is set on the very word the switcher reads, only while CrawlCamera wants it there. True: set.
+    bool SwitcherCamera(CoopPuppet::Guest& guest, std::uint64_t node);
+    // Whether the hello saw patch 0064 (without it the Crawl view is not asked: no write from the present thread).
+    void SetCameraWrapped(bool on) noexcept { camera_wrapped_.store(on, std::memory_order_release); }
+    // The flags address the wrap sets the bit at (0: none): the tests and the log.
+    std::uint64_t CameraWant() const noexcept { return camera_want_.load(std::memory_order_acquire); }
 
     // Ask again at most this often while lying and not known to crawl.
     static constexpr std::uint64_t kAskEveryMs = 500;
@@ -790,15 +800,17 @@ private:
     bool standing_ = false;            // an adult up from the pose: LDamageStandUp asked, the game's own skipped
     int up_asks_ = 0;
     std::string pose_seen_;            // what slot 0 played when the pose was played again (the log)
-    // downed-fp-adult: the Link whose kCrawlCameraBit we set (0: none), and whether we turned it on (it was off).
+    // downed-fp-adult: the Link whose kCrawlCameraBit is wanted (0: none).
     std::uint64_t camera_actor_ = 0;
-    // crawl-cam-child: the bit was off when we set it (in this hold): only then is it cleared again (a child downed in
-    // a crawlspace whose own crawl view was already on keeps it).
-    bool camera_ours_ = false;
-    std::uint64_t camera_flags_ = 0;   // the flags address we set it at ([[camera+0x270]+0x360]+0x7d0)
+    std::uint64_t camera_flags_ = 0;   // the flags address it is wanted at ([[camera+0x270]+0x360]+0x7d0)
+    // cam-shake-0131: the flags address the switcher's wrap (patch 0064) sets the bit at (0: none), published by
+    // CrawlCamera; the sets it made (game's thread); whether the hello saw the wrap.
+    std::atomic<std::uint64_t> camera_want_{0};
+    std::atomic<std::uint64_t> camera_switch_sets_{0};
+    std::atomic<bool> camera_wrapped_{false};
+    bool camera_unwrapped_noted_ = false;  // (once a down) no wrap: no Crawl view
     std::uint64_t camera_cam_ = 0;     // crawl-44-8: the PlayerCamera actor that word belongs to (0: not found yet)
     int camera_find_wait_ = 0;         // frames until a missing PlayerCamera is looked up again
-    bool camera_noted_ = false;
     bool camera_miss_noted_ = false;  // (once a down) the Crawl camera bit could not be set: which step failed
     void CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t actor);
     // A crawl round is on: the game's own requests are skipped to free the slot.

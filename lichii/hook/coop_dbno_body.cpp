@@ -362,7 +362,7 @@ void Crawl::UpHolds() {
     mark(turn, "the crawl's turn (TurnAxis)");
     mark(pick, "the Crawl pick (PickCrawl)");
     mark(steer, "the steer (SkipMove)");
-    mark(camera_actor_ != 0, "the Crawl camera bit (taken off by StepPose)");
+    mark(camera_actor_ != 0 || CameraWant() != 0, "the Crawl camera bit (taken off by StepPose)");
     mark(shield_.on_at != 0, "the invincibility key (taken out by its step)");
     mark(unseen_.on_at != 0, "the unseen key (taken out by its step)");
     if (left.empty()) {
@@ -488,7 +488,7 @@ void Crawl::Want(const Wanted& w) {
         turn_actor_.store(0, std::memory_order_release);  // (the game's own axis from this frame on)
         turn_noted_ = turn_camera_noted_ = false;
         steer_noted_ = steer_camera_noted_ = still_noted_ = false;
-        camera_miss_noted_ = false;
+        camera_miss_noted_ = camera_unwrapped_noted_ = false;
         steer_heading_.reset();  // (a new down starts its own heading: crawl-44-turn)
         steer_heading_actor_ = steer_heading_us_ = 0;
         turn_last_us_ = 0;
@@ -1079,11 +1079,14 @@ std::uint64_t FindPlayerCamera(CoopPuppet::Guest& guest, std::uint64_t main_base
 }  // namespace
 
 // downed-fp-adult: the game's 'Crawl' camera while `actor` (our downed Link: an adult held lying, a child in our taken
-// Crawl, crawl-cam-child) is down, or off (0). The bit is
-// the PlayerCamera's (crawl-44-8: the switcher's AI owner is the camera, not our Link; addr::kComponentState). It is
-// set every frame it is wanted (cheap: one read; a write only when it is off), and cleared once when it stops being
-// wanted, only on the camera it was set on, only while that is still the PlayerCamera at the same flags address and
-// our Link is still ours (after a reload or a scene's re-entry the old actors are gone: nothing is written to them).
+// Crawl, crawl-cam-child) is down, or off (0). The bit is the PlayerCamera's (crawl-44-8: the switcher's AI owner is the
+// camera, not our Link; addr::kComponentState). cam-shake-0131: this (the present thread) only finds that word and
+// publishes it (camera_want_); the bit is set by SwitcherCamera, patch 0064's wrap of the switcher, on the game's thread
+// right before the switcher reads it. Nothing is written here: the game rebuilds the word every frame, so a write from
+// this thread was seen by the switcher in some frames and not in others, and the view flipped between Crawl and the
+// normal camera (owner-final3: "the camera shakes like crazy"). Off: the wrap stops setting it, and the game's own
+// rebuild takes it off the next frame (a Crawl view the game had on itself, a crawlspace's, stays the game's). Without
+// the wrap (an older hookshot.exe) no Crawl view is asked at all.
 void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t main_base, std::uint64_t actor) {
     const auto flags_of = [&guest](std::uint64_t cam) -> std::uint64_t {
         std::uint64_t parts = 0, state = 0;
@@ -1093,25 +1096,27 @@ void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t main_base, std::
         }
         return state + addr::kStateFlags;
     };
+    counts_.crawl_camera_set = camera_switch_sets_.load(std::memory_order_acquire);
     if (camera_actor_ != 0 && camera_actor_ != actor) {
-        // Off: clear it where it was set, if our Link and the camera are still the ones it was set for.
-        // crawl-cam-child: and only if we turned it on (it was the game's own before: it stays the game's).
-        if (camera_ours_ && camera_actor_ == want_.actor && IsPlayerCamera(guest, camera_cam_) &&
-            flags_of(camera_cam_) == camera_flags_) {
-            std::uint32_t before = 0;
-            guest.Fetch32(camera_flags_, 0, addr::kCrawlCameraBit, &before);
-            Note(std::string("our downed ") + (want_.adult ? "adult" : "child") +
-                 " Link: the game's Crawl camera off again (" + std::to_string(counts_.crawl_camera) +
-                 " frames held, set again " + std::to_string(counts_.crawl_camera_set) + " times)");
-        }
+        camera_want_.store(0, std::memory_order_release);
+        Note(std::string("our downed ") + (want_.adult ? "adult" : "child") +
+             " Link: the game's Crawl camera off again (" + std::to_string(counts_.crawl_camera) +
+             " frames wanted, set by the switcher's wrap " + std::to_string(counts_.crawl_camera_set) + " times)");
         camera_actor_ = 0;
         camera_flags_ = 0;
         camera_cam_ = 0;
         camera_find_wait_ = 0;
-        camera_noted_ = false;
-        camera_ours_ = false;
     }
     if (actor == 0) {
+        camera_want_.store(0, std::memory_order_release);
+        return;
+    }
+    if (!camera_wrapped_.load(std::memory_order_acquire)) {
+        camera_want_.store(0, std::memory_order_release);
+        if (!std::exchange(camera_unwrapped_noted_, true)) {
+            Note(std::string("our downed ") + (want_.adult ? "adult" : "child") +
+                 " Link: no Crawl camera: the camera switcher is not wrapped in this hookshot.exe (patch 0064)");
+        }
         return;
     }
     // The PlayerCamera: the one found in this down while it still is one, else looked up on the actor list (a walk;
@@ -1127,7 +1132,8 @@ void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t main_base, std::
     }
     const std::uint64_t flags = flags_of(camera_cam_);
     std::uint32_t before = 0;
-    if (flags == 0 || !guest.Fetch32(flags, addr::kCrawlCameraBit, 0, &before)) {
+    if (flags == 0 || !guest.Read(flags, &before, sizeof before)) {
+        camera_want_.store(0, std::memory_order_release);
         // The owner's log names the failing step (once a down), with the words read.
         if (camera_cam_ != 0 || camera_find_wait_ == addr::kCameraFindFrames) {
             if (!std::exchange(camera_miss_noted_, true)) {
@@ -1155,24 +1161,41 @@ void Crawl::CrawlCamera(CoopPuppet::Guest& guest, std::uint64_t main_base, std::
     const bool fresh = camera_actor_ != actor || camera_flags_ != flags;
     camera_actor_ = actor;
     camera_flags_ = flags;
-    // Ours once we turned it on (it was off); the game's own when it was already on as this hold began.
-    camera_ours_ = (fresh ? false : camera_ours_) || (before & addr::kCrawlCameraBit) == 0;
+    camera_want_.store(flags, std::memory_order_release);
     ++counts_.crawl_camera;
-    if (!fresh && (before & addr::kCrawlCameraBit) == 0) {
-        ++counts_.crawl_camera_set;  // the game cleared it since our last frame (it rebuilds the word)
-        if (!camera_noted_) {
-            camera_noted_ = true;
-            Note(std::string("our downed ") + (want_.adult ? "adult" : "child") +
-                 " Link: the game cleared the Crawl camera bit since the last frame: set again");
-        }
-    }
     if (fresh) {
         char hex[24];
         std::snprintf(hex, sizeof hex, "0x%08x", static_cast<unsigned>(before));
         Note(std::string(want_.adult ? "our downed adult Link held lying" : "our downed child Link") +
-             ": the game's Crawl camera on (PlayerCamera state flags were " + hex + ")" +
+             ": the game's Crawl camera on (PlayerCamera state flags were " + hex +
+             "), set by the switcher's wrap on the game's thread" +
              ((before & addr::kCrawlCameraBit) != 0 ? " (already on: the game's own, left on after)" : ""));
     }
+}
+
+bool Crawl::SwitcherCamera(CoopPuppet::Guest& guest, std::uint64_t node) {
+    const std::uint64_t want = camera_want_.load(std::memory_order_acquire);
+    if (want == 0 || node == 0) {
+        return false;  // (every other frame and camera: one load)
+    }
+    // The switcher's owner's state word, as main+0x27bf960 reaches it (c_228.cpp f_71027bf960: x22 =
+    // [[[[[x0+8]+8]+0x1f0]+0x270]+0x360], read at +0x7d0 at main+0x27bfba8).
+    std::uint64_t a = 0, owner = 0, parts = 0, state = 0;
+    if (!guest.Read(node + 8, &a, sizeof a) || a == 0 || !guest.Read(a + 8, &a, sizeof a) || a == 0 ||
+        !guest.Read(a + 0x1f0, &owner, sizeof owner) || owner == 0 ||
+        !guest.Read(owner + addr::kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + addr::kComponentState, &state, sizeof state) || state == 0 ||
+        state + addr::kStateFlags != want) {
+        return false;  // another camera's switcher
+    }
+    std::uint32_t before = 0;
+    if (!guest.Fetch32(want, addr::kCrawlCameraBit, 0, &before)) {
+        return false;
+    }
+    if ((before & addr::kCrawlCameraBit) == 0) {
+        camera_switch_sets_.fetch_add(1, std::memory_order_acq_rel);
+    }
+    return true;
 }
 
 std::optional<CoopPuppet::Call> Crawl::StepPose(CoopPuppet::Guest& guest, std::uint64_t main_base) {
