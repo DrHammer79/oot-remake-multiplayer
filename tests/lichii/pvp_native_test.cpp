@@ -6,6 +6,7 @@
 #include <limits>
 #include <ostream>
 
+#include "coop_actor_events.h"
 #include "coop_pvp_native.h"
 
 namespace proto = coop::protocol;
@@ -606,4 +607,28 @@ TEST_CASE("pvp native: gap 7: the live copies' Life components are held, others 
     for (const auto c : all) CHECK(lives.Holds(c));
     lives.Reset();
     for (const auto c : all) CHECK_FALSE(lives.Holds(c));
+}
+
+TEST_CASE("pvp native: review-b212-2: a copy flinches at every hit, not only the first ones (the step clamps a heal)") {
+    // The hook's whole step for one copy: CopyLives, then the one heal path, then the game's own step (which clamps
+    // a negative sum to 0 at main+0x49dcbc before it takes the sum off the life).
+    CopyLives lives;
+    lives.Publish({0x1100});
+    const auto step = [&](std::int32_t life, std::int32_t sum) {
+        const std::int32_t held = *lives.Step(0x1100, life, sum);
+        const auto heal = CoopActorEvents::HealInStep(life, held);
+        const std::int32_t written = heal.write ? heal.life : life;
+        return std::pair{CoopActorEvents::GameStepLife(written, heal.sum), heal.sum};
+    };
+    std::int32_t life = 12;
+    life = step(life, 0).first;  // the first step reads the full life
+    for (int hit = 0; hit < 5; ++hit) {
+        const auto [after_hit, taken] = step(life, 8);  // a Master Sword spin each time
+        CHECK(taken == 8);                              // the game takes it: its reaction plays, every hit
+        CHECK(after_hit == 4);
+        life = step(after_hit, 0).first;  // the next frame, no hit
+        CHECK(life == 12);               // back to full (a negative sum alone stuck it at 1: 11, 0, 0, ...)
+    }
+    // The negative sum alone, as before this fix, is lost in the game's clamp.
+    CHECK(CoopActorEvents::GameStepLife(4, CopyLifeStep(4, 0, 12)) == 4);
 }
