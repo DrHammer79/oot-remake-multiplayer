@@ -575,8 +575,8 @@ void Hud::MakeLiveName(Game& game, int slot, std::vector<std::string>* log) {
 }
 
 void Hud::HideLive(Game& game, Live& v) {
-    if (v.root == 0 || v.shown == 0) return;
-    if (game.Call(game.At(addr::kPaneShow), {v.root, 0, 0, 0, 0})) v.shown = 0;
+    if (v.root == 0) return;
+    ShowPane(game, v.root, v.shown, v.alpha, false);
 }
 
 // A run-time gauge set as the game sets its own: each whole heart (none past the player's), the part heart moved onto
@@ -613,22 +613,35 @@ void Hud::StepLive(Game& game, int slot, const Plan& plan, float top, float alph
             if (a && b) v.part_frame = frame;
         }
     }
-    if (v.part_shown != (part ? 1 : 0) && game.Call(game.At(addr::kPaneShow), {v.part_pane, part ? 1u : 0u, 0, 0, 0})) {
-        v.part_shown = part ? 1 : 0;
-    }
+    if (part) Alpha(game, v.part_pane, v.part_alpha, 1.0f);   // (row 379: 0 while it faded out)
+    ShowPane(game, v.part_pane, v.part_shown, v.part_alpha, part);
     Alpha(game, v.root, v.alpha, alpha);
-    if (v.shown != 1 && game.Call(game.At(addr::kPaneShow), {v.root, 1, 0, 0, 0})) v.shown = 1;
+    ShowPane(game, v.root, v.shown, v.alpha, true);
 }
 
-void Hud::Show(Game& game, Pane& p, bool shown) {
-    if (p.pane == 0 || p.shown == (shown ? 1 : 0)) return;   // (0: a slot an older pack does not have)
-    if (game.Call(game.At(addr::kPaneShow), {p.pane, shown ? 1u : 0u, 0, 0, 0})) p.shown = shown ? 1 : 0;
+void Hud::ShowPane(Game& game, std::uint64_t pane, int& shown, float& alpha, bool want) {
+    if (pane == 0) return;   // (0: a slot an older pack does not have)
+    const auto show = [&](bool on) { return game.Call(game.At(addr::kPaneShow), {pane, on ? 1u : 0u, 0, 0, 0}).has_value(); };
+    switch (NextShow(shown, want)) {
+    case ShowStep::kNone: return;
+    case ShowStep::kShow:
+        // (the caller set its alpha first: back from 0 after a fade)
+        if (show(true)) shown = 1;
+        return;
+    case ShowStep::kFadeOut:
+        Alpha(game, pane, alpha, 0.0f);
+        if (alpha == 0.0f) shown = 2;
+        else if (show(false)) shown = 0;   // (its alpha could not be set: hidden at once, as before)
+        return;
+    case ShowStep::kHide:
+        if (show(false)) shown = 0;
+        return;
+    }
 }
 
-void Hud::Show(Game& game, Label& l, bool shown) {
-    if (l.pane == 0 || l.shown == (shown ? 1 : 0)) return;
-    if (game.Call(game.At(addr::kPaneShow), {l.pane, shown ? 1u : 0u, 0, 0, 0})) l.shown = shown ? 1 : 0;
-}
+void Hud::Show(Game& game, Pane& p, bool shown) { ShowPane(game, p.pane, p.shown, p.alpha, shown); }
+
+void Hud::Show(Game& game, Label& l, bool shown) { ShowPane(game, l.pane, l.shown, l.alpha, shown); }
 
 void Hud::StopAt(Game& game, std::uint64_t anim, float& had, float frame) {
     if (anim == 0 || had == frame) return;

@@ -34,6 +34,9 @@ struct FakeGame final : T::Game {
     std::uint64_t next_malloc = 0x90000000;
     bool malloc_ok = true;
     std::uint64_t text_pane = 0;   // what kPaneByName returns
+    // Row 379: panes hidden while still lit (shown, own alpha not 0): the game draws such a pane, shown again, one
+    // frame where and as its last calc left it.
+    int hidden_lit = 0;
 
     std::uint64_t MainBase() const override { return kBase; }
     bool Read(std::uint64_t a, void* out, std::size_t n) override {
@@ -56,10 +59,16 @@ struct FakeGame final : T::Game {
         if (f == kBase + T::addr::kPaneByName) return text_pane;
         if (f == kBase + T::addr::kPaneShow) {   // as f_8022aea0: bit 0 of the pane's flags
             const auto flags = Get<std::uint32_t>(x[0] + T::addr::kPaneFlags);
+            hidden_lit += x[1] == 0 && (flags & 1u) != 0 && Get<float>(x[0] + T::addr::kPaneOwnAlpha) != 0.0f;
             Put<std::uint32_t>(x[0] + T::addr::kPaneFlags, x[1] != 0 ? flags | 1u : flags & ~1u);
         }
         if (f == kBase + T::addr::kLayoutOpen) Put<std::uint8_t>(x[0] + T::addr::kLayoutState, 2);
         if (f == kBase + T::addr::kLayoutClose) Put<std::uint8_t>(x[0] + T::addr::kLayoutState, 0);
+        return 0;
+    }
+    std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
+        calls.push_back({f, {x0, 0, 0, 0, 0}});
+        if (f == kBase + T::addr::kPaneAlpha) Put<float>(x0 + T::addr::kPaneOwnAlpha, s0);   // (main+0x2d8ac0)
         return 0;
     }
     template <typename V>
@@ -99,7 +108,9 @@ void SetUp(FakeGame& g) {
     g.Put<std::uint64_t>(kScreen + T::addr::kScreenLayout, kLayout);
     for (std::size_t i = 0; i < T::addr::kParts; ++i) {
         g.Put<std::uint64_t>(kScreen + T::addr::kPartTable + i * T::addr::kPartStride, PartObj(i));
+        g.Put<float>(PartObj(i) + 0x1000 + T::addr::kPaneOwnAlpha, 1.0f);   // (each part root's own alpha)
     }
+    g.Put<float>(kLayout + 0x1000 + T::addr::kPaneOwnAlpha, 1.0f);           // (the screen root's)
 }
 
 }  // namespace
@@ -354,7 +365,8 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     CHECK(b.seen().open == 2);
     CHECK(b.seen().screen_root);
 
-    // Next frame, only Mido: he takes part 15 (renamed), part 14 is hidden; nothing new asked of the game's memory.
+    // Next frame, only Mido: he takes part 15 (renamed), part 14 fades (row 379) and is hidden at the next frame;
+    // nothing new asked of the game's memory.
     g.calls.clear();
     REQUIRE(b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}}, 1280, 720));
     CHECK(g.Count(T::addr::kMalloc) == 0);
@@ -362,6 +374,10 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     // give-revive-0130: renamed in the part's next slot; the one the box showed (Saria) is not written over.
     CHECK(g.Str(slot + 24) == "Saria");
     CHECK(g.Str(block + T::Balloons::NameSlot(15, 1) + 24) == "Mido");
+    CHECK(g.Get<float>(PartObj(14) + 0x1000 + T::addr::kPaneOwnAlpha) == 0.0f);
+    CHECK_FALSE(b.Settled());
+    REQUIRE(b.Step(g, {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}}, 1280, 720));
+    CHECK(g.Get<float>(PartObj(14) + 0x1000 + T::addr::kPaneOwnAlpha) == 1.0f);
     bool hid14 = false;
     for (const auto& c : g.calls) hid14 |= c.f == kBase + T::addr::kPaneShow && c.x[0] == PartObj(14) + 0x1000 && c.x[1] == 0;
     CHECK(hid14);
@@ -381,8 +397,56 @@ TEST_CASE("native tags: balloons named, coloured, moved and shown, hidden again 
     b.HideAll(g);
     CHECK(b.shown() == 0);
     CHECK(g.Get<std::uint8_t>(PartObj(15) + T::addr::kLayoutState) == 0);
-    // We showed the screen's root: given back hidden with our last tag.
+    // We showed the screen's root: given back hidden with our last tag (row 379: faded first, hidden at the next
+    // call, its own alpha put back for the game's own balloons).
+    CHECK((g.Get<std::uint32_t>(kLayout + 0x1000 + T::addr::kPaneFlags) & 1u) == 1u);
+    CHECK(g.Get<float>(kLayout + 0x1000 + T::addr::kPaneOwnAlpha) == 0.0f);
+    CHECK_FALSE(b.Settled());
+    b.HideAll(g);
     CHECK((g.Get<std::uint32_t>(kLayout + 0x1000 + T::addr::kPaneFlags) & 1u) == 0u);
+    CHECK(g.Get<float>(kLayout + 0x1000 + T::addr::kPaneOwnAlpha) == 1.0f);
+    CHECK(b.Settled());
+    CHECK(g.hidden_lit == 0);
+}
+
+TEST_CASE("native tags: row 379, a tag's root and the forced screen root are never hidden lit") {
+    FakeGame g;
+    SetUp(g);
+    T::Balloons b;
+    const std::uint64_t root14 = PartObj(14) + 0x1000, screen_root = kLayout + 0x1000;
+    const auto lit = [&](std::uint64_t p) { return (g.Get<std::uint32_t>(p + T::addr::kPaneFlags) & 1u) != 0; };
+    const auto own = [&](std::uint64_t p) { return g.Get<float>(p + T::addr::kPaneOwnAlpha); };
+    const std::vector<T::Spot> two = {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}, {"Saria", 640, 300, 1.0f, 0xFF0000, ""}};
+    const std::vector<T::Spot> one = {{"Mido", 320, 300, 1.0f, 0x00FF00, ""}};
+    REQUIRE(b.Step(g, two, 1280, 720));
+    CHECK(lit(root14));
+    // Saria's tag goes and comes back while it fades: shown again at once, its own alpha back, never hidden.
+    b.Step(g, one, 1280, 720);
+    CHECK(lit(root14));
+    CHECK(own(root14) == 0.0f);
+    b.Step(g, two, 1280, 720);
+    CHECK(lit(root14));
+    CHECK(own(root14) == 1.0f);
+    // Everyone goes: the tags' roots and the screen root we showed fade, then are hidden with their alpha put back.
+    b.Step(g, {}, 1280, 720);
+    CHECK(lit(screen_root));
+    CHECK(own(screen_root) == 0.0f);
+    CHECK_FALSE(b.Settled());
+    b.Step(g, {}, 1280, 720);
+    CHECK_FALSE(lit(screen_root));
+    CHECK_FALSE(lit(root14));
+    CHECK(own(screen_root) == 1.0f);
+    CHECK(own(root14) == 1.0f);
+    CHECK(b.Settled());
+    // The game hides the screen root itself while ours fades: shown again with its alpha back when a tag comes.
+    b.Step(g, one, 1280, 720);
+    CHECK(lit(screen_root));
+    b.Step(g, {}, 1280, 720);
+    g.Put<std::uint32_t>(screen_root + T::addr::kPaneFlags, 0u);   // (its NPC behind the camera)
+    b.Step(g, one, 1280, 720);
+    CHECK(lit(screen_root));
+    CHECK(own(screen_root) == 1.0f);
+    CHECK(g.hidden_lit == 0);
 }
 
 TEST_CASE("native tags: give-revive-0130, a name whose typing mark comes and goes never rewrites a slot still drawn") {

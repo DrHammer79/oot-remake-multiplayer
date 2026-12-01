@@ -42,6 +42,9 @@ struct FakeGame final : T::Game {
     std::vector<std::pair<std::uint64_t, float>> stops;                     // kAnimStopAt (animation, frame)
     std::vector<std::uint64_t> copy_turns;                                  // each copy's N_PlayerRotate_00
     bool no_anims = false;                                                  // kAnimFind finds none (a fallback)
+    // Row 379: panes hidden while still lit (shown, own alpha not 0): the game draws such a pane, shown again, one
+    // frame where and as its last calc left it.
+    int hidden_lit = 0;
     std::uint64_t next = 0xc0000000;
 
     std::uint64_t MainBase() const override { return kBase; }
@@ -77,7 +80,15 @@ struct FakeGame final : T::Game {
             const auto it = panes.find({x[0], Str(x[1])});
             return it == panes.end() ? 0 : it->second;
         }
-        if (f == kBase + T::addr::kPaneShow) shown[x[0]] = static_cast<int>(x[1]);
+        if (f == kBase + T::addr::kPaneShow) {   // as f_8022aea0: bit 0 of the pane's flags
+            shown[x[0]] = static_cast<int>(x[1]);
+            std::uint32_t flags = 0;
+            float own = 0.0f;
+            Read(x[0] + T::addr::kPaneFlags, &flags, 4);
+            Read(x[0] + T::addr::kPaneOwnAlpha, &own, 4);
+            hidden_lit += x[1] == 0 && (flags & 1u) != 0 && own != 0.0f;
+            Put<std::uint32_t>(x[0] + T::addr::kPaneFlags, x[1] != 0 ? flags | 1u : flags & ~1u);
+        }
         if (f == kBase + T::addr::kPaneShow || f == kBase + T::addr::kPaneMarkB) touched.push_back(x[0]);
         if (f == kBase + T::addr::kLayoutOpen) {
             opened.push_back(x[0]);
@@ -103,6 +114,7 @@ struct FakeGame final : T::Game {
     }
     std::optional<std::uint64_t> CallFloat(std::uint64_t f, std::uint64_t x0, float s0) override {
         if (f == kBase + M::kAnimStopAt) stops.emplace_back(x0, s0);
+        if (f == kBase + T::addr::kPaneAlpha) Put<float>(x0 + T::addr::kPaneOwnAlpha, s0);   // (main+0x2d8ac0)
         return 0;
     }
     template <typename V>
@@ -110,6 +122,7 @@ struct FakeGame final : T::Game {
     std::uint64_t Pane(std::uint64_t layout, const std::string& name) {
         const std::uint64_t p = next += 0x1000;
         panes[{layout, name}] = p;
+        Put<float>(p + T::addr::kPaneOwnAlpha, 1.0f);   // (a pane's own alpha as the layout made it)
         return p;
     }
     // A pane table with an empty parts list (sentinel +0x128, first +0x130).
@@ -163,6 +176,12 @@ void SetUp(FakeGame& g, std::size_t copies, std::uint64_t layout = kLayout) {
         g.Pane(entrance, "T_Location_00");
         g.Pane(entrance, "N_Mini_00");
     }
+}
+
+float OwnAlpha(FakeGame& g, std::uint64_t pane) {
+    float a = -1.0f;
+    g.Read(pane + T::addr::kPaneOwnAlpha, &a, sizeof a);
+    return a;
 }
 
 M::Mark At(std::uint8_t n, float x, float y, std::string name = "") {
@@ -286,15 +305,63 @@ TEST_CASE("map icons: the steps show a copy per player with the name on its labe
     CHECK(doors == 2);
     CHECK(players == 2);
     CHECK(minis == 2);
-    // Mido leaves: his copy is hidden again, Saria's name is not set again
+    // Mido leaves: his copy faded (row 379), hidden at the next step, Saria's name is not set again
     f.marks.pop_back();
     REQUIRE(icons.Step(g, f));
     CHECK(icons.shown() == 1);
+    CHECK(g.shown[c1] == 1);
+    CHECK(OwnAlpha(g, c1) == 0.0f);
+    CHECK_FALSE(icons.Settled());
+    REQUIRE(icons.Step(g, f));
     CHECK(g.shown[c1] == 0);
+    CHECK(OwnAlpha(g, c1) == 1.0f);   // (put back while hidden: the next calc after a show has it)
+    CHECK(icons.Settled());
     CHECK(g.texts.size() == 2);
     icons.HideAll(g);
-    CHECK(g.shown[c0] == 0);
+    CHECK(g.shown[c0] == 1);
+    CHECK(OwnAlpha(g, c0) == 0.0f);
     CHECK(icons.shown() == 0);
+    icons.HideAll(g);
+    CHECK(g.shown[c0] == 0);
+    CHECK(icons.Settled());
+    CHECK(g.hidden_lit == 0);
+}
+
+TEST_CASE("map icons: row 379, a copy or arrow is never hidden lit, so shown again it draws no frame at its old place") {
+    FakeGame g;
+    SetUp(g, 2);
+    M::Icons icons;
+    M::Frame f;
+    f.marks = {At(2, 2020, 980, "Saria"), At(3, 1000, 500, "Mido")};
+    REQUIRE(icons.Step(g, f));
+    const std::uint64_t c1 = icons.copy(1);
+    // Mido leaves and comes back while his copy fades: shown again at once, its own alpha back, never hidden.
+    f.marks.pop_back();
+    REQUIRE(icons.Step(g, f));
+    CHECK(OwnAlpha(g, c1) == 0.0f);
+    f.marks.push_back(At(3, 1200, 600, "Mido"));
+    REQUIRE(icons.Step(g, f));
+    CHECK(g.shown[c1] == 1);
+    CHECK(OwnAlpha(g, c1) == 1.0f);
+    // He leaves again for good; then comes back after it was hidden: its stale frame is the stored alpha 0.
+    f.marks.pop_back();
+    REQUIRE(icons.Step(g, f));
+    REQUIRE(icons.Step(g, f));
+    CHECK(g.shown[c1] == 0);
+    f.marks.push_back(At(3, 1000, 500, "Mido"));
+    REQUIRE(icons.Step(g, f));
+    CHECK(g.shown[c1] == 1);
+    // The clip not placed (a map closing): every copy faded, then hidden on the next step.
+    const std::uint64_t clip = g.panes[{kLayout, M::kClipPane}];
+    const float zero[12] = {};
+    g.Write(clip + M::kPaneMatrix, zero, sizeof zero);
+    icons.Step(g, f);
+    CHECK(g.shown[c1] == 1);
+    CHECK_FALSE(icons.Settled());
+    icons.Step(g, f);
+    CHECK(g.shown[c1] == 0);
+    CHECK(icons.Settled());
+    CHECK(g.hidden_lit == 0);
 }
 
 TEST_CASE("map icons: a game without the pack's copies has nothing touched and says so") {
@@ -569,7 +636,7 @@ TEST_CASE("map icons: a copy the game never computes, hides again or computes el
         float x, alpha;
         const char* said;
     };
-    for (const Case k : {Case{"never computed", false, true, 100, 1, "not drawn: shown 0 alpha 0.00"},
+    for (const Case k : {Case{"never computed", false, true, 100, 1, "not drawn: shown 1 alpha 0.00"},   // (shown bit set by the show call)
                          Case{"hidden again", true, false, 100, 1, "not drawn: shown 0 alpha 1.00"},
                          Case{"faded out", true, true, 100, 0, "not drawn: shown 1 alpha 0.00"},
                          Case{"in another frame", true, true, 2020, 1, "at (2020.0, 100.0) for (100.0, 100.0)"}}) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The other players' name tags on the game's own balloons (coop_native_tags.h).
 #include "coop_native_tags.h"
+#include "coop_show_step.h"
 #include "coop_native_ui.h"   // ScreenLive: only a live screen handed out (party-hud-crash-c126)
 
 #include <algorithm>
@@ -73,25 +74,27 @@ bool HasAnims(Game& game, std::uint64_t part) {
 }
 
 // As the balloon step shows one of its own: a closed part opened (its in animation, when it has one, brings it in),
-// the root pane shown when the part has no animations.
-void OpenPart(Game& game, std::uint64_t part, std::uint64_t root) {
+// the root pane shown when the part has no animations (row 379: through FadeShow, `fade` its root's).
+void OpenPart(Game& game, std::uint64_t part, std::uint64_t root, Fade& fade) {
     std::uint8_t state = 0;
     std::uint64_t open_arg = 0;
     if (ReadValue(game, part + addr::kLayoutState, state) && state == 0) {
         ReadValue(game, part + addr::kLayoutOpenArg, open_arg);
         game.Call(game.MainBase() + addr::kLayoutOpen, {part, 0, 0, 1, open_arg != 0 ? 1u : 0u});
     }
-    if (!HasAnims(game, part)) ShowPane(game, root, true);
+    if (HasAnims(game, part)) return;
+    if (fade.shown == 1 && !PaneShown(game, root)) fade.shown = 0;   // (hidden since by someone else: shown again)
+    FadeShow(game, root, fade, true);
 }
 
 // As the balloon step lets one of its own go: an open part closed (not one already closing), the root pane hidden
-// when the part has no animations.
-void ClosePart(Game& game, std::uint64_t part) {
+// when the part has no animations (row 379: faded first, hidden at the next step: FadeShow).
+void ClosePart(Game& game, std::uint64_t part, Fade& fade) {
     std::uint8_t state = 0;
     if (ReadValue(game, part + addr::kLayoutState, state) && state != 0 && state != 3) {
         game.Call(game.MainBase() + addr::kLayoutClose, {part, 0, 0, 1, 0});
     }
-    if (!HasAnims(game, part)) ShowPane(game, PartRoot(game, part), false);
+    if (!HasAnims(game, part)) FadeShow(game, PartRoot(game, part), fade, false);
 }
 
 std::uint64_t ScreenRoot(Game& game, std::uint64_t screen) {
@@ -102,6 +105,44 @@ std::uint64_t ScreenRoot(Game& game, std::uint64_t screen) {
 }
 
 }  // namespace
+
+void FadeShow(Game& game, std::uint64_t pane, Fade& fade, bool want) {
+    if (pane == 0) return;
+    const auto alpha = [&](float a) {
+        return game.CallFloat(game.MainBase() + addr::kPaneAlpha, pane, a).has_value();
+    };
+    switch (CoopShowStep::NextShow(fade.shown, want)) {
+    case CoopShowStep::ShowStep::kNone:
+        return;
+    case CoopShowStep::ShowStep::kShow:
+        if (fade.shown == 2) {   // still fading: its own alpha back (and shown, if the game hid it meanwhile)
+            if (!alpha(fade.own)) return;
+            if (PaneShown(game, pane) || ShowPane(game, pane, true)) fade.shown = 1;
+            return;
+        }
+        if (ShowPane(game, pane, true)) fade.shown = 1;
+        return;
+    case CoopShowStep::ShowStep::kFadeOut: {
+        if (!PaneShown(game, pane)) {   // hidden already (by the game, or never shown): nothing lit to fade
+            fade.shown = 0;
+            return;
+        }
+        float own = 0.0f;
+        if (ReadValue(game, pane + addr::kPaneOwnAlpha, own) && std::isfinite(own) && own > 0.0f && alpha(0.0f)) {
+            fade.own = own;
+            fade.shown = 2;
+            return;
+        }
+        if (ShowPane(game, pane, false)) fade.shown = 0;   // (its own alpha 0 already, or not set: hidden at once)
+        return;
+    }
+    case CoopShowStep::ShowStep::kHide:
+        ShowPane(game, pane, false);
+        alpha(fade.own);   // (hidden: no calc keeps it until the next show, whose stale frame is the stored 0)
+        fade.shown = 0;
+        return;
+    }
+}
 
 std::string Clean(std::string_view utf8, std::size_t max_bytes) {
     std::string out;
@@ -366,6 +407,9 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
         named_on_ = {};
         rgb_on_ = {};
         root_forced_ = false;
+        root_fade_ = {};
+        part_fade_ = {};
+        part_of_ = {};
         slot_.fill(kNameSlots);   // (the old screen's boxes went with it: every slot free)
         left_ = {};
     }
@@ -384,22 +428,31 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
             Colour(game, tag.part, part, tag.rgb);
             const std::uint64_t root = PartRoot(game, part);
             if (root == 0 || !MovePane(game, root, tag.at)) continue;
-            OpenPart(game, part, root);
+            if (part_of_[tag.part] != part) part_fade_[tag.part] = {}, part_of_[tag.part] = part;
+            OpenPart(game, part, root, part_fade_[tag.part]);
             now.push_back(part);
         }
     }
-    for (const std::uint64_t old : used_) {
-        if (std::find(now.begin(), now.end(), old) == now.end()) ClosePart(game, old);
+    // Row 379: parts let go (closed, a root with no animations faded) and roots still fading hidden at this step.
+    for (std::size_t i = 0; i < addr::kParts; ++i) {
+        const std::uint64_t part = part_of_[i];
+        if (part == 0 || std::find(now.begin(), now.end(), part) != now.end()) continue;
+        if (std::find(used_.begin(), used_.end(), part) != used_.end()) ClosePart(game, part, part_fade_[i]);
+        else if (part_fade_[i].Fading()) FadeShow(game, PartRoot(game, part), part_fade_[i], false);
     }
     used_ = std::move(now);
     // The screen's root pane: shown while we have tags (the game hides it when its own NPC balloon is behind the
-    // camera or none ran yet), given back hidden once ours are gone and we were the ones who showed it.
+    // camera or none ran yet), given back hidden once ours are gone and we were the ones who showed it (row 379:
+    // faded first, its own alpha put back once hidden, so the game's own balloons keep theirs).
     const std::uint64_t screen_root = ScreenRoot(game, screen);
-    if (!used_.empty() && screen_root != 0 && !PaneShown(game, screen_root)) {
-        root_forced_ = ShowPane(game, screen_root, true) || root_forced_;
+    const bool root_lit = PaneShown(game, screen_root);
+    if (!used_.empty() && screen_root != 0 && (!root_lit || root_fade_.Fading())) {
+        if (!root_lit && !root_fade_.Fading()) root_fade_.shown = 0;   // (hidden by the game: ours to show again)
+        FadeShow(game, screen_root, root_fade_, true);
+        root_forced_ = root_fade_.shown == 1 || root_forced_;
     } else if (used_.empty() && root_forced_) {
-        ShowPane(game, screen_root, false);
-        root_forced_ = false;
+        FadeShow(game, screen_root, root_fade_, false);
+        root_forced_ = root_fade_.shown != 0;
     }
     seen_.shown = used_.size();
     seen_.screen_root = PaneShown(game, screen_root);
@@ -410,12 +463,28 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
     return block_ != 0 || plan.empty();
 }
 
+// Row 379: one fade step; call it again (or Step) until Settled() to have the faded panes hidden.
 void Balloons::HideAll(Game& game) {
-    for (const std::uint64_t part : used_) ClosePart(game, part);
+    for (std::size_t i = 0; i < addr::kParts; ++i) {
+        const std::uint64_t part = part_of_[i];
+        if (part == 0) continue;
+        if (std::find(used_.begin(), used_.end(), part) != used_.end()) ClosePart(game, part, part_fade_[i]);
+        else if (part_fade_[i].Fading()) FadeShow(game, PartRoot(game, part), part_fade_[i], false);
+    }
     used_.clear();
-    if (root_forced_) ShowPane(game, ScreenRoot(game, screen_), false);
-    root_forced_ = false;
+    if (root_forced_) {
+        FadeShow(game, ScreenRoot(game, screen_), root_fade_, false);
+        root_forced_ = root_fade_.shown != 0;
+    }
     seen_ = {};
+}
+
+bool Balloons::Settled() const {
+    if (root_forced_ || root_fade_.Fading()) return false;
+    for (const Fade& f : part_fade_) {
+        if (f.Fading()) return false;
+    }
+    return true;
 }
 
 }  // namespace CoopNativeTags
