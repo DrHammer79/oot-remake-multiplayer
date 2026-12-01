@@ -563,12 +563,17 @@ TEST_CASE("native ui: our page closes when its time is over, only while the bann
     w.g.Put<std::uint64_t>(kBox + ui::addr::kBoxText, 0x88000000);
     CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 20000));
     CHECK(w.g.CallsTo(kClose).size() == 1);
-    // Closed by itself: not ours any more.
+    // Closed by the game for a line of its own (its queue holds one, revive-bar-0131-2): not ours any more, not put
+    // back. (Any other close in the page's time puts it back: the revive-bar-0131 test.)
     World v;
     ui::Banner c;
+    v.g.Put<std::uint64_t>(At(ui::addr::kMenuManagerAt), 0x9B000000);
+    v.g.Put<std::uint64_t>(0x9B000000 + ui::addr::kInfoQueue, 0x9C000000);   // (a pointer to the queue)
     REQUIRE(c.Show(v.g, v.ring, Line("Saria", "hi"), 0));
+    v.g.Put<std::int32_t>(0x9C000000 + ui::addr::kInfoQueueCount, 1);
     v.Shut();
     CHECK_FALSE(c.Step(v.g, v.ring, std::nullopt, 100));
+    CHECK(v.g.CallsTo(kOpen).size() == 1);
     CHECK_FALSE(c.showing());
     c.End(v.g, v.ring);
     CHECK(v.g.CallsTo(kClose).empty());
@@ -710,11 +715,13 @@ TEST_CASE("native ui: a held banner line stays, changes its text in the other fi
     CHECK(w.ring.Put(w.g, "chat") == kBlock);  // the ring's first slot still next
     CHECK(w.g.CallsTo(kOpen).size() == 1);  // up already: not opened again
     CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).size() == 1);  // nor its Type put back (revive-flicker-0121)
-    // The banner closed by itself (state 0, nothing asked): opened again.
+    // The banner closed by the game (state 0, nothing asked): straight back up with open_Direct, nothing replayed
+    // (revive-bar-0131).
     w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, 0);
     CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 2000));
-    CHECK(w.g.CallsTo(kOpen).size() == 2);
-    CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).size() == 2);  // put up again: the ordinary look again
+    REQUIRE(w.g.CallsTo(kOpen).size() == 2);
+    CHECK(w.g.CallsTo(kOpen).back().x[1] == ui::addr::kInfoOpenDirect);
+    CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).size() == 1);  // its Type as it was
     w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, 1);
     ui::EndBanner();
     CHECK_FALSE(ui::HeldBanner());
@@ -726,6 +733,173 @@ TEST_CASE("native ui: a held banner line stays, changes its text in the other fi
     CHECK_FALSE(b.up());
     CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 4000));
     CHECK(w.g.CallsTo(kClose).size() == 1);  // once
+}
+
+TEST_CASE("native ui: the game closing the held line mid-revive puts it straight back, nothing replayed (revive-bar-0131)") {
+    // Row 381 (rc1, owner-final3 game-out-A 218710): mid-revive the game shut the downed player's held line with no
+    // close of ours ("ours -> shut (state 0, request 0, held line)"); co-op opened it again only once shut, with the
+    // Type at its first frame and the 'open' played after the game's 'close': the line blinked out and back.
+    const ui::BannerStats before = ui::Stats();
+    (void)ui::TakeBannerLines();
+    World w;
+    ui::Banner b;
+    ui::HoldBanner("Saria is reviving you  0:45  10%");
+    REQUIRE(b.Step(w.g, w.ring, ui::HeldBanner(), 0));
+    w.Up();
+    REQUIRE(b.Step(w.g, w.ring, ui::HeldBanner(), 33));
+    REQUIRE(w.g.CallsTo(kOpen).size() == 1);
+    const auto opens = [&] { return w.g.CallsTo(kOpen); };
+    // 1. A close asked, not ours (request below 0, still open): back at once, the close never plays.
+    w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, -1);
+    ui::HoldBanner("Saria is reviving you  0:45  11%");
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 66));
+    REQUIRE(opens().size() == 2);
+    CHECK(opens().back().x[0] == kBanner);
+    CHECK(opens().back().x[1] == ui::addr::kInfoOpenDirect);
+    CHECK(w.LastText() == "Saria is reviving you  0:45  11%");   // the text kept current too
+    w.Up();
+    // 2. Its 'close' playing (state 3): back at once.
+    w.g.Put<std::uint8_t>(kBanner + ui::addr::kScreenState, ui::addr::kStateClosing);
+    w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, 0);
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 99));
+    REQUIRE(opens().size() == 3);
+    CHECK(opens().back().x[1] == ui::addr::kInfoOpenDirect);
+    // 3. Shut already (state 0, nothing asked): back at once, the same way.
+    w.Shut();
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 132));
+    REQUIRE(opens().size() == 4);
+    CHECK(opens().back().x[1] == ui::addr::kInfoOpenDirect);
+    // The open_Direct asked (state 0, request 3): up, not put back again.
+    w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, static_cast<std::int8_t>(ui::addr::kInfoOpenDirect));
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 165));
+    CHECK(opens().size() == 4);
+    // Never the 'open' with its Type reset after the first, never a close of ours while held.
+    CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).size() == 1);
+    CHECK(w.g.CallsTo(kClose).empty());
+    CHECK(ui::Stats().put_back - before.put_back == 3);
+    CHECK(ui::StatsJson(ui::Stats()).find("\"put_back\":") != std::string::npos);
+    bool said = false;
+    for (const auto& l : ui::TakeBannerLines()) said = said || l.find("the game closed the held line") != std::string::npos;
+    CHECK(said);
+    // Let go: our own close, and a shut after it is not put back.
+    ui::EndBanner();
+    w.Up();
+    CHECK_FALSE(b.Step(w.g, w.ring, ui::HeldBanner(), 200));
+    CHECK(w.g.CallsTo(kClose).size() == 1);
+    w.Shut();
+    CHECK_FALSE(b.Step(w.g, w.ring, ui::HeldBanner(), 233));
+    CHECK(opens().size() == 4);
+    // A page of ours the game shuts in its time (the typed line too): back up the same way (revive-bar-0131-2).
+    REQUIRE(b.Show(w.g, w.ring, Line("Saria", "hi"), 300));
+    w.Up();
+    CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 333));
+    w.Shut();
+    CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 366));
+    REQUIRE(opens().size() == 6);   // the page's own open, then the put back
+    CHECK(opens().back().x[1] == ui::addr::kInfoOpenDirect);
+    CHECK(b.showing());
+    // Past its time: ours ends it, a shut after that is not put back.
+    w.Up();
+    CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 5000));
+    CHECK(w.g.CallsTo(kClose).size() == 2);
+    w.Shut();
+    CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 5033));
+    CHECK(opens().size() == 6);
+}
+
+TEST_CASE("native ui: the game's banner queue never idles a line of ours shut, a game line wins (revive-bar-0131-2)") {
+    // The cause of row 381 (main 1.1.1, f_833ce070): while nothing is posted the queue adds each frame's delta to its
+    // +0x2c8 while the banner is open and, past 180 (about 3 s), closes the banner, whoever's it is.
+    constexpr std::uint64_t kMenu = 0x9B000000, kQueue = 0x9C000000;
+    CHECK(kMain + ui::addr::kMenuManagerAt == 0x84e9cfa8);
+    World w;
+    ui::Banner b;
+    // No queue yet (the manager's pointer null): nothing read through it, nothing written.
+    w.g.Put<std::uint64_t>(At(ui::addr::kMenuManagerAt), kMenu);
+    w.g.Put<std::uint64_t>(kMenu + ui::addr::kInfoQueue, 0);
+    {
+        ui::Banner n;
+        ui::HoldBanner("You are down  0:30");
+        REQUIRE(n.Step(w.g, w.ring, ui::HeldBanner(), 0));
+        w.Up();
+        CHECK(n.Step(w.g, w.ring, ui::HeldBanner(), 33));
+        CHECK(w.g.Get<std::uint64_t>(kMenu + ui::addr::kInfoQueue) == 0);
+        CHECK(w.g.mem.count(ui::addr::kInfoQueueIdle) == 0);
+        ui::EndBanner();
+        CHECK_FALSE(n.Step(w.g, w.ring, ui::HeldBanner(), 66));
+        w.Shut();
+        w.g.calls.clear();
+    }
+    // The manager holds a POINTER to its queue at +0x520 (every game use: 'ldr x0, [manager, #0x520]').
+    w.g.Put<std::uint64_t>(kMenu + ui::addr::kInfoQueue, kQueue);
+    w.g.Put<float>(kMenu + ui::addr::kInfoQueue + ui::addr::kInfoQueueIdle, 77.0f);   // manager+0x7e8: not ours
+    const std::uint64_t queue = kQueue;
+    w.g.Put<std::int32_t>(queue + ui::addr::kInfoQueueCount, 0);
+    w.g.Put<float>(queue + ui::addr::kInfoQueueIdle, 0.0f);
+    const auto idle = [&] { return w.g.Get<float>(queue + ui::addr::kInfoQueueIdle); };
+    const auto opens = [&] { return w.g.CallsTo(kOpen); };
+    // The game's own banner up: its idle clock is the game's, never touched.
+    w.Up();
+    w.g.Put<std::uint64_t>(kBox + ui::addr::kBoxText, 0x84000000);
+    w.g.Put<float>(queue + ui::addr::kInfoQueueIdle, 90.0f);
+    ui::HoldBanner("Saria is reviving you  0:45  10%");
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 0));
+    CHECK(idle() == 90.0f);
+    CHECK(opens().empty());
+    w.Shut();
+    // The held line up: every step its idle clock back to 0 (the game's frames add to it in between), never 180.
+    REQUIRE(b.Step(w.g, w.ring, ui::HeldBanner(), 33));
+    w.Up();
+    for (int frame = 2; frame < 400; ++frame) {
+        w.g.Put<float>(queue + ui::addr::kInfoQueueIdle, idle() + 1.0f);   // the game's frame
+        REQUIRE(idle() < 180.0f);
+        ui::HoldBanner("Saria is reviving you  0:45  " + std::to_string(10 + frame / 10) + "%");
+        CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), static_cast<std::uint64_t>(frame) * 33));
+        CHECK(idle() == 0.0f);
+    }
+    CHECK(opens().size() == 1);
+    // A game line posted: the queue closes ours for it (-4). The game wins: no put back, no close of ours, the held
+    // line waits while the line is queued and while the game's shows, then comes back.
+    w.g.Put<std::int32_t>(queue + ui::addr::kInfoQueueCount, 1);
+    w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, static_cast<std::int8_t>(ui::addr::kCloseForQueued));
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 20000));
+    w.Shut();
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 20033));
+    CHECK(opens().size() == 1);
+    CHECK(w.g.CallsTo(kClose).empty());
+    CHECK_FALSE(b.up());
+    // A page waits for it too.
+    CHECK_FALSE(b.Show(w.g, w.ring, Line("Saria", "hi"), 20040));
+    // The game's line shows (dequeued): still waits, its clock untouched.
+    w.g.Put<std::int32_t>(queue + ui::addr::kInfoQueueCount, 0);
+    w.Up();
+    w.g.Put<std::uint64_t>(kBox + ui::addr::kBoxText, 0x84000000);
+    w.g.Put<float>(queue + ui::addr::kInfoQueueIdle, 50.0f);
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 20066));
+    CHECK(opens().size() == 1);
+    CHECK(idle() == 50.0f);
+    // Gone (its own idle close): the held line up again, with the game's ordinary open.
+    w.Shut();
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 26000));
+    REQUIRE(opens().size() == 2);
+    CHECK(opens().back().x[1] == ui::addr::kInfoOpenMode);
+    CHECK(b.up());
+    w.Up();
+    w.g.Put<float>(queue + ui::addr::kInfoQueueIdle, 7.0f);
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 26033));
+    CHECK(idle() == 0.0f);
+    ui::EndBanner();
+    CHECK_FALSE(b.Step(w.g, w.ring, ui::HeldBanner(), 26066));
+    // The typed line (a page Show keeps up): its clock held too.
+    w.Shut();
+    REQUIRE(b.Show(w.g, w.ring, Line("Saria", "typing_"), 27000));
+    w.Up();
+    w.g.Put<float>(queue + ui::addr::kInfoQueueIdle, 120.0f);
+    CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 27033));
+    CHECK(idle() == 0.0f);
+    // The manager's own field at +0x520 + 0x2c8 never written (2dc3d2399 wrote it: one dereference short).
+    CHECK(w.g.Get<float>(kMenu + ui::addr::kInfoQueue + ui::addr::kInfoQueueIdle) == 77.0f);
+    CHECK(w.g.Get<std::uint64_t>(kMenu + ui::addr::kInfoQueue) == kQueue);
 }
 
 TEST_CASE("native ui: a held line whose text changes every frame never replays the banner (revive-flicker-0121)") {
@@ -970,10 +1144,11 @@ TEST_CASE("native ui: a banner that is up is never opened again: the typed line,
     ui::HoldBanner("Saria is helping you up  41%");
     CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 2010));
     CHECK(w.g.CallsTo(kOpen).size() == 1);
-    // Shut (by the game): opened, the one open a shut banner needs.
+    // Shut (by the game): straight back up with open_Direct, nothing replayed (revive-bar-0131).
     w.Shut();
     CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 2030));
-    CHECK(w.g.CallsTo(kOpen).size() == 2);
+    REQUIRE(w.g.CallsTo(kOpen).size() == 2);
+    CHECK(w.g.CallsTo(kOpen).back().x[1] == ui::addr::kInfoOpenDirect);
     // Our close asked and not taken yet (request -1, still up): a new page opens it again, or it would shut.
     ui::EndBanner();
     w.Up();
@@ -982,7 +1157,8 @@ TEST_CASE("native ui: a banner that is up is never opened again: the typed line,
     REQUIRE(b.Show(w.g, w.ring, Line("Saria", "hi"), 2050));
     CHECK(w.g.CallsTo(kOpen).size() == 3);
     const ui::BannerStats after = ui::Stats();
-    CHECK(after.opens - before.opens == 3);
+    CHECK(after.opens - before.opens == 2);         // the held line's first, the page's
+    CHECK(after.put_back - before.put_back == 1);   // the held line the game shut
     CHECK(after.reopens - before.reopens >= 2);   // the asks kept (c's Show, the held line taking over)
 }
 
@@ -1006,7 +1182,14 @@ TEST_CASE("native ui: the banner's stats and lines say when the game shut or too
     CHECK(s.holds == ui::Holds::kNothing);
     const auto lines = ui::TakeBannerLines();
     REQUIRE(lines.size() >= 2);
-    CHECK(lines.back().find("coop: native ui: banner: ours -> shut (state 0, request 0") == 0);
+    // (then put back in its time, revive-bar-0131-2: "the game closed the page ... put back up at once")
+    bool shut_line = false, put_back_line = false;
+    for (const auto& l : lines) {
+        shut_line = shut_line || l.find("coop: native ui: banner: ours -> shut (state 0, request 0") == 0;
+        put_back_line = put_back_line || l.find("coop: native ui: banner: the game closed the page") == 0;
+    }
+    CHECK(shut_line);
+    CHECK(put_back_line);
     // Taken: up with the game's text.
     REQUIRE(b.Show(w.g, w.ring, ui::TypingLine("you", "hi", false), 30));
     w.Up();

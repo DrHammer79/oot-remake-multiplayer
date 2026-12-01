@@ -41,6 +41,22 @@ namespace addr {
 // The banner (UISimpleInfoScreen; what its constructor at 0x8069c778 stores in the object).
 inline constexpr std::uint64_t kInfoVtable = 0x4bed7c8;       // 0x84c0d7c8
 inline constexpr std::uint64_t kInfoOpenMode = 2;             // slot 5's mode (the game's f_83419b10: 2 or 3)
+inline constexpr std::uint64_t kInfoOpenDirect = 3;           // slot 5's mode 3: 'open_Direct', up at once, no 'open' played
+inline constexpr std::uint8_t kStateClosing = 3;              // +0x1a6 while its 'close' plays
+// revive-bar-0131-2: the game's banner queue (main 1.1.1, read by disassembly; the manager's +0x520 POINTS to it).
+// Game code posts its info lines with
+// f_804d4180(queue, kind, text) (8 slots of 0x58 at +0x8, their count at +0x4); f_833ce070, run each frame by the menu
+// manager's step (0x8342a8a0), shows them on SimpleInfo_00. While nothing is posted and the banner is open (state 2, no
+// close asked) it adds the frame's delta (the object at main+0x4e94b20, +0x10) to +0x2c8 and, past 180 (about 3 s;
+// the owner's rc1 pages: every one shut 2-4 s after it opened, none by us), CLOSES THE BANNER (slot 6, -1), whoever's
+// it is: the held line blinked out each ~3 s. The game keeps one of its own up longer by posting it again (f_804d4180
+// writes 0 to +0x2c8). A posted line while another banner is up: the queue closes it with request -4, then opens its
+// own (f_83419b10).
+inline constexpr std::uint64_t kMenuManagerAt = 0x4e7cfa8;    // main+: the global holding the menu manager (*0x84e9cfa8)
+inline constexpr std::uint64_t kInfoQueue = 0x520;            // the menu manager's pointer to its banner queue
+inline constexpr std::uint64_t kInfoQueueCount = 0x4;         // s32: lines posted, not shown yet
+inline constexpr std::uint64_t kInfoQueueIdle = 0x2c8;        // f32: the open banner's time; closed past 180
+inline constexpr int kCloseForQueued = -4;                    // +0x1a5 when the queue closes the banner for its own line
 inline constexpr std::uint64_t kInfoType = 0x2b0;             // its "Type" animation (slot 93 f_80de2490 finds it)
 inline constexpr std::uint64_t kAnimFirstFrame = 0x2d0fe0;    // f_802f0fe0 (animation): at its first frame, stopped
 // A screen's request and state.
@@ -364,6 +380,7 @@ struct BannerStats {
     std::uint64_t taken_by_game = 0;  // ours, then showing a text that is not ours
     std::uint64_t sets = 0;           // texts set
     std::uint64_t type_resets = 0;    // the Type animation put back at its first frame (only when it is put up)
+    std::uint64_t put_back = 0;       // revive-bar-0131: the held line the game closed, put back up at once (open_Direct)
     int state = -1, request = 0;      // the screen's +0x1a6 and +0x1a5 at the last step (-1: no banner)
     Holds holds = Holds::kNothing;    // at the last step
     bool page = false, held = false;  // a page of ours is up; the held line is up
@@ -405,6 +422,11 @@ private:
     bool Set(Game& game, std::uint64_t screen, std::uint64_t ref, bool opening);
     void Close(Game& game, std::uint64_t screen);
     bool Raise(Game& game, std::uint64_t screen);   // our open call (counted; see BannerStats)
+    // revive-bar-0131: a line of ours that should stay up (the held line; a page, the typed line too, in its time) and
+    // a close not ours and not for a game line (revive-bar-0131-2: the queue's idle close no longer comes, see
+    // HoldIdle; this guards any other): put back up at once with the game's own open_Direct (slot 5 mode 3), its text
+    // and Type as they are: nothing replayed. `what`: for the log.
+    bool KeepUp(Game& game, std::uint64_t screen, int state, int request, const char* what);
     // True when the banner shows or is about to (state 1/2 with no close of ours pending, or an open asked): then it is
     // neither opened again nor its Type reset, only its text set (counted as `reopens`; typing-blink-0121).
     bool KeptUp(Game& game, std::uint64_t screen);
