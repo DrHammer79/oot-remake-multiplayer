@@ -710,11 +710,13 @@ TEST_CASE("native ui: a held banner line stays, changes its text in the other fi
     CHECK(w.ring.Put(w.g, "chat") == kBlock);  // the ring's first slot still next
     CHECK(w.g.CallsTo(kOpen).size() == 1);  // up already: not opened again
     CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).size() == 1);  // nor its Type put back (revive-flicker-0121)
-    // The banner closed by itself (state 0, nothing asked): opened again.
+    // The banner closed by the game (state 0, nothing asked): straight back up with open_Direct, nothing replayed
+    // (revive-bar-0131).
     w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, 0);
     CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 2000));
-    CHECK(w.g.CallsTo(kOpen).size() == 2);
-    CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).size() == 2);  // put up again: the ordinary look again
+    REQUIRE(w.g.CallsTo(kOpen).size() == 2);
+    CHECK(w.g.CallsTo(kOpen).back().x[1] == ui::addr::kInfoOpenDirect);
+    CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).size() == 1);  // its Type as it was
     w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, 1);
     ui::EndBanner();
     CHECK_FALSE(ui::HeldBanner());
@@ -726,6 +728,69 @@ TEST_CASE("native ui: a held banner line stays, changes its text in the other fi
     CHECK_FALSE(b.up());
     CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 4000));
     CHECK(w.g.CallsTo(kClose).size() == 1);  // once
+}
+
+TEST_CASE("native ui: the game closing the held line mid-revive puts it straight back, nothing replayed (revive-bar-0131)") {
+    // Row 381 (rc1, owner-final3 game-out-A 218710): mid-revive the game shut the downed player's held line with no
+    // close of ours ("ours -> shut (state 0, request 0, held line)"); co-op opened it again only once shut, with the
+    // Type at its first frame and the 'open' played after the game's 'close': the line blinked out and back.
+    const ui::BannerStats before = ui::Stats();
+    (void)ui::TakeBannerLines();
+    World w;
+    ui::Banner b;
+    ui::HoldBanner("Saria is reviving you  0:45  10%");
+    REQUIRE(b.Step(w.g, w.ring, ui::HeldBanner(), 0));
+    w.Up();
+    REQUIRE(b.Step(w.g, w.ring, ui::HeldBanner(), 33));
+    REQUIRE(w.g.CallsTo(kOpen).size() == 1);
+    const auto opens = [&] { return w.g.CallsTo(kOpen); };
+    // 1. A close asked, not ours (request below 0, still open): back at once, the close never plays.
+    w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, -1);
+    ui::HoldBanner("Saria is reviving you  0:45  11%");
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 66));
+    REQUIRE(opens().size() == 2);
+    CHECK(opens().back().x[0] == kBanner);
+    CHECK(opens().back().x[1] == ui::addr::kInfoOpenDirect);
+    CHECK(w.LastText() == "Saria is reviving you  0:45  11%");   // the text kept current too
+    w.Up();
+    // 2. Its 'close' playing (state 3): back at once.
+    w.g.Put<std::uint8_t>(kBanner + ui::addr::kScreenState, ui::addr::kStateClosing);
+    w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, 0);
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 99));
+    REQUIRE(opens().size() == 3);
+    CHECK(opens().back().x[1] == ui::addr::kInfoOpenDirect);
+    // 3. Shut already (state 0, nothing asked): back at once, the same way.
+    w.Shut();
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 132));
+    REQUIRE(opens().size() == 4);
+    CHECK(opens().back().x[1] == ui::addr::kInfoOpenDirect);
+    // The open_Direct asked (state 0, request 3): up, not put back again.
+    w.g.Put<std::int8_t>(kBanner + ui::addr::kScreenRequest, static_cast<std::int8_t>(ui::addr::kInfoOpenDirect));
+    CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 165));
+    CHECK(opens().size() == 4);
+    // Never the 'open' with its Type reset after the first, never a close of ours while held.
+    CHECK(w.g.CallsTo(At(ui::addr::kAnimFirstFrame)).size() == 1);
+    CHECK(w.g.CallsTo(kClose).empty());
+    CHECK(ui::Stats().put_back - before.put_back == 3);
+    CHECK(ui::StatsJson(ui::Stats()).find("\"put_back\":") != std::string::npos);
+    bool said = false;
+    for (const auto& l : ui::TakeBannerLines()) said = said || l.find("the game closed the held line") != std::string::npos;
+    CHECK(said);
+    // Let go: our own close, and a shut after it is not put back.
+    ui::EndBanner();
+    w.Up();
+    CHECK_FALSE(b.Step(w.g, w.ring, ui::HeldBanner(), 200));
+    CHECK(w.g.CallsTo(kClose).size() == 1);
+    w.Shut();
+    CHECK_FALSE(b.Step(w.g, w.ring, ui::HeldBanner(), 233));
+    CHECK(opens().size() == 4);
+    // A page of ours the game shuts is not the held line: not put back.
+    REQUIRE(b.Show(w.g, w.ring, Line("Saria", "hi"), 300));
+    w.Up();
+    CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 333));
+    w.Shut();
+    CHECK_FALSE(b.Step(w.g, w.ring, std::nullopt, 366));
+    CHECK(opens().size() == 5);   // (the page's own open only)
 }
 
 TEST_CASE("native ui: a held line whose text changes every frame never replays the banner (revive-flicker-0121)") {
@@ -970,10 +1035,11 @@ TEST_CASE("native ui: a banner that is up is never opened again: the typed line,
     ui::HoldBanner("Saria is helping you up  41%");
     CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 2010));
     CHECK(w.g.CallsTo(kOpen).size() == 1);
-    // Shut (by the game): opened, the one open a shut banner needs.
+    // Shut (by the game): straight back up with open_Direct, nothing replayed (revive-bar-0131).
     w.Shut();
     CHECK(b.Step(w.g, w.ring, ui::HeldBanner(), 2030));
-    CHECK(w.g.CallsTo(kOpen).size() == 2);
+    REQUIRE(w.g.CallsTo(kOpen).size() == 2);
+    CHECK(w.g.CallsTo(kOpen).back().x[1] == ui::addr::kInfoOpenDirect);
     // Our close asked and not taken yet (request -1, still up): a new page opens it again, or it would shut.
     ui::EndBanner();
     w.Up();
@@ -982,7 +1048,8 @@ TEST_CASE("native ui: a banner that is up is never opened again: the typed line,
     REQUIRE(b.Show(w.g, w.ring, Line("Saria", "hi"), 2050));
     CHECK(w.g.CallsTo(kOpen).size() == 3);
     const ui::BannerStats after = ui::Stats();
-    CHECK(after.opens - before.opens == 3);
+    CHECK(after.opens - before.opens == 2);         // the held line's first, the page's
+    CHECK(after.put_back - before.put_back == 1);   // the held line the game shut
     CHECK(after.reopens - before.reopens >= 2);   // the asks kept (c's Show, the held line taking over)
 }
 
