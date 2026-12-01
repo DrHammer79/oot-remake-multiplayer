@@ -3479,7 +3479,7 @@ TEST_CASE("player lift messages: a held place carries its hold") {
 // lift-throw-0131-2: a throw's first flying place carries the throw velocity after the lift number; a place without
 // it (every other place, and every game before it) reads as none.
 TEST_CASE("player lift messages: a throw's flying place carries its velocity") {
-  const LiftPlace thrown{0, 3, LiftPhase::flying, {1.0f, 2.0f, 3.0f}, 0x1234, Vec3{4.5f, 0.0f, -2.0f}};
+  const LiftPlace thrown{0, 3, LiftPhase::flying, {1.0f, 2.0f, 3.0f}, 0x1234, Vec3{4.5f, 0.0f, -2.0f}, {}};
   Bytes b = must_encode(Message{thrown});
   CHECK(b.size() == kHeaderSize + 17 + 12);
   Message back;
