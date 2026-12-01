@@ -67,6 +67,30 @@ class IconsTest(unittest.TestCase):
         self.assertEqual(int(m.group(1), 16), mi.TURN_MARK_BITS)
         self.assertIn("kTurnMarkAt = 0x68;", h)
 
+    def test_copy_zero_carries_the_scale_mark(self):
+        # row 383: copy 0's scale x is the exact word the module looks for at +0x60; every other copy keeps the source's
+        src = mapmenu()
+        d = mi.add_icons(src)
+        panes, _ = ui_pack.read_layout(d)
+        by = {p.name: p for p in panes}
+        source = struct.unpack_from("<II", d, by[mi.ICON_PART].record + 0x10)
+        self.assertEqual(struct.unpack_from("<II", d, by[mi.COPY_NAME % 0].record + 0x10),
+                         (mi.SCALE_MARK_BITS, source[1]))
+        for n in mi.copy_names()[1:]:
+            self.assertEqual(struct.unpack_from("<II", d, by[n].record + 0x10), source)
+        self.assertNotEqual(source[0], mi.SCALE_MARK_BITS)
+        self.assertAlmostEqual(mi.SCALE_MARK, 1.0, places=6)   # (drawn as 1)
+
+    def test_scale_mark_is_the_modules(self):
+        import re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(root, "hookshot", "src", "coop_map_icons.h"), encoding="utf-8") as f:
+            h = f.read()
+        m = re.search(r"kScaleMarkBits = (0x[0-9A-Fa-f]+);", h)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1), 16), mi.SCALE_MARK_BITS)
+        self.assertIn("kPaneScaleAt = 0x60;", h)
+
     def test_turn_bits_refused_when_not_a_u32(self):
         for bad in (-1, 1 << 32, 1.5, True):
             with self.assertRaises(ui_pack.UiPackError):

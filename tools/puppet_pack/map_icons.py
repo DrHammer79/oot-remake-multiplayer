@@ -9,6 +9,8 @@ map shown (its pan and zoom). This step adds MAP_ICONS more copies of that part 
 stored hidden: a game without the co-op module looks as it always did. Nothing of the game's own is changed; the part's
 layout is Common's own (ui_pack.check_own_parts).
 """
+import struct
+
 from . import ui_pack
 
 COMMON_ARCHIVE = "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs"
@@ -23,6 +25,12 @@ MAP_ICONS = 15                      # one per other player (a session holds up t
 # and the overlay's arrows stay (map-icons-255-5, B #175; on by default since row 311, LICHII_COOP_MAP_TURN_AT=0 off).
 # The copy is stored hidden, so it is never shown turned (no module, or the default path).
 TURN_MARK_BITS = 0x3F9E0651
+# Copy 0's scale x word (its pane record's +0x10): 1.0000001f (hookshot/src/coop_map_icons.h kScaleMarkBits, the same
+# word), drawn as 1. Row 383: the module reads it on the loaded pane at kPaneScaleAt (+0x60); seen there, the pane's
+# scale is stored there, it is put back to 1.0 and the copies are scaled to the game's own arrow (they sit under the
+# map's zoom); not seen (an old pack), they keep this pack's scale.
+SCALE_MARK_BITS = 0x3F800001
+SCALE_MARK = struct.unpack("<f", struct.pack("<I", SCALE_MARK_BITS))[0]
 
 
 class MapIconsError(ValueError):
@@ -42,7 +50,8 @@ def add_icons(d):
             raise MapIconsError("the layout has no %s" % name)
     if COPY_NAME % 0 in names:
         raise MapIconsError("the layout has %s already" % (COPY_NAME % 0))
-    copies = [ui_pack.Copy(ICON_PART, n, parent=ICON_PARENT, hidden=True, turn_bits=TURN_MARK_BITS if i == 0 else None)
+    copies = [ui_pack.Copy(ICON_PART, n, parent=ICON_PARENT, hidden=True, turn_bits=TURN_MARK_BITS if i == 0 else None,
+                           scale=(SCALE_MARK, 1.0) if i == 0 else None)
               for i, n in enumerate(copy_names())]
     return ui_pack.clone_parts(d, copies, out_of_order=True)
 

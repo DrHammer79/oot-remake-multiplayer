@@ -801,6 +801,11 @@ void MapIcons(void* ctx) {
     // The overlay's arrows go off only once the game was seen drawing a copy (Icons::Drawn, map-icons-0121: copies
     // found, shown and moved, yet none seen in the owner's rc1 game while Up() had switched the overlay off).
     static bool said_drawn = false, said_draw_why = false;
+    static std::string said_scale;   // (row 383: the scale mark's verdict, then the first scale written)
+    if (g_map_icons.ScaleNote() != said_scale) {
+        said_scale = g_map_icons.ScaleNote();
+        LOG_INFO(Core, "coop: map icons: {}", said_scale);
+    }
     if (g_map_icons.Drawn()) g_map_native.store(true);
     if (g_map_icons.Drawn() && !said_drawn) {
         said_drawn = true;

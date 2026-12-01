@@ -46,6 +46,7 @@ struct FakeGame final : T::Game {
     // frame where and as its last calc left it.
     int hidden_lit = 0;
     std::uint64_t next = 0xc0000000;
+    std::uint64_t game_icon = 0, game_arrow = 0;   // the layout's own Pa_MapIcon_00 (its parts-list node), its arrow
 
     std::uint64_t MainBase() const override { return kBase; }
     bool Read(std::uint64_t a, void* out, std::size_t n) override {
@@ -160,8 +161,8 @@ void SetUp(FakeGame& g, std::size_t copies, std::uint64_t layout = kLayout) {
     g.Put<std::uint64_t>(kScreen + T::addr::kScreenLayout, layout);
     const std::uint64_t clip = g.Pane(layout, M::kClipPane);
     const std::uint64_t table = g.tables[layout] = g.Table();
-    const std::uint64_t game_icon = g.Part(table, "Pa_MapIcon_00");
-    g.Pane(g.Part(game_icon, "Pa_Player_00"), "N_PlayerRotate_00");
+    const std::uint64_t game_icon = g.game_icon = g.Part(table, "Pa_MapIcon_00");
+    g.game_arrow = g.Pane(g.Part(game_icon, "Pa_Player_00"), "N_PlayerRotate_00");
     const float id[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
     g.Write(clip + M::kPaneMatrix, id, sizeof id);
     for (std::size_t i = 0; i < copies; ++i) {
@@ -724,4 +725,115 @@ TEST_CASE("map icons: the arrow turns by the part's own PlayerRotate animation, 
     REQUIRE(icons.Step(g, f));
     REQUIRE(g.stops.size() == 2);
     CHECK(g.stops[1].second == doctest::Approx(50.0f));
+}
+
+TEST_CASE("map icons: row 383, a matrix's scale and a copy's scale for kOtherScale of the game's own arrow") {
+    const float id[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    CHECK(*M::MatrixScale(id) == doctest::Approx(1.0f));
+    const float turned[12] = {0, 2, 0, -2, 0, 0, 0, 0, 1, 50, 60, 0};   // (2 x, a quarter turn, moved)
+    CHECK(*M::MatrixScale(turned) == doctest::Approx(2.0f));
+    const float zero[12] = {};
+    CHECK_FALSE(M::MatrixScale(zero).has_value());
+    const float bad[12] = {NAN, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    CHECK_FALSE(M::MatrixScale(bad).has_value());
+    // the map zoomed 3 x (the clip), the game's arrow drawn at 0.6: a copy's pane at 0.75 x 0.6 / 3
+    CHECK(*M::CopyScale(3.0f, 1.0f, 0.6f) == doctest::Approx(0.15f));
+    CHECK(*M::CopyScale(1.0f, 0.5f, 1.0f) == doctest::Approx(1.5f));   // (the arrow's own 0.5 under the pane)
+    CHECK(*M::CopyScale(0.001f, 1.0f, 1.0f) == M::kMaxScale);
+    CHECK(*M::CopyScale(1000.0f, 1.0f, 1.0f) == M::kMinScale);
+    CHECK_FALSE(M::CopyScale(0.0f, 1.0f, 1.0f).has_value());
+    CHECK_FALSE(M::CopyScale(1.0f, -1.0f, 1.0f).has_value());
+    CHECK_FALSE(M::CopyScale(1.0f, 1.0f, NAN).has_value());
+    CHECK(M::kOtherScale < 1.0f);   // (smaller than the own player's arrow)
+}
+
+namespace {
+// The game's own arrow drawn: its icon pane, N_Player_00 and arrow shown, lit, its global matrix at `scale`.
+void GameArrowDrawn(FakeGame& g, float scale) {
+    const std::uint64_t part = g.panes.at({g.tables.at(kLayout), "Pa_MapIcon_00"});
+    const std::uint64_t holder = g.Pane(g.game_icon, "N_Player_00");
+    for (const std::uint64_t p : {part, holder, g.game_arrow}) g.Put<std::uint32_t>(p + T::addr::kPaneFlags, 1u);
+    g.Put<float>(g.game_arrow + M::kPaneGlobalAlpha, 1.0f);
+    const float m[12] = {scale, 0, 0, 0, scale, 0, 0, 0, 1, 10, 20, 0};
+    g.Write(g.game_arrow + M::kPaneMatrix, m, sizeof m);
+}
+// The view cone pane of copy `i`'s arrow part (made here: SetUp makes none).
+std::uint64_t ConeOf(FakeGame& g, std::size_t i) {
+    for (const auto& [key, pane] : g.panes) {
+        if (pane == g.copy_turns.at(i)) return g.Pane(key.first, M::kOwnOnlyPane);
+    }
+    return 0;
+}
+float ScaleAt(FakeGame& g, std::uint64_t pane, int k = 0) {
+    float v[2] = {};
+    g.Read(pane + M::kPaneScaleAt, v, sizeof v);
+    return v[k];
+}
+}  // namespace
+
+TEST_CASE("map icons: row 383, with the pack's scale mark the copies are drawn 0.75 of the game's arrow, no view cone") {
+    FakeGame g;
+    SetUp(g, 2);
+    const float clip2[12] = {2, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0};   // (the map zoomed 2 x)
+    g.Write(g.panes.at({kLayout, M::kClipPane}) + M::kPaneMatrix, clip2, sizeof clip2);
+    g.Put<std::uint32_t>(CopyZero(g) + M::kPaneScaleAt, M::kScaleMarkBits);   // (map_icons.py SCALE_MARK_BITS)
+    g.Put<float>(CopyZero(g) + M::kPaneScaleAt + 4, 1.0f);
+    const std::uint64_t cone0 = ConeOf(g, 0), cone1 = ConeOf(g, 1);
+    GameArrowDrawn(g, 0.8f);
+    M::Icons icons;
+    M::Frame f;
+    f.marks = {At(2, 2020, 980, "Saria"), At(3, 1700, 900, "Mido")};
+    REQUIRE(icons.Step(g, f));
+    REQUIRE(icons.ScaleProven() == std::optional<bool>(true));
+    CHECK(icons.ScaleNote().find("scaled") != std::string::npos);
+    // 0.75 x 0.8 / 2 (the zoom), both words, both copies; the cone of each copy hidden
+    for (std::size_t i = 0; i < 2; ++i) {
+        CHECK(ScaleAt(g, icons.copy(i)) == doctest::Approx(0.3f));
+        CHECK(ScaleAt(g, icons.copy(i), 1) == doctest::Approx(0.3f));
+    }
+    CHECK(g.shown.at(cone0) == 0);
+    CHECK(g.shown.at(cone1) == 0);
+    // the game computes the arrow at that scale x its own 0.5 under the pane: the next measure brings it to 0.6
+    for (int step = 0; step < 3; ++step) {
+        for (std::size_t i = 0; i < 2; ++i) {
+            const float s = 2.0f * ScaleAt(g, icons.copy(i)) * 0.5f;
+            const float a[12] = {s, 0, 0, 0, s, 0, 0, 0, 1, 0, 0, 0};
+            g.Write(g.copy_turns.at(i) + M::kPaneMatrix, a, sizeof a);
+            g.Put<float>(g.copy_turns.at(i) + M::kPaneGlobalAlpha, 1.0f);
+        }
+        REQUIRE(icons.Step(g, f));
+    }
+    CHECK(ScaleAt(g, icons.copy(0)) == doctest::Approx(0.6f));
+    // the map zoomed out to 1 x: the copies follow at once (the game's arrow keeps its size on the screen). The game
+    // computes the clip and the arrows in one pass: both read from that pass.
+    const float clip1[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    g.Write(g.panes.at({kLayout, M::kClipPane}) + M::kPaneMatrix, clip1, sizeof clip1);
+    for (std::size_t i = 0; i < 2; ++i) {
+        const float s = 1.0f * ScaleAt(g, icons.copy(i)) * 0.5f;
+        const float a[12] = {s, 0, 0, 0, s, 0, 0, 0, 1, 0, 0, 0};
+        g.Write(g.copy_turns.at(i) + M::kPaneMatrix, a, sizeof a);
+    }
+    REQUIRE(icons.Step(g, f));
+    CHECK(ScaleAt(g, icons.copy(1)) == doctest::Approx(1.2f));
+    // the game's arrow gone (Link on another floor): the last size seen stays
+    g.Put<std::uint32_t>(g.game_arrow + T::addr::kPaneFlags, 0u);
+    REQUIRE(icons.Step(g, f));
+    CHECK(ScaleAt(g, icons.copy(1)) == doctest::Approx(1.2f));
+}
+
+TEST_CASE("map icons: row 383, no scale mark (an old pack) leaves every copy at the pack's scale") {
+    FakeGame g;
+    SetUp(g, 1);
+    g.Put<float>(CopyZero(g) + M::kPaneScaleAt, 1.0f);
+    g.Put<float>(CopyZero(g) + M::kPaneScaleAt + 4, 1.0f);
+    GameArrowDrawn(g, 0.8f);
+    M::Icons icons;
+    M::Frame f;
+    f.marks = {At(2, 2020, 980, "Saria")};
+    REQUIRE(icons.Step(g, f));
+    REQUIRE(icons.ScaleProven() == std::optional<bool>(false));
+    CHECK(icons.ScaleNote().find("not proven") != std::string::npos);
+    REQUIRE(icons.Step(g, f));
+    CHECK(ScaleAt(g, icons.copy(0)) == 1.0f);
+    CHECK(ScaleAt(g, icons.copy(0), 1) == 1.0f);
 }
