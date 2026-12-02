@@ -830,6 +830,61 @@ class BuildPackTest(unittest.TestCase):
         self.assertEqual(byml.loads(worn[path]), lift[1])
         self.assertIn("lift_param=lift_param) if skins else []", inspect.getsource(build))
 
+    def test_player_liftable_entry_grows(self):
+        # rc12 (crash-20261202T1410*): Player_Child's ActorParam grew by the LiftableRef on the game's entry, kept at
+        # max(entry, bytes + 4 KB) = the game's: its parse ran out of heap at the save load and both games crashed.
+        # write_player_liftable gives it the game's entry plus the room it grew by (grown_entry), and the guard for
+        # the game packs we replace (size_guard.grown_entries) passes it and catches the old sizing.
+        from test_size_guard import GAME_ROOM, Table
+        from puppet_pack import size_guard
+
+        class Dicts:
+            def decompress(self, data):
+                return data
+
+            def compress(self, data, _name=None):
+                return data
+
+        lift = build.liftable_param(fake_ruto_pack())
+        members = fake_player_pack("Child")
+        ap = build.actor_param_path("Player_Child")
+        game_entry = len(members[ap]) + GAME_ROOM   # (the game's are some KB over the bytes: 2,264 -> 8,376 in the dump)
+        with tempfile.TemporaryDirectory() as d:
+            romfs, out = os.path.join(d, "romfs"), os.path.join(d, "out")
+            os.makedirs(os.path.join(romfs, "Pack", "Actor"))
+            with open(os.path.join(romfs, "Pack", "Actor", "Player_Child.pack.zs"), "wb") as f:
+                f.write(sarc.write(members))
+            table = Table({ap: game_entry, "Pack/Actor/Player_Child.pack": 1})
+            made = build.write_player_liftable(romfs, out, Dicts(), table, lift, [], log=lambda line: None)
+            with open(os.path.join(out, made["pack"]), "rb") as f:
+                files = sarc.read(f.read())
+        grown = len(files[ap]) - len(members[ap])
+        self.assertGreater(grown, 0)
+        self.assertEqual(table.get(ap), game_entry + 2 * grown + build.PACK_SIZE_MARGIN)
+        game_table = Table({ap: game_entry})
+        self.assertEqual(size_guard.grown_entries({"Player_Child": members}, game_table, {"Player_Child": files},
+                                                  table), [])
+        old = Table(dict(table.rows, **{ap: max(game_entry, len(files[ap]) + build.PACK_SIZE_MARGIN)}))
+        self.assertEqual([s.path for s in size_guard.grown_entries({"Player_Child": members}, game_table,
+                                                                   {"Player_Child": files}, old)], [ap])
+        # A member no longer than the game's (or one the game has no entry for) is left as it is.
+        self.assertEqual(size_guard.grown_entries({"Player_Child": files}, game_table, {"Player_Child": members},
+                                                  Table()), [])
+        self.assertEqual(size_guard.grown_entries({"Player_Child": members}, Table(), {"Player_Child": files},
+                                                  Table()), [])
+        # grown_entry grows from any entry, never lowers one (a file no longer than before keeps it), and with none
+        # to grow from it is the bytes and the margin.
+        self.assertEqual(build.grown_entry(Table({ap: 10 ** 6}), ap, members, files[ap]),
+                         10 ** 6 + 2 * grown + build.PACK_SIZE_MARGIN)
+        self.assertEqual(build.grown_entry(Table({ap: 10 ** 6}), ap, members, members[ap]), 10 ** 6)
+        self.assertEqual(build.grown_entry(Table(), ap, members, files[ap]), len(files[ap]) + build.PACK_SIZE_MARGIN)
+        # The skin wearer's own Player_Child (write_skins) is sized the same way.
+        src = inspect.getsource(build.write_skins)
+        self.assertIn("t.set(ap, grown_entry(t, ap, before, own[ap]))", src)
+        self.assertNotIn("len(own[ap]) + PACK_SIZE_MARGIN", src)
+        # And a skin's gear copy (the item's ActorParam with a longer ModelInfoRef): grown room over the item's entry.
+        self.assertIn("ap_size + grown_room(g_members, [actor_param_path(item)], ap)", src)
+
     def test_pack_lift_prompt(self):
         # Row 317 (a): the young copy's own attention sender with Ruto's Lift client (ActionType murmur3 "Lift"), so the
         # game shows its own "Lift" prompt; adult copies, `_Pvp` copies and the plain pack stay as they were.

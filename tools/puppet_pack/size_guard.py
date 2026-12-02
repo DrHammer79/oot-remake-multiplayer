@@ -17,6 +17,11 @@ an entry (a file with none is sized by the game itself):
   smallest, when several game files have those bytes);
 - and at least its own bytes.
 A kind the game has no entry for is held to the last rule only.
+
+And for every member of a game actor pack the mod replaces (a Pack/Actor pack the game has too) that is longer than
+the game's own member of that path (`grown`): entry >= the game's entry + twice what it grew by (its bytes and a
+parsed copy of the longer names), as build.grown_room gives it. That was rc12 (crash-20261202T1410*): Player_Child's
+ActorParam grew by a LiftableRef on the game's 8,376 entry, ran out of heap at the save load and crashed both games.
 """
 import argparse
 import glob
@@ -105,6 +110,26 @@ def short_entries(packs, table, game):
     return out
 
 
+def grown_entries(game_packs, game_table, packs, table):
+    """[Short] for every member of `packs` ({actor: {path: bytes}}, game packs the mod replaces) that is longer than
+    the game's member of that path (`game_packs`, same shape) and whose entry in `table` is below the game's entry
+    (`game_table`) plus twice what it grew by. Members the game has no entry for are left out."""
+    out = []
+    for actor in sorted(packs):
+        game = game_packs.get(actor) or {}
+        for path, data in sorted(packs[actor].items()):
+            old = game.get(path)
+            game_entry = game_table.get(path)
+            if old is None or not game_entry or len(data) <= len(old):
+                continue
+            need = game_entry + 2 * (len(data) - len(old))
+            entry = table.get(path) or 0
+            if entry < need:
+                out.append(Short(actor, path, entry, need, f"grown by {len(data) - len(old)} bytes over the game's "
+                                 f"{len(old)} on its entry {game_entry}"))
+    return out
+
+
 def _read(path):
     with open(path, "rb") as f:
         return f.read()
@@ -151,7 +176,11 @@ def check_romfs(romfs, mod_romfs, dicts=None):
         for path, data in _packs(dicts, game_dir, [name])[name].items():
             if kind(path) in kinds:
                 game.add(path, data, game_table.get(path))
-    return short_entries(new, _table(dicts, mod_romfs), game), len(new)
+    mod_table = _table(dicts, mod_romfs)
+    shorts = short_entries(new, mod_table, game)
+    for name in sorted(_pack_names(mod_dir) & game_names):  # (the game packs it replaces: their grown members)
+        shorts += grown_entries(_packs(dicts, game_dir, [name]), game_table, _packs(dicts, mod_dir, [name]), mod_table)
+    return shorts, len(new)
 
 
 def main(argv=None):
@@ -162,7 +191,7 @@ def main(argv=None):
     shorts, n = check_romfs(a.romfs, a.mod)
     for s in shorts:
         print(f"SHORT {s.actor}: {s.path} entry {s.entry} < {s.need} ({s.rule})")
-    print(f"size_guard: {n} new actor packs, {len(shorts)} short entries")
+    print(f"size_guard: {n} new actor packs (and the game packs it replaces), {len(shorts)} short entries")
     return 1 if shorts else 0
 
 
