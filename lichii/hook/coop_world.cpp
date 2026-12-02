@@ -14,6 +14,7 @@
 #include "coop/host/game_items.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop/presence/show_delay.hpp"
 
 namespace CoopWorld {
 
@@ -1124,7 +1125,17 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
     }
 }
 
-std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_t now_us) const {
+// Row 392 (review): moves come at most every kMoveEveryUs and are shown up to ShowDelay::kMaxUs late; the kept
+// ones must reach back past that (a few to spare), or the copy sits on its oldest move on a slow link.
+static_assert((WorldSync::kKeepSamples - 1) * WorldSync::kMoveEveryUs >=
+                  coop::presence::ShowDelay::kMaxUs + 4 * WorldSync::kMoveEveryUs,
+              "kKeepSamples must cover the longest show delay");
+
+std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_t now_us,
+                                                   coop::protocol::Vec3* velocity) const {
+    if (velocity != nullptr) {
+        *velocity = {};  // held at a sample or its rest place: still
+    }
     // #239: as late as the mover's puppet (its player's show delay; 100 ms on a LAN, as before).
     const std::uint64_t behind = std::max(kBehindUs, CoopShowDelay::Us(r.player));
     const std::uint64_t t = now_us > behind ? now_us - behind : 0;
@@ -1144,6 +1155,15 @@ std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_
             continue;
         }
         const float f = static_cast<float>(t - a.time_us) / static_cast<float>(b.time_us - a.time_us);
+        if (velocity != nullptr) {
+            // Row 392: the speed between the two moves it is shown between (CoopObjects::Place follows it each game
+            // frame with it, as jitter-b's townspeople: written where the present worked it out, a pot or crate
+            // carried, thrown or pushed by another player stepped unevenly on our screen).
+            const float dt = static_cast<float>(b.time_us - a.time_us) / 1e6f;
+            for (std::size_t k = 0; k < 3; ++k) {
+                (*velocity)[k] = (b.position[k] - a.position[k]) / dt;
+            }
+        }
         Sample s;
         s.time_us = t;
         float dot = 0.0f;
@@ -1230,10 +1250,12 @@ void WorldSync::Poses(std::uint64_t now_us, std::vector<CoopObjects::PoseWrite>&
         if (r == remote_.end()) {
             continue;
         }
-        if (const auto s = PoseAt(r->second, now_us)) {
+        coop::protocol::Vec3 velocity{};
+        if (const auto s = PoseAt(r->second, now_us, &velocity)) {
             CoopObjects::PoseWrite w;
             w.address = address;
             w.position = s->position;
+            w.velocity = velocity;  // row 392: followed each game frame (0: settles where it is held)
             w.rotation = CoopObjects::MatOf(s->rotation);
             w.still = true;  // row 385: placed from another game's moves each frame (carried, thrown, pushed)
             out.push_back(w);
