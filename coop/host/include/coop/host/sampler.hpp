@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop/host/outgoing.hpp"
@@ -51,6 +52,14 @@ struct SamplerSettings {
 inline constexpr std::uint64_t kFrameAgeMaxUs = 250'000;  // a 4 fps frame (review-jitter)
 // Row 391: a game frame older than this at least (and twice the mean frame time) is a stall.
 inline constexpr std::uint64_t kStallMinUs = 50'000;
+// puppet-smooth-405-2 (owner rc7 field run: B 'P65 steps ... uneven 0.35 (worst 20.52)', one near-zero drawn step
+// next to a normal one about every 5 s while A had ~1 present over 40 ms per 5 s): a still sample (velocity 0) for
+// every stall over stall_after_us() (2 frames, ~66 ms) put a stop into a run on the others' screens: presence eased
+// the puppet to rest at the stall's time, its Follower rested it, then the next frame's sample rushed it on. The
+// others draw kFloorUs (100 ms) late, so a game frame that comes within kStillStallUs is still in time to be
+// joined to the one before (no stop, no carrying on past the last sample): only a stall longer than that is a
+// standstill worth saying. Below the 100 ms show delay floor (coop_show_delay.h kFloorUs) by a 10 ms margin.
+inline constexpr std::uint64_t kStillStallUs = 90'000;
 inline std::uint64_t frame_aligned_us(std::uint64_t server_now_us, std::uint64_t age_us) {
   if (age_us == 0 || age_us > kFrameAgeMaxUs || age_us > server_now_us) return server_now_us;
   return server_now_us - age_us;
@@ -131,6 +140,14 @@ class Sampler {
   // game frame time (a frame's normal jitter stays under it), at least
   // kStallMinUs, at most kFrameAgeMaxUs.
   std::uint64_t stall_after_us() const;
+  // puppet-smooth-405-2: stalls over since the last take: `joined` over stall_after_us() but within
+  // kStillStallUs (no still sample: the next frame is joined to the last), `stopped` longer (a still sample).
+  struct StallCounts {
+    std::uint32_t joined = 0;
+    std::uint32_t stopped = 0;
+    std::uint64_t longest_us = 0;
+  };
+  StallCounts take_stall_counts() { return std::exchange(stall_counts_, StallCounts{}); }
   std::vector<Outgoing> frame(PlayerReader& reader, std::uint64_t server_now_us) {
     return frame(reader.read(), server_now_us);
   }
@@ -202,6 +219,9 @@ class Sampler {
   std::uint64_t hold_floor_us_ = 0;  // the last held sample's time: frame() stamps after it
   std::uint64_t last_frame_us_ = 0;  // row 391: the newest game frame's stamp seen
   double frame_period_us_ = 0.0;     // row 391: the mean game frame time
+  StallCounts stall_counts_;          // puppet-smooth-405-2
+  std::uint64_t stall_frame_us_ = 0;  // the stalled frame (0: none), counted when a newer one comes
+  std::uint64_t stall_age_us_ = 0;    // how old it got
 };
 
 }  // namespace coop::host

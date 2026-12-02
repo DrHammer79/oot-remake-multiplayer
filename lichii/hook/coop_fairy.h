@@ -25,6 +25,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -142,9 +143,20 @@ public:
     // unreliable, and a player whose build sends none must still get a fairy).
     static constexpr std::uint64_t kStaleMs = 600;
 
+    // puppet-smooth-405-2 (owner rc7 field run: B 'fairy ... P1 target jump 1.0-3.7 m', 111 in one session): her
+    // offset is in her Link's frame as it was when sent, but it was put on the puppet's turn as SHOWN, a show delay
+    // (CoopShowDelay, 100 ms and up) older, and only the newest sample was kept: each quick turn of their Link swung
+    // her round the puppet by up to twice her distance, once when the sample came and back when the puppet turned.
+    // The samples are kept by arrival for kKeepMs, and Fresh gives each player's offset as of `now_ms - delay`
+    // (that player's show delay, the puppet's own lateness), between the two samples around it.
+    static constexpr std::uint64_t kKeepMs = 1000;
+    static constexpr std::size_t kKeepMax = 64;  // 30 a second for kKeepMs, and room
+    using DelayMs = std::function<std::uint64_t(std::uint8_t)>;
+
     void Receive(const coop::protocol::NaviSample& m, std::uint64_t now_ms);
     void Forget(std::uint8_t number);
-    std::map<std::uint8_t, coop::protocol::NaviSample> Fresh(std::uint64_t now_ms) const;
+    // No `delay`: the newest sample (as before).
+    std::map<std::uint8_t, coop::protocol::NaviSample> Fresh(std::uint64_t now_ms, const DelayMs& delay = {}) const;
 
 private:
     struct Kept {
@@ -152,7 +164,7 @@ private:
         std::uint64_t ms = 0;
     };
     mutable std::mutex mutex_;
-    std::map<std::uint8_t, Kept> kept_;  // guarded
+    std::map<std::uint8_t, std::deque<Kept>> kept_;  // guarded; by arrival, oldest first
 };
 
 // Turns the puppets' targets into fairy targets. The present thread only.

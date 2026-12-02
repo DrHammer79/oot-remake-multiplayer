@@ -1036,8 +1036,8 @@ TEST_CASE("host sampler: a stalled game frame goes out as a still sample at the 
   const float last_x = 0.2f * 19.0f;
   // Presents go on, the game frame does not: inside the line nothing goes out (same frame).
   CHECK(decode(s.frame(at(last_x), frame, false, frame + 40'000)).samples.empty());
-  // Past the line: one still sample at the present's time, at the frame's place.
-  const std::uint64_t present = frame + 80'000;
+  // Past the line (and kStillStallUs, puppet-smooth-405-2): one still sample at the present's time, at the frame's place.
+  const std::uint64_t present = frame + kStillStallUs + 10'000;
   const auto still = decode(s.frame(at(last_x), frame, false, present));
   REQUIRE(still.samples.size() == 1);
   CHECK(still.samples[0].time.server_time_us == present);
@@ -1052,6 +1052,43 @@ TEST_CASE("host sampler: a stalled game frame goes out as a still sample at the 
   CHECK(next.samples[0].time.server_time_us > present);
   REQUIRE(next.samples[0].velocity);
   CHECK((*next.samples[0].velocity)[0] > 0.0f);
+}
+
+// puppet-smooth-405-2 (owner rc7 field run: a near-zero drawn step next to a normal one about every 5 s on the
+// watcher, uneven worst 20): a stall past the stall line but within kStillStallUs (the others' 100 ms show delay
+// floor) sends no still sample: the next frame is joined to the last one, moving, so no stop is put into a run.
+TEST_CASE("host sampler: a short stall mid-run is joined, not stopped, and the stalls are counted (puppet-smooth-405-2)") {
+  Sampler s;
+  constexpr std::uint64_t kGame = 33'333;
+  std::uint64_t frame = kStart;
+  for (int i = 0; i < 20; ++i) {
+    frame = kStart + static_cast<std::uint64_t>(i) * kGame;
+    REQUIRE(decode(s.frame(at(0.2f * static_cast<float>(i)), frame, false, frame + 5'000)).samples.size() == 1);
+  }
+  REQUIRE(s.stall_after_us() < kStillStallUs);
+  const float last_x = 0.2f * 19.0f;
+  // 75 ms: past the stall line (~67 ms), within kStillStallUs: nothing goes out (no velocity 0 point).
+  for (std::uint64_t age = 40'000; age <= 85'000; age += 15'000) {
+    CHECK(decode(s.frame(at(last_x), frame, false, frame + age)).samples.empty());
+  }
+  // The game goes on: the next frame at its own time, moving, joined to the frame before the stall.
+  const std::uint64_t next_frame = frame + 90'000;
+  const auto next = decode(s.frame(at(last_x + 0.2f), next_frame, false, next_frame + 3'000));
+  REQUIRE(next.samples.size() == 1);
+  CHECK(next.samples[0].time.server_time_us == next_frame);
+  REQUIRE(next.samples[0].velocity);
+  CHECK((*next.samples[0].velocity)[0] > 0.0f);
+  auto counts = s.take_stall_counts();
+  CHECK(counts.joined == 1);
+  CHECK(counts.stopped == 0);
+  CHECK(counts.longest_us == 85'000);
+  CHECK(s.take_stall_counts().joined == 0);  // taken
+  // A long stall (a standstill): still stopped as row 391 wants, and counted so.
+  CHECK(decode(s.frame(at(last_x + 0.2f), next_frame, false, next_frame + kStillStallUs + 20'000)).samples.size() == 1);
+  (void)s.frame(at(last_x + 0.4f), next_frame + kStillStallUs + 30'000, false, next_frame + kStillStallUs + 31'000);
+  counts = s.take_stall_counts();
+  CHECK(counts.joined == 0);
+  CHECK(counts.stopped == 1);
 }
 
 TEST_CASE("host sampler: no present time, no stall line (row 391)") {

@@ -179,7 +179,20 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
       frame_period_us_ = frame_period_us_ == 0.0 ? dt : frame_period_us_ + (dt - frame_period_us_) * 0.1;
     }
     if (frame_us != last_frame_us_) last_frame_us_ = frame_us;
-    stalled = present_us > frame_us && present_us - frame_us > stall_after_us();
+    const std::uint64_t age = present_us > frame_us ? present_us - frame_us : 0;
+    // puppet-smooth-405-2: a stall shorter than kStillStallUs is joined, not stopped (see kStillStallUs).
+    stalled = age > (std::max)(stall_after_us(), kStillStallUs);
+    // Counted once a stall is over (a newer frame), by how old its frame got.
+    if (stall_frame_us_ != 0 && stall_frame_us_ != frame_us) {
+      ++(stall_age_us_ > kStillStallUs ? stall_counts_.stopped : stall_counts_.joined);
+      stall_counts_.longest_us = (std::max)(stall_counts_.longest_us, stall_age_us_);
+      stall_frame_us_ = 0;
+      stall_age_us_ = 0;
+    }
+    if (age > stall_after_us()) {
+      stall_frame_us_ = frame_us;
+      stall_age_us_ = (std::max)(stall_age_us_, age);
+    }
   }
   // Just after a hold the frame's time can be older than the last held
   // sample's: stamp after it (hold), each frame a little later, until the
