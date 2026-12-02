@@ -118,6 +118,14 @@ public:
     // is for); nothing without one (no pool, all taken, or the moment a new look
     // goes through the neutral copy): the puppet wears the neutral copy.
     std::optional<std::size_t> CopyOf(std::uint8_t number) const;
+    // Row 409: our own character pick and its custom options (our carried stand-in wears them).
+    std::uint16_t OwnCharacter() const { return character_; }
+    std::uint32_t OwnCustom() const { return custom_; }
+    // Row 409: our own player number (0: none, out of a session). In a session we get a copy too, painted in our
+    // own look (Set's parts) for our carried stand-in: after every other player's, so no copy of theirs moves; a
+    // player waiting on the neutral copy with none left takes ours back (we wear the neutral copy meanwhile).
+    void SetSelf(std::uint8_t number);
+    std::optional<Parts> OwnParts() const;
     // The copies player `number` holds (the worn one, then one being painted).
     std::vector<std::size_t> CopiesOf(std::uint8_t number) const;
     // Copies are given only where the puppets' copies are painted (Hookshot's
@@ -129,6 +137,10 @@ public:
 private:
     void Assign(std::uint8_t number);
     void Free(std::uint8_t number);
+    bool OwnCopyWanted() const;   // in a session, and no remote has our number
+    bool OthersWaiting() const;   // another player wants a copy they do not have yet
+
+    std::uint8_t self_ = 0;
 
     std::optional<Parts> ours_;
     bool due_ = false;
@@ -180,8 +192,14 @@ void SetCharacter(std::uint16_t number);
 std::uint16_t CharacterOf(std::uint8_t number);
 void SetCustom(std::uint32_t options);
 std::uint32_t CustomOf(std::uint8_t number);
+// Row 409: ours (Share::OwnCharacter / OwnCustom).
+std::uint16_t OwnCharacter();
+std::uint32_t OwnCustom();
 void OnEvent(const coop::net::Event& event, coop::net::Client& client);
 void Frame(coop::host::Session* session);
+// Row 409: Share::SetSelf / OwnParts (the game's thread; the look worker reads OwnParts).
+void SetSelf(std::uint8_t number);
+std::optional<Parts> OwnParts();
 std::optional<Parts> Of(std::uint8_t number);
 std::vector<Share::Job> Jobs(std::uint64_t now_ms);
 void Done(const Share::Job& job, std::uint64_t now_ms);
