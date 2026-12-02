@@ -861,8 +861,8 @@ TEST_CASE("a player flooding samples is held to the unreliable rate") {
   h.clear();
   PlayerSample sample;
   sample.time = {1, 1};
-  for (int i = 0; i < 1000; ++i) h.receive(1, sample, kChannelPlayerSamples);
-  CHECK(h.to(2).size() == 480);
+  for (int i = 0; i < 2000; ++i) h.receive(1, sample, kChannelPlayerSamples);
+  CHECK(h.to(2).size() == 1200);  // row 405: a burst of twice unreliable_per_second (600)
   // A player at the protocol's own rate, 60 samples a second, is never cut.
   h.clear();
   h.now += 10'000'000;
@@ -6328,6 +6328,66 @@ TEST_CASE("one player hears at most voice_max_speakers voices at once") {
   CHECK(heard(4) == std::vector<std::uint8_t>{1});
 }
 
+TEST_CASE("row 405: a player's stream and its objects each have their own budget, over the protocol's own need") {
+  Harness h;
+  h.join(1, "Link");
+  h.join(2, "Zelda");
+  h.clear();
+  PlayerSample sample;
+  sample.time = {1, 1};
+  PlayerPose pose;
+  pose.time = {1, 1};
+  pose.skeleton = 7;
+  // The peak a 2-player game sends (session.hpp unreliable_per_second): per frame at 60 a second a PLAYER_SAMPLE,
+  // and every other frame a pose send of 8 messages (body, 6 held pieces, Navi), plus 25 changing objects at 20 a
+  // second, for 10 seconds. Before row 405 one budget of 240 a second held both channels and cut it.
+  int objects = 0;
+  for (int f = 0; f < 600; ++f) {
+    h.now += 16'667;
+    h.receive(1, sample, kChannelPlayerSamples);
+    if (f % 2 == 0) {
+      for (int m = 0; m < 8; ++m) h.receive(1, pose, kChannelPlayerSamples);
+    }
+    if (f % 3 == 0) {
+      for (std::uint64_t o = 0; o < 25; ++o) {
+        h.receive(1, ObjectSample{0, placed(100 + o), 0, state_at(1, 12)}, kChannelObjectSamples);
+        ++objects;
+      }
+    }
+  }
+  CHECK(objects == 5000);
+  CHECK(h.session.stats().rate_limited == 0);
+  CHECK(rate_limited_text(h.session.stats()).empty());
+  // An object flood uses up channel 4's budget only: the player's samples still all go.
+  h.clear();
+  h.now += 10'000'000;
+  for (std::uint64_t o = 0; o < 5000; ++o) {
+    h.receive(1, ObjectSample{0, placed(100 + o % 25), 0, state_at(1, 12)}, kChannelObjectSamples);
+  }
+  const auto limited = h.session.stats().rate_limited;
+  CHECK(limited == 5000 - 2 * 1200);
+  for (int i = 0; i < 60; ++i) {
+    h.now += 16'667;
+    h.receive(1, sample, kChannelPlayerSamples);
+  }
+  CHECK(h.session.stats().rate_limited == limited);
+  std::size_t samples = 0;
+  for (const Sent& sent : h.to(2)) samples += std::holds_alternative<PlayerSample>(sent.message) ? 1 : 0;
+  CHECK(samples == 60);
+  // What was dropped is said by player and type.
+  CHECK(rate_limited_text(h.session.stats()) == "player 1 OBJECT_SAMPLE " + std::to_string(5000 - 2 * 1200));
+}
+
+TEST_CASE("row 405: rate_limited_text puts the biggest first, at most `most`, a type with no name by number") {
+  Stats s;
+  s.rate_limited_by[{1, static_cast<std::uint16_t>(MessageType::player_pose)}] = 40;
+  s.rate_limited_by[{2, static_cast<std::uint16_t>(MessageType::object_sample)}] = 300;
+  s.rate_limited_by[{1, 9999}] = 5;
+  CHECK(rate_limited_text(s) == "player 2 OBJECT_SAMPLE 300, player 1 PLAYER_POSE 40, player 1 type 9999 5");
+  CHECK(rate_limited_text(s, 1) == "player 2 OBJECT_SAMPLE 300");
+  CHECK(rate_limited_text(Stats{}).empty());
+}
+
 TEST_CASE("voice frames have a budget of their own, apart from the samples'") {
   ObjectHarness h;
   h.receive(1, sample_at("KokiriForest", {0, 0, 0}), kChannelPlayerSamples);
@@ -7019,7 +7079,8 @@ TEST_CASE("local players: seats' envelopes do not use up their game's own messag
   PlayerSample sample;
   sample.time = {1, 1};
   sample.position = Vec3{1.0f, 0.0f, 0.0f};
-  for (int i = 0; i < 600; ++i) h.receive(1, *local_envelope(1, sample), kChannelPlayerSamples);
+  // (row 405: past a burst of twice unreliable_per_second, 1200)
+  for (int i = 0; i < 1500; ++i) h.receive(1, *local_envelope(1, sample), kChannelPlayerSamples);
   CHECK(h.session.stats().rate_limited > 0);  // the seat is held to its own rate
   h.clear();
   sample.time = {2, 1};

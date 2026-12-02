@@ -439,7 +439,9 @@ void HostService::say_counts() {
   }
   if (now.rate_limited != shown_limited_ &&
       (shown_limited_ == 0 || now.rate_limited / 100 != shown_limited_ / 100)) {
-    say("messages over a player's rate dropped so far: " + count(now.rate_limited));
+    // Row 405: and whose and which (a puppet's stream cut shows as PLAYER_POSE / PLAYER_SAMPLE here).
+    const std::string by = rate_limited_text(now);
+    say("messages over a player's rate dropped so far: " + count(now.rate_limited) + (by.empty() ? "" : " (" + by + ")"));
   }
   shown_limited_ = now.rate_limited;
   // Enemy counts (issues 105, 133), at most every 5 s while they change.
