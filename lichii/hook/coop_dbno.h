@@ -368,6 +368,14 @@ public:
     // (only a state other than up is news to them).
     void TellAgain() { tell_again_ = true; }
     State Now() const { return state_; }
+    // Row 404: the revive's share as last told the others (DBNO_STATE: at once when the reviver changes, then at most
+    // every kStateSendRevivingUs), the value the reviver's own line shows. The downed player's line shows this one,
+    // not Output::progress: that changes every frame, and a banner text set every frame blinked for the player being
+    // revived while the reviver's line, set ten times a second, stayed steady. Empty while nothing is told (offline).
+    std::optional<float> ToldProgress() const {
+        if (!sent_) return std::nullopt;
+        return sent_->state == State::downed ? static_cast<float>(sent_->progress) / 255.0f : 0.0f;
+    }
 
 private:
     std::uint8_t PickReviver(const Input& in) const;
