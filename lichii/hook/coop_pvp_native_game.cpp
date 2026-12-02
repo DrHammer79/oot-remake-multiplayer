@@ -115,6 +115,7 @@ struct Glue {
     // Gap 9: this connection's strikes judged, by outcome (each refusal logs the counts, so the owner's log shows
     // the rate).
     std::uint64_t judged = 0;
+    std::uint64_t trusted = 0;  // row 388: strikes taken that the rewind would have refused
     std::array<std::uint64_t, proto::kPvpOutcomeMax + 1> outcomes{};
 };
 
@@ -168,6 +169,13 @@ bool DropsLegacy(std::uint8_t number, std::uint8_t cause) {
     if (!Wants(number) || !CoopPvpNative::PathBLive(g.tables)) return false;
     std::lock_guard lock(g.ledger_mutex);
     return g.ledger.Drops(number, cause);
+}
+
+void NoteLegacyTaken(std::uint8_t number, std::uint8_t cause, std::int32_t amount, std::uint64_t server_us) {
+    if (!Wants(number)) return;  // no _Pvp copy of it here: no strike of it will come
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.ledger_mutex);
+    g.ledger.Took(number, cause, amount, server_us);
 }
 
 std::uint32_t BladesOpen() {
@@ -346,6 +354,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         // match a new answer), and the refusal counts are this connection's.
         ResetLedger();
         g.judged = 0;
+        g.trusted = 0;
         g.outcomes.fill(0);
         g.mercy.Reset();
         g.own.Clear();
@@ -648,20 +657,36 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                    "{})", a, s.seq, in.guarding ? "yes" : "no");
                 }
             }
-            g.mercy.Since(CoopPvp::LastHurt());  // one mercy for both paths (row 309, review-c123-25)
-            const auto d =
-                CoopPvpNative::DecidePathB(s, pvp_on, view, in, g.tables, g.seq_gate, g.mercy, now_us,
-                                           &g.native_ledger);
-            if (!d) {
-                continue;  // not ours, a repeated seq, PvP off: no answer
-            }
-            g.struck_us.fetch_or(Bit(a), std::memory_order_relaxed);
             std::optional<std::uint8_t> object_cause;
             if (s.source == proto::PvpSource::shot || s.source == proto::PvpSource::blast) {
                 std::lock_guard lock(g.mutex);
                 object_cause = g.made.Cause(s.object, a, SteadyUs());
             }
-            if (const auto key = CoopPvpNative::KeyOfStrike(s.source, object_cause)) {
+            const auto strike_key = CoopPvpNative::KeyOfStrike(s.source, object_cause);
+            std::optional<std::int32_t> legacy_paid;
+            if (strike_key && s.victim == self) {
+                // Row 388: the same swing's 242 that already took life here (the cross-path guard; no mercy).
+                std::lock_guard lock(g.ledger_mutex);
+                legacy_paid = g.ledger.SettleTaken(a, *strike_key, now_us);
+            }
+            g.mercy.Since(CoopPvp::LastHurt());  // closes the native gate only (row 388: no mercy refusal)
+            const auto d =
+                CoopPvpNative::DecidePathB(s, pvp_on, view, in, g.tables, g.seq_gate, g.mercy, now_us,
+                                           &g.native_ledger, legacy_paid);
+            if (!d) {
+                continue;  // not ours, a repeated seq, PvP off: no answer
+            }
+            g.struck_us.fetch_or(Bit(a), std::memory_order_relaxed);
+            if (d->take > 0) {
+                // Row 388: what the rewind (5.6) would have refused; the strike is the attacker's word and is taken.
+                if (const auto would = CoopPvpNative::Refusal(s, view, now_us)) {
+                    ++g.trusted;
+                    LOG_INFO(Core, "coop: pvp native: P{}'s strike {} taken on the attacker's word (the rewind says "
+                                   "outcome {}, {} ms old; {} so far)", a, s.seq, static_cast<int>(*would),
+                             s.seen_us <= now_us ? (now_us - s.seen_us) / 1000 : 0, g.trusted);
+                }
+            }
+            if (const auto key = strike_key) {
                 bool fresh = false;
                 {
                     std::lock_guard lock(g.ledger_mutex);

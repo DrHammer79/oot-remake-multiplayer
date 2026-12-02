@@ -11,8 +11,8 @@
 //   stands on the attacker's screen, and sends PVP_HIT to that player.
 // - The victim's game decides (a laggy attacker cannot kill someone who got
 //   away on their own screen): nothing in a cutscene, a menu, while loading
-//   or paused, from an attacker who is in one, or from another scene; one hit
-//   at most every kMercyUs, as Link blinks after a hit. It takes the life and
+//   or paused, or while our Link is down or dead; nothing else (row 388: no
+//   invincible frames in PvP, the attacker's word). It takes the life and
 //   sends PVP_HURT, which every game shows as a chat notice.
 #pragma once
 
@@ -121,11 +121,10 @@ struct Local {
 
 // --- Up again (gap 10 of reports/hot-pvp-study.md) ---
 
-// After our Link gets up (a revive, the bottle fairy, a respawn after the game's death), no PvP hit for this long,
-// so a revived player is never downed again before he can move: about the 180 frames Heroes of Time keeps a
-// player off after getting up. The game's own enemies are not held off by it (the down guard's 2 s
-// CoopDbno::kMercyUs covers those, and holds only the life: a PvP hit in it still knocked Link down again).
-inline constexpr std::uint64_t kUpGraceUs = 3'000'000;
+// After our Link gets up (a revive, the bottle fairy, a respawn after the game's death), no PvP hit for this long.
+// Row 388 (OWNER: NO invincibility frames in PvP): 0. It was 3 s (Heroes of Time's 180 frames); a hit the attacker
+// saw land on a player just up was lost. Rising is now "down or dead" only.
+inline constexpr std::uint64_t kUpGraceUs = 0;
 
 // Whether our Link is out of the fight: downed or spectating (coop_dbno), or dead (life 0, or the dead status bit
 // our game sends). A life not read is not out (a load is kept off by its own status bit).
@@ -178,13 +177,12 @@ public:
     // A PVP_HIT that reached us. Nothing when it is no hit for us at all (PvP
     // off here, another victim, our own); a decision with take 0 and the
     // guarded flag when the rules keep it off.
-    // `shared_mercy`: the other path hurt us within kMercyUs (InSharedMercy): kept off as our own mercy.
+    // Row 388: no mercy and no check of the attacker's own state (the attacker's game saw it land): kept off only
+    // where our Link can take no hit (no life, down or dead, an event, a menu, a load, paused, no scene) or the
+    // attacker is not in the room.
     std::optional<Decision> Hit(const coop::protocol::PvpHit& hit, bool pvp_on, const Local& local,
-                                const Hitter& attacker, std::uint64_t now_us, bool shared_mercy = false);
-    void Reset() { last_hurt_us_.reset(); }
-
-private:
-    std::optional<std::uint64_t> last_hurt_us_;
+                                const Hitter& attacker);
+    void Reset() {}
 };
 
 // --- What the chat box shows ---
