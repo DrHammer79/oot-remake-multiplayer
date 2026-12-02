@@ -1862,6 +1862,21 @@ TEST_CASE("lift-anim-0131, a third game's carrier plays its carry, its own AI's 
         CHECK_FALSE(CoopCarriedPose::CarrierCommand("Lift"));
         CHECK_FALSE(CoopCarriedPose::CarrierCommand("Walk"));
         CHECK_FALSE(CoopCarriedPose::CarrierCommand(""));
+        // Row 384 part 2: a carry pose the AS was last told is kept under the pose copy until the player's
+        // command leaves the carry, then played over once; any other command is forgotten as before.
+        using CoopCarriedPose::UnderPose;
+        using CoopCarriedPose::UnderPoseCopy;
+        CHECK(CoopCarriedPose::CarryPose("Eaten"));
+        CHECK(CoopCarriedPose::CarryPose("LiftWait"));
+        CHECK_FALSE(CoopCarriedPose::CarryPose("Wait"));
+        CHECK(UnderPose("Walk", "Run") == UnderPoseCopy::forget);
+        CHECK(UnderPose("", "Wait") == UnderPoseCopy::forget);
+        CHECK(UnderPose("Eaten", "Eaten") == UnderPoseCopy::keep);      // carried (or the show delay's last frames)
+        CHECK(UnderPose("Eaten", "Wait") == UnderPoseCopy::replay);     // landed / put down / freed
+        CHECK(UnderPose("Eaten", "") == UnderPoseCopy::replay);         // (no command: Animate plays nothing, kept)
+        CHECK(UnderPose("LiftWait", "LiftThrow") == UnderPoseCopy::keep);
+        CHECK(UnderPose("LiftThrow", "Wait") == UnderPoseCopy::replay);  // the carrier after the throw
+        CHECK(UnderPose("LiftWalk", "DamageS") == UnderPoseCopy::replay);  // dropped on a hit
     }
     SUBCASE("not carrying: nothing held, every play the game's (lock-free)") {
         Carriers c;

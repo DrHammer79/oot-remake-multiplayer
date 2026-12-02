@@ -1632,7 +1632,9 @@ std::uint32_t ThirdLifters();
 // lift-anim-0131 (CoopLiftPlayer::ShownOfLifts .our_carrier): the player carrying our Link, 0 none (set each frame by
 // the lift glue). The planner shows them by their look donor for the whole carry, never their real Player: the donor
 // takes their bones, the game's own Ruto carry their Link plays. Any thread.
-void SetOurCarrier(std::uint8_t number);
+// Row 384: `thrown`: our Link flies their throw now (CoopLiftPlayer::Victim::Thrown, until its own landing): their
+// copy's body steps aside and is never his floor (CoopPuppetBody::Yield floor_ok). While he is held it stays as it is.
+void SetOurCarrier(std::uint8_t number, bool thrown = false);
 std::uint32_t ThirdLifted();
 // lift-hot-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
 // is held (not thrown), 0 none (set each frame by the lift glue). Any thread.
