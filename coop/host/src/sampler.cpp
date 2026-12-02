@@ -160,8 +160,27 @@ bool Sampler::should_send(const PlayerReading& reading, std::uint64_t now) const
   return false;
 }
 
+std::uint64_t Sampler::stall_after_us() const {
+  const double twice = 2.0 * frame_period_us_;
+  if (!(twice > static_cast<double>(kStallMinUs))) return kStallMinUs;
+  if (twice >= static_cast<double>(kFrameAgeMaxUs)) return kFrameAgeMaxUs;
+  return static_cast<std::uint64_t>(twice);
+}
+
 std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading,
-                                     std::uint64_t frame_us, bool title_up) {
+                                     std::uint64_t frame_us, bool title_up, std::uint64_t present_us) {
+  // Row 391: the mean game frame time, from the frames' own stamps (only when they are frame stamps:
+  // the present's time is given). A long frame counts as at most kStallMinUs, so a stall does not
+  // raise the stall line for the next one.
+  bool stalled = false;
+  if (present_us != 0) {
+    if (frame_us > last_frame_us_ && last_frame_us_ != 0 && frame_us - last_frame_us_ <= kFrameAgeMaxUs) {
+      const double dt = static_cast<double>((std::min)(frame_us - last_frame_us_, kStallMinUs));
+      frame_period_us_ = frame_period_us_ == 0.0 ? dt : frame_period_us_ + (dt - frame_period_us_) * 0.1;
+    }
+    if (frame_us != last_frame_us_) last_frame_us_ = frame_us;
+    stalled = present_us > frame_us && present_us - frame_us > stall_after_us();
+  }
   // Just after a hold the frame's time can be older than the last held
   // sample's: stamp after it (hold), each frame a little later, until the
   // frames pass it.
@@ -173,6 +192,12 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     } else {
       hold_floor_us_ = 0;
     }
+  }
+  // Row 391: the game frame read is a stall's: the player has stood at its place since; say so as of now (a
+  // still sample, see frame() in sampler.hpp). Later frames are stamped after it (the hold floor).
+  if (stalled && present_us > server_now_us) {
+    server_now_us = present_us;
+    hold_floor_us_ = present_us;
   }
   std::vector<Outgoing> out;
   // Issue #341: the title stay. It starts with the title's menu and ends only on a live Link with the menu down: the

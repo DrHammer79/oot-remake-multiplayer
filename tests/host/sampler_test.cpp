@@ -1018,3 +1018,49 @@ TEST_CASE("host sampler: a change of row 380's Move variables alone is sent (the
   REQUIRE(d.samples.size() == 1);
   CHECK_FALSE(d.samples[0].as_vars->move);
 }
+
+// Row 391 (puppets jump): a game frame that stays the newest past twice the mean frame time is a
+// stall. The present's reading goes out once as a still sample stamped at the present, so the
+// others interpolate to a stop instead of carrying the puppet on and pulling it back.
+TEST_CASE("host sampler: a stalled game frame goes out as a still sample at the present's time (row 391)") {
+  Sampler s;
+  constexpr std::uint64_t kGame = 33'333;  // a 30 fps game frame
+  std::uint64_t frame = kStart;
+  for (int i = 0; i < 20; ++i) {  // running: one sample per game frame, stamped with the frame
+    frame = kStart + static_cast<std::uint64_t>(i) * kGame;
+    const auto d = decode(s.frame(at(0.2f * static_cast<float>(i)), frame, false, frame + 5'000));
+    REQUIRE(d.samples.size() == 1);
+    CHECK(d.samples[0].time.server_time_us == frame);
+  }
+  CHECK(s.stall_after_us() == doctest::Approx(2 * kGame).epsilon(0.05));
+  const float last_x = 0.2f * 19.0f;
+  // Presents go on, the game frame does not: inside the line nothing goes out (same frame).
+  CHECK(decode(s.frame(at(last_x), frame, false, frame + 40'000)).samples.empty());
+  // Past the line: one still sample at the present's time, at the frame's place.
+  const std::uint64_t present = frame + 80'000;
+  const auto still = decode(s.frame(at(last_x), frame, false, present));
+  REQUIRE(still.samples.size() == 1);
+  CHECK(still.samples[0].time.server_time_us == present);
+  CHECK((*still.samples[0].position)[0] == doctest::Approx(last_x));
+  REQUIRE(still.samples[0].velocity);
+  CHECK((*still.samples[0].velocity)[0] == 0.0f);
+  // Still stalled: nothing more (nothing changed).
+  CHECK(decode(s.frame(at(last_x), frame, false, present + 16'000)).samples.empty());
+  // The game goes on: the next frame (after the last stalled present) goes out after it, moving again.
+  const auto next = decode(s.frame(at(last_x + 0.2f), present + 18'000, false, present + 20'000));
+  REQUIRE(next.samples.size() == 1);
+  CHECK(next.samples[0].time.server_time_us > present);
+  REQUIRE(next.samples[0].velocity);
+  CHECK((*next.samples[0].velocity)[0] > 0.0f);
+}
+
+TEST_CASE("host sampler: no present time, no stall line (row 391)") {
+  Sampler s;
+  CHECK(s.stall_after_us() == kStallMinUs);
+  // Readings stamped with the present itself (the emulator without frame stamps): as before.
+  for (int i = 0; i < 5; ++i) {
+    const auto d = decode(s.frame(at(0.1f * static_cast<float>(i)), kStart + i * kFrameUs));
+    REQUIRE(d.samples.size() == 1);
+    CHECK(d.samples[0].time.server_time_us == kStart + i * kFrameUs);
+  }
+}
