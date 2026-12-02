@@ -101,7 +101,7 @@ struct Glue {
     std::array<float, 3> flight_velocity{};
     std::uint64_t flight_us = 0;
     // Row 406: held (Victim::Carried, not thrown), the hands our Link is put in this frame and its stamp (0 none, fresh
-    // as input_off_us): HeldStillStep gives the velocity back to them (CoopLiftPlayer::HoldVelocity) instead of 0.
+    // as input_off_us): HeldStillStep puts our Link there every game frame (row 410).
     std::array<float, 3> hold_hands{};
     std::uint64_t hold_us = 0;
     // Row 408 (CoopLiftPlayer::AfterLift): our Link was in a lift (held, thrown, its input off or put); the frame all of
