@@ -4,9 +4,9 @@
 //
 // Lifter: the director keeps where the game had each copy (CoopPuppet::WatchGamePlaces); Lifter sees the game's
 // own lift on a copy and asks; from then on the director leaves that copy to the game (CoopPuppet::SetGameHolds)
-// and its places go to the lifted game. Lifted: Victim decides; while lifted our Link is put on the lifter's
-// places by the object walk with the game's own setter (CoopObjects::PlaceOurLink) and its input check answers
-// "off" (OurInputOff, the input-off wrap).
+// and its places go to the lifted game. Lifted: Victim decides; row 419: while lifted our REAL Link is held and
+// thrown by the carrier's real Player copy's own Lifter (CoopPuppet::SetOurCarry), never put by us, and its input
+// check answers "off" (OurInputOff, the input-off wrap).
 
 #include "coop_lift_player_game.h"
 

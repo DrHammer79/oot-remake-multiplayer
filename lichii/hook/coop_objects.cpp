@@ -764,11 +764,6 @@ bool RallyBallSentBackByUs(Reader& r, u64 ball, u64 link) {
     return CoopShotReflect::OurHit(guest, ball, link, CoopShotReflect::Way::melee);
 }
 
-// main's base as the object walk found it for this game process (lift-hold-0131: CarriedGravityStep's checks).
-std::atomic<std::uint64_t>& TheWalkMain() {
-    static std::atomic<std::uint64_t> main{0};
-    return main;
-}
 // Native boss sync: main's base for the boss caller (set by the walk).
 std::atomic<std::uint64_t>& TheBossMain() {
     static std::atomic<std::uint64_t> main{0};
@@ -4312,7 +4307,6 @@ private:
         if (process != process_) {
             process_ = process;
             main_ = FindMain(system, process);
-            TheWalkMain().store(main_);  // lift-hold-0131: CarriedGravityStep's main
             actors_.clear();
             first_ = true;
             list_said_ = false;  // row 267: the list head once per game process

@@ -1253,7 +1253,8 @@ inline LiftShown ShownOfLifts(std::uint8_t we_hold, std::uint8_t carried_by,
     return out;
 }
 
-// lift-hold-0131 (owner 2026-12-01, final rc 6ed24e5e6: "they don't stay in hand, they fall through you and teleport
+// History (row 419 removed this: no gravity 0, no puts; carried_gravity below is kept only for row 385's held
+// copies' call checks). lift-hold-0131 (owner 2026-12-01, final rc 6ed24e5e6: "they don't stay in hand, they fall through you and teleport
 // back to your hand"; "just have it built like how the game holds Ruto"). The carried game's log (owner-final2 A,
 // lift 1-4) shows our own Link playing Fall / Slide / Fall ... Land through every carry: each LIFT_PLACE puts our Link
 // in the carrier's hands with the game's setter (PlaceOurLink, the Mover), and between two places its own character
