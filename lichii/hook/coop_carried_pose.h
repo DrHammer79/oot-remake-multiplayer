@@ -187,10 +187,13 @@ inline bool CarryPose(std::string_view command) {
 // never told the 'Fall', 'Land' and 'Wait' that followed (A 24330) and kept 'Slide' on every slot the bones do not
 // cover; B 22828-22847: B's own Lifter then took the copy again, unasked, and let it go by its own drop, after which
 // nothing told the AS anything). One replay is not enough: after a carry the copy's AS FOLLOWS its player's commands
-// for kFollowAfterCarryMs (`following`: each new command played, and finished, as when the pose copy does not drive),
+// (row 400: for 6 s; row 402: for good) (`following`: each new command played, and finished, as when the pose copy does not drive),
 // from the carry-over replay or from the frame our own Lifter lets go of the copy (the game's drop or throw). Then the
 // name is forgotten as before, with the AS on the player's last command (a landing's 'Wait', not a carry clip).
-inline constexpr std::uint64_t kFollowAfterCarryMs = 6000;  // a throw's flight (<= 4 s, ThrowLaunch kMaxUs) + its landing
+// Row 402 (owner rc7: "they get frozen in the animation they were in when they got dropped"; rc7 A 9337 'Wait' ->
+// 'DamageS', A 9347 'carry over 1: its AS stays on DamageS'): the window's end left the AS on whatever it played then,
+// and nothing told it a command again. No window now: once carried, the copy follows for good (Slot::carry_follow,
+// cleared only with the slot).
 enum class UnderPoseCopy { forget, keep, replay, finish };
 inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now, bool replay_owed = false,
                                bool following = false) {

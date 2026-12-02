@@ -164,8 +164,6 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
 std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest, bool after_call);  // lift-hold-0131
-std::optional<CoopPuppet::Call> ThrownVelocityStep(CoopPuppet::Guest& guest, bool after_call,
-                                                   std::uint64_t result);  // lift-throw-0131-2
 std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool after_call,
                                               std::uint64_t result);  // row 385
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
@@ -2523,10 +2521,7 @@ struct OurLinkPut {
     std::array<float, 3> at{};
     u64 asked_ms = 0;
     std::optional<std::array<float, 3>> facing;  // lift-view-0131: turned to face it (flat); nothing: its own facing
-    bool once = false;  // row 400: put by one walk only (a throw's launch place), never put again
 };
-// Row 400 (ThrowLaunch placed_us): when a walk handed the last `once` place to the game (ms, SteadyNowMs); 0: not yet.
-std::atomic<u64> g_once_put_ms{0};
 std::mutex& OurLinkPutMutex() {
     static std::mutex m;
     return m;
@@ -2872,12 +2867,6 @@ public:
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
                                       std::uint64_t) -> std::optional<CoopPuppet::Call> {
                                        return CarriedGravityStep(guest, after_call);
-                                   });
-                // lift-throw-0131-2: thrown, our Link is handed the throw's velocity by its controller's own call.
-                CoopSvc::AddCaller(CoopCallerOrders::kLiftThrown,
-                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
-                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
-                                       return ThrownVelocityStep(guest, after_call, result);
                                    });
                 // Row 385: held, our Link's velocity is 0 every frame (the setter's teleport keeps its fall speed).
                 CoopSvc::AddCaller(CoopCallerOrders::kLiftHeldStill,
@@ -7452,9 +7441,6 @@ private:
             {
                 std::lock_guard lock(OurLinkPutMutex());
                 put = TheOurLinkPut();
-                // Row 400: a once place is taken by this walk only (the throw's launch: no pin to the hands while
-                // its velocity is given, which cut every rc5/rc6 throw's Fall short).
-                if (put.once) TheOurLinkPut().asked_ms = 0;
             }
             const u64 now_ms = SteadyNowMs();
             if (put.asked_ms != 0 && now_ms - put.asked_ms <= 200) {
@@ -7472,7 +7458,6 @@ private:
                         p.rotation = true;
                     }
                     wish.insert(wish.begin(), p);
-                    if (put.once) g_once_put_ms.store(now_ms == 0 ? 1 : now_ms, std::memory_order_release);
                 }
             }
         }
@@ -8071,8 +8056,7 @@ std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest, boo
     }
     pending.reset();
     const auto link = OurLinkActor();
-    // lift-throw-0131-2: thrown, our Link falls by its own controller (gravity 1) while its input stays off.
-    const bool held = CoopLiftPlayerGame::OurInputOff() && !CoopLiftPlayerGame::OurThrow();
+    const bool held = CoopLiftPlayerGame::OurInputOff();  // row 402: held or on a throw's arc (a moving hold)
     const auto want = gravity.Frame(held, link.value_or(0));
     if (!want) return std::nullopt;
     const u64 main = TheWalkMain().load();
@@ -8102,125 +8086,6 @@ std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest, boo
     c.s0 = *want;
     return c;
 }
-// lift-throw-0131-2 (coop_lift_player.h throw_arc, ThrowLaunch): the calc thread's step while our Link is thrown.
-// One game malloc for the velocity's 12 bytes (once), then the controller's own SetLinearVelocity (slot 0x78, only
-// the proven main+0x539cd0) every frame ThrowLaunch says, and the flight's end (our Link's main verb leaves Fall)
-// told to the glue (OurThrowLanded). Each miss is said once.
-std::optional<CoopPuppet::Call> ThrownVelocityStep(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result) {
-    namespace tv = CoopLiftPlayer::thrown_velocity;
-    namespace ba = CoopBossNative::addr;
-    static CoopLiftPlayer::ThrowLaunch launch;
-    static u64 block = 0;
-    static bool asked_block = false, pending_give = false, miss_said = false, give_said = false;
-    static u64 block_main = 0;
-    // review-b213-2: a new game process (another main): the old block is not its memory (as brain_state DropGame).
-    if (const u64 m = TheWalkMain().load(); m != 0 && m != block_main) {
-        block_main = m;
-        block = 0;
-        asked_block = false;
-        pending_give = false;
-        launch = CoopLiftPlayer::ThrowLaunch{};
-        miss_said = false;
-        give_said = false;
-    }
-    if (after_call) {
-        if (asked_block) {
-            asked_block = false;
-            block = result;
-        } else if (pending_give) {
-            launch.Given();
-        }
-        pending_give = false;
-        return std::nullopt;
-    }
-    asked_block = false;
-    pending_give = false;
-    const auto thrown = CoopLiftPlayerGame::OurThrow();
-    const auto link = OurLinkActor();
-    std::optional<std::int32_t> verb;
-    u64 table = 0, bsa = 0;
-    std::int32_t main_verb = 0;
-    if (link && *link != 0 && guest.Read(*link + ba::kActorComponents, &table, sizeof table) && table != 0 &&
-        guest.Read(table + ba::kComponentBsa, &bsa, sizeof bsa) && bsa != 0 &&
-        guest.Read(ba::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), &main_verb, sizeof main_verb)) {
-        verb = main_verb;
-    }
-    const std::uint32_t id = thrown ? thrown->id : 0;
-    const u64 placed_ms = g_once_put_ms.load(std::memory_order_acquire);
-    const u64 now_us = SteadyNowMs() * 1000;
-    const auto out = launch.Frame(id, thrown ? thrown->velocity : CoopLiftPlayer::Vec3{}, verb, now_us, placed_ms * 1000);
-    if (id == 0) give_said = false;
-    // Row 400: the flight frame by frame (its first kTrace frames, then each 10th): our Link's verb and place, so a
-    // run's log shows where the throw went (it is the proof the owner's rc6 lacked).
-    {
-        static std::uint32_t trace_id = 0;
-        static int trace_n = 0;
-        static u64 trace_start_us = 0;
-        constexpr int kTrace = 40;
-        if (id != trace_id) {
-            trace_id = id;
-            trace_n = 0;
-            trace_start_us = now_us;
-        }
-        if (id != 0 && (trace_n < kTrace || trace_n % 10 == 0) && trace_n < 150) {
-            std::array<float, 3> at{};
-            const bool at_read = link && *link != 0 && guest.Read(*link + 0x31c /* kActorPosition */, at.data(), sizeof at);
-            char where[64] = "not read";
-            if (at_read) std::snprintf(where, sizeof where, "%.2f %.2f %.2f", at[0], at[1], at[2]);
-            LOG_INFO(Core, "coop: lift: throw {} frame {} (+{} ms): main verb {}, at {}, launch place {}, {}", id,
-                     trace_n, (now_us - trace_start_us) / 1000, verb ? std::to_string(*verb) : std::string("not read"),
-                     std::string(where),
-                     placed_ms != 0 ? "put" : "not put yet",
-                     out.landed ? "landed" : out.give ? "velocity given" : "nothing given");
-        }
-        ++trace_n;
-    }
-    if (out.landed) {
-        LOG_INFO(Core, "coop: lift: our thrown Link's own flight is over (main verb {}, {} velocity gives{})",
-                 verb ? std::to_string(*verb) : std::string("not read"), launch.Gives(),
-                 out.never_fell ? "; it never went into Fall" : "");
-        CoopLiftPlayerGame::OurThrowLanded(id);
-        return std::nullopt;
-    }
-    if (!out.give) return std::nullopt;
-    const u64 main = TheWalkMain().load();
-    if (main == 0) return std::nullopt;
-    if (block == 0) {  // the velocity's guest block: the game's own malloc, once
-        asked_block = true;
-        CoopPuppet::Call c;
-        c.function = main + tv::kMalloc;
-        c.x[0] = tv::kBlockSize;
-        return c;
-    }
-    u64 p = *link;
-    for (const u64 offset : CoopLiftPlayer::carried_gravity::kChain) {
-        if (p == 0 || !guest.Read(p + offset, &p, sizeof p)) p = 0;
-    }
-    u64 vtable = 0, function = 0;
-    if (p == 0 || !guest.Read(p, &vtable, sizeof vtable) ||
-        !guest.Read(vtable + tv::kSlotSetLinearVelocity, &function, sizeof function) ||
-        !CoopLiftPlayer::VelocityCallOk(main, vtable, function) ||
-        !guest.Write(block, out.give->data(), sizeof *out.give)) {
-        if (!std::exchange(miss_said, true)) {
-            LOG_WARNING(Core, "coop: lift: our thrown Link's controller is not the proven class (controller {:#x}, "
-                              "vtable {:#x} = main+{:#x}, slot 0x78 {:#x}; want main+{:#x}): no throw velocity given",
-                        p, vtable, vtable >= main ? vtable - main : 0, function, tv::kSetLinearVelocity);
-        }
-        return std::nullopt;
-    }
-    if (!std::exchange(give_said, true)) {
-        LOG_INFO(Core, "coop: lift: our thrown Link is given {:.2f} {:.2f} {:.2f} m/s (its controller's "
-                       "SetLinearVelocity main+{:#x}, vtable main+{:#x})",
-                 (*out.give)[0], (*out.give)[1], (*out.give)[2], tv::kSetLinearVelocity, vtable - main);
-    }
-    pending_give = true;
-    CoopPuppet::Call c;
-    c.function = function;
-    c.x[0] = p;
-    c.x[1] = block;
-    return c;
-}
-
 // Row 385 (CoopLiftPlayer::HeldStill, coop_lift_player.h): the calc thread's step while our Link is held. The
 // carrier's place reaches our Link through the game's setter, a queued teleport that KEEPS the body's speed, and
 // gravity 0 clears none: our Link sank to the floor between places and was snapped back to the hands (the owner's
@@ -8231,7 +8096,7 @@ std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool aft
     static CoopLiftPlayer::HeldStill still;
     static u64 block = 0, block_main = 0;
     static bool asked_block = false, pending_give = false, miss_said = false;
-    // A new game process (another main): the old block is not its memory (as ThrownVelocityStep).
+    // A new game process (another main): the old block is not its memory (as CarriedGravityStep).
     if (const u64 m = TheWalkMain().load(); m != 0 && m != block_main) {
         block_main = m;
         block = 0;
@@ -8252,7 +8117,7 @@ std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool aft
     }
     asked_block = false;
     pending_give = false;
-    const bool held = CoopLiftPlayerGame::OurInputOff() && !CoopLiftPlayerGame::OurThrow();
+    const bool held = CoopLiftPlayerGame::OurInputOff();  // row 402: held or on a throw's arc (a moving hold)
     const auto link = OurLinkActor();
     const auto out = still.Frame(held, link.value_or(0));
     if (!out.give) return std::nullopt;
@@ -8298,11 +8163,10 @@ static_assert(CoopLiftPlayer::carried_gravity::kMainTextEnd == CoopPuppet::addr:
               CoopLiftPlayer::carried_gravity::kMainDataStart == CoopPuppet::addr::kMainDataStart &&
               CoopLiftPlayer::carried_gravity::kMainEnd == CoopPuppet::addr::kMainEnd);
 
-void PlaceOurLink(const std::array<float, 3>& at, const std::optional<std::array<float, 3>>& facing, bool once) {
+void PlaceOurLink(const std::array<float, 3>& at, const std::optional<std::array<float, 3>>& facing) {
     const u64 now = SteadyNowMs();
     std::lock_guard lock(OurLinkPutMutex());
-    if (once) g_once_put_ms.store(0, std::memory_order_release);
-    TheOurLinkPut() = OurLinkPut{at, now == 0 ? 1 : now, facing, once};
+    TheOurLinkPut() = OurLinkPut{at, now == 0 ? 1 : now, facing};
 }
 
 void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
