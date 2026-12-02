@@ -605,10 +605,18 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      by, by, lift_now, (*step.put)[0], (*step.put)[1], (*step.put)[2], Distance(*step.put, *world));
         }
     }
-    // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing. rc9b: flown by the arc's
-    // velocity given to our Link's controller (HeldStillStep reads OurFlightVelocity): put once at the arc's start
-    // (the hands), that put dropped kStartPutFrames later, then never placed: no setter teleport carries it into a wall.
+    // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing. Row 412: put on the arc
+    // every frame (the PlaceOurLink above) and the arc's velocity given to our Link's controller (HeldStillStep reads
+    // OurFlightVelocity). Each flight frame is logged (row 412: rc9 had no line between the throw and its end, so
+    // where the read went was not in the owner's log): the put, our Link's read and the velocity.
     SetFlightVelocity(step.velocity, now_us);
+    if (step.flying && step.put && step.velocity && local.our_link) {
+        LOG_INFO(Core, "coop: lift: thrown frame {}: put {:.2f} {:.2f} {:.2f}, our Link read {:.2f} {:.2f} {:.2f}, given "
+                       "{:.2f} {:.2f} {:.2f} m/s",
+                 g.victim.FlightFrames(), (*step.put)[0], (*step.put)[1], (*step.put)[2], (*local.our_link)[0],
+                 (*local.our_link)[1], (*local.our_link)[2], (*step.velocity)[0], (*step.velocity)[1],
+                 (*step.velocity)[2]);
+    }
     // Row 406: held in the hands (not thrown, not the blocked frame after a throw: Victim ended the lift there), the
     // hands go to the calc thread, whose give takes our Link back to them by its own collided move; every other frame
     // clears them at once (no lasting pull, owner row 408).
@@ -622,21 +630,19 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if (step.flying) {
             if (local.our_link && step.velocity) {
                 LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies from {:.2f} {:.2f} {:.2f} at {:.2f} {:.2f} "
-                               "{:.2f} m/s (its controller given the arc's velocity each frame, gravity 0: the game's "
-                               "own collided move)",
+                               "{:.2f} m/s (put on the arc each frame, its controller given the arc's velocity, "
+                               "gravity 0)",
                          by, (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2], (*step.velocity)[0],
                          (*step.velocity)[1], (*step.velocity)[2]);
             }
         }
     }
-    if (step.forget_put) CoopObjects::ForgetOurLinkPut();  // rc9b: the flight's start put is over
     if (step.released) {
         CoopObjects::ForgetOurLinkPut();  // F1: its own at once, where the game has it (no 200 ms pin)
         if (local.our_link) {
-            LOG_INFO(Core, "coop: lift: our Link let go from P{}'s throw at {:.2f} {:.2f} {:.2f} ({}): its own again", by,
-                     (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2],
-                     step.blocked ? "the game stopped it: a wall or the ground; speed 0, it drops there"
-                                  : "over the floor, its own fall lands it");
+            LOG_INFO(Core, "coop: lift: our Link let go from P{}'s throw at {:.2f} {:.2f} {:.2f} (over the floor, its "
+                           "own fall lands it): its own again",
+                     by, (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2]);
         }
     }
     const bool was_off = g.input_off_us.exchange(step.input_off ? now_us : 0) != 0;
