@@ -8138,6 +8138,18 @@ std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool aft
     const auto flight = CoopLiftPlayerGame::OurFlightVelocity();
     std::array<float, 4> give{};
     if (flight) give = {(*flight)[0], (*flight)[1], (*flight)[2], 0.0f};
+    // Row 406: held, not 0 but the velocity back to the hands (read our Link's place now, on this thread): the Fall the
+    // game keeps it in gives gravity 1 every frame and moves on this velocity, so a give of 0 let it sink to the floor.
+    std::optional<CoopLiftPlayer::Vec3> hold;
+    if (!flight) {
+        if (const auto hands = CoopLiftPlayerGame::OurHoldHands()) {
+            CoopLiftPlayer::Vec3 at{};
+            if (guest.Read(*link + kActorPosition, at.data(), sizeof at)) {
+                hold = CoopLiftPlayer::HoldVelocity(*hands, at);
+                give = {(*hold)[0], (*hold)[1], (*hold)[2], 0.0f};
+            }
+        }
+    }
     u64 vtable = 0, function = 0;
     if (p == 0 || !guest.Read(p, &vtable, sizeof vtable) ||
         !guest.Read(vtable + tv::kSlotSetLinearVelocity, &function, sizeof function) ||
@@ -8161,6 +8173,13 @@ std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool aft
                  tv::kSetLinearVelocity);
     }
     if (!flight) flight_said = false;
+    static bool hold_said = false;
+    if (hold && (*hold)[1] != 0.0f && !std::exchange(hold_said, true)) {
+        LOG_INFO(Core, "coop: lift: our held Link pulled back to the carrier's hands at {:.2f} {:.2f} {:.2f} m/s "
+                       "(SetLinearVelocity main+{:#x}; said once a hold): it does not sink under them (row 406)",
+                 (*hold)[0], (*hold)[1], (*hold)[2], tv::kSetLinearVelocity);
+    }
+    if (!hold) hold_said = false;
     pending_give = true;
     CoopPuppet::Call c;
     c.function = function;

@@ -2321,3 +2321,42 @@ TEST_CASE("row 406 rc8c (fails on 60fb2f97e, B 29930): a throw that finds our he
         CHECK_FALSE(s.released);  // rc8c: released + blocked on frame 1 ('the game stopped it', B 29930 ... 34762)
     }
 }
+
+namespace {
+// Row 406: the game's Fall as rc8c B shows it on a held Link: the setter's put does not win, gravity 1 is given back
+// every frame (main+0x92c6d0), it moves on the velocity it was given (falling by g on top), the floor stops it.
+Vec3 FallStep(const Vec3& at, const Vec3& given, float floor_y) {
+    const float dt = static_cast<float>(kFrame) / 1e6f;
+    Vec3 n{at[0] + given[0] * dt, at[1] + (given[1] - throw_flight::kGravity * dt) * dt, at[2] + given[2] * dt};
+    if (n[1] < floor_y) n[1] = floor_y;
+    return n;
+}
+}  // namespace
+
+TEST_CASE("row 406 rc8c (B 30889-31495): held, our Link is pulled back to the hands, never sinks to the carrier's feet") {
+    // rc8c lift 4: the carrier's feet y 96.63 (A 32346), the hands ~1.3 m over them, our Link 96.78 for 6 s.
+    const float floor_y = 96.63f;
+    const Vec3 hands{-119.41f, 97.92f, 58.27f};
+    Vec3 old_rule = hands, new_rule = hands;
+    for (int i = 0; i < 6 * 60; ++i) {
+        old_rule = FallStep(old_rule, Vec3{}, floor_y);  // before: HeldStill gave 0 every frame
+        new_rule = FallStep(new_rule, HoldVelocity(hands, new_rule), floor_y);
+    }
+    CHECK(old_rule[1] < hands[1] - 0.5f);  // the sink the owner saw (fails the hold)
+    CHECK(std::abs(new_rule[1] - hands[1]) < 0.02f);
+    // Sunk already (B 30976: 96.78): taken back up within a few frames, never faster than kMaxMps.
+    Vec3 at{-119.41f, 96.78f, 58.27f};
+    for (int i = 0; i < 20; ++i) {
+        const Vec3 v = HoldVelocity(hands, at);
+        CHECK(std::hypot(v[0], v[1], v[2]) <= hold_track::kMaxMps + 1e-3f);
+        at = FallStep(at, v, floor_y);
+    }
+    CHECK(std::abs(at[1] - hands[1]) < 0.02f);
+    CHECK(HoldVelocity(hands, Vec3{hands[0], hands[1] - 0.005f, hands[2]}) == Vec3{});  // within kDeadM: 0, as before
+}
+
+TEST_CASE("row 406: the hold's pull is only for a held Link: thrown, or the blocked frame after, it is not Carried") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+    CHECK_FALSE(v.Carried());  // the glue gives the arc's velocity (or 0 once blocked), never the hands' pull
+}

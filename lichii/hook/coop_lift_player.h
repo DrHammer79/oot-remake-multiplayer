@@ -1544,6 +1544,37 @@ private:
     int gives_ = 0;
 };
 
+// Row 406 (owner rc8c 81842ffce: "player still sinks"; shot offline/owner-rc8/owner-shot-406.webp: the carrier's
+// screen has the held player over its head, the held player's OWN screen has its Link prone at the carrier's feet).
+// Root cause, offline/owner-rc8 game-out-B (the held game): each lift's first held put lifts our Link (lift 4: B 30889
+// y 97.32, at the carrier's x/z: A 32346 has its Link at -119.44 96.63 58.23), then it sinks while the puts go on
+// every frame (B 30929 96.82, 30976..31495 96.78: the carrier's feet + 0.15, 6 s, until it struggled free at 31508);
+// lifts 1, 2, 3, 11 the same (B 29715-29929, 30247-30411, 30679-30704, 34199-34762). Out of the ground, the game has
+// our Link in its Fall (rc7 B 7684: main verb 33 at the hands), and the Fall update (main+0x92c6d0, dump/main.plain,
+// carry-throw-402-2) gives its controller gravity 1 again EVERY frame (CarriedGravity's 0 lasts no frame) and moves
+// it by the controller's own velocity; HeldStill gave that velocity 0, so nothing pulled it back up: the setter's
+// put is a queued teleport the Fall's own move goes on from (row 385), and every frame it lost a little more to the
+// fall until the Link stood on the floor under the hands, in Link's own 'Eaten' held on slot 0 (the Like Like's
+// lying pose): the prone Link of the shot. The throw found it there (B 29930: 1.2 m under the hands).
+// Fix where it starts: while held (Victim::Carried, never while thrown or on the blocked frame after), the velocity
+// HeldStill gives is not 0 but the one that takes our Link back to the hands, by the game's own collided move (the
+// SAME call and path the rc9b throw flies on): gap / kCatchS toward the hands, capped at kMaxMps; within kDeadM:
+// 0, as before. The Fall's own gravity then costs g*dt^2 (~3 mm) a frame and the next frame's give takes it back.
+// The puts go on as before (the first one takes our Link out of the ground state; last_put_ stays the hands).
+namespace hold_track {
+inline constexpr float kCatchS = 1.0f / 30.0f;  // the gap closed in two 60 fps frames (the read is a frame behind)
+inline constexpr float kMaxMps = 12.0f;         // a held Link never shoots: at most ~0.2 m a frame
+inline constexpr float kDeadM = 0.01f;          // within 1 cm of the hands: velocity 0 (row 385's hold)
+}  // namespace hold_track
+// The velocity (m/s) that takes our Link from `at` (read now) to `hands` (the held place put this frame).
+inline Vec3 HoldVelocity(const Vec3& hands, const Vec3& at) {
+    const Vec3 d{hands[0] - at[0], hands[1] - at[1], hands[2] - at[2]};
+    const float gap = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (!std::isfinite(gap) || gap < hold_track::kDeadM) return Vec3{};
+    const float speed = std::min(gap / hold_track::kCatchS, hold_track::kMaxMps);
+    return Vec3{d[0] / gap * speed, d[1] / gap * speed, d[2] / gap * speed};
+}
+
 // Row 385 part 3: a copy whose owner holds it (its owner's slot-0 animation is the lifted one: Lifted, Act_LiftRest,
 // CoopSensorClaim::Carried) or a world object another game moves (WORLD_MOVE: carried or thrown pots and rocks) is
 // teleported each frame by the same setter: its speed is cleared after that teleport too, by the same call, only on
