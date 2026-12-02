@@ -2189,3 +2189,31 @@ TEST_CASE("row 402: while our verbs carry, the place does not end the carry, the
     REQUIRE(out.place);
     CHECK(out.place->phase == proto::LiftPhase::flying);
 }
+
+TEST_CASE("row 402 rc9 guard: left inside a wall (read back stops going on along the throw), blocked in 3 frames") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+    Vec3 last{1, 2, 3};
+    for (int i = 0; i < 8; ++i) {
+        const auto s = v.Frame(At(last), now += kFrame);
+        REQUIRE(s.put);
+        last = *s.put;
+    }
+    // From here the game leaves it where it is across (x), though it follows the arc's height: still within kBlockedM
+    // of a recent put for the first frames, so only the stall guard sees it.
+    const float stuck_x = last[0];
+    int stalled_frames = 0;
+    Victim::Step s;
+    for (int i = 0; i < 10; ++i) {
+        s = v.Frame(At(Vec3{stuck_x, last[1], last[2]}), now += kFrame);
+        ++stalled_frames;
+        if (s.released) break;
+        REQUIRE(s.put);
+        last = *s.put;
+    }
+    CHECK(s.released);
+    CHECK(s.blocked);
+    CHECK(stalled_frames == throw_flight::kStallFrames + 1);  // the first stuck read still went on from the one before
+    CHECK_FALSE(s.put);
+    CHECK(v.By() == 0);
+}
