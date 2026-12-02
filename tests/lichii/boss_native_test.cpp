@@ -4211,3 +4211,439 @@ TEST_CASE("native boss: boss-3p G1: the session ends mid-fight: each copy is mad
         CHECK(t.Totals().owner_rechosen == 0);
     }
 }
+// Twinrova hand-over (coop_boss_shots.h): her bullets' wakes are read, sent by the owner and counted by a copy. Nothing
+// of the game is written.
+#include "coop_boss_shots.h"
+
+namespace {
+
+namespace bs = CoopBossShots;
+
+constexpr std::uint64_t kShotMain = 0x80020000;
+constexpr std::uint64_t kTwinrova = 0x1000000;
+constexpr std::uint64_t kRequestOff = 0x1000, kActorOff = 0x2000, kNameOff = 0x3000;
+constexpr const char* kFire = "Twinrova_Bullet_FireBullet";
+constexpr const char* kIce = "Twinrova_Bullet_IceBullet";
+constexpr const char* kTwinScene = "TwinrovaStage";
+
+template <typename T>
+void PutAt(FakeGuest& g, std::uint64_t at, T v) {
+    g.Write(at, &v, sizeof v);
+}
+
+void PutState(FakeGuest& g, std::uint64_t actor, std::uint32_t state) {
+    PutAt(g, actor + bs::addr::kActorState, state);
+}
+
+void PutActor(FakeGuest& g, std::uint64_t actor, const std::string& name, std::uint32_t state) {
+    PutAt(g, actor, kShotMain + CoopPuppet::addr::kActorVtable);
+    PutAt(g, actor + CoopPuppet::addr::kActorName, actor + kNameOff);
+    g.Write(actor + kNameOff, name.c_str(), name.size() + 1);
+    PutState(g, actor, state);
+}
+
+// A kept bullet as the game makes it: its handle at `handle` names a request whose +8 is the actor, state 3.
+std::uint64_t PutBullet(FakeGuest& g, bs::Table& t, std::uint64_t handle, const char* name) {
+    const std::uint64_t request = handle + kRequestOff, actor = handle + kActorOff;
+    PutAt(g, handle, request);
+    PutAt(g, request + bs::addr::kRequestActor, actor);
+    PutActor(g, actor, name, bs::addr::kStateKept);
+    t.KeepBullet(handle, name);
+    return actor;
+}
+
+// A frame: no call is asked and nothing of the game is written, whatever it finds.
+void Frame(bs::Table& t, FakeGuest& g, std::uint64_t now_us) {
+    const auto before = g.bytes;
+    CHECK_FALSE(t.Step(g, false, 0, kShotMain, now_us));
+    CHECK((g.bytes == before));
+}
+
+bs::Member TwinMember(bs::Role role, std::uint8_t owner, std::uint16_t epoch = 1) {
+    return {kTwinrova, role, owner, "Enemy_DungeonBoss_Twinrova", epoch};
+}
+
+void List(bs::Table& t, const bs::Member& m, std::string_view scene = kTwinScene) { t.Publish({&m, 1}, scene); }
+
+bs::BossShots Shots(std::uint32_t seq, std::vector<std::pair<std::uint32_t, const char*>> awake) {
+    bs::BossShots out;
+    out.seq = seq;
+    for (const auto& [s, name] : awake) {
+        out.recent.push_back({s, name, {1.0f, 2.0f, 3.0f}});
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("boss shots: a woken bullet counts as a shot") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    const std::uint64_t fire = PutBullet(g, t, 0x7000000, kFire);
+    PutBullet(g, t, 0x7100000, kIce);
+    List(t, TwinMember(bs::Role::owner, 1));
+    Frame(t, g, 1000);
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 1000));  // (kept bullets: no shot yet)
+    // Her AI wakes the kept fire bullet (state 3 to 4), with no create: one shot, sent with its place.
+    PutState(g, fire, bs::addr::kStateAwake);
+    const coop::protocol::Vec3 at{8.5f, 151.0f, -149.5f};
+    g.Write(fire + bs::addr::kActorPosition, at.data(), sizeof at);
+    Frame(t, g, 2000);
+    Frame(t, g, 3000);  // (still awake: the same shot)
+    auto shots = t.OwnerShots(kTwinrova, 3000);
+    REQUIRE(shots);
+    CHECK(shots->seq == 1);
+    REQUIRE(shots->recent.size() == 1);
+    CHECK(shots->recent[0] == bs::BossShot{1, kFire, at});
+    CHECK(t.GetCounts().owner_kept == 1);
+    // It ends (asleep, 6): an empty list for kKeepUs, then nothing. Woken again from there, a second shot.
+    PutState(g, fire, bs::addr::kStateAsleep);
+    Frame(t, g, 4000);
+    shots = t.OwnerShots(kTwinrova, 4000 + bs::Table::kKeepUs);
+    REQUIRE(shots);
+    CHECK(shots->recent.empty());
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 4001 + bs::Table::kKeepUs));
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 900000);
+    shots = t.OwnerShots(kTwinrova, 900000);
+    REQUIRE(shots);
+    CHECK(shots->recent.at(0).seq == 2);
+    CHECK(t.GetCounts().owner_kept == 2);
+}
+
+TEST_CASE("boss shots: a copy counts the owner's shots against its own AI's wakes, and writes nothing") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    const std::uint64_t ice = PutBullet(g, t, 0x7000000, kIce);
+    const std::uint64_t fire = PutBullet(g, t, 0x7100000, kFire);
+    List(t, TwinMember(bs::Role::copy, 2));
+    // Our AI first, the owner's first sample 0.1 s later: one pair. (Frame checks that nothing is written.)
+    Frame(t, g, 1000);
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 2000);
+    CHECK(t.GetCounts().own == 1);
+    t.Receive(kTwinrova, Shots(1, {{1, kFire}}), 100000);
+    CHECK(t.GetCounts().seen == 1);
+    CHECK(t.GetCounts().paired == 1);
+    // The same list at every walk, and it in flight: nothing more.
+    t.Receive(kTwinrova, Shots(1, {{1, kFire}}), 110000);
+    Frame(t, g, 120000);
+    CHECK(t.GetCounts().seen == 1);
+    // The owner's first, ours within kPairUs: a pair too. Another name is not one.
+    PutState(g, fire, bs::addr::kStateAsleep);
+    Frame(t, g, 200000);
+    t.Receive(kTwinrova, Shots(2, {{2, kFire}}), 300000);
+    PutState(g, ice, bs::addr::kStateAwake);
+    Frame(t, g, 400000);
+    CHECK(t.GetCounts().paired == 1);
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 500000);
+    CHECK(t.GetCounts().paired == 2);
+    // The ice bullet had no shot of the owner's. The owner's third has no bullet here, and its fourth began and ended
+    // between two samples.
+    Frame(t, g, 400001 + bs::Table::kPairUs);
+    CHECK(t.GetCounts().extra == 1);
+    t.Receive(kTwinrova, Shots(4, {{3, kIce}}), 3000000);
+    CHECK(t.GetCounts().unseen == 1);
+    Frame(t, g, 3000000 + bs::Table::kPairUs);
+    CHECK(t.GetCounts().missing == 0);
+    Frame(t, g, 3000001 + bs::Table::kPairUs);
+    CHECK(t.GetCounts().missing == 1);
+    CHECK(t.GetCounts().own == 3);
+    CHECK(t.GetCounts().owner_kept == 0);
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 3000001));
+}
+
+TEST_CASE("boss shots: a copy of an owner that sends none counts none of its own as extra") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    const std::uint64_t fire = PutBullet(g, t, 0x7000000, kFire);
+    List(t, TwinMember(bs::Role::copy, 2));
+    Frame(t, g, 1000);
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 2000);
+    Frame(t, g, 2001 + bs::Table::kPairUs);
+    CHECK(t.GetCounts().own == 1);
+    CHECK(t.GetCounts().extra == 0);
+}
+
+TEST_CASE("boss shots: a list that comes late doubles no shot") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    PutBullet(g, t, 0x7000000, kFire);
+    List(t, TwinMember(bs::Role::copy, 2));
+    t.Receive(kTwinrova, Shots(5, {{5, kFire}}), 1000);  // (a late join: what it fired before is past)
+    CHECK(t.GetCounts().seen == 1);
+    CHECK(t.GetCounts().unseen == 0);
+    t.Receive(kTwinrova, Shots(6, {{5, kFire}, {6, kFire}}), 2000);
+    CHECK(t.GetCounts().seen == 2);
+    t.Receive(kTwinrova, Shots(5, {{5, kFire}}), 3000);
+    t.Receive(kTwinrova, Shots(6, {{6, kFire}}), 4000);
+    CHECK(t.GetCounts().seen == 2);
+    CHECK(t.GetCounts().restarts == 0);
+    // Another ownership counts from its own first list, lower or not, also of the same player.
+    List(t, TwinMember(bs::Role::copy, 2, 3));
+    CHECK(t.GetCounts().restarts == 1);
+    t.Receive(kTwinrova, Shots(1, {{1, kFire}}), 5000);
+    CHECK(t.GetCounts().seen == 3);
+}
+
+TEST_CASE("boss shots: a hand-over starts again and the seq never goes back") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    const std::uint64_t fire = PutBullet(g, t, 0x7000000, kFire);
+    // A bullet named something else, or a create with no handle, is not kept.
+    t.KeepBullet(0x7300000, "Enemy_Keese");
+    t.KeepBullet(0, kIce);
+    CHECK(t.Bullets() == 1);
+    List(t, TwinMember(bs::Role::copy, 2));
+    Frame(t, g, 1000);
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 2000);
+    // Ours now. The bullet in flight finishes on its own and is no shot. The next wake is.
+    List(t, TwinMember(bs::Role::owner, 1, 2));
+    CHECK(t.GetCounts().restarts == 1);
+    Frame(t, g, 3000);
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 3000));
+    PutState(g, fire, bs::addr::kStateAsleep);
+    Frame(t, g, 4000);
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 4000));
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 5000);
+    auto shots = t.OwnerShots(kTwinrova, 5000);
+    REQUIRE(shots);
+    CHECK(shots->recent.at(0).seq == 1);
+    // Away and back: the next wake is the second, and the list never holds a seq above its own.
+    List(t, TwinMember(bs::Role::copy, 2, 3));
+    List(t, TwinMember(bs::Role::owner, 1, 4));
+    Frame(t, g, 6000);
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 6000));
+    PutState(g, fire, bs::addr::kStateAsleep);
+    Frame(t, g, 7000);
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 8000);
+    shots = t.OwnerShots(kTwinrova, 8000);
+    REQUIRE(shots);
+    CHECK(shots->seq == 2);
+    CHECK(shots->recent.at(0).seq == 2);
+    // A new game process drops every bullet.
+    t.Reset();
+    CHECK(t.Bullets() == 0);
+    List(t, TwinMember(bs::Role::owner, 1));
+    Frame(t, g, 9000);
+    CHECK(t.GetCounts().owner_kept == 2);
+}
+
+TEST_CASE("boss shots: an actor that is not the bullet is never used") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    List(t, TwinMember(bs::Role::owner, 1));
+    const std::uint64_t handle = 0x7000000, actor = handle + kActorOff;
+    // Kept, then awake, twice: a shot each time if it were taken for hers.
+    const auto counted = [&] {
+        for (int i = 0; i < 2; ++i) {
+            PutState(g, actor, bs::addr::kStateKept);
+            Frame(t, g, 1000);
+            PutState(g, actor, bs::addr::kStateAwake);
+            Frame(t, g, 2000);
+        }
+        return t.GetCounts().owner_kept;
+    };
+    // At the create, the slot still names another actor: another name, a longer one, another class, none yet.
+    PutBullet(g, t, handle, kFire);
+    PutActor(g, actor, "Enemy_Keese", bs::addr::kStateAwake);
+    CHECK(counted() == 0);
+    PutActor(g, actor, "Twinrova_Bullet_FireBulletX", bs::addr::kStateAwake);
+    CHECK(counted() == 0);
+    PutActor(g, actor, kFire, bs::addr::kStateAwake);
+    PutAt(g, actor, kShotMain + 0x1234);
+    CHECK(counted() == 0);
+    PutActor(g, actor, kFire, bs::addr::kStateAwake);
+    PutAt(g, actor + CoopPuppet::addr::kActorName, std::uint64_t{0});
+    CHECK(counted() == 0);
+    CHECK(t.Bullets() == 1);  // (looked for all along)
+    // Then itself.
+    PutActor(g, actor, kFire, bs::addr::kStateKept);
+    CHECK(counted() == 2);
+    // Kept, then its memory is another actor's, live (every live actor is in state 4): dropped, for good.
+    PutState(g, actor, bs::addr::kStateKept);
+    Frame(t, g, 3000);
+    PutActor(g, actor, "Enemy_Keese", bs::addr::kStateAwake);
+    Frame(t, g, 4000);
+    CHECK(t.Bullets() == 0);
+    CHECK(t.GetCounts().lost == 1);
+    PutActor(g, actor, kFire, bs::addr::kStateKept);
+    CHECK(counted() == 2);
+    // Being deleted, freed, or of another class: dropped as well, and one in flight ends.
+    for (int way = 0; way < 3; ++way) {
+        CAPTURE(way);
+        bs::Table u;
+        u.SetOn(true);
+        FakeGuest h;
+        const std::uint64_t a = PutBullet(h, u, handle, kFire);
+        List(u, TwinMember(bs::Role::owner, 1));
+        Frame(u, h, 1000);
+        PutState(h, a, bs::addr::kStateAwake);
+        Frame(u, h, 2000);
+        REQUIRE(u.OwnerShots(kTwinrova, 2000));
+        if (way == 0) {
+            PutState(h, a, bs::addr::kStateGoneFirst);
+        } else if (way == 1) {
+            PutAt(h, a, std::uint64_t{0});
+        } else {
+            PutAt(h, a, kShotMain + 0x1234);
+        }
+        Frame(u, h, 3000);
+        CHECK(u.Bullets() == 0);
+        const auto shots = u.OwnerShots(kTwinrova, 3000);
+        REQUIRE(shots);
+        CHECK(shots->recent.empty());
+    }
+}
+
+TEST_CASE("boss shots: a create whose actor never comes is dropped") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    t.KeepBullet(0x7000000, kFire);
+    Frame(t, g, 1000);
+    Frame(t, g, 1000 + bs::Table::kReadUs);
+    CHECK(t.Bullets() == 1);
+    Frame(t, g, 1001 + bs::Table::kReadUs);
+    CHECK(t.Bullets() == 0);
+}
+
+TEST_CASE("boss shots: one slot used for two bullets keeps both, and one actor is one bullet") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    const std::uint64_t handle = 0x7000000;
+    const std::uint64_t first = PutBullet(g, t, handle, kFire);
+    List(t, TwinMember(bs::Role::owner, 1));
+    Frame(t, g, 1000);
+    // The same slot for the next create, which names the first one's actor until the game writes it.
+    t.KeepBullet(handle, kFire);
+    CHECK(t.Bullets() == 2);
+    Frame(t, g, 2000);
+    PutState(g, first, bs::addr::kStateAwake);
+    Frame(t, g, 3000);
+    CHECK(t.GetCounts().owner_kept == 1);
+    const std::uint64_t second = 0x7800000;
+    PutActor(g, second, kFire, bs::addr::kStateKept);
+    PutAt(g, handle + kRequestOff + bs::addr::kRequestActor, second);
+    Frame(t, g, 4000);
+    PutState(g, second, bs::addr::kStateAwake);
+    Frame(t, g, 5000);
+    CHECK(t.GetCounts().owner_kept == 2);
+    const auto shots = t.OwnerShots(kTwinrova, 5000);
+    REQUIRE(shots);
+    CHECK(shots->recent.size() == 2);
+}
+
+TEST_CASE("boss shots: her room left in either phase drops its bullets") {
+    for (const char* boss : {"Enemy_DungeonBoss_Twinrova", "Enemy_DungeonBoss_Koume", "Enemy_DungeonBoss_Kotake"}) {
+        CAPTURE(boss);
+        bs::Table t;
+        t.SetOn(true);
+        FakeGuest g;
+        PutBullet(g, t, 0x7000000, kFire);
+        List(t, bs::Member{0x2000000, bs::Role::copy, 2, boss, 1});
+        Frame(t, g, 1000);
+        // None listed for a while in the same scene (the merge, a walk that missed her): they stay.
+        t.Publish({}, kTwinScene);
+        CHECK(t.Bullets() == 1);
+        // Another scene: the old room's go, though their memory still reads as bullets. One made since stays.
+        const std::uint64_t made = PutBullet(g, t, 0x7400000, kFire);
+        t.Publish({}, "OtherStage");
+        CHECK(t.Bullets() == 1);
+        List(t, TwinMember(bs::Role::owner, 1), "OtherStage");
+        Frame(t, g, 2000);
+        PutState(g, made, bs::addr::kStateAwake);
+        PutState(g, 0x7000000 + kActorOff, bs::addr::kStateAwake);
+        Frame(t, g, 3000);
+        CHECK(t.GetCounts().owner_kept == 1);
+    }
+    // A boss of another room is none of hers.
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    PutBullet(g, t, 0x7000000, kFire);
+    List(t, bs::Member{0x2000000, bs::Role::copy, 2, "Enemy_DungeonBoss_Gohma", 1}, "Elsewhere");
+    t.Publish({}, kTwinScene);
+    CHECK(t.Bullets() == 1);
+}
+
+TEST_CASE("boss shots: a leave and a rejoin in her room keep the bullets and forget the shots") {
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    const std::uint64_t fire = PutBullet(g, t, 0x7000000, kFire);
+    const std::uint64_t ice = PutBullet(g, t, 0x7100000, kIce);
+    List(t, TwinMember(bs::Role::owner, 1));
+    Frame(t, g, 1000);
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 2000);
+    REQUIRE(t.OwnerShots(kTwinrova, 2000));
+    t.Leave();
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 2000));
+    // Solo in her room: her AI fires, nothing is counted.
+    PutState(g, fire, bs::addr::kStateAsleep);
+    Frame(t, g, 3000);
+    PutState(g, ice, bs::addr::kStateAwake);
+    Frame(t, g, 4000);
+    CHECK(t.GetCounts().owner_kept == 1);
+    // Back in the same room: no new creates. The ice bullet in flight is no shot. The next wake is, with a seq above
+    // the last session's.
+    List(t, TwinMember(bs::Role::owner, 1));
+    Frame(t, g, 5000);
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 5000));
+    PutState(g, fire, bs::addr::kStateAwake);
+    Frame(t, g, 6000);
+    const auto shots = t.OwnerShots(kTwinrova, 6000);
+    REQUIRE(shots);
+    CHECK(shots->seq == 2);
+    REQUIRE(shots->recent.size() == 1);
+    CHECK(shots->recent[0].name == kFire);
+    // Left in solo instead: the actors go, and the bullets with them.
+    t.Leave();
+    PutState(g, fire, bs::addr::kStateGoneFirst);
+    PutAt(g, ice, std::uint64_t{0});
+    Frame(t, g, 7000);
+    CHECK(t.Bullets() == 0);
+    // A rejoin as a copy starts with the owner's first list.
+    const std::uint64_t again = PutBullet(g, t, 0x7200000, kFire);
+    List(t, TwinMember(bs::Role::copy, 2));
+    Frame(t, g, 8000);
+    t.Receive(kTwinrova, Shots(9, {{9, kFire}}), 8000);
+    CHECK(t.GetCounts().seen == 1);
+    CHECK(t.GetCounts().unseen == 0);
+    PutState(g, again, bs::addr::kStateAwake);
+    Frame(t, g, 9000);
+    CHECK(t.GetCounts().paired == 1);
+}
+
+TEST_CASE("boss shots: a bullet's actor is read before she is listed, while its slot still names it") {
+    // The game's take of a made actor clears the create's slot (docs/addresses.md, kRequestActor), and her
+    // bullets are made in the intro, before she is listed: the actor is read at once, the slot not again.
+    bs::Table t;
+    t.SetOn(true);
+    FakeGuest g;
+    const std::uint64_t ice = PutBullet(g, t, 0x7100000, kIce);
+    Frame(t, g, 1000);
+    PutAt(g, std::uint64_t{0x7100000}, std::uint64_t{0});  // (taken: the slot cleared)
+    List(t, TwinMember(bs::Role::owner, 1));
+    Frame(t, g, 2000);
+    PutState(g, ice, bs::addr::kStateAwake);
+    Frame(t, g, 3000);
+    CHECK(t.GetCounts().owner_kept == 1);
+    // Off: nothing is known.
+    t.SetOn(false);
+    CHECK(t.Bullets() == 0);
+    CHECK_FALSE(t.OwnerShots(kTwinrova, 3000));
+}

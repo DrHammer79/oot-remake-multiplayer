@@ -68,6 +68,7 @@
 #include "coop_brain_state.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
+#include "coop_boss_shots.h"
 #include "coop_difficulty.h"
 #include "coop_shooter_probe.h"
 #include "coop_puppet.h"
@@ -2740,6 +2741,7 @@ public:
                 CoopBrainState::TheTable().Publish({});   // row 149: nothing to hand over
                 CoopShooterProbe::TheProbe().Publish({});
                 TheMover().EndStuns();  // row 344: no copy shows another game's stun look any more
+                CoopBossShots::TheTable().Leave();       // no owner or copy: no shot is sent or counted
                 sharing_ = false;
             }
             if (CoopWorldSnapshot::TheStore().Enabled() && scene && !scene->empty() && Ready(system)) {
@@ -2847,6 +2849,14 @@ public:
                                       std::uint64_t result, std::uint64_t now_ms) {
                                        return CoopBossShooter::TheTable().Step(guest, after_call, result,
                                                                                TheBossMain().load(), now_ms);
+                                   });
+                // Twinrova hand-over: our bullets' wakes, read only (coop_boss_shots.h).
+                CoopSvc::AddCaller(CoopBossShots::Table::kCallerOrder,
+                                   [](CoopPuppet::Guest& guest, bool after_call,
+                                      std::uint64_t result, std::uint64_t) {
+                                       return CoopBossShots::TheTable().Step(guest, after_call, result,
+                                                                             TheBossMain().load(),
+                                                                             CoopEvery::NowUs());
                                    });
                 CoopSvc::AddCaller(kGrassCallerOrder,
                                    [](CoopPuppet::Guest& guest, bool after_call,
@@ -3222,6 +3232,25 @@ public:
                     members.push_back({b.actor, b.role == CoopBossNative::Role::owner, b.owner, b.name});
                 }
                 probe.Publish(std::move(members));
+            }
+            // Twinrova hand-over (coop_boss_shots.h): the same bosses for their shots, then the owner's.
+            CoopBossShots::Table& shots = CoopBossShots::TheTable();
+            if (shots.On()) {
+                std::vector<CoopBossShots::Member> members;
+                members.reserve(list.size());
+                for (const CoopBossNative::Boss& b : list) {
+                    members.push_back({b.actor,
+                                       b.role == CoopBossNative::Role::owner ? CoopBossShots::Role::owner
+                                                                             : CoopBossShots::Role::copy,
+                                       b.owner, b.name, sync_.EpochOf(b.actor)});
+                }
+                shots.Publish(members, *scene);
+                for (const auto& [address, state] : sync_.BossShotsIn()) {
+                    shots.Receive(address, state, CoopEvery::NowUs());
+                }
+                for (const std::string& note : shots.TakeNotes()) {
+                    LOG_INFO(Core, "coop: bosses: {}", note);
+                }
             }
         }
         if (sync_.BlastDrops() != blast_drops_logged_) {
@@ -4340,6 +4369,7 @@ private:
             CoopBossShooter::TheTable().Reset();  // rows 222, 286: its block, templates and records too
             CoopBrainState::TheTable().Reset();   // row 149: its block and blackboards too
             CoopShooterProbe::TheProbe().Reset();
+            CoopBossShots::TheTable().Reset();   // its block and bosses were the old game's
             extras_.Reset();  // difficulty: that run's extra enemies are gone with it
             horde_.Reset();
             {
@@ -5710,6 +5740,7 @@ private:
                     s.bsa = CoopBossNative::TheTable().OwnerState(a, &s.variants);
                     s.orders = CoopBossOrders::TheTable().OwnerOrders(a);  // row 222: its manager's orders, ours
                     s.shooter = CoopBossShooter::TheTable().OwnerShots(a, SteadyNowMs());  // rows 222, 286: ours
+                    s.shots = CoopBossShots::TheTable().OwnerShots(a, CoopEvery::NowUs());  // PR #335: its shots, ours
                     if (own_hit_life) {
                         s.hit_at = NewOwnHitAt(r, a, *own_hit_life, s.position, own_hit_took_life);
                     } else if (CoopBossNative::TheTable().OwnShotNear(s.position)) {
