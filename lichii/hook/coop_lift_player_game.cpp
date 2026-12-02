@@ -95,6 +95,11 @@ struct Glue {
     proto::LiftPhase last_phase = proto::LiftPhase::landed;
     bool none_said = false;                 // present thread: row 312 r8, 'no copy kept' said in this lift
     bool flying = false;                    // present thread: row 402, our Link is on a throw's arc (said once)
+    // Row 402 rc9b: the thrown flight's velocity this frame (Victim::Step::velocity) and its stamp (SteadyUs, 0 none,
+    // fresh as input_off_us): the present thread writes, the calc thread (HeldStillStep) reads.
+    std::mutex flight_mutex;
+    std::array<float, 3> flight_velocity{};
+    std::uint64_t flight_us = 0;
 };
 
 Glue& TheGlue() {
@@ -140,6 +145,23 @@ bool Carried() {
 bool OurInputOff() {
     return On() && InputOffFresh(TheGlue().input_off_us.load(std::memory_order_relaxed), SteadyUs());
 }
+
+std::optional<std::array<float, 3>> OurFlightVelocity() {
+    if (!On()) return std::nullopt;
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.flight_mutex);
+    if (!InputOffFresh(g.flight_us, SteadyUs())) return std::nullopt;
+    return g.flight_velocity;
+}
+
+namespace {
+void SetFlightVelocity(const std::optional<Vec3>& v, std::uint64_t now_us) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.flight_mutex);
+    g.flight_us = v ? (now_us == 0 ? 1 : now_us) : 0;
+    if (v) g.flight_velocity = {(*v)[0], (*v)[1], (*v)[2]};
+}
+}  // namespace
 
 void OnEvent(const coop::net::Event& event, coop::net::Client& /*client*/) {
     if (!On()) {
@@ -226,6 +248,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.carried.store(false);
         CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
         g.flying = false;
+        SetFlightVelocity(std::nullopt, 0);
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -477,13 +500,21 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      by, by, lift_now, (*step.put)[0], (*step.put)[1], (*step.put)[2], Distance(*step.put, *world));
         }
     }
-    // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing.
+    // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing. rc9b: flown by the arc's
+    // velocity given to our Link's controller (HeldStillStep reads OurFlightVelocity), nothing put: the walk's last
+    // place (the hands) is dropped at once, so no setter teleport pins or carries it through a wall.
+    SetFlightVelocity(step.velocity, now_us);
     if (step.flying != g.flying) {
         g.flying = step.flying;
-        if (step.flying && step.put) {
-            LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies on the throw's arc from {:.2f} {:.2f} {:.2f} (put "
-                           "each frame, gravity 0, as in the hands)",
-                     by, (*step.put)[0], (*step.put)[1], (*step.put)[2]);
+        if (step.flying) {
+            CoopObjects::ForgetOurLinkPut();
+            if (local.our_link && step.velocity) {
+                LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies from {:.2f} {:.2f} {:.2f} at {:.2f} {:.2f} "
+                               "{:.2f} m/s (its controller given the arc's velocity each frame, gravity 0: the game's "
+                               "own collided move)",
+                         by, (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2], (*step.velocity)[0],
+                         (*step.velocity)[1], (*step.velocity)[2]);
+            }
         }
     }
     if (step.released) {
@@ -491,7 +522,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if (local.our_link) {
             LOG_INFO(Core, "coop: lift: our Link let go from P{}'s throw at {:.2f} {:.2f} {:.2f} ({}): its own again", by,
                      (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2],
-                     step.blocked ? "the game stopped it: a wall or the ground" : "over the floor, its own fall lands it");
+                     step.blocked ? "the game stopped it: a wall or the ground; speed 0, it drops there"
+                                  : "over the floor, its own fall lands it");
         }
     }
     const bool was_off = g.input_off_us.exchange(step.input_off ? now_us : 0) != 0;

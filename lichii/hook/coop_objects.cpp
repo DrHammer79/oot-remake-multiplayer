@@ -8134,11 +8134,14 @@ std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool aft
     for (const u64 offset : CoopLiftPlayer::carried_gravity::kChain) {
         if (p == 0 || !guest.Read(p + offset, &p, sizeof p)) p = 0;
     }
-    static constexpr std::array<float, 4> kZero{};
+    // Row 402 rc9b: thrown, the arc's velocity (OurFlightVelocity) instead of 0: the game's own collided move flies it.
+    const auto flight = CoopLiftPlayerGame::OurFlightVelocity();
+    std::array<float, 4> give{};
+    if (flight) give = {(*flight)[0], (*flight)[1], (*flight)[2], 0.0f};
     u64 vtable = 0, function = 0;
     if (p == 0 || !guest.Read(p, &vtable, sizeof vtable) ||
         !guest.Read(vtable + tv::kSlotSetLinearVelocity, &function, sizeof function) ||
-        !CoopLiftPlayer::VelocityCallOk(main, vtable, function) || !guest.Write(block, kZero.data(), sizeof kZero)) {
+        !CoopLiftPlayer::VelocityCallOk(main, vtable, function) || !guest.Write(block, give.data(), sizeof give)) {
         if (!std::exchange(miss_said, true)) {
             LOG_WARNING(Core, "coop: lift: our held Link's controller is not the proven class (controller {:#x}, "
                               "vtable {:#x} = main+{:#x}, slot 0x78 {:#x}; want main+{:#x}): its speed is not cleared",
@@ -8151,6 +8154,13 @@ std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool aft
                        "main+{:#x}, vtable main+{:#x}): no sinking out of the carrier's hands",
                  tv::kSetLinearVelocity, vtable - main);
     }
+    static bool flight_said = false;
+    if (flight && !std::exchange(flight_said, true)) {
+        LOG_INFO(Core, "coop: lift: our thrown Link's controller given {:.2f} {:.2f} {:.2f} m/s (SetLinearVelocity "
+                       "main+{:#x}): it flies by the game's own collided move", (*flight)[0], (*flight)[1], (*flight)[2],
+                 tv::kSetLinearVelocity);
+    }
+    if (!flight) flight_said = false;
     pending_give = true;
     CoopPuppet::Call c;
     c.function = function;
