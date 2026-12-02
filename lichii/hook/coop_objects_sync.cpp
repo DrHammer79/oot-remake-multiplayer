@@ -1680,6 +1680,21 @@ std::vector<std::pair<std::uint64_t, proto::KeyedValues>> Sync::BrainStateIn() c
     return out;
 }
 
+std::vector<std::pair<std::uint64_t, proto::BossShots>> Sync::BossShotsIn() const {
+    std::vector<std::pair<std::uint64_t, proto::BossShots>> out;
+    for (const auto& [address, o] : objects_) {
+        if (!o.shots_in) {
+            continue;
+        }
+        const auto owner = owners_.find(o.id);
+        if (owner != owners_.end() && owner->second.player != 0 && owner->second.player != self_ &&
+            o.newest_sample.first >= owner->second.epoch) {  // (not an ownership's before the last change)
+            out.emplace_back(address, *o.shots_in);
+        }
+    }
+    return out;
+}
+
 std::vector<std::pair<std::uint64_t, proto::BossOrders>> Sync::BossOrdersIn() const {
     std::vector<std::pair<std::uint64_t, proto::BossOrders>> out;
     for (const auto& [address, o] : objects_) {
@@ -1706,6 +1721,12 @@ std::vector<std::pair<std::uint64_t, proto::BossShooterCalls>> Sync::BossShooter
         }
     }
     return out;
+}
+
+std::uint16_t Sync::EpochOf(std::uint64_t address) const {
+    const auto it = objects_.find(address);
+    const auto owner = it == objects_.end() ? owners_.end() : owners_.find(it->second.id);
+    return owner == owners_.end() ? std::uint16_t{0} : owner->second.epoch;
 }
 
 std::optional<std::uint8_t> Sync::OwnerOf(std::uint64_t address) const {
@@ -1989,6 +2010,9 @@ proto::ObjectState Sync::StateOf(Object& o, std::uint64_t now_us) {
     }
     if (o.brain) {
         state.brain = o.brain;  // row 149: its blackboard move state (every sample: the server's hand-over state)
+    }
+    if (o.shots) {
+        state.shots = o.shots;  // Twinrova hand-over: its shots (component 29; an empty list for a while after)
     }
     if (o.rotation) {
         state.rotation = QuatOf(*o.rotation);
@@ -2683,6 +2707,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (s.brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
         }
+        o.shots = s.shots;
         o.attacking = AttackWithRally(s, rally_makers);
         const bool rally_held = o.attacking.value_or(false) && !s.attacking.value_or(true);
         if (rally_held && !o.rally_held) {
@@ -3092,6 +3117,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         if (s->brain) {
             o.brain_in.reset();  // row 149: our own values are sent from here on
         }
+        o.shots = s->shots;
         o.attacking = AttackWithRally(*s, rally_makers);
         o.seen_at = now_us;
         o.name = s->name;
@@ -3580,6 +3606,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                                  (o.bsa && o.sent_bsa_seq != o.bsa->seq) ||  // native boss sync: a new boss verb at once
                                  (o.orders && o.sent_orders_seq != o.orders->seq) ||  // row 222: a new order at once
                                  (o.shooter && o.sent_shooter_seq != o.shooter->seq) ||  // rows 222, 286: a new shot at once
+                                 (o.shots && o.sent_shots_seq != o.shots->seq) ||  // PR #335: a new bullet awake at once
                                  LookChanged(o.look, o.sent_look);  // row 344: a stun's start and end at once
             if (!o.sent_once || changed || now_us - o.sent_at >= kStillEveryUs) {
                 proto::ObjectSample sample;
@@ -3609,6 +3636,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
                 if (o.shooter) {
                     o.sent_shooter_seq = o.shooter->seq;
+                }
+                if (o.shots) {
+                    o.sent_shots_seq = o.shots->seq;
                 }
             }
         }
@@ -4550,6 +4580,8 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             o->variants_in.reset();
             o->orders_in.reset();
             o->shooter_in.reset();
+            o->shots_in.reset();
+            o->newest_sample = {};  // (the new owner, and a forgotten object, start anew)
             if (owner->owner == self) {
                 // Ours now, where it stands here: nothing pulls it. A hit of
                 // ours not yet sent is already in its life, and the others
@@ -4585,6 +4617,15 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             if (own != owners_.end() && sample->epoch < own->second.epoch) {
                 continue;  // from an owner before the last change
             }
+            // A sample that comes after a newer one (the channel does not keep the order) is as a lost one: all it
+            // says, the newer one said later (verbs, orders, shots, brain list, strike, hit, life). A time far behind
+            // is the owner's clock set back, not a late packet: taken.
+            const std::uint64_t sent = sample->state.time.server_time_us;
+            if (const auto& [epoch, time] = o->newest_sample;
+                sample->epoch <= epoch && sent < time && time - sent <= kLateSampleUs) {
+                continue;
+            }
+            o->newest_sample = {sample->epoch, sent};
             if (sample->state.state && (*sample->state.state & proto::object_state::in_event) != 0) {
                 o->owner_event_until = now_us + kEventKeepUs;  // S2: its owner's event binds it
             }
@@ -4603,6 +4644,11 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // Row 149: the owner's blackboard move state (a full list replaces ours, a delta changes it).
                 std::size_t dropped = 0;
                 o->brain_in = proto::MergeKeyed(o->brain_in ? &*o->brain_in : nullptr, *sample->state.brain, dropped);
+            }
+            if (sample->state.shots) {
+                o->shots_in = sample->state.shots;  // Twinrova hand-over: the owner's shots
+            } else if (o->shots_in) {
+                o->shots_in->recent.clear();  // none awake there now (its empty tail missed)
             }
             if (sample->state.position && Finite(*sample->state.position)) {
                 const std::uint64_t t = sample->state.time.server_time_us;
