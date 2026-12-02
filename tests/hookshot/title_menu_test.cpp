@@ -643,11 +643,11 @@ TEST_CASE("title menu: players on the map are on unless turned off: off writes 0
     CHECK(Options::Read("", "LICHII_COOP_MAP=1\r\n").map_players);
 }
 
-TEST_CASE("title menu: voice chat is on unless turned off: on writes open, ptt stays ptt, off writes off") {
+TEST_CASE("title menu: voice chat is off unless turned on: on writes open, ptt stays ptt, off writes off") {
     Options o;
-    CHECK(o.voice);             // on by default (defaults-sweep-0121)
-    CHECK_FALSE(o.voice_ptt);   // open mic
-    o.voice = false;
+    CHECK_FALSE(o.voice);       // off by default (row 401, owner 2026-12-02 "mic should stay off for default")
+    CHECK_FALSE(o.voice_ptt);
+    CHECK(o.VoiceMode() == "open");   // turning it on: open mic
     std::string c, opt = "LICHII_COOP_VOICE=ptt\r\n";
     o.Write(c, opt);
     CHECK(IniGet(opt, "LICHII_COOP_VOICE") == "off");   // turned off: the line says so (no line is on)
@@ -690,14 +690,24 @@ TEST_CASE("title menu: voice chat is on unless turned off: on writes open, ptt s
     CHECK(Options::Read("", "LICHII_COOP_VOICE_KEY=0x14\r\n").voice_key == "your key");
 }
 
-TEST_CASE("title menu: a fresh kit has voice on with open mic, an off line is off, and turning it on gives open mic") {
-    for (const char* file : {"", "# LICHII_COOP_VOICE=open\r\n", "LICHII_COOP_VOICE=\r\n"}) {
+TEST_CASE("title menu: a fresh kit has voice off, an off line is off, and turning it on gives open mic") {
+    for (const char* file : {"", "# LICHII_COOP_VOICE=open\r\n", "LICHII_COOP_VOICE=\r\n", "LICHII_COOP_VOICE=off\r\n",
+                             "LICHII_COOP_VOICE=0\r\n"}) {
         CAPTURE(file);
         Options o = Options::Read("", file);
-        CHECK(o.voice);             // no line: on (defaults-sweep-0121)
-        CHECK_FALSE(o.voice_ptt);   // open mic
-        CHECK(o.VoiceMode() == "open");
+        CHECK_FALSE(o.voice);       // no line (row 401), an empty or commented one, off: off
+        CHECK_FALSE(o.voice_ptt);   // and no push to talk waiting
+        bool env_off = false;       // this run's variable says off: the microphone is never opened
+        for (const auto& [k, v] : o.Environment()) {
+            env_off |= k == "LICHII_COOP_VOICE" && v == "off";
+        }
+        CHECK(env_off);
+        std::string c, opt = file;
+        o.Write(c, opt);            // saving any other setting keeps it off
+        CHECK(IniGet(opt, "LICHII_COOP_VOICE") == "off");
+        CHECK_FALSE(Options::Read("", opt).voice);
     }
+    CHECK(Options::Read("", "LICHII_COOP_VOICE=open\r\n").voice);   // turned on by hand: on
     for (const char* file : {"LICHII_COOP_VOICE=off\r\n", "LICHII_COOP_VOICE=0\r\n"}) {
         CAPTURE(file);
         Options o = Options::Read("", file);
