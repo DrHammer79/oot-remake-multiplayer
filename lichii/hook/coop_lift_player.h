@@ -1355,60 +1355,86 @@ inline constexpr std::uint64_t kBlockSize = 16;
 }  // namespace thrown_velocity
 
 // The calc thread's side of a throw: when to hand our Link the velocity, and when its own flight is over.
-// - From the throw's first frame, the velocity is given every frame (the game's carried state, the place and the
-//   gravity change may set its forward speed on the way) until kFallGives gives are made while our Link's main verb
-//   is Fall (two: the Fall's own first frame may run after our first give): from then the Player's own Fall carries
-//   it (its drag, gravity, collision). At most kMaxGives gives.
+// Row 400 (owner rc6: "throwing still doesnt send the player anywhere"; rc6 A 24237-24249 and rc5's 8 throws: 'flight is
+// over (main verb 32, 2 velocity gives)', A's Link then at (-116.11, 97.19, 58.36) = straight under the throw's 'from'
+// -116.17 98.46 58.39): the launch place was put through PlaceOurLink, whose last place is put again by every object
+// walk for 200 ms (coop_objects.cpp, OurLinkPut). So for the first ~6 frames of the flight our Link was teleported back
+// to the hands every frame while the two velocity gives were made; its Fall was cut short, and then it dropped
+// straight down with no speed left. Now:
+// - The launch place is put ONCE (PlaceOurLink once): no later walk puts it again. `placed_us`: when the walk handed
+//   it to the game (0: not yet). No give before the game's queued setter has moved our Link there (kSettleUs after
+//   `placed_us`; kPlaceWaitUs from the throw when it is never handed: our Link not read, the flight from where it is).
+// - Then the velocity is given every frame of its Fall for kGiveUs, the hands-height fall (not only the first two):
+//   in that time the Fall's own drag or a late place can no longer take the speed away; gravity, walls, ceilings,
+//   floor, water and void are still its own Fall's. After kGiveUs (a throw off a ledge or into the void, review C1)
+//   its own Fall carries on with the speed it has, with its own drag, as a thrown Ruto's. No up speed is given: the
+//   game's throw gives Ruto a forward speed and dir only (throw_arc above; Coordinator #225 C2).
+//   Before the first Fall frame it is given up to kStartGives frames (the game turns the carried state into Fall).
 // - Landed: our Link was in Fall and its main verb is something else now (Land, Wait, Swim, a ledge grab: the
-//   game's own end of the fall), or kMaxUs passed (verbs not read).
+//   game's own end of the fall); or it never went into Fall in kStartGives gives (it stands on something); or
+//   kMaxUs passed. Verbs not read: given up to kMaxGives frames, over at kMaxUs.
 class ThrowLaunch {
 public:
-    static constexpr int kMaxGives = 30;                // about half a second of frames
-    static constexpr int kFallGives = 2;
-    static constexpr std::uint64_t kMaxUs = 4'000'000;  // a throw's flight at most (then our Link is its own)
+    static constexpr int kMaxGives = 30;                    // verbs not read: about a second of frames
+    static constexpr int kStartGives = 10;                  // gives before its Fall is seen, at most
+    static constexpr std::uint64_t kSettleUs = 100'000;     // the queued setter's teleport done (3 frames at 30)
+    static constexpr std::uint64_t kPlaceWaitUs = 300'000;  // the launch place never handed: give from where it is
+    // The fall from the hands to the floor: rc6 'from' y 98.46 (A 24237) over the floor y 96.66 (A 5464), 1.8 m, in
+    // sqrt(2 * 1.8 / 9.8) = 0.61 s. Gives stop then (a throw off a ledge flies on by its own Fall, not ours).
+    static constexpr std::uint64_t kGiveUs = 610'000;
+    static constexpr std::uint64_t kMaxUs = 4'000'000;      // a throw's flight at most (then our Link is its own)
     struct Out {
         std::optional<Vec3> give;  // hand our Link this velocity now (then Given)
         bool landed = false;       // its flight is over (once per throw)
+        bool never_fell = false;   // (landed) it never went into Fall
     };
-    // `id`: the throw (0: none); `verb`: our Link's main action verb this frame (nothing: not read).
-    Out Frame(std::uint32_t id, const Vec3& velocity, std::optional<std::int32_t> verb, std::uint64_t now_us) {
+    // `id`: the throw (0: none); `verb`: our Link's main action verb this frame (nothing: not read); `placed_us`: when
+    // the launch place was handed to the game (0: not yet).
+    Out Frame(std::uint32_t id, const Vec3& velocity, std::optional<std::int32_t> verb, std::uint64_t now_us,
+              std::uint64_t placed_us = 0) {
         Out o;
         if (id != id_) {
             id_ = id;
             start_us_ = now_us;
             gives_ = 0;
+            start_gives_ = 0;
             falling_ = false;
-            fall_gives_ = 0;
             over_ = false;
+            in_fall_ = false;
+            ready_us_ = 0;
         }
         if (id == 0 || over_) return o;
+        const bool settled = placed_us != 0 ? now_us >= placed_us + kSettleUs : now_us - start_us_ >= kPlaceWaitUs;
+        if (!settled && now_us - start_us_ < kMaxUs) return o;  // not there yet: nothing given, nothing ended
         const bool fall = verb && *verb == verb::kFall;
-        if (fall) {
-            falling_ = true;
-        } else if (falling_ || now_us - start_us_ >= kMaxUs) {
+        if (now_us - start_us_ >= kMaxUs || (!fall && (falling_ || (verb && start_gives_ >= kStartGives)))) {
             over_ = true;
             o.landed = true;
+            o.never_fell = !falling_ && !fall;
             return o;
         }
-        if (fall_gives_ < kFallGives && gives_ < kMaxGives) {
-            o.give = velocity;
-            in_fall_ = fall;
-        }
+        if (fall) falling_ = true;
+        if (!verb && gives_ >= kMaxGives) return o;
+        if (ready_us_ == 0) ready_us_ = now_us;
+        if (now_us - ready_us_ >= kGiveUs) return o;  // the hands-height fall is over: its own Fall from here
+        o.give = velocity;
+        in_fall_ = fall;
         return o;
     }
     // The give of this frame was made.
     void Given() {
         ++gives_;
-        if (in_fall_) ++fall_gives_;
+        if (!in_fall_ && !falling_) ++start_gives_;
     }
     int Gives() const { return gives_; }
 
 private:
     std::uint32_t id_ = 0;
     std::uint64_t start_us_ = 0;
+    std::uint64_t ready_us_ = 0;  // the first frame a give was due (the place settled)
     int gives_ = 0;
+    int start_gives_ = 0;
     bool falling_ = false;
-    int fall_gives_ = 0;
     bool in_fall_ = false;
     bool over_ = false;
 };
