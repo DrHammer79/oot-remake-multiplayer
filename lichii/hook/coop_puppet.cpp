@@ -1541,6 +1541,10 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             }
             // Its actor goes: not live from here, so the slot loop forgets its third-carry state (ForgetThirdCarry);
             // CarrierHolds already needs a live slot.
+            // Row 423: a real Player is drawn off on this frame (NativeHide: draw bits, gear, shadow). From this frame
+            // its donor stands in (NativeReady needs a live slot), while the game removes the old body only frames
+            // later: drawn until then, it was a second model beside the donor (a PvP-mode or gear remake, a delete).
+            if (slot.native && !slot.native_hidden) NativeHide(slot, guest);
             slot.missing_ms = 0;
             Call c;
             c.function = input_.main_base + addr::kRequestDelete;

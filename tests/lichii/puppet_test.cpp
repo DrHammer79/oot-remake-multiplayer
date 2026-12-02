@@ -3772,6 +3772,27 @@ static void PointFindPlayerAt(Game& g, std::uint64_t actor) {
     g.guest.Set(actor + addr::kActorState, addr::kStatePresent);  // (our Link is present: FindPlayer wants state 4)
 }
 
+// Row 423: a real Player deleted while drawn (made again as something else) is drawn off on the delete's frame: its
+// donor stands in from then, and the game removes the old body only frames later (no second model meanwhile).
+TEST_CASE("row 423: a real Player is drawn off the frame its delete is asked") {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    const std::uint64_t flags = kActor + CoopCharColours::kActorFlags;
+    g.guest.Set(flags, std::uint32_t{0x810000u});
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
+    bool deleted = false;
+    for (std::uint64_t t = 240; t < 600 && !deleted; t += 33) {
+        for (const auto& c : Frame(d, g, t)) {
+            if (c.function == kBase + addr::kRequestDelete && c.x[0] == kActor) deleted = true;
+        }
+    }
+    REQUIRE(deleted);
+    CHECK((g.guest.Get<std::uint32_t>(flags) & Director::kNativeHideBits) == 0u);
+}
+
 // Row 11 first run: after a load the copy's actor is freed and our own new Link may be made at its address (the
 // same Player class, so Resolve's vtable check passes): the slot forgets it, never deletes or poses it.
 TEST_CASE("native player: our own Link at a freed copy's address is never taken for the copy") {
