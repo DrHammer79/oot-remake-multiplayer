@@ -1379,3 +1379,47 @@ TEST_CASE("pvp native row 388: a copy hit whose handle names nothing of ours is 
     CHECK_FALSE(OursByPlace(us, std::nullopt, false));               // our place not read
     CHECK_FALSE(OursByPlace({NAN, 0, 0}, us, false));
 }
+
+TEST_CASE("pvp native: rc14 A1: the game's echo record of a counted swing is not a second strike") {
+    // Owner rc14 (offline/owner-rc14-snap-2048 game-out-A): each swing on P2's copy left a counted record and, 32-46
+    // ms later, an echo our game counted 0 (attacker 0x0, credited by place). Times are the strikes' seen times.
+    SwingEcho e;
+    CopyHit counted;
+    counted.victim = 2;
+    counted.from.our_link = true;
+    counted.amount = 1;
+    CopyHit echo = counted;
+    echo.amount = 0;
+    const std::uint64_t t1 = 322'127'494;
+    CHECK_FALSE(e.Echo(counted, t1));            // strike 1: counted 1
+    CHECK(e.Echo(echo, t1 + 46'870));            // strike 2: the echo, 46 ms on: not sent
+    CHECK_FALSE(e.Echo(echo, t1 + 60'000));      // one echo per counted hit
+    const std::uint64_t t4 = 323'556'194;
+    CHECK_FALSE(e.Echo(echo, t4 + 3'001'208));   // strike 5: counted 0, 3 s after any counted hit: a strike
+    const std::uint64_t t14 = 334'485'182;
+    CHECK_FALSE(e.Echo(counted, t14));           // strike 14
+    CHECK(e.Echo(echo, t14 + 39'447));           // strike 15: echo
+    CHECK_FALSE(e.Echo(echo, t14 + 444'339));    // strike 16: a new swing (CutS2) the game counted 0: a strike
+    // Another victim keeps its own swing.
+    CopyHit other = counted;
+    other.victim = 3;
+    CHECK_FALSE(e.Echo(other, t14 + 500'000));
+    CopyHit echo2 = echo;
+    CHECK_FALSE(e.Echo(echo2, t14 + 520'000));   // P2: no counted hit just before
+    CopyHit echo3 = echo;
+    echo3.victim = 3;
+    CHECK(e.Echo(echo3, t14 + 540'000));
+    // Over the window: a new hit.
+    CHECK_FALSE(e.Echo(counted, 1'000'000));
+    CHECK_FALSE(e.Echo(echo, 1'000'000 + kSwingEchoUs + 1));
+    // A shot or a blast is never a sword's echo.
+    CHECK_FALSE(e.Echo(counted, 2'000'000));
+    CopyHit shot = echo;
+    shot.own_shot = true;
+    CHECK_FALSE(e.Echo(shot, 2'010'000));
+    CHECK(e.Echo(echo, 2'020'000));
+    // Forget: a victim that left starts again.
+    CHECK_FALSE(e.Echo(counted, 3'000'000));
+    e.Forget(2);
+    CHECK_FALSE(e.Echo(echo, 3'010'000));
+}

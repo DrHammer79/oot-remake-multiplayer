@@ -99,6 +99,8 @@ struct Glue {
     CoopPvpNative::Tables tables = CoopPvpNative::FirstTables();
     std::set<std::string> guard_names;  // U5: each main AS name logged once while a strike is judged
     std::uint64_t not_ours = 0;         // copy hits not ours (an enemy's, ...): counted, logged on powers of 2
+    CoopPvpNative::SwingEcho swing_echo;  // rc14 A1: one strike per swing (the game's echo record is not sent)
+    std::uint64_t swing_echoes = 0;     // echoes not sent: counted, logged on powers of 2
     // Gap 4 (native hits on the victim). Bit n: n's copy's sword may hit our Link (Frame writes, any thread reads).
     std::atomic<std::uint32_t> blades_open{0};
     // Under native_mutex: the calc thread's bodies, the Life step's hits (the game thread).
@@ -350,6 +352,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     if (reset) {
         g.seq_gate.Reset();
         g.seq = 0;  // the victims forget us when we leave or join again: we count from 1 again
+        g.swing_echo = {};
         // review-b213-1: every per-connection table starts again with the seq (an old (victim, seq) must never
         // match a new answer), and the refusal counts are this connection's.
         ResetLedger();
@@ -590,6 +593,16 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             if ((n & (n - 1)) == 0) {
                 LOG_INFO(Core, "coop: pvp native: a hit on P{}'s copy is not ours ({} so far): not sent", hit.victim,
                          g.not_ours);
+            }
+            continue;
+        }
+        // rc14 A1: the game's echo record of a swing it already counted (CoopPvpNative::SwingEcho): not a second hit.
+        if (g.swing_echo.Echo(hit, SteadyUs())) {
+            const auto n = ++g.swing_echoes;
+            if ((n & (n - 1)) == 0) {
+                LOG_INFO(Core, "coop: pvp native: a hit on P{}'s copy our game counted 0, {} ms or less after one it "
+                               "counted: the same swing's echo, not sent ({} so far)", hit.victim,
+                         CoopPvpNative::kSwingEchoUs / 1000, n);
             }
             continue;
         }
