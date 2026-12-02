@@ -1323,6 +1323,17 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         break;
     }
     case Pending::move:
+        // Row 403: a step, not a warp: undo the setter's cloth reset mark before the game's holder update reads it.
+        if (slot.cloth_keep) {
+            slot.cloth_keep = false;
+            const CoopCloth::Kept k = CoopCloth::KeepMotion(
+                [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); },
+                [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); },
+                slot.actor);
+            if (k == CoopCloth::Kept::cleared) ++slot.cloth_kept;
+        } else {
+            ++slot.cloth_reset;
+        }
         // sync-lag-0131-2: the setter has taken the body's (give-way) place from the transform: the picture goes
         // back on their synced place for this frame's draw (DrawAt).
         if (slot.body_shown_at) {
@@ -2584,6 +2595,19 @@ std::optional<Call> Director::Move(Slot& slot, Guest& guest) {
     if (owed) {
         ++slot.body_set;
     }
+    // Row 403 (coop_cloth.h KeepMotion): the setter is the game's teleport, which resets the copy's cloth (no
+    // speed, no swing). A call that moves it no further than a step from the last call's place keeps the motion
+    // (Finish, Pending::move); the first call for an actor, an unreadable place and a real warp keep the reset.
+    Vec3 at{};
+    const bool at_ok = ReadValue(guest, slot.actor + addr::kActorPosition, at);
+    slot.cloth_keep = at_ok && slot.cloth_moved_at && slot.cloth_moved_actor == slot.actor &&
+                      CoopCloth::KeepOnMove(slot.cloth_moved_at->data(), at.data());
+    if (at_ok) {
+        slot.cloth_moved_at = at;
+        slot.cloth_moved_actor = slot.actor;
+    } else {
+        slot.cloth_moved_at.reset();
+    }
     Call c;
     c.function = input_.main_base + addr::kSetMatrix;
     c.x[0] = slot.actor;
@@ -3034,6 +3058,10 @@ void Director::ResetBody(Slot& slot) {
     slot.body_shown_at.reset();
     slot.body_shown_rotation.reset();
     slot.body_parked.reset();
+    slot.cloth_moved_at.reset();
+    slot.cloth_moved_actor = 0;
+    slot.cloth_keep = false;
+    slot.cloth_kept = slot.cloth_reset = 0;
 }
 
 // The Link this game simulates, as a body (his actor's place and his age by his actor's name), read once a
@@ -4010,6 +4038,11 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                           slot.body_rest, slot.body_warp, slot.body_set, waited, slot.body_yield,
                           slot.body_shown_back, slot.body_moved_max);
             Say(who + buf);
+            // Row 403: of those setter calls, the steps whose cloth reset was undone (the cap keeps its swing)
+            // and the ones the game reset (first call, a warp of over CoopCloth::kKeepMoveM).
+            Say(who + " body: cloth kept its motion on " + std::to_string(slot.cloth_kept) + " setter calls, reset on " +
+                std::to_string(slot.cloth_reset));
+            slot.cloth_kept = slot.cloth_reset = 0;
             BodyProbe(guest, slot.actor, who);
             if (const std::uint64_t player = CoopPose::FindPlayer(guest, input_.main_base)) {
                 BodyProbe(guest, player, who + " our own Link's");  // B2: his speed field, against the copy's

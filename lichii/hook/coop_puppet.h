@@ -1000,6 +1000,13 @@ private:
         std::uint8_t cloth_runs = 0;        // checks in a row that found it running (kClothSure: then once a second)
         std::uint32_t cloth_tick = 0;       // frames since the last check once it is sure
         bool cloth_said = false;            // 'Pn cloth runs' written for this actor
+        // Row 403 (CoopCloth::KeepMotion): the place of this slot's last setter call (Move) and its actor; a
+        // call no further than a step from it keeps the cloth's motion (the setter's teleport reset undone).
+        std::optional<Vec3> cloth_moved_at;
+        std::uint64_t cloth_moved_actor = 0;
+        bool cloth_keep = false;            // the pending setter call is a step: KeepMotion after it
+        std::uint32_t cloth_kept = 0;       // calls whose reset was undone / kept since the last 'body:' line
+        std::uint32_t cloth_reset = 0;
         std::uint32_t body_rest = 0;        // frames of each kind since the last 'body:' line
         std::uint32_t body_warp = 0;        // frames a place was written and the setter owed
         std::uint32_t body_set = 0;         // setter calls really made
