@@ -996,6 +996,7 @@ private:
         std::uint8_t third_carried = 0;
         bool third_gate_said = false;
         bool third_last_held = false;  // its Lifter held that player's donor when last read (CarrierHolds)
+        bool third_busy_said = false;  // carry-hold-rc13: its 'waits to take' line said this carry
         bool self_threw = false;       // row 419: the game's throw of our real Link was called this carry (once)
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         // Row 414 (a real Player only, CoopLiftPlayer::object_hold): its Lifter holds our copy of what its player holds
