@@ -55,7 +55,7 @@ inline constexpr const char* kTablesFile = "coop-tables.txt";      // in a seed:
 // (the seed file's "settings"). Every build writes both, host and guest alike (each builds the same seed).
 inline constexpr const char* kSpoilerFile = "spoiler.txt";
 inline constexpr const char* kSettingsFile = "settings.txt";
-inline constexpr const char* kPresets[] = {"default", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open"};
+inline constexpr const char* kPresets[] = {"default", "races", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open"};
 // The kit's own presets (rows 250/255): OOTRR's easy and open_world presets ask for settings its build cannot apply
 // (small keys removed, adult start, open bridge: "This build cannot apply these settings yet"), so these two are
 // OOTRR1- settings strings made of only the openness settings it does apply (forest, Kakariko, Zora, Door of Time,
@@ -67,12 +67,16 @@ inline constexpr const char* kPresets[] = {"default", "easy", "open_world", "key
 // every other setting the same). full_open (0.13.0, owner 11-29 "Full shuffle (all open)"): every shuffle OOTRR 0.8.2
 // builds (chests, pots, crates, grass, rocks, freestanding items, songs, rewards, Skulltulas, shops, cows, beehives,
 // merchants, frogs, ocarinas, Kokiri Sword, small keys anywhere) with every area open as in open; Silver Rupee shuffle
-// stays off (OOTRR 0.8.2's build fails on it: SeedSilverRupees). Made and built with OOTRR 0.8.2 (the settings
-// coord refs full-shuffle-0121 all.json). tools/rando/check_presets.py decodes every one with the pinned OOTRR in CI.
+// stays off (OOTRR's build fails on it: SeedSilverRupees). Made and built with OOTRR 0.8.2 (the settings coord refs
+// full-shuffle-0121 all.json); OOTRR 0.9.0 retired its setting 53 (adult trade quest checks: "Adult trade quest checks
+// now always shuffle the adult trade items") and reads it as adult_trade_shuffle on, so the string is the one 0.9.0's
+// own encoder writes for it (a seed's "settings"): the same settings with adult_trade_shuffle in place of 53, nothing
+// else changed (settings-dump --decode of both). races (0.13.0) is OOTRR 0.9.0's own preset. tools/rando/
+// check_presets.py decodes every own string with the pinned OOTRR in CI (no warnings).
 inline const char* OwnPresetString(std::string_view name) {
     if (name == "open") return "OOTRR1-AMAQABABAADACAQHAEBA6AIACAAQCEQBAEPACAJGAEASOAIBGMAQCTABAFHACATJAEAG2AIDQ4AQCADGXY";
     if (name == "open_fast") return "OOTRR1-AMAQABABAADACAQHAEAQ6AIACAAQCEQBAEPACAJGAEASOAIBGMAQCTABAFHACATJAEAG2AIDQ4AQCAEDLQ";
-    if (name == "full_open") return "OOTRR1-AMAQABABAADACAQHAEBASAIDBIAQGDABAIHACBQPAEABAAIBCIAQCHQBAETACAJHAEASQAICFYAQCMYBAE2ACARVAEATMAIBHAAQCOQBAVAQCAKCAEAUGAIBJEAQCSQBAFFQCAKMAEAU4AICKMAQCVABAFLACA2XAEBV2AIBLYAQCXYBABQQCA3NAEBYDPI";
+    if (name == "full_open") return "OOTRR1-AMAQABABAADACAQHAEBASAIDBIAQGDABAIHACBQPAEABAAIBCIAQCHQBAETACAJHAEASQAICFYAQCMYBAE2ACARWAEATQAIBHIAQKQIBAFBACAKDAEAUSAIBJIAQCSYBAFHACASTAEAVIAIBKYAQGVYBANOQCAK6AEAV6AIAMEAQG3IBAOVQCAIB266Q";
     return "";
 }
 inline constexpr const char* kPresetsFile = "presets-ok.txt";   // in kFolder: which presets the installed OOTRR builds
@@ -206,8 +210,15 @@ std::string SeedSettings(std::string_view seed_file_text);
 bool SeedShops(std::string_view seed_file_text);
 // Whether a seed file (.ootrr, JSON) places Silver Rupees as items ("Silver Rupee (<room>)": OOTRR's
 // shuffle_silver_rupees, on in a pasted settings string). OOTRR 0.8.2 makes such a seed but cannot build it ("chest ...
-// Silver Rupee not found in the scenes"), so the build is not tried and SilverRupeesLine says what to change.
+// Silver Rupee not found in the scenes"; 0.9.0 has the same check, slice/silver.rs), so the build is not tried and
+// SilverRupeesLine says what to change.
 bool SeedSilverRupees(std::string_view seed_file_text);
+// Whether a seed file (.ootrr, JSON) shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle, on in full_open):
+// a "placements" value is an adult trade item after the Pocket Egg ("Pocket Cucco" ... "Claim Check"), which only that
+// setting puts in the pool (with it off the trade chain is the game's and no trade spot or item is listed). OOTRR then
+// settles the trade quest's step itself (open_world/trade_shuffle.rs settle: the item that is out, else the earliest
+// held), so co-op's own step raise (lichii/hook/coop_hook.cpp FollowTradeItem, row 117) stays out of it.
+bool SeedTradeShuffle(std::string_view seed_file_text);
 inline constexpr const char* kSilverRupeesLine =
     "Silver Rupee shuffle (shuffle_silver_rupees) is on in the Settings string, and this OOTRR cannot build it yet: "
     "turn Silver Rupee shuffle off on OOTRR's page and paste the new string (or pick a preset)";
@@ -453,6 +464,8 @@ public:
     std::optional<std::string> PlacementAt(std::string_view location) const;
     // Row 331: SeedTokensOffSkulltulas of this run's seed file (false when unread).
     bool SeedTokensElsewhere() const;
+    // SeedTradeShuffle of this run's seed file (false when unread or no seed).
+    bool SeedShufflesTrade() const;
     bool HoldPack() const { return hold_pack_.load() || outside_.load() || rows_out_.load(); }
     // A mod's RSDB table wins without the pack's rows this run (OutsideActorRows): the game would refuse the puppets.
     bool RowsMissing() const { return rows_out_.load(); }
