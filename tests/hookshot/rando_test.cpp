@@ -1859,6 +1859,19 @@ TEST_CASE("rando: a seed file that places Gold Skulltula tokens off the Skulltul
     CHECK_FALSE(SeedTokensOffSkulltulas(""));
 }
 
+TEST_CASE("rando: a seed file that shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle)") {
+    // From a full_open seed made by OOTRR 0.9.0: the trade spots and their items are in "placements".
+    CHECK(SeedTradeShuffle("{\"placements\": {\"DMT Trade Broken Sword\": \"Odd Mushroom\", "
+                           "\"KF Midos Top Left Chest\": \"Bow\"}}"));
+    CHECK(SeedTradeShuffle("{\"placements\" :\r\n\t{ \"Ganons Castle Water Trial Right Chest\" :\n \"Claim Check\" }}"));
+    // A default seed: only the child trade items are placed (the adult chain is the game's).
+    CHECK_FALSE(SeedTradeShuffle("{\"placements\": {\"Wasteland Chest\": \"Weird Egg\", "
+                                 "\"Dodongos Cavern Bomb Flower Platform Chest\": \"Zeldas Letter\"}}"));
+    CHECK_FALSE(SeedTradeShuffle("{\"placements\": {\"Claim Check\": \"Bow\"}}"));  // a key, not an item
+    CHECK_FALSE(SeedTradeShuffle("{\"hint\": \"Claim Check\"}"));
+    CHECK_FALSE(SeedTradeShuffle(""));
+}
+
 TEST_CASE("rando: the item a seed file places at a location (row 237, coop_story.h GiftShuffled)") {
     // OOTRR settings/seed.rs: "placements" is an object, location name -> item name.
     const std::string seed = "{\n  \"format\": \"ootrr-seed\",\n  \"settings\": \"OOTRR1-AB\",\n  \"placements\": {\n"

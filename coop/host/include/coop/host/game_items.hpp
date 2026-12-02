@@ -41,7 +41,8 @@ inline constexpr std::int32_t kMostMaxLife = 20 * 4;
 enum class ItemRule : std::uint8_t {
   max,         // shared: everyone takes the highest value (owned items, upgrade tiers)
   any,         // shared: true for everyone once true for anyone (IsGet, songs, map, ...)
-  mirror,      // shared: the last change is copied (trade items: handing one over takes it)
+  mirror,      // shared: the last change is copied (trade items: handing one over takes it); a held value on both
+               // sides stays each game's own (OOTRR 0.9.0's parked -1: merge_item)
   count,       // shared: each change (+1 got, -1 used) is added to everyone's value
   per_player,  // never sent (rupees, ammo, life, bottle contents, equipped gear)
   bits,        // shared: a bit set for anyone is set for everyone (a dungeon's floors on its map)
@@ -368,7 +369,7 @@ constexpr std::array<Hold, 11> kHolds{{
 }  // namespace trade
 
 // The step to raise our SubEvent_GetSwordBigGoron to, or nothing: the step of
-// the furthest trade item held (StockNum > 0), when it is above ours. Only
+// the furthest trade item held (StockNum not 0: OOTRR 0.9.0 parks one at -1), when it is above ours. Only
 // forward; never from NotReady (the quest manager readies it; a child or a
 // game before it is left alone), never to Complete; our step unread or not in
 // the list leaves it alone, and so does an unread item.
