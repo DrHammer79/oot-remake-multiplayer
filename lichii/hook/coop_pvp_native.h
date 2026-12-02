@@ -521,9 +521,27 @@ inline bool KeptOff(const StrikeView& v, std::uint64_t now_us) {
            !a.known || AttackerAway(v, now_us) || !a.scene || !coop::protocol::same_place(*a.scene, *l.scene);
 }
 
-// The checks after the seq: nothing when the strike passes (the game's hit
-// path decides the rest: taken, guarded, guard broken, invincible); else the
-// outcome to answer with.
+// Row 388 (OWNER, rc4: "some hits still do not register"; rule: NO invincibility frames in PvP, every hit that lands
+// on the ATTACKER's screen damages the other player, attacker-authoritative). A strike is the attacker's game's own
+// hit on its copy of us, so it is kept off only where our game cannot take any hit at all: our Link downed or dead
+// (no life), an event our Link is in, paused / in a menu / loading (Guarded), no scene read, or an attacker not in
+// the room. No mercy, no get-up grace, no rewind (reach, late) and no check of the attacker's own state: in the
+// owner's rc4 game (offline/owner-rc4, game-out-A) those refused 27 of 61 strikes P2's screen showed landing (15 the
+// 800 ms mercy, 4 out of reach, 8 while dead: only those 8 stay refused).
+inline bool VictimOut(const StrikeView& v) {
+    const auto& l = v.local;
+    return v.downed || l.rising || !l.life || *l.life <= 0 || l.event || CoopPvp::Guarded(l.status) || !l.scene ||
+           !v.attacker.known;
+}
+inline std::optional<proto::PvpOutcome> TrustedRefusal(const proto::PvpStrike& s, const StrikeView& v) {
+    if (VictimOut(v)) return proto::PvpOutcome::kept_off;
+    if (!Finite(s.at) || !Finite(s.from)) return proto::PvpOutcome::out_of_reach;  // a broken message, no hit
+    return std::nullopt;
+}
+
+// The rewind checks of 5.6 (gap 9): what a victim-authoritative rule would refuse. Since row 388 path B no longer
+// refuses on it (TrustedRefusal decides); the glue logs it next to a taken strike, to see lag in owner logs.
+// Nothing when the strike passes; else the outcome it would have answered with.
 inline std::optional<proto::PvpOutcome> Refusal(const proto::PvpStrike& s, const StrikeView& v,
                                                 std::uint64_t now_us) {
     if (KeptOff(v, now_us) || v.own == nullptr || v.attacker_ring == nullptr) return proto::PvpOutcome::kept_off;
@@ -913,7 +931,8 @@ struct PathBDecision {
 // PvP off).
 inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool pvp_on, const StrikeView& v,
                                                 const PathBInput& in, const Tables& t, SeqGate& seq,
-                                                Mercy& mercy, std::uint64_t now_us, NativeLedger* ledger = nullptr) {
+                                                Mercy& mercy, std::uint64_t now_us, NativeLedger* ledger = nullptr,
+                                                std::optional<std::int32_t> legacy_paid = std::nullopt) {
     const std::uint8_t self = v.local.self;
     if (!pvp_on || self == 0 || s.victim != self || s.player_number == self || s.player_number < 1 ||
         s.player_number > proto::kMaxPlayers || !seq.Take(s.player_number, s.seq)) {
@@ -930,27 +949,37 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     // game's count is the answer, nothing is taken again and no rewind check applies (the hit happened here).
     // Only a sword strike: a credit is a sword's touch, never the same hit as a shot, a blast or magic (review-b213-1).
     const bool sword = s.source == proto::PvpSource::sword;
+    const bool shielded = in.guarding && !in.guard_fails;
     if (ledger != nullptr && sword) {
-        if (const auto credit = ledger->Settle(s.player_number, now_us)) {
+        // Row 388: a credit our game counted 0 for is settled only by our raised shield (the game's guard). One the
+        // game's own invincible frames refused (0, no guard) is no answer: the strike is judged as one without it.
+        if (const auto credit = ledger->Settle(s.player_number, now_us); credit && (credit->amount > 0 || shielded)) {
             d.from = CountFrom::native;
             d.result.outcome = credit->amount > 0 ? proto::PvpOutcome::taken : proto::PvpOutcome::guarded;
             d.result.amount = std::clamp<std::int32_t>(credit->amount, 0, proto::kMaxPvpLife);
             return d;
         }
     }
-    if (const auto no = Refusal(s, v, now_us)) {
+    // Row 388: the same swing's old PVP_HIT (242) already took its life here (an attacker's first hit of a kind,
+    // before we drop its 242): the strike settles it, never a second take.
+    // `legacy_paid`: the life that 242 took (LegacyLedger::SettleTaken); nothing: none.
+    if (legacy_paid) {
+        d.from = CountFrom::native;
+        d.result.outcome = proto::PvpOutcome::taken;
+        d.result.amount = std::clamp<std::int32_t>(*legacy_paid, 0, proto::kMaxPvpLife);
+        return d;
+    }
+    if (const auto no = TrustedRefusal(s, v)) {
         d.result.outcome = *no;
         return d;
     }
-    if (in.guarding && !in.guard_fails) {
+    if (shielded) {
         d.result.outcome = proto::PvpOutcome::guarded;
-        d.replay = true;  // take 0: the game's guard push (gap 6); no mercy, nothing taken
+        d.replay = true;  // take 0: the game's guard push (gap 6); nothing taken
         return d;
     }
-    if (mercy.Refuses(now_us)) {
-        d.result.outcome = proto::PvpOutcome::invincible;
-        return d;
-    }
+    // Row 388: no mercy refusal (no invincible frames in PvP). The mercy is still noted below: it only closes the
+    // native gate (GateInput::mercy) so the copy's sword on our Link and this strike never take one swing twice.
     const PathBCount count = CountPathB(t, in.weapon, s);
     d.from = count.from;
     d.take = std::min(count.amount, life);
@@ -1064,6 +1093,10 @@ inline std::optional<LegacyKey> KeyOfStrike(proto::PvpSource source, std::option
 // (Struck); the attacker notes each strike it sent (Sent: victim, seq, kind) and, when the victim answers that
 // seq (Answered), that the victim judges that kind natively. Reset on a new connection (seq starts again at 1, so
 // an old entry must never match a new answer: review-b213-1), Forget when a player leaves or joins.
+// Row 388: how long after a 242 took life the same swing's strike may still come (both leave the attacker's game in
+// the same frames; one trip apart at most, as kStrikeLateUs bounds a strike's way).
+inline constexpr std::uint64_t kLegacyPairUs = 1'000'000;
+
 class LegacyLedger {
 public:
     static constexpr std::size_t kSent = 64;
@@ -1086,17 +1119,37 @@ public:
         return std::nullopt;
     }
     bool Drops(std::uint8_t attacker, std::uint8_t cause) const { return Has(struck_, attacker, cause); }
+    // Row 388: our game took `amount` for player `attacker`'s old PVP_HIT of `cause` (the victim side, before its
+    // first strike of that kind was seen). The same swing's strike settles it (SettleTaken) instead of taking again:
+    // the cross-path guard that the shared 800 ms mercy was, without any invincible time.
+    void Took(std::uint8_t attacker, std::uint8_t cause, std::int32_t amount, std::uint64_t now_us) {
+        const auto key = KeyOfCause(cause);
+        if (!key || attacker == 0 || attacker > proto::kMaxPlayers || amount <= 0) return;
+        taken_[attacker][static_cast<std::size_t>(*key)] = {amount, now_us == 0 ? 1 : now_us};
+    }
+    // The life a 242 of `attacker` and `key` took no longer than kLegacyPairUs ago (taken off), else nothing.
+    std::optional<std::int32_t> SettleTaken(std::uint8_t attacker, LegacyKey key, std::uint64_t now_us) {
+        if (attacker == 0 || attacker > proto::kMaxPlayers) return std::nullopt;
+        LegacyTake& t = taken_[attacker][static_cast<std::size_t>(key)];
+        const bool fresh = t.at_us != 0 && now_us >= t.at_us && now_us - t.at_us <= kLegacyPairUs;
+        const std::int32_t amount = t.amount;
+        t = {};
+        if (!fresh) return std::nullopt;
+        return amount;
+    }
     bool Judges(std::uint8_t victim, std::uint8_t cause) const { return Has(answered_, victim, cause); }
     void Forget(std::uint8_t player) {
         if (player == 0 || player > proto::kMaxPlayers) return;
         struck_[player] = 0;
         answered_[player] = 0;
+        taken_[player] = {};
         std::erase_if(sent_, [player](const SentStrike& e) { return e.victim == player; });
     }
     void Reset() {
         struck_.fill(0);
         answered_.fill(0);
         sent_.clear();
+        taken_ = {};
     }
     std::size_t SentSize() const { return sent_.size(); }
 
@@ -1122,6 +1175,11 @@ private:
     Bits struck_{};
     Bits answered_{};
     std::deque<SentStrike> sent_;
+    struct LegacyTake {
+        std::int32_t amount = 0;
+        std::uint64_t at_us = 0;  // 0: none waiting
+    };
+    std::array<std::array<LegacyTake, kLegacyKeys>, proto::kMaxPlayers + 1> taken_{};
 };
 
 // Our Link guards toward the attacker (path B, 5.3; gap 5 of reports/hot-pvp-study.md): the game's own rule for a
@@ -1496,6 +1554,19 @@ struct CopyHit {
     bool own_shot = false;    // a shot, blast or cast of ours (OwnShots::Find; its record is logged, U2)
     std::uint8_t cause = 0;   // a shot's or blast's item (OwnShots::Shot::cause), for the 242 ledger's kind
 };
+
+// Row 388: whose a hit on a copy is when its attacker handle does not name our Link or a piece it holds. The
+// record's attacker place (CoopHitReplay::kRecFrom) is the attacker actor's own place: in the owner's rc4 game every
+// one of P2's 61 sword records on P1's copy held exactly P2's Link place (record 0xd2113f541ee1d8e0: -87.66 96.65
+// 49.16, the game's player at -87.66 96.65 49.16). In the same game 64+ hits on that copy were "not ours" and never
+// sent, while the old path saw P2's sword reach P1: the handle named an actor of the swing that is not slot 0's
+// sword. Since row 383 a _Pvp copy is hit only by a player's attack layers (EnemyReceipt: no EnemyAttack), so a
+// record whose attacker stood where our Link stands, and is not another player's copy or sword, is our hit.
+inline constexpr float kOurPlaceM = 0.5f;  // our Link's walk-time place vs the record's (a frame's run, a little jitter)
+inline bool OursByPlace(const Vec3& attacker_at, const std::optional<Vec3>& our_at, bool attacker_is_other_player) {
+    if (attacker_is_other_player || !our_at || !Finite(attacker_at) || !Finite(*our_at)) return false;
+    return Distance(attacker_at, *our_at) <= kOurPlaceM;
+}
 
 // The strike for one copy hit, or nothing when the record is not ours (5.4: an enemy's, another player's shot) or
 // is a shot or blast whose made object our spawn sync did not name (the victim could not check it).

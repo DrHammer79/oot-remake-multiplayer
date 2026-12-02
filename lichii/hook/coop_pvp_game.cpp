@@ -88,9 +88,6 @@ void NoteHurt(std::uint64_t server_us) {
     if (server_us != 0) SharedLastHurt().store(server_us, std::memory_order_relaxed);
 }
 
-bool InMercy(std::uint64_t server_us) {
-    return InSharedMercy(SharedLastHurt().load(std::memory_order_relaxed), server_us);
-}
 
 std::uint64_t LastHurt() {
     return SharedLastHurt().load(std::memory_order_relaxed);
@@ -118,7 +115,7 @@ void SeeOurLink(std::uint8_t status, std::uint64_t server_us) {
     up.watch.See(out, server_us);
     if (server_us != 0 && out != std::exchange(up.out, out)) {
         LOG_INFO(Core, "coop: pvp: our Link {}", out ? "is down or dead: no PvP hit"
-                                                     : "got up: no PvP hit for 3 s (gap 10)");
+                                                     : "got up: hittable again at once (row 388: no grace)");
     }
 }
 
@@ -327,17 +324,19 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     who = Hitter{t.scene, t.status, true};
                 }
             }
-            const auto d = g.victim.Hit(h, true, local, who, now_us, InMercy(server_now_us));
+            const auto d = g.victim.Hit(h, true, local, who);
             if (!d) {
                 continue;
             }
             if (d->take > 0) {
-                NoteHurt(server_now_us);  // the native path's mercy too (row 309)
+                NoteHurt(server_now_us);  // closes the native gate for this swing (row 309)
+                // Row 388: the same swing's strike settles this take instead of taking again (no mercy).
+                CoopPvpNativeGame::NoteLegacyTaken(h.player_number, h.cause, d->take, server_now_us);
                 CoopObjects::HurtOurLink(d->take, h.at, h.from);
                 local.life = d->hurt.life;
             }
             LOG_INFO(Core, "coop: pvp: hit from P{} ({} quarter hearts): {}", h.player_number, h.amount,
-                     d->take > 0 ? "taken" : "kept off (cutscene, menu, load, down or just up, or just hit)");
+                     d->take > 0 ? "taken" : "kept off (cutscene, menu, load, down or dead)");
             send.emplace_back(d->hurt);
         }
     }
