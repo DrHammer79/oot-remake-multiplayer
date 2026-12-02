@@ -5686,14 +5686,14 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
 }
 
 void StampDrawing(Input& input, std::uint64_t now_ms) {
-    // The camera as the hook's markers judge it (kCameraStale there). Called
-    // by the puppets and the fairies in the same frame: the second call finds
-    // the run already begun and gives the same answer.
+    // The camera as the hook's markers judge it (CoopCamera::Fresh; row 394: a frame hitch is no lost camera, so
+    // the puppets do not settle again). Called by the puppets and the fairies in the same frame: the second call
+    // finds the run already begun and gives the same answer.
     static bool camera_seen = false;           // the present thread only
     static std::uint64_t drawn_since_ms = 0;
-    const auto camera = CoopCamera::Latest();
-    const bool drawn = camera && std::chrono::steady_clock::now() - camera->at <
-                                     std::chrono::milliseconds(250);
+    static CoopFresh::Serial fresh;            // the present thread only
+    const bool drawn = CoopCamera::Fresh(fresh, CoopCamera::Latest(), std::chrono::steady_clock::now(),
+                                         CoopFresh::Presents());
     if (!drawn) {
         drawn_since_ms = 0;
     } else if (drawn_since_ms == 0) {
