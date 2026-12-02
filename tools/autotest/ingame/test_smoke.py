@@ -139,6 +139,15 @@ def test_native_player(pair):
 
 
 CREATE_FRAMES = 1200
+# smoke-copy-rc4 (rc4 smoke 00:26 12-02 FAIL 'B: never made the other player's native copy'): the module makes a copy
+# only after 750 ms of UNBROKEN drawing (Director::Drawn kDrawnMs, lichii/hook/coop_puppet.cpp), broken by any frame gap
+# over 250 ms (StampDrawing): wall clock. Stepped CHUNK (10) frames a game at a time, each game is held while the other
+# steps and while clean() reads both logs, and runs ~0.5 s (10 frames at the lane's ~20 fps): the gate never passed in
+# 1200 frames (rc0121-6e1b7a209-smoke game-out-B: 121 'camera lost' = one a chunk; the copy made :10296 right after
+# ':10248 the client left: the game runs again'). 60 frames a game a step (2 s at 30 fps, ~3 s at the lane's ~20 fps)
+# give each step one unbroken run past 750 ms + the 1 s settle; the bridge allows a step 5 s + 100 ms a frame
+# (coop_playtest_core.cpp Gate::Step), 11 s here, > 60 frames even at the boot's 6.6 stepped fps (9.1 s).
+CREATE_CHUNK = 60
 
 
 def _creates_ok(pair, what, native_pos=None):
@@ -159,7 +168,7 @@ def _creates_ok(pair, what, native_pos=None):
         assert not dropped, "a co-op create the game dropped: " + "; ".join(dropped)
         return all(not create_check.problems(x, last[x]) for x in ("A", "B"))
     try:
-        pair.until(what, clean, max_frames=CREATE_FRAMES)
+        pair.until(what, clean, max_frames=CREATE_FRAMES, chunk=CREATE_CHUNK)
     except TestTimeout:
         raise
     except AssertionError as e:
