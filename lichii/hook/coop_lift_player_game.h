@@ -12,6 +12,7 @@
 #include <string>
 
 #include "coop/host/player_reader.hpp"
+#include "coop_lift_player.h"
 
 namespace coop::host {
 class Session;
@@ -37,10 +38,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 // "off" (the game's check main+0x3025850, wrap 18).
 bool OurInputOff();
 
-// Any thread (HeldStillStep, the calc thread): row 402 rc9b, our thrown Link's velocity this frame (m/s), given to its
-// controller instead of 0 while it flies (CoopLiftPlayer::Victim::Step::velocity). Nothing: not flying (or stale,
-// as OurInputOff).
-std::optional<std::array<float, 3>> OurFlightVelocity();
+// Any thread (HeldStillStep, the calc thread): row 412, our thrown Link's arc at this game frame
+// (CoopLiftPlayer::FlightFrameAt): the put on the arc, then the arc's velocity given to its controller. Nothing: not
+// flying (or stale, as OurInputOff).
+std::optional<CoopLiftPlayer::HeldFrame> OurFlight();
 
 // Any thread (HeldStillStep): row 406, the carrier's hands our held Link is put in this frame (Victim::Carried, not
 // thrown); HeldStillStep puts our Link there every game frame (row 410, CoopLiftPlayer::HeldFrameOf). Nothing: not
