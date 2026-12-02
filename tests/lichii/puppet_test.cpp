@@ -3796,9 +3796,16 @@ TEST_CASE("native player: put back on its player's place with the game's setter,
     CHECK(g_native_fails.empty());
     CHECK(CoopPuppet::NativeAllowed() == 0xffffu);
 
-    // Its player 1 m away: left alone. 5 m away: put there with the game's setter.
+    // Its player 1 m away: nudged a small step toward them (row 405, coop_native_keep.h; at most kNudgeMaxMps).
+    // 5 m away: put there with the game's setter.
     d.SetInput(Wants({At(1, 1.0f, 0, 0, "Player_Child")}));
-    CHECK(Frame(d, g, 400).empty());
+    const auto nudge = Frame(d, g, 400);
+    REQUIRE(nudge.size() == 1);
+    CHECK(nudge[0].function == kBase + addr::kSetMatrix);
+    CHECK(nudge[0].x[0] == kActor);
+    const auto stepped = g.guest.Get<std::array<float, 3>>(kActor + addr::kActorPosition);
+    CHECK(stepped[0] > 0.0f);
+    CHECK(stepped[0] <= CoopNativeKeep::kNudgeMaxMps * static_cast<float>(CoopNativeKeep::kMaxStepMs) / 1000.0f);
     d.SetInput(Wants({At(1, 5.0f, 0, 0, "Player_Child")}));
     auto calls = Frame(d, g, 433);
     REQUIRE(calls.size() == 1);

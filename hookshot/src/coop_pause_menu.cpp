@@ -443,7 +443,8 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                          ? "On: everyone sees each other, chats and talks, and plays the world alone: "
                                            "no items, enemies, doors, switches or saves are shared. PvP works as "
                                            "set below. Applies at your next Host."
-                                         : "Off: the world is shared (the usual co-op). Applies at your next Host.")});
+                                         : "Off: the world is shared (the usual co-op). On suits players who each play their "
+                                           "own randomizer seed. Applies at your next Host.")});
     // Shared floor switches (coop_switch_stand_mode.h), the same way: on by default (the stander in coop_objects.cpp
     // shares none in a race).
     const std::string switches_now =
