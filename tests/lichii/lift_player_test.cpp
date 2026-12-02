@@ -2569,11 +2569,13 @@ TEST_CASE("row 408: our Link's lift, every end path, runs the one end-of-lift re
         std::uint64_t now = 0;
         Victim v = held(now);
         AfterLift a;
-        CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now += kFrame)), now));
+        now += kFrame;
+        CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now)), now));
         v.Reset();
         a.Reset();
         CHECK(v.By() == 0);
-        CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now += kFrame)), now));  // nothing owed twice
+        now += kFrame;
+        CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now)), now));  // nothing owed twice
     }
 }
 
