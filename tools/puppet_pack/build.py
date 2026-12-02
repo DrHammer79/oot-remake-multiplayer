@@ -1039,6 +1039,15 @@ def grown_room(members, paths, data):
     return 2 * grown + PACK_SIZE_MARGIN if grown > 0 else 0
 
 
+def grown_entry(table, path, members, data):
+    """The size-table entry of a game file we changed in place (`members`: the pack before, `data`: its new bytes):
+    its entry plus the room it grew by (chain_entry), never less than it was. rc12 (crash-20261202T1410*):
+    Player_Child's ActorParam got a LiftableRef (2,264 -> 2,368 bytes) on the game's 8,376 entry, taken as
+    max(entry, bytes + margin) = 8,376: its parse ran out of heap at the save load (the byml map's node pool a
+    null, main+0x668eb8 'stp xzr, xzr, [x1]' with x1 = 0) and both games crashed in BaseProcCreateAndDeleteThread."""
+    return max(table.get(path) or 0, chain_entry(table, [path], data, members))
+
+
 def chain_paths(members, path):
     """The member paths chain_entry sizes a merge of `path` by: the member and its in-pack `$parent`s."""
     return [p for p, _ in _chain(members, path)] or [path]
@@ -2609,9 +2618,10 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
             if lift_param is not None and f"Player_{v}" == PLAYER_LIFT_ACTOR:
                 # Row 419: the wearer's own real Link is lifted and thrown by the game's own Lifter, as without a skin.
                 try:
+                    before = own
                     own, _ = add_player_liftable(own, lift_param)
                     ap = actor_param_path(PLAYER_LIFT_ACTOR)
-                    t.set(ap, max(t.get(ap) or 0, len(own[ap]) + PACK_SIZE_MARGIN))
+                    t.set(ap, grown_entry(t, ap, before, own[ap]))
                 except (BuildError, byml.BymlError) as e:
                     log(f"skin {skin_id}: your own Link in it is not liftable (no co-op carry): {e}")
             pack = skin.self_pack(own, v, as_refs[v])
@@ -2641,7 +2651,9 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
             t.add_new(strip_zs(dst), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
             ap_size = max(t.get(actor_param_path(item)) or 0,
                           (sk.table.get(actor_param_path(item)) if sk.table is not None else None) or 0)
-            t.add_new(actor_param_path(actor), max(ap_size, len(ap) + PACK_SIZE_MARGIN))
+            # (the item's ActorParam with a longer ModelInfoRef: its entry grows by the room it grew, as grown_entry)
+            t.add_new(actor_param_path(actor), max(ap_size + grown_room(g_members, [actor_param_path(item)], ap),
+                                                   len(ap) + PACK_SIZE_MARGIN))
             t.add_new(f"Component/ModelInfo/{actor}.engine__component__ModelInfo.bgyml",
                           max(t.get(info_src) or 0, len(info) + PACK_SIZE_MARGIN))
             row = dict(ai_rows[item], __RowId=actor, ModelProjectName=project, FmdbName=fmdb)
@@ -2772,7 +2784,7 @@ def write_player_liftable(romfs, out_romfs, dicts, table, lift_param, lift_chain
     key = strip_zs(dst_rel)
     table.set(key, max(table.get(key) or 0, ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN))
     ap = actor_param_path(PLAYER_LIFT_ACTOR)
-    table.set(ap, max(table.get(ap) or 0, len(files[ap]) + PACK_SIZE_MARGIN))
+    table.set(ap, grown_entry(table, ap, members, files[ap]))
     size = chain_entry(table, lift_chain, files[lift_path])
     table.add_new(lift_path, size)
     log(f"{PLAYER_LIFT_ACTOR}: Ruto's LiftableRef -> {lift_path} ({size}), {len(pack)} bytes -> {dst_rel}")
