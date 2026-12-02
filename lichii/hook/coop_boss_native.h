@@ -371,6 +371,9 @@ struct Boss {
 
 // Boss turns (Session::next_turn): LICHII_COOP_BOSS_TURNS's text; on unless "0".
 constexpr bool TurnsSwitch(std::string_view value) { return value != "0"; }
+// enemy-sync (reports/design-enemy-sync.md, "a copy is a body"): LICHII_COOP_COPY_BODY's text; on unless "0" (the
+// kill switch until phase 7). Phase 2 here: Table::SetHeldFromFirst.
+constexpr bool CopyBodySwitch(std::string_view value) { return value != "0"; }
 
 // What a copy that becomes ours does (Table::Publish), condition (1) of the boss turns: a hand-over between moves
 // must let the new owner's own brain go on from where the copy stands, not start the phase or the move over.
@@ -504,6 +507,10 @@ struct Counts {
     std::uint64_t made_ours_mid_roll = 0;
     // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
     std::uint64_t mid_roll_rechosen = 0;
+    // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
+    // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
+    std::uint64_t owner_state_now = 0;
+    std::uint64_t held_first = 0;
 };
 
 class Table {
@@ -524,6 +531,14 @@ public:
     // FightsPlayerOnly's two (Phantom Ganon, Ganondorf), as before.
     void SetTurns(bool on);
     bool TurnsOn() const;
+    // enemy-sync phase 2, held from the first frame (on by default; LICHII_COOP_COPY_BODY=0 turns it off): our boss
+    // or brain-path enemy sends its state now (the brain verb its own BSA is in, read each Step) from the first
+    // Step our game runs it, not only after its AI's first change. Before, an owner whose enemy changed nothing
+    // yet (a Deku Baba waiting, a Stalchild walking its own loop) sent no state at all, and every copy's own AI
+    // ran it meanwhile (Receive never came): it stood or acted on its own on the other screen. Now every copy is
+    // held (its own changes skipped, the owner's made) from the owner's first sample. Off: as before.
+    void SetHeldFromFirst(bool on);
+    bool HeldFromFirstOn() const;
     bool BrainOn() const;
     bool ActionsOn() const;
 
@@ -896,6 +911,7 @@ private:
         std::uint64_t event_until = 0;
         std::uint64_t seen_since = 0;   // the step it was first seen in our walk (its start's: #238)
         bool held = false;
+        bool held_noted = false;  // enemy-sync phase 2: 'held from the owner's first state' said (once per copy)
         // Owner: our event ended: send our brain verb as a change.
         bool record_after_event = false;
         std::uint64_t life_component = 0;  // (Publish's, for SetDying's release)
@@ -1023,6 +1039,7 @@ private:
     bool brain_on_ = false;
     bool actions_on_ = false;
     bool turns_ = false;
+    bool held_from_first_ = true;  // (enemy-sync phase 2: SetHeldFromFirst)
     bool event_ = false;           // our game runs an event (SetEvent)
     std::vector<std::string> dying_;  // the bodies whose death has begun (SetDying)
     bool Dying(std::string_view name) const;
