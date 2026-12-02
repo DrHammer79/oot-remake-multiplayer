@@ -1212,11 +1212,14 @@ std::vector<std::string> MenuHelps() {
     sessions[1].hosting = true, sessions[1].players = 2, sessions[1].code = "ABCDE-FGHJK", sessions[1].code_done = true;
     sessions[2].state = CoopPauseMenu::Session::State::kJoined;
     sessions[2].players = 2;
+    CoopTitleMenu::Options voice_on;   // (voice is off by default, row 401: its Voice mode row only shows while on)
+    voice_on.voice = true;
     for (const auto& session : sessions) {
-        for (const Page page : {Page::kMain, Page::kHost, Page::kJoin, Page::kLocal, Page::kSettings, Page::kCommands,
-                                Page::kCustomize, Page::kFind}) {
+        for (const auto& [page, options] : std::vector<std::pair<Page, CoopTitleMenu::Options>>{
+                 {Page::kMain, {}}, {Page::kHost, {}}, {Page::kJoin, {}}, {Page::kLocal, {}}, {Page::kSettings, {}},
+                 {Page::kSettings, voice_on}, {Page::kCommands, {}}, {Page::kCustomize, {}}, {Page::kFind, {}}}) {
             CoopPauseMenu::Menu m;
-            m.Show(CoopTitleMenu::Options{});
+            m.Show(options);
             m.SetSession(session);
             m.Open(page);
             const std::size_t rows = m.view().rows.size();

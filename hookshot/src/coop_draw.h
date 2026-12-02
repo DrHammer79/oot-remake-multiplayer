@@ -197,6 +197,8 @@ float MapArrowTurn(float angle);
 std::string VoiceWords(CoopVoice::Icon icon);
 // Our own HUD line: " (mic on)" while our microphone is open and no talk mark shows (`marks`: CoopTalkMarks), else "".
 std::string MicOnWords(std::uint8_t marks, bool mic_open);
+// Our own HUD line while voice chat is off (the default, row 401): " (mic off)".
+std::string MicOffWords();
 // The others on the maps for the game's own map icons (coop_map_icons.h): where DrawMap puts them, in the layout's
 // units (the picture as the layout: 3840 x 2160), with their names (and floor words) and our own place.
 CoopMapIcons::Frame MapMarks(const MapShown& m);

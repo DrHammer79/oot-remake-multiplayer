@@ -1190,9 +1190,10 @@ TEST_CASE("hookshot draw: the voice state as words after a name") {
     CHECK(CoopDraw::VoiceWords(CoopVoice::Icon::idle).empty());
     CHECK(CoopDraw::VoiceWords(CoopVoice::Icon::talking) == " (talking)");
     CHECK(CoopDraw::VoiceWords(CoopVoice::Icon::muted) == " (muted)");
-    // defaults-sweep-0121: our own line while the microphone is open and quiet
+    // our own line while the microphone is open and quiet
     CHECK(CoopDraw::MicOnWords(0, true) == " (mic on)");
     CHECK(CoopDraw::MicOnWords(0, false).empty());     // closed (solo, not connected, push to talk let go)
     CHECK(CoopDraw::MicOnWords(2, true).empty());      // talking: its own mark shows
     CHECK(CoopDraw::MicOnWords(4, true).empty());      // muted: its own mark shows
+    CHECK(CoopDraw::MicOffWords() == " (mic off)");     // voice off (the default, row 401): "You (mic off)"
 }
