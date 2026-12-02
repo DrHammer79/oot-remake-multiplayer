@@ -501,13 +501,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         }
     }
     // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing. rc9b: flown by the arc's
-    // velocity given to our Link's controller (HeldStillStep reads OurFlightVelocity), nothing put: the walk's last
-    // place (the hands) is dropped at once, so no setter teleport pins or carries it through a wall.
+    // velocity given to our Link's controller (HeldStillStep reads OurFlightVelocity): put once at the arc's start
+    // (the hands), that put dropped kStartPutFrames later, then never placed: no setter teleport carries it into a wall.
     SetFlightVelocity(step.velocity, now_us);
     if (step.flying != g.flying) {
         g.flying = step.flying;
         if (step.flying) {
-            CoopObjects::ForgetOurLinkPut();
             if (local.our_link && step.velocity) {
                 LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies from {:.2f} {:.2f} {:.2f} at {:.2f} {:.2f} "
                                "{:.2f} m/s (its controller given the arc's velocity each frame, gravity 0: the game's "
@@ -517,6 +516,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             }
         }
     }
+    if (step.forget_put) CoopObjects::ForgetOurLinkPut();  // rc9b: the flight's start put is over
     if (step.released) {
         CoopObjects::ForgetOurLinkPut();  // F1: its own at once, where the game has it (no 200 ms pin)
         if (local.our_link) {
