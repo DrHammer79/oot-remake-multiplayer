@@ -2721,10 +2721,12 @@ def write_form_names(romfs, mod_dir, dicts, forms, log=print):
         f" -> {enemy_forms.NAMES_FILE}")
 
 
-def write_form_icons(romfs, out_romfs, dicts, table, made, log=print):
-    """Row 342 P-ICONS: each made form's icon (form_icons.make_icons over `made` [(enemy actor, form actor)]) into
+def write_form_icons(romfs, out_romfs, dicts, table, forms, log=print):
+    """Row 342 P-ICONS: each made form's icon (form_icons.make_icons over write_enemy_forms's `forms`, its copies
+    left out: the copy is the same enemy, as write_form_names) into
     out_romfs, compressed as the game's template icon is, its size-table entry the template's (same texture size and
     layout: only the pixels and the name change) or its own size. Returns the paths written."""
+    made = [(f["from"], f["actor"]) for f in forms if "copy_of" not in f]
     if not made:
         return []
     template_rel = form_icons.icon_path(form_icons.TEMPLATE_ICON)
@@ -2739,7 +2741,7 @@ def write_form_icons(romfs, out_romfs, dicts, table, made, log=print):
         return dicts.decompress(read(f)) if os.path.isfile(f) else None
 
     try:
-        icons = form_icons.make_icons([(source, name) for source, name in made], read_romfs, log)
+        icons = form_icons.make_icons(made, read_romfs, log)
     except (form_icons.IconError, bfres.BfresError, OSError, ValueError, KeyError, IndexError, struct.error) as e:
         log(f"Form icons: not made ({e}); the swap menu shows names only.")
         return []
