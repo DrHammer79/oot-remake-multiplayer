@@ -518,3 +518,36 @@ TEST_CASE("colors (row 387): the colour each puppet's tunic is drawn in, for the
     CHECK(shown[2] == 0xFF3030u);
     CHECK(shown[3] == kPlain);
 }
+
+TEST_CASE("colors (row 409): our own tunic copy comes after every other player's, and never moves one of theirs") {
+    using CoopColors::AssignTunicCopies;
+    const std::vector<std::pair<std::uint8_t, std::uint32_t>> others{{2, 0xFF7020}, {5, 0x2040FF}};
+    const auto without = AssignTunicCopies(others);
+    // Ours in the very same orange as P2: P2 keeps Orange, we get the nearest still free.
+    auto with = AssignTunicCopies(others, {}, std::pair<std::uint8_t, std::uint32_t>{1, 0xFF7020});
+    REQUIRE(with.size() == 3);
+    CHECK(with.at(2).suffix == without.at(2).suffix);
+    CHECK(with.at(5).suffix == without.at(5).suffix);
+    CHECK(with.at(1).exact);
+    CHECK(with.at(1).suffix != with.at(2).suffix);
+    CHECK(with.at(1).suffix != with.at(5).suffix);
+    // Kept while free; a newcomer nearer it takes it from us (ours is last), not from anyone else.
+    const std::string had = with.at(1).suffix;
+    auto again = AssignTunicCopies(others, with, std::pair<std::uint8_t, std::uint32_t>{1, 0xFF7020});
+    CHECK(again.at(1).suffix == had);
+    const std::uint32_t near_ours = CoopColors::TunicColour(had).value_or(0);
+    auto joined = AssignTunicCopies({{2, 0xFF7020}, {5, 0x2040FF}, {7, near_ours}}, again,
+                                    std::pair<std::uint8_t, std::uint32_t>{1, 0xFF7020});
+    CHECK(joined.at(2).suffix == again.at(2).suffix);
+    CHECK(joined.at(5).suffix == again.at(5).suffix);
+    CHECK(joined.at(7).suffix == had);
+    CHECK(joined.at(1).exact);
+    CHECK(joined.at(1).suffix != had);
+    // Nine others take every copy: ours is the nearest preset, shared (not exact).
+    std::vector<std::pair<std::uint8_t, std::uint32_t>> nine;
+    for (std::uint8_t n = 2; n <= 10; ++n) nine.push_back({n, 0x123456});
+    const auto full = AssignTunicCopies(nine, {}, std::pair<std::uint8_t, std::uint32_t>{1, 0xFF7020});
+    CHECK_FALSE(full.at(1).exact);
+    CHECK(full.at(1).suffix == std::string(CoopColors::TunicOf(0xFF7020)));
+    for (std::uint8_t n = 2; n <= 10; ++n) CHECK(full.at(n).exact);
+}

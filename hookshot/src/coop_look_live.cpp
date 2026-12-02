@@ -422,13 +422,19 @@ std::map<std::uint8_t, std::uint32_t> g_tunic_shown;   // guarded by g_tunic_sho
 // The worker's round: who gets which tunic copy, and its painting (the boots follow the same copies).
 std::map<std::uint8_t, CoopColors::TunicCopy> FollowTunics() {
     std::vector<std::pair<std::uint8_t, std::uint32_t>> players;
+    std::optional<std::pair<std::uint8_t, std::uint32_t>> own;   // row 409: ours, for our carried stand-in
     for (const auto& row : CoopHook::PlayerList()) {
-        if (row.self) continue;
+        if (row.self) {
+            if (row.number != 0) {
+                own.emplace(row.number, CoopPuppet::OwnColor().value_or(coop::protocol::slot_color(row.number)));
+            }
+            continue;
+        }
         players.emplace_back(row.number,
                              CoopPuppet::PlayerColor(row.number).value_or(coop::protocol::slot_color(row.number)));
     }
     static std::map<std::uint8_t, CoopColors::TunicCopy> before;   // (the worker's: copies stay with their players)
-    const auto copies = CoopColors::AssignTunicCopies(players, before);
+    const auto copies = CoopColors::AssignTunicCopies(players, before, own);   // (ours after every other's)
     before = copies;
     {   // row 387: the colour each puppet's tunic is drawn in, for their name tags (PuppetTunic)
         auto shown = CoopColors::TunicsShown(players, copies, g_ptunics != nullptr,
@@ -444,11 +450,12 @@ std::map<std::uint8_t, CoopColors::TunicCopy> FollowTunics() {
         if (!copy.exact) continue;
         std::string colour = copy.suffix;
         for (char& c : colour) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool ours = own && own->first == number;
         const auto it = std::find_if(players.begin(), players.end(), [n = number](const auto& p) { return p.first == n; });
-        if (it == players.end()) continue;
+        if (!ours && it == players.end()) continue;
         CoopLookParts::TunicPaint paint;
-        paint.tunic = it->second;
-        if (const auto parts = CoopLookShare::Of(number)) {   // (0.11.9: their Cap trim too, part 17)
+        paint.tunic = ours ? own->second : it->second;
+        if (const auto parts = ours ? CoopLookShare::OwnParts() : CoopLookShare::Of(number)) {   // (0.11.9: their Cap trim too, part 17)
             for (const auto& p : *parts) {
                 if (p.part == static_cast<std::uint8_t>(Part::cap_trim)) paint.cap = p.colour & 0xFFFFFFu;
                 if (p.part == static_cast<std::uint8_t>(Part::link_vest)) paint.vest = p.colour & 0xFFFFFFu;   // (vest-link)
@@ -522,6 +529,22 @@ void FollowBoots(const std::map<std::uint8_t, CoopColors::TunicCopy>& copies) {
                 if (p.part == static_cast<std::uint8_t>(Part::link_leather)) {
                     w.leather = p.colour;   // (leather-link)
                 }
+            }
+        }
+        others.push_back(w);
+    }
+    // Row 409: our carried stand-in's own tunic copy (FollowTunics gives it after every other's), last, so the first
+    // of a letter is still theirs; only an exact copy of ours (a shared one is another player's).
+    for (const auto& row : CoopHook::PlayerList()) {
+        const auto given = copies.find(row.number);
+        if (!row.self || row.number == 0 || !g_ptunics || given == copies.end() || !given->second.exact) continue;
+        CoopLookParts::Wearer w;
+        w.letter = CoopLookParts::LetterOf(TunicName(CoopColors::TunicColour(given->second.suffix)));
+        if (const auto parts = CoopLookShare::OwnParts()) {
+            for (const auto& p : *parts) {
+                if (p.part == static_cast<std::uint8_t>(Part::boots)) w.boots = p.colour;
+                if (p.part == static_cast<std::uint8_t>(Part::hair)) w.hair = p.colour;
+                if (p.part == static_cast<std::uint8_t>(Part::link_leather)) w.leather = p.colour;
             }
         }
         others.push_back(w);

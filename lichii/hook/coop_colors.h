@@ -92,8 +92,11 @@ struct TunicCopy {
 // `before`: the last round's (review round 2): a player who stays keeps the exact copy they had (a join, a rejoin or
 // another player's colour change never moves them, so their puppet is not made again); only players without one get
 // one from those still free.
+// Row 409: `last` (our own, for our carried stand-in) gets one only after every player in `players` has theirs: its
+// copy of `before` while still free, else the nearest free one; none free: the nearest preset, shared (not exact).
 std::map<std::uint8_t, TunicCopy> AssignTunicCopies(const std::vector<std::pair<std::uint8_t, std::uint32_t>>& players,
-                                                   const std::map<std::uint8_t, TunicCopy>& before = {});
+                                                   const std::map<std::uint8_t, TunicCopy>& before = {},
+                                                   std::optional<std::pair<std::uint8_t, std::uint32_t>> last = std::nullopt);
 // Row 387 (owner: each name tag in its player's tunic colour): the colour each player's puppet's tunic is drawn in,
 // from `players` (number, colour) and AssignTunicCopies' `copies`. `repainted` (the pack has the copies' files): an
 // exact copy is painted in its player's colour; a shared one (past nine players) is the copy another player has

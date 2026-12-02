@@ -113,6 +113,7 @@ struct Glue {
     // Row 409 (coop_carried_pose.h StandIn): a player in lift reach last frame (the edge's hysteresis), and whether
     // our real Link is hidden under our carried stand-in (present thread writes; the calc thread's caller reads).
     bool stand_in_near = false;
+    std::uint8_t look_self = 0;  // row 409: the number CoopLookShare::SetSelf last got (said only on a change)
     std::atomic<bool> hide_real{false};
 };
 
@@ -290,6 +291,12 @@ void StandInFrame(Glue& g, std::uint8_t self, const Local& local, const std::opt
     in.number = self;
     in.show = f.show;
     in.position = Vec3{reading->position[0], reading->position[1], reading->position[2]};
+    if (f.show) {
+        // Row 410 (owner rc9: our own Link still fell to the ground while held): shown, the stand-in sits at the
+        // carrier's hands (the hold place they send, HeldStill's), not at our real Link, so it never relies on him
+        // staying held up; with no fresh hold place, our Link's own place as before.
+        if (const auto hands = OurHoldHands()) in.position = Vec3{(*hands)[0], (*hands)[1], (*hands)[2]};
+    }
     in.rotation = reading->rotation;
     in.tunic_copy = CoopPuppet::TunicCopyOf(self);
     in.look_copy = CoopLookShare::CopyOf(self);
@@ -339,6 +346,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.after_lift.Reset();
         g.stand_in_near = false;
         CoopPuppet::SetSelfStandIn(std::nullopt);  // row 409: no stand-in out of a session
+        if (g.look_self != 0) {
+            g.look_self = 0;
+            CoopLookShare::SetSelf(0);  // (and no copy of ours in the look pool)
+        }
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -351,6 +362,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             status = me->status.value_or(0);
         }
     });
+    if (self != g.look_self) {
+        g.look_self = self;
+        CoopLookShare::SetSelf(self);  // row 409: our stand-in's own look copy, after the others' (no lock each frame)
+    }
 
     std::vector<proto::Message> send;
     if (share_now || now_us - g.share_at_us >= kShareEveryUs) {
