@@ -30,6 +30,7 @@
 #include "coop/protocol/messages.hpp"
 #include "coop_as_vars.h"
 #include "coop_char_colours.h"  // row 353: GearPiece (a parked real Player's hidden gear)
+#include "coop_native_keep.h"  // row 405: the real Player kept on its player's place
 #include "coop_native_player.h"
 #include "coop_ocarina.h"
 #include "coop_follow.h"
@@ -877,6 +878,8 @@ private:
         bool model_checked = false;         // a tunic puppet's model (kTunicModelCheckMs)
         bool native = false;                // a real Player_<Age> (coop_native_player.h): run by the game
         std::uint32_t native_far = 0;       // its frames in a row put back on its player's place (row 11)
+        std::uint64_t native_keep_ms = 0;   // row 405: the last frame CoopNativeKeep::Step ran (0: none yet)
+        CoopNativeKeep::Meter native_keep_meter;  // row 405: its proof line
         bool native_parked = false;         // row 11 animations: a real Player parked out of sight (NativeShown)
         // Row 381 (owner rc17s: "Link puppet sometimes does a roll walking down stairs", "puppets roll randomly"):
         // the real Player is run by the game, so it plays commands of its own. Parked 500 m up with gravity 0 it is
@@ -1231,6 +1234,8 @@ private:
     void TunicFails(const std::string& actor, const std::string& why);
     // A remote real Player failed: a character's (CoopNative_<Age>_C<nnn>) only drops that copy, Link's ends them all.
     void NativeFails(const Slot& slot, const std::string& why);
+    // Row 405: a live real Player kept on its player's place each frame (coop_native_keep.h).
+    void NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target& t, std::uint64_t now_ms);
     std::vector<std::string> no_lift_actors_;      // SetNoLiftActors (sorted)
     std::set<std::string> lift_failed_;            // guarded by tunic_mutex_
     std::map<std::string, int> lift_drops_;        // by actor name: state-4 drops before it was ever taken

@@ -91,6 +91,12 @@ player sends tens of bytes a frame, which is what 16 players need.
   Player is kept (`Planner::NativeKept`), parked out of sight while their donor shows it, as for an action below
   (rc4 tour: the swap deleted and made the copy again on every short event, ~20 times at the Kakariko gate). A
   shown real Player is their shown copy in `LiveMask` (the fairy, the name tag), as a drawn puppet is.
+- **Kept on their place** (row 405, `coop_native_keep.h`): the stick moves a shown real Player, and each frame it is
+  also nudged on the ground plane toward their place (taken to the frame by its velocity) once it is more than
+  0.3 m off, at most 4 m/s, so a drift never adds up. Before, nothing was done until it was 1.5 m off, then it was
+  put there in one frame (owner rc7: "desynced for a little bit then syncs back ... teleported"). Past 1.5 m it is
+  still put there at once. Proof line every 5 s while anything was done: `real Player kept on their place: N of M
+  frames nudged (ground gap max X m), K put there at once (max Y m)`.
 - **Per-session fallback** (logged once, `coop: native player:`): a create that never came, a
   missing component, the game taking it for its own player, an actor class without the known
   setter, or 90 frames in a row put back on its player's place -> every copy is the usual puppet
