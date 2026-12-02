@@ -121,6 +121,84 @@ FORM_BRAIN_ROOT = "Work/AI/Root/Player.brain.root.ain"
 # as the enemy has them.) The game reads each key by name into the BSAParam (main+0x2d1f3b0, one present flag each
 # at +0x12d..+0x13e); none is required.
 FORM_EMPTY_BSA_KEYS = ("UtilityAinPath", "PostSensorUtilityAinPath", "NoCalcSkipUtilityAin")
+# The body's own reactions the hook lets the game run on a form (lichii/hook/coop_enemy_forms_game.h kInterruptVerbs,
+# the same numbers): every action verb whose game name starts with `Interrupt`, by the game's enum number (its 282
+# ActionVerb names in decompressed main, file offset 0x3eea566 after "None"). The kept interrupt root asks them from
+# the damage and guard tables; check_form proves each Interrupt* command of a form's action roots is one of them.
+INTERRUPT_VERBS = {
+    "InterruptRestraintRideOnPlayer": 44,
+    "InterruptRestraintRideOnEnemy": 45,
+    "InterruptSpecialAction01": 47,
+    "InterruptTerror": 53,
+    "InterruptGuardBeam": 63,
+    "InterruptCrouchGuard": 81,
+    "InterruptCollisionAvoidance": 123,
+    "InterruptRestraintRideOnSword": 127,
+    "InterruptSmallHit": 134,
+    "InterruptMediumHit": 135,
+    "InterruptHugeHit": 136,
+    "InterruptSmash": 137,
+    "InterruptStealthHit": 138,
+    "InterruptWeakPointHit": 139,
+    "InterruptCriticalHit": 140,
+    "InterruptDie": 141,
+    "InterruptGuard": 142,
+    "InterruptGuardAndRiposte": 143,
+    "InterruptGuardBreak": 144,
+    "InterruptGuardJustRepelled": 145,
+    "InterruptRepelled": 146,
+    "InterruptCombust": 147,
+    "InterruptFrozen": 148,
+    "InterruptParalyze": 149,
+    "InterruptGust": 150,
+    "InterruptWet": 151,
+    "InterruptLightChemical": 152,
+    "InterruptFall": 153,
+    "InterruptBigFall": 154,
+    "InterruptFallDamage": 155,
+    "InterruptAbyssFall": 156,
+    "InterruptDrown": 157,
+    "InterruptStruggle": 158,
+    "InterruptWaitForEventStart": 159,
+    "InterruptEaten": 160,
+    "InterruptThrown": 162,
+    "InterruptThrownToOnGround": 163,
+    "InterruptDown": 165,
+    "InterruptFrozenBreak": 166,
+    "InterruptFallFromRidable": 194,
+    "InterruptBrokenArmor": 195,
+    "InterruptNayruLoveGuardBreak": 198,
+    "InterruptSlip": 204,
+    "InterruptCrashedByObject": 219,
+    "InterruptShock": 222,
+    "InterruptDownDamage": 224,
+    "InterruptFed": 226,
+    "InterruptWaitForJoinEvent": 236,
+    "InterruptSleepParalysis": 239,
+    "InterruptBoomerang": 240,
+    "InterruptHookshot": 241,
+    "InterruptHammer": 242,
+    "InterruptNayruLoveGuard": 248,
+    "InterruptLightArrow": 251,
+    "InterruptAttackCollide": 254,
+    "InterruptGuardFaile": 256,
+    "InterruptAbsorbShoot": 259,
+    "InterruptSpecialAction02": 263,
+    "InterruptSpecialAction03": 264,
+    "InterruptOcarinaNotice": 265,
+    "InterruptSongOfTheStormNoticeInside": 266,
+    "InterruptSongOfTheStormNoticeOutside": 267,
+    "InterruptSpecialAction04": 268,
+    "InterruptSpecialAction05": 269,
+    "InterruptSpecialAction06": 274,
+    "InterruptSpecialAction07": 275,
+    "InterruptSpecialAction08": 276,
+    "InterruptSpecialAction09": 277,
+    "InterruptSpecialAction10": 278,
+    "InterruptStrongGust": 279,
+    "InterruptWeakGust": 280,
+    "InterruptStagger": 281,
+}
 # BSAParam keys whose roots are the action layer (kept): the action slots.
 ACTION_SLOT_PREFIX = "ActionSlot"
 # The battle presentation every form gets (row 342 review-a105-6 13): the game's own no-BGM, no-battle-group one
@@ -467,6 +545,17 @@ def check_form(members, source, name, ai_global, flatten, ref_to_member):
         commands = set(ainb.command_names(root))
     except ainb.AinbError as e:
         raise FormError(f"{source}'s action root: {e}") from None
+    reactions = set()
+    for key, value in bsa.items():
+        data = _ai_file(members, ai_global, value) if str(key).startswith(ACTION_SLOT_PREFIX) else None
+        if data:
+            try:
+                reactions.update(c.split(":")[0] for c in ainb.command_names(data) if c.startswith("Interrupt"))
+            except ainb.AinbError:
+                pass
+    unknown = sorted(reactions - set(INTERRUPT_VERBS))
+    if unknown:  # (a reaction the hook would refuse: not in its kInterruptVerbs)
+        raise FormError(f"{source}'s action roots play a reaction the hook does not know: {', '.join(unknown)}")
     every = tuple(moves) + COMMON_MOVES
     missing = [c for c, _ in every if c not in commands]
     if missing:

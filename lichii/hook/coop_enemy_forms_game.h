@@ -43,6 +43,33 @@ inline constexpr std::int32_t kFormSlot = 0;
 inline constexpr std::int32_t kDrivenBrainVerb = CoopEnemyForms::kFightBrainVerb;
 inline constexpr std::uint64_t kBrainReaskMs = 1000;
 
+// The body's own reactions (row 342 P-AI, review-forms-342-2): every action verb whose game name starts with
+// `Interrupt` (the game's ActionVerb names in enum order, decompressed main file offset 0x3eea566 after "None":
+// 282 names = CoopBossNative::addr::kActionVerbCount; InterruptSmallHit 134, InterruptMediumHit 135,
+// InterruptHugeHit 136, InterruptDie 141, InterruptGuard 142, InterruptRepelled 146, InterruptFrozen 148,
+// InterruptParalyze 149, InterruptDown 165 ...). The form keeps the enemy's interrupt root (its SchedulerParam's
+// InterruptSeqParam, tools/puppet_pack/enemy_forms.py), which asks these from the damage/guard tables; they run as
+// on any actor. The same numbers are enemy_forms.INTERRUPT_VERBS (tests/test_enemy_forms.py checks both).
+inline constexpr std::int32_t kInterruptVerbs[] = {
+    44, 45, 47, 53, 63, 81, 123, 127, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148,
+    149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 162, 163, 165, 166, 194, 195, 198, 204, 219, 222,
+    224, 226, 236, 239, 240, 241, 242, 248, 251, 254, 256, 259, 263, 264, 265, 266, 267, 268, 269, 274, 275, 276,
+    277, 278, 279, 280, 281};
+// The asks OnRequest leaves to the game: Land 32, Fall 33 and every kInterruptVerbs verb.
+constexpr bool WorldVerb(std::int32_t v) {
+    if (v == 32 /* Land */ || v == 33 /* Fall */) {
+        return true;
+    }
+    for (const auto i : kInterruptVerbs) {
+        if (i == v) {
+            return true;
+        }
+    }
+    return false;
+}
+static_assert(WorldVerb(CoopEnemyForms::verb::kInterruptSmallHit) && WorldVerb(CoopEnemyForms::verb::kInterruptDie));
+static_assert(!WorldVerb(40 /* Wait */) && !WorldVerb(112 /* BasicAttack */) && !WorldVerb(1 /* Walk */));
+
 // The pad's buttons as the hook gets them (hookshot/src/coop_pause_tab.h kPad*, coop_dbno.h pad::).
 namespace pad {
 inline constexpr std::uint64_t a = 1ull << 0;
@@ -97,7 +124,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
 bool IsForm(std::uint64_t bsa) noexcept;
 // The action verb wrap (any game thread): true when the request is not ours (our caller's, `own`) and is answered
 // `*answer` (taken) without the game: only the pad asks the form's moves (row 342 P-AI), but for the world's verbs
-// (its body's own hit reactions). The form's brain verb is never changed by us and never refused (no AI to hold).
+// (WorldVerb: landing, falling and its body's own reactions, every Interrupt* verb). The form's brain verb is never changed by us and never refused (no AI to hold).
 bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer);
 
 }  // namespace CoopEnemyFormsGame
