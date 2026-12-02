@@ -15,7 +15,9 @@ constexpr const char* kSay = "coop: party hud: ";
 constexpr std::size_t kNameBytes = 64;                    // block+0: a name for one call
 constexpr std::size_t kTextBytes = 200;                   // a line's text at most
 constexpr std::size_t kLineBytes = sizeof(CoopNativeUi::Ref) + kTextBytes + 8;
-constexpr std::size_t kOutAt = kNameBytes + kLineBytes * (kSlots + 2);   // block+: the path lookup's layout out
+// block+kNameBytes: per line kLabelTexts slots of kLineBytes {ref, text} (row 411)
+constexpr std::size_t kLinesBytes = kLineBytes * (kSlots + 2) * kLabelTexts;
+constexpr std::size_t kOutAt = kNameBytes + kLinesBytes;  // block+: the path lookup's layout out
 constexpr std::size_t kNamesAt = kOutAt + 16;             // block+: the run-time gauges' names (32 bytes each)
 constexpr std::size_t kLiveNamesAt = kNamesAt + 32 * kSlots;   // block+: their name lines' names (32 bytes each)
 constexpr std::size_t kBlockBytes = kLiveNamesAt + 32 * kSlots;
@@ -250,6 +252,7 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     gauges_ = {};
     glows_ = {};
     labels_ = {};
+    for (auto& t : label_texts_) t.Leave(steps_, now_ms_);   // (row 411: the boxes found before may still be drawn)
     if (block_ == 0) {
         const auto block = game.Call(game.At(CoopNativeUi::addr::kMalloc), {kBlockBytes, 0, 0, 0, 0});
         if (!block || *block == 0) return false;
@@ -707,11 +710,14 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
     if (!l.placed || l.at != at) {
         if (MovePane(game, l.pane, at)) l.placed = true, l.at = at;
     }
-    if (!l.has_text || l.text != text) {
+    const auto free = !l.has_text || l.text != text ? label_texts_[index].Free(steps_, now_ms_) : std::nullopt;
+    if (free) {   // (none free: the old text a step longer)
         // The line's text in its own place, kept while it shows (a text box keeps the pointer, not a copy), set on the
         // part's two text panes as the game's path text call sets each pane: {text, bytes, the pane's own attributes}.
+        // Row 411: in one of the line's slots the boxes have not shown for a while (was: one slot rewritten in place
+        // under the boxes, a mark coming and going read half written).
         const std::string clean = CoopNativeUi::Clean(text, kTextBytes);
-        const std::uint64_t ref = block_ + kNameBytes + kLineBytes * index;
+        const std::uint64_t ref = block_ + kNameBytes + kLineBytes * (index * kLabelTexts + *free);
         CoopNativeUi::Ref r;
         r.text = ref + sizeof r;
         r.bytes = static_cast<std::uint32_t>(clean.size());
@@ -727,6 +733,7 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
             else if (!game.Call(game.At(addr::kPaneSetMsg), {box, ref, 0, 0, 0})) why = "the game's set failed";
             else ++set;
         }
+        if (set > 0) label_texts_[index].Shows(*free, steps_, now_ms_);   // (a box shows it: never written under it)
         if (why.empty() && set > 0) l.text = text, l.has_text = true, l.drawn_frames = 0, l.said_width = false;
         if (log && !l.said_set) {
             l.said_set = true;
@@ -755,6 +762,7 @@ void Hud::CoverHearts(int hearts) {
 
 bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<double> game_hud_bottom,
                std::vector<std::string>* log, std::uint64_t now_ms, const std::string& own) {
+    ++steps_, now_ms_ = now_ms;   // (row 411: the line slots' clock; now_ms 0: the steps alone)
     covered_.reset();
     cover_right_ = 0.0f;
     // The status screen is called into only while it is live (CoopNativeUi::ScreenLive, party-hud-crash-c126): not
