@@ -901,6 +901,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         }
                         slot.native_parked = true;
                         slot.native_far = 0;
+                        slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
                         // Row 381: up there it is in the game's fall; once back it settles first (NativeSettle).
                         slot.native_settling = true;
                         slot.native_settle_frames = 0;
@@ -918,21 +919,17 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         slot.native_parked = false;
                         slot.native_park_at.reset();
                         slot.native_far = 0;
+                        slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
                         NativeSettle(slot.native_settling, slot.native_settle_frames, OwnCommand(guest, slot.actor));
                     } else if (t != nullptr) {
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
                         native_live();
                         Vec3 at{};
-                        if (ReadValue(guest, slot.actor + addr::kActorPosition, at) &&
-                            CoopNativePlayer::Distance(at, t->position) > kNativeFarM) {
-                            Pose(slot, guest, t->position, &t->rotation, now_ms);
-                            slot.body_move = true;
-                            if (++slot.native_far >= kNativeFarFrames) {
-                                NativeFails(slot, "does not follow its player's input");
-                            }
+                        if (ReadValue(guest, slot.actor + addr::kActorPosition, at)) {
+                            NativeKeep(slot, guest, at, *t, now_ms);
                         } else {
-                            slot.native_far = 0;
+                            slot.native_keep_ms = 0;
                         }
                         // Row 381: drawn as this frame's donor was decided at the frame's start (NativeShown: settling
                         // or not), so the swap has no frame with both or neither; then its settle for the next frame.
@@ -5196,6 +5193,40 @@ void Director::TunicFails(const std::string& actor, const std::string& why) {
 // G4: a character's real Player that fails (not made, refused, a failed probe, does not follow) ends only that copy:
 // it goes on the failed list the planner reads (FailedTunics -> Planner::ActorFor's works), so that character is its
 // puppet from now on and every other real Player stays. Link's real Player failing ends them all, as before.
+// Row 405 (coop_native_keep.h): a live real Player, read at `at`, kept on its player's place: nudged on the ground
+// plane past the dead band, put there at once past kNativeFarM (as before row 405). `want` is their place taken to
+// this frame by its velocity, as their puppet is drawn (coop_follow.h: at most kAheadMaxMs ahead). A nudge writes
+// the place only (its own facing stays) and owes the game's setter like any move.
+void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target& t, std::uint64_t now_ms) {
+    Vec3 want = t.position;
+    if (t.velocity && input_.made_ms != 0 && now_ms > input_.made_ms) {
+        const double ahead_s =
+            static_cast<double>(std::min<std::uint64_t>(now_ms - input_.made_ms, CoopFollow::kAheadMaxMs)) / 1000.0;
+        for (std::size_t i = 0; i < 3; ++i) want[i] += (*t.velocity)[i] * static_cast<float>(ahead_s);
+    }
+    const double dt_ms = slot.native_keep_ms != 0 && now_ms > slot.native_keep_ms
+                             ? static_cast<double>(now_ms - slot.native_keep_ms)
+                             : 0.0;
+    slot.native_keep_ms = now_ms;
+    const CoopNativeKeep::Keep k = CoopNativeKeep::Step(at, want, dt_ms, kNativeFarM);
+    if (k.kind == CoopNativeKeep::Kind::snap) {
+        Pose(slot, guest, t.position, &t.rotation, now_ms);
+        slot.body_move = true;
+        if (++slot.native_far >= kNativeFarFrames) {
+            NativeFails(slot, "does not follow its player's input");
+        }
+    } else {
+        slot.native_far = 0;
+        if (k.kind == CoopNativeKeep::Kind::nudge) {
+            Pose(slot, guest, k.to, nullptr, now_ms);
+            slot.body_move = true;
+        }
+    }
+    if (const auto line = slot.native_keep_meter.Step(k, now_ms)) {
+        Say("P" + std::to_string(slot.number) + " " + *line);
+    }
+}
+
 void Director::NativeFails(const Slot& slot, const std::string& why) {
     if (!CoopNativePlayer::IsNativeCharacter(slot.actor_name)) {
         NativeFailed(slot.number, why);
