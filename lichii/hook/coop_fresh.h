@@ -30,4 +30,28 @@ inline constexpr bool Stale(std::uint64_t age_ms, std::uint64_t max_ms, std::uin
     return age_ms >= max_ms && now > made_at && now - made_at >= max_presents;
 }
 
+// Row 394 (owner rc4: name tags, markers and the typing mark blinked all through play; game-out-A: 104 'camera lost,
+// markers off' / 'camera found' with 4 scene loads, beside 'frame work took over 25 ms ... the slowest 250-300 ms'
+// every 5 s): a reading another thread hands over with a serial of its own (the renderer's camera: its frame
+// counter), judged by Stale. It counts from the present a new serial was first seen at, so a hitch (no presents, or
+// the first present after it) keeps it; only presents going on with no new serial (a menu, a load: the scene is no
+// longer drawn) drop it. One per reader; the reader's thread only.
+class Serial {
+public:
+    bool Stale(std::uint64_t serial, std::uint64_t age_ms, std::uint64_t max_ms, std::uint64_t now,
+               std::uint64_t max_presents = kStalePresents) {
+        if (!seen_ || serial != serial_) {
+            seen_ = true;
+            serial_ = serial;
+            made_at_ = now;
+        }
+        return CoopFresh::Stale(age_ms, max_ms, made_at_, now, max_presents);
+    }
+
+private:
+    bool seen_ = false;
+    std::uint64_t serial_ = 0;
+    std::uint64_t made_at_ = 0;
+};
+
 }  // namespace CoopFresh
