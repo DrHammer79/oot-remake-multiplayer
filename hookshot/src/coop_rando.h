@@ -310,6 +310,12 @@ std::optional<std::pair<std::string, std::string>> OutsideActorRows(const std::f
 // A refresh replaced a seed's size table (Plan::Do::refresh): the actor tables the kit merged (kept as they were in
 // <folder>/_coop-rows) go back and kRowsFile goes. How many went back; -1 when one could not be copied.
 int PutBackKeptRows(const std::filesystem::path& folder);
+// seed-rows-fit (0.13.1, part C): whether a refresh keeps the kit's merged rows. The new table (OOTRR's) was built with this
+// seed's own merged table staged (MergedSeedTables: `merged`), and OOTRR keeps every staged table's larger entry, so the
+// merged rows', saved values' and archives' raised sizes are in it: their files stay (no put-back). True only when every
+// table the refresh replaced (`changed`: file names in <folder>/romfs/System/Resource) was one of them.
+bool RefreshKeepsMerged(const std::vector<std::filesystem::path>& merged, const std::filesystem::path& folder,
+                        const std::vector<std::filesystem::path>& changed);
 // Its chat line (repeats when joining).
 std::string RowsLine(std::string_view mod, std::string_view table);
 // Row 288: Longshot serves the menus' layout archive (romfs/UI/Layout2Archive/Common.Product.*.blarc.zs) whole from
