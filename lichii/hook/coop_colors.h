@@ -94,6 +94,14 @@ struct TunicCopy {
 // one from those still free.
 std::map<std::uint8_t, TunicCopy> AssignTunicCopies(const std::vector<std::pair<std::uint8_t, std::uint32_t>>& players,
                                                    const std::map<std::uint8_t, TunicCopy>& before = {});
+// Row 387 (owner: each name tag in its player's tunic colour): the colour each player's puppet's tunic is drawn in,
+// from `players` (number, colour) and AssignTunicCopies' `copies`. `repainted` (the pack has the copies' files): an
+// exact copy is painted in its player's colour; a shared one (past nine players) is the copy another player has
+// exact, so it shows in that player's colour, else in its preset (TunicColour); the plain puppet ("") is the game's
+// own tunic, `plain`. Not repainted: each puppet is its colour's preset actor (TunicOf), unpainted.
+std::map<std::uint8_t, std::uint32_t> TunicsShown(const std::vector<std::pair<std::uint8_t, std::uint32_t>>& players,
+                                                  const std::map<std::uint8_t, TunicCopy>& copies, bool repainted,
+                                                  std::uint32_t plain);
 
 // The actor's model, or 0 when the actor has none (yet).
 std::uint64_t ModelOf(CoopPuppet::Guest& guest, std::uint64_t actor);

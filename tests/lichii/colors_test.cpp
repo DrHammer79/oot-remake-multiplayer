@@ -484,3 +484,37 @@ TEST_CASE("row 349: a copy's hurt look (the red hit flash, the damage look) is w
     CHECK(m.Get<float>(kModel + addr::kModelColor) == 0.0f);
     CHECK(looks.Shown() == 0);
 }
+
+TEST_CASE("colors (row 387): the colour each puppet's tunic is drawn in, for the name tags") {
+    using CoopColors::AssignTunicCopies;
+    using CoopColors::TunicsShown;
+    constexpr std::uint32_t kPlain = 0x4C8C3C;
+    // Repainted copies: each player's exact colour, custom hues included
+    std::vector<std::pair<std::uint8_t, std::uint32_t>> players{{2, 0xFF3030}, {3, 0x123456}, {4, 0x30D040}};
+    auto copies = AssignTunicCopies(players);
+    auto shown = TunicsShown(players, copies, true, kPlain);
+    CHECK(shown[2] == 0xFF3030u);
+    CHECK(shown[3] == 0x123456u);
+    CHECK(shown[4] == 0x30D040u);
+    // A colour change mid-game: the same copy, repainted in the new colour
+    players[1].second = 0xAB12EF;
+    copies = AssignTunicCopies(players, copies);
+    shown = TunicsShown(players, copies, true, kPlain);
+    CHECK(shown[3] == 0xAB12EFu);
+    // Past nine players the rest share the copy nearest their colour: shown as that copy is painted
+    std::vector<std::pair<std::uint8_t, std::uint32_t>> many;
+    for (std::uint8_t n = 1; n <= 9; ++n) many.emplace_back(n, 0xFF3030);
+    many.emplace_back(10, 0xFF3838);
+    copies = AssignTunicCopies(many);
+    REQUIRE_FALSE(copies[10].exact);
+    shown = TunicsShown(many, copies, true, kPlain);
+    std::uint32_t owner = 0;
+    for (const auto& [n, c] : copies) {
+        if (n != 10 && c.exact && c.suffix == copies[10].suffix) owner = many[n - 1].second;
+    }
+    CHECK(shown[10] == (owner != 0 ? owner : CoopColors::TunicColour(copies[10].suffix).value_or(kPlain)));
+    // A pack without the copies' files: the preset actor of their colour; green is the game's own tunic
+    shown = TunicsShown({{2, 0xFF3838}, {3, 0x30D040}}, {}, false, kPlain);
+    CHECK(shown[2] == 0xFF3030u);
+    CHECK(shown[3] == kPlain);
+}
