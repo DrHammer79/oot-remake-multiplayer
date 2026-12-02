@@ -95,7 +95,9 @@ public:
     // under kBehindUs), so over a slow line the copy stays in its samples like the puppet that shot it (at a
     // fixed 100 ms it ran past the newest sample at 150-350 ms ping: carried on, held, then jumped).
     static constexpr std::uint64_t kBehindUs = 100'000;
-    static constexpr std::size_t kKeep = 16;
+    // Row 392 (review): sampled up to every 33 ms and shown up to 600 ms late (ShowDelay::kMaxUs): 16 points were
+    // 528 ms, so on a slow link the copy sat on its oldest point. 24: 759 ms (static_assert in coop_spawn.cpp).
+    static constexpr std::size_t kKeep = 24;
     Vec3 Shown(std::uint64_t now_us, bool ballistic, std::uint64_t behind_us = kBehindUs) const;
     // Held still at `at` (the owner's remove): no more carrying on. A shown
     // copy goes on to `at` (taken as kStopAfterUs after the last sample, a
@@ -173,7 +175,7 @@ inline constexpr std::uint64_t kHeldBehindUs = 100'000;
 // be shown kHeldBehindUs late, between two of them.
 class HeldPath {
 public:
-    static constexpr std::size_t kKeep = 16;
+    static constexpr std::size_t kKeep = 24;  // row 392: as Track::kKeep
     // Older or equal times, and points that are not finite, are dropped.
     void Add(const Point& p);
     void Clear() { points_.clear(); }

@@ -15,6 +15,7 @@
 
 #include "coop/protocol/codec.hpp"
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
+#include "coop_frame_clock.h"
 #include "coop_spawn.h"
 
 namespace proto = coop::protocol;
@@ -479,15 +480,24 @@ TEST_CASE("spawn: another player's bomb becomes a copy that is never sent back")
     REQUIRE(copies.size() == 1);
     // 4.999 s: 9 of the 110 ms from 4.99 s (x 10) to 5.1 s (x 12).
     CHECK(copies[0].position[0] == doctest::Approx(10.0f + 2.0f * 9.0f / 110.0f));
+    REQUIRE(copies[0].velocity);
     copies.clear();
     now += 100 * kMs;
     sync.Tick(kScene, 2, now, {Made(0x9000, 12.0f)}, live, send, copies);
     CHECK(copies[0].position[0] == doctest::Approx(10.0f + 2.0f * 109.0f / 110.0f));
+    // Row 392: with the speed it is shown moving at ((2, -1, -2) m in 110 ms), so the director follows it each
+    // game frame.
+    REQUIRE(copies[0].velocity);
+    CHECK((*copies[0].velocity)[0] == doctest::Approx(2.0f / 0.11f).epsilon(0.01));
+    CHECK((*copies[0].velocity)[1] == doctest::Approx(-1.0f / 0.11f).epsilon(0.01));
+    CHECK((*copies[0].velocity)[2] == doctest::Approx(-2.0f / 0.11f).epsilon(0.01));
     copies.clear();
     now += 100 * kMs;
     sync.Tick(kScene, 2, now, {Made(0x9000, 12.0f)}, live, send, copies);
     // Past the newest sample: carried on by its velocity (99 ms at 10 m/s).
     CHECK(copies[0].position[0] == doctest::Approx(12.99f));
+    REQUIRE(copies[0].velocity);
+    CHECK((*copies[0].velocity)[0] == doctest::Approx(10.0f).epsilon(0.01));
 
     // The owner's bomb exploded: so does the copy, at the owner's place.
     proto::ObjectRemove remove;
@@ -501,6 +511,7 @@ TEST_CASE("spawn: another player's bomb becomes a copy that is never sent back")
     REQUIRE(copies.size() == 1);
     CHECK(copies[0].act == Act::explode);
     CHECK(copies[0].position[0] == doctest::Approx(14.0f));
+    CHECK_FALSE(copies[0].velocity);  // row 392: it goes off right at the owner's place (not followed)
     CHECK(send.empty());
 
     // A new scene forgets it.
@@ -574,6 +585,21 @@ TEST_CASE("spawn: the director creates a copy, moves it and explodes it") {
     CHECK_FALSE(d.Step(guest, false, 0, 33));
     CHECK(guest.Get<float>(actor + addr::kActorPosition) == doctest::Approx(5.0f));
     CHECK(d.Live().at(1) == actor);
+
+    // Row 392: a copy shown moving (Copy::velocity) is followed to each game frame: a frame with no new present
+    // carries it on by its speed (it was written at the same place again, then jumped at the next present).
+    copy.velocity = proto::Vec3{10.0f, 0.0f, 0.0f};
+    d.SetInput(base, {copy});
+    const std::uint64_t t0 = CoopFrameClock::SteadyUs() / 1000;
+    CHECK_FALSE(d.Step(guest, false, 0, t0));
+    CHECK(guest.Get<float>(actor + addr::kActorPosition) == doctest::Approx(5.0f).epsilon(0.05));
+    const float first = guest.Get<float>(actor + addr::kActorPosition);
+    CHECK_FALSE(d.Step(guest, false, 0, t0 + 33));
+    // (on the Cadence's even time: this director's earlier frames were ~17 ms apart, so less than 33 ms of it)
+    CHECK(guest.Get<float>(actor + addr::kActorPosition) - first > 0.1f);
+    CHECK(guest.Get<float>(actor + addr::kActorPosition) - first < 0.4f);
+    CHECK(guest.Get<float>(actor + addr::kActorPosition + 4) == doctest::Approx(6.0f));
+    copy.velocity.reset();
 
     // Exploded by the owner: life 0, never created again.
     copy.act = Act::explode;
