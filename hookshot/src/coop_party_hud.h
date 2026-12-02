@@ -250,10 +250,10 @@ private:
         std::uint64_t glow_state = 0, glow = 0, pinch = 0;   // the glow and pinch animations (0: not there)
         std::int32_t glow_last = -1, pinch_last = -1;
         float glow_state_at = -1.0f, glow_at = -1.0f, pinch_at = -1.0f;
-        // Double defence's look (each one there: at its last frame with it, 0 without)
-        std::array<std::uint64_t, 2> defence{};
-        std::array<std::int32_t, 2> defence_last{};
-        std::array<float, 2> defence_at{-1.0f, -1.0f};
+        // Double defence's look: DefenceBorn (0: not there), at its last frame with it, 0 without
+        std::uint64_t defence = 0;
+        std::int32_t defence_last = 0;
+        float defence_at = -1.0f;
         int shown = -1;                                 // what was last set (NextShow): -1 unknown
         float alpha = -1.0f;
         int state = -1;
