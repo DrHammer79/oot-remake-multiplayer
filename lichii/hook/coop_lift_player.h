@@ -1554,7 +1554,8 @@ private:
 // 159.64, 159.15, 159.00, 158.95 over the carrier's feet 158.85 (A 19341..), then walked at its feet (B 21774-21900),
 // while the carrier's game kept the copy in its hands the whole time (rc7's Lifter ended a carry whose copy came
 // kReleaseM 0.6 m under its carried height, and it did not: held until the throw from 158.19 = the hands, A 19752).
-// So the places sent were at the hands and our own Link sat under them: the sink is on the held game. Out of the ground, the game has
+// So the places sent were at the hands and our own Link sat under them: the sink is on the held game.
+// Out of the ground, the game has
 // our Link in its Fall (rc7 B 7684: main verb 33 at the hands), and the Fall update (main+0x92c6d0, dump/main.plain,
 // carry-throw-402-2) gives its controller gravity 1 again EVERY frame (CarriedGravity's 0 lasts no frame) and moves
 // it by the controller's own velocity; HeldStill gave that velocity 0, so nothing pulled it back up: the setter's
