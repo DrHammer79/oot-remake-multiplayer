@@ -106,12 +106,14 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "coop_manifest_cache.h"
 #include "coop_pvp_native.h"
 #include "coop_pvp_native_game.h"
 
@@ -137,20 +139,14 @@ std::string Env(const char* name) {
 // Every mod folder's coop_puppet.json under LoadDir/<title id>, as
 // coop_spawn's PackStandIns looks. LoadDir is the emulator's load/ or
 // Hookshot's mods\contents (hookshot/compat/common/fs/path_util.h).
-std::vector<std::string> PackManifests() {
-    std::vector<std::string> out;
-    std::error_code ec;
-    const auto title = Common::FS::GetEdenPath(Common::FS::EdenPath::LoadDir) / "0400486024DEC000";
-    // ++ with an error_code: a folder gone or denied mid-scan ends the scan instead of throwing.
-    for (std::filesystem::directory_iterator it(title, ec), end; !ec && it != end; it.increment(ec)) {
-        const auto& mod = *it;
-        std::ifstream in(mod.path() / "coop_puppet.json", std::ios::binary);
-        if (!in) {
-            continue;
-        }
-        out.emplace_back((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    }
-    return out;
+// Row 407: read once and kept (coop_manifest_cache.h); again only when a file's size or write time changes. The
+// owner's pack's manifest is 16 MB and the game's present thread asks every 10 s (PickGuardFrame).
+CoopManifestCache::Cache& Manifests() {
+    static CoopManifestCache::Cache cache;
+    return cache;
+}
+std::vector<std::string_view> PackManifests() {
+    return Manifests().Texts(Common::FS::GetEdenPath(Common::FS::EdenPath::LoadDir) / "0400486024DEC000");
 }
 
 bool PackGreenPuppets() {
@@ -228,19 +224,33 @@ std::vector<std::filesystem::path> ModRoots() {
 // looked for where tools/puppet_pack find_characters looks: beside the pack (LoadDir/<title>) and, for Hookshot's
 // mods/contents layout, in mods.
 std::map<std::uint16_t, std::uint16_t> PackCharacterFiles() {
+    // Row 407: each manifest's mod and numbers parsed once (PerText), each mod's Model folder listed once a call (in
+    // place of a look per number, age and root: up to 456 for the owner's 114 characters).
+    struct Parsed {
+        std::string mod;
+        std::map<std::uint16_t, std::uint16_t> numbers;
+    };
+    static CoopManifestCache::PerText<Parsed> parsed;
     std::map<std::uint16_t, std::uint16_t> out;
     const auto roots = ModRoots();
     for (const auto& text : PackManifests()) {
-        const std::string mod = PackCharacterMod(text);
+        const Parsed& p = parsed.Get(text, [](std::string_view t) {
+            Parsed made{PackCharacterMod(t), {}};
+            if (!made.mod.empty()) made.numbers = CoopPuppet::PackCharacterNumbers(t);
+            return made;
+        });
+        const std::string& mod = p.mod;
         if (mod.empty() || mod.find_first_of("/\\") != std::string::npos || mod == "." || mod == "..") continue;
-        for (const auto& [number, file] : CoopPuppet::PackCharacterNumbers(text)) {
+        std::vector<std::set<std::string>> models;
+        for (const auto& root : roots) models.push_back(CoopManifestCache::FileNames(root / mod / "romfs" / "Model"));
+        for (const auto& [number, file] : p.numbers) {
             bool there = false;
             char name[64];
             for (const char* v : {"Child", "Adult"}) {
                 std::snprintf(name, sizeof name, "Player_%s_C%03u.Player_%s.bfres.zs", v, static_cast<unsigned>(file), v);
-                for (const auto& root : roots) {
-                    std::error_code ec;
-                    if (std::filesystem::is_regular_file(root / mod / "romfs" / "Model" / name, ec)) there = true;
+                const std::string key = CoopManifestCache::Lower(name);
+                for (const auto& names : models) {
+                    if (names.count(key) != 0) there = true;
                 }
             }
             if (there) out.emplace(number, file);
@@ -319,7 +329,10 @@ CoopPuppet::LookItems PackLook() {
 }  // namespace
 
 bool HasPack() { return !PackManifests().empty(); }
-std::vector<std::string> PackManifestTexts() { return PackManifests(); }
+std::vector<std::string> PackManifestTexts() {
+    const auto views = PackManifests();
+    return std::vector<std::string>(views.begin(), views.end());
+}
 
 CoopPuppet::LookItems LookItems() {
     const std::string items = Env("LICHII_COOP_LOOK_ITEMS");
