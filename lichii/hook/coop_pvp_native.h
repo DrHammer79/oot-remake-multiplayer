@@ -1596,6 +1596,42 @@ inline std::optional<proto::PvpStrike> MakeStrike(const CopyHit& hit, std::uint8
     return s;
 }
 
+// rc14 A1 (owner rc14 PvP, offline/owner-rc14-snap-2048 game-out-A 11276-11550): every sword swing that landed on
+// P2's copy left TWO records on its Life within one swing: the game's own hit (attacker named, our game counted 1,
+// attack words 00060001 40040000) and, 32-46 ms later, an echo (attacker handle 0x0, word 2 0xffffffff, attack words
+// 0, our game counted 0) that row 388's place rule credits to us. Both were sent: 24 strikes for ~13 swings, so the
+// victim lost twice the life per swing (16 -> 0 in five). In OoT one swing hits once. The echo is a record our game
+// counted 0 for, from the same attacker (our Link's sword, not a shot), on the same victim, within kSwingEchoUs of
+// a hit our game counted; it is the same swing and never sent. A hit our game counted 0 with no counted one just
+// before it (owner rc14 strikes 5 and 16: a new swing, 400+ ms on) is still a strike (row 388: every hit that lands).
+inline constexpr std::uint64_t kSwingEchoUs = 150'000;  // echoes came 32-46 ms on; a new swing 400+ ms on
+class SwingEcho {
+public:
+    // True: `hit` is the echo of a counted hit of this swing (not sent). Call once per hit, in order.
+    bool Echo(const CopyHit& hit, std::uint64_t now_us) {
+        if (hit.victim == 0 || hit.victim > proto::kMaxPlayers || hit.own_shot || hit.from.made || hit.from.cast ||
+            hit.from.blast) {
+            return false;
+        }
+        std::uint64_t& counted = counted_at_[hit.victim];
+        if (hit.amount > 0) {
+            counted = now_us;
+            return false;
+        }
+        if (counted == 0 || now_us < counted || now_us - counted > kSwingEchoUs) {
+            return false;
+        }
+        counted = 0;  // one echo per counted hit
+        return true;
+    }
+    void Forget(std::uint8_t victim) {
+        if (victim <= proto::kMaxPlayers) counted_at_[victim] = 0;
+    }
+
+private:
+    std::array<std::uint64_t, proto::kMaxPlayers + 1> counted_at_{};
+};
+
 // What a game that is not the victim does with a PVP_RESULT (5.4): the attacker plays the guard's recoil when
 // guarded (U6: its own game may already have clanged), everyone else replays a landed kind on its copy of the
 // victim (the game's own hit reaction; CopyLives keeps the copy alive); nothing for the other outcomes.
