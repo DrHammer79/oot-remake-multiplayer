@@ -3625,6 +3625,10 @@ private:
     // sets its step itself). Returns the manager's want for this quest.
     std::optional<CoopQuest::StepWant> FollowTradeItem(EmulatorMemory& memory) {
         namespace trade = coop::host::trade;
+        // A seed that shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle): every hand in runs at any
+        // step and OOTRR's own settle sets the step from the item that is out (else the earliest held), which
+        // several held items at once make lower than the furthest one: raising it would undo each settle.
+        if (CoopShopSale::SeedTradeShuffle()) return std::nullopt;
         coop::host::GameFlags flags(memory);
         const auto was = flags.get_enum(trade::kQuest);
         const auto raise = coop::host::trade_step_raise(was, [&](std::uint32_t h) { return flags.get_int(h); });

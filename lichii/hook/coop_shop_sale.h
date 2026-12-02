@@ -97,6 +97,15 @@ inline std::atomic<bool>& SeedTokensElsewhereFlag() {
 }
 inline void SetSeedTokensElsewhere(bool on) { SeedTokensElsewhereFlag().store(on, std::memory_order_relaxed); }
 inline bool SeedTokensElsewhere() { return SeedTokensElsewhereFlag().load(std::memory_order_relaxed); }
+// Whether this run's seed shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle; set by the module's randomizer
+// at its start, CoopRando::SeedTradeShuffle; never in the emulator build). OOTRR settles the trade quest's step itself
+// then, so the hook's FollowTradeItem (row 117) leaves the step alone.
+inline std::atomic<bool>& SeedTradeShuffleFlag() {
+    static std::atomic<bool> on{false};
+    return on;
+}
+inline void SetSeedTradeShuffle(bool on) { SeedTradeShuffleFlag().store(on, std::memory_order_relaxed); }
+inline bool SeedTradeShuffle() { return SeedTradeShuffleFlag().load(std::memory_order_relaxed); }
 
 // Adds the counters to the shared list; returns how many were new.
 inline std::size_t Merge(std::optional<coop::host::SharedFlags>& shared) {
