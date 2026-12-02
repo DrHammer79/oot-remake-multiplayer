@@ -182,9 +182,20 @@ inline bool CarryPose(std::string_view command) {
 // call came here again, forgot the name and returned, so those steps never ran and slots 1..n kept 'Eaten' (synced to
 // them during the carry, when Animate ran in full). `replay_owed`: a replay's frame set or syncs are still owed
 // (finish: Animate goes on until it has nothing left to do, then the name is forgotten as before).
+// Row 400 (owner rc6: "now theyre stuck in a different pose for the person who threw them"; rc6 B 22770: the one
+// replay was 'Slide', the thrown player's command at the let-go, and after it the name was forgotten, so the AS was
+// never told the 'Fall', 'Land' and 'Wait' that followed (A 24330) and kept 'Slide' on every slot the bones do not
+// cover; B 22828-22847: B's own Lifter then took the copy again, unasked, and let it go by its own drop, after which
+// nothing told the AS anything). One replay is not enough: after a carry the copy's AS FOLLOWS its player's commands
+// for kFollowAfterCarryMs (`following`: each new command played, and finished, as when the pose copy does not drive),
+// from the carry-over replay or from the frame our own Lifter lets go of the copy (the game's drop or throw). Then the
+// name is forgotten as before, with the AS on the player's last command (a landing's 'Wait', not a carry clip).
+inline constexpr std::uint64_t kFollowAfterCarryMs = 6000;  // a throw's flight (<= 4 s, ThrowLaunch kMaxUs) + its landing
 enum class UnderPoseCopy { forget, keep, replay, finish };
-inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now, bool replay_owed = false) {
+inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now, bool replay_owed = false,
+                               bool following = false) {
     if (replay_owed) return UnderPoseCopy::finish;
+    if (following) return now.empty() || now == told ? UnderPoseCopy::keep : UnderPoseCopy::replay;
     if (!CarryPose(told)) return UnderPoseCopy::forget;
     if (CarryPose(now)) return UnderPoseCopy::keep;  // still in the carry (or its last frames in the show delay)
     return UnderPoseCopy::replay;

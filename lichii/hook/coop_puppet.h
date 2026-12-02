@@ -913,6 +913,7 @@ private:
         std::uint32_t play_serial = 0;
         std::int32_t sync_next = 0;         // next slot to sync from slot 0; 0 none
         bool carry_replay = false;          // row 399: a carry-over replay under the pose copy (UnderPose finish)
+        std::uint64_t carry_follow_ms = 0;  // row 400: until then the AS follows its player's commands (0: not)
         std::uint64_t pose_log_ms = 0;      // last read-back line (debug anim)
         std::array<std::string, kGearCount> worn;    // equipped on it, by gear index
         std::size_t equip_index = 0;        // the equip being made

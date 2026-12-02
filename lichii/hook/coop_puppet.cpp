@@ -1682,8 +1682,15 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // Row 399: the replay's frame set and partial-slot syncs (Animate's next steps) are run too (finish).
             const bool owed = slot.carry_replay && (slot.frame_to_set.has_value() || slot.sync_next > 0);
             if (!owed) slot.carry_replay = false;
+            // Row 400: after a carry the AS follows its player's commands for a while (UnderPose following).
+            if (slot.carry_follow_ms != 0 && now_ms >= slot.carry_follow_ms) {
+                slot.carry_follow_ms = 0;
+                Say("P" + std::to_string(slot.number) + " carry over: its AS stays on '" + slot.anim_name +
+                    "' (the pose copy alone again)");
+            }
+            const bool following = slot.carry_follow_ms != 0;
             const auto under = CoopCarriedPose::UnderPose(
-                slot.anim_name, t->anim ? std::string_view(t->anim->name) : std::string_view(), owed);
+                slot.anim_name, t->anim ? std::string_view(t->anim->name) : std::string_view(), owed, following);
             if (under == CoopCarriedPose::UnderPoseCopy::forget) slot.anim_name.clear();
             // (shown only: a hold freezes the AS at its frame, a hidden copy plays nothing; both keep it for later)
             if ((under != CoopCarriedPose::UnderPoseCopy::replay && under != CoopCarriedPose::UnderPoseCopy::finish) ||
@@ -1693,14 +1700,17 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (under == CoopCarriedPose::UnderPoseCopy::finish) {
                 if (auto c = Animate(slot, *t, guest, now_ms)) return c;
                 slot.carry_replay = false;  // all done: the pose copy alone again, the name forgotten as before
-                slot.anim_name.clear();
+                if (!following) slot.anim_name.clear();  // (row 400: while it follows, the name is what it plays)
                 return std::nullopt;
             }
             const std::string left = slot.anim_name;
             auto c = Animate(slot, *t, guest, now_ms);
             if (c) slot.carry_replay = true;
+            if (c && !following) slot.carry_follow_ms = now_ms + CoopCarriedPose::kFollowAfterCarryMs;
             if (c) Say("P" + std::to_string(slot.number) + " carry over: its AS leaves '" + left + "' for '" +
-                       (t->anim ? t->anim->name : std::string()) + "' (the pose copy drives it again)");
+                       (t->anim ? t->anim->name : std::string()) + "'" +
+                       (following ? std::string(" (following its player)") : std::string(" (the pose copy drives it again; "
+                                                                                          "it follows its player for a while)")));
             return c;
         }
         if (auto c = Animate(slot, *t, guest, now_ms)) {
@@ -1845,6 +1855,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.meter_skip = false;
     slot.sync_next = 0;
     slot.carry_replay = false;
+    slot.carry_follow_ms = 0;
     slot.worn = {};
     slot.in_hand = 0;
     slot.hold_known = 0;
@@ -3715,6 +3726,13 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             yields = slot.lift_yield.Frame(game_read, *drawn_before, ours, our_lift, own_lift_before_,
                                            OurLinkLiftsNow(now_ms), holds, nearest, game_held);
             if (game_held && *game_held != slot.lift_held_said) {
+                // Row 400: our Lifter let go of this copy (its drop or throw, asked or not): the copy's AS follows
+                // its player's commands again (UnderPose following), from its command now, not the game's carry clip.
+                if (slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy) {
+                    slot.carry_follow_ms = now_ms + CoopCarriedPose::kFollowAfterCarryMs;
+                    slot.anim_name.clear();
+                    Say(who + " lift: our Link's Lifter let go of this copy: its AS follows its player again");
+                }
                 slot.lift_held_said = *game_held;
                 if (*game_held != CoopLiftPlayer::HeldBy::nothing) {
                     Say(who + " lift: our Link's Lifter holds " +
