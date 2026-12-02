@@ -2130,41 +2130,20 @@ std::vector<Sync::Partner> Sync::EventPartnerList(std::uint64_t now_us) const {
     return out;
 }
 
-void Sync::OwnWake(Object& o, bool taken_away, std::uint64_t now_us) {
-    const auto& wanted = o.received.empty() ? std::nullopt : o.received.back().animation;
-    if (!o.reacts || o.npc || IsBossOrPart(o.name) || !wanted || wanted->name.empty() ||
-        IsDeathAnimation(wanted->name) || IsHideAnimation(wanted->name) ||
-        (o.own_wake_at != 0 && now_us < o.own_wake_at + kOwnWakeAgainUs)) {
-        return;
-    }
-    // The owner's enemy rests (its first animation) or idles: no new
-    // animation for kOwnWakeIdleUs. Its fight is never overplayed.
-    const bool resting = !o.rest_animation.empty() &&
-                         AnimationBase(wanted->name) == AnimationBase(o.rest_animation);
-    const bool idle = o.owner_anim_since != 0 && now_us >= o.owner_anim_since &&
-                      now_us - o.owner_anim_since >= kOwnWakeIdleUs;
-    if (!resting && !idle) {
-        return;
-    }
-    o.own_wake_at = now_us;
-    o.own_wake_over = wanted->name;
-    o.own_wake_given = false;
-    if (own_wake_starts_.size() < 64) {
-        own_wake_starts_.push_back(o.address);
-    }
-    notes_.emplace_back(o.name + ": its own wake for our Link runs; the owner's '" + wanted->name +
-                        "' is not put back over it (report 109)");
-    // The walk sees the owner's animation again: the Mover put the copy's
-    // own play back already, and its AI waits for that play's end.
-    if (taken_away && !o.took_over_name.empty() && own_wakes_.size() < 64) {
-        own_wakes_.emplace_back(o.address, o.took_over_name);
-        o.own_wake_given = true;
-    }
-}
-
 bool Sync::RestPlay(const Object& o, std::string_view name) {
     return o.reacts && !name.empty() && !o.rest_animation.empty() &&
            AnimationBase(name) == AnimationBase(o.rest_animation);
+}
+
+bool Sync::OwnerRests(const Object& o, std::string_view owner_anim, std::uint64_t now_us) {
+    if (!o.reacts || o.npc || IsBossOrPart(o.name) || owner_anim.empty()) {
+        return false;
+    }
+    if (IsLodAnimation(owner_anim)) {
+        return true;  // its owner's Link is far: dormant at once (design-enemy-sync 22:13, answer (a))
+    }
+    return RestPlay(o, owner_anim) && o.owner_anim_since != 0 && now_us >= o.owner_anim_since &&
+           now_us - o.owner_anim_since >= kOwnerRestUs;
 }
 
 void Sync::NoteTakeover(std::uint64_t address, std::uint64_t now_us, std::string_view name) {
@@ -2176,31 +2155,13 @@ void Sync::NoteTakeover(std::uint64_t address, std::uint64_t now_us, std::string
     o.own_ai_at = now_us;  // row 97: any kind; read only while our event runs
     // Row 167: a copy whose own AI went back to the animation it rested in
     // (a dormant Armos' 'Wait' under its owner's newer one) has not woken for
-    // our Link: no wake, no chase, nothing given back (RestPlay).
+    // our Link: no chase (RestPlay).
     if (RestPlay(o, name)) {
         return;
     }
     if (o.reacts || (o.guard && IsGuardReaction(name))) {
         o.took_over_at = now_us;
         o.took_over_name = std::string(name);
-    }
-    // Report 109: put back during its own wake (a wish from before it began):
-    // given back, at most once per own wake, and only while the owner's
-    // latest animation is still the one the wake holds back (own_wake_over).
-    // Once the owner's enemy plays a new one (its Link came, it rose or
-    // fights), Plays wishes that one and the Mover's put-back is right: no
-    // give-back, or the two would swap each tick (review of baba-pose).
-    if (o.own_wake_at == 0 || o.own_wake_given || name.empty() || now_us < o.own_wake_at ||
-        own_wakes_.size() >= 64 || o.received.empty() || !o.received.back().animation) {
-        return;
-    }
-    const auto owner = owners_.find(o.id);
-    const std::uint64_t hold =
-        owner != owners_.end() ? AnswerHoldUs(kOwnWakeUs, owner->second.player) : kOwnWakeUs;
-    if (now_us - o.own_wake_at < hold &&
-        AnimationBase(o.received.back().animation->name) == AnimationBase(o.own_wake_over)) {
-        own_wakes_.emplace_back(address, std::string(name));
-        o.own_wake_given = true;
     }
 }
 
@@ -3807,7 +3768,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
             } else if (wake_ && owner != owners_.end() && owner->second.player != 0 &&
                        !OwnerEventKeeps(o, now_us) &&  // S2: our copy's own logic runs; the owner keeps it
-                       now_seen.contains(address) && Distance(o.position, *player_) <= wake_m &&
+                       now_seen.contains(address) &&
                        !o.received.empty() && now_us >= o.received.back().time &&
                        now_us - o.received.back().time <= kPoseStaleUs &&
                        !(o.react_at != 0 && now_us < o.react_at + AnswerHoldUs(kReactHoldUs, owner->second.player))) {
@@ -3827,9 +3788,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // Or, on the enemies' brain path, its own brain asked for another phase (issue 101).
                 const bool brain_wants = o.brain_want_at != 0 && now_us >= o.brain_want_at &&
                                          now_us - o.brain_want_at <= kWakeLatchUs;
+                // Design enemy-sync phase 3: under a resting owner (OwnerRests) the ask flags targeting at once,
+                // at any distance: the server hands it to us and our game's own AI acts (no own wake here, no
+                // own idle kept: one animation writer). Else the chase rule: near our Link, held kChaseHoldUs.
                 if (differs || put_back || brain_wants) {
-                    ChaseStep(o, now_us);
-                    OwnWake(o, put_back && !differs, now_us);
+                    if (wanted && OwnerRests(o, wanted->name, now_us)) {
+                        o.chase_until = std::max(o.chase_until, now_us + kChaseKeepUs);
+                    } else if (Distance(o.position, *player_) <= wake_m) {
+                        ChaseStep(o, now_us);
+                    }
                 }
             }
             // Issue 35 (3): a copy whose owner's enemy waits on the ceiling
@@ -4592,7 +4559,6 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->place_seen.reset();
                 o->hit_at = 0;
                 o->react_at = 0;
-                o->own_wake_at = 0;
                 o->sent_once = false;
                 if (before != 0 && (o->reacts || o->guard) && ours_now_.size() < 64) {
                     ours_now_.push_back(o->address);  // was a copy: its hold ends
@@ -5314,12 +5280,7 @@ bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name) {
 
 bool GatesCopy(std::string_view name, bool reacts, bool npc, bool guard, bool in_event, const PlayWish& wish) {
     return reacts && !npc && !guard && !in_event && name.starts_with("Enemy_") && !IsBossOrPart(name) &&
-           wish.slot == 0 && !wish.owner_rests && !wish.keep_own_death;
-}
-
-bool KeepsOwnIdle(const PlayWish& wish, std::string_view slot_name, bool played_by_us) {
-    return wish.slot == 0 && wish.owner_rests && !played_by_us && !slot_name.empty() &&
-           AnimationBase(slot_name) != AnimationBase(wish.name);
+           wish.slot == 0 && !wish.keep_own_death;
 }
 
 bool DeathReadFromAnimation(std::string_view name, bool reacts, bool life_read) {
@@ -5405,12 +5366,6 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         if (IsLodAnimation(wanted->name) && !IsBossOrPart(o.name)) {
             continue;
         }
-        // Issue 35 (4): the owner's hide is not ours to play (IsHideAnimation).
-        // The copy shows its own animation until its own game kills it
-        // (OBJECT_REMOVE dead, the Life step) or deletes it kDeadGraceUs later.
-        if (o.reacts && !IsBossOrPart(o.name) && IsHideAnimation(wanted->name)) {
-            continue;
-        }
         // Just hit here: the copy's own game shows the hit. The owner's
         // animation from before the hit waits; its next one (its own
         // reaction to our DAMAGE) is played as usual.
@@ -5420,13 +5375,6 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         }
         // Row 175: a painting that died here plays its own death; the owner's animation is not put on it.
         if (o.picture_die_at != 0) {
-            continue;
-        }
-        // Report 109: the copy's own wake for our Link (OwnWake) runs; the
-        // owner's animation of that moment waits, its next one plays.
-        if (o.own_wake_at != 0 && now_us >= o.own_wake_at &&
-            now_us < o.own_wake_at + AnswerHoldUs(kOwnWakeUs, owner->second.player) &&
-            AnimationBase(wanted->name) == AnimationBase(o.own_wake_over)) {
             continue;
         }
         const float rate = std::isfinite(wanted->rate) && wanted->rate > 0.0f ? wanted->rate : 1.0f;
@@ -5467,14 +5415,6 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         out.back().keep_own_death = DeathReadFromAnimation(o.name, o.reacts, o.life.has_value());
         out.back().keep_own_stun = true;
         out.back().stun_plain = !IsBossOrPart(o.name);
-        // B2 (reports/design-b2-skulltula.md; owner rc14 game-out-B 15078-16086): the owner's plain enemy rests in
-        // the copy's rest animation for kOwnWakeIdleUs or more (dormant: its Link is far; A's Gold Skulltulas never
-        // left 'Appear_Night'), while the copy's own AI is awake for our Link (Move_L/Move_R/Wait). Put back every
-        // frame, the copy snapped to its pop-out pose every ~2 s. Such a wish is not played over the copy's own
-        // choice (KeepsOwnIdle, the Mover); the owner's next animation (it wakes, is hit, dies) is a normal wish.
-        out.back().owner_rests = o.reacts && !o.npc && !IsBossOrPart(o.name) && RestPlay(o, wanted->name) &&
-                                 o.owner_anim_since != 0 && now_us >= o.owner_anim_since &&
-                                 now_us - o.owner_anim_since >= kOwnWakeIdleUs;
         out.back().gate = GatesCopy(o.name, o.reacts, o.npc, o.guard, in_event_, out.back());
         // Issue 150: a boss's other slots (Gohma's eye guard and eyelids,
         // whose AS events open and close the eye's guard). Without them

@@ -896,20 +896,6 @@ public:
         }
     }
 
-    // Present thread (report 109): a copy's own wake play that a put-back
-    // took away is played again once at the next game frame. The owner's
-    // play wished for it before is dropped, and the wake is no hand-over's
-    // to replay later (wanted_).
-    void GiveBack(u64 actor, std::string name) {
-        std::lock_guard lock(mutex_);
-        LOG_INFO(Core, "coop: objects: copy {:#x}: its own wake '{}' is played again (report 109)", actor, name);
-        if (wakes_.size() < 64) {
-            wakes_.emplace_back(actor, std::move(name));
-        }
-        std::erase_if(plays_, [actor](const PlayWish& p) { return p.address == actor && p.slot == 0; });
-        wanted_.erase(actor);
-    }
-
     // Releases made since the last ask: bit found set and cleared, and not.
     // Also the ones dropped because the frame's list was full.
     std::tuple<std::size_t, std::size_t, std::size_t> TakeReleases() {
@@ -1387,15 +1373,9 @@ public:
             // It is put back below at once, so the walk would rarely see it:
             // told to Sync as a wake (TakeTakeovers). A LOD variant of ours
             // is not the AI's.
-            // B2 (reports/design-b2-skulltula.md): the owner's enemy is dormant and the copy's own AI chose this
-            // animation: kept (below). While kept, the takeover is told once per own animation, not every frame,
-            // so Sync's wake sees the cadence it had (one note per AI change).
-            const bool keep_idle = KeepsOwnIdle(p, slot_name, played_by_us);
-            const auto kept_idle = kept_idle_.find(p.address);
-            const bool kept_same = keep_idle && kept_idle != kept_idle_.end() && kept_idle->second == slot_name;
             std::string took_over;
             if (const auto last = played_at_.find(p.address);
-                !kept_same && p.slot == 0 && last != played_at_.end() && last->second.first == p.name &&
+                p.slot == 0 && last != played_at_.end() && last->second.first == p.name &&
                 !slot_name.empty() &&
                 AnimationBase(slot_name) != AnimationBase(p.name)) {
                 took_over = slot_name;
@@ -1420,19 +1400,6 @@ public:
                     wanted_[p.address] = {slot_name, now_ms};
                 }
             }
-            if (keep_idle) {
-                if (!kept_same) {
-                    if (kept_idle_.size() >= 512) {
-                        kept_idle_.clear();
-                    }
-                    kept_idle_[p.address] = slot_name;
-                    LOG_INFO(Core, "coop: objects: copy {:#x} shows its own '{}': the owner's resting '{}' is not put "
-                                   "over it (B2)",
-                             p.address, slot_name, p.name);
-                }
-                continue;
-            }
-            kept_idle_.erase(p.address);  // played again: a later dormancy logs again
             const u64 text = Cell(guest, p.name);
             if (text == 0) {
                 continue;
@@ -2065,7 +2032,6 @@ private:
     u64 gate_log_ms_ = 0;
     std::vector<std::pair<u64, std::string>> own_deaths_;  // row 175: copies whose own death was not covered
     std::unordered_set<u64> kept_own_;  // row 175: copies showing their own death/stun now (logged once)
-    std::unordered_map<u64, std::string> kept_idle_;  // B2: copies keeping their own idle, and which (KeepsOwnIdle)
     std::unordered_map<std::string, u64> cells_;
     u64 block_ = 0;
     bool allocating_ = false;
@@ -7443,16 +7409,8 @@ private:
             }
             TheMover().Release(ours, no_replay);
         }
-        // Report 109: a copy's own wake. On the enemies' brain path its own brain runs it (NoteOwnWake); the
-        // pose-era give-back of the wake's animation is for the other copies only (one maker, rows 109/111).
-        for (auto& [a, name] : sync_.TakeOwnWakes()) {
-            if (!CoopBossNative::TheTable().WakesOwnBrain(a)) {
-                TheMover().GiveBack(a, std::move(name));
-            }
-        }
-        for (const u64 a : sync_.TakeOwnWakeStarts()) {
-            CoopBossNative::TheTable().NoteOwnWake(a);  // (a plain copy on the brain path; else nothing)
-        }
+        // Design enemy-sync phase 3: no own wake on a copy (report 109's give-back and NoteOwnWake are gone): a
+        // copy that wakes under a resting owner is handed to us at once (Sync::OwnerRests) and its AI runs here.
         for (const u64 a : sync_.TakeOwnStuns()) {
             CoopBossNative::TheTable().NoteOwnStun(a);  // row 169: a copy's own stun is its own time
         }
@@ -7698,11 +7656,8 @@ private:
             if (IsShared(actor.name)) {  // enemies and breakables
                 Life(r, a, actor);
             }
-            // Known issue (PR #315 catch-up): a ceiling Gold Skulltula that turns to a player stays still on the
-            // other screen. The same yaw note in every game (owner and copy) tells whether its actor turn (+0x328)
-            // turns in the owner's game and whether the copy's follows; no yaw line while it visibly turns: the
-            // turn is not the actor's (a bone or look IK).
-            if (actor.name.find("PivotedFloor") != std::string::npos || actor.name == "Enemy_Skulltula_Gold") {
+            // (Design enemy-sync phase 3: the Gold Skulltula's yaw note is gone; it turns to whoever owns it.)
+            if (actor.name.find("PivotedFloor") != std::string::npos) {
                 TurnNote(r, a, actor);
             }
             if (actor.name.starts_with("Enemy_ReDead") || actor.name.starts_with("Enemy_Gibdo")) {
