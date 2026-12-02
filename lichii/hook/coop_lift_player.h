@@ -667,6 +667,17 @@ public:
         }
         return false;
     }
+    // carry-edge-0121: our own Link went down (downed, out, dead, spectating) while asking, holding or flying: the lift
+    // ends here (a landed place at the last place we had, so the lifted game ends it at once); the director then sees
+    // no hold and lets the game drop the copy by its own let-go (LetGoFirst) if its Lifter still holds it. Nothing:
+    // no lift going on.
+    std::optional<proto::LiftPlace> EndOurDown() {
+        if (state_ == State::idle) return std::nullopt;
+        std::optional<proto::LiftPlace> p;
+        if (last_) p = Place(proto::LiftPhase::landed, *last_);
+        Drop();
+        return p;
+    }
     // (lift-hot-model: the lift count goes on over a reset, so a late answer to a lift before it is never taken.)
     void Reset() {
         const std::uint16_t count = count_;
@@ -962,6 +973,12 @@ private:
     bool yielding_ = false;
 };
 
+// carry-edge-0121 (Race mode, docs/world.md): LIFT_ASK / LIFT_ANSWER / LIFT_PLACE / LIFT_SHARE are race_private (a racer
+// sends none and drops those that come), so in a race nobody is asked and nobody can be lifted: the lift glue runs as
+// not connected (no copy left to the game's lift: our Link's pick-up of a copy stops at once, as for any copy that
+// is not liftable, instead of rising into the hands and being put back after kAnswerWaitUs).
+inline bool LiftsShared(bool connected, bool race) { return connected && !race; }
+
 // Our own game, as the lifted side sees it.
 struct Local {
     std::uint8_t self = 0;
@@ -973,7 +990,17 @@ struct Local {
     bool young = false;     // our Link is child now (PlayerReading::age); not read: no
     std::optional<Vec3> our_link;
     std::optional<std::int32_t> main_verb;  // row 419: our Link's own main action verb (Fall in the air); not read: none
+    // carry-edge-0121: whether the carrier copy's own Lifter holds our real Link now (CoopPuppet::OurLinkLifterHeld);
+    // not known (tests that do not model it): no check.
+    std::optional<bool> lifter_holds;
 };
+
+// carry-edge-0121: held (not thrown), our real Link must be in the carrier copy's hands: nothing of ours moves it
+// (row 419), so a hold the carrier copy's Lifter never took (no real Player copy of the carrier here, its Lifter not
+// read, the link gate failed, kLiftTries refused) or lost (that copy hit on our game: the game's own drop, deleted
+// or parked) would leave our Link standing with its input off. No hold this long since the yes or since it was last
+// held: freed (the carrier is told, as any freed).
+inline constexpr std::uint64_t kNoHoldUs = 2'000'000;
 
 // The lifted player's side: our game decides.
 class Victim {
@@ -984,6 +1011,7 @@ public:
         bool input_off = false;                    // our Link's own input check answers "off"
         std::optional<proto::LiftAnswer> freed;    // the lift ended here: tell the lifter
         bool struggled = false;                    // freed by the player's own struggle
+        bool not_held = false;                     // carry-edge-0121: freed, the carrier copy's Lifter did not hold us
         // Thrown, `flying` every frame of the flight (the game's own throw flies our Link); `released` the frame the
         // game's own fall ended (our Link's main verb went Fall, then something else: it landed), or kThrownMaxUs.
         bool flying = false;
@@ -1016,6 +1044,7 @@ public:
             by_ = m.player_number;
             lift_ = m.lift;
             place_us_ = now_us;
+            hold_us_ = now_us;
             landed_ = false;
             meter_ = 0.0f;
             meter_us_ = now_us;
@@ -1080,6 +1109,7 @@ public:
             s.input_off = true;  // as in the hands: the throw is not steered
             return s;
         }
+        if (local.lifter_holds.value_or(true)) hold_us_ = now_us;
         proto::LiftRefusal why = proto::LiftRefusal::none;
         if (!local.young) {
             why = proto::LiftRefusal::not_young;  // grown up while lifted: free, our Link falls by its own
@@ -1087,6 +1117,9 @@ public:
             why = proto::LiftRefusal::freed;
         } else if (now_us - place_us_ >= kPlaceWaitUs) {
             why = proto::LiftRefusal::freed;
+        } else if (now_us > hold_us_ && now_us - hold_us_ >= kNoHoldUs) {
+            why = proto::LiftRefusal::freed;  // carry-edge-0121: the carrier copy's Lifter does not hold our Link
+            s.not_held = true;
         } else if (meter_ >= kStruggleFull) {
             why = proto::LiftRefusal::freed;  // struggled free
             s.struggled = true;
@@ -1121,6 +1154,7 @@ private:
     std::uint8_t by_ = 0;
     std::uint16_t lift_ = 0;  // lift-hot-model: the number of the lift we took
     std::uint64_t place_us_ = 0;
+    std::uint64_t hold_us_ = 0;    // carry-edge-0121: the yes, or the last frame the carrier copy's Lifter held us
     bool landed_ = false;
     float meter_ = 0.0f;           // the struggle (Struggle)
     std::uint64_t meter_us_ = 0;
