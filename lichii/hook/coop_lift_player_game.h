@@ -37,6 +37,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 // "off" (the game's check main+0x3025850, wrap 18).
 bool OurInputOff();
 
+// Any thread (HeldStillStep, the calc thread): row 402 rc9b, our thrown Link's velocity this frame (m/s), given to its
+// controller instead of 0 while it flies (CoopLiftPlayer::Victim::Step::velocity). Nothing: not flying (or stale,
+// as OurInputOff).
+std::optional<std::array<float, 3>> OurFlightVelocity();
+
 // Read()'s step (coop_hook.cpp): while our Link is lifted, its reading's animation is the carried pose
 // (CoopLiftPlayer::CarriedAnimation), so every copy of it plays that. Off, or not lifted: unchanged.
 void CarriedPose(std::optional<coop::host::PlayerReading>& reading);
