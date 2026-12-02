@@ -62,8 +62,6 @@ std::array<std::atomic<std::uint64_t>, 32> g_bomb_held{};      // row 414 step 2
 std::atomic<std::uint32_t> g_hold_ready{0};                    // row 414 step 2: ObjectHoldReady (bit = player)
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
-std::mutex g_self_stand_in_mutex;
-std::optional<SelfStandIn> g_self_stand_in;  // row 409: SetSelfStandIn (guarded by g_self_stand_in_mutex)
 struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
@@ -4836,10 +4834,6 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         in.targets.push_back(std::move(t));
     }
-    // Row 409: our own carried stand-in (made ahead and parked; drawn while we are carried).
-    if (self_ && self_->number != 0) {
-        if (auto t = SelfTarget(*self_, own_gear, own_drawn, own_color)) in.targets.push_back(std::move(*t));
-    }
     if (settings_.debug && position && now_ms - scene_since_ms_ >= settings_.debug_delay_ms) {
         if (!debug_spot_) {
             debug_spot_ = Vec3{(*position)[0] + settings_.debug_offset[0],
@@ -4856,46 +4850,6 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         in.targets.push_back(std::move(t));
     }
     return in;
-}
-
-std::optional<Target> Planner::SelfTarget(const SelfStandIn& self, const Gear& own_gear,
-                                         std::optional<std::uint8_t> own_drawn,
-                                         std::optional<std::uint32_t> own_color) const {
-    // The same copy the other games make of us (Plan's loop for a remote: a young player, no PvP, no real Player),
-    // then its carry twin, as Plan's `twins`. No carry twin: no stand-in (the real Link's Eaten stays).
-    Target t;
-    t.number = self.number;
-    t.color = own_color ? own_color : coop::protocol::slot_color(self.number);
-    const std::string copy = ActorFor(false, t.color, self.character, self.tunic_copy, false);
-    if (carry_off_ || IsNoLiftActor(copy) ||
-        std::find(failed_lifts_.begin(), failed_lifts_.end(), copy) != failed_lifts_.end() ||
-        !std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(), CarryActor(copy))) {
-        return std::nullopt;
-    }
-    t.actor = CarryActor(copy);
-    if (self.character != 0 && IsCharacterActor(t.actor)) {
-        t.custom = (static_cast<std::uint64_t>(self.character) << 32) | (self.custom & 0xFFFFFFu);
-    }
-    t.position = self.position;
-    if (self.rotation) {
-        t.rotation = QuatToMatrix(*self.rotation);
-        t.turn = self.rotation;
-    }
-    t.show = self.show ? Show::show : Show::hide;
-    t.why = self.show ? "our carried stand-in" : "our stand-in, parked";
-    // The pose the other games play for us (CoopLiftPlayer::CarriedAnimation), parked too: posed before it shows.
-    t.anim = Anim{std::string(kSelfStandInPose), 0.0f, 1.0f};
-    t.anim_serial = 1;
-    t.gear = own_gear;
-    const bool own_copy = self.look_copy && *self.look_copy >= 1 && *self.look_copy <= settings_.look_copies;
-    if (own_copy) DressInLook(t.gear, *self.look_copy, settings_.look_items);
-    DressInBlades(t.gear, self.number, settings_.blade_items, settings_.blade_copies);
-    if (!own_copy && settings_.look_neutral > settings_.look_copies) {
-        DressInLook(t.gear, settings_.look_neutral, settings_.look_items);
-    }
-    DressInTwins(t.gear, settings_.look_twins, settings_.blade_twins);
-    t.drawn = own_drawn;
-    return t;
 }
 
 std::vector<std::string> PackQuietScenes(std::string_view manifest) {
@@ -5908,16 +5862,6 @@ void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {
     g_third_lifted.store(on ? lifted : 0, std::memory_order_relaxed);
 }
 
-void SetSelfStandIn(std::optional<SelfStandIn> self) {
-    if (self && !g_watch_places.load()) self.reset();   // (only in a co-op session)
-    std::lock_guard lock(g_self_stand_in_mutex);
-    g_self_stand_in = std::move(self);
-}
-
-bool SelfStandInDrawn(std::uint8_t number) {
-    return number >= 1 && number < 32 && g_director && (g_director->LiveMask() & (1u << number)) != 0;
-}
-
 void SetOurCarrier(std::uint8_t number) {
     g_our_carrier.store(g_watch_places.load() ? number : 0, std::memory_order_relaxed);
 }
@@ -6184,10 +6128,6 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     g_planner->SetFailedTunics(g_director->FailedTunics());
     g_planner->SetFailedLifts(g_director->FailedLifts());
     g_planner->SetCarryOff(g_director->CarryOff());
-    {
-        std::lock_guard lock(g_self_stand_in_mutex);
-        g_planner->SetSelfStandIn(g_self_stand_in);
-    }
     auto input = g_planner->Plan(main_base, scene, position, local_event, remotes, now_ms, own_gear, own_drawn, own_color);
     if (main_base != 0) CoopLocalGame::AddTargets(input);   // local co-op's players (coop_local_game.h)
     input.made_ms = now_ms;
