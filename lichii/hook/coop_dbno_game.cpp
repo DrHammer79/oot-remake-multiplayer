@@ -556,7 +556,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 move_beside = std::make_pair(out.move_beside, NameOf(client, out.move_beside));
             }
             if (out.state == State::downed) {
-                view = View{View::Kind::downed, NameOf(client, out.reviver), out.left_us, out.progress, false};
+                // Row 404: the share as told the reviver (ten times a second), the same value and pace as its line.
+                view = View{View::Kind::downed, NameOf(client, out.reviver), out.left_us,
+                            g.machine.ToldProgress().value_or(out.progress), false};
                 view->can_give_up = out.can_give_up;
                 view->give_up = out.give_up;
             } else if (out.state == State::spectating) {
