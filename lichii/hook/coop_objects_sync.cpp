@@ -558,7 +558,10 @@ GivenFate StaleGivenFate(const GivenAsk& a) {
 }
 
 bool PlaysByFrame(std::string_view name) {
-    return name.starts_with("Npc_") || (name.starts_with("Enemy_") && !IsBossOrPart(name));
+    // Row 386: shared animals too (a Cucco, the pond's fish). By slot +0xe8 a copy's 'Lifted' started 8 to 15
+    // frames in (owner rc4 game-out-A: 'plays 'Lifted' at frame 8.4 .. 15.2'), as enemies' did before enemy-anim-b.
+    return name.starts_with("Npc_") || name.starts_with("Animal_") ||
+           (name.starts_with("Enemy_") && !IsBossOrPart(name));
 }
 
 bool FollowedEachFrame(std::string_view name) {
@@ -1006,6 +1009,10 @@ std::string_view AnimationBase(std::string_view name) {
         }
     }
     return name;
+}
+
+bool IsLodAnimation(std::string_view name) {
+    return AnimationBase(name).size() != name.size();
 }
 
 bool IsDeathAnimation(std::string_view name) {
@@ -5288,6 +5295,16 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         if (!wanted || wanted->name.empty()) {
             continue;
         }
+        // Row 386: the owner's LOD stand-in ('Wait_ModelOnlyLOD': its game plays it for an actor far from its own
+        // Link, walking or not) is never put on a copy, which is near ours. Put there it showed a frozen, T-posed
+        // model sliding along the owner's places (owner rc4: 641 plays, 378 of them over the copy's own AI's
+        // 'Walk'). The copy's own AI animates it until the owner plays a real animation again (an aliased copy's
+        // slot is given back by the Mover's Unalias, as for any copy no longer wished). An enemy whose own AI then
+        // plays another animation than the owner's near our Link wakes for it as before (issue 132: handed to us).
+        // Not a boss or its part: their brains are held on their own path (CoopBossNative), left as they were.
+        if (IsLodAnimation(wanted->name) && !IsBossOrPart(o.name)) {
+            continue;
+        }
         // Issue 35 (4): the owner's hide is not ours to play (IsHideAnimation).
         // The copy shows its own animation until its own game kills it
         // (OBJECT_REMOVE dead, the Life step) or deletes it kDeadGraceUs later.
@@ -5326,7 +5343,13 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
             wish.play_frame = true;
             // A guard's own reaction is a hand-over (issue 191), an enemy's
             // its wake (issue 157): no alias hides them.
-            wish.alias = o.npc && !o.guard;
+            // Row 386: a shared animal's is aliased as a townsperson's. Unaliased, the copy's own AI asked for its
+            // own animation every frame and the Mover put the owner's back the next (owner rc4 game-out-A 16249..:
+            // "copy plays 'Lifted' ... (its own AI: 'Walk')" for the whole carry): the held Cucco flapped between
+            // its walk and 'Lifted', and every other owner animation (Walk, Turn, Stop) the same. Its own reaction
+            // to our Link is not lost: our Link's lift plays 'Lifted' in its slot over the alias (the game plays
+            // a name the slot does not show), the walk reads it and the carry claim takes it (CoopSensorClaim).
+            wish.alias = (o.npc && !o.guard) || o.name.starts_with("Animal_");
             wish.loop = o.frame_loop.Length();
             wish.run = rate;
             if (o.received.size() >= 2) {
