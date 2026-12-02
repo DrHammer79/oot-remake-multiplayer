@@ -3439,7 +3439,27 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         t.x[1] = input_.main_base + th::kThrowTag;
         return t;
     }
-    const auto step = slot.third_hold.Frame(want, held, other);
+    // carry-hold-rc13 (row 430, owner rc13: "I can pick up the player but it doesn't show on the other screen and then
+    // they teleport to where they were standing"): a lift is called only on a carrier that stands on its place and
+    // whose Lifter can take. Near our Link the carrier's real Player is PARKED above its place (its look donor stands
+    // in, LiftNear); the carry's yes unparks it, but the lift ran first: the game's Lifter took our Link up at the park
+    // spot (B 7204/7205), our unpark then put the carrier down (7210, Pose) into the game's landing (7214 'was
+    // Land'), and the game dropped our Link 3 frames later (7219 released, our Link 'Fall'); every one of the 5 lifts.
+    // Wait (no try spent) while it is parked or settling (NativeSettle: its own fall, landing, roll), and while its
+    // Lifter's state is not 0 (the try step refuses at once: dump main+0x2e50570 `ldr w8,[x0,#0x2b0]` .. `mov w0,wzr`).
+    // A wait that never ends is the Victim's kNoHoldUs (freed, input back, the carrier told).
+    const bool carrier_ready = !slot.native || (!slot.native_parked && !slot.native_settling);
+    const bool lifter_busy = lifter_read && g.state != 0 && !held && !other;
+    const bool busy = !held && (!carrier_ready || lifter_busy);
+    if (want && busy && !slot.third_busy_said) {
+        slot.third_busy_said = true;
+        Say(who + "'s Lifter waits to take " + whom + " (" +
+            (!carrier_ready ? (slot.native_parked ? "parked above its place" : "settling on its place")
+                            : "its Lifter in state " + std::to_string(g.state)) +
+            "): no lift call until it stands and its Lifter is free");
+    }
+    if (!want) slot.third_busy_said = false;
+    const auto step = slot.third_hold.Frame(want, held, other, busy);
     if (!want && !held && !slot.third_hold.Bound()) {
         if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + (self ? " no longer held" : "'s donor no longer held"));
         if (self) g_our_lifter_holds.store(false, std::memory_order_relaxed);
@@ -5622,6 +5642,15 @@ void Director::TunicFails(const std::string& actor, const std::string& why) {
 // this frame by its velocity, as their puppet is drawn (coop_follow.h: at most kAheadMaxMs ahead). A nudge writes
 // the place only (its own facing stays) and owes the game's setter like any move.
 void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target& t, std::uint64_t now_ms) {
+    // carry-hold-rc13 (row 430/431): while its own Lifter holds a carried player (our real Link, or a third game's
+    // donor), the carrier is moved only by its own input and the game: no put of ours (rc13 B 7467/8058: 'put there
+    // at once (max 1.6 m)' and nudges DURING carries; a teleport of the holder risks the game's drop of what it
+    // holds). Its keeping starts again after its Lifter lets go (from a fresh frame: no nudge from the carry's).
+    if (slot.third_carried != 0 && slot.third_last_held) {
+        slot.native_keep_ms = 0;
+        slot.native_far = 0;
+        return;
+    }
     Vec3 want = t.position;
     if (t.velocity && input_.made_ms != 0 && now_ms > input_.made_ms) {
         const double ahead_s =
