@@ -294,6 +294,31 @@ double TunicDistance(std::uint32_t a, std::uint32_t b) {
 }
 }  // namespace
 
+std::map<std::uint8_t, std::uint32_t> TunicsShown(const std::vector<std::pair<std::uint8_t, std::uint32_t>>& players,
+                                                  const std::map<std::uint8_t, TunicCopy>& copies, bool repainted,
+                                                  std::uint32_t plain) {
+    const auto preset = [plain](std::string_view suffix) { return TunicColour(suffix).value_or(plain); };
+    std::map<std::string, std::uint32_t> painted;   // a copy's suffix -> the colour its exact owner paints it
+    if (repainted) {
+        for (const auto& [number, rgb] : players) {
+            const auto it = copies.find(number);
+            if (it != copies.end() && it->second.exact && !it->second.suffix.empty()) painted[it->second.suffix] = rgb & 0xFFFFFFu;
+        }
+    }
+    std::map<std::uint8_t, std::uint32_t> out;
+    for (const auto& [number, rgb] : players) {
+        if (!repainted) {
+            out[number] = preset(TunicOf(rgb));
+            continue;
+        }
+        const auto it = copies.find(number);
+        const std::string suffix = it != copies.end() ? it->second.suffix : std::string(TunicOf(rgb));
+        const auto p = painted.find(suffix);
+        out[number] = p != painted.end() ? p->second : preset(suffix);
+    }
+    return out;
+}
+
 std::map<std::uint8_t, TunicCopy> AssignTunicCopies(const std::vector<std::pair<std::uint8_t, std::uint32_t>>& players,
                                                    const std::map<std::uint8_t, TunicCopy>& before) {
     auto sorted = players;

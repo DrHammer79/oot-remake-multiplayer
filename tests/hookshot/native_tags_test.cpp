@@ -730,3 +730,16 @@ TEST_CASE("review-b212-2: a new balloon screen made at an old one's address afte
     CHECK(own(screen_root) == 1.0f);
     CHECK(b.Settled());
 }
+
+TEST_CASE("row 387: a name tag's colour is its player's tunic, exactly, the Goron and Zora Tunics too") {
+    using CoopNativeTags::TagColour;
+    // The Kokiri tunic as painted (rc4: P2's red copy FF3030); never lightened (before: Lifted, FF7878)
+    CHECK(TagColour("", 0xFF3030, 0xA83030, 0x3C5A96) == 0xFF3030u);
+    CHECK(TagColour("Armor_Adult_Normal", 0x3070FF, 0xA83030, 0x3C5A96) == 0x3070FFu);
+    // Worn mid-game: the Goron / Zora Tunic in its cloth colour (their look's, else the game's own)
+    CHECK(TagColour("Armor_Adult_Goron", 0x3070FF, 0xA83030, 0x3C5A96) == 0xA83030u);
+    CHECK(TagColour("Armor_Adult_Zora", 0x3070FF, 0xA83030, 0x12AB34) == 0x12AB34u);
+    // Gauntlets or boots are no tunic; the colour is 0xRRGGBB (no alpha)
+    CHECK(TagColour("Armor_Child_Gauntlet_Goron", 0x20D0E0, 0xA83030, 0x3C5A96) == 0x20D0E0u);
+    CHECK(TagColour("", 0xFF123456, 0, 0) == 0x123456u);
+}

@@ -110,6 +110,7 @@
 #include "coop_pvp_native_game.h"
 #include "coop_input.h"
 #include "coop_look.h"
+#include "coop_look_menu.h"
 #include "coop_look_share.h"
 #include "coop_look_view.h"
 #include "coop_lift_player_game.h"
@@ -837,6 +838,22 @@ void NoteSlow(CoopHookshot::SlowStep& slot, std::uint64_t& last_ms, std::uint64_
     slot.shown = shown;
 }
 
+// Row 387 (owner: each name tag in its player's tunic colour): the tunic their puppet wears now, exactly: the Kokiri
+// tunic as the look worker painted it (CoopLook::PuppetTunic; before its first round their colour, as it will paint
+// it), or the Goron / Zora Tunic they wear (PLAYER_EQUIP) in their look's cloth colour, else the game's own.
+std::uint32_t TagTunicColour(std::uint8_t number, std::uint8_t self) {
+    const std::uint32_t kokiri = CoopLook::PuppetTunic(number).value_or(CoopPuppet::NameColor(number, self));
+    CoopLook::Look look;
+    if (const auto parts = CoopLookShare::Of(number)) {
+        std::vector<std::pair<std::uint8_t, std::uint32_t>> wire;
+        for (const auto& p : *parts) wire.emplace_back(p.part, p.colour);
+        look = CoopLook::FromWire(wire);
+    }
+    return CoopNativeTags::TagColour(CoopPuppet::ArmorOf(number).value_or(std::string()), kokiri,
+                                     CoopLookMenu::Shown(look, CoopLook::Part::goron_tunic),
+                                     CoopLookMenu::Shown(look, CoopLook::Part::zora_tunic));
+}
+
 void NativeTags(void* ctx) {
     static const bool on = Env("LICHII_COOP_NATIVE_TAGS") != "0";
     static bool said = false, said_fail = false;
@@ -863,7 +880,7 @@ void NativeTags(void* ctx) {
             if (m.edge || m.self || m.tag.empty() || !m.tag_head) continue;
             CoopNativeTags::Spot s{m.tag, m.tag_x, m.tag_y, m.alpha, 0xFFFFFF, ""};
             for (const auto& row : rows) {
-                if (row.number != 0 && row.name == m.tag) s.rgb = CoopDraw::Lifted(CoopPuppet::NameColor(row.number, self));
+                if (row.number != 0 && row.name == m.tag) s.rgb = TagTunicColour(row.number, self);
             }
             for (const auto& p : seen.players) {
                 if (!p.self && p.number != 0 && p.name == m.tag) {
@@ -1437,8 +1454,7 @@ const CoopDraw::MapShown* MapScene(bool camera, std::uint8_t self) {
             p.scene.reset();
         }
         p.fade = o.fade;
-        const std::uint32_t c = CoopDraw::Lifted(CoopPuppet::NameColor(o.number, self));
-        p.rgb = (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);  // (IM_COL32 to 0xRRGGBB)
+        p.rgb = TagTunicColour(o.number, self);   // (row 387: the names on the maps in the tunic's colour too)
         if (names) {
             if (o.name.empty()) {
                 m.names[i] = "P" + std::to_string(o.number);

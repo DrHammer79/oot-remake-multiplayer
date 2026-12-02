@@ -5211,6 +5211,11 @@ std::optional<std::string> TunicCopyOf(std::uint8_t number) {
     return it == g_tunic_copies.end() ? std::nullopt : std::optional<std::string>(it->second);
 }
 
+std::optional<std::string> ArmorOf(std::uint8_t number) {
+    std::lock_guard lock(g_anim_mutex);
+    return number < g_gear.size() ? g_gear[number][kGearArmor] : std::nullopt;
+}
+
 std::optional<std::uint32_t> PlayerColor(std::uint8_t number) {
     std::lock_guard lock(g_anim_mutex);
     return number < g_color.size() ? g_color[number] : std::nullopt;
