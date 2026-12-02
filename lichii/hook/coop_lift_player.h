@@ -1467,4 +1467,25 @@ inline bool HeldCopyStill(bool still, std::uint64_t main, std::uint64_t vtable, 
     return still && VelocityCallOk(main, vtable, function);
 }
 
+// Row 385 part 3 (carry-fall-385-3): a held copy that is NOT a Player (cucco, pot, bomb, boulder) has no character
+// controller: its body is a rigid body. Its speed is cleared by the game's own call of the AINB node
+// OneShotPhysicsRigidBodySetVelocityMps (read in dump/main.plain; name main+0x3cf03a1, its name getter main+0x2907ed0;
+// the node's work = its vtable slot 0x138 = main+0x973f30):
+//   actor = [[[node+8]+8]+0x1f0] (main+0xc70e70); body = [[[actor+0x270]+0x50]+0x20]+0x190 (main+0x973fc0);
+//   main+0x12dbe0(body, &vec3, 0) (its NaN message names "next_linear_velocity"), then
+//   main+0x12b790(body, &vec3) ("next_angular_velocity").
+// The function is called directly (not through a vtable), as the node does, so only the body is checked: its chain
+// reads and its vtable lies in main's data (a live object of main's class). (main+0x3abc560, the earlier lead, is a
+// base method shared by 1264 AINB node classes, not the rigid body's.)
+namespace rigid_body_velocity {
+inline constexpr std::array<std::uint64_t, 4> kChain{0x270, 0x50, 0x20, 0x190};  // actor -> its rigid body
+inline constexpr std::uint64_t kSetNextLinearVelocity = 0x12dbe0;                 // main+ (body, const vec3*, 0)
+}  // namespace rigid_body_velocity
+
+inline bool RigidBodyStillOk(bool still, std::uint64_t main, std::uint64_t body, std::uint64_t body_vtable) {
+    namespace g = carried_gravity;
+    return still && main != 0 && body != 0 && body_vtable >= main + g::kMainDataStart &&
+           body_vtable < main + g::kMainEnd;
+}
+
 } // namespace CoopLiftPlayer
