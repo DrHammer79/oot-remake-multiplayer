@@ -334,6 +334,31 @@ TEST_CASE("puppet: a quaternion turns into the matrix the reader reads back") {
     CHECK(id[8] == 1.0f);
 }
 
+TEST_CASE("row 423: a copy wanted hidden is made where it is parked, not beside their drawn copy") {
+    // rc11 owner A: row 408's hidden spare P194 was made at its player's place and drawn there, unposed, until its first
+    // park: a second puppet beside the moving one. Hidden: made kHideDrop under their place; shown: at their place; a
+    // real Player hidden: at their place (its own park rule, above, kNativeParkLift).
+    struct Case {
+        CoopPuppet::Show show;
+        std::string actor;
+        float y;
+    };
+    for (const Case& c : {Case{CoopPuppet::Show::hide, "Animal_Cow_LinkHouse", 1.0f - Director::kHideDrop},
+                          Case{CoopPuppet::Show::show, "Animal_Cow_LinkHouse", 1.0f},
+                          Case{CoopPuppet::Show::hide, std::string(CoopNativePlayer::kNativeChild), 1.0f}}) {
+        CAPTURE(c.actor);
+        Game g;
+        Director d([](const std::string&) {});
+        Target t = At(2, 10, 1, -5, c.actor);
+        t.show = c.show;
+        d.SetInput(Wants({t}));
+        const auto calls = Frame(d, g, 100);
+        REQUIRE(calls.size() == 2);
+        CHECK(calls[1].function == kBase + addr::kCreate);
+        CheckPosition(g.guest, kHeap + 0x00, 10, c.y, -5);
+    }
+}
+
 TEST_CASE("puppet: malloc, create, live, follow, delete") {
     Game g;
     std::vector<std::string> log;
@@ -3745,6 +3770,27 @@ static void PointFindPlayerAt(Game& g, std::uint64_t actor) {
     g.guest.Set(kScene + 0x500 + 0x48, std::uint32_t{7});
     g.guest.Set(kScene + 0x500 + 0x40, actor);
     g.guest.Set(actor + addr::kActorState, addr::kStatePresent);  // (our Link is present: FindPlayer wants state 4)
+}
+
+// Row 423: a real Player deleted while drawn (made again as something else) is drawn off on the delete's frame: its
+// donor stands in from then, and the game removes the old body only frames later (no second model meanwhile).
+TEST_CASE("row 423: a real Player is drawn off the frame its delete is asked") {
+    NativeReset reset;
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    Game g;
+    Director d;
+    MakeNativeLive(d, g, At(1, 0, 0, 0, "Player_Child"), kBase + addr::kActorVtable, true);
+    const std::uint64_t flags = kActor + CoopCharColours::kActorFlags;
+    g.guest.Set(flags, std::uint32_t{0x810000u});
+    d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
+    bool deleted = false;
+    for (std::uint64_t t = 240; t < 600 && !deleted; t += 33) {
+        for (const auto& c : Frame(d, g, t)) {
+            if (c.function == kBase + addr::kRequestDelete && c.x[0] == kActor) deleted = true;
+        }
+    }
+    REQUIRE(deleted);
+    CHECK((g.guest.Get<std::uint32_t>(flags) & Director::kNativeHideBits) == 0u);
 }
 
 // Row 11 first run: after a load the copy's actor is freed and our own new Link may be made at its address (the

@@ -2600,7 +2600,7 @@ std::vector<Drawn> FreshFrames(bool fresh, int create, int dress) {
     int spare_live = -1, parked = 0;
     bool swapped = false;
     std::uint32_t old_frames = 0;
-    bool old_drawn = false;
+    bool old_parked = false;  // row 423: the old actor after the swap, parked out of sight until it goes
     for (int f = 0; f < 400; ++f) {
         if (!swapped && spare_live < 0 && f >= create) spare_live = f;
         const bool live_parked = spare_live >= 0 && f > spare_live;  // (its first hide is said the frame after)
@@ -2609,23 +2609,24 @@ std::vector<Drawn> FreshFrames(bool fresh, int create, int dress) {
         Drawn d;
         if (!swapped && FreshSwapNow(true, live_parked, static_cast<std::uint32_t>(parked), worn_same)) {
             swapped = true;
-            old_drawn = true;
+            old_parked = true;  // parked (not drawn) from the swap frame itself
             old_frames = 1;
-        } else if (old_drawn && old_frames >= kFreshOverlapFrames) {
-            old_drawn = false;  // no target: deleted (gone from this frame at the earliest)
-        } else if (old_drawn) {
+        } else if (old_parked && FreshOldGoes(old_frames, false)) {
+            old_parked = false;  // no target: deleted, unseen
+        } else if (old_parked) {
             ++old_frames;
         }
         d.copy_actor = swapped ? 2 : 1;
-        d.count = 1 + (old_drawn && swapped ? 1 : 0);
+        d.count = 1;  // the copy's number draws one actor; the spare and the swapped-out one are parked
         out.push_back(d);
-        if (swapped && !old_drawn && f > 0 && out.size() > 40) break;
+        if (swapped && !old_parked && f > 0 && out.size() > 40) break;
     }
     return out;
 }
 }  // namespace
 
 TEST_CASE("row 408: the fresh copy is swapped in with no frame where no copy is drawn (no blink)") {
+    // Row 423: and no frame with two (021a1fe8b drew the old one 2 frames more at the copy's place: 'two puppets').
     for (const int create : {1, 7, 30}) {
         for (const int dress : {0, 20, 500}) {
             CAPTURE(create);
@@ -2645,7 +2646,7 @@ TEST_CASE("row 408: the fresh copy is swapped in with no frame where no copy is 
                 frames_both += d.count == 2 ? 1 : 0;
             }
             CHECK(swapped);  // (dressed or not: by kFreshDressMaxFrames at the latest)
-            CHECK(frames_both == static_cast<int>(kFreshOverlapFrames));  // the old one stays just the overlap
+            CHECK(frames_both == 0);  // row 423: the swapped-out actor is never drawn beside the fresh one
         }
     }
     CHECK_FALSE(FreshSwapNow(false, true, 1000, true));  // the copy not live: no swap (its next actor is fresh anyway)
@@ -2654,6 +2655,13 @@ TEST_CASE("row 408: the fresh copy is swapped in with no frame where no copy is 
     CHECK(FreshSwapNow(true, true, kFreshParkedFrames, true));
     CHECK_FALSE(FreshSwapNow(true, true, kFreshParkedFrames, false));  // waits for its gear ...
     CHECK(FreshSwapNow(true, true, kFreshDressMaxFrames, false));      // ... a while at most
+    // Row 423: the swapped-out actor goes once parked a moment and its body's park setter call is made (never while
+    // its body still stands at the copy's place), or after kFreshOldHideMaxFrames anyway.
+    CHECK_FALSE(FreshOldGoes(1, false));
+    CHECK(FreshOldGoes(kFreshOldHideFrames, false));
+    CHECK_FALSE(FreshOldGoes(kFreshOldHideFrames, true));
+    CHECK_FALSE(FreshOldGoes(kFreshOldHideMaxFrames - 1, true));
+    CHECK(FreshOldGoes(kFreshOldHideMaxFrames, true));
 }
 
 TEST_CASE("row 414: another player's held object is held by its real Player's Lifter, never placed by us meanwhile") {
