@@ -55,6 +55,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -144,6 +145,7 @@ inline constexpr std::uint64_t kPlaceWaitUs = 1'000'000;   // lifted, no place t
 inline constexpr std::uint64_t kLongHoldUs = 60'000'000;   // tests only: a hold this long is still held
 // Row 402: the carried copy (or our reading of it) missing this long running ends a carry; one missed frame does not.
 inline constexpr std::uint64_t kLostUs = 500'000;
+inline constexpr std::uint64_t kThrownNoFallUs = 700'000;  // carry-fable S2: thrown, off the seat, never in Fall
 inline constexpr std::uint64_t kThrownMaxUs = 4'000'000;  // row 419: a guard only: a throw ends on the game's own landing (Victim)
 inline constexpr float kStruggleFull = 10.0f;              // break free: this many presses/pushes ...
 inline constexpr float kStruggleDrainPerS = 2.0f;          // ... less this much a second of the hold
@@ -507,6 +509,8 @@ inline bool SameLift(std::uint16_t message, std::uint16_t ours) { return message
 // our Link flies by its own Fall (gravity, walls, ceilings, floor, water) until it lands (Victim).
 // Only a THROW (main verb 46, seen at the let-go or within kThrowLatchUs after it) is a throw; a set-down (Put 49)
 // and a drop by a hit (sub LiftDrop 26) stay the game's own place, as before.
+// carry-fable S3: the throw's velocity is measured over at least this long after the let-go (two 60 fps frames).
+inline constexpr std::uint64_t kThrowMeasureUs = 30'000;
 inline constexpr std::uint64_t kThrowLatchUs = 300'000;  // the throw verb seen this soon after the let-go still throws
 
 // Our Link's facing, flat (x, z) and of length 1, from its rotation (x, y, z, w): a Link faces its rotation's column 2
@@ -814,12 +818,23 @@ private:
                 return;
             }
         }
-        // lift-throw-0131-2 / row 419: a throw (its verb at the let-go or just after): one flying place, the hands,
-        // no velocity: the thrown game's own throw flies its real Link and ends the lift itself at its own landing.
+        // lift-throw-0131-2 / row 419: a throw (its verb at the let-go or just after): one flying place, the hands.
+        // carry-fable S3: with the velocity our game's own throw gave the copy, MEASURED (its place now less the
+        // hands, over the time since the let-go, at least kThrowMeasureUs: the let-go frame itself has no move yet).
+        // The thrown game's Link gets off its seat and is given that velocity once; its own fall flies it and ends
+        // the lift at its own landing. Until then the places stay plain flying ones (still held there).
         // Our lift is over: the copy follows the thrown player's own samples again.
         if (release_ && throwing_ && now_us - release_us_ <= kThrowLatchUs) {
+            const std::uint64_t dt = now_us - release_us_;
+            if (dt < kThrowMeasureUs) {
+                out.place = Place(proto::LiftPhase::flying, at);
+                last_ = at;
+                return;
+            }
+            const float s = static_cast<float>(dt) / 1e6f;
             out.place = Place(proto::LiftPhase::flying, *release_);
-            out.place->velocity = Vec3{};  // the throw's mark (LIFT_PLACE): no speed, the thrown game's own throw
+            out.place->velocity = Vec3{(at[0] - (*release_)[0]) / s, (at[1] - (*release_)[1]) / s,
+                                       (at[2] - (*release_)[2]) / s};
             out.thrown = true;
             Drop();
             return;
@@ -1089,6 +1104,114 @@ inline const char* ThrowLeftText(ThrowLeft::End e) {
     return "-";
 }
 
+// carry-fable S2 (coord reports/carry-fable.md; carry-design-b MERGED PLAN, probe coop_carry_seat_probe.h on branch
+// carry-seat-p0): on the LIFTED player's own game their real Link RIDES a seat on the carrier's copy, by the game's own
+// Rider/Ridable (as Link rides Morpha's tentacle or a Like Like: the game replaces his main body while he rides, so
+// nothing of his falls, and the seat owner needs no AI). The game's Lifter never held a real Link for longer than ~3
+// frames there (rc14: B 6495 take -> 6512 released -> 6513 Fall, every lift): a Player is no carried thing.
+// The game's ride, read in main:
+// - AINB node OneShotPlayerRideOnLastRiddenAnimal, execute main+0x290f260: rider = [[player+0x270]+0x3a8]
+//   (main+0x11dc750: component slot 117), then main+0x2e9d5c0(rider, link*, 1, 0, [main+0x4c7e618]).
+//   The Player's own ReactionEaten action (main+0x27f7358) calls the same function the same way.
+// - It returns 0 unless the link resolves to an actor with a Ridable at [[actor+0x270]+0x3a0] (slot 116): the
+//   puppet pack's RidableRef (tools/puppet_pack/build.py add_carry_seat), bone Weapon_R, the Lifter's own bind bone.
+// - Its 2nd int is a mode: the Rider's message handler main+0x2e9fa60 maps three message kinds to modes 1, 2, 3;
+//   mode 3 only acts while riding ([rider+0x190] != -1): the get-off.
+// - While riding, the rider's own link cell is at rider+0x180: [rider+0x188] the record (+0x40 the ridden actor),
+//   [rider+0x190] its generation (-1: none).
+namespace seat {
+inline constexpr std::uint64_t kRide = 0x2e9d5c0;         // (Rider*, link*, int mode, int seat, x4 = [kRideArgGot])
+inline constexpr std::uint64_t kRideArgGot = 0x4c7e618;   // every caller loads x4 from this cell
+inline constexpr std::uint64_t kComponentRider = 0x3a8;   // [actor+0x270]+0x3a8
+inline constexpr std::uint64_t kComponentRidable = 0x3a0; // [actor+0x270]+0x3a0 (checked by kRide)
+inline constexpr std::uint64_t kRiderRecord = 0x188;      // the ridden actor's record (+0x40 the actor)
+inline constexpr std::uint64_t kRiderGeneration = 0x190;  // u32, -1: riding nothing
+inline constexpr std::uint64_t kRecordActor = 0x40;
+inline constexpr std::uint32_t kNoGeneration = 0xffffffffu;
+inline constexpr std::int32_t kModeRide = 1;
+inline constexpr std::int32_t kModeOff = 3;
+inline constexpr std::int32_t kSeat = 0;    // the pack's seat 0 (Morpha's tentacle type); LICHII_COOP_CARRY_SEAT=1: seat 1
+inline constexpr int kRideTries = 4;        // ride calls a carry (one a frame while not riding)
+inline constexpr int kOffEveryFrames = 30;  // the get-off is asked again this often while still riding ...
+inline constexpr int kOffTries = 4;         // ... this many times; then said once (the game keeps it)
+
+// LICHII_COOP_CARRY_SEAT: "1" the pack's second seat (the Like Like's type); anything else: kSeat.
+inline std::int32_t SeatOfEnv(const char* v) {
+    return v != nullptr && v[0] == '1' && v[1] == '\0' ? 1 : kSeat;
+}
+}  // namespace seat
+
+// The steps of one seat ride, one Frame() a game frame of the director, on the slot of the carrier's copy.
+// `want`: our Link's carry is held now and the host is a live copy with a Ridable; `riding_host` / `riding_any`: our
+// Rider rides the host / anything now (the game's own state); `busy`: no first call this frame (the host just made).
+// bind (our link cell names the host) -> ride (kRideTries, while not riding) -> [held] -> get_off when the carry
+// ends or is thrown (asked again every kOffEveryFrames, kOffTries times) -> unbind once nothing is ridden.
+// The cell stays bound for the whole ride (as the probe ran it) and is unbound on every end.
+class SeatRide {
+public:
+    enum class Do : std::uint8_t {
+        nothing,
+        bind,
+        ride,
+        get_off,
+        unbind,
+        ride_gave_up,  // kRideTries calls and our Rider rides nothing: said once (the Victim frees it: kNoHoldUs)
+        off_gave_up,   // kOffTries get-off calls and it still rides: said once
+    };
+
+    Do Frame(bool want, bool riding_host, bool riding_any, bool busy = false) {
+        if (want) {
+            off_frames_ = 0;
+            off_tries_ = 0;
+            off_said_ = false;
+            got_off_ = false;
+            if (riding_host) {
+                rode_ = true;
+                return Do::nothing;
+            }
+            if (!bound_) {
+                if (busy) return Do::nothing;
+                bound_ = true;
+                return Do::bind;
+            }
+            if (ride_tries_ >= seat::kRideTries) {
+                return std::exchange(ride_said_, true) ? Do::nothing : Do::ride_gave_up;
+            }
+            if (busy) return Do::nothing;
+            ++ride_tries_;
+            return Do::ride;
+        }
+        // The carry is over here (set down, thrown, freed, the host going): off the seat, then the cell.
+        if (riding_any && ride_tries_ > 0 && !off_said_) {
+            if (off_frames_ >= seat::kOffEveryFrames * seat::kOffTries) {
+                off_said_ = true;  // (the next frame unbinds the cell: the game's Rider keeps its own)
+                return Do::off_gave_up;
+            }
+            if (off_frames_++ % seat::kOffEveryFrames != 0) return Do::nothing;
+            ++off_tries_;
+            return Do::get_off;
+        }
+        const bool was_bound = bound_;
+        const bool rode = rode_;
+        *this = SeatRide{};
+        if (!was_bound) return Do::nothing;
+        got_off_ = rode;
+        return Do::unbind;
+    }
+
+    bool Bound() const { return bound_; }
+    bool Rode() const { return rode_; }  // our Rider rode the host in this carry
+    int RideTries() const { return ride_tries_; }
+    int OffTries() const { return off_tries_; }
+    // Read on the frame of the unbind: this ride had really held and is over (a throw's velocity is given then).
+    bool GotOff() const { return got_off_; }
+    void Reset() { *this = SeatRide{}; }
+
+private:
+    bool bound_ = false, rode_ = false, ride_said_ = false, off_said_ = false, got_off_ = false;
+    int ride_tries_ = 0, off_tries_ = 0, off_frames_ = 0;
+};
+
 // Our own game, as the lifted side sees it.
 struct Local {
     std::uint8_t self = 0;
@@ -1177,6 +1300,7 @@ public:
             fell_ = false;
             thrown_us_ = now_us;
             held_at_throw_ = held_last_;
+            throw_velocity_ = *m.velocity;  // carry-fable S3: the carrier game's measured velocity (given once)
             return;
         }
         place_us_ = now_us;
@@ -1225,6 +1349,12 @@ public:
                 s.released = true;  // landed by the game's own fall
                 End();
                 return s;
+            } else if (got_off_ && now_us - thrown_us_ >= kThrownNoFallUs) {
+                // carry-fable S2: off the seat (the game's get-off put our Link on a safe spot) and never in Fall:
+                // it stands already; no kThrownMaxUs wait with its input off.
+                s.released = true;
+                End();
+                return s;
             }
             s.input_off = true;  // as in the hands: the throw is not steered
             return s;
@@ -1261,6 +1391,10 @@ public:
     bool Carried() const { return by_ != 0 && !thrown_; }
     // lift-throw-0131-2: thrown, flying now.
     bool Thrown() const { return by_ != 0 && thrown_; }
+    // carry-fable S3: the velocity of the throw (the carrier game's measure), while thrown.
+    std::optional<Vec3> ThrowVelocity() const { return Thrown() ? std::optional<Vec3>(throw_velocity_) : std::nullopt; }
+    // carry-fable S2: the director's word that our Link is off the seat after a throw (CoopPuppet::OurLinkGotOff).
+    void SetGotOff(bool off) { got_off_ = off && by_ != 0 && thrown_; }
     void Reset() { *this = Victim{}; }
 
 private:
@@ -1272,6 +1406,8 @@ private:
         fell_ = false;
         held_last_ = true;
         held_at_throw_ = true;
+        got_off_ = false;
+        throw_velocity_ = Vec3{};
     }
 
     std::uint8_t by_ = 0;
@@ -1289,6 +1425,8 @@ private:
     // so when the throw came.
     bool held_last_ = true;
     bool held_at_throw_ = true;
+    bool got_off_ = false;         // carry-fable S2: off the seat since the throw (SetGotOff)
+    Vec3 throw_velocity_{};        // carry-fable S3: the throw's measured velocity (Place)
 };
 
 // lift-hot-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's

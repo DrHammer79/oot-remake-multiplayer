@@ -194,6 +194,13 @@ public:
                              const std::optional<Vec3>& local = std::nullopt,
                              const std::map<std::uint8_t, coop::protocol::NaviSample>& navis = {});
 
+    // carry-fable (owner rc14, game-out-A 12165-12202: P2's Navi copy jumped 18-27 m at every lift and at its end):
+    // while our Link holds a player's copy, the director leaves that copy to the game (in our Link's hands), and the
+    // planner's target for it (their own game's place of their Link) is not where it is drawn. `held_place(n)`: the
+    // place the game has player n's copy while our Link holds it (nothing: not held); her fairy is put beside THAT.
+    using HeldPlace = std::function<std::optional<Vec3>(std::uint8_t number)>;
+    void SetHeldPlace(HeldPlace held_place) { held_place_ = std::move(held_place); }
+
     const Settings& settings() const { return settings_; }
 
     // Player `number` called (CoopEmote::TakeCalls) at `now_ms`: their fairy
@@ -223,6 +230,7 @@ private:
     std::string scene_;
     CoopRooms::Tracker rooms_;
     Log log_;
+    HeldPlace held_place_;  // carry-fable (SetHeldPlace)
     std::map<std::uint8_t, bool> room_parked_;  // per player: parked by the room rule (for the log)
     std::map<std::uint8_t, std::uint64_t> live_ms_;  // per player: her puppet's last live frame while wanted shown
     std::set<std::uint8_t> called_logged_;      // per player: this call's log line written

@@ -1434,7 +1434,7 @@ Victim ThrownVictim(std::uint64_t& now, Vec3 from = Vec3{1, 2, 3}, Vec3 velocity
 }
 }  // namespace
 
-TEST_CASE("lift-throw-0131-2 / row 419: thrown, one flying place from the hands, no velocity, then let go") {
+TEST_CASE("lift-throw-0131-2 / carry-fable S3: thrown, one flying place from the hands with the MEASURED velocity") {
     std::uint64_t now = 0;
     Lifter l = Carrying(now);
     REQUIRE(l.Now() == Lifter::State::holding);
@@ -1446,15 +1446,29 @@ TEST_CASE("lift-throw-0131-2 / row 419: thrown, one flying place from the hands,
     CHECK(out.place->phase == proto::LiftPhase::held);
     CHECK_FALSE(out.place->velocity);
     CHECK_FALSE(out.thrown);
-    // The game lets go: one flying place at the hands with the velocity, and our lift is over (the copy follows the
-    // thrown player's own samples again: Held 0, so the director places it).
+    // The game lets go: plain flying places (still held on the thrown game) while our game's own throw moves the copy
+    // for kThrowMeasureUs; then ONE flying place at the hands with the velocity measured from the let-go, and our
+    // lift is over (the copy follows the thrown player's own samples again: Held 0, so the director places it).
     out = l.Frame(kLink, {LetGoCopy()}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
+    CHECK_FALSE(out.place->velocity);
+    CHECK_FALSE(out.thrown);
+    out = l.Frame(kLink, {LetGoCopy(Vec3{0.1f, 1.225f, 0.0f})}, now += kFrame);  // 16.7 ms: not yet
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
+    CHECK_FALSE(out.place->velocity);
+    CHECK_FALSE(out.thrown);
+    out = l.Frame(kLink, {LetGoCopy(Vec3{0.2f, 1.25f, 0.0f})}, now += kFrame);  // 33.3 ms
     REQUIRE(out.place);
     CHECK(out.place->phase == proto::LiftPhase::flying);
     CHECK(out.place->lifted == 2);
     CHECK(out.place->position == Vec3{0.0f, 1.2f, 0.0f});
-    REQUIRE(out.place->velocity);  // row 419: the throw's mark only: zero, the thrown game's own throw flies it
-    CHECK(*out.place->velocity == Vec3{});
+    REQUIRE(out.place->velocity);  // 0.2 m across and 0.05 m up in two frames
+    const float two_frames = 2.0f * static_cast<float>(kFrame) / 1e6f;
+    CHECK((*out.place->velocity)[0] == doctest::Approx(0.2f / two_frames).epsilon(1e-3));
+    CHECK((*out.place->velocity)[1] == doctest::Approx(0.05f / two_frames).epsilon(1e-3));
+    CHECK((*out.place->velocity)[2] == doctest::Approx(0.0f));
     CHECK(out.thrown);
     CHECK(l.Held() == 0);
     CHECK(l.Now() == Lifter::State::idle);
@@ -1502,10 +1516,15 @@ TEST_CASE("lift-throw-0131-2: the throw verb a little after the let-go still thr
         CHECK_FALSE(out.place->velocity);
         l.SetOurThrow(true);
         out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.1f, 0.0f})}, now += kFrame);
+        REQUIRE(out.place);  // one frame after the let-go: measured over kThrowMeasureUs, not yet
+        CHECK_FALSE(out.thrown);
+        CHECK_FALSE(out.place->velocity);
+        out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.3f, 1.25f, 0.0f})}, now += kFrame);
         REQUIRE(out.place);
         CHECK(out.thrown);
         REQUIRE(out.place->velocity);
-        CHECK(*out.place->velocity == Vec3{});
+        CHECK((*out.place->velocity)[0] == doctest::Approx(0.3f / (2.0f * static_cast<float>(kFrame) / 1e6f)).epsilon(1e-3));
+        CHECK((*out.place->velocity)[1] == doctest::Approx(0.0f));
         CHECK(out.place->position == Vec3{0.0f, 1.25f, 0.0f});  // from the hands at the let-go
         CHECK(l.Held() == 0);
     }
@@ -1932,7 +1951,7 @@ TEST_CASE("row 419: no put, speed or gravity on our held Link: only the Liftable
     CHECK(src.find("CoopLiftPlayerGame::Carried() && CoopPuppet::OurLinkLifterHeld()") != std::string::npos);
 }
 
-TEST_CASE("row 419: the carrier copy's own Lifter lifts, throws and drops our REAL Link (ThirdHoldCall kSelf)") {
+TEST_CASE("row 419 -> carry-fable S2: ThirdHoldCall keeps its steps, but never takes our REAL Link any more") {
     const std::string src = SourceOf("coop_puppet.cpp");
     const auto a = src.find("std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool ending) {");
     REQUIRE(a != std::string::npos);
@@ -1947,6 +1966,129 @@ TEST_CASE("row 419: the carrier copy's own Lifter lifts, throws and drops our RE
     CHECK(CoopLiftPlayer::third_hold::kThrowTag == 0x3ee4f90);
     // the player carrying our Link stays their real Player for the carry (no longer their look donor)
     CHECK(src.find("if (g_our_carrier.load(std::memory_order_relaxed) == r.number) native = false;") == std::string::npos);
+    // carry-fable S2: the self hold is never started (a remote Lifter dropped a held Link ~3 frames after each take)
+    CHECK(fn.find("now = th::kSelf;") == std::string::npos);
+    CHECK(fn.find("const bool our_carrier = false;") != std::string::npos);
+}
+
+TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (the game's own ride), source") {
+    const std::string src = SourceOf("coop_puppet.cpp");
+    const auto a = src.find("std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending) {");
+    REQUIRE(a != std::string::npos);
+    const auto b = src.find("\n}\n", a);
+    REQUIRE(b != std::string::npos);
+    const std::string fn = src.substr(a, b - a);
+    CHECK(fn.find("if (slot.native ||") != std::string::npos);  // a copy only, never a real Player
+    CHECK(fn.find("CoopPose::FindPlayer(guest, input_.main_base)") != std::string::npos);  // our REAL Link rides
+    CHECK(fn.find("c.function = input_.main_base + st::kRide;") != std::string::npos);
+    CHECK(fn.find("CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function)") != std::string::npos);
+    CHECK(fn.find("kSetMatrix") == std::string::npos);  // no put of ours
+    CHECK(seat::kRide == 0x2e9d5c0);
+    CHECK(seat::kRideArgGot == 0x4c7e618);
+    CHECK(seat::kComponentRider == 0x3a8);
+    CHECK(seat::kComponentRidable == 0x3a0);
+    CHECK(seat::kModeRide == 1);
+    CHECK(seat::kModeOff == 3);
+    CHECK(seat::SeatOfEnv(nullptr) == 0);
+    CHECK(seat::SeatOfEnv("1") == 1);
+    CHECK(seat::SeatOfEnv("0") == 0);
+    CHECK(seat::SeatOfEnv("12") == 0);
+    // the player carrying our Link is shown by their copy for the whole carry
+    CHECK(src.find("if ((h.lift_near && !object_holder) || our_carrier) native = false;") != std::string::npos);
+}
+
+TEST_CASE("carry-fable S2: the seat ride's steps: bind, ride, held, get off, unbind") {
+    using D = SeatRide::Do;
+    SeatRide r;
+    CHECK(r.Frame(false, false, false) == D::nothing);  // no carry: nothing, ever
+    CHECK_FALSE(r.Bound());
+    CHECK(r.Frame(true, false, false, true) == D::nothing);  // busy: no first call
+    CHECK(r.Frame(true, false, false) == D::bind);
+    CHECK(r.Bound());
+    CHECK(r.Frame(true, false, false) == D::ride);
+    CHECK(r.RideTries() == 1);
+    for (int i = 0; i < 600; ++i) CHECK(r.Frame(true, true, true) == D::nothing);  // held: no call of ours
+    CHECK(r.Rode());
+    // The carry ends (set down, thrown, freed): the game's get-off once, then asked again every kOffEveryFrames.
+    CHECK(r.Frame(false, true, true) == D::get_off);
+    for (int i = 1; i < seat::kOffEveryFrames; ++i) CHECK(r.Frame(false, true, true) == D::nothing);
+    CHECK(r.Frame(false, true, true) == D::get_off);
+    CHECK(r.OffTries() == 2);
+    // Off the seat: the cell is unbound, and the ride had held.
+    CHECK(r.Frame(false, false, false) == D::unbind);
+    CHECK(r.GotOff());
+    CHECK_FALSE(r.Bound());
+    CHECK(r.Frame(false, false, false) == D::nothing);
+    CHECK_FALSE(r.GotOff());
+    // The next carry starts clean.
+    CHECK(r.Frame(true, false, false) == D::bind);
+    CHECK(r.Frame(true, false, false) == D::ride);
+    CHECK(r.Frame(true, true, true) == D::nothing);
+}
+
+TEST_CASE("carry-fable S2: the ride refused kRideTries times is given up once, and the cell is unbound at the end") {
+    using D = SeatRide::Do;
+    SeatRide r;
+    CHECK(r.Frame(true, false, false) == D::bind);
+    for (int i = 0; i < seat::kRideTries; ++i) CHECK(r.Frame(true, false, false) == D::ride);
+    CHECK(r.Frame(true, false, false) == D::ride_gave_up);
+    for (int i = 0; i < 10; ++i) CHECK(r.Frame(true, false, false) == D::nothing);
+    CHECK(r.Frame(false, false, false) == D::unbind);  // (the Victim freed it: kNoHoldUs)
+    CHECK_FALSE(r.GotOff());                           // never held: no throw velocity
+    CHECK(r.Frame(false, false, false) == D::nothing);
+    // Lost in the carry (the game put our Link off: a hit): asked again with the tries left.
+    SeatRide l;
+    CHECK(l.Frame(true, false, false) == D::bind);
+    CHECK(l.Frame(true, false, false) == D::ride);
+    CHECK(l.Frame(true, true, true) == D::nothing);
+    CHECK(l.Frame(true, false, false) == D::ride);
+    CHECK(l.RideTries() == 2);
+}
+
+TEST_CASE("carry-fable S2: a get-off the game never does is given up, and our Link riding something else is left alone") {
+    using D = SeatRide::Do;
+    SeatRide r;
+    CHECK(r.Frame(true, false, false) == D::bind);
+    CHECK(r.Frame(true, false, false) == D::ride);
+    CHECK(r.Frame(true, true, true) == D::nothing);
+    int offs = 0;
+    D last = D::nothing;
+    for (int i = 0; i <= seat::kOffEveryFrames * seat::kOffTries; ++i) {
+        last = r.Frame(false, true, true);
+        if (last == D::get_off) ++offs;
+    }
+    CHECK(offs == seat::kOffTries);
+    CHECK(last == D::off_gave_up);
+    CHECK(r.Frame(false, true, true) == D::unbind);  // the cell is ours: unbound anyway
+    CHECK(r.Frame(false, true, true) == D::nothing);
+    // Never asked to ride by us (a Like Like has our Link): no get-off of ours.
+    SeatRide n;
+    for (int i = 0; i < 10; ++i) CHECK(n.Frame(false, false, true) == D::nothing);
+}
+
+TEST_CASE("carry-fable S3: the thrown Link keeps the throw's measured velocity, and off the seat and never falling ends it") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 2, -1});
+    REQUIRE(v.Thrown());
+    REQUIRE(v.ThrowVelocity());
+    CHECK(*v.ThrowVelocity() == Vec3{6, 2, -1});
+    // Still on the seat (the get-off runs), no Fall yet: flying, its input off.
+    auto s = v.Frame(Here(), now += kFrame);
+    CHECK(s.flying);
+    CHECK(s.input_off);
+    // Off the seat, standing (the game's get-off found a safe spot; no Fall): its own after kThrownNoFallUs.
+    v.SetGotOff(true);
+    s = v.Frame(Here(), now += kFrame);
+    CHECK(s.flying);
+    CHECK_FALSE(s.released);
+    s = v.Frame(Here(), now += kThrownNoFallUs);
+    CHECK(s.released);
+    CHECK(v.By() == 0);
+    CHECK_FALSE(v.ThrowVelocity());
+    // Not thrown: the word is not kept.
+    Victim h;
+    h.SetGotOff(true);
+    CHECK(h.By() == 0);
 }
 
 TEST_CASE("row 406: the hold's pull is only for a held Link: thrown, it is not Carried") {
