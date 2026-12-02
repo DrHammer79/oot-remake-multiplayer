@@ -86,4 +86,89 @@ inline Result Resume(const ReadFn& read, const WriteFn& write, std::uint64_t act
     return write(list + kListFlags, &flags, sizeof(flags)) ? Result::resumed : Result::failed;
 }
 
+// Row 403: where the cloth step (main+0x39d9ef0) takes the list's root transform O+0x70 from each frame. Its
+// velocity is (root now - root last step) / dt (bit 35 and the source's bit 14 aside), so a root that never moves
+// gives the cap no speed. Read as the step reads it (main+0x39d9f98..0x39da030):
+//   res = [O+0x58]; no res or no [res+0x28] -> a constant root (main+0x39da5d0): the velocity is always 0.
+//   g = [res+0x10] {u32 n, ptr}, t = [res+0x20]; i = u32 t+0x30 (0 if >= n), e = g.ptr + 16*i {u32 n, ptr};
+//   j = u32 t+0x34 (0 if >= e.n); id = u32 [e.ptr + 0xa8*j + 0x68]; an id >= 0xffff0000 or with low half 0xffff
+//   means part 0 / sub 0 (main+0x39da600); else part = s16 id, sub = id >> 16.
+//   provider = [[[[res+0x28]+0x28] + 8*part]], called through its vtable +0x78 (provider, O+0x70, sub).
+inline constexpr std::uint64_t kListResource = 0x58;  // O -> the cloth resource
+inline constexpr std::uint64_t kListRoot = 0x70;      // O: 3x4 root (translation at +0x7c/+0x8c/+0x9c)
+
+enum class RootKind {
+    none,      // no list, or a read failed before the step's own checks
+    constant,  // no resource / no [res+0x28]: the step writes a constant root every frame (velocity always 0)
+    provider,  // the root comes from provider->vtable[+0x78]
+};
+
+struct RootSource {
+    RootKind kind = RootKind::none;
+    std::uint64_t resource = 0;
+    std::uint32_t id = 0;  // the raw u32 at entry +0x68
+    bool id_ok = false;    // false: the step falls back to part 0, sub 0
+    std::int32_t part = 0;
+    std::int32_t sub = 0;
+    std::uint64_t provider = 0;
+    std::uint64_t vtable = 0;
+    std::uint64_t get = 0;  // vtable +0x78
+};
+
+// The id rule of main+0x39d9ffc..0x39da018.
+inline bool RootIdOk(std::uint32_t id) { return id < 0xffff0000u && (id & 0xffffu) != 0xffffu; }
+
+inline RootSource Root(const ReadFn& read, std::uint64_t list) {
+    RootSource out;
+    auto q = [&read](std::uint64_t address, std::uint64_t& v) {
+        v = 0;
+        return address != 0 && read(address, &v, sizeof(v));
+    };
+    auto d = [&read](std::uint64_t address, std::uint32_t& v) {
+        v = 0;
+        return address != 0 && read(address, &v, sizeof(v));
+    };
+    std::uint64_t res = 0;
+    if (list == 0 || !q(list + kListResource, res)) {
+        return out;
+    }
+    out.resource = res;
+    std::uint64_t r28 = 0;
+    if (res == 0 || !q(res + 0x28, r28) || r28 == 0) {
+        out.kind = RootKind::constant;
+        return out;
+    }
+    std::uint64_t t = 0;
+    std::uint64_t g = 0;
+    std::uint32_t a = 0;
+    std::uint32_t b = 0;
+    std::uint32_t gn = 0;
+    std::uint64_t gp = 0;
+    if (!q(res + 0x20, t) || !q(res + 0x10, g) || !d(t + 0x30, a) || !d(t + 0x34, b) || !d(g, gn) ||
+        !q(g + 8, gp) || gp == 0) {
+        return out;
+    }
+    const std::uint64_t e = gp + 16ull * (a < gn ? a : 0u);
+    std::uint32_t en = 0;
+    std::uint64_t ep = 0;
+    if (!d(e, en) || !q(e + 8, ep) || ep == 0 || !d(ep + 0xa8ull * (b < en ? b : 0u) + 0x68, out.id)) {
+        return out;
+    }
+    out.id_ok = RootIdOk(out.id);
+    if (out.id_ok) {
+        out.part = static_cast<std::int16_t>(out.id & 0xffffu);
+        out.sub = static_cast<std::int32_t>(out.id) >> 16;
+    }
+    std::uint64_t parts = 0;
+    std::uint64_t slot = 0;
+    if (!q(r28 + 0x28, parts) || parts == 0 ||
+        !q(parts + 8ull * static_cast<std::uint64_t>(static_cast<std::int64_t>(out.part)), slot) || slot == 0 ||
+        !q(slot, out.provider) || out.provider == 0 || !q(out.provider, out.vtable) || out.vtable == 0) {
+        return out;
+    }
+    q(out.vtable + 0x78, out.get);
+    out.kind = RootKind::provider;
+    return out;
+}
+
 }  // namespace CoopCloth
