@@ -2430,6 +2430,16 @@ class BootProof(unittest.TestCase):
         self.assertFalse(any("A was left" in n for n in pair.notes), pair.notes)
         self.assertIsNone(pair.log["A"].find("fake: A pressed in play"), "A was pressed in play")
 
+    def test_a_game_in_play_with_no_map_is_never_pressed_and_is_named(self):
+        """puppet-split-423-2 (rc12c d98cb3364 smoke2): A loaded its save and played, but the bridge had no map
+        (Longshot's per-player hook did not see our Link), so the state's scene was None and the boot proof took A for
+        a game at the title: A every 2 s in play. Now A is never pressed and the SETUP-FAIL names the missing map."""
+        pair = self.lane(BT_FAKE_BOOT_NO_MAP="A")
+        self.assertIsNone(pair.state("A")["scene"])
+        with self.assertRaisesRegex(P.SetupFail, r"^boot: .*A loaded a save but the bridge has no map"):
+            pair.boot_ready("KakarikoVillage_Child", max_frames=120)
+        self.assertIsNone(pair.log["A"].find("fake: A pressed in play with no map", pos=0), "A was pressed in play")
+
     def test_a_game_that_stays_in_its_event_is_setup_fail_boot(self):
         pair = self.lane(BT_FAKE_BOOT_STUCK="B")
         with self.assertRaisesRegex(P.SetupFail, r"^boot: .*B"):
