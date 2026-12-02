@@ -916,6 +916,12 @@ private:
         // Row 402: after a carry the AS follows its player's commands for good (until the slot is cleared); row 400's
         // 6 s window left it on its last command after (rc7 A 9347 'stays on DamageS': frozen in that clip).
         bool carry_follow = false;
+        // Row 408 (CoopLiftPlayer::AfterLift): a lift touched this copy (carried, held or let go by our Lifter, a
+        // carrier's copy holding someone); once it is over for kAfterLiftQuietMs the copy is made again fresh
+        // (`lift_remake`, the delete-then-create of a gear remake), its exact pre-lift state.
+        static constexpr std::uint64_t kAfterLiftQuietMs = 500;
+        CoopLiftPlayer::AfterLift after_lift{kAfterLiftQuietMs};
+        bool lift_remake = false;
         std::uint64_t pose_log_ms = 0;      // last read-back line (debug anim)
         std::array<std::string, kGearCount> worn;    // equipped on it, by gear index
         std::size_t equip_index = 0;        // the equip being made
@@ -1166,6 +1172,7 @@ private:
     // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
     std::optional<Call> CarrierPoseCall(Slot& slot, const Target* target, Guest& guest);
+    void AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms);  // row 408: lift over -> lift_remake
     bool ThirdHeld(const Slot& slot) const;  // a donor slot a carrier's Lifter holds (no place, park or setter of ours)
     bool ThirdLetGoFirst(Slot& slot, const char* what);  // a held donor to be deleted or parked: let go first
     std::optional<Call> LetGoCall(Slot& slot);
