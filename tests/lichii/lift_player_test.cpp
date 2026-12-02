@@ -1951,7 +1951,7 @@ TEST_CASE("row 419: no put, speed or gravity on our held Link: only the Liftable
     CHECK(src.find("CoopLiftPlayerGame::Carried() && CoopPuppet::OurLinkLifterHeld()") != std::string::npos);
 }
 
-TEST_CASE("row 419 -> carry-fable S2: ThirdHoldCall keeps its steps, but never takes our REAL Link any more") {
+TEST_CASE("row 419: the carrier copy's own Lifter lifts, throws and drops our REAL Link, unless the seat ride is on") {
     const std::string src = SourceOf("coop_puppet.cpp");
     const auto a = src.find("std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool ending) {");
     REQUIRE(a != std::string::npos);
@@ -1966,9 +1966,10 @@ TEST_CASE("row 419 -> carry-fable S2: ThirdHoldCall keeps its steps, but never t
     CHECK(CoopLiftPlayer::third_hold::kThrowTag == 0x3ee4f90);
     // the player carrying our Link stays their real Player for the carry (no longer their look donor)
     CHECK(src.find("if (g_our_carrier.load(std::memory_order_relaxed) == r.number) native = false;") == std::string::npos);
-    // carry-fable S2: the self hold is never started (a remote Lifter dropped a held Link ~3 frames after each take)
-    CHECK(fn.find("now = th::kSelf;") == std::string::npos);
-    CHECK(fn.find("const bool our_carrier = false;") != std::string::npos);
+    // carry-fable kill switch: the self hold is what a player lift is while the seat ride is off (the default)
+    CHECK(fn.find("if (now == 0 && our_carrier && our_carry == OurCarry::held) now = th::kSelf;") != std::string::npos);
+    CHECK(fn.find("const bool seat_on = CarrySeat().has_value();") != std::string::npos);
+    CHECK(fn.find("const bool our_carrier = !seat_on && !ending") != std::string::npos);
 }
 
 TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (the game's own ride), source") {
@@ -1993,12 +1994,22 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     // P0: the Rider's state is read and given to the rules, and a copy's delete waits for the unbind
     CHECK(fn.find("slot.seat_ride.Frame(want, riding_host, riding_any, rider_state == 0)") != std::string::npos);
     CHECK(src.find("if (going && slot.seat_ride.HoldsDelete()) return std::nullopt;") != std::string::npos);
-    CHECK(seat::SeatOfEnv(nullptr) == 0);
+    // KILL SWITCH (P0b: the ride call crashed the game): off unless LICHII_COOP_CARRY_SEAT is exactly 0 or 1
+    CHECK_FALSE(seat::SeatOfEnv(nullptr));
+    CHECK_FALSE(seat::SeatOfEnv(""));
+    CHECK_FALSE(seat::SeatOfEnv("12"));
+    CHECK_FALSE(seat::SeatOfEnv("on"));
     CHECK(seat::SeatOfEnv("1") == 1);
     CHECK(seat::SeatOfEnv("0") == 0);
-    CHECK(seat::SeatOfEnv("12") == 0);
-    // the player carrying our Link is shown by their copy for the whole carry
-    CHECK(src.find("if ((h.lift_near && !object_holder) || our_carrier) native = false;") != std::string::npos);
+    // off: the call returns before any read, bind or ride call
+    const auto off = fn.find("if (!seat_on && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) return std::nullopt;");
+    REQUIRE(off != std::string::npos);
+    CHECK(off < fn.find("CoopPose::FindPlayer(guest, input_.main_base)"));
+    CHECK(off < fn.find("th::kBind"));
+    CHECK(fn.find("const bool carry_held = seat_on && !ending") != std::string::npos);
+    // with the seat ride on, the player carrying our Link is shown by their copy for the whole carry
+    CHECK(src.find("if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) native = false;") !=
+          std::string::npos);
 }
 
 TEST_CASE("carry-fable S2: the seat ride's steps: bind, ONE ride call, pending, held, get off, unbind") {

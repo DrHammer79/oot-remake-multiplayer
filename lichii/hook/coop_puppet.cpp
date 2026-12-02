@@ -66,6 +66,7 @@ std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet
 std::atomic<bool> g_our_lifter_holds{false};  // row 419: OurLinkLifterHeld (the carrier copy's Lifter holds our Link)
 std::array<std::atomic<float>, 3> g_our_throw_velocity{};  // carry-fable S3: SetOurThrowVelocity
 std::atomic<bool> g_our_got_off{false};                    // carry-fable S2: OurLinkGotOff
+std::atomic<int> g_carry_seat{-2};                         // CarrySeat: -2 not read yet, -1 off, else the seat
 struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
@@ -3416,11 +3417,13 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     }
     // Row 419: on OUR game, the player carrying our Link (SetOurCarrier) is this slot: its Lifter holds OUR real Link
     // (th::kSelf) while the carry is held, and throws it by the game's own throw when it is thrown (OurCarry).
-    // carry-fable S2: no longer. Our real Link is never held by a remote Lifter (it dropped it ~3 frames after every
-    // take, rc14): it rides the seat on the carrier's COPY (SeatRideCall), and that player is shown by their copy
-    // for the whole carry (Planner). `self` below stays only for a hold still kept from before (never set now).
-    const auto our_carry = OurCarry::none;
-    const bool our_carrier = false;
+    // carry-fable S2: not with the seat ride on (CarrySeat): our real Link then rides the seat on the carrier's COPY
+    // (SeatRideCall). The seat ride is OFF by default (its ride call crashed the game in P0b), so this hold is what
+    // a player lift is.
+    const bool seat_on = CarrySeat().has_value();
+    const auto our_carry = seat_on ? OurCarry::none : static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
+    const bool our_carrier = !seat_on && !ending && a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
+    if (now == 0 && our_carrier && our_carry == OurCarry::held) now = th::kSelf;
     if (now == 0 && slot.third_carried == 0 && !slot.third_hold.Bound()) return std::nullopt;
     if (slot.actor == 0 || slot.block == 0) return std::nullopt;
     // Another carry than the one held: the old one ends first (its let-go), then the new one is taken.
@@ -3597,10 +3600,13 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
         slot.actor_name.rfind("CoopPuppet_", 0) != 0) {
         return std::nullopt;
     }
+    // KILL SWITCH: off (the default), nothing here ever runs: no bind, no ride call (P0b: the call crashed the game).
+    const std::optional<std::int32_t> seat_on = CarrySeat();
+    if (!seat_on && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) return std::nullopt;
     const std::uint8_t a = PlayerOf(slot.number);
     const auto our_carry = static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
     const bool our_carrier = a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
-    const bool carry_held = !ending && our_carrier && our_carry == OurCarry::held;
+    const bool carry_held = seat_on && !ending && our_carrier && our_carry == OurCarry::held;
     if (!carry_held && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) {
         slot.seat_said = false;
         return std::nullopt;
@@ -3666,7 +3672,7 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
             std::to_string(g_our_main_verb.load(std::memory_order_relaxed)) + ")");
     }
     const std::uint64_t cell = slot.block + block::kThirdLink;
-    const std::int32_t seat = st::SeatOfEnv(std::getenv("LICHII_COOP_CARRY_SEAT"));
+    const std::int32_t seat = seat_on.value_or(st::kSeat);
     Call c;
     switch (step) {
     case CoopLiftPlayer::SeatRide::Do::nothing:
@@ -5111,7 +5117,10 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // carry-fable S2: the player carrying OUR Link is shown by their COPY for the whole carry (row 419's rule
             // reversed): our real Link rides the seat on that copy (Director::SeatRideCall), which takes their bones:
             // the carry they play on their own screen.
-            if ((h.lift_near && !object_holder) || our_carrier) native = false;
+            // KILL SWITCH (CarrySeat): the seat ride is off by default, and the carrier then stays their REAL Player
+            // (row 419: its own Lifter holds our Link, ThirdHoldCall).
+            const bool seat_carrier = our_carrier && CarrySeat().has_value();
+            if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) native = false;
             // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
             // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
             // arms down. Back to the real Player after the carry as after any hold (kNativeBackMs, below).
@@ -5120,7 +5129,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // and throws our real Link (ThirdHoldCall, OurCarry), with the game's Ruto carry set (CarrierPoseCall).
             // lift-hot-model-b: a player carrying another in our scene stays their real Player for the whole carry
             // (its Lifter is the one that can hold the carried player's liftable donor), whatever their animation.
-            const bool third_lifter = (object_holder && !our_carrier) ||
+            const bool third_lifter = (!seat_carrier && (our_carrier || object_holder)) ||
                                       (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
             if (third_lifter && native) {
                 h.native = true;
@@ -6256,6 +6265,19 @@ void SetOurThrowVelocity(const std::array<float, 3>& velocity) {
 
 bool OurLinkGotOff() {
     return g_our_got_off.load(std::memory_order_relaxed);
+}
+
+std::optional<std::int32_t> CarrySeat() {
+    int seat = g_carry_seat.load(std::memory_order_relaxed);
+    if (seat == -2) {
+        seat = CoopLiftPlayer::seat::SeatOfEnv(std::getenv("LICHII_COOP_CARRY_SEAT")).value_or(-1);
+        g_carry_seat.store(seat, std::memory_order_relaxed);
+    }
+    return seat < 0 ? std::nullopt : std::optional<std::int32_t>(seat);
+}
+
+void SetCarrySeat(std::optional<std::int32_t> seat) {
+    g_carry_seat.store(seat.value_or(-1), std::memory_order_relaxed);
 }
 
 bool OurLinkLifterHeld() {

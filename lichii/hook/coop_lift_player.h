@@ -1130,7 +1130,7 @@ inline constexpr std::uint64_t kRecordActor = 0x40;
 inline constexpr std::uint32_t kNoGeneration = 0xffffffffu;
 inline constexpr std::int32_t kModeRide = 1;
 inline constexpr std::int32_t kModeOff = 3;
-inline constexpr std::int32_t kSeat = 0;    // the pack's seat 0 (Morpha's tentacle type); LICHII_COOP_CARRY_SEAT=1: seat 1
+inline constexpr std::int32_t kSeat = 0;    // the pack's seat 0 (Morpha's tentacle type); seat 1: the Like Like's
 inline constexpr std::uint64_t kRiderState = 0x38;  // u32: 0 idle, 1 after a taken ride call (P0: the mount pending)
 inline constexpr int kRideTries = 4;        // ride calls a carry, each only while the Rider is idle (state 0)
 inline constexpr int kRideWaitFrames = 120; // a taken call's mount is waited for this long (P0: not within 3 frames)
@@ -1138,9 +1138,14 @@ inline constexpr int kEndWaitFrames = 300;  // the copy's delete waits this long
 inline constexpr int kOffEveryFrames = 30;  // the get-off is asked again this often while still riding ...
 inline constexpr int kOffTries = 4;         // ... this many times; then said once (the game keeps it)
 
-// LICHII_COOP_CARRY_SEAT: "1" the pack's second seat (the Like Like's type); anything else: kSeat.
-inline std::int32_t SeatOfEnv(const char* v) {
-    return v != nullptr && v[0] == '1' && v[1] == '\0' ? 1 : kSeat;
+// KILL SWITCH (P0b, 2026-12-02 22:10 UTC, offline/carry-seat-p0/seat0-215955 game-out-A 3973-4050): ONE ride call
+// on the pack's seat, no unbind, crashed the game ~1 s later with the Rider pending (0xC0000005, write of guest
+// 0x3d). So the ride call itself is not safe as built, and the seat ride is OFF: no ride call is ever made, and a
+// player lift is the row-419 hold again (ThirdHoldCall's self path, the carrier shown by their real Player).
+// LICHII_COOP_CARRY_SEAT=0 or 1 turns it on with that seat, for the probe runs only. Unset or anything else: off.
+inline std::optional<std::int32_t> SeatOfEnv(const char* v) {
+    if (v == nullptr || v[1] != '\0' || (v[0] != '0' && v[0] != '1')) return std::nullopt;
+    return v[0] - '0';
 }
 }  // namespace seat
 
