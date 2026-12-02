@@ -119,13 +119,14 @@ TEST_CASE("pvp: the two eras of one place hit and hurt each other, another place
     CoopPvp::Local me = Me();
     me.scene = "Graveyard_Child";
     CoopPvp::Victim v;
-    const auto d = v.Hit(HitOn(2), true, me, Them("Graveyard_Adult"), kS);
+    const auto d = v.Hit(HitOn(2), true, me, Them("Graveyard_Adult"));
     REQUIRE(d);
     CHECK(d->take == 2);
+    // Row 388: the attacker's word; an attacker presence already shows elsewhere (it hit, then left) still hurts.
     CoopPvp::Victim w;
-    const auto e = w.Hit(HitOn(2), true, me, Them("Kakariko_Adult"), kS);
+    const auto e = w.Hit(HitOn(2), true, me, Them("Kakariko_Adult"));
     REQUIRE(e);
-    CHECK(e->hurt.flags == proto::pvp_hurt::guarded);
+    CHECK(e->take == 2);
 }
 
 TEST_CASE("pvp: shots hit within their reach, and a nut never hurts") {
@@ -151,34 +152,34 @@ TEST_CASE("pvp: shots hit within their reach, and a nut never hurts") {
 TEST_CASE("pvp: the victim's game takes the life only when it may") {
     CoopPvp::Victim v;
     // PvP off here, a hit on someone else, or our own: no answer at all.
-    CHECK_FALSE(v.Hit(HitOn(2), false, Me(), Them(), kS));
-    CHECK_FALSE(v.Hit(HitOn(3), true, Me(), Them(), kS));
-    CHECK_FALSE(v.Hit(HitOn(2, 2, 2), true, Me(), Them(), kS));
+    CHECK_FALSE(v.Hit(HitOn(2), false, Me(), Them()));
+    CHECK_FALSE(v.Hit(HitOn(3), true, Me(), Them()));
+    CHECK_FALSE(v.Hit(HitOn(2, 2, 2), true, Me(), Them()));
 
-    auto d = v.Hit(HitOn(2, 2), true, Me(12), Them(), kS);
+    auto d = v.Hit(HitOn(2, 2), true, Me(12), Them());
     REQUIRE(d);
     CHECK(d->take == 2);
     CHECK(d->hurt.attacker == 1);
     CHECK(d->hurt.amount == 2);
     CHECK(d->hurt.life == 10);
     CHECK(d->hurt.flags == 0);
-    // Link blinks after a hit: the next one within kMercyUs is kept off.
-    d = v.Hit(HitOn(2, 2), true, Me(10), Them(), kS + 300'000);
+    // Row 388 (OWNER: no invincible frames in PvP): the next one 300 ms later hurts too.
+    d = v.Hit(HitOn(2, 2), true, Me(10), Them());
     REQUIRE(d);
-    CHECK(d->take == 0);
-    CHECK(d->hurt.flags == proto::pvp_hurt::guarded);
+    CHECK(d->take == 2);
+    CHECK(d->hurt.life == 8);
     // After it, a hit that takes the last life defeats.
-    d = v.Hit(HitOn(2, 8), true, Me(3), Them(), 3 * kS);
+    d = v.Hit(HitOn(2, 8), true, Me(3), Them());
     REQUIRE(d);
     CHECK(d->take == 3);
     CHECK(d->hurt.life == 0);
     CHECK(d->hurt.flags == proto::pvp_hurt::died);
 }
 
-TEST_CASE("pvp: no hurt in a cutscene, menu or load, nor from an attacker in one") {
+TEST_CASE("pvp: no hurt in a cutscene, menu or load, an attacker's own state does not matter (row 388)") {
     auto guarded = [](CoopPvp::Local me, CoopPvp::Hitter them) {
         CoopPvp::Victim v;
-        const auto d = v.Hit(HitOn(2), true, me, them, kS);
+        const auto d = v.Hit(HitOn(2), true, me, them);
         return d && d->take == 0 && d->hurt.flags == proto::pvp_hurt::guarded;
     };
     CoopPvp::Local me = Me();
@@ -189,13 +190,13 @@ TEST_CASE("pvp: no hurt in a cutscene, menu or load, nor from an attacker in one
         me = Me();
         me.status = s;
         CHECK(guarded(me, Them()));
-        CHECK(guarded(Me(), Them("spot00", s)));
+        CHECK_FALSE(guarded(Me(), Them("spot00", s)));  // row 388: it swung before; its game saw the hit land
     }
     me = Me();
     me.life.reset();  // our life is not read
     CHECK(guarded(me, Them()));
     CHECK(guarded(Me(0), Them()));          // already down
-    CHECK(guarded(Me(), Them("spot01")));   // the attacker is elsewhere now
+    CHECK_FALSE(guarded(Me(), Them("spot01")));  // row 388: the attacker is elsewhere now: still its hit
     CHECK(guarded(Me(), CoopPvp::Hitter{}));  // not in the room
 }
 
@@ -369,13 +370,12 @@ TEST_CASE("pvp: row 309: one mercy for both paths (a native hurt keeps today's P
     CHECK(InSharedMercy(5 * kS, 5 * kS + kMercyUs - 1));
     CHECK_FALSE(InSharedMercy(5 * kS, 5 * kS + kMercyUs));
     CHECK_FALSE(InSharedMercy(5 * kS, 4 * kS));               // a clock that went back: no mercy
-    // Today's victim: the other path's mercy keeps a hit off as its own does.
+    // Row 388: today's victim refuses nothing for it (no invincible frames); the mercy only closes the native gate.
     CoopPvp::Victim v;
-    auto d = v.Hit(HitOn(2, 2), true, Me(12), Them(), kS, true);
+    auto d = v.Hit(HitOn(2, 2), true, Me(12), Them());
     REQUIRE(d);
-    CHECK(d->take == 0);
-    CHECK(d->hurt.flags == proto::pvp_hurt::guarded);
-    d = v.Hit(HitOn(2, 2), true, Me(12), Them(), kS, false);
+    CHECK(d->take == 2);
+    d = v.Hit(HitOn(2, 2), true, Me(10), Them());
     REQUIRE(d);
     CHECK(d->take == 2);
     // The native path's mercy follows a hurt of today's path (Since), never goes back in time.
@@ -452,7 +452,7 @@ TEST_CASE("pvp: row 371: our replay written, its fall with no hit id is taken on
     CHECK(gives[0].expect == 12);
 }
 
-TEST_CASE("pvp: gap 10: no PvP hit while down or dead, nor for 3 s after getting up") {
+TEST_CASE("pvp: gap 10: no PvP hit while down or dead, hittable at once after getting up (row 388)") {
     // Out: downed or spectating, life 0, or the dead status bit; a life not read is not out.
     CHECK(CoopPvp::OurLinkOut(true, 12, 0));
     CHECK(CoopPvp::OurLinkOut(false, 0, 0));
@@ -470,10 +470,10 @@ TEST_CASE("pvp: gap 10: no PvP hit while down or dead, nor for 3 s after getting
     CHECK(w.Rising(kS + 5'000'000));
     const std::uint64_t up = kS + 6'000'000;
     w.See(false, up);  // revived
-    CHECK(w.Rising(up));
-    CHECK(w.Rising(up + CoopPvp::kUpGraceUs - 1));
-    CHECK_FALSE(w.Rising(up + CoopPvp::kUpGraceUs));
-    CHECK_FALSE(w.Rising(up - 1));  // a clock gone back ends it
+    static_assert(CoopPvp::kUpGraceUs == 0);  // row 388 (OWNER): no invincible frames, also not after getting up
+    CHECK_FALSE(w.Rising(up));
+    CHECK_FALSE(w.Rising(up + 1));
+    CHECK_FALSE(w.Rising(up - 1));
     w.See(false, up + 100);         // up stays up: the grace runs from the getting up
     CHECK_FALSE(w.Rising(up + CoopPvp::kUpGraceUs));
     w.See(true, 0);  // no server clock: not seen
@@ -486,12 +486,12 @@ TEST_CASE("pvp: gap 10: no PvP hit while down or dead, nor for 3 s after getting
     CoopPvp::Victim v;
     auto me = Me(12);
     me.rising = true;
-    const auto d = v.Hit(HitOn(2), true, me, Them(), kS);
+    const auto d = v.Hit(HitOn(2), true, me, Them());
     REQUIRE(d);
     CHECK(d->take == 0);
     CHECK(d->hurt.flags == proto::pvp_hurt::guarded);
     me.rising = false;
-    const auto e = v.Hit(HitOn(2), true, me, Them(), kS);
+    const auto e = v.Hit(HitOn(2), true, me, Them());
     REQUIRE(e);
     CHECK(e->take == 2);
 }

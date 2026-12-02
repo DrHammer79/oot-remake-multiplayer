@@ -694,9 +694,30 @@ private:
 
 // The actor in `actor`'s slot-0 equipment piece (its sword) while present, as Director::PieceIn reads it; else 0.
 // A sword hit's attacker (CoopHitReplay::ResolveAttacker) may be the sword or its wielder: both are the wielder's.
+u64 SlotPiece(CoopPuppet::Guest& guest, u64 actor, u32 slot);
 u64 SlotZeroPiece(CoopPuppet::Guest& guest, u64 actor) {
+    return SlotPiece(guest, actor, CoopPvpNative::kBladeSlot);
+}
+
+// Row 388: the EquipmentUser's hand slots before its armor links (kArmorLinks), kEquipSlotStride apart.
+constexpr u32 kHeldSlots = static_cast<u32>((CoopPuppet::addr::kArmorLinks - CoopPuppet::addr::kEquipSlots) /
+                                            CoopPuppet::addr::kEquipSlotStride);
+static_assert(kHeldSlots == 8);
+
+// Row 388: `attacker` is `actor` or a piece it holds in any hand slot (sword, shield, stick, hammer...).
+bool IsOrHolds(CoopPuppet::Guest& guest, u64 actor, u64 attacker) {
+    if (actor == 0 || attacker == 0) return false;
+    if (attacker == actor) return true;
+    for (u32 slot = 0; slot < kHeldSlots; ++slot) {
+        if (SlotPiece(guest, actor, slot) == attacker) return true;
+    }
+    return false;
+}
+
+// The actor in `actor`'s equipment slot `slot` while present (SlotZeroPiece: slot 0); else 0.
+u64 SlotPiece(CoopPuppet::Guest& guest, u64 actor, u32 slot) {
     namespace pa = CoopPuppet::addr;
-    const u64 link = pa::kEquipSlots + pa::kEquipSlotStride * CoopPvpNative::kBladeSlot;
+    const u64 link = pa::kEquipSlots + pa::kEquipSlotStride * slot;
     u64 parts = 0;
     u64 eu = 0;
     u32 id = 0xFFFFFFFFu;
@@ -4184,6 +4205,7 @@ public:
     s32 pvp_life_ = -1;  // our Link's life at the last GivePvp (after its write); -1: none (a new scene)
     CoopPvp::LinkLifeWatch pvp_watch_;  // pairs a fall with its hit id across one read (GivePvp)
     CoopPvpNative::CopyHitWatch pvp_copy_watch_;  // phase 4: the _Pvp copies' last hit ids (ReadPvpCopies)
+    std::uint32_t pvp_unnamed_ = 0;  // row 388: copy hits whose handle named nothing of ours (logged at powers of 2)
     bool pvp_replay_ = true;  // LICHII_COOP_PVP_REPLAY=0: write the life only
     Core::Memory::Memory* memory_ = nullptr;  // set by Share for Collect
     bool cheat_ = false;
@@ -5998,11 +6020,37 @@ private:
             // The actor the game takes as the attacker (HitAttacker): our Link or its sword is our Link's hit.
             const u64 attacker = HitAttacker(r, *life);
             ReaderGuest guest(r);
-            hit.from.our_link = attacker != 0 && (attacker == link || attacker == SlotZeroPiece(guest, link));
+            // Row 388: any piece our Link holds (not only slot 0's sword) is our Link's hit.
+            hit.from.our_link = IsOrHolds(guest, link, attacker);
             // Gap 8: one of our shots, blasts or casts names its made object (or is a cast): sent as a strike.
             std::optional<CoopProjectiles::OwnShots::Shot> shot;
             if (!hit.from.our_link) {
                 shot = CoopProjectiles::TheOwnShots().Find(attacker, CoopEvery::NowUs());
+            }
+            std::memcpy(hit.attacker_at.data(), &(*rec)[CoopHitReplay::kRecFrom], 12);
+            if (!hit.from.our_link && !shot) {
+                // Row 388: the handle named nothing of ours (an actor of the swing, or a handle already gone): the
+                // record's attacker place at our Link, and no other player's copy or its piece, is our hit.
+                bool other = false;
+                for (std::uint8_t m = 1; attacker != 0 && !other && m <= coop::protocol::kMaxPlayers; ++m) {
+                    for (const u64 body : {CoopPuppet::TheDirector().LivePvpActor(m),
+                                           CoopPuppet::TheDirector().LivePvpParkedActor(m)}) {
+                        other = other || (body != 0 && IsOrHolds(guest, body, attacker));
+                    }
+                }
+                std::optional<CoopPvpNative::Vec3> our_at;
+                if (CoopPvpNative::Vec3 at{}; r.Read(link + kActorPosition, at.data(), sizeof at)) {
+                    our_at = at;
+                }
+                hit.from.our_link = CoopPvpNative::OursByPlace(hit.attacker_at, our_at, other);
+                const auto n_seen = ++pvp_unnamed_;
+                if ((n_seen & (n_seen - 1)) == 0) {
+                    LOG_INFO(Core, "coop: pvp native: a hit on P{}'s copy names attacker {:#x} (not our Link or a "
+                                   "piece it holds{}); its place is {:.2f} m from our Link: {} ({} so far)", n,
+                             attacker, other ? ", another player's" : "",
+                             our_at ? CoopPvpNative::Distance(hit.attacker_at, *our_at) : -1.0f,
+                             hit.from.our_link ? "ours by place" : "not ours", n_seen);
+                }
             }
             if (shot) {
                 hit.from.made = shot->made;
@@ -6015,7 +6063,6 @@ private:
                 hit.kind[i] = (*rec)[CoopHitReplay::kRecKind + i];
             }
             std::memcpy(hit.at.data(), &(*rec)[CoopHitReplay::kRecPlace], 12);
-            std::memcpy(hit.attacker_at.data(), &(*rec)[CoopHitReplay::kRecFrom], 12);
             hit.amount = r.Get<s32>(*life + kLifeHurt).value_or(0);
             // U2/U7 probe (docs 5.8): the whole record, to find the AttackParam row (its AttackType hash) or the
             // kind words' meaning per attack. Our own hits only (an enemy's is not logged).
@@ -6172,7 +6219,10 @@ private:
             }
             CoopPvp::PendingGive h;
             h.take = ask.take;
-            h.write = !ask.native;
+            // Row 388 (no invincible frames in PvP): a native strike the game's own hit does not take (our Link's
+            // invincible frames refused the replay) is written after kPvpHitWaitMs as a 242 hit is; before, it
+            // stayed not taken ("the game did not take the hit ...; nothing written", owner rc4 game-out-A).
+            h.write = true;
             h.expect = CoopPvp::NextExpect(pvp_, life, ask.take);
             h.asked_ms = now;
             h.writes_at_ask = writes;

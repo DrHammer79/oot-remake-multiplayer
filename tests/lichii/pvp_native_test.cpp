@@ -381,7 +381,9 @@ TEST_CASE("pvp native: forged or laggy strikes are refused") {
 TEST_CASE("pvp native: kept off as today, and while downed") {
     Scene sc;
     SUBCASE("downed") { sc.view.downed = true; }
-    SUBCASE("up again under 3 s (gap 10)") { sc.view.local.rising = true; }
+    SUBCASE("down or dead as the up watch sees it (gap 10, row 388: no grace after getting up)") {
+        sc.view.local.rising = true;
+    }
     SUBCASE("an event") { sc.view.local.event = true; }
     SUBCASE("life not read") { sc.view.local.life.reset(); }
     SUBCASE("dead") { sc.view.local.life = 0; }
@@ -459,10 +461,11 @@ TEST_CASE("pvp native: path B guards, guard breaks, mercy and drops") {
     REQUIRE(d);
     CHECK(d->result.outcome == proto::PvpOutcome::guard_broken);
     CHECK(d->take == 2);
-    // Within the mercy time: invincible.
+    // Row 388 (OWNER: no invincible frames in PvP): 100 ms after a take, the next strike is taken too.
     d = DecidePathB(Strike(3), true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 100'000);
     REQUIRE(d);
-    CHECK(d->result.outcome == proto::PvpOutcome::invincible);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(d->take == 1);
     // The same seq again: dropped, no result.
     CHECK_FALSE(DecidePathB(Strike(3), true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 900'000));
     // PvP off, our own, another victim's: dropped.
@@ -473,12 +476,13 @@ TEST_CASE("pvp native: path B guards, guard breaks, mercy and drops") {
     auto own = Strike(6);
     own.player_number = 2;
     CHECK_FALSE(DecidePathB(own, true, sc.view, PathBInput{11}, t, seq, mercy, kNow));
-    // A late strike still answers (late) and spends its seq.
+    // Row 388: a late strike is the attacker's word too: taken (the rewind only logs it), and it spends its seq.
     auto late = Strike(7);
     late.seen_us = kNow - kStrikeLateUs - 1;
+    CHECK(Refusal(late, sc.view, kNow) == proto::PvpOutcome::late);
     d = DecidePathB(late, true, sc.view, PathBInput{11}, t, seq, mercy, kNow);
     REQUIRE(d);
-    CHECK(d->result.outcome == proto::PvpOutcome::late);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
     CHECK_FALSE(DecidePathB(late, true, sc.view, PathBInput{11}, t, seq, mercy, kNow));
     // A kind our tables do not name (row 309): the count the attacker's game made on our copy.
     Scene fresh;
@@ -1158,15 +1162,25 @@ TEST_CASE("pvp native gap 4: a strike of a swing our game already dealt settles 
     REQUIRE(d);
     CHECK(d->result.outcome == proto::PvpOutcome::taken);
     CHECK(d->result.amount == 4);
-    // A guarded touch (the game took 0) answers guarded.
+    // A guarded touch (the game took 0, our shield up) answers guarded.
     ledger.Note(1, 0, kNow);
-    d = DecidePathB(Strike(3), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, &ledger);
+    d = DecidePathB(Strike(3), true, sc.view, PathBInput{11, true, false}, t, seq, mercy, kNow, &ledger);
     REQUIRE(d);
     CHECK(d->result.outcome == proto::PvpOutcome::guarded);
     CHECK(d->result.amount == 0);
+    // Row 388: a touch the game took 0 for WITHOUT a guard (our Link's own invincible frames refused it) is no
+    // answer: before, it settled the strike as guarded and the hit was lost. Now the strike takes its own count.
+    ledger.Note(1, 0, kNow);
+    d = DecidePathB(Strike(4), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, &ledger);
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(d->take == 1);
+    CHECK(d->replay);
+    CHECK(d->from != CountFrom::native);
+    CHECK(ledger.Waiting(1) == 0);
     // A repeated seq is still dropped and keeps the credit.
     ledger.Note(1, 5, kNow);
-    CHECK_FALSE(DecidePathB(Strike(3), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, &ledger));
+    CHECK_FALSE(DecidePathB(Strike(4), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, &ledger));
     CHECK(ledger.Waiting(1) == 1);
     // Another attacker's strike does not take P1's credit.
     proto::PvpStrike p3 = Strike(1);
@@ -1281,4 +1295,87 @@ TEST_CASE("pvp native gap 4 (review-b213-1 #1): a sword credit settles only a sw
     CHECK(d->from == CountFrom::native);
     CHECK(d->result.amount == 6);
     CHECK(ledger.Waiting(1) == 0);
+}
+
+TEST_CASE("pvp native row 388: a strike is the attacker's word: no mercy, no rewind, only a Link that cannot be hit") {
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    // Ten strikes 50 ms apart (a fast combo the attacker's screen showed landing): every one takes.
+    std::int32_t life = 48;
+    for (std::uint32_t i = 1; i <= 10; ++i) {
+        sc.view.local.life = life;
+        const auto d = DecidePathB(Strike(i), true, sc.view, PathBInput{11}, t, seq, mercy, kNow + i * 50'000);
+        REQUIRE(d);
+        CHECK(d->result.outcome == proto::PvpOutcome::taken);
+        CHECK(d->take == 1);
+        life = d->result.life;
+    }
+    CHECK(life == 38);
+    // Out of reach by the rewind (no ring place for us): the rewind says so, the strike is still taken.
+    Scene far;
+    far.view.own = nullptr;
+    far.view.attacker_ring = nullptr;
+    CHECK(Refusal(Strike(1), far.view, kNow) == proto::PvpOutcome::kept_off);
+    CHECK_FALSE(TrustedRefusal(Strike(1), far.view));
+    // The attacker away (in a menu, another scene) after its swing: still taken.
+    Scene away;
+    away.view.attacker.status = proto::status::in_menu;
+    away.view.attacker.scene = "spot01";
+    CHECK_FALSE(TrustedRefusal(Strike(1), away.view));
+    // Only a Link that cannot take any hit keeps it off.
+    for (int i = 0; i < 7; ++i) {
+        Scene k;
+        if (i == 0) k.view.downed = true;
+        if (i == 1) k.view.local.life = 0;
+        if (i == 2) k.view.local.life.reset();
+        if (i == 3) k.view.local.event = true;
+        if (i == 4) k.view.local.status = proto::status::loading;
+        if (i == 5) k.view.local.scene.reset();
+        if (i == 6) k.view.attacker.known = false;
+        CHECK(TrustedRefusal(Strike(1), k.view) == proto::PvpOutcome::kept_off);
+    }
+    auto broken = Strike(1);
+    broken.at = {NAN, 0, 0};
+    CHECK(TrustedRefusal(broken, sc.view) == proto::PvpOutcome::out_of_reach);
+}
+
+TEST_CASE("pvp native row 388: the same swing's 242 and strike take once, and only within kLegacyPairUs") {
+    LegacyLedger l;
+    const auto sword = static_cast<std::uint8_t>(proto::DamageCause::sword);
+    l.Took(2, sword, 2, kNow);
+    CHECK(l.SettleTaken(3, LegacyKey::melee, kNow) == std::nullopt);   // another attacker
+    CHECK(l.SettleTaken(2, LegacyKey::arrow, kNow) == std::nullopt);   // another kind
+    CHECK(l.SettleTaken(2, LegacyKey::melee, kNow + 100'000) == 2);
+    CHECK(l.SettleTaken(2, LegacyKey::melee, kNow + 100'000) == std::nullopt);  // taken off: once
+    l.Took(2, sword, 2, kNow);
+    CHECK(l.SettleTaken(2, LegacyKey::melee, kNow + kLegacyPairUs + 1) == std::nullopt);  // too old: a new swing
+    l.Took(2, sword, 2, kNow);
+    l.Forget(2);
+    CHECK(l.SettleTaken(2, LegacyKey::melee, kNow) == std::nullopt);
+    l.Took(2, sword, 0, kNow);  // nothing taken: nothing to settle
+    CHECK(l.SettleTaken(2, LegacyKey::melee, kNow) == std::nullopt);
+
+    // Path B: the strike settles the 242's take (answers taken, takes nothing again, no replay).
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    const auto d = DecidePathB(Strike(1), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, 2);
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(d->result.amount == 2);
+    CHECK(d->take == 0);
+    CHECK_FALSE(d->replay);
+}
+
+TEST_CASE("pvp native row 388: a copy hit whose handle names nothing of ours is ours by the record's place") {
+    const Vec3 us{-87.66f, 96.65f, 49.16f};  // owner rc4: P2's Link and its record's attacker place
+    CHECK(OursByPlace(us, us, false));
+    CHECK(OursByPlace({-87.66f, 96.65f, 49.56f}, us, false));        // 0.4 m: a frame's run
+    CHECK_FALSE(OursByPlace({-87.66f, 96.65f, 49.76f}, us, false));  // 0.6 m: someone else
+    CHECK_FALSE(OursByPlace(us, us, true));                          // another player's copy or its piece
+    CHECK_FALSE(OursByPlace(us, std::nullopt, false));               // our place not read
+    CHECK_FALSE(OursByPlace({NAN, 0, 0}, us, false));
 }
