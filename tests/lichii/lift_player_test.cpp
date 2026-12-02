@@ -2831,3 +2831,158 @@ TEST_CASE("carry-hold-rc13 review: the carrier plays LiftReady after the unpark,
     CHECK(n.Frame(true, false, false, !CarrierReady(true, false, kCarrierReadyFrames)) == D::bind);
     CHECK(n.Frame(true, false, false, !CarrierReady(true, false, kCarrierReadyFrames)) == D::lift);
 }
+
+TEST_CASE("carry-held-grav: our Link's gravity 0 only while the carrier copy's Lifter holds it, 1 again at any end") {
+    // Only held AND carried (not thrown): the yes alone, a throw, or the Lifter not holding give no 0.
+    CHECK(HeldGravityWanted(true, true));
+    CHECK_FALSE(HeldGravityWanted(true, false));   // asked yes, not taken yet (or dropped): its own gravity
+    CHECK_FALSE(HeldGravityWanted(false, true));   // thrown (Carried false): the game's throw falls by its own
+    CHECK_FALSE(HeldGravityWanted(false, false));
+    constexpr std::uint64_t link = 0x1050000000;
+    HeldGravity g;
+    CHECK_FALSE(g.Frame(false, link));              // never held: nothing called
+    for (int i = 0; i < 5; ++i) {                  // held: 0 renewed every frame
+        const auto w = g.Frame(true, link);
+        REQUIRE(w);
+        CHECK(*w == 0.0f);
+        g.Given(*w);
+    }
+    auto w = g.Frame(false, link);                 // the hold ends: 1 once
+    REQUIRE(w);
+    CHECK(*w == 1.0f);
+    CHECK(g.Frame(false, link) == std::optional<float>(1.0f));  // a call not made: asked again
+    g.Given(1.0f);
+    CHECK_FALSE(g.Frame(false, link));             // given: nothing more
+    // Not read (0) keeps the actor: a hold ending in that gap still puts 1 back on the same actor.
+    g.Given(*g.Frame(true, link));
+    CHECK_FALSE(g.Frame(false, 0));
+    CHECK(g.Frame(false, link) == std::optional<float>(1.0f));
+    // A different actor (a load) starts at the game's own 1: nothing owed.
+    HeldGravity h;
+    h.Given(*h.Frame(true, link));
+    CHECK_FALSE(h.Frame(false, link + 0x1000));
+    // The step is keyed on exactly that rule, and the old lift-hold-0131 step stays gone.
+    const std::string src = SourceOf("coop_objects.cpp");
+    CHECK(src.find("CarriedGravityStep(") == std::string::npos);
+    const auto a = src.find("std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool after_call) {");
+    REQUIRE(a != std::string::npos);
+    const std::string fn = src.substr(a, src.find("\n}\n", a) - a);
+    CHECK(fn.find("HeldGravityWanted(CoopLiftPlayerGame::Carried(), CoopPuppet::OurLinkLifterHeld())") !=
+          std::string::npos);
+    CHECK(fn.find("kSetMatrix") == std::string::npos);  // no put of our Link
+    CHECK(fn.find("kSetLinearVelocity") == std::string::npos);  // no speed of ours
+}
+
+TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the lift-up whenever its sample is no Lift") {
+    using CoopCarriedPose::HeldObjectCommand;
+    // Not holding: the sample as it is (no carry pose from a stand or a move).
+    CHECK(HeldObjectCommand("Wait", false) == "Wait");
+    CHECK(HeldObjectCommand("LiftUp", false) == "LiftUp");
+    // Holding: the pick-up, the put and the throw are played as sampled...
+    CHECK(HeldObjectCommand("LiftReady", true) == "LiftReady");
+    CHECK(HeldObjectCommand("LiftPut", true) == "LiftPut");
+    CHECK(HeldObjectCommand("LiftThrow", true) == "LiftThrow");
+    // ...and a stand, a move or no sample at all is the lift-up (arms up), also on a take that settled after the
+    // pick-up was over (owner 4f9b8f29c: no memory of an earlier sample is needed).
+    CHECK(HeldObjectCommand("Wait", true) == CoopCarriedPose::kHeldObjectCommand);
+    CHECK(HeldObjectCommand("Move", true) == CoopCarriedPose::kHeldObjectCommand);
+    CHECK(HeldObjectCommand("", true) == CoopCarriedPose::kHeldObjectCommand);
+    CHECK(CoopCarriedPose::CarrierCommand(CoopCarriedPose::kHeldObjectCommand));
+    // The glue: the director uses the rule, keeps no remembered command, and a holder takes its player's poses.
+    const std::string src = SourceOf("coop_puppet.cpp");
+    CHECK(src.find("carrier_command") == std::string::npos);
+    CHECK(src.find("CoopCarriedPose::HeldObjectCommand(command, slot.object_actor != 0 && slot.object_last_held)") !=
+          std::string::npos);
+    const auto a = src.find("bool Director::HolderTakesPose(const Slot& slot) const {");
+    REQUIRE(a != std::string::npos);
+    const std::string fn = src.substr(a, src.find("\n}\n", a) - a);
+    CHECK(fn.find("slot.native && !slot.native_parked") != std::string::npos);
+    CHECK(fn.find("slot.object_actor != 0 && slot.object_last_held") != std::string::npos);
+    CHECK(fn.find("slot.third_carried != 0 && slot.third_last_held") != std::string::npos);
+    CHECK(src.find("} else if (HolderTakesPose(slot)) {") != std::string::npos);
+}
+
+TEST_CASE("rows 435/436: a held copy placed by its owner's places has gravity 0 while placed, 1 again after") {
+    using CoopLiftPlayer::HeldCopyGravity;
+    HeldCopyGravity g;
+    constexpr std::uint64_t cucco = 0x5000, ruto = 0x6000;
+    CHECK_FALSE(g.Frame());  // nothing stilled: no call
+    g.Stilled(cucco);
+    auto w = g.Frame();
+    REQUIRE(w);
+    CHECK(w->actor == cucco);
+    CHECK(w->scale == 0.0f);
+    // The call not made (another caller's frame): asked again.
+    g.Stilled(cucco);
+    w = g.Frame();
+    REQUIRE(w);
+    CHECK(w->scale == 0.0f);
+    g.Given(*w);
+    // Given once: nothing more while it is stilled every frame.
+    for (int i = 0; i < 30; ++i) {
+        g.Stilled(cucco);
+        CHECK_FALSE(g.Frame());
+    }
+    // A second copy gets its 0 while the first is held.
+    g.Stilled(cucco);
+    g.Stilled(ruto);
+    w = g.Frame();
+    REQUIRE(w);
+    CHECK(w->actor == ruto);
+    CHECK(w->scale == 0.0f);
+    g.Given(*w);
+    // The first is no longer stilled (thrown, put down, or taken by a Lifter here): 1 after kQuietFrames, once.
+    for (std::uint32_t i = 0; i + 2 < HeldCopyGravity::kQuietFrames; ++i) {
+        g.Stilled(ruto);
+        CHECK_FALSE(g.Frame());
+    }
+    g.Stilled(ruto);
+    w = g.Frame();
+    REQUIRE(w);
+    CHECK(w->actor == cucco);
+    CHECK(w->scale == 1.0f);
+    // Not made: asked again; made: forgotten.
+    g.Stilled(ruto);
+    w = g.Frame();
+    REQUIRE(w);
+    CHECK(w->scale == 1.0f);
+    g.Given(*w);
+    g.Stilled(ruto);
+    CHECK_FALSE(g.Frame());
+    CHECK(g.Size() == 1);
+    // A 0 wins over a 1 owed in the same frame; the 1 follows.
+    for (std::uint32_t i = 0; i < HeldCopyGravity::kQuietFrames; ++i) g.Frame();  // ruto quiet now: 1 owed
+    g.Stilled(cucco);
+    w = g.Frame();
+    REQUIRE(w);
+    CHECK(w->actor == cucco);
+    CHECK(w->scale == 0.0f);
+    g.Given(*w);
+    g.Stilled(cucco);
+    w = g.Frame();
+    REQUIRE(w);
+    CHECK(w->actor == ruto);
+    CHECK(w->scale == 1.0f);
+    // A copy that is gone owes nothing; one stilled but never given 0 is forgotten without a call.
+    g.Gone(ruto);
+    g.Gone(cucco);
+    CHECK(g.Size() == 0);
+    g.Stilled(cucco);
+    for (std::uint32_t i = 0; i < HeldCopyGravity::kQuietFrames; ++i) g.Frame();
+    CHECK(g.Size() == 0);
+    // At most kMax copies.
+    for (std::uint64_t a = 1; a <= HeldCopyGravity::kMax + 4; ++a) g.Stilled(0x9000 + a);
+    CHECK(g.Size() == HeldCopyGravity::kMax);
+    g.Reset();
+    CHECK_FALSE(g.Frame());
+    // The glue: only the proven controller class, only after the Mover cleared its speed, one call a frame.
+    const std::string src = SourceOf("coop_objects.cpp");
+    const auto a = src.find("std::optional<CoopPuppet::Call> HeldCopyGravityStep(CoopPuppet::Guest& guest, bool after_call) {");
+    REQUIRE(a != std::string::npos);
+    const std::string fn = src.substr(a, src.find("\n}\n", a) - a);
+    CHECK(fn.find("vtable != main + CoopLiftPlayer::thrown_velocity::kControllerVtable") != std::string::npos);
+    CHECK(fn.find("CoopLiftPlayer::GravityCallOk(main, vtable, function)") != std::string::npos);
+    CHECK(fn.find("kSetMatrix") == std::string::npos);
+    CHECK(src.find("NoteHeldCopyStilled(actor);") != std::string::npos);
+    CHECK(src.find("return HeldGravityCaller(guest, after_call);") != std::string::npos);
+}

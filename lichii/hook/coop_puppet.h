@@ -1015,13 +1015,12 @@ private:
         bool third_last_held = false;  // its Lifter held that player's donor when last read (CarrierHolds)
         bool third_busy_said = false;  // carry-hold-rc13: its 'waits to take' line said this carry
         std::uint32_t native_live_frames = 0;  // carry-hold-rc13: frames live on its place since the last park
+        std::uint32_t take_log_frames = 0;  // carry-held-grav: post-take lines still to say (TakeLog)
+        std::uint32_t take_log_number = 0;  // carry-held-grav: the frame number of the next post-take line
         bool self_threw = false;       // row 419: the game's throw of our real Link was called this carry (once)
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
         // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
         CoopLiftPlayer::SeatRide seat_ride;
-        // Rows 435/436 (owner rc0130): the last carry (Lift*) command of its player's samples while its Lifter holds
-        // an object: its carry pose stays on that command while the sample plays a stand or a move (CarrierPoseCall).
-        std::string carrier_command;
         bool seat_said = false;
         bool seat_velocity_owed = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
@@ -1152,6 +1151,7 @@ private:
 
     void NewFrame(Guest& guest, std::uint64_t now_ms);
     void PoseFrame(Guest& guest, std::uint64_t now_ms);
+    bool HolderTakesPose(const Slot& slot) const;  // rows 435/436: a real Player that holds takes its player's poses
     void AsVarsProbeFrame(Guest& guest, std::uint64_t now_ms);
     void Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms);
     std::optional<Call> Next(Slot& slot, Guest& guest, std::uint64_t now_ms);
