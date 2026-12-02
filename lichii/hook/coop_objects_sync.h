@@ -167,14 +167,11 @@ struct PlayWish {
     bool keep_own_death = false;
     bool keep_own_stun = false;
     bool stun_plain = false;
-    // B2 (reports/design-b2-skulltula.md): the owner's plain enemy has rested in the copy's rest animation for
-    // kOwnWakeIdleUs or more (dormant: its own Link is not near). Not played over an animation the copy's own AI
-    // chose (KeepsOwnIdle): the copy's game animates its idle for our Link.
-    bool owner_rests = false;
     // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy (Enemy_, not a boss
-    // or its part, not a guard or townsperson) shown from fresh owner samples, outside an event here, not resting
-    // (`owner_rests`, B2) and not dying by its own animation (`keep_own_death`): the Mover gates its slot 0, so its
-    // own AI's plays are refused at the game's slot play and only the owner's animation is played.
+    // or its part, not a guard or townsperson) shown from fresh owner samples, outside an event here, and not dying by
+    // its own animation (`keep_own_death`): the Mover gates its slot 0, so its own AI's plays are refused at the game's
+    // slot play and only the owner's animation is played. Phase 3: a resting owner's copy is gated too (B2's
+    // owner_rests is gone); its refused plays are the takeover notes Sync::OwnerRests turns into targeting at once.
     bool gate = false;
 };
 
@@ -205,10 +202,6 @@ bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name);
 // enemy-sync phase 1 (PlayWish::gate): the copy `name` of this wish has its own plays refused at the game's slot play.
 // `in_event`: an event runs here (Sync::SetEvent): the copies' own AI runs as before.
 bool GatesCopy(std::string_view name, bool reacts, bool npc, bool guard, bool in_event, const PlayWish& wish);
-
-// B2: the owner's enemy is dormant (`owner_rests`) and slot 0 shows an animation the copy's own AI chose (another
-// base, not one we played): that animation is kept, the owner's resting one is not put over it.
-bool KeepsOwnIdle(const PlayWish& wish, std::string_view slot_name, bool played_by_us);
 
 // Row 349: whether a hit replayed on a copy holds the owner's animation of that moment back (kReactHoldUs), so the
 // copy's own reaction shows: not when it is a reaction already (a Damage*, stun or death animation), nor when the
@@ -1260,6 +1253,13 @@ public:
     // Dying copy bosses whose owner said dead, given their remaining life once (review-boss-0114).
     unsigned DyingFinished() const { return dying_finished_; }
     static constexpr float kWakeM = 10.0f;
+    // Design enemy-sync phase 3 (a resting enemy goes to the player it wakes for; replaces B2's owner_rests and
+    // report 109's own wake): the owner's plain enemy rests, its rest animation (RestPlay) for kOwnerRestUs or more,
+    // or its LOD stand-in (IsLodAnimation: its Link is far) at once. A copy of it whose own AI asks to act (its own
+    // play put back or seen, its own brain's want) is flagged targeting AT ONCE, wherever our Link stands (no kWakeM,
+    // no ChaseStep hold): the server hands it over in ~500 ms (Session::chased_by, no distance test), and in our
+    // game its AI runs natively. Under an owner that does not rest the chase rule below holds (kWakeM, ChaseStep).
+    static constexpr std::uint64_t kOwnerRestUs = 3'000'000;
     // Issue 157: the Mover puts the owner's animation back on the very next
     // game frame, so a copy whose AI asks for its wake animation once (a
     // Peahat rising out of the ground) is rarely seen in it by the walk.
@@ -1270,8 +1270,7 @@ public:
     // Row 167: an enemy copy's own play of the animation it rested in
     // (rest_animation) is never a wake: its AI is dormant under an owner's
     // enemy that moved on (an Armos 'Wait', a Deku Baba's buried 'Wait').
-    // Neither a put-back of it nor a walk that sees it starts a chase or an
-    // own wake (OwnWake held the owner's play back and gave 'Wait' back).
+    // Neither a put-back of it nor a walk that sees it starts a chase.
     void NoteTakeover(std::uint64_t address, std::uint64_t now_us, std::string_view name = {});
     // Row 175: the Mover did not put the owner's animation over this copy's own death in slot 0
     // (CoversOwnReaction): the same marks as a walk that sees it (own_death_at, a painting's death here), at once.
@@ -1283,28 +1282,6 @@ public:
     // owner's game fights it (in_fight, the owner's Link nearer). Present thread.
     void NoteOwnBrainWant(std::uint64_t address, std::uint64_t now_us);
     static constexpr std::uint64_t kWakeLatchUs = 1'200'000;
-    // Player report 109 (Deku Babas slow to come out, then stuck upright): a
-    // copy's own AI that wakes for our Link (it rises out of the ground) had
-    // the owner's resting animation put back over its rise on the next frame.
-    // Its AI then waited for the end of a play it no longer had (frozen in
-    // the rise's pose) and only the hand-over (kChaseHoldUs and the server)
-    // let it act. Now, as after our own hit (kReactHoldUs), the copy's own
-    // wake runs: the owner's animation of that moment is not put back for
-    // kOwnWakeUs, and a rise the Mover already took away is given back once
-    // (TakeOwnWakes). Only while the owner's enemy rests or idles (its rest
-    // animation, or no new animation for kOwnWakeIdleUs), never over the
-    // owner's own fight; at most once each kOwnWakeAgainUs. Its next
-    // animation is played as usual, and the wake hands it to us meanwhile.
-    static constexpr std::uint64_t kOwnWakeUs = 3'000'000;
-    static constexpr std::uint64_t kOwnWakeIdleUs = 3'000'000;
-    static constexpr std::uint64_t kOwnWakeAgainUs = 10'000'000;
-    // Present thread: copies whose own wake play the Mover put back, with
-    // that play, to give back once at the next game frame.
-    std::vector<std::pair<std::uint64_t, std::string>> TakeOwnWakes() { return std::exchange(own_wakes_, {}); }
-    // Present thread: the copies whose own wake began since the last call (every one, also those with no play
-    // to give back). With the enemies' brain path (CoopBossNative, Boss::plain) the copy's own brain is let
-    // run for the wake (NoteOwnWake): the rise is its brain's, not a play put back.
-    std::vector<std::uint64_t> TakeOwnWakeStarts() { return std::exchange(own_wake_starts_, {}); }
     // Present thread (row 169): the boss copies read in a stun of their own this walk (their own game's stun
     // animation, the owner's last one not a stun: the reading that asks the hand-over, issue 150), every walk while
     // it plays. The glue gives each to CoopBossNative::Table::NoteOwnStun: the stun is the copy's own time.
@@ -1670,10 +1647,6 @@ private:
         std::uint64_t took_over_at = 0;  // issue 157: its own AI's play put back (NoteTakeover)
         std::string took_over_name;      // ... and what it was (a guard's, issue 191)
         std::uint64_t brain_want_at = 0; // issue 101: its own brain asked for another phase (NoteOwnBrainWant)
-        // Report 109: its own wake (kOwnWakeUs) began then, over the owner's animation `own_wake_over`.
-        std::uint64_t own_wake_at = 0;
-        std::string own_wake_over;
-        bool own_wake_given = false;  // its rise was given back once in this own wake (TakeOwnWakes)
         std::uint64_t owner_anim_since = 0;  // the owner's animation (base name) is this one since
         // Row 392: `received` holds only our hand-over stand-in (where the copy stood here when it changed hands),
         // until the new owner's first real sample; one stamped no later than the stand-in replaces it.
@@ -1722,9 +1695,8 @@ private:
 
     // One step of `o` towards our Link at `now_us` (NoteDrift).
     static void ChaseStep(Object& o, std::uint64_t now_us);
-    // Report 109: a copy's own AI woke for our Link (`taken_away`: the Mover put its play back already).
-    void OwnWake(Object& o, bool taken_away, std::uint64_t now_us);
     static bool RestPlay(const Object& o, std::string_view name);  // row 167: see NoteTakeover
+    static bool OwnerRests(const Object& o, std::string_view owner_anim, std::uint64_t now_us);  // kOwnerRestUs
 
     // Takes `o` down to `life`: a hurt when hurt is on, else a write.
     // The hits the game's Life step dealt o that count now (SetLifeEvents);
@@ -1903,8 +1875,6 @@ private:
     std::vector<std::string_view> rally_makers_;  // row 211 (SetRallyMakers)
     std::map<std::uint64_t, Object> objects_;  // by actor address
     std::vector<std::uint64_t> ours_now_;     // copies that became ours (TakeOursNow)
-    std::vector<std::pair<std::uint64_t, std::string>> own_wakes_;  // report 109 (TakeOwnWakes)
-    std::vector<std::uint64_t> own_wake_starts_;                    // (TakeOwnWakeStarts)
     std::vector<std::uint64_t> own_stuns_;                          // row 169 (TakeOwnStuns)
     std::map<std::uint64_t, Decided> decided_;  // by director key
     // Report 99: late encounters other games announced that we lack, held
