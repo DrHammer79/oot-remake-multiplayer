@@ -1666,12 +1666,21 @@ TEST_CASE("row 402 rc9b: thrown, our Link is never put: its controller is given 
     float top = 2.0f;
     Vec3 at{1, 2, 3};
     Victim::Step s;
+    int forgets = 0;
     for (;;) {
         s = v.Frame(At(at), now += kFrame);
         CHECK(s.flying);
         CHECK_FALSE(s.freed);
         CHECK_FALSE(s.facing);
-        CHECK_FALSE(s.put);  // never placed: no setter teleport through a wall
+        if (frames == 0) {
+            REQUIRE(s.put);  // once, at the arc's start (the hands): rc8c's held Link had sunk 1.2 m under them
+            CHECK(*s.put == Vec3{1, 2, 3});
+            at = *s.put;
+        } else {
+            CHECK_FALSE(s.put);  // then never placed: no setter teleport through a wall
+        }
+        CHECK(s.forget_put == (frames == throw_flight::kStartPutFrames));
+        if (s.forget_put) ++forgets;
         if (s.released) break;
         REQUIRE(s.velocity);
         CHECK(s.input_off);  // gravity 0 (the arc's fall is in the velocity), not steered
@@ -1686,6 +1695,7 @@ TEST_CASE("row 402 rc9b: thrown, our Link is never put: its controller is given 
     }
     CHECK(top > 2.25f);  // it rose first (the up part): a lob, not a drop
     CHECK(frames == static_cast<int>(release * 1e6f / static_cast<float>(kFrame)));
+    CHECK(forgets == 1);
     // Let go: nothing put or given (its own fall from just over the floor, the arc's velocity still on it), input back.
     CHECK_FALSE(s.blocked);
     CHECK_FALSE(s.velocity);
@@ -1712,7 +1722,7 @@ TEST_CASE("row 402 rc9b: thrown at a wall, the game stops it at the wall: speed 
     int frames = 0;
     for (; frames < 200; ++frames) {
         s = v.Frame(At(at), now += kFrame);
-        CHECK_FALSE(s.put);
+        CHECK(s.put.has_value() == (frames == 0));  // only the start put at the hands, then never placed
         if (s.released) break;
         REQUIRE(s.velocity);
         at = game.Step(at, *s.velocity);
@@ -1791,7 +1801,8 @@ TEST_CASE("row 402: the throw's arc starts where we last held our Link, let go o
     v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {10.5f, 1.8f, 10.9f}, 4, Vec3{0, 0, 6}, {}}, now);
     const auto first = v.Frame(At(*held.put), now);  // the same instant: the arc's start
     REQUIRE(first.velocity);
-    CHECK_FALSE(first.put);
+    REQUIRE(first.put);  // the one start put: where we last held it (rc8c: it had sunk under the hands)
+    CHECK(*first.put == *held.put);
     CHECK((*first.velocity)[1] == doctest::Approx(throw_flight::kUpMps));
     const FakeMove game;
     Vec3 at = *held.put;
@@ -2260,4 +2271,33 @@ TEST_CASE("row 402: while our verbs carry, the place does not end the carry, the
     out = m.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{1.6f, 1.25f, 0.0f})}, t += kFrame);
     REQUIRE(out.place);
     CHECK(out.place->phase == proto::LiftPhase::flying);
+}
+
+TEST_CASE("row 406 rc8c: thrown while our held Link had sunk 1.2 m under the hands, it still flies from the hands") {
+    // rc8c (offline/owner-rc8): all 6 throws ended on their first frame as 'blocked' (B 29930 ... 34762), the read
+    // back 0.5-1.3 m under the hands. Now: put once at the hands, then flown by velocity; no end on the first frames.
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+    const Vec3 sunk{1.0f, 0.8f, 3.0f};
+    auto s = v.Frame(At(sunk), now += kFrame);
+    REQUIRE(s.flying);
+    CHECK_FALSE(s.released);
+    REQUIRE(s.put);
+    CHECK(*s.put == Vec3{1, 2, 3});
+    REQUIRE(s.velocity);
+    const FakeMove game;
+    Vec3 at = game.Step(*s.put, *s.velocity);
+    for (std::size_t i = 0; i < throw_flight::kRecent; ++i) {
+        s = v.Frame(At(i == 0 ? sunk : at), now += kFrame);  // the read still lags a frame at the sunk place
+        CHECK_FALSE(s.released);
+        REQUIRE(s.velocity);
+        at = game.Step(at, *s.velocity);
+    }
+    for (int i = 0; i < 200 && !s.released; ++i) {
+        s = v.Frame(At(at), now += kFrame);
+        if (s.velocity) at = game.Step(at, *s.velocity);
+    }
+    CHECK(s.released);
+    CHECK_FALSE(s.blocked);
+    CHECK(at[0] > 5.0f);  // flew on ~5 m (rc8c: 0 m)
 }

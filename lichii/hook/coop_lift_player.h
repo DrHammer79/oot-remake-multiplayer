@@ -526,6 +526,13 @@ inline constexpr std::size_t kRecent = 4;       // the first flight frames, wher
 inline constexpr float kStallM = 0.01f;
 inline constexpr int kStallFrames = 3;
 inline constexpr float kDescendMps = 1.0f;
+// rc8c (offline/owner-rc8 B 29652-29929): held, the carried game's own Link read 97.42 then sank to 96.71 (the
+// carrier's feet 96.66) while the carrier's game held the copy at its hands, 97.95 (A 31330); the throw found it 1.2 m
+// under the hands and rc8c's check against the hands ended it on its first frame ('let go ... the game stopped it',
+// B 29930): no flight. So the flight's first frame puts it once at the arc's start (the hands, the same put the whole
+// carry made), and that put is dropped kStartPutFrames frames later (the walk keeps a put 200 ms otherwise); from
+// there the given velocity alone flies it, out of the air, not from a ground state that writes its own move.
+inline constexpr int kStartPutFrames = 2;
 // Row 402 rc9b (carry-throw-402-2): the flight is moved by the game's OWN collided move, never placed. The arc
 // before was put each frame through the walk's setter, a queued teleport that goes through walls (row 385,
 // docs/native-puppets.md): a throw at a wall or uphill could leave the Link inside geometry, and no read back can
@@ -1079,6 +1086,7 @@ public:
         // it: input off one frame more with no velocity, so HeldStill gives it 0 and it drops where it is.
         bool flying = false;
         std::optional<Vec3> velocity;
+        bool forget_put = false;  // rc9b: drop the flight's one start put now (CoopObjects::ForgetOurLinkPut)
         bool released = false;
         bool blocked = false;
         // lift-view-0131: held, our Link's facing (flat) as the carrier's copy holds it on our screen; nothing: keep
@@ -1212,6 +1220,8 @@ public:
                 End();
                 return s;
             }
+            if (flight_frames_ == 1) s.put = thrown_->t.from;  // the arc's start, once (rc8c: it had sunk)
+            if (flight_frames_ == 1 + throw_flight::kStartPutFrames) s.forget_put = true;
             s.velocity = vel;
             s.input_off = true;  // as in the hands: the throw is not steered
             return s;
