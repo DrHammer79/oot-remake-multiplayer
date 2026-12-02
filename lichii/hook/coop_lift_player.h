@@ -1268,6 +1268,9 @@ public:
     bool Thrown() const { return by_ != 0 && thrown_.has_value(); }
     // Row 412: the frames of the flight so far (0: not thrown), for the flight's per-frame log.
     int FlightFrames() const { return thrown_ ? flight_frames_ : 0; }
+    // Row 412: the arc flown now and its clock's start (the let-go), for the calc thread's per-game-frame put.
+    const std::optional<ThrowArc>& Arc() const { return thrown_; }
+    std::uint64_t ThrownUs() const { return thrown_us_; }
     void Reset() { *this = Victim{}; }
 
 private:
@@ -1508,7 +1511,7 @@ inline bool VelocityCallOk(std::uint64_t main, std::uint64_t vtable, std::uint64
 // player's own screen), playing the game's Fall/Land between. So while held, its controller's velocity is 0 EVERY
 // frame (the same proven SetLinearVelocity as the throw): between two places it drops at most g*dt^2 (~1 cm).
 // - Held = a lift places our Link (OurInputOff), held or thrown. Row 402 rc9b: while thrown the give is the arc's
-//   velocity (CoopLiftPlayerGame::OurFlightVelocity, ThrowArc::Velocity) instead of 0: the same call flies it.
+//   velocity (CoopLiftPlayerGame::OurFlight, ThrowArc::Velocity) instead of 0: the same call flies it.
 // - Nothing given while not held: our Link's own controller runs it.
 // - `first` once per hold (the log line), on the first give that was made (Given).
 class HeldStill {
@@ -1552,17 +1555,26 @@ private:
 // (HoldVelocity) aimed from a place read before the queued teleport landed, so it never caught up.
 // Fix where it starts: held (Victim::Carried, not thrown), the calc thread's own step (HeldStillStep, once EVERY game
 // frame) puts our Link in the hands by the same setter call first, then clears its speed right after (row 385's
-// order: velocity 0 after the teleport). Thrown: no put, the arc's velocity, as before (rc9b). Not held: nothing.
+// order: velocity 0 after the teleport). Not held: nothing.
+// Row 412 (review-carry-400 note on 5bf1fe64f): thrown, the arc's put rode the share's Mover (~28 puts/s, the cadence
+// row 410 proved too slow: the Link drops between them), so the flight was bumpy. Now the same calc-thread step puts
+// our Link on the arc EVERY game frame at that frame's own time (FlightFrameAt), then gives the arc's velocity.
 struct HeldFrame {
-    std::optional<Vec3> put;  // the setter's place this frame (the hands); nothing: no put
+    std::optional<Vec3> put;  // the setter's place this frame (the hands, or the arc); nothing: no put
     Vec3 velocity{};          // given right after (0 held; the arc's velocity thrown)
 };
-inline HeldFrame HeldFrameOf(const std::optional<Vec3>& flight, const std::optional<Vec3>& hands) {
+// Thrown (row 412): the arc at `now_us` (the arc's clock from `thrown_us`, the let-go): its place, and its velocity;
+// past ReleaseS no put (its own fall from there, the present thread lets it go the same frame or the next).
+inline HeldFrame FlightFrameAt(const ThrowArc& arc, std::uint64_t thrown_us, std::uint64_t now_us) {
+    const float secs = now_us > thrown_us ? static_cast<float>(now_us - thrown_us) / 1e6f : 0.0f;
     HeldFrame f;
-    if (flight) {
-        f.velocity = *flight;
-        return f;
-    }
+    f.velocity = arc.Velocity(secs);
+    if (secs < arc.ReleaseS()) f.put = arc.At(secs);
+    return f;
+}
+inline HeldFrame HeldFrameOf(const std::optional<HeldFrame>& flight, const std::optional<Vec3>& hands) {
+    if (flight) return *flight;
+    HeldFrame f;
     f.put = hands;
     return f;
 }
