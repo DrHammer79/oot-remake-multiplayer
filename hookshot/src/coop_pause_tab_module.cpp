@@ -351,10 +351,17 @@ struct LiveSlot {
     std::size_t fit_n = 0;
     bool fit_done = false;
     bool said_no_width = false;   // (row 429: the row's 'no width kept' said once)
+    std::string learned_for;    // (row 429: a list value's words its drawn width was read for, FitPut; read once each)
+    bool said_box = false;      // (rows-0131: the kept box read not as the game keeps it, said once)
     bool fit_brief = false;     // the words' brief tag shown in place of their tag (FitPut: the two were too wide)
 };
 std::mutex g_live_mutex;        // the slots (the pages' updates come on several threads)
 LiveSlot g_live[kLiveSlots];
+// Row 429: the font's scale on the lists' rows, learned on their values (FitPut), for the language it was learned in
+// (another language may draw another font). g_live_mutex.
+CoopTextFit::FontScale g_row_scale;
+const CoopI18n::Lang* g_row_scale_lang = nullptr;
+bool g_row_scale_said = false;
 std::uint64_t g_live_gen = 0, g_live_ms = 0;
 
 // The slot's placeholder, looked up again for each opening of the pages (the reference the game makes for it now): a
@@ -469,22 +476,50 @@ bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& 
     const std::string shown = CoopTextFit::FitShown(words, tail, brief, l.fit_brief, l.fit_n);
     const bool drawn_before = l.shown == shown;   // (the game drew these words already: its width is theirs)
     if (!put(shown)) return false;
-    if (l.fit_done || !drawn_before || words.size() <= 4) return true;
+    // Row 429: a list value's drawn width teaches the font's scale on the lists' rows (once for each words it shows),
+    // whatever its own fit needs: the names beside it are measured by it.
+    const bool learn = drawn_before && RowValuePane(path) && l.learned_for != shown;
+    if (!learn && (l.fit_done || !drawn_before || words.size() <= 4)) return true;
     const std::uint64_t pane = TextPaneAt(ctx, layout, path);
-    const float drawn = pane != 0 ? Read<float>(pane + kPaneTextWidth) : 0.0f;
-    const float box = pane != 0 ? Read<float>(pane + kPaneBoxWidth) : 0.0f;
+    if (pane == 0) return true;
+    const float kept = Read<float>(pane + kPaneTextWidth);
+    const float box = Read<float>(pane + kPaneBoxWidth);
+    if (kept > 0.0f && !CoopTextFit::CentredBoxReads(Read<float>(pane + kPaneTextLeft), kept) && !l.said_box) {
+        // (the offsets read something else than the game's kept box: no scale is learned from it; said once a row)
+        l.said_box = true;
+        LOG_WARNING(Core, "coop: pause tab: {}: its kept box (+{:#x}..+{:#x}) reads {:.1f} {:.1f} {:.1f} {:.1f}, not a "
+                    "centred box (left -width/2): not the game's kept box?", path, kPaneTextBox, kPaneTextHeight,
+                    Read<float>(pane + kPaneTextLeft), Read<float>(pane + kPaneTextBox + 4), kept,
+                    Read<float>(pane + kPaneTextHeight));
+    }
+    if (learn) {
+        l.learned_for = shown;
+        if (CoopI18n::Current() != g_row_scale_lang) g_row_scale = {}, g_row_scale_lang = CoopI18n::Current();
+        if (!l.said_box && g_row_scale.Learn(kept, CoopNativeUi::Width(shown)) && !g_row_scale_said) {
+            g_row_scale_said = true;
+            LOG_INFO(Core, "coop: pause tab: the lists' rows' font scale {:.4f} a measure unit (learned on {}: '{}' "
+                     "drew {:.1f} wide)", g_row_scale.Of(1000) / 1000.0f, path, shown, kept);
+        }
+        if (l.fit_done || words.size() <= 4) return true;
+    }
+    // A list row's name: the game keeps no width for its left-aligned words, so they are measured with the font's
+    // scale its values taught (none yet: read again at the next set).
+    const bool measured = !(kept > 0.0f) && RowNamePane(path);
+    const float drawn = measured ? g_row_scale.Of(CoopNativeUi::Width(shown)) : kept;
     if (!(drawn > 0.0f) || !(box > 10.0f)) {
-        // Row 429: the game keeps no width (+0x13c) for left-aligned text, so these rows were never fitted (no
-        // "drew N wide" line in any log). Said once per row with the pane's kept box, so a run shows it.
-        if (!l.said_no_width && pane != 0) {
+        // Row 429: the game keeps no width (+0x13c) for left-aligned text. Said once per row with the pane's kept box,
+        // so a run shows it (a list row's name: until a value of the lists taught the font's scale).
+        if (!l.said_no_width) {
             l.said_no_width = true;
-            LOG_INFO(Core, "coop: pause tab: {} not fitted: the game keeps no width for it (+0x13c {:.1f}, box {:.1f}; "
-                     "+0x134..+0x140: {:.1f} {:.1f} {:.1f} {:.1f})", path, drawn, box, Read<float>(pane + 0x134),
-                     Read<float>(pane + 0x138), Read<float>(pane + 0x13c), Read<float>(pane + 0x140));
+            LOG_INFO(Core, "coop: pause tab: {} not fitted yet: the game keeps no width for it (+{:#x} {:.1f}, box {:.1f}; "
+                     "kept box {:.1f} {:.1f} {:.1f} {:.1f}){}", path, kPaneTextWidth, kept, box,
+                     Read<float>(pane + kPaneTextLeft), Read<float>(pane + kPaneTextBox + 4), kept,
+                     Read<float>(pane + kPaneTextHeight),
+                     RowNamePane(path) ? " - measured once the lists' font scale is learned" : "");
         }
         return true;
     }
-    if (box < drawn * 0.5f) {   // (a box read under half the words: not the pane's real width; nothing cut, said once)
+    if (!measured && box < drawn * 0.5f) {   // (a box read under half the drawn words: not the pane's real width; nothing cut, said once)
         l.fit_done = true;
         LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide, its box read {:.0f}: not trusted, left whole", path, drawn, box);
         return true;
@@ -493,10 +528,10 @@ bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& 
         l.fit_done = true;
     } else if (!l.fit_brief && !brief.empty() && CoopTextFit::FitShown(words, tail, brief, true, 0) != shown) {
         l.fit_brief = true;   // (the brief tag first: the words before it may fit whole beside it)
-        LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide in a box of {:.0f}: its tag made brief", path, drawn, box);
+        LOG_INFO(Core, "coop: pause tab: {} {} {:.0f} wide in a box of {:.0f}: its tag made brief", path, measured ? "measured" : "drew", drawn, box);
     } else {
         l.fit_n = n;
-        LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide in a box of {:.0f}: cut to {} letters", path, drawn, box, n);
+        LOG_INFO(Core, "coop: pause tab: {} {} {:.0f} wide in a box of {:.0f}: cut to {} letters", path, measured ? "measured" : "drew", drawn, box, n);
     }
     return true;
 }
