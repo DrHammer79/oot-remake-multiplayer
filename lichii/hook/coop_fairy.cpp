@@ -195,6 +195,7 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
         tracks_.clear();
         rooms_.Clear();
         room_parked_.clear();
+        live_ms_.clear();
     }
     // Rooms, if this scene is a dungeon the table knows (issue 145). Every
     // player is tracked each frame, so no kept room goes stale.
@@ -269,7 +270,19 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
         // Issue 145: never without her puppet. Placed from the puppet's
         // current spot either way (parked under it), so she shows there
         // when she may.
-        if (p.show != CoopPuppet::Show::hide && !(p.number < 32 && (live >> p.number & 1u) != 0)) {
+        // Row 395: her player's body made again (the stand-in donor deleted and made anew, ~170 ms in the owner's
+        // rc4 log) is not her puppet gone: while it is still wanted shown she stays out for remake_hold_ms after its
+        // last live frame, not hidden and shown again (the blink). A plan's hide ends the hold at once.
+        const bool body_live = p.number < 32 && (live >> p.number & 1u) != 0;
+        if (p.show == CoopPuppet::Show::hide) {
+            live_ms_.erase(p.number);
+        } else if (body_live) {
+            live_ms_[p.number] = now_ms;
+        }
+        const auto last_live = live_ms_.find(p.number);
+        const bool remade = !body_live && last_live != live_ms_.end() && now_ms >= last_live->second &&
+                            now_ms - last_live->second <= settings_.remake_hold_ms;
+        if (p.show != CoopPuppet::Show::hide && !body_live && !remade) {
             f.show = CoopPuppet::Show::hide;
             f.why = "her puppet is not shown";
         }
@@ -302,6 +315,9 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
     tracks_ = std::move(kept);
     for (auto it = room_parked_.begin(); it != room_parked_.end();) {
         it = tracks_.count(it->first) != 0 ? std::next(it) : room_parked_.erase(it);
+    }
+    for (auto it = live_ms_.begin(); it != live_ms_.end();) {   // (row 395: players gone)
+        it = tracks_.count(it->first) != 0 ? std::next(it) : live_ms_.erase(it);
     }
     for (auto it = sampled_logged_.begin(); it != sampled_logged_.end();) {
         it = tracks_.count(it->first) != 0 ? std::next(it) : sampled_logged_.erase(it);

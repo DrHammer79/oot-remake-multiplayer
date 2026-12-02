@@ -347,8 +347,8 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
             p.glow_state = anim(name + "/GlowState");
             p.glow = anim(name + "/Glow", &p.glow_last);
             p.pinch = anim(name + "/Pinch", &p.pinch_last);
-            p.defence[0] = anim(name + "/IsDoubleDefense", &p.defence_last[0]);
-            p.defence[1] = anim(name + "/DefenceBorn", &p.defence_last[1]);
+            // (row 396: the owner's rc4 log, both heart layouts: DefenceBorn is there, IsDoubleDefense is not)
+            p.defence = anim(name + "/DefenceBorn", &p.defence_last);
             all = all && p.pane != 0 && p.base != 0 && p.heart != 0 && (!part || p.gauge != 0);
         }
         labels_[static_cast<std::size_t>(s)].pane = pane(PaneName("Name", s));
@@ -399,12 +399,17 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     }
     if (log) {
         // What the screenshots are read against: every animation of the two heart layouts, and its last frame.
-        for (const char* part : {"Pa_CoopHeart_0_00", "Pa_CoopGauge_0"}) {
+        // (row 396: only the ones each layout has, the owner's rc4 log: HeartGauge and GlowGauge are the part heart's
+        // (PaHeartGaugeChildGauge_00) alone; a whole heart has none, so they are not asked of Pa_CoopHeart_*)
+        for (const bool part : {false, true}) {
             for (const char* a : {"BaseState", "HeartState", "GlowState", "Glow", "Pinch", "HeartGauge", "GlowGauge",
-                                  "HeartNoticeLoop", "DefenceBorn", "IsDoubleDefense"}) {
+                                  "HeartNoticeLoop", "DefenceBorn"}) {
+                const std::string what = a;
+                if (!part && (what == "HeartGauge" || what == "GlowGauge")) continue;
                 std::int32_t last = -1;
-                const bool found = anim(std::string(part) + "/" + a, &last) != 0;
-                log->push_back(std::string(kSay) + "anim " + part + "/" + a +
+                const std::string name = part ? PaneName("Gauge", 0) : PaneName("Heart", 0, 0);
+                const bool found = anim(name + "/" + what, &last) != 0;
+                log->push_back(std::string(kSay) + "anim " + name + "/" + what +
                                (found ? ": last frame " + std::to_string(last) : ": not found"));
             }
         }
@@ -657,14 +662,12 @@ void Hud::StopAt(Game& game, std::uint64_t anim, float& had, float frame) {
 
 // The glow (f_833dc830: GlowState 3, Glow played; ended as f_833dc8f0, GlowState 0) and the pinch (Pinch played round
 // while life is low), set frame by frame: no game object plays our copies.
-// Double defence: IsDoubleDefense and DefenceBorn (the heart's white rim coming) held at their end with it, at 0
-// without; which of them the game's own hearts use was not read (the run's log gives their last frames).
+// Double defence: DefenceBorn (the heart's white rim coming) held at its end with it, at 0 without (the game's heart
+// layouts have no IsDoubleDefense: row 396, the owner's rc4 log).
 void Hud::Effects(Game& game, Pane& p, bool glowing, std::uint64_t glow_ms, bool pinch, std::uint64_t now_ms,
                   bool defence) {
-    for (std::size_t i = 0; i < p.defence.size(); ++i) {
-        StopAt(game, p.defence[i], p.defence_at[i],
-               defence ? static_cast<float>(std::max<std::int32_t>(p.defence_last[i], 0)) : 0.0f);
-    }
+    StopAt(game, p.defence, p.defence_at,
+           defence ? static_cast<float>(std::max<std::int32_t>(p.defence_last, 0)) : 0.0f);
     if (p.glow != 0 && p.glow_state != 0) {
         StopAt(game, p.glow_state, p.glow_state_at, glowing ? kGlowState : 0.0f);
         StopAt(game, p.glow, p.glow_at, glowing ? PlayedFrame(glow_ms, p.glow_last, false) : 0.0f);

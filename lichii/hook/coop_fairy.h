@@ -75,6 +75,8 @@ struct Settings {
     // room_near units (a doorway, or a room guessed wrong). Off: false.
     bool rooms = true;
     float room_near = 8.0f;
+    // Row 395: her player's body made again (a stand-in swapped) keeps her out this long after its last live frame.
+    std::uint64_t remake_hold_ms = 1000;
     // A call (/here, CoopEmote::Def::heard): the caller's Navi flies up over
     // their head and bobs there quickly for call_ms, as the game's own Navi
     // hovers over what she points at. That is the ping's marker: the game's
@@ -210,6 +212,7 @@ private:
     CoopRooms::Tracker rooms_;
     Log log_;
     std::map<std::uint8_t, bool> room_parked_;  // per player: parked by the room rule (for the log)
+    std::map<std::uint8_t, std::uint64_t> live_ms_;  // per player: her puppet's last live frame while wanted shown
     std::set<std::uint8_t> called_logged_;      // per player: this call's log line written
     std::map<std::uint8_t, bool> sampled_logged_;  // row 316, per player: placed from a sample, as last logged
     static constexpr std::uint32_t kLocalKey = 0x100;  // our Link in rooms_
