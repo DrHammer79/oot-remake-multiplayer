@@ -100,6 +100,10 @@ struct Glue {
     std::mutex flight_mutex;
     std::array<float, 3> flight_velocity{};
     std::uint64_t flight_us = 0;
+    // Row 406: held (Victim::Carried, not thrown), the hands our Link is put in this frame and its stamp (0 none, fresh
+    // as input_off_us): HeldStillStep gives the velocity back to them (CoopLiftPlayer::HoldVelocity) instead of 0.
+    std::array<float, 3> hold_hands{};
+    std::uint64_t hold_us = 0;
 };
 
 Glue& TheGlue() {
@@ -154,7 +158,21 @@ std::optional<std::array<float, 3>> OurFlightVelocity() {
     return g.flight_velocity;
 }
 
+std::optional<std::array<float, 3>> OurHoldHands() {
+    if (!On()) return std::nullopt;
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.flight_mutex);
+    if (!InputOffFresh(g.hold_us, SteadyUs())) return std::nullopt;
+    return g.hold_hands;
+}
+
 namespace {
+void SetHoldHands(const std::optional<Vec3>& at, std::uint64_t now_us) {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.flight_mutex);
+    g.hold_us = at ? (now_us == 0 ? 1 : now_us) : 0;
+    if (at) g.hold_hands = {(*at)[0], (*at)[1], (*at)[2]};
+}
 void SetFlightVelocity(const std::optional<Vec3>& v, std::uint64_t now_us) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.flight_mutex);
@@ -249,6 +267,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
         g.flying = false;
         SetFlightVelocity(std::nullopt, 0);
+        SetHoldHands(std::nullopt, 0);
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -504,6 +523,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // velocity given to our Link's controller (HeldStillStep reads OurFlightVelocity): put once at the arc's start
     // (the hands), that put dropped kStartPutFrames later, then never placed: no setter teleport carries it into a wall.
     SetFlightVelocity(step.velocity, now_us);
+    // Row 406: held in the hands (not thrown, not the blocked frame after a throw: Victim ended the lift there), the
+    // hands go to the calc thread, whose give takes our Link back to them by its own collided move; every other frame
+    // clears them at once (no lasting pull, owner row 408).
+    SetHoldHands(step.put && !step.flying && g.victim.Carried() ? step.put : std::nullopt, now_us);
     if (step.flying != g.flying) {
         g.flying = step.flying;
         // Owner (row 406): no lasting effects after a throw. Every end of the flight (released, blocked, a down, an
