@@ -458,8 +458,15 @@ inline bool HoldCommand(std::string_view command) {
 // One director frame of player p's real Player: hold `candidate` (our actor p holds on its own screen, from the pose
 // paths: 0 none) while p's sample is in the carry, its Lifter is not busy with a player carry (`third_busy`:
 // ThirdHoldCall owns the Lifter and the link cell then) and the actor's link gate passed.
+// Owner rc0130 583195d6f (22:14 UTC 2026-12-02, reports/carry-rca-owner-rc0130.md: "cucco sinks but not as much.
+// carry animation stops immediately"): the sample is Lift* only for the pick-up (LiftUp / LiftPut); while a Cucco is
+// carried its player's slot-0 command is an ordinary stand or move (main verb 1, sub Lift 43). Keyed on the Lift*
+// command, OUR let-go dropped it 1-2 frames after every take (A 11789 -> 11797), and the copy went back to the
+// teleports with its own AI and gravity between them. `candidate` already is the hold itself (the owner's pose
+// stream names what its player holds, 0 once it is put down): held for as long as it is set, whatever the command;
+// only a throw lets go at once (the game's own drop; the owner's flight samples move the copy from there).
 inline bool Wanted(std::uint64_t candidate, std::string_view command, bool third_busy, bool gate) {
-    return candidate != 0 && HoldCommand(command) && !third_busy && gate;
+    return candidate != 0 && command.find("Throw") == std::string_view::npos && !third_busy && gate;
 }
 // The pose paths: a copy some holder's Lifter holds (as last read) is the game's: no teleport, no speed write.
 inline bool Skip(std::uint64_t actor, const std::array<std::uint64_t, kPlayers>& natively_held) {

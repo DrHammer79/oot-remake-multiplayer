@@ -3336,7 +3336,18 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     if (slot.number >= CoopCarriedPose::Carriers::kNumbers) return std::nullopt;
     auto& carriers = CoopCarriedPose::TheCarriers();
     const std::uint8_t number = static_cast<std::uint8_t>(slot.number);
-    const std::string command = target != nullptr && target->anim ? target->anim->name : std::string();
+    std::string command = target != nullptr && target->anim ? target->anim->name : std::string();
+    // Rows 435/436 (owner rc0130: "carry animation stops immediately"): a carried object's holder samples a Lift*
+    // command only for the pick-up; after it the sample is a stand or a move. While its Lifter holds the object the
+    // carry pose stays on the last Lift* command its samples gave; a player carry is as before (its samples are
+    // Lift* for the whole carry).
+    if (CoopCarriedPose::CarrierCommand(command)) {
+        slot.carrier_command = command;
+    } else if (slot.object_actor != 0 && slot.object_last_held && !slot.carrier_command.empty()) {
+        command = slot.carrier_command;
+    } else {
+        slot.carrier_command.clear();
+    }
     // Row 414: an object its Lifter holds for its player is a carry too (arms up, as on its player's screen).
     const bool carrying = ((slot.third_carried != 0 && slot.third_last_held) ||
                            (slot.object_actor != 0 && slot.object_last_held)) &&
