@@ -2272,3 +2272,139 @@ TEST_CASE("row 414 step 2: another player's held bomb is the game's own bomb in 
     CHECK_FALSE(oh::DeleteWaits(true, oh::kLetGoWaitMs));
     CHECK_FALSE(oh::DeleteWaits(false, 0));
 }
+
+TEST_CASE("carry-edge-0121: held, the carrier copy's Lifter never takes or loses our Link: freed after kNoHoldUs") {
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    const auto lifted = [&](Victim& v, std::uint64_t now) {
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), close_by, now).refusal == proto::LiftRefusal::none);
+    };
+    const auto place = [](Victim& v, std::uint64_t now) {
+        v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 0, {}, {}}, now);
+    };
+    {  // never taken: held (input off) until kNoHoldUs, then freed and told
+        Victim v;
+        std::uint64_t now = 1'000'000;
+        lifted(v, now);
+        Local l = Here();
+        l.lifter_holds = false;
+        Victim::Step s;
+        while (now < 1'000'000 + kNoHoldUs - kFrame) {
+            place(v, now);
+            s = v.Frame(l, now += kFrame);
+            REQUIRE(s.input_off);
+        }
+        place(v, now);
+        s = v.Frame(l, now += 2 * kFrame);
+        REQUIRE(s.freed);
+        CHECK(s.freed->refusal == proto::LiftRefusal::freed);
+        CHECK(s.not_held);
+        CHECK_FALSE(s.input_off);
+        CHECK(v.By() == 0);
+    }
+    {  // held, then lost (the copy dropped us here): freed kNoHoldUs after the last held frame
+        Victim v;
+        std::uint64_t now = 1'000'000;
+        lifted(v, now);
+        Local l = Here();
+        l.lifter_holds = true;
+        for (int i = 0; i < 300; ++i) {  // 5 s held: never freed while held
+            place(v, now);
+            REQUIRE(v.Frame(l, now += kFrame).input_off);
+        }
+        l.lifter_holds = false;
+        const std::uint64_t lost = now;
+        Victim::Step s;
+        while (!s.freed && now - lost < 2 * kNoHoldUs) {
+            place(v, now);
+            s = v.Frame(l, now += kFrame);
+        }
+        REQUIRE(s.freed);
+        CHECK(s.not_held);
+        CHECK(now - lost >= kNoHoldUs);
+    }
+    {  // not known (no director read): no check, as before
+        Victim v;
+        std::uint64_t now = 1'000'000;
+        lifted(v, now);
+        for (int i = 0; i < 300; ++i) {
+            place(v, now);
+            REQUIRE(v.Frame(Here(), now += kFrame).input_off);
+        }
+    }
+    {  // thrown: the hold check is not the throw's (the game's own fall ends it)
+        Victim v;
+        std::uint64_t now = 1'000'000;
+        lifted(v, now);
+        Local l = Here();
+        l.lifter_holds = false;
+        proto::LiftPlace thrown{1, 2, proto::LiftPhase::flying, {1, 2, 3}, 0, {}, {}};
+        thrown.velocity = Vec3{};
+        v.Place(thrown, now);
+        for (int i = 0; i < 150; ++i) {  // 2.5 s in the air
+            const auto s = v.Frame(l, now += kFrame);
+            REQUIRE(s.flying);
+            REQUIRE_FALSE(s.freed);
+        }
+    }
+}
+
+TEST_CASE("carry-edge-0121: our Link down while lifting: the lift ends with a landed place, no new ask") {
+    Lifter lifter = Lifting();
+    std::uint64_t now = 0;
+    CHECK_FALSE(lifter.EndOurDown());  // nothing going on
+    lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    REQUIRE(lifter.Frame(kLink, {Lifted()}, now += kFrame).ask);
+    lifter.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 0}, now);
+    REQUIRE(lifter.Frame(kLink, {Lifted()}, now += kFrame).place);
+    const auto end = lifter.EndOurDown();
+    REQUIRE(end);
+    CHECK(end->phase == proto::LiftPhase::landed);
+    CHECK(end->lifted == 2);
+    CHECK(end->position == Vec3{0.3f, 0.9f, 0.0f});
+    CHECK(lifter.Held() == 0);
+    CHECK(lifter.Now() == Lifter::State::idle);
+    // Still raised (the game drops it by its own let-go next): not asked again until it is down.
+    for (int i = 0; i < 5; ++i) CHECK_FALSE(lifter.Frame(kLink, {Lifted()}, now += kFrame).ask);
+    // The lifted game ends it on that landed place.
+    Victim v;
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 1}, Here(), Vec3{10.5f, 0.0f, 10.0f}, 0).refusal == proto::LiftRefusal::none);
+    proto::LiftPlace landed = *end;
+    landed.player_number = 1;
+    v.Place(landed, kFrame);
+    const auto s = v.Frame(Here(), 2 * kFrame);
+    CHECK_FALSE(s.input_off);
+    CHECK(v.By() == 0);
+}
+
+TEST_CASE("carry-edge-0121: both lift each other at once: both refuse (each is asking: busy), nobody held") {
+    // Each game's Lifter is asking (Held() != 0) when the other's ask arrives: lifting = busy on both.
+    Lifter a = Lifting(), b = Lifting();
+    std::uint64_t now = 0;
+    a.Frame(kLink, {Lifted(2)}, now += kFrame);
+    b.Frame(kLink, {Lifted(1)}, now);
+    const auto ask_a = a.Frame(kLink, {Lifted(2)}, now += kFrame).ask;
+    const auto ask_b = b.Frame(kLink, {Lifted(1)}, now).ask;
+    REQUIRE(ask_a);
+    REQUIRE(ask_b);
+    Victim va, vb;
+    Local la = Here(1), lb = Here(2);
+    la.lifting = a.Held() != 0;
+    lb.lifting = b.Held() != 0;
+    const auto ans_b = vb.Ask(proto::LiftAsk{1, 2, ask_a->lift}, lb, Vec3{10.5f, 0.0f, 10.0f}, now);
+    const auto ans_a = va.Ask(proto::LiftAsk{2, 1, ask_b->lift}, la, Vec3{10.5f, 0.0f, 10.0f}, now);
+    CHECK(ans_a.refusal == proto::LiftRefusal::busy);
+    CHECK(ans_b.refusal == proto::LiftRefusal::busy);
+    CHECK(va.By() == 0);
+    CHECK(vb.By() == 0);
+    a.Answer(proto::LiftAnswer{2, 1, ans_b.refusal, ask_a->lift}, now);
+    b.Answer(proto::LiftAnswer{1, 2, ans_a.refusal, ask_b->lift}, now);
+    CHECK(a.Held() == 0);
+    CHECK(b.Held() == 0);
+}
+
+TEST_CASE("carry-edge-0121: Race mode shares no lift (LiftsShared)") {
+    CHECK(LiftsShared(true, false));
+    CHECK_FALSE(LiftsShared(true, true));
+    CHECK_FALSE(LiftsShared(false, false));
+    CHECK_FALSE(LiftsShared(false, true));
+}

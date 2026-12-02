@@ -34,6 +34,7 @@
 #include "coop_objects.h"
 #include "coop_pose.h"
 #include "coop_puppet.h"
+#include "coop_race_mode.h"
 
 namespace CoopLiftPlayerGame {
 namespace {
@@ -214,6 +215,17 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         return;
     }
     Glue& g = TheGlue();
+    // carry-edge-0121 (CoopLiftPlayer::LiftsShared): in Race mode the lift messages are race_private, so no player is
+    // lifted: run as not connected (said once per change).
+    {
+        static bool race_said = false;
+        const bool race = session != nullptr && CoopRaceMode::InForce();
+        if (race != race_said) {
+            race_said = race;
+            if (race) LOG_INFO(Core, "coop: lift: Race mode: lifting players is off (lift messages are not shared)");
+        }
+        if (!LiftsShared(session != nullptr, race)) session = nullptr;
+    }
     // (only while connected: solo and co-op idle keep the director's place watch off)
     CoopPuppet::WatchGamePlaces(session != nullptr);
     std::deque<proto::LiftAsk> asks;
@@ -254,6 +266,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             status = me->status.value_or(0);
         }
     });
+
+    // Our own Link down (row 317: downed, out, dead, spectating; a life the game left at 0): a carrier who goes down
+    // lets go (carry-edge-0121, Lifter::EndOurDown below); a lifted Link that is dead, out or watching is freed (Victim).
+    const auto life = CoopObjects::OurLinkLife();
+    const auto dbno = CoopDbno::StateOfPlayer(self);
+    const bool our_downed = dbno == CoopDbno::State::downed;
+    const bool our_down = dbno == CoopDbno::State::out || dbno == CoopDbno::State::spectating ||
+                          (!our_downed && ((status & proto::status::dead) != 0 || (life && *life <= 0)));
 
     std::vector<proto::Message> send;
     if (share_now || now_us - g.share_at_us >= kShareEveryUs) {
@@ -318,7 +338,25 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         CoopPuppet::SetOurLinkLifts(anim_lifts);  // the director's fallback when it cannot read the verbs
         // lift-throw-0131-2 / row 419: a throw is said by one flying place (no velocity: the thrown game's own throw).
         g.lifter.SetOurThrow(CoopPuppet::OurLinkThrows());
+        // carry-edge-0121: we went down (any DBNO state but up, or dead) while lifting: the lift ends here, and the
+        // director lets the game drop the copy by its own let-go if our Lifter still holds it (no half state: the
+        // carried player is never left held by a downed or dead carrier).
+        if (our_down || our_downed) {
+            const std::uint8_t was = g.lifter.Held();
+            if (auto end = g.lifter.EndOurDown()) {
+                send.emplace_back(*end);
+                g.last_phase = proto::LiftPhase::landed;
+            }
+            if (was != 0) LOG_INFO(Core, "coop: lift: our Link is down: P{}'s lift ends (the game's own drop)", was);
+        }
         auto out = g.lifter.Frame(our_link, copies, now_us);
+        if ((our_down || our_downed) && out.ask) {
+            // (down: a new lift is never asked; the game's let-go follows as above)
+            LOG_INFO(Core, "coop: lift: our Link is down: P{}'s copy is not asked for", out.ask->lifted);
+            out.ask.reset();
+            out.place.reset();
+            g.lifter.EndOurDown();
+        }
         // lift-view-0131 (row 382): a held place also goes in our Link's own frame, so the carried game puts its Link
         // in the hands of our copy as it draws it (row 419: the hold is data only; nothing of ours puts our Link).
         if (out.place && out.place->phase == proto::LiftPhase::held && reading && reading->rotation) {
@@ -385,14 +423,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     local.event = (reading && coop::host::our_link_in_event(reading->event_running.value_or(false),
                                                              reading->event_whose)) ||
                   (status & (proto::status::away & ~proto::status::dead)) != 0;
-    const auto life = CoopObjects::OurLinkLife();
     // Row 317: a Link down but not out may be lifted (carried to safety); dead, out or watching may not. Downed, the
     // dead status bit or a life the game left at 0 is the down itself (the guard holds it), not a death.
-    const auto dbno = CoopDbno::StateOfPlayer(self);
-    local.downed = dbno == CoopDbno::State::downed;
-    local.down = dbno == CoopDbno::State::out || dbno == CoopDbno::State::spectating ||
-                 (!local.downed && ((status & proto::status::dead) != 0 || (life && *life <= 0)));
-    local.lifting = g.lifter.Held() != 0;
+    local.downed = our_downed;
+    local.down = our_down;
+    // carry-edge-0121: lifting a player, or our Link's own lift going on (a pot, a rock, a cucco: picking, carrying or
+    // letting go by its verbs): busy. A Liftable held while it holds something is no state the game has.
+    local.lifting = g.lifter.Held() != 0 || g.lifter.LiftGoesOn();
+    local.lifter_holds = CoopPuppet::OurLinkLifterHeld();  // carry-edge-0121: the carrier copy's Lifter holds us
     local.young = reading && reading->age == proto::Age::child;
     local.main_verb = CoopPuppet::OurLinkMainVerb();  // row 419: the game's own landing ends a throw (Victim)
     if (reading) {
@@ -495,7 +533,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         LOG_INFO(Core, "coop: lift: our Link freed itself from P{}{}", step.freed->lifter,
                  step.freed->refusal == proto::LiftRefusal::not_young ? " (not a young Link now)"
                  : step.struggled                                     ? " (struggled free)"
-                                                                      : "");
+                 : step.not_held ? " (the carrier's copy here does not hold our Link: no half carry)"
+                                 : "");
         send.emplace_back(*step.freed);
     }
     // Row 408: the frame our Link's lift is over (any end path), the one end-of-lift reset.
