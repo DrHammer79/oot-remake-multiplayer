@@ -1,5 +1,6 @@
 // Puppets (coop_puppet.h). No emulator code.
 #include "coop_puppet.h"
+#include "coop_form_copies.h"
 
 #include "coop_camera.h"
 #include "coop_cloth.h"
@@ -58,6 +59,8 @@ std::atomic<std::uint32_t> g_third_lifters{0};  // lift-hot-model-b: SetThirdCar
 std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-hot-model-b step 2: SetThirdHolders
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
+std::mutex g_self_stand_in_mutex;
+std::optional<SelfStandIn> g_self_stand_in;  // row 409: SetSelfStandIn (guarded by g_self_stand_in_mutex)
 struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
@@ -659,12 +662,14 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         }
     }
     std::uint32_t live = 0;  // LiveMask(): rebuilt each frame
+    std::uint32_t self_shown = 0;  // SelfShownMask() (row 409): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_aim{};  // LivePvpAimActor(): the same (row 382)
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> seen_actors{};  // LiveSeenActor(): the same
     if (input_.main_base == 0) {
         live_mask_.store(0, std::memory_order_relaxed);
+        self_shown_.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_actor_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_parked_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_aim_) a.store(0, std::memory_order_relaxed);
@@ -977,10 +982,12 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 ClothRun(slot, guest);  // row 375: every live copy, parked donors too (shown on their next move)
                 // Row 11 animations: a drawn stand-in (a donor) is its player's shown copy.
                 const std::uint8_t owner = PlayerOf(slot.number);
-                if (t->show != Show::hide && owner < 32) {
+                if (t->stand_in) {
+                    if (t->show != Show::hide && owner < 32) self_shown |= 1u << owner;  // row 409: never LiveMask
+                } else if (t->show != Show::hide && owner < 32) {
                     live |= 1u << owner;
                 }
-                if (t->show != Show::hide && owner < seen_actors.size() &&
+                if (!t->stand_in && t->show != Show::hide && owner < seen_actors.size() &&
                     SeenPuppetActor(slot.actor_name, perceived_.load())) {
                     seen_actors[owner] = slot.actor;  // row 177: LiveSeenActor
                 }
@@ -1072,6 +1079,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         }
     }
     live_mask_.store(live, std::memory_order_relaxed);
+    self_shown_.store(self_shown, std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_actors.size(); ++n) live_pvp_actor_[n].store(pvp_actors[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_parked.size(); ++n) live_pvp_parked_[n].store(pvp_parked[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_aim.size(); ++n) live_pvp_aim_[n].store(pvp_aim[n], std::memory_order_relaxed);
@@ -1350,6 +1358,8 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
     case Pending::gravity:
     case Pending::carrier_pose:  // (lift-anim-0131: read back next frame by CarrierPoseCall)
         break;
+    case Pending::layer:  // (row 409: StandInLayers reads the masks back next frame)
+        break;
     case Pending::sound:
         CoopPuppetSound::Finish(slot.sound, result, who, [this](const std::string& line) { Say(line); });
         break;
@@ -1546,6 +1556,10 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (auto c = NativeGravity(slot, guest)) return c;
             if (slot.body_move) return Move(slot, guest);
             return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
+        }
+        // Row 409: our own stand-in pushes and blocks nothing: its bodies to layer mask 0 before anything else.
+        if (t != nullptr && t->stand_in) {
+            if (auto c = StandInLayers(slot, guest)) return c;
         }
         // lift-hot-model: the game's own let-go of a copy our Link's Lifter still holds goes first (LetGoFirst).
         if (auto c = LetGoCall(slot)) {
@@ -1842,8 +1856,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     // Decided per actor (a --puppet-pvp pack gives only its _Pvp copies a body), and all of the rule's
     // state starts again: the new actor is warped to its place, never "at rest" by the old one's.
     ResetBody(slot);
-    slot.body = slot.number != 0 && !slot.native &&
+    slot.body = slot.number != 0 && !slot.native && !target.stand_in &&  // row 409: the stand-in has no body step
                 std::find(body_actors_.begin(), body_actors_.end(), target.actor) != body_actors_.end();
+    slot.stand_in_cleared = 0;
+    slot.stand_in_clear.clear();
     slot.probe.Reset();
     slot.scene = input_.scene;
     slot.request = 0;
@@ -3824,7 +3840,8 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
     std::optional<Vec3> read;
     // Row 312 round 8 (CoopLiftPlayer::LiftKeyed): only the slot drawing a player's liftable copy keeps that
     // player's place record and is held; the fairy's Director (its Navi as slot n) and a real Player never are.
-    const bool lift_keyed = CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name);
+    // Row 409: our own stand-in is never lift keyed (no place record: our Lifter never sees or asks for it).
+    const bool lift_keyed = !target.stand_in && CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name);
     if (g_watch_places.load(std::memory_order_relaxed) && lift_keyed) {
         // Native puppets phase 3: where the game had the copy before this write; left to the game while our
         // Link holds it (SetGameHolds): no place, turn or setter call of ours then.
@@ -4217,6 +4234,35 @@ void Director::Pose(Slot& slot, Guest& guest, const Vec3& position, const Mat3* 
 // The slot's taken actor becomes a stray: no longer the puppet, deleted until gone.
 // Only while it is still that actor (Resolve: the vtable it was taken with) and not
 // being deleted already (state 7-11): a freed or reused address is only let go.
+std::optional<Call> Director::StandInLayers(Slot& slot, Guest& guest) {
+    // Row 409 (as the form copies, CoopFormCopies::Body): every rigid body of the stand-in to layer mask 0 through the
+    // game's own setter, one call a step; the next frame reads them back. All at 0 (or none to read): done for this
+    // actor (no read again until a new actor). Reads only: no file, no parse.
+    if (slot.actor == 0 || slot.stand_in_cleared == slot.actor) return std::nullopt;
+    if (slot.stand_in_clear.empty()) {
+        const auto bodies = CoopFormCopies::ReadBodies(
+            [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, slot.actor);
+        slot.stand_in_clear = CoopFormCopies::BodiesToClear(bodies);
+        const bool waiting = std::any_of(bodies.begin(), bodies.end(), [](const CoopFormCopies::Body& b) {
+            return b.mask != 0 && !b.settled;
+        });
+        if (slot.stand_in_clear.empty() && !waiting) {
+            slot.stand_in_cleared = slot.actor;
+            Say("P" + std::to_string(slot.number) + " our stand-in: " + std::to_string(bodies.size()) +
+                " bodies at layer mask 0 (it pushes nothing)");
+            return std::nullopt;
+        }
+        if (slot.stand_in_clear.empty()) return std::nullopt;  // (an unsettled body: next frame)
+    }
+    Call c;
+    c.function = input_.main_base + CoopFormCopies::kLayerMaskSetter;
+    c.x[0] = slot.stand_in_clear.back();
+    c.x[1] = 0;
+    slot.stand_in_clear.pop_back();
+    pending_ = Pending::layer;
+    return c;
+}
+
 std::optional<Call> Director::LateStep(Slot& slot, Guest& guest) {
     for (std::size_t i = 0; i < slot.late.size(); ++i) {
         Slot::Late& l = slot.late[i];
@@ -4674,6 +4720,12 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         in.targets.push_back(std::move(t));
     }
+    // Row 409: our own carried stand-in (made ahead and parked; drawn while we are carried). Its number is ours,
+    // never a remote's (a remote with it would be our own echo: then no stand-in).
+    if (self_ && self_->number != 0 &&
+        std::none_of(in.targets.begin(), in.targets.end(), [&](const Target& o) { return o.number == self_->number; })) {
+        if (auto t = SelfTarget(*self_, own_gear, own_drawn, own_color)) in.targets.push_back(std::move(*t));
+    }
     if (settings_.debug && position && now_ms - scene_since_ms_ >= settings_.debug_delay_ms) {
         if (!debug_spot_) {
             debug_spot_ = Vec3{(*position)[0] + settings_.debug_offset[0],
@@ -4690,6 +4742,47 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         in.targets.push_back(std::move(t));
     }
     return in;
+}
+
+std::optional<Target> Planner::SelfTarget(const SelfStandIn& self, const Gear& own_gear,
+                                         std::optional<std::uint8_t> own_drawn,
+                                         std::optional<std::uint32_t> own_color) const {
+    // The same copy the other games make of us (Plan's loop for a remote: a young player, no PvP, no real Player),
+    // then its carry twin, as Plan's `twins`. No carry twin: no stand-in (the real Link's Eaten stays).
+    Target t;
+    t.number = self.number;
+    t.color = own_color ? own_color : coop::protocol::slot_color(self.number);
+    const std::string copy = ActorFor(false, t.color, self.character, self.tunic_copy, false);
+    if (carry_off_ || IsNoLiftActor(copy) ||
+        std::find(failed_lifts_.begin(), failed_lifts_.end(), copy) != failed_lifts_.end() ||
+        !std::binary_search(settings_.carry_actors.begin(), settings_.carry_actors.end(), CarryActor(copy))) {
+        return std::nullopt;
+    }
+    t.actor = CarryActor(copy);
+    if (self.character != 0 && IsCharacterActor(t.actor)) {
+        t.custom = (static_cast<std::uint64_t>(self.character) << 32) | (self.custom & 0xFFFFFFu);
+    }
+    t.position = self.position;
+    if (self.rotation) {
+        t.rotation = QuatToMatrix(*self.rotation);
+        t.turn = self.rotation;
+    }
+    t.show = self.show ? Show::show : Show::hide;
+    t.why = self.show ? "our carried stand-in" : "our stand-in, parked";
+    // The pose the other games play for us (CoopLiftPlayer::CarriedAnimation), parked too: posed before it shows.
+    t.anim = Anim{std::string(kSelfStandInPose), 0.0f, 1.0f};
+    t.anim_serial = 1;
+    t.gear = own_gear;
+    const bool own_copy = self.look_copy && *self.look_copy >= 1 && *self.look_copy <= settings_.look_copies;
+    if (own_copy) DressInLook(t.gear, *self.look_copy, settings_.look_items);
+    DressInBlades(t.gear, self.number, settings_.blade_items, settings_.blade_copies);
+    if (!own_copy && settings_.look_neutral > settings_.look_copies) {
+        DressInLook(t.gear, settings_.look_neutral, settings_.look_items);
+    }
+    DressInTwins(t.gear, settings_.look_twins, settings_.blade_twins);
+    t.drawn = own_drawn;
+    t.stand_in = true;
+    return t;
 }
 
 std::vector<std::string> PackQuietScenes(std::string_view manifest) {
@@ -5700,6 +5793,16 @@ void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {
     g_third_lifted.store(on ? lifted : 0, std::memory_order_relaxed);
 }
 
+void SetSelfStandIn(std::optional<SelfStandIn> self) {
+    if (self && !g_watch_places.load()) self.reset();   // (only in a co-op session)
+    std::lock_guard lock(g_self_stand_in_mutex);
+    g_self_stand_in = std::move(self);
+}
+
+bool SelfStandInDrawn(std::uint8_t number) {
+    return number >= 1 && number < 32 && g_director && (g_director->SelfShownMask() & (1u << number)) != 0;
+}
+
 void SetOurCarrier(std::uint8_t number) {
     g_our_carrier.store(g_watch_places.load() ? number : 0, std::memory_order_relaxed);
 }
@@ -5939,6 +6042,10 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     g_planner->SetFailedTunics(g_director->FailedTunics());
     g_planner->SetFailedLifts(g_director->FailedLifts());
     g_planner->SetCarryOff(g_director->CarryOff());
+    {
+        std::lock_guard lock(g_self_stand_in_mutex);
+        g_planner->SetSelfStandIn(g_self_stand_in);
+    }
     auto input = g_planner->Plan(main_base, scene, position, local_event, remotes, now_ms, own_gear, own_drawn, own_color);
     if (main_base != 0) CoopLocalGame::AddTargets(input);   // local co-op's players (coop_local_game.h)
     input.made_ms = now_ms;

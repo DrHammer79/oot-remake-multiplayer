@@ -14,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -34,6 +35,8 @@
 #include "coop_objects.h"
 #include "coop_pose.h"
 #include "coop_puppet.h"
+#include "coop_carried_pose.h"
+#include "coop_look_share.h"
 
 namespace CoopLiftPlayerGame {
 namespace {
@@ -107,6 +110,11 @@ struct Glue {
     // Row 408 (CoopLiftPlayer::AfterLift): our Link was in a lift (held, thrown, its input off or put); the frame all of
     // that is over, EndOurLift puts back everything the lift set, whatever ended it (present thread).
     CoopLiftPlayer::AfterLift after_lift;
+    // Row 409 (coop_carried_pose.h StandIn): a player in lift reach last frame (the edge's hysteresis), and whether
+    // our real Link is hidden under our carried stand-in (present thread writes; the calc thread's caller reads).
+    bool stand_in_near = false;
+    std::uint8_t look_self = 0;  // row 409: the number CoopLookShare::SetSelf last got (said only on a change)
+    std::atomic<bool> hide_real{false};
 };
 
 Glue& TheGlue() {
@@ -147,6 +155,13 @@ void CarriedPose(std::optional<coop::host::PlayerReading>& reading) {
 
 bool Carried() {
     return On() && TheGlue().carried.load(std::memory_order_relaxed);
+}
+
+static_assert(CoopPuppet::kSelfStandInPose == kCarriedPose, "our stand-in plays the pose the other games play for us");
+
+bool HideRealLink() {
+    // (only while carried: the frame the carry ends, he is shown again before anything else)
+    return Carried() && TheGlue().hide_real.load(std::memory_order_relaxed);
 }
 
 bool OurInputOff() {
@@ -190,6 +205,7 @@ void SetFlightVelocity(const std::optional<Vec3>& v, std::uint64_t now_us) {
 void EndOurLift(Glue& g) {
     g.input_off_us.store(0);
     g.carried.store(false);
+    g.hide_real.store(false);  // row 409: the real Link shown again at once (the stand-in is parked next frame)
     CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
     g.flying = false;
     SetFlightVelocity(std::nullopt, 0);
@@ -245,6 +261,50 @@ void ShowLifts(const Lifter& lifter, std::uint8_t carried_by, const std::vector<
     }
 }
 
+// Row 409 (owner 12-02: "Both games should look identical"): our own carried stand-in, the carry twin of us the
+// other games draw (CoopPuppet::SelfStandIn), made ahead while a carry may come and drawn while we are carried, with
+// our real Link hidden under it (CoopCarriedPose::StandIn has the order). Present thread (Frame only).
+template <class RemotesFn>
+void StandInFrame(Glue& g, std::uint8_t self, const Local& local, const std::optional<std::string>& scene,
+                  const std::optional<coop::host::PlayerReading>& reading, RemotesFn& remotes) {
+    using Planner = CoopPuppet::Planner;
+    bool near = false;
+    if (local.young && local.our_link && scene) {
+        const float reach = g.stand_in_near ? Planner::kLiftLeaveM : Planner::kLiftNearM;
+        for (const auto& r : remotes()) {  // any player here may lift us (Planner::LiftNear's reach, either age)
+            if (r.number == self || !r.scene || !coop::protocol::same_place(*r.scene, *scene)) continue;
+            const float dx = r.position[0] - (*local.our_link)[0], dy = r.position[1] - (*local.our_link)[1],
+                        dz = r.position[2] - (*local.our_link)[2];
+            if (std::fabs(dy) <= Planner::kLiftNearUpM && dx * dx + dz * dz <= reach * reach) near = true;
+        }
+    }
+    g.stand_in_near = near;
+    const bool carried = g.carried.load(std::memory_order_relaxed);
+    const auto f = CoopCarriedPose::StandIn(true, local.young, near || g.victim.By() != 0, carried,
+                                            CoopPuppet::SelfStandInDrawn(self), false);
+    g.hide_real.store(f.hide_real, std::memory_order_relaxed);
+    if (!f.want || !reading) {
+        CoopPuppet::SetSelfStandIn(std::nullopt);
+        return;
+    }
+    CoopPuppet::SelfStandIn in;
+    in.number = self;
+    in.show = f.show;
+    in.position = Vec3{reading->position[0], reading->position[1], reading->position[2]};
+    if (f.show) {
+        // Row 410 (owner rc9: our own Link still fell to the ground while held): shown, the stand-in sits at the
+        // carrier's hands (the hold place they send, HeldStill's), not at our real Link, so it never relies on him
+        // staying held up; with no fresh hold place, our Link's own place as before.
+        if (const auto hands = OurHoldHands()) in.position = Vec3{(*hands)[0], (*hands)[1], (*hands)[2]};
+    }
+    in.rotation = reading->rotation;
+    in.tunic_copy = CoopPuppet::TunicCopyOf(self);
+    in.look_copy = CoopLookShare::CopyOf(self);
+    in.character = CoopLookShare::OwnCharacter();
+    in.custom = CoopLookShare::OwnCustom();
+    CoopPuppet::SetSelfStandIn(std::move(in));
+}
+
 }  // namespace
 
 void Frame(const std::optional<std::string>& scene, const std::optional<coop::host::PlayerReading>& reading,
@@ -284,6 +344,12 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         ShowLifts(g.lifter, 0, {});
         EndOurLift(g);  // row 408: the same reset as every other end path
         g.after_lift.Reset();
+        g.stand_in_near = false;
+        CoopPuppet::SetSelfStandIn(std::nullopt);  // row 409: no stand-in out of a session
+        if (g.look_self != 0) {
+            g.look_self = 0;
+            CoopLookShare::SetSelf(0);  // (and no copy of ours in the look pool)
+        }
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -296,6 +362,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             status = me->status.value_or(0);
         }
     });
+    if (self != g.look_self) {
+        g.look_self = self;
+        CoopLookShare::SetSelf(self);  // row 409: our stand-in's own look copy, after the others' (no lock each frame)
+    }
 
     std::vector<proto::Message> send;
     if (share_now || now_us - g.share_at_us >= kShareEveryUs) {
@@ -589,6 +659,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         LOG_INFO(Core, "coop: lift: our Link's lift is over: input, gravity, speed, hands and pose all its own again");
     }
     ShowLifts(g.lifter, g.victim.By(), g.watcher.Carries());
+    StandInFrame(g, self, local, scene, reading, Remotes);
 
     if (send.empty()) {
         return;
