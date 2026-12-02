@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "coop_carried_pose.h"
 #include "coop_lift_player.h"
@@ -2527,4 +2528,82 @@ TEST_CASE("row 408: our Link's lift, every end path, runs the one end-of-lift re
         CHECK(v.By() == 0);
         CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now += kFrame)), now));  // nothing owed twice
     }
+}
+
+namespace {
+// Row 408 (Coordinator #226: every blink is a bug, rows 394/395/404). Frames of one copy's fresh remake as the
+// Director runs it (FreshCopies): `create` frames from the ask to a live actor (rc8 A 6098-6182: 117 ms = 7 frames),
+// `dress` frames more until its gear is on. Returns, per frame, how many actors are drawn at the copy's place, and
+// which actor the copy's number draws. `fresh`: row 408's hidden spare and one-frame swap; else 844517ff8's remake
+// (the copy's own actor deleted, then made again in its slot).
+struct Drawn {
+    int count = 0;
+    int copy_actor = 0;  // 1 the lifted (old) actor, 2 the fresh one, 0 none
+};
+std::vector<Drawn> FreshFrames(bool fresh, int create, int dress) {
+    std::vector<Drawn> out;
+    if (!fresh) {
+        out.push_back({0, 0});                                     // the delete: gone from the next frame
+        for (int i = 0; i < create; ++i) out.push_back({0, 0});    // nothing drawn while it is made again
+        for (int i = 0; i < 30; ++i) out.push_back({1, 2});
+        return out;
+    }
+    // The spare: asked, made (hidden: parked, never drawn at the copy's place), parked frames counted, dressed.
+    int spare_live = -1, parked = 0;
+    bool swapped = false;
+    std::uint32_t old_frames = 0;
+    bool old_drawn = false;
+    for (int f = 0; f < 400; ++f) {
+        if (!swapped && spare_live < 0 && f >= create) spare_live = f;
+        const bool live_parked = spare_live >= 0 && f > spare_live;  // (its first hide is said the frame after)
+        parked = live_parked ? parked + 1 : 0;
+        const bool worn_same = live_parked && f - spare_live >= dress;
+        Drawn d;
+        if (!swapped && FreshSwapNow(true, live_parked, static_cast<std::uint32_t>(parked), worn_same)) {
+            swapped = true;
+            old_drawn = true;
+            old_frames = 1;
+        } else if (old_drawn && old_frames >= kFreshOverlapFrames) {
+            old_drawn = false;  // no target: deleted (gone from this frame at the earliest)
+        } else if (old_drawn) {
+            ++old_frames;
+        }
+        d.copy_actor = swapped ? 2 : 1;
+        d.count = 1 + (old_drawn && swapped ? 1 : 0);
+        out.push_back(d);
+        if (swapped && !old_drawn && f > 0 && out.size() > 40) break;
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("row 408: the fresh copy is swapped in with no frame where no copy is drawn (no blink)") {
+    for (const int create : {1, 7, 30}) {
+        for (const int dress : {0, 20, 500}) {
+            CAPTURE(create);
+            CAPTURE(dress);
+            const auto old_rule = FreshFrames(false, create, dress);
+            const auto new_rule = FreshFrames(true, create, dress);
+            int old_gaps = 0;
+            for (const auto& d : old_rule) old_gaps += d.count == 0 ? 1 : 0;
+            CHECK(old_gaps >= 1);  // 844517ff8: deleted then made again: the blink the owner reports
+            bool swapped = false;
+            int frames_both = 0;
+            for (const auto& d : new_rule) {
+                CHECK(d.count >= 1);       // every frame a copy is drawn at the copy's place
+                CHECK(d.copy_actor != 0);
+                if (d.copy_actor == 2) swapped = true;
+                if (swapped) CHECK(d.copy_actor == 2);  // never back to the lifted actor
+                frames_both += d.count == 2 ? 1 : 0;
+            }
+            CHECK(swapped);  // (dressed or not: by kFreshDressMaxFrames at the latest)
+            CHECK(frames_both == static_cast<int>(kFreshOverlapFrames));  // the old one stays just the overlap
+        }
+    }
+    CHECK_FALSE(FreshSwapNow(false, true, 1000, true));  // the copy not live: no swap (its next actor is fresh anyway)
+    CHECK_FALSE(FreshSwapNow(true, false, 1000, true));  // the spare not made or not parked yet
+    CHECK_FALSE(FreshSwapNow(true, true, kFreshParkedFrames - 1, true));
+    CHECK(FreshSwapNow(true, true, kFreshParkedFrames, true));
+    CHECK_FALSE(FreshSwapNow(true, true, kFreshParkedFrames, false));  // waits for its gear ...
+    CHECK(FreshSwapNow(true, true, kFreshDressMaxFrames, false));      // ... a while at most
 }
