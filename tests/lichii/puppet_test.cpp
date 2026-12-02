@@ -871,6 +871,46 @@ TEST_CASE("puppet: a create that never arrives is tried again later") {
     CHECK(calls[0].function == kBase + addr::kCreate);
 }
 
+TEST_CASE("puppet: a create the old scene asked for ends at the scene change and is made again at once (rc14 B1)") {
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    d.SetInput(Wants({At(1, 0, 0, 0)}, "Graveyard_Child"));
+    auto calls = Frame(d, g, 0);
+    REQUIRE(calls.size() == 2);  // block, then the create (never landed: the warp's load ends it)
+    const std::uint64_t old_handle = calls[1].x[3];
+    REQUIRE(d.Slots()[0].phase == Phase::creating);
+    Frame(d, g, 500);
+    // The load (no scene), then the new scene with the player there.
+    d.SetInput(Wants({}, ""));
+    CHECK(Frame(d, g, 1000).empty());
+    CHECK(d.Slots()[0].phase == Phase::creating);  // a load alone ends nothing
+    d.SetInput(Wants({At(1, 5, 0, 0)}, "KakarikoVillage_Child"));
+    std::uint64_t t = 3000;
+    std::uint64_t made_at = 0;
+    std::uint64_t new_handle = 0;
+    for (; t < 3000 + Director::kCreateTimeoutMs && made_at == 0; t += 250) {
+        for (const auto& c : Frame(d, g, t)) {
+            if (c.function == kBase + addr::kCreate) {
+                made_at = t;
+                new_handle = c.x[3];
+            }
+        }
+    }
+    REQUIRE(made_at != 0);
+    CHECK(made_at < 3000 + 5000);  // not after the 10 s timeout nor its 5 s retry wait
+    CHECK(new_handle != old_handle);
+    CHECK(d.Slots()[0].scene == "KakarikoVillage_Child");
+    CHECK(g.guest.Get<std::uint64_t>(old_handle) == 0);  // the old request forgotten (LateStep)
+    bool timed_out = false, ended = false;
+    for (const auto& line : log) {
+        timed_out = timed_out || line.find("not spawned after") != std::string::npos;
+        ended = ended || line.find("not made before the scene changed") != std::string::npos;
+    }
+    CHECK_FALSE(timed_out);
+    CHECK(ended);
+}
+
 TEST_CASE("puppet: no more than the frame's limit of calls") {
     Game g;
     Director d;

@@ -717,6 +717,15 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             slot.phase != Phase::deleting) {
             continue;
         }
+        // rc14 owner log B1 (hookshot_log-B 4249 -> 5108): a create asked in the old scene just before a warp never
+        // lands (the load ends the game's requests); waiting out kCreateTimeoutMs in the new scene left the other
+        // player unseen ~15 s and counted as a native timeout (two = the plain puppet for the session). Ended at
+        // the first frame of the new scene: watched as a late request (LateStep forgets it, its handle cleared),
+        // made again at once, never a timeout.
+        if (slot.phase == Phase::creating && !input_.scene.empty() && input_.scene != slot.scene) {
+            CreateEndedByLoad(slot, guest, now_ms);
+            continue;
+        }
         if (slot.phase == Phase::creating) {
             Poll(slot, guest, now_ms);
             if (slot.phase != Phase::creating) {
@@ -4614,6 +4623,25 @@ void Director::TookActor(Slot& slot, std::uint64_t actor, std::uint64_t vtable) 
     slot.vtable = vtable;
     lift_taken_.insert(slot.actor_name);  // made once: a later drop is a load's, not the pack's
     carry_made_ = carry_made_ || IsCarryActor(slot.actor_name);
+}
+
+void Director::CreateEndedByLoad(Slot& slot, Guest& guest, std::uint64_t now_ms) {
+    Say("P" + std::to_string(slot.number) + " " + slot.actor_name + ": asked in " + slot.scene +
+        ", not made before the scene changed to " + input_.scene + " after " + std::to_string(now_ms - slot.since_ms) +
+        " ms: the load ends its request; made again here at once (not a timeout)");
+    if (slot.taken != 0) {
+        Abandon(slot, guest, now_ms, "its scene changed while it was made");  // (only while still alive)
+    } else if (slot.handle != 0) {
+        if (slot.late.size() + 1 >= block::kHandleCount) {
+            slot.late.erase(slot.late.begin());
+        }
+        slot.late.push_back({slot.handle, slot.request, slot.actor_name, slot.scene, now_ms});
+    }
+    slot.handle = 0;
+    slot.request = 0;
+    slot.phase = Phase::idle;
+    slot.retry_ms = now_ms;
+    slot.take = slot.drop = false;  // never a take or drop on the old scene's request
 }
 
 void Director::Abandon(Slot& slot, Guest& guest, std::uint64_t now_ms, const char* why) {
