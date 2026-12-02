@@ -8149,11 +8149,11 @@ std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool aft
         c.x[0] = tv::kBlockSize;
         return c;
     }
-    // Row 402 rc9b: thrown, the arc's velocity (OurFlightVelocity): the game's own collided move flies it.
+    // Row 412: thrown, put on the arc at this game frame's time, then the arc's velocity (OurFlight).
     // Row 410: held (not thrown), the hands put now and velocity 0 (CoopLiftPlayer::HeldFrameOf).
-    const auto flight_velocity = CoopLiftPlayerGame::OurFlightVelocity();
-    const bool flight = flight_velocity.has_value();
-    const auto frame = CoopLiftPlayer::HeldFrameOf(flight_velocity, CoopLiftPlayerGame::OurHoldHands());
+    const auto flight_frame = CoopLiftPlayerGame::OurFlight();
+    const bool flight = flight_frame.has_value();
+    const auto frame = CoopLiftPlayer::HeldFrameOf(flight_frame, CoopLiftPlayerGame::OurHoldHands());
     std::optional<CoopPuppet::Call> put;
     if (frame.put && guest.Write(*link + kActorPosition, frame.put->data(), sizeof *frame.put)) {
         CoopPuppet::Call c;
