@@ -192,7 +192,14 @@ inline constexpr float kYieldSlackM = 0.03f;
 // The copy's place with our own Link given way to: `copy` moved the shortest way (sideways, or down
 // under his feet, or up over his head) so the two only touch. No overlap deeper than kYieldSlackM:
 // `copy.feet` as it is. `moved`: how far it was moved.
-inline Vec3 Yield(const Capsule& copy, const Capsule& ours, float* moved = nullptr) {
+// Row 384 (owner rc4: "throwing a carried player does not work"): `floor_ok` false = never 'under': the copy of the
+// player who carries or threw our Link (CoopPuppet::OurCarrier) gives way sideways, away from him, so it is never his
+// floor (rc4 A: carried on the carrier copy playing 'Slide', each throw's Fall landed on it after 2 frames). The
+// carrier's picture stays on their place; only its body steps aside, and our Link's own Fall goes on past it. It steps
+// aside already while his feet are up to kNotFloorM over its top (held in the hands, or falling onto it): a copy that
+// only waited for an overlap would be touched, not overlapped, once he lands, and stay his floor.
+inline constexpr float kNotFloorM = 0.5f;
+inline Vec3 Yield(const Capsule& copy, const Capsule& ours, float* moved = nullptr, bool floor_ok = true) {
     if (moved != nullptr) {
         *moved = 0.0f;
     }
@@ -205,6 +212,19 @@ inline Vec3 Yield(const Capsule& copy, const Capsule& ours, float* moved = nullp
     const float side = copy.radius + ours.radius - flat;       // how deep sideways
     const float under = copy.feet[1] + copy.height - ours.feet[1];  // the copy's top over our feet
     const float over = ours.feet[1] + ours.height - copy.feet[1];   // our top over the copy's feet
+    if (!floor_ok && side > kYieldSlackM && under > -kNotFloorM && under <= over) {
+        Vec3 aside = copy.feet;  // our Link over it or about to land on it: out sideways until they only touch
+        if (flat > 1e-4f) {
+            aside[0] += dx / flat * side;
+            aside[2] += dz / flat * side;
+        } else {
+            aside[0] += side;
+        }
+        if (moved != nullptr) {
+            *moved = side;
+        }
+        return aside;
+    }
     const float least = std::min({side, under, over});
     if (least <= kYieldSlackM) {
         return copy.feet;

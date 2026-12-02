@@ -162,6 +162,26 @@ Body& TheBody();
 inline bool CarrierCommand(std::string_view command) {
     return command.size() > 4 && command.substr(0, 4) == "Lift";
 }
+
+// Row 384 part 2 (owner rc4: after a carry, on the OTHER screen the carrier stays in the carry pose and the carried
+// player in the carried pose for ever; both fine on their own screens). A copy's AS is told its player's command
+// (Director::Animate) only on frames the pose copy does not drive it; while it drives, the director forgot what it
+// told the AS (puppet-anim #36/#41) and the AS loops its last command under the bone writes. During a carry that last
+// command is a carry pose: kPose on the carried player's copy (CoopPose::AsShown: no bones, its AS shows the pose;
+// on a _Carry twin Ruto's clip retargeted) and a Lift* on the carrier's copy. The carry ends (thrown, put down,
+// dropped on a hit, freed, the carried or the carrier leaving, dying or warping) and the pose copy drives again the
+// very next frame, so the AS was never told the carry was over: it kept the carry pose. So a carry pose the AS was
+// last told is remembered under the pose copy (keep), and the first frame its player's command is no carry pose any
+// more, that command is played once (replay); every other command is forgotten as before (forget).
+inline bool CarryPose(std::string_view command) {
+    return command == kPose || CarrierCommand(command);
+}
+enum class UnderPoseCopy { forget, keep, replay };
+inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now) {
+    if (!CarryPose(told)) return UnderPoseCopy::forget;
+    if (CarryPose(now)) return UnderPoseCopy::keep;  // still in the carry (or its last frames in the show delay)
+    return UnderPoseCopy::replay;
+}
 inline std::uint64_t SteadyMs() {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
