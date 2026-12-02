@@ -176,8 +176,15 @@ inline bool CarrierCommand(std::string_view command) {
 inline bool CarryPose(std::string_view command) {
     return command == kPose || CarrierCommand(command);
 }
-enum class UnderPoseCopy { forget, keep, replay };
-inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now) {
+// Row 399 (owner rc5, 384 still broken: B's screen kept A in the carried pose after B's carry, rc5 B 7487/7622 show
+// the replay was made): a play is ONE step of Director::Animate. Its play's Finish leaves the frame set and the
+// partial slots' syncs (slots 1..n follow slot 0, kSyncAsSlot) for the next calls; under the pose copy the very next
+// call came here again, forgot the name and returned, so those steps never ran and slots 1..n kept 'Eaten' (synced to
+// them during the carry, when Animate ran in full). `replay_owed`: a replay's frame set or syncs are still owed
+// (finish: Animate goes on until it has nothing left to do, then the name is forgotten as before).
+enum class UnderPoseCopy { forget, keep, replay, finish };
+inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now, bool replay_owed = false) {
+    if (replay_owed) return UnderPoseCopy::finish;
     if (!CarryPose(told)) return UnderPoseCopy::forget;
     if (CarryPose(now)) return UnderPoseCopy::keep;  // still in the carry (or its last frames in the show delay)
     return UnderPoseCopy::replay;

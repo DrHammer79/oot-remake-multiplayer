@@ -193,12 +193,21 @@ inline constexpr float kYieldSlackM = 0.03f;
 // under his feet, or up over his head) so the two only touch. No overlap deeper than kYieldSlackM:
 // `copy.feet` as it is. `moved`: how far it was moved.
 // Row 384 (owner rc4: "throwing a carried player does not work"): `floor_ok` false = never 'under': the copy of the
-// player who carries or threw our Link (CoopPuppet::OurCarrier) gives way sideways, away from him, so it is never his
+// player who carries or threw our Link (FloorOk below, row 399: the whole carry) gives way sideways, away from him, so it is never his
 // floor (rc4 A: carried on the carrier copy playing 'Slide', each throw's Fall landed on it after 2 frames). The
 // carrier's picture stays on their place; only its body steps aside, and our Link's own Fall goes on past it. It steps
 // aside already while his feet are up to kNotFloorM over its top (held in the hands, or falling onto it): a copy that
 // only waited for an overlap would be touched, not overlapped, once he lands, and stay his floor.
 inline constexpr float kNotFloorM = 0.5f;
+// Row 399 (owner rc5: "throwing a carried player still does not work"; rc5 B 4821/4906/5004/...: each throw's Fall ended
+// in Land after 2 velocity gives, and while held the game played 'Wait'/'Land' on our Link's slot 0 (B 4674/4971,
+// skipped by the carried pose): he STOOD on the carrier copy's body through the hold, because 06ca0c171 stepped it
+// aside only from the throw on, a setter (queued teleport) a frame behind the launch. So the carrier's copy is never
+// his floor for the WHOLE carry (`our_carrier`: CoopPuppet's SetOurCarrier, from the lift's yes until his landing,
+// held, dropped, put down or thrown): at the throw it is already out from under him. `copy_player`: the copy's player.
+inline bool FloorOk(std::uint8_t our_carrier, std::uint8_t copy_player) {
+    return our_carrier == 0 || our_carrier != copy_player;
+}
 inline Vec3 Yield(const Capsule& copy, const Capsule& ours, float* moved = nullptr, bool floor_ok = true) {
     if (moved != nullptr) {
         *moved = 0.0f;

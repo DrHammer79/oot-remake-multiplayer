@@ -1949,6 +1949,12 @@ TEST_CASE("lift-anim-0131, a third game's carrier plays its carry, its own AI's 
         CHECK(UnderPose("LiftWait", "LiftThrow") == UnderPoseCopy::keep);
         CHECK(UnderPose("LiftThrow", "Wait") == UnderPoseCopy::replay);  // the carrier after the throw
         CHECK(UnderPose("LiftWalk", "DamageS") == UnderPoseCopy::replay);  // dropped on a hit
+        // Row 399 (rc5 B 7487/7622: replayed, still stuck): the replay's frame set and partial-slot syncs are owed
+        // after its play; until they are made the copy goes on through Animate (finish), whatever was told or is now.
+        CHECK(UnderPose("Fall", "Fall", true) == UnderPoseCopy::finish);  // the replayed 'Fall', slots 1..n owed
+        CHECK(UnderPose("Land", "Wait", true) == UnderPoseCopy::finish);
+        CHECK(UnderPose("Fall", "Fall", false) == UnderPoseCopy::forget);  // all made: the pose copy alone again
+        CHECK(UnderPose("Eaten", "Eaten", false) == UnderPoseCopy::keep);  // a new carry before: kept as before
     }
     SUBCASE("not carrying: nothing held, every play the game's (lock-free)") {
         Carriers c;

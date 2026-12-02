@@ -191,15 +191,14 @@ namespace {
 // lift-anim-0131 (CoopLiftPlayer::ShownOfLifts): every lift in our game shown natively. A carried player's copies play
 // the carried pose their samples name (not their bones); the player carrying our Link is shown by their look donor
 // (their bones: the game's own Ruto carry). Said once per change. Present thread (Frame only).
-void ShowLifts(const Lifter& lifter, std::uint8_t carried_by, const std::vector<Watcher::Carry>& watched,
-               bool thrown = false) {
+void ShowLifts(const Lifter& lifter, std::uint8_t carried_by, const std::vector<Watcher::Carry>& watched) {
     static LiftShown said;
     const Lifter::State st = lifter.Now();
     const std::uint8_t we_hold =
         st == Lifter::State::holding || st == Lifter::State::flying ? lifter.Held() : std::uint8_t{0};
     const LiftShown now = ShownOfLifts(we_hold, carried_by, watched);
     CoopPose::SetAsShown(now.carried);
-    CoopPuppet::SetOurCarrier(now.our_carrier, thrown);  // row 384: thrown: their copy's body is not his floor
+    CoopPuppet::SetOurCarrier(now.our_carrier);  // row 399: held or thrown, their copy's body is never his floor
     if (now != said) {
         said = now;
         LOG_INFO(Core, "coop: lift: shown: carried players (their carried pose, not their bones) mask {:#x}; our carrier "
@@ -534,7 +533,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                                                       : "");
         send.emplace_back(*step.freed);
     }
-    ShowLifts(g.lifter, g.victim.By(), g.watcher.Carries(), g.victim.Thrown());
+    ShowLifts(g.lifter, g.victim.By(), g.watcher.Carries());
 
     if (send.empty()) {
         return;
