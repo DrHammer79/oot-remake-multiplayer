@@ -253,6 +253,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if (g.lifter.Held() != 0 || g.victim.By() != 0) {
             LOG_INFO(Core, "coop: lift: not connected: the lift ends");
         }
+        // Owner (row 406): no lasting effects. A lift or a flight ended by the disconnect drops our Link's pinned put
+        // at once (else the walk keeps putting it in the hands for up to 200 ms).
+        CoopObjects::ForgetOurLinkPut();
         g.lifter.Reset();
         g.victim.Reset();
         g.watcher.Reset();
