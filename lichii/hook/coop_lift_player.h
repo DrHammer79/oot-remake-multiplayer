@@ -1680,7 +1680,7 @@ public:
                 return;
             }
         }
-        if (entries_.size() < kMax) entries_.push_back(Entry{actor, 0, false});
+        if (entries_.size() < kMax) entries_.push_back(StilledCopy{actor, 0, false});
     }
     // Once a frame: the call to make, if any. 0 first (a copy just stilled that still has its gravity), then 1 for a
     // copy not stilled for kQuietFrames; a copy never given 0 is forgotten without a call.
@@ -1726,12 +1726,12 @@ public:
     std::size_t Size() const { return entries_.size(); }
 
 private:
-    struct Entry {
+    struct StilledCopy {
         std::uint64_t actor = 0;
         std::uint32_t quiet = 0;
         bool off = false;
     };
-    std::vector<Entry> entries_;
+    std::vector<StilledCopy> entries_;
 };
 
 // The call's checks: a vtable in main's data and a function in main's text, 4-byte aligned (as NativeGravity).
