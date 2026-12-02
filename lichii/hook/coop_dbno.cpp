@@ -332,7 +332,7 @@ std::uint8_t Machine::PickReviver(const Input& in) const {
     for (const Teammate& t : in.team) {
         if (!ValidPlayer(t.number) || t.state != State::up || !t.in_game || !t.scene || !in.scene ||
             !coop::protocol::same_place(*t.scene, *in.scene) || !t.position ||
-            !InReach(in.position, *t.position, kReviveSlack)) {
+            !InReach(in.position, *t.position, t.number == reviver_ ? kReviveKeepSlack : kReviveSlack)) {
             continue;
         }
         const std::uint64_t at = hold_us_[t.number];
@@ -431,7 +431,11 @@ Output Machine::Frame(const Input& in) {
         // Offline (a blip, or the rules not yet heard) nobody is counted:
         // the wipe waits, the bleed-out runs on.
         alone_us_ = someone_up || !in.connected ? 0 : alone_us_ + step;
-        reviver_ = PickReviver(in);
+        // A frame with no Link read (no life, no place: a hitch, a load) takes no time and keeps the reviver as it
+        // is: judged with no position, it dropped the reviver and emptied the ring (row 389).
+        if (in.life) {
+            reviver_ = PickReviver(in);
+        }
         if (reviver_ == 0 && someone_up && !AnyNearby(in)) {
             // Rows 318 + 334: downed only with someone nearby. The last one
             // nearby left (past kNearbyGraceUs; a door's load from beside us
