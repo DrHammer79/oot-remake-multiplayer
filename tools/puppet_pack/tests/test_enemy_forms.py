@@ -540,6 +540,36 @@ class EnemyFormTest(unittest.TestCase):
         self.assertEqual(len(sched["BrainVerbs"]), 2)  # (the enemy's own is not changed)
         self.assertEqual(enemy_forms.form_scheduler({"BrainVerbs": []}), {"BrainVerbs": []})
 
+    def test_the_hook_lets_every_interrupt_verb_run(self):
+        # review-forms-342-2: the kept interrupt root asks the body's reactions (guard, repelled, huge hit, frozen ...),
+        # not only SmallHit/Die; the hook (OnRequest's WorldVerb) must let each run. One table, both sides.
+        import re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_game.h"), encoding="utf-8") as f:
+            game = f.read()
+        body = game[game.index("kInterruptVerbs[] = {"):]
+        body = body[:body.index("};")]
+        hook = [int(n) for n in re.findall(r"\b(\d+)\b", body.split("{", 1)[1])]
+        self.assertEqual(hook, sorted(enemy_forms.INTERRUPT_VERBS.values()))
+        self.assertEqual(len(hook), len(set(hook)))
+        self.assertTrue(all(n.startswith("Interrupt") for n in enemy_forms.INTERRUPT_VERBS))
+        for name, number in (("InterruptSmallHit", 134), ("InterruptMediumHit", 135), ("InterruptHugeHit", 136),
+                             ("InterruptDie", 141), ("InterruptGuard", 142), ("InterruptRepelled", 146),
+                             ("InterruptFrozen", 148), ("InterruptDown", 165)):
+            self.assertEqual(enemy_forms.INTERRUPT_VERBS[name], number)
+        self.assertTrue(all(0 < n < 282 for n in hook))  # (CoopBossNative::addr::kActionVerbCount)
+        for v in (1, 4, 40, 112):  # Walk, Run, Wait, BasicAttack: never the world's
+            self.assertNotIn(v, hook)
+        self.assertIn("WorldVerb(a->verb)", open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_game.cpp"),
+                                                 encoding="utf-8").read())
+
+    def test_a_reaction_the_hook_does_not_know_is_left_out(self):
+        m, gai = checked_members(commands=STALCHILD_MOVES + ["InterruptSmallHit", "InterruptGuard:Front"])
+        self.assertEqual(check(m, gai), 1)
+        m, gai = checked_members(commands=STALCHILD_MOVES + ["InterruptMadeUp"])
+        with self.assertRaisesRegex(enemy_forms.FormError, "reaction the hook does not know: InterruptMadeUp"):
+            check(m, gai)
+
     def test_the_copies_never_set_a_brain_verb_on_a_form_with_none(self):
         # The form keeps no brain verb (P-AI) and its brain root sets none (check_form_brain). The copies' caller
         # (coop_form_copies_game.cpp, P-SYNC's file) still sets the fight verb, but only once the copy's own brain

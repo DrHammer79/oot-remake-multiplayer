@@ -61,11 +61,6 @@ constexpr std::int32_t kMaxBodyList = 64;  // (a sanity bound for the read)
 constexpr std::uint64_t kBlockSize = bn::addr::kRequestSize;
 constexpr std::uint64_t kFindEveryFrames = 30;  // our Link found again on the actor list this often (or when he went)
 
-// The form's own AI's asks the driver leaves to the game (the world's): falling, landing, the hit reactions, death.
-constexpr bool WorldVerb(std::int32_t v) {
-    return v == 32 /* Land */ || v == 33 /* Fall */ || v == ef::verb::kInterruptSmallHit ||
-           v == ef::verb::kInterruptDie;
-}
 
 std::set<std::string> InstalledForms() {
     // Every mod folder's coop_puppet.json under LoadDir/<title id>, as coop_spawn's PackStandIns reads them.
