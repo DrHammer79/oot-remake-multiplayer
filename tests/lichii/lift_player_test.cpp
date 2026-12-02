@@ -4,6 +4,9 @@
 // docs/native-puppets.md "Lifting another player").
 #include <doctest/doctest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 
 #include "coop_carried_pose.h"
@@ -2320,4 +2323,28 @@ TEST_CASE("row 406 rc8c (fails on 60fb2f97e, B 29930): a throw that finds our he
         CHECK(s.flying);
         CHECK_FALSE(s.released);  // rc8c: released + blocked on frame 1 ('the game stopped it', B 29930 ... 34762)
     }
+}
+
+TEST_CASE("row 406 no lasting effects: every lift end in the glue drops our Link's pinned put at once") {
+    // The glue (coop_lift_player_game.cpp) is not built in the unit tests, so its source is checked: the not-connected
+    // reset and every end of a thrown flight call CoopObjects::ForgetOurLinkPut (else a put lingers up to 200 ms).
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_lift_player_game.cpp",
+                    std::ios::binary);
+    REQUIRE(f);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    const std::string src = ss.str();
+    const auto block = [&](const std::string& from, const std::string& to) {
+        const auto a = src.find(from);
+        REQUIRE(a != std::string::npos);
+        const auto b = src.find(to, a);
+        REQUIRE(b != std::string::npos);
+        return src.substr(a, b - a);
+    };
+    // Not connected: the lift ends; the put goes in the same block, before the Victim is reset.
+    const std::string disconnect = block("if (session == nullptr) {", "g.victim.Reset();");
+    CHECK(disconnect.find("CoopObjects::ForgetOurLinkPut();") != std::string::npos);
+    // Any change from flying to not (released, blocked, down, event, grown up, time).
+    const std::string flight_end = block("if (step.flying != g.flying) {", "if (step.flying) {");
+    CHECK(flight_end.find("if (!step.flying) CoopObjects::ForgetOurLinkPut();") != std::string::npos);
 }
