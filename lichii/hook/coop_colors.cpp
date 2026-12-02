@@ -256,7 +256,11 @@ std::size_t ModelLooks<T>::Show(CoopPuppet::Guest& guest, const std::vector<Want
             continue;
         }
         const Applied a = ApplyLook(guest, w.actor, want);
-        if (a == Applied::written) ++writes;
+        if (a == Applied::written) {
+            ++writes;
+            put_ = std::make_pair(w.actor, want);  // design-enemy-sync phase 4: Say
+            ++puts_;
+        }
         if (a != Applied::no_model) kept[w.actor] = want;
     }
     written_ = std::move(kept);
@@ -268,6 +272,34 @@ std::size_t ModelLooks<T>::EndAll(CoopPuppet::Guest& guest, const std::function<
     std::vector<Want> ends;
     for (const auto& [actor, look] : written_) ends.push_back({actor, std::nullopt});
     return Show(guest, ends, alive);
+}
+
+template <class T>
+std::optional<std::string> ModelLooks<T>::Say(std::uint64_t now_us) {
+    if (!put_ || (said_at_ && now_us >= *said_at_ && now_us - *said_at_ < kSayEveryUs)) {
+        return std::nullopt;
+    }
+    char actor[24];
+    std::snprintf(actor, sizeof actor, "%#llx", static_cast<unsigned long long>(put_->first));
+    std::string line = Describe(put_->second) + " put on copy " + actor + " (its owner's, " +
+                       std::to_string(puts_) + (puts_ == 1 ? " write" : " writes") + " since the last line)";
+    put_.reset();
+    puts_ = 0;
+    said_at_ = now_us;
+    return line;
+}
+
+std::string Describe(const Stun& look) {
+    char text[48];
+    std::snprintf(text, sizeof text, "stun look %.2f", static_cast<double>(look.ratio));
+    return text;
+}
+
+std::string Describe(const Hurt& look) {
+    char text[64];
+    std::snprintf(text, sizeof text, "hurt look: flash %.2f, damage %.2f", static_cast<double>(look.colour[3]),
+                  static_cast<double>(look.damage));
+    return text;
 }
 
 template class ModelLooks<Stun>;

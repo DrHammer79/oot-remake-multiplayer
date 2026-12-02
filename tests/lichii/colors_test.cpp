@@ -518,3 +518,35 @@ TEST_CASE("colors (row 387): the colour each puppet's tunic is drawn in, for the
     CHECK(shown[2] == 0xFF3030u);
     CHECK(shown[3] == kPlain);
 }
+
+TEST_CASE("design-enemy-sync phase 4: a look written on a copy says one log line, at most one a second") {
+    constexpr std::uint64_t kActor = 0x1000, kParts = 0x2000, kModel = 0x3000;
+    Memory m;
+    m.Put(kActor + addr::kActorParts, kParts);
+    m.Put(kParts + addr::kPartsModel, kModel);
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    m.Put(kModel + addr::kModelStunShown, 0.0f);
+    m.Put(kModel + addr::kModelDirty, std::uint32_t{0});
+    CoopColors::StunLooks looks;
+    CHECK_FALSE(looks.Say(0));  // nothing written: nothing said
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{}}}) == 0);
+    CHECK_FALSE(looks.Say(10));
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.8f, 0.8f}}}) == 1);
+    const auto line = looks.Say(1'000'000);
+    REQUIRE(line);
+    CHECK(*line == "stun look 0.80 put on copy 0x1000 (its owner's, 1 write since the last line)");
+    CHECK_FALSE(looks.Say(1'100'000));  // said already, nothing new
+    m.Put(kModel + addr::kModelStun, 0.0f);  // its own AI put its look back
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.6f, 0.6f}}}) == 1);
+    CHECK_FALSE(looks.Say(1'500'000));  // within a second of the last line
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.4f, 0.4f}}}) == 1);
+    const auto next = looks.Say(2'000'000);
+    REQUIRE(next);
+    CHECK(*next == "stun look 0.40 put on copy 0x1000 (its owner's, 2 writes since the last line)");
+    // The 0 that ends it is no look put on a copy.
+    CHECK(looks.Show(m, {{kActor, std::nullopt}}) == 1);
+    CHECK_FALSE(looks.Say(4'000'000));
+    CHECK(CoopColors::Describe(CoopColors::Hurt{{1.0f, 0.0f, 0.0f, 1.0f}, 0.5f, 0.5f}) ==
+          "hurt look: flash 1.00, damage 0.50");
+}

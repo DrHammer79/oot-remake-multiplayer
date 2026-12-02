@@ -1204,6 +1204,14 @@ public:
                 }
                 stun_looks_.Show(guest, stun_wants_, alive);
                 hurt_looks_.Show(guest, hurt_wants_, alive);  // row 349: the owner's hit flash
+                // design-enemy-sync phase 4: row 344's proof in the owner's logs, at most a line a second each.
+                const std::uint64_t looks_now = CoopEvery::NowUs();
+                if (const auto line = stun_looks_.Say(looks_now)) {
+                    LOG_INFO(Core, "coop: objects: {}", *line);
+                }
+                if (const auto line = hurt_looks_.Say(looks_now)) {
+                    LOG_INFO(Core, "coop: objects: {}", *line);
+                }
             }
             work_ = poses_;
             floor_due_ = floor_.has_value();
@@ -6792,6 +6800,7 @@ private:
         ask.life = w.life;
         ask.old = old;
         ask.heal = w.heal;
+        ask.stun = w.stun;  // design-enemy-sync phase 4: a stun replayed with no life (Sync::ReplayStuns)
         // Row 178: another player's hit on our boss while it is in a move its own game takes no hit in.
         // Its own game says whether it takes a hit now (HitGuard): for every boss, no move list.
         CoopBossNative::HitGuard guard;

@@ -157,10 +157,20 @@ public:
     // Sharing stopped (left, dropped): the 0 to each look we wrote, on an actor still alive; then none kept.
     std::size_t EndAll(CoopPuppet::Guest& guest, const std::function<bool(std::uint64_t)>& alive = {});
     std::size_t Shown() const { return written_.size(); }
+    // design-enemy-sync phase 4 (row 344's proof): one line for the log when Show wrote a look (not 0) on a copy
+    // since the last line, at most one per kSayEveryUs ("stun look 0.80 put on copy 0x..."); nullopt otherwise.
+    static constexpr std::uint64_t kSayEveryUs = 1'000'000;
+    std::optional<std::string> Say(std::uint64_t now_us);
 
 private:
     std::map<std::uint64_t, T> written_;  // copies whose model holds a look we wrote (not 0)
+    std::optional<std::pair<std::uint64_t, T>> put_;  // the newest look (not 0) Show wrote since the last Say line
+    std::size_t puts_ = 0;                            // ... and how many
+    std::optional<std::uint64_t> said_at_;
 };
+// The look as the log names it ("stun look 0.80", "hurt look: flash 1.00, damage 0.50").
+std::string Describe(const Stun& look);
+std::string Describe(const Hurt& look);
 using StunLooks = ModelLooks<Stun>;
 using HurtLooks = ModelLooks<Hurt>;
 
