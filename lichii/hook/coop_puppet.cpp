@@ -3615,6 +3615,33 @@ void Director::ClothProbe(Guest& guest, std::uint64_t actor, const std::string& 
                   a464, a6a4, h1d0, h1f0, h1f2, h1f4, h1f6, static_cast<unsigned long long>(o48), vel[0], vel[1],
                   vel[2]);
     line += gate;
+    // Row 403 (CoopCloth::Root): where the step takes this list's root from, the root it wrote last step
+    // (translation O+0x7c/+0x8c/+0x9c), the origin it subtracts (O+0x128 while O u8 +0x4a bit 4 is clear,
+    // main+0x39d9fe4..0x39da05c) and the actor's place: a copy whose root stands still while its place moves
+    // shows which link of the chain it lacks.
+    if (list != 0) {
+        const CoopCloth::RootSource src = CoopCloth::Root(
+            [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, list);
+        std::array<float, 12> m{};
+        std::array<float, 3> origin{};
+        std::array<float, 3> place{};
+        guest.Read(list + CoopCloth::kListRoot, m.data(), sizeof(m));
+        guest.Read(list + 0x128, origin.data(), sizeof(origin));
+        ReadValue(guest, actor + addr::kActorPosition, place);
+        const auto off = [this](std::uint64_t p) { return p >= input_.main_base && p != 0 ? p - input_.main_base : p; };
+        char root[400];
+        std::snprintf(root, sizeof(root),
+                      " | root %s res %llx id %08x%s part %d sub %d provider %llx vt main+%llx get main+%llx t %.3f "
+                      "%.3f %.3f origin %.3f %.3f %.3f place %.3f %.3f %.3f",
+                      src.kind == CoopCloth::RootKind::provider   ? "provider"
+                      : src.kind == CoopCloth::RootKind::constant ? "CONSTANT"
+                                                                  : "unread",
+                      static_cast<unsigned long long>(src.resource), src.id, src.id_ok ? "" : "(part 0)", src.part,
+                      src.sub, static_cast<unsigned long long>(src.provider),
+                      static_cast<unsigned long long>(off(src.vtable)), static_cast<unsigned long long>(off(src.get)),
+                      m[3], m[7], m[11], origin[0], origin[1], origin[2], place[0], place[1], place[2]);
+        line += root;
+    }
     // u32 +0x464 is the OR of the masks of the actor's requests (main+0x12ca24..0x12ca5c): a tree at +0x468 whose
     // nodes are {left +0, right +8, parent|colour +0x10, key u32 +0x18, mask u32 +0x1c}, added by main+0x12e210
     // (actor, key, mask), removed by main+0x20f7b0 (actor, key). Bit 0x800 of +0x464 is what main+0x12cb68 copies

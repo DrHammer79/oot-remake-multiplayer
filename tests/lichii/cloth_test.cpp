@@ -103,3 +103,92 @@ TEST_CASE("cloth: a failed write says so (checked again next frame)") {
     CHECK(CoopCloth::Resume(m.Reader(), m.Writer(), kActor) == CoopCloth::Result::failed);
     CHECK(m.q[kList + 0x48] == 0x10400001001ull);
 }
+
+// Row 403 (CoopCloth::Root): the root the cloth step main+0x39d9ef0 reads for a list, as its own code walks it.
+namespace {
+
+constexpr std::uint64_t kRes = 0x9000, kR28 = 0xa000, kPartArr = 0xb000, kT = 0xc000, kG = 0xd000, kGroups = 0xe000,
+                        kEntries = 0xf000, kSlot = 0x11000, kProvider = 0x12000, kVtable = 0x13000;
+
+// Group 1, entry 2 of the resource hold the id; part 5's provider lies behind two pointers.
+Mem WithRoot(std::uint32_t id) {
+    Mem m;
+    m.q[kList + 0x58] = kRes;
+    m.q[kRes + 0x28] = kR28;
+    m.q[kRes + 0x20] = kT;
+    m.q[kRes + 0x10] = kG;
+    m.d[kT + 0x30] = 1;
+    m.d[kT + 0x34] = 2;
+    m.d[kG] = 2;
+    m.q[kG + 8] = kGroups;
+    m.d[kGroups + 16] = 3;
+    m.q[kGroups + 16 + 8] = kEntries;
+    m.d[kEntries + 2 * 0xa8 + 0x68] = static_cast<std::int32_t>(id);
+    m.q[kR28 + 0x28] = kPartArr;
+    m.q[kPartArr + 8 * 5] = kSlot;
+    m.q[kPartArr + 0] = kSlot + 0x100;
+    m.q[kSlot] = kProvider;
+    m.q[kSlot + 0x100] = kProvider + 0x100;
+    m.q[kProvider] = kVtable;
+    m.q[kProvider + 0x100] = kVtable;
+    m.q[kVtable + 0x78] = 0x39d0000;
+    return m;
+}
+
+}  // namespace
+
+TEST_CASE("cloth root: the id rule of main+0x39d9ffc (>= 0xffff0000 or low half 0xffff is part 0)") {
+    CHECK(CoopCloth::RootIdOk(0x00030005u));
+    CHECK(CoopCloth::RootIdOk(0x00000000u));
+    CHECK_FALSE(CoopCloth::RootIdOk(0x0003ffffu));
+    CHECK_FALSE(CoopCloth::RootIdOk(0xffff0000u));
+    CHECK_FALSE(CoopCloth::RootIdOk(0xffffffffu));
+}
+
+TEST_CASE("cloth root: no resource or no [res+0x28] is the step's constant root (velocity always 0)") {
+    Mem none;
+    none.q[kList + 0x58] = 0;
+    CHECK(CoopCloth::Root(none.Reader(), kList).kind == CoopCloth::RootKind::constant);
+    Mem bare = WithRoot(0x00030005u);
+    bare.q[kRes + 0x28] = 0;
+    const CoopCloth::RootSource s = CoopCloth::Root(bare.Reader(), kList);
+    CHECK(s.kind == CoopCloth::RootKind::constant);
+    CHECK(s.resource == kRes);
+    Mem unread;
+    CHECK(CoopCloth::Root(unread.Reader(), kList).kind == CoopCloth::RootKind::none);
+    CHECK(CoopCloth::Root(unread.Reader(), 0).kind == CoopCloth::RootKind::none);
+}
+
+TEST_CASE("cloth root: a resource's id names the part and sub, the provider and its +0x78 are read") {
+    Mem m = WithRoot(0x00030005u);
+    const CoopCloth::RootSource s = CoopCloth::Root(m.Reader(), kList);
+    CHECK(s.kind == CoopCloth::RootKind::provider);
+    CHECK(s.id == 0x00030005u);
+    CHECK(s.id_ok);
+    CHECK(s.part == 5);
+    CHECK(s.sub == 3);
+    CHECK(s.provider == kProvider);
+    CHECK(s.vtable == kVtable);
+    CHECK(s.get == 0x39d0000);
+}
+
+TEST_CASE("cloth root: a bad id falls back to part 0, sub 0 (main+0x39da600)") {
+    Mem m = WithRoot(0x0003ffffu);
+    const CoopCloth::RootSource s = CoopCloth::Root(m.Reader(), kList);
+    CHECK_FALSE(s.id_ok);
+    CHECK(s.part == 0);
+    CHECK(s.sub == 0);
+    CHECK(s.provider == kProvider + 0x100);
+}
+
+TEST_CASE("cloth root: an index past its count is clamped to 0, as the step's csel does") {
+    Mem m = WithRoot(0x00030005u);
+    m.d[kT + 0x30] = 7;  // group 7 of 2 -> group 0
+    m.d[kGroups] = 1;
+    m.q[kGroups + 8] = kEntries + 0x1000;
+    m.d[kEntries + 0x1000 + 0x68] = 0;  // entry 2 of 1 -> entry 0: id 0 = part 0
+    const CoopCloth::RootSource s = CoopCloth::Root(m.Reader(), kList);
+    CHECK(s.id == 0u);
+    CHECK(s.part == 0);
+    CHECK(s.provider == kProvider + 0x100);
+}
