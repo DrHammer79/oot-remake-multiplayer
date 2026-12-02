@@ -24,6 +24,7 @@
 
 #include "coop_boss_native.h"
 #include "coop_enemy_forms.h"
+#include "coop_enemy_forms_ui.h"
 
 namespace CoopEnemyFormsGame {
 
@@ -72,6 +73,11 @@ using StripFitsFn = bool (*)(std::string_view);
 void StripCanShow(bool can) noexcept;
 std::optional<std::string> StripLine(StripWordFn word = nullptr, std::string_view game_code = {},
                                      StripFitsFn fits = nullptr) noexcept;
+// Row 342 P-MENU: the open strip as the native swap screen shows it (hookshot/src/coop_form_swap_screen.h): every
+// entry's name (as StripLine's words), its form actor, the cursor and the slots' entries; none while it is closed or
+// cannot show.
+std::optional<CoopEnemyFormsUi::SwapView> StripView(StripWordFn word = nullptr,
+                                                    std::string_view game_code = {}) noexcept;
 
 // The pad hook (the game's input thread), after down but not out: what the game gets.
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept;
