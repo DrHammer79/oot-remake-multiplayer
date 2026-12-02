@@ -2900,6 +2900,49 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
     CHECK(src.find("carrier_command") == std::string::npos);
     CHECK(src.find("CoopCarriedPose::HeldObjectCommand(command, slot.object_actor != 0 && slot.object_last_held)") !=
           std::string::npos);
+    // carry-fable-5, the carry walk layer: 'LiftWait' on the upper slot, then slot 0 follows the sample.
+    {
+        using CoopCarriedPose::WalkLayer;
+        using Do = WalkLayer::Do;
+        CHECK(CoopCarriedPose::UpperCommand("LiftWait"));
+        CHECK(CoopCarriedPose::UpperCommand("ItemEmptyUpper"));
+        CHECK(!CoopCarriedPose::UpperCommand("Wait"));
+        WalkLayer w;
+        CHECK(w.Frame(false, 3, false, 1) == Do::nothing);  // no carry: nothing, nothing to undo
+        CHECK(w.Frame(true, 0, false, 2) == Do::nothing);   // the upper slot not known: the pinned clip as before
+        CHECK(!w.Shows());
+        CHECK(w.Frame(true, 3, false, 10) == Do::play_upper);
+        CHECK(w.Frame(true, 3, false, 11) == Do::nothing);  // a play shows from the next frames on: no ask a frame
+        CHECK(w.Frame(true, 3, true, 12) == Do::nothing);
+        CHECK(w.Shows());                                   // slot 0 may follow the sample now
+        CHECK(w.Frame(true, 3, false, 13) == Do::nothing);  // its own AI put its command back: asked again, spaced
+        CHECK(!w.Shows());
+        CHECK(w.Frame(true, 3, false, 10 + WalkLayer::kAskGapFrames) == Do::play_upper);
+        CHECK(w.Frame(false, 3, false, 40) == Do::sync_upper);  // over (a throw, a put, let go): slot 3 follows slot 0
+        CHECK(w.Upper() == 3);
+        CHECK(w.Frame(false, 3, false, 41) == Do::nothing);     // once
+        WalkLayer n;  // never shows: kMaxAsks asks, said once, then left
+        int asks = 0;
+        for (std::uint64_t f = 0; f < 2000; ++f) asks += n.Frame(true, 2, false, f) == Do::play_upper ? 1 : 0;
+        CHECK(asks == WalkLayer::kMaxAsks);
+        CHECK(n.GaveUp());
+        CHECK(!n.GaveUp());
+        // the game's own plays on a held carrier: slot 0 as before; its upper slot only once set, never LiftWait
+        CoopCarriedPose::Carriers c;
+        const std::optional<std::string> slot0 = std::string("LiftUp");
+        c.Frame(4, 1, true, 0x1000, 0x2000, slot0, "LiftUp", 100);
+        CHECK(c.SkipPlay(0x1000, 0, "Wait", 110));
+        CHECK(!c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 110));
+        c.SetUpper(4, 3);
+        CHECK(c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 110));
+        CHECK(!c.SkipPlay(0x1000, 3, "LiftWait", 110));
+        CHECK(!c.SkipPlay(0x1000, 2, "ItemEmptyUpper", 110));
+        CHECK(!c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 100 + CoopCarriedPose::Carriers::kStaleMs));  // stale
+        c.SetUpper(4, -1);
+        CHECK(!c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 110));
+    }
+    CHECK(src.find("walk.Frame(want_upper, upper, shows, frames_)") != std::string::npos);
+    CHECK(src.find("carriers.SetUpper(number, want_upper ? upper : -1)") != std::string::npos);
     const auto a = src.find("bool Director::HolderTakesPose(const Slot& slot) const {");
     REQUIRE(a != std::string::npos);
     const std::string fn = src.substr(a, src.find("\n}\n", a) - a);

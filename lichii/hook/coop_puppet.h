@@ -1159,8 +1159,11 @@ private:
     std::uint64_t Resolve(Slot& slot, Guest& guest);
     std::optional<Call> Animate(Slot& slot, const Target& target, Guest& guest,
                                 std::uint64_t now_ms);
-    // The command slot 0 of `controller` plays (slot +0x10), when readable.
-    static std::optional<std::string> Playing(Guest& guest, std::uint64_t controller);
+    // The command slot `index` of `controller` plays (slot +0x10), when readable (carry-fable-5: any slot).
+    static std::optional<std::string> Playing(Guest& guest, std::uint64_t controller, std::int32_t index = 0);
+    // carry-fable-5 (CoopCarriedPose::WalkLayer): the Player AS's upper-body slot, read from our own Link (0: not
+    // known yet).
+    std::int32_t UpperSlot(Guest& guest);
     std::optional<Call> Equip(Slot& slot, const Target& target, Guest& guest,
                               std::uint64_t now_ms);
     // Character Select: the player's Customize options on a character's puppet, by that mod's own routine
