@@ -205,6 +205,42 @@ TEST_CASE("puppet body: a copy is never put inside our own Link") {
     CHECK(moved == 0.0f);
 }
 
+TEST_CASE("puppet body: row 384: the copy of our carrier is never our Link's floor") {
+    // rc4 A: our carried Link stood on the carrier copy ('Slide' the whole carry) and every throw's Fall landed on it
+    // after 2 frames. With floor_ok false the copy steps aside, away from our Link, instead of staying under him.
+    const Capsule carrier = CoopPuppetBody::LinkBody({0, 0, 0}, false);  // child: 0.23 x 1.17
+    float moved = 0.0f;
+    // Held in the hands, his feet just over the carrier's head, 0.15 m ahead: out sideways, back from him.
+    const Capsule held = CoopPuppetBody::LinkBody({0.15f, 1.2f, 0}, false);
+    Vec3 p = CoopPuppetBody::Yield(carrier, held, &moved, false);
+    CHECK(p[0] == doctest::Approx(-0.31f));
+    CHECK(p[1] == 0.0f);
+    CHECK(moved == doctest::Approx(0.31f));
+    // The same place with the floor allowed (anyone else's copy): left alone, he may stand on it (touching only).
+    p = CoopPuppetBody::Yield(carrier, held, &moved);
+    CHECK(p[0] == 0.0f);
+    CHECK(moved == 0.0f);
+    // Standing on it, a little into it: aside, not down under his feet.
+    p = CoopPuppetBody::Yield(carrier, CoopPuppetBody::LinkBody({0.1f, 1.12f, 0}, false), &moved, false);
+    CHECK(p[1] == 0.0f);
+    CHECK(p[0] == doctest::Approx(-0.36f));
+    // Falling onto it from 0.4 m over its head (thrown straight up): aside before he lands.
+    p = CoopPuppetBody::Yield(carrier, CoopPuppetBody::LinkBody({0.1f, 1.57f, 0}, false), &moved, false);
+    CHECK(p[0] == doctest::Approx(-0.36f));
+    // Well over it (more than kNotFloorM) or beside it with no overlap: untouched.
+    p = CoopPuppetBody::Yield(carrier, CoopPuppetBody::LinkBody({0.1f, 1.8f, 0}, false), &moved, false);
+    CHECK(p[0] == 0.0f);
+    CHECK(moved == 0.0f);
+    p = CoopPuppetBody::Yield(carrier, CoopPuppetBody::LinkBody({0.6f, 0, 0}, false), &moved, false);
+    CHECK(p[0] == 0.0f);
+    // Landed beside it on the ground, overlapping by lag: out sideways as for any copy.
+    p = CoopPuppetBody::Yield(carrier, CoopPuppetBody::LinkBody({0.3f, 0, 0}, false), &moved, false);
+    CHECK(p[0] == doctest::Approx(-0.16f));
+    // Our Link under it (it fell on his head): it stays on his head as for any copy.
+    p = CoopPuppetBody::Yield(carrier, CoopPuppetBody::LinkBody({0, -1.1f, 0}, false), &moved, false);
+    CHECK(p[1] == doctest::Approx(0.07f));
+}
+
 TEST_CASE("puppet body: a place on a platform is carried by our own platform") {
     // The platform slid 2 m and rose 1 m since the sample: the place went with it.
     Vec3 p = Carry({{10, 0, 10}, 0.0f}, {{12, 1, 10}, 0.0f}, {10.5f, 0.2f, 9.5f});
