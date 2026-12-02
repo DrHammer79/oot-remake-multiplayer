@@ -58,7 +58,6 @@ std::atomic<std::uint32_t> g_third_lifters{0};  // lift-hot-model-b: SetThirdCar
 std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-hot-model-b step 2: SetThirdHolders
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
-std::atomic<bool> g_our_thrown{false};          // row 384: SetOurCarrier's `thrown`
 struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
@@ -1680,13 +1679,26 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // their current command is played again at once, not an old one left on.
             // Row 384 part 2 (CoopCarriedPose::UnderPose): a carry pose the AS was last told is kept until their
             // command leaves the carry, then that command is played once (Animate below), so the AS lets go of it.
-            const auto under = CoopCarriedPose::UnderPose(slot.anim_name, t->anim ? std::string_view(t->anim->name)
-                                                                                    : std::string_view());
+            // Row 399: the replay's frame set and partial-slot syncs (Animate's next steps) are run too (finish).
+            const bool owed = slot.carry_replay && (slot.frame_to_set.has_value() || slot.sync_next > 0);
+            if (!owed) slot.carry_replay = false;
+            const auto under = CoopCarriedPose::UnderPose(
+                slot.anim_name, t->anim ? std::string_view(t->anim->name) : std::string_view(), owed);
             if (under == CoopCarriedPose::UnderPoseCopy::forget) slot.anim_name.clear();
             // (shown only: a hold freezes the AS at its frame, a hidden copy plays nothing; both keep it for later)
-            if (under != CoopCarriedPose::UnderPoseCopy::replay || t->show != Show::show) return std::nullopt;
+            if ((under != CoopCarriedPose::UnderPoseCopy::replay && under != CoopCarriedPose::UnderPoseCopy::finish) ||
+                t->show != Show::show) {
+                return std::nullopt;
+            }
+            if (under == CoopCarriedPose::UnderPoseCopy::finish) {
+                if (auto c = Animate(slot, *t, guest, now_ms)) return c;
+                slot.carry_replay = false;  // all done: the pose copy alone again, the name forgotten as before
+                slot.anim_name.clear();
+                return std::nullopt;
+            }
             const std::string left = slot.anim_name;
             auto c = Animate(slot, *t, guest, now_ms);
+            if (c) slot.carry_replay = true;
             if (c) Say("P" + std::to_string(slot.number) + " carry over: its AS leaves '" + left + "' for '" +
                        (t->anim ? t->anim->name : std::string()) + "' (the pose copy drives it again)");
             return c;
@@ -1832,6 +1844,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.follow.Reset();
     slot.meter_skip = false;
     slot.sync_next = 0;
+    slot.carry_replay = false;
     slot.worn = {};
     slot.in_hand = 0;
     slot.hold_known = 0;
@@ -3883,14 +3896,11 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         bool gave_way = false;  // sync-lag-0131-2: the body only; the picture stays on their place
         if (const auto ours = OwnBody(guest)) {
             float moved = 0.0f;
-            // Row 384: the copy of the player whose throw our Link flies (ShowLifts: from the throw to his own
-            // landing) is never his floor: its body steps aside (Yield floor_ok false). Held, it stays as it was.
-            const std::uint8_t carrier = g_our_carrier.load(std::memory_order_relaxed);
-            const bool our_carrier = carrier != 0 && carrier == PlayerOf(slot.number) &&
-                                     g_our_thrown.load(std::memory_order_relaxed);
+            // Row 384/399: the copy of the player carrying our Link (ShowLifts: from the lift's yes to his own
+            // landing, held or thrown) is never his floor: its body steps aside (CoopPuppetBody::FloorOk).
             in.place = CoopPuppetBody::Yield(
                 CoopPuppetBody::LinkBody(drawn, CoopPuppetBody::AdultName(slot.actor_name)), *ours, &moved,
-                !our_carrier);
+                CoopPuppetBody::FloorOk(g_our_carrier.load(std::memory_order_relaxed), PlayerOf(slot.number)));
             if (moved > 0.0f) {
                 ++slot.body_yield;
                 gave_way = true;
@@ -5418,7 +5428,6 @@ void WatchGamePlaces(bool on) {
         g_third_lifters.store(0);
         g_third_lifted.store(0);
         g_our_carrier.store(0);
-        g_our_thrown.store(false);
         for (auto& h : g_third_held_by) h.store(0);
         std::lock_guard lock(g_places_mutex);
         g_places.clear();
@@ -5459,10 +5468,8 @@ void SetThirdCarries(std::uint32_t lifters, std::uint32_t lifted) {
     g_third_lifted.store(on ? lifted : 0, std::memory_order_relaxed);
 }
 
-void SetOurCarrier(std::uint8_t number, bool thrown) {
-    const bool on = g_watch_places.load();
-    g_our_carrier.store(on ? number : 0, std::memory_order_relaxed);
-    g_our_thrown.store(on && number != 0 && thrown, std::memory_order_relaxed);
+void SetOurCarrier(std::uint8_t number) {
+    g_our_carrier.store(g_watch_places.load() ? number : 0, std::memory_order_relaxed);
 }
 
 std::uint32_t ThirdLifters() {

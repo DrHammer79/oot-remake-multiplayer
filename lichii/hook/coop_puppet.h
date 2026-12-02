@@ -912,6 +912,7 @@ private:
         float play_frame = 0.0f;
         std::uint32_t play_serial = 0;
         std::int32_t sync_next = 0;         // next slot to sync from slot 0; 0 none
+        bool carry_replay = false;          // row 399: a carry-over replay under the pose copy (UnderPose finish)
         std::uint64_t pose_log_ms = 0;      // last read-back line (debug anim)
         std::array<std::string, kGearCount> worn;    // equipped on it, by gear index
         std::size_t equip_index = 0;        // the equip being made
@@ -1633,9 +1634,9 @@ std::uint32_t ThirdLifters();
 // lift-anim-0131 (CoopLiftPlayer::ShownOfLifts .our_carrier): the player carrying our Link, 0 none (set each frame by
 // the lift glue). The planner shows them by their look donor for the whole carry, never their real Player: the donor
 // takes their bones, the game's own Ruto carry their Link plays. Any thread.
-// Row 384: `thrown`: our Link flies their throw now (CoopLiftPlayer::Victim::Thrown, until its own landing): their
-// copy's body steps aside and is never his floor (CoopPuppetBody::Yield floor_ok). While he is held it stays as it is.
-void SetOurCarrier(std::uint8_t number, bool thrown = false);
+// Row 399: for the whole carry (held, dropped, put down or thrown, until his landing) their copy's body steps aside
+// and is never our Link's floor (CoopPuppetBody::FloorOk / Yield floor_ok).
+void SetOurCarrier(std::uint8_t number);
 std::uint32_t ThirdLifted();
 // lift-hot-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
 // is held (not thrown), 0 none (set each frame by the lift glue). Any thread.
