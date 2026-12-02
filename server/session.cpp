@@ -491,6 +491,7 @@ void Session::admit(ConnectionId id, Connection& c, const Hello& hello,
   c.last_ping = now_us;
   c.reliable_budget = 2.0 * config_.reliable_per_second;
   c.unreliable_budget = 2.0 * config_.unreliable_per_second;
+  c.object_budget = 2.0 * config_.object_samples_per_second;
   c.voice_budget = 2.0 * config_.voice_per_second;
   c.byte_budget = 2.0 * config_.bytes_per_second;
   c.budget_time = now_us;
@@ -688,7 +689,7 @@ void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t cha
     // make the server hold 256 MiB.
     if (c.deferred.size() >= config_.reliable_queue_max ||
         c.deferred_bytes + raw_bytes > config_.reliable_queue_bytes_max) {
-      ++stats_.rate_limited;
+      count_rate_limited(c, message);
       return;
     }
     ++stats_.rate_deferred;
@@ -705,7 +706,7 @@ void Session::on_player_message(ConnectionId id, Connection& c, std::uint8_t cha
     if (waits) {
       defer();
     } else {
-      ++stats_.rate_limited;
+      count_rate_limited(c, message);
     }
     return;
   }
@@ -3804,6 +3805,43 @@ std::optional<ConnectionId> Session::connection_of(std::uint8_t number) const {
   return std::nullopt;
 }
 
+std::string rate_limited_text(const Stats& stats, std::size_t most) {
+  std::vector<std::pair<std::uint64_t, std::pair<std::uint8_t, std::uint16_t>>> all;
+  for (const auto& [key, n] : stats.rate_limited_by) all.push_back({n, key});
+  std::stable_sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  const auto name = [](std::uint16_t type) -> std::string {
+    switch (static_cast<MessageType>(type)) {
+      case MessageType::player_sample: return "PLAYER_SAMPLE";
+      case MessageType::player_pose: return "PLAYER_POSE";
+      case MessageType::player_input: return "PLAYER_INPUT";
+      case MessageType::navi_sample: return "NAVI_SAMPLE";
+      case MessageType::player_ride: return "PLAYER_RIDE";
+      case MessageType::lift_place: return "LIFT_PLACE";
+      case MessageType::form_moves: return "FORM_MOVES";
+      case MessageType::local_sample: return "LOCAL_SAMPLE";
+      case MessageType::object_sample: return "OBJECT_SAMPLE";
+      case MessageType::world_move: return "WORLD_MOVE";
+      case MessageType::platform_clock: return "PLATFORM_CLOCK";
+      case MessageType::platform_counter: return "PLATFORM_COUNTER";
+      case MessageType::voice_frame: return "VOICE_FRAME";
+      case MessageType::test_payload: return "TEST_PAYLOAD";
+      default: return "type " + std::to_string(type);
+    }
+  };
+  std::string out;
+  for (std::size_t i = 0; i < all.size() && i < most; ++i) {
+    if (!out.empty()) out += ", ";
+    out += "player " + std::to_string(all[i].second.first) + " " + name(all[i].second.second) + " " +
+           std::to_string(static_cast<unsigned long long>(all[i].first));
+  }
+  return out;
+}
+
+void Session::count_rate_limited(const Connection& c, const Message& message) {
+  ++stats_.rate_limited;
+  ++stats_.rate_limited_by[{c.number, static_cast<std::uint16_t>(type_of(message))}];
+}
+
 bool Session::within_rate(Connection& c, std::uint8_t channel, std::size_t bytes,
                           std::uint64_t now_us) {
   double seconds = static_cast<double>(now_us - c.budget_time) / 1e6;
@@ -3813,11 +3851,13 @@ bool Session::within_rate(Connection& c, std::uint8_t channel, std::size_t bytes
   };
   refill(c.reliable_budget, config_.reliable_per_second);
   refill(c.unreliable_budget, config_.unreliable_per_second);
+  refill(c.object_budget, config_.object_samples_per_second);
   refill(c.voice_budget, config_.voice_per_second);
   refill(c.byte_budget, config_.bytes_per_second);
   double& budget = channel <= kChannelOwnership ? c.reliable_budget
                    : channel == kChannelVoice   ? c.voice_budget
-                                                : c.unreliable_budget;
+                   : channel == kChannelObjectSamples ? c.object_budget
+                                                      : c.unreliable_budget;
   const double size = static_cast<double>(bytes);
   // The unreliable channels (poses, samples) may not use the last quarter
   // second of bytes: it stays for the reliable ones (flags, items, chat), so
@@ -4211,6 +4251,7 @@ void Session::local_join(ConnectionId id, Connection& c, const LocalJoin& j, std
     local.connected_at = local.last_heard = local.last_ping = now_us;
     local.reliable_budget = 2.0 * config_.reliable_per_second;
     local.unreliable_budget = 2.0 * config_.unreliable_per_second;
+    local.object_budget = 2.0 * config_.object_samples_per_second;
     local.byte_budget = 2.0 * config_.bytes_per_second;
     local.budget_time = now_us;
     answer.player_number = local.number;
