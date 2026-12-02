@@ -2409,7 +2409,7 @@ TEST_CASE("rando: a guest keeps the host's hand-put seed only when it has the sa
     want = Want{true, "HOST8", "default"};
     want.guest = true;
     want.host_hand = want.keep = "randomizer-hand";
-    const std::vector<Built> built = {{"randomizer-HOST8", "HOST8", "default", "", true, ""}};
+    const std::vector<Built> built{{"randomizer-HOST8", "HOST8", "default", "", true, ""}};
     rows.push_back(RowNamed("randomizer-HOST8", true));
     p = Decide(want, built, rows);
     CHECK(std::find(p.off.begin(), p.off.end(), "randomizer-hand") != p.off.end());
@@ -2505,8 +2505,8 @@ TEST_CASE("rando: the seed this run plays is a hand-put one only when not ours")
     hand.on_now = true;
     CoopMods::Row mine = RowNamed("randomizer-MINE1", true);
     mine.on_now = true;
-    const std::vector<Built> built = {{"randomizer-MINE1", "MINE1", "default", "", true, ""},
-                                      {"randomizer-hand", "HAND", "", "", true, ""}};
+    const std::vector<Built> built{{"randomizer-MINE1", "MINE1", "default", "", true, ""},
+                                   {"randomizer-hand", "HAND", "", "", true, ""}};
     CHECK(HandPlaying(built, {RowNamed("hd", true), hand}) == "randomizer-hand");
     CHECK(HandPlaying({}, {hand}) == "randomizer-hand");  // (no coop-seed.txt: from OOTRR's page, still a seed folder)
     CHECK(HandPlaying(built, {mine, hand}).empty());       // our seed wins: the host's Mods-tab seed is sent instead
