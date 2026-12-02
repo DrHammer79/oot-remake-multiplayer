@@ -2736,4 +2736,11 @@ TEST_CASE("lift: row 409: every lift end path shows the real Link again (EndOurL
     CHECK(src.find("CoopPuppet::SetSelfStandIn(std::nullopt);  // row 409: no stand-in out of a session") !=
           std::string::npos);
     CHECK(src.find("return Carried() && TheGlue().hide_real") != std::string::npos);
+    // Step 5: our number reaches the look pool in a session (our stand-in's own copy) and leaves it out of one.
+    CHECK(src.find("CoopLookShare::SetSelf(self);") != std::string::npos);
+    CHECK(src.find("CoopLookShare::SetSelf(0);") != std::string::npos);
+    // Row 410: shown, the stand-in sits at the carrier's hands, never only where our real Link is.
+    const auto frame = src.find("void StandInFrame(");
+    REQUIRE(frame != std::string::npos);
+    CHECK(src.find("if (const auto hands = OurHoldHands()) in.position", frame) < src.find("\n}\n", frame));
 }
