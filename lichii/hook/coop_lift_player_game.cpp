@@ -94,13 +94,7 @@ struct Glue {
     std::uint64_t share_at_us = 0;          // present thread
     proto::LiftPhase last_phase = proto::LiftPhase::landed;
     bool none_said = false;                 // present thread: row 312 r8, 'no copy kept' said in this lift
-    // lift-throw-0131-2: the throw our Link flies now (Victim::Step::launch .. flying): its number (0: none) and
-    // velocity, for the calc thread's ThrowLaunch (OurThrow); the number whose flight it saw end (OurThrowLanded).
-    mutable std::mutex throw_mutex;
-    std::uint32_t throw_id = 0;
-    Vec3 throw_velocity{};
-    std::uint32_t throws = 0;                     // present thread: the last number given
-    std::atomic<std::uint32_t> throw_landed{0};
+    bool flying = false;                    // present thread: row 402, our Link is on a throw's arc (said once)
 };
 
 Glue& TheGlue() {
@@ -145,18 +139,6 @@ bool Carried() {
 
 bool OurInputOff() {
     return On() && InputOffFresh(TheGlue().input_off_us.load(std::memory_order_relaxed), SteadyUs());
-}
-
-std::optional<OurThrowNow> OurThrow() {
-    if (!On() || !OurInputOff()) return std::nullopt;  // (the flight keeps input off: stale glue is no throw)
-    const Glue& g = TheGlue();
-    std::lock_guard lock(g.throw_mutex);
-    if (g.throw_id == 0) return std::nullopt;
-    return OurThrowNow{g.throw_id, g.throw_velocity};
-}
-
-void OurThrowLanded(std::uint32_t id) {
-    TheGlue().throw_landed.store(id, std::memory_order_release);
 }
 
 void OnEvent(const coop::net::Event& event, coop::net::Client& /*client*/) {
@@ -243,10 +225,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.input_off_us.store(0);
         g.carried.store(false);
         CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
-        {
-            std::lock_guard lock(g.throw_mutex);
-            g.throw_id = 0;
-        }
+        g.flying = false;
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -468,13 +447,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const std::uint8_t by = g.victim.By();
     // Row 312: every lifted Link struggles free, downed (row 317) too: it falls, still downed, and crawls again.
     g.victim.Struggle(g.presses.exchange(0), now_us);
-    {
-        std::lock_guard lock(g.throw_mutex);
-        if (g.throw_id != 0 && g.throw_landed.load(std::memory_order_acquire) == g.throw_id) {
-            g.victim.ThrowLanded();  // lift-throw-0131-2: our Link's own Fall is over
-            LOG_INFO(Core, "coop: lift: our Link landed from P{}'s throw: its own again", by);
-        }
-    }
     // lift-view-0131 (row 382): the carrier as we draw it now (the same Collect as the director's: its shown place and
     // turn), so a held place is put in ITS hands, turned as it holds us.
     {
@@ -495,7 +467,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const std::uint16_t lift_now = g.victim.Lift();
     const auto step = g.victim.Frame(local, now_us);
     if (step.put) {
-        CoopObjects::PlaceOurLink(*step.put, step.facing, step.launch.has_value());  // row 400: the launch once
+        CoopObjects::PlaceOurLink(*step.put, step.facing);
         // lift-view-0131: said once a lift, so the owner's log shows the hands used and how far off the world place was.
         static std::uint16_t said_lift = 0;
         if (step.facing && world && lift_now != said_lift) {
@@ -505,19 +477,18 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      by, by, lift_now, (*step.put)[0], (*step.put)[1], (*step.put)[2], Distance(*step.put, *world));
         }
     }
-    {
-        std::lock_guard lock(g.throw_mutex);
-        if (step.launch) {
-            if (++g.throws == 0) g.throws = 1;
-            g.throw_id = g.throws;
-            g.throw_velocity = step.launch->velocity;
-            LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies from {:.2f} {:.2f} {:.2f} at {:.2f} {:.2f} {:.2f} "
-                           "m/s (its controller's own SetLinearVelocity, then its own Fall)",
-                     by, step.launch->from[0], step.launch->from[1], step.launch->from[2], step.launch->velocity[0],
-                     step.launch->velocity[1], step.launch->velocity[2]);
-        } else if (!step.flying) {
-            g.throw_id = 0;
+    // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing.
+    if (step.flying != g.flying) {
+        g.flying = step.flying;
+        if (step.flying && step.put) {
+            LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies on the throw's arc from {:.2f} {:.2f} {:.2f} (put "
+                           "each frame, gravity 0, as in the hands)",
+                     by, (*step.put)[0], (*step.put)[1], (*step.put)[2]);
         }
+    }
+    if (step.flying && step.put && !step.input_off) {
+        LOG_INFO(Core, "coop: lift: our Link landed from P{}'s throw at {:.2f} {:.2f} {:.2f}: its own again", by,
+                 (*step.put)[0], (*step.put)[1], (*step.put)[2]);
     }
     const bool was_off = g.input_off_us.exchange(step.input_off ? now_us : 0) != 0;
     if (was_off != step.input_off) {

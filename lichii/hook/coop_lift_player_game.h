@@ -37,16 +37,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 // "off" (the game's check main+0x3025850, wrap 18).
 bool OurInputOff();
 
-// lift-throw-0131-2: the throw our Link flies now (CoopLiftPlayer::Victim thrown, input still off): its number (one
-// per throw) and the velocity the carrier sent. Nothing: none. Any thread (the calc thread's ThrowLaunch).
-struct OurThrowNow {
-    std::uint32_t id = 0;
-    std::array<float, 3> velocity{};
-};
-std::optional<OurThrowNow> OurThrow();
-// The calc thread saw throw `id`'s flight end (our Link's own Fall is over): the lift ends on the next glue frame.
-void OurThrowLanded(std::uint32_t id);
-
 // Read()'s step (coop_hook.cpp): while our Link is lifted, its reading's animation is the carried pose
 // (CoopLiftPlayer::CarriedAnimation), so every copy of it plays that. Off, or not lifted: unchanged.
 void CarriedPose(std::optional<coop::host::PlayerReading>& reading);
