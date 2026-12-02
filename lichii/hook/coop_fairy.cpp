@@ -118,7 +118,14 @@ void NaviSamples::Receive(const coop::protocol::NaviSample& m, std::uint64_t now
         return;  // only relayed ones name a player
     }
     std::lock_guard lock(mutex_);
-    kept_[m.player_number] = Kept{m, now_ms};
+    auto& kept = kept_[m.player_number];
+    if (!kept.empty() && now_ms < kept.back().ms) {
+        kept.clear();  // the clock went back: start afresh
+    }
+    kept.push_back(Kept{m, now_ms});
+    while (kept.size() > kKeepMax || (kept.size() > 1 && now_ms - kept.front().ms > kKeepMs)) {
+        kept.pop_front();
+    }
 }
 
 void NaviSamples::Forget(std::uint8_t number) {
@@ -126,13 +133,55 @@ void NaviSamples::Forget(std::uint8_t number) {
     kept_.erase(number);
 }
 
-std::map<std::uint8_t, coop::protocol::NaviSample> NaviSamples::Fresh(std::uint64_t now_ms) const {
+namespace {
+
+// Between two samples: the offset straight, the turn by the shorter way (normalised), the shown flag of the nearer.
+coop::protocol::NaviSample Between(const coop::protocol::NaviSample& a, const coop::protocol::NaviSample& b, float t) {
+    if (a.flags != b.flags) {
+        return t < 0.5f ? a : b;  // put away or out: no place between
+    }
+    coop::protocol::NaviSample m = b;
+    for (std::size_t i = 0; i < 3; ++i) m.offset[i] = a.offset[i] + (b.offset[i] - a.offset[i]) * t;
+    const float dot = a.rotation[0] * b.rotation[0] + a.rotation[1] * b.rotation[1] + a.rotation[2] * b.rotation[2] +
+                      a.rotation[3] * b.rotation[3];
+    const float sign = dot < 0.0f ? -1.0f : 1.0f;
+    float len2 = 0.0f;
+    for (std::size_t i = 0; i < 4; ++i) {
+        m.rotation[i] = a.rotation[i] + (sign * b.rotation[i] - a.rotation[i]) * t;
+        len2 += m.rotation[i] * m.rotation[i];
+    }
+    if (!(len2 > 1e-12f) || !std::isfinite(len2)) return t < 0.5f ? a : b;
+    const float inv = 1.0f / std::sqrt(len2);
+    for (float& f : m.rotation) f *= inv;
+    return m;
+}
+
+} // namespace
+
+std::map<std::uint8_t, coop::protocol::NaviSample> NaviSamples::Fresh(std::uint64_t now_ms, const DelayMs& delay) const {
     std::map<std::uint8_t, coop::protocol::NaviSample> out;
     std::lock_guard lock(mutex_);
-    for (const auto& [number, k] : kept_) {
-        if (now_ms < k.ms + kStaleMs) {
-            out.emplace(number, k.m);
+    for (const auto& [number, kept] : kept_) {
+        if (kept.empty() || now_ms >= kept.back().ms + kStaleMs) {
+            continue;
         }
+        const std::uint64_t late = delay ? delay(number) : 0;
+        const std::uint64_t at = now_ms > late ? now_ms - late : 0;
+        if (at >= kept.back().ms) {
+            out.emplace(number, kept.back().m);
+            continue;
+        }
+        if (at <= kept.front().ms) {
+            out.emplace(number, kept.front().m);
+            continue;
+        }
+        // The first one after `at`, and the one before it.
+        const auto after = std::upper_bound(kept.begin(), kept.end(), at,
+                                            [](std::uint64_t x, const Kept& k) { return x < k.ms; });
+        const auto before = std::prev(after);
+        const std::uint64_t span = after->ms - before->ms;
+        const float t = span == 0 ? 1.0f : static_cast<float>(at - before->ms) / static_cast<float>(span);
+        out.emplace(number, Between(before->m, after->m, t));
     }
     return out;
 }
@@ -479,6 +528,7 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 #include "coop_emote_game.h"
 #include "coop_form_copies_game.h"
 #include "coop_navi_probe.h"
+#include "coop_show_delay.h"
 #include "coop_core_switches.h"
 #include "coop_svc.h"
 #include "coop_link_sound.h"
@@ -744,7 +794,9 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     }
     CoopPuppet::StampDrawing(puppets, now_ms);
     glue.director->SetInput(glue.follower->Follow(puppets, now_ms, CoopPuppet::LivePuppets(), position,
-                                                  TheShare().samples.Fresh(SteadyMs())));
+                                                  TheShare().samples.Fresh(SteadyMs(), [](std::uint8_t number) {
+                                                      return CoopShowDelay::Us(number) / 1000;  // the puppet's lateness
+                                                  })));
 }
 
 void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Session* session,
