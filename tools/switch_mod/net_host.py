@@ -12,6 +12,8 @@ End to end: starts coop_server (password, free port), a real coop_net client
 (coop_test --connect, the client Longshot games use) and the freestanding client;
 passes when the freestanding client opens WELCOME and sees the coop_test player,
 and coop_test (exit 0) heard from the server the whole time.
+Then again with the module first (the session's host): coop_test must be let in, which the seed gate
+(protocol 19) does only once the module sent its MOD_LIST.
 """
 from __future__ import annotations
 
@@ -86,25 +88,37 @@ def free_udp_port() -> int:
     return port
 
 
-def end_to_end(exe: Path, server: str, client: str, out: Path) -> int:
+def end_to_end(exe: Path, server: str, client: str, out: Path, module_first: bool = False) -> int:
+    """module_first: the module joins first, so it is the session's host, and coop_test joins it 3 s later. With
+    the seed gate (protocol 19) the server checks coop_test against the module's empty MOD_LIST; without that list
+    coop_test would wait 30 s and be refused world_not_ready, so the module would see nobody join in its 15 s."""
     port = free_udp_port()
     pw = "exefs-crossplay-test"
     proto = protocol_version()
-    logs = {k: open(out / f"e2e-{k}.log", "w", encoding="utf-8") for k in ("server", "coop_test", "freestanding")}
+    tag = "-module-first" if module_first else ""
+    logs = {k: open(out / f"e2e{tag}-{k}.log", "w", encoding="utf-8")
+            for k in ("server", "coop_test", "freestanding")}
     srv = subprocess.Popen([server, "--port", str(port), "--bind", "127.0.0.1", "--password", pw,
                             "--run-for-ms", "40000"], stdout=logs["server"], stderr=subprocess.STDOUT)
     time.sleep(1.0)
-    ct = subprocess.Popen([client, "--connect", f"127.0.0.1:{port}", "--password", pw, "--clients", "1",
-                           "--seconds", "25", "--name", "longshot"], stdout=logs["coop_test"], stderr=subprocess.STDOUT)
-    time.sleep(3.0)
-    fs = subprocess.run([str(exe), "join", "127.0.0.1", str(port), pw, "emulator", str(proto), "15", "1"],
-                        stdout=logs["freestanding"], stderr=subprocess.STDOUT, timeout=60)
+    ct_args = [client, "--connect", f"127.0.0.1:{port}", "--password", pw, "--clients", "1",
+               "--seconds", "25", "--name", "longshot"]
+    fs_args = [str(exe), "join", "127.0.0.1", str(port), pw, "emulator", str(proto), "15", "1"]
+    if module_first:
+        fs = subprocess.Popen(fs_args, stdout=logs["freestanding"], stderr=subprocess.STDOUT)
+        time.sleep(3.0)
+        ct = subprocess.Popen(ct_args, stdout=logs["coop_test"], stderr=subprocess.STDOUT)
+        fs.wait(timeout=60)
+    else:
+        ct = subprocess.Popen(ct_args, stdout=logs["coop_test"], stderr=subprocess.STDOUT)
+        time.sleep(3.0)
+        fs = subprocess.run(fs_args, stdout=logs["freestanding"], stderr=subprocess.STDOUT, timeout=60)
     ct_rc = ct.wait(timeout=60)
     srv.terminate()
     srv.wait(timeout=20)
     for f in logs.values():
         f.close()
-    text = {k: (out / f"e2e-{k}.log").read_text(encoding="utf-8", errors="replace") for k in logs}
+    text = {k: (out / f"e2e{tag}-{k}.log").read_text(encoding="utf-8", errors="replace") for k in logs}
     print("--- freestanding client ---\n" + text["freestanding"])
     print("--- server (join lines) ---")
     for line in text["server"].splitlines():
@@ -112,7 +126,7 @@ def end_to_end(exe: Path, server: str, client: str, out: Path) -> int:
             print(line)
     print(f"--- coop_test exit {ct_rc} (tail) ---\n" + "\n".join(text["coop_test"].splitlines()[-6:]))
     ok = fs.returncode == 0 and ct_rc == 0
-    print(f"e2e: {'PASS' if ok else 'FAIL'} (freestanding exit {fs.returncode}, coop_test exit {ct_rc}, protocol {proto})")
+    print(f"e2e{tag}: {'PASS' if ok else 'FAIL'} (freestanding exit {fs.returncode}, coop_test exit {ct_rc}, protocol {proto})")
     return 0 if ok else 1
 
 
@@ -130,7 +144,8 @@ def main() -> int:
     if r.returncode:
         return 1
     if a.server and a.client:
-        return end_to_end(exe, a.server, a.client, out)
+        first = end_to_end(exe, a.server, a.client, out)
+        return first or end_to_end(exe, a.server, a.client, out, module_first=True)
     return 0
 
 

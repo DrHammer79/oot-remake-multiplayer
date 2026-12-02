@@ -36,10 +36,16 @@ struct JoinStatus {
     uint8_t refuse_reason = 0;   // from REFUSED
     uint8_t players_seen = 0;    // others named in WELCOME or PLAYER_JOINED since
     uint32_t pings_answered = 0;
+    bool mod_list_sent = false;  // the empty MOD_LIST after WELCOME (seed gate: this module plays the base game)
 };
 
 // The bytes of HELLO for this config and client key share (type, length, body).
 size_t encode_hello(const JoinConfig& c, const uint8_t key_share[32], uint8_t* out, size_t cap);
+
+// The bytes of an empty MOD_LIST (type 490, body: u8 player 0, u8 count 0): the module runs no shared mod and plays
+// the base game. Sent sealed once welcomed, so a server's seed gate (docs/seed-gate.md) can check the next joiner
+// against it when it is the host (the first player in on a dedicated coop_server).
+size_t encode_empty_mod_list(uint8_t* out, size_t cap);
 
 // The two traffic keys from X25519 (own secret, server share), the password and
 // the exact HELLO and JOIN_CHALLENGE packets. False when the shared secret is 0.
