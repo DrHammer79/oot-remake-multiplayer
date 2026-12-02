@@ -118,6 +118,7 @@
 #include "coop_lift_player_game.h"
 #include "coop_lift_prompt.h"
 #include "coop_objects.h"
+#include "coop_copy_gate.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
 #include "coop_native_player_game.h"
@@ -3651,10 +3652,28 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // played. Fast: one compare for every other controller.
         // lift-anim-0131: the same for our carried Link's controller and a third game's held carriers'
         // (coop_carried_pose.h).
+        const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
+        // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy is a body. Its
+        // own AI's slot-0 play is answered "played" and not played; the Mover's play of the owner's animation runs
+        // inside our own game call (RunCalls' OwnCall, synchronous on this thread: t_own_call) and goes on. Its own
+        // plain stun still plays (keep_own_stun, until phase 4). Fast: `slot` first, then one load with no copies.
+        if (slot == 0 && x[0] != 0 && CoopCopyGate::TheTable().Count() != 0) {
+            std::uint64_t text = 0;
+            char name[CoopCopyGate::Table::kName] = {};
+            const auto read_name = [&] {
+                return x[1] != 0 && CoopRuntime::Read(x[1], &text, sizeof text) && text != 0 &&
+                       CoopRuntime::Read(text, name, sizeof name - 1);
+            };
+            const auto own_stun = [](std::string_view n) { return CoopObjects::IsPlainStunAnimation(n); };
+            if (CoopCopyGate::TheTable().Gated(x[0]) && !t_own_call && read_name() &&
+                CoopCopyGate::TheTable().Refuse(x[0], slot, t_own_call, std::string_view(name), own_stun)) {
+                x[0] = 1;
+                return 1;
+            }
+        }
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldController();
         const std::uint64_t carried = CoopCarriedPose::TheBody().HeldController();
         const bool carriers = CoopCarriedPose::TheCarriers().Any();
-        const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
         if (x[0] == 0 || (x[0] != held && x[0] != carried && !carriers) || slot != 0) {
             return 0;
         }

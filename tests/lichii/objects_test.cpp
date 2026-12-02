@@ -12,12 +12,14 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
 #include "coop/protocol/codec.hpp"
 #include "coop_actor_events.h"
 #include "coop_bomb_share.h"
+#include "coop_copy_gate.h"
 #include "coop_boss_native.h"  // (row 178: Table::kFallBelowStart)
 #include "coop_guard.h"
 #include "coop_hold.h"
@@ -4769,6 +4771,7 @@ TEST_CASE("objects: B2: a dormant owner's rest is not put over the copy's own id
     CHECK(dormant[0].name == "Appear_Night");
     CHECK(dormant[0].owner_rests);
     CHECK(CoopObjects::KeepsOwnIdle(dormant[0], "Move_L", false));
+    CHECK_FALSE(dormant[0].gate);  // enemy-sync phase 1: a copy B2 keeps is never gated
     // Not yet 3 s: played as before.
     CHECK_FALSE(rests(wishes("Enemy_Skulltula_Gold", "Appear_Night", 2900)));
     // The owner's enemy acts (any other animation): a normal wish, put over the copy at once.
@@ -4776,9 +4779,117 @@ TEST_CASE("objects: B2: a dormant owner's rest is not put over the copy's own id
     REQUIRE(acting.size() == 1);
     CHECK(acting[0].name == "Damage");
     CHECK_FALSE(acting[0].owner_rests);
+    CHECK(acting[0].gate);  // enemy-sync phase 1: an acting plain enemy's copy is gated
     // Townspeople and bosses keep their own paths: never.
     CHECK_FALSE(rests(wishes("Npc_Hylia_010_Child", "Appear_Night", 3200)));
     CHECK_FALSE(rests(wishes("Enemy_DungeonBoss_Goma", "Appear_Night", 3200)));
+    const auto gated = [](const std::vector<PlayWish>& plays) {
+        return std::any_of(plays.begin(), plays.end(), [](const PlayWish& p) { return p.gate; });
+    };
+    CHECK_FALSE(gated(wishes("Npc_Hylia_010_Child", "Damage", 3200)));
+    CHECK_FALSE(gated(wishes("Enemy_DungeonBoss_Goma", "Damage", 3200)));
+}
+
+TEST_CASE("objects: enemy-sync phase 1: GatesCopy gates only an acting plain enemy's copy") {
+    PlayWish w;
+    w.name = "Move";
+    CHECK(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, false, false, w));
+    CHECK(CoopObjects::GatesCopy("Enemy_Keese", true, false, false, false, w));
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", false, false, false, false, w));  // reacts to nothing
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", true, true, false, false, w));    // a townsperson
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, true, false, w));    // a guard
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, false, true, w));    // an event here
+    CHECK_FALSE(CoopObjects::GatesCopy("Npc_Hylia_010_Child", true, false, false, false, w));
+    CHECK_FALSE(CoopObjects::GatesCopy("Obj_TBox_A_01", true, false, false, false, w));
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_DungeonBoss_Goma", true, false, false, false, w));  // a boss
+    PlayWish rests = w;
+    rests.owner_rests = true;  // B2 keeps it
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Skulltula_Gold", true, false, false, false, rests));
+    PlayWish dies = w;
+    dies.keep_own_death = true;  // its death is read from its own animation
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, false, false, dies));
+    PlayWish other = w;
+    other.slot = 1;
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, false, false, other));
+}
+
+TEST_CASE("objects: enemy-sync phase 1: the gate table refuses only a gated copy's own slot-0 plays") {
+    CoopCopyGate::Table t;
+    const auto never = [](std::string_view) { return false; };
+    // Solo / no copies: nothing gated, nothing refused.
+    CHECK(t.Count() == 0);
+    CHECK_FALSE(t.Refuse(0x2000, 0, false, "Walk", never));
+    CHECK(t.Update({{0x2000, 0x100}, {0x3010, 0x200}}) == 2);
+    CHECK(t.Gated(0x2000));
+    CHECK(t.Gated(0x3010));
+    CHECK_FALSE(t.Gated(0x4000));
+    CHECK_FALSE(t.Refuse(0x4000, 0, false, "Walk", never));  // another actor (our Link, a puppet, a form)
+    CHECK_FALSE(t.Refuse(0x2000, 1, false, "Walk", never));  // another slot
+    CHECK_FALSE(t.Refuse(0x2000, 0, true, "Walk", never));   // inside our own game call (the Mover's play)
+    const auto stun = [](std::string_view n) { return n == "Stun"; };
+    CHECK_FALSE(t.Refuse(0x2000, 0, false, "Stun", stun));   // its own plain stun plays (until phase 4)
+    CHECK(t.Refuse(0x2000, 0, false, "Walk", never));
+    CHECK(t.Refuse(0x3010, 0, false, "Attack", never));
+    CHECK(t.RefusedTotal() == 2);
+    const auto taken = t.Take();
+    REQUIRE(taken.size() == 2);
+    CHECK(taken[0].address == 0x100);
+    CHECK(taken[0].name == "Walk");
+    CHECK(taken[1].address == 0x200);
+    CHECK(taken[1].name == "Attack");
+    CHECK(t.Take().empty());
+    // Not wished this frame (stale samples, its own-time window, made ours): out the same frame.
+    CHECK(t.Update({{0x3010, 0x200}}) == 1);
+    CHECK_FALSE(t.Gated(0x2000));
+    CHECK(t.Gated(0x3010));
+    // An ask whose copy left the table before the Mover read it is dropped.
+    CHECK(t.Refuse(0x3010, 0, false, "Walk", never));
+    CHECK(t.Update({}) == 0);
+    CHECK(t.Count() == 0);
+    CHECK(t.Take().empty());
+    // A scene change (any thread): nothing gated at once, the slots wiped at the writer's next frame.
+    CHECK(t.Update({{0x2000, 0x100}}) == 1);
+    t.Clear();
+    CHECK_FALSE(t.Gated(0x2000));
+    CHECK(t.Update({{0x2000, 0x100}}) == 0);  // (the wipe frame)
+    CHECK(t.Update({{0x2000, 0x100}}) == 1);
+    CHECK(t.Gated(0x2000));
+}
+
+TEST_CASE("objects: enemy-sync phase 1: the gate holds 128 copies, a full probe run is not gated") {
+    CoopCopyGate::Table t;
+    std::vector<CoopCopyGate::GateEntry> many;
+    for (std::uint64_t i = 0; i < 6; ++i) {
+        many.push_back({0x10000 + i * (CoopCopyGate::Table::kSlots << 4), 0x100 + i});  // one hash for all six
+    }
+    CHECK(t.Update(many) == CoopCopyGate::Table::kProbes);  // the 5th and 6th keep the Mover's corrector
+    CHECK(t.Gated(many[0].controller));
+    CHECK(t.Gated(many[3].controller));
+    CHECK_FALSE(t.Gated(many[4].controller));
+    // A tombstone does not end a probe: the 2nd gone, the 4th still found; the next one takes its slot.
+    std::vector<CoopCopyGate::GateEntry> fewer = many;
+    fewer.erase(fewer.begin() + 1);
+    CHECK(t.Update(fewer) == CoopCopyGate::Table::kProbes);
+    CHECK_FALSE(t.Gated(many[1].controller));
+    CHECK(t.Gated(many[3].controller));
+    CHECK(t.Gated(many[4].controller));
+    std::vector<CoopCopyGate::GateEntry> spread;
+    for (std::uint64_t i = 0; i < CoopCopyGate::Table::kSlots; ++i) {
+        spread.push_back({0x80000 + (i << 4), 0x100 + i});
+    }
+    CoopCopyGate::Table full;
+    CHECK(full.Update(spread) == CoopCopyGate::Table::kSlots);
+    CHECK(full.Gated(spread.back().controller));
+}
+
+TEST_CASE("objects: enemy-sync phase 1: one takeover note per change of the copy's own ask") {
+    std::unordered_map<std::uint64_t, std::string> last;
+    const auto base = [](std::string_view n) { return CoopObjects::AnimationBase(n); };
+    CHECK(CoopCopyGate::NewAsk(last, 0x100, "Walk", base));
+    CHECK_FALSE(CoopCopyGate::NewAsk(last, 0x100, "Walk", base));  // asked again every frame: one note
+    CHECK(CoopCopyGate::NewAsk(last, 0x200, "Walk", base));        // another copy
+    CHECK(CoopCopyGate::NewAsk(last, 0x100, "Attack", base));
+    CHECK(CoopCopyGate::NewAsk(last, 0x100, "Walk", base));
 }
 
 TEST_CASE("objects: B2: KeepsOwnIdle keeps only the copy's own choice under a dormant owner") {

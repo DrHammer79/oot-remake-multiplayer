@@ -5312,6 +5312,11 @@ bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name) {
     return wish.keep_own_stun && stun(slot_name) && !stun(wish.name);
 }
 
+bool GatesCopy(std::string_view name, bool reacts, bool npc, bool guard, bool in_event, const PlayWish& wish) {
+    return reacts && !npc && !guard && !in_event && name.starts_with("Enemy_") && !IsBossOrPart(name) &&
+           wish.slot == 0 && !wish.owner_rests && !wish.keep_own_death;
+}
+
 bool KeepsOwnIdle(const PlayWish& wish, std::string_view slot_name, bool played_by_us) {
     return wish.slot == 0 && wish.owner_rests && !played_by_us && !slot_name.empty() &&
            AnimationBase(slot_name) != AnimationBase(wish.name);
@@ -5470,6 +5475,7 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         out.back().owner_rests = o.reacts && !o.npc && !IsBossOrPart(o.name) && RestPlay(o, wanted->name) &&
                                  o.owner_anim_since != 0 && now_us >= o.owner_anim_since &&
                                  now_us - o.owner_anim_since >= kOwnWakeIdleUs;
+        out.back().gate = GatesCopy(o.name, o.reacts, o.npc, o.guard, in_event_, out.back());
         // Issue 150: a boss's other slots (Gohma's eye guard and eyelids,
         // whose AS events open and close the eye's guard). Without them
         // each game's copy kept its own AI's guard: the eye stood open for
