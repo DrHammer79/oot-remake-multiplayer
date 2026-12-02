@@ -1637,6 +1637,22 @@ private:
     bool touched_ = false;
     std::uint64_t last_ = 0;
 };
+// Row 408 (Coordinator #226: no blink, rows 394/395/404): the fresh copy is made HIDDEN beside the old one (a spare
+// slot, parked out of sight as a look donor is) and swapped in on one frame: that frame the new actor is drawn where
+// the old one was and the old one is only then let go (deleted later; drawn at that same place until the game removes
+// it), so there is never a frame with no copy drawn. Swapped once the spare is live and parked for kFreshParkedFrames
+// (the game drew it once, its AS and pose copy running) and wears what the copy wears, or after kFreshDressMaxFrames
+// anyway (its gear goes on as any copy's does). A new lift first: the spare is dropped (hidden: nothing seen).
+inline constexpr std::uint32_t kFreshParkedFrames = 10;
+inline constexpr std::uint32_t kFreshDressMaxFrames = 120;
+// After the swap the old actor is still drawn at the copy's place for this many frames (the new one's first place may
+// need the setter's call, made in the frame's calls), then it has no target and is deleted: overlap, never a gap.
+inline constexpr std::uint32_t kFreshOverlapFrames = 2;
+inline bool FreshSwapNow(bool copy_live, bool spare_live_parked, std::uint32_t parked_frames, bool worn_same) {
+    return copy_live && spare_live_parked && parked_frames >= kFreshParkedFrames &&
+           (worn_same || parked_frames >= kFreshDressMaxFrames);
+}
+
 // Row 408: our Link is in a lift this frame (AfterLift's `in_lift` for the glue): lifted, held, thrown and flying, its
 // input off (a block's one frame more) or put (a landing's last place).
 inline bool OurLinkInLift(const Victim& v, const Victim::Step& s) {

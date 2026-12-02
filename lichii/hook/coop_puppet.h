@@ -491,6 +491,9 @@ struct Target {
 // Row 11 looks: the number of player n's parked look donor is kDonorBase + n (no player's: never a bit of a mask,
 // never a protocol number, never a local player's, coop_local_game.h).
 inline constexpr std::uint8_t kDonorBase = 0x40;
+// Row 408: a copy's fresh spare after a lift (Director::FreshCopies) is kFreshBase + the copy's number (a donor's too:
+// up to 0x80 + 0x40 + kMaxPlayers), parked as a donor is: never a player's or a donor's number.
+inline constexpr std::uint8_t kFreshBase = 0x80;
 // The player a slot number is for: a donor's (kDonorBase + n) is player n's, any other number its own. Every lookup of
 // a player's look or shown copy by a slot's number goes through it (a donor has no look of its own).
 inline constexpr std::uint8_t PlayerOf(std::uint8_t slot_number) {
@@ -918,10 +921,13 @@ private:
         bool carry_follow = false;
         // Row 408 (CoopLiftPlayer::AfterLift): a lift touched this copy (carried, held or let go by our Lifter, a
         // carrier's copy holding someone); once it is over for kAfterLiftQuietMs the copy is made again fresh
-        // (`lift_remake`, the delete-then-create of a gear remake), its exact pre-lift state.
+        // (`lift_fresh`: a hidden spare copy is made and swapped in on one frame, FreshCopies), its exact pre-lift
+        // state. `fresh_frames`: on the spare, its frames live and parked (CoopLiftPlayer::FreshSwapNow).
         static constexpr std::uint64_t kAfterLiftQuietMs = 500;
         CoopLiftPlayer::AfterLift after_lift{kAfterLiftQuietMs};
-        bool lift_remake = false;
+        bool lift_fresh = false;
+        std::uint32_t fresh_frames = 0;
+        bool fresh_old = false;  // on a spare after the swap: the old actor, drawn kFreshOverlapFrames more, then deleted
         std::uint64_t pose_log_ms = 0;      // last read-back line (debug anim)
         std::array<std::string, kGearCount> worn;    // equipped on it, by gear index
         std::size_t equip_index = 0;        // the equip being made
@@ -1172,7 +1178,8 @@ private:
     // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
     std::optional<Call> CarrierPoseCall(Slot& slot, const Target* target, Guest& guest);
-    void AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms);  // row 408: lift over -> lift_remake
+    void AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms);  // row 408: lift over -> lift_fresh
+    void FreshCopies();  // row 408: the spare copies' targets, and the one-frame swap (NewFrame)
     bool ThirdHeld(const Slot& slot) const;  // a donor slot a carrier's Lifter holds (no place, park or setter of ours)
     bool ThirdLetGoFirst(Slot& slot, const char* what);  // a held donor to be deleted or parked: let go first
     std::optional<Call> LetGoCall(Slot& slot);
