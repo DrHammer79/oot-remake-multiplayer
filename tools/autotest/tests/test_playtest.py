@@ -679,6 +679,39 @@ class LiveWatchdog(unittest.TestCase):
         self.assertEqual(out["B"], "quit asked, killed")
         self.assertEqual(out["lock"], "lane1.lock released")
 
+    def test_close_lets_the_lane_go_even_when_a_kill_raises(self):
+        """puppet-split-423-2: a close that raised before the release (a kill, the DLL restore) left the lane lock held,
+        and the next lane job SETUP-FAILed 'lane N is not free'. The release is in a finally."""
+        s = write_session(self.d, lane=1)
+        self.pids({"A": 11}, server=None)
+        released = []
+
+        def bad_kill(p):
+            raise OSError("access denied")
+        with self.assertRaises(OSError):
+            live.close(self.d, s, alive=lambda p: True, quit=lambda s, x: None, killer=bad_kill,
+                       release=lambda n, o, g=None: released.append((n, o)) or True, wait=0)
+        self.assertEqual(released, [(1, live.lock_owner(self.d))])
+
+    def test_the_watchdog_lets_the_lane_go_when_its_close_raises(self):
+        """puppet-split-423-2: run_watchdog's finally ran the close only; a close that raised left the lock."""
+        write_session(self.d, lane=2, lock_wait=0)
+        released = []
+        real = live.release_lock
+        live.release_lock = lambda n, o, g=None: released.append((n, o, g)) or True
+        self.addCleanup(setattr, live, "release_lock", real)
+
+        def bad_close(d, s):
+            raise RuntimeError("pids.json unreadable")
+        code = live.run_watchdog(self.d, acquire=lambda n, o, w, game=None: True, watcher=lambda d: "stop asked",
+                                 closer=bad_close, pid=4242)
+        self.assertEqual(code, 0)
+        self.assertEqual(released, [(2, live.lock_owner(self.d), None)])
+        w = live.read_json(live.watchdog_file(self.d))
+        self.assertEqual(w["closed"]["lock"], "released")
+        self.assertIn("RuntimeError", w["closed"]["error"])
+        self.assertEqual(w["ended"], "stop asked")
+
     def test_close_without_a_lane_releases_nothing(self):
         s = write_session(self.d)
         released = []
