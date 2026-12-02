@@ -8,9 +8,7 @@
 #include <cstring>
 
 #include "common/logging.h"
-#include "coop_char_colours.h"
 #include "coop_dbno_body.h"
-#include "coop_enemy_forms.h"
 #include "coop_lift_player.h"
 #include "coop_puppet.h"
 
@@ -151,60 +149,6 @@ bool Body::SkipSlotPlay(std::uint64_t controller, std::int32_t slot, std::string
         return false;
     }
     return SkipPlay(held_actor_.load(std::memory_order_acquire), slot, command);
-}
-
-namespace {
-struct SelfHideState {
-    std::mutex mutex;
-    std::uint64_t link = 0;    // the Link hidden by us (0: none)
-    CoopEnemyForms::BodyHide body;
-    std::vector<CoopCharColours::GearPiece> gear;
-    std::atomic<bool> hidden{false};
-};
-SelfHideState& TheSelfHide() {
-    static SelfHideState s;
-    return s;
-}
-CoopCharColours::Game GameOf(CoopPuppet::Guest& guest) {
-    CoopCharColours::Game g;
-    g.read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
-    g.write = [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); };
-    return g;
-}
-}  // namespace
-
-void SelfHideStep(CoopPuppet::Guest& guest, std::uint64_t link, bool hide) {
-    SelfHideState& s = TheSelfHide();
-    std::lock_guard lock(s.mutex);
-    if (s.link != 0 && (!hide || link != s.link)) {
-        // Shown again: only the bits and pieces WE hid (a new Link actor after a load has none of ours: nothing set).
-        const std::uint64_t was = s.link;
-        if (const std::uint32_t back = s.body.Back(); back != 0 && link == was) {
-            guest.Fetch32(was + CoopCharColours::kActorFlags, back, 0, nullptr);
-        }
-        const std::size_t shown = link == was ? CoopCharColours::ShowOurGear(GameOf(guest), was, s.gear) : 0;
-        s.gear.clear();
-        s.body.Reset();
-        s.link = 0;
-        s.hidden.store(false, std::memory_order_release);
-        LOG_INFO(Core, "coop: lift: our real Link shown again ({} gear pieces): the stand-in is parked", shown);
-    }
-    if (!hide || link == 0) return;
-    // Each frame (the game may show him again itself), as the enemy form's HideLink.
-    std::uint32_t before = 0;
-    if (!guest.Fetch32(link + CoopCharColours::kActorFlags, 0, CoopEnemyForms::BodyHide::kBits, &before)) return;
-    s.body.Hidden(before);
-    CoopCharColours::HideGear(GameOf(guest), link, s.gear);
-    if (s.link == 0) {
-        s.link = link;
-        s.hidden.store(true, std::memory_order_release);
-        LOG_INFO(Core, "coop: lift: our real Link hidden under our carried stand-in (model bits {:#x}, {} gear pieces)",
-                 s.body.Ours(), s.gear.size());
-    }
-}
-
-bool SelfHidden() {
-    return TheSelfHide().hidden.load(std::memory_order_acquire);
 }
 
 Body& TheBody() {

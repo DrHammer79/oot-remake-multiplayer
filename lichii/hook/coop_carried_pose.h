@@ -31,8 +31,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
-#include <vector>
 
 namespace CoopPuppet {
 class Guest;
@@ -150,38 +148,6 @@ private:
 };
 
 Body& TheBody();
-
-// Row 409 (owner 12-02: "Both games should look identical"): while our Link is carried, our own screen draws the same
-// carry twin of us (Ruto's carried pose) the other games draw (CoopPuppet::SelfStandIn), and our real Link is hidden
-// under it (SelfHide). One present-thread frame of the rule:
-// `session`: connected; `young`: our Link is young; `near`: a carry may come (a player in lift reach, or a lift asks or
-// holds us); `carried`: CoopLiftPlayerGame::Carried (never a Like Like's grab: that keeps the real Link's Eaten);
-// `shown`: the director drew the stand-in last frame (CoopPuppet::SelfStandInDrawn); `other_hide`: another hide owns
-// the real Link's model bits (the enemy form's).
-// want: the stand-in exists (made ahead, parked out of sight); show: it is drawn; hide_real: the real Link is hidden.
-// Order: the real Link is hidden only once the stand-in is drawn (an overlap, never a gap), and shown again the same
-// frame `carried` goes false; the stand-in is parked on the director's next frame (an overlap again, never a blink).
-struct StandInFrame {
-    bool want = false;
-    bool show = false;
-    bool hide_real = false;
-};
-inline StandInFrame StandIn(bool session, bool young, bool near, bool carried, bool shown, bool other_hide) {
-    StandInFrame f;
-    f.want = session && young && (near || carried);
-    f.show = f.want && carried;
-    f.hide_real = f.show && shown && !other_hide;
-    return f;
-}
-
-// Row 409: the real Link hidden under the stand-in (calc thread, the kCarriedPose caller), as the enemy form hides him
-// (coop_enemy_forms_game.cpp HideLink / ShowLink): his model bits (CoopEnemyForms::BodyHide: only the bits WE cleared
-// are set again) and his gear (CoopCharColours::HideGear / ShowOurGear: only the pieces we hid). The camera, HUD,
-// input, name tag and his body stay his: nothing else is touched. `hide` false (any lift end, a disconnect, a load)
-// shows him again at once.
-void SelfHideStep(CoopPuppet::Guest& guest, std::uint64_t link, bool hide);
-// Whether our real Link is hidden by SelfHideStep now (any thread).
-bool SelfHidden();
 
 // Order 2 (B #216, lift-anim-0131-2): the carrier seen on a third game. There the carrier is its real Player (the
 // planner's third_lifter: its Lifter holds the carried player's liftable donor, ThirdHold), which takes no bones

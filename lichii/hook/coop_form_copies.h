@@ -20,7 +20,6 @@
 // - Forms off (LICHII_COOP_ENEMY_FORMS=0) or no session: nothing sent, nothing made.
 #pragma once
 
-#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -28,7 +27,6 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -69,60 +67,6 @@ struct Body {
 };
 // The bodies to set to mask 0 now: each with a layer on and settled, each once; an unsettled one waits a frame.
 std::vector<std::uint64_t> BodiesToClear(const std::vector<Body>& now);
-
-inline constexpr std::uint64_t kLayerMaskSetter = 0x15b3a0;  // (body, u64 mask)
-inline constexpr std::uint64_t kActorComponents = 0x270;
-inline constexpr std::uint64_t kComponentPhysics = 0x50;     // [actor+0x270]+0x50
-inline constexpr std::uint64_t kPhysicsBodies = 0x20;        // -> the body lists
-inline constexpr std::uint64_t kBodyMask = 0x120, kBodyPendingA = 0x68, kBodyPendingB = 0x60, kPendingFlags = 0x100;
-inline constexpr std::uint64_t kPendingBit = 1ull << 14;
-inline constexpr std::int32_t kMaxBodyList = 64;  // (a sanity bound for the read)
-
-// The bodies of `actor` as the game's OneshotChangeForceNoHitMode walks them (Body). A part unread: skipped.
-// `read(address, out, size)` reads guest memory (the form copies' and the director's row-409 stand-in's Guest::Read).
-template <class Read>
-std::vector<Body> ReadBodies(Read&& read, std::uint64_t actor) {
-    std::vector<Body> out;
-    std::uint64_t table = 0, physics = 0, lists = 0;
-    if (actor == 0 || !read(actor + kActorComponents, &table, sizeof table) || table == 0 ||
-        !read(table + kComponentPhysics, &physics, sizeof physics) || physics == 0 ||
-        !read(physics + kPhysicsBodies, &lists, sizeof lists) || lists == 0) {
-        return out;
-    }
-    constexpr std::array<std::pair<std::uint64_t, std::uint64_t>, 2> kLists{{{0x18, 0x20}, {0x38, 0x40}}};
-    for (const auto& [count_at, list_at] : kLists) {
-        std::int32_t n = 0;
-        std::uint64_t list = 0;
-        if (!read(lists + count_at, &n, sizeof n) || n <= 0 || n > kMaxBodyList ||
-            !read(lists + list_at, &list, sizeof list) || list == 0) {
-            continue;
-        }
-        for (std::int32_t i = 0; i < n; ++i) {
-            std::uint64_t entry = 0, group = 0, items = 0;
-            std::int32_t m = 0;
-            if (!read(list + 8 * static_cast<std::uint64_t>(i), &entry, sizeof entry) || entry == 0 ||
-                !read(entry + 8, &group, sizeof group) || group == 0 ||
-                !read(group + 0x10, &m, sizeof m) || m <= 0 || m > kMaxBodyList ||
-                !read(group + 0x18, &items, sizeof items) || items == 0) {
-                continue;
-            }
-            for (std::int32_t j = 0; j < m; ++j) {
-                Body b;
-                std::uint64_t a = 0, pending = 0, flags = 0;
-                if (!read(items + 0x18 * static_cast<std::uint64_t>(j) + 8, &b.body, sizeof b.body) ||
-                    b.body == 0 || !read(b.body + kBodyMask, &b.mask, sizeof b.mask) ||
-                    !read(b.body + kBodyPendingA, &a, sizeof a) ||
-                    !read(b.body + kBodyPendingB, &pending, sizeof pending)) {
-                    continue;
-                }
-                b.settled = a == 0 && (pending == 0 || (read(pending + kPendingFlags, &flags, sizeof flags) &&
-                                                        (flags & kPendingBit) == 0));
-                out.push_back(b);
-            }
-        }
-    }
-    return out;
-}
 
 // KILL_CREDIT received: the counter to credit when it is for us (`self`, our player number; 0 not known: none) and
 // `counter_of` names one for the dead enemy (CoopEnemyFormsUnlock::CounterFor: a variant folds to the kind it counts).

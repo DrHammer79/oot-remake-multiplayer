@@ -13,7 +13,6 @@
 
 #include "coop_carried_pose.h"
 #include "coop_lift_player.h"
-#include "coop_puppet.h"
 
 namespace proto = coop::protocol;
 using namespace CoopLiftPlayer;
@@ -2655,115 +2654,6 @@ TEST_CASE("row 408: the fresh copy is swapped in with no frame where no copy is 
     CHECK(FreshSwapNow(true, true, kFreshParkedFrames, true));
     CHECK_FALSE(FreshSwapNow(true, true, kFreshParkedFrames, false));  // waits for its gear ...
     CHECK(FreshSwapNow(true, true, kFreshDressMaxFrames, false));      // ... a while at most
-}
-
-// Row 409 (owner 12-02: "Both games should look identical"): our own screen draws the same carry twin of us the other
-// games draw, while carried. Before: no stand-in target existed (our real Link played the Like Like's Eaten).
-TEST_CASE("lift: row 409: our carried stand-in is the carry twin of our copy in the carried pose") {
-    CoopPuppet::PlannerSettings s;
-    s.carry_actors = {"CoopPuppet_Child_Red_Carry"};
-    CoopPuppet::Planner p(s);
-    const std::vector<CoopPuppet::Remote> none;
-    CoopPuppet::SelfStandIn self;
-    self.number = 1;
-    self.show = true;
-    self.position = CoopPuppet::Vec3{1, 2, 3};
-    p.SetSelfStandIn(self);
-    auto in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{1, 2, 3}, false, none, 1000, {}, {}, 0xFF3030u);
-    REQUIRE(in.targets.size() == 1);
-    const auto& t = in.targets[0];
-    CHECK(t.number == 1);
-    CHECK(t.stand_in);
-    CHECK(t.actor == "CoopPuppet_Child_Red_Carry");
-    REQUIRE(t.anim);
-    CHECK(t.anim->name == CoopLiftPlayer::kCarriedPose);  // what the other games play for us (CarriedAnimation)
-    CHECK(t.show == CoopPuppet::Show::show);
-    CHECK(t.position == CoopPuppet::Vec3{1, 2, 3});
-    // Parked ahead (a carry may come): made and posed, out of sight.
-    self.show = false;
-    p.SetSelfStandIn(self);
-    in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{1, 2, 3}, false, none, 1100, {}, {}, 0xFF3030u);
-    REQUIRE(in.targets.size() == 1);
-    CHECK(in.targets[0].show == CoopPuppet::Show::hide);
-    CHECK(in.targets[0].anim->name == CoopLiftPlayer::kCarriedPose);
-    // No carry twin here (carry off, or a failed lift): no stand-in; our real Link keeps its own pose.
-    p.SetCarryOff(true);
-    CHECK(p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{1, 2, 3}, false, none, 1200, {}, {}, 0xFF3030u)
-              .targets.empty());
-    p.SetCarryOff(false);
-    p.SetFailedLifts({"CoopPuppet_Child_Red"});
-    CHECK(p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{1, 2, 3}, false, none, 1300, {}, {}, 0xFF3030u)
-              .targets.empty());
-    // None asked (solo, not young, nobody near): nothing.
-    p.SetFailedLifts({});
-    p.SetSelfStandIn(std::nullopt);
-    CHECK(p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{1, 2, 3}, false, none, 1400, {}, {}, 0xFF3030u)
-              .targets.empty());
-    // A remote with our own number (our echo) never gets a second slot: no stand-in then.
-    std::vector<CoopPuppet::Remote> echo(1);
-    echo[0].number = 1;
-    echo[0].scene = "Kokiri";
-    echo[0].color = 0xFF3030u;
-    p.SetSelfStandIn(self);
-    in = p.Plan(0x8000000, std::string("Kokiri"), CoopPuppet::Vec3{1, 2, 3}, false, echo, 1500, {}, {}, 0xFF3030u);
-    REQUIRE(in.targets.size() == 1);
-    CHECK_FALSE(in.targets[0].stand_in);
-}
-
-TEST_CASE("lift: row 409: the stand-in rule never leaves a frame with neither Link shown") {
-    using CoopCarriedPose::StandIn;
-    // Solo, or an adult Link: never.
-    CHECK_FALSE(StandIn(false, true, true, true, true, false).want);
-    CHECK_FALSE(StandIn(true, false, true, true, true, false).want);
-    // A player in reach: made ahead and parked; the real Link shown.
-    auto f = StandIn(true, true, true, false, false, false);
-    CHECK(f.want);
-    CHECK_FALSE(f.show);
-    CHECK_FALSE(f.hide_real);
-    // Carried: drawn; the real Link hidden only once the director drew it (an overlap frame, never a gap).
-    f = StandIn(true, true, false, true, false, false);
-    CHECK(f.show);
-    CHECK_FALSE(f.hide_real);
-    f = StandIn(true, true, false, true, true, false);
-    CHECK(f.show);
-    CHECK(f.hide_real);
-    // The carry's end (set down, thrown, freed, a drop): the real Link shown on that frame, the stand-in still drawn
-    // until the director parks it next frame (an overlap, never a blink).
-    f = StandIn(true, true, true, false, true, false);
-    CHECK_FALSE(f.hide_real);
-    CHECK_FALSE(f.show);
-    // A disconnect: nothing kept.
-    f = StandIn(false, true, true, true, true, false);
-    CHECK_FALSE(f.want);
-    CHECK_FALSE(f.hide_real);
-    // A Like Like's grab is no carry: no stand-in drawn, no hide (the real Link keeps the Like Like's Eaten).
-    f = StandIn(true, true, false, false, false, false);
-    CHECK_FALSE(f.show);
-    CHECK_FALSE(f.hide_real);
-    // Another hide owns the model bits: ours never touches them.
-    CHECK_FALSE(StandIn(true, true, false, true, true, true).hide_real);
-}
-
-TEST_CASE("lift: row 409: every lift end path shows the real Link again (EndOurLift and the disconnect)") {
-    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_lift_player_game.cpp",
-                    std::ios::binary);
-    REQUIRE(f);
-    std::stringstream ss;
-    ss << f.rdbuf();
-    const std::string src = ss.str();
-    const auto end = src.find("void EndOurLift(Glue& g) {");
-    REQUIRE(end != std::string::npos);
-    CHECK(src.find("g.hide_real.store(false);", end) < src.find("\n}\n", end));
-    CHECK(src.find("CoopPuppet::SetSelfStandIn(std::nullopt);  // row 409: no stand-in out of a session") !=
-          std::string::npos);
-    CHECK(src.find("return Carried() && TheGlue().hide_real") != std::string::npos);
-    // Step 5: our number reaches the look pool in a session (our stand-in's own copy) and leaves it out of one.
-    CHECK(src.find("CoopLookShare::SetSelf(self);") != std::string::npos);
-    CHECK(src.find("CoopLookShare::SetSelf(0);") != std::string::npos);
-    // Row 410: shown, the stand-in sits at the carrier's hands, never only where our real Link is.
-    const auto frame = src.find("void StandInFrame(");
-    REQUIRE(frame != std::string::npos);
-    CHECK(src.find("if (const auto hands = OurHoldHands()) in.position", frame) < src.find("\n}\n", frame));
 }
 
 TEST_CASE("row 414: another player's held object is held by its real Player's Lifter, never placed by us meanwhile") {

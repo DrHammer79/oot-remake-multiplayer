@@ -6232,15 +6232,6 @@ private:
                                                                   std::uint64_t result, std::uint64_t) {
                 const bool carried = CoopLiftPlayerGame::Carried();
                 const auto link = carried ? OurLinkActor() : std::nullopt;
-                // Row 409: our real Link hidden under our carried stand-in (once a frame; nothing read or written
-                // unless it is hidden now or was: one atomic load otherwise).
-                if (!after_call) {
-                    const bool hide = CoopLiftPlayerGame::HideRealLink();
-                    if (hide || CoopCarriedPose::SelfHidden()) {
-                        const auto ours = link ? link : OurLinkActor();
-                        CoopCarriedPose::SelfHideStep(guest, ours.value_or(0), hide);
-                    }
-                }
                 return CoopCarriedPose::TheBody().Next(guest, after_call, result, TheBossMain().load(), carried,
                                                        link.value_or(0),
                                                        CoopDbno::Body::TheCrawl().HeldActor() != 0);
