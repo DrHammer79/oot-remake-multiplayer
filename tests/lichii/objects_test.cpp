@@ -2593,6 +2593,7 @@ TEST_CASE("objects: enemies and townspeople go by the playing frame, bosses do n
     CHECK_FALSE(PlaysByFrame("Enemy_DungeonBoss_Gohma"));
     CHECK_FALSE(PlaysByFrame("Enemy_MiddleBoss_Dodongo"));
     CHECK_FALSE(PlaysByFrame("Obj_Plant_Grass_A_01"));
+    CHECK(PlaysByFrame("Animal_Cucco_CatchCucco"));  // row 386
 }
 
 namespace {
@@ -2661,6 +2662,55 @@ TEST_CASE("objects: an enemy copy gets the owner's new animation once, near its 
     CHECK(plays[0].name == "Wait");
     CHECK(plays[0].loop == doctest::Approx(20.0f));
     CHECK(plays[0].frame < 20.0f);
+}
+
+TEST_CASE("objects: a Cucco copy plays its owner's Lifted aliased, from its start, never a LOD stand-in (row 386)") {
+    CHECK(CoopObjects::IsLodAnimation("Wait_ModelOnlyLOD"));
+    CHECK(CoopObjects::IsLodAnimation("Walk_LOD"));
+    CHECK_FALSE(CoopObjects::IsLodAnimation("Lifted"));
+    CHECK_FALSE(CoopObjects::IsLodAnimation("_LOD"));
+
+    const std::string name = "Animal_Cucco_CatchCucco";
+    Sync owner;
+    Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, name)});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Sync copy;
+    Seen c = Enemy(0x200, 0x11, 2, 0.0f, name);
+    c.animation = proto::Animation{"Walk", 3.0f, 1.0f};
+    Tick(copy, 0, {c}, 2);
+    Own(copy, id, 1);
+
+    // The owner's Link lifts it: its playing frame 1, shown 100 ms late at its start.
+    copy.Receive(EnemySample(id, 1000 * kMs, "Lifted", 1.0f));
+    auto plays = EnemyPlays(copy, 1000 * kMs, name);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].name == "Lifted");
+    CHECK(plays[0].play_frame);  // not 8 to 15 frames in (rc4 game-out-A)
+    // Aliased: the copy's own AI asking for 'Walk' every frame no longer plays over the owner's 'Lifted'.
+    CHECK(plays[0].alias);
+    CHECK(plays[0].frame == doctest::Approx(0.0f));
+
+    // Far from its owner's Link the owner's game plays 'Wait_ModelOnlyLOD' as it walks: not put on the copy
+    // (its own AI animates it), and the owner's next real animation is played again.
+    copy.Receive(EnemySample(id, 1100 * kMs, "Wait_ModelOnlyLOD", 0.0f));
+    CHECK(EnemyPlays(copy, 1150 * kMs, name).empty());
+    copy.Receive(EnemySample(id, 1200 * kMs, "Walk", 2.0f));
+    plays = EnemyPlays(copy, 1250 * kMs, name);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].name == "Walk");
+}
+
+TEST_CASE("objects: no enemy, townsperson or animal copy is given its owner's LOD stand-in (row 386)") {
+    for (const std::string name : {"Enemy_Skulltula", "Npc_Hylia_013_Child", "Animal_Butterfly"}) {
+        Sync owner;
+        Tick(owner, 0, {Enemy(0x100, 0x11, 2, 0.0f, name)});
+        const proto::ObjectId id = *owner.IdOf(0x100);
+        Sync copy;
+        Tick(copy, 0, {Enemy(0x200, 0x11, 2, 0.0f, name)}, 2);
+        Own(copy, id, 1);
+        copy.Receive(EnemySample(id, 1000 * kMs, "Walk_ModelOnlyLOD", 4.0f));
+        CHECK_MESSAGE(EnemyPlays(copy, 1100 * kMs, name).empty(), name);
+    }
 }
 
 TEST_CASE("objects: a boss copy keeps the slot frame it had (issue 150)") {

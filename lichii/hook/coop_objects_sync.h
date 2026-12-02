@@ -153,7 +153,7 @@ struct PlayWish {
     // `frame` is the playing frame (slot +0x10c on both sides) and is
     // compared the short way round a loop of `loop` frames (0: not known),
     // run on at `run` frames a game frame (below 0: at `rate`). `alias`
-    // (townspeople only): the copy's slot keeps the name its own AI asked
+    // (townspeople and animals, row 386): the copy's slot keeps the name its own AI asked
     // for while it plays this one.
     bool play_frame = false;
     bool alias = false;
@@ -626,6 +626,9 @@ bool IsStunFor(std::string_view actor, std::string_view animation);
 // An animation name without its level-of-detail suffix ("Wait_ModelOnlyLOD"
 // is "Wait"), so a far copy's LOD variant is not another animation.
 std::string_view AnimationBase(std::string_view name);
+// Row 386: a LOD stand-in ('Wait_ModelOnlyLOD', '..._LOD'), what a game plays for an actor far from its own Link.
+// Never put on a copy (Sync::Plays): near our Link it showed a frozen, T-posed model sliding.
+bool IsLodAnimation(std::string_view name);
 
 // Enemies made of several actors (docs/objects.md, "Groups"): a boss and its
 // parts, an enemy and what it summons. Each part follows a root of one of the
@@ -719,7 +722,7 @@ bool EnemyBrainSwitch(std::string_view value);
 
 // enemy-anim-b: an actor whose slot 0 is sent and set by its playing frame
 // (AS slot +0x10c, what the game's getter 0x37b5e70 reads): townspeople
-// (Npc_) and enemies (Enemy_) other than bosses. Slot +0xe8 is not the
+// (Npc_), shared animals (Animal_, row 386) and enemies (Enemy_) other than bosses. Slot +0xe8 is not the
 // playing frame: enemy copies started each animation 8 to 15 frames in and
 // their frame was never corrected (owner's Deku Tree run, 2026-11-14).
 // Bosses keep +0xe8 for all their slots (issue 150, tested that way).
