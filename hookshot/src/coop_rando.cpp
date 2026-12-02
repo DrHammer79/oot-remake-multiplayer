@@ -115,10 +115,10 @@ std::string Quote(const std::string& arg) {
 // its line is left out here and the table's line for it is simply unused.
 std::string PresetNames(const std::string& value) {
     // (nullptr: no zh name; we add no new zh strings, the loader then shows the English one)
-    static constexpr const char* kValues[] = {"default", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open"};
-    static constexpr const char* kNames[] = {"Default", "Easy", "Open world", "Keysanity", "Full shuffle", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)"};
-    static constexpr const char* kNamesHans[] = {"默认", "简单", "开放世界", "钥匙乱序", "完全乱序", "区域全开", "区域全开（速通要塞）", nullptr};
-    static constexpr const char* kNamesHant[] = {"預設", "簡單", "開放世界", "鑰匙亂序", "完全亂序", "區域全開", "區域全開（速通要塞）", nullptr};
+    static constexpr const char* kValues[] = {"default", "races", "easy", "open_world", "keysanity", "full_shuffle", "open", "open_fast", "full_open"};
+    static constexpr const char* kNames[] = {"Default", "Races (pre-release ruleset)", "Easy", "Open world", "Keysanity", "Full shuffle", "Open areas", "Open areas, fast fortress", "Full shuffle (all open)"};
+    static constexpr const char* kNamesHans[] = {"默认", nullptr, "简单", "开放世界", "钥匙乱序", "完全乱序", "区域全开", "区域全开（速通要塞）", nullptr};
+    static constexpr const char* kNamesHant[] = {"預設", nullptr, "簡單", "開放世界", "鑰匙亂序", "完全亂序", "區域全開", "區域全開（速通要塞）", nullptr};
     static_assert(std::size(kValues) == std::size(kPresets) && std::size(kNames) == std::size(kValues) &&
                   std::size(kNamesHans) == std::size(kValues) && std::size(kNamesHant) == std::size(kValues));
     for (std::size_t i = 0; i < std::size(kValues); ++i) {
@@ -423,7 +423,8 @@ bool SeedSilverRupees(std::string_view text) {
 }
 
 bool SeedShops(std::string_view text) {
-    // {"format": "ootrr-seed", ..., "shops": {"KF Shop Item 1": {...}, ...}, ...} (OOTRR settings/seed.rs shops_json,
+    // {"format": "ootrr-seed", ..., "shops": {"KF Shop Right Side Top Left": {...}, ...}, ...} (slots named by their place
+    // on the shelf since OOTRR 0.9.0, "KF Shop Item 1" ... before; only the object is read) (OOTRR settings/seed.rs shops_json,
     // written only when a slot is placed). The first "shops" key followed by ':' and an object.
     for (auto key = text.find("\"shops\""); key != std::string_view::npos; key = text.find("\"shops\"", key + 7)) {
         auto at = text.find_first_not_of(" \t\r\n", key + 7);
@@ -432,6 +433,31 @@ bool SeedShops(std::string_view text) {
         if (at == std::string_view::npos || text[at] != '{') return false;
         at = text.find_first_not_of(" \t\r\n", at + 1);
         return at != std::string_view::npos && text[at] == '"';
+    }
+    return false;
+}
+
+bool SeedTradeShuffle(std::string_view text) {
+    // In the first "placements" object (as SeedPlacement), a value that is an adult trade item after the Pocket Egg
+    // (OOTRR 0.9.0 open_world/trade_shuffle.rs ORDER; the egg itself is never in the pool: the Pocket Cucco stands in).
+    static constexpr std::string_view kTrade[] = {"\"Pocket Cucco\"", "\"Cojiro\"",       "\"Odd Mushroom\"", "\"Odd Potion\"",
+                                                  "\"Poachers Saw\"", "\"Broken Sword\"", "\"Prescription\"",
+                                                  "\"Eyeball Frog\"", "\"Eyedrops\"",     "\"Claim Check\""};
+    for (auto key = text.find("\"placements\""); key != std::string_view::npos;
+         key = text.find("\"placements\"", key + 12)) {
+        auto at = text.find_first_not_of(" \t\r\n", key + 12);
+        if (at == std::string_view::npos || text[at] != ':') continue;
+        at = text.find_first_not_of(" \t\r\n", at + 1);
+        if (at == std::string_view::npos || text[at] != '{') return false;
+        const auto end = text.find('}', at);  // the values are plain strings: no nested object
+        const std::string_view body = text.substr(at, end == std::string_view::npos ? std::string_view::npos : end - at);
+        for (const std::string_view item : kTrade) {
+            for (auto v = body.find(item); v != std::string_view::npos; v = body.find(item, v + item.size())) {
+                const auto colon = body.find_last_not_of(" \t\r\n", v - 1);  // v > 0: body starts with '{'
+                if (colon != std::string_view::npos && body[colon] == ':') return true;  // a value, not a key
+            }
+        }
+        return false;
     }
     return false;
 }
@@ -2343,6 +2369,11 @@ std::optional<std::string> Rando::PlacementAt(std::string_view location) const {
 bool Rando::SeedTokensElsewhere() const {
     std::lock_guard lock(mutex_);
     return SeedTokensOffSkulltulas(seed_text_);
+}
+
+bool Rando::SeedShufflesTrade() const {
+    std::lock_guard lock(mutex_);
+    return SeedTradeShuffle(seed_text_);
 }
 
 }  // namespace CoopRando
