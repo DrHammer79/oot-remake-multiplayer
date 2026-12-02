@@ -1605,4 +1605,42 @@ inline bool RigidBodyStillOk(bool still, std::uint64_t main, std::uint64_t body,
            body_vtable < main + g::kMainEnd;
 }
 
+// Row 408 (owner rc8: "stuck in a frozen animation when moving around"; owner rule: "after a player is dropped or thrown
+// there should be no lasting effects lingering"). The ONE end-of-lift judge, used by every end path on both games: set
+// down, a throw's landing, a drop on damage, freed, the game's own unasked grab and let-go, the carrier warping or
+// changing scene, a disconnect. It is keyed on the lift's own signals, not on how the lift ended. `Frame(in_lift, now)`
+// each frame: true on the ONE frame a lift that touched it is over for `quiet_ms` (no lift signal at all in that time,
+// so a one-frame gap between two threads' signals mid-carry never ends it), and the caller then puts back everything
+// the lift set (the end-of-lift reset). A copy (Director, coop_puppet.cpp): made again fresh, which is its exact
+// pre-lift state (rc8 A 5716-31110: the copy played normally before the first lift; after it the carry twin's AS, not
+// the pose copy, was drawn: A 36212-36608 Move at speed blend 0 = a frozen slide). Our Link (coop_lift_player_game.cpp
+// EndOurLift): input, the carried flag and prompt, the flight's velocity, the hold's hands, any put still pinned.
+// A new lift before the reset ran (`in_lift` again) starts the wait again; Reset() forgets all (a new actor, a load).
+class AfterLift {
+public:
+    explicit AfterLift(std::uint64_t quiet_ms = 0) : quiet_ms_(quiet_ms) {}
+    bool Frame(bool in_lift, std::uint64_t now) {
+        if (in_lift) {
+            touched_ = true;
+            last_ = now;
+            return false;
+        }
+        if (!touched_ || now < last_ || now - last_ < quiet_ms_) return false;
+        touched_ = false;
+        return true;
+    }
+    bool Touched() const { return touched_; }
+    void Reset() { touched_ = false; last_ = 0; }
+
+private:
+    std::uint64_t quiet_ms_ = 0;
+    bool touched_ = false;
+    std::uint64_t last_ = 0;
+};
+// Row 408: our Link is in a lift this frame (AfterLift's `in_lift` for the glue): lifted, held, thrown and flying, its
+// input off (a block's one frame more) or put (a landing's last place).
+inline bool OurLinkInLift(const Victim& v, const Victim::Step& s) {
+    return v.By() != 0 || v.Carried() || s.input_off || s.flying || s.put.has_value();
+}
+
 } // namespace CoopLiftPlayer

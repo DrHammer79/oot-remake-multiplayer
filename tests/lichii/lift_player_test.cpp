@@ -4,6 +4,7 @@
 // docs/native-puppets.md "Lifting another player").
 #include <doctest/doctest.h>
 
+#include <functional>
 #include <string>
 
 #include "coop_carried_pose.h"
@@ -2359,4 +2360,171 @@ TEST_CASE("row 406: the hold's pull is only for a held Link: thrown, or the bloc
     std::uint64_t now = 0;
     Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
     CHECK_FALSE(v.Carried());  // the glue gives the arc's velocity (or 0 once blocked), never the hands' pull
+}
+
+// Row 408 (owner rc8: "stuck in a frozen animation when moving around"; owner rule: "after a player is dropped or thrown
+// there should be no lasting effects lingering"). One end-of-lift judge (AfterLift) for every end path on both games.
+namespace {
+// A copy's lift state as the Director keeps it (coop_puppet.cpp AfterLiftFrame + the carry-over block): carry_follow
+// (row 402: "follows for good", set at the let-go, cleared only with the slot) and the remakes asked. A remake makes
+// the actor again: the create's reset clears all of it (the pre-lift state).
+struct CopyLift {
+    bool carry_follow = false;
+    int remakes = 0;
+    bool operator==(const CopyLift&) const = default;
+};
+// One frame of a copy: `in_lift` its lift signals (AsShown, the carried pose, our Lifter holds it, a let-go owed...),
+// `let_go` our Lifter let go of it this frame. `fixed`: row 408's rule; else c642b8f3a's (no remake: follow for good).
+struct CopyModel {
+    CopyLift st;
+    AfterLift after{500};
+    bool fixed = true;
+    void Frame(bool in_lift, bool let_go, std::uint64_t now_ms) {
+        if (let_go) st.carry_follow = true;  // row 400/402: its AS follows its player's commands from the let-go
+        if (fixed && after.Frame(in_lift, now_ms)) {
+            ++st.remakes;
+            st.carry_follow = false;  // the fresh copy: the pose copy alone, as before the first lift
+        }
+    }
+    CopyLift State() const { return CopyLift{st.carry_follow, 0}; }
+};
+// Frames at 60 per s (ms) through one lift: `held` frames in a lift, `gap_at` one frame with no signal mid-lift (the
+// present thread's AsShown and the calc thread's held read are not in step), then `after` frames out of it.
+void Lift(CopyModel& m, std::uint64_t& ms, int held, int after, int gap_at = -1) {
+    for (int i = 0; i < held; ++i) m.Frame(i != gap_at, false, ms += 16);
+    m.Frame(false, true, ms += 16);  // the let-go (rc8 A 31892 set down, A 31329 thrown, A 32948 freed)
+    for (int i = 0; i < after; ++i) m.Frame(false, false, ms += 16);
+}
+}  // namespace
+
+TEST_CASE("row 408 (rc8 A 36212-36608): every end of a lift leaves the copy as it was before the lift") {
+    const CopyLift pre{};  // rc8 A 5716-31110: before the first lift the pose copy alone drew it (played normally)
+    for (const bool fixed : {false, true}) {
+        CAPTURE(fixed);
+        std::uint64_t ms = 0;
+        CopyModel m;
+        m.fixed = fixed;
+        for (int i = 0; i < 600; ++i) m.Frame(false, false, ms += 16);  // no lift: never made again
+        CHECK(m.st.remakes == 0);
+        // Set down, a throw (signals through the flight, one frame's gap mid-carry), a drop on a hit, the game's own
+        // unasked grab and let-go (A 34475-34648): each ends with the copy's pre-lift state.
+        const int gaps[] = {-1, 40, -1, -1};
+        int lifts = 0;
+        for (const int gap : gaps) {
+            Lift(m, ms, 120, 60, gap);
+            ++lifts;
+            if (fixed) {
+                CHECK(m.State() == pre);       // nothing of the lift is left on it
+                CHECK(m.st.remakes == lifts);  // one remake a lift: none on the mid-carry gap, none twice
+            } else {
+                CHECK(m.State() != pre);  // c642b8f3a: carry_follow for good: the AS (Move at 0) drawn = a frozen slide
+            }
+        }
+    }
+}
+
+TEST_CASE("row 408: the remake waits for the lift to be over a while, a new lift before it starts the wait again") {
+    AfterLift a{500};
+    std::uint64_t ms = 0;
+    CHECK_FALSE(a.Frame(false, ms));  // never in a lift: nothing to put back
+    CHECK_FALSE(a.Frame(true, ms += 16));
+    CHECK(a.Touched());
+    CHECK_FALSE(a.Frame(false, ms += 16));  // one frame out: too soon (a gap mid-carry)
+    CHECK_FALSE(a.Frame(false, ms += 400));
+    CHECK_FALSE(a.Frame(true, ms += 16));   // lifted again within the wait
+    CHECK_FALSE(a.Frame(false, ms += 499));
+    CHECK(a.Frame(false, ms += 1));         // 500 ms over: the reset, once
+    CHECK_FALSE(a.Touched());
+    CHECK_FALSE(a.Frame(false, ms += 5000));
+    // A warp, a scene change or a disconnect: the slot's actor goes; the new one owes nothing (the create's Reset).
+    CHECK_FALSE(a.Frame(true, ms += 16));
+    a.Reset();
+    CHECK_FALSE(a.Frame(false, ms += 5000));
+}
+
+TEST_CASE("row 408: our Link's lift, every end path, runs the one end-of-lift reset once, the frame it is over") {
+    // `local(i, last)`: frame i's Local (`last` the step before it; places sent go in here). Returns how often AfterLift
+    // fired; from that frame on, the Victim and its step are as before the lift.
+    using LocalOf = std::function<Local(int, const Victim::Step&)>;
+    const auto run = [](Victim& v, std::uint64_t& now, int frames, const LocalOf& local) {
+        AfterLift a;
+        int ends = 0;
+        bool after = false;
+        Victim::Step s;
+        for (int i = 0; i < frames; ++i) {
+            const Local l = local(i, s);
+            s = v.Frame(l, now += kFrame);
+            if (a.Frame(OurLinkInLift(v, s), now)) {
+                ++ends;
+                after = true;
+            }
+            if (after) {  // the pre-lift state: no lifter, not carried, input on, nothing put, no flight
+                CHECK(v.By() == 0);
+                CHECK_FALSE(v.Carried());
+                CHECK_FALSE(v.Thrown());
+                CHECK_FALSE(s.input_off);
+                CHECK_FALSE(s.put);
+                CHECK_FALSE(s.velocity);
+                CHECK_FALSE(s.flying);
+                CHECK(v.Meter() == 0.0f);
+            }
+        }
+        CHECK(after);
+        return ends;
+    };
+    const auto held = [](std::uint64_t now) {
+        Victim v;
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 4}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal ==
+                proto::LiftRefusal::none);
+        v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 4, {}, {}}, now);
+        return v;
+    };
+    SUBCASE("set down (a drop on a hit too: the carrier's game sends the landed place)") {
+        std::uint64_t now = 0;
+        Victim v = held(now);
+        CHECK(run(v, now, 120, [&](int i, const Victim::Step&) {
+                  if (i < 30) v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 4, {}, {}}, now);
+                  if (i == 30) v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {2, 0, 3}, 4, {}, {}}, now);
+                  return Here();
+              }) == 1);
+    }
+    SUBCASE("thrown at a wall: the flight, the block's one frame more, then its own") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+        FakeMove game;
+        game.wall_x = 2.5f;
+        Vec3 at{1, 2, 3};
+        CHECK(run(v, now, 200, [&](int, const Victim::Step& last) {
+                  if (last.velocity) at = game.Step(at, *last.velocity);
+                  return At(at);
+              }) == 1);
+    }
+    SUBCASE("thrown over the floor: the flight to its release") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+        FakeMove game;
+        Vec3 at{1, 2, 3};
+        CHECK(run(v, now, 300, [&](int, const Victim::Step& last) {
+                  if (last.velocity) at = game.Step(at, *last.velocity);
+                  return At(at);
+              }) == 1);
+    }
+    SUBCASE("struggled free") {
+        std::uint64_t now = 0;
+        Victim v = held(now);
+        CHECK(run(v, now, 120, [&](int i, const Victim::Step&) {
+                  if (i == 10) v.Struggle(1000, now);
+                  return Here();
+              }) == 1);
+    }
+    SUBCASE("a disconnect: the glue's not-connected branch runs the same reset (EndOurLift) and forgets the judge") {
+        std::uint64_t now = 0;
+        Victim v = held(now);
+        AfterLift a;
+        CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now += kFrame)), now));
+        v.Reset();
+        a.Reset();
+        CHECK(v.By() == 0);
+        CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now += kFrame)), now));  // nothing owed twice
+    }
 }

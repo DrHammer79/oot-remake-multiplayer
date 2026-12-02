@@ -1492,10 +1492,11 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 return std::nullopt;  // maybe a hiccup: keep it a moment
             }
         }
+        AfterLiftFrame(slot, t, now_ms);  // row 408: a lift over: lift_remake (the delete below, then a fresh copy)
         // Phase 4: a copy lifted by our Link or holding something keeps its plain or _Pvp actor until that
         // ends; the re-make would drop what it carries (CoopPvpNative::RemakeNow).
         if (!PvpHold(slot, t, input_.scene) && (t == nullptr || t->actor != slot.actor_name ||
-                                                 input_.scene != slot.scene || slot.remake)) {
+                                                 input_.scene != slot.scene || slot.remake || slot.lift_remake)) {
             // lift-hot-model: a copy our Link's Lifter holds is let go by the game before it is deleted.
             if (LetGoFirst(slot, guest, false, "deleted")) {
                 return LetGoCall(slot);  // (the delete is asked again on a later frame)
@@ -1852,6 +1853,8 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.sync_next = 0;
     slot.carry_replay = false;
     slot.carry_follow = false;
+    slot.after_lift.Reset();   // (row 408: a new actor is the pre-lift state; no remake owed)
+    slot.lift_remake = false;
     slot.worn = {};
     slot.in_hand = 0;
     slot.hold_known = 0;
@@ -3389,6 +3392,40 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
 static_assert(block::kNativeLook + 0x10 <= block::kThirdLink);  // CoopNativeLook::kCellBytes (0x10)
 static_assert(block::kThirdLink + CoopLiftPlayer::third_hold::kLinkBytes <= block::kThirdName);
 static_assert(block::kThirdName + 8 <= block::kSize);
+
+// Row 408 (CoopLiftPlayer::AfterLift; owner: "after a player is dropped or thrown there should be no lasting effects
+// lingering"). Every lift signal this copy has, on any game: its player carried (CoopPose::AsShown: its AS shows the
+// carried pose, ours or a watched pair's), its player's command the carried pose, our Lifter holding it (asked or the
+// game's own grab, lift_held_said) or owing its let-go, our Link holding its player (GameHolds), the game's own lift
+// left to the game (lift_yield), a carrier's Lifter holding it (ThirdHeld), or its player the carrier of our Link or of
+// a watched pair. Once none has been seen for kAfterLiftQuietMs, every end path (set down, a throw's landing, a drop on
+// a hit, freed, the game's own let-go) asks the same thing: the copy made again fresh (lift_remake). A warp, a scene
+// change or a disconnect deletes the slot's actor anyway; the new one starts with no lift state (the create's reset).
+// A real Player (slot.native) is the game's own and keeps its actor (its donor slot is the one remade).
+void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms) {
+    if (slot.native || t == nullptr) {
+        slot.after_lift.Reset();
+        return;
+    }
+    const std::uint8_t player = PlayerOf(slot.number);
+    const bool carrier = player != 0 && (g_our_carrier.load(std::memory_order_relaxed) == player ||
+                                         (player < 32 && (g_third_lifters.load(std::memory_order_relaxed) &
+                                                          (1u << player)) != 0));
+    const bool in_lift = CoopPose::AsShown(player) || (t->anim && t->anim->name == CoopLiftPlayer::kCarriedPose) ||
+                         slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy || slot.let_go_owed ||
+                         g_game_holds.load(std::memory_order_relaxed) == player || slot.lift_yield.Yielding() ||
+                         ThirdHeld(slot) || carrier;
+    if (in_lift && slot.lift_remake) {
+        slot.lift_remake = false;  // a new lift before the remake: never delete a copy being lifted (made after it)
+        Say("P" + std::to_string(slot.number) + " lift again before its remake: made again after this lift");
+    }
+    if (!slot.after_lift.Frame(in_lift, now_ms)) return;
+    slot.lift_remake = true;
+    slot.carry_follow = false;  // (the fresh copy needs neither: its AS starts as before the lift)
+    slot.carry_replay = false;
+    Say("P" + std::to_string(slot.number) + " lift over (" + slot.actor_name +
+        "): made again fresh, its pre-lift state (row 408: no lift state lingers)");
+}
 
 bool Director::ThirdHeld(const Slot& slot) const {
     if (slot.native || !CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) return false;
