@@ -746,6 +746,7 @@ public:
     // Not read: no settle (as before row 381). Returns whether it settles after this frame.
     static bool NativeSettle(bool& settling, std::uint32_t& frames, const std::optional<std::string>& own);
     static constexpr std::uint32_t kNativeSettleFrames = 4;
+    static constexpr std::uint32_t kCarrierReadyFrames = CoopLiftPlayer::third_hold::kCarrierReadyFrames;
     // A create the game refuses (it returns 0: the scene is still being
     // unloaded or loaded) made nothing; it is asked again after this, not
     // after the create timeout and the 5 s wait.
@@ -995,6 +996,8 @@ private:
         std::uint8_t third_carried = 0;
         bool third_gate_said = false;
         bool third_last_held = false;  // its Lifter held that player's donor when last read (CarrierHolds)
+        bool third_busy_said = false;  // carry-hold-rc13: its 'waits to take' line said this carry
+        std::uint32_t native_live_frames = 0;  // carry-hold-rc13: frames live on its place since the last park
         bool self_threw = false;       // row 419: the game's throw of our real Link was called this carry (once)
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         // Row 414 (a real Player only, CoopLiftPlayer::object_hold): its Lifter holds our copy of what its player holds
