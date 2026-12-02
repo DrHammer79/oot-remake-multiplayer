@@ -95,12 +95,14 @@ struct Seen {
 Seen Now();
 // A refusal auto-rejoin must not try again after (Seen::refusals): the host's own choice (kicked, banned, not let in)
 // or one a retry cannot change (a wrong password, another protocol version or game build). A full server or a name
-// taken may be gone a few seconds later: those still retry.
+// taken may be gone a few seconds later: those still retry. Seed gate (docs/seed-gate.md): another randomizer seed than
+// the host's (wrong_world) stops it too (the Join page offers what to do); the host's seed not checked yet
+// (world_not_ready) retries.
 inline bool StopsRejoin(coop::protocol::RefuseReason r) {
     using R = coop::protocol::RefuseReason;
     return r == R::kicked || r == R::banned || r == R::not_let_in || r == R::bad_password ||
            r == R::wrong_protocol_version || r == R::wrong_game_build || r == R::wrong_coop_version ||
-           r == R::host_ended;   // (the host's own stop: nothing to join again, defaults-0130)
+           r == R::host_ended || r == R::wrong_world;   // (the host's own stop: nothing to join again, defaults-0130)
 }
 // Who asks to join this host now (the JOIN_KNOCKs not answered yet), oldest first, by nickname. Any thread.
 std::vector<std::string> Asking();

@@ -16,7 +16,7 @@ namespace coopnet {
 namespace {
 
 constexpr uint16_t kHello = 1, kWelcome = 2, kRefused = 3, kPlayerJoined = 4, kPlayerLeft = 5,
-                   kPing = 6, kPong = 7, kJoinChallenge = 191, kJoinProof = 192;
+                   kPing = 6, kPong = 7, kJoinChallenge = 191, kJoinProof = 192, kModList = 490;
 constexpr uint8_t kChannelSession = 0;
 constexpr size_t kChannelCount = 6;    // messages.hpp kChannelCount
 constexpr size_t kSealChannels = 8;    // traffic_crypto.hpp kSealChannels
@@ -252,6 +252,15 @@ void on_message(uint8_t channel, const uint8_t* d, size_t len, bool was_sealed) 
             ++g.st.players_seen;
             Line().s("coop-join: in the session: player ").dec(num).s(" '").s(reinterpret_cast<const char*>(name), n).s("'");
         }
+        // Seed gate (protocol 19): our MOD_LIST, empty (the base game). Without it, a session this module hosts (the
+        // first player in on a dedicated coop_server) makes every later joiner wait for the host's list and be
+        // refused world_not_ready. MOD_LIST exists since protocol 11.
+        if (g.cfg.protocol_version >= 11 && !g.st.mod_list_sent) {
+            uint8_t msg[8];
+            const size_t n = encode_empty_mod_list(msg, sizeof msg);
+            g.st.mod_list_sent = n != 0 && send_sealed(kChannelSession, msg, n);
+            Line().s(g.st.mod_list_sent ? "coop-join: MOD_LIST sent (empty: the base game)" : "coop-join: MOD_LIST not sent");
+        }
     } else if (type == kPlayerJoined) {
         uint8_t num = 0;
         uint16_t n = 0;
@@ -300,6 +309,15 @@ void sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
     s.finish(out);
 }
 
+size_t encode_empty_mod_list(uint8_t* out, size_t cap) {
+    W w{out, cap};
+    w.u16(kModList);
+    w.u16(2);  // body length
+    w.u8(0);   // player: the sender (the server writes ours)
+    w.u8(0);   // no mods
+    return w.ok ? w.n : 0;
+}
+
 size_t encode_hello(const JoinConfig& c, const uint8_t key_share[32], uint8_t* out, size_t cap) {
     W w{out, cap};
     w.u16(kHello);
@@ -309,6 +327,9 @@ size_t encode_hello(const JoinConfig& c, const uint8_t key_share[32], uint8_t* o
     w.str(c.game_build_id);
     w.str(c.game_version);
     w.str(c.nickname);
+    // Seed gate (protocol 19, docs/seed-gate.md): u8 count of the randomizer seeds played, then each one. This module
+    // plays the base game: none. A protocol 18 server reads no such byte.
+    if (c.protocol_version >= 19) w.u8(0);
     w.bytes(key_share, 32);
     if (!w.ok || w.n - 4 > 0xffff) return 0;
     const size_t body = w.n - 4;

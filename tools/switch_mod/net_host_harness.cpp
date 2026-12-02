@@ -159,15 +159,35 @@ int selftest() {
     std::memset(c, 0x61, 32);
     coopnet::join_proof("Jefe", a, b, c, h);
     ok &= hex_is(h, "10ccb8cfcb8bdd7f46c2a2ce66a166dc757555c0d1a73ae25f1ef1bf76819dfc");
-    // HELLO: type 1, body length, protocol, four strings, 32-byte share.
-    const coopnet::JoinConfig cfg{{127, 0, 0, 1}, 1, "pw", "nick", "build", "e0f3ccfaf50065ae", "1.1.1", 18};
-    uint8_t share[32] = {};
-    uint8_t out[256];
-    const size_t n = coopnet::encode_hello(cfg, share, out, sizeof out);
-    const size_t want = 4 + 2 + (2 + 5) + (2 + 16) + (2 + 5) + (2 + 4) + 32;
-    if (n != want || out[0] != 1 || out[1] != 0 || out[2] != (want - 4) || out[4] != 18) {
-        std::printf("selftest: HELLO layout wrong (%zu bytes)\n", n);
-        ok = false;
+    // HELLO: type 1, body length, protocol, four strings, (protocol 19 on: u8 seed count, 0 here), 32-byte share.
+    for (const uint16_t proto : {uint16_t(18), uint16_t(19)}) {
+        const coopnet::JoinConfig cfg{{127, 0, 0, 1}, 1, "pw", "nick", "build", "e0f3ccfaf50065ae", "1.1.1", proto};
+        uint8_t share[32];
+        std::memset(share, 0xAB, sizeof share);
+        uint8_t out[256];
+        const size_t n = coopnet::encode_hello(cfg, share, out, sizeof out);
+        const size_t strings = 4 + 2 + (2 + 5) + (2 + 16) + (2 + 5) + (2 + 4);
+        const size_t seeds = proto >= 19 ? 1 : 0;
+        const size_t want = strings + seeds + 32;
+        if (n != want || out[0] != 1 || out[1] != 0 || out[2] != (want - 4) || out[4] != proto ||
+            (seeds == 1 && out[strings] != 0) || out[strings + seeds] != 0xAB) {
+            std::printf("selftest: HELLO layout wrong (protocol %u, %zu bytes)\n", unsigned(proto), n);
+            ok = false;
+        }
+    }
+    // MOD_LIST, empty (seed gate): type 490, body length 2, player 0, no mods.
+    {
+        uint8_t out[8];
+        const size_t n = coopnet::encode_empty_mod_list(out, sizeof out);
+        const uint8_t want[6] = {0xEA, 0x01, 2, 0, 0, 0};
+        if (n != sizeof want || std::memcmp(out, want, sizeof want) != 0) {
+            std::printf("selftest: MOD_LIST layout wrong (%zu bytes)\n", n);
+            ok = false;
+        }
+        if (coopnet::encode_empty_mod_list(out, 5) != 0) {
+            std::printf("selftest: MOD_LIST fit in 5 bytes\n");
+            ok = false;
+        }
     }
     std::printf("selftest: %s\n", ok ? "OK" : "FAILED");
     return ok ? 0 : 1;
@@ -199,10 +219,11 @@ int join(int argc, char** argv) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
     const auto s = coopnet::join_status();
-    std::printf("join: state %s, player %u, others seen %u, pings answered %u\n", coopnet::to_string(s.state),
-                s.player_number, s.players_seen, s.pings_answered);
+    std::printf("join: state %s, player %u, others seen %u, pings answered %u, MOD_LIST %s\n",
+                coopnet::to_string(s.state), s.player_number, s.players_seen, s.pings_answered,
+                s.mod_list_sent ? "sent" : "not sent");
     coopnet::join_stop();
-    return s.state == coopnet::JoinState::welcomed && s.players_seen >= want_others ? 0 : 1;
+    return s.state == coopnet::JoinState::welcomed && s.players_seen >= want_others && s.mod_list_sent ? 0 : 1;
 }
 }  // namespace
 

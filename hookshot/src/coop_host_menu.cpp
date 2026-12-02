@@ -410,6 +410,7 @@ void Menu::RunHost(HostJob job) {
         config.session.difficulty = HostDifficulty(job.difficulty, job.difficulty_life, job.difficulty_damage,
                                                    job.difficulty_enemies);
         config.session.approve_joins = job.approve_joins;
+        config.session.seed_gate = hooks_.seed_gate;
         config.session.same_network_open = job.same_network_open;
         config.session.max_players = job.max_players;
         config.session.pose_upload_bytes_per_second = job.pose_upload_kbps * 125u;
@@ -455,7 +456,7 @@ void Menu::RunHost(HostJob job) {
         }
         bool connected = false;
         if (hooks_.connect) {
-            connected = hooks_.connect(Target{"127.0.0.1", port, job.name, job.password});
+            connected = hooks_.connect(Target{"127.0.0.1", port, job.name, job.password, /*own=*/true});
             if (!connected) {
                 std::lock_guard lock(mutex_);
                 status_.problem = HOS_COOP_PROBLEM_CLIENT_FAILED;

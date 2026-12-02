@@ -30,6 +30,10 @@ void OnFrame(Core::System& system);
 // the program closes (after emulation has stopped).
 void Shutdown();
 
+// This game's co-op release, as its HELLO names it (coop_release of its build id: "v0.12.0"); "" when it names none.
+// Seed gate (docs/seed-gate.md): compared with the host's in a refusal's words.
+std::string OwnRelease();
+
 // Hookshot's menu (hookshot/src/coop_host_menu.h): starts co-op with these
 // settings, not coop.ini's. False when co-op runs already, after Shutdown,
 // for a code mod, or when the client could not start. Start() before it
