@@ -333,6 +333,15 @@ inline constexpr int kLiftTries = 4;  // a try is three frames (bind, lift, unbi
 inline constexpr std::uint64_t kThrow = 0x2e51540;     // (Lifter*, const void* tag) -> bool
 inline constexpr std::uint64_t kThrowTag = 0x3ee4f90;  // the Player's own x1 for it (rodata)
 inline constexpr std::uint8_t kSelf = 0xff;            // ThirdHoldCall's `carried` for OUR real Link (row 419)
+// carry-hold-rc13 (row 430): frames a real Player is live on its place after an unpark before its Lifter is asked to
+// lift (the unpark's put and its landing first: rc13 B 7210 -> 7214 'was Land', the game's drop at 7219).
+inline constexpr std::uint32_t kCarrierReadyFrames = 12;
+// Whether a carrier's Lifter may be asked to lift: not a real Player (a puppet's own), or a real Player not parked and
+// live on its place kCarrierReadyFrames since its unpark. Only the park/unpark blocks it, never what it plays (review
+// carry-rca-rc13: the carry's own 'LiftReady' made the Player's settle true every frame, so no lift was ever called).
+inline bool CarrierReady(bool native, bool parked, std::uint32_t live_frames) {
+    return !native || (!parked && live_frames >= kCarrierReadyFrames);
+}
 }  // namespace third_hold
 // review-c123-35: whether a carrier's Lifter holds player p's donor, from the carrier slot's own evidence, never from a
 // mark the director must refresh (a slot may get no call for several frames under the call budget): the carrier slot
