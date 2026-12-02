@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <optional>
 
+#include "coop_fresh.h"
+
 namespace CoopCamera {
 
 struct Frame {
@@ -40,6 +42,22 @@ void Publish(std::uint64_t frame, const float* clip_from_world, float width, flo
 
 // The camera of the last finished frame, if any. Any thread.
 std::optional<Frame> Latest();
+
+// A camera older than this, while presents go on without a new one, is from a scene no longer drawn (a menu, a load).
+inline constexpr auto kStale = std::chrono::milliseconds(250);
+// Row 394: presents in a row with no new camera before it is dropped (with kStale): a frame or two left out after a
+// hitch is no menu.
+inline constexpr std::uint64_t kStalePresents = 4;
+// Whether `camera` (Latest / Now) is of the scene drawn now, at `now`, present `present` (CoopFresh::Presents): by
+// the game's own frames (CoopFresh::Serial on its frame counter), never the wall clock alone, so a frame hitch keeps
+// the name tags, markers and puppets (row 394). `seen`: the reader's own. The reader's thread only.
+inline bool Fresh(CoopFresh::Serial& seen, const std::optional<Frame>& camera, std::chrono::steady_clock::time_point now,
+                  std::uint64_t present) {
+    if (!camera) return false;
+    const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(now - camera->at).count();
+    return !seen.Stale(camera->frame, static_cast<std::uint64_t>(age < 0 ? 0 : age),
+                       static_cast<std::uint64_t>(kStale.count()), present, kStalePresents);
+}
 
 // tags-jitter-0121: the gameplay view the game builds this frame (Hookshot's hos_coop_view, patch 0019, on the game's
 // calc thread): its eye and target, the ones it draws with (after the module's own framing). The renderer's Latest is
