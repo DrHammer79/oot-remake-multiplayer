@@ -9,6 +9,7 @@
 #include "coop_caller_orders.h"
 
 #include "coop_every.h"
+#include "coop_frame_clock.h"  // row 392: the time the copies' places are for
 #include "coop_link_sound.h"  // row 343: NoteOurCastField
 #include "coop_objects_sync.h"  // QuatOf
 #include "coop_shot_reflect.h"
@@ -19,6 +20,27 @@
 #include <cstring>
 #include <utility>
 #include <variant>
+
+#include "coop/presence/show_delay.hpp"
+
+namespace {
+// Row 392: a copy's velocity is the slope of the path it is shown on, over this much of it.
+constexpr std::uint64_t kSlopeUs = 10'000;
+coop::protocol::Vec3 Slope(const coop::protocol::Vec3& now, const coop::protocol::Vec3& before) {
+    coop::protocol::Vec3 v{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        v[i] = (now[i] - before[i]) / (static_cast<float>(kSlopeUs) / 1e6f);
+    }
+    return v;
+}
+}  // namespace
+
+// Row 392 (review): shots and held bombs are sampled up to every 33 ms (spawn Sync::kSampleEveryUs) and shown up to
+// ShowDelay::kMaxUs late; the points kept must reach back past that, or the copy sits on its oldest point.
+static_assert((CoopProjectiles::Track::kKeep - 1) * CoopSpawn::Sync::kSampleEveryUs >=
+                  coop::presence::ShowDelay::kMaxUs + 4 * CoopSpawn::Sync::kSampleEveryUs,
+              "Track::kKeep must cover the longest show delay");
+static_assert(CoopProjectiles::HeldPath::kKeep == CoopProjectiles::Track::kKeep);
 
 namespace CoopSpawn {
 
@@ -747,6 +769,8 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // Issue 169: in the puppet's hands, shown as late as the puppet
             // (and blown up there when it went off in them).
             c.position = r.held_path.At(now_us - std::min(now_us, held_behind));
+            // Row 392: and how fast that place moves (the path's own slope), so the director follows it each frame.
+            c.velocity = Slope(c.position, r.held_path.At(now_us - std::min(now_us, held_behind + kSlopeUs)));
         } else if (explode) {
             // Goes off where the owner's did, at the owner's moment.
             c.position = r.track.At(now_us, info != nullptr && info->ballistic);
@@ -754,6 +778,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // Smooth shots: the owner's path as late as the puppet, between
             // its samples, so the copy flies in even steps.
             c.position = r.track.Shown(now_us, info != nullptr && info->ballistic, behind);
+            if (now_us > kSlopeUs) {
+                c.velocity = Slope(c.position,
+                                   r.track.Shown(now_us - kSlopeUs, info != nullptr && info->ballistic, behind));
+            }
         }
         if (r.rotation) {
             c.rotation = CoopPuppet::QuatToMatrix(*r.rotation);
@@ -775,6 +803,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             c.place = false;
             c.setter = false;
             c.animation.reset();
+            c.velocity.reset();
         }
         const auto live_it = copies_live.find(r.key);
         const bool made = live_it != copies_live.end() && live_it->second != 0;
@@ -1245,6 +1274,9 @@ void Director::SetInput(std::uint64_t main_base, std::vector<Copy> copies) {
     std::lock_guard lock(mutex_);
     next_base_ = main_base;
     next_ = std::move(copies);
+    // Row 392: the time these places are for (the present's readings' game frame), as the objects' Mover's wishes.
+    next_ms_ = CoopFrameClock::PresentAgeUs() != 0 ? CoopFrameClock::PresentAtMs()
+                                                   : CoopFrameClock::SteadyUs() / 1000;
 }
 
 void Director::SetEnemies(std::uint64_t main_base, std::vector<Copy> copies) {
@@ -1949,6 +1981,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                : next_form_base_ != 0  ? next_form_base_
                                        : next_form_copy_base_;
         copies_ = next_;
+        copies_ms_ = next_ms_;
         copies_.insert(copies_.end(), next_enemies_.begin(), next_enemies_.end());
         copies_.insert(copies_.end(), next_drops_.begin(), next_drops_.end());
         copies_.insert(copies_.end(), next_rides_.begin(), next_rides_.end());
@@ -1970,6 +2003,12 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         no_trails_.clear();
     }
     std::erase_if(remade_, [this](const auto& e) { return Wanted(e.first) == nullptr; });
+    // Row 392: followed copies (Copy::velocity) no longer wanted or followed: they start again when they are.
+    std::erase_if(follow_, [this](const auto& f) {
+        const Copy* c = Wanted(f.first);
+        return c == nullptr || !c->velocity;
+    });
+    frame_ms_ = cadence_.At(now_ms);  // jitter-2: the game frames' time made even
     std::map<std::uint64_t, std::uint64_t> live;
     // bomb-putaway-0131: what our Link's Lifter holds this frame (its state and the held actor's id, as row 312
     // reads it: CoopLiftPlayer namespace held), read once; a bomb copy whose own id it is, is our lift.
@@ -2040,14 +2079,23 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                 // Row 308: a bomb copy our Link is lifting (our Link's Lifter holds it, bomb-putaway-0131; or its
                 // slot 0 plays Lifted) is not put back at the owner's place nor given the owner's animation: the
                 // game's lift goes on and the walk sends the take.
+                // Row 392: a followed copy (a shot or bomb in flight, a held bomb) is drawn in even steps each game
+                // frame, as jitter-b's copies (coop_follow.h); a gap past kJumpM (made, a bounce) is taken at once.
+                Vec3 at = c->position;
+                if (c->velocity) {
+                    const CoopFollow::Vec3 drawn = follow_[slot.key].Step(
+                        {at[0], at[1], at[2]}, {(*c->velocity)[0], (*c->velocity)[1], (*c->velocity)[2]},
+                        copies_ms_, frame_ms_);
+                    at = {drawn[0], drawn[1], drawn[2]};
+                }
                 if (c->rotation) {
                     // Place and turn are one block at +0x31c, as the Mover writes them.
                     std::array<float, 12> transform{};
-                    std::memcpy(transform.data(), c->position.data(), 12);
+                    std::memcpy(transform.data(), at.data(), 12);
                     std::memcpy(transform.data() + 3, c->rotation->data(), 36);
                     guest.Write(slot.taken + addr::kActorPosition, transform.data(), 48);
                 } else {
-                    WriteValue(guest, slot.taken + addr::kActorPosition, c->position);
+                    WriteValue(guest, slot.taken + addr::kActorPosition, at);
                 }
                 if (slot.stand_in || Bodyless(guest, slot.taken)) {
                     // No physics to hand the place to: the engine's pending
@@ -2055,7 +2103,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                     // downed-move-0130-2: also the game's own actor with no body (the downed child's
                     // CrawlAnchor): with the place alone its calc put it back where it was made each frame,
                     // and the attention's fan (r 1.5 m, from 0 to 1.5 m above it) lost our Link as he slid.
-                    WriteValue(guest, slot.taken + addr::kActorPositionRequest, c->position);
+                    WriteValue(guest, slot.taken + addr::kActorPositionRequest, at);
                     if (c->rotation) {
                         WriteValue(guest, slot.taken + addr::kActorRotationRequest, *c->rotation);
                     }

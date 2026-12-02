@@ -148,6 +148,11 @@ struct Copy {
     // (bomb-putaway-0131) or its own slot 0 plays Lifted, the director leaves its
     // place, setter and animation alone, so the game's lift goes on and the take is sent.
     bool yields_to_lift = false;
+    // Row 392 (coop_follow.h, as jitter-b's copies): how fast `position` moves, metres a second, as of the
+    // present it was worked out at. Set: the director follows the copy to each game frame with it (the place was
+    // worked out at the present and written on later game frames a different time apart: uneven steps). Unset:
+    // written where it is (an explosion's place, a copy our Link takes, enemies, drops, rides, forms).
+    std::optional<Vec3> velocity;
 };
 
 class Sync {
@@ -714,6 +719,7 @@ private:
     mutable std::mutex mutex_;
     std::uint64_t next_base_ = 0;  // guarded
     std::vector<Copy> next_;       // guarded
+    std::uint64_t next_ms_ = 0;    // guarded: row 392: the steady ms next_'s places are for (SetInput)
     std::uint64_t next_enemy_base_ = 0;  // guarded
     std::vector<Copy> next_enemies_;     // guarded
     std::uint64_t next_drop_base_ = 0;   // guarded
@@ -728,6 +734,11 @@ private:
 
     std::uint64_t base_ = 0;
     std::vector<Copy> copies_;
+    // Row 392: each followed copy (Copy::velocity) drawn in even steps each game frame, by key.
+    std::uint64_t copies_ms_ = 0;  // the steady ms copies_' places are for
+    double frame_ms_ = 0.0;        // this game frame's time made even (cadence_)
+    CoopFollow::Cadence cadence_;
+    std::map<std::uint64_t, CoopFollow::Follower> follow_;
     std::set<std::uint64_t> started_;  // keys created: not twice, unless remade
     // Copies that went by themselves and are made again (Copy::remakes).
     struct Remade {
