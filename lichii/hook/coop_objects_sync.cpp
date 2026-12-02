@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <tuple>
 #include <type_traits>
+
+#include "coop/presence/show_delay.hpp"
 #include <variant>
 
 namespace CoopObjects {
@@ -561,9 +563,23 @@ bool PlaysByFrame(std::string_view name) {
     return name.starts_with("Npc_") || (name.starts_with("Enemy_") && !IsBossOrPart(name));
 }
 
+// Row 392 (review): a copy is shown up to ShowDelay::kMaxUs late; the samples kept (sent at most every
+// kSampleEveryUs) must reach back past that, with room for a few sent early and a late one, or the copy sits on
+// its oldest sample and steps at the sample rate on a slow link.
+static_assert((Sync::kKeepSamples - 1) * Sync::kSampleEveryUs >=
+                  coop::presence::ShowDelay::kMaxUs + Sync::kExtrapolateUs + Sync::kSampleEveryUs,
+              "kKeepSamples must cover the longest show delay");
+
 bool FollowedEachFrame(std::string_view name) {
-    return name.starts_with("Npc_") ||
-           (name.starts_with("Enemy_") && name.find("_Dictionary") == std::string_view::npos);
+    // Row 392 (owner rc4: "things in the game are pretty jittery on other screens"): animals too (cuccos, cows,
+    // dogs), not only townspeople and enemies. They were written where the present worked them out, on a later
+    // game frame a different time apart each frame: the uneven steps jitter-b and issue 239 fixed for Npc_/Enemy_
+    // only. (Pots, crates and rocks are placed by coop_world, not here: WorldSync::Poses gives them their velocity
+    // and CoopObjects::Place follows every world-placed copy.)
+    if (name.find("_Dictionary") != std::string_view::npos) {
+        return false;  // the picture book's
+    }
+    return name.starts_with("Npc_") || name.starts_with("Enemy_") || name.starts_with("Animal_");
 }
 
 bool OnBrainPath(std::string_view name) {
@@ -4507,6 +4523,22 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // none of the old owner's are blended in. Its boss verbs too: the
             // new owner's first state is the one the copy starts from.
             o->received.clear();
+            o->received_seed = false;
+            if (owner->owner != self && owner->owner != 0 && before != 0) {
+                // Row 392: a copy of the new owner's starts where it stands here now (as last read: where it is
+                // drawn), stamped as late as the new owner's copies are shown, so it is still held there and
+                // moves on from there with the new owner's first samples. With no sample at all Poses left it
+                // to its own AI until one came (a walk-about of its own), then put it at the new owner's place
+                // in one jump; townspeople and cuccos change hands ~12 times a minute (owner rc4 logs: 216 epoch >= 1
+                // owner changes over ~1100 s), each one a stutter. None of the old owner's samples are kept. Only a
+                // hand-over (it had an owner): a first owner's copy ran its own AI until now, as before.
+                const std::uint64_t behind = BehindUs(owner->owner);
+                o->received.push_back({now_us > behind ? now_us - behind : 0, o->position,
+                                       o->rotation ? std::optional(QuatOf(*o->rotation)) : std::nullopt,
+                                       std::nullopt, std::nullopt, {}, std::nullopt});
+                o->owner_anim_since = 0;  // (no animation in it: the new owner's first sample starts its own)
+                o->received_seed = true;
+            }
             o->bsa_in.reset();
             o->variants_in.reset();
             o->orders_in.reset();
@@ -4567,6 +4599,12 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             }
             if (sample->state.position && Finite(*sample->state.position)) {
                 const std::uint64_t t = sample->state.time.server_time_us;
+                if (std::exchange(o->received_seed, false) && !o->received.empty() && t <= o->received.back().time) {
+                    // Row 392: the new owner's real sample, made before the moment our stand-in is stamped at (it
+                    // came in the same batch as the owner news, or the news was late): the owner's place wins over
+                    // ours; a stand-in older than it stays, so the copy moves on from where it stood.
+                    o->received.clear();
+                }
                 if (o->received.empty() || t > o->received.back().time) {
                     // Report 109: since when the owner shows this animation.
                     const auto& was = o->received.empty() ? std::nullopt : o->received.back().animation;
