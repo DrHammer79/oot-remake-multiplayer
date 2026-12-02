@@ -47,10 +47,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 // Any thread: whether PvP is on in this session (the server's value).
 bool On();
 
-// Present thread (both PvP glues): the one mercy of both paths (InSharedMercy). NoteHurt: our Link was hurt by a
-// PvP hit at server time `server_us` (either path); InMercy: a hurt of either path is under kMercyUs old.
+// Present thread (both PvP glues): NoteHurt: our Link was hurt by a PvP hit at server time `server_us` (either path).
+// Since row 388 it only closes the native gate (no hit is refused for it: no invincible frames in PvP).
 void NoteHurt(std::uint64_t server_us);
-bool InMercy(std::uint64_t server_us);
 std::uint64_t LastHurt();
 
 // Present thread (both PvP glues, every frame): our Link's down/dead state into the one UpWatch (gap 10), from

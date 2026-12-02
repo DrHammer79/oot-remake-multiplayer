@@ -362,7 +362,7 @@ TEST_CASE("pvp rewind: both hit at once") {
         w = {};
         CHECK(w.Since() == 0);
     }
-    SUBCASE("two attackers in one frame: the first is taken, the second meets the invincible time") {
+    SUBCASE("two attackers in one frame: both are taken (row 388: no invincible time)") {
         Duel d;
         SeqGate seq;
         Mercy mercy;
@@ -375,9 +375,9 @@ TEST_CASE("pvp rewind: both hit at once") {
         d.view.local.life = first->result.life;
         const auto second = DecidePathB(from_three, true, d.view, Kokiri(), t, seq, mercy, d.Now());
         REQUIRE(second);
-        CHECK(second->result.outcome == proto::PvpOutcome::invincible);
-        CHECK(second->take == 0);
-        CHECK(second->result.life == 47);
+        CHECK(second->result.outcome == proto::PvpOutcome::taken);
+        CHECK(second->take == 1);
+        CHECK(second->result.life == 46);
     }
 }
 
@@ -430,9 +430,6 @@ TEST_CASE("pvp rewind: pause, cutscene, menu and load keep a strike off, with an
     SUBCASE("we opened a menu") { d.view.local.status = proto::status::in_menu; }
     SUBCASE("we are loading") { d.view.local.status = proto::status::loading; }
     SUBCASE("an event has our Link") { d.view.local.event = true; }
-    SUBCASE("the attacker has been in a menu for a second") {
-        d.view.attacker.status = proto::status::in_menu;
-    }
     const auto kept = DecidePathB(s, true, d.view, Kokiri(), t, seq, mercy, d.Now());
     REQUIRE(kept);  // the attacker is told (kept off), the seq is spent
     CHECK(kept->result.outcome == proto::PvpOutcome::kept_off);
@@ -441,6 +438,20 @@ TEST_CASE("pvp rewind: pause, cutscene, menu and load keep a strike off, with an
     CHECK(kept->result.life == 48);
     CHECK_FALSE(mercy.Refuses(d.Now()));  // nothing was taken: no invincible time starts
     CHECK_FALSE(DecidePathB(s, true, d.view, Kokiri(), t, seq, mercy, d.Now() + 1));
+}
+
+TEST_CASE("pvp rewind row 388: the attacker's own state after its swing never keeps a strike off") {
+    const Tables t = KokiriTables();
+    Duel d;
+    SeqGate seq;
+    Mercy mercy;
+    const auto s = d.Swing();
+    SUBCASE("the attacker has been in a menu for a second") { d.view.attacker.status = proto::status::in_menu; }
+    SUBCASE("the attacker left for another scene") { d.view.attacker.scene = "spot01"; }
+    const auto r = DecidePathB(s, true, d.view, Kokiri(), t, seq, mercy, d.Now());
+    REQUIRE(r);
+    CHECK(r->result.outcome == proto::PvpOutcome::taken);
+    CHECK(r->take == 1);
 }
 
 TEST_CASE("pvp rewind: a room change mid-swing") {
@@ -482,7 +493,9 @@ TEST_CASE("pvp rewind: a cheating client") {
     Duel d;
     SeqGate seq;
     Mercy mercy;
-    SUBCASE("ten strikes in one frame: one is taken, nine meet the invincible time") {
+    // Row 388 (OWNER: no invincible frames in PvP, the attacker's word): every strike takes; each is still held
+    // under our ceiling for its weapon (CountCeiling), and the seq gate drops a repeat.
+    SUBCASE("ten strikes in one frame: each takes (no invincible time), one count each") {
         int taken = 0;
         std::int32_t life = 48;
         for (std::uint32_t n = 1; n <= 10; ++n) {
@@ -493,15 +506,16 @@ TEST_CASE("pvp rewind: a cheating client") {
             if (r->result.outcome == proto::PvpOutcome::taken) ++taken;
             life = r->result.life;
         }
-        CHECK(taken == 1);
-        CHECK(life == 47);
+        CHECK(taken == 10);
+        CHECK(life == 38);
     }
-    SUBCASE("it picks an old seen_us to hit where we stood long ago: late") {
+    SUBCASE("an old seen_us: the rewind says late, the strike is the attacker's word (row 388)") {
         auto s = d.Swing();
         s.seen_us = d.Now() - kStrikeLateUs - 1;
+        CHECK(Refusal(s, d.view, d.Now()) == proto::PvpOutcome::late);
         const auto r = DecidePathB(s, true, d.view, Kokiri(), t, seq, mercy, d.Now());
         REQUIRE(r);
-        CHECK(r->result.outcome == proto::PvpOutcome::late);
+        CHECK(r->result.outcome == proto::PvpOutcome::taken);
     }
     SUBCASE("it says 80 and a kind our tables do not have: our own count, or our ceiling for its weapon") {
         auto s = d.Swing();

@@ -52,6 +52,9 @@ bool Wants(std::uint8_t number);
 // this connection (until then 242 keeps hurting, so an item whose copy hits are never seen loses no PvP). A hit
 // never counts twice (proof 9).
 bool DropsLegacy(std::uint8_t number, std::uint8_t cause);
+// Row 388 (present thread): our game took `amount` for player `number`'s old PVP_HIT of `cause` at server time
+// `server_us`; the same swing's strike settles it instead of taking again (LegacyLedger::Took).
+void NoteLegacyTaken(std::uint8_t number, std::uint8_t cause, std::int32_t amount, std::uint64_t server_us);
 // Any thread: false once victim `number` answered one of our strikes of `cause`'s item kind (PVP_RESULT) in this
 // connection: its game judges those hits natively, so our 242 of it is not sent any more. True before that.
 bool SendsLegacy(std::uint8_t number, std::uint8_t cause);
