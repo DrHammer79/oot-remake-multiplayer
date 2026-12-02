@@ -210,11 +210,21 @@ namespace {
 // A screen whose sound user's accessor is at the end of the game's links: [[[[screen+0x198]+8]+0x58]+0x18].
 constexpr std::uint64_t kSoundScreen = 0x400000, kHolder = 0x410000, kUser = 0x420000, kResource = 0x430000;
 constexpr std::uint64_t kAccessor = 0x440000;
+// kScreenSound's two gates, open: the sound-on slot (main+0x4c80c38 while [user+0x19] has no 0x10) -> P -> Q with
+// [Q+0x9c] bit 0, and the user's ready record [user+0x48] ([user+0x18] bit 0 clear) with [R+0x20] bit 0.
+constexpr std::uint64_t kMain = 0x80020000, kSoundOnP = 0x450000, kSoundOnQ = 0x460000, kReady = 0x470000;
 void SoundLinks(Memory& m) {
     m.U64(kSoundScreen + kScreenSoundUser, kHolder);
     m.U64(kHolder + kSoundUserAt, kUser);
     m.U64(kUser + kUserResource, kResource);
     m.U64(kResource + kResourceAccessor, kAccessor);
+    m.U8(kUser + kUserFlags19, 0);
+    m.U64(kMain + kSoundOnSlot, kSoundOnP);
+    m.U64(kSoundOnP, kSoundOnQ);
+    m.U8(kSoundOnQ + kSoundOnFlag, 1);
+    m.U32(kUser + kUserReadyIndex, 0);
+    m.U64(kUser + kUserReadyAt, kReady);
+    m.U8(kReady + kReadyFlag, 1);
 }
 
 // The game's two calls, made up: the search knows the names in `known`; the screen sound call gives back a leftover
@@ -256,8 +266,8 @@ TEST_CASE("mod screens: a menu sound asks the screen's sound user's search, then
     CHECK(SoundAccessor(m.reader(), kSoundScreen) == kAccessor);
     Calls c;
     c.known = {"button_on", "mc_TabToRight"};
-    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_on") == Sound::kStarted);
-    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_cancel") == Sound::kUnknown);
+    CHECK(PlaySound(m.reader(), c.call(), kMain, kSoundScreen, "button_on") == Sound::kStarted);
+    CHECK(PlaySound(m.reader(), c.call(), kMain, kSoundScreen, "button_cancel") == Sound::kUnknown);
     REQUIRE(c.said.size() == 3);
     CHECK(c.said[0] == "search " + std::to_string(kAccessor) + " button_on");
     CHECK(c.said[1] == "sound " + std::to_string(kSoundScreen) + " button_on");
@@ -270,22 +280,60 @@ TEST_CASE("mod screens: no menu sound without the screen's sound user, an empty 
     Memory m;
     Calls c;
     c.known = {"button_on"};
-    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_on") == Sound::kNoUser);   // (nothing mapped)
-    CHECK(PlaySound(m.reader(), c.call(), 0, "button_on") == Sound::kNoUser);
+    CHECK(PlaySound(m.reader(), c.call(), kMain, kSoundScreen, "button_on") == Sound::kNoUser);   // (nothing mapped)
+    CHECK(PlaySound(m.reader(), c.call(), kMain, 0, "button_on") == Sound::kNoUser);
     SoundLinks(m);
-    for (const std::uint64_t link : {kSoundScreen + kScreenSoundUser, kHolder + kSoundUserAt, kUser + kUserResource,
-                                     kResource + kResourceAccessor}) {
+    for (const std::uint64_t link : {kUser + kUserResource, kResource + kResourceAccessor}) {
         Memory gap = m;
         gap.U64(link, 0);
         CHECK(SoundAccessor(gap.reader(), kSoundScreen) == 0);
-        CHECK(PlaySound(gap.reader(), c.call(), kSoundScreen, "button_on") == Sound::kNoUser);
+        CHECK(PlaySound(gap.reader(), c.call(), kMain, kSoundScreen, "button_on") == Sound::kNoUser);
+    }
+    for (const std::uint64_t link : {kSoundScreen + kScreenSoundUser, kHolder + kSoundUserAt}) {
+        Memory gap = m;
+        gap.U64(link, 0);
+        CHECK(SoundAccessor(gap.reader(), kSoundScreen) == 0);
+        CHECK_FALSE(SoundGatesOpen(gap.reader(), kMain, kSoundScreen));
+        CHECK(PlaySound(gap.reader(), c.call(), kMain, kSoundScreen, "button_on") == Sound::kNoUser);
     }
     CHECK(c.said.empty());
-    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "") == Sound::kUnknown);
-    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, nullptr) == Sound::kUnknown);
+    CHECK(PlaySound(m.reader(), c.call(), kMain, kSoundScreen, "") == Sound::kUnknown);
+    CHECK(PlaySound(m.reader(), c.call(), kMain, kSoundScreen, nullptr) == Sound::kUnknown);
     CHECK(c.said.empty());
     c.fail_search = true;
-    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_on") == Sound::kNoCall);
+    CHECK(PlaySound(m.reader(), c.call(), kMain, kSoundScreen, "button_on") == Sound::kNoCall);
     c.fail_search = false, c.fail_sound = true;
-    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_on") == Sound::kNoCall);
+    CHECK(PlaySound(m.reader(), c.call(), kMain, kSoundScreen, "button_on") == Sound::kNoCall);
+}
+
+TEST_CASE("mod screens: no search and no sound call while the game's sound is off or its sound user is not ready") {
+    // review-0121-b: kScreenSound's two gates before its search (sound on, user ready): either closed, the game starts
+    // nothing, so PlaySound says kNotReady and makes no call.
+    Memory open;
+    SoundLinks(open);
+    CHECK(SoundGatesOpen(open.reader(), kMain, kSoundScreen));
+    CHECK_FALSE(SoundGatesOpen(open.reader(), 0, kSoundScreen));
+    std::vector<Memory> closed;
+    closed.push_back(open), closed.back().U8(kSoundOnQ + kSoundOnFlag, 0);       // sound off
+    closed.push_back(open), closed.back().U64(kSoundOnP, 0);                    // no sound-on record
+    closed.push_back(open), closed.back().U8(kUser + kUserFlags19, kUserFlagsAlt);   // the other slot: nothing there
+    closed.push_back(open), closed.back().U8(kReady + kReadyFlag, 0);           // user not ready
+    closed.push_back(open), closed.back().U64(kUser + kUserReadyAt, 0);         // no ready record
+    closed.push_back(open), closed.back().U32(kUser + kUserReadyIndex, 1);      // the second record: nothing there
+    for (Memory& m : closed) {
+        Calls c;
+        c.known = {"button_on"};
+        CHECK_FALSE(SoundGatesOpen(m.reader(), kMain, kSoundScreen));
+        CHECK(PlaySound(m.reader(), c.call(), kMain, kSoundScreen, "button_on") == Sound::kNotReady);
+        CHECK(c.said.empty());
+    }
+    // the other slot, set up: open again
+    Memory alt = open;
+    alt.U8(kUser + kUserFlags19, kUserFlagsAlt);
+    alt.U64(kMain + kSoundOnSlotAlt, kSoundOnP);
+    Calls c;
+    c.known = {"button_on"};
+    CHECK(PlaySound(alt.reader(), c.call(), kMain, kSoundScreen, "button_on") == Sound::kStarted);
+    CHECK(c.said.size() == 2);
+    CHECK(std::string(SoundSaid(Sound::kNotReady)).find("not started") == 0);
 }
