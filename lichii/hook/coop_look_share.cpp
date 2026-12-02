@@ -367,6 +367,16 @@ std::uint32_t CustomOf(std::uint8_t number) {
     return g_share.CustomOf(number);
 }
 
+std::uint16_t OwnCharacter() {
+    std::lock_guard lock(g_mutex);
+    return g_share.OwnCharacter();
+}
+
+std::uint32_t OwnCustom() {
+    std::lock_guard lock(g_mutex);
+    return g_share.OwnCustom();
+}
+
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     std::optional<coop::protocol::PlayerLook> send;
     bool changed = false;
