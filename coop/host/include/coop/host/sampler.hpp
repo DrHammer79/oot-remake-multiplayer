@@ -49,6 +49,8 @@ struct SamplerSettings {
 // (how long ago that frame ran; 0 not known). An age past kFrameAgeMaxUs (a pause, a load) is
 // not that frame: now.
 inline constexpr std::uint64_t kFrameAgeMaxUs = 250'000;  // a 4 fps frame (review-jitter)
+// Row 391: a game frame older than this at least (and twice the mean frame time) is a stall.
+inline constexpr std::uint64_t kStallMinUs = 50'000;
 inline std::uint64_t frame_aligned_us(std::uint64_t server_now_us, std::uint64_t age_us) {
   if (age_us == 0 || age_us > kFrameAgeMaxUs || age_us > server_now_us) return server_now_us;
   return server_now_us - age_us;
@@ -114,8 +116,21 @@ class Sampler {
   // reading alone does not end it: the others would keep a frozen Link where
   // this player quit, kept alive by every keep-alive, or see it pop back at
   // the old spot while the save loads.
+  // Row 391: `present_us` is the present's own server time (0: not known), when
+  // `server_now_us` is the stamp of the game frame it reads (frame_aligned_us).
+  // A game frame older than stall_after_us() is a stall: the player has not
+  // moved since it, so the reading is stamped with the present's time and goes
+  // out as a still sample (velocity 0). The others then interpolate to a stop
+  // at the frame's place instead of carrying the puppet on by its last velocity
+  // for up to Settings::extrapolate_us and pulling it back when the next frame
+  // comes (owner rc4: 'target jump 1.0-1.4 m' at 7 m/s = 150 ms of a run).
   std::vector<Outgoing> frame(const std::optional<PlayerReading>& reading,
-                              std::uint64_t server_now_us, bool title_up = false);
+                              std::uint64_t server_now_us, bool title_up = false,
+                              std::uint64_t present_us = 0);
+  // How old a game frame may get before it counts as a stall: twice the mean
+  // game frame time (a frame's normal jitter stays under it), at least
+  // kStallMinUs, at most kFrameAgeMaxUs.
+  std::uint64_t stall_after_us() const;
   std::vector<Outgoing> frame(PlayerReader& reader, std::uint64_t server_now_us) {
     return frame(reader.read(), server_now_us);
   }
@@ -185,6 +200,8 @@ class Sampler {
   std::optional<protocol::PlayerSample> last_sent_;
   std::optional<protocol::Equipment> equipment_sent_;
   std::uint64_t hold_floor_us_ = 0;  // the last held sample's time: frame() stamps after it
+  std::uint64_t last_frame_us_ = 0;  // row 391: the newest game frame's stamp seen
+  double frame_period_us_ = 0.0;     // row 391: the mean game frame time
 };
 
 }  // namespace coop::host
