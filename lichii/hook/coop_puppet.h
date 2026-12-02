@@ -1131,6 +1131,8 @@ private:
     // slots (CoopPuppetOwn::kSlots, in turn), for the sender (coop_puppet_own.h).
     std::optional<Call> OwnState(Guest& guest);
     // The slot's taken actor becomes a stray (above); the slot then has none.
+    // rc14 B1: a create still pending when the scene changed: ended (the load ends it), made again at once.
+    void CreateEndedByLoad(Slot& slot, Guest& guest, std::uint64_t now_ms);
     void Abandon(Slot& slot, Guest& guest, std::uint64_t now_ms, const char* why);
     // Strays gone, reused or given up are dropped; the next delete call for one, if due.
     std::string StrayCheck(const Slot::Stray& s, Guest& guest) const;
