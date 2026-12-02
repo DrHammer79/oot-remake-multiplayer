@@ -55,9 +55,11 @@ def press(game, buttons):
                                  "velocity given" % (at[0], at[1], at[2])))
         o.later(30, lambda: o.say("coop: lift: our thrown Link's own flight is over (main verb 32, 30 velocity gives)"))
         pose = "Slide" if bug("stuck") else "Wait"
+        s["stays"] = s.get("stays", 0) + 1
+        k = s["stays"]
         if not bug("nostays"):
-            game.later(180, lambda: game.say("coop: puppet: P%d carry over: its AS stays on '%s' (the pose copy alone "
-                                             "again)" % (m, pose)))
+            game.later(180, lambda: game.say("coop: puppet: P%d carry over %d: its AS stays on '%s' (the pose copy "
+                                             "alone again)" % (m, k, pose)))
         return False
     if o.scene != game.scene or math.hypot(game.pos[0] - o.pos[0], game.pos[2] - o.pos[2]) > NEAR:
         return False

@@ -1685,7 +1685,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // Row 400: after a carry the AS follows its player's commands for a while (UnderPose following).
             if (slot.carry_follow_ms != 0 && now_ms >= slot.carry_follow_ms) {
                 slot.carry_follow_ms = 0;
-                Say("P" + std::to_string(slot.number) + " carry over: its AS stays on '" + slot.anim_name +
+                Say("P" + std::to_string(slot.number) + " carry over " + std::to_string(++slot.carry_follows) +
+                    ": its AS stays on '" + slot.anim_name +
                     "' (the pose copy alone again)");
             }
             const bool following = slot.carry_follow_ms != 0;

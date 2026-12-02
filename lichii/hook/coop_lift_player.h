@@ -1364,8 +1364,11 @@ inline constexpr std::uint64_t kBlockSize = 16;
 // - The launch place is put ONCE (PlaceOurLink once): no later walk puts it again. `placed_us`: when the walk handed
 //   it to the game (0: not yet). No give before the game's queued setter has moved our Link there (kSettleUs after
 //   `placed_us`; kPlaceWaitUs from the throw when it is never handed: our Link not read, the flight from where it is).
-// - Then the velocity is given EVERY frame of its Fall (not only the first two): the Fall's own drag or a late place
-//   can no longer take the speed away; gravity, walls, ceilings, floor, water and void are still its own Fall's.
+// - Then the velocity is given every frame of its Fall for kGiveUs, the hands-height fall (not only the first two):
+//   in that time the Fall's own drag or a late place can no longer take the speed away; gravity, walls, ceilings,
+//   floor, water and void are still its own Fall's. After kGiveUs (a throw off a ledge or into the void, review C1)
+//   its own Fall carries on with the speed it has, with its own drag, as a thrown Ruto's. No up speed is given: the
+//   game's throw gives Ruto a forward speed and dir only (throw_arc above; Coordinator #225 C2).
 //   Before the first Fall frame it is given up to kStartGives frames (the game turns the carried state into Fall).
 // - Landed: our Link was in Fall and its main verb is something else now (Land, Wait, Swim, a ledge grab: the
 //   game's own end of the fall); or it never went into Fall in kStartGives gives (it stands on something); or
@@ -1376,6 +1379,9 @@ public:
     static constexpr int kStartGives = 10;                  // gives before its Fall is seen, at most
     static constexpr std::uint64_t kSettleUs = 100'000;     // the queued setter's teleport done (3 frames at 30)
     static constexpr std::uint64_t kPlaceWaitUs = 300'000;  // the launch place never handed: give from where it is
+    // The fall from the hands to the floor: rc6 'from' y 98.46 (A 24237) over the floor y 96.66 (A 5464), 1.8 m, in
+    // sqrt(2 * 1.8 / 9.8) = 0.61 s. Gives stop then (a throw off a ledge flies on by its own Fall, not ours).
+    static constexpr std::uint64_t kGiveUs = 610'000;
     static constexpr std::uint64_t kMaxUs = 4'000'000;      // a throw's flight at most (then our Link is its own)
     struct Out {
         std::optional<Vec3> give;  // hand our Link this velocity now (then Given)
@@ -1395,6 +1401,7 @@ public:
             falling_ = false;
             over_ = false;
             in_fall_ = false;
+            ready_us_ = 0;
         }
         if (id == 0 || over_) return o;
         const bool settled = placed_us != 0 ? now_us >= placed_us + kSettleUs : now_us - start_us_ >= kPlaceWaitUs;
@@ -1408,6 +1415,8 @@ public:
         }
         if (fall) falling_ = true;
         if (!verb && gives_ >= kMaxGives) return o;
+        if (ready_us_ == 0) ready_us_ = now_us;
+        if (now_us - ready_us_ >= kGiveUs) return o;  // the hands-height fall is over: its own Fall from here
         o.give = velocity;
         in_fall_ = fall;
         return o;
@@ -1422,6 +1431,7 @@ public:
 private:
     std::uint32_t id_ = 0;
     std::uint64_t start_us_ = 0;
+    std::uint64_t ready_us_ = 0;  // the first frame a give was due (the place settled)
     int gives_ = 0;
     int start_gives_ = 0;
     bool falling_ = false;

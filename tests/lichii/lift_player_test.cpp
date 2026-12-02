@@ -1712,7 +1712,10 @@ TEST_CASE("row 400: no velocity before the launch place is put and settled, then
     });
     CHECK(f.landed_at == settle + 2 + 36);
     CHECK_FALSE(f.never_fell);
-    CHECK(f.gives == 2 + 36);  // the 2 carried frames + every Fall frame (rc6: 2 in all)
+    // the 2 carried frames + the Fall frames within kGiveUs of the first give (rc6: 2 in all)
+    const int give_frames = static_cast<int>((ThrowLaunch::kGiveUs + kFrame - 1) / kFrame);
+    CHECK(f.gives == give_frames);
+    CHECK(f.gives > 30);
     // A give that was not made (the call missed) is asked again.
     ThrowLaunch w;
     REQUIRE(w.Frame(8, Vec3{6, 0, 0}, verb::kFall, start, start - ThrowLaunch::kSettleUs).give);  // not Given
@@ -1727,7 +1730,7 @@ TEST_CASE("row 400: the launch place never handed (our Link not read): given fro
         return i < wait + 20 ? verb::kFall : 32;
     });
     CHECK(f.landed_at == wait + 20);
-    CHECK(f.gives == 20);
+    CHECK(f.gives == 20);  // (20 frames < kGiveUs)
 }
 
 TEST_CASE("row 400: wall or ledge right in front: the game's own Land ends it, never in Fall ends after kStartGives") {
@@ -1754,6 +1757,10 @@ TEST_CASE("row 400: no floor (thrown off a ledge or into the void): given on thr
     const auto f = Fly(t, 5, 0, 1, max_frames + 5, [](int) -> std::optional<std::int32_t> { return verb::kFall; });
     CHECK(f.landed_at >= max_frames - 6);
     CHECK(f.landed_at <= max_frames + 1);
+    // Review C1: off a ledge our gives stop after the hands-height fall (kGiveUs), not at kMaxUs: at 6 m/s that is
+    // ~3.7 m of ours; the rest is its own Fall's (its drag), not 6 m/s for 4 s (24 m).
+    CHECK(f.gives == static_cast<int>((ThrowLaunch::kGiveUs + kFrame - 1) / kFrame));
+    CHECK(f.gives * 6.0 * kFrame / 1e6 < 4.0);
     // Verbs not read: given at most kMaxGives times, over at kMaxUs.
     ThrowLaunch u;
     const auto g = Fly(u, 6, 0, 1, max_frames + 5, [](int) -> std::optional<std::int32_t> { return std::nullopt; });
