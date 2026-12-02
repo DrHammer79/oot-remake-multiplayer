@@ -284,6 +284,7 @@ inline constexpr int kJumpHeldFrames = 3;  // ~50 ms: longer than one 30/s inter
 inline constexpr float kHeldChord = 2e-6f;  // |a - b| of a held copy blended (float rounding)
 inline constexpr std::uint64_t kEvenReportMs = 5000;
 inline constexpr float kEvenMovingRad = 0.02f;  // summed over the bones
+inline constexpr std::uint64_t kEvenGapMs = 250;  // carry-smooth-0121: a longer gap between Steps starts again
 
 // Still bones (held-piece, issue 152). Only bones (and parts of bones) that
 // moved since the first read go in the moving pose above; a bone our game
