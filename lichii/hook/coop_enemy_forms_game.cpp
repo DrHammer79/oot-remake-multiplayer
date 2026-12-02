@@ -757,6 +757,19 @@ std::optional<std::string> StripLine(StripWordFn word, std::string_view game_cod
     }
 }
 
+std::optional<ui::SwapView> StripView(StripWordFn word, std::string_view game_code) noexcept {
+    try {
+        Shared& s = TheShared();
+        std::lock_guard lock(s.pad_mutex);
+        if (!s.strip_open || !s.can_show.load(std::memory_order_acquire)) {
+            return std::nullopt;
+        }
+        return ui::MakeSwapView(s.entries, s.strip_cursor, word, s.names, game_code);
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept {
     if (!SwitchOnNow() || stick == nullptr) {
         return buttons;
@@ -772,6 +785,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t 
     p.right = (buttons & ui::pad::right) != 0;
     p.up = (buttons & ui::pad::up) != 0;
     p.cancel = (buttons & ui::pad::b) != 0;
+    p.select = (buttons & ui::pad::a) != 0;   // (P-MENU: A picks while the swap screen is open)
     p.stick_x = static_cast<float>(stick[0]) / pad::kStickMax;
     if (s.can_show.load(std::memory_order_acquire)) {
         const auto o = s.strip.Step(p, now_ms, s.strip_armed.load(std::memory_order_acquire), s.entries.size(),
