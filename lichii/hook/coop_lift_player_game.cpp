@@ -100,8 +100,10 @@ struct Glue {
     bool flying = false;                    // present thread: row 402, our Link is on a throw's arc (said once)
     // Row 402 rc9b: the thrown flight's velocity this frame (Victim::Step::velocity) and its stamp (SteadyUs, 0 none,
     // fresh as input_off_us): the present thread writes, the calc thread (HeldStillStep) reads.
+    // Row 412: the arc itself and its clock's start (the let-go), so the calc thread puts it at its own game frame.
     std::mutex flight_mutex;
-    std::array<float, 3> flight_velocity{};
+    std::optional<CoopLiftPlayer::ThrowArc> flight_arc;
+    std::uint64_t flight_from_us = 0;
     std::uint64_t flight_us = 0;
     // Row 406: held (Victim::Carried, not thrown), the hands our Link is put in this frame and its stamp (0 none, fresh
     // as input_off_us): HeldStillStep puts our Link there every game frame (row 410).
@@ -168,12 +170,13 @@ bool OurInputOff() {
     return On() && InputOffFresh(TheGlue().input_off_us.load(std::memory_order_relaxed), SteadyUs());
 }
 
-std::optional<std::array<float, 3>> OurFlightVelocity() {
+std::optional<CoopLiftPlayer::HeldFrame> OurFlight() {
     if (!On()) return std::nullopt;
     Glue& g = TheGlue();
+    const std::uint64_t now = SteadyUs();
     std::lock_guard lock(g.flight_mutex);
-    if (!InputOffFresh(g.flight_us, SteadyUs())) return std::nullopt;
-    return g.flight_velocity;
+    if (!g.flight_arc || !InputOffFresh(g.flight_us, now)) return std::nullopt;
+    return CoopLiftPlayer::FlightFrameAt(*g.flight_arc, g.flight_from_us, now);
 }
 
 std::optional<std::array<float, 3>> OurHoldHands() {
@@ -191,11 +194,12 @@ void SetHoldHands(const std::optional<Vec3>& at, std::uint64_t now_us) {
     g.hold_us = at ? (now_us == 0 ? 1 : now_us) : 0;
     if (at) g.hold_hands = {(*at)[0], (*at)[1], (*at)[2]};
 }
-void SetFlightVelocity(const std::optional<Vec3>& v, std::uint64_t now_us) {
+void SetFlight(const std::optional<CoopLiftPlayer::ThrowArc>& arc, std::uint64_t from_us, std::uint64_t now_us) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.flight_mutex);
-    g.flight_us = v ? (now_us == 0 ? 1 : now_us) : 0;
-    if (v) g.flight_velocity = {(*v)[0], (*v)[1], (*v)[2]};
+    g.flight_us = arc ? (now_us == 0 ? 1 : now_us) : 0;
+    g.flight_arc = arc;
+    g.flight_from_us = from_us;
 }
 // Row 408 (owner: "after a player is dropped or thrown there should be no lasting effects lingering"): the ONE
 // end-of-lift reset of our Link's own state, run by every end path (set down, a throw's landing or block, a drop on a
@@ -208,7 +212,7 @@ void EndOurLift(Glue& g) {
     g.hide_real.store(false);  // row 409: the real Link shown again at once (the stand-in is parked next frame)
     CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
     g.flying = false;
-    SetFlightVelocity(std::nullopt, 0);
+    SetFlight(std::nullopt, 0, 0);
     SetHoldHands(std::nullopt, 0);
     CoopObjects::ForgetOurLinkPut();
 }
@@ -594,7 +598,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const auto world = g.victim.WorldPlace();
     const std::uint16_t lift_now = g.victim.Lift();
     const auto step = g.victim.Frame(local, now_us);
-    if (step.put) {
+    // Row 412: thrown, the calc thread puts the arc every game frame (OurFlight); a share put as well would land a
+    // frame or two late and pull it back along the arc (a bump).
+    if (step.put && !step.flying) {
         CoopObjects::PlaceOurLink(*step.put, step.facing);
         // lift-view-0131: said once a lift, so the owner's log shows the hands used and how far off the world place was.
         static std::uint16_t said_lift = 0;
@@ -605,11 +611,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      by, by, lift_now, (*step.put)[0], (*step.put)[1], (*step.put)[2], Distance(*step.put, *world));
         }
     }
-    // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing. Row 412: put on the arc
-    // every frame (the PlaceOurLink above) and the arc's velocity given to our Link's controller (HeldStillStep reads
-    // OurFlightVelocity). Each flight frame is logged (row 412: rc9 had no line between the throw and its end, so
-    // where the read went was not in the owner's log): the put, our Link's read and the velocity.
-    SetFlightVelocity(step.velocity, now_us);
+    // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing. Row 412: the arc goes to the
+    // calc thread (OurFlight), whose HeldStillStep puts our Link on it every game frame at that frame's time and then
+    // gives it the arc's velocity. Each flight frame is logged here (rc9 had no line between the throw and its end):
+    // the arc's place now, our Link's read and the velocity.
+    SetFlight(step.flying && step.velocity ? g.victim.Arc() : std::nullopt, g.victim.ThrownUs(), now_us);
     if (step.flying && step.put && step.velocity && local.our_link) {
         LOG_INFO(Core, "coop: lift: thrown frame {}: put {:.2f} {:.2f} {:.2f}, our Link read {:.2f} {:.2f} {:.2f}, given "
                        "{:.2f} {:.2f} {:.2f} m/s",
@@ -625,7 +631,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.flying = step.flying;
         // Owner (row 406): no lasting effects after a throw. Every end of the flight (released, blocked, a down, an
         // event, grown up, kThrownMaxUs) drops any put still pinned (the start put lasts up to 200 ms otherwise);
-        // input, gravity (CarriedGravity -> 1) and the speed gives (HeldStill, OurFlightVelocity) end with input_off.
+        // input, gravity (CarriedGravity -> 1) and the speed gives (HeldStill, OurFlight) end with input_off.
         if (!step.flying) CoopObjects::ForgetOurLinkPut();
         if (step.flying) {
             if (local.our_link && step.velocity) {

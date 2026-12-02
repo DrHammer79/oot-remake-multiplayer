@@ -2325,11 +2325,43 @@ TEST_CASE("row 410 rc9 (B 9030-9654): held, our Link is put in the hands every g
     }
     CHECK(lowest_share < hands[1] - 0.005f);  // the drop between the share's puts
     CHECK(lowest_every > hands[1] - 0.005f);  // one frame of gravity at most (~3 mm), taken back the next frame
-    // Thrown: no put, the arc's velocity (rc9b); not held: HeldStillStep gives nothing (HeldStill), nothing put.
-    const HeldFrame thrown = HeldFrameOf(Vec3{3.43f, 2.5f, 5.31f}, hands);
-    CHECK_FALSE(thrown.put);
-    CHECK(thrown.velocity == Vec3{3.43f, 2.5f, 5.31f});
+    // Thrown (row 412): the arc's put and velocity at the game frame's own time; not held: nothing put.
+    const ThrowArc arc{Throw{hands, Vec3{3.43f, 0.0f, 5.31f}}, floor_y};
+    const HeldFrame thrown = HeldFrameOf(FlightFrameAt(arc, 1'000'000, 1'000'000), hands);
+    REQUIRE(thrown.put);
+    CHECK(*thrown.put == hands);
+    CHECK(thrown.velocity == Vec3{3.43f, throw_flight::kUpMps, 5.31f});
     CHECK_FALSE(HeldFrameOf(std::nullopt, std::nullopt).put);
+}
+
+TEST_CASE("row 412: thrown, the calc thread puts our Link on the arc EVERY game frame at that frame's time") {
+    // rc9: the share's Mover made ~28 puts/s (B 9306, 9526: 285 and 267 in 10 s at 56-58 fps); the Link fell between.
+    const float floor_y = 96.77f;
+    const ThrowArc arc{Throw{Vec3{-117.89f, 98.04f, 58.67f}, Vec3{3.43f, 0.0f, 5.31f}}, floor_y};
+    const std::uint64_t from = 5'000'000;
+    Body share_only{arc.t.from, 0.0f}, every_frame{arc.t.from, 0.0f};
+    float worst_share = 0.0f, worst_every = 0.0f;
+    int frame = 0;
+    for (std::uint64_t now = from + kFrame; now - from < static_cast<std::uint64_t>(arc.ReleaseS() * 1e6f); now += kFrame) {
+        const float secs = static_cast<float>(now - from) / 1e6f;
+        const HeldFrame f = HeldFrameOf(FlightFrameAt(arc, from, now), Vec3{});  // the hands are not used thrown
+        REQUIRE(f.put);
+        CHECK((*f.put)[1] == doctest::Approx(arc.At(secs)[1]));
+        CHECK(f.velocity[0] == doctest::Approx(3.43f));
+        every_frame = FallFrame(every_frame, f.put, floor_y);
+        const bool share_put = frame % 2 == 0 && frame % 3 != 1;
+        share_only = FallFrame(share_only, share_put ? std::optional<Vec3>(arc.At(secs)) : std::nullopt, floor_y);
+        worst_every = std::max(worst_every, Distance(every_frame.at, arc.At(secs)));
+        worst_share = std::max(worst_share, Distance(share_only.at, arc.At(secs)));
+        ++frame;
+    }
+    CHECK(frame > 30);
+    CHECK(worst_share > 0.05f);   // the bumps: up to a few frames of the arc behind
+    CHECK(worst_every < 0.005f);  // on the arc every frame
+    // Past the release: no put, the arc's velocity still given (its own fall from there).
+    const HeldFrame past = FlightFrameAt(arc, from, from + static_cast<std::uint64_t>(arc.ReleaseS() * 1e6f) + kFrame);
+    CHECK_FALSE(past.put);
+    CHECK(past.velocity[1] < 0.0f);
 }
 
 TEST_CASE("row 410: HeldStillStep makes the setter's put first and the speed's give right after, in the same frame") {
