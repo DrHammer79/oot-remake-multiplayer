@@ -1258,6 +1258,9 @@ void WorldSync::Poses(std::uint64_t now_us, std::vector<CoopObjects::PoseWrite>&
             w.velocity = velocity;  // row 392: followed each game frame (0: settles where it is held)
             w.rotation = CoopObjects::MatOf(s->rotation);
             w.still = true;  // row 385: placed from another game's moves each frame (carried, thrown, pushed)
+            // Row 414: its mover may hold it (a pot or rock carried): its real Player's Lifter holds our copy while
+            // that player's sample shows the carry (object_hold::Wanted), else it follows these places.
+            w.held_by = r->second.player;
             out.push_back(w);
         }
     }

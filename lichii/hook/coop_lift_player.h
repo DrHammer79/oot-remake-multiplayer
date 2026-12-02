@@ -415,6 +415,39 @@ inline void ForgetThirdCarry(ThirdHold& hold, std::uint8_t& carried, bool& gate_
     going = false;
 }
 
+// Row 414 (owner rc9: "Cucco still falls through player on the other players screens"; "Something is inherently wrong
+// with showing other players holding things"; reports/remote-hold-414.md). On the game of a player who does NOT hold
+// it, a held thing (a cucco or Ruto copy, a pot or rock another game carries) was held by nothing: the game ran it as a
+// free actor (its own AI, e.g. the cucco's airborne 'Flap', gravity, physics) and we teleported it to the holder's
+// sampled place each frame; the same frame's AI + physics step moved it again before the draw, so it sank through the
+// holder and snapped back (rc9 B 19678: copy 0x104fabd490 'Lifted' while its own AI was 'Flap'; row 385's speed clear
+// ran, 19532). The one hold that was right is the third game's player carry (ThirdHold): the holder's real Player's
+// own Lifter holds the thing. object_hold makes every held thing so: the holder's real Player's Lifter holds our
+// copy of what its player holds (the same bind/lift/unbind/let-go steps, ThirdHold), and no place of ours is
+// written to it while it does (Skip).
+namespace object_hold {
+inline constexpr std::size_t kPlayers = 32;
+// The holder's sample shows the carry itself, not its throw: a throw lets go at once (the game's own drop) and the
+// owner's flight samples move the copy from there.
+inline bool HoldCommand(std::string_view command) {
+    return command.size() > 4 && command.substr(0, 4) == "Lift" && command.find("Throw") == std::string_view::npos;
+}
+// One director frame of player p's real Player: hold `candidate` (our actor p holds on its own screen, from the pose
+// paths: 0 none) while p's sample is in the carry, its Lifter is not busy with a player carry (`third_busy`:
+// ThirdHoldCall owns the Lifter and the link cell then) and the actor's link gate passed.
+inline bool Wanted(std::uint64_t candidate, std::string_view command, bool third_busy, bool gate) {
+    return candidate != 0 && HoldCommand(command) && !third_busy && gate;
+}
+// The pose paths: a copy some holder's Lifter holds (as last read) is the game's: no teleport, no speed write.
+inline bool Skip(std::uint64_t actor, const std::array<std::uint64_t, kPlayers>& natively_held) {
+    if (actor == 0) return false;
+    for (const std::uint64_t a : natively_held) {
+        if (a == actor) return true;
+    }
+    return false;
+}
+}  // namespace object_hold
+
 // - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one
 //   we drew nearest to him can be it; another copy moved beside it at the same time is not this lift. `others`: the
 //   other liftable copies' drawn places. A tie counts as nearest.

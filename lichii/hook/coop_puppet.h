@@ -994,6 +994,12 @@ private:
         bool third_gate_said = false;
         bool third_last_held = false;  // its Lifter held that player's donor when last read (CarrierHolds)
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
+        // Row 414 (a real Player only, CoopLiftPlayer::object_hold): its Lifter holds our copy of what its player holds
+        // (ObjectHoldCall, the same steps as third_hold); `object_actor`: that actor while held or let go (0 none).
+        CoopLiftPlayer::ThirdHold object_hold;
+        std::uint64_t object_actor = 0;
+        bool object_gate_said = false;
+        bool object_last_held = false;  // its Lifter held object_actor when last read
         bool let_go_owed = false;
         std::uint64_t let_go_frame = 0;  // the director frame LetGoFirst last judged (once a frame) ...
         bool let_go_now = false;         // ... and its word then
@@ -1186,6 +1192,7 @@ private:
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
     // lift-hot-model-b step 2: the carrier's real Player's Lifter holds the carried player's donor (third games).
     std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
+    std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414
     // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
     std::optional<Call> CarrierPoseCall(Slot& slot, const Target* target, Guest& guest);
@@ -1671,6 +1678,12 @@ std::uint32_t ThirdLifted();
 // lift-hot-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
 // is held (not thrown), 0 none (set each frame by the lift glue). Any thread.
 void SetThirdHolders(const std::array<std::uint8_t, 32>& held_by);
+// Row 414 (CoopLiftPlayer::object_hold): `held[n]`: our actor that player n holds on its own screen (a cucco or Ruto
+// copy, a pot or rock it carries; 0 none), set each pose round by the objects' pose paths. Any thread.
+void SetObjectHolders(const std::array<std::uint64_t, 32>& held);
+// Row 414: by player, the actor its real Player's Lifter holds for it as last read (0 none): the pose paths write
+// no place to these (object_hold::Skip). Any thread.
+std::array<std::uint64_t, 32> NativelyHeldObjects();
 std::vector<GamePlace> GamePlaces();
 // Native puppets phase 4 (coop_pvp_native.h, docs/native-puppets.md 5.0): bit n set = player n's copy is the
 // `_Pvp` actor (CoopPvpNative::PvpActor). Set each frame by coop_pvp_native_game.cpp; 0 (the default, and with
