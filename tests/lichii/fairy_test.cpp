@@ -558,6 +558,32 @@ TEST_CASE("fairy: only in our room of a dungeon (issue 145)") {
     CHECK(std::string(out.targets[0].why) == "her puppet is not shown");
 }
 
+TEST_CASE("fairy: her player's body made again keeps her out, not blinking (row 395)") {
+    Follower f(Still());
+    Input in = Puppets(1, {10, 0, 5});
+    CHECK(f.Follow(in, 1000, 1u << 1).targets.at(0).show == CoopPuppet::Show::show);
+    // The stand-in deleted and made anew (the owner's rc4 log: ~170 ms with no live body): she stays out.
+    auto out = f.Follow(in, 1033, 0u);
+    CHECK(out.targets.at(0).show == CoopPuppet::Show::show);
+    CHECK(f.Follow(in, 1200, 0u).targets.at(0).show == CoopPuppet::Show::show);
+    CHECK(f.Follow(in, 1233, 1u << 1).targets.at(0).show == CoopPuppet::Show::show);
+    // No body back within the hold: parked as before (issue 145).
+    CHECK(f.Follow(in, 2233, 0u).targets.at(0).show == CoopPuppet::Show::show);
+    out = f.Follow(in, 2234, 0u);
+    CHECK(out.targets.at(0).show == CoopPuppet::Show::hide);
+    CHECK(std::string(out.targets.at(0).why) == "her puppet is not shown");
+    // A plan's hide ends the hold: wanted shown again with no live body, she is parked at once.
+    CHECK(f.Follow(in, 2300, 1u << 1).targets.at(0).show == CoopPuppet::Show::show);
+    in.targets[0].show = CoopPuppet::Show::hide;
+    in.targets[0].why = "our cutscene";
+    f.Follow(in, 2333, 1u << 1);
+    in.targets[0].show = CoopPuppet::Show::show;
+    CHECK(f.Follow(in, 2366, 0u).targets.at(0).show == CoopPuppet::Show::hide);
+    // Never live yet (a fairy made before her player's body): no hold.
+    Follower g(Still());
+    CHECK(g.Follow(in, 1000, 0u).targets.at(0).show == CoopPuppet::Show::hide);
+}
+
 TEST_CASE("fairy: a player's room is tracked while ours is not known") {
     Follower f(Still(), Dungeon());
     // Our spot is not known (far from every placement) while A walks from
