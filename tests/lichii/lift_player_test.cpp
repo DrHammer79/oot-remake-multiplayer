@@ -1946,7 +1946,14 @@ TEST_CASE("row 419: no put, speed or gravity on our held Link: only the Liftable
     CHECK(fn.find("kSetMatrix") == std::string::npos);    // no put
     CHECK(fn.find("CoopPuppet::Call") == std::string::npos);  // no game call at all: one bit, written when it differs
     CHECK(fn.find("guest.Write(liftable + kFlags, &next, sizeof next)") != std::string::npos);
-    CHECK(fn.find("CoopLiftPlayerGame::OurInputOff() || CoopPuppet::OurLinkLifterHeld()") != std::string::npos);
+    // carry-fable-5: offered only until the take; never while the carrier's Lifter holds our Link (the game's Lifter
+    // resets a carry whose Liftable is still offered: rc0130 0931c9bff dropped every hold 8 frames after its take)
+    CHECK(fn.find("CoopLiftPlayer::LiftGateOpen(CoopLiftPlayerGame::OurInputOff(), holds)") != std::string::npos);
+    CHECK(fn.find("OurInputOff() || CoopPuppet::OurLinkLifterHeld()") == std::string::npos);
+    CHECK(CoopLiftPlayer::LiftGateOpen(true, false));    // asked yes, not taken yet (and after a drop: the retries)
+    CHECK(!CoopLiftPlayer::LiftGateOpen(true, true));    // held: closed, as a held Cucco's Liftable is
+    CHECK(!CoopLiftPlayer::LiftGateOpen(false, false));  // no carry: nothing can take a real Link
+    CHECK(!CoopLiftPlayer::LiftGateOpen(false, true));
     // the carried pose only while the game's Lifter holds our Link
     CHECK(src.find("CoopLiftPlayerGame::Carried() && CoopPuppet::OurLinkLifterHeld()") != std::string::npos);
 }
@@ -2900,6 +2907,11 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
     CHECK(fn.find("slot.object_actor != 0 && slot.object_last_held") != std::string::npos);
     CHECK(fn.find("slot.third_carried != 0 && slot.third_last_held") != std::string::npos);
     CHECK(src.find("} else if (HolderTakesPose(slot)) {") != std::string::npos);
+    // carry-fable-5: and for the whole carry of our Link by this player (no glide before the take or after a lost
+    // hold), with the proof lines of what the game does with the written poses.
+    CHECK(fn.find("carries_us") != std::string::npos);
+    CHECK(fn.find("g_our_carrier.load(std::memory_order_relaxed) == PlayerOf(slot.number)") != std::string::npos);
+    CHECK(src.find("CoopPose::TakeWritesOf(holder->actor)") != std::string::npos);
 }
 
 TEST_CASE("rows 435/436: a held copy placed by its owner's places has gravity 0 while placed, 1 again after") {

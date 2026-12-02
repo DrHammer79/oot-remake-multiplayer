@@ -444,10 +444,18 @@ std::optional<Call> Director::OwnState(Guest& guest) {
 // does: the same skeleton our own Link's pose is read from (CoopPose::OnCalcFrame reads ours and writes theirs by one
 // finder), so its arms, legs and the hand the Lifter binds to are the ones on its player's own screen (the pick-up,
 // the arms-up walk, the throw). Not while parked, and never a Character Select character.
+// carry-fable-5 (owner rc0130 0931c9bff: "Carry animation still sliding"): and for the WHOLE carry of our Link by this
+// player (asked yes until its end), not only while its Lifter holds. Its real Player stands in for its donor from
+// the yes on (A 10415 'shown', P66 hidden), put along its player's places with no stick of its own ('copy moves by
+// their stick 0'), so every frame without poses it glides in a stand: before the take, and for the rest of the carry
+// when the hold was lost (A 10442: every hold of that build, 8 frames after the take).
 bool Director::HolderTakesPose(const Slot& slot) const {
+    const bool carries_us = g_our_carrier.load(std::memory_order_relaxed) == PlayerOf(slot.number) &&
+                            static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed)) != OurCarry::none;
     return slot.phase == Phase::live && slot.actor != 0 && slot.native && !slot.native_parked &&
            slot.number < kDonorBase && !IsCharacterActor(slot.actor_name) &&
-           ((slot.object_actor != 0 && slot.object_last_held) || (slot.third_carried != 0 && slot.third_last_held));
+           ((slot.object_actor != 0 && slot.object_last_held) || (slot.third_carried != 0 && slot.third_last_held) ||
+            carries_us);
 }
 
 void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
@@ -455,6 +463,7 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
         return;
     }
     std::vector<std::pair<std::uint8_t, std::uint64_t>> puppets;
+    const Slot* holder = nullptr;  // carry-fable-5: the first real Player that takes poses (its proof lines below)
     for (const auto& slot : slots_) {
         // A Character Select character's puppet takes no pose: copied onto one, the sender's pose left it
         // stiff (seen 2026-11-18: Sheik stiff with the copy, moving with the animation commands), so it plays
@@ -466,9 +475,37 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
             }
         } else if (HolderTakesPose(slot)) {
             puppets.emplace_back(PlayerOf(slot.number), slot.actor);
+            if (holder == nullptr) holder = &slot;
         }
     }
     CoopPose::OnCalcFrame(guest, input_.main_base, puppets, now_ms);
+    // carry-fable-5 (owner rc0130 0931c9bff: "Carry animation still sliding"): the proof the holder's poses take. A
+    // line when a real Player starts taking its player's poses, then one a second: frames written, and whether the
+    // game kept the bone written the frame before (kept) or its own animation put its bone over it (overwritten).
+    static std::uint64_t s_holder_actor = 0;
+    static std::uint32_t s_holder_frames = 0;
+    if (holder == nullptr) {
+        if (s_holder_actor != 0) {
+            Say("the real Player that held no longer takes its player's poses (its Lifter holds nothing, or parked)");
+            CoopPose::TakeWritesOf(0);
+        }
+        s_holder_actor = 0;
+        s_holder_frames = 0;
+    } else {
+        const std::string who = "P" + std::to_string(PlayerOf(holder->number));
+        if (holder->actor != s_holder_actor) {
+            s_holder_actor = holder->actor;
+            s_holder_frames = 0;
+            CoopPose::TakeWritesOf(holder->actor);
+            Say(who + " real Player takes its player's poses while it carries (" +
+                (holder->object_actor != 0 && holder->object_last_held ? "an object" : "a carried player") + ")");
+        } else if (++s_holder_frames % 60 == 0) {
+            const CoopPose::ActorWrites w = CoopPose::TakeWritesOf(holder->actor);
+            Say(who + " real Player's poses, last 60 frames: " + std::to_string(w.written) + " written, " +
+                std::to_string(w.none) + " none came, " + std::to_string(w.refused) + " refused; the game kept " +
+                std::to_string(w.kept) + ", put its own over " + std::to_string(w.overwritten));
+        }
+    }
 }
 
 // Row 307: once a frame while LICHII_COOP_AS_VARS_PROBE=1, our Link's AS controller and the live puppets' to
@@ -3544,17 +3581,61 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         Vec3 ours{}, theirs{};
         const bool ours_read = donor_actor != 0 && ReadValue(guest, donor_actor + addr::kActorPosition, ours);
         const bool theirs_read = ReadValue(guest, slot.actor + addr::kActorPosition, theirs);
-        char buf[320];
+        // carry-fable-5: and what the Lifter's own keep-or-reset step reads (main+0x2e51cf0): its state counter
+        // +0x2b4 against the grace (5 with byte +0x171 set), and our Link's Liftable: flags +0x276 (bit 2 'offered':
+        // must be clear while held) and its own state +0x2c (valid: +0x28 bit 0; 2 while a Lifter carries it).
+        std::uint32_t counter = 0, liftable_state = 0;
+        std::uint8_t grace_byte = 0, liftable_valid = 0;
+        std::uint16_t liftable_flags = 0;
+        std::uint64_t our_table = 0, our_liftable = 0;
+        if (lifter_read) {
+            ReadValue(guest, lifter + 0x2b4, counter);
+            ReadValue(guest, lifter + 0x171, grace_byte);
+        }
+        const bool liftable_read = donor_actor != 0 && ReadValue(guest, donor_actor + bn::kActorComponents, our_table) &&
+                                   our_table != 0 && ReadValue(guest, our_table + 0x2c0, our_liftable) &&
+                                   our_liftable != 0 && ReadValue(guest, our_liftable + 0x276, liftable_flags) &&
+                                   ReadValue(guest, our_liftable + 0x28, liftable_valid) &&
+                                   ReadValue(guest, our_liftable + 0x2c, liftable_state);
+        char buf[448];
         std::snprintf(buf, sizeof(buf),
-                      "post-take %u: %s's Lifter state %u held id %#x (our Link %#x: %s); our Link verbs %s y %s; "
-                      "carrier verbs %s y %s; apart %s m",
+                      "post-take %u: %s's Lifter state %u held id %#x (our Link %#x: %s) counter %u grace %u; our "
+                      "Liftable flags %#x (offered bit %s) state %s; our Link verbs %s y %s; carrier verbs %s y %s; "
+                      "apart %s m",
                       slot.take_log_number, who.c_str(), lifter_read ? g.state : 0u, lifter_read ? g.id : 0u,
-                      copy_id, held ? "held" : "NOT held", verbs(donor_actor).c_str(),
+                      copy_id, held ? "held" : "NOT held", counter, grace_byte != 0 ? 5u : 1u,
+                      static_cast<unsigned>(liftable_flags),
+                      !liftable_read ? "?" : (liftable_flags & 4u) != 0 ? "SET" : "clear",
+                      !liftable_read ? "?"
+                                     : (liftable_valid & 1) != 0 ? std::to_string(liftable_state).c_str() : "not set",
+                      verbs(donor_actor).c_str(),
                       ours_read ? std::to_string(ours[1]).c_str() : "?", verbs(slot.actor).c_str(),
                       theirs_read ? std::to_string(theirs[1]).c_str() : "?",
                       ours_read && theirs_read ? std::to_string(CoopNativePlayer::Distance(ours, theirs)).c_str() : "?");
         ++slot.take_log_number;
         Say(buf);
+    }
+    // carry-fable-5: the proof a hold LASTS (the owner's "immediately dropped"): one line a second while this Lifter
+    // holds our Link, and one the frame it no longer does, with how long it held and what the Lifter then says.
+    if (self && lifter_read) {
+        static std::uint32_t s_self_held_frames = 0;  // one carry of our Link at a time (g_our_carrier)
+        if (held) {
+            ++s_self_held_frames;
+            if (s_self_held_frames % 60 == 0) {
+                Vec3 ours{}, theirs{};
+                const bool both = donor_actor != 0 && ReadValue(guest, donor_actor + addr::kActorPosition, ours) &&
+                                  ReadValue(guest, slot.actor + addr::kActorPosition, theirs);
+                Say(who + "'s Lifter still holds our Link: " + std::to_string(s_self_held_frames) +
+                    " frames (Lifter state " + std::to_string(g.state) + ", apart " +
+                    (both ? std::to_string(CoopNativePlayer::Distance(ours, theirs)) : std::string("?")) + " m)");
+            }
+        } else if (s_self_held_frames != 0) {
+            Say(who + "'s Lifter no longer holds our Link after " + std::to_string(s_self_held_frames) +
+                " frames (Lifter state " + std::to_string(g.state) + ", held id " + Hex(g.id) + "; our carry " +
+                (our_carry == OurCarry::held ? "still held: the GAME dropped it"
+                 : our_carry == OurCarry::thrown ? "thrown" : "over") + ")");
+            s_self_held_frames = 0;
+        }
     }
     // The evidence ThirdHeld reads (CarrierHolds): what this Lifter held when last read.
     if (lifter_read) slot.third_last_held = held;
