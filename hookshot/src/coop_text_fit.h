@@ -129,4 +129,43 @@ inline std::size_t LineEnd(const std::string& t, std::size_t at, std::size_t n) 
     return at + k;
 }
 
+// Row 429: the width of words on a text pane the game keeps none for. The game writes a text pane's drawn width
+// (+0x13c) only for centred text: the - menu lists' names (T_Option_00 of PaOptionBtnLevel_00, left-aligned) never
+// had one, so their fit never ran and a long name ran past its box. The same row's value (T_Text_00) is centred, so the
+// game keeps its drawn width, and it has the same font at the same size (both "Normal", 54, scale 1 in the game's
+// layout; tools/puppet_pack/tests/test_coop_menu.py reads it). Its drawn width over the font's own measure of its words
+// (CoopNativeUi::Width, hundredths of an em from the game's font) is the font's scale on that row; a name's width is its
+// words' measure times that scale. Every value read adds to the sums (more words, a steadier scale).
+struct FontScale {
+    static constexpr std::size_t kMinUnits = 150;   // (1.5 em: a value of a letter or two is too short to scale by)
+    static constexpr double kLeast = 0.05, kMost = 5.0;   // (a pane width per measure unit outside these: not a width)
+    double drawn = 0.0, units = 0.0;
+
+    // The game drew words the font measures `measured` wide `drawn_w` wide: true when it is taken.
+    bool Learn(float drawn_w, std::size_t measured) {
+        if (measured < kMinUnits || !(drawn_w > 0.0f)) return false;
+        const double r = static_cast<double>(drawn_w) / static_cast<double>(measured);
+        if (!(r >= kLeast && r <= kMost)) return false;
+        drawn += drawn_w;
+        units += static_cast<double>(measured);
+        return true;
+    }
+    bool Known() const { return units > 0.0; }
+    // The pane width of words the font measures `measured` wide (0 while nothing is learned).
+    float Of(std::size_t measured) const {
+        return Known() ? static_cast<float>(drawn / units * static_cast<double>(measured)) : 0.0f;
+    }
+};
+
+// Task rows-0131 (pause_tab offsets): the four f32 the game keeps for a text pane's words at +0x134 (TextBox): its left,
+// +0x138 (not named by any reading yet), its width (+0x13c) and its height (+0x140) (docs/game-ui.md). For centred
+// words the left is -width/2: a read where it is not is a read of something else (another game build's layout of the
+// pane), and no width is taken from it.
+inline bool CentredBoxReads(float left, float width) {
+    if (!(width > 0.0f)) return false;
+    const float off = left + width / 2.0f;
+    const float slack = std::max(1.0f, width * 0.01f);
+    return off <= slack && off >= -slack;
+}
+
 }  // namespace CoopTextFit
