@@ -7,7 +7,9 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <functional>
 #include <string>
+#include <vector>
 
 #include "coop_carried_pose.h"
 #include "coop_lift_player.h"
@@ -2386,4 +2388,249 @@ TEST_CASE("row 406 no lasting effects: every lift end in the glue drops our Link
     // Any change from flying to not (released, blocked, down, event, grown up, time).
     const std::string flight_end = block("if (step.flying != g.flying) {", "if (step.flying) {");
     CHECK(flight_end.find("if (!step.flying) CoopObjects::ForgetOurLinkPut();") != std::string::npos);
+}
+
+// Row 408 (owner rc8: "stuck in a frozen animation when moving around"; owner rule: "after a player is dropped or thrown
+// there should be no lasting effects lingering"). One end-of-lift judge (AfterLift) for every end path on both games.
+namespace {
+// A copy's lift state as the Director keeps it (coop_puppet.cpp AfterLiftFrame + the carry-over block): carry_follow
+// (row 402: "follows for good", set at the let-go, cleared only with the slot) and the remakes asked. A remake makes
+// the actor again: the create's reset clears all of it (the pre-lift state).
+struct CopyLift {
+    bool carry_follow = false;
+    int remakes = 0;
+    bool operator==(const CopyLift&) const = default;
+};
+// One frame of a copy: `in_lift` its lift signals (AsShown, the carried pose, our Lifter holds it, a let-go owed...),
+// `let_go` our Lifter let go of it this frame. `fixed`: row 408's rule; else c642b8f3a's (no remake: follow for good).
+struct CopyModel {
+    CopyLift st;
+    AfterLift after{500};
+    bool fixed = true;
+    void Frame(bool in_lift, bool let_go, std::uint64_t now_ms) {
+        if (let_go) st.carry_follow = true;  // row 400/402: its AS follows its player's commands from the let-go
+        if (fixed && after.Frame(in_lift, now_ms)) {
+            ++st.remakes;
+            st.carry_follow = false;  // the fresh copy: the pose copy alone, as before the first lift
+        }
+    }
+    CopyLift State() const { return CopyLift{st.carry_follow, 0}; }
+};
+// Frames at 60 per s (ms) through one lift: `held` frames in a lift, `gap_at` one frame with no signal mid-lift (the
+// present thread's AsShown and the calc thread's held read are not in step), then `after` frames out of it.
+void Lift(CopyModel& m, std::uint64_t& ms, int held, int after, int gap_at = -1) {
+    for (int i = 0; i < held; ++i) m.Frame(i != gap_at, false, ms += 16);
+    m.Frame(false, true, ms += 16);  // the let-go (rc8 A 31892 set down, A 31329 thrown, A 32948 freed)
+    for (int i = 0; i < after; ++i) m.Frame(false, false, ms += 16);
+}
+}  // namespace
+
+TEST_CASE("row 408 (rc8 A 36212-36608): every end of a lift leaves the copy as it was before the lift") {
+    const CopyLift pre{};  // rc8 A 5716-31110: before the first lift the pose copy alone drew it (played normally)
+    for (const bool fixed : {false, true}) {
+        CAPTURE(fixed);
+        std::uint64_t ms = 0;
+        CopyModel m;
+        m.fixed = fixed;
+        for (int i = 0; i < 600; ++i) m.Frame(false, false, ms += 16);  // no lift: never made again
+        CHECK(m.st.remakes == 0);
+        // Set down, a throw (signals through the flight, one frame's gap mid-carry), a drop on a hit, the game's own
+        // unasked grab and let-go (A 34475-34648): each ends with the copy's pre-lift state.
+        const int gaps[] = {-1, 40, -1, -1};
+        int lifts = 0;
+        for (const int gap : gaps) {
+            Lift(m, ms, 120, 60, gap);
+            ++lifts;
+            if (fixed) {
+                CHECK(m.State() == pre);       // nothing of the lift is left on it
+                CHECK(m.st.remakes == lifts);  // one remake a lift: none on the mid-carry gap, none twice
+            } else {
+                CHECK(m.State() != pre);  // c642b8f3a: carry_follow for good: the AS (Move at 0) drawn = a frozen slide
+            }
+        }
+    }
+}
+
+TEST_CASE("row 408: the remake waits for the lift to be over a while, a new lift before it starts the wait again") {
+    AfterLift a{500};
+    std::uint64_t ms = 0;
+    CHECK_FALSE(a.Frame(false, ms));  // never in a lift: nothing to put back
+    CHECK_FALSE(a.Frame(true, ms += 16));
+    CHECK(a.Touched());
+    CHECK_FALSE(a.Frame(false, ms += 16));  // one frame out: too soon (a gap mid-carry)
+    CHECK_FALSE(a.Frame(false, ms += 400));
+    CHECK_FALSE(a.Frame(true, ms += 16));   // lifted again within the wait
+    CHECK_FALSE(a.Frame(false, ms += 499));
+    CHECK(a.Frame(false, ms += 1));         // 500 ms over: the reset, once
+    CHECK_FALSE(a.Touched());
+    CHECK_FALSE(a.Frame(false, ms += 5000));
+    // A warp, a scene change or a disconnect: the slot's actor goes; the new one owes nothing (the create's Reset).
+    CHECK_FALSE(a.Frame(true, ms += 16));
+    a.Reset();
+    CHECK_FALSE(a.Frame(false, ms += 5000));
+}
+
+TEST_CASE("row 408: our Link's lift, every end path, runs the one end-of-lift reset once, the frame it is over") {
+    // `local(i, last)`: frame i's Local (`last` the step before it; places sent go in here). Returns how often AfterLift
+    // fired; from that frame on, the Victim and its step are as before the lift.
+    using LocalOf = std::function<Local(int, const Victim::Step&)>;
+    const auto run = [](Victim& v, std::uint64_t& now, int frames, const LocalOf& local) {
+        AfterLift a;
+        int ends = 0;
+        bool after = false;
+        Victim::Step s;
+        for (int i = 0; i < frames; ++i) {
+            const Local l = local(i, s);
+            s = v.Frame(l, now += kFrame);
+            if (a.Frame(OurLinkInLift(v, s), now)) {
+                ++ends;
+                after = true;
+            }
+            if (after) {  // the pre-lift state: no lifter, not carried, input on, nothing put, no flight
+                CHECK(v.By() == 0);
+                CHECK_FALSE(v.Carried());
+                CHECK_FALSE(v.Thrown());
+                CHECK_FALSE(s.input_off);
+                CHECK_FALSE(s.put);
+                CHECK_FALSE(s.velocity);
+                CHECK_FALSE(s.flying);
+                CHECK(v.Meter() == 0.0f);
+            }
+        }
+        CHECK(after);
+        return ends;
+    };
+    const auto held = [](std::uint64_t now) {
+        Victim v;
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 4}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal ==
+                proto::LiftRefusal::none);
+        v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 4, {}, {}}, now);
+        return v;
+    };
+    SUBCASE("set down (a drop on a hit too: the carrier's game sends the landed place)") {
+        std::uint64_t now = 0;
+        Victim v = held(now);
+        CHECK(run(v, now, 120, [&](int i, const Victim::Step&) {
+                  if (i < 30) v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 4, {}, {}}, now);
+                  if (i == 30) v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {2, 0, 3}, 4, {}, {}}, now);
+                  return Here();
+              }) == 1);
+    }
+    SUBCASE("thrown at a wall: the flight, the block's one frame more, then its own") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+        FakeMove game;
+        game.wall_x = 2.5f;
+        Vec3 at{1, 2, 3};
+        CHECK(run(v, now, 200, [&](int, const Victim::Step& last) {
+                  if (last.velocity) at = game.Step(at, *last.velocity);
+                  return At(at);
+              }) == 1);
+    }
+    SUBCASE("thrown over the floor: the flight to its release") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+        FakeMove game;
+        Vec3 at{1, 2, 3};
+        CHECK(run(v, now, 300, [&](int, const Victim::Step& last) {
+                  if (last.velocity) at = game.Step(at, *last.velocity);
+                  return At(at);
+              }) == 1);
+    }
+    SUBCASE("struggled free") {
+        std::uint64_t now = 0;
+        Victim v = held(now);
+        CHECK(run(v, now, 120, [&](int i, const Victim::Step&) {
+                  if (i == 10) v.Struggle(1000, now);
+                  return Here();
+              }) == 1);
+    }
+    SUBCASE("a disconnect: the glue's not-connected branch runs the same reset (EndOurLift) and forgets the judge") {
+        std::uint64_t now = 0;
+        Victim v = held(now);
+        AfterLift a;
+        CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now += kFrame)), now));
+        v.Reset();
+        a.Reset();
+        CHECK(v.By() == 0);
+        CHECK_FALSE(a.Frame(OurLinkInLift(v, v.Frame(Here(), now += kFrame)), now));  // nothing owed twice
+    }
+}
+
+namespace {
+// Row 408 (Coordinator #226: every blink is a bug, rows 394/395/404). Frames of one copy's fresh remake as the
+// Director runs it (FreshCopies): `create` frames from the ask to a live actor (rc8 A 6098-6182: 117 ms = 7 frames),
+// `dress` frames more until its gear is on. Returns, per frame, how many actors are drawn at the copy's place, and
+// which actor the copy's number draws. `fresh`: row 408's hidden spare and one-frame swap; else 844517ff8's remake
+// (the copy's own actor deleted, then made again in its slot).
+struct Drawn {
+    int count = 0;
+    int copy_actor = 0;  // 1 the lifted (old) actor, 2 the fresh one, 0 none
+};
+std::vector<Drawn> FreshFrames(bool fresh, int create, int dress) {
+    std::vector<Drawn> out;
+    if (!fresh) {
+        out.push_back({0, 0});                                     // the delete: gone from the next frame
+        for (int i = 0; i < create; ++i) out.push_back({0, 0});    // nothing drawn while it is made again
+        for (int i = 0; i < 30; ++i) out.push_back({1, 2});
+        return out;
+    }
+    // The spare: asked, made (hidden: parked, never drawn at the copy's place), parked frames counted, dressed.
+    int spare_live = -1, parked = 0;
+    bool swapped = false;
+    std::uint32_t old_frames = 0;
+    bool old_drawn = false;
+    for (int f = 0; f < 400; ++f) {
+        if (!swapped && spare_live < 0 && f >= create) spare_live = f;
+        const bool live_parked = spare_live >= 0 && f > spare_live;  // (its first hide is said the frame after)
+        parked = live_parked ? parked + 1 : 0;
+        const bool worn_same = live_parked && f - spare_live >= dress;
+        Drawn d;
+        if (!swapped && FreshSwapNow(true, live_parked, static_cast<std::uint32_t>(parked), worn_same)) {
+            swapped = true;
+            old_drawn = true;
+            old_frames = 1;
+        } else if (old_drawn && old_frames >= kFreshOverlapFrames) {
+            old_drawn = false;  // no target: deleted (gone from this frame at the earliest)
+        } else if (old_drawn) {
+            ++old_frames;
+        }
+        d.copy_actor = swapped ? 2 : 1;
+        d.count = 1 + (old_drawn && swapped ? 1 : 0);
+        out.push_back(d);
+        if (swapped && !old_drawn && f > 0 && out.size() > 40) break;
+    }
+    return out;
+}
+}  // namespace
+
+TEST_CASE("row 408: the fresh copy is swapped in with no frame where no copy is drawn (no blink)") {
+    for (const int create : {1, 7, 30}) {
+        for (const int dress : {0, 20, 500}) {
+            CAPTURE(create);
+            CAPTURE(dress);
+            const auto old_rule = FreshFrames(false, create, dress);
+            const auto new_rule = FreshFrames(true, create, dress);
+            int old_gaps = 0;
+            for (const auto& d : old_rule) old_gaps += d.count == 0 ? 1 : 0;
+            CHECK(old_gaps >= 1);  // 844517ff8: deleted then made again: the blink the owner reports
+            bool swapped = false;
+            int frames_both = 0;
+            for (const auto& d : new_rule) {
+                CHECK(d.count >= 1);       // every frame a copy is drawn at the copy's place
+                CHECK(d.copy_actor != 0);
+                if (d.copy_actor == 2) swapped = true;
+                if (swapped) CHECK(d.copy_actor == 2);  // never back to the lifted actor
+                frames_both += d.count == 2 ? 1 : 0;
+            }
+            CHECK(swapped);  // (dressed or not: by kFreshDressMaxFrames at the latest)
+            CHECK(frames_both == static_cast<int>(kFreshOverlapFrames));  // the old one stays just the overlap
+        }
+    }
+    CHECK_FALSE(FreshSwapNow(false, true, 1000, true));  // the copy not live: no swap (its next actor is fresh anyway)
+    CHECK_FALSE(FreshSwapNow(true, false, 1000, true));  // the spare not made or not parked yet
+    CHECK_FALSE(FreshSwapNow(true, true, kFreshParkedFrames - 1, true));
+    CHECK(FreshSwapNow(true, true, kFreshParkedFrames, true));
+    CHECK_FALSE(FreshSwapNow(true, true, kFreshParkedFrames, false));  // waits for its gear ...
+    CHECK(FreshSwapNow(true, true, kFreshDressMaxFrames, false));      // ... a while at most
 }
