@@ -982,6 +982,7 @@ class Player:
 
         def by_module(why):
             if not self.commands:
+                self.warp_failed.append("%s -> never taken (no such map, no module commands file)" % s.name)
                 self.log("coop: test warp %s gave up: the bridge has no such map (%s) and there is no module "
                          "commands file for the module's own warp" % (s.name, why))
                 return
@@ -1047,6 +1048,11 @@ class Player:
                         self.log("coop: test warp %s: %s, asking again" % (s.name, why))
                         continue
                     self.sleep(0.5)
+                # puppet-split-423-2 (rc12c d98cb3364: 36 teleports asked, none taken; Longshot's per-player hook did
+                # not see our Link, so the bridge had no map): a warp that never lands left the game where its save put
+                # it, and the run / the lane's boot went on as if it had. A FAILED warp, as one to another map.
+                self.warp_failed.append("%s -> never taken (%s; the bridge's map %s)" % (
+                    s.name, why, self._map_now(b) or "None: Longshot's per-player hook sees no Link?"))
                 self.log("coop: test warp %s gave up after %.0f s (%s)" % (s.name, self.warp_for, why))
             finally:
                 if b is not self.b:
@@ -1094,6 +1100,14 @@ class Player:
             return False   # asked again until warp_for, then the "gave up" line
         except TimeoutError:
             return False
+
+    @staticmethod
+    def _map_now(b):
+        """The bridge's map now (its status), "" when it has none or does not answer (for a failed warp's line)."""
+        try:
+            return (b.request("status", reply_timeout=5.0) or {}).get("map") or ""
+        except (BridgeError, TimeoutError, OSError):
+            return ""
 
     # the module's test commands: written to its file, taken when it is empty again
     def module(self, batch):
@@ -2125,7 +2139,7 @@ def run(a):
         both("end")
         wrong = ["%s %s" % (x, ", ".join(p.warp_failed)) for x, p in sorted(players.items()) if p.warp_failed]
         if wrong:   # (the shots are taken: they show where the game went instead)
-            raise RuntimeError("warp landed on another map than asked: " + "; ".join(wrong))
+            raise RuntimeError("warp failed (another map than asked, or never taken): " + "; ".join(wrong))
         # (a boot whose marks or test commands the module never read did not set the game up: party-hud-bridge-85e3b255's B
         # had no module at all, yet this run said 'scenario played' and exited 0, so live.py start answered ok: B #137)
         for x, p in sorted(players.items()):   # (gate-mark-0121: a slow start shows here, never as a FAIL of its own)

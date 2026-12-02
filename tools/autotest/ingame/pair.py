@@ -943,9 +943,26 @@ class Pair:
     # confirm (end-B.png) and the boot proof stepped it for 240 s: SETUP-FAIL boot. The runner's own load (to_play,
     # hookshot.py: A every 2 s until play) is off for these boots (--no-load), so the proof finishes the load itself.
     BOOT_TITLE = r"coop: live events: the title: "
+    # puppet-split-423-2 (rc12c d98cb3364 smoke2): a game IN PLAY whose bridge has no map (Longshot's per-player hook
+    # did not see our Link, so map stayed None) also has no scene and no load: it was taken for one at the title and
+    # got A every 2 s in play (A's presses lifted the other player). A save loaded after the last title line
+    # (lichii/hook/coop_save.cpp: 'the game loaded a save (its own load nodes)') is a game in play, never pressed.
+    BOOT_LOADED = re.compile(r"coop: save: the game loaded a save ")
+
+    def _boot_loaded_since_title(self, x):
+        """True when game x's log has a loaded save after its last title line (no title line: False)."""
+        title = re.compile(self.BOOT_TITLE)
+        last_title = last_load = None
+        for i, ln in enumerate(self.log[x].since(0)):
+            if title.search(ln):
+                last_title = i
+            elif self.BOOT_LOADED.search(ln):
+                last_load = i
+        return last_title is not None and last_load is not None and last_load > last_title
 
     def _boot_at_title(self, x, st):
-        return not st.get("scene") and not st.get("loading") and self.log[x].find(self.BOOT_TITLE, pos=0) is not None
+        return (not st.get("scene") and not st.get("loading") and self.log[x].find(self.BOOT_TITLE, pos=0) is not None
+                and not self._boot_loaded_since_title(x))
 
     def _boot_load(self, max_frames):
         """Until both games are out of the boot's load (scene, no load). A game at the title / file select gets A for 8
@@ -960,8 +977,12 @@ class Pair:
                                       "its save loaded (smoke-load-0130)" % x)
                 return st
             if ran >= max_frames:
-                raise AssertionError("both games out of the boot's load: not after %d frames (~%d s of game)%s" % (
-                    ran, ran // FPS, "; A pressed at the title on %s" % ",".join(sorted(pressed)) if pressed else ""))
+                # (puppet-split-423-2) a game that loaded its save but has no scene: in play with the bridge's map None
+                no_map = [x for x in self.c if not st[x].get("scene") and self._boot_loaded_since_title(x)]
+                raise AssertionError("both games out of the boot's load: not after %d frames (~%d s of game)%s%s" % (
+                    ran, ran // FPS, "; A pressed at the title on %s" % ",".join(sorted(pressed)) if pressed else "",
+                    "; %s loaded a save but the bridge has no map (Longshot's per-player hook sees no Link: no warp, "
+                    "no map; hookshot/patches 0065)" % ",".join(no_map) if no_map else ""))
             press = [x for x in self.c if self._boot_at_title(x, st[x])]
             if not press:
                 self.step_both(CHUNK)
