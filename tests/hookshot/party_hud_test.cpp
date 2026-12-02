@@ -39,6 +39,7 @@ struct FakeGame final : party::Game {
     }
     std::map<std::uint64_t, std::uint8_t> mem;
     std::map<std::string, std::uint64_t> panes, anims;   // made as asked, when `pack` has them
+    std::vector<std::string> asked_missing;   // anims asked that the layouts do not have (row 396)
     std::map<std::uint64_t, int> shown;                  // pane -> 0/1
     std::map<std::uint64_t, float> frames;               // animation -> the frame it is stopped at
     int hidden_lit = 0;                                  // row 379: panes hidden while lit (shown, alpha not 0)
@@ -156,7 +157,13 @@ struct FakeGame final : party::Game {
         }
         if (f == At(party::addr::kAnimFind)) {
             const std::string name = Str(x[1]);
-            if (!pack || name.find("IsDoubleDefense") != std::string::npos) return 0;
+            // (as the game's layouts, the owner's rc4 log: no IsDoubleDefense; a whole heart has no gauge anims)
+            const bool whole = name.rfind("Pa_CoopHeart_", 0) == 0;
+            if (!pack || name.find("IsDoubleDefense") != std::string::npos ||
+                (whole && (name.find("/HeartGauge") != std::string::npos || name.find("/GlowGauge") != std::string::npos))) {
+                asked_missing.push_back(name);
+                return 0;
+            }
             if (anims.count(name) == 0) {
                 const std::uint64_t at = kAnims + 0x100 * anims.size();
                 anims[name] = at;
@@ -686,6 +693,21 @@ bool Said(const std::vector<std::string>& log, const std::string& what) {
     return std::any_of(log.begin(), log.end(), [&](const std::string& l) { return l.find(what) != std::string::npos; });
 }
 }  // namespace
+
+TEST_CASE("party hud: only anims the heart layouts have are asked, none logged as not found (row 396)") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    hud.AllowRunTimeClones(true);   // (the clone path's tests: off in the module)
+    std::vector<std::string> log;
+    REQUIRE(hud.Step(game, party::TestBlocks(0), std::nullopt, &log, 0, party::TestOwn()));
+    CHECK(game.asked_missing.empty());
+    for (const std::string& l : log) {
+        CHECK_FALSE((l.find("anim ") != std::string::npos && l.find(": not found") != std::string::npos));
+    }
+    CHECK(Said(log, "anim Pa_CoopHeart_0_00/DefenceBorn: last frame"));
+    CHECK(Said(log, "anim Pa_CoopGauge_0/HeartGauge: last frame"));
+}
 
 TEST_CASE("party hud: every line's text panes are found by path and the log says so (row 291)") {
     FakeGame game;
