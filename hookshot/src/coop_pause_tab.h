@@ -1346,7 +1346,26 @@ std::array<std::array<int, 2>, N> NoneSeen() {   // (LayoutOwnShown's slots, non
 // and our tabs. The width its word drew (tab-gap-0119) did not tell it: the owner's 0.11.9 kit still had the gap.
 // So slot 3 counts when it is visible and the game holds his code (SnailCodeBuiltIn: another mod's code fills no tab;
 // review-0119-b) (charsel-tab-0119).
-inline constexpr std::uint64_t kPaneTextWidth = 0x13c;   // f32: a text pane's drawn width (docs/game-ui.md, checked)
+// A text pane's kept box of its words (docs/game-ui.md, checked on the strip's words; CoopTextFit::CentredBoxReads
+// checks each read): four f32 from +0x134, the left (-width/2 for centred words), +0x138, the drawn width, the height.
+// The game keeps them only for centred words (row 429).
+inline constexpr std::uint64_t kPaneTextBox = 0x134;
+inline constexpr std::uint64_t kPaneTextLeft = kPaneTextBox;            // f32
+inline constexpr std::uint64_t kPaneTextWidth = kPaneTextBox + 2 * 4;   // f32: the drawn width (0x13c)
+inline constexpr std::uint64_t kPaneTextHeight = kPaneTextBox + 3 * 4;  // f32
+static_assert(kPaneTextWidth == 0x13c && kPaneTextHeight == 0x140);
+// Row 429: the - menu lists' rows (PaOptionBtnLevel_00): the name (left-aligned, no width kept) is measured by the
+// font's scale learned on the value of the same rows (centred, its width kept; the same font and size: test_coop_menu).
+inline constexpr std::string_view kRowNamePane = "/T_Option_00", kRowValuePane = "/T_Text_00", kRowPart = "/Pa_List_";
+inline bool PathEndsWith(std::string_view s, std::string_view end) {
+    return s.size() >= end.size() && s.substr(s.size() - end.size()) == end;
+}
+inline bool RowNamePane(std::string_view path) {   // measured (FitPut)
+    return path.find(kRowPart) != std::string_view::npos && PathEndsWith(path, kRowNamePane);
+}
+inline bool RowValuePane(std::string_view path) {  // the scale learned on it (FitPut)
+    return path.find(kRowPart) != std::string_view::npos && PathEndsWith(path, kRowValuePane);
+}
 inline constexpr std::uint64_t kPaneBoxWidth = 0x58;     // f32: a pane's own size, its width (f_8154b220 sets it; docs/game-ui.md)
 inline int GameTabsShown(bool slot3_visible, bool snail_code_built_in) {
     return slot3_visible && snail_code_built_in ? 4 : 3;

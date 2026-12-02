@@ -129,3 +129,27 @@ TEST_CASE("text fit: the width fit's words with a tag: whole, the brief tag, the
     // A tag too long for the budget: the plain cut, never "".
     CHECK(FitShown(words, tag, "", false, 8) == Fit(words, 8));
 }
+
+TEST_CASE("text fit: row 429: the font's scale is learned on drawn values and measures words the game keeps no width for") {
+    FontScale s;
+    CHECK_FALSE(s.Known());
+    CHECK(s.Of(1000) == 0.0f);   // (nothing learned: nothing measured, the name is not cut)
+    CHECK_FALSE(s.Learn(30.0f, 100));   // (a value of a letter or two: too short)
+    CHECK_FALSE(s.Learn(0.0f, 500));    // (no width kept)
+    CHECK_FALSE(s.Learn(5000.0f, 500)); // (10 a unit: not a width)
+    CHECK_FALSE(s.Known());
+    CHECK(s.Learn(270.0f, 500));
+    CHECK(s.Of(1000) == doctest::Approx(540.0f));
+    CHECK(s.Learn(330.0f, 500));        // (sums: the scale over every value read)
+    CHECK(s.Of(1000) == doctest::Approx(600.0f));
+    // a name measured 2000 units at that scale (1200) in a box of 908 is cut, as a drawn one would be
+    CHECK(LettersForWidth(std::string(40, 'a'), s.Of(2000), 908.0f) == 30);
+}
+
+TEST_CASE("text fit: rows-0131: the kept box reads as the game keeps it for centred words, else not") {
+    CHECK(CentredBoxReads(-147.35f, 294.7f));   // (the strip's Collection: left -width/2)
+    CHECK(CentredBoxReads(-147.0f, 294.7f));    // (rounding)
+    CHECK_FALSE(CentredBoxReads(0.0f, 294.7f));     // (left-aligned or another field)
+    CHECK_FALSE(CentredBoxReads(-147.35f, 0.0f));   // (no width)
+    CHECK_FALSE(CentredBoxReads(54.0f, 78.0f));
+}

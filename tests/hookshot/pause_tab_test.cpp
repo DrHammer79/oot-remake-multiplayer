@@ -4449,3 +4449,22 @@ TEST_CASE("pause tab: the host ended the session: the Session view's row and hea
     CHECK(RowTexts(View::kSession, v)[0] == "Could not start");
     CHECK(DetailLines(View::kSession, v)[0].name == "Could not start");
 }
+
+TEST_CASE("pause tab: row 429: the lists' names are measured, their values teach the scale (coop_pause_tab_module FitPut)") {
+  // every list's row as the module names it (Pa_Coop_00 the browser, Pa_Settings_00, Pa_CoopMinus_00 the - page)
+  for (const char* page : {"Pa_Coop_00", "Pa_Settings_00", "Pa_CoopMinus_00"}) {
+    const std::string row = std::string(page) + "/Pa_List_03/";
+    CHECK(RowNamePane(row + "T_Option_00"));
+    CHECK_FALSE(RowValuePane(row + "T_Option_00"));
+    CHECK(RowValuePane(row + "T_Text_00"));
+    CHECK_FALSE(RowNamePane(row + "T_Text_00"));
+  }
+  // the buttons (centred: the game keeps their width) and the strip's tabs (another font) neither
+  for (const char* p : {"Pa_Settings_00/Pa_Button_02/T_Btn_00", "Pa_Category_04/T_Text_00", "T_Label_00"}) {
+    CHECK_FALSE(RowNamePane(p));
+    CHECK_FALSE(RowValuePane(p));
+  }
+  CHECK(kPaneTextWidth == 0x13c);
+  CHECK(kPaneTextLeft == 0x134);
+  CHECK(kPaneTextHeight == 0x140);
+}
