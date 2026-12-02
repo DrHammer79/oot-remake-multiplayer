@@ -162,6 +162,15 @@ Body& TheBody();
 inline bool CarrierCommand(std::string_view command) {
     return command.size() > 4 && command.substr(0, 4) == "Lift";
 }
+// The carry command of a real Player whose Lifter holds an OBJECT for its player (rows 435/436). Its player's sample
+// is a Lift* command only for the pick-up, the put and the throw (played as sampled); in between it is a stand or a
+// move (the game shows the carry there by the Lift sub action, which the sample does not carry), and then the command
+// is the lift-up itself: played once, it ends arms up (the owner saw exactly this on 4f9b8f29c's second pick-up).
+// Not holding: the sample as it is.
+inline constexpr std::string_view kHeldObjectCommand = "LiftUp";
+inline std::string_view HeldObjectCommand(std::string_view sample, bool lifter_holds_object) {
+    return lifter_holds_object && !CarrierCommand(sample) ? kHeldObjectCommand : sample;
+}
 
 // Row 384 part 2 (owner rc4: after a carry, on the OTHER screen the carrier stays in the carry pose and the carried
 // player in the carried pose for ever; both fine on their own screens). A copy's AS is told its player's command
