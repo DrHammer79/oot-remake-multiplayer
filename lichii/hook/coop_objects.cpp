@@ -1313,6 +1313,10 @@ public:
                 p.play_frame ? CoopNpcAnim::Wrapped(
                             FrameAfter(p.frame, p.run < 0.0f ? rate : p.run, since_us), p.loop)
                       : FrameAfter(p.frame, rate, since_us);
+            // Row 413: a frame-sent copy's frame is put only where it is a place in the animation (FrameToSet);
+            // else it plays from its start and runs on its own (never seeked past its end: a frozen pose).
+            const std::optional<float> to_set =
+                p.play_frame ? CoopNpcAnim::FrameToSet(frame, p.loop) : std::optional<float>(frame);
             const std::string slot_name = SlotName(guest, controller, p.slot);
             const u64 slot_name_at = p.alias ? SlotNameAt(guest, controller) : 0;
             if (p.alias ? aliases_.Shows(p.address, p.name, slot_name_at, slot_name)
@@ -1324,8 +1328,11 @@ public:
                 checked = p.sample;
                 float now_frame = 0.0f;
                 if (p.play_frame) {
+                    if (!to_set) {
+                        continue;  // row 413: no place in its animation to set (its own playback runs)
+                    }
                     const float gap = PlayFrame(guest, controller, now_frame)
-                                          ? CoopNpcAnim::FrameGap(now_frame, frame, p.loop)
+                                          ? CoopNpcAnim::CopyGap(now_frame, *to_set, p.loop)
                                           : std::numeric_limits<float>::infinity();
                     // jitter-b: at most once a second, and not again while sets do not take.
                     const auto verdict = resync_.Check(key, p.name, gap, now_ms);
@@ -1343,7 +1350,7 @@ public:
                     continue;
                 }
                 ++framed_;
-                return SetFrame(controller, frame, p.slot);
+                return SetFrame(controller, *to_set, p.slot);
             }
             // Issue 195: a chest shown open is played again only over its
             // closed idle, never over its own opening (our Link opens it).
@@ -1430,7 +1437,11 @@ public:
                 last = {p.name, now_ms};
             }
             checked_sample_[key] = p.sample;
-            frame_after_ = std::make_tuple(p.address, p.slot, frame);
+            if (to_set) {
+                frame_after_ = std::make_tuple(p.address, p.slot, *to_set);
+            } else {
+                frame_after_.reset();  // row 413: from its start (the play request's own)
+            }
             if (p.alias && slot_name_at != 0 && !slot_name.empty()) {
                 alias_after_ = std::make_tuple(p.address, slot_name_at, slot_name, p.name);
             }
