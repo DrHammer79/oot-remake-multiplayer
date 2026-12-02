@@ -520,6 +520,12 @@ inline constexpr float kAboveFloorM = 0.02f;    // (ThrowArc::At's floor place)
 inline constexpr float kReleaseAboveM = 0.3f;   // let go this far over the carrier's floor: its own fall from there
 inline constexpr float kBlockedM = 0.3f;        // read back this far off every recent put: the game stopped it
 inline constexpr std::size_t kRecent = 4;       // the puts the read back is checked against
+// Coordinator #225 (rc9 guard): a setter that leaves our Link inside a wall without pushing it out would let the arc
+// carry on in there. So the read back must also go on along the throw: kStallFrames frames running with its flat
+// place advancing less than kStallM along the throw's direction end the flight as blocked too. Not in the first
+// kRecent frames (the read still shows the hands while the walk catches up).
+inline constexpr float kStallM = 0.01f;
+inline constexpr int kStallFrames = 3;
 }  // namespace throw_flight
 struct ThrowArc {
     Throw t;
@@ -1107,6 +1113,9 @@ public:
                                carrier_at_ ? (*carrier_at_)[1] : own_floor_y_};
             thrown_us_ = now_us;
             recent_n_ = 0;
+            flight_frames_ = 0;
+            stalled_ = 0;
+            read_along_.reset();
             if (last_put_) Remember(*last_put_);  // where it is held now: the first read backs are there
             at_ = m.position;
             return;
@@ -1158,6 +1167,21 @@ public:
             for (std::size_t i = 0; i < recent_n_ && blocked; ++i) {
                 if (Distance(*local.our_link, recent_[i]) <= throw_flight::kBlockedM) blocked = false;
             }
+            // The rc9 guard: the flat read back must go on along the throw (stalled kStallFrames running: blocked).
+            const float vx = thrown_->t.velocity[0], vz = thrown_->t.velocity[2];
+            const float speed = std::hypot(vx, vz);
+            if (speed > 0.0f) {
+                const float along = ((*local.our_link)[0] * vx + (*local.our_link)[2] * vz) / speed;
+                if (flight_frames_ >= static_cast<int>(throw_flight::kRecent) && read_along_ &&
+                    along - *read_along_ < throw_flight::kStallM) {
+                    ++stalled_;
+                } else {
+                    stalled_ = 0;
+                }
+                read_along_ = along;
+                if (stalled_ >= throw_flight::kStallFrames) blocked = true;
+            }
+            ++flight_frames_;
             if (blocked || secs >= thrown_->ReleaseS()) {
                 s.released = true;  // its own from here: nothing put, the walk's last place dropped
                 s.blocked = blocked;
@@ -1220,6 +1244,9 @@ private:
         thrown_.reset();
         last_put_.reset();
         recent_n_ = 0;
+        flight_frames_ = 0;
+        stalled_ = 0;
+        read_along_.reset();
     }
     void Remember(const Vec3& put) {
         if (recent_n_ < recent_.size()) {
@@ -1248,6 +1275,9 @@ private:
     std::optional<Vec3> last_put_;    // row 402: the last held place put (the throw starts there)
     std::array<Vec3, throw_flight::kRecent> recent_{};  // row 402 F1: the flight's last puts (the read back's check)
     std::size_t recent_n_ = 0;
+    int flight_frames_ = 0;            // rc9 guard: frames of this flight so far
+    int stalled_ = 0;                  // ... running with the read back not going on along the throw
+    std::optional<float> read_along_;  // ... the last read back's place along the throw
 };
 
 // lift-hot-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
