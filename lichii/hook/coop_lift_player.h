@@ -1657,15 +1657,24 @@ private:
 };
 // Row 408 (Coordinator #226: no blink, rows 394/395/404): the fresh copy is made HIDDEN beside the old one (a spare
 // slot, parked out of sight as a look donor is) and swapped in on one frame: that frame the new actor is drawn where
-// the old one was and the old one is only then let go (deleted later; drawn at that same place until the game removes
-// it), so there is never a frame with no copy drawn. Swapped once the spare is live and parked for kFreshParkedFrames
+// the old one was and the old one is parked out of sight (row 423, FreshOldGoes), so there is never a frame with no
+// copy drawn and never one with two. Swapped once the spare is live and parked for kFreshParkedFrames
 // (the game drew it once, its AS and pose copy running) and wears what the copy wears, or after kFreshDressMaxFrames
 // anyway (its gear goes on as any copy's does). A new lift first: the spare is dropped (hidden: nothing seen).
 inline constexpr std::uint32_t kFreshParkedFrames = 10;
 inline constexpr std::uint32_t kFreshDressMaxFrames = 120;
-// After the swap the old actor is still drawn at the copy's place for this many frames (the new one's first place may
-// need the setter's call, made in the frame's calls), then it has no target and is deleted: overlap, never a gap.
-inline constexpr std::uint32_t kFreshOverlapFrames = 2;
+// Row 423 (rc11 owner: 'a moving puppet splits and shows two puppets at a moment'): from the swap frame on the old actor
+// is NOT drawn at the copy's place. 021a1fe8b drew it there kFreshOverlapFrames = 2 frames more (its pose frozen, the
+// new one posed: two models at one place while the player moves) and then deleted it where it stood (drawn there,
+// frozen, until the game removed it). Now it is parked out of sight that very frame, as a hidden look donor is (the
+// new one is drawn at the copy's place the same frame, as a stand-in donor is shown on its swap frame: one copy drawn
+// every frame), and deleted once it was parked kFreshOldHideFrames and its body's park setter call was made (or after
+// kFreshOldHideMaxFrames anyway), so it goes unseen.
+inline constexpr std::uint32_t kFreshOldHideFrames = 2;
+inline constexpr std::uint32_t kFreshOldHideMaxFrames = 30;
+inline bool FreshOldGoes(std::uint32_t hidden_frames, bool body_park_owed) {
+    return hidden_frames >= kFreshOldHideFrames && (!body_park_owed || hidden_frames >= kFreshOldHideMaxFrames);
+}
 inline bool FreshSwapNow(bool copy_live, bool spare_live_parked, std::uint32_t parked_frames, bool worn_same) {
     return copy_live && spare_live_parked && parked_frames >= kFreshParkedFrames &&
            (worn_same || parked_frames >= kFreshDressMaxFrames);

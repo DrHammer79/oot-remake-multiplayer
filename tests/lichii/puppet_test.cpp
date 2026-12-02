@@ -334,6 +334,31 @@ TEST_CASE("puppet: a quaternion turns into the matrix the reader reads back") {
     CHECK(id[8] == 1.0f);
 }
 
+TEST_CASE("row 423: a copy wanted hidden is made where it is parked, not beside their drawn copy") {
+    // rc11 owner A: row 408's hidden spare P194 was made at its player's place and drawn there, unposed, until its first
+    // park: a second puppet beside the moving one. Hidden: made kHideDrop under their place; shown: at their place; a
+    // real Player hidden: at their place (its own park rule, above, kNativeParkLift).
+    struct Case {
+        CoopPuppet::Show show;
+        std::string actor;
+        float y;
+    };
+    for (const Case& c : {Case{CoopPuppet::Show::hide, "Animal_Cow_LinkHouse", 1.0f - Director::kHideDrop},
+                          Case{CoopPuppet::Show::show, "Animal_Cow_LinkHouse", 1.0f},
+                          Case{CoopPuppet::Show::hide, std::string(CoopNativePlayer::kNativeChild), 1.0f}}) {
+        CAPTURE(c.actor);
+        Game g;
+        Director d([](const std::string&) {});
+        Target t = At(2, 10, 1, -5, c.actor);
+        t.show = c.show;
+        d.SetInput(Wants({t}));
+        const auto calls = Frame(d, g, 100);
+        REQUIRE(calls.size() == 2);
+        CHECK(calls[1].function == kBase + addr::kCreate);
+        CheckPosition(g.guest, kHeap + 0x00, 10, c.y, -5);
+    }
+}
+
 TEST_CASE("puppet: malloc, create, live, follow, delete") {
     Game g;
     std::vector<std::string> log;
