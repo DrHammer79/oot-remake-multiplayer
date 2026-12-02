@@ -4734,8 +4734,13 @@ TEST_CASE("native boss: enemy-sync phase 2, a copy is held at the owner's state 
     REQUIRE(c);
     CHECK(c->function == kMain + addr::kSetBrainVerb);
     CHECK(c->x[1] == 3);
-    CHECK(c->x[2] == 0);  // (the owner's change itself, not a resync)
+    // Forced as every owner's change a copy makes (StepOne: "force: the change is the owner's, already decided");
+    // it is the owner's seq-1 change joined on in order, not a resync (resyncs stays 0, and the next frame asks nothing).
+    CHECK(c->x[2] == 1);
     CHECK(t.Totals().resyncs == 0);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, 3, true, true));  // our call runs
+    CHECK_FALSE(t.Step(g, true, 0, kMain));
+    CHECK(t.Totals().brain_applied == 1);
     // A new owner's first state: held again, but said once per copy.
     baba.owner = 3;
     t.Publish({baba});

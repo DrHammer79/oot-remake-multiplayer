@@ -2777,6 +2777,12 @@ public:
         if (!Ready(system)) {
             return;
         }
+        if (*scene != rejoin_scene_) {
+            // enemy-sync phase 2: another scene's copies: their first put is exact again (an address reused here is a
+            // new actor, not one eased back from a gap).
+            rejoin_scene_ = *scene;
+            rejoin_.ForgetAll();
+        }
 #ifdef COOP_HOOKSHOT
         if (*scene != life_scene_) {
             // Another scene's actors: their Life components' slots are free
@@ -4370,6 +4376,8 @@ private:
             names_.clear();
             stamps_.clear();
             no_area_.clear();
+            rejoin_.ForgetAll();  // enemy-sync phase 2: another game's actors
+            rejoin_scene_.clear();
             TheMover().ForgetReplayed();
 #ifdef COOP_HOOKSHOT
             CoopActorEvents::TheKeptDeaths().Clear();
@@ -7392,6 +7400,9 @@ private:
         for (const u64 a : world_.Removes()) {
             removes.push_back(a);
         }
+        for (const u64 a : removes) {
+            rejoin_.Forget(a);  // enemy-sync phase 2: a removed copy's address is a first put again
+        }
         // Issue 144: nothing near our Link is removed, moved or made to play while
         // it is in an event; they come again each frame and are made after it.
         {
@@ -7821,6 +7832,7 @@ private:
     u64 drift_at_ = 0;
     bool boss_own_said_ = false;  // row 130: the last 'boss copies run their own' line logged
     CoopRejoinEase::RejoinEase rejoin_;  // row 347: boss copies eased back to their owner's place
+    std::string rejoin_scene_;            // enemy-sync phase 2: rejoin_ forgets everything on a scene change
     CoopEvery::Every scan_{CoopEvery::kTwoFramesUs};
     CoopPivot::Follower pivot_;
     std::optional<CoopHitReplay::StepLook> link_hit_said_;  // the scream probe: our Link's Life, last look
