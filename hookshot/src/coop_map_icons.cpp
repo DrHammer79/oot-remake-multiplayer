@@ -100,6 +100,7 @@ constexpr std::uint64_t kOwnPaneByName = 0x43e300;   // (coop_pause_tab.h kPaneB
 constexpr std::uint64_t kPathText = 0xa67d30;        // (coop_pause_tab.h kPaneText, coop_title.cpp kPaneText)
 constexpr std::size_t kPathAt = 160;                 // a copy's slot+: the label's path (the name before it)
 static_assert(kPathAt + 64 <= Icons::kSlotBytes);
+static_assert(kPathAt <= Icons::kTextBytes);   // (a name {ref, text, 0} of at most kPathAt bytes fits a name slot)
 
 std::uint64_t PartIn(CoopNativeTags::Game& game, std::uint64_t table, const char* name) {
     if (table == 0) return 0;
@@ -379,6 +380,7 @@ std::uint64_t TurnPlace(const std::string& turn_env, std::optional<bool> proven)
 }
 
 bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
+    ++steps_, now_ms_ = game.NowMs();   // (row 411: the name slots' clock)
     if (!Screen(game)) return up_ = false;
     if (clip_ == 0) clip_ = Find(game, layout_, kClipPane);
     float m[12] = {};
@@ -407,18 +409,22 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
         }
         Copy& c = copies_[s.copy];
         const std::string text = s.name_shown ? CoopNativeTags::Clean(s.name, kPathAt - sizeof(Ref) - 1) : "";
-        if (c.named != text) {
+        const auto free = c.named != text ? texts_[s.copy].Free(steps_, now_ms_) : std::nullopt;
+        if (free) {   // (none free: the old name a step longer)
             // The game's path setter on the map layout (the pause tab's and the title's kPaneText, main+0xa67d30:
-            // (layout, "part/pane", &ref, 1, 0)), the path through the copy's label part; slot: {ref, text, path}.
+            // (layout, "part/pane", &ref, 1, 0)), the path through the copy's label part; the path in the copy's
+            // slot, the name {ref, text} in one of its name slots the label has not shown for a while (row 411: the
+            // text box keeps the pointer; one slot rewritten in place could be read half written).
             const std::uint64_t slot = block_ + kNames * kNameBytes + s.copy * kSlotBytes;
+            const std::uint64_t named = block_ + kTextsAt + (s.copy * kTextSlots + *free) * kTextBytes;
             const std::string path = CopyName(s.copy) + "/Pa_Entrance_00/T_Location_00";
             Ref ref;
-            ref.text = slot + sizeof(Ref);
+            ref.text = named + sizeof(Ref);
             ref.bytes = static_cast<std::uint32_t>(text.size());
-            c.name_set = game.Write(ref.text, text.c_str(), text.size() + 1) && game.Write(slot, &ref, sizeof ref) &&
+            c.name_set = game.Write(ref.text, text.c_str(), text.size() + 1) && game.Write(named, &ref, sizeof ref) &&
                          game.Write(slot + kPathAt, path.c_str(), path.size() + 1) &&
-                         game.Call(game.MainBase() + kPathText, {layout_, slot + kPathAt, slot, 1, 0}).has_value();
-            if (c.name_set) c.named = text;
+                         game.Call(game.MainBase() + kPathText, {layout_, slot + kPathAt, named, 1, 0}).has_value();
+            if (c.name_set) c.named = text, texts_[s.copy].Shows(*free, steps_, now_ms_);
         }
         if (!c.rgb_set || c.rgb != s.rgb) {   // (as Balloons::Colour: both colours of the text box)
             std::uint64_t inner = 0, box = 0;
@@ -817,6 +823,7 @@ std::vector<std::string> Icons::Probe(CoopNativeTags::Game& game) {
 void Icons::Forget() {
     screen_ = layout_ = clip_ = table_ = 0;
     copies_ = {};
+    for (auto& t : texts_) t.Leave(steps_, now_ms_);   // (row 411: a label of the screen before may still be drawn)
     game_arrows_.clear();
     arrow_scan_wait_ = 0;
     scale_here_ = false;   // (a new screen's panes: proven again by their own mark before any scale is written)

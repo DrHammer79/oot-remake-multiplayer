@@ -696,6 +696,8 @@ public:
         if (g_api == nullptr || !g_api->call(ctx_, &k, &r)) return std::nullopt;
         return r;
     }
+    // Row 411: the name slots' reuse clock (CoopTextSlots::kReuseMs).
+    std::uint64_t NowMs() override { return static_cast<std::uint64_t>(SteadyMs()); }
 
 private:
     void* ctx_;

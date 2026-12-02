@@ -238,12 +238,16 @@ public:
     bool Settled() const;
     std::uint64_t copy(std::size_t i) const { return i < kCopies ? copies_[i].pane : 0; }
 
-    // The guest block: the pane names (0-ended, kNameBytes each), then per copy a 256-byte text slot {ref, text}, then
-    // per copy 16 bytes of colour.
+    // The guest block: the pane names (0-ended, kNameBytes each), then per copy a 256-byte slot (the label's path at
+    // +kPathAt), then per copy 16 bytes of colour, then (row 411) per copy kTextSlots name slots {ref, text} of
+    // kTextBytes, used in turn as CoopTextSlots::Rotation says: a name is never written under the label showing it.
     static constexpr std::size_t kNameBytes = 32;
     static constexpr std::size_t kNames = 40;
     static constexpr std::size_t kSlotBytes = 256;
-    static constexpr std::size_t kBlockBytes = kNames * kNameBytes + kCopies * (kSlotBytes + 16);
+    static constexpr std::size_t kTextSlots = 4;
+    static constexpr std::size_t kTextBytes = 160;
+    static constexpr std::size_t kTextsAt = kNames * kNameBytes + kCopies * (kSlotBytes + 16);
+    static constexpr std::size_t kBlockBytes = kTextsAt + kCopies * kTextSlots * kTextBytes;
 
 private:
     struct Copy {
@@ -314,6 +318,10 @@ private:
     std::vector<std::string> names_;
     std::array<Copy, kCopies> copies_{};
     std::vector<std::size_t> shown_;
+    // Row 411: each copy's label: which name slot it shows and when each was left (kept over Forget: a label of the
+    // screen before may still be drawn).
+    std::array<CoopTextSlots::Rotation<kTextSlots>, kCopies> texts_{};
+    std::uint64_t steps_ = 0, now_ms_ = 0;
 };
 
 }  // namespace CoopMapIcons
