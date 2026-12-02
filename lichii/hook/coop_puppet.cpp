@@ -669,12 +669,26 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_actors{};  // LivePvpActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_parked{};  // LivePvpParkedActor(): the same
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> pvp_aim{};  // LivePvpAimActor(): the same (row 382)
+    // LivePvpParkedActors(): the same (row 433): every parked _Pvp body of a player, in slot order, the first kPvpParkedMax.
+    std::array<std::array<std::uint64_t, kPvpParkedMax>, coop::protocol::kMaxPlayers + 1> pvp_parked_all{};
+    // (LivePvpParkedActor keeps its one body as before: a spare never takes the parked twin's or donor's place there.)
+    const auto park_body = [&pvp_parked_all](std::uint8_t owner, std::uint64_t actor) {
+        for (auto& a : pvp_parked_all[owner]) {
+            if (a == 0 || a == actor) {
+                a = actor;
+                return;
+            }
+        }
+    };
     std::array<std::uint64_t, coop::protocol::kMaxPlayers + 1> seen_actors{};  // LiveSeenActor(): the same
     if (input_.main_base == 0) {
         live_mask_.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_actor_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_parked_) a.store(0, std::memory_order_relaxed);
         for (auto& a : live_pvp_aim_) a.store(0, std::memory_order_relaxed);
+        for (auto& p : live_pvp_parked_all_) {
+            for (auto& a : p) a.store(0, std::memory_order_relaxed);
+        }
         for (auto& a : live_seen_actor_) a.store(0, std::memory_order_relaxed);
         for (auto& a : dressed_actor_) a.store(0, std::memory_order_relaxed);
         return;
@@ -978,8 +992,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     if (const Target* t = Wanted(slot.number); t != nullptr && RemoteNative(slot) &&
                         slot.probe.Failed().empty() && slot.number < pvp_actors.size() &&
                         CoopPvpNative::IsPvpActor(slot.actor_name)) {
-                        (NativeShown(*t) ? pvp_actors : pvp_parked)[slot.number] = slot.actor;
-                        if (NativeShown(*t)) pvp_aim[slot.number] = slot.actor;  // row 382: drawn here, a target
+                        if (NativeShown(*t)) {
+                            pvp_actors[slot.number] = slot.actor;
+                            pvp_aim[slot.number] = slot.actor;  // row 382: drawn here, a target
+                        } else {
+                            pvp_parked[slot.number] = slot.actor;
+                            park_body(slot.number, slot.actor);
+                        }
                     }
                 }
             } else if (const Target* t = Wanted(slot.number);
@@ -1008,15 +1027,28 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     // phase 4: LivePvpActor (a puppet: shown or held, any show). rc17 (native-pvp-0130, review-c123-34):
                     // a look donor counts for its player only while it is drawn (it stands in for the parked real
                     // Player); a parked donor is never hit, so the shown twin (above) keeps it.
-                    const bool donor = owner != slot.number;
-                    if (owner < pvp_actors.size()) {
-                        (!donor || t->show != Show::hide ? pvp_actors : pvp_parked)[owner] = slot.actor;
+                    // Row 433 (rc13): a lift's fresh spare and the lifted copy before its delete are numbered
+                    // kFreshBase + the copy's number (row 408), which PlayerOf leaves as is (>= the players): they
+                    // were in no list, so the game's lock-on kept them as targets while parked 500 m under (the
+                    // camera framing that far away). Theirs is the copy's player; always hidden, so parked bodies.
+                    const std::uint8_t pvp_owner =
+                        slot.number >= kFreshBase ? PlayerOf(static_cast<std::uint8_t>(slot.number - kFreshBase)) : owner;
+                    const bool donor = pvp_owner != slot.number;
+                    if (pvp_owner < pvp_actors.size()) {
+                        // Row 433: a spare (row 408) and the lifted copy before its delete (row 423) are parked
+                        // bodies too, beside the parked twin or donor: each one goes in the list (park_body).
+                        if (!donor || t->show != Show::hide) {
+                            pvp_actors[pvp_owner] = slot.actor;
+                        } else {
+                            if (slot.number < kFreshBase) pvp_parked[pvp_owner] = slot.actor;  // (as before row 433)
+                            park_body(pvp_owner, slot.actor);
+                        }
                         // Row 382: a target only while drawn at its place; parked under the floor for a hide (a
                         // donor standing by, or the plain puppet of a player in their cutscene) it is none.
                         // Row 312 (lift-drop-0131): never switch it off while a Lifter holds it. The game's pick-up
                         // keeps the copy through this attention sender: switched off at the lift start (0ffdccead,
                         // reverted) the pick-up fell from main 42/sub 43 to 40/0 a few frames in (owner-final3 B 72055-72071).
-                        if (t->show != Show::hide) pvp_aim[owner] = slot.actor;
+                        if (t->show != Show::hide) pvp_aim[pvp_owner] = slot.actor;
                     }
                 }
                 // Issue 194 (coop_snap.h): a held puppet (their cutscene) follows their
@@ -1095,6 +1127,11 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     for (std::size_t n = 0; n < pvp_actors.size(); ++n) live_pvp_actor_[n].store(pvp_actors[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_parked.size(); ++n) live_pvp_parked_[n].store(pvp_parked[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_aim.size(); ++n) live_pvp_aim_[n].store(pvp_aim[n], std::memory_order_relaxed);
+    for (std::size_t n = 0; n < pvp_parked_all.size(); ++n) {
+        for (std::size_t i = 0; i < kPvpParkedMax; ++i) {
+            live_pvp_parked_all_[n][i].store(pvp_parked_all[n][i], std::memory_order_relaxed);
+        }
+    }
     for (std::size_t n = 0; n < seen_actors.size(); ++n) live_seen_actor_[n].store(seen_actors[n], std::memory_order_relaxed);
     // gear-refused-0130 (patch 0058, DressedByUs): every actor whose gear we wear, the same rule as Next's Equip
     // (a puppet or donor, or another player's real Player; a local co-op player's real Player wears its own save).
