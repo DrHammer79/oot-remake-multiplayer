@@ -114,6 +114,7 @@ struct Built {
     std::string preset;  // coop-rando.txt; empty when not ours
     std::string tables;  // coop-tables.txt (TablesStamp); empty when built before it
     bool shared_files = true;  // settings.txt is there (kSettingsFile; false: built before it)
+    std::string merged_in = {};  // SeedMergedIn: the other mods' tables the kit merged into its live table; empty: none
 };
 std::vector<Built> Scan(const std::filesystem::path& mods_root);
 
@@ -151,9 +152,11 @@ struct Plan {
     bool forget = false;                // kHostOffFile and kHostOnFile are done with (removed)
 };
 // What the game must do for `want`, given the seeds built and which mods are on now (Loader rows). `tables`: the
-// TablesStamp of the other mods' size tables now; a built seed with another one is refreshed (none: not compared).
+// TablesStamp of the other mods' size tables now; a built seed with another one is refreshed (none: not compared),
+// unless it is current by the kit's merge (BuiltCurrent, `inputs`: MergeInputs of the same tables).
 Plan Decide(const Want& want, const std::vector<Built>& built, const std::vector<CoopMods::Row>& rows,
-            const std::optional<std::string>& tables = std::nullopt);
+            const std::optional<std::string>& tables = std::nullopt,
+            const std::optional<std::string>& inputs = std::nullopt);
 
 // A seed put in by hand (Nax 2026-11-20: built with an OOTRR from source, or made on OOTRR's page, its folder copied to
 // every player): a seed folder without kPresetFile. The host tells the guests which one this run plays, as one more
@@ -264,6 +267,19 @@ std::vector<std::filesystem::path> OtherSizeTables(const std::filesystem::path& 
 // first), so a puppet pack made after the seed has no sizes there and its actors cannot load (the other players
 // invisible with the randomizer on).
 std::string TablesStamp(const std::filesystem::path& mods_root, const std::vector<std::filesystem::path>& tables);
+// seed-rows-fit: merge_tables.py merges every other mod's size table into our seed when it wins (merge_one), its
+// stamp (<seed>/_coop-size-table/merged.txt) naming each input as `in <path under the mods folder> <length> <FNV-1a
+// 64>`, read as the mod shipped it (its own table kept in its _coop-size-table when the kit rewrote it there).
+// SeedMergedIn: those `in` lines as a TablesStamp ("coop-tables 1\n" + sorted lines) when the stamp names the seed's
+// live table now (KeptCopy's rule); empty when it does not, or names no input (fit_in_place: nothing merged).
+std::string SeedMergedIn(const std::filesystem::path& mods_root, const std::filesystem::path& seed_folder);
+// TablesStamp of `tables`, each line's length and hash those of the table as its mod shipped it (the kept copy while
+// the mod's stamp names the table: merge_tables.py original_table / in_line), so it compares with SeedMergedIn.
+std::string MergeInputs(const std::filesystem::path& mods_root, const std::vector<std::filesystem::path>& tables);
+// A built seed is current for the other mods' size tables now: built beside them (`tables`, its coop-tables.txt), or
+// the kit merged exactly them into its live table (`inputs` == its merged_in): the game reads every entry of theirs
+// in the seed's table, so no refresh, no hold, no restart after a new kit.
+bool BuiltCurrent(const Built& built, const std::string& tables, const std::optional<std::string>& inputs);
 // The mod whose resource size table this run of the game reads, when it is none of co-op's own: any mod with its
 // own size table above the puppet pack (player report #48: a seed made on OOTRR's own page, put into mods by hand).
 // Longshot serves one size table, the last indexed mod's. With the Mods list (patch 0011) `indexed` is what the game
@@ -515,6 +531,7 @@ private:
     void RepeatRestart();                 // restart_ into the chat now (mutex_ not held)
     std::chrono::steady_clock::time_point Now() const;
     std::string CurrentTables() const;    // TablesStamp of the other mods' size tables now
+    std::string CurrentInputs() const;    // MergeInputs of the same tables (BuiltCurrent)
     // The presets the OOTRR at `ootrr` builds, tried and kept in kPresetsFile when it is new (#16); the manifest
     // offers only those.
     std::map<std::string, bool> ProbePresets(const std::filesystem::path& ootrr, const std::filesystem::path& control);
