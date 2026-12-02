@@ -43,3 +43,8 @@ class Throw400(unittest.TestCase):
         r, p = self.run_fake("stuck", "stuck")
         self.assertEqual(r["result"], "FAIL", (r, p.stdout[-3000:]))
         self.assertIn("stayed in a carry pose", r["why"])
+
+    def test_no_stays_line_fails(self):
+        r, p = self.run_fake("nostays", "nostays")
+        self.assertEqual(r["result"], "FAIL", (r, p.stdout[-3000:]))
+        self.assertIn("its AS stays on' line", r["why"])

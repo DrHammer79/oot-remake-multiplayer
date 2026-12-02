@@ -50,7 +50,9 @@ ANSWERED = r"coop: lift: P%d answered our lift (\d+): yes"
 TAKEN = r"coop: lift: P%d lifts our Link \(lift (\d+)\): yes"
 THREW = r"coop: lift: P%d threw our Link: it flies from"
 OVER = r"coop: lift: our thrown Link's own flight is over \(main verb ([^,]+), (\d+) velocity gives"
-STAYS = r"coop: puppet: P%d carry over: its AS stays on '([^']*)'"   # row 400 only
+STAYS = r"coop: puppet: P%d carry over: its AS stays on '([^']*)'"   # row 400 only (coop_puppet.cpp)
+TRACE = r"coop: lift: throw \d+ frame \d+ "    # row 400 only (coop_objects.cpp ThrownVelocityStep): the fix's module
+FOLLOW_FRAMES = 60                  # after AFTER_FRAMES (5 s): kFollowAfterCarryMs 6 s + margin, the 'stays on' line
 
 
 def number(pair, x):
@@ -109,11 +111,11 @@ def lift(pair, thrower, thrown, n_thrown, n_thrower, what):
     return int(re.search(ANSWERED % n_thrown, yes).group(1))
 
 
-def throw(pair, thrower, thrown, n_thrower, what, found):
+def throw(pair, thrower, thrown, n_thrower, n_thrown, what, found):
     """One throw after HOLD_FRAMES in the hands; the thrown player's own place sampled for AFTER_FRAMES."""
     pair.step_both(HOLD_FRAMES)
     held = pair.state(thrown)["pos"]
-    m_en = pair.log[thrown].mark()
+    m_en, m_er = pair.log[thrown].mark(), pair.log[thrower].mark()
     pair.press(thrower, ["A"], frames=PRESS_FRAMES)
     path, ran = [held], 0
     while ran < AFTER_FRAMES:
@@ -121,16 +123,19 @@ def throw(pair, thrower, thrown, n_thrower, what, found):
         ran += SAMPLE
         path.append(pair.state(thrown)["pos"])
     landed = path[-1]
+    copy = copy_of(pair, thrower)   # (5 s after the throw)
+    pair.step_both(FOLLOW_FRAMES)   # the follow window's end: its 'stays on' line (row 400's module)
     far = max(flat(held, p) for p in path)
     top = max(p[1] for p in path) - held[1]
     over = re.search(OVER, "\n".join(pair.log[thrown].since(m_en)))
-    copy = copy_of(pair, thrower)
+    stays = [m.group(1) for m in (re.search(STAYS % n_thrown, ln) for ln in pair.log[thrower].since(m_er)) if m]
     row = {
         "what": what, "held": [round(v, 2) for v in held], "landed": [round(v, 2) for v in landed],
         "moved_m": round(flat(held, landed), 2), "farthest_m": round(far, 2), "rose_m": round(top, 2),
         "threw_line": bool(pair.log[thrown].find(THREW % n_thrower, m_en)),
         "over": over.group(0) if over else None,
         "copy_off_m": round(dc.dist(copy, landed), 2) if copy else None,
+        "fix_module": bool(pair.log[thrown].find(TRACE, m_en)), "stays": stays,
     }
     found.append(row)
     pair.notes.append("%s: %s" % (what, row))
@@ -147,11 +152,18 @@ def judge(pair, rows, thrower, n_thrown):
         if r["copy_off_m"] is None or r["copy_off_m"] > COPY_M:
             bad.append("%s: %s's copy of the thrown player is %s m from its own place (> %.1f)" % (
                 r["what"], thrower, r["copy_off_m"], COPY_M))
-    stays = [m.group(1) for m in (re.search(STAYS % n_thrown, ln) for ln in pair.log[thrower].since(0)) if m]
-    pair.notes.append("%s's copy of P%d after each carry: stays on %s" % (thrower, n_thrown, stays or "(no line)"))
-    stuck = [s for s in stays if s in CARRY or s.startswith("Lift")]
-    if stuck:
-        bad.append("%s's copy of P%d stayed in a carry pose after the throw: %s" % (thrower, n_thrown, stuck))
+        # review-carry-400 preflight 06:53: on row 400's module (its throw trace in the thrown game) EVERY throw has its
+        # own 'stays on' line on the thrower's game, none a carry pose; no line there = no proof = FAIL. rc6's module
+        # has neither line: its pose is the shots' (its red is the distance).
+        if r["fix_module"]:
+            if not r["stays"]:
+                bad.append("%s: no 'P%d carry over: its AS stays on' line on %s's game" % (r["what"], n_thrown, thrower))
+            stuck = [x for x in r["stays"] if x in CARRY or x.startswith("Lift")]
+            if stuck:
+                bad.append("%s: %s's copy of P%d stayed in a carry pose after the throw: %s" % (
+                    r["what"], thrower, n_thrown, stuck))
+    if not any(r["fix_module"] for r in rows):
+        pair.notes.append("no row-400 throw trace: rc6's module, the pose is judged by the shots only")
     assert not bad, "; ".join(bad)
 
 
@@ -167,14 +179,14 @@ def run(pair, thrower, thrown, tag):
         for i in range(1, THROWS + 1):
             stand(pair, thrower, thrown, start)
             lift(pair, thrower, thrown, n_thrown, n_thrower, "%s throw %d" % (tag, i))
-            throw(pair, thrower, thrown, n_thrower, "%s throw %d" % (tag, i), found)
+            throw(pair, thrower, thrown, n_thrower, n_thrown, "%s throw %d" % (tag, i), found)
             if i in (1, THROWS):
                 dc.shots(pair, "throw400-%s-%d-5s" % (tag, i), twice=False)
         # Re-lift after a throw (Coordinator #225): picked up again where it landed, and thrown again.
         landed = pair.state(thrown)["pos"]
         stand(pair, thrower, thrown, landed)
         lift(pair, thrower, thrown, n_thrown, n_thrower, "%s re-lift" % tag)
-        throw(pair, thrower, thrown, n_thrower, "%s re-lift throw" % tag, found)
+        throw(pair, thrower, thrown, n_thrower, n_thrown, "%s re-lift throw" % tag, found)
         dc.shots(pair, "throw400-%s-relift-5s" % tag, twice=False)
         judge(pair, found, thrower, n_thrown)
 

@@ -8,7 +8,8 @@ run in the test process); it sets no state key and blocks no other press.
 - The next A press of the carrier: the carried game's Link goes THROW_M along the carrier's facing, its game says the
   throw and the flight's end; the carrier's game says its copy's AS stays on 'Wait' (row 400's line).
 Selftest switch BT_FAKE_THROW400_BUG=nofly (tests/test_ingame_throw_400.py): the thrown Link stays where it was held
-(rc6's bug: the test FAILs), stuck: the carrier's copy stays on 'Slide' (FAIL).
+(rc6's bug: the test FAILs); stuck: the carrier's copy stays on 'Slide' (FAIL); nostays: the fix's throw trace but no
+'stays on' line (no pose proof: FAIL, review-carry-400 preflight 06:53).
 """
 import math
 import os
@@ -50,10 +51,13 @@ def press(game, buttons):
         at = list(o.pos)
         o.later(2, lambda: o.say("coop: lift: P%d threw our Link: it flies from %.2f %.2f %.2f at 5.84 0.00 -2.41 m/s "
                                  "(its controller's own SetLinearVelocity, then its own Fall)" % (n, at[0], at[1], at[2])))
+        o.later(4, lambda: o.say("coop: lift: throw 1 frame 0 (+0 ms): main verb 33, at %.2f %.2f %.2f, launch place put, "
+                                 "velocity given" % (at[0], at[1], at[2])))
         o.later(30, lambda: o.say("coop: lift: our thrown Link's own flight is over (main verb 32, 30 velocity gives)"))
         pose = "Slide" if bug("stuck") else "Wait"
-        game.later(120, lambda: game.say("coop: puppet: P%d carry over: its AS stays on '%s' (the pose copy alone "
-                                         "again)" % (m, pose)))
+        if not bug("nostays"):
+            game.later(180, lambda: game.say("coop: puppet: P%d carry over: its AS stays on '%s' (the pose copy alone "
+                                             "again)" % (m, pose)))
         return False
     if o.scene != game.scene or math.hypot(game.pos[0] - o.pos[0], game.pos[2] - o.pos[2]) > NEAR:
         return False
