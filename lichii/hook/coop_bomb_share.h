@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
+#include "coop_lift_player.h"
 
 namespace CoopBombShare {
 
@@ -248,6 +249,27 @@ inline proto::RemoveReason GoneReason(bool taken, bool blown, bool pouch_rose,
         return proto::RemoveReason::picked_up;
     }
     return otherwise;
+}
+
+// Row 390: one of our own bombs (not taken) that left the list while the
+// pouch's "Bomb" count rose by one around then went back in the bag (the
+// game's put-away, the same word GoneReason takes for a taken one): picked
+// up, never exploded, however long it lived. A bomb flower's fruit is never
+// stashed; bombchus are never held, so never put away.
+inline bool Stashed(std::string_view actor, bool flower, bool pouch_rose) {
+    return IsBomb(actor) && !flower && pouch_rose;
+}
+
+// Row 390: what our Link's Lifter says of one of our own bombs (by its own
+// id, +0x458): holds it; read, and holds something else or nothing; or not
+// known (the Lifter or the bomb's id not read).
+enum class Lift : std::uint8_t { unknown, holds, not_it };
+inline Lift LifterSays(const std::optional<CoopLiftPlayer::GameHeld>& held, std::uint32_t actor_id) {
+    if (!held || actor_id == CoopLiftPlayer::held::kNoId) {
+        return Lift::unknown;
+    }
+    return CoopLiftPlayer::HeldOf(*held, actor_id) == CoopLiftPlayer::HeldBy::this_copy ? Lift::holds
+                                                                                        : Lift::not_it;
 }
 
 // BOMB_SHARE every kAnnounceEveryUs while on (the server forgets nothing, but
