@@ -183,7 +183,20 @@ TEST_CASE("lift player: freed by the lifted game, or the copy gone, ends the car
     lifter.Frame(kLink, {Lifted()}, now += kFrame);
     lifter.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 0}, now);
     lifter.Frame(kLink, {Lifted()}, now += kFrame);
-    const auto out = lifter.Frame(kLink, {}, now += kFrame);
+    // Row 402: one frame with no copy (rc7 A 9080: a carry ended at the hands) is not gone: the carry goes on.
+    auto out = lifter.Frame(kLink, {}, now += kFrame);
+    CHECK_FALSE(out.place);
+    CHECK(lifter.Held() == 2);
+    out = lifter.Frame(kLink, {Lifted()}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    // Gone kLostUs running: the last place, landed.
+    const std::uint64_t gone = now + kFrame;
+    for (now = gone; now - gone < kLostUs; now += kFrame) {
+        CHECK_FALSE(lifter.Frame(kLink, {}, now).place);
+        CHECK(lifter.Held() == 2);
+    }
+    out = lifter.Frame(kLink, {}, now);
     REQUIRE(out.place);
     CHECK(out.place->phase == proto::LiftPhase::landed);
     CHECK(lifter.Held() == 0);
@@ -418,7 +431,12 @@ TEST_CASE("lift player: the copy grows up while asked or carried: the lift ends 
     REQUIRE(carry.Frame(kLink, {Lifted()}, now += kFrame).ask);
     carry.Answer(proto::LiftAnswer{2, 1, proto::LiftRefusal::none, 0}, now);
     REQUIRE(carry.Frame(kLink, {Lifted()}, now += kFrame).place);
-    const auto out = carry.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 0.9f, 0.0f}, false)}, now += kFrame);
+    // Row 402: not young for kLostUs running (one frame's word is not enough).
+    const std::uint64_t grown = now + kFrame;
+    for (now = grown; now - grown < kLostUs; now += kFrame) {
+        CHECK_FALSE(carry.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 0.9f, 0.0f}, false)}, now).place);
+    }
+    const auto out = carry.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 0.9f, 0.0f}, false)}, now);
     REQUIRE(out.place);
     CHECK(out.place->phase == proto::LiftPhase::landed);
     CHECK(out.place->position == Vec3{0.3f, 0.9f, 0.0f});
@@ -431,7 +449,11 @@ TEST_CASE("lift player: the copy grows up while asked or carried: the lift ends 
     fly.Frame(kLink, {Lifted()}, now += kFrame);
     REQUIRE(fly.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 1.2f, 1.8f})}, now += kFrame).place->phase ==
             proto::LiftPhase::flying);
-    const auto f = fly.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 1.0f, 2.5f}, false)}, now += kFrame);
+    const std::uint64_t grown_flying = now + kFrame;
+    for (now = grown_flying; now - grown_flying < kLostUs; now += kFrame) {
+        CHECK_FALSE(fly.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 1.0f, 2.5f}, false)}, now).place);
+    }
+    const auto f = fly.Frame(kLink, {Copy(2, {0.5f, 0, 0}, Vec3{0.3f, 1.0f, 2.5f}, false)}, now);
     REQUIRE(f.place);
     CHECK(f.place->phase == proto::LiftPhase::landed);
     CHECK(fly.Held() == 0);
@@ -1598,49 +1620,86 @@ TEST_CASE("lift-throw-0131-2: the throw verb a little after the let-go still thr
     }
 }
 
-TEST_CASE("lift-throw-0131-2: thrown, our Link is put at the hands once, launched once, flies its own until it lands") {
+TEST_CASE("row 402: thrown, our Link is put on the arc every frame, input off, and lands on the floor") {
     std::uint64_t now = 0;
+    // Here(): our Link stood at y 0 when lifted (no carrier drawn: that is the floor); held at the hands, y 2.
     Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+    const std::uint64_t start = now;
     CHECK(v.Thrown());
     CHECK_FALSE(v.Carried());  // its samples carry its own flight, not the carried pose
-    auto s = v.Frame(Here(), now += kFrame);
-    REQUIRE(s.put);
-    CHECK(*s.put == Vec3{1, 2, 3});
-    REQUIRE(s.launch);
-    CHECK(s.launch->velocity == Vec3{6, 0, 0});
-    CHECK(s.flying);
-    CHECK(s.input_off);
-    CHECK_FALSE(s.freed);
-    // On: no place put on it any more (a late place of the lift is not taken), no answer while it flies, long past
-    // kPlaceWaitUs (no places come).
+    const ThrowArc arc{Throw{Vec3{1, 2, 3}, Vec3{6, 0, 0}}, 0.0f};
+    const float land = arc.LandS();
+    // h 2 m, up 2.5 m/s, g 9.8.
+    CHECK(land == doctest::Approx((2.5f + std::sqrt(6.25f + 39.2f)) / 9.8f));
+    // A late place, a late landed, a struggle: none changes the flight.
     v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {9, 9, 9}, 4, {}, {}}, now);
     v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {9, 9, 9}, 4, {}, {}}, now);
-    v.Struggle(100, now);  // a struggle does not end a flight
-    for (int i = 0; i < 120; ++i) {
+    v.Struggle(100, now);
+    int frames = 0;
+    float top = 2.0f;
+    Vec3 last{1, 2, 3};
+    Victim::Step s;
+    for (;;) {
         s = v.Frame(Here(), now += kFrame);
-        CHECK_FALSE(s.put);
-        CHECK_FALSE(s.launch);
+        REQUIRE(s.put);
         CHECK(s.flying);
-        CHECK(s.input_off);
         CHECK_FALSE(s.freed);
+        CHECK_FALSE(s.facing);
+        if (!s.input_off) break;  // the landing frame
+        ++frames;
+        const float secs = static_cast<float>(now - start) / 1e6f;
+        CHECK((*s.put)[0] == doctest::Approx(1.0f + 6.0f * secs));  // on along the throw
+        CHECK((*s.put)[2] == doctest::Approx(3.0f));
+        CHECK((*s.put)[0] > last[0]);
+        top = std::max(top, (*s.put)[1]);
+        last = *s.put;
+        REQUIRE(frames < 200);
     }
-    CHECK(now > kPlaceWaitUs);
-    // Its own Fall is over (ThrowLaunch): the lift ends, input back, no answer (the carrier let go already).
-    v.ThrowLanded();
+    CHECK(top > 2.25f);  // it rose first (the up part): a lob, not a drop
+    CHECK(frames == static_cast<int>(land * 1e6f / static_cast<float>(kFrame)));
+    // The landing: on the floor at the arc's far end, input back, no answer; the lift is over.
+    CHECK((*s.put)[1] == doctest::Approx(throw_flight::kAboveFloorM));
+    CHECK((*s.put)[0] == doctest::Approx(1.0f + 6.0f * land));
+    CHECK((*s.put)[0] > 5.0f);  // rc7: 0 m (it fell where it was held)
+    CHECK(v.By() == 0);
+    CHECK_FALSE(v.Thrown());
     s = v.Frame(Here(), now += kFrame);
     CHECK_FALSE(s.put);
     CHECK_FALSE(s.flying);
     CHECK_FALSE(s.input_off);
-    CHECK_FALSE(s.freed);
+}
+
+TEST_CASE("row 402: the throw starts where we last held our Link and lands on the carrier's floor as drawn") {
+    std::uint64_t now = 0;
+    Victim v;
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 4}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {10.0f, 1.8f, 10.4f}, 4, {}, {}}, now);
+    const Vec3 carrier{10.0f, 0.5f, 10.0f};
+    v.ShowCarrier(carrier, Vec3{0.0f, 0.0f, 1.0f});
+    const auto held = v.Frame(Here(), now += kFrame);
+    REQUIRE(held.put);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {10.5f, 1.8f, 10.9f}, 4, Vec3{0, 0, 6}, {}}, now);
+    const auto first = v.Frame(Here(), now);  // the same instant: the arc's start
+    REQUIRE(first.put);
+    CHECK((*first.put)[0] == doctest::Approx((*held.put)[0]));
+    CHECK((*first.put)[1] == doctest::Approx((*held.put)[1]));
+    CHECK((*first.put)[2] == doctest::Approx((*held.put)[2]));
+    Victim::Step s = first;
+    for (int i = 0; i < 200 && s.input_off; ++i) s = v.Frame(Here(), now += kFrame);
+    REQUIRE(s.put);
+    CHECK((*s.put)[1] == doctest::Approx(carrier[1] + throw_flight::kAboveFloorM));  // the carrier's floor, not ours
     CHECK(v.By() == 0);
-    CHECK_FALSE(v.Thrown());
+    // At or below the floor already: lands at once.
+    const ThrowArc low{Throw{Vec3{0, -1, 0}, Vec3{6, 0, 0}}, 0.0f};
+    CHECK(low.LandS() == 0.0f);
+    CHECK(low.At(0.0f)[1] == doctest::Approx(throw_flight::kAboveFloorM));
 }
 
 TEST_CASE("lift-throw-0131-2: every end of a thrown flight (time, an event, down, grown up) ends it with no answer") {
     for (int end = 0; end < 4; ++end) {
         std::uint64_t now = 0;
         Victim v = ThrownVictim(now);
-        REQUIRE(v.Frame(Here(), now += kFrame).launch);
+        REQUIRE(v.Frame(Here(), now += kFrame).flying);
         Local local = Here();
         if (end == 0) now += kThrownMaxUs;
         if (end == 1) local.event = true;
@@ -1659,113 +1718,9 @@ TEST_CASE("lift-throw-0131-2: every end of a thrown flight (time, an event, down
     v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {1, 3, 5}, 4, {}, {}}, now);
     const auto s = v.Frame(Here(), now += kFrame);
     CHECK_FALSE(v.Thrown());
-    CHECK_FALSE(s.launch);
+    CHECK_FALSE(s.flying);
     REQUIRE(s.put);
     CHECK(*s.put == Vec3{1, 3, 5});
-}
-
-// Row 400: one throw frame by frame, as the calc thread runs it: the launch place handed at `placed_us`, the verbs as
-// the game plays them. Returns the frame of the landing (-1: none in `frames`) and counts the gives.
-struct Flight {
-    int landed_at = -1;
-    int gives = 0;
-    bool never_fell = false;
-};
-template <class VerbOf>
-Flight Fly(ThrowLaunch& t, std::uint32_t id, std::uint64_t start, std::uint64_t placed_us, int frames, VerbOf verb_of) {
-    Flight f;
-    std::uint64_t now = start;
-    for (int i = 0; i < frames; ++i, now += kFrame) {
-        const auto o = t.Frame(id, Vec3{6, 0, 0}, verb_of(i), now, placed_us);
-        if (o.give) {
-            CHECK(*o.give == Vec3{6, 0, 0});
-            t.Given();
-            ++f.gives;
-        }
-        if (o.landed) {
-            f.landed_at = i;
-            f.never_fell = o.never_fell;
-            break;
-        }
-    }
-    return f;
-}
-
-TEST_CASE("row 400: no velocity before the launch place is put and settled, then given EVERY frame of the Fall") {
-    ThrowLaunch t;
-    const std::uint64_t start = 1'000'000;
-    CHECK_FALSE(t.Frame(0, Vec3{6, 0, 0}, verb::kFall, start).give);  // no throw
-    // rc6 A 24237-24249: given at once while the launch place was put again each walk, 2 gives, Land. Now: the place
-    // not handed yet -> nothing given (and no landing), whatever the verbs say.
-    for (int i = 0; i < 5; ++i) {
-        const auto o = t.Frame(7, Vec3{6, 0, 0}, i < 3 ? 0 : 32 /* Land */, start + i * kFrame, 0);
-        CHECK_FALSE(o.give);
-        CHECK_FALSE(o.landed);
-    }
-    // Handed at frame 5: settled kSettleUs later. Then 2 carried frames, a 36-frame Fall (1.8 m drop), Land.
-    ThrowLaunch u;
-    const std::uint64_t placed = start + 5 * kFrame;
-    const int settle = static_cast<int>((ThrowLaunch::kSettleUs + kFrame - 1) / kFrame) + 5;
-    const auto f = Fly(u, 7, start, placed, 200, [&](int i) -> std::optional<std::int32_t> {
-        if (i < settle + 2) return 0;
-        return i < settle + 2 + 36 ? verb::kFall : 32;
-    });
-    CHECK(f.landed_at == settle + 2 + 36);
-    CHECK_FALSE(f.never_fell);
-    // the 2 carried frames + the Fall frames within kGiveUs of the first give (rc6: 2 in all)
-    const int give_frames = static_cast<int>((ThrowLaunch::kGiveUs + kFrame - 1) / kFrame);
-    CHECK(f.gives == give_frames);
-    CHECK(f.gives > 30);
-    // A give that was not made (the call missed) is asked again.
-    ThrowLaunch w;
-    REQUIRE(w.Frame(8, Vec3{6, 0, 0}, verb::kFall, start, start - ThrowLaunch::kSettleUs).give);  // not Given
-    CHECK(w.Frame(8, Vec3{6, 0, 0}, verb::kFall, start + kFrame, start - ThrowLaunch::kSettleUs).give);
-}
-
-TEST_CASE("row 400: the launch place never handed (our Link not read): given from where it is after kPlaceWaitUs") {
-    ThrowLaunch t;
-    const std::uint64_t start = 0;
-    const int wait = static_cast<int>((ThrowLaunch::kPlaceWaitUs + kFrame - 1) / kFrame);
-    const auto f = Fly(t, 3, start, 0, 200, [&](int i) -> std::optional<std::int32_t> {
-        return i < wait + 20 ? verb::kFall : 32;
-    });
-    CHECK(f.landed_at == wait + 20);
-    CHECK(f.gives == 20);  // (20 frames < kGiveUs)
-}
-
-TEST_CASE("row 400: wall or ledge right in front: the game's own Land ends it, never in Fall ends after kStartGives") {
-    // A wall: the controller's collision stops the forward speed; our Link drops and lands (Land 32) within a few
-    // frames. The flight ends at the game's own landing, wherever that is.
-    ThrowLaunch t;
-    const auto f = Fly(t, 3, 0, 1, 100, [](int i) -> std::optional<std::int32_t> { return i < 10 ? verb::kFall : 32; });
-    REQUIRE(f.landed_at >= 0);
-    CHECK_FALSE(f.never_fell);
-    // Said once: the next frames of the same throw are nothing; a new throw starts again.
-    CHECK_FALSE(t.Frame(3, Vec3{6, 0, 0}, 0, 10'000'000, 1).landed);
-    CHECK_FALSE(t.Frame(3, Vec3{6, 0, 0}, 0, 10'000'000 + kFrame, 1).give);
-    CHECK(t.Frame(4, Vec3{6, 0, 0}, 0, 10'000'000 + 2 * kFrame, 1).give);
-    // Thrown onto a ledge at hand height: it stands (Wait) and never falls: kStartGives gives, then over.
-    ThrowLaunch u;
-    const auto g = Fly(u, 5, 0, 1, 100, [](int) -> std::optional<std::int32_t> { return 0; });
-    CHECK(g.never_fell);
-    CHECK(g.gives == ThrowLaunch::kStartGives);
-}
-
-TEST_CASE("row 400: no floor (thrown off a ledge or into the void): given on through its Fall, ends by kMaxUs") {
-    ThrowLaunch t;
-    const int max_frames = static_cast<int>(ThrowLaunch::kMaxUs / kFrame) + 5;
-    const auto f = Fly(t, 5, 0, 1, max_frames + 5, [](int) -> std::optional<std::int32_t> { return verb::kFall; });
-    CHECK(f.landed_at >= max_frames - 6);
-    CHECK(f.landed_at <= max_frames + 1);
-    // Review C1: off a ledge our gives stop after the hands-height fall (kGiveUs), not at kMaxUs: at 6 m/s that is
-    // ~3.7 m of ours; the rest is its own Fall's (its drag), not 6 m/s for 4 s (24 m).
-    CHECK(f.gives == static_cast<int>((ThrowLaunch::kGiveUs + kFrame - 1) / kFrame));
-    CHECK(f.gives * 6.0 * kFrame / 1e6 < 4.0);
-    // Verbs not read: given at most kMaxGives times, over at kMaxUs.
-    ThrowLaunch u;
-    const auto g = Fly(u, 6, 0, 1, max_frames + 5, [](int) -> std::optional<std::int32_t> { return std::nullopt; });
-    CHECK(g.landed_at >= 0);
-    CHECK(g.gives == ThrowLaunch::kMaxGives);
 }
 
 TEST_CASE("lift-throw-0131-2: only the proven SetLinearVelocity of the Player controller is called") {
@@ -1972,7 +1927,7 @@ TEST_CASE("lift-anim-0131, a third game's carrier plays its carry, its own AI's 
         CHECK(UnderPose("Fall", "Fall", false) == UnderPoseCopy::forget);  // all made: the pose copy alone again
         CHECK(UnderPose("Eaten", "Eaten", false) == UnderPoseCopy::keep);  // a new carry before: kept as before
         // Row 400 (rc6 B 22770: one 'Slide' replay, then forgotten: the AS kept 'Slide'): after a carry the AS follows
-        // its player's commands for kFollowAfterCarryMs: each new command played, the same one kept, none kept.
+        // its player's commands (row 402: for good): each new command played, the same one kept, none kept.
         CHECK(UnderPose("Slide", "Fall", false, true) == UnderPoseCopy::replay);
         CHECK(UnderPose("Fall", "Land", false, true) == UnderPoseCopy::replay);
         CHECK(UnderPose("Land", "Wait", false, true) == UnderPoseCopy::replay);
@@ -1980,8 +1935,11 @@ TEST_CASE("lift-anim-0131, a third game's carrier plays its carry, its own AI's 
         CHECK(UnderPose("Wait", "", false, true) == UnderPoseCopy::keep);
         CHECK(UnderPose("", "Wait", false, true) == UnderPoseCopy::replay);  // our Lifter let go: the name cleared
         CHECK(UnderPose("Fall", "Land", true, true) == UnderPoseCopy::finish);  // a play's own steps first
-        CHECK(UnderPose("Wait", "Wait", false, false) == UnderPoseCopy::forget);  // the window over: as before
-        CHECK(CoopCarriedPose::kFollowAfterCarryMs > ThrowLaunch::kMaxUs / 1000);  // a whole flight and its landing
+        CHECK(UnderPose("Wait", "Wait", false, false) == UnderPoseCopy::forget);  // never carried: as before
+        // Row 402 (rc7 A 9337/9347: 'DamageS', then the window ended: frozen): following has no end, any later
+        // command is played (Slot::carry_follow stays set until the slot is cleared).
+        CHECK(UnderPose("DamageS", "Attack", false, true) == UnderPoseCopy::replay);
+        CHECK(UnderPose("Attack", "Roll", false, true) == UnderPoseCopy::replay);
     }
     SUBCASE("not carrying: nothing held, every play the game's (lock-free)") {
         Carriers c;
@@ -2142,4 +2100,36 @@ TEST_CASE("lift-view-0131, a held place is put in the hands of the carrier as we
         CHECK_FALSE(s.facing);
         CHECK(v.By() == 0);
     }
+}
+
+TEST_CASE("row 402: while our verbs carry, the place does not end the carry, the Lifter's let-go does") {
+    std::uint64_t now = 0;
+    Lifter l = Carrying(now);
+    REQUIRE(l.Now() == Lifter::State::holding);
+    // rc7 A 9020-9086: verbs carrying, Lifter holding; the copy's place read far off and low: still held.
+    CopyView odd = Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{2.5f, 0.2f, 0.0f});
+    odd.held = true;
+    auto out = l.Frame(kLink, {odd}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    const CopyView glitch_young = Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f}, false);
+    CHECK_FALSE(l.Frame(kLink, {glitch_young}, now += kFrame).place);  // one frame not young: waits
+    CHECK(l.Now() == Lifter::State::holding);
+    out = l.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.0f, 1.25f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    // A set-down: the verbs say releasing and the Lifter lets go: flying.
+    l.SetOurLift(OurLift::releasing);
+    CopyView put = Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{0.6f, 0.0f, 0.0f});
+    put.held = false;
+    out = l.Frame(kLink, {put}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
+    // Verbs not read: the place decides as before (out by more than kReleaseM: flying).
+    std::uint64_t t = 0;
+    Lifter m = Carrying(t);
+    m.SetOurLinkLifts(true);
+    out = m.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{1.6f, 1.25f, 0.0f})}, t += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
 }
