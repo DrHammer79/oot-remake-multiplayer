@@ -5266,6 +5266,11 @@ bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name) {
     return wish.keep_own_stun && stun(slot_name) && !stun(wish.name);
 }
 
+bool KeepsOwnIdle(const PlayWish& wish, std::string_view slot_name, bool played_by_us) {
+    return wish.slot == 0 && wish.owner_rests && !played_by_us && !slot_name.empty() &&
+           AnimationBase(slot_name) != AnimationBase(wish.name);
+}
+
 bool DeathReadFromAnimation(std::string_view name, bool reacts, bool life_read) {
     if (life_read) {
         return false;  // (a life that can be read sends its fall as hits)
@@ -5411,6 +5416,14 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         out.back().keep_own_death = DeathReadFromAnimation(o.name, o.reacts, o.life.has_value());
         out.back().keep_own_stun = true;
         out.back().stun_plain = !IsBossOrPart(o.name);
+        // B2 (reports/design-b2-skulltula.md; owner rc14 game-out-B 15078-16086): the owner's plain enemy rests in
+        // the copy's rest animation for kOwnWakeIdleUs or more (dormant: its Link is far; A's Gold Skulltulas never
+        // left 'Appear_Night'), while the copy's own AI is awake for our Link (Move_L/Move_R/Wait). Put back every
+        // frame, the copy snapped to its pop-out pose every ~2 s. Such a wish is not played over the copy's own
+        // choice (KeepsOwnIdle, the Mover); the owner's next animation (it wakes, is hit, dies) is a normal wish.
+        out.back().owner_rests = o.reacts && !o.npc && !IsBossOrPart(o.name) && RestPlay(o, wanted->name) &&
+                                 o.owner_anim_since != 0 && now_us >= o.owner_anim_since &&
+                                 now_us - o.owner_anim_since >= kOwnWakeIdleUs;
         // Issue 150: a boss's other slots (Gohma's eye guard and eyelids,
         // whose AS events open and close the eye's guard). Without them
         // each game's copy kept its own AI's guard: the eye stood open for
