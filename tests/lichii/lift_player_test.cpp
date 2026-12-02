@@ -1989,6 +1989,10 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(seat::kComponentRidable == 0x3a0);
     CHECK(seat::kModeRide == 1);
     CHECK(seat::kModeOff == 3);
+    CHECK(seat::kRiderState == 0x38);
+    // P0: the Rider's state is read and given to the rules, and a copy's delete waits for the unbind
+    CHECK(fn.find("slot.seat_ride.Frame(want, riding_host, riding_any, rider_state == 0)") != std::string::npos);
+    CHECK(src.find("if (going && slot.seat_ride.HoldsDelete()) return std::nullopt;") != std::string::npos);
     CHECK(seat::SeatOfEnv(nullptr) == 0);
     CHECK(seat::SeatOfEnv("1") == 1);
     CHECK(seat::SeatOfEnv("0") == 0);
@@ -1997,25 +2001,36 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(src.find("if ((h.lift_near && !object_holder) || our_carrier) native = false;") != std::string::npos);
 }
 
-TEST_CASE("carry-fable S2: the seat ride's steps: bind, ride, held, get off, unbind") {
+TEST_CASE("carry-fable S2: the seat ride's steps: bind, ONE ride call, pending, held, get off, unbind") {
     using D = SeatRide::Do;
     SeatRide r;
     CHECK(r.Frame(false, false, false) == D::nothing);  // no carry: nothing, ever
     CHECK_FALSE(r.Bound());
-    CHECK(r.Frame(true, false, false, true) == D::nothing);  // busy: no first call
+    CHECK(r.Frame(true, false, false, true, true) == D::nothing);  // busy: no first call
     CHECK(r.Frame(true, false, false) == D::bind);
     CHECK(r.Bound());
     CHECK(r.Frame(true, false, false) == D::ride);
     CHECK(r.RideTries() == 1);
-    for (int i = 0; i < 600; ++i) CHECK(r.Frame(true, true, true) == D::nothing);  // held: no call of ours
+    // P0: the call is taken (rider state 1) and the mount lands frames later: no second call meanwhile.
+    for (int i = 0; i < 40; ++i) CHECK(r.Frame(true, false, false, false) == D::nothing);
+    CHECK(r.RideTries() == 1);
+    CHECK(r.WaitFrames() == 40);
+    CHECK_FALSE(r.Mounted());
+    CHECK(r.Frame(true, true, true, false) == D::nothing);
+    CHECK(r.Mounted());  // this frame only
+    for (int i = 0; i < 600; ++i) CHECK(r.Frame(true, true, true, false) == D::nothing);  // held: no call of ours
+    CHECK_FALSE(r.Mounted());
     CHECK(r.Rode());
     // The carry ends (set down, thrown, freed): the game's get-off once, then asked again every kOffEveryFrames.
-    CHECK(r.Frame(false, true, true) == D::get_off);
-    for (int i = 1; i < seat::kOffEveryFrames; ++i) CHECK(r.Frame(false, true, true) == D::nothing);
-    CHECK(r.Frame(false, true, true) == D::get_off);
+    CHECK(r.Frame(false, true, true, false) == D::get_off);
+    for (int i = 1; i < seat::kOffEveryFrames; ++i) CHECK(r.Frame(false, true, true, false) == D::nothing);
+    CHECK(r.Frame(false, true, true, false) == D::get_off);
     CHECK(r.OffTries() == 2);
-    // Off the seat: the cell is unbound, and the ride had held.
-    CHECK(r.Frame(false, false, false) == D::unbind);
+    // Off the seat but the Rider not idle yet: the cell stays bound.
+    CHECK(r.Frame(false, false, false, false) == D::nothing);
+    CHECK(r.Bound());
+    // Idle: the cell is unbound, and the ride had held.
+    CHECK(r.Frame(false, false, false, true) == D::unbind);
     CHECK(r.GotOff());
     CHECK_FALSE(r.Bound());
     CHECK(r.Frame(false, false, false) == D::nothing);
@@ -2023,26 +2038,63 @@ TEST_CASE("carry-fable S2: the seat ride's steps: bind, ride, held, get off, unb
     // The next carry starts clean.
     CHECK(r.Frame(true, false, false) == D::bind);
     CHECK(r.Frame(true, false, false) == D::ride);
-    CHECK(r.Frame(true, true, true) == D::nothing);
+    CHECK(r.Frame(true, true, true, false) == D::nothing);
 }
 
-TEST_CASE("carry-fable S2: the ride refused kRideTries times is given up once, and the cell is unbound at the end") {
+TEST_CASE("carry-fable S2 (P0 crash): never a second ride call while pending, never an unbind while the Rider is not idle") {
     using D = SeatRide::Do;
     SeatRide r;
     CHECK(r.Frame(true, false, false) == D::bind);
-    for (int i = 0; i < seat::kRideTries; ++i) CHECK(r.Frame(true, false, false) == D::ride);
-    CHECK(r.Frame(true, false, false) == D::ride_gave_up);
-    for (int i = 0; i < 10; ++i) CHECK(r.Frame(true, false, false) == D::nothing);
-    CHECK(r.Frame(false, false, false) == D::unbind);  // (the Victim freed it: kNoHoldUs)
-    CHECK_FALSE(r.GotOff());                           // never held: no throw velocity
+    CHECK(r.Frame(true, false, false) == D::ride);
+    // Pending for the whole wait: one give-up line, no call, the cell still bound.
+    int gave_up = 0;
+    for (int i = 0; i < seat::kRideWaitFrames + 50; ++i) {
+        const D d = r.Frame(true, false, false, false);
+        CHECK((d == D::nothing || d == D::ride_gave_up));
+        if (d == D::ride_gave_up) ++gave_up;
+    }
+    CHECK(gave_up == 1);
+    CHECK(r.RideTries() == 1);
+    CHECK(r.Bound());
+    // The carry ends (the Victim freed it) while the mount is STILL pending: no unbind (P0 unbound here and crashed).
+    for (int i = 0; i < 20; ++i) CHECK(r.Frame(false, false, false, false) == D::nothing);
+    CHECK(r.Bound());
+    CHECK(r.HoldsDelete());
+    // The late mount lands after the carry's end: the game's get-off, then (idle) the unbind.
+    CHECK(r.Frame(false, true, true, false) == D::get_off);
+    CHECK(r.Frame(false, false, false, false) == D::nothing);
+    CHECK(r.Frame(false, false, false, true) == D::unbind);
+    CHECK_FALSE(r.Bound());
+    // A copy's delete does not wait for ever on a Rider that never goes idle.
+    SeatRide n;
+    CHECK(n.Frame(true, false, false) == D::bind);
+    CHECK(n.Frame(true, false, false) == D::ride);
+    for (int i = 0; i < seat::kEndWaitFrames; ++i) CHECK(n.Frame(false, false, false, false) == D::nothing);
+    CHECK(n.Bound());
+    CHECK_FALSE(n.HoldsDelete());
+}
+
+TEST_CASE("carry-fable S2: a refused ride (the Rider idle again) is called again, kRideTries times, then given up once") {
+    using D = SeatRide::Do;
+    SeatRide r;
+    CHECK(r.Frame(true, false, false) == D::bind);
+    for (int i = 0; i < seat::kRideTries; ++i) CHECK(r.Frame(true, false, false, true) == D::ride);
+    CHECK(r.Frame(true, false, false, true) == D::ride_gave_up);
+    for (int i = 0; i < 10; ++i) CHECK(r.Frame(true, false, false, true) == D::nothing);
+    CHECK(r.Frame(false, false, false, true) == D::unbind);  // (the Victim freed it: kNoHoldUs); idle: unbound
+    CHECK_FALSE(r.GotOff());                                 // never held: no throw velocity
     CHECK(r.Frame(false, false, false) == D::nothing);
-    // Lost in the carry (the game put our Link off: a hit): asked again with the tries left.
+    // Lost in the carry (the game put our Link off: a hit; idle again): asked again with the tries left.
     SeatRide l;
     CHECK(l.Frame(true, false, false) == D::bind);
     CHECK(l.Frame(true, false, false) == D::ride);
-    CHECK(l.Frame(true, true, true) == D::nothing);
-    CHECK(l.Frame(true, false, false) == D::ride);
+    CHECK(l.Frame(true, true, true, false) == D::nothing);
+    CHECK(l.Frame(true, false, false, true) == D::ride);
     CHECK(l.RideTries() == 2);
+    // Bound, but never called (the carry ended on the bind frame): unbound at once.
+    SeatRide b;
+    CHECK(b.Frame(true, false, false) == D::bind);
+    CHECK(b.Frame(false, false, false, false) == D::unbind);
 }
 
 TEST_CASE("carry-fable S2: a get-off the game never does is given up, and our Link riding something else is left alone") {
@@ -2050,20 +2102,21 @@ TEST_CASE("carry-fable S2: a get-off the game never does is given up, and our Li
     SeatRide r;
     CHECK(r.Frame(true, false, false) == D::bind);
     CHECK(r.Frame(true, false, false) == D::ride);
-    CHECK(r.Frame(true, true, true) == D::nothing);
+    CHECK(r.Frame(true, true, true, false) == D::nothing);
     int offs = 0;
     D last = D::nothing;
     for (int i = 0; i <= seat::kOffEveryFrames * seat::kOffTries; ++i) {
-        last = r.Frame(false, true, true);
+        last = r.Frame(false, true, true, false);
         if (last == D::get_off) ++offs;
     }
     CHECK(offs == seat::kOffTries);
     CHECK(last == D::off_gave_up);
-    CHECK(r.Frame(false, true, true) == D::unbind);  // the cell is ours: unbound anyway
-    CHECK(r.Frame(false, true, true) == D::nothing);
+    // Still riding: the cell stays bound (never unbound under a Rider that rides).
+    for (int i = 0; i < 10; ++i) CHECK(r.Frame(false, true, true, false) == D::nothing);
+    CHECK(r.Bound());
     // Never asked to ride by us (a Like Like has our Link): no get-off of ours.
     SeatRide n;
-    for (int i = 0; i < 10; ++i) CHECK(n.Frame(false, false, true) == D::nothing);
+    for (int i = 0; i < 10; ++i) CHECK(n.Frame(false, false, true, false) == D::nothing);
 }
 
 TEST_CASE("carry-fable S3: the thrown Link keeps the throw's measured velocity, and off the seat and never falling ends it") {

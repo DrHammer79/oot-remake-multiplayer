@@ -1578,7 +1578,8 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         if (!slot.native) {
             const bool going = t == nullptr || t->actor != slot.actor_name || input_.scene != slot.scene || slot.remake;
             if (auto c = SeatRideCall(slot, guest, going)) return c;
-            if (going && slot.seat_ride.Bound()) return std::nullopt;  // (off and unbound first; asked again)
+            // Off and unbound first (asked again): never a delete under a Rider that is pending or riding (P0).
+            if (going && slot.seat_ride.HoldsDelete()) return std::nullopt;
         }
         // Phase 4: a copy lifted by our Link or holding something keeps its plain or _Pvp actor until that
         // ends; the re-make would drop what it carries (CoopPvpNative::RemakeNow).
@@ -3612,8 +3613,10 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     const bool ridable_read = ReadValue(guest, slot.actor + ba::kActorComponents, host_table) && host_table != 0 &&
                               ReadValue(guest, host_table + st::kComponentRidable, ridable) && ridable != 0;
     bool riding_any = false, riding_host = false;
+    std::uint32_t rider_state = 0;  // (not read: idle, nothing of ours is pending on a Rider that is gone)
+    std::uint32_t gen = st::kNoGeneration;
     if (rider_read) {
-        std::uint32_t gen = st::kNoGeneration;
+        ReadValue(guest, rider + st::kRiderState, rider_state);
         std::uint64_t record = 0, ridden = 0;
         if (ReadValue(guest, rider + st::kRiderGeneration, gen) && gen != st::kNoGeneration) {
             riding_any = true;
@@ -3646,7 +3649,22 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
     }
     // What the Victim reads (OurLinkLifterHeld): our Link is on the carrier copy's seat now.
     if (our_carrier && our_carry != OurCarry::none) g_our_lifter_holds.store(riding_host, std::memory_order_relaxed);
-    const auto step = slot.seat_ride.Frame(want, riding_host, riding_any);
+    const int waited = slot.seat_ride.WaitFrames();
+    const auto step = slot.seat_ride.Frame(want, riding_host, riding_any, rider_state == 0);
+    // The watch while the mount is pending (P0: the ride is asynchronous): the Rider's state, what it rides and our
+    // Link's main verb, on the first pending frame and every 30th; then the frame it lands.
+    if (want && !riding_host && slot.seat_ride.RideTries() > 0 && rider_state != 0 &&
+        slot.seat_ride.WaitFrames() != waited && slot.seat_ride.WaitFrames() % 30 == 1) {
+        Say("our Link's ride on " + who + "'s copy is pending: frame " + std::to_string(slot.seat_ride.WaitFrames()) +
+            ", rider state " + std::to_string(rider_state) + ", riding gen " +
+            (gen == st::kNoGeneration ? std::string("none") : std::to_string(gen)) + ", our main verb " +
+            std::to_string(g_our_main_verb.load(std::memory_order_relaxed)));
+    }
+    if (slot.seat_ride.Mounted()) {
+        Say("our Link is ON the seat of " + who + "'s copy after " + std::to_string(waited) +
+            " pending frame(s) (rider state " + std::to_string(rider_state) + ", our main verb " +
+            std::to_string(g_our_main_verb.load(std::memory_order_relaxed)) + ")");
+    }
     const std::uint64_t cell = slot.block + block::kThirdLink;
     const std::int32_t seat = st::SeatOfEnv(std::getenv("LICHII_COOP_CARRY_SEAT"));
     Call c;
@@ -3668,11 +3686,13 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
         if (!rider_read) return std::nullopt;  // (our Link gone: a load; the next frames see nothing ridden)
         std::uint64_t arg = 0;
         ReadValue(guest, input_.main_base + st::kRideArgGot, arg);
-        if (off ? slot.seat_ride.OffTries() == 1 : slot.seat_ride.RideTries() == 1) {
+        if (off ? slot.seat_ride.OffTries() == 1 : true) {
             Say(off ? "our Link gets off " + who + "'s copy (the game's own get-off, main+" + Hex(st::kRide) + " mode 3" +
                           (our_carry == OurCarry::thrown ? ", thrown)" : ")")
                     : "our Link rides " + who + "'s copy " + slot.actor_name + " (the game's own ride, main+" +
-                          Hex(st::kRide) + " seat " + std::to_string(seat) + ", carry-fable S2)");
+                          Hex(st::kRide) + " seat " + std::to_string(seat) + ", call " +
+                          std::to_string(slot.seat_ride.RideTries()) + ", rider state " + std::to_string(rider_state) +
+                          ", carry-fable S2)");
         }
         c.function = input_.main_base + st::kRide;
         c.x[0] = rider;
@@ -3696,11 +3716,13 @@ std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending
         c.x[0] = cell;
         return c;
     case CoopLiftPlayer::SeatRide::Do::ride_gave_up:
-        Say("our Link does not ride " + who + "'s copy after " + std::to_string(st::kRideTries) + " ride calls" +
-            (riding_any ? " (it rides another actor)" : "") + ": not lifted");
+        Say("our Link does not ride " + who + "'s copy (" + std::to_string(slot.seat_ride.RideTries()) +
+            " ride call(s), " + std::to_string(slot.seat_ride.WaitFrames()) + " frames pending, rider state " +
+            std::to_string(rider_state) + (riding_any ? ", it rides another actor" : "") + "): not lifted");
         break;
     case CoopLiftPlayer::SeatRide::Do::off_gave_up:
-        Say("our Link still rides after " + std::to_string(st::kOffTries) + " get-off calls: left to the game");
+        Say("our Link still rides after " + std::to_string(st::kOffTries) +
+            " get-off calls (rider state " + std::to_string(rider_state) + "): left to the game, the cell stays bound");
         break;
     }
     if (slot.seat_velocity_owed && !slot.seat_ride.Bound()) {
