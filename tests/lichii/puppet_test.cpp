@@ -5078,6 +5078,55 @@ TEST_CASE("native PvP: LivePvpActor is the shown body, the _Pvp donor while the 
     CHECK(d.LivePvpActor(CoopPuppet::kDonorBase + 1) == 0);   // (never a number of its own)
 }
 
+// Row 433 (owner rc13, C4): targeting a player, the camera zoomed far out for a second. A lift's fresh spare (row 408,
+// numbered kFreshBase + the copy's number, hidden 500 m under until swapped in) and the lifted copy parked there
+// before its delete (row 423) were in no _Pvp list (PlayerOf leaves kFreshBase + n as is), so the lock-on switch
+// never took them out and a lock on the lifted copy followed it 500 m away. Every parked body is now listed.
+TEST_CASE("native PvP: row 433: a lift's hidden spare is one of its player's parked _Pvp bodies (lock-on switch)") {
+    NativeReset reset;
+    Game g;
+    Director d;
+    const std::string pvp = "CoopPuppet_Child_Red_Pvp";
+    Target shown = At(1, 3, 0, 0, pvp);
+    Target spare = At(static_cast<std::uint8_t>(CoopPuppet::kFreshBase + 1), 3, 0, 0, pvp);
+    spare.show = CoopPuppet::Show::hide;
+    d.SetInput(Wants({shown, spare}));
+    std::vector<std::uint64_t> heaps;
+    int creates = 0;
+    std::uint64_t now = 100;
+    for (; now < 2000 && creates < 2; now += 33) {
+        for (const auto& c : FrameBlocks(d, g, now, heaps)) {
+            if (c.function != kBase + addr::kCreate) continue;
+            if (creates++ == 0) {
+                g.Spawn(c.x[3]);
+                g.guest.Set(kActor, kBase + addr::kActorVtable);
+                GiveComponents(g);
+            } else {
+                SpawnSecond(g, c.x[3]);
+            }
+        }
+    }
+    REQUIRE(creates == 2);
+    for (int i = 0; i < 4; ++i, now += 33) FrameBlocks(d, g, now, heaps);
+    std::uint64_t shown_actor = 0, spare_actor = 0;
+    for (const auto& s : d.Slots()) {
+        if (s.number == 1) shown_actor = s.actor;
+        if (s.number == CoopPuppet::kFreshBase + 1) spare_actor = s.actor;
+    }
+    REQUIRE(shown_actor != 0);
+    REQUIRE(spare_actor != 0);
+    REQUIRE(shown_actor != spare_actor);
+    CHECK(d.LivePvpActor(1) == shown_actor);
+    CHECK(d.LivePvpAimActor(1) == shown_actor);
+    const auto parked = d.LivePvpParkedActors(1);
+    CHECK(std::count(parked.begin(), parked.end(), spare_actor) == 1);  // RED before row 433: in no list
+    CHECK(std::count(parked.begin(), parked.end(), shown_actor) == 0);
+    CHECK(d.LivePvpParkedActor(1) == 0);  // (the one-body list is as before: a spare never takes its place)
+    for (std::uint8_t n = 2; n <= coop::protocol::kMaxPlayers; ++n) {
+        CHECK(d.LivePvpParkedActors(n) == std::array<std::uint64_t, Director::kPvpParkedMax>{});
+    }
+}
+
 TEST_CASE("native PvP: the look donor gets the same twins as the copy (its _Pvp puppet, the carry twin)") {
     NativeReset reset;
     CoopPuppet::PlannerSettings s;

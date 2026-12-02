@@ -671,6 +671,20 @@ public:
     std::uint64_t LivePvpParkedActor(std::uint8_t number) const {
         return number < live_pvp_parked_.size() ? live_pvp_parked_[number].load(std::memory_order_relaxed) : 0;
     }
+    // Row 433 (rc13): EVERY parked live _Pvp body of player `number` (0 = an empty place), not only the one
+    // LivePvpParkedActor keeps: since rows 408/423 a lift adds more of them at once (the fresh spare hidden 500 m
+    // under until swapped in, the lifted copy parked there before its delete, beside the parked twin or donor).
+    // The lock-on switch (CopyAim) and its hand-over read all of them, so none is left a target far away.
+    static constexpr std::size_t kPvpParkedMax = 4;
+    std::array<std::uint64_t, kPvpParkedMax> LivePvpParkedActors(std::uint8_t number) const {
+        std::array<std::uint64_t, kPvpParkedMax> out{};
+        if (number < live_pvp_parked_all_.size()) {
+            for (std::size_t i = 0; i < kPvpParkedMax; ++i) {
+                out[i] = live_pvp_parked_all_[number][i].load(std::memory_order_relaxed);
+            }
+        }
+        return out;
+    }
     // Row 382: player `number`'s _Pvp body that is DRAWN at their place (the shown twin, a drawn donor, or their
     // plain _Pvp puppet while it is not hidden), 0 when none is. Every other live _Pvp body of theirs (the parked
     // twin or donor, a plain puppet parked for a hide) is no target: the lock-on must never follow it away.
@@ -1306,6 +1320,8 @@ private:
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_actor_{};  // LivePvpActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_parked_{};  // LivePvpParkedActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_aim_{};  // LivePvpAimActor()
+    std::array<std::array<std::atomic<std::uint64_t>, kPvpParkedMax>, coop::protocol::kMaxPlayers + 1>
+        live_pvp_parked_all_{};  // LivePvpParkedActors() (row 433)
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_seen_actor_{};  // LiveSeenActor()
     std::array<std::atomic<std::uint64_t>, kDressedMax> dressed_actor_{};  // DressedByUs()
     std::atomic<bool> perceived_{false};  // SetPerceived

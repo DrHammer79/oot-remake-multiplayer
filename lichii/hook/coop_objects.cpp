@@ -2225,7 +2225,14 @@ private:
         const auto& director = CoopPuppet::TheDirector();
         for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
             const u64 aim = director.LivePvpAimActor(n);
-            for (const u64 actor : {director.LivePvpActor(n), director.LivePvpParkedActor(n)}) {
+            // Row 433 (rc13): the shown body and EVERY parked one (the twin or donor, a lift's fresh spare, the
+            // lifted copy before its delete), so none stays a target 500 m away and a lock on the lifted copy is
+            // handed to the fresh one at the swap.
+            std::vector<u64> actors{director.LivePvpActor(n)};
+            for (const u64 a : director.LivePvpParkedActors(n)) {
+                if (a != 0 && std::find(actors.begin(), actors.end(), a) == actors.end()) actors.push_back(a);
+            }
+            for (const u64 actor : actors) {
                 CoopPvpNative::CopyAim::Body b;
                 b.actor = actor;
                 b.aim = actor == aim;
