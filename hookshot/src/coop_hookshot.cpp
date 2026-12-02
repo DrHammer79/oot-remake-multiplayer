@@ -72,6 +72,8 @@
 #include "coop_boss_native.h"
 #include "coop_boss_orders.h"
 #include "coop_boss_shooter_table.h"
+#include "coop_boss_shots.h"
+#include "coop_every.h"
 #include "coop_boss_scenes.h"
 #include "coop_shooter_probe.h"
 #include "coop_hallway.h"
@@ -558,6 +560,37 @@ void ShooterProbe() {
     for (const std::string& line : probe.TakeLines()) {
         LOG_INFO(Core, "coop: shooterprobe: {}", line);
     }
+}
+
+// Twinrova hand-over (coop_boss_shots.h): the owner's shots known in every game. Reads only.
+void SetBossShots() {
+    const bool on = Env("LICHII_COOP_BOSS_SHOTS") != "0";
+    CoopBossShots::Table& t = CoopBossShots::TheTable();
+    if (t.On() == on) {
+        return;
+    }
+    t.SetOn(on);
+    LOG_INFO(Core, "coop: bosses: Twinrova's shots {}", on ? "sent and counted (nothing is woken)" : "not read");
+}
+
+// Every 10 s while shots move: the counts (the run's lines).
+void LogBossShots() {
+    static std::uint64_t said_ms = 0;
+    static CoopBossShots::Counts said{};
+    const std::uint64_t now = SteadyMs();
+    if (now - said_ms < 10'000) {
+        return;
+    }
+    const CoopBossShots::Counts c = CoopBossShots::TheTable().GetCounts();
+    if (c == said) {
+        return;
+    }
+    said_ms = now;
+    said = c;
+    LOG_INFO(Core, "coop: bosses: shots: ours sent {}; copies: {} owner's seen, {} in no list, {} own, {} paired, {} "
+                   "missing, {} extra; {} started again, {} bullets known, {} lost",
+             c.owner_kept, c.seen, c.unseen, c.own, c.paired, c.missing, c.extra, c.restarts,
+             CoopBossShots::TheTable().Bullets(), c.lost);
 }
 
 // Every 10 s while orders move: the counts (the probe run's lines).
@@ -2800,6 +2833,7 @@ void Frame(void* ctx, int site) {
         LogBossOrders();
         LogBossShooter();
         ShooterProbe();
+        LogBossShots();
         CoopMapPage::Frame(ctx, g_api);   // the Map page's panes, found once while the game plays
         if (const auto menu = CoopMapPage::MenuState()) {  // minimap-b: the drop log's menu state (patch 0018)
             coop::host::map_drop_log().set_menu(menu->menu_open, menu->map_page);
@@ -2838,6 +2872,7 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         SetBossOrders();
         SetBossShooter();
         SetShooterProbe();
+        SetBossShots();
         if (g_world_version.exchange(level.version) != level.version) {
             LOG_INFO(Core, "coop: down but not out: the crawl's room check {}",
                      WrapIn(HOS_COOP_WRAP_CRAWL_ROOM) ? "wrapped (a downed child keeps crawling)"
@@ -2970,6 +3005,11 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                         (CoopEnemyShots::StopAtCreate(name, {place[0], place[1], place[2]}, shot ? shooter : 0) ||
                          // Native boss sync: a copy boss's own minion (the owner's comes as a copy).
                          CoopBossNative::TheTable().CopyMakes(CoopObjects::MinionMaker(name)));
+        // Twinrova hand-over: her bullets are made here once and woken later; their handles are kept
+        // (coop_boss_shots.h). b: where the game keeps the request.
+        if (!t_create_stop && CoopBossShots::IsBullet(name) && CoopBossShots::TheTable().On()) {
+            CoopBossShots::TheTable().KeepBullet(b, name);
+        }
         if (t_create_stop) {
             e.flags |= CoopActorEvents::kStopped;
         }
