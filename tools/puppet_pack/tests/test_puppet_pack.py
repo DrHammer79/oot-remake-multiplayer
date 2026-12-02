@@ -882,6 +882,8 @@ class BuildPackTest(unittest.TestCase):
         src = inspect.getsource(build.write_skins)
         self.assertIn("t.set(ap, grown_entry(t, ap, before, own[ap]))", src)
         self.assertNotIn("len(own[ap]) + PACK_SIZE_MARGIN", src)
+        # And a skin's gear copy (the item's ActorParam with a longer ModelInfoRef): grown room over the item's entry.
+        self.assertIn("ap_size + grown_room(g_members, [actor_param_path(item)], ap)", src)
 
     def test_pack_lift_prompt(self):
         # Row 317 (a): the young copy's own attention sender with Ruto's Lift client (ActionType murmur3 "Lift"), so the
