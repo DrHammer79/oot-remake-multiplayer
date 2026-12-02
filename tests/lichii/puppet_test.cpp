@@ -4975,6 +4975,15 @@ TEST_CASE("native moves: a young player near our Link is shown by their liftable
     CHECK_FALSE(plan(2066, 10.9f).native_parked);
     remotes[0].anim = CoopPuppet::Anim{"Wait"};
     CHECK(plan(2100, 10.9f).native_parked);
+    // carry-fable S2: the player carrying OUR Link is shown by their copy for the whole carry (our real Link rides the
+    // seat on it), whatever their sample plays; near or far.
+    CoopPuppet::SetOurCarrier(2);
+    remotes[0].anim = CoopPuppet::Anim{"LiftReady"};
+    CHECK(plan(2133, 10.9f).native_parked);
+    CHECK(plan(2166, 20.0f).native_parked);
+    CoopPuppet::SetOurCarrier(0);
+    remotes[0].anim = CoopPuppet::Anim{"Wait"};
+    CHECK(plan(2200, 10.9f).native_parked);
     remotes[0].young = false;
 
     CoopPuppet::Planner no_lift([] {
