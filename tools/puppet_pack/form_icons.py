@@ -11,7 +11,16 @@ it knows as a posed 3D model: the actor `Pack/Actor/<enemy>_Dictionary.pack.zs`.
   (".../Enemy_Stalchild_EnemyDictionary.fskb": the skeletal animation of that name in Model/EnemyDictionary.anim.bfres),
   and through its `$parent` `Component/ModelInfo/<enemy>...` the model: `ModelProjectName` + `FmdbName` ->
   Model/<project>.<fmdb>.bfres.zs;
-- each shape's material names its textures; the colour one ends in `_Alb` (Tex/<name>.bntx.zs).
+- each shape's material names its textures; the colour one is what its sampler `_a0` samples (Tex/<name>.bntx.zs;
+  Enemy_IronKnuckle_Silver Mt_Armor: _a0 Mt_Armor_Enemy_IronKnuckle_Silver_Alb.0);
+- the colour variant: the `.fmab` of `ModelVariationAnims` (a material animation, "Work/Model/Enemy/<file>/output/
+  <name>.fmab" -> <name> in Model/<file>.anim.bfres, as the pose's EnemyDictionary -> Model/EnemyDictionary.anim.bfres)
+  at the entry's `Frame` (none: 0): its texture patterns swap the colour textures (Enemy_IronKnuckle_Black:
+  Enemy_IronKnuckle_Silver_Color at Frame 2.0 -> Mt_Armor _a0 ..._Alb.2; _White Frame 1.0 -> .1; _Silver none -> .0;
+  Enemy_Wolfos_White: Enemy_Wolfos_Color at Frame 1.0 -> Mt_Body _a0 Mt_Body_Enemy_Wolfos_White_Alb);
+- each material's render state (bfres.RENDER_STATES): opaque drawn whole, mask cut out where the colour's alpha is under
+  half, translucent blended over what is behind it by its blend factors without hiding it (Enemy_TorchSlug's shell is
+  Mt_Body, opaque: its colour's alpha is not a cut-out; its crack and eye glass are translucent).
 
 The model is posed (bfres.Bfres.skeleton + bfres.skeletal_anims), skinned, drawn with its colour textures from the
 compendium camera's angles and fitted to the picture, then written as the game's item icons are (UI/Tex/Icon/*.bntx:
@@ -67,8 +76,9 @@ def have_tools():
 class Entry:
     """What the compendium keeps of one enemy."""
 
-    def __init__(self, enemy, model_path, pose, lat, lng, radius, sphere_ofs, camera_anim):
+    def __init__(self, enemy, model_path, pose, lat, lng, radius, sphere_ofs, camera_anim, colour=None):
         self.enemy = enemy
+        self.colour = colour            # (romfs path, material animation, frame) of the colour variant, or None
         self.model_path = model_path    # romfs path of the model file
         self.pose = pose                # the skeletal animation's name, '' for none
         self.lat = lat                  # degrees above the front
@@ -80,6 +90,13 @@ class Entry:
 
 def _ref_stem(ref):
     return ref.split("/")[-1].split(".")[0] if ref else ""
+
+
+def _anim_file(ref):
+    """The romfs file of an animation reference ("Work/Model/Enemy/Enemy_Wolfos/output/Enemy_Wolfos_Color.fmab" ->
+    Model/Enemy_Wolfos.anim.bfres.zs), '' when the reference has no "<file>/output/" part."""
+    parts = ref.split("/")
+    return f"Model/{parts[-3]}.anim.bfres.zs" if len(parts) >= 3 and parts[-2] == "output" else ""
 
 
 def _follow(members, ref, what):
@@ -119,15 +136,19 @@ def compendium_entry(enemy, members):
     param = _follow(members, (table.get("Components") or {}).get("EnemyDictionaryParam", ""), "EnemyDictionaryParam")
     if "FmdbName" not in info or "ModelProjectName" not in info:
         raise IconError(f"{dic}: its ModelInfo names no model")
-    # The pose: the skeletal one (.fskb) of the variation animations; a .fmab (a material animation, e.g.
-    # Enemy_Stalfos_Color.fmab) is not drawn: the model keeps its own colours.
-    pose = next((_ref_stem(a.get("Fmab", "")) for a in info.get("ModelVariationAnims") or []
-                 if str(a.get("Fmab", "")).endswith(".fskb")), "")
+    # The pose: the skeletal one (.fskb) of the variation animations; the colour: the material one (.fmab) at its
+    # Frame.
+    anims = [a for a in info.get("ModelVariationAnims") or [] if isinstance(a, dict)]
+    pose = next((_ref_stem(a.get("Fmab", "")) for a in anims if str(a.get("Fmab", "")).endswith(".fskb")), "")
+    colour = next(((_anim_file(str(a["Fmab"])), _ref_stem(str(a["Fmab"])), float(a.get("Frame", 0.0)))
+                   for a in anims if str(a.get("Fmab", "")).endswith(".fmab")), None)
+    if colour and not colour[0]:
+        raise IconError(f"{dic}: colour animation {colour[1]} names no file")
     ofs = param.get("CharacterBoundingSphereOfs") or {}
     return Entry(enemy, f"Model/{info['ModelProjectName']}.{info['FmdbName']}.bfres.zs", pose,
                  float(param.get("CameraResetLatOfs", 0.0)), float(param.get("CameraResetFrontLngOfs", 0.0)),
                  float(param.get("CharacterBoundingRadius", 0.0)),
-                 tuple(float(ofs.get(k, 0.0)) for k in "XYZ"), str(param.get("EventCameraAnimeName", "")))
+                 tuple(float(ofs.get(k, 0.0)) for k in "XYZ"), str(param.get("EventCameraAnimeName", "")), colour)
 
 
 # ---- posing and skinning ----
@@ -217,9 +238,13 @@ def decode_texture(bntx_bytes):
     return tex.width, tex.height, np.stack(chans, axis=2)
 
 
-def colour_texture(material):
-    """The material's colour (albedo) texture name, '' for none."""
-    return next((t for t in material.textures if t.endswith("_Alb")), "")
+COLOUR_SAMPLER = "_a0"   # the colour (albedo) sampler of every enemy material (bfres module notes: _a0 ..._Alb)
+
+
+def colour_texture(material, variant=None):
+    """The material's colour texture name ('' for none): what its _a0 samples, or the colour variant's texture for it
+    (`variant`: MaterialAnim.textures_at's {material: {sampler: texture}})."""
+    return ((variant or {}).get(material.name) or {}).get(COLOUR_SAMPLER) or material.texture_of(COLOUR_SAMPLER)
 
 
 # ---- drawing ----
@@ -234,13 +259,25 @@ def _view(lat, lng):
     return pitch @ yaw
 
 
+def _factor(name, a):
+    """A blend factor's weight for the source alpha `a` (bfres module notes: the factors the enemy models use)."""
+    np = __import__("numpy")
+    weights = {"one": np.ones_like(a), "zero": np.zeros_like(a), "src_alpha": a, "one_minus_src_alpha": 1 - a}
+    if name not in weights:
+        raise IconError(f"blend factor {name} is not drawn")
+    return weights[name]
+
+
 def render(parts, lat, lng, size=ICON_SIZE):
-    """RGBA uint8 (size x size x 4) of the parts [(positions, normals, uvs, triangles, texture RGBA or None)], seen
-    from the compendium camera's angles, fitted with MARGIN; a clear background."""
+    """RGBA uint8 (size x size x 4) of the parts [(positions, normals, uvs, triangles, texture RGBA or None, render
+    state, blend factors)], seen from the compendium camera's angles, fitted with MARGIN; a clear background. Opaque
+    and mask parts first (depth written), then translucent ones over them (depth tested, not written)."""
     np = __import__("numpy")
     rot = _view(lat, lng)
     full = size * SUPERSAMPLE
-    views = [(p @ rot.T, n @ rot.T) for p, n, _uv, _tri, _tex in parts]
+    parts = [x if len(x) == 7 else tuple(x) + ("mask", ()) for x in parts]
+    parts = [x for x in parts if x[5] != "translucent"] + [x for x in parts if x[5] == "translucent"]
+    views = [(p @ rot.T, n @ rot.T) for p, n, *_rest in parts]
     allp = np.concatenate([v[0] for v in views]) if views else np.zeros((0, 3))
     if not len(allp):
         raise IconError("nothing to draw")
@@ -252,7 +289,7 @@ def render(parts, lat, lng, size=ICON_SIZE):
     depth = np.full((full, full), -np.inf)
     light = np.array([-0.35, 0.55, 0.75])
     light /= np.linalg.norm(light)
-    for (vp, vn), (_p, _n, uv, tris, tex) in zip(views, parts):
+    for (vp, vn), (_p, _n, uv, tris, tex, state, blend) in zip(views, parts):
         sx = (vp[:, 0] - centre[0]) * scale + full / 2
         sy = full / 2 - (vp[:, 1] - centre[1]) * scale
         shade = 0.55 + 0.45 * np.clip(vn @ light / np.maximum(np.linalg.norm(vn, axis=1), 1e-9), 0, 1)
@@ -287,12 +324,21 @@ def render(parts, lat, lng, size=ICON_SIZE):
             else:
                 texel = np.full(gx.shape + (4,), 200.0)
                 texel[..., 3] = 255.0
-            front &= texel[..., 3] >= 128   # cut-out (alpha-tested) parts: leaves, hair, cloth edges
+            if state == "mask":
+                front &= texel[..., 3] >= 128   # cut-out parts: fur cards, hair, plants
             if not front.any():
                 continue
             s = w0 * shade[i0] + w1 * shade[i1] + w2 * shade[i2]
-            region[front] = z[front]
             cregion = colour[y0:y1 + 1, x0:x1 + 1]
+            if state == "translucent":
+                a = texel[front, 3] / 255.0
+                src, dst = blend if len(blend) == 2 else ("src_alpha", "one_minus_src_alpha")
+                fs, fd = _factor(src, a)[:, None], _factor(dst, a)[:, None]
+                cregion[front, :3] = np.minimum(texel[front, :3] * s[front, None] * fs + cregion[front, :3] * fd, 255)
+                if dst != "one":   # an added light (one one) colours what is there, it covers nothing
+                    cregion[front, 3] = 255.0 * a + cregion[front, 3] * (1 - a)
+                continue
+            region[front] = z[front]
             cregion[front, :3] = texel[front, :3] * s[front, None]
             cregion[front, 3] = 255.0
     out = colour.reshape(size, SUPERSAMPLE, size, SUPERSAMPLE, 4)
@@ -301,9 +347,10 @@ def render(parts, lat, lng, size=ICON_SIZE):
     return np.clip(np.dstack([rgb, a]), 0, 255).astype(np.uint8)
 
 
-def model_parts(model, entry, poses, read_texture):
+def model_parts(model, entry, poses, read_texture, variant=None):
     """The parts render() draws for a compendium Entry: every shape of the first level of detail whose bone is
-    visible, posed with the entry's pose; `read_texture(name)` -> RGBA array or None."""
+    visible, posed with the entry's pose, coloured with the colour variant (`variant`, see colour_texture) and drawn by
+    its material's render state; `read_texture(name)` -> RGBA array or None."""
     np = __import__("numpy")
     bones = model.skeleton()
     pose = poses.get(entry.pose)
@@ -323,11 +370,12 @@ def model_parts(model, entry, poses, read_texture):
         p, n = posed_shape(model, shape, rest, posed)
         uv0 = model.attribute(shape, "_u0")
         uv = np.array(uv0, dtype=float)[:, :2] if uv0 is not None else None
-        name = colour_texture(model.model.materials[shape.material])
+        material = model.model.materials[shape.material]
+        name = colour_texture(material, variant)
         if name and name not in textures:
             textures[name] = read_texture(name)
         tris = model.triangles(shape, lods=(0,))
-        parts.append((p, n, uv, tris, textures.get(name)))
+        parts.append((p, n, uv, tris, textures.get(name), material.render_state or "mask", material.blend))
     return parts
 
 
@@ -416,6 +464,7 @@ def make_icons(kinds, read, log=print):
         log("Form icons: not made (no game icon or no compendium poses in the romfs).")
         return {}
     poses = bfres.skeletal_anims(poses_raw)
+    colour_files = {}
     out = {}
     for enemy, form in kinds:
         try:
@@ -427,12 +476,21 @@ def make_icons(kinds, read, log=print):
             if raw is None:
                 raise IconError(f"no model {entry.model_path}")
             model = bfres.Bfres(raw)
+            variant = None
+            if entry.colour:
+                path, anim, frame = entry.colour
+                if path not in colour_files:
+                    data = read(path)
+                    colour_files[path] = bfres.material_anims(data) if data is not None else {}
+                if anim not in colour_files[path]:
+                    raise IconError(f"colour animation {anim} is not in {path}")
+                variant = colour_files[path][anim].textures_at(frame)
 
             def read_texture(name):
                 b = read(f"Tex/{name}.bntx.zs")
                 return decode_texture(b)[2] if b is not None else None
 
-            rgba = render(model_parts(model, entry, poses, read_texture), entry.lat, entry.lng)
+            rgba = render(model_parts(model, entry, poses, read_texture, variant), entry.lat, entry.lng)
             out[icon_path(form)] = icon_bntx(template, rgba, form)
         except (IconError, bfres.BfresError, texture.TextureError, ValueError, KeyError, IndexError,
                 struct.error, np.linalg.LinAlgError) as e:
