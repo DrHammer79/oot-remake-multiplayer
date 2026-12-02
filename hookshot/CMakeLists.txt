@@ -65,6 +65,12 @@ option(COOP_DEBUG_PANELS "Build the F7 co-op panel and the F8 item cheats panel 
 if(COOP_DEBUG_PANELS)
   target_compile_definitions(hookshot_coop PRIVATE COOP_DEBUG_PANELS)
 endif()
+# COOP_ENEMY_FORMS_BUILT: row 342's enemy forms (lichii/hook/coop_enemy_forms.h kBuilt). OFF: out of 0.13.0, nothing of
+# them runs. The redo's test builds: -DCOOP_ENEMY_FORMS_BUILT=ON (the emulator's core.cmake has the same option).
+option(COOP_ENEMY_FORMS_BUILT "Build row 342's enemy forms in (the redo's test builds only, until P-ON)" OFF)
+if(COOP_ENEMY_FORMS_BUILT)
+  target_compile_definitions(hookshot_coop PRIVATE COOP_ENEMY_FORMS_BUILT=1)
+endif()
 # coop_server_lib: the co-op server, run inside the game when the player hosts from the menu.
 target_link_libraries(hookshot_coop PRIVATE coop coop_net coop_host coop_presence coop_overlay coop_server_lib
                       monocypher fmt::fmt coop_warnings)
