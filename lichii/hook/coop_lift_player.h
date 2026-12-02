@@ -326,6 +326,13 @@ inline constexpr std::uint64_t kActorGeneration = 0x18;
 inline constexpr std::uint64_t kRecordActor = 0x40;
 inline constexpr std::uint64_t kRecordGeneration = 0x48;
 inline constexpr int kLiftTries = 4;  // a try is three frames (bind, lift, unbind); after these: not held (said once)
+// Row 419: the game's own throw of what a Lifter carries, as the Player's throw step calls it (main+0x2811360:
+// x0 = GetLifter(Player) main+0x973230, x1 = main+0x3ee4f90 (adrp/add at main+0x2811358), bl main+0x2e51540; read in
+// dump/main.plain, file offset = module offset + 0x100). It checks the Lifter carries (state 3) and the held Liftable,
+// then 0x2e510a0(Lifter, 3, kind, x1, 0): the arc from the carrier's own facing and throw params. Returns true if thrown.
+inline constexpr std::uint64_t kThrow = 0x2e51540;     // (Lifter*, const void* tag) -> bool
+inline constexpr std::uint64_t kThrowTag = 0x3ee4f90;  // the Player's own x1 for it (rodata)
+inline constexpr std::uint8_t kSelf = 0xff;            // ThirdHoldCall's `carried` for OUR real Link (row 419)
 }  // namespace third_hold
 // review-c123-35: whether a carrier's Lifter holds player p's donor, from the carrier slot's own evidence, never from a
 // mark the director must refresh (a slot may get no call for several frames under the call budget): the carrier slot

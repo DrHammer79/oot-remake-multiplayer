@@ -2721,6 +2721,53 @@ def write_form_names(romfs, mod_dir, dicts, forms, log=print):
         f" -> {enemy_forms.NAMES_FILE}")
 
 
+# Row 419 (owner 2026-12-02: "The player should literally be lifted and thrown"): the REAL young Player gets Ruto's
+# LiftableRef too, so on the held player's own game the carrier's real-Player copy lifts, carries and throws our real
+# Link with the game's own Lifter (no puts, no hand arc). No Lift attention client: no prompt ever offers lifting a
+# real Player. The module keeps the Liftable's +0x276 bit 2 clear except during an asked co-op carry
+# (coop_lift_player.h), so nothing else (baby Dodongo, hookshot, solo) can take a real Link.
+PLAYER_LIFT_ACTOR = "Player_Child"
+
+
+def add_player_liftable(members, lift_param):
+    """Player_Child's pack members with Ruto's LiftableRef on its own ActorParam: (new members, liftable path)."""
+    files = dict(members)
+    path = actor_param_path(PLAYER_LIFT_ACTOR)
+    if path not in files:
+        raise BuildError(f"{path} is not in the pack")
+    doc = byml.loads(files[path])
+    comps = doc.setdefault("Components", {})
+    lift_path, data, _ = add_liftable({"Components": comps}, PLAYER_LIFT_ACTOR, files, lift_param)
+    files[path] = byml.dumps(doc)
+    return files, lift_path
+
+
+def write_player_liftable(romfs, out_romfs, dicts, table, lift_param, lift_chain, log=print):
+    """Row 419: Pack/Actor/Player_Child.pack with Ruto's LiftableRef (add_player_liftable). None (a note) on trouble:
+    the puppets do not need it."""
+    src = os.path.join(romfs, "Pack", "Actor", f"{PLAYER_LIFT_ACTOR}.pack.zs")
+    if not os.path.isfile(src):
+        log(f"note: real-player lift: missing {rel(romfs, src)}")
+        return None
+    members = sarc.read(dicts.decompress(read(src)))
+    try:
+        files, lift_path = add_player_liftable(members, lift_param)
+    except (BuildError, byml.BymlError) as e:
+        log(f"note: real-player lift left out: {e}")
+        return None
+    pack = sarc.write(files)
+    dst_rel = f"Pack/Actor/{PLAYER_LIFT_ACTOR}.pack.zs"
+    write(os.path.join(out_romfs, dst_rel), dicts.compress(pack, PACK_DICT))
+    key = strip_zs(dst_rel)
+    table.set(key, max(table.get(key) or 0, ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN))
+    ap = actor_param_path(PLAYER_LIFT_ACTOR)
+    table.set(ap, max(table.get(ap) or 0, len(files[ap]) + PACK_SIZE_MARGIN))
+    size = chain_entry(table, lift_chain, files[lift_path])
+    table.add_new(lift_path, size)
+    log(f"{PLAYER_LIFT_ACTOR}: Ruto's LiftableRef -> {lift_path} ({size}), {len(pack)} bytes -> {dst_rel}")
+    return {"pack": dst_rel, "param": lift_path, "size": size}
+
+
 def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log=print):
     """Row 342 (`--enemy-forms`): each enemy_forms.FORMS actor, from the enemy's own pack and the child player's
     affiliation. An enemy missing from this romfs is left out with a note. Returns the manifest's "forms"."""
@@ -3417,6 +3464,10 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
                         "pack": dst_rel, "pack_bytes": len(pack), "members": sorted(files)})
         log(f"{name}: {key} on {elink_user or '-'} / {slink_user or '-'}, {len(pack)} bytes -> {dst_rel}")
 
+    player_lift = None
+    if lift_param is not None:
+        player_lift = write_player_liftable(romfs, out_romfs, dicts, table, lift_param, lift_chain, log)
+
     forms = []
     if enemy_forms_on:
         forms = write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, log)
@@ -3617,6 +3668,8 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
     }
     if lift_param:
         manifest["liftable"] = True  # --puppet-liftable (off: the manifest as before)
+        if player_lift:
+            manifest["player_liftable"] = player_lift   # row 419: the real Player_Child is liftable (gated by the module)
     if clients and not pvp_failed:
         manifest["pvp"] = True  # --puppet-pvp (off, or an auto pack missing a copy: the manifest as before)
     scenes, rooms, points = dungeon_rooms.write_table(romfs, os.path.join(mod_dir, "coop_rooms.txt"), dicts)

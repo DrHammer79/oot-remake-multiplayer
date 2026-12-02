@@ -199,6 +199,7 @@ void EndOurLift(Glue& g) {
     SetFlight(std::nullopt, 0, 0);
     SetHoldHands(std::nullopt, 0);
     CoopObjects::ForgetOurLinkPut();
+    CoopPuppet::SetOurCarry(CoopPuppet::OurCarry::none);  // row 419: the carrier copy's Lifter lets go (the game's drop)
 }
 }  // namespace
 
@@ -274,9 +275,6 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if (g.lifter.Held() != 0 || g.victim.By() != 0) {
             LOG_INFO(Core, "coop: lift: not connected: the lift ends");
         }
-        // Owner (row 406): no lasting effects. A lift or a flight ended by the disconnect drops our Link's pinned put
-        // at once (else the walk keeps putting it in the hands for up to 200 ms).
-        CoopObjects::ForgetOurLinkPut();
         g.lifter.Reset();
         g.victim.Reset();
         g.watcher.Reset();
@@ -525,52 +523,20 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if (!carrier_facing) carrier_at.reset();
         g.victim.ShowCarrier(carrier_at, carrier_facing);
     }
-    const auto world = g.victim.WorldPlace();
-    const std::uint16_t lift_now = g.victim.Lift();
     const auto step = g.victim.Frame(local, now_us);
-    // Row 412: thrown, the calc thread puts the arc every game frame (OurFlight); a share put as well would land a
-    // frame or two late and pull it back along the arc (a bump).
-    if (step.put && !step.flying) {
-        CoopObjects::PlaceOurLink(*step.put, step.facing);
-        // lift-view-0131: said once a lift, so the owner's log shows the hands used and how far off the world place was.
-        static std::uint16_t said_lift = 0;
-        if (step.facing && world && lift_now != said_lift) {
-            said_lift = lift_now;
-            LOG_INFO(Core, "coop: lift: our Link in P{}'s hands as we draw P{} (lift {}): at {:.2f} {:.2f} {:.2f}, the "
-                           "carrier's world place {:.2f} m off (its show delay)",
-                     by, by, lift_now, (*step.put)[0], (*step.put)[1], (*step.put)[2], Distance(*step.put, *world));
-        }
-    }
-    // Row 402: the throw's flight (Victim ThrowArc): said at its start and at its landing. Row 412: the arc goes to the
-    // calc thread (OurFlight), whose HeldStillStep puts our Link on it every game frame at that frame's time and then
-    // gives it the arc's velocity. Each flight frame is logged here (rc9 had no line between the throw and its end):
-    // the arc's place now, our Link's read and the velocity.
-    SetFlight(step.flying && step.velocity ? g.victim.Arc() : std::nullopt, g.victim.ThrownUs(), now_us);
-    if (step.flying && step.put && step.velocity && local.our_link) {
-        LOG_INFO(Core, "coop: lift: thrown frame {}: put {:.2f} {:.2f} {:.2f}, our Link read {:.2f} {:.2f} {:.2f}, given "
-                       "{:.2f} {:.2f} {:.2f} m/s",
-                 g.victim.FlightFrames(), (*step.put)[0], (*step.put)[1], (*step.put)[2], (*local.our_link)[0],
-                 (*local.our_link)[1], (*local.our_link)[2], (*step.velocity)[0], (*step.velocity)[1],
-                 (*step.velocity)[2]);
-    }
-    // Row 406: held in the hands (not thrown, not the blocked frame after a throw: Victim ended the lift there), the
-    // hands go to the calc thread, whose give takes our Link back to them by its own collided move; every other frame
-    // clears them at once (no lasting pull, owner row 408).
-    SetHoldHands(step.put && !step.flying && g.victim.Carried() ? step.put : std::nullopt, now_us);
+    // Row 419 (owner: "The character should be natively carried and thrown. No copies, no fake anything. The player
+    // should literally be lifted and thrown."): our Link is never put, given a speed or an arc by us. The carrier's
+    // real Player copy on this game lifts and holds our REAL Link with its own Lifter while held, and throws it by the
+    // game's own throw (CoopPuppet::SetOurCarry -> Director::ThirdHoldCall); every other end is the game's own drop.
+    const CoopPuppet::OurCarry carry = step.flying                        ? CoopPuppet::OurCarry::thrown
+                                       : g.victim.Carried() && by != 0 ? CoopPuppet::OurCarry::held
+                                                                         : CoopPuppet::OurCarry::none;
+    CoopPuppet::SetOurCarry(carry);
     if (step.flying != g.flying) {
         g.flying = step.flying;
-        // Owner (row 406): no lasting effects after a throw. Every end of the flight (released, blocked, a down, an
-        // event, grown up, kThrownMaxUs) drops any put still pinned (the start put lasts up to 200 ms otherwise);
-        // input, gravity (CarriedGravity -> 1) and the speed gives (HeldStill, OurFlight) end with input_off.
-        if (!step.flying) CoopObjects::ForgetOurLinkPut();
-        if (step.flying) {
-            if (local.our_link && step.velocity) {
-                LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies from {:.2f} {:.2f} {:.2f} at {:.2f} {:.2f} "
-                               "{:.2f} m/s (put on the arc each frame, its controller given the arc's velocity, "
-                               "gravity 0)",
-                         by, (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2], (*step.velocity)[0],
-                         (*step.velocity)[1], (*step.velocity)[2]);
-            }
+        if (step.flying && local.our_link) {
+            LOG_INFO(Core, "coop: lift: P{} threw our Link from {:.2f} {:.2f} {:.2f}: its Lifter's own throw (the "
+                           "game's arc)", by, (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2]);
         }
     }
     if (step.released) {

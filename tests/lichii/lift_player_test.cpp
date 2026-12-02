@@ -2363,20 +2363,42 @@ TEST_CASE("row 412: thrown, the calc thread puts our Link on the arc EVERY game 
     CHECK(past.velocity[1] < 0.0f);
 }
 
-TEST_CASE("row 410: HeldStillStep makes the setter's put first and the speed's give right after, in the same frame") {
+TEST_CASE("row 419: no put, speed or gravity on our held Link: only the Liftable gate step is left") {
     const std::string src = SourceOf("coop_objects.cpp");
-    const auto a = src.find("HeldStillStep(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result) {");
+    CHECK(src.find("HeldStillStep(") == std::string::npos);
+    CHECK(src.find("CarriedGravityStep(") == std::string::npos);
+    const auto a = src.find("void LiftGateStep(CoopPuppet::Guest& guest) {");
     REQUIRE(a != std::string::npos);
-    const auto b = src.find("\n}\n", a);
+    const auto b = src.find("
+}
+", a);
     REQUIRE(b != std::string::npos);
     const std::string fn = src.substr(a, b - a);
-    CHECK(fn.find("CoopLiftPlayer::HeldFrameOf(") != std::string::npos);
-    CHECK(fn.find("c.function = main + kSetMatrix;") != std::string::npos);
-    // after the put's call: the queued give is made (not left to the next frame)
-    const auto put_done = fn.find("} else if (pending_put) {");
-    REQUIRE(put_done != std::string::npos);
-    CHECK(fn.find("return c;", put_done) < fn.find("} else if (pending_give) {", put_done));
-    CHECK(fn.find("HoldVelocity") == std::string::npos);  // row 406's pull (read before the teleport) is gone
+    CHECK(fn.find("kSetMatrix") == std::string::npos);    // no put
+    CHECK(fn.find("CoopPuppet::Call") == std::string::npos);  // no game call at all: one bit, written when it differs
+    CHECK(fn.find("guest.Write(liftable + kFlags, &next, sizeof next)") != std::string::npos);
+    CHECK(fn.find("CoopLiftPlayerGame::OurInputOff() || CoopPuppet::OurLinkLifterHeld()") != std::string::npos);
+    // the carried pose only while the game's Lifter holds our Link
+    CHECK(src.find("CoopLiftPlayerGame::Carried() && CoopPuppet::OurLinkLifterHeld()") != std::string::npos);
+}
+
+TEST_CASE("row 419: the carrier copy's own Lifter lifts, throws and drops our REAL Link (ThirdHoldCall kSelf)") {
+    const std::string src = SourceOf("coop_puppet.cpp");
+    const auto a = src.find("std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool ending) {");
+    REQUIRE(a != std::string::npos);
+    const auto b = src.find("
+}
+", a);
+    REQUIRE(b != std::string::npos);
+    const std::string fn = src.substr(a, b - a);
+    CHECK(fn.find("donor_actor = CoopPose::FindPlayer(guest, input_.main_base);") != std::string::npos);
+    CHECK(fn.find("t.function = input_.main_base + th::kThrow;") != std::string::npos);
+    CHECK(fn.find("t.x[1] = input_.main_base + th::kThrowTag;") != std::string::npos);
+    CHECK(fn.find("CoopLiftPlayer::release::kLetGo") != std::string::npos);  // every other end: the game's drop
+    CHECK(CoopLiftPlayer::third_hold::kThrow == 0x2e51540);
+    CHECK(CoopLiftPlayer::third_hold::kThrowTag == 0x3ee4f90);
+    // the player carrying our Link stays their real Player for the carry (no longer their look donor)
+    CHECK(src.find("if (g_our_carrier.load(std::memory_order_relaxed) == r.number) native = false;") == std::string::npos);
 }
 
 TEST_CASE("row 406: the hold's pull is only for a held Link: thrown, it is not Carried") {
@@ -2385,28 +2407,27 @@ TEST_CASE("row 406: the hold's pull is only for a held Link: thrown, it is not C
     CHECK_FALSE(v.Carried());  // the glue gives the arc's velocity, never the hands' pull
 }
 
-TEST_CASE("row 406 no lasting effects: every lift end in the glue drops our Link's pinned put at once") {
-    // The glue (coop_lift_player_game.cpp) is not built in the unit tests, so its source is checked: the not-connected
-    // reset and every end of a thrown flight call CoopObjects::ForgetOurLinkPut (else a put lingers up to 200 ms).
+TEST_CASE("row 419 no lasting effects: our Link is never put or flown by the glue, every end lets the Lifter go") {
+    // The glue (coop_lift_player_game.cpp) is not built in the unit tests, so its source is checked.
     std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / "coop_lift_player_game.cpp",
                     std::ios::binary);
     REQUIRE(f);
     std::stringstream ss;
     ss << f.rdbuf();
     const std::string src = ss.str();
-    const auto block = [&](const std::string& from, const std::string& to) {
-        const auto a = src.find(from);
-        REQUIRE(a != std::string::npos);
-        const auto b = src.find(to, a);
-        REQUIRE(b != std::string::npos);
-        return src.substr(a, b - a);
-    };
-    // Not connected: the lift ends; the put goes in the same block, before the Victim is reset.
-    const std::string disconnect = block("if (session == nullptr) {", "g.victim.Reset();");
-    CHECK(disconnect.find("CoopObjects::ForgetOurLinkPut();") != std::string::npos);
-    // Any change from flying to not (released, blocked, down, event, grown up, time).
-    const std::string flight_end = block("if (step.flying != g.flying) {", "if (step.flying) {");
-    CHECK(flight_end.find("if (!step.flying) CoopObjects::ForgetOurLinkPut();") != std::string::npos);
+    CHECK(src.find("CoopObjects::PlaceOurLink(") == std::string::npos);
+    CHECK(src.find("SetFlight(step") == std::string::npos);
+    CHECK(src.find("SetHoldHands(step") == std::string::npos);
+    CHECK(src.find("CoopPuppet::SetOurCarry(carry);") != std::string::npos);
+    const auto a = src.find("void EndOurLift(Glue& g) {");
+    REQUIRE(a != std::string::npos);
+    const std::string end = src.substr(a, src.find("
+}
+", a) - a);
+    CHECK(end.find("CoopPuppet::SetOurCarry(CoopPuppet::OurCarry::none);") != std::string::npos);
+    const auto d = src.find("if (session == nullptr) {");
+    REQUIRE(d != std::string::npos);
+    CHECK(src.find("EndOurLift(g);", d) < src.find("return;", d));
 }
 
 // Row 408 (owner rc8: "stuck in a frozen animation when moving around"; owner rule: "after a player is dropped or thrown

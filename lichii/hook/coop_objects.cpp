@@ -163,9 +163,7 @@ void NoteBosses(const std::vector<Seen>& seen, const std::vector<std::pair<u64, 
                 const std::string& scene);  // issue 109, below
 void NoteBossDeleted(std::uint64_t address);  // below: the game's delete request (row 114)
 void ForgetBosses();  // below: a new session, the title or a new game run
-std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest, bool after_call);  // lift-hold-0131
-std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool after_call,
-                                              std::uint64_t result);  // row 385
+void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
@@ -2873,17 +2871,13 @@ public:
                                       std::uint64_t now_ms) {
                                        return CoopLiftRide::TheRider().Step(guest, after_call, result, now_ms);
                                    });
-                // lift-hold-0131: while a lift places our Link, its controller's gravity is 0 (CarriedGravity).
-                CoopSvc::AddCaller(CoopCallerOrders::kLiftCarried,
+                // Row 419: no gravity 0, no speed 0, no puts on our Link (rows 385/406/410/412 removed): the carrier
+                // copy's Lifter holds and throws it (ThirdHoldCall). This step only keeps our Link's Liftable gated.
+                CoopSvc::AddCaller(CoopCallerOrders::kLiftHeldStill,
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
                                       std::uint64_t) -> std::optional<CoopPuppet::Call> {
-                                       return CarriedGravityStep(guest, after_call);
-                                   });
-                // Row 385: held, our Link's velocity is 0 every frame (the setter's teleport keeps its fall speed).
-                CoopSvc::AddCaller(CoopCallerOrders::kLiftHeldStill,
-                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
-                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
-                                       return HeldStillStep(guest, after_call, result);
+                                       if (!after_call) LiftGateStep(guest);
+                                       return std::nullopt;
                                    });
                 // ai-switches: another player on our step switch: its contact bool through the game's set-bool.
                 CoopSvc::AddCaller(CoopCallerOrders::kSwitchStand,
@@ -6230,7 +6224,9 @@ private:
         static const bool carried_pose_caller = [] {
             CoopSvc::AddCaller(CoopCallerOrders::kCarriedPose, [](CoopPuppet::Guest& guest, bool after_call,
                                                                   std::uint64_t result, std::uint64_t) {
-                const bool carried = CoopLiftPlayerGame::Carried();
+                // Row 419: the pose is held ONLY while the carrier copy's Lifter really holds our Link (the game's
+                // own state, ThirdHoldCall's read), and let go the frame it does not.
+                const bool carried = CoopLiftPlayerGame::Carried() && CoopPuppet::OurLinkLifterHeld();
                 const auto link = carried ? OurLinkActor() : std::nullopt;
                 return CoopCarriedPose::TheBody().Next(guest, after_call, result, TheBossMain().load(), carried,
                                                        link.value_or(0),
@@ -8060,184 +8056,37 @@ std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t
     return std::nullopt;
 }
 
-// lift-hold-0131 (CoopLiftPlayer::CarriedGravity, coop_lift_player.h): the calc thread's step. While a lift places
-// our Link (CoopLiftPlayerGame::OurInputOff: held, then flying until the landed place), its character controller's
-// gravity scale is 0 through the game's own SetGravityScale (vtable slot 0x1f0), renewed each frame; 1 once the lift
-// is over. Our Link not read or no controller: nothing called (said once).
-std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest, bool after_call) {
-    namespace cg = CoopLiftPlayer::carried_gravity;
-    static CoopLiftPlayer::CarriedGravity gravity;
-    static bool miss_said = false;
-    static std::optional<float> pending;  // the scale of the call handed over, given once the game ran it
-    static u64 seen_main = 0;
-    // lift-throw-0131-2 review: a new game process (another main) starts from the game's own scale, nothing pending.
-    if (const u64 m = TheWalkMain().load(); m != 0 && m != seen_main) {
-        seen_main = m;
-        gravity = CoopLiftPlayer::CarriedGravity{};
-        pending.reset();
-        miss_said = false;
-    }
-    if (after_call) {  // one call a frame at most; the call ran: that scale is the game's now (review-b213-2)
-        if (pending) gravity.Given(*pending);
-        pending.reset();
-        return std::nullopt;
-    }
-    pending.reset();
+// Row 419 (owner: "The player should literally be lifted and thrown"): the pack gives the real Player_Child Ruto's
+// LiftableRef (tools/puppet_pack/build.py write_player_liftable), so the carrier copy's own Lifter can lift our Link.
+// Every Lifter's try step (main+0x2e50570) takes a target only when its Liftable [[actor+0x270]+0x2c0] has halfword
+// +0x276 bit 2 set (lift-hot-model-3 (4)b.2). This step, on the calc thread every game frame, keeps that bit CLEAR on
+// our Link except while our co-op carry is on (held or thrown: OurInputOff) or the carrier's Lifter still holds us
+// (OurLinkLifterHeld), so nothing else (baby Dodongo, a hook, solo play) can ever take a real Link. It writes only
+// that bit, only when it differs; each change said once. No Liftable (an older pack, a skin's own player pack): nothing.
+void LiftGateStep(CoopPuppet::Guest& guest) {
+    constexpr u64 kComponents = 0x270, kLiftable = 0x2c0, kFlags = 0x276;
+    constexpr std::uint16_t kTakeBit = 1u << 2;
+    static int said = -1;  // the bit as last said: -1 nothing yet
+    static u64 said_link = 0;
     const auto link = OurLinkActor();
-    const bool held = CoopLiftPlayerGame::OurInputOff();  // row 402: held or on a throw's arc (a moving hold)
-    const auto want = gravity.Frame(held, link.value_or(0));
-    if (!want) return std::nullopt;
-    const u64 main = TheWalkMain().load();
-    u64 p = *link;
-    for (const u64 offset : cg::kChain) {
-        if (p == 0 || !guest.Read(p + offset, &p, sizeof p)) p = 0;
+    if (!link) return;
+    u64 table = 0, liftable = 0;
+    std::uint16_t flags = 0;
+    if (!guest.Read(*link + kComponents, &table, sizeof table) || table == 0 ||
+        !guest.Read(table + kLiftable, &liftable, sizeof liftable) || liftable == 0 ||
+        !guest.Read(liftable + kFlags, &flags, sizeof flags)) {
+        return;
     }
-    u64 vtable = 0, function = 0;
-    if (p == 0 || !guest.Read(p, &vtable, sizeof vtable) ||
-        !guest.Read(vtable + cg::kSlotSetGravityScale, &function, sizeof function) ||
-        !CoopLiftPlayer::GravityCallOk(main, vtable, function)) {
-        if (!std::exchange(miss_said, true)) {  // nothing given: the same scale is asked again next frame
-            LOG_WARNING(Core, "coop: lift: our Link's character controller not found (controller {:#x}, vtable {:#x}, "
-                              "call {:#x}): its gravity is not held while carried", p, vtable, function);
-        }
-        return std::nullopt;
+    const bool want = CoopLiftPlayerGame::OurInputOff() || CoopPuppet::OurLinkLifterHeld();
+    const auto next = static_cast<std::uint16_t>(want ? (flags | kTakeBit) : (flags & ~kTakeBit));
+    if (next != flags) guest.Write(liftable + kFlags, &next, sizeof next);
+    const int bit = want ? 1 : 0;
+    if (bit != said || *link != said_link) {
+        said = bit;
+        said_link = *link;
+        LOG_INFO(Core, "coop: lift: our Link's Liftable (at {:#x}) {} (bit 2 of +0x276, was {:#x})", liftable,
+                 want ? "open to the carrier's Lifter (our co-op carry)" : "closed: no Lifter can take it", flags);
     }
-    static float said = 1.0f;
-    if (std::exchange(said, *want) != *want) {
-        LOG_INFO(Core, "coop: lift: our Link's gravity scale {} ({})", *want,
-                 *want == 0.0f ? "held in the carrier's hands" : "its own again");
-    }
-    pending = *want;
-    CoopPuppet::Call c;
-    c.function = function;
-    c.x[0] = p;
-    c.s0 = *want;
-    return c;
-}
-// Row 385 (CoopLiftPlayer::HeldStill, coop_lift_player.h): the calc thread's step while our Link is held. The
-// carrier's place reaches our Link through the game's setter, a queued teleport that KEEPS the body's speed, and
-// gravity 0 clears none: our Link sank to the floor between places and was snapped back to the hands (the owner's
-// loop). So, held, its controller's own SetLinearVelocity (slot 0x78, only the proven main+0x539cd0, as the throw)
-// gets 0 every frame, from a 16-byte block of the game's malloc (once, zeroed before each call). Each miss said once.
-// Row 410: held, before that give, the hands are put by the setter (main+kSetMatrix) on this thread EVERY frame (the
-// share's Mover put came once in ~2 frames: our Link fell between). Order: put, then the give (row 385: speed 0 right
-// after the teleport); the one frame the velocity's block is asked of the game's malloc makes neither.
-std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result) {
-    namespace tv = CoopLiftPlayer::thrown_velocity;
-    static CoopLiftPlayer::HeldStill still;
-    static u64 block = 0, block_main = 0;
-    static bool asked_block = false, pending_give = false, pending_put = false, miss_said = false, put_said = false;
-    static std::optional<CoopPuppet::Call> queued_give;  // row 410: the give made right after this frame's put
-    // A new game process (another main): the old block is not its memory (as CarriedGravityStep).
-    if (const u64 m = TheWalkMain().load(); m != 0 && m != block_main) {
-        block_main = m;
-        block = 0;
-        asked_block = false;
-        pending_give = false;
-        pending_put = false;
-        queued_give.reset();
-        still = CoopLiftPlayer::HeldStill{};
-        miss_said = false;
-    }
-    if (after_call) {
-        if (asked_block) {
-            block = result;
-        } else if (pending_put) {
-            pending_put = false;
-            if (queued_give) {  // the put is made: now the give
-                const CoopPuppet::Call c = *queued_give;
-                queued_give.reset();
-                pending_give = true;
-                return c;
-            }
-        } else if (pending_give) {
-            still.Given();
-        }
-        asked_block = false;
-        pending_give = false;
-        return std::nullopt;
-    }
-    asked_block = false;
-    pending_give = false;
-    pending_put = false;
-    queued_give.reset();
-    const bool held = CoopLiftPlayerGame::OurInputOff();  // row 402: held or on a throw's arc (a moving hold)
-    const auto link = OurLinkActor();
-    const auto out = still.Frame(held, link.value_or(0));
-    if (!out.give) {
-        if (!held) put_said = false;  // the hold is over: the next one says its put line again
-        return std::nullopt;
-    }
-    const u64 main = TheWalkMain().load();
-    if (main == 0) return std::nullopt;
-    if (block == 0) {  // the velocity's guest block: the game's own malloc, once (no put this frame: next frame's)
-        asked_block = true;
-        CoopPuppet::Call c;
-        c.function = main + tv::kMalloc;
-        c.x[0] = tv::kBlockSize;
-        return c;
-    }
-    // Row 412: thrown, put on the arc at this game frame's time, then the arc's velocity (OurFlight).
-    // Row 410: held (not thrown), the hands put now and velocity 0 (CoopLiftPlayer::HeldFrameOf).
-    const auto flight_frame = CoopLiftPlayerGame::OurFlight();
-    const bool flight = flight_frame.has_value();
-    const auto frame = CoopLiftPlayer::HeldFrameOf(flight_frame, CoopLiftPlayerGame::OurHoldHands());
-    std::optional<CoopPuppet::Call> put;
-    if (frame.put && guest.Write(*link + kActorPosition, frame.put->data(), sizeof *frame.put)) {
-        CoopPuppet::Call c;
-        c.function = main + kSetMatrix;
-        c.x[0] = *link;
-        c.x[1] = 0;
-        put = c;
-        if (!std::exchange(put_said, true)) {
-            LOG_INFO(Core, "coop: lift: our held Link put in the carrier's hands every game frame at {:.2f} {:.2f} "
-                           "{:.2f} (setter main+{:#x} on the calc thread, its speed 0 right after; said once a hold): "
-                           "it does not fall between the share's puts (row 410)",
-                     (*frame.put)[0], (*frame.put)[1], (*frame.put)[2], kSetMatrix);
-        }
-    }
-    const auto finish = [&](std::optional<CoopPuppet::Call> give) -> std::optional<CoopPuppet::Call> {
-        if (put) {
-            pending_put = true;
-            queued_give = give;
-            return put;
-        }
-        if (give) pending_give = true;
-        return give;
-    };
-    u64 p = *link;
-    for (const u64 offset : CoopLiftPlayer::carried_gravity::kChain) {
-        if (p == 0 || !guest.Read(p + offset, &p, sizeof p)) p = 0;
-    }
-    const std::array<float, 4> give{frame.velocity[0], frame.velocity[1], frame.velocity[2], 0.0f};
-    u64 vtable = 0, function = 0;
-    if (p == 0 || !guest.Read(p, &vtable, sizeof vtable) ||
-        !guest.Read(vtable + tv::kSlotSetLinearVelocity, &function, sizeof function) ||
-        !CoopLiftPlayer::VelocityCallOk(main, vtable, function) || !guest.Write(block, give.data(), sizeof give)) {
-        if (!std::exchange(miss_said, true)) {
-            LOG_WARNING(Core, "coop: lift: our held Link's controller is not the proven class (controller {:#x}, "
-                              "vtable {:#x} = main+{:#x}, slot 0x78 {:#x}; want main+{:#x}): its speed is not cleared",
-                        p, vtable, vtable >= main ? vtable - main : 0, function, tv::kSetLinearVelocity);
-        }
-        return finish(std::nullopt);
-    }
-    if (out.first) {
-        LOG_INFO(Core, "coop: lift: our held Link's speed cleared each frame (its controller's SetLinearVelocity "
-                       "main+{:#x}, vtable main+{:#x}): no sinking out of the carrier's hands",
-                 tv::kSetLinearVelocity, vtable - main);
-    }
-    static bool flight_said = false;
-    if (flight && !std::exchange(flight_said, true)) {
-        LOG_INFO(Core, "coop: lift: our thrown Link's controller given {:.2f} {:.2f} {:.2f} m/s (SetLinearVelocity "
-                       "main+{:#x}): it flies by the game's own collided move", give[0], give[1], give[2],
-                 tv::kSetLinearVelocity);
-    }
-    if (!flight) flight_said = false;
-    CoopPuppet::Call c;
-    c.function = function;
-    c.x[0] = p;
-    c.x[1] = block;
-    return finish(c);
 }
 
 static_assert(CoopLiftPlayer::carried_gravity::kMainTextEnd == CoopPuppet::addr::kMainTextEnd &&

@@ -801,6 +801,21 @@ class BuildPackTest(unittest.TestCase):
             {build.actor_param_path("Npc_Zora_Ruto_Child_001"): byml.dumps({"Components": {}})}))
         self.assertIsNone(build.liftable_param({}))
 
+    def test_player_liftable(self):
+        # Row 419: the REAL Player_Child gets Ruto's LiftableRef (its own copy of the param), nothing else changes,
+        # and no Lift attention client (no prompt ever offers lifting a real Player).
+        lift = build.liftable_param(fake_ruto_pack())
+        members = fake_player_pack("Child")
+        files, path = build.add_player_liftable(members, lift)
+        self.assertEqual(path, "Component/LiftableParam/Player_Child.game__component__LiftableParam.bgyml")
+        ap = byml.loads(files[build.actor_param_path("Player_Child")])
+        self.assertEqual(ap["Components"]["LiftableRef"], "?" + path)
+        self.assertEqual(byml.loads(files[path]), lift[1])
+        before = byml.loads(members[build.actor_param_path("Player_Child")])
+        self.assertEqual({k: v for k, v in ap["Components"].items() if k != "LiftableRef"}, before["Components"])
+        self.assertEqual({k for k in files if k not in members}, {path})
+        self.assertFalse(any("Attention" in k for k in files if k not in members))
+
     def test_pack_lift_prompt(self):
         # Row 317 (a): the young copy's own attention sender with Ruto's Lift client (ActionType murmur3 "Lift"), so the
         # game shows its own "Lift" prompt; adult copies, `_Pvp` copies and the plain pack stay as they were.
