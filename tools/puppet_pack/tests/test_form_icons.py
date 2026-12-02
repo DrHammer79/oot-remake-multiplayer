@@ -76,6 +76,110 @@ class SkeletalAnims(unittest.TestCase):
             bfres.skeletal_anims(b"BNTX" + bytes(0x100))
 
 
+def material_anim_file(textures, patterns, name="Color", magic=b"FMAA"):
+    """A version-10 BFRES with one material animation (bfres module notes, "FMAA"): `patterns` [(material, sampler,
+    curve)] where curve is (frames, u8 keys, scale, offset) for a 0x404A curve (u8 frames, u8 keys, step of whole
+    numbers, as every texture pattern curve of the dump romfs) or an int for a constant texture number."""
+    out = bytearray(0x100)
+    out[0:8] = bfres.MAGIC
+    struct.pack_into("<I", out, 8, 0x000A0000)
+    arr = len(out)
+    out += bytes(0x70)
+    dic = len(out)
+    out += struct.pack("<Ii", 0, 1) + bytes(8)
+    struct.pack_into("<QQ", out, 0x68, arr, dic)
+
+    def put(blob):
+        at = len(out)
+        out.extend(blob)
+        out.extend(bytes(-len(out) % 8))
+        return at
+
+    names = [put(_str(t)) for t in textures]
+    names_at = put(struct.pack(f"<{len(names)}Q", *names))
+    entries = put(bytes(0x40 * len(patterns)))
+    for j, (mat, sampler, curve) in enumerate(patterns):
+        e = entries + 0x40 * j
+        info = put(struct.pack("<QHHI", put(_str(sampler)), 0 if not isinstance(curve, int) else 0xFFFF,
+                               0xFFFF if not isinstance(curve, int) else 0, 0))
+        curves = consts = 0
+        if isinstance(curve, int):
+            consts = put(struct.pack("<Ii", 0, curve))
+        else:
+            frames, keys, scale, offset = curve
+            c = bytearray(0x30)
+            struct.pack_into("<QQHH", c, 0, put(bytes(frames)), put(bytes(keys)), 0x404A, len(keys))
+            struct.pack_into("<ff", c, 0x24, scale, offset)
+            curves = put(bytes(c))
+        struct.pack_into("<QQQQ", out, e, put(_str(mat)), 0, info, curves)
+        struct.pack_into("<Q", out, e + 0x20, consts)
+        struct.pack_into("<H", out, e + 0x34, 1)
+    out[arr:arr + 4] = magic
+    struct.pack_into("<Q", out, arr + 8, put(_str(name)))
+    struct.pack_into("<Q", out, arr + 0x28, entries)
+    struct.pack_into("<Q", out, arr + 0x38, names_at)
+    struct.pack_into("<H", out, arr + 0x62, len(patterns))
+    struct.pack_into("<H", out, arr + 0x6C, len(textures))
+    return bytes(out)
+
+
+class MaterialAnims(unittest.TestCase):
+    # Enemy_IronKnuckle_Silver_Color Mt_Armor _a0 (bfres module notes): u8 frames 0 1 2, keys 0x00 0x40 0x80, scale 1/64.
+    ARMOR = [f"Mt_Armor_Enemy_IronKnuckle_Silver_Alb.{k}" for k in range(3)]
+
+    def test_texture_pattern_curve(self):
+        data = material_anim_file(self.ARMOR, [("Mt_Armor", "_a0", ((0, 1, 2), (0x00, 0x40, 0x80), 1 / 64, 0.0))])
+        a = bfres.material_anims(data)["Color"]
+        self.assertEqual(a.patterns["Mt_Armor"]["_a0"], [(0.0, self.ARMOR[0]), (1.0, self.ARMOR[1]),
+                                                          (2.0, self.ARMOR[2])])
+        # The compendium's Frame picks the key at or before it (IK Black 2, White 1, Silver 0).
+        self.assertEqual([a.textures_at(f)["Mt_Armor"]["_a0"] for f in (0, 1, 2, 5)], self.ARMOR + self.ARMOR[2:])
+
+    def test_constant_pattern(self):
+        data = material_anim_file(["A.0", "A.1"], [("Mt_Hair", "_a0", 1)])
+        self.assertEqual(bfres.material_anims(data)["Color"].textures_at(0), {"Mt_Hair": {"_a0": "A.1"}})
+
+    def test_key_out_of_range(self):
+        data = material_anim_file(["A.0"], [("Mt_Hair", "_a0", ((0, 1), (0, 1), 1.0, 0.0))])
+        with self.assertRaises(bfres.BfresError):
+            bfres.material_anims(data)
+
+    def test_not_an_fmaa(self):
+        with self.assertRaises(bfres.BfresError):
+            bfres.material_anims(material_anim_file(["A.0"], [("M", "_a0", 0)], magic=b"FSKA"))
+        with self.assertRaises(bfres.BfresError):
+            bfres.material_anims(b"BNTX" + bytes(0x100))
+
+
+class RenderState(unittest.TestCase):
+    def state(self, values):
+        """Bfres._render_state of one material whose render info values are `values` (strings or None for a number)."""
+        out = bytearray(0x50)
+        offs = []
+        for v in values:
+            if v is None:
+                offs.append(0x3F800000)
+                continue
+            offs.append(len(out))
+            out += _str(v) + bytes(-(len(out) + len(v) + 3) % 8)
+        start = len(out)
+        out += struct.pack(f"<{len(offs)}Q", *offs)
+        struct.pack_into("<QQ", out, 0x40, start, len(out))
+        b = bfres.Bfres.__new__(bfres.Bfres)
+        b.data = bytes(out)
+        return b._render_state(0)
+
+    def test_states(self):
+        # dump romfs: Enemy_TorchSlug Mt_Body_Alp translucent src_alpha one_minus_src_alpha; Enemy_Wolfos Mt_Hair mask.
+        self.assertEqual(self.state(["translucent", None, "add", "src_alpha", "one_minus_src_alpha"]),
+                         ("translucent", ("src_alpha", "one_minus_src_alpha")))
+        self.assertEqual(self.state(["mask", None]), ("mask", ()))
+
+    def test_none_or_two_states(self):
+        self.assertEqual(self.state(["add", "one", "one"]), ("", ()))
+        self.assertEqual(self.state(["opaque", "mask"]), ("", ()))
+
+
 class CompendiumEntry(unittest.TestCase):
     def members(self, anims):
         d = "Enemy_Foo_Dictionary"
@@ -172,3 +276,82 @@ class Posing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BuildWiring(unittest.TestCase):
+    """build.write_form_icons: the icons land in the pack, each with a size-table entry; any trouble leaves them out."""
+
+    def setUp(self):
+        import tempfile
+        from puppet_pack import build, rstb
+        self.build, self.rstb = build, rstb
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.romfs = os.path.join(self.tmp.name, "romfs")
+        self.out = os.path.join(self.tmp.name, "out")
+        self.template = form_icons.icon_path(form_icons.TEMPLATE_ICON)
+        self.made = [("Enemy_Stalchild", "CoopForm_Stalchild"), ("Enemy_Moblin", "CoopForm_Moblin")]
+        # write_enemy_forms's answer: a dict per actor made, the other games' copies with copy_of (left out).
+        self.forms = [{"actor": "CoopForm_Stalchild", "from": "Enemy_Stalchild", "pack": "p"},
+                      {"actor": "CoopFormCopy_Stalchild", "from": "Enemy_Stalchild", "copy_of": "CoopForm_Stalchild"},
+                      {"actor": "CoopForm_Moblin", "from": "Enemy_Moblin", "pack": "p"}]
+
+        class Dicts:
+            def decompress(self, raw):
+                return raw
+        self.dicts = Dicts()
+        for name, fake in (("recompress", lambda dicts, raw, data: b"Z" + data),):
+            old = getattr(build, name)
+            setattr(build, name, fake)
+            self.addCleanup(setattr, build, name, old)
+
+    def put_template(self):
+        f = os.path.join(self.romfs, *self.template.split("/"))
+        os.makedirs(os.path.dirname(f))
+        with open(f, "wb") as h:
+            h.write(b"template")
+
+    def run_with(self, make):
+        old = form_icons.make_icons
+        form_icons.make_icons = make
+        try:
+            table = self.rstb.Rstb()
+            table.set(self.template[:-3], 0x30000)
+            logs = []
+            got = self.build.write_form_icons(self.romfs, self.out, self.dicts, table, self.forms, logs.append)
+            return got, table, logs
+        finally:
+            form_icons.make_icons = old
+
+    def test_icons_written_with_sizes(self):
+        self.put_template()
+        seen = []
+
+        def make(kinds, read, log=print):
+            seen.append((kinds, read(self.template)))
+            return {form_icons.icon_path("CoopForm_Stalchild"): b"x" * 0x31000}
+        got, table, logs = self.run_with(make)
+        self.assertEqual(seen, [(self.made, b"template")])
+        self.assertEqual(got, ["UI/Tex/Icon/CoopForm_Stalchild.bntx.zs"])
+        with open(os.path.join(self.out, "UI", "Tex", "Icon", "CoopForm_Stalchild.bntx.zs"), "rb") as h:
+            self.assertEqual(h.read(), b"Z" + b"x" * 0x31000)
+        self.assertEqual(table.get("UI/Tex/Icon/CoopForm_Stalchild.bntx"), 0x31000 + self.build.PACK_SIZE_MARGIN)
+        self.assertIsNone(table.get("UI/Tex/Icon/CoopForm_Moblin.bntx"))
+        self.assertIn("1 of 2", logs[-1])
+
+    def test_template_size_when_bigger(self):
+        self.put_template()
+        _, table, _ = self.run_with(lambda kinds, read, log=print: {form_icons.icon_path("CoopForm_Moblin"): b"x"})
+        self.assertEqual(table.get("UI/Tex/Icon/CoopForm_Moblin.bntx"), 0x30000)
+
+    def test_no_template_or_trouble(self):
+        got, _, logs = self.run_with(lambda *a, **k: self.fail("drawn without a template"))
+        self.assertEqual(got, [])
+        self.assertIn("not made", logs[-1])
+        self.put_template()
+
+        def broken(kinds, read, log=print):
+            raise bfres.BfresError("cut short")
+        got, _, logs = self.run_with(broken)
+        self.assertEqual((got, os.path.isdir(self.out)), ([], False))
+        self.assertIn("cut short", logs[-1])
