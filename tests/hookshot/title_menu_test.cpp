@@ -708,6 +708,9 @@ TEST_CASE("title menu: a fresh kit has voice off, an off line is off, and turnin
         CHECK_FALSE(Options::Read("", opt).voice);
     }
     CHECK(Options::Read("", "LICHII_COOP_VOICE=open\r\n").voice);   // turned on by hand: on
+    CHECK_FALSE(Options::Read("", "LICHII_COOP_VOICE=open\r\n").voice_ptt);   // open mic
+    CHECK(Options::Read("", "LICHII_COOP_VOICE=ptt\r\n").voice);    // push to talk: on too
+    CHECK(Options::Read("", "LICHII_COOP_VOICE=ptt\r\n").voice_ptt);
     for (const char* file : {"LICHII_COOP_VOICE=off\r\n", "LICHII_COOP_VOICE=0\r\n"}) {
         CAPTURE(file);
         Options o = Options::Read("", file);
