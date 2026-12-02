@@ -828,7 +828,7 @@ struct StateData {
     unsigned sent = 0, received = 0, written = 0, refused = 0, kept = 0, overwritten = 0;
     unsigned pieces_sent_n = 0, pieces_written = 0;
 };
-struct State : StateData {
+struct State : public StateData {
     std::mutex mutex;
 };
 
