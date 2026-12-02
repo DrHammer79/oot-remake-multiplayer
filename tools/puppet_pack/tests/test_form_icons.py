@@ -291,6 +291,10 @@ class BuildWiring(unittest.TestCase):
         self.out = os.path.join(self.tmp.name, "out")
         self.template = form_icons.icon_path(form_icons.TEMPLATE_ICON)
         self.made = [("Enemy_Stalchild", "CoopForm_Stalchild"), ("Enemy_Moblin", "CoopForm_Moblin")]
+        # write_enemy_forms's answer: a dict per actor made, the other games' copies with copy_of (left out).
+        self.forms = [{"actor": "CoopForm_Stalchild", "from": "Enemy_Stalchild", "pack": "p"},
+                      {"actor": "CoopFormCopy_Stalchild", "from": "Enemy_Stalchild", "copy_of": "CoopForm_Stalchild"},
+                      {"actor": "CoopForm_Moblin", "from": "Enemy_Moblin", "pack": "p"}]
 
         class Dicts:
             def decompress(self, raw):
@@ -314,7 +318,7 @@ class BuildWiring(unittest.TestCase):
             table = self.rstb.Rstb()
             table.set(self.template[:-3], 0x30000)
             logs = []
-            got = self.build.write_form_icons(self.romfs, self.out, self.dicts, table, self.made, logs.append)
+            got = self.build.write_form_icons(self.romfs, self.out, self.dicts, table, self.forms, logs.append)
             return got, table, logs
         finally:
             form_icons.make_icons = old
