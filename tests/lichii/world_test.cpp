@@ -1322,6 +1322,10 @@ TEST_CASE("world: another player's moves place our copy, a little behind, then a
     REQUIRE(poses.size() == 1);
     CHECK(poses[0].address == 0x100);
     CHECK(poses[0].position[0] == doctest::Approx(1.5f));
+    // Row 392: with its speed between the two moves (1 m in 100 ms), so it is followed each game frame.
+    REQUIRE(poses[0].velocity);
+    CHECK((*poses[0].velocity)[0] == doctest::Approx(10.0f));
+    CHECK((*poses[0].velocity)[1] == doctest::Approx(0.0f));
     REQUIRE(poses[0].rotation);
     CHECK((*poses[0].rotation)[0] == doctest::Approx(1.0f));
     // Our copy goes where it is put; that is not us moving it.
@@ -1332,6 +1336,8 @@ TEST_CASE("world: another player's moves place our copy, a little behind, then a
     w.Poses(2400 * kMs, poses);
     REQUIRE(poses.size() == 1);
     CHECK(poses[0].position[0] == doctest::Approx(2.5f));
+    REQUIRE(poses[0].velocity);  // row 392: held at its rest place: still (the Follower settles it there)
+    CHECK((*poses[0].velocity)[0] == doctest::Approx(0.0f));
     // Held for half a second, then let be; settling after that is not a move of ours.
     CHECK(Walk(w, 2900 * kMs, {Thing(0x100, 0x50, std::nullopt, kBox, {2.5f, 2.0f, 3.0f})}).send.empty());
     poses.clear();

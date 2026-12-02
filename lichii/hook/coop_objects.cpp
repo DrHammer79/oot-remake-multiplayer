@@ -7129,8 +7129,11 @@ private:
             // rows 37, 54: an enemy copy too (plain, mid-boss, boss). Its place was worked out at the present
             // and written on a later game frame, a different time apart each frame (the cause jitter-b fixed
             // for townspeople): uneven steps, the more so the faster it moves. Same setter as before.
+            // Row 392: a world object another player moves (a pot, crate or rock carried, thrown or rolled, a pushed
+            // block) too: WorldSync::Poses gives each its velocity; the anchors it holds have none (written as before).
             if (const auto name = names_.find(w.address);
-                w.velocity && name != names_.end() && FollowedEachFrame(name->second.first)) {
+                w.velocity && ((name != names_.end() && FollowedEachFrame(name->second.first)) ||
+                               world_.Places(w.address))) {
                 p.velocity = std::array<float, 3>{(*w.velocity)[0], (*w.velocity)[1], (*w.velocity)[2]};
             }
             wish.push_back(p);

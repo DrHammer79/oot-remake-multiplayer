@@ -823,6 +823,15 @@ TEST_CASE("objects: townspeople and every enemy copy are followed each game fram
     CHECK_FALSE(CoopObjects::FollowedEachFrame(""));
 }
 
+TEST_CASE("objects: animal copies are followed each game frame too (row 392)") {
+    // Owner rc4: cuccos and cows jittered on the other screen: they never had the Follower.
+    CHECK(CoopObjects::FollowedEachFrame("Animal_Cucco_CatchCucco"));
+    CHECK(CoopObjects::FollowedEachFrame("Animal_Cow"));
+    // Pots, crates and rocks are placed by coop_world (world: "... moves place our copy ... with their speed").
+    CHECK_FALSE(CoopObjects::FollowedEachFrame("Obj_Pot_A_01"));
+    CHECK_FALSE(CoopObjects::FollowedEachFrame("Obj_Plant_Grass_A_01"));
+}
+
 TEST_CASE("objects: order-puzzle scrubs are each game's own (issue 149)") {
     CHECK_FALSE(CoopObjects::IsShared("Enemy_Scrub_Deku_Brothers"));
     CHECK(CoopObjects::IsOwnPuzzle("Enemy_Scrub_Deku_Brothers"));
@@ -1086,6 +1095,89 @@ TEST_CASE("objects: a copy is placed where the owner's enemy was 100 ms ago") {
     poses.clear();
     sync.Poses(4100 * kMs, poses);
     CHECK(poses.empty());
+}
+
+TEST_CASE("objects: a copy that changes hands stays where it stands until the new owner's samples move it (row 392)") {
+    Sync sync;
+    const auto walk = [&](std::uint64_t t, float x) { Tick(sync, t, {Enemy(0x100, 0x11, 2, x)}); };
+    walk(0, 0.0f);
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 2);
+    const auto sample = [&](std::uint8_t player, std::uint16_t epoch, std::uint64_t t, float x, float vx) {
+        proto::ObjectSample s;
+        s.player_number = player;
+        s.id = id;
+        s.epoch = epoch;
+        s.state.time = {t, 0};
+        s.state.position = proto::Vec3{x, 0.0f, 0.0f};
+        s.state.velocity = proto::Vec3{vx, 0.0f, 0.0f};
+        s.state.rotation = proto::Quat{0, 0, 0, 1};
+        sync.Receive(s);
+    };
+    sample(2, 0, 1000 * kMs, 0.0f, 2.0f);
+    sample(2, 0, 1100 * kMs, 0.2f, 2.0f);
+    // Our game drew it at 0.3 (the walk reads it there), then player 3 takes it over.
+    walk(1200 * kMs, 0.3f);
+    Own(sync, id, 3, 1);
+    walk(1210 * kMs, 0.3f);  // (messages are taken in the walk)
+    std::vector<CoopObjects::PoseWrite> poses;
+    sync.Poses(1210 * kMs, poses);
+    // Still placed (not left to its own AI with nothing to place it) and where it stands: no jump back to the
+    // old owner's 0.2, none to wherever its own AI would walk it before the new owner's first sample.
+    REQUIRE(poses.size() == 1);
+    CHECK(poses[0].position[0] == doctest::Approx(0.3f));
+    // The old owner's late sample (epoch 0) is not blended in.
+    sample(2, 0, 1205 * kMs, 5.0f, 2.0f);
+    walk(1240 * kMs, 0.3f);
+    poses.clear();
+    sync.Poses(1250 * kMs, poses);
+    REQUIRE(poses.size() == 1);
+    CHECK(poses[0].position[0] == doctest::Approx(0.3f));
+    // The new owner's first sample: the copy moves on from where it stood, in steps, not in one jump.
+    sample(3, 1, 1230 * kMs, 0.5f, 2.0f);
+    walk(1255 * kMs, 0.3f);
+    poses.clear();
+    sync.Poses(1260 * kMs, poses);  // shows 1160: between the seed (1110) and the first sample (1230)
+    REQUIRE(poses.size() == 1);
+    CHECK(poses[0].position[0] > 0.3f);
+    CHECK(poses[0].position[0] < 0.5f);
+    REQUIRE(poses[0].velocity);
+    // To ourselves: nothing is kept to pull it.
+    Own(sync, id, 1, 2);
+    walk(1290 * kMs, 0.38f);
+    poses.clear();
+    sync.Poses(1300 * kMs, poses);
+    CHECK(poses.empty());
+}
+
+TEST_CASE("objects: a hand-over's stand-in gives way to the new owner's samples made before it (row 392)") {
+    Sync sync;
+    const auto walk = [&](std::uint64_t t, float x) { Tick(sync, t, {Enemy(0x100, 0x11, 2, x)}); };
+    walk(0, 0.0f);
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 2);
+    const auto sample = [&](std::uint8_t player, std::uint16_t epoch, std::uint64_t t, float x) {
+        proto::ObjectSample s;
+        s.player_number = player;
+        s.id = id;
+        s.epoch = epoch;
+        s.state.time = {t, 0};
+        s.state.position = proto::Vec3{x, 0.0f, 0.0f};
+        s.state.rotation = proto::Quat{0, 0, 0, 1};
+        sync.Receive(s);
+    };
+    sample(2, 0, 1000 * kMs, 0.0f);
+    walk(1050 * kMs, 0.3f);
+    // Player 3's owner news comes in the same walk as its first samples, which it made before the moment our
+    // stand-in is stamped at (1300 - 100 ms): they are not dropped as older than it; the owner's place wins.
+    Own(sync, id, 3, 1);
+    sample(3, 1, 1150 * kMs, 4.0f);
+    sample(3, 1, 1250 * kMs, 5.0f);
+    walk(1300 * kMs, 0.3f);
+    std::vector<CoopObjects::PoseWrite> poses;
+    sync.Poses(1300 * kMs, poses);  // shows 1200: between player 3's two samples
+    REQUIRE(poses.size() == 1);
+    CHECK(poses[0].position[0] == doctest::Approx(4.5f));
 }
 
 TEST_CASE("objects: with hurt on, a copy loses life through the game and it is no hit of ours") {
@@ -3610,13 +3702,18 @@ TEST_CASE("objects: an enemy that stops being ours follows the new owner at once
 
     // Player 3 takes it over 30 m away: its first sample places the copy
     // there, with nothing of player 2's blended in, and a late sample of
-    // player 2 (the older epoch) is dropped.
+    // player 2 (the older epoch) is dropped. Row 392: until the shown time
+    // reaches that sample the copy is held where it stands here (50).
     Own(sync, id, 3, 1);
     sample(3, 1, 1150 * kMs, 30.0f);
     sample(2, 0, 1160 * kMs, 2.0f);
     Tick(sync, 1200 * kMs, {Enemy(0x100, 0x11, 4, 50.0f)});
     std::vector<CoopObjects::PoseWrite> poses;
-    sync.Poses(1200 * kMs, poses);
+    sync.Poses(1200 * kMs, poses);  // shows 1100: the hand-over's stand-in
+    REQUIRE(poses.size() == 1);
+    CHECK(poses[0].position[0] == doctest::Approx(50.0f));
+    poses.clear();
+    sync.Poses(1250 * kMs, poses);  // shows 1150: player 3's first sample
     REQUIRE(poses.size() == 1);
     CHECK(poses[0].position[0] == doctest::Approx(30.0f));
 
@@ -3629,7 +3726,7 @@ TEST_CASE("objects: an enemy that stops being ours follows the new owner at once
     step = Tick(sync, 1400 * kMs, {Enemy(0x100, 0x11, 4, 51.0f)});
     CHECK(All<proto::ObjectSample>(step).empty());
     poses.clear();
-    sync.Poses(1400 * kMs, poses);
+    sync.Poses(1450 * kMs, poses);  // shows 1350 (row 392: held at 51, where it stood, until then)
     REQUIRE(poses.size() == 1);
     CHECK(poses[0].position[0] == doctest::Approx(7.0f));
     // An owner change that arrives late (an older epoch) changes nothing.
