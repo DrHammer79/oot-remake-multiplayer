@@ -352,6 +352,10 @@ function Invoke-PuppetPackStep([string]$exeDir) {
         # The kit's pack command (kit-paths.ps1 Get-KitPackArgs: with the title's rows and the pause menu's tab), the
         # same one the test kits run. As the Linux kit's build.sh.
         $packArgs = Get-KitPackArgs $packTool $packFrom $mod
+        # Row 342 redo (forms-342-next): a test kit for a module built with -DCOOP_ENEMY_FORMS_BUILT=ON is made with
+        # COOP_ENEMY_FORMS_BUILT=1 and packs the form actors. The normal kit never sets it (forms are out of 0.13.0,
+        # lichii/hook/coop_enemy_forms.h kBuilt); Get-KitPackArgs stays the one list the lanes read.
+        if ($env:COOP_ENEMY_FORMS_BUILT -eq '1') { $packArgs = @($packArgs) + '--enemy-forms' }
         & $python @packArgs 2>&1 | ForEach-Object { Write-Host "    $_" }
         $code = $LASTEXITCODE
         $made = $true
