@@ -31,6 +31,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "coop_text_slots.h"
 
 namespace CoopNativeUi {
 
@@ -261,8 +262,10 @@ public:
     // frame ("Saria is reviving you  0:45  NN%"), each slot was rewritten one frame after it left the box and the line
     // blinked while a player was helped up. Eight slots, each written again only kFixedReuseMs after the box stopped
     // showing it (Banner::Step: three frames at 30 fps and more), whatever the frame rate.
-    static constexpr std::size_t kFixed = 8;
-    static constexpr std::uint64_t kFixedReuseMs = 150;
+    // Row 411: 150 ms was under rc9's own stalls in play (150 to 225 ms): now CoopTextSlots' rule as every text box
+    // of ours (4 steps AND 250 ms), with 12 slots so a line changing every frame at 30 fps is still set each frame.
+    static constexpr std::size_t kFixed = 12;
+    static constexpr std::uint64_t kFixedReuseMs = CoopTextSlots::kReuseMs;
     static constexpr std::size_t kBlockBytes = kSlotBytes * (kSlots + kFixed) + kScratchBytes;
 
     void SetBlock(std::uint64_t base) { base_ = base; }
@@ -437,9 +440,9 @@ private:
     std::uint64_t until_ = 0;  // the page's time
     std::string shown_;
     std::uint64_t ours_ = 0;   // the text box's pointer after our last set (the game may copy the text)
-    std::size_t held_slot_ = TextRing::kFixed - 1;   // the fixed slot of the held line set last (the next set: the next)
-    // When the box stopped showing each fixed slot, + 1 (0: never shown): written again only kFixedReuseMs after.
-    std::array<std::uint64_t, TextRing::kFixed> fixed_left_ms_{};
+    // Row 411: which fixed slot the box shows and when each was left (CoopTextSlots: 4 Steps AND kFixedReuseMs).
+    CoopTextSlots::Rotation<TextRing::kFixed> fixed_;
+    std::uint64_t steps_ = 0;
     TextTint tint_;
 };
 
