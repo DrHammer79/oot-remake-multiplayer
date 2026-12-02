@@ -18,6 +18,7 @@
 //   else. The game's update keeps its own bit 0 (cloth on) and the entries' bits, as for our Link.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -43,8 +44,9 @@ enum class Result {
     failed,   // a read or the write failed
 };
 
-// The actor's cloth list O, or 0 when it has none.
-inline std::uint64_t List(const ReadFn& read, std::uint64_t actor) {
+// The actor's cloth holder C with at least one list (the game's own holder update steps only such a holder,
+// main+0x14660c), or 0.
+inline std::uint64_t Holder(const ReadFn& read, std::uint64_t actor) {
     auto get = [&read](std::uint64_t address, std::uint64_t& out) {
         out = 0;
         return address != 0 && read(address, &out, sizeof(out)) && out != 0;
@@ -59,6 +61,19 @@ inline std::uint64_t List(const ReadFn& read, std::uint64_t actor) {
     }
     std::int32_t count = 0;
     if (!read(holder + kHolderCount, &count, sizeof(count)) || count < 1) {
+        return 0;
+    }
+    return holder;
+}
+
+// The actor's cloth list O, or 0 when it has none.
+inline std::uint64_t List(const ReadFn& read, std::uint64_t actor) {
+    auto get = [&read](std::uint64_t address, std::uint64_t& out) {
+        out = 0;
+        return address != 0 && read(address, &out, sizeof(out)) && out != 0;
+    };
+    const std::uint64_t holder = Holder(read, actor);
+    if (holder == 0) {
         return 0;
     }
     std::uint64_t p = 0;
@@ -169,6 +184,68 @@ inline RootSource Root(const ReadFn& read, std::uint64_t list) {
     q(out.vtable + 0x78, out.get);
     out.kind = RootKind::provider;
     return out;
+}
+
+// Row 403 (rows 313/375): why a copy's cap and hair hang still while it runs. Read from main.flat (capstone):
+// - The game's place setter main+0x4c6580(actor, 0) - Director::Move's call for every copy, each frame its body
+//   moves - is the TELEPORT form (w3 = 1 & ~x1 = 1 into main+0x4c6630): it queues the place at set+0x1d0, sets
+//   set+0x228 |= 3 and marks the cloth holder: [set+0x1c8]+0x1f2 |= 0x80 (main+0x4c6710..0x4c6728).
+// - Only the two holder updates read that bit (main+0x1466f8 and main+0x166f38; every other site keeps or sets it):
+//   with it set they call main+0xb0f860(O, 1) BEFORE the cloth step (bl 0x148320 at main+0x1468ac / 0x1672c8) and
+//   clear it (main+0x14662c / 0x166c08). main+0xb0f860 is the cloth's teleport reset: it reads the root again
+//   into O+0x70 (so the step's "root last step" = the root now), zeroes the root velocity O+0xa0..a8 and the
+//   entries' motion (main+0x14aa00 on each), main+0xb0f8e4..0xb0faac.
+// - So on every frame the copy was moved its cloth is reset and the step's velocity (now - last) / dt is exactly 0
+//   (owner-rc8 B 29913-30278: 9 of 11 copy samples v 0 0 0 while it ran; our Link, never teleported, has real v).
+//   Our Link is only teleported on a real warp (the Player's own set-up sets the bit, main+0x2e72934).
+// The fix keeps the game's reset for a real warp only: after a setter call that moved the copy no further than a
+// step (kKeepMoveM), the bit is cleared, so the holder update steps the cloth from where its root was.
+inline constexpr std::uint64_t kHolderState = 0x1f2;  // C: u8; bit 7 = "teleported": reset the cloth next update
+inline constexpr std::uint8_t kTeleported = 0x80;
+// The longest setter move that is still a step, not a warp. A copy's body moves at most a few cm a frame (rc8
+// P65 mean 0.023 m) and even a long fall stays under 1 m a frame; a scene spawn, a park/unpark or a catch-up after
+// lost samples is longer and keeps the game's reset (no whip of the cap across the jump).
+inline constexpr float kKeepMoveM = 1.0f;
+
+// The rule: a move from `last` (the place of the setter call before; none = first call, after a park or a new
+// actor) to `now` keeps the cloth's motion when both are known, finite and at most kKeepMoveM apart.
+inline bool KeepOnMove(const float* last, const float now[3]) {
+    if (last == nullptr) {
+        return false;
+    }
+    float sum = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float d = now[i] - last[i];
+        if (!std::isfinite(d)) {
+            return false;
+        }
+        sum += d * d;
+    }
+    return sum <= kKeepMoveM * kKeepMoveM;
+}
+
+enum class Kept {
+    none,     // no cloth holder with lists: nothing to do
+    cleared,  // the setter's teleport bit was set and is cleared now: the cloth keeps its motion
+    unset,    // the bit was not set (nothing to undo)
+    failed,   // a read or the write failed
+};
+
+// After a short setter move of `actor`: undo the setter's cloth reset mark (bit 7 of holder+0x1f2), nothing else.
+inline Kept KeepMotion(const ReadFn& read, const WriteFn& write, std::uint64_t actor) {
+    const std::uint64_t holder = Holder(read, actor);
+    if (holder == 0) {
+        return Kept::none;
+    }
+    std::uint8_t state = 0;
+    if (!read(holder + kHolderState, &state, sizeof(state))) {
+        return Kept::failed;
+    }
+    if ((state & kTeleported) == 0) {
+        return Kept::unset;
+    }
+    state = static_cast<std::uint8_t>(state & ~kTeleported);
+    return write(holder + kHolderState, &state, sizeof(state)) ? Kept::cleared : Kept::failed;
 }
 
 }  // namespace CoopCloth
