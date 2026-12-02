@@ -2362,7 +2362,7 @@ TEST_CASE("row 410 rc9 (B 9030-9654): held, our Link is put in the hands every g
     // moves in 10 s (B 9306, 9526) at 56-58 fps: one put every ~2 frames (here: every 2nd, and 1 frame in 3 missed).
     const float floor_y = 96.68f;
     const Vec3 hands{-117.94f, 98.04f, 58.58f};
-    Body share_only{hands}, every_frame{hands};
+    Body share_only{hands, 0.0f}, every_frame{hands, 0.0f};
     float lowest_share = hands[1], lowest_every = hands[1];
     for (int i = 0; i < 6 * 60; ++i) {
         const bool share_put = i % 2 == 0 && i % 3 != 1;
