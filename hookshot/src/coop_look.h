@@ -281,5 +281,9 @@ void StopModule();
 // picture. Any thread. Today a texel write over the gear's textures on the
 // heap, not the game's own path (to be replaced: customizer-native).
 void PaintOwnLink(const Look& look);
+// Row 387: the colour player `number`'s puppet's (Kokiri) tunic is drawn in, as the look worker last painted the
+// puppets' tunics (CoopColors::TunicsShown: their colour, or the shared copy's / preset's); unset before its first
+// round or for a player it has not seen. For their name tag (coop_hookshot NativeTags). Any thread.
+std::optional<std::uint32_t> PuppetTunic(std::uint8_t number);
 
 }  // namespace CoopLook
