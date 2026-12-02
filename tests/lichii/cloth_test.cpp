@@ -4,6 +4,7 @@
 
 #include "coop_cloth.h"
 
+#include <cmath>
 #include <cstring>
 #include <map>
 
@@ -13,6 +14,7 @@ namespace {
 struct Mem {
     std::map<std::uint64_t, std::uint64_t> q;
     std::map<std::uint64_t, std::int32_t> d;
+    std::map<std::uint64_t, std::uint8_t> b;  // row 403: the holder's state byte
     int writes = 0;
     bool fail_write = false;
     CoopCloth::ReadFn Reader() {
@@ -25,12 +27,21 @@ struct Mem {
                 std::memcpy(out, &d[a], 4);
                 return true;
             }
+            if (n == 1 && b.count(a)) {
+                std::memcpy(out, &b[a], 1);
+                return true;
+            }
             return false;
         };
     }
     CoopCloth::WriteFn Writer() {
         return [this](std::uint64_t a, const void* in, std::size_t n) {
-            if (fail_write || n != 8) return false;
+            if (fail_write || (n != 8 && n != 1)) return false;
+            if (n == 1) {
+                std::memcpy(&b[a], in, 1);
+                ++writes;
+                return true;
+            }
             std::memcpy(&q[a], in, 8);
             ++writes;
             return true;
@@ -191,4 +202,69 @@ TEST_CASE("cloth root: an index past its count is clamped to 0, as the step's cs
     CHECK(s.id == 0u);
     CHECK(s.part == 0);
     CHECK(s.provider == kProvider + 0x100);
+}
+
+// Row 403: the setter main+0x4c6580(actor, 0) marks the holder (main+0x4c6720: [set+0x1c8]+0x1f2 |= 0x80), and the
+// holder update then resets the cloth (main+0xb0f860) before the step: velocity 0 on every frame the copy moved.
+TEST_CASE("cloth keep: the mark is bit 7 of the holder's byte +0x1f2 (main+0x4c6720, read at main+0x1466f8)") {
+    CHECK(CoopCloth::kHolderState == 0x1f2u);
+    CHECK(CoopCloth::kTeleported == 0x80u);
+}
+
+TEST_CASE("cloth keep: a step keeps the motion, a first call, a warp or a bad place keeps the game's reset") {
+    const float at[3] = {10.0f, 2.0f, -5.0f};
+    const float step[3] = {10.023f, 2.0f, -5.01f};  // rc8 P65: mean 0.023 m a frame
+    const float fall[3] = {10.0f, 1.2f, -5.0f};     // 0.8 m in one call
+    const float edge[3] = {11.0f, 2.0f, -5.0f};     // exactly kKeepMoveM
+    const float warp[3] = {10.0f, -498.0f, -5.0f};  // a park 500 m down
+    const float jump[3] = {13.0f, 2.0f, -1.0f};     // 5 m: a catch-up after lost samples
+    const float nan[3] = {10.0f, std::nanf(""), -5.0f};
+    CHECK(CoopCloth::KeepOnMove(at, step));
+    CHECK(CoopCloth::KeepOnMove(at, fall));
+    CHECK(CoopCloth::KeepOnMove(at, edge));
+    CHECK(CoopCloth::KeepOnMove(at, at));
+    CHECK_FALSE(CoopCloth::KeepOnMove(nullptr, step));
+    CHECK_FALSE(CoopCloth::KeepOnMove(at, warp));
+    CHECK_FALSE(CoopCloth::KeepOnMove(at, jump));
+    CHECK_FALSE(CoopCloth::KeepOnMove(at, nan));
+    CHECK_FALSE(CoopCloth::KeepOnMove(nan, at));
+}
+
+TEST_CASE("cloth keep: after a step the setter's mark is cleared and the holder's other bits are kept") {
+    Mem m = WithCloth(0x1001);
+    m.b[kHolder + 0x1f2] = 0x88;  // the copy in rc8: h1f2 0008, plus the setter's 0x80
+    CHECK(CoopCloth::KeepMotion(m.Reader(), m.Writer(), kActor) == CoopCloth::Kept::cleared);
+    CHECK(m.b[kHolder + 0x1f2] == 0x08);
+    CHECK(m.q[kList + 0x48] == 0x1001u);  // the list itself is not touched
+    CHECK(m.writes == 1);
+}
+
+TEST_CASE("cloth keep: no mark, no cloth or a failed write") {
+    Mem unmarked = WithCloth(0x1001);
+    unmarked.b[kHolder + 0x1f2] = 0x28;  // our own Link in rc8
+    CHECK(CoopCloth::KeepMotion(unmarked.Reader(), unmarked.Writer(), kActor) == CoopCloth::Kept::unset);
+    CHECK(unmarked.writes == 0);
+    CHECK(unmarked.b[kHolder + 0x1f2] == 0x28);
+
+    Mem none;
+    CHECK(CoopCloth::KeepMotion(none.Reader(), none.Writer(), kActor) == CoopCloth::Kept::none);
+    Mem zero_count = WithCloth(0x1001);
+    zero_count.d[kHolder + 0xd0] = 0;  // the game's update steps no holder without lists (main+0x14660c)
+    zero_count.b[kHolder + 0x1f2] = 0x80;
+    CHECK(CoopCloth::KeepMotion(zero_count.Reader(), zero_count.Writer(), kActor) == CoopCloth::Kept::none);
+    CHECK(zero_count.b[kHolder + 0x1f2] == 0x80);
+
+    Mem unreadable = WithCloth(0x1001);  // no byte at +0x1f2
+    CHECK(CoopCloth::KeepMotion(unreadable.Reader(), unreadable.Writer(), kActor) == CoopCloth::Kept::failed);
+    Mem bad = WithCloth(0x1001);
+    bad.b[kHolder + 0x1f2] = 0x80;
+    bad.fail_write = true;
+    CHECK(CoopCloth::KeepMotion(bad.Reader(), bad.Writer(), kActor) == CoopCloth::Kept::failed);
+}
+
+TEST_CASE("cloth keep: the holder walk is the one List uses") {
+    Mem m = WithCloth(0x1001);
+    CHECK(CoopCloth::Holder(m.Reader(), kActor) == kHolder);
+    CHECK(CoopCloth::List(m.Reader(), kActor) == kList);
+    CHECK(CoopCloth::Holder(m.Reader(), 0) == 0u);
 }
