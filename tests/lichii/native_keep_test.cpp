@@ -95,3 +95,19 @@ TEST_CASE("native keep: the meter's line every 5 s while anything was done, none
     CHECK(line->find("1 put there at once (max 1.70 m)") != std::string::npos);
     CHECK_FALSE(m.Step(Keep{}, 12000).has_value());  // a quiet 5 s: no line
 }
+
+TEST_CASE("native keep: a nudge goes on by the body's own move (review-carry-400: a setter a frame late)") {
+    const double dt = 1000.0 / 60.0;
+    const Keep plain = Step({0, 0, 0}, {1.0f, 0, 0}, dt, kFar);
+    const Keep led = Step({0, 0, 0}, {1.0f, 0, 0}, dt, kFar, Vec3{6.0f, -9.0f, 1.2f});
+    REQUIRE(plain.kind == Kind::nudge);
+    REQUIRE(led.kind == Kind::nudge);
+    CHECK(led.to[0] - plain.to[0] == doctest::Approx(6.0f * dt / 1000.0));
+    CHECK(led.to[2] - plain.to[2] == doctest::Approx(1.2f * dt / 1000.0));
+    CHECK(led.to[1] == doctest::Approx(0.0f));  // height still its own
+    // A read across a warp or a put-back (90 m/s) is no run: no lead.
+    const Keep warp = Step({0, 0, 0}, {1.0f, 0, 0}, dt, kFar, Vec3{90.0f, 0, 0});
+    CHECK(warp.to[0] == doctest::Approx(plain.to[0]));
+    // No nudge, no lead (inside the band nothing is written).
+    CHECK(Step({0, 0, 0}, {0.1f, 0, 0}, dt, kFar, Vec3{6.0f, 0, 0}).kind == Kind::none);
+}
