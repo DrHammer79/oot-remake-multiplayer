@@ -139,3 +139,26 @@ TEST_CASE("rejoin ease: a plain enemy copy is put exactly the first time, eased 
     // A boss's first put still eases (row 347, unchanged).
     CHECK(e.Place(kBoss, owner, std::nullopt, Vec3{5.0f, 0.0f, 0.0f}, std::nullopt, 41 * kFrameMs));
 }
+
+TEST_CASE("rejoin ease: a new scene (or a removed copy) makes the next put of an address a first put again") {
+    RejoinEase e;
+    constexpr std::uint64_t kBaba = 0x2000;
+    const Vec3 owner{0.0f, 0.0f, 0.0f};
+    const Vec3 spawned{5.0f, 0.0f, 0.0f};
+    CHECK_FALSE(e.Place(kBaba, owner, std::nullopt, spawned, std::nullopt, 0.0, false));
+    e.EndFrame();
+    e.EndFrame();  // (not put: a gap)
+    // A new scene: another actor at the same address, put for the first time: exact, not eased.
+    e.ForgetAll();
+    CHECK_FALSE(e.Place(kBaba, owner, std::nullopt, spawned, std::nullopt, 2 * kFrameMs, false));
+    e.EndFrame();
+    e.EndFrame();
+    // Its copy removed: the address's next actor is a first put too.
+    e.Forget(kBaba);
+    CHECK_FALSE(e.Place(kBaba, owner, std::nullopt, spawned, std::nullopt, 4 * kFrameMs, false));
+    e.EndFrame();
+    e.EndFrame();
+    // Not forgotten: back from a gap, eased.
+    CHECK(e.Place(kBaba, owner, std::nullopt, spawned, std::nullopt, 6 * kFrameMs, false));
+    CHECK(e.TakeCounts().first == 1);
+}

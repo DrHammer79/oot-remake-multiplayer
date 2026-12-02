@@ -110,6 +110,20 @@ public:
     }
 
     bool Easing(std::uint64_t actor) const { return eases_.contains(actor); }
+    // enemy-sync phase 2: a copy removed here is forgotten (its address may be another actor's next: a first put).
+    void Forget(std::uint64_t actor) {
+        eases_.erase(actor);
+        seen_.erase(actor);
+        last_.erase(actor);
+        ever_.erase(actor);
+    }
+    // A new scene (or game): its actors are new, at addresses the scene before may have used: every put is a first.
+    void ForgetAll() {
+        eases_.clear();
+        seen_.clear();
+        last_.clear();
+        ever_.clear();
+    }
     // For the log: eases begun since the last ask and the longest gap among them (metres).
     std::pair<std::uint64_t, float> TakeCounts() {
         const auto out = std::make_pair(started_, longest_);
