@@ -90,6 +90,7 @@ bool OurLinkLiftsNow(std::uint64_t now_ms) {
 // Row 312 round 5 (Director::OwnLift): our Link's lift from its action verbs on the director's last frame
 // (CoopLiftPlayer::OurLift as a number; -1 not read) and the steady ms it was read.
 std::atomic<int> g_our_lift{-1};
+std::atomic<std::int32_t> g_our_main_verb{-1};  // row 419: OurLinkMainVerb (-1 not read)
 std::atomic<std::uint64_t> g_our_lift_ms{0};
 std::atomic<bool> g_our_throw{false};  // lift-throw-0131: main verb Throw on that frame (g_our_lift_ms its time)
 } // namespace
@@ -3165,11 +3166,12 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
                       : "our Link's Lifter not read: the lift keys on the verbs alone");
     }
     g_our_lift.store(own_lift_ ? static_cast<int>(*own_lift_) : -1, std::memory_order_relaxed);
+    g_our_main_verb.store(own_lift_ ? main : -1, std::memory_order_relaxed);  // (own_lift_: the verbs were read)
     const bool throws = own_lift_.has_value() && main == CoopLiftPlayer::verb::kThrow;
     g_our_throw.store(throws, std::memory_order_relaxed);
     g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
     // lift-throw-0131: the Lifter's own throw words (main+0x2e511a0 writes them: mode +0x264, kind +0x268, the speed
-    // vector +0x258..+0x260, the two speeds +0x29c / +0x2a0), once per throw, beside the speed the throw sends (CoopLiftPlayer::throw_arc).
+    // vector +0x258..+0x260, the two speeds +0x29c / +0x2a0), once per throw (row 419: logged only; nothing of ours sends a speed).
     if (throws && !own_throw_said_ && own_lifter_ != 0) {
         own_throw_said_ = true;
         std::uint32_t mode = 0, kind = 0;
@@ -5868,6 +5870,14 @@ void SetGameHolds(std::uint8_t number) {
 
 void SetOurLinkLifts(bool lifts) {
     g_our_lifts_ms.store(lifts ? std::max<std::uint64_t>(SteadyMs(), 1) : 0, std::memory_order_relaxed);
+}
+
+std::optional<std::int32_t> OurLinkMainVerb() {
+    const std::int32_t verb = g_our_main_verb.load(std::memory_order_relaxed);
+    const std::uint64_t at = g_our_lift_ms.load(std::memory_order_relaxed);
+    const std::uint64_t now = SteadyMs();
+    if (verb < 0 || at == 0 || (now > at && now - at > kOurLiftStaleMs)) return std::nullopt;
+    return verb;
 }
 
 std::optional<CoopLiftPlayer::OurLift> OurLinkLift() {
