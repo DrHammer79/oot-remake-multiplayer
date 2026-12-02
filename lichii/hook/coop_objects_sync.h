@@ -171,6 +171,11 @@ struct PlayWish {
     // kOwnWakeIdleUs or more (dormant: its own Link is not near). Not played over an animation the copy's own AI
     // chose (KeepsOwnIdle): the copy's game animates its idle for our Link.
     bool owner_rests = false;
+    // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy (Enemy_, not a boss
+    // or its part, not a guard or townsperson) shown from fresh owner samples, outside an event here, not resting
+    // (`owner_rests`, B2) and not dying by its own animation (`keep_own_death`): the Mover gates its slot 0, so its
+    // own AI's plays are refused at the game's slot play and only the owner's animation is played.
+    bool gate = false;
 };
 
 // The frame of an animation `age_us` after it showed `frame` at `rate`
@@ -196,6 +201,10 @@ bool PlaysOver(std::string_view slot_name, std::string_view only_over);
 // Row 175: this play would put the owner's animation over the copy's own death or stun that its own AI put in
 // slot 0 (PlayWish keep_own_death / keep_own_stun). Not played; the Mover tells Sync of a death (NoteOwnDeath).
 bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name);
+
+// enemy-sync phase 1 (PlayWish::gate): the copy `name` of this wish has its own plays refused at the game's slot play.
+// `in_event`: an event runs here (Sync::SetEvent): the copies' own AI runs as before.
+bool GatesCopy(std::string_view name, bool reacts, bool npc, bool guard, bool in_event, const PlayWish& wish);
 
 // B2: the owner's enemy is dormant (`owner_rests`) and slot 0 shows an animation the copy's own AI chose (another
 // base, not one we played): that animation is kept, the owner's resting one is not put over it.

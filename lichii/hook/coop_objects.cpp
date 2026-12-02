@@ -157,6 +157,7 @@
 #include "coop_event_owner.h"
 #include "coop_world_snapshot.h"
 #include "coop_core_switches.h"
+#include "coop_copy_gate.h"
 #include <set>
 
 namespace CoopObjects {
@@ -840,6 +841,7 @@ public:
     // A new scene: its Life components may sit where the old ones were (ReplaySeen would wait on an old id).
     void ForgetReplayed() {
         replayer_.Forget();  // (the ids' own lock, never the Mover's: boss-intro d58e663e)
+        CoopCopyGate::TheTable().Clear();  // enemy-sync phase 1: the scene's copies are gone (atomics only)
     }
 
     // Present thread: hits to replay at the next game frame.
@@ -871,6 +873,10 @@ public:
             // A pose wished before it became ours would set the bit again
             // in the same frame: it is no copy any more.
             std::erase_if(poses_, [a](const Pose& p) { return p.actor == a; });
+            // enemy-sync phase 1: its gate goes at the next game frame (its own AI decides again).
+            if (ungate_.size() < 64) {
+                ungate_.push_back(a);
+            }
             // Issue 157 (peahat autotest 2026-11-12): the Peahat's own AI
             // started 'TakeOffAnticipation' for our Link, the copy was put
             // back to 'GroundWait', and once it became ours it never tried
@@ -1182,6 +1188,7 @@ public:
             }
             work_plays_ = plays_;
             next_play_ = 0;
+            GateFrame(guest, now_ms);
             if (block_ != 0) {
                 work_node_starts_ = std::exchange(node_starts_, {});
             }
@@ -1392,6 +1399,9 @@ public:
                 !slot_name.empty() &&
                 AnimationBase(slot_name) != AnimationBase(p.name)) {
                 took_over = slot_name;
+                if (gated_now_.contains(p.address)) {
+                    ++gate_put_back_;  // enemy-sync N1: its own play got past the gate (another path than wrap 40)
+                }
                 if (took_over_.size() < 256) {
                     took_over_.emplace_back(p.address, slot_name);
                 }
@@ -1667,6 +1677,57 @@ public:
                      actor, p, vtable >= main_ ? vtable - main_ : 0, function, body, body_vtable);
         }
         return std::nullopt;
+    }
+
+    // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h), the game frame's start: the asks the gate
+    // refused become today's takeover notes (once per name change, so Sync's wake and chase logic sees what it saw
+    // when the Mover put the owner's animation back), then the gate is filled from this frame's wishes. Only here is
+    // the table written (its one writer).
+    void GateFrame(CoopPuppet::Guest& guest, u64 now_ms) {
+        CoopCopyGate::Table& gate = CoopCopyGate::TheTable();
+        for (CoopCopyGate::RefusedAsk& r : gate.Take()) {
+            if (wanted_.size() < 256 || wanted_.contains(r.address)) {
+                wanted_[r.address] = {r.name, now_ms};  // issue 157: played once again if it becomes ours
+            }
+            if (!CoopCopyGate::NewAsk(refused_name_, r.address, r.name,
+                                      [](std::string_view n) { return AnimationBase(n); })) {
+                continue;
+            }
+            if (took_over_.size() < 256) {
+                took_over_.emplace_back(r.address, r.name);
+            }
+        }
+        std::vector<CoopCopyGate::GateEntry> entries;
+        gated_now_.clear();
+        const bool fresh = now_ms <= want_ms_ || now_ms - want_ms_ <= kGateStaleMs;
+        if (CoopCopyGate::Table::On() && main_ != 0 && block_ != 0 && fresh) {  // (no block: no owner play either)
+            for (const PlayWish& p : work_plays_) {
+                if (!p.gate || p.slot != 0 || gated_now_.contains(p.address) ||
+                    std::find(ungate_.begin(), ungate_.end(), p.address) != ungate_.end() ||
+                    !Alive(guest, p.address)) {
+                    continue;
+                }
+                const u64 controller = Controller(guest, p.address);
+                if (controller == 0) {
+                    continue;
+                }
+                entries.push_back({controller, p.address});
+                gated_now_.insert(p.address);
+            }
+        }
+        ungate_.clear();
+        gate.Update(entries);
+        std::erase_if(refused_name_, [this](const auto& e) { return !gated_now_.contains(e.first); });
+        const u64 refused = gate.RefusedTotal();
+        if (now_ms - gate_log_ms_ >= kGateLogMs &&
+            (refused != gate_refused_said_ || gate_put_back_ != gate_put_back_said_)) {
+            gate_log_ms_ = now_ms;
+            LOG_INFO(Core, "coop: objects: copies: {} own plays refused at the game's play, {} put back after "
+                           "({} gated now)",
+                     refused - gate_refused_said_, gate_put_back_ - gate_put_back_said_, gated_now_.size());
+            gate_refused_said_ = refused;
+            gate_put_back_said_ = gate_put_back_;
+        }
     }
 
     // Present thread: the copies whose own AI put another animation in slot 0
@@ -1992,6 +2053,16 @@ private:
     std::unordered_map<u64, std::uint64_t> checked_sample_;  // actor: sample time checked
     std::unordered_map<u64, std::pair<std::string, u64>> played_at_;  // actor: name, ms
     std::vector<std::pair<u64, std::string>> took_over_;  // copies whose own AI changed slot 0, and to what
+    // enemy-sync phase 1 (GateFrame, coop_copy_gate.h).
+    static constexpr u64 kGateStaleMs = 2500;  // no wish list this long (Sync::kPoseStaleUs): nothing gated
+    static constexpr u64 kGateLogMs = 5000;
+    std::unordered_set<u64> gated_now_;                   // the copies gated this frame
+    std::vector<u64> ungate_;                             // made ours since the last frame (Release)
+    std::unordered_map<u64, std::string> refused_name_;   // the last own ask refused per copy (one note per change)
+    u64 gate_put_back_ = 0;
+    u64 gate_refused_said_ = 0;
+    u64 gate_put_back_said_ = 0;
+    u64 gate_log_ms_ = 0;
     std::vector<std::pair<u64, std::string>> own_deaths_;  // row 175: copies whose own death was not covered
     std::unordered_set<u64> kept_own_;  // row 175: copies showing their own death/stun now (logged once)
     std::unordered_map<u64, std::string> kept_idle_;  // B2: copies keeping their own idle, and which (KeepsOwnIdle)
