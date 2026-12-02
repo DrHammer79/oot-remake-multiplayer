@@ -329,18 +329,13 @@ bool Balloons::Block(Game& game) {
 }
 
 // The part's T_Text_00 shows `name` (from one of the part's own slots: the text box keeps the pointer, so a new name
-// goes into a slot the box has not shown for kNameReuseSteps steps; none free: the old name stays a step longer).
+// goes into a slot the box has not shown for kNameReuseSteps steps and CoopTextSlots::kReuseMs (row 411); none free:
+// the old name stays a step longer).
 bool Balloons::Name(Game& game, std::size_t i, std::uint64_t part, const std::string& name) {
     if (named_on_[i] == part && named_[i] == name) return true;
-    const bool shows = slot_[i] < kNameSlots;
-    const std::size_t from = shows ? slot_[i] : kNameSlots - 1;   // (none shown: slot 0 first)
-    std::size_t k = kNameSlots;
-    for (std::size_t n = 1; n <= kNameSlots && k == kNameSlots; ++n) {
-        const std::size_t c = (from + n) % kNameSlots;
-        if (shows && c == slot_[i]) continue;   // (never the one the box shows)
-        if (left_[i][c] == 0 || steps_ + 1 >= left_[i][c] + kNameReuseSteps) k = c;
-    }
-    if (k == kNameSlots) return named_on_[i] == part;   // (shown with its old name, set again next step)
+    const auto free = slots_[i].Free(steps_, now_ms_);
+    if (!free) return named_on_[i] == part;   // (shown with its old name, set again next step)
+    const std::size_t k = *free;
     const std::uint64_t slot = block_ + NameSlot(i, k);
     std::string bytes = name.substr(0, kSlotBytes - sizeof(Ref) - 1);
     bytes.push_back('\0');
@@ -352,9 +347,7 @@ bool Balloons::Name(Game& game, std::size_t i, std::uint64_t part, const std::st
         named_on_[i] = 0;
         return false;
     }
-    if (slot_[i] < kNameSlots) left_[i][slot_[i]] = steps_ + 1;   // (the slot the box showed till now)
-    left_[i][k] = 0;
-    slot_[i] = k;
+    slots_[i].Shows(k, steps_, now_ms_);   // (the slot the box showed till now waits)
     named_on_[i] = part;
     named_[i] = name;
     return true;
@@ -385,6 +378,8 @@ void Balloons::Colour(Game& game, std::size_t i, std::uint64_t part, std::uint32
 bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float width, float height,
                      const std::vector<Box>& keep_out) {
     const std::uint64_t screen = ScreenByVtable(game, addr::kBalloonVtable);
+    ++steps_;
+    now_ms_ = game.NowMs();
     if (screen != screen_) {
         screen_ = screen;
         used_.clear();  // a new screen (a load): the old parts went with the old one
@@ -403,15 +398,16 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
         }
         part_fade_ = {};
         part_of_ = {};
-        slot_.fill(kNameSlots);   // (the old screen's boxes went with it: every slot free)
-        left_ = {};
+        // Row 411: the boxes may still be drawn (the same screen found again a moment later, or the old one's last
+        // frames): the slots they showed wait as just left, never written at once (was: every slot free, slot 0
+        // written under a box still showing it).
+        for (auto& s : slots_) s.Leave(steps_, now_ms_);
     }
     seen_ = {};
     if (screen == 0) return false;
     const auto plan = PlanParts(far_to_near, width, height, keep_out);
     std::vector<std::uint64_t> now;
     if (!plan.empty() && Block(game)) {
-        ++steps_;
         for (const auto& tag : plan) {
             std::uint64_t part = 0;
             if (!ReadValue(game, screen + addr::kPartTable + tag.part * addr::kPartStride, part) || part == 0 ||

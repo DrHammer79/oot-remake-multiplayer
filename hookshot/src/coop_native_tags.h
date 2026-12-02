@@ -14,6 +14,7 @@
 #pragma once
 
 #include "coop_show_step.h"
+#include "coop_text_slots.h"
 
 #include <array>
 #include <cstddef>
@@ -77,6 +78,8 @@ public:
     virtual std::optional<std::uint64_t> CallFloat(std::uint64_t /*function*/, std::uint64_t /*x0*/, float /*s0*/) {
         return std::nullopt;
     }
+    // Row 411: a steady clock in ms for the name slots' reuse (CoopTextSlots); 0: none (the steps alone).
+    virtual std::uint64_t NowMs() { return 0; }
 };
 
 // A player's name as a game text may hold it: every byte below 0x20 (the game's tag byte 0x0E included) and DEL
@@ -200,9 +203,13 @@ public:
     // box shows or showed within kNameReuseSteps steps: it goes into another of the part's slots, and waits a step
     // with the old name shown when none is free. (One slot per part, rewritten in place, could show a frame of a
     // half-written or wrong-length name.)
+    // Row 411 (rc9: a tag glitched into random text): steps alone were not enough, a stalled frame (rc9: 150 to
+    // 225 ms) still draws a slot left 4 steps ago, and a screen found again forgot every slot's age and wrote slot 0
+    // at once. Now CoopTextSlots::Rotation: kNameReuseSteps steps AND CoopTextSlots::kReuseMs, ages kept over a
+    // screen change, 8 slots so a mark blinking with the voice still follows.
     static constexpr std::size_t kSlotBytes = 256;
-    static constexpr std::size_t kNameSlots = 3;
-    static constexpr std::uint64_t kNameReuseSteps = 4;
+    static constexpr std::size_t kNameSlots = 8;
+    static constexpr std::uint64_t kNameReuseSteps = CoopTextSlots::kReuseSteps;
     static constexpr std::size_t kBlockBytes = kSlotBytes * kNameSlots * addr::kParts + 16 * addr::kParts + 16;
     // A part's name slot k (< kNameSlots), from the block's start.
     static constexpr std::uint64_t NameSlot(std::size_t part_index, std::size_t k) {
@@ -229,15 +236,10 @@ private:
     std::array<std::uint64_t, addr::kParts> named_on_{};    // ... on which part object
     std::array<std::uint32_t, addr::kParts> rgb_{};         // the colour each part's text was given
     std::array<std::uint64_t, addr::kParts> rgb_on_{};
-    std::uint64_t steps_ = 0;                               // Steps on a screen with a block (the reuse clock)
-    // The name slot each part's box shows (kNameSlots: none).
-    std::array<std::size_t, addr::kParts> slot_ = [] {
-        std::array<std::size_t, addr::kParts> a{};
-        a.fill(kNameSlots);
-        return a;
-    }();
-    // When the box stopped showing each slot, steps_ + 1 (0: never shown, or not since the screen came).
-    std::array<std::array<std::uint64_t, kNameSlots>, addr::kParts> left_{};
+    std::uint64_t steps_ = 0;                               // Steps (the reuse clock in steps)
+    std::uint64_t now_ms_ = 0;                              // Game::NowMs at this step (the reuse clock in ms)
+    // Which of each part's name slots its box shows, and when each was left (row 411).
+    std::array<CoopTextSlots::Rotation<kNameSlots>, addr::kParts> slots_{};
 };
 
 }  // namespace CoopNativeTags

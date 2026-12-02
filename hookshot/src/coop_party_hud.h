@@ -25,9 +25,12 @@
 
 #include "coop_native_ui.h"
 #include "coop_show_step.h"
+#include "coop_text_slots.h"
 
 namespace CoopPartyHud {
 
+// Row 411: text slots per line of the HUD, used in turn (Hud::label_texts_).
+inline constexpr std::size_t kLabelTexts = 8;
 inline constexpr int kSlots = 15;      // at most: every other player of a full game (16 players); the pack has
                                        // party_hud.py SLOTS of them (Hud::slots_), the rest go to "+N"
 inline constexpr int kHearts = 20;     // party_hud.py HEARTS
@@ -307,6 +310,11 @@ private:
     };
     std::array<Glow, kSlots> glows_{};
     std::array<Label, kSlots + 2> labels_{};   // then "+N", then our own line
+    // Row 411: each line's text slots (kLabelTexts a line, used in turn: a text box keeps the pointer, so a line is
+    // never rewritten under the box showing it or that showed it a moment ago); kept over Find (a layout found again
+    // may still be drawn), with the clock they go by.
+    std::array<CoopTextSlots::Rotation<kLabelTexts>, kSlots + 2> label_texts_{};
+    std::uint64_t steps_ = 0, now_ms_ = 0;
 
     // A run-time gauge (a slot past the pack's, or every slot without a pack): made the first time a player needs it,
     // never in solo. It hangs in the HUD's layout: when that layout goes (scene, title, HUD made again) its panes go with
