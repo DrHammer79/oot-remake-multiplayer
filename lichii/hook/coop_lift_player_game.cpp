@@ -506,6 +506,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     SetFlightVelocity(step.velocity, now_us);
     if (step.flying != g.flying) {
         g.flying = step.flying;
+        // Owner (row 406): no lasting effects after a throw. Every end of the flight (released, blocked, a down, an
+        // event, grown up, kThrownMaxUs) drops any put still pinned (the start put lasts up to 200 ms otherwise);
+        // input, gravity (CarriedGravity -> 1) and the speed gives (HeldStill, OurFlightVelocity) end with input_off.
+        if (!step.flying) CoopObjects::ForgetOurLinkPut();
         if (step.flying) {
             if (local.our_link && step.velocity) {
                 LOG_INFO(Core, "coop: lift: P{} threw our Link: it flies from {:.2f} {:.2f} {:.2f} at {:.2f} {:.2f} "

@@ -2301,3 +2301,23 @@ TEST_CASE("row 406 rc8c: thrown while our held Link had sunk 1.2 m under the han
     CHECK_FALSE(s.blocked);
     CHECK(at[0] > 5.0f);  // flew on ~5 m (rc8c: 0 m)
 }
+
+TEST_CASE("row 406 rc8c (fails on 60fb2f97e, B 29930): a throw that finds our held Link sunk under the hands is not ended on its first frames") {
+    std::uint64_t now = 0;
+    Local here;
+    here.self = 2;
+    here.our_link = Vec3{1.0f, 0.0f, 3.0f};  // stood on the floor (y 0) when lifted
+    here.young = true;
+    Victim v;
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 4}, here, Vec3{1.5f, 2.0f, 3.0f}, now).refusal == proto::LiftRefusal::none);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 4, {}, {}}, now);
+    v.Frame(here, now += kFrame);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {1, 2, 3}, 4, Vec3{6, 0, 0}, {}}, now);
+    Local sunk = here;
+    sunk.our_link = Vec3{1.0f, 0.8f, 3.0f};  // rc8c B: let go at 96.72 with the hands at ~97.9
+    for (int i = 0; i < 3; ++i) {
+        const auto s = v.Frame(sunk, now += kFrame);
+        CHECK(s.flying);
+        CHECK_FALSE(s.released);  // rc8c: released + blocked on frame 1 ('the game stopped it', B 29930 ... 34762)
+    }
+}
