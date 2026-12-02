@@ -920,6 +920,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             slot.body_move = true;
                         }
                         slot.native_parked = true;
+                        slot.native_live_frames = 0;
                         slot.native_far = 0;
                         slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
                         slot.native_keep_at.reset();
@@ -938,6 +939,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         Pose(slot, guest, t->position, &t->rotation, now_ms);
                         slot.body_move = true;
                         slot.native_parked = false;
+                        slot.native_live_frames = 0;
                         slot.native_park_at.reset();
                         slot.native_far = 0;
                         slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
@@ -947,6 +949,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
                         // different floor): with the game's own setter, as a copy with a body.
                         native_live();
+                        if (slot.native_live_frames < kCarrierReadyFrames) ++slot.native_live_frames;
                         Vec3 at{};
                         if (ReadValue(guest, slot.actor + addr::kActorPosition, at)) {
                             NativeKeep(slot, guest, at, *t, now_ms);
@@ -964,7 +967,13 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         }
                         const bool was_settling = slot.native_settling;
                         const auto own = OwnCommand(guest, slot.actor);
-                        if (NativeSettle(slot.native_settling, slot.native_settle_frames, own) && !was_settling &&
+                        // carry-hold-rc13 (review carry-rca-rc13): in a carry its own commands are the carry's
+                        // (CarrierPoseCall's 'LiftReady' ..., not move commands): the real Player that holds stays
+                        // shown, never hidden for its donor as a settle.
+                        if (slot.third_carried != 0) {
+                            slot.native_settling = false;
+                            slot.native_settle_frames = 0;
+                        } else if (NativeSettle(slot.native_settling, slot.native_settle_frames, own) && !was_settling &&
                             own && std::find(slot.native_own_said.begin(), slot.native_own_said.end(), *own) ==
                                        slot.native_own_said.end()) {
                             slot.native_own_said.push_back(*own);  // (once a command: a staircase has many steps)
@@ -3448,13 +3457,15 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     // Wait (no try spent) while it is parked or settling (NativeSettle: its own fall, landing, roll), and while its
     // Lifter's state is not 0 (the try step refuses at once: dump main+0x2e50570 `ldr w8,[x0,#0x2b0]` .. `mov w0,wzr`).
     // A wait that never ends is the Victim's kNoHoldUs (freed, input back, the carrier told).
-    const bool carrier_ready = !slot.native || (!slot.native_parked && !slot.native_settling);
+    // (review carry-rca-rc13: not native_settling, which the carry's own 'LiftReady' sets again every frame: frames
+    // live on its place since the unpark, whatever it plays.)
+    const bool carrier_ready = th::CarrierReady(slot.native, slot.native_parked, slot.native_live_frames);
     const bool lifter_busy = lifter_read && g.state != 0 && !held && !other;
     const bool busy = !held && (!carrier_ready || lifter_busy);
     if (want && busy && !slot.third_busy_said) {
         slot.third_busy_said = true;
         Say(who + "'s Lifter waits to take " + whom + " (" +
-            (!carrier_ready ? (slot.native_parked ? "parked above its place" : "settling on its place")
+            (!carrier_ready ? (slot.native_parked ? "parked above its place" : "just put back on its place")
                             : "its Lifter in state " + std::to_string(g.state)) +
             "): no lift call until it stands and its Lifter is free");
     }

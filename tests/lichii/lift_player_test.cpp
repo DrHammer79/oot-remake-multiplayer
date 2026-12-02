@@ -2589,3 +2589,32 @@ TEST_CASE("carry-hold-rc13 (row 430): thrown while the carrier copy's Lifter did
         }
     }
 }
+
+TEST_CASE("carry-hold-rc13 review: the carrier plays LiftReady after the unpark, not busy, the lift is called") {
+    using D = ThirdHold::Do;
+    using third_hold::CarrierReady;
+    using third_hold::kCarrierReadyFrames;
+    // Parked: never ready. Just unparked: not ready until kCarrierReadyFrames live frames, whatever it plays.
+    CHECK_FALSE(CarrierReady(true, true, 1000));
+    CHECK_FALSE(CarrierReady(true, false, 0));
+    CHECK_FALSE(CarrierReady(true, false, kCarrierReadyFrames - 1));
+    CHECK(CarrierReady(true, false, kCarrierReadyFrames));
+    CHECK(CarrierReady(false, true, 0));  // not a real Player: no park of its own
+    // rc13 B 7210 -> 7214: unparked, then its own command is the carry's 'LiftReady' (not a move command, which made the
+    // old settle gate true every frame). Only the live frames count: after them the lift is called.
+    ThirdHold t;
+    std::uint32_t live = 0;
+    int lifts = 0;
+    for (int frame = 0; frame < 40; ++frame) {
+        const bool busy = !CarrierReady(true, false, live);
+        if (live < kCarrierReadyFrames) ++live;
+        const auto d = t.Frame(true, false, false, busy);
+        if (frame < static_cast<int>(kCarrierReadyFrames)) REQUIRE(d == D::nothing);
+        if (d == D::lift) ++lifts;
+    }
+    CHECK(lifts >= 1);
+    // A carrier live long before the carry (unparked earlier) is ready at once.
+    ThirdHold n;
+    CHECK(n.Frame(true, false, false, !CarrierReady(true, false, kCarrierReadyFrames)) == D::bind);
+    CHECK(n.Frame(true, false, false, !CarrierReady(true, false, kCarrierReadyFrames)) == D::lift);
+}
