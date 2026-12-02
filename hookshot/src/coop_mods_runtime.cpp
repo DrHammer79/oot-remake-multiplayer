@@ -63,7 +63,7 @@ CoopModScreens::Sound ScreenSound(const HosCoopApi* api, void* ctx, std::uint64_
         if (api->call(ctx, &k, &r) == 0) return std::nullopt;
         return r;
     };
-    return CoopModScreens::PlaySound(read, call, screen, name);
+    return CoopModScreens::PlaySound(read, call, CoopRuntime::MainBase(), screen, name);
 }
 
 namespace {
