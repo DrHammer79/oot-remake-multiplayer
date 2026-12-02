@@ -4,7 +4,10 @@
 // hidden drift that ends in a one-frame teleport.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
+#include <vector>
 
 #include "coop_native_keep.h"
 
@@ -96,18 +99,51 @@ TEST_CASE("native keep: the meter's line every 5 s while anything was done, none
     CHECK_FALSE(m.Step(Keep{}, 12000).has_value());  // a quiet 5 s: no line
 }
 
-TEST_CASE("native keep: a nudge goes on by the body's own move (review-carry-400: a setter a frame late)") {
+namespace {
+// Row 432: the game's loop as it runs. Each frame the director reads the real Player (`at`), our write (nudge or
+// put-back) lands, then the Player's own code moves it by its player's stick. The stick plays `lead` frames before
+// the show delay's place (`want`) has it. Their player runs 4 s at 6 m/s, stands 4 s, again. `own_lead`: the
+// rc9..rc13 extra (2ddb9cb69): the nudge went on by the Player's own velocity from its last two reads x dt.
+struct LoopResult {
+    int snaps = 0;
+    float worst_gap = 0.0f;
+};
+LoopResult RunLoop(bool own_lead) {
     const double dt = 1000.0 / 60.0;
-    const Keep plain = Step({0, 0, 0}, {1.0f, 0, 0}, dt, kFar);
-    const Keep led = Step({0, 0, 0}, {1.0f, 0, 0}, dt, kFar, Vec3{6.0f, -9.0f, 1.2f});
-    REQUIRE(plain.kind == Kind::nudge);
-    REQUIRE(led.kind == Kind::nudge);
-    CHECK(led.to[0] - plain.to[0] == doctest::Approx(6.0f * dt / 1000.0));
-    CHECK(led.to[2] - plain.to[2] == doctest::Approx(1.2f * dt / 1000.0));
-    CHECK(led.to[1] == doctest::Approx(0.0f));  // height still its own
-    // A read across a warp or a put-back (90 m/s) is no run: no lead.
-    const Keep warp = Step({0, 0, 0}, {1.0f, 0, 0}, dt, kFar, Vec3{90.0f, 0, 0});
-    CHECK(warp.to[0] == doctest::Approx(plain.to[0]));
-    // No nudge, no lead (inside the band nothing is written).
-    CHECK(Step({0, 0, 0}, {0.1f, 0, 0}, dt, kFar, Vec3{6.0f, 0, 0}).kind == Kind::none);
+    const int lead = 6;  // 100 ms
+    std::vector<float> stick(lead + 1, 0.0f);
+    Vec3 body{0, 0, 0};
+    Vec3 want{0, 0, 0};
+    std::optional<Vec3> last;
+    LoopResult r;
+    for (int f = 0; f < 3600; ++f) {
+        const float now_speed = (f / 240) % 2 == 0 ? 6.0f : 0.0f;
+        stick.push_back(now_speed);
+        const float shown_speed = stick.front();
+        stick.erase(stick.begin());
+        want[0] += shown_speed * static_cast<float>(dt) / 1000.0f;
+        const Vec3 at = body;
+        Keep k = Step(at, want, dt, kFar);
+        if (own_lead && last && k.kind == Kind::nudge) {
+            k.to[0] += (at[0] - (*last)[0]);  // own velocity x dt = its last frame's move
+            k.to[2] += (at[2] - (*last)[2]);
+        }
+        last = at;
+        if (k.kind == Kind::snap) ++r.snaps;
+        if (k.kind != Kind::none) body = k.to;                         // our write lands first
+        body[0] += now_speed * static_cast<float>(dt) / 1000.0f;       // then the Player's own move
+        r.worst_gap = std::max(r.worst_gap, std::fabs(want[0] - body[0]));
+    }
+    return r;
+}
+}  // namespace
+
+TEST_CASE("native keep: row 432: a running real Player is never put back (the nudge is no second move)") {
+    const LoopResult kept = RunLoop(false);
+    CHECK(kept.snaps == 0);
+    CHECK(kept.worst_gap < 1.0f);
+    // The rc9..rc13 own-velocity lead on the nudge moved the Player twice a frame: it ran off and was put back.
+    const LoopResult old = RunLoop(true);
+    CHECK(old.snaps > 0);
+    CHECK(old.worst_gap > kFar);
 }

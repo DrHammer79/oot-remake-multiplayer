@@ -883,7 +883,6 @@ private:
         std::uint32_t native_far = 0;       // its frames in a row put back on its player's place (row 11)
         std::uint64_t native_keep_ms = 0;   // row 405: the last frame CoopNativeKeep::Step ran (0: none yet)
         CoopNativeKeep::Meter native_keep_meter;  // row 405: its proof line
-        std::optional<Vec3> native_keep_at;  // row 405: where it was read last frame (its own velocity)
         bool native_parked = false;         // row 11 animations: a real Player parked out of sight (NativeShown)
         // Row 381 (owner rc17s: "Link puppet sometimes does a roll walking down stairs", "puppets roll randomly"):
         // the real Player is run by the game, so it plays commands of its own. Parked 500 m up with gravity 0 it is
