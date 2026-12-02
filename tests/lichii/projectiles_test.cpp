@@ -1333,7 +1333,7 @@ TEST_CASE("shots: a held bomb's path is read between two samples, never carried 
     CHECK(path.At(900'000)[0] == doctest::Approx(0.0f));
     CHECK(path.At(1'050'000)[0] == doctest::Approx(0.5f));
     CHECK(path.At(1'500'000)[0] == doctest::Approx(1.0f));
-    for (std::uint64_t t = 2'000'000; t < 2'000'000 + 20 * 33'000; t += 33'000) {
+    for (std::uint64_t t = 2'000'000; t < 2'000'000 + (shots::HeldPath::kKeep + 4) * 33'000; t += 33'000) {
         path.Add({t, {float(t) / 1e6f, 1.0f, 0.0f}, {}});
     }
     CHECK(path.At(0)[0] > 2.0f);  // only the newest kKeep are kept
