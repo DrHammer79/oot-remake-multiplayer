@@ -49,12 +49,13 @@ inline constexpr int kPvpBlade = 74;      // gap 4: the _Pvp copies' swords' att
 inline constexpr int kLiftCarried = 75;   // lift-hold-0131: our carried Link's gravity 0 while a lift places it (coop_objects.cpp)
 inline constexpr int kCarriedPose = 76;   // lift-anim-0131: our carried Link held in the carried pose on our screen (coop_carried_pose.h)
 inline constexpr int kLiftThrown = 77;    // lift-throw-0131-2: our thrown Link's velocity, after its gravity (coop_objects.cpp)
+inline constexpr int kLiftHeldStill = 78; // row 385: our held Link's velocity 0 every held frame, after the throw's (coop_objects.cpp)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
                                  kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade, kLiftCarried,
-                                 kCarriedPose, kLiftThrown};
+                                 kCarriedPose, kLiftThrown, kLiftHeldStill};
 
 constexpr bool Unique() {
     for (std::size_t i = 0; i < kAll.size(); ++i) {

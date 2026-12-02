@@ -789,8 +789,8 @@ public:
     // late cannot leave the body and its model at the parked spot (rc3 A: weapons 'left behind 499 m').
     static constexpr std::uint8_t kBodySettleFrames = 10;
     // The setter's queue in the game: actor -> [+0x270] -> [+0x50] physics -> [+0x20] controller set; its word
-    // +0x228 & 3 is a teleport still waiting, and the setter DROPS a new one while it waits (main+0x4c6630,
-    // docs/native-puppets.md 'What the game's setter does').
+    // +0x228 & 3 is a teleport still waiting; a new call while it waits REPLACES its place with ours (row 398,
+    // main+0x4c6630 -> 0x4c6788; docs/native-puppets.md 'What the game's setter does').
     static constexpr std::uint64_t kSetQueueWord = 0x228;
     // sync-lag-0131-2 (row 380): Move no longer waits on that queue (carry-body-0121-3 waited up to 30 frames: the
     // body, and with it the picture on frames we did not write, stood still up to 0.5 s, then jumped). A call the
