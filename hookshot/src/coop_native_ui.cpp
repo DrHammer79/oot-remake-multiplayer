@@ -941,6 +941,7 @@ std::optional<std::string> HeldBanner() {
 }
 
 bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& held, std::uint64_t now_ms) {
+    ++steps_;   // (row 411: the fixed slots' clock in steps)
     const std::uint64_t screen = BannerScreen(game);
     if (screen == 0) {
         {
@@ -1017,17 +1018,17 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
         // length (game-ui.md Text: +0xf0, +0x124) and lays it out from there, so the text it shows is never rewritten
         // under it. Before, each change rewrote the one shown buffer in place (0.12.0's blank line after each set,
         // revive-flicker-0121: the leading cause; the owner's rc check proves it).
-        const std::size_t next = (held_slot_ + 1) % TextRing::kFixed;
-        // give-revive-0130: a slot the box showed less than kFixedReuseMs ago may still be on a picture being drawn:
-        // the text waits for a later step (the box keeps showing the last one, unchanged). Only for a banner of ours
-        // that is up: a banner put up now shows nothing of ours yet.
-        const std::uint64_t left = fixed_left_ms_[next];
-        if (up_ && !shut && left != 0 && now_ms + 1 < left + TextRing::kFixedReuseMs) return true;
+        // give-revive-0130 / row 411: a slot the box showed less than 4 steps AND kFixedReuseMs ago may still be on a
+        // picture being drawn (rc9: stalls of 150 to 225 ms): the text waits for a later step (the box keeps showing
+        // the last one, unchanged). Only for a banner of ours that is up: a banner put up now shows nothing of ours
+        // yet, so the next slot after the one set last is taken then.
+        const auto free = fixed_.Free(steps_, now_ms);
+        if (!free && up_ && !shut) return true;
+        const std::size_t shown = fixed_.shown();
+        const std::size_t next = free ? *free : (shown < TextRing::kFixed ? shown + 1 : 0) % TextRing::kFixed;
         const std::uint64_t ref = ring.PutFixed(game, next, text);
         if (ref == 0 || !Set(game, screen, ref, opening)) return true;
-        fixed_left_ms_[held_slot_] = now_ms + 1;   // (the slot the box showed till now)
-        fixed_left_ms_[next] = 0;
-        held_slot_ = next;   // (only once set: a failed set leaves the box on the slot it shows)
+        fixed_.Shows(next, steps_, now_ms);   // (only once set: a failed set leaves the box on the slot it shows)
         tint_.Restore(game, ring);   // (the held line in the game's own colour)
         if (opening && !Raise(game, screen)) return true;
         shown_ = text;
