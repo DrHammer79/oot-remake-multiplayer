@@ -1655,6 +1655,85 @@ private:
     float applied_ = 1.0f;
 };
 
+// Rows 435/436 (owner rc0130: "cucco sinks"; Coordinator #234 22:31: freeze the held copy while held): a copy its
+// owner holds that is NOT yet (or not) held by a Lifter here is teleported to its owner's places with its speed
+// cleared (row 385, Mover::StillCall). Between two teleports its own controller's gravity still pulled it, and a
+// Cucco in the air answers with its 'Flap' fall: low in the hands. So a copy whose speed is cleared through the
+// proven controller class (the Cucco's is the Player's, main+0x4c34f10: owner-rc0130 A 10504) also gets gravity
+// scale 0 by that controller's own SetGravityScale (the call HeldGravity gives our Link), once; kQuietFrames after
+// its last clear (thrown, put down, taken by a Lifter here, which holds it by the game's own carry) it gets 1 back.
+// One call a frame at most (the caller's rule); kMax copies at once (more: those keep their gravity, as before).
+class HeldCopyGravity {
+public:
+    static constexpr std::uint32_t kQuietFrames = 6;
+    static constexpr std::size_t kMax = 16;
+    struct Want {
+        std::uint64_t actor = 0;
+        float scale = 1.0f;
+    };
+    // The Mover cleared this copy's speed this frame (a held copy on the proven controller class).
+    void Stilled(std::uint64_t actor) {
+        if (actor == 0) return;
+        for (auto& e : entries_) {
+            if (e.actor == actor) {
+                e.quiet = 0;
+                return;
+            }
+        }
+        if (entries_.size() < kMax) entries_.push_back(Entry{actor, 0, false});
+    }
+    // Once a frame: the call to make, if any. 0 first (a copy just stilled that still has its gravity), then 1 for a
+    // copy not stilled for kQuietFrames; a copy never given 0 is forgotten without a call.
+    std::optional<Want> Frame() {
+        std::optional<Want> want;
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            if (it->quiet < kQuietFrames) ++it->quiet;
+            if (it->quiet >= kQuietFrames && !it->off) {
+                it = entries_.erase(it);
+                continue;
+            }
+            if (!it->off) {
+                if (!want || want->scale != 0.0f) want = Want{it->actor, 0.0f};
+            } else if (it->quiet >= kQuietFrames && !want) {
+                want = Want{it->actor, 1.0f};
+            }
+            ++it;
+        }
+        return want;
+    }
+    // The call for `want` was made.
+    void Given(const Want& want) {
+        for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+            if (it->actor != want.actor) continue;
+            if (want.scale == 0.0f) {
+                it->off = true;
+            } else {
+                entries_.erase(it);
+            }
+            return;
+        }
+    }
+    // The copy is gone (deleted, its controller not the proven class any more): nothing is owed to it.
+    void Gone(std::uint64_t actor) {
+        for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+            if (it->actor == actor) {
+                entries_.erase(it);
+                return;
+            }
+        }
+    }
+    void Reset() { entries_.clear(); }  // a new game process
+    std::size_t Size() const { return entries_.size(); }
+
+private:
+    struct Entry {
+        std::uint64_t actor = 0;
+        std::uint32_t quiet = 0;
+        bool off = false;
+    };
+    std::vector<Entry> entries_;
+};
+
 // The call's checks: a vtable in main's data and a function in main's text, 4-byte aligned (as NativeGravity).
 inline bool GravityCallOk(std::uint64_t main, std::uint64_t vtable, std::uint64_t function) {
     namespace g = carried_gravity;

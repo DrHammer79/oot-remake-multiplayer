@@ -437,6 +437,19 @@ std::optional<Call> Director::OwnState(Guest& guest) {
 
 // Once a frame, the full-body pose copy (coop_pose.cpp): our skeleton is
 // read and each live puppet's is written.
+// Rows 435/436 (owner rc0130 4f9b8f29c: the carrier "gliding frozen in the carry pose", and on a first pick-up the
+// Cucco "equipped as a sword" with the carrier running arms down): a real Player takes no bones, so while its Lifter
+// holds a thing for its player its own AI showed a carry only as far as CarrierPoseCall could pin one clip on slot 0.
+// While it holds (an object, or a carried player on a third game) it takes its player's body poses as their copy
+// does: the same skeleton our own Link's pose is read from (CoopPose::OnCalcFrame reads ours and writes theirs by one
+// finder), so its arms, legs and the hand the Lifter binds to are the ones on its player's own screen (the pick-up,
+// the arms-up walk, the throw). Not while parked, and never a Character Select character.
+bool Director::HolderTakesPose(const Slot& slot) const {
+    return slot.phase == Phase::live && slot.actor != 0 && slot.native && !slot.native_parked &&
+           slot.number < kDonorBase && !IsCharacterActor(slot.actor_name) &&
+           ((slot.object_actor != 0 && slot.object_last_held) || (slot.third_carried != 0 && slot.third_last_held));
+}
+
 void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
     if (!pose_copy_) {
         return;
@@ -451,6 +464,8 @@ void Director::PoseFrame(Guest& guest, std::uint64_t now_ms) {
             if (const std::uint8_t number = PoseNumberOf(slot.number, slot.shown != Show::hide); number != 0) {
                 puppets.emplace_back(number, slot.actor);
             }
+        } else if (HolderTakesPose(slot)) {
+            puppets.emplace_back(PlayerOf(slot.number), slot.actor);
         }
     }
     CoopPose::OnCalcFrame(guest, input_.main_base, puppets, now_ms);
@@ -3338,16 +3353,16 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     const std::uint8_t number = static_cast<std::uint8_t>(slot.number);
     std::string command = target != nullptr && target->anim ? target->anim->name : std::string();
     // Rows 435/436 (owner rc0130: "carry animation stops immediately"): a carried object's holder samples a Lift*
-    // command only for the pick-up; after it the sample is a stand or a move. While its Lifter holds the object the
-    // carry pose stays on the last Lift* command its samples gave; a player carry is as before (its samples are
-    // Lift* for the whole carry).
-    if (CoopCarriedPose::CarrierCommand(command)) {
-        slot.carrier_command = command;
-    } else if (slot.object_actor != 0 && slot.object_last_held && !slot.carrier_command.empty()) {
-        command = slot.carrier_command;
-    } else {
-        slot.carrier_command.clear();
-    }
+    // command only for the pick-up; after it the sample is a stand or a move. A player carry is as before (its
+    // samples are Lift* for the whole carry).
+    // Owner 4f9b8f29c (B 15004-15037: a first take that settled only after the pick-up; no 'carries on this game'
+    // line for that whole carry): the kept command was forgotten on every frame the Lifter did not hold yet, so a
+    // late take had none and the holder ran arms down with the thing on its hand. No memory now: whenever its Lifter
+    // holds an object and the sample is no Lift* command, the command is the game's own lift-up, which ends arms up
+    // (CoopCarriedPose::HeldObjectCommand). Its body poses come on top (HolderTakesPose): this clip is what shows
+    // under them, and all that shows if no pose comes.
+    command = std::string(
+        CoopCarriedPose::HeldObjectCommand(command, slot.object_actor != 0 && slot.object_last_held));
     // Row 414: an object its Lifter holds for its player is a carry too (arms up, as on its player's screen).
     const bool carrying = ((slot.third_carried != 0 && slot.third_last_held) ||
                            (slot.object_actor != 0 && slot.object_last_held)) &&
