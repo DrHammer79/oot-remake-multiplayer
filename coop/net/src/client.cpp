@@ -66,6 +66,9 @@ constexpr std::uint64_t kPongIntervalUs = 125'000;
 // when its time is up; we wait this much longer for that REFUSED.
 constexpr std::uint64_t kKnockMarginUs = 5'000'000;
 
+// Seed gate: how often an attempt asks again for ClientConfig::seeds while the game still hashes its mods.
+constexpr std::uint64_t kSeedPollUs = 250'000;
+
 // Time passed since `then`; 0 when an injected clock stepped back.
 constexpr std::uint64_t elapsed(std::uint64_t now, std::uint64_t then) {
   return now >= then ? now - then : 0;
@@ -135,6 +138,7 @@ std::string_view to_string(EventKind kind) {
     case EventKind::host_changed: return "host changed";
     case EventKind::player_equip: return "player equip";
     case EventKind::waiting_for_host: return "waiting for host";
+    case EventKind::checking_seeds: return "checking seeds";
   }
   return "unknown";
 }
@@ -158,6 +162,11 @@ std::string_view refuse_reason_text(proto::RefuseReason reason) {
     case proto::RefuseReason::not_let_in:
       return "the host did not let you in (they said no, did not answer in time, or left): "
              "ask them, then join again";
+    case proto::RefuseReason::wrong_world:
+      return "the host plays another randomizer seed than this game (or none, or this game plays one the host "
+             "does not): only games on the host's seed join";
+    case proto::RefuseReason::world_not_ready:
+      return "the host's game is still checking its randomizer seed: join again in a moment";
     case proto::RefuseReason::wrong_coop_version:
       return "another co-op version: this game and the host's are different releases; "
              "run Update.bat in the older kit so both have the newest";
@@ -235,6 +244,23 @@ void Client::stop() {
 }
 
 void Client::begin_attempt() {
+  // Seed gate: HELLO names the seeds this game plays; until they are hashed, no connection (the server would
+  // turn a seed it cannot check away).
+  hello_seeds_.reset();
+  if (config_.seeds) {
+    hello_seeds_ = config_.seeds();
+    if (!hello_seeds_) {
+      if (!std::exchange(seed_wait_said_, true)) {
+        Event event;
+        event.kind = EventKind::checking_seeds;
+        push(std::move(event));
+      }
+      state_ = State::waiting_retry;
+      retry_at_us_ = now_us() + kSeedPollUs;
+      return;
+    }
+  }
+  seed_wait_said_ = false;
   attempt_started_us_ = now_us();
   held_until_us_ = 0;
   cipher_.reset();
@@ -319,6 +345,7 @@ void Client::service(std::uint32_t wait_ms) {
         if (event.peer == peer_ && state_ == State::connecting) {
           steady_throttle(peer_);  // report 37: ENet's throttle never falls (enet_throttle.hpp)
           proto::Hello hello = config_.hello;
+          if (hello_seeds_) hello.seeds = *hello_seeds_;  // (seed gate)
           last_receive_us_ = now_us();  // the server answered the connect
           // The token of our last place, shown before HELLO: with it the
           // server lets this connection take over our own quiet place.
@@ -549,6 +576,7 @@ void Client::on_receive(const std::uint8_t* data, std::size_t size,
       event.refuse_reason = refused->reason;
       event.reconnecting = ever_welcomed_;
       event.same_network_key = used_same_network_key_;
+      event.world = refused->world;  // seed gate: what the host plays (wrong_world)
       push(std::move(event));
     } else if (channel == proto::kChannelProgress &&
                early_.size() < config_.max_early_messages) {
@@ -869,10 +897,6 @@ bool Client::send_raw(const proto::Message& message, std::uint8_t channel) {
     ++race_dropped_;
     return true;
   }
-  if (world_held_ && proto::race_private(message)) {  // held out of the host's world: kept in our game
-    ++held_dropped_;
-    return true;
-  }
   std::vector<std::uint8_t> bytes;
   if (proto::encode(message, bytes) != proto::Error::none) return false;
   return send_packet(bytes, channel);
@@ -940,7 +964,6 @@ void Client::clear_shared() {
   our_join_.reset();
   their_joins_.clear();
   pending_.clear();
-  held_flags_.clear();
   host_number_ = 0;
   race_ = false;  // a new session: off until its host's settings say on
 }
@@ -948,30 +971,12 @@ void Client::clear_shared() {
 void Client::settle_pending(std::span<const proto::FlagEntry> flags) {
   for (const proto::FlagEntry& flag : flags) {
     pending_.erase(key_of(flag));
-    // (a count change held back was in no total the host told: it still goes out)
-    const auto held = held_flags_.find(key_of(flag));
-    if (held != held_flags_.end() && !is_delta(held->second)) held_flags_.erase(held);
   }
-}
-
-void Client::set_world_held(bool held) {
-  world_held_ = held && !(host_number_ != 0 && host_number_ == player_number_);
-  if (world_held_ || held_flags_.empty() || state_ != State::connected) return;
-  std::vector<proto::FlagEntry> list;
-  list.reserve(held_flags_.size());
-  for (const auto& entry : held_flags_) list.push_back(entry.second);
-  if (!send_flags(list, false)) return;  // (kept: the next call tries again)
-  for (const proto::FlagEntry& flag : list) pending_.try_emplace(key_of(flag), flag);
-  held_flags_.clear();
 }
 
 bool Client::on_host(std::uint8_t number) {
   if (number == host_number_) return false;
   host_number_ = number;
-  if (number == player_number_) {  // our world is the session's now: not held (row 281), before anything is sent
-    world_held_ = false;
-    held_flags_.clear();  // (all of it is in pending_ too, or is a count our snapshot carries)
-  }
   if (pending_.empty()) return true;
   std::vector<proto::FlagEntry> list;
   list.reserve(pending_.size());
@@ -988,8 +993,6 @@ bool Client::on_host(std::uint8_t number) {
       store_flags(list);
       pending_.clear();
     }
-  } else if (world_held_) {
-    for (const proto::FlagEntry& flag : list) held_flags_.try_emplace(key_of(flag), flag);  // (the new host has none)
   } else {
     send_flags(list, false);  // still pending until the new host answers
   }
@@ -1058,7 +1061,6 @@ bool Client::set_flags(std::span<const proto::FlagEntry> flags) {
       }
     };
     keep(pending_);
-    if (world_held_) keep(held_flags_);
   }
   return true;
 }

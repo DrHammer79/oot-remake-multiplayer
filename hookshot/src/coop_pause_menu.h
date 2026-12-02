@@ -118,7 +118,11 @@ struct Request {
                       kCharAges,       // kCharAges: "on", "off", "child=N" or "adult=N" (coop_char_ages.h)
                       // kLocalStart: `text` is how many games this PC runs (kLocalFewest to kLocalMost), this one
                       // included: this game hosts them (when it does not yet) and the launcher starts the missing ones
-                      kLocalStart };
+                      kLocalStart,
+                      // Seed gate (docs/seed-gate.md, SetSeedOffer): kSeedYes: the offer's Yes (build the host's seed,
+                      // or turn the randomizer off); kSeedNo: the offer dropped (Back); kSeedOk: the done page's Okay
+                      // (the game closes).
+                      kSeedYes, kSeedNo, kSeedOk };
     Kind kind = Kind::kHost;
     std::string text;
 };
@@ -174,6 +178,25 @@ struct LocalGames {
 };
 // The most games of one PC: a controller each and a quarter of the screen (the kit's scripts\local-coop.ps1).
 inline constexpr int kLocalFewest = 2, kLocalMost = 4;
+
+// Seed gate (docs/seed-gate.md): a join the host refused for the randomizer seed, and what this game can do about it
+// (coop_seed_gate.h Offer), shown on the Join page in place of its rows until the player answers.
+// Its lines are notes (each short enough for a title button, coop_seed_gate.h kLineBytes; "" a blank line); the only
+// rows to press are Yes (kAsk, when `yes` is set) and Okay (kDone: the game closes). No row of its own goes back: the
+// menu's Back is the No (the title's Back button, the overlay's B), does nothing while the seed is built, and closes the
+// game as Okay does on the done page.
+struct SeedOffer {
+    enum class State { kAsk, kWorking, kDone, kFailed };
+    State state = State::kAsk;
+    std::vector<std::string> lines;
+    std::string yes;                 // kAsk: the Yes row's words; "" none (a seed this game cannot build: Back only)
+    std::string help;                // the help line under the rows ("" none: a long one pages on the title)
+    // Off the title (SetTitle: Longshot's menu, the - page): the Yes or Okay row's value (the box on its right), and the
+    // help in place of `help` when set. On the title the plain row and `help`, as every page's title rows.
+    std::string value;
+    std::string menu_help;
+    bool operator==(const SeedOffer&) const = default;
+};
 
 // A row as Hookshot draws it (the numbers are hos_coop_menu.h's HOS_COOP_MENU_*).
 enum class RowKind : std::uint8_t { kAction = 0, kChoice = 1, kToggle = 2, kHeading = 3, kNote = 4 };
@@ -251,6 +274,11 @@ public:
     // The last code this game joined with, offered first on the Join page as
     // "Join <host> again" (one press). An empty code: no such row.
     void SetRejoin(std::string host, std::string code);
+    // Seed gate (docs/seed-gate.md): the offer after a join refused for the randomizer seed; the Join page shows it
+    // (and opens on it when it comes) until the player answers (kSeedYes / kSeedNo) or it is set to nullopt. Its state
+    // follows what the module does with a Yes (SetSeedOffer again with the new state and status).
+    void SetSeedOffer(std::optional<SeedOffer> offer);
+    const std::optional<SeedOffer>& seed_offer() const { return seed_offer_; }
     // The Settings page's Controller and Keyboard rows, as CoopInput's
     // ControllerRow / KeyboardRow say them ("Controller: 2 - Xbox Wireless
     // Controller"). Empty: this Hookshot cannot choose (no patch 0015), so
@@ -355,7 +383,8 @@ private:
         kApproveJoins, kGoldSkulltulas, kRace, kFloorSwitches, kPauseWorld, kPvp, kPartyWait, kDbno, kDbnoTime, kDbnoHold, kDbnoHearts,
         kDifficulty, kDifficultyLife, kDifficultyDamage, kDifficultyCount,
         kCharAges, kCharChild, kCharAdult,
-        kLocalGames, kLocalStart
+        kLocalGames, kLocalStart,
+        kSeedYes, kSeedNo, kSeedOk
     };
     struct Line;   // a row, what it does and its help
     std::vector<Line> Lines() const;
@@ -403,6 +432,8 @@ private:
     std::string ip_before_;        // join_ip_ as it was when its typing began
     std::string password_before_;  // join_password_ as it was when its typing began
     std::string rejoin_host_, rejoin_code_;
+    std::optional<SeedOffer> seed_offer_;   // SetSeedOffer
+    void SeedOfferLines(std::vector<Line>& out) const;
     std::string controller_row_, keyboard_row_;
     std::optional<std::vector<std::string>> microphones_;
     std::string voice_words_, voice_note_;   // SetVoiceStatus

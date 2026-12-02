@@ -45,9 +45,7 @@ struct Glue {
     std::vector<std::string> differences;     // as last told
     std::map<std::uint8_t, std::size_t> guests_told;  // host: differences last told per guest
     std::map<std::uint8_t, int> seedless;  // a player's seed against the host's, as last told: 0 same, 1 none, 2 other files (#59)
-    // Row 281: this game (a guest) held out of the host's world, and why (WorldDiff::same: not held). Kept across a
-    // reconnect (its client keeps holding back): decided again once the host's list is known.
-    proto::World held;
+    std::optional<proto::JoinWorld> refusal;  // seed gate: the last REFUSED wrong_world's world, until taken
     std::vector<std::string> lines;
     void Line(std::string text) {
         if (lines.size() < 32) {
@@ -148,41 +146,18 @@ std::string Who(std::uint8_t number, std::string_view name) {
 
 std::string SeedlessLine(std::uint8_t number, std::string_view name, std::string_view seed) {
     return "Mods: " + Who(number, name) + " runs WITHOUT the randomizer seed " + std::string(seed) +
-           ": the base game (other items in chests), so it is held out of the host's world until it plays the seed";
+           ": the base game (other items in chests), another world than the host's";
 }
 
 std::string SeedExtraLine(std::uint8_t number, std::string_view name, std::string_view seed) {
     return "Mods: " + Who(number, name) + " plays the randomizer seed " + std::string(seed) +
-           ", not the host's: another world, so it is held out of the host's world until it plays the host's seed";
+           ", not the host's: another world";
 }
 
 std::string RandoSettingsName(const std::optional<std::vector<proto::ModSetting>>& host_values) {
     return host_values ? proto::rando_settings_name(*host_values) : std::string();   // (one home: mod_world)
 }
 
-std::string HeldLine(const proto::World& world, std::string_view host_seed, std::string_view settings) {
-    const std::string with = settings.empty() ? std::string() : " (" + std::string(settings) + ")";
-    const std::string held = "Randomizer: you are HELD out of the host's world (nothing you do reaches the others): ";
-    const std::string again = " Then RESTART the game and join again.";
-    switch (world.diff) {
-    case proto::WorldDiff::missing:
-        return held + "it plays seed " + world.seed + with +
-               ", your game does not. Your game makes it now, nothing to set: wait until the chat says it is ready." +
-               again;
-    case proto::WorldDiff::other_files:
-        return held + "its seed " + world.seed +
-               " is built unlike yours (another kit or OOTRR). Update to the host's kit." + again;
-    case proto::WorldDiff::extra:
-        return held + "you play seed " + world.seed + ", the host " +
-               (host_seed.empty() ? std::string("plays the base game") : "plays seed " + std::string(host_seed) + with) +
-               ". Your game switches to the host's now: wait until the chat says to restart." + again;
-    case proto::WorldDiff::same:
-        break;
-    }
-    return {};
-}
-
-std::string HeldEndLine() { return "Randomizer: you play the host's seed: you are in its world now"; }
 
 std::string SeedlessMineLine(std::string_view seed) {
     return "Mods: you run WITHOUT the host's randomizer seed " + std::string(seed) +
@@ -220,11 +195,23 @@ std::string SeedBackLine(std::uint8_t number, std::string_view name) {
     return "Mods: " + Who(number, name) + " runs the host's randomizer seed now";
 }
 
-bool HeldNow(const proto::ModList* host, const proto::ModList* mine, bool hashed) {
-    if (mine == nullptr) return false;
-    const proto::ModList none;
-    if (host == nullptr) return !proto::seed_missing(*mine, none).empty();  // (we play a seed)
-    return proto::world_held(*host, *mine) || (!hashed && !proto::seed_missing(*host, none).empty());
+std::optional<std::vector<proto::ModEntry>> HelloSeeds() {
+    Provider p;
+    {
+        Glue& g = TheGlue();
+        std::lock_guard lock(g.mutex);
+        p = g.provider;
+    }
+    if (!p.mine) return std::vector<proto::ModEntry>{};  // (no mod loader: the base game)
+    if (p.hashed && !p.hashed()) return std::nullopt;   // (asked first: true, then `mine` is final)
+    const std::optional<proto::ModList> mine = p.mine();
+    return mine ? proto::seed_entries(*mine) : std::vector<proto::ModEntry>{};
+}
+
+std::optional<proto::JoinWorld> TakeRefusal() {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    return std::exchange(g.refusal, std::nullopt);
 }
 
 void SetProvider(Provider provider) {
@@ -242,14 +229,11 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     case EventKind::reconnected:
     case EventKind::disconnected:
         if (event.kind == EventKind::disconnected) {
-            g.held = {};
-            client.set_world_held(false);  // (a game alone holds nothing back)
             CoopPauseWorldMode::OnLeft();  // (a game alone pauses as in solo)
         }
         g.Reset();  // each connection starts with nothing; the server gives the rest
         g.connected = event.kind != EventKind::disconnected;
         g.hosting = g.connected && client.is_host();
-        if (g.hosting) g.held = {};
         if (event.kind == EventKind::welcomed) {
             // A new session: Shared until its host says (a rejoin keeps it). The first player in is the host
             // from here and gets no host change: its own choice is in force now.
@@ -268,7 +252,6 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         g.host_number = client.host_number();
         g.shared_sent.reset();  // a new host sends its own values
         if (g.hosting) {
-            g.held = {};  // (the host's world is ours: the client holds nothing back, Client::on_host)
             g.host_values.reset();
             g.host_values_due = true;
             CoopGoldMode::OnHosting();  // our choice, unless a host before us told the session's mode
@@ -282,6 +265,9 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         return;
     case EventKind::player_joined:
         g.names[event.player] = event.nickname;
+        return;
+    case EventKind::refused:
+        if (event.world) g.refusal = event.world;  // seed gate: the menu offers to play the host's seed
         return;
     case EventKind::player_left:
         g.lists.erase(event.player);
@@ -314,7 +300,6 @@ void Frame(coop::host::Session* session) {
     std::optional<proto::Message> send_settings;
     std::string race_in_settings;   // the race id send_settings carries (CoopGoldMode::MarkRaceSent once sent)
     std::optional<std::optional<std::vector<proto::ModSetting>>> hand_on;
-    std::optional<bool> set_held;  // our client's world hold, when decided this frame
     std::function<void(std::optional<std::vector<proto::ModSetting>>)> host_values;
     {
         std::lock_guard lock(g.mutex);
@@ -360,32 +345,12 @@ void Frame(coop::host::Session* session) {
                     CoopGoldMode::MarkRaceSent(race_in_settings);   // (sent before)
                 }
             }
-            if (!g.hosting) {
-                // Row 281: held out of the host's world while our seed is not its (coop/protocol/mod_world.hpp, the
-                // server's rule too). Not known yet (HeldNow): held too, nothing said.
-                const auto host = g.lists.find(g.host_number);
-                if (host != g.lists.end()) {
-                    const std::string host_seed = proto::seed_missing(host->second, proto::ModList{});
-                    proto::World now = mine ? proto::world_of(host->second, *mine) : proto::World{};
-                    if (now.diff != g.held.diff || now.seed != g.held.seed) {
-                        if (now.diff != proto::WorldDiff::same) {
-                            g.Line(HeldLine(now, host_seed, RandoSettingsName(g.host_values)));
-                        } else if (g.held.diff != proto::WorldDiff::same) {
-                            g.Line(HeldEndLine());
-                        }
-                        g.held = std::move(now);
-                    }
-                }
-                set_held = HeldNow(host != g.lists.end() ? &host->second : nullptr, mine ? &*mine : nullptr, hashed);
-            }
             if (mine && hashed && !g.hosting) {
                 const auto host = g.lists.find(g.host_number);
                 if (host != g.lists.end()) {
                     std::vector<std::string> diff = Compare(host->second, *mine);
                     if (diff != g.differences) {
-                        if (g.held.diff != proto::WorldDiff::same) {
-                            // (HeldLine said it above; the other differences are in the Mods tab)
-                        } else if (const std::string seed = SeedMissing(host->second, *mine); !seed.empty()) {
+                        if (const std::string seed = SeedMissing(host->second, *mine); !seed.empty()) {
                             g.Line(SeedlessMineLine(seed));  // (the other differences are in the Mods tab)
                         } else if (const std::string other = SeedFilesOther(host->second, *mine); !other.empty()) {
                             g.Line(SeedOtherMineLine(other));
@@ -426,7 +391,7 @@ void Frame(coop::host::Session* session) {
                     }
                     if (state == 0) {
                         seed = proto::seed_extra(*host_list, list);
-                        if (!seed.empty()) state = 5;  // a seed the host does not play (row 281: held too)
+                        if (!seed.empty()) state = 5;  // a seed the host does not play
                     }
                     const auto told = g.seedless.try_emplace(number, 0).first;
                     if (told->second == state) continue;
@@ -459,12 +424,6 @@ void Frame(coop::host::Session* session) {
     }
     if (hand_on && host_values) {
         host_values(*hand_on);
-    }
-    if (set_held && session != nullptr) {
-        session->with_client([&](coop::net::Client& client) {
-            client.set_world_held(*set_held);
-            return true;
-        });
     }
     for (auto* m : {&send_list, &send_settings}) {
         if (!*m) {
@@ -510,11 +469,6 @@ View Now() {
     v.hosting = g.hosting;
     v.host_list_known = g.hosting || g.lists.count(g.host_number) != 0;
     v.differences = g.differences;
-    if (!g.hosting && g.held.diff != proto::WorldDiff::same) {
-        const auto host = g.lists.find(g.host_number);
-        v.held = HeldLine(g.held, host != g.lists.end() ? proto::seed_missing(host->second, proto::ModList{}) : "",
-                          RandoSettingsName(g.host_values));
-    }
     for (const auto& [number, n] : g.guests_told) {
         if (n > 0) {
             const auto name = g.names.find(number);

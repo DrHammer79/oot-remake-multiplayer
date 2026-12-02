@@ -276,3 +276,49 @@ TEST_CASE("title native: a row with two cells is the page's toggle, on its butto
     none.rows = {R("Start hosting")};
     CHECK(LookFor(none, 0).toggle == -1);
 }
+
+// Seed gate (docs/seed-gate.md): the offer's pages on the title's own buttons: every line whole (no "..."), the one row
+// to press focused, Back last, nothing in the hint line.
+#include "coop_seed_gate.h"
+
+TEST_CASE("title native: the seed gate's pages fit the title's buttons whole") {
+    using CoopPauseMenu::Menu;
+    using CoopPauseMenu::SeedOffer;
+    coop::protocol::JoinWorld w;
+    w.host_name = "The Big Cheese";
+    w.host_seeds = {coop::protocol::ModEntry{"randomizer-jtst", "", {}}};
+    w.host_seeds[0].hash[0] = 5;
+    w.rando = {{"oot-remake-randomizer", "on", "1"}, {"oot-remake-randomizer", "seed", "JTST"},
+               {"oot-remake-randomizer", "preset", "default"}};
+    const CoopSeedGate::Offer o = CoopSeedGate::Plan(w, {}, "");
+    REQUIRE(o.action == CoopSeedGate::Action::kBuild);
+    Menu m;
+    m.SetTitle(true);
+    m.Show({});
+    const auto check = [&](SeedOffer page, const std::string& focused, const std::string& hint = {}) {
+        m.SetSeedOffer(page);
+        const Look l = LookFor(m.view(), 0, kListButtons);
+        CHECK(l.pages == 1);
+        for (int b = 0; b < l.buttons; ++b) {
+            const std::string& t = l.texts[static_cast<std::size_t>(b)];
+            const bool whole = t.find("...") == std::string::npos;
+            CHECK(whole);
+        }
+        CHECK(l.texts[static_cast<std::size_t>(l.back)] == "Back");
+        CHECK(l.texts[static_cast<std::size_t>(l.focus)] == focused);
+        CHECK(l.hint == hint);   // (whole: one hint line, never paged)
+    };
+    SeedOffer ask;
+    ask.lines = o.lines;
+    ask.yes = o.yes;
+    check(ask, "Yes");
+    SeedOffer working;
+    working.state = SeedOffer::State::kWorking;
+    working.lines = CoopSeedGate::WorkingLines(o);
+    working.help = CoopSeedGate::kBuildingHelp;
+    check(working, "Back", CoopSeedGate::kBuildingHelp);   // (nothing to press: the cursor rests on Back, which does nothing now)
+    SeedOffer done;
+    done.state = SeedOffer::State::kDone;
+    done.lines = CoopSeedGate::DoneLines(o.action);
+    check(done, "Okay");
+}

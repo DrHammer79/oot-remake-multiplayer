@@ -31,6 +31,23 @@ CoopRando::Rando* Rando();  // the built-in randomizer: its status line for the 
 // writes it before the game starts); empty before Start.
 std::vector<std::string> PartFallbackLines();
 
+// Seed gate (docs/seed-gate.md, coop_seed_gate.h): the answer to a join refused for the randomizer seed, as this
+// game's own choice (it stays so after the restart: the player's own randomizer settings, the Mods tab's).
+// AdoptSeed: the host's values (`seed`, `preset`, `settings`: a settings string or "") become this game's own and the
+// randomizer on: its seed is built in the background when it is not built yet, and switched on (the first row) with
+// every other seed folder off. SeedsOff: the randomizer off and every seed folder off (also one put in by hand). False
+// (and `problem`) when a setting or a switch could not be written.
+bool AdoptSeed(const std::string& seed, const std::string& preset, const std::string& settings, std::string* problem);
+bool SeedsOff(std::string* problem);
+// How AdoptSeed's seed stands: still building (`status` the randomizer's line), ready (its folder `folder` built and
+// switched on for the next start), or failed (the build ended without it: `status` says why).
+struct Adoption {
+    bool building = false;
+    bool ready = false;
+    std::string status;
+};
+Adoption Adopting(const std::string& folder);
+
 // The module's exports' parts. Each is cheap when no code mod registered for it.
 void Frame();                                   // the calc thread, every frame (HOS_COOP_SITE_FRAME)
 bool Key(std::uint32_t vk, bool repeat);        // the window's thread: true when a mod took it (down only on Hookshot)
