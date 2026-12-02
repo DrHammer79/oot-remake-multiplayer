@@ -27,13 +27,19 @@
 
 namespace CoopEnemyFormsGame {
 
-// The brain verb the form is held in: LandBattle, the game's BrainVerb enum number 12 (CoopEnemyForms::kFightBrainVerb;
-// its romfs SchedulerParam names it by murmur3, enemy_forms.py FIGHT_BRAIN_VERB 860217336, which the BSA never holds:
-// forcing that number crashed every form, rc17f/rc17j). Its fight AI (Enemy_<X>_LandBattle) asks moves through
-// ExecuteBSAInvokeActionVerbWithArgs, so it names the node our moves are asked with; each of its own asks is answered
-// as taken and never runs. The pack makes a kind only when the enemy's own brain root has this case
-// (enemy_forms.check_form). (Not EventAIAndHidden: its only AI, AI.Global EnemyCommon.Brain.EventAIAndHidden.module,
-// asks no move at all, 0.13.0 rc2.) Set again every kBrainReaskMs until a node is known.
+// Row 342 P-AI: the form has no enemy AI (enemy_forms.py build_form keeps only the action layer), so the pad's moves
+// are asked with no AI node, as the game asks one itself: main+0xc3290 asks each action slot (its loop over slots
+// 0..4, BSA+0x1c0 + 8*slot) through the request function main+0xc08f0 with the request's node (req+0x58) and flags
+// (req+0x50) written 0 (dump c_004.cpp f_71000c3290, the stores to sp+0x90/sp+0x88 of the request at sp+0x38 before
+// the call at 0xc3e4c). The request function only stores the node in the slot (slot+0x58, at 0xc1008); its name check
+// (main+0xbe070) compares the slot's action module's name, never the node's. kFormSlot: the main action slot
+// (BSA+0x1c0, the slot the form's own AI asked on: "asked verb 95 on slot 0", rc17j).
+inline constexpr std::uint64_t kNoNode = 0;
+inline constexpr std::int32_t kFormSlot = 0;
+
+// The others' forms' copies (coop_form_copies_game.cpp, P-SYNC) still set this brain verb until P-SYNC drives a copy
+// with no AI as the form is driven; our own form no longer sets any brain verb (row 342 P-AI). LandBattle, the game's
+// BrainVerb enum number 12 (CoopEnemyForms::kFightBrainVerb; forcing the murmur3 860217336 crashed, rc17f/rc17j).
 inline constexpr std::int32_t kDrivenBrainVerb = CoopEnemyForms::kFightBrainVerb;
 inline constexpr std::uint64_t kBrainReaskMs = 1000;
 
@@ -88,18 +94,10 @@ std::string_view ChosenKind() noexcept;
 void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, bool event, bool menu,
            std::optional<bool> adult, std::uint64_t now_ms);
 
-// The action verb wrap (any game thread): true when the request was the form's own AI's and is answered `*answer`
-// without the game (the form is driven by the pad).
 bool IsForm(std::uint64_t bsa) noexcept;
-// `brain`: the BSA's brain verb at the ask (kBsaBrainVerb; none: not read): its node is learnt only from an ask in
-// kDrivenBrainVerb (CoopEnemyForms::LearnsNodeIn: Wolfos' own first verb SpringOutAppear asks Appear 95, rc17j).
-bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer,
-               std::optional<std::int32_t> brain);
-// The brain verb wrap (any game thread): true when the change is the form's own brain's (not our caller's) and is
-// refused while the form is in kDrivenBrainVerb (its brain would go to Wait or ReturnToHome: no ask of ours, no
-// node). The form leaves at any event (Leave::event), so the game's event verb is not needed.
-// `now`: the BSA's brain verb before the change (kBsaBrainVerb): its own changes before it is in kDrivenBrainVerb
-// always run (CoopEnemyForms::RefuseOwnBrainVerb, rc17f/rc17j).
-bool OnBrainVerb(std::uint64_t bsa, bool own, std::int32_t now) noexcept;
+// The action verb wrap (any game thread): true when the request is not ours (our caller's, `own`) and is answered
+// `*answer` (taken) without the game: only the pad asks the form's moves (row 342 P-AI), but for the world's verbs
+// (its body's own hit reactions). The form's brain verb is never changed by us and never refused (no AI to hold).
+bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool own, std::uint64_t* answer);
 
 }  // namespace CoopEnemyFormsGame
