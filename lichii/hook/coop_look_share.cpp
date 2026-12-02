@@ -195,53 +195,10 @@ void Share::Wear(std::uint8_t number, std::size_t copy) {
     holds_[number].worn = copy;
 }
 
-bool Share::OwnCopyWanted() const {
-    return self_ != 0 && self_ <= coop::protocol::kMaxPlayers && theirs_.count(self_) == 0;
-}
-
-bool Share::OthersWaiting() const {
-    for (const auto& [number, parts] : theirs_) {
-        if (number == 0 || number > coop::protocol::kMaxPlayers || number == self_) {
-            continue;
-        }
-        const Hold& h = holds_[number];
-        if (h.worn == 0 && h.next == 0) {
-            return true;   // on the neutral copy
-        }
-        if (h.worn != 0 && h.next == 0 && copies_[h.worn - 1].player == number && copies_[h.worn - 1].parts != parts) {
-            return true;   // a new look with no second copy yet
-        }
-    }
-    return false;
-}
-
 void Share::Fill() {
-    // Row 409: our own copy (our carried stand-in wears it) comes after every other player's, so it never moves one
-    // of theirs: one of them waiting with no copy left takes ours back, and ours is given only while nobody waits.
-    const bool own = OwnCopyWanted();
-    if (own && OthersWaiting() && AnyFree() == 0) {
-        Free(self_);
-    }
     for (const auto& [number, parts] : theirs_) {   // in player order: the same copies every time
         Assign(number);
     }
-    if (own && !OthersWaiting()) {
-        Assign(self_);
-    }
-}
-
-void Share::SetSelf(std::uint8_t number) {
-    if (number > coop::protocol::kMaxPlayers) {
-        number = 0;
-    }
-    if (self_ == number) {
-        return;
-    }
-    if (OwnCopyWanted()) {
-        Free(self_);   // (a remote with that number keeps theirs: OwnCopyWanted was false)
-    }
-    self_ = number;
-    Fill();
 }
 
 std::vector<Share::Job> Share::Jobs(std::uint64_t now_ms) {
@@ -261,9 +218,9 @@ std::vector<Share::Job> Share::Jobs(std::uint64_t now_ms) {
     for (const Hold& h : holds_) {
         swapping = swapping || (h.worn != 0 && h.next != 0);
     }
-    const auto job_for = [&](std::uint8_t number, const Parts& parts) {
+    for (const auto& [number, parts] : theirs_) {
         if (number == 0 || number > coop::protocol::kMaxPlayers) {
-            return;
+            continue;
         }
         Hold& h = holds_[number];
         const auto painted = [&](std::size_t c) {
@@ -274,7 +231,7 @@ std::vector<Share::Job> Share::Jobs(std::uint64_t now_ms) {
                 Release(h.next);
                 h.next = 0;
             }
-            return;
+            continue;
         }
         std::size_t target = 0;
         if (h.worn != 0 && copies_[h.worn - 1].player != number) {
@@ -300,12 +257,6 @@ std::vector<Share::Job> Share::Jobs(std::uint64_t now_ms) {
         if (target != 0 && copies_[target - 1].paint_ms <= now_ms) {
             out.push_back({target, number, parts});
         }
-    };
-    for (const auto& [number, parts] : theirs_) {
-        job_for(number, parts);
-    }
-    if (OwnCopyWanted()) {
-        job_for(self_, ours_ ? *ours_ : Parts{});   // row 409: ours last (no gear colours: the game's own, as theirs)
     }
     return out;
 }
@@ -338,10 +289,6 @@ std::optional<std::size_t> Share::CopyOf(std::uint8_t number) const {
         return std::nullopt;
     }
     return holds_[number].worn;
-}
-
-std::optional<Parts> Share::OwnParts() const {
-    return ours_;
 }
 
 std::vector<std::size_t> Share::CopiesOf(std::uint8_t number) const {
@@ -420,16 +367,6 @@ std::uint32_t CustomOf(std::uint8_t number) {
     return g_share.CustomOf(number);
 }
 
-std::uint16_t OwnCharacter() {
-    std::lock_guard lock(g_mutex);
-    return g_share.OwnCharacter();
-}
-
-std::uint32_t OwnCustom() {
-    std::lock_guard lock(g_mutex);
-    return g_share.OwnCustom();
-}
-
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     std::optional<coop::protocol::PlayerLook> send;
     bool changed = false;
@@ -473,16 +410,6 @@ void Frame(coop::host::Session* session) {
         LOG_INFO(Core, "coop: look: {} part colour(s) sent (PLAYER_LOOK)", send->parts.size());
 #endif
     }
-}
-
-void SetSelf(std::uint8_t number) {
-    std::lock_guard lock(g_mutex);
-    g_share.SetSelf(number);
-}
-
-std::optional<Parts> OwnParts() {
-    std::lock_guard lock(g_mutex);
-    return g_share.OwnParts();
 }
 
 std::optional<Parts> Of(std::uint8_t number) {

@@ -488,10 +488,6 @@ struct Target {
     // swing, a roll, an item...): their real Player is kept, parked out of sight with no input, and the donor is
     // drawn as their puppet. Back to the real Player = show/hide only: the real Player is never deleted for it.
     bool native_parked = false;
-    // Row 409: our own carried stand-in (Planner::SelfTarget), never another player's copy: no body step and every
-    // body at layer mask 0 (it pushes and blocks nothing), never lift keyed (no place record: nobody lifts it), never
-    // in LiveMask / LiveSeenActor (no fairy, name tag or lock-on for it); shown in SelfShownMask only.
-    bool stand_in = false;
 };
 // Row 11 looks: the number of player n's parked look donor is kDonorBase + n (no player's: never a bit of a mask,
 // never a protocol number, never a local player's, coop_local_game.h).
@@ -662,9 +658,6 @@ public:
     // shown or held (not parked for a hide), as of the last calc frame. The
     // fairies follow it, so a Navi never shows without her puppet (issue 145).
     std::uint32_t LiveMask() const { return live_mask_.load(std::memory_order_relaxed); }
-    // Row 409: bit n set while our own carried stand-in (Target::stand_in, number n) is live, present and shown
-    // (not parked), as of the last calc frame. Never in LiveMask.
-    std::uint32_t SelfShownMask() const { return self_shown_.load(std::memory_order_relaxed); }
     // Any thread (native puppets phase 4, coop_pvp_native.h): player `number`'s copy actor while it is a live,
     // present `_Pvp` actor in this scene, as of the last calc frame; 0 otherwise (a plain copy, none, a load).
     // rc17 (native-pvp-0130): the body SHOWN for that player: their real Player's PvP twin while it is shown, its
@@ -985,8 +978,6 @@ private:
         // An actor with a body (SetBodyActors; coop_puppet_body.h): the rule that moves this copy's body.
         // All of it starts again with each new actor (ResetBody).
         bool body = false;                  // this slot's actor has a body and is a player's copy
-        std::uint64_t stand_in_cleared = 0;          // row 409: the stand-in actor whose bodies are all at mask 0
-        std::vector<std::uint64_t> stand_in_clear;   // row 409: its bodies still to set to mask 0 (one call each)
         CoopPuppetBody::Drive body_drive;
         // Row 312 round 4 (coop_lift_player.h LiftYield): the game's own lift of this copy is left to the game
         // from its first frame, before the Lifter asks; lift_yield_said: the 'left to the game' line was written.
@@ -1108,12 +1099,10 @@ private:
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, navi_red, stray, own_state, head_show, head_hair, flame, dress, as_var,
-        late_take, late_drop, carrier_pose, layer
+        late_take, late_drop, carrier_pose
     };
     // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.
     std::optional<Call> LateStep(Slot& slot, Guest& guest);
-    // Row 409: the stand-in's next layer-mask call (each body to mask 0, through the game's setter), once per actor.
-    std::optional<Call> StandInLayers(Slot& slot, Guest& guest);
     void LateTaken(Slot& slot, Guest& guest, const Slot::Late& late, std::uint64_t actor, std::uint64_t now_ms);
     // The one take of an actor as the slot's copy (a create that landed in time, or a late one adopted, LateTaken):
     // the slot holds it, and the actor counts as made (lift_taken_: a later drop is a load's; carry_made_).
@@ -1308,7 +1297,6 @@ private:
     std::size_t first_slot_ = 0;  // where this frame's Step starts (round robin)
     std::uint64_t frames_ = 0;
     std::atomic<std::uint32_t> live_mask_{0};  // LiveMask(); written by the calc thread
-    std::atomic<std::uint32_t> self_shown_{0};  // SelfShownMask(); written by the calc thread
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> native_dressed_{};  // SetNativeDressed
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_actor_{};  // LivePvpActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_parked_{};  // LivePvpParkedActor()
@@ -1712,7 +1700,7 @@ std::uint32_t ThirdLifters();
 void SetOurCarrier(std::uint8_t number);
 // Row 409: our carried stand-in this frame (none: no stand-in), read by the next Publish (present thread).
 void SetSelfStandIn(std::optional<SelfStandIn> self);
-// Row 409: our stand-in is live and shown (Director::SelfShownMask bit `number`, as of the last calc frame).
+// Row 409: our stand-in is live and drawn (Director::LiveMask bit `number`, as of the last calc frame).
 bool SelfStandInDrawn(std::uint8_t number);
 std::uint32_t ThirdLifted();
 // lift-hot-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
