@@ -73,6 +73,8 @@ struct Lobby {
     std::string host_place;             // the host's game: where its Link is
     std::optional<std::uint16_t> host_life, host_max;   // quarter hearts
     bool can_resync = false;            // a guest whose game can take the host's save again (CoopSave::CanResync)
+    // Row 415: the session is in race mode (CoopRaceMode::InForce): each player plays their own world (a ghost mode).
+    bool race = false;
     bool operator==(const Lobby&) const = default;
 };
 
