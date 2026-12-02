@@ -2,8 +2,10 @@
 // enemy form. He stays in the world (hearts, items, the save, "the player" for scenes, the camera and Navi) but:
 // - hidden (his model bits, ef::BodyHide, and his gear pieces, CoopCharColours::HideGear),
 // - taking no hit on his sensor bodies (the game's no-hit state, ef::NoHit),
-// - his BODY out of the world: every ENTITY body's layer mask to 0 by the game's own layer-mask setter, kept masks
-//   given back on leave (EntityOff); his SENSOR bodies are kept, so loading zones, exits and doors still see him,
+// - his BODY no longer touching the form: the Character entity layer (the layer every enemy body is on) cleared from
+//   each ENTITY body's layer mask by the game's own layer-mask setter, kept masks given back on leave (EntityOff);
+//   every other layer is kept (ground, floor switches' player check), and his SENSOR bodies are kept, so loading
+//   zones, exits and doors still see him,
 // - his character controller in the game's own "Free" move state (MoveState), so it neither falls nor snaps,
 // - put on the form's place each frame (the form's actor place = its ground point; no height added) by the
 //   physics-aware setter (CoopPuppet::addr::kSetMatrix).
@@ -54,6 +56,21 @@ inline constexpr std::uint64_t kBodyPendingB = 0x60;
 inline constexpr std::uint64_t kBodyPendingFlags = 0x100;
 inline constexpr std::uint64_t kBodyPendingBit = 1ull << 14;
 
+// Entity layer indices = the bits of a body's layer mask: Bootup.Nin_Ounce_NVN2.pack Phive/Config/PhiveConfig.byml
+// LayerEntityCollection (0 Object, 1 SmallObject, 2 GroundObject, 3 Player, 4 Character, ... 21 CameraAlphaCtrlCheck;
+// 22 layers, inside the setter's bits 0..22); its LayerHitMaskEntityCollection values use the same bits (Default
+// 0x3fffff = all 22, HitOnlyPlayer 0x208008 = Player|CustomReceiver|CameraAlphaCtrlCheck). Every form's enemy body is
+// LayerEntity Character (Enemy_Stalchild_Body, Enemy_Stalfos_Body_0/1, Enemy_Wolfos_Body_0, Enemy_Octorok_MainBody,
+// Enemy_Keese Enemy_Base, Enemy_Moblin_Club: their RigidBodyEntityParam), Link's are Player (Player, PlayerWeight,
+// Player_ElasticBody*). Only Character goes off: Link's body stops touching the form (and every other Character body:
+// enemies, NPCs), and keeps the rest. Why not all layers (f876719d1's mask 0): floor switches see the player by an
+// ENTITY body (Obj_StepSwitch_A_01 SwitchStep_CheckPlayerOn: LayerEntity SmallObject, EnableLayerHitMask
+// HitOnlyPlayer), so mask 0 would hide Link from them. Doors and zones see him by SENSOR layers only (their sensors'
+// LayerHitMaskSensor bits are LayerSensorCollection's: HitToPlayer 0x80004 = sensor Player|CustomReceiver,
+// HitToPlayerAndAnimal 0x80024, door Tgt FilterAttack), so they never needed his entity bodies.
+inline constexpr std::uint64_t kLayerCharacter = 4;
+inline constexpr std::uint64_t kCharacterBit = 1ull << kLayerCharacter;
+
 // The game's no-hit setter main+0x158d40(body, flag) (ef::NoHit has the citations).
 inline constexpr std::uint64_t kNoHitSetter = 0x158d40;
 
@@ -71,9 +88,25 @@ inline constexpr std::uint64_t kNodeActor = 0x1f0;
 inline constexpr std::uint64_t kCct = 0x10, kCctController = 0x8;
 inline constexpr std::uint64_t kControllerStates = 0x48, kStateNow = 0x58;
 inline constexpr std::int32_t kStateGround = 0, kStateFree = 2;
+
+// Our Link's lock-on target (design section 3 case B, "Link locks on to his own form"): the game keeps it in ONE
+// place, the ActorLink at +0xb38 of the lock-on (cursor) manager [main+0x4e24b28]; link+0x10 = the target actor's u32
+// id ([actor+0x18], stored by ActorLink::Set main+0x2bc440), -1 none (the manager's test main+0x210018). Read from
+// main in reports/target-cam-382-2.md, the same values as coop_pvp_native.h kCursorManagerSlot..kActorId (in use by
+// coop_objects.cpp's lock hand-over). Read only: no cited call clears a lock, so a self lock is logged, not undone.
+inline constexpr std::uint64_t kLockManagerSlot = 0x4e24b28;
+inline constexpr std::uint64_t kLockLink = 0xb38, kLockLinkId = 0x10;
+inline constexpr std::uint64_t kActorId = 0x18;
+inline constexpr std::uint32_t kNoLock = 0xffffffffu;
 }  // namespace addr
 
-// Link's entity bodies off (layer mask 0) and back: f876719d1's reviewed BodyOff rules, on the entity list only.
+// Case B check: our lock-on names our own form (the form's id read, the lock set and not none).
+inline bool SelfLock(std::uint32_t lock_id, std::uint32_t form_id) {
+    return lock_id != addr::kNoLock && lock_id == form_id;
+}
+
+// Link's entity bodies off the Character layer (mask & ~kCharacterBit) and back: f876719d1's reviewed BodyOff rules,
+// on the entity list only.
 class EntityOff {
 public:
     struct Body {
@@ -82,11 +115,12 @@ public:
         bool settled = false;    // no pending change (the node's own read rule)
     };
     using Set = std::pair<std::uint64_t, std::uint64_t>;  // (body, mask): one setter call
-    // A frame in the form: the bodies read now; the calls to make now (each settled body with a layer on: its mask
-    // kept and set to 0; a body the game turned on again in between keeps its newer mask as the one given back).
+    // A frame in the form: the bodies read now; the calls to make now (each settled body with the Character layer on:
+    // its mask kept and set without it; a body the game turned it on again in between keeps its newer mask as the
+    // one given back).
     std::vector<Set> Off(const std::vector<Body>& now);
-    // Leaving: the bodies read now; the calls giving back each kept mask to a body still listed and still at 0 (one
-    // the game set itself in between keeps the game's). Nothing kept afterwards.
+    // Leaving: the bodies read now; the calls giving back each kept mask to a body still listed and still at the mask
+    // we set (one the game set itself in between keeps the game's). Nothing kept afterwards.
     std::vector<Set> Back(const std::vector<Body>& now);
     std::size_t Kept() const { return kept_.size(); }
     void Reset() { kept_.clear(); }
@@ -149,6 +183,7 @@ private:
     std::vector<Slot> NoHitSlots(CoopPuppet::Guest& guest) const;
     std::vector<EntityOff::Body> Entities(CoopPuppet::Guest& guest) const;
     std::optional<std::int32_t> StateNow(CoopPuppet::Guest& guest) const;
+    void CheckSelfLock(CoopPuppet::Guest& guest);
     void Hide(CoopPuppet::Guest& guest);
     void Show(CoopPuppet::Guest& guest);
     void Drop();
@@ -158,11 +193,12 @@ private:
     SayFn say_;
     std::uint64_t main_ = 0, link_ = 0, form_ = 0;
     std::array<float, 3> form_at_{};
-    std::uint64_t block_ = 0;  // the fake node's game block (kept: freed with the game)
+    std::uint64_t block_ = 0;  // the fake node's game block (kept: freed with the game; dropped when main_ changes)
     Pending pending_ = Pending::none;
     bool malloc_tried_ = false, placed_ = false, state_done_ = false;
     bool hidden_ = false;
     int frees_ = 0;  // Free asks made (logged: the first few; more than one a spell = the game set it back)
+    int self_locks_ = 0;  // frames our lock-on named our own form this spell (logged: the first and every 600th)
     CoopEnemyForms::BodyHide body_;
     CoopEnemyForms::NoHit no_hit_;
     EntityOff entities_;
