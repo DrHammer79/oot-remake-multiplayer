@@ -981,7 +981,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // carry-hold-rc13 (review carry-rca-rc13): in a carry its own commands are the carry's
                         // (CarrierPoseCall's 'LiftReady' ..., not move commands): the real Player that holds stays
                         // shown, never hidden for its donor as a settle.
-                        if (slot.third_carried != 0) {
+                        if (slot.third_carried != 0 || slot.object_actor != 0) {  // (rows 435/436: or a thing)
                             slot.native_settling = false;
                             slot.native_settle_frames = 0;
                         } else if (NativeSettle(slot.native_settling, slot.native_settle_frames, own) && !was_settling &&
@@ -3622,14 +3622,18 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
                CoopLiftPlayer::LinkGateOk(actor, record_actor, record_gen, actor_gen);
     }
     const std::string command = target != nullptr && target->anim ? target->anim->name : std::string();
-    // A parked real Player (its donor stands in, out of sight) holds nothing for its player: the copy follows places.
+    // A parked real Player (its donor stands in, out of sight) holds nothing for its player, and one just put back on
+    // its place lifts only once it stands there (th::CarrierReady, as a player carry: a lift taken during the unpark's
+    // put and landing is dropped by the game): the copy follows places until then.
+    const bool carrier_ready = th::CarrierReady(slot.native, slot.native_parked, slot.native_live_frames);
     const bool want =
-        actor == candidate && lifter_read && !slot.native_parked && oh::Wanted(candidate, command, third_busy, gate);
+        actor == candidate && lifter_read && carrier_ready && oh::Wanted(candidate, command, third_busy, gate);
     if (candidate != 0 && actor == candidate && oh::HoldCommand(command) && !want && !slot.object_gate_said) {
         slot.object_gate_said = true;
         Say(who + " holds " + what + ": not held by its Lifter (" +
             (!lifter_read           ? "its Lifter not read"
              : slot.native_parked ? "its real Player is parked"
+             : !carrier_ready     ? "its real Player was just put back on its place"
              : third_busy         ? "it carries a player"
                                   : "the link gate failed") +
             "): it follows its owner's places");
@@ -3640,7 +3644,7 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     if (!want && !held && !slot.object_hold.Bound()) {
         if (slot.object_actor != 0) Say(who + "'s Lifter: " + what + " no longer held");
         slot.object_actor = 0;
-        slot.object_gate_said = false;
+        if (candidate == 0) slot.object_gate_said = false;  // (once a hold, not every frame it is not taken)
         slot.object_last_held = false;
     } else {
         slot.object_actor = actor;
@@ -4897,7 +4901,17 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             h.lift_near = LiftNear(h.lift_near, g_watch_places.load(std::memory_order_relaxed) &&
                                                     !settings_.no_lift_actors.empty(), r, position);
             const bool our_carrier = g_our_carrier.load(std::memory_order_relaxed) == r.number;
-            if (h.lift_near && !our_carrier) native = false;
+            // Rows 435/436 (owner rc14: a carried Cucco fell through the carrier and was invisible on the other
+            // screen): a player that holds a thing (their sample is in the carry, or our copy of what they hold is
+            // known: SetObjectHolders, SetBombHolders) is their REAL Player here for the whole hold, also near our
+            // Link. Parked, its Lifter never took the thing (ObjectHoldCall: 'its real Player is parked', every
+            // hold in the rc14 logs), and the copy was teleported between its owner's places with its own AI and
+            // gravity running.
+            const bool object_holder =
+                (anim && CoopLiftPlayer::object_hold::HoldCommand(*anim)) ||
+                g_object_held[r.number].load(std::memory_order_relaxed) != 0 ||
+                g_bomb_held[r.number].load(std::memory_order_relaxed) != 0;
+            if (h.lift_near && !our_carrier && !object_holder) native = false;
             // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
             // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
             // arms down. Back to the real Player after the carry as after any hold (kNativeBackMs, below).
@@ -4906,8 +4920,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // and throws our real Link (ThirdHoldCall, OurCarry), with the game's Ruto carry set (CarrierPoseCall).
             // lift-hot-model-b: a player carrying another in our scene stays their real Player for the whole carry
             // (its Lifter is the one that can hold the carried player's liftable donor), whatever their animation.
-            const bool third_lifter =
-                our_carrier || (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
+            const bool third_lifter = our_carrier || object_holder ||
+                                      (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
             if (third_lifter && native) {
                 h.native = true;
                 h.moving_since_ms = 0;

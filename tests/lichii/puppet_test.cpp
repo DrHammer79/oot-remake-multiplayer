@@ -4967,6 +4967,15 @@ TEST_CASE("native moves: a young player near our Link is shown by their liftable
     CHECK_FALSE(plan(1166 + Planner::kNativeBackMs, 20.0f).native_parked);
     remotes[0].young = false;                       // an adult next to us: the real Player
     CHECK_FALSE(plan(2000, 10.9f).native_parked);
+    // Rows 435/436: a young player next to us that holds a thing (their sample is in the carry) is their real Player
+    // for the hold (its own Lifter holds our copy of the thing); their donor again once the carry is over.
+    remotes[0].young = true;
+    CHECK(plan(2033, 10.9f).native_parked);
+    remotes[0].anim = CoopPuppet::Anim{"LiftReady"};
+    CHECK_FALSE(plan(2066, 10.9f).native_parked);
+    remotes[0].anim = CoopPuppet::Anim{"Wait"};
+    CHECK(plan(2100, 10.9f).native_parked);
+    remotes[0].young = false;
 
     CoopPuppet::Planner no_lift([] {
         CoopPuppet::PlannerSettings n;
