@@ -347,6 +347,13 @@ inline bool CarrierReady(bool native, bool parked, std::uint32_t live_frames) {
     return !native || (!parked && live_frames >= kCarrierReadyFrames);
 }
 }  // namespace third_hold
+// carry-fable-5 (LiftGateStep, coop_objects.cpp): whether our Link's Liftable is offered for a pick-up (halfword
+// +0x276 bit 2). `carry_on`: our co-op carry is on (asked yes, or thrown); `lifter_holds`: the carrier's Lifter holds
+// our Link now. Open only until the take: a Lifter in its carry resets when the held Liftable is still offered
+// (main+0x2e51cf0, after 5 frames), which dropped every player carry of rc0130 0931c9bff 8 frames after its take.
+inline bool LiftGateOpen(bool carry_on, bool lifter_holds) {
+    return carry_on && !lifter_holds;
+}
 // review-c123-35: whether a carrier's Lifter holds player p's donor, from the carrier slot's own evidence, never from a
 // mark the director must refresh (a slot may get no call for several frames under the call budget): the carrier slot
 // is a live real Player, it carries p, its Lifter held p's donor when last read, and its let-go calls did not run out.
