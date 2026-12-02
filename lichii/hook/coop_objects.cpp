@@ -8163,6 +8163,11 @@ static_assert(CoopLiftPlayer::carried_gravity::kMainTextEnd == CoopPuppet::addr:
               CoopLiftPlayer::carried_gravity::kMainDataStart == CoopPuppet::addr::kMainDataStart &&
               CoopLiftPlayer::carried_gravity::kMainEnd == CoopPuppet::addr::kMainEnd);
 
+void ForgetOurLinkPut() {
+    std::lock_guard lock(OurLinkPutMutex());
+    TheOurLinkPut().asked_ms = 0;
+}
+
 void PlaceOurLink(const std::array<float, 3>& at, const std::optional<std::array<float, 3>>& facing) {
     const u64 now = SteadyNowMs();
     std::lock_guard lock(OurLinkPutMutex());

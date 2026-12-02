@@ -129,6 +129,8 @@ void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<flo
 // lift-view-0131: `facing` (flat, unit): our Link is turned to face it too; nothing: it keeps its own facing.
 void PlaceOurLink(const std::array<float, 3>& at,
                   const std::optional<std::array<float, 3>>& facing = std::nullopt);
+// Row 402 F1: the last place is put by no later walk (a throw's flight let go: our Link is its own at once).
+void ForgetOurLinkPut();
 
 // Emulator thread, each frame (G1, coop/host/event_owner.hpp): whether an event
 // runs in our game (`in_event`: the actors it binds here act for it and their

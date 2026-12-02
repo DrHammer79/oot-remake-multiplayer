@@ -486,9 +486,13 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      by, (*step.put)[0], (*step.put)[1], (*step.put)[2]);
         }
     }
-    if (step.flying && step.put && !step.input_off) {
-        LOG_INFO(Core, "coop: lift: our Link landed from P{}'s throw at {:.2f} {:.2f} {:.2f}: its own again", by,
-                 (*step.put)[0], (*step.put)[1], (*step.put)[2]);
+    if (step.released) {
+        CoopObjects::ForgetOurLinkPut();  // F1: its own at once, where the game has it (no 200 ms pin)
+        if (local.our_link) {
+            LOG_INFO(Core, "coop: lift: our Link let go from P{}'s throw at {:.2f} {:.2f} {:.2f} ({}): its own again", by,
+                     (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2],
+                     step.blocked ? "the game stopped it: a wall or the ground" : "over the floor, its own fall lands it");
+        }
     }
     const bool was_off = g.input_off_us.exchange(step.input_off ? now_us : 0) != 0;
     if (was_off != step.input_off) {
