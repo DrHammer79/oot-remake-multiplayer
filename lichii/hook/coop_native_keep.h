@@ -52,9 +52,17 @@ inline float Distance(const Vec3& a, const Vec3& b) {
     return std::sqrt(x * x + y * y + z * z);
 }
 
+// A body's own speed past this (metres a second) is not its run (a warp, a put-back read): no lead from it.
+inline constexpr float kOwnMaxMps = 20.0f;
+
 // `at`: where the real Player is now; `want`: where its player is (taken to this frame); `dt_ms`: since the last
-// call (0 on the first: no nudge); `far_m`: past this, at once (the Director's kNativeFarM).
-inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m) {
+// call (0 on the first: no nudge); `far_m`: past this, at once (the Director's kNativeFarM). `own`: the real
+// Player's own velocity (m/s, from its last two reads; unset: none). review-carry-400: the game's setter may land
+// a frame late, after the Player's own move of that frame; a nudge written at this frame's read would then pull a
+// running Player back by one frame's move (a small rubber band). So a nudge goes on from where its own move takes
+// it: + own x dt on the ground plane.
+inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m,
+                 const std::optional<Vec3>& own = std::nullopt) {
     Keep k;
     for (float v : at) {
         if (!std::isfinite(v)) return k;
@@ -81,6 +89,13 @@ inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m) {
     k.to = at;
     k.to[0] += dx / h * step;
     k.to[2] += dz / h * step;
+    if (own && std::isfinite((*own)[0]) && std::isfinite((*own)[2])) {
+        const float speed = std::sqrt((*own)[0] * (*own)[0] + (*own)[2] * (*own)[2]);
+        if (speed <= kOwnMaxMps) {
+            k.to[0] += (*own)[0] * static_cast<float>(dt) / 1000.0f;
+            k.to[2] += (*own)[2] * static_cast<float>(dt) / 1000.0f;
+        }
+    }
     return k;
 }
 

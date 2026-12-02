@@ -902,6 +902,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         slot.native_parked = true;
                         slot.native_far = 0;
                         slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
+                        slot.native_keep_at.reset();
                         // Row 381: up there it is in the game's fall; once back it settles first (NativeSettle).
                         slot.native_settling = true;
                         slot.native_settle_frames = 0;
@@ -920,6 +921,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         slot.native_park_at.reset();
                         slot.native_far = 0;
                         slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
+                        slot.native_keep_at.reset();
                         NativeSettle(slot.native_settling, slot.native_settle_frames, OwnCommand(guest, slot.actor));
                     } else if (t != nullptr) {
                         // Its input is its player's, its place is put back when it strays (a lost frame, a
@@ -930,6 +932,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             NativeKeep(slot, guest, at, *t, now_ms);
                         } else {
                             slot.native_keep_ms = 0;
+                            slot.native_keep_at.reset();
                         }
                         // Row 381: drawn as this frame's donor was decided at the frame's start (NativeShown: settling
                         // or not), so the swap has no frame with both or neither; then its settle for the next frame.
@@ -5208,7 +5211,15 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
                              ? static_cast<double>(now_ms - slot.native_keep_ms)
                              : 0.0;
     slot.native_keep_ms = now_ms;
-    const CoopNativeKeep::Keep k = CoopNativeKeep::Step(at, want, dt_ms, kNativeFarM);
+    // review-carry-400: its own velocity from the last read (a frame of its own move ahead of a late setter).
+    std::optional<Vec3> own;
+    if (dt_ms > 0.0 && slot.native_keep_at) {
+        Vec3 v{};
+        for (std::size_t i = 0; i < 3; ++i) v[i] = (at[i] - (*slot.native_keep_at)[i]) * 1000.0f / static_cast<float>(dt_ms);
+        own = v;
+    }
+    slot.native_keep_at = at;
+    const CoopNativeKeep::Keep k = CoopNativeKeep::Step(at, want, dt_ms, kNativeFarM, own);
     if (k.kind == CoopNativeKeep::Kind::snap) {
         Pose(slot, guest, t.position, &t.rotation, now_ms);
         slot.body_move = true;
