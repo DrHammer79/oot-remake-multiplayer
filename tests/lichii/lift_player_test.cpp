@@ -2618,3 +2618,44 @@ TEST_CASE("carry-hold-rc13 review: the carrier plays LiftReady after the unpark,
     CHECK(n.Frame(true, false, false, !CarrierReady(true, false, kCarrierReadyFrames)) == D::bind);
     CHECK(n.Frame(true, false, false, !CarrierReady(true, false, kCarrierReadyFrames)) == D::lift);
 }
+
+TEST_CASE("carry-held-grav: our Link's gravity 0 only while the carrier copy's Lifter holds it, 1 again at any end") {
+    // Only held AND carried (not thrown): the yes alone, a throw, or the Lifter not holding give no 0.
+    CHECK(HeldGravityWanted(true, true));
+    CHECK_FALSE(HeldGravityWanted(true, false));   // asked yes, not taken yet (or dropped): its own gravity
+    CHECK_FALSE(HeldGravityWanted(false, true));   // thrown (Carried false): the game's throw falls by its own
+    CHECK_FALSE(HeldGravityWanted(false, false));
+    constexpr std::uint64_t link = 0x1050000000;
+    HeldGravity g;
+    CHECK_FALSE(g.Frame(false, link));              // never held: nothing called
+    for (int i = 0; i < 5; ++i) {                  // held: 0 renewed every frame
+        const auto w = g.Frame(true, link);
+        REQUIRE(w);
+        CHECK(*w == 0.0f);
+        g.Given(*w);
+    }
+    auto w = g.Frame(false, link);                 // the hold ends: 1 once
+    REQUIRE(w);
+    CHECK(*w == 1.0f);
+    CHECK(g.Frame(false, link) == std::optional<float>(1.0f));  // a call not made: asked again
+    g.Given(1.0f);
+    CHECK_FALSE(g.Frame(false, link));             // given: nothing more
+    // Not read (0) keeps the actor: a hold ending in that gap still puts 1 back on the same actor.
+    g.Given(*g.Frame(true, link));
+    CHECK_FALSE(g.Frame(false, 0));
+    CHECK(g.Frame(false, link) == std::optional<float>(1.0f));
+    // A different actor (a load) starts at the game's own 1: nothing owed.
+    HeldGravity h;
+    h.Given(*h.Frame(true, link));
+    CHECK_FALSE(h.Frame(false, link + 0x1000));
+    // The step is keyed on exactly that rule, and the old lift-hold-0131 step stays gone.
+    const std::string src = SourceOf("coop_objects.cpp");
+    CHECK(src.find("CarriedGravityStep(") == std::string::npos);
+    const auto a = src.find("std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool after_call) {");
+    REQUIRE(a != std::string::npos);
+    const std::string fn = src.substr(a, src.find("\n}\n", a) - a);
+    CHECK(fn.find("HeldGravityWanted(CoopLiftPlayerGame::Carried(), CoopPuppet::OurLinkLifterHeld())") !=
+          std::string::npos);
+    CHECK(fn.find("kSetMatrix") == std::string::npos);  // no put of our Link
+    CHECK(fn.find("kSetLinearVelocity") == std::string::npos);  // no speed of ours
+}

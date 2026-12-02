@@ -336,6 +336,8 @@ inline constexpr std::uint8_t kSelf = 0xff;            // ThirdHoldCall's `carri
 // carry-hold-rc13 (row 430): frames a real Player is live on its place after an unpark before its Lifter is asked to
 // lift (the unpark's put and its landing first: rc13 B 7210 -> 7214 'was Land', the game's drop at 7219).
 inline constexpr std::uint32_t kCarrierReadyFrames = 12;
+// carry-held-grav (Coordinator #233 (a)): lines said after each take of our Link (Director::ThirdHoldCall).
+inline constexpr std::uint32_t kTakeLogFrames = 15;
 // Whether a carrier's Lifter may be asked to lift: not a real Player (a puppet's own), or a real Player not parked and
 // live on its place kCarrierReadyFrames since its unpark. Only the park/unpark blocks it, never what it plays (review
 // carry-rca-rc13: the carry's own 'LiftReady' made the Player's settle true every frame, so no lift was ever called).
@@ -1438,6 +1440,37 @@ inline constexpr std::uint64_t kMainDataStart = 0x484d000;
 inline constexpr std::uint64_t kMainEnd = 0x4ea0000;
 }  // namespace carried_gravity
 
+
+// carry-held-grav (Coordinator #233 fallback (b), owner rc14 13994a4a1: the held player's game takes our Link, then
+// drops it ~3 frames later, B 6495 -> 6512 'released' -> 6513 'Fall', with nothing of ours moving either player):
+// while the carrier copy's Lifter HOLDS our real Link (and only then: never thrown, never before the take), our Link's
+// character controller's gravity scale is 0 through the game's own SetGravityScale (carried_gravity, the call
+// lift-hold-0131 gave and the director gives parked real Players: NativeGravity), renewed each frame; 1 again the
+// frame the hold ends by any way, so the game's throw and every drop fall by its own controller. Its stick and buttons
+// are already off while held (OurInputOff: hookshot's real pad read, coop_hookshot.cpp).
+// - Only a DIFFERENT non-zero actor (a load, a scene) starts again at the game's own 1; our Link not read (0) keeps
+//   what was given to the actor we know, so a hold that ends in that gap still puts 1 back.
+// - The scale the game holds is the one last GIVEN: a call not made is asked again next frame.
+inline bool HeldGravityWanted(bool carried, bool lifter_holds) { return carried && lifter_holds; }
+class HeldGravity {
+public:
+    std::optional<float> Frame(bool held, std::uint64_t link) {
+        if (link == 0) return std::nullopt;
+        if (link != link_) {
+            link_ = link;
+            applied_ = 1.0f;
+        }
+        if (held) return 0.0f;              // renewed every held frame (the game may set its own)
+        if (applied_ != 1.0f) return 1.0f;  // the hold is over: its own controller again
+        return std::nullopt;
+    }
+    void Given(float scale) { applied_ = scale; }  // the call for `scale` on the current actor was made
+    float Applied() const { return applied_; }
+
+private:
+    std::uint64_t link_ = 0;
+    float applied_ = 1.0f;
+};
 
 // The call's checks: a vtable in main's data and a function in main's text, 4-byte aligned (as NativeGravity).
 inline bool GravityCallOk(std::uint64_t main, std::uint64_t vtable, std::uint64_t function) {

@@ -3467,6 +3467,42 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
             (!lifter_read ? "its Lifter not read" : donor_actor == 0 ? "no live liftable donor" : "the link gate failed") +
             (self ? "): our Link is not lifted (no fallback)" : "): the donor follows " + whom + "'s own places"));
     }
+    // carry-held-grav (Coordinator #233 (a)): our Link taken by this Lifter: kTakeLogFrames lines, one a director
+    // frame this slot is stepped, so any owner run tells why a hold ends (rc14 B 6495 -> 6512: dropped ~3 frames
+    // after the take with nothing of ours moving). Each line: the Lifter's state and held id (our Link's id), our
+    // Link's action verbs (main/sub) and height, the carrier's action verbs and height, their distance.
+    if (self && lifter_read && held && !slot.third_last_held) {
+        slot.take_log_frames = CoopLiftPlayer::third_hold::kTakeLogFrames;
+        slot.take_log_number = 0;
+    }
+    if (self && slot.take_log_frames > 0) {
+        --slot.take_log_frames;
+        namespace bn = CoopBossNative::addr;
+        const auto verbs = [&](std::uint64_t actor) {
+            std::uint64_t t = 0, bsa = 0;
+            std::int32_t m = -1, s = -1;
+            if (actor != 0 && ReadValue(guest, actor + bn::kActorComponents, t) && t != 0 &&
+                ReadValue(guest, t + bn::kComponentBsa, bsa) && bsa != 0) {
+                ReadValue(guest, bn::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), m);
+                ReadValue(guest, bn::ActionVerbAt(bsa, CoopLiftPlayer::kSubSlot), s);
+            }
+            return std::to_string(m) + "/" + std::to_string(s);
+        };
+        Vec3 ours{}, theirs{};
+        const bool ours_read = donor_actor != 0 && ReadValue(guest, donor_actor + addr::kActorPosition, ours);
+        const bool theirs_read = ReadValue(guest, slot.actor + addr::kActorPosition, theirs);
+        char buf[320];
+        std::snprintf(buf, sizeof(buf),
+                      "post-take %u: %s's Lifter state %u held id %#x (our Link %#x: %s); our Link verbs %s y %s; "
+                      "carrier verbs %s y %s; apart %s m",
+                      slot.take_log_number, who.c_str(), lifter_read ? g.state : 0u, lifter_read ? g.id : 0u,
+                      copy_id, held ? "held" : "NOT held", verbs(donor_actor).c_str(),
+                      ours_read ? std::to_string(ours[1]).c_str() : "?", verbs(slot.actor).c_str(),
+                      theirs_read ? std::to_string(theirs[1]).c_str() : "?",
+                      ours_read && theirs_read ? std::to_string(CoopNativePlayer::Distance(ours, theirs)).c_str() : "?");
+        ++slot.take_log_number;
+        Say(buf);
+    }
     // The evidence ThirdHeld reads (CarrierHolds): what this Lifter held when last read.
     if (lifter_read) slot.third_last_held = held;
     if (self) g_our_lifter_holds.store(lifter_read && held, std::memory_order_relaxed);
