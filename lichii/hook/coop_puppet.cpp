@@ -1682,14 +1682,9 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // Row 399: the replay's frame set and partial-slot syncs (Animate's next steps) are run too (finish).
             const bool owed = slot.carry_replay && (slot.frame_to_set.has_value() || slot.sync_next > 0);
             if (!owed) slot.carry_replay = false;
-            // Row 400: after a carry the AS follows its player's commands for a while (UnderPose following).
-            if (slot.carry_follow_ms != 0 && now_ms >= slot.carry_follow_ms) {
-                slot.carry_follow_ms = 0;
-                Say("P" + std::to_string(slot.number) + " carry over " + std::to_string(++slot.carry_follows) +
-                    ": its AS stays on '" + slot.anim_name +
-                    "' (the pose copy alone again)");
-            }
-            const bool following = slot.carry_follow_ms != 0;
+            // Row 400/402: after a carry the AS follows its player's commands (UnderPose following) for good: no time
+            // window, so it is never left on the clip it played when the window ended (rc7 A 9337/9347 'DamageS').
+            const bool following = slot.carry_follow;
             const auto under = CoopCarriedPose::UnderPose(
                 slot.anim_name, t->anim ? std::string_view(t->anim->name) : std::string_view(), owed, following);
             if (under == CoopCarriedPose::UnderPoseCopy::forget) slot.anim_name.clear();
@@ -1707,11 +1702,11 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             const std::string left = slot.anim_name;
             auto c = Animate(slot, *t, guest, now_ms);
             if (c) slot.carry_replay = true;
-            if (c && !following) slot.carry_follow_ms = now_ms + CoopCarriedPose::kFollowAfterCarryMs;
+            if (c) slot.carry_follow = true;
             if (c) Say("P" + std::to_string(slot.number) + " carry over: its AS leaves '" + left + "' for '" +
                        (t->anim ? t->anim->name : std::string()) + "'" +
                        (following ? std::string(" (following its player)") : std::string(" (the pose copy drives it again; "
-                                                                                          "it follows its player for a while)")));
+                                                                                          "it follows its player from now on)")));
             return c;
         }
         if (auto c = Animate(slot, *t, guest, now_ms)) {
@@ -1856,7 +1851,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.meter_skip = false;
     slot.sync_next = 0;
     slot.carry_replay = false;
-    slot.carry_follow_ms = 0;
+    slot.carry_follow = false;
     slot.worn = {};
     slot.in_hand = 0;
     slot.hold_known = 0;
@@ -3730,7 +3725,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                 // Row 400: our Lifter let go of this copy (its drop or throw, asked or not): the copy's AS follows
                 // its player's commands again (UnderPose following), from its command now, not the game's carry clip.
                 if (slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy) {
-                    slot.carry_follow_ms = now_ms + CoopCarriedPose::kFollowAfterCarryMs;
+                    slot.carry_follow = true;
                     slot.anim_name.clear();
                     Say(who + " lift: our Link's Lifter let go of this copy: its AS follows its player again");
                 }
@@ -3777,6 +3772,11 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             slot.follow.Reset();
             slot.raw_follow.Reset();
             slot.turner.Reset();
+            // Row 402 (owner rc7: "the puppet spawns back where I originally picked them up and then slides fast
+            // across the ground to where I dropped them"): the smoother kept the place it last drew (the pick-up
+            // spot) through the whole carry, so the first frame after the let-go eased from there to the drop. It
+            // is drawn where the game has it now (in the hands, then where it let go), so the ease starts there.
+            if (game_read) slot.smooth.Set(*game_read);
             // The game moves the body with our Link's hands: nothing is owed, and when he lets go the copy
             // is warped to their place (the way it went in his hands is not "the game had it ... from ours").
             slot.body_move = false;
