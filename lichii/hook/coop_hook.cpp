@@ -1306,6 +1306,21 @@ public:
             session_->set_color(*color);
         }
         const auto report = session_->frame(reading, hold ? &*hold : nullptr);
+        {  // puppet-smooth-405-2: our game's stalls (a frame older than 2 frames at a present), every 5 s if any
+            static std::uint64_t stall_log_ms = 0;
+            const std::uint64_t now_ms = SteadyMs();
+            if (now_ms - std::min(now_ms, stall_log_ms) >= 5000) {
+                stall_log_ms = now_ms;
+                const auto stalls = session_->take_stall_counts();
+                if (stalls.joined + stalls.stopped != 0) {
+                    LOG_INFO(Core,
+                             "coop: sampler: {} stalls in 5 s: {} joined (no still sample), {} stopped (a still "
+                             "sample, over {} ms); longest {:.1f} ms",
+                             stalls.joined + stalls.stopped, stalls.joined, stalls.stopped,
+                             coop::host::kStillStallUs / 1000, static_cast<double>(stalls.longest_us) / 1000.0);
+                }
+            }
+        }
         CoopMapRefresh::TheRefresher().SetInPlay(reading.has_value(), SteadyMs());  // rows 63/76: no refresh off play (session)
         CoopLifeGauge::TheRefresher().SetInPlay(reading.has_value());  // row 238: nor of the HUD gauges
         if (memory) {  // minimap-b: the current dungeon's map or compass going 1 -> 0, logged with its context

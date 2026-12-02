@@ -732,6 +732,41 @@ TEST_CASE("navi samples: kept per player, stale after kStaleMs, forgotten when t
     CHECK(k.Fresh(1300).count(4) == 0);
 }
 
+TEST_CASE("navi samples: puppet-smooth-405-2, the offset as of the puppet's show delay, between two samples") {
+    // Owner rc7 field run: her offset (in her Link's frame as sent) was put on the puppet's turn a show delay older,
+    // newest only: a quick turn swung her 1-3.7 m. Now the offset is the one of the puppet's shown time.
+    NaviSamples k;
+    k.Receive(Sampled(2, {0, 0, -2}), 1000);
+    k.Receive(Sampled(2, {2, 0, 0}), 1100);
+    k.Receive(Sampled(2, {0, 0, 2}), 1200);
+    const auto delay = [](std::uint8_t) -> std::uint64_t { return 100; };
+    auto at = k.Fresh(1200, delay);  // shown time 1100: exactly the middle sample
+    REQUIRE(at.count(2) == 1);
+    CHECK(at[2].offset[0] == doctest::Approx(2.0f));
+    CHECK(at[2].offset[2] == doctest::Approx(0.0f));
+    at = k.Fresh(1250, delay);  // 1150: half way to the newest, never a jump
+    CHECK(at[2].offset[0] == doctest::Approx(1.0f));
+    CHECK(at[2].offset[2] == doctest::Approx(1.0f));
+    float len2 = 0.0f;
+    for (float f : at[2].rotation) len2 += f * f;
+    CHECK(len2 == doctest::Approx(1.0f));
+    CHECK(k.Fresh(1250)[2].offset[2] == doctest::Approx(2.0f));      // no delay: the newest, as before
+    CHECK(k.Fresh(1050, delay)[2].offset[2] == doctest::Approx(-2.0f));  // before the oldest: the oldest
+    // Frame to frame at 60 a second, the offset moves at most its own speed (2 m per 100 ms here) a frame.
+    float worst = 0.0f;
+    auto last = k.Fresh(1100, delay)[2].offset;
+    for (std::uint64_t t = 1116; t <= 1300; t += 16) {
+        const auto o = k.Fresh(t, delay)[2].offset;
+        float d2 = 0.0f;
+        for (int i = 0; i < 3; ++i) d2 += (o[i] - last[i]) * (o[i] - last[i]);
+        worst = std::max(worst, std::sqrt(d2));
+        last = o;
+    }
+    CHECK(worst < 0.5f);
+    // Stale after kStaleMs from the newest, whatever the delay.
+    CHECK(k.Fresh(1200 + NaviSamples::kStaleMs, delay).empty());
+}
+
 TEST_CASE("navi sender: her place and turn in our Link's frame, out or not, at its rates") {
     NaviSender s;
     NaviSeen seen;

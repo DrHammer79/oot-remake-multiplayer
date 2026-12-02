@@ -320,6 +320,11 @@ class Session {
   // While held, service() also sends samples: read the sequence with
   // next_sample_sequence() then.
   const Sampler& sampler() const { return sampler_; }
+  // Any thread: Sampler::take_stall_counts, under the sampler's lock (puppet-smooth-405-2).
+  Sampler::StallCounts take_stall_counts() {
+    std::lock_guard lock(sampler_mutex_);
+    return sampler_.take_stall_counts();
+  }
   // Any thread: Sampler::next_sequence, under the sampler's lock.
   std::uint32_t next_sample_sequence() {
     std::lock_guard lock(sampler_mutex_);
