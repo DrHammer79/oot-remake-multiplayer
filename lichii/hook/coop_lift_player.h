@@ -1418,4 +1418,53 @@ inline bool VelocityCallOk(std::uint64_t main, std::uint64_t vtable, std::uint64
     return GravityCallOk(main, vtable, function) && function == main + thrown_velocity::kSetLinearVelocity;
 }
 
+// Row 385 (carry-fall-385): the game's setter that puts a held thing in the holder's hands each frame is a QUEUED
+// TELEPORT that keeps the body's speed (docs/native-puppets.md "What the game's setter does"). Gravity 0
+// (CarriedGravity) clears no speed already there and holds no Player still: our held Link gained fall speed between
+// places, sank to the floor, was snapped back to the hands, again and again (the loop the owner saw on the carried
+// player's own screen), playing the game's Fall/Land between. So while held, its controller's velocity is 0 EVERY
+// frame (the same proven SetLinearVelocity as the throw): between two places it drops at most g*dt^2 (~1 cm).
+// - Held = a lift places our Link and it is not thrown (OurInputOff && !OurThrow): the throw's own velocity
+//   (ThrowLaunch) is never overwritten.
+// - Nothing given while not held: our Link's own controller runs it.
+// - `first` once per hold (the log line), on the first give that was made (Given).
+class HeldStill {
+public:
+    struct Out {
+        bool give = false;   // give velocity 0 now (then Given)
+        bool first = false;  // the first give of this hold
+    };
+    // `held`: our Link is held now; `link`: our Link's actor (0: not read this frame).
+    Out Frame(bool held, std::uint64_t link) {
+        Out o;
+        if (!held || link == 0) {
+            if (!held) gives_ = 0;  // the hold is over: the next one says its line again
+            return o;
+        }
+        if (link != link_) {
+            link_ = link;
+            gives_ = 0;
+        }
+        o.give = true;
+        o.first = gives_ == 0;
+        return o;
+    }
+    // This frame's give was made.
+    void Given() { ++gives_; }
+    int Gives() const { return gives_; }
+
+private:
+    std::uint64_t link_ = 0;
+    int gives_ = 0;
+};
+
+// Row 385 part 3: a copy whose owner holds it (its owner's slot-0 animation is the lifted one: Lifted, Act_LiftRest,
+// CoopSensorClaim::Carried) or a world object another game moves (WORLD_MOVE: carried or thrown pots and rocks) is
+// teleported each frame by the same setter: its speed is cleared after that teleport too, by the same call, only on
+// the proven controller class (VelocityCallOk); another class is said once with its vtable (main+offset) so the rc
+// log names the class to prove. `still`: the copy's place says it is held / followed; the answer: clear its speed.
+inline bool HeldCopyStill(bool still, std::uint64_t main, std::uint64_t vtable, std::uint64_t function) {
+    return still && VelocityCallOk(main, vtable, function);
+}
+
 } // namespace CoopLiftPlayer
