@@ -42,6 +42,10 @@ bool OurInputOff();
 // as OurInputOff).
 std::optional<std::array<float, 3>> OurFlightVelocity();
 
+// Any thread (HeldStillStep): row 406, the carrier's hands our held Link is put in this frame (Victim::Carried, not
+// thrown); HeldStillStep gives the velocity back to them (CoopLiftPlayer::HoldVelocity). Nothing: not held (or stale).
+std::optional<std::array<float, 3>> OurHoldHands();
+
 // Read()'s step (coop_hook.cpp): while our Link is lifted, its reading's animation is the carried pose
 // (CoopLiftPlayer::CarriedAnimation), so every copy of it plays that. Off, or not lifted: unchanged.
 void CarriedPose(std::optional<coop::host::PlayerReading>& reading);
