@@ -125,6 +125,13 @@ std::string PlayingName(CoopPuppet::Guest& guest, std::uint64_t actor) {
     return std::string(text.data(), strnlen(text.data(), text.size()));
 }
 
+// Row 390: goes off by a timer (CoopProjectiles::Info::fused: the bomb, not the bombchu, which runs until it
+// hits), so only its samples carry our bombs' fuse and only its copy is blown on the owner's fuse.
+bool Fused(std::string_view name) {
+    const auto* info = CoopProjectiles::Find(name);
+    return info != nullptr && info->fused;
+}
+
 } // namespace
 
 bool IsShared(std::string_view name) {
@@ -249,7 +256,9 @@ void Sync::Apply(std::uint64_t now_us) {
             r.track.Add({s->state.time.server_time_us, *s->state.position,
                          s->state.velocity.value_or(Vec3{})});
             r.rotation = s->state.rotation;
-            r.blow_at = CoopProjectiles::BlowAt(s->state.time.server_time_us, s->state.fuse);
+            if (Fused(s->actor)) {  // row 390: a bombchu has no fuse (a bomb fuse sent with it is not its own)
+                r.blow_at = CoopProjectiles::BlowAt(s->state.time.server_time_us, s->state.fuse);
+            }
             r.got_us = now_us;
             r.player = s->id.maker;
             // Issue 169: pulled out of the bag, so held from its first sample.
@@ -274,7 +283,8 @@ void Sync::Apply(std::uint64_t now_us) {
             if (p->state.rotation) {
                 r.rotation = p->state.rotation;
             }
-            if (const auto at = CoopProjectiles::BlowAt(p->state.time.server_time_us, p->state.fuse)) {
+            if (const auto at = Fused(r.actor) ? CoopProjectiles::BlowAt(p->state.time.server_time_us, p->state.fuse)
+                                               : std::nullopt) {
                 r.blow_at = at;  // the owner's latest word on its fuse
             }
             r.got_us = now_us;
@@ -479,6 +489,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             m.seen_at = now_us;
             m.missed = 0;
             m.animation = s.animation;
+            if (s.actor_id != CoopLiftPlayer::held::kNoId) {
+                m.actor_id = s.actor_id;  // row 390: our Lifter's word on its hold (Hands)
+            }
             if (s.vtable != 0) {
                 m.vtable = s.vtable;  // phase 2: for a blow or a delete
             }
@@ -507,7 +520,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 out.state.velocity = velocity;
                 out.state.rotation = m.rotation;
                 if (Explodes(m.name)) {
-                    out.state.fuse = FuseOf(m, now_us);
+                    if (Fused(m.name)) {  // row 390: never our bombs' fuse on a bombchu
+                        out.state.fuse = FuseOf(m, now_us);
+                    }
                     out.state.state = m.held ? proto::object_state::held : std::uint8_t{0};
                 }
                 if (Animated(m.name)) {
@@ -589,6 +604,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         m.animation = s.animation;
         m.vtable = s.vtable;
         m.flower = s.flower;
+        m.actor_id = s.actor_id;  // row 390
         if (bomb_share_ && CoopBombShare::IsBomb(s.name) && !s.flower) {
             CoopBombShare::TheOwnBombs().Note(m.id, true);  // its HANDOVER_ASK is ours to answer
         }
@@ -602,7 +618,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         out.state.velocity = Vec3{};
         out.state.rotation = m.rotation;
         if (Explodes(s.name)) {
-            out.state.fuse = fuse_.Left(0);  // known once one of ours went off
+            if (Fused(s.name)) {  // row 390: never our bombs' fuse on a bombchu
+                out.state.fuse = fuse_.Left(0);  // known once one of ours went off
+            }
             out.state.state = m.held ? proto::object_state::held : std::uint8_t{0};
         }
         if (Animated(s.name)) {
@@ -670,6 +688,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             out.reason = CoopBombShare::GoneReason(true, m.blown, pouch_.RoseNear(now_us), otherwise);
             bomb_notes_.push_back("our taken bomb #" + Hex(m.id.value) + " gone, reason " +
                                   std::to_string(static_cast<int>(out.reason)));
+        } else if (CoopBombShare::Stashed(m.name, m.flower, pouch_.RoseNear(now_us))) {
+            // Row 390: our own bomb put back in the bag (the game's put-away: the pouch's count rose by one as it
+            // went). Picked up, so every copy is deleted, never blown; and no life for the fuse clock (rc4 A: the
+            // put-aways' 1.88-3.40 s taught it a 1.99 s fuse while thrown bombs lived ~5.1 s: copies went early).
+            out.reason = proto::RemoveReason::picked_up;
+            bomb_notes_.push_back("our bomb #" + Hex(m.id.value) + " put away after " +
+                                  std::to_string(lived / 1000) + " ms: picked up (no explosion)");
         } else if (out.reason == proto::RemoveReason::exploded && CoopProjectiles::Find(m.name)->fused &&
                    !m.flower) {
             fuse_.Lived(lived);  // the game's fuse, for our next bombs' copies
@@ -1121,6 +1146,27 @@ void Sync::Hands(Own& m, bool first) {
         m.out_of_hands = 0;
         return;
     }
+    switch (CoopBombShare::LifterSays(our_held_, m.actor_id)) {
+    case CoopBombShare::Lift::holds:
+        // Row 390: our Link's Lifter holds this bomb's own actor (the game's own word): held, however its
+        // place jumps between two reads (rc4 A: 'bombs held' 1/0/1 within one carry, top speed 20 m/s on a
+        // put-away; each flip made every other game swap the held stand-in and the bomb copy).
+        m.held = true;
+        m.out_of_hands = 0;
+        return;
+    case CoopBombShare::Lift::not_it:
+        // The Lifter is read and holds something else or nothing: let go after kLeaveHandsWalks in a row
+        // (the game's lift may show it a step after the bomb is made), never by the box.
+        if (first) {
+            m.held = said == true || CoopProjectiles::InHands(m.position, *link_, speed_apart);
+        } else if (m.held && ++m.out_of_hands >= kLeaveHandsWalks) {
+            m.held = false;
+            m.out_of_hands = 0;
+        }
+        return;
+    case CoopBombShare::Lift::unknown:
+        break;  // not read: the box and the animation, as before
+    }
     if (said == true || CoopProjectiles::InHands(m.position, *link_, speed_apart)) {
         m.held = true;
         m.out_of_hands = 0;
@@ -1328,6 +1374,11 @@ std::vector<std::uint64_t> Director::TakeReflected() {
 std::set<std::uint64_t> Director::LiftedByUs() const {
     std::lock_guard lock(mutex_);
     return lifted_by_us_;
+}
+
+std::optional<CoopLiftPlayer::GameHeld> Director::OurHeld() const {
+    std::lock_guard lock(mutex_);
+    return our_held_;
 }
 
 void Sync::SendReflected(const std::vector<std::uint64_t>& keys, std::vector<proto::Message>& send) {
@@ -2133,6 +2184,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     std::lock_guard lock(mutex_);
     live_ = std::move(live);
     lifted_by_us_ = std::move(lifted_by_us);
+    our_held_ = our_held;  // row 390
 }
 
 // bomb-putaway-0131: our Link's Lifter (`held`, read this frame) holds this bomb copy's own actor: its id
@@ -2445,6 +2497,7 @@ public:
         sync_.SetHide(CoopEnemyShots::HideOn());
         sync_.CastFields(fields);  // row 343: our Link's casts, before Tick (a scene change ends them there)
         sync_.SetLiftedByUs(TheDirector().LiftedByUs());  // bomb-putaway-0131: our Lifter's hold, the take
+        sync_.SetOurHeld(TheDirector().OurHeld());  // row 390: our own bombs' hold, the game's word
         sync_.Tick(*scene, self, now_us, seen, TheDirector().Live(), send, copies);
         // Row 177 (coop_shot_reflect.h): shots sent back. Ours in another game: the game's own call here (the
         // caller below); another player's sent back by our Link here: told to its owner.
@@ -2609,8 +2662,9 @@ private:
         for (const auto& [kind, actor] : {std::pair{Kind::seed, "Shootable_DekuSeed"},
                                           std::pair{Kind::arrow, "NormalArrow"}}) {
             const auto count = flags.get_int(CoopProjectiles::AmmoFlag(kind));
-            if (kind == Kind::seed && sync_.BombShare()) {
-                // Phase 2: a stash. PouchData.Item_Bomb.StockNum (coop/host game_items.cpp).
+            if (kind == Kind::seed) {
+                // A stash: phase 2's taken bombs and (row 390) our own, so always read (the put-away is the
+                // game's own, share on or off). PouchData.Item_Bomb.StockNum (coop/host game_items.cpp).
                 sync_.SetPouch(flags.get_int(0xdb1bcd4f), now_us);
             }
             if (ammo_.Dropped(kind, count)) {
@@ -2826,6 +2880,11 @@ private:
                     }
                     if (CoopEnemyShots::IsEnemyShot(s.name)) {
                         s.vtable = Get<u64>(memory, a).value_or(0);  // checked again at a delete
+                    }
+                    if (Explodes(s.name)) {
+                        // Row 390: its own id, for our Lifter's held id (Sync::Hands).
+                        s.actor_id = Get<u32>(memory, a + CoopLiftPlayer::held::kActorId)
+                                         .value_or(CoopLiftPlayer::held::kNoId);
                     }
                     out.push_back(std::move(s));
                 }
