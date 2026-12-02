@@ -333,6 +333,15 @@ inline constexpr int kLiftTries = 4;  // a try is three frames (bind, lift, unbi
 inline constexpr std::uint64_t kThrow = 0x2e51540;     // (Lifter*, const void* tag) -> bool
 inline constexpr std::uint64_t kThrowTag = 0x3ee4f90;  // the Player's own x1 for it (rodata)
 inline constexpr std::uint8_t kSelf = 0xff;            // ThirdHoldCall's `carried` for OUR real Link (row 419)
+// carry-hold-rc13 (row 430): frames a real Player is live on its place after an unpark before its Lifter is asked to
+// lift (the unpark's put and its landing first: rc13 B 7210 -> 7214 'was Land', the game's drop at 7219).
+inline constexpr std::uint32_t kCarrierReadyFrames = 12;
+// Whether a carrier's Lifter may be asked to lift: not a real Player (a puppet's own), or a real Player not parked and
+// live on its place kCarrierReadyFrames since its unpark. Only the park/unpark blocks it, never what it plays (review
+// carry-rca-rc13: the carry's own 'LiftReady' made the Player's settle true every frame, so no lift was ever called).
+inline bool CarrierReady(bool native, bool parked, std::uint32_t live_frames) {
+    return !native || (!parked && live_frames >= kCarrierReadyFrames);
+}
 }  // namespace third_hold
 // review-c123-35: whether a carrier's Lifter holds player p's donor, from the carrier slot's own evidence, never from a
 // mark the director must refresh (a slot may get no call for several frames under the call budget): the carrier slot
@@ -359,8 +368,12 @@ public:
     };
     // One director frame of the carrier's real Player. `want`: the carry is held now, both copies live and the link
     // gate passed; `held`: its Lifter holds THIS donor (HeldOf this_copy); `other`: it holds something else.
-    Do Frame(bool want, bool held, bool other) {
-        if (cell_ == Cell::used || (cell_ == Cell::bound && (!want || held || other))) {
+    // carry-hold-rc13 (row 430): `busy`: not held, and a lift now cannot take (the carrier still parked or settling
+    // from its unpark, or its Lifter's state not 0: the game's try step main+0x2e50570 returns at once unless
+    // Lifter+0x2b0 == 0): wait, no try is spent (rc13 B 7217-7223: 4 tries burnt in 8 frames right after the game's
+    // drop, then nothing for the rest of the carry).
+    Do Frame(bool want, bool held, bool other, bool busy = false) {
+        if (cell_ == Cell::used || (cell_ == Cell::bound && (!want || held || other || busy))) {
             cell_ = Cell::empty;
             return Do::unbind;  // as the game's caller: the link let go right after its call (or a bind unused)
         }
@@ -370,7 +383,7 @@ public:
                 lift_tries_ = 0;
                 return Do::nothing;
             }
-            if (other || lift_tries_ > third_hold::kLiftTries) return Do::nothing;
+            if (other || busy || lift_tries_ > third_hold::kLiftTries) return Do::nothing;
             if (lift_tries_ == third_hold::kLiftTries) {
                 ++lift_tries_;
                 return Do::lift_gave_up;
@@ -909,11 +922,11 @@ public:
         }
         if (was_held_) {
             was_held_ = false;
-            spent_ = true;  // the Lifter let go (refused, ended): its word stands until the copy is down
+            spent_ = true;  relift_ = false;  // the Lifter let go (refused, ended): its word stands until the copy is down
         }
         const bool moved = game && Distance(*game, drawn) >= kMovedM;
         if ((!game || Distance(*game, drawn) < kMovedM / 2) && !(lift && lifting)) {
-            spent_ = false;  // down again and our Link's lift over (or not read): a new lift may begin
+            spent_ = false;  relift_ = false;  // down again and our Link's lift over (or not read): a new lift may begin
         }
         const bool near = moved && our_link && Distance(*game, *our_link) <= kReachM;
         // Row 378 (owner, rc17s: "sometimes it picks up for a frame"): the game's Lifter takes the copy on the pick-up
@@ -923,7 +936,17 @@ public:
         // carry ended at 'carrying -> no lift'. The Lifter holding THIS copy while our Link's lift goes on is the
         // game's own word that our lift took it: it starts and keeps the yield with no move (a refused or ended lift
         // is still spent, so it is let go).
-        const bool taken = game_held == HeldBy::this_copy && lifting && !spent_;
+        // carry-hold-rc13 (row 431, owner rc13: "the other player gets pushed back when I try grabbing them"): a spent
+        // lift's word stands only for the press that spent it. Once our Link's lift (verbs read) was over, the game's
+        // own take of THIS copy at a new press is that new lift, whether or not the copy is "down" (rc13 A
+        // 8909-9036: after a carry the copy stood against our Link, never within kMovedM / 2 of where we drew it, so
+        // every new take was dropped on its own frame and the copy put back: the shove).
+        if (spent_ && lift && !lifting) relift_ = true;
+        const bool taken = game_held == HeldBy::this_copy && lifting && (!spent_ || relift_);
+        if (taken && spent_) {
+            spent_ = false;
+            relift_ = false;
+        }
         if (!taken && (!near || spent_)) {
             frames_ = -1;
             return false;
@@ -947,7 +970,7 @@ public:
             if (*game_held == HeldBy::this_copy) {
                 confirmed_ = true;
             } else if (*game_held == HeldBy::other || confirmed_ || (!picking && frames_ > kRiseFrames)) {
-                spent_ = true;  // another thing taken, let go, or never taken: placed again
+                spent_ = true;  relift_ = false;  // another thing taken, let go, or never taken: placed again
                 frames_ = -1;
                 confirmed_ = false;
                 return false;
@@ -955,7 +978,7 @@ public:
         }
         const bool ours = lift ? lifting : (anim_lifts || frames_ <= kLiftLagFrames);
         if (!ours || frames_ > kYieldMaxFrames) {
-            spent_ = true;  // our Link's lift ended with no hold, or never asked for (blocked, no session)
+            spent_ = true;  relift_ = false;  // our Link's lift ended with no hold, or never asked for (blocked, no session)
             frames_ = -1;
             return false;
         }
@@ -969,6 +992,7 @@ private:
     int frames_ = -1;  // frames left to the game since the move began; -1 none
     bool confirmed_ = false;
     bool spent_ = false;
+    bool relift_ = false;  // carry-hold-rc13: spent, and our Link's lift was over since: a new take is a new lift
     bool was_held_ = false;
     bool yielding_ = false;
 };
@@ -1152,6 +1176,7 @@ public:
             thrown_ = true;
             fell_ = false;
             thrown_us_ = now_us;
+            held_at_throw_ = held_last_;
             return;
         }
         place_us_ = now_us;
@@ -1184,6 +1209,15 @@ public:
                 End();
                 return s;
             }
+            // carry-hold-rc13 (row 430): the carrier copy's Lifter did not hold our Link when the throw came (the
+            // game's own throw needs the hold: Director::ThirdHoldCall), so nothing flies it: our Link is its own at
+            // once (rc13 B 7300 -> 7484: input off 4 s for a throw that never happened here, and the next lift
+            // refused as busy meanwhile). No answer (the carrier let go already).
+            if (!held_at_throw_) {
+                s.not_held = true;
+                End();
+                return s;
+            }
             s.flying = true;
             if (local.main_verb && *local.main_verb == verb::kFall) {
                 fell_ = true;
@@ -1195,7 +1229,8 @@ public:
             s.input_off = true;  // as in the hands: the throw is not steered
             return s;
         }
-        if (local.lifter_holds.value_or(true)) hold_us_ = now_us;
+        held_last_ = local.lifter_holds.value_or(true);
+        if (held_last_) hold_us_ = now_us;
         proto::LiftRefusal why = proto::LiftRefusal::none;
         if (!local.young) {
             why = proto::LiftRefusal::not_young;  // grown up while lifted: free, our Link falls by its own
@@ -1235,6 +1270,8 @@ private:
         meter_ = 0.0f;
         thrown_ = false;
         fell_ = false;
+        held_last_ = true;
+        held_at_throw_ = true;
     }
 
     std::uint8_t by_ = 0;
@@ -1248,6 +1285,10 @@ private:
     bool thrown_ = false;          // row 419: thrown (Place flying); the game's own throw flies our Link
     bool fell_ = false;            // row 419: our Link's main verb was Fall since the throw
     std::uint64_t thrown_us_ = 0;
+    // carry-hold-rc13: whether the carrier copy's Lifter held our Link on the last held frame (not known: yes), and
+    // so when the throw came.
+    bool held_last_ = true;
+    bool held_at_throw_ = true;
 };
 
 // lift-hot-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's

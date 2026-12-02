@@ -515,6 +515,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                            "game's arc)", by, (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2]);
         }
     }
+    if (step.not_held && !step.freed) {
+        LOG_INFO(Core, "coop: lift: P{} threw our Link, but its copy here did not hold it: no throw here, our Link is "
+                       "its own at once (carry-hold-rc13)", by);
+    }
     if (step.released) {
         if (local.our_link) {
             LOG_INFO(Core, "coop: lift: our thrown Link landed (the game's own fall ended) at {:.2f} {:.2f} {:.2f}, "

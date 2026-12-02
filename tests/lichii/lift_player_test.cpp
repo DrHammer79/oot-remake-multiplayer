@@ -2490,3 +2490,131 @@ TEST_CASE("lift player: a thrown copy whose samples land elsewhere, or never res
         CHECK_FALSE(u.Frame(hands, hands, 10'016));
     }
 }
+
+TEST_CASE("carry-hold-rc13 (row 430): the carrier's Lifter waits while parked, settling or busy, no try spent") {
+    using D = ThirdHold::Do;
+    ThirdHold t;
+    // rc13 B 7204-7223: busy for many frames (parked, then the game's own drop): nothing called, nothing spent.
+    for (int i = 0; i < 60; ++i) REQUIRE(t.Frame(true, false, false, true) == D::nothing);
+    CHECK_FALSE(t.Bound());
+    // Ready: the usual bind, lift, unbind, kLiftTries times, then said once.
+    for (int i = 0; i < third_hold::kLiftTries; ++i) {
+        REQUIRE(t.Frame(true, false, false) == D::bind);
+        REQUIRE(t.Frame(true, false, false) == D::lift);
+        REQUIRE(t.Frame(true, false, false) == D::unbind);
+    }
+    CHECK(t.Frame(true, false, false) == D::lift_gave_up);
+    CHECK(t.Frame(true, false, false) == D::nothing);
+    // A bound cell unbinds when it turns busy (no lift on a busy Lifter).
+    ThirdHold b;
+    REQUIRE(b.Frame(true, false, false) == D::bind);
+    CHECK(b.Frame(true, false, false, true) == D::unbind);
+    CHECK(b.Frame(true, false, false, true) == D::nothing);
+    // Held, then dropped by the game: busy while its Lifter is not free, then tried again (tries reset by the hold).
+    ThirdHold h;
+    REQUIRE(h.Frame(true, false, false) == D::bind);
+    REQUIRE(h.Frame(true, false, false) == D::lift);
+    REQUIRE(h.Frame(true, true, false) == D::unbind);
+    CHECK(h.Frame(true, true, false) == D::nothing);
+    for (int i = 0; i < 20; ++i) REQUIRE(h.Frame(true, false, false, true) == D::nothing);
+    CHECK(h.Frame(true, false, false) == D::bind);
+    CHECK(h.Frame(true, false, false) == D::lift);
+    // Busy is never a reason to drop what it holds: held and not wanted is let go as before.
+    ThirdHold g;
+    CHECK(g.Frame(false, true, false, true) == D::let_go);
+}
+
+TEST_CASE("carry-hold-rc13 (row 431): after a spent lift, a NEW press the game takes this copy on is kept (no shove)") {
+    const Vec3 floor{1.0f, 0.0f, 0.0f};
+    const Vec3 across{0.1f, 0.15f, 0.0f};  // the copy pressed against our Link: never 'down' where we drew it
+    const std::optional<Vec3> ours = kLink;
+    const auto picking = std::optional<OurLift>(OurLift::picking);
+    const auto carrying = std::optional<OurLift>(OurLift::carrying);
+    const auto none = std::optional<OurLift>(OurLift::none);
+    LiftYield y;
+    REQUIRE(y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::this_copy));
+    REQUIRE_FALSE(y.Frame(across, floor, ours, carrying, picking, false, true, true, HeldBy::this_copy));  // held
+    // The carry ended (the game let go): spent; the same press's lift still on: not kept.
+    CHECK_FALSE(y.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::this_copy));
+    // Our Link's lift over, the copy still not down (rc13 A 8909-9036).
+    CHECK_FALSE(y.Frame(across, floor, ours, none, carrying, false, false, true, HeldBy::nothing));
+    // A new press: the game's Lifter takes THIS copy: kept (old code: spent -> LetGoFirst dropped it, placed again).
+    const bool kept = y.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::this_copy);
+    CHECK(kept);
+    LetGo g;
+    CHECK(g.Frame(true, kept) == LetGo::Do::nothing);
+    // Still never for a press the game takes nothing on, nor another thing.
+    LiftYield n;
+    REQUIRE(n.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::this_copy));
+    REQUIRE_FALSE(n.Frame(across, floor, ours, carrying, picking, false, true, true, HeldBy::this_copy));
+    REQUIRE_FALSE(n.Frame(across, floor, ours, carrying, carrying, false, false, true, HeldBy::this_copy));
+    REQUIRE_FALSE(n.Frame(across, floor, ours, none, carrying, false, false, true, HeldBy::nothing));
+    CHECK_FALSE(n.Frame(across, floor, ours, picking, none, false, false, true, HeldBy::other));
+}
+
+TEST_CASE("carry-hold-rc13 (row 430): thrown while the carrier copy's Lifter did not hold us: our own at once") {
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    proto::LiftPlace thrown{1, 2, proto::LiftPhase::flying, {1, 2, 3}, 0, {}, {}};
+    thrown.velocity = Vec3{};
+    {  // never held here (rc13 B 7300 -> 7484: input off 4 s): ended on the first frame, no answer
+        Victim v;
+        std::uint64_t now = 1'000'000;
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), close_by, now).refusal == proto::LiftRefusal::none);
+        Local l = Here();
+        l.lifter_holds = false;
+        for (int i = 0; i < 30; ++i) REQUIRE(v.Frame(l, now += kFrame).input_off);
+        v.Place(thrown, now);
+        const auto s = v.Frame(l, now += kFrame);
+        CHECK(s.not_held);
+        CHECK_FALSE(s.flying);
+        CHECK_FALSE(s.input_off);
+        CHECK_FALSE(s.freed);
+        CHECK(v.By() == 0);
+        // and the next lift is not refused as busy
+        CHECK(v.Ask(proto::LiftAsk{1, 2, 1}, Here(), close_by, now += kFrame).refusal == proto::LiftRefusal::none);
+    }
+    {  // held when thrown: the game's own throw flies us, as before
+        Victim v;
+        std::uint64_t now = 1'000'000;
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), close_by, now).refusal == proto::LiftRefusal::none);
+        Local l = Here();
+        l.lifter_holds = true;
+        for (int i = 0; i < 30; ++i) REQUIRE(v.Frame(l, now += kFrame).input_off);
+        v.Place(thrown, now);
+        l.lifter_holds = false;  // in the air: the Lifter let go
+        for (int i = 0; i < 60; ++i) {
+            const auto s = v.Frame(l, now += kFrame);
+            REQUIRE(s.flying);
+            REQUIRE_FALSE(s.not_held);
+        }
+    }
+}
+
+TEST_CASE("carry-hold-rc13 review: the carrier plays LiftReady after the unpark, not busy, the lift is called") {
+    using D = ThirdHold::Do;
+    using third_hold::CarrierReady;
+    using third_hold::kCarrierReadyFrames;
+    // Parked: never ready. Just unparked: not ready until kCarrierReadyFrames live frames, whatever it plays.
+    CHECK_FALSE(CarrierReady(true, true, 1000));
+    CHECK_FALSE(CarrierReady(true, false, 0));
+    CHECK_FALSE(CarrierReady(true, false, kCarrierReadyFrames - 1));
+    CHECK(CarrierReady(true, false, kCarrierReadyFrames));
+    CHECK(CarrierReady(false, true, 0));  // not a real Player: no park of its own
+    // rc13 B 7210 -> 7214: unparked, then its own command is the carry's 'LiftReady' (not a move command, which made the
+    // old settle gate true every frame). Only the live frames count: after them the lift is called.
+    ThirdHold t;
+    std::uint32_t live = 0;
+    int lifts = 0;
+    for (int frame = 0; frame < 40; ++frame) {
+        const bool busy = !CarrierReady(true, false, live);
+        if (live < kCarrierReadyFrames) ++live;
+        const auto d = t.Frame(true, false, false, busy);
+        if (frame < static_cast<int>(kCarrierReadyFrames)) REQUIRE(d == D::nothing);
+        if (d == D::lift) ++lifts;
+    }
+    CHECK(lifts >= 1);
+    // A carrier live long before the carry (unparked earlier) is ready at once.
+    ThirdHold n;
+    CHECK(n.Frame(true, false, false, !CarrierReady(true, false, kCarrierReadyFrames)) == D::bind);
+    CHECK(n.Frame(true, false, false, !CarrierReady(true, false, kCarrierReadyFrames)) == D::lift);
+}
