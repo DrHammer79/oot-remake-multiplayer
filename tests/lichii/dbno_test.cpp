@@ -518,6 +518,51 @@ TEST_CASE("dbno: only a teammate who is up, here and beside him revives") {
     }
 }
 
+TEST_CASE("dbno: whoever revives us stays ours past the start reach, so the line and the ring never flash (row 389)") {
+    // The reviver's puppet at the edge of the downed game's reach (2.5 m x kReviveSlack = 3.25 m), coming and going
+    // a little each frame as both games see the other late: before, each frame past it dropped the reviver, emptied
+    // the ring and the line went "You are down" for that frame.
+    Game g;
+    g.team = {Mate(1, {3.0f, 0, 0})};
+    g.Down();
+    Output o = g.RunHeld(kS);
+    CHECK(o.reviver == 1);
+    const float before = o.progress;
+    int dropped = 0;
+    for (int i = 0; i < 20 && g.machine.Now() == State::downed; ++i) {
+        g.team[0].position = Vec3{i % 2 == 0 ? 3.5f : 3.1f, 0.3f, 0};
+        g.machine.Hold(1, true, g.now);
+        o = g.Step();
+        dropped += o.reviver != 1 ? 1 : 0;
+    }
+    CHECK(dropped == 0);
+    CHECK(o.progress > before);
+    // A frame with no Link read (no life): nothing judged, the reviver and the ring stay.
+    const float kept = o.progress;
+    g.life.reset();
+    g.machine.Hold(1, true, g.now);
+    o = g.Step();
+    CHECK(o.reviver == 1);
+    CHECK(o.progress == doctest::Approx(kept));
+    g.life = CoopDbno::kDownedLife;
+    // Held on to the end: up, in the rules' five seconds of holding (no restart on the way).
+    o = g.RunHeld(4 * kS + kFrame);
+    CHECK(g.machine.Now() == State::up);
+    CHECK(g.Saw(Event::revived));
+    // Far past it (the reviver's own game lets go before this): dropped.
+    Game h;
+    h.team = {Mate(1, {3.0f, 0, 0})};
+    h.Down();
+    CHECK(h.RunHeld(kS).reviver == 1);
+    h.team[0].position = Vec3{4.5f, 0, 0};
+    CHECK(h.RunHeld(kFrame).reviver == 0);
+    // Someone new is taken only within the start reach, never the keep reach.
+    Game n;
+    n.team = {Mate(1, {3.5f, 0, 0})};
+    n.Down();
+    CHECK(n.RunHeld(kS).reviver == 0);
+}
+
 TEST_CASE("dbno: a teammate beside him in the other era's scene of his place revives (row 221)") {
     Game g;
     g.scene = "Graveyard_Child";

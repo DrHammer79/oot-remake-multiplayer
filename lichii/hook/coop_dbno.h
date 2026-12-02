@@ -202,6 +202,14 @@ inline constexpr float kReviveHighM = 2.0f;   // height apart at most
 // The downed game sees the reviver through its puppet, a little late: it
 // takes a hold from this much further than the reviver's own game asks.
 inline constexpr float kReviveSlack = 1.3f;
+// Row 389: whoever revives us now stays ours this much further, as the
+// reviver's own game keeps its target a little past the reach (Reviver::Frame):
+// both games judge the reach from the other one's late position, so at the
+// edge the downed game dropped the reviver for a frame now and then while the
+// reviver held on; each drop emptied the ring and the line flashed between
+// "Saria is reviving you" and "You are down". The reviver's game lets go
+// itself (a DBNO_REVIVE not holding) once it is out of its own reach.
+inline constexpr float kReviveKeepSlack = 1.6f;
 inline constexpr std::uint64_t kHoldSendUs = 200'000;   // a held revive is sent this often
 inline constexpr std::uint64_t kHoldLiveUs = 700'000;   // and counts this long after its last message
 inline constexpr std::uint64_t kWipeGraceUs = 3'000'000;  // nobody up this long: out
