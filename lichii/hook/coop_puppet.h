@@ -254,6 +254,7 @@ static_assert(kSetMatrix < kMainTextEnd);
 // saw it vanish (or something else in the hand) while it played.
 inline constexpr std::size_t kGearCount = 13;
 inline constexpr std::size_t kGearHead = 2;  // the mask
+inline constexpr std::size_t kGearArmor = 3;  // the tunic (Armor_Adult_Goron, Armor_Adult_Zora, ...)
 inline constexpr std::size_t kGearHeld = 5;  // index of the held item
 inline constexpr std::size_t kGearHand = 6;  // the gauntlets
 inline constexpr std::size_t kGearSubWeapon = 7;
@@ -1712,6 +1713,9 @@ std::optional<std::uint32_t> PlayerColor(std::uint8_t number);
 // its copy, the one the worker repaints in their exact colour. Any thread.
 void SetTunicCopies(std::map<std::uint8_t, std::string> copies);
 std::optional<std::string> TunicCopyOf(std::uint8_t number);
+// Row 387: the armor piece (the tunic: kGearArmor) player `number` wears as their last PLAYER_EQUIP said; unset when
+// none or not known. Any thread.
+std::optional<std::string> ArmorOf(std::uint8_t number);
 void SetOwnColor(std::optional<std::uint32_t> rgb);
 std::optional<std::uint32_t> OwnColor();
 // The colour to show player `number` in (we are `self`): theirs (ours), else

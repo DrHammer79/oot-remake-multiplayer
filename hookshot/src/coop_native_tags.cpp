@@ -212,6 +212,12 @@ std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::ar
     return std::nullopt;   // (still pushed back and forth between boxes: no place)
 }
 
+std::uint32_t TagColour(std::string_view armor, std::uint32_t kokiri, std::uint32_t goron, std::uint32_t zora) {
+    if (armor.starts_with("Armor_Adult_Goron")) return goron & 0xFFFFFFu;
+    if (armor.starts_with("Armor_Adult_Zora")) return zora & 0xFFFFFFu;
+    return kokiri & 0xFFFFFFu;
+}
+
 std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width, float height,
                                const std::vector<Box>& keep_out) {
     std::vector<PartTag> out;
