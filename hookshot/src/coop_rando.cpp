@@ -1078,6 +1078,15 @@ int PutBackKeptRows(const fs::path& folder) {
     return back;
 }
 
+bool RefreshKeepsMerged(const std::vector<fs::path>& merged, const fs::path& folder, const std::vector<fs::path>& changed) {
+    if (changed.empty()) return false;
+    for (const fs::path& file : changed) {
+        const fs::path live = folder / "romfs" / "System" / "Resource" / file.filename();
+        if (std::find(merged.begin(), merged.end(), live) == merged.end()) return false;
+    }
+    return true;
+}
+
 std::string RowsLine(std::string_view mod, std::string_view table) {
     const std::string_view name = table.substr(0, std::min(table.find(".Product"), table.size()));
     return "Co-op: the mod \"" + ShortName(mod) + "\" has its own " + std::string(name) +
@@ -2293,6 +2302,7 @@ void Rando::Build(const Plan& plan, const Want& want) {
     const fs::path stage = control / "_seed-build";
     fs::remove_all(stage, ec);
     const std::string stamp = TablesStamp(root, OtherSizeTables(root, loader_.Rows()));
+    const std::vector<fs::path> merged_staged = MergedSeedTables(root, loader_.Rows());   // (StageSizeTables stages them)
     if (StageSizeTables(root, loader_.Rows(), stage) < 0) {
         fs::remove_all(stage, ec);
         return fail("could not copy the other mods' size tables into " + CoopMods::ToUtf8(stage),
@@ -2306,6 +2316,7 @@ void Rando::Build(const Plan& plan, const Want& want) {
         // Only the new size table(s) over the seed's: its other files are the same seed's (and the game may be
         // reading them now); Longshot opens the table at its start, so this one plays after a restart.
         const fs::path from = made_at / "romfs" / "System" / "Resource";
+        std::vector<fs::path> changed;
         std::error_code fec;
         for (fs::directory_iterator f(from, fec), last; !fec && f != last; f.increment(fec)) {
             const fs::path to = target / "romfs" / "System" / "Resource" / f->path().filename();
@@ -2314,13 +2325,23 @@ void Rando::Build(const Plan& plan, const Want& want) {
             fs::create_directories(to.parent_path(), cec);
             if (cec || !fs::copy_file(f->path(), to, fs::copy_options::overwrite_existing, cec)) copied = false;
             table_changed = true;
+            changed.push_back(f->path().filename());
         }
         if (!fs::is_regular_file(made_at / kSeedFile, fec)) copied = false;
         // The kit merged the pack's rows into this seed's actor tables and raised their sizes in the table just
         // replaced (merge_tables.py merge_rows, player report 144/145): their own copies go back, so the seed's files
         // agree again (the game is not left reading a merged table with too small a size); the kit's next start
         // merges them again, and a start without the kit shows the others as fairies and says why.
-        if (copied && table_changed) {
+        // seed-rows-fit (part C): unless the new table was built with this seed's merged table staged (its raised
+        // entries kept by OOTRR): then the merged files fit it and stay, and a start without the kit keeps the
+        // other players' rows too.
+        if (copied && table_changed && RefreshKeepsMerged(merged_staged, target, changed)) {
+            if (hooks_.log) {
+                hooks_.log("randomizer: " + plan.folder +
+                           ": its new size table was built with the kit's merged one (raised entries kept): the merged "
+                           "actor tables stay");
+            }
+        } else if (copied && table_changed) {
             const int back = PutBackKeptRows(target);
             if (back != 0 && hooks_.log) {
                 hooks_.log("randomizer: " + plan.folder +

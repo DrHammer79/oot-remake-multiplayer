@@ -2282,6 +2282,18 @@ TEST_CASE("rando: a refreshed seed gets its own actor tables back and loses the 
     CHECK(Get(seed / kActors) == "the seed own");
 }
 
+TEST_CASE("rando: seed-rows-fit: a refresh built with the seed's merged table keeps the merged rows, else puts them back") {
+    const fs::path seed = fs::path("mods") / "randomizer-S1";
+    const fs::path res = seed / "romfs" / "System" / "Resource";
+    const std::vector<fs::path> merged = {res / "ResourceSizeTable.Product.110.rsizetable.zs"};
+    const std::vector<fs::path> one = {"ResourceSizeTable.Product.110.rsizetable.zs"};
+    CHECK(RefreshKeepsMerged(merged, seed, one));                        // (its merged table was staged: kept)
+    CHECK_FALSE(RefreshKeepsMerged({}, seed, one));                      // (no kit merge: rows back, as before)
+    CHECK_FALSE(RefreshKeepsMerged(merged, seed, {}));                   // (nothing replaced: nothing to judge)
+    CHECK_FALSE(RefreshKeepsMerged(merged, fs::path("mods") / "randomizer-S2", one));   // (another seed's merge)
+    CHECK_FALSE(RefreshKeepsMerged(merged, seed, {one[0], fs::path("Other.rsizetable.zs")}));   // (one not merged)
+}
+
 // ---- a seed put in by hand that every player has (Nax 2026-11-20: OOTRR built from source, the folder sent by hand) ----
 
 TEST_CASE("rando: a guest keeps the host's hand-put seed only when it has the same one") {
