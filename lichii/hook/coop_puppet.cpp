@@ -3484,9 +3484,12 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     if (d != Do::play) {
         using Walk = CoopCarriedPose::WalkLayer::Do;
         const std::int32_t upper = carrying && holds_object ? UpperSlot(guest) : 0;
-        const bool want_upper = upper > 0 && carriers.Held(number) && !CoopCarriedPose::CarrierCommand(sample);
+        const bool wanted = upper > 0 && carriers.Held(number) && !CoopCarriedPose::CarrierCommand(sample);
         const std::optional<std::string> upper_now =
-            want_upper && controller != 0 ? Playing(guest, controller, upper) : std::nullopt;
+            wanted && controller != 0 ? Playing(guest, controller, upper) : std::nullopt;
+        // (review carry-design-a: only when slot U reads on the CARRIER itself, not only on our Link: a play with a
+        // slot index above 0 is asked of a slot that is proven to exist there)
+        const bool want_upper = wanted && upper_now.has_value();
         const bool shows = upper_now && *upper_now == CoopCarriedPose::kWalkCommand;
         const bool showed = walk.Shows();
         const Walk wd = walk.Frame(want_upper, upper, shows, frames_);

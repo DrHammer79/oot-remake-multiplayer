@@ -2942,6 +2942,7 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
         CHECK(!c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 110));
     }
     CHECK(src.find("walk.Frame(want_upper, upper, shows, frames_)") != std::string::npos);
+    CHECK(src.find("const bool want_upper = wanted && upper_now.has_value();") != std::string::npos);
     CHECK(src.find("carriers.SetUpper(number, want_upper ? upper : -1)") != std::string::npos);
     const auto a = src.find("bool Director::HolderTakesPose(const Slot& slot) const {");
     REQUIRE(a != std::string::npos);
