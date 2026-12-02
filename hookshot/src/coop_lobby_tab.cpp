@@ -236,6 +236,10 @@ std::vector<Tab::Line> Tab::Lines() const {
                     CoopI18n::Tr(Hearts(*lobby_.host_life) + " / " + Hearts(*lobby_.host_max) + " hearts");
         }
         note(std::move(game), true);   // (the place and the counts: already in the table's words)
+        // Row 415: a race (the host's Race mode) shares nothing of the world, so everyone can see why (own seeds).
+        if (lobby_.race) {
+            note("Race mode: everyone plays their own world; nothing of it is shared.");
+        }
         if (!lobby_.hosting && lobby_.can_resync) {
             action("Resync from host", "", Act::kResync,
                    "Gets the host's save again. Back on the title, it is switched to once the chat says Success; "
