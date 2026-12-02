@@ -2376,5 +2376,189 @@ class MergeMembersUnderContentsTest(MergeMembersTest):
     MOD = "contents/0400486024DEC000/zz-voices"
 
 
+@unittest.skipIf(zstandard is None, "needs zstandard")
+class RandoSeedOverlayTest(unittest.TestCase):
+    """Player report 393 (0.12.0, a seed made on the Mods tab, then the Insert menu's Restart now): the seed's romfs won
+    the actor table (no CoopPuppet_* rows: the others invisible) and the menus' layout and message archives (the
+    Characters tab read MsgNotFound / ???), over Character Select and the puppet pack. The whole start merge, as the game
+    runs it at that restart (host/mods.c coop_start_merge: merge_tables.py --in-game) and as the kit's start runs it
+    after Update-KitRandoSeeds built the seed again (a new folder: no stamps), on a seed that ships its own copy of every
+    file the two share: the rows, the members and the marks the module checks (coop_rando RowsMergedByKit, KitKeptCopy
+    for OutsideLayouts) must all be there, with the seed's own changes kept."""
+
+    SEED = "randomizer-AUEVJ9CN-open-4e21a872"
+    CS = "OoT Character Select"
+    COMMON = "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs"
+    CATEGORY = "UI/LayoutArchiveCategory.Product.100.byml.zs"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="merge_tables_rando_")
+        self.mods = os.path.join(self.dir, "mods")
+        self.romfs = os.path.join(self.dir, "romfs")
+        os.makedirs(os.path.join(self.mods, "oot-remake-randomizer"))   # (the control folder: no romfs, not a mod)
+        self.game_rows = [{"__RowId": "Npc_Mido", "Heap": 1}, {"__RowId": "Player_Child", "Heap": 2}]
+        self.game_mals = {"Item.msbt": b"game items", "Hint.msbt": b"game hints", "Pause.msbt": b"game pause"}
+        self.game_common = {"PlusMenu_00.buil": b"game pages", "Logo_00.buil": b"game logo", "Y.buil": b"game Y"}
+        self.game_category = {"Common": ["Logo_00", "PlusMenu_00"]}
+        self.put_game()
+        self.put_pack()
+        self.put_cs()
+        self.seed_raw = self.put_seed()
+        # The Mods tab's list after the seed was made: the seed first (it wins), then his mod, then the pack.
+        self.put(os.path.join(self.mods, mt.LIST_FILE),
+                 f"coop-mods 1\non {self.SEED}\non {self.CS}\non {PACK}\n".encode("utf-8"))
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    @staticmethod
+    def put(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    @staticmethod
+    def zs(data):
+        return zstandard.ZstdCompressor(write_content_size=True).compress(data)
+
+    @staticmethod
+    def unzs(data):
+        return zstandard.ZstdDecompressor().decompressobj().decompress(data)
+
+    def mod(self, name, *rel):
+        return os.path.join(self.mods, *name.split("/"), *rel)
+
+    def file(self, name, rel):
+        return self.mod(name, "romfs", *rel.split("/"))
+
+    def put_files(self, root, rows, mals, common, category):
+        self.put(os.path.join(root, "RSDB", AI), self.zs(byml.dumps(rows)))
+        self.put(os.path.join(root, *MALS.split("/")), self.zs(sarc.write(mals, data_align=16)))
+        self.put(os.path.join(root, *self.COMMON.split("/")), self.zs(sarc.write(common, data_align=16)))
+        self.put(os.path.join(root, *self.CATEGORY.split("/")), self.zs(byml.dumps(category)))
+
+    def put_sizes(self, name, size):
+        keys = [f"RSDB/{AI[:-3]}", MALS[:-3], self.COMMON[:-3], self.CATEGORY[:-3]]
+        t = rstb.Rstb(by_crc={rstb.Rstb.crc(k): size for k in keys})
+        self.put(self.file(name, f"System/Resource/{NAME}"), self.zs(t.dumps()))
+
+    def put_game(self):
+        self.put_files(self.romfs, self.game_rows, self.game_mals, self.game_common, self.game_category)
+
+    def put_pack(self):
+        root = self.mod(PACK, "romfs")
+        self.put_files(root, self.game_rows + [{"__RowId": "CoopPuppet_Child_Red", "Heap": 3}],
+                       dict(self.game_mals, **{"Pause.msbt": b"pack pause", "Coop.msbt": b"pack co-op labels"}),
+                       dict(self.game_common, **{"CoopTab_00.buil": b"pack tab", "Y.buil": b"pack Y"}),
+                       {"Common": ["CoopTab_00", "Logo_00", "PlusMenu_00"]})
+        self.put(self.mod(PACK, "coop_puppet.json"),
+                 ('{"pause_menu": ["%s", "%s", "%s"]}' % (MALS, self.COMMON, self.CATEGORY)).encode("utf-8"))
+        self.put_sizes(PACK, 5000)
+
+    def put_cs(self):
+        root = self.mod(self.CS, "romfs")
+        self.put_files(root, self.game_rows + [{"__RowId": "Snail_Npc", "Heap": 4}],
+                       dict(self.game_mals, **{"Char.msbt": b"his characters"}),
+                       dict(self.game_common, **{"CharSelect_00.buil": b"his page"}),
+                       {"Common": ["CharSelect_00", "Logo_00", "PlusMenu_00"]})
+        self.put_sizes(self.CS, 5000)
+
+    def put_seed(self):
+        """A seed as OOTRR builds it (from the game's files, not the pack's), with the game's own mark (coop-rando.txt)."""
+        root = self.mod(self.SEED, "romfs")
+        self.put_files(root, [{"__RowId": "Npc_Mido", "Heap": 9}, {"__RowId": "Player_Child", "Heap": 2},
+                              {"__RowId": "Rando_Item", "Heap": 5}],
+                       dict(self.game_mals, **{"Item.msbt": b"seed items"}),
+                       dict(self.game_common, **{"Logo_00.buil": b"seed logo"}),
+                       {"Common": ["Logo_00", "PlusMenu_00", "RandoLogo_00"]})
+        self.put_sizes(self.SEED, 6000)
+        self.put(self.mod(self.SEED, mt.SEED_MARK), b"open\n")
+        self.put(self.mod(self.SEED, "coop-seed.txt"), b"AUEVJ9CN\n")
+        return {rel: read(self.file(self.SEED, rel)) for rel in (f"RSDB/{AI}", MALS, self.COMMON, self.CATEGORY)}
+
+    def restart_merge(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = mt.main(["--mods", self.mods, "--romfs", self.romfs, "--in-game"])
+        return code, out.getvalue()
+
+    def served_members(self, rel):
+        return sarc.read(self.unzs(read(self.file(self.SEED, rel))))
+
+    def stamp_names_live(self, kept_dir, rel, kept_rel=None):
+        """KitKeptCopy's rule: the kept copy counts while its stamp's `out` (or `prev`) line names the live file."""
+        live = mt.file_line(self.mods, self.file(self.SEED, rel))
+        kept = os.path.join(self.mod(self.SEED, kept_dir), *(kept_rel or rel).split("/"))
+        self.assertTrue(os.path.isfile(kept), kept)
+        stamp = read(kept + ".txt").decode("utf-8")
+        return f"\nout {live}\n" in stamp or f"\nprev {live}\n" in stamp
+
+    def assert_served_is_merged(self):
+        # Rows: the pack's puppets and his row join the seed's own (its changed Mido stays), and the module's mark names
+        # the table the game reads and the pack's, by FNV-1a 64 (RowsMergedByKit; else OutsideActorRows: no puppets).
+        rows = {r["__RowId"]: r for r in byml.loads(self.unzs(read(self.file(self.SEED, f"RSDB/{AI}"))))}
+        self.assertEqual(set(rows), {"Npc_Mido", "Player_Child", "Rando_Item", "CoopPuppet_Child_Red", "Snail_Npc"})
+        self.assertEqual(rows["Npc_Mido"]["Heap"], 9)
+        seed_ai, pack_ai = self.file(self.SEED, f"RSDB/{AI}"), self.file(PACK, f"RSDB/{AI}")
+        self.assertIn(f"table {AI} {mt.fnv64(seed_ai)[0]} {mt.fnv64(pack_ai)[0]}",
+                      read(self.mod(self.SEED, mt.ROWS_MARK)).decode("utf-8").split("\n"))
+        self.assertTrue(self.stamp_names_live(mt.ROWS_KEEP, f"RSDB/{AI}", AI))
+        # Messages: co-op's labels and his beside the seed's item texts (MsgNotFound on the tab bar without them).
+        mals = self.served_members(MALS)
+        self.assertEqual((mals["Coop.msbt"], mals["Pause.msbt"], mals["Char.msbt"], mals["Item.msbt"]),
+                         (b"pack co-op labels", b"pack pause", b"his characters", b"seed items"))
+        self.assertTrue(self.stamp_names_live(mt.MEMBERS_KEEP, MALS))
+        # Layouts: co-op's tab and his page beside the seed's logo, stamped (OutsideLayouts: else the page is held).
+        common = self.served_members(self.COMMON)
+        self.assertEqual((common["CoopTab_00.buil"], common["CharSelect_00.buil"], common["Logo_00.buil"],
+                          common["Y.buil"]), (b"pack tab", b"his page", b"seed logo", b"pack Y"))
+        self.assertTrue(self.stamp_names_live(mt.MEMBERS_KEEP, self.COMMON))
+        names = byml.loads(self.unzs(read(self.file(self.SEED, self.CATEGORY))))["Common"]
+        self.assertTrue({"CoopTab_00", "CharSelect_00", "RandoLogo_00"} <= set(names))
+        # The size table the game reads (the seed's: it wins) fits every file the merge made larger.
+        table = mt.Codec(self.romfs).load(read(self.file(self.SEED, f"System/Resource/{NAME}")))
+        for rel in (f"RSDB/{AI}", MALS, self.COMMON, self.CATEGORY):
+            self.assertGreaterEqual(table.get(rel[:-3]) or 0, len(self.unzs(read(self.file(self.SEED, rel)))), rel)
+
+    def test_the_restart_merge_gives_an_in_game_seed_co_ops_rows_texts_and_layouts(self):
+        code, said = self.restart_merge()
+        self.assertEqual(code, 0, said)
+        self.assert_served_is_merged()
+        # The seed's own files are kept as OOTRR wrote them (undo, and the next merge, start from them).
+        self.assertEqual(read(os.path.join(self.mod(self.SEED, mt.ROWS_KEEP), AI)), self.seed_raw[f"RSDB/{AI}"])
+        self.assertEqual(read(os.path.join(self.mod(self.SEED, mt.MEMBERS_KEEP), *MALS.split("/"))),
+                         self.seed_raw[MALS])
+        # The next start (kit or restart): nothing written again.
+        before = {rel: read(self.file(self.SEED, rel)) for rel in self.seed_raw}
+        code, said = self.restart_merge()
+        self.assertEqual(code, 0, said)
+        self.assertEqual({rel: read(self.file(self.SEED, rel)) for rel in self.seed_raw}, before)
+
+    def test_a_seed_built_again_by_the_kit_is_merged_again_at_that_start(self):
+        # Update-KitRandoSeeds (a new puppet pack) puts a freshly built seed folder in place of the merged one: OOTRR's
+        # files again and none of the marks. The merge after it (play.ps1's loop and its last merge before the game)
+        # must merge that seed again, never trust a mark of the old folder.
+        self.assertEqual(self.restart_merge()[0], 0)
+        shutil.rmtree(self.mod(self.SEED))
+        self.put_seed()
+        self.assertFalse(os.path.exists(self.mod(self.SEED, mt.ROWS_MARK)))
+        code, said = self.restart_merge()
+        self.assertEqual(code, 0, said)
+        self.assert_served_is_merged()
+
+    def test_a_seed_switched_off_gives_his_mod_its_merge_back(self):
+        # The Mods tab's Randomizer off (Akira's last run): his mod wins again and must hold the pack's rows/members.
+        self.assertEqual(self.restart_merge()[0], 0)
+        self.put(os.path.join(self.mods, mt.LIST_FILE),
+                 f"coop-mods 1\noff {self.SEED}\non {self.CS}\non {PACK}\n".encode("utf-8"))
+        code, said = self.restart_merge()
+        self.assertEqual(code, 0, said)
+        rows = {r["__RowId"] for r in byml.loads(self.unzs(read(self.file(self.CS, f"RSDB/{AI}"))))}
+        self.assertIn("CoopPuppet_Child_Red", rows)
+        self.assertIn(f"table {AI} ", read(self.mod(self.CS, mt.ROWS_MARK)).decode("utf-8"))
+        common = sarc.read(self.unzs(read(self.file(self.CS, self.COMMON))))
+        self.assertEqual((common["CoopTab_00.buil"], common["CharSelect_00.buil"]), (b"pack tab", b"his page"))
+
+
 if __name__ == "__main__":
     unittest.main()
