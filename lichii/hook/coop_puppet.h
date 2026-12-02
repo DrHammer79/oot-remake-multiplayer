@@ -1021,9 +1021,6 @@ private:
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
         // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
         CoopLiftPlayer::SeatRide seat_ride;
-        // Rows 435/436 (owner rc0130): the last carry (Lift*) command of its player's samples while its Lifter holds
-        // an object: its carry pose stays on that command while the sample plays a stand or a move (CarrierPoseCall).
-        std::string carrier_command;
         bool seat_said = false;
         bool seat_velocity_owed = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
@@ -1152,6 +1149,7 @@ private:
 
     void NewFrame(Guest& guest, std::uint64_t now_ms);
     void PoseFrame(Guest& guest, std::uint64_t now_ms);
+    bool HolderTakesPose(const Slot& slot) const;  // rows 435/436: a real Player that holds takes its player's poses
     void AsVarsProbeFrame(Guest& guest, std::uint64_t now_ms);
     void Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms);
     std::optional<Call> Next(Slot& slot, Guest& guest, std::uint64_t now_ms);

@@ -165,6 +165,8 @@ void NoteBossDeleted(std::uint64_t address);  // below: the game's delete reques
 void ForgetBosses();  // below: a new session, the title or a new game run
 void LiftGateStep(CoopPuppet::Guest& guest);  // row 419: our Link's Liftable bit 2 only during a co-op carry
 std::optional<CoopPuppet::Call> HeldGravityStep(CoopPuppet::Guest& guest, bool after_call);  // carry-held-grav
+std::optional<CoopPuppet::Call> HeldGravityCaller(CoopPuppet::Guest& guest, bool after_call);  // + held copies
+void NoteHeldCopyStilled(u64 actor);  // rows 435/436 (CoopLiftPlayer::HeldCopyGravity)
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
@@ -1614,6 +1616,7 @@ public:
                 LOG_INFO(Core, "coop: objects: held copy {:#x}: its speed cleared after each teleport (controller "
                                "vtable main+{:#x}, row 385)", actor, vtable - main_);
             }
+            NoteHeldCopyStilled(actor);  // rows 435/436: its gravity is held off too (HeldCopyGravityStep)
             CoopPuppet::Call c;
             c.function = function;
             c.x[0] = p;
@@ -2873,7 +2876,7 @@ public:
                 CoopSvc::AddCaller(CoopCallerOrders::kHeldGravity,
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t,
                                       std::uint64_t) -> std::optional<CoopPuppet::Call> {
-                                       return HeldGravityStep(guest, after_call);
+                                       return HeldGravityCaller(guest, after_call);
                                    });
                 // ai-switches: another player on our step switch: its contact bool through the game's set-bool.
                 CoopSvc::AddCaller(CoopCallerOrders::kSwitchStand,
@@ -8056,6 +8059,79 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
         LOG_INFO(Core, "coop: lift: our Link's Liftable (at {:#x}) {} (bit 2 of +0x276, was {:#x})", liftable,
                  want ? "open to the carrier's Lifter (our co-op carry)" : "closed: no Lifter can take it", flags);
     }
+}
+
+// Rows 435/436 (CoopLiftPlayer::HeldCopyGravity): the held copies whose speed the Mover clears; the Mover's step and
+// the gravity step both run on the calc thread, the lock only guards a reset from elsewhere.
+namespace {
+std::mutex g_held_copy_gravity_mutex;
+CoopLiftPlayer::HeldCopyGravity g_held_copy_gravity;
+}  // namespace
+void NoteHeldCopyStilled(u64 actor) {
+    std::lock_guard lock(g_held_copy_gravity_mutex);
+    g_held_copy_gravity.Stilled(actor);
+}
+
+// One call a frame at most: gravity scale 0 for a held copy just stilled, 1 again for one no longer stilled, through
+// its controller's own SetGravityScale, only on the proven controller class (the vtable of the proof and
+// GravityCallOk); a copy whose controller no longer reads as that class is forgotten (deleted, its memory reused).
+std::optional<CoopPuppet::Call> HeldCopyGravityStep(CoopPuppet::Guest& guest, bool after_call) {
+    namespace cg = CoopLiftPlayer::carried_gravity;
+    static std::optional<CoopLiftPlayer::HeldCopyGravity::Want> pending;
+    static u64 seen_main = 0;
+    static u64 offs = 0, ons = 0;
+    std::lock_guard lock(g_held_copy_gravity_mutex);
+    const u64 main = TheBossMain().load();
+    if (main != 0 && main != seen_main) {
+        seen_main = main;
+        g_held_copy_gravity.Reset();
+        pending.reset();
+    }
+    if (after_call) {
+        if (pending) g_held_copy_gravity.Given(*pending);
+        pending.reset();
+        return std::nullopt;
+    }
+    pending.reset();
+    if (main == 0) return std::nullopt;
+    const auto want = g_held_copy_gravity.Frame();
+    if (!want) return std::nullopt;
+    u64 p = want->actor;
+    for (const u64 offset : cg::kChain) {
+        if (p == 0 || !guest.Read(p + offset, &p, sizeof p)) p = 0;
+    }
+    u64 vtable = 0, function = 0;
+    if (p == 0 || !guest.Read(p, &vtable, sizeof vtable) ||
+        vtable != main + CoopLiftPlayer::thrown_velocity::kControllerVtable ||
+        !guest.Read(vtable + cg::kSlotSetGravityScale, &function, sizeof function) ||
+        !CoopLiftPlayer::GravityCallOk(main, vtable, function)) {
+        g_held_copy_gravity.Gone(want->actor);
+        return std::nullopt;
+    }
+    u64& count = want->scale == 0.0f ? offs : ons;
+    if (count++ < 8) {
+        LOG_INFO(Core, "coop: objects: held copy {:#x}: gravity scale {} ({})", want->actor, want->scale,
+                 want->scale == 0.0f ? "held by its owner, placed here: it does not sink between places, rows 435/436"
+                                     : "no longer placed: its own again");
+    }
+    pending = *want;
+    CoopPuppet::Call c;
+    c.function = function;
+    c.x[0] = p;
+    c.s0 = want->scale;
+    return c;
+}
+
+// Our Link's hold first (HeldGravityStep), else a held copy's (HeldCopyGravityStep): one call a frame.
+std::optional<CoopPuppet::Call> HeldGravityCaller(CoopPuppet::Guest& guest, bool after_call) {
+    static bool copy_call = false;
+    if (after_call) {
+        return std::exchange(copy_call, false) ? HeldCopyGravityStep(guest, true) : HeldGravityStep(guest, true);
+    }
+    if (auto c = HeldGravityStep(guest, false)) return c;
+    auto c = HeldCopyGravityStep(guest, false);
+    copy_call = c.has_value();
+    return c;
 }
 
 // carry-held-grav (CoopLiftPlayer::HeldGravity, coop_lift_player.h): the calc thread's step, one call a frame at most.
