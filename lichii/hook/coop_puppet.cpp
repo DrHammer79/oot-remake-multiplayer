@@ -1809,7 +1809,17 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     // up while a scene loads: made later, its request stays in state 2.
     std::array<std::uint8_t, 0x100> arg{};
     const Vec3 scale{1.0f, 1.0f, 1.0f};
-    std::memcpy(arg.data() + 0x00, target.position.data(), 12);
+    // Row 423: a copy wanted hidden (a look donor, row 408's fresh spare, one kept out of sight in our cutscene) is made
+    // where it is parked (kHideDrop under their place, Park), not at their place: the game draws a new actor where it
+    // was made from the frame it is present (Phase::creating: slot.shown = show) until its first park; made at their
+    // place it stood there, unposed, beside their drawn copy (rc11 owner A: P194 made at (-115.79, 97.28, 58.57), its
+    // player's copy at (-115.22, 97.38, 58.36): two puppets for a moment). A real Player is not (its own Player code:
+    // parked above, kNativeParkLift, by its own rule).
+    Vec3 made_at = target.position;
+    if (target.show == Show::hide && !CoopNativePlayer::IsPlayerActor(target.actor)) {
+        made_at[1] -= kHideDrop;
+    }
+    std::memcpy(arg.data() + 0x00, made_at.data(), 12);
     std::memcpy(arg.data() + 0x0c, target.rotation.data(), 36);
     std::memcpy(arg.data() + 0x30, scale.data(), 12);
     std::memcpy(arg.data() + 0x40, &create_default, 8);
@@ -3620,21 +3630,25 @@ void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms)
 // Row 408: each copy owed a fresh copy (lift_fresh) gets a spare target: its own, hidden (parked as a look donor is),
 // numbered kFreshBase + its number, no sounds. Once the spare is live, parked and dressed (CoopLiftPlayer::FreshSwapNow)
 // the two slots swap actors in this frame, before NewFrame draws: the copy's number draws the fresh actor at its place
-// this very frame and the old actor, now under the spare's number (fresh_old), is drawn at that same place for
-// kFreshOverlapFrames more, then has no target and is deleted. So no frame has no copy drawn. A copy going anyway (no target, another
+// this very frame and the old actor, now under the spare's number (fresh_old), is parked out of sight this same frame
+// (row 423: never drawn beside the fresh one) and, once parked (CoopLiftPlayer::FreshOldGoes), has no target and is
+// deleted unseen. So every frame has exactly one copy drawn. A copy going anyway (no target, another
 // actor, not live) needs no spare: its next actor is fresh. A spare with no lift_fresh copy has no target: deleted
 // unseen (parked).
 void Director::FreshCopies() {
     for (auto& old : slots_) {
         if (!old.fresh_old) continue;
         const Target* t = Wanted(static_cast<std::uint8_t>(old.number - kFreshBase));
-        if (t == nullptr || old.fresh_frames >= CoopLiftPlayer::kFreshOverlapFrames || t->actor != old.actor_name) {
-            old.fresh_old = false;  // (no target from here: deleted)
+        if (t == nullptr || t->actor != old.actor_name ||
+            CoopLiftPlayer::FreshOldGoes(old.fresh_frames, old.body && old.body_move)) {
+            old.fresh_old = false;  // (no target from here: deleted, parked out of sight)
             continue;
         }
         ++old.fresh_frames;
-        Target s = *t;  // drawn where the copy is, as the copy, these frames (no sounds: the fresh one plays them)
+        Target s = *t;  // parked under where the copy is (no sounds: the fresh one plays them)
         s.number = old.number;
+        s.show = Show::hide;
+        s.why = "the lifted copy swapped out, parked before its delete (row 423)";
         s.sounds.clear();
         s.donor.clear();
         s.native_parked = false;
@@ -3664,10 +3678,12 @@ void Director::FreshCopies() {
                 slot.lift_fresh = false;
                 slot.fresh_frames = 0;
                 spare->lift_fresh = false;
-                spare->fresh_old = true;  // (drawn kFreshOverlapFrames more where the fresh one is, then deleted)
-                spare->fresh_frames = 1;  // this frame is the first: drawn as the copy now too
+                spare->fresh_old = true;  // (parked out of sight from this frame, then deleted: FreshOldGoes)
+                spare->fresh_frames = 1;  // this frame is the first: parked now (row 423: never drawn beside the fresh one)
                 Target o = *t;
                 o.number = spare->number;
+                o.show = Show::hide;
+                o.why = "the lifted copy swapped out, parked before its delete (row 423)";
                 o.sounds.clear();
                 o.donor.clear();
                 o.native_parked = false;

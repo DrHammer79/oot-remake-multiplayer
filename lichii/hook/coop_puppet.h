@@ -931,7 +931,7 @@ private:
         CoopLiftPlayer::AfterLift after_lift{kAfterLiftQuietMs};
         bool lift_fresh = false;
         std::uint32_t fresh_frames = 0;
-        bool fresh_old = false;  // on a spare after the swap: the old actor, drawn kFreshOverlapFrames more, then deleted
+        bool fresh_old = false;  // on a spare after the swap: the old actor, parked out of sight, then deleted (row 423)
         std::uint64_t pose_log_ms = 0;      // last read-back line (debug anim)
         std::array<std::string, kGearCount> worn;    // equipped on it, by gear index
         std::size_t equip_index = 0;        // the equip being made
