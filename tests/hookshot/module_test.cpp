@@ -1383,6 +1383,26 @@ TEST_CASE("hookshot: the camera switcher (patch 0064, cam-shake-0131) is one row
     CHECK(crawl_camera.find("Write(") == std::string::npos);
 }
 
+TEST_CASE("hookshot: the per-player hook finds a Link whose slot 100 is his Liftable's (patch 0065, puppet-split-423-2)") {
+    // Our pack's LiftableRef on Link (row 419) puts another component in slot 100 (components +800); the shipped test
+    // (movement at +0x1d50 in the Player block, owned by the actor) then failed and hos_oot_lift_player returned for
+    // our Link every frame (no bridge teleport, map None, no 'cheats: inventory probe').
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0065-coop-lift-link.patch");
+    CHECK(patch.find("+    if (!oot_lift_is_link(c, actor, components)) return;") != std::string::npos);
+    CHECK(patch.find("-        !hos_oot_is_player(c, movement - 0x1d50)) return;") != std::string::npos);
+    // The shipped test still comes first; the fallback is the same Player block from the Life or the Player slot.
+    const std::size_t shipped = patch.find("+    if (owned && hos_oot_is_player(c, movement - 0x1d50)) return 1;");
+    const std::size_t slots = patch.find("+    const uint64_t slots[] = {0x2b8, 0x358};");
+    REQUIRE(shipped != std::string::npos);
+    REQUIRE(slots != std::string::npos);
+    CHECK(shipped < slots);
+    CHECK(patch.find("+        if (!block || !hos_oot_is_player(c, block)) continue;") != std::string::npos);
+    // The slots are the module's own (the native-player probe's Life and Player parts).
+    const std::string native = ReadFile(kRepo / "lichii" / "hook" / "coop_native_player.h");
+    CHECK(native.find("kPartLife = 0x2b8;") != std::string::npos);
+    CHECK(native.find("kPartPlayer = 0x358;") != std::string::npos);
+}
+
 TEST_CASE("hookshot: the game's AS slot play (patch 0059, row 44) is one row after 0051's, skipped on our held Link's controller, slot 0") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0059-coop-pose-slot.patch");
     CHECK(NewFile(patch, "host/hos_coop_pose_slot.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_pose_slot.h"));
