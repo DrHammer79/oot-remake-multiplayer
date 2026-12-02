@@ -162,7 +162,18 @@ struct SessionConfig {
   std::size_t reliable_queue_max = 4096;
   // And at most this many bytes of them (a message may be up to 64 KiB): past it, dropped and counted the same way.
   std::size_t reliable_queue_bytes_max = 1u << 20;
-  std::uint32_t unreliable_per_second = 240;
+  // Row 405 (owner rc7: "the game gets desynced for a little bit then syncs back"; the server dropped 600 messages
+  // over this rate): channels 3 and 4 had ONE budget of 240 a second, under the protocol's own need. A player's
+  // stream (channel 3) alone sends up to ~430 a second: PLAYER_SAMPLE up to 71 (SamplerSettings::min_gap_us 14 ms),
+  // PLAYER_POSE 30 sends x (the body, each held piece, our Navi: up to 8 messages a send, coop_pose.cpp
+  // TakeOutgoing), PLAYER_INPUT ~60, NAVI_SAMPLE 30, rides and lifts. The objects a game owns (channel 4) send 20
+  // a second each while they change (Sync/WorldSync kSampleEveryUs/kMoveEveryUs 50 ms) and 1 a second when still:
+  // a fight or a crowded village is several hundred. Over the shared budget the server dropped whichever came next,
+  // the puppet's samples and poses included: a gap, then a catch-up jump. Now each channel has its own budget with
+  // room over that need, so objects never take the player stream's and neither is cut at the protocol's rate. The
+  // byte rate (bytes_per_second, below) stays the flood guard: a flood of messages is held there.
+  std::uint32_t unreliable_per_second = 600;          // channel 3 (player samples, poses, input)
+  std::uint32_t object_samples_per_second = 1200;     // channel 4 (object samples, world moves, platforms)
   // Report 138 (4): after the host's save load (FLAG_RESET) a guest's FLAG_SET still in flight, sent before that
   // guest's game had the reset, put its old values back (a guest's MaxLife 16 over the save's 12, a boss beaten
   // again). For this long after a reset, a guest's change to a flag the reset set is refused, unless it is the
@@ -435,6 +446,8 @@ struct Stats {
   std::uint64_t repeated_hello = 0;  // HELLO from a player already in
   std::uint64_t after_refused = 0;   // packets from a connection being closed
   std::uint64_t rate_limited = 0;    // over a player's message rate, dropped
+  // Row 405: the same, by player number and message type (HostService says the biggest ones with each 100th).
+  std::map<std::pair<std::uint8_t, std::uint16_t>, std::uint64_t> rate_limited_by;
   std::uint64_t rate_deferred = 0;   // reliable ones over a player's rate, kept and handled later (in order)
   std::uint64_t relayed = 0;         // messages passed on (once per message)
   std::uint64_t reset_fenced = 0;    // a guest's flag change refused just after a host's save load (reset_fence_us)
@@ -626,6 +639,10 @@ struct Stats {
   std::uint64_t dropped() const;
 };
 
+// Row 405: what rate_limited_by holds, biggest first, at most `most` of them: "player 1 PLAYER_POSE 400, player 2
+// OBJECT_SAMPLE 200" (a type with no name here by its number). Empty when nothing was dropped.
+std::string rate_limited_text(const Stats& stats, std::size_t most = 4);
+
 class Session {
  public:
   explicit Session(SessionConfig config = {});
@@ -754,6 +771,7 @@ class Session {
     std::deque<Deferred> deferred;
     std::size_t deferred_bytes = 0;  // the raw_bytes of deferred, all told
     double unreliable_budget = 0;
+    double object_budget = 0;  // row 405: channel 4's own (object_samples_per_second)
     double voice_budget = 0;
     // Proximity voice: the speakers this player hears now, by number, and
     // when each one's last frame was passed on (voice_max_speakers).
@@ -1239,6 +1257,7 @@ class Session {
                      std::uint8_t channel, const protocol::Message& m);
   std::optional<ConnectionId> connection_of(std::uint8_t number) const;
   bool within_rate(Connection& c, std::uint8_t channel, std::size_t bytes, std::uint64_t now_us);
+  void count_rate_limited(const Connection& c, const protocol::Message& message);  // row 405: stats_.rate_limited(_by)
   // why: more for the server's log (which version is older), or empty.
   void refuse(ConnectionId id, Connection& c, protocol::RefuseReason reason,
               std::uint64_t now_us, const std::string& why = {});
