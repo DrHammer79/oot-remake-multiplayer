@@ -2294,6 +2294,79 @@ TEST_CASE("rando: seed-rows-fit: a refresh built with the seed's merged table ke
     CHECK_FALSE(RefreshKeepsMerged(merged, seed, {one[0], fs::path("Other.rsizetable.zs")}));   // (one not merged)
 }
 
+TEST_CASE("rando: seed-rows-fit: a seed the kit merged the other mods' tables into is current, no refresh") {
+    const Want want{true, "S1", "default"};
+    const std::vector<CoopMods::Row> rows{RowNamed("randomizer-S1", true)};
+    const std::string built_beside = "coop-tables 1\nx 1 0\n";    // (its coop-tables.txt: an older pack)
+    const std::string now = "coop-tables 1\nx 2 5\n";             // (the pack made again since)
+    const std::string inputs = "coop-tables 1\nx 2 4\n";          // (the same tables as they shipped)
+    Built merged{"randomizer-S1", "S1", "default", built_beside, true, inputs};
+    CHECK(Decide(want, {merged}, rows, now, inputs).what == Plan::Do::nothing);   // (merged-current: no refresh)
+    CHECK(BuiltCurrent(merged, now, inputs));
+    CHECK(Decide(want, {merged}, rows, now, std::string("coop-tables 1\nx 3 6\n")).what == Plan::Do::refresh);  // stale
+    CHECK(Decide(want, {merged}, rows, now).what == Plan::Do::refresh);           // (no inputs given: as before)
+    Built unmerged{"randomizer-S1", "S1", "default", built_beside, true, ""};
+    CHECK(Decide(want, {unmerged}, rows, now, inputs).what == Plan::Do::refresh);  // (no kit merge: as before)
+    CHECK_FALSE(BuiltCurrent(unmerged, now, std::string()));   // (an empty merge never matches)
+    CHECK(BuiltCurrent(unmerged, built_beside, std::nullopt));   // (built beside them: current, as before)
+}
+
+TEST_CASE("rando: seed-rows-fit: the kit's `in` lines and the other mods' tables now compare as merge_tables writes them") {
+    World w;
+    const fs::path res = fs::path("romfs") / "System" / "Resource";
+    const std::string table = "ResourceSizeTable.Product.110.rsizetable.zs";
+    const fs::path seed = w.mods / "randomizer-S1";
+    const fs::path pack = w.mods / "contents" / "0100F2C0115B6000" / "coop-puppet";
+    const fs::path buddy = w.mods / "bestbuddy";
+    Put(seed / res / table, "the seed merged");
+    Put(seed / kSizeTableKeep / table, "the seed own");
+    Put(pack / res / table, "the pack raised by an earlier start");   // (the pack won once: its own kept)
+    Put(pack / kSizeTableKeep / table, "the pack as shipped");
+    const auto line_of = [&](const fs::path& live, const std::string& bytes) {
+        return CoopMods::ToUtf8(live.lexically_relative(w.mods)) + " " + std::to_string(bytes.size()) + " " +
+               Fnv64Hex(bytes);
+    };
+    const std::string pack_live = Get(pack / res / table);
+    Put(pack / kSizeTableKeep / kSizeTableStamp, "coop-merged 1\nout " + line_of(pack / res / table, pack_live) + "\n");
+    Put(buddy / res / table, "buddy's own");
+    const auto stamp_seed = [&](const std::string& pack_bytes) {
+        Put(seed / kSizeTableKeep / kSizeTableStamp,
+            "coop-merged 1\nout " + line_of(seed / res / table, Get(seed / res / table)) + "\nin " +
+                line_of(pack / res / table, pack_bytes) + "\nin " + line_of(buddy / res / table, "buddy's own") +
+                "\nfit RSDB/ActorInfo.Product.110.rstbl.byml 5040\n");
+    };
+    stamp_seed("the pack as shipped");   // (merge_tables in_line: the pack's table read as it shipped)
+    const std::vector<fs::path> others = OtherSizeTables(w.mods, {});
+    CHECK(others.size() == 2);   // (the seed's own is never an input)
+    const std::string in = SeedMergedIn(w.mods, seed);
+    CHECK(in.rfind("coop-tables 1\n", 0) == 0);
+    CHECK(in == MergeInputs(w.mods, others));
+    CHECK(in != TablesStamp(w.mods, others));   // (the pack's live table is its earlier raise, not what was merged)
+    // A new pack put in (its stamp no longer names it): the merge is stale until the kit merges again.
+    Put(pack / res / table, "a new pack");
+    CHECK(SeedMergedIn(w.mods, seed) != MergeInputs(w.mods, OtherSizeTables(w.mods, {})));
+    stamp_seed("a new pack");   // (the next start's merge)
+    CHECK(SeedMergedIn(w.mods, seed) == MergeInputs(w.mods, OtherSizeTables(w.mods, {})));
+    // Another mod switched on (or off) since the merge: not the same inputs.
+    Put(w.mods / "zz-more" / res / table, "more");
+    CHECK(SeedMergedIn(w.mods, seed) != MergeInputs(w.mods, OtherSizeTables(w.mods, {})));
+    fs::remove_all(w.mods / "zz-more");
+    // The seed built again (its table no longer the one the stamp names): no merge counts.
+    Put(seed / res / table, "a new seed");
+    CHECK(SeedMergedIn(w.mods, seed).empty());
+    // A stamp with no `in` lines (fit_in_place: only raised) is no merge either.
+    Put(seed / kSizeTableKeep / kSizeTableStamp,
+        "coop-merged 1\nout " + line_of(seed / res / table, "a new seed") + "\nfit RSDB/ActorInfo.Product.110.rstbl.byml 5\n");
+    CHECK(SeedMergedIn(w.mods, seed).empty());
+    // Scan carries it.
+    stamp_seed("a new pack");
+    Put(seed / kSeedFile, "S1");
+    Put(seed / kPresetFile, "default");
+    const std::vector<Built> built = Scan(w.mods);
+    REQUIRE(built.size() == 1);
+    CHECK(built[0].merged_in == MergeInputs(w.mods, OtherSizeTables(w.mods, {})));
+}
+
 // ---- a seed put in by hand that every player has (Nax 2026-11-20: OOTRR built from source, the folder sent by hand) ----
 
 TEST_CASE("rando: a guest keeps the host's hand-put seed only when it has the same one") {

@@ -261,14 +261,14 @@ std::vector<Built> Scan(const fs::path& mods_root) {
         const fs::path seed_file = it->path() / kSeedFile;
         if (!fs::is_regular_file(seed_file, ec)) continue;
         out.push_back({name, ReadLine(seed_file), ReadLine(it->path() / kPresetFile), ReadAll(it->path() / kTablesFile),
-                       fs::is_regular_file(it->path() / kSettingsFile, ec)});
+                       fs::is_regular_file(it->path() / kSettingsFile, ec), SeedMergedIn(mods_root, it->path())});
     }
     std::sort(out.begin(), out.end(), [](const Built& a, const Built& b) { return CoopMods::NameLess(a.name, b.name); });
     return out;
 }
 
 Plan Decide(const Want& want, const std::vector<Built>& built, const std::vector<CoopMods::Row>& rows,
-            const std::optional<std::string>& tables) {
+            const std::optional<std::string>& tables, const std::optional<std::string>& inputs) {
     Plan plan;
     const auto switch_off_all_but = [&](std::string_view keep) {
         for (const CoopMods::Row& r : rows) {
@@ -356,7 +356,7 @@ Plan Decide(const Want& want, const std::vector<Built>& built, const std::vector
         plan.why = "seed " + SeedWord(want.seed) + " (" + SettingsName(preset) + ") is built now";
         return plan;
     }
-    if (tables && have->tables != *tables) {
+    if (tables && !BuiltCurrent(*have, *tables, inputs)) {
         plan.what = Plan::Do::refresh;
         plan.why = "seed " + SeedWord(want.seed) + " (" + SettingsName(preset) +
                    ") is made again for the other mods' size tables (the co-op puppets')";
@@ -649,7 +649,7 @@ namespace {
 // names the file the stamp replaced when that was the kit's own earlier output; a merge that stopped after its stamp
 // leaves that file live and `out` naming one never written, so either line counts. Same rule as merge_tables.py
 // stamp_names. Empty path: use the file itself.
-fs::path KeptCopy(const fs::path& folder, const fs::path& live, const fs::path& kept, const fs::path& stamp) {
+fs::path KeptCopyUnder(const fs::path& mods_root, const fs::path& live, const fs::path& kept, const fs::path& stamp) {
     std::error_code ec;
     if (!fs::is_regular_file(kept, ec)) return {};
     std::ifstream in(stamp, std::ios::binary);
@@ -661,7 +661,7 @@ fs::path KeptCopy(const fs::path& folder, const fs::path& live, const fs::path& 
         lines.push_back(line);
     }
     if (lines.empty()) return {};
-    const std::string now = TablesStamp(folder.parent_path(), {live});  // "coop-tables 1\n<path> <length> <hash>\n"
+    const std::string now = TablesStamp(mods_root, {live});  // "coop-tables 1\n<path> <length> <hash>\n"
     const std::size_t at = now.find('\n');
     const std::size_t end = now.find('\n', at + 1);
     if (at == std::string::npos || end == std::string::npos) return {};
@@ -671,6 +671,10 @@ fs::path KeptCopy(const fs::path& folder, const fs::path& live, const fs::path& 
         if (lines[i] == "prev " + file) return kept;
     }
     return {};
+}
+
+fs::path KeptCopy(const fs::path& folder, const fs::path& live, const fs::path& kept, const fs::path& stamp) {
+    return KeptCopyUnder(folder.parent_path(), live, kept, stamp);
 }
 }  // namespace
 
@@ -700,6 +704,61 @@ bool IsSizeTablePath(std::string_view rel) {
     return rel.substr(0, dir.size()) == dir && rel.find('/', dir.size()) == std::string_view::npos;
 }
 }  // namespace
+
+namespace {
+std::string LengthHash(const fs::path& file);   // (TablesStamp's line tail)
+}  // namespace
+
+std::string SeedMergedIn(const fs::path& mods_root, const fs::path& seed_folder) {
+    const fs::path keep = seed_folder / kSizeTableKeep;
+    const fs::path stamp = keep / kSizeTableStamp;
+    std::error_code ec;
+    for (fs::directory_iterator f(seed_folder / "romfs" / "System" / "Resource", ec), end; !ec && f != end;
+         f.increment(ec)) {
+        const std::string file = CoopMods::ToUtf8(f->path().filename());
+        const std::string_view tail = ".rsizetable.zs";
+        std::error_code rec;
+        if (!f->is_regular_file(rec) || file.size() <= tail.size() ||
+            file.compare(file.size() - tail.size(), tail.size(), tail) != 0) {
+            continue;
+        }
+        if (KeptCopyUnder(mods_root, f->path(), keep / f->path().filename(), stamp).empty()) continue;
+        std::vector<std::string> lines;
+        std::istringstream text(ReadAll(stamp));
+        for (std::string line; std::getline(text, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.rfind("in ", 0) == 0) lines.push_back(line.substr(3) + "\n");
+        }
+        if (lines.empty()) return {};  // (fit_in_place: only raised, nothing merged in)
+        std::sort(lines.begin(), lines.end());
+        std::string out = "coop-tables 1\n";
+        for (const std::string& l : lines) out += l;
+        return out;  // (one stamp per seed: the table it names)
+    }
+    return {};
+}
+
+std::string MergeInputs(const fs::path& mods_root, const std::vector<fs::path>& tables) {
+    std::vector<std::string> lines;
+    for (const fs::path& table : tables) {
+        // <mod>/romfs/System/Resource/<file>: the mod's kept copy while its stamp names the table (original_table)
+        const fs::path mod = table.parent_path().parent_path().parent_path().parent_path();
+        const fs::path keep = mod / kSizeTableKeep;
+        fs::path source = KeptCopyUnder(mods_root, table, keep / table.filename(), keep / kSizeTableStamp);
+        if (source.empty()) source = table;
+        // (the table's own name, the length and hash of the copy it was read from)
+        lines.push_back(CoopMods::ToUtf8(table.lexically_relative(mods_root)) + LengthHash(source));
+    }
+    std::sort(lines.begin(), lines.end());
+    std::string out = "coop-tables 1\n";
+    for (const std::string& l : lines) out += l;
+    return out;
+}
+
+bool BuiltCurrent(const Built& built, const std::string& tables, const std::optional<std::string>& inputs) {
+    if (built.tables == tables) return true;
+    return inputs.has_value() && !built.merged_in.empty() && built.merged_in == *inputs;
+}
 
 std::vector<fs::path> MergedSeedTables(const fs::path& mods_root, const std::vector<CoopMods::Row>& rows) {
     std::vector<fs::path> out;
@@ -1112,27 +1171,30 @@ std::string OutsideTellLine(std::string_view mod) {
     return line;
 }
 
+namespace {
+// " <length> <FNV-1a 64, 16 lower-case hex>\n" of a file's bytes, " unreadable\n" when it cannot be read.
+std::string LengthHash(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return " unreadable\n";
+    std::uint64_t hash = 0xcbf29ce484222325ull, length = 0;  // FNV-1a
+    char buffer[1 << 16];
+    while (in.read(buffer, sizeof buffer) || in.gcount() > 0) {
+        for (std::streamsize i = 0; i < in.gcount(); ++i) {
+            hash = (hash ^ static_cast<unsigned char>(buffer[i])) * 0x100000001b3ull;
+        }
+        length += static_cast<std::uint64_t>(in.gcount());
+    }
+    char tail[48];
+    std::snprintf(tail, sizeof tail, " %llu %016llx\n", static_cast<unsigned long long>(length),
+                  static_cast<unsigned long long>(hash));
+    return tail;
+}
+}  // namespace
+
 std::string TablesStamp(const fs::path& mods_root, const std::vector<fs::path>& tables) {
     std::vector<std::string> lines;
     for (const fs::path& table : tables) {
-        const std::string name = CoopMods::ToUtf8(table.lexically_relative(mods_root));
-        std::ifstream in(table, std::ios::binary);
-        if (!in) {
-            lines.push_back(name + " unreadable\n");
-            continue;
-        }
-        std::uint64_t hash = 0xcbf29ce484222325ull, length = 0;  // FNV-1a
-        char buffer[1 << 16];
-        while (in.read(buffer, sizeof buffer) || in.gcount() > 0) {
-            for (std::streamsize i = 0; i < in.gcount(); ++i) {
-                hash = (hash ^ static_cast<unsigned char>(buffer[i])) * 0x100000001b3ull;
-            }
-            length += static_cast<std::uint64_t>(in.gcount());
-        }
-        char tail[48];
-        std::snprintf(tail, sizeof tail, " %llu %016llx\n", static_cast<unsigned long long>(length),
-                      static_cast<unsigned long long>(hash));
-        lines.push_back(name + tail);
+        lines.push_back(CoopMods::ToUtf8(table.lexically_relative(mods_root)) + LengthHash(table));
     }
     std::sort(lines.begin(), lines.end());
     std::string out = "coop-tables 1\n";
@@ -1551,9 +1613,16 @@ void Rando::Start() {
         }
         if (on_now) {
             const std::string now = CurrentTables();
+            const std::string inputs = CurrentInputs();
             for (const Built& b : Scan(loader_.Root())) {
                 // (only ours: a refresh checks it; a hand-put seed's table is the kit merge's, OutsideSizeTable)
-                if (CoopMods::NameSame(b.name, playing) && !b.preset.empty() && b.tables != now) {
+                if (!CoopMods::NameSame(b.name, playing) || b.preset.empty() || b.tables == now) continue;
+                if (BuiltCurrent(b, now, inputs)) {
+                    if (hooks_.log) {
+                        hooks_.log("randomizer: " + playing + " was built beside other size tables than now, but the "
+                                   "kit merged every one of them into its table: no refresh, puppets on");
+                    }
+                } else {
                     hold_pack_ = true;
                     if (hooks_.log) {
                         hooks_.log("randomizer: " + playing + " was built beside other size tables than now: the "
@@ -1973,6 +2042,10 @@ std::string Rando::CurrentTables() const {
     return TablesStamp(loader_.Root(), OtherSizeTables(loader_.Root(), loader_.Rows()));
 }
 
+std::string Rando::CurrentInputs() const {
+    return MergeInputs(loader_.Root(), OtherSizeTables(loader_.Root(), loader_.Rows()));
+}
+
 void Rando::Switch(const Plan& plan) {
     const fs::path host_off = loader_.Root() / kFolder / kHostOffFile;
     if (!plan.remember.empty()) {
@@ -2102,7 +2175,7 @@ void Rando::Check() {
         HashLater(want.host_hand);  // its end runs Check again
         return;
     }
-    const Plan plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), CurrentTables());
+    const Plan plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), CurrentTables(), CurrentInputs());
     if (plan.what != Plan::Do::build && plan.what != Plan::Do::refresh) {
         Switch(plan);
         SayHand(want, !plan.on.empty());  // (a seed switched on: Switch said the restart line)
@@ -2138,7 +2211,7 @@ void Rando::Work(Plan plan, Want want) {
         // What next: the settings as they are now. A change that came meanwhile set again_ (its Check saw a worker).
         for (;;) {
             want = Wanted(nullptr);
-            plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), CurrentTables());
+            plan = Decide(want, Scan(loader_.Root()), loader_.Rows(), CurrentTables(), CurrentInputs());
             const std::lock_guard lock(mutex_);
             const bool failed = (plan.what == Plan::Do::build || plan.what == Plan::Do::refresh) &&
                                 plan.folder == last_failed_;

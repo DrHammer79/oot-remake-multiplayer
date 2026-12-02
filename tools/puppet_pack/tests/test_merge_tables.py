@@ -195,14 +195,44 @@ class MergeTablesTest(unittest.TestCase):
             mt.zs._zstd = real
         self.assertIn("no zstandard", out.getvalue())
 
-    def test_our_seeds_are_left_alone(self):
-        self.put_table(PACK, {1: 100})
-        self.put_table("randomizer-S1", {2: 5})  # ours: built beside every table already
+    def test_our_seed_that_wins_gets_the_other_mods_entries_named_by_in_lines(self):
+        # seed-rows-fit: a pack made again after the seed has its entries in the seed's table at this start, and the
+        # stamp's `in` lines name every other mod's table as it is now (coop_rando BuiltCurrent: no refresh/restart).
+        pack = self.put_table(PACK, {1: 100})
+        buddy = self.put_table("bestbuddy", {3: 3})
+        own = read(self.put_table("randomizer-S1", {2: 5, 3: 1}))  # ours: built by OOTRR
+        self.mark_ours("randomizer-S1")
+        self.put_table("randomizer-S0", {9: 9})  # another seed of ours: never an input
+        self.mark_ours("randomizer-S0")
+        self.assertEqual(self.run_merge(), 0)
+        self.assertEqual(self.table("randomizer-S1").by_crc, {1: 100, 2: 5, 3: 3})
+        self.assertEqual(self.table(PACK).by_crc, {1: 100})   # (the pack's own: untouched)
+        self.assertEqual(read(self.path("randomizer-S1", mt.KEEP_DIR, NAME)), own)
+        stamp = read(self.path("randomizer-S1", mt.KEEP_DIR, mt.STAMP)).decode("utf-8").split("\n")
+        ins = sorted(l for l in stamp if l.startswith("in "))
+        self.assertEqual(ins, sorted(["in " + mt.file_line(self.mods, pack), "in " + mt.file_line(self.mods, buddy)]))
+        live = self.path("randomizer-S1", "romfs", "System", "Resource", NAME)
+        self.assertEqual(stamp[1], "out " + mt.file_line(self.mods, live))
+        # The next start: nothing written.
+        written = read(live)
+        self.assertEqual(self.run_merge(), 0)
+        self.assertTrue(any("merged at an earlier start" in l for l in self.lines), self.lines)
+        self.assertEqual(read(live), written)
+        # A pack made again: merged again from the seed's own table (not the earlier merge's).
+        self.put_table(PACK, {1: 100, 4: 4})
+        self.assertEqual(self.run_merge(), 0)
+        self.assertEqual(self.table("randomizer-S1").by_crc, {1: 100, 2: 5, 3: 3, 4: 4})
+        self.assertEqual(read(self.path("randomizer-S1", mt.KEEP_DIR, NAME)), own)
+        mt.undo(self.mods, self.say)
+        self.assertEqual(read(live), own)
+        self.assertFalse(os.path.exists(self.path("randomizer-S1", mt.KEEP_DIR)))
+
+    def test_our_seed_alone_is_left_alone(self):
+        self.put_table("randomizer-S1", {2: 5})
         self.mark_ours("randomizer-S1")
         self.assertEqual(self.run_merge(), 0)
         self.assertEqual(self.lines, [])
-        self.assertEqual(self.table("randomizer-S1").by_crc, {2: 5})
-        self.assertEqual(self.table(PACK).by_crc, {1: 100})
+        self.assertFalse(os.path.exists(self.path("randomizer-S1", mt.KEEP_DIR)))
 
     def test_a_hand_put_seed_that_wins_is_merged_like_any_mod(self):
         # Nax 2026-11-20: a seed built with an OOTRR from source, its randomizer-<seed> folder copied to every player
@@ -846,6 +876,16 @@ class MergeRowsTest(unittest.TestCase):
         with open(self.path(mod, "romfs", "System", "Resource", NAME), "rb") as f:
             return mt.Codec(self.romfs).load(f.read())
 
+    def with_pack(self, shipped):
+        """A seed's size table as it shipped with the pack's merged in (merge_one: our seed wins, seed-rows-fit)."""
+        codec = mt.Codec(self.romfs)
+        table = codec.load(shipped)
+        added, raised = mt.merge(table, [self.sizes(PACK)])
+        return codec.save(table, shipped) if (added or raised) else shipped
+
+    def stamp_lines(self, mod):
+        return read(self.path(mod, mt.KEEP_DIR, mt.STAMP)).decode("utf-8").split("\n")
+
     def table_bytes(self, mod):
         return read(self.path(mod, "romfs", "RSDB", AI)), read(self.path(mod, "romfs", "System", "Resource", NAME))
 
@@ -980,12 +1020,12 @@ class MergeRowsTest(unittest.TestCase):
         self.put_rows(PACK, self.game_rows())   # (a pack without puppets: the merged table grows no more)
         self.put_sizes(PACK, 3000)
         self.assertEqual(self.run_all()[0], 0)
+        # (the pack's entries are merged in, none larger, the fit held: the table as it shipped)
         self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), own_sizes)
-        self.assertFalse(os.path.exists(self.path(SEED, mt.KEEP_DIR)))
-        self.assertTrue(any("needs no raise now" in l for l in self.lines), self.lines)
+        self.assertEqual(read(self.path(SEED, mt.KEEP_DIR, NAME)), own_sizes)
         self.assertEqual(self.run_all()[0], 0)   # (the next start: nothing to do, nothing written)
+        self.assertTrue(any("merged at an earlier start" in l for l in self.lines), self.lines)
         self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), own_sizes)
-        self.assertFalse(os.path.exists(self.path(SEED, mt.KEEP_DIR)))
 
     def test_a_size_table_goes_back_down_also_when_the_fit_is_empty(self):
         # The pack's actor table is gone: the merged actor tables need nothing from the size table any more (fit {}).
@@ -996,10 +1036,11 @@ class MergeRowsTest(unittest.TestCase):
         os.remove(self.path(PACK, "romfs", "RSDB", AI))
         failed, fit = self.run_all()
         self.assertEqual((failed, fit), (0, {}))
-        self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), own_sizes)
-        self.assertFalse(os.path.exists(self.path(SEED, mt.KEEP_DIR)))
+        # (no raise for the actor tables now: the shipped table with only the pack's size table merged in)
+        self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), self.with_pack(own_sizes))
+        self.assertFalse([l for l in self.stamp_lines(SEED) if l.startswith("fit ")])
         self.assertEqual(self.run_all()[0], 0)   # (the next start: nothing to do)
-        self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), own_sizes)
+        self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), self.with_pack(own_sizes))
 
     def test_a_new_size_table_that_holds_the_fit_leaves_no_kept_copy_of_the_old_one(self):
         self.seed_with_own_tables()
@@ -1008,8 +1049,8 @@ class MergeRowsTest(unittest.TestCase):
         new_sizes = read(self.put_sizes(SEED, 90000))   # (a new seed's table: larger than the fit needs)
         self.assertEqual(self.run_all()[0], 0)
         self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), new_sizes)
-        self.assertFalse(os.path.exists(self.path(SEED, mt.KEEP_DIR, NAME)))
-        self.assertFalse(os.path.exists(self.path(SEED, mt.KEEP_DIR, mt.STAMP)))
+        # (it holds the pack's entries too: merged, nothing larger; the kept copy is the new table, not the old one)
+        self.assertEqual(read(self.path(SEED, mt.KEEP_DIR, NAME)), new_sizes)
         self.assertEqual(self.run_all()[0], 0)
         self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), new_sizes)
 
@@ -1043,7 +1084,7 @@ class MergeRowsTest(unittest.TestCase):
         self.put_sizes(PACK, 3000)
         self.assertEqual(self.run_all()[0], 0)
         self.assertEqual(read(self.path(SEED, "romfs", "System", "Resource", NAME)), shipped)
-        self.assertFalse(os.path.exists(self.path(SEED, mt.KEEP_DIR)))
+        self.assertEqual(read(self.path(SEED, mt.KEEP_DIR, NAME)), shipped)   # (the shipped one, not the raise)
 
     def test_a_re_raise_stopped_after_its_stamp_then_a_shorter_pack_raises_from_the_shipped_table(self):
         shipped, raised = self.stop_a_re_raise()
@@ -1102,12 +1143,13 @@ class MergeRowsTest(unittest.TestCase):
         self.put_sizes(PACK, 5000)
         self.put_sizes(SEED, 4000)  # (an OOTRR 0.5.0 seed: no ActorInfo of its own)
         with open(self.path(SEED, mt.SEED_MARK), "w", encoding="utf-8", newline="\n") as f:
-            f.write("default\n")  # (a seed the game built: its size table is left alone)
+            f.write("default\n")  # (a seed the game built: no rows merged; the pack's size table merged in)
         pack_raw = read(self.path(PACK, "romfs", "RSDB", AI))
         self.assertEqual(self.run_all(), (0, {}))
         self.assertEqual(read(self.path(PACK, "romfs", "RSDB", AI)), pack_raw)
         self.assertFalse(os.path.exists(self.path(SEED, mt.ROWS_MARK)))
-        self.assertEqual(self.sizes(SEED).get(AI_KEY), 4000)
+        self.assertEqual(self.sizes(SEED).get(AI_KEY), 5000)   # (the pack's larger entry: seed-rows-fit)
+        self.assertFalse([l for l in self.stamp_lines(SEED) if l.startswith("fit ")])
 
     def test_a_site_mod_that_wins_both_tables_gets_the_rows_and_the_size_in_its_merged_table(self):
         self.put_rows(PACK, self.pack_rows())
