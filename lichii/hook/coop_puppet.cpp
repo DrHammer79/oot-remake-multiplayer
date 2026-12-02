@@ -989,6 +989,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     if (slot.shown == Show::hide) {
                         slot.meter_skip = true;  // issue 194: it was parked, not drawn
                     }
+                    if (t->show == Show::hide) slot.throw_left.Reset();  // carry-smooth-0121: parked: no throw left
                     Say("P" + std::to_string(slot.number) + " " + ShowText(slot.shown) + " -> " +
                         ShowText(t->show) + (*t->why ? std::string(" (") + t->why + ")" : std::string()));
                     slot.shown = t->show;
@@ -1912,6 +1913,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.carry_replay = false;
     slot.carry_follow = false;
     slot.after_lift.Reset();   // (row 408: a new actor is the pre-lift state; no fresh copy owed)
+    slot.throw_left.Reset();   // (carry-smooth-0121: a new actor is no thrown copy)
     slot.lift_fresh = false;
     slot.fresh_frames = 0;
     slot.fresh_old = false;
@@ -3183,6 +3185,7 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     g_our_main_verb.store(own_lift_ ? main : -1, std::memory_order_relaxed);  // (own_lift_: the verbs were read)
     const bool throws = own_lift_.has_value() && main == CoopLiftPlayer::verb::kThrow;
     g_our_throw.store(throws, std::memory_order_relaxed);
+    if (throws) own_throw_ms_ = std::max<std::uint64_t>(SteadyMs(), 1);  // carry-smooth-0121 (ThrowLeft's start)
     g_our_lift_ms.store(std::max<std::uint64_t>(SteadyMs(), 1), std::memory_order_relaxed);
     // lift-throw-0131: the Lifter's own throw words (main+0x2e511a0 writes them: mode +0x264, kind +0x268, the speed
     // vector +0x258..+0x260, the two speeds +0x29c / +0x2a0), once per throw (row 419: logged only; nothing of ours sends a speed).
@@ -3652,7 +3655,7 @@ void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms)
     const bool in_lift = CoopPose::AsShown(player) || (t->anim && t->anim->name == CoopLiftPlayer::kCarriedPose) ||
                          slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy || slot.let_go_owed ||
                          g_game_holds.load(std::memory_order_relaxed) == player || slot.lift_yield.Yielding() ||
-                         ThirdHeld(slot) || carrier;
+                         ThirdHeld(slot) || carrier || slot.throw_left.Active();  // (carry-smooth-0121)
     if (in_lift && slot.lift_fresh) {
         slot.lift_fresh = false;  // a new lift before the swap: never swap a copy being lifted (the spare goes, hidden)
         Say("P" + std::to_string(slot.number) + " lift again before its fresh copy: made after this lift");
@@ -4106,6 +4109,18 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                     slot.carry_follow = true;
                     slot.anim_name.clear();
                     Say(who + " lift: our Link's Lifter let go of this copy: its AS follows its player again");
+                    // carry-smooth-0121 (a): a THROW (our Link's main verb said Throw on this frame or within
+                    // kThrowLatchUs before it): the game's own throw flies the copy; left to it until it lands and its
+                    // player's samples (show-delay late, still in our hands now) catch up (CoopLiftPlayer::ThrowLeft).
+                    const std::uint64_t steady = SteadyMs();
+                    if (own_throw_ms_ != 0 && steady - std::min(steady, own_throw_ms_) <=
+                                                  CoopLiftPlayer::kThrowLatchUs / 1000) {
+                        slot.throw_left.Start(game_read, now_ms);
+                        if (slot.throw_left.Active()) {
+                            Say(who + " lift: thrown by our Link: left to the game's own throw until it lands and "
+                                      "its samples catch up");
+                        }
+                    }
                 }
                 slot.lift_held_said = *game_held;
                 if (*game_held != CoopLiftPlayer::HeldBy::nothing) {
@@ -4144,7 +4159,26 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
         // lift-hot-model: not kept by the lift, but our Link's Lifter still holds it (a refused or freed lift,
         // LiftYield's cap): the game lets go by its own drop first; the copy is placed once it did.
         const bool letting_go = LetGoFirst(slot, guest, holds || yields, "placed again");
-        const bool left = holds || yields || letting_go || ThirdHeld(slot);  // (step 2: a carrier's Lifter)
+        // carry-smooth-0121 (a): a copy our Link threw stays the game's (its own throw) until handed back.
+        bool thrown = false;
+        if (slot.throw_left.Active()) {
+            if (holds || yields) {
+                slot.throw_left.Reset();  // taken again (a new lift): the lift's own rules
+            } else {
+                thrown = slot.throw_left.Frame(game_read, target.position, now_ms);
+                if (!thrown) {
+                    const float off = game_read ? CoopLiftPlayer::Distance(*game_read, target.position) : -1.0f;
+                    char buf[160];
+                    std::snprintf(buf, sizeof(buf),
+                                  " lift: our thrown copy handed back to its samples (%s; flown %.2f m, %.2f m "
+                                  "from its samples)",
+                                  CoopLiftPlayer::ThrowLeftText(slot.throw_left.Ended()), slot.throw_left.Flown(),
+                                  off);
+                    Say(who + buf);
+                }
+            }
+        }
+        const bool left = holds || yields || letting_go || ThirdHeld(slot) || thrown;  // (step 2: a carrier's Lifter)
         if (left) {
             slot.meter.Reset();
             slot.follow.Reset();

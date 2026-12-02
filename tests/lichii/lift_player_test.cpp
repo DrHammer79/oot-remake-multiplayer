@@ -2272,3 +2272,85 @@ TEST_CASE("row 414 step 2: another player's held bomb is the game's own bomb in 
     CHECK_FALSE(oh::DeleteWaits(true, oh::kLetGoWaitMs));
     CHECK_FALSE(oh::DeleteWaits(false, 0));
 }
+
+// carry-smooth-0121 (a): the copy our Link threw stays the game's own throw until it lands and its player's samples
+// (show-delay late: still in our hands at the let-go) catch up; never pulled back into the hands.
+TEST_CASE("lift player: a thrown copy is left to the game's throw until it lands and its samples catch up (ThrowLeft)") {
+    const Vec3 hands{0.0f, 1.0f, 0.0f};
+    // The game flies it 0.1 m a frame for 20 frames to x = 2 m, then rests; the samples follow the same arc 12 frames
+    // late (show delay + latency).
+    auto game_at = [&](int f) { return Vec3{0.1f * static_cast<float>(std::min(f, 20)), f < 20 ? 1.0f : 0.0f, 0.0f}; };
+    auto sample_at = [&](int f) { return f < 12 ? hands : game_at(f - 12); };
+    ThrowLeft t;
+    std::uint64_t now = 10'000;
+    t.Start(game_at(0), now);
+    REQUIRE(t.Active());
+    int f = 0;
+    int handed = -1;
+    for (f = 1; f < 120; ++f) {
+        now += 16;
+        if (!t.Frame(game_at(f), sample_at(f), now)) {
+            handed = f;
+            break;
+        }
+    }
+    REQUIRE(handed > 0);
+    CHECK(t.Ended() == ThrowLeft::End::caught_up);
+    CHECK(handed >= 20 + kRestFrames);                                    // not before it landed and rested
+    CHECK(Distance(sample_at(handed), game_at(handed)) <= kThrowHandM);  // the hand-over eases at most this far
+    CHECK(t.Flown() == doctest::Approx(Distance(game_at(20), game_at(0))));
+}
+
+TEST_CASE("lift player: a thrown copy the game did not fly is handed back at once to its samples (ThrowLeft)") {
+    const Vec3 hands{0.0f, 1.0f, 0.0f};
+    ThrowLeft t;
+    std::uint64_t now = 10'000;
+    t.Start(hands, now);
+    int f = 0;
+    while (t.Frame(hands, Vec3{0.5f * static_cast<float>(f), 1.0f, 0.0f}, now += 16)) ++f;
+    CHECK(t.Ended() == ThrowLeft::End::not_flown);
+    CHECK(f + 1 == kRestFrames);  // as soon as it reads at rest: no longer than before this window, ~8 frames
+}
+
+TEST_CASE("lift player: a thrown copy whose samples land elsewhere, or never rests, or is not read, is handed back") {
+    const Vec3 hands{0.0f, 1.0f, 0.0f};
+    const Vec3 landed{2.0f, 0.0f, 0.0f};
+    {
+        // Landed by a wall on our screen, the samples 1.5 m away: kThrowRestWaitMs after the rest.
+        ThrowLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        t.Frame(landed, hands, now += 16);  // the throw's one big step
+        std::uint64_t rested = 0;
+        int frames = 1;
+        while (t.Frame(landed, Vec3{3.5f, 0.0f, 0.0f}, now += 16)) {
+            if (++frames == kRestFrames + 1) rested = now;  // (the frame it reads at rest)
+        }
+        CHECK(t.Ended() == ThrowLeft::End::rest_wait);
+        CHECK(now - rested >= kThrowRestWaitMs);
+        CHECK(now - rested <= kThrowRestWaitMs + 16);
+    }
+    {
+        // Never at rest (sliding down a slope): the time cap.
+        ThrowLeft t;
+        std::uint64_t now = 10'000;
+        t.Start(hands, now);
+        float x = 0.0f;
+        while (t.Frame(Vec3{x += 0.05f, 0.0f, 0.0f}, hands, now += 16)) {
+        }
+        CHECK(t.Ended() == ThrowLeft::End::cap);
+        CHECK(now - 10'000 >= kThrowLeftMaxMs);
+        CHECK(now - 10'000 <= kThrowLeftMaxMs + 16);
+    }
+    {
+        ThrowLeft t;
+        t.Start(hands, 10'000);
+        CHECK_FALSE(t.Frame(std::nullopt, hands, 10'016));
+        CHECK(t.Ended() == ThrowLeft::End::not_read);
+        CHECK_FALSE(t.Active());
+        ThrowLeft u;
+        u.Start(std::nullopt, 10'000);
+        CHECK_FALSE(u.Active());
+        CHECK_FALSE(u.Frame(hands, hands, 10'016));
+    }
+}
