@@ -2739,9 +2739,10 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             continue
         members = sarc.read(dicts.decompress(read(src)))
         try:
-            asks = enemy_forms.check_form(members, source, name, ai_global, flatten_actor_param, ref_to_member)
+            kept_ai = enemy_forms.check_form(members, source, name, ai_global, flatten_actor_param, ref_to_member)
             files = enemy_forms.build_form(members, source, name, player_members, player_components,
-                                           flatten_actor_param, collect_members, ref_to_member, actor_param_path)
+                                           flatten_actor_param, collect_members, ref_to_member, actor_param_path,
+                                           ai_global)
         except (enemy_forms.FormError, BuildError, byml.BymlError) as e:
             log(f"{name}: left out: {e}")
             continue
@@ -2760,7 +2761,7 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
             table.add_new(path, chain_entry(table, [src_member], files[path], members))
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
-        log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({asks} ask nodes in its fight AI)")
+        log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({kept_ai} AI files of its action layer kept)")
         if enemy_forms.COPY_VARIANT:
             # Row 342 P3: the other games' copy of this form (enemy_forms.make_copy_variant: no hits given or taken).
             try:
