@@ -562,8 +562,16 @@ bool PlaysByFrame(std::string_view name) {
 }
 
 bool FollowedEachFrame(std::string_view name) {
-    return name.starts_with("Npc_") ||
-           (name.starts_with("Enemy_") && name.find("_Dictionary") == std::string_view::npos);
+    // Row 392 (owner rc4: "things in the game are pretty jittery on other screens"): every copy Poses places that
+    // can move, not only townspeople and enemies. Animals (cuccos, cows, dogs) and the breakables a player lifts,
+    // throws or rolls (pots, crates, rocks) were written where the present worked them out, on a later game frame
+    // a different time apart each frame: the uneven steps jitter-b and issue 239 fixed for Npc_/Enemy_ only.
+    // Grass and locks never move (and grass comes in hundreds): written where they are, as before.
+    if (name.find("_Dictionary") != std::string_view::npos) {
+        return false;  // the picture book's
+    }
+    return name.starts_with("Npc_") || name.starts_with("Enemy_") || name.starts_with("Animal_") ||
+           (CoopWorld::IsBreakable(name) && !CoopWorld::IsGrassActor(name) && !CoopWorld::IsLock(name));
 }
 
 bool OnBrainPath(std::string_view name) {
@@ -4507,6 +4515,19 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             // none of the old owner's are blended in. Its boss verbs too: the
             // new owner's first state is the one the copy starts from.
             o->received.clear();
+            if (owner->owner != self && owner->owner != 0) {
+                // Row 392: a copy of the new owner's starts where it stands here now (as last read: where it is
+                // drawn), stamped as late as the new owner's copies are shown, so it is still held there and
+                // moves on from there with the new owner's first samples. With no sample at all Poses left it
+                // to its own AI until one came (a walk-about of its own), then put it at the new owner's place
+                // in one jump; townspeople and cuccos change hands ~21 times a minute (owner rc4 logs: 389 and
+                // 398 owner changes over ~1100 s), each one a stutter. None of the old owner's samples are kept.
+                const std::uint64_t behind = BehindUs(owner->owner);
+                o->received.push_back({now_us > behind ? now_us - behind : 0, o->position,
+                                       o->rotation ? std::optional(QuatOf(*o->rotation)) : std::nullopt,
+                                       std::nullopt, std::nullopt, {}, std::nullopt});
+                o->owner_anim_since = 0;  // (no animation in it: the new owner's first sample starts its own)
+            }
             o->bsa_in.reset();
             o->variants_in.reset();
             o->orders_in.reset();
