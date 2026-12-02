@@ -1799,7 +1799,7 @@ TEST_CASE("puppet body: shown after a park while the game has a teleport queued,
     d.SetInput(Wants({t}));
     CHECK(Setters(Frame(d, g, now += 10)) == 1);
     CHECK(Setters(Frame(d, g, now += 10)) == 0);
-    // The game has not taken the park's teleport yet when the copy is shown again: ours is asked anyway each frame
+    // The game has not taken the park's teleport yet when the copy is shown again: ours is asked each frame and replaces its place
     // (the game may drop it; the next frame asks again), and the copy is drawn on its place every frame.
     g.guest.Set(kQueueSet + Director::kSetQueueWord, std::uint32_t{3});
     t.show = CoopPuppet::Show::show;
@@ -1808,7 +1808,7 @@ TEST_CASE("puppet body: shown after a park while the game has a teleport queued,
         CHECK(Setters(Frame(d, g, now += 10)) == 1);
         CheckPosition(g.guest, kActor + addr::kActorPosition, 4, 5, 6);
     }
-    CHECK(Said(log, "teleport queued: ours asked anyway") == 1);
+    CHECK(Said(log, "teleport still waits in the game: ours replaced its place") == 1);
     // The queue is taken: the setter goes on for the rest of the settle frames, then nothing at rest.
     g.guest.Set(kQueueSet + Director::kSetQueueWord, std::uint32_t{0});
     int after = 0;
@@ -1839,7 +1839,7 @@ TEST_CASE("puppet body: a teleport queue word that never clears never holds a mo
         REQUIRE(g.guest.Read(kActor + addr::kActorPosition, &drawn_x, 4));
         CHECK(drawn_x > x - 0.5f);   // (the follower eases it; never left behind the way a held setter left it)
     }
-    CHECK(Said(log, "ours asked anyway") == 1);
+    CHECK(Said(log, "ours replaced its place") == 1);
     CHECK(Said(log, "did not clear") == 0);
     CHECK(Said(log, "ours waits") == 0);
 }

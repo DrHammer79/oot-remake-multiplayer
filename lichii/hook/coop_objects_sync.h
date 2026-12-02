@@ -217,6 +217,9 @@ struct PoseWrite {
     // jitter-b (coop_follow.h): how fast `position` moves, metres a second (unset: still).
     std::optional<coop::protocol::Vec3> velocity;
     std::optional<Mat3> rotation;
+    // Row 385: its owner holds it (a carried copy) or another game carries/throws it (a world object it moves): the
+    // Mover clears its body's speed after the teleport (CoopLiftPlayer::HeldCopyStill), so it does not sink.
+    bool still = false;
 };
 
 // A life to write into an actor (its +0x1c10 life value).

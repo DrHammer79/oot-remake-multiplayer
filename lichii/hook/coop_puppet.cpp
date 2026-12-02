@@ -2549,14 +2549,16 @@ std::optional<Call> Director::Move(Slot& slot, Guest& guest) {
     if (slot.vtable != input_.main_base + addr::kActorVtable) {
         return std::nullopt;  // not the actor class the setter is known for (a copy: said in its 'body:' line)
     }
-    // sync-lag-0131-2 (row 380): never held for the game's queue. While a teleport of the game's still waits the
-    // setter drops ours (main+0x4c6630); the body is then still off its place next frame, so the call is owed and
-    // asked again (Drive: any gap over kRestM; body_settle after a park). The picture does not wait for it: it is
+    // sync-lag-0131-2 (row 380): never held for the game's queue. Row 398 (carry-fall-385-3, read in main+0x4c6630):
+    // while a teleport still waits ([set+0x228] & 3) the setter does NOT drop ours: it starts from the waiting 3x4
+    // (main+0x4c665c -> 0x4c6788), puts our place and rows over it and stores it again at set+0x1d0, so the waiting
+    // teleport is always the LAST place asked. A body off its place still owes the call next frame (Drive: any gap
+    // over kRestM; body_settle after a park). The picture does not wait for it: it is
     // written on their place every frame (DrawAt). carry-body-0121-3 waited up to 30 frames here: rc1 63 'did not
     // clear' / 'went after' lines, the body (and its frames at rest) up to 0.5 s behind.
     if (TeleportQueued(guest, slot.actor)) {
         if (slot.body_queued++ % kSayEvery == 0) {
-            Say("P" + std::to_string(slot.number) + " body: the game still has a teleport queued: ours asked anyway (" +
+            Say("P" + std::to_string(slot.number) + " body: a teleport still waits in the game: ours replaced its place (" +
                 std::to_string(slot.body_queued) + " frames in a row; asked again next frame while off its place)");
         }
     } else {

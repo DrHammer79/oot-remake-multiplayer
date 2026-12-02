@@ -1066,7 +1066,12 @@ Each fact: **read** (from the code or the game's files, place given), **measured
   returns) and calls `0x4c6630(physics, &place(+0x31c), &rows(+0x328), 1 & ~w1)`. `0x4c6630`: the controller set is
   `[physics+0x20]`; with the last argument 1 (our w1 = 0) and no request already waiting (`[set+0x228] & 3 == 0`) it
   stores the 3x4 at set+0x1d0, sets `[set+0x228] |= 3` and, when the set has a character controller
-  (`[set+0x1c8]`), sets bit 7 of its byte +0x1f2; then `0x4c6870(set, the 3x4)`. So the setter is a **queued
+  (`[set+0x1c8]`), sets bit 7 of its byte +0x1f2; then `0x4c6870(set, the 3x4)`. **With a request already
+  waiting it does not drop the new one (row 398, read 2026-12-02):** `0x4c665c` branches to `0x4c6788`, which loads
+  the waiting 3x4 from set+0x1d0 as the start, then the new place and rows go over it and the same store runs: the
+  waiting teleport is replaced by the newest place. So a run of 'a teleport still waits' lines (rc4 B: up to 2701
+  frames on player 1's fairy copy) loses no place; what leaves the bits set that long is UNKNOWN (two clears were
+  found, bit 1 in main+0x16293c and bit 0 in main+0x6baa8c, both on the set; their callers were not found). So the setter is a **queued
   teleport** of the whole controller set and its character controller, taken at the next step. With w1 = 1 the
   queue and the bit are skipped and only `0x4c6870` runs (a move that is no teleport: UNKNOWN what it does to a
   character controller, probe B2).

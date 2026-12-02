@@ -1765,6 +1765,78 @@ TEST_CASE("lift-throw-0131-2: only the proven SetLinearVelocity of the Player co
     CHECK_FALSE(VelocityCallOk(main, main + 0x1000, main + tv::kSetLinearVelocity));  // a vtable outside main's data
 }
 
+// Row 385 (owner rc4: a carried player / held thing falls through the holder on the other screen, snaps back to his
+// hands, forever): the setter's teleport keeps the body's speed and gravity 0 clears none, so while held our Link's
+// velocity is 0 every frame; never while thrown (OurThrow: the throw's own velocity) or not held.
+TEST_CASE("carry-fall-385: our held Link's speed is cleared every held frame, never otherwise") {
+    constexpr std::uint64_t link = 0x1000;
+    SUBCASE("held: velocity 0 every frame, the first give says its line once") {
+        HeldStill h;
+        for (int i = 0; i < 6; ++i) {
+            const auto o = h.Frame(true, link);
+            CHECK(o.give);
+            CHECK(o.first == (i == 0));
+            h.Given();
+        }
+        CHECK(h.Gives() == 6);
+    }
+    SUBCASE("not held (walking, thrown, the lift over): nothing given") {
+        HeldStill h;
+        CHECK_FALSE(h.Frame(false, link).give);
+        CHECK_FALSE(h.Frame(false, 0).give);
+    }
+    SUBCASE("our Link not read this frame: nothing given, the hold goes on") {
+        HeldStill h;
+        REQUIRE(h.Frame(true, link).give);
+        h.Given();
+        CHECK_FALSE(h.Frame(true, 0).give);
+        const auto o = h.Frame(true, link);
+        CHECK(o.give);
+        CHECK_FALSE(o.first);
+    }
+    SUBCASE("a give not made: the next frame asks again and is still the first") {
+        HeldStill h;
+        REQUIRE(h.Frame(true, link).first);
+        CHECK(h.Frame(true, link).first);
+    }
+    SUBCASE("a new hold (or a new Link actor) says its line again") {
+        HeldStill h;
+        REQUIRE(h.Frame(true, link).give);
+        h.Given();
+        CHECK_FALSE(h.Frame(false, link).give);  // put down / thrown
+        CHECK(h.Frame(true, link).first);
+        h.Given();
+        CHECK(h.Frame(true, link + 0x10).first);  // a load mid-lift
+    }
+}
+
+TEST_CASE("carry-fall-385: a held copy's speed is cleared only when held and only on the proven class") {
+    namespace tv = thrown_velocity;
+    const std::uint64_t main = 0x8000000;
+    const std::uint64_t vtable = main + tv::kControllerVtable;
+    CHECK(HeldCopyStill(true, main, vtable, main + tv::kSetLinearVelocity));
+    CHECK_FALSE(HeldCopyStill(false, main, vtable, main + tv::kSetLinearVelocity));  // not held: its own physics
+    CHECK_FALSE(HeldCopyStill(true, main, vtable, main + 0x539df0));                 // another class's slot 0x78
+    CHECK_FALSE(HeldCopyStill(true, main, main + 0x1000, main + tv::kSetLinearVelocity));
+}
+
+// carry-fall-385-3: a held cucco / pot / bomb / boulder copy is a rigid body: its speed is cleared by the call of the
+// game's OneShotPhysicsRigidBodySetVelocityMps (main+0x12dbe0 on [[[actor+0x270]+0x50]+0x20]+0x190).
+TEST_CASE("carry-fall-385-3: a held copy's rigid body is cleared only when held and only a live body of main") {
+    namespace rb = rigid_body_velocity;
+    namespace g = carried_gravity;
+    const std::uint64_t main = 0x8000000;
+    const std::uint64_t body = 0x20000000;
+    CHECK(rb::kChain == std::array<std::uint64_t, 4>{0x270, 0x50, 0x20, 0x190});
+    CHECK(rb::kSetNextLinearVelocity == 0x12dbe0);
+    CHECK(RigidBodyStillOk(true, main, body, main + g::kMainDataStart + 0x100));
+    CHECK_FALSE(RigidBodyStillOk(false, main, body, main + g::kMainDataStart + 0x100));  // not held
+    CHECK_FALSE(RigidBodyStillOk(true, main, 0, main + g::kMainDataStart + 0x100));     // no body
+    CHECK_FALSE(RigidBodyStillOk(true, main, body, main + 0x1000));                     // vtable in text
+    CHECK_FALSE(RigidBodyStillOk(true, main, body, main + g::kMainEnd));                // past main
+    CHECK_FALSE(RigidBodyStillOk(true, 0, body, g::kMainDataStart + 0x100));            // main not known
+}
+
 // lift-anim-0131 (B #216 order 1): our own carried Link on our own screen played Fall / Slide (owner-final2 A); while
 // carried it is held in the carried pose on slot 0 and the game's own slot-0 plays are skipped (no flashing).
 TEST_CASE("lift-anim-0131, our carried Link is held in the carried pose on our own screen") {
