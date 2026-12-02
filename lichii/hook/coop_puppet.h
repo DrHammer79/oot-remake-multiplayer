@@ -1721,6 +1721,11 @@ void SetOurCarry(OurCarry carry);
 void SetOurThrowVelocity(const std::array<float, 3>& velocity);
 // carry-fable S2: thrown, our Link is off the seat now (the game's get-off done). Any thread.
 bool OurLinkGotOff();
+// carry-fable S2 kill switch (CoopLiftPlayer::seat::SeatOfEnv): the seat our Link rides while carried; nothing (the
+// default): the seat ride is OFF, no ride call is made and a player lift is the row-419 hold. First read from
+// LICHII_COOP_CARRY_SEAT; SetCarrySeat is for the tests. Any thread.
+std::optional<std::int32_t> CarrySeat();
+void SetCarrySeat(std::optional<std::int32_t> seat);
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();
