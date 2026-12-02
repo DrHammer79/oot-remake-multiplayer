@@ -35,6 +35,8 @@ struct FakeGame final : T::Game {
     std::uint64_t next_malloc = 0x90000000;
     bool malloc_ok = true;
     std::uint64_t text_pane = 0;   // what kPaneByName returns
+    std::uint64_t ms = 0;          // Game::NowMs (row 411; 0: no clock)
+    std::uint64_t NowMs() override { return ms; }
     // Row 379: panes hidden while still lit (shown, own alpha not 0): the game draws such a pane, shown again, one
     // frame where and as its last calc left it.
     int hidden_lit = 0;
@@ -742,4 +744,98 @@ TEST_CASE("row 387: a name tag's colour is its player's tunic, exactly, the Goro
     // Gauntlets or boots are no tunic; the colour is 0xRRGGBB (no alpha)
     CHECK(TagColour("Armor_Child_Gauntlet_Goron", 0x20D0E0, 0xA83030, 0x3C5A96) == 0x20D0E0u);
     CHECK(TagColour("", 0xFF123456, 0, 0) == 0x123456u);
+}
+
+namespace {
+
+// Row 411: the slots part 15's box was pointed at by this step's kSetPaneText calls (in order).
+std::vector<std::uint64_t> SetSlots(const FakeGame& g) {
+    std::vector<std::uint64_t> out;
+    for (const auto& c : g.calls) {
+        if (c.f == kBase + T::addr::kSetPaneText && c.x[0] == PartObj(15)) out.push_back(c.x[2]);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("native tags: row 411, a name slot is written again only kReuseMs after its box left it, however fast the steps") {
+    // rc9 (owner: a tag "glitched out into a bunch of random stuff"): a slot was reusable 4 steps after the box left
+    // it, while a stalled frame (rc9's log: 150 to 225 ms) could still draw it: the mark coming and going with the
+    // voice ("Saria ♪") rewrote it under the picture.
+    FakeGame g;
+    T::Balloons b;
+    SetUp(g);
+    std::uint64_t shown = 0;
+    std::map<std::uint64_t, std::uint64_t> left_ms;   // slot -> when the box stopped showing it
+    int sets = 0;
+    for (int step = 0; step < 600; ++step) {
+        g.ms = 1000 + static_cast<std::uint64_t>(step) * 2;   // (steps 2 ms apart: frames run while the picture lags)
+        g.calls.clear();
+        const bool talking = step % 2 == 1;
+        REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, talking ? " âª" : ""}}, 1280, 720));
+        for (const std::uint64_t slot : SetSlots(g)) {
+            ++sets;
+            CHECK(slot != shown);
+            if (const auto it = left_ms.find(slot); it != left_ms.end()) {
+                CHECK(g.ms >= it->second + CoopTextSlots::kReuseMs);
+            }
+            if (shown != 0) left_ms[shown] = g.ms;
+            shown = slot;
+        }
+    }
+    CHECK(sets >= 20);   // (the name still follows, at most kReuseMs behind)
+}
+
+TEST_CASE("native tags: row 411, the screen found again never has a slot written under its box") {
+    // A balloon screen not found for a step (CoopNativeUi::ScreenLive, the UI list read) and found again: before row
+    // 411 every slot's age was forgotten and the name written at once into slot 0, which the box had shown a step
+    // before (or still showed).
+    FakeGame g;
+    T::Balloons b;
+    SetUp(g);
+    g.ms = 1000;
+    REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, ""}}, 1280, 720));
+    const auto first = SetSlots(g);
+    REQUIRE(first.size() == 1);
+    g.ms += 16, g.calls.clear();
+    REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, " â¦"}}, 1280, 720));
+    const auto second = SetSlots(g);
+    REQUIRE(second.size() == 1);
+    CHECK(second[0] != first[0]);
+    g.ms += 16, g.calls.clear();
+    g.Put<std::uint32_t>(kManager + T::addr::kUiCount, 1);   // (the screen not in the list this step)
+    b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, " â¦"}}, 1280, 720);
+    CHECK(SetSlots(g).empty());
+    g.ms += 16, g.calls.clear();
+    g.Put<std::uint32_t>(kManager + T::addr::kUiCount, 2);   // (found again: the same screen, its boxes as they were)
+    REQUIRE(b.Step(g, {{"Saria", 640, 300, 1.0f, 0xFF0000, " â¦"}}, 1280, 720));
+    const auto again = SetSlots(g);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0] != first[0]);    // (left 2 steps, 32 ms ago)
+    CHECK(again[0] != second[0]);   // (the box still points at it)
+    CHECK(g.Str(second[0] + 24) == "Saria â¦");
+    CHECK(g.Str(first[0] + 24) == "Saria");
+}
+
+TEST_CASE("text slots: row 411, Rotation never hands out the shown slot or one left too recently") {
+    CoopTextSlots::Rotation<3> r;
+    CHECK(r.shown() == 3);
+    REQUIRE(r.Free(1, 100) == std::optional<std::size_t>(0));
+    r.Shows(0, 1, 100);
+    REQUIRE(r.Free(2, 110) == std::optional<std::size_t>(1));
+    r.Shows(1, 2, 110);                       // slot 0 left at step 2, 110 ms
+    REQUIRE(r.Free(3, 120) == std::optional<std::size_t>(2));
+    r.Shows(2, 3, 120);                       // slot 1 left at step 3, 120 ms
+    CHECK_FALSE(r.Free(100, 359).has_value());   // (slot 0: 249 ms; slot 1 too soon; slot 2 shown)
+    CHECK(r.Free(5, 360) == std::nullopt);       // (250 ms but only 3 steps)
+    CHECK(r.Free(6, 360) == std::optional<std::size_t>(0));
+    CHECK(r.Free(6, 0) == std::optional<std::size_t>(0));   // (no clock: the steps alone)
+    r.Leave(7, 400);                          // (the box gone: slot 2 waits, none shown)
+    CHECK(r.shown() == 3);
+    CHECK(r.Free(8, 410) == std::optional<std::size_t>(0));
+    CHECK(r.Free(8, 0) == std::optional<std::size_t>(0));
+    r.Shows(0, 8, 410);
+    CHECK(r.Free(9, 420) == std::optional<std::size_t>(1));   // (slot 1: left at step 3, 120 ms)
+    CHECK(r.Free(9, 420) != std::optional<std::size_t>(2));   // (slot 2: left at 400 ms)
 }
