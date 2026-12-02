@@ -329,13 +329,13 @@ TEST_CASE("lift player: the lifted game frees itself (event, death, no places, h
         lifted(v, 0);
         std::uint64_t now = 0;
         bool freed = false;
-        while (!freed && now < kMaxHeldUs + kFrame) {
+        while (!freed && now < kLongHoldUs) {
             now += 100'000;
             v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {1, 2, 3}, 0, {}, {}}, now);
             freed = v.Frame(Here(), now).freed.has_value();
         }
-        CHECK(freed);
-        CHECK(now >= kMaxHeldUs);  // wriggled free
+        CHECK_FALSE(freed);  // row 419: held as long as the carrier holds
+        CHECK(v.Carried());
     }
 }
 
@@ -544,7 +544,7 @@ TEST_CASE("lift player: row 312, a lifted player mashing breaks free, a held but
         CHECK(*s.freed == proto::LiftAnswer{proto::kPlayerSelf, 1, proto::LiftRefusal::freed, 0});
         CHECK_FALSE(s.input_off);
         CHECK(presses >= static_cast<int>(kStruggleFull));
-        CHECK(now < kMaxHeldUs);
+        CHECK(now < kLongHoldUs);
         CHECK(v.By() == 0);
         // Freed by a struggle: no new lift (from anyone) for kFreeGraceUs, then yes again.
         CHECK(v.Ask(proto::LiftAsk{1, 2, 0}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now + 1).refusal ==
@@ -596,7 +596,7 @@ TEST_CASE("lift player: row 312, a lifted player mashing breaks free, a held but
         }
         REQUIRE(s.freed);
         CHECK(s.struggled);
-        CHECK(now < kMaxHeldUs);
+        CHECK(now < kLongHoldUs);
         CHECK_FALSE(v.Carried());
         CHECK(v.Ask(proto::LiftAsk{1, 2, 0}, l, Vec3{10.5f, 0.0f, 10.0f}, now + 1).refusal == proto::LiftRefusal::busy);
     }
