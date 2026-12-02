@@ -251,6 +251,30 @@ class GameFilesTest(unittest.TestCase):
         self.assertGreater(pm.ROW_X - base_w / 2, system["Pa_Button_00"][0][0] + system["Pa_Button_00"][1][0] / 2)
         self.assertGreater(bottom, pm.SCREEN_BOTTOM)
 
+    def test_the_lists_row_name_measured_by_the_scale_its_value_draws(self):
+        # row 429: the game keeps a drawn width (+0x13c) only for centred words, so the module (coop_pause_tab_module.cpp
+        # FitPut) measures a list row's name (T_Option_00, left-aligned) with the font's scale learned on the row's value
+        # (T_Text_00, centred): that holds only while both are the same font at the same size and scale
+        import re
+        from puppet_pack import snail_layout, snail_uiedit, zs
+        dicts = zs.Dicts.from_romfs(GAME)
+        common = dict(sarc.read_entries(dicts.decompress(open(os.path.join(GAME, pm.COMMON_ARCHIVE), "rb").read())))
+        ed = snail_uiedit.Editor(snail_layout.Layout(common[pm.ROW_LAYOUT + ".buil"]))
+
+        def text(name):
+            v = ed.pane(name)
+            rec = snail_uiedit.deep(ed.dict_items(snail_uiedit.TYPE_DICT[v.type])[v.type_index][1])
+            return rec.ptr[0x0].text, rec.get("<2f", 0x08), v.scale, rec.get("<I", 0x70)[0]
+
+        name, value = text("T_Option_00"), text("T_Text_00")
+        self.assertEqual(name[:3], value[:3])   # (font, size, scale: "Normal", 54, 1)
+        self.assertEqual((name[3], value[3]), (0, 1))   # (the name left-aligned: no width kept; the value centred)
+        src = open(os.path.join(os.path.dirname(__file__), "..", "..", "..", "hookshot", "src", "coop_pause_tab.h"),
+                   encoding="utf-8").read()
+        said = dict(re.findall(r'(kRow\w+Pane|kRowPart) = "([^"]+)"', src.replace(", k", ";\nk")))
+        self.assertEqual(said, {"kRowNamePane": "/T_Option_00", "kRowValuePane": "/T_Text_00", "kRowPart": "/Pa_List_"})
+        self.assertEqual(pm.ROW % 0, "Pa_List_00")
+
     def test_the_lists_card_alone_the_controls_guide_in_its_capture_hidden(self):
         # tabs-card-0121 (rc4 shots 18 / 34: the controller picture over our list): everything the card's capture
         # C_Base_00 draws but its paper P_BG_00 is in the module's kCardOthers (hidden on our page), and the picture's
