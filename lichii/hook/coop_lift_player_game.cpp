@@ -104,6 +104,9 @@ struct Glue {
     // as input_off_us): HeldStillStep gives the velocity back to them (CoopLiftPlayer::HoldVelocity) instead of 0.
     std::array<float, 3> hold_hands{};
     std::uint64_t hold_us = 0;
+    // Row 408 (CoopLiftPlayer::AfterLift): our Link was in a lift (held, thrown, its input off or put); the frame all of
+    // that is over, EndOurLift puts back everything the lift set, whatever ended it (present thread).
+    CoopLiftPlayer::AfterLift after_lift;
 };
 
 Glue& TheGlue() {
@@ -178,6 +181,20 @@ void SetFlightVelocity(const std::optional<Vec3>& v, std::uint64_t now_us) {
     std::lock_guard lock(g.flight_mutex);
     g.flight_us = v ? (now_us == 0 ? 1 : now_us) : 0;
     if (v) g.flight_velocity = {(*v)[0], (*v)[1], (*v)[2]};
+}
+// Row 408 (owner: "after a player is dropped or thrown there should be no lasting effects lingering"): the ONE
+// end-of-lift reset of our Link's own state, run by every end path (set down, a throw's landing or block, a drop on a
+// hit, freed or struggled free, the carrier gone or warped, a disconnect): its input back (input_off: gravity 1 and
+// HeldStill's speed gives end with it), not carried (the carried pose and the prompt guard), no flight velocity, no
+// hold hands (row 406), no put still pinned.
+void EndOurLift(Glue& g) {
+    g.input_off_us.store(0);
+    g.carried.store(false);
+    CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
+    g.flying = false;
+    SetFlightVelocity(std::nullopt, 0);
+    SetHoldHands(std::nullopt, 0);
+    CoopObjects::ForgetOurLinkPut();
 }
 }  // namespace
 
@@ -265,12 +282,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         CoopPuppet::SetThirdHolders({});
         CoopPuppet::SetOurLinkLifts(false);
         ShowLifts(g.lifter, 0, {});
-        g.input_off_us.store(0);
-        g.carried.store(false);
-        CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
-        g.flying = false;
-        SetFlightVelocity(std::nullopt, 0);
-        SetHoldHands(std::nullopt, 0);
+        EndOurLift(g);  // row 408: the same reset as every other end path
+        g.after_lift.Reset();
         return;
     }
     const std::uint64_t now_us = SteadyUs();
@@ -569,6 +582,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                  : step.struggled                                     ? " (struggled free)"
                                                                       : "");
         send.emplace_back(*step.freed);
+    }
+    // Row 408: the frame our Link's lift is over (any end path), the one end-of-lift reset.
+    if (g.after_lift.Frame(OurLinkInLift(g.victim, step), now_us)) {
+        EndOurLift(g);
+        LOG_INFO(Core, "coop: lift: our Link's lift is over: input, gravity, speed, hands and pose all its own again");
     }
     ShowLifts(g.lifter, g.victim.By(), g.watcher.Carries());
 

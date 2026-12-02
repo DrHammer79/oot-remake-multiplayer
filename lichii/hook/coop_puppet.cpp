@@ -590,6 +590,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         d.native_parked = false;
         input_.targets.push_back(std::move(d));
     }
+    FreshCopies();  // row 408: after the donors (a donor is a copy too), before anything is drawn this frame
     for (auto& t : input_.targets) {
         for (auto& slot : slots_) {
             if (slot.number == t.number && !t.sounds.empty()) {
@@ -1503,6 +1504,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                 return std::nullopt;  // maybe a hiccup: keep it a moment
             }
         }
+        AfterLiftFrame(slot, t, now_ms);  // row 408: a lift over: lift_fresh (a hidden spare swapped in, FreshCopies)
         // Phase 4: a copy lifted by our Link or holding something keeps its plain or _Pvp actor until that
         // ends; the re-make would drop what it carries (CoopPvpNative::RemakeNow).
         if (!PvpHold(slot, t, input_.scene) && (t == nullptr || t->actor != slot.actor_name ||
@@ -1863,6 +1865,10 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.sync_next = 0;
     slot.carry_replay = false;
     slot.carry_follow = false;
+    slot.after_lift.Reset();   // (row 408: a new actor is the pre-lift state; no fresh copy owed)
+    slot.lift_fresh = false;
+    slot.fresh_frames = 0;
+    slot.fresh_old = false;
     slot.worn = {};
     slot.in_hand = 0;
     slot.hold_known = 0;
@@ -3417,6 +3423,111 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
 static_assert(block::kNativeLook + 0x10 <= block::kThirdLink);  // CoopNativeLook::kCellBytes (0x10)
 static_assert(block::kThirdLink + CoopLiftPlayer::third_hold::kLinkBytes <= block::kThirdName);
 static_assert(block::kThirdName + 8 <= block::kSize);
+
+// Row 408 (CoopLiftPlayer::AfterLift; owner: "after a player is dropped or thrown there should be no lasting effects
+// lingering"). Every lift signal this copy has, on any game: its player carried (CoopPose::AsShown: its AS shows the
+// carried pose, ours or a watched pair's), its player's command the carried pose, our Lifter holding it (asked or the
+// game's own grab, lift_held_said) or owing its let-go, our Link holding its player (GameHolds), the game's own lift
+// left to the game (lift_yield), a carrier's Lifter holding it (ThirdHeld), or its player the carrier of our Link or of
+// a watched pair. Once none has been seen for kAfterLiftQuietMs, every end path (set down, a throw's landing, a drop on
+// a hit, freed, the game's own let-go) asks the same thing: the copy made again fresh (lift_fresh: FreshCopies makes it
+// hidden and swaps it in on one frame, no blink). A warp, a scene change or a disconnect deletes the slot's actor
+// anyway; the new one starts with no lift state (the create's reset). A real Player (slot.native) is the game's own and
+// keeps its actor (its donor slot is the one made fresh); a spare (kFreshBase) is never lifted.
+void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms) {
+    if (slot.native || t == nullptr || slot.number >= kFreshBase) {
+        slot.after_lift.Reset();
+        return;
+    }
+    const std::uint8_t player = PlayerOf(slot.number);
+    const bool carrier = player != 0 && (g_our_carrier.load(std::memory_order_relaxed) == player ||
+                                         (player < 32 && (g_third_lifters.load(std::memory_order_relaxed) &
+                                                          (1u << player)) != 0));
+    const bool in_lift = CoopPose::AsShown(player) || (t->anim && t->anim->name == CoopLiftPlayer::kCarriedPose) ||
+                         slot.lift_held_said == CoopLiftPlayer::HeldBy::this_copy || slot.let_go_owed ||
+                         g_game_holds.load(std::memory_order_relaxed) == player || slot.lift_yield.Yielding() ||
+                         ThirdHeld(slot) || carrier;
+    if (in_lift && slot.lift_fresh) {
+        slot.lift_fresh = false;  // a new lift before the swap: never swap a copy being lifted (the spare goes, hidden)
+        Say("P" + std::to_string(slot.number) + " lift again before its fresh copy: made after this lift");
+    }
+    if (!slot.after_lift.Frame(in_lift, now_ms)) return;
+    slot.lift_fresh = true;
+    Say("P" + std::to_string(slot.number) + " lift over (" + slot.actor_name +
+        "): a fresh copy is made hidden and swapped in on one frame, its pre-lift state (row 408: no lift state lingers)");
+}
+
+// Row 408: each copy owed a fresh copy (lift_fresh) gets a spare target: its own, hidden (parked as a look donor is),
+// numbered kFreshBase + its number, no sounds. Once the spare is live, parked and dressed (CoopLiftPlayer::FreshSwapNow)
+// the two slots swap actors in this frame, before NewFrame draws: the copy's number draws the fresh actor at its place
+// this very frame and the old actor, now under the spare's number (fresh_old), is drawn at that same place for
+// kFreshOverlapFrames more, then has no target and is deleted. So no frame has no copy drawn. A copy going anyway (no target, another
+// actor, not live) needs no spare: its next actor is fresh. A spare with no lift_fresh copy has no target: deleted
+// unseen (parked).
+void Director::FreshCopies() {
+    for (auto& old : slots_) {
+        if (!old.fresh_old) continue;
+        const Target* t = Wanted(static_cast<std::uint8_t>(old.number - kFreshBase));
+        if (t == nullptr || old.fresh_frames >= CoopLiftPlayer::kFreshOverlapFrames || t->actor != old.actor_name) {
+            old.fresh_old = false;  // (no target from here: deleted)
+            continue;
+        }
+        ++old.fresh_frames;
+        Target s = *t;  // drawn where the copy is, as the copy, these frames (no sounds: the fresh one plays them)
+        s.number = old.number;
+        s.sounds.clear();
+        s.donor.clear();
+        s.native_parked = false;
+        input_.targets.push_back(std::move(s));
+    }
+    for (auto& slot : slots_) {
+        if (slot.number >= kFreshBase || !slot.lift_fresh) continue;
+        const Target* t = Wanted(slot.number);
+        if (t == nullptr || slot.phase != Phase::live || slot.actor == 0 || t->actor != slot.actor_name ||
+            input_.scene != slot.scene) {
+            slot.lift_fresh = false;
+            continue;
+        }
+        const auto spare_number = static_cast<std::uint8_t>(kFreshBase + slot.number);
+        Slot* spare = nullptr;
+        for (auto& s : slots_) {
+            if (s.number == spare_number) spare = &s;
+        }
+        if (spare != nullptr) {
+            const bool parked = spare->phase == Phase::live && spare->actor != 0 && spare->shown == Show::hide &&
+                                spare->actor_name == slot.actor_name && spare->scene == slot.scene;
+            spare->fresh_frames = parked ? spare->fresh_frames + 1 : 0;
+            if (CoopLiftPlayer::FreshSwapNow(true, parked, spare->fresh_frames, spare->worn == slot.worn)) {
+                const std::uint64_t old_actor = slot.actor;
+                std::swap(slot, *spare);
+                std::swap(slot.number, spare->number);  // (each number keeps its own: only the actors trade places)
+                slot.lift_fresh = false;
+                slot.fresh_frames = 0;
+                spare->lift_fresh = false;
+                spare->fresh_old = true;  // (drawn kFreshOverlapFrames more where the fresh one is, then deleted)
+                spare->fresh_frames = 1;  // this frame is the first: drawn as the copy now too
+                Target o = *t;
+                o.number = spare->number;
+                o.sounds.clear();
+                o.donor.clear();
+                o.native_parked = false;
+                input_.targets.push_back(std::move(o));
+                Say("P" + std::to_string(slot.number) + " fresh copy swapped in on one frame (" + slot.actor_name +
+                    ", actor " + std::to_string(slot.actor) + "); the lifted one (" + std::to_string(old_actor) +
+                    ") goes once the fresh one is drawn (row 408)");
+                continue;
+            }
+        }
+        Target s = *t;  // (copied before the push: `t` points into the targets)
+        s.number = spare_number;
+        s.show = Show::hide;
+        s.why = "fresh copy after a lift, hidden until swapped in (row 408)";
+        s.sounds.clear();
+        s.donor.clear();
+        s.native_parked = false;
+        input_.targets.push_back(std::move(s));
+    }
+}
 
 bool Director::ThirdHeld(const Slot& slot) const {
     if (slot.native || !CoopLiftPlayer::LiftKeyed(slot.number, slot.native, slot.actor_name)) return false;
