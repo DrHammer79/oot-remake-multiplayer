@@ -2469,7 +2469,7 @@ class _StagedTable:
 
 
 def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None, new_gai=None, log=print,
-                self_dir=None, game_has=None, game_read=None, effects=False):
+                self_dir=None, game_has=None, game_read=None, effects=False, lift_param=None):
     """Reads each character model mod (skin.load) and writes its own new files, its AS root copy and
     its copies of the gear it changes (skin.gear_items, `<item>_Skin_<id>`, rows into `new_ai` and
     `new_gai`) into the pack, with their size-table entries. `skins`: [(id, mod folder)]. With
@@ -2480,7 +2480,9 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
     A skin that cannot be built (a broken mod, a file another skin has with other contents) is left out
     with a line in the log; the others and the rest of the pack are built. `game_has(path)`: whether the
     game's romfs has that file (default: a file under `romfs`); `game_read(path)`: its bytes (default: read
-    under `romfs`). A .nup build gives both through its reader: `romfs` there holds only some files."""
+    under `romfs`). A .nup build gives both through its reader: `romfs` there holds only some files.
+    `lift_param` (liftable_param(), row 419): your own Link's Player_Child pack in a skin gets Ruto's LiftableRef too
+    (add_player_liftable), as the game's own one does (write_player_liftable), so a skin wearer is lifted natively."""
     ai_rows = ai_rows or {}
     new_ai = new_ai if new_ai is not None else []
     new_gai = new_gai if new_gai is not None else []
@@ -2603,7 +2605,16 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
         for v in variants if self_dir else ():
             # Your own Link: the mod's player pack with its ASRef on the skin's own AS copy, so the puppets
             # keep the game's AS root. Put over Pack/Actor/Player_<age> only for the player who wears it.
-            pack = skin.self_pack(sk.members[v], v, as_refs[v])
+            own = sk.members[v]
+            if lift_param is not None and f"Player_{v}" == PLAYER_LIFT_ACTOR:
+                # Row 419: the wearer's own real Link is lifted and thrown by the game's own Lifter, as without a skin.
+                try:
+                    own, _ = add_player_liftable(own, lift_param)
+                    ap = actor_param_path(PLAYER_LIFT_ACTOR)
+                    t.set(ap, max(t.get(ap) or 0, len(own[ap]) + PACK_SIZE_MARGIN))
+                except (BuildError, byml.BymlError) as e:
+                    log(f"skin {skin_id}: your own Link in it is not liftable (no co-op carry): {e}")
+            pack = skin.self_pack(own, v, as_refs[v])
             rel_ = f"Pack/Actor/Player_{v}.pack.zs"
             fname = f"{skin_id}/Player_{v}.pack.zs"
             w(os.path.join(self_dir, fname), dicts.compress(pack, PACK_DICT))
@@ -3044,7 +3055,7 @@ def build(romfs, mod_dir, log=print, heaps=None, sound=True, player_footsteps=Fa
         new_gai += grows
     skin_list = write_skins(romfs, out_romfs, dicts, table, skins, ai_rows, new_ai, new_gai, log,
                             self_dir=os.path.join(mod_dir, skin.SELF_DIR), game_has=game_has,
-                            game_read=game_read, effects=skin_effects) if skins else []
+                            game_read=game_read, effects=skin_effects, lift_param=lift_param) if skins else []
     by_id = {sk.id.lower(): (sk, refs) for sk, refs, _ in skin_list}
     if test_skin and test_skin.lower() not in by_id:
         if any(sid.lower() == test_skin.lower() for sid, _ in skins):

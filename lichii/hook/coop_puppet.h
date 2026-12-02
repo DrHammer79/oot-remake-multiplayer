@@ -1659,6 +1659,9 @@ void SetOurLinkLifts(bool lifts);
 // director read it on its last frame; nothing when not read or older than kOurLiftStaleMs (no director frame: the
 // glue falls back to the animation gate). Any thread.
 std::optional<CoopLiftPlayer::OurLift> OurLinkLift();
+// Row 419: our Link's own main action verb as the director last read it (Fall 33 in the air, ...); nothing: not read
+// or stale (as OurLinkLift). Any thread.
+std::optional<std::int32_t> OurLinkMainVerb();
 // lift-throw-0131: our Link's main action verb is the throw (CoopLiftPlayer::verb::kThrow), as the director read it on
 // its last frame (not read or stale: no). Any thread.
 bool OurLinkThrows();

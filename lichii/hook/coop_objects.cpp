@@ -2525,20 +2525,6 @@ std::vector<LinkStepHit>& TheLinkStepHits() {
     static std::vector<LinkStepHit> hits;
     return hits;
 }
-// Native puppets phase 3 (PlaceOurLink): where another player's Link holds ours, and when it was asked.
-struct OurLinkPut {
-    std::array<float, 3> at{};
-    u64 asked_ms = 0;
-    std::optional<std::array<float, 3>> facing;  // lift-view-0131: turned to face it (flat); nothing: its own facing
-};
-std::mutex& OurLinkPutMutex() {
-    static std::mutex m;
-    return m;
-}
-OurLinkPut& TheOurLinkPut() {
-    static OurLinkPut put;
-    return put;
-}
 
 std::vector<PvpAsk>& PvpAsks() {
     static std::vector<PvpAsk> asks;
@@ -7459,32 +7445,6 @@ private:
         }
         NpcAnim(r, now_us, removes, wish, plays);
         Aggro(r, now_us);
-        // Native puppets phase 3: another player's Link holds ours: our Link is placed first, as a copy is.
-        {
-            OurLinkPut put;
-            {
-                std::lock_guard lock(OurLinkPutMutex());
-                put = TheOurLinkPut();
-            }
-            const u64 now_ms = SteadyNowMs();
-            if (put.asked_ms != 0 && now_ms - put.asked_ms <= 200) {
-                if (const auto link = OurLinkActor()) {
-                    Mover::Pose p;
-                    p.actor = *link;
-                    p.transform[0] = put.at[0];
-                    p.transform[1] = put.at[1];
-                    p.transform[2] = put.at[2];
-                    if (put.facing) {
-                        // lift-view-0131: a turn about up only, rows as MatOf writes them (column 2 = the facing).
-                        const float fx = (*put.facing)[0], fz = (*put.facing)[2];
-                        const std::array<float, 9> rows{fz, 0.0f, fx, 0.0f, 1.0f, 0.0f, -fx, 0.0f, fz};
-                        std::copy(rows.begin(), rows.end(), p.transform.begin() + 3);
-                        p.rotation = true;
-                    }
-                    wish.insert(wish.begin(), p);
-                }
-            }
-        }
         TheMover().Want(main_, std::move(wish), std::move(removes), std::move(plays));
         if (now_us - drift_at_ >= kDriftLogUs) {
             const auto [moved, deleted, played, framed] = TheMover().TakeCounts();
@@ -8093,16 +8053,6 @@ static_assert(CoopLiftPlayer::carried_gravity::kMainTextEnd == CoopPuppet::addr:
               CoopLiftPlayer::carried_gravity::kMainDataStart == CoopPuppet::addr::kMainDataStart &&
               CoopLiftPlayer::carried_gravity::kMainEnd == CoopPuppet::addr::kMainEnd);
 
-void ForgetOurLinkPut() {
-    std::lock_guard lock(OurLinkPutMutex());
-    TheOurLinkPut().asked_ms = 0;
-}
-
-void PlaceOurLink(const std::array<float, 3>& at, const std::optional<std::array<float, 3>>& facing) {
-    const u64 now = SteadyNowMs();
-    std::lock_guard lock(OurLinkPutMutex());
-    TheOurLinkPut() = OurLinkPut{at, now == 0 ? 1 : now, facing};
-}
 
 void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
                  const std::array<float, 3>& from) {
