@@ -1722,6 +1722,95 @@ TEST_CASE("spawn: a bomb out of our Link's hands for two walks is let go, and no
     CHECK(other.HeldMine() == 0);
 }
 
+TEST_CASE("spawn: row 390: our Lifter holding our bomb keeps it held however its place jumps, let go by the Lifter") {
+    // rc4 A: 'bombs held: 1 of ours' / '0 of ours' flipped within one carry (our Link's lift said carrying all
+    // along; the put-away's top speed 20 m/s): each flip made B swap the held stand-in and the bomb copy.
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    std::uint64_t now = 1'000'000;
+    sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+    sync.Tick(kScene, 1, now, {}, none, send, copies);
+    auto bomb = [](proto::Vec3 at) {
+        Seen s = Bomb(0x6000, at);
+        s.actor_id = 0x42;
+        return s;
+    };
+    CoopLiftPlayer::GameHeld holds;
+    holds.state = 1;
+    holds.id = 0x42;
+    sync.SetOurHeld(holds);
+    now += 33 * kMs;
+    sync.Tick(kScene, 1, now, {bomb({0.0f, 1.3f, 0.0f})}, none, send, copies);
+    REQUIRE(sync.HeldMine() == 1);
+    // Its place jumps out of the box (and fast) for three walks: still held, never a sample saying let go.
+    for (const float z : {2.0f, 0.1f, 3.0f}) {
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {bomb({0.5f, 1.3f, z})}, none, send, copies);
+        CHECK(sync.HeldMine() == 1);
+    }
+    for (const auto& s : Of<proto::ObjectSample>(send)) {
+        CHECK(HeldBit(s.state));
+    }
+    // The Lifter holds something else (or nothing): let go after kLeaveHandsWalks, even inside the box.
+    CoopLiftPlayer::GameHeld other;
+    other.state = 1;
+    other.id = 0x77;
+    sync.SetOurHeld(other);
+    now += 33 * kMs;
+    sync.Tick(kScene, 1, now, {bomb({0.0f, 1.3f, 0.0f})}, none, send, copies);
+    CHECK(sync.HeldMine() == 1);
+    now += 33 * kMs;
+    sync.Tick(kScene, 1, now, {bomb({0.0f, 1.3f, 0.0f})}, none, send, copies);
+    CHECK(sync.HeldMine() == 0);
+    // The Lifter not read (or the bomb's id not read): the box decides, as before.
+    CHECK(CoopBombShare::LifterSays(std::nullopt, 0x42) == CoopBombShare::Lift::unknown);
+    CHECK(CoopBombShare::LifterSays(holds, CoopLiftPlayer::held::kNoId) == CoopBombShare::Lift::unknown);
+    CHECK(CoopBombShare::LifterSays(holds, 0x42) == CoopBombShare::Lift::holds);
+    CHECK(CoopBombShare::LifterSays(CoopLiftPlayer::GameHeld{}, 0x42) == CoopBombShare::Lift::not_it);
+}
+
+TEST_CASE("spawn: row 390: our own bomb put away after its first second is picked up, not exploded, nor a fuse") {
+    // rc4 A: #0x389ffac7 put away after 3398 ms was sent 'reason 2' (B: 'copy 6 exploded'), and the put-aways'
+    // lives (1.88-3.40 s) were taught to the fuse clock (1.99 s) while thrown bombs lived ~5.1 s.
+    for (const bool rose : {true, false}) {
+        CAPTURE(rose);
+        CoopSpawn::Sync sync;  // the share off: the put-away is the game's own all the same
+        std::vector<proto::Message> send;
+        std::vector<Copy> copies;
+        const std::map<std::uint64_t, std::uint64_t> none;
+        std::uint64_t now = 1'000'000;
+        sync.SetLink(proto::Vec3{0.0f, 0.0f, 0.0f});
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        sync.SetPouch(10, now);
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {Bomb(0x6000, {0.0f, 1.3f, 0.0f}, "Lifted")}, none, send, copies);
+        now += 3'400 * kMs;
+        sync.Tick(kScene, 1, now, {Bomb(0x6000, {0.0f, 1.3f, 0.0f}, "Lifted")}, none, send, copies);
+        sync.SetPouch(rose ? 11 : 10, now + 10 * kMs);
+        send.clear();
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        now += 33 * kMs;
+        sync.Tick(kScene, 1, now, {}, none, send, copies);
+        const auto removes = Of<proto::ObjectRemove>(send);
+        REQUIRE(removes.size() == 1);
+        if (rose) {
+            CHECK(removes[0].reason == proto::RemoveReason::picked_up);
+            CHECK_FALSE(sync.Fuse().Fuse());
+        } else {
+            CHECK(removes[0].reason == proto::RemoveReason::exploded);
+            CHECK(sync.Fuse().Fuse());
+        }
+    }
+    // Only Item_Bomb is stashed; never a bomb flower's fruit, never without the rise.
+    CHECK(CoopBombShare::Stashed("Item_Bomb", false, true));
+    CHECK_FALSE(CoopBombShare::Stashed("Item_Bomb", true, true));
+    CHECK_FALSE(CoopBombShare::Stashed("Item_Bombchu", false, true));
+    CHECK_FALSE(CoopBombShare::Stashed("Item_Bomb", false, false));
+}
+
 TEST_CASE("spawn: another player's held bomb is the held stand-in in the puppet's hands, then the bomb") {
     CoopSpawn::Sync sync;
     std::vector<proto::Message> send;
@@ -2618,4 +2707,47 @@ TEST_CASE("spawn: another player's DinFire is shown as the stand-in at their pup
     CHECK(fields().empty());  // a lost end: gone after kFieldLifeUs
     CHECK(CoopSpawn::StandInsIn("{\"shots\": [{\"actor\": \"CoopFx_DinFire\"}]}") ==
           std::set<std::string>{"CoopFx_DinFire"});
+}
+
+TEST_CASE("spawn: row 390: only a bomb's copy is blown on the owner's fuse, a bombchu's never (it has none)") {
+    for (const char* actor : {"Item_Bomb", "Item_Bombchu"}) {
+        CAPTURE(actor);
+        BombRun run;
+        run.Tick();
+        proto::ObjectSpawn spawn;
+        spawn.id = kTheirs;
+        spawn.actor = actor;
+        spawn.flags = proto::object_spawn::projectile;
+        spawn.state.time = {run.now, 0};
+        spawn.state.position = proto::Vec3{10.0f, 1.0f, 2.0f};
+        spawn.state.velocity = proto::Vec3{0.0f, 0.0f, 0.0f};
+        spawn.state.fuse = 0.2f;  // an older peer's bomb fuse on a bombchu
+        spawn.state.state = std::uint8_t{0};
+        run.sync.Receive(Wire(spawn, 1));
+        for (int i = 0; i < 12; ++i) {  // 0.4 s: past the 0.2 s
+            run.Tick();
+        }
+        CHECK((run.sync.BlownOnTime() > 0) == (std::string_view(actor) == "Item_Bomb"));
+    }
+    // Our own bombchu never carries our bombs' fuse, once one is known.
+    CoopSpawn::Sync sync;
+    std::vector<proto::Message> send;
+    std::vector<Copy> copies;
+    const std::map<std::uint64_t, std::uint64_t> none;
+    std::uint64_t now = 1'000'000;
+    sync.Tick(kScene, 1, now, {}, none, send, copies);
+    sync.Tick(kScene, 1, now += 33 * kMs, {Bomb(0x5000, {0.0f, 0.0f, 9.0f})}, none, send, copies);
+    sync.Tick(kScene, 1, now += 5'000 * kMs, {Bomb(0x5000, {0.0f, 0.0f, 9.0f})}, none, send, copies);
+    sync.Tick(kScene, 1, now += 33 * kMs, {}, none, send, copies);
+    sync.Tick(kScene, 1, now += 33 * kMs, {}, none, send, copies);  // went off: 5 s learnt
+    REQUIRE(sync.Fuse().Fuse());
+    send.clear();
+    Seen chu = Bomb(0x6000, {0.0f, 0.0f, 0.0f});
+    chu.name = "Item_Bombchu";
+    sync.Tick(kScene, 1, now += 33 * kMs, {chu, Bomb(0x7000, {0.0f, 0.0f, 5.0f})}, none, send, copies);
+    const auto spawns = Of<proto::ObjectSpawn>(send);
+    REQUIRE(spawns.size() == 2);
+    for (const auto& sp : spawns) {
+        CHECK(static_cast<bool>(sp.state.fuse) == (sp.actor == "Item_Bomb"));
+    }
 }
