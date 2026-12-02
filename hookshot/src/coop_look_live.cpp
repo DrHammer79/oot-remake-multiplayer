@@ -32,6 +32,7 @@
 #include "coop_exit_thread.h"
 #include "coop_hook.h"
 #include "coop_look.h"
+#include "coop_look_menu.h"
 #include "coop_look_view.h"
 #include "coop_look_parts.h"
 #include "coop_look_share.h"
@@ -415,6 +416,9 @@ std::optional<std::vector<std::uint8_t>> PuppetTunicsFile(const std::string& nam
     return CoopLookTunic::Pack(CoopLookParts::PuppetTunicsTexels(g_ptunics_copies, *green, paints, cap.get()));
 }
 
+std::mutex g_tunic_shown_mutex;
+std::map<std::uint8_t, std::uint32_t> g_tunic_shown;   // guarded by g_tunic_shown_mutex (FollowTunics, PuppetTunic)
+
 // The worker's round: who gets which tunic copy, and its painting (the boots follow the same copies).
 std::map<std::uint8_t, CoopColors::TunicCopy> FollowTunics() {
     std::vector<std::pair<std::uint8_t, std::uint32_t>> players;
@@ -426,6 +430,12 @@ std::map<std::uint8_t, CoopColors::TunicCopy> FollowTunics() {
     static std::map<std::uint8_t, CoopColors::TunicCopy> before;   // (the worker's: copies stay with their players)
     const auto copies = CoopColors::AssignTunicCopies(players, before);
     before = copies;
+    {   // row 387: the colour each puppet's tunic is drawn in, for their name tags (PuppetTunic)
+        auto shown = CoopColors::TunicsShown(players, copies, g_ptunics != nullptr,
+                                             CoopLookMenu::Shown(Look{}, Part::tunic));
+        std::lock_guard lock(g_tunic_shown_mutex);
+        g_tunic_shown = std::move(shown);
+    }
     if (!g_ptunics) return copies;   // (a pack without the copies' files: the nearest copy, as before)
     std::map<std::uint8_t, std::string> given;
     CoopLookParts::TunicPaints paints;
@@ -700,6 +710,12 @@ void PreviewLook(const Look& look) {
 }
 
 }  // namespace
+
+std::optional<std::uint32_t> PuppetTunic(std::uint8_t number) {
+    std::lock_guard lock(g_tunic_shown_mutex);
+    const auto it = g_tunic_shown.find(number);
+    return it == g_tunic_shown.end() ? std::nullopt : std::optional<std::uint32_t>(it->second);
+}
 
 void PaintOwnLink(const Look& look) {
     // The wardrobes paint the textures (coop_look_paint) and have the game draw them through Longshot's texture
