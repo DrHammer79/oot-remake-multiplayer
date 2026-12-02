@@ -813,8 +813,26 @@ def close(d, s, alive=None, quit=quit_game, killer=kill, release=release_lock, w
     """Ends a session: both games asked to quit, what is still running after `wait` s killed, the server killed, the
     lane lock let go. What happened to each, as a dict."""
     alive = alive or lanes.hs.pid_alive
-    games, server = game_pids(d)
     out = {}
+    try:
+        _close_games(d, s, out, alive, quit, killer, wait, clock, sleep)
+    finally:
+        # (puppet-split-423-2) the lane lock is let go on every way out: a quit, kill or DLL restore that raised left
+        # it held, and the next lane job SETUP-FAILed 'lane N is not free'
+        if s.get("lane"):
+            g = s.get("game_lock")
+            try:
+                held = release(s["lane"], lock_owner(d), g)
+            except Exception as e:
+                held = None
+                out["lock_error"] = "%s: %s" % (e.__class__.__name__, e)
+            out["lock"] = "%s.lock %s" % (lanes.lock_name(s["lane"], g),
+                                          "released" if held else "NOT released" if held is None else "held by another")
+    return out
+
+
+def _close_games(d, s, out, alive, quit, killer, wait, clock, sleep):
+    games, server = game_pids(d)
     for x in session_tags(s):
         try:
             quit(s, x)
@@ -836,11 +854,6 @@ def close(d, s, alive=None, quit=quit_game, killer=kill, release=release_lock, w
             out["dll"] = restore_dlls(s)
         except OSError as e:
             out["dll"] = "NOT restored: %s" % e
-    if s.get("lane"):
-        g = s.get("game_lock")
-        out["lock"] = "%s.lock %s" % (lanes.lock_name(s["lane"], g),
-                                      "released" if release(s["lane"], lock_owner(d), g) else "held by another")
-    return out
 
 
 def adopt(d, job):
@@ -935,7 +948,16 @@ def run_watchdog(d, acquire=None, watcher=watch, closer=close, pid=None):
     except Exception as e:
         why = "watchdog error: %s: %s" % (e.__class__.__name__, e)
     finally:
-        w["closed"] = closer(d, load(d))
+        try:
+            w["closed"] = closer(d, load(d))
+        except Exception as e:   # (puppet-split-423-2: the lock still goes, never left behind by a close that raised)
+            w["closed"] = {"error": "%s: %s" % (e.__class__.__name__, e)}
+            if s.get("lane"):
+                try:
+                    w["closed"]["lock"] = "released" if release_lock(s["lane"], lock_owner(d), s.get("game_lock")) \
+                        else "held by another"
+                except Exception as e2:
+                    w["closed"]["lock"] = "NOT released: %s" % e2
         w["ended"] = why
         write_json(watchdog_file(d), w)
     return 0

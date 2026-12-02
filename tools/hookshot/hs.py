@@ -1004,6 +1004,47 @@ def _win_pid_probe(pid):
         k.CloseHandle(h)
 
 
+def _win_pid_started(pid):
+    """The process's creation time (FILETIME, 100 ns units) or None when it cannot be read."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
+    k.GetProcessTimes.argtypes = (ctypes.c_void_p,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    k.CloseHandle.argtypes = (ctypes.c_void_p,)
+    h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        t = [wintypes.FILETIME() for _ in range(4)]
+        if not k.GetProcessTimes(h, *(ctypes.byref(x) for x in t)):
+            return None
+        return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+    finally:
+        k.CloseHandle(h)
+
+
+def _posix_pid_started(pid):
+    """The process's start time (/proc/<pid>/stat field 22, clock ticks after boot) or None."""
+    with open("/proc/%d/stat" % pid, encoding="ascii", errors="replace") as f:
+        return int(f.read().rsplit(")", 1)[1].split()[19])
+
+
+def pid_started(pid, probe=None):
+    """A token for when the process now named pid started (None: cannot be read). A lock keeps its owner's, so a pid
+    that Windows gave to another process since reads as a different token (puppet-split-423-2: lane1-A.lock of a
+    watchdog killed at 16:43, pid 28840; at 18:12 that pid was alive again, another process, and the lock blocked
+    the fallback-plus prep)."""
+    if not pid or pid <= 0:
+        return None
+    probe = probe or (_win_pid_started if WINDOWS else _posix_pid_started)
+    try:
+        return probe(pid)
+    except Exception:
+        return None
+
+
 def _posix_pid_probe(pid):
     try:
         os.kill(pid, 0)
@@ -1044,16 +1085,31 @@ def lock_info(folder):
         return {}
 
 
-def lock_stale(folder, max_age_h=4.0, now=None, alive=pid_alive):
+def owner_gone(info, alive=pid_alive, started=pid_started):
+    """Why a lock's owner process (owner.txt `pid` on this host) is gone, '' when it is there or cannot be told
+    (another host, no pid). Gone: the pid is not running, or (owner.txt `started`) it now names a process that started
+    at another time: the pid was reused (Windows reuses pids within minutes on a busy PC)."""
+    if info.get("host") not in (host_id(), socket.gethostname()) or not info.get("pid"):
+        return ""
+    pid = int(info["pid"])
+    if not alive(pid):
+        return "owner pid %s is gone" % pid
+    was = info.get("started")
+    if was is not None:
+        now = started(pid)
+        if now is not None and now != was:
+            return "owner pid %s is gone (the pid now names another process)" % pid
+    return ""
+
+
+def lock_stale(folder, max_age_h=4.0, now=None, alive=pid_alive, started=pid_started):
     """Why a lock is stale ('' when it is live). Age from owner.txt's time, else the folder's mtime."""
     now = now if now is not None else time.time()
     info = lock_info(folder)
     t = info.get("time") or os.path.getmtime(folder)
     if now - t > max_age_h * 3600:
         return "older than %g h" % max_age_h
-    if info.get("host") in (host_id(), socket.gethostname()) and info.get("pid") and not alive(int(info["pid"])):
-        return "owner pid %s is gone" % info["pid"]
-    return ""
+    return owner_gone(info, alive, started)
 
 
 def lock_status(root, max_age_h=4.0, alive=pid_alive):
@@ -1090,7 +1146,8 @@ def lock_acquire(root, which, owner, wait=0.0, max_age_h=4.0, alive=pid_alive, s
             try:
                 os.mkdir(path)
                 with open(os.path.join(path, "owner.txt"), "w", encoding="utf-8") as f:
-                    json.dump({"owner": owner, "pid": pid or None, "host": host_id(), "time": clock()}, f)
+                    json.dump({"owner": owner, "pid": pid or None, "started": pid_started(pid) if pid else None,
+                               "host": host_id(), "time": clock()}, f)
                 say("lock: %s taken by %s" % (name, owner))
                 return True
             except FileExistsError:
