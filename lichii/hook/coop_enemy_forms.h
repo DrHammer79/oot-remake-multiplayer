@@ -39,8 +39,9 @@ namespace CoopEnemyForms {
 // turns it back on. The code is kept for the redo (owner row 342: full control, no AI, a proper menu,
 // reports/forms-design-342.md) on branch forms-342-next.
 // The redo's builds: the CMake option COOP_ENEMY_FORMS_BUILT (default OFF; lichii/hook/core.cmake for the emulator,
-// hookshot/CMakeLists.txt for the module) defines COOP_ENEMY_FORMS_BUILT=1, and a kit made with the environment's
-// COOP_ENEMY_FORMS_BUILT=1 packs the form actors (hookshot-build.ps1 adds --enemy-forms). The normal kit has
+// hookshot/CMakeLists.txt for the module) defines COOP_ENEMY_FORMS_BUILT=1; a kit made from such a module carries
+// hookshot\ENEMY-FORMS.txt (make_kit_hookshot.ps1, from the build's CMakeCache) and its pack gets --enemy-forms
+// (kit-paths.ps1 Get-KitFormsPackArgs, hookshot-build.ps1). The normal kit has
 // neither. The redo's last phase (P-ON) turns the option ON by default.
 #ifndef COOP_ENEMY_FORMS_BUILT
 #define COOP_ENEMY_FORMS_BUILT 0
