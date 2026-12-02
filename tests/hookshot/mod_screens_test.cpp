@@ -4,8 +4,10 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -201,4 +203,89 @@ TEST_CASE("mod screens: a button's hit box is its rectangle through its box's gl
     CHECK_FALSE(HitBox(m.reader(), button).has_value());
     CHECK_FALSE(HitBox(m.reader(), 0).has_value());
     CHECK_FALSE(HitBox(m.reader(), 0x310000).has_value());   // (nothing there)
+}
+
+namespace {
+
+// A screen whose sound user's accessor is at the end of the game's links: [[[[screen+0x198]+8]+0x58]+0x18].
+constexpr std::uint64_t kSoundScreen = 0x400000, kHolder = 0x410000, kUser = 0x420000, kResource = 0x430000;
+constexpr std::uint64_t kAccessor = 0x440000;
+void SoundLinks(Memory& m) {
+    m.U64(kSoundScreen + kScreenSoundUser, kHolder);
+    m.U64(kHolder + kSoundUserAt, kUser);
+    m.U64(kUser + kUserResource, kResource);
+    m.U64(kResource + kResourceAccessor, kAccessor);
+}
+
+// The game's two calls, made up: the search knows the names in `known`; the screen sound call gives back a leftover
+// x0 (its own return is nothing: row 424), here always with bit 0 clear, to show it is never read.
+struct Calls {
+    std::vector<std::string> known;
+    bool fail_search = false, fail_sound = false;
+    std::vector<std::string> said;   // "search <accessor> <name>" / "sound <screen> <name>"
+    ScratchCall call() {
+        return [this](std::uint64_t offset, std::uint64_t x0, const std::vector<std::uint8_t>& block, std::uint64_t x1_at,
+                      std::optional<std::uint64_t> x2_at) -> std::optional<std::uint64_t> {
+            if (offset == kSoundSearch) {
+                REQUIRE(x2_at.has_value());
+                CHECK(x1_at == 0);   // (the asset slot: 8 zero bytes)
+                for (std::size_t i = 0; i < 8; ++i) CHECK(block[i] == 0);
+                const std::string name(reinterpret_cast<const char*>(block.data() + *x2_at));
+                CHECK(block.back() == 0);
+                said.push_back("search " + std::to_string(x0) + " " + name);
+                if (fail_search) return std::nullopt;
+                return std::find(known.begin(), known.end(), name) != known.end() ? 1u : 0u;
+            }
+            REQUIRE(offset == kScreenSound);
+            CHECK_FALSE(x2_at.has_value());
+            CHECK(block.back() == 0);
+            said.push_back("sound " + std::to_string(x0) + " " + reinterpret_cast<const char*>(block.data() + x1_at));
+            if (fail_sound) return std::nullopt;
+            return std::uint64_t{0x10057e2a0};   // (a pointer left in x0: bit 0 clear)
+        };
+    }
+};
+
+}  // namespace
+
+TEST_CASE("mod screens: a menu sound asks the screen's sound user's search, then the game's call only for a known name") {
+    // Row 424: main+0x43e400 returns nothing (x0 after it is a leftover), so every run logged "NOT started" for
+    // button_on / button_decide / mc_ReturnFromDetail / mc_TabToRight even when the game had them. The search tells.
+    Memory m;
+    SoundLinks(m);
+    CHECK(SoundAccessor(m.reader(), kSoundScreen) == kAccessor);
+    Calls c;
+    c.known = {"button_on", "mc_TabToRight"};
+    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_on") == Sound::kStarted);
+    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_cancel") == Sound::kUnknown);
+    REQUIRE(c.said.size() == 3);
+    CHECK(c.said[0] == "search " + std::to_string(kAccessor) + " button_on");
+    CHECK(c.said[1] == "sound " + std::to_string(kSoundScreen) + " button_on");
+    CHECK(c.said[2] == "search " + std::to_string(kAccessor) + " button_cancel");   // (no sound call for it)
+    CHECK(std::string(SoundSaid(Sound::kStarted)).find("started") == 0);
+    CHECK(std::string(SoundSaid(Sound::kUnknown)).find("NOT known") == 0);
+}
+
+TEST_CASE("mod screens: no menu sound without the screen's sound user, an empty name, or a call that cannot be made") {
+    Memory m;
+    Calls c;
+    c.known = {"button_on"};
+    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_on") == Sound::kNoUser);   // (nothing mapped)
+    CHECK(PlaySound(m.reader(), c.call(), 0, "button_on") == Sound::kNoUser);
+    SoundLinks(m);
+    for (const std::uint64_t link : {kSoundScreen + kScreenSoundUser, kHolder + kSoundUserAt, kUser + kUserResource,
+                                     kResource + kResourceAccessor}) {
+        Memory gap = m;
+        gap.U64(link, 0);
+        CHECK(SoundAccessor(gap.reader(), kSoundScreen) == 0);
+        CHECK(PlaySound(gap.reader(), c.call(), kSoundScreen, "button_on") == Sound::kNoUser);
+    }
+    CHECK(c.said.empty());
+    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "") == Sound::kUnknown);
+    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, nullptr) == Sound::kUnknown);
+    CHECK(c.said.empty());
+    c.fail_search = true;
+    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_on") == Sound::kNoCall);
+    c.fail_search = false, c.fail_sound = true;
+    CHECK(PlaySound(m.reader(), c.call(), kSoundScreen, "button_on") == Sound::kNoCall);
 }
