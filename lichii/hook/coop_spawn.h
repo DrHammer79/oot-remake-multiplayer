@@ -153,6 +153,10 @@ struct Copy {
     // worked out at the present and written on later game frames a different time apart: uneven steps). Unset:
     // written where it is (an explosion's place, a copy our Link takes, enemies, drops, rides, forms).
     std::optional<Vec3> velocity;
+    // Row 414 step 2: held (`held`) in this player's hands (CoopLiftPlayer::object_hold::kPlayers: none). The
+    // director makes it as the game's own bomb when that player's real Player can hold it (object_hold::
+    // HeldBombIsGameBomb) and hands it to that Lifter (CoopPuppet::SetBombHolders); no place of ours while held.
+    std::uint8_t holder = std::uint8_t(CoopLiftPlayer::object_hold::kPlayers);
 };
 
 class Sync {
@@ -690,6 +694,7 @@ private:
         std::string copy_of;  // the shared actor's name (Copy::actor)
         bool reflected = false;  // row 177: our Link sent this shot copy back (said once)
         int hits_noted = 0;      // row 177: its hit lists logged (at most 3 times, when not empty)
+        std::uint64_t let_go_since_ms = 0;  // row 414 step 2: its delete waits for a holder's Lifter to let go
     };
     enum class Pending { none, malloc, create, take, drop, remove, search, emit };
 
