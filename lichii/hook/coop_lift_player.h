@@ -508,14 +508,29 @@ struct Throw {
 // throw velocity plus kUpMps up, falling at kGravity) until the arc meets the floor the carrier stands on; there it
 // is put once more and is its own again (gravity 1, input back). Its copies on every screen follow its samples, so
 // the carrier sees it fly too (rc7 A: it dropped through the carrier, straight down from the hands).
+// Row 402 F1 (review: a placed arc is not collided): the game's own collision decides where it stops. The setter is
+// the game's physics-aware one; when a wall or rising ground stops it, our Link is read back off the arc: more than
+// kBlockedM from each of the last puts (kRecent: the read is a frame or two behind) ends the flight THERE, nothing
+// put (its own again where the game has it). The arc is also let go kReleaseAboveM over the carrier's floor, nothing
+// put: the last bit of the fall is its own Fall, so a lower floor, a ledge or water is landed on by the game itself.
 namespace throw_flight {
 inline constexpr float kUpMps = 2.5f;     // the throw's up part (a short lob: ~0.8 s and ~5 m from the hands)
 inline constexpr float kGravity = 9.8f;   // m/s^2 along the arc
-inline constexpr float kAboveFloorM = 0.02f;  // the landing place, this far over the floor (no sinking into it)
+inline constexpr float kAboveFloorM = 0.02f;    // (ThrowArc::At's floor place)
+inline constexpr float kReleaseAboveM = 0.3f;   // let go this far over the carrier's floor: its own fall from there
+inline constexpr float kBlockedM = 0.3f;        // read back this far off every recent put: the game stopped it
+inline constexpr std::size_t kRecent = 4;       // the puts the read back is checked against
 }  // namespace throw_flight
 struct ThrowArc {
     Throw t;
     float floor_y = 0.0f;  // the carrier's floor (its feet as we draw it), or our own when it was lifted
+    // Seconds from the let-go until the arc comes down to kReleaseAboveM over the floor (already there: 0).
+    float ReleaseS() const {
+        const float h = t.from[1] - (floor_y + throw_flight::kReleaseAboveM);
+        if (!(h > 0.0f)) return 0.0f;
+        const float up = throw_flight::kUpMps, g = throw_flight::kGravity;
+        return (up + std::sqrt(up * up + 2.0f * g * h)) / g;
+    }
     // Seconds from the let-go until the arc meets the floor (from at or below the floor: 0).
     float LandS() const {
         const float h = t.from[1] - floor_y;
@@ -1030,9 +1045,12 @@ public:
         bool input_off = false;                    // our Link's own input check answers "off"
         std::optional<proto::LiftAnswer> freed;    // the lift ended here: tell the lifter
         bool struggled = false;                    // freed by the player's own struggle
-        // Row 402: thrown, `flying` every frame of the flight: `put` is the arc's place this frame (ThrowArc), the
-        // last one (the landing) on the frame the lift ends.
+        // Row 402: thrown, `flying` every frame of the flight: `put` is the arc's place this frame (ThrowArc). The
+        // frame it ends (`released`): nothing put, the walk's last place is dropped (CoopObjects::ForgetOurLinkPut),
+        // our Link falls or stands by its own from where the game has it; `blocked`: the game's collision stopped it.
         bool flying = false;
+        bool released = false;
+        bool blocked = false;
         // lift-view-0131: held, our Link's facing (flat) as the carrier's copy holds it on our screen; nothing: keep
         // our Link's own (no carrier pose, or a place without a hold).
         std::optional<Vec3> facing;
@@ -1088,6 +1106,8 @@ public:
             thrown_ = ThrowArc{Throw{last_put_.value_or(m.position), *m.velocity},
                                carrier_at_ ? (*carrier_at_)[1] : own_floor_y_};
             thrown_us_ = now_us;
+            recent_n_ = 0;
+            if (last_put_) Remember(*last_put_);  // where it is held now: the first read backs are there
             at_ = m.position;
             return;
         }
@@ -1133,12 +1153,19 @@ public:
                 return s;
             }
             const float secs = static_cast<float>(now_us - thrown_us_) / 1e6f;
-            s.put = thrown_->At(secs);
             s.flying = true;
-            if (secs >= thrown_->LandS()) {
-                End();  // landed: input back, the landing place put by this frame's walk
+            bool blocked = recent_n_ > 0;
+            for (std::size_t i = 0; i < recent_n_ && blocked; ++i) {
+                if (Distance(*local.our_link, recent_[i]) <= throw_flight::kBlockedM) blocked = false;
+            }
+            if (blocked || secs >= thrown_->ReleaseS()) {
+                s.released = true;  // its own from here: nothing put, the walk's last place dropped
+                s.blocked = blocked;
+                End();
                 return s;
             }
+            s.put = thrown_->At(secs);
+            Remember(*s.put);
             s.input_off = true;  // as in the hands: the throw is not steered
             return s;
         }
@@ -1192,6 +1219,15 @@ private:
         meter_ = 0.0f;
         thrown_.reset();
         last_put_.reset();
+        recent_n_ = 0;
+    }
+    void Remember(const Vec3& put) {
+        if (recent_n_ < recent_.size()) {
+            recent_[recent_n_++] = put;
+        } else {
+            std::rotate(recent_.begin(), recent_.begin() + 1, recent_.end());
+            recent_.back() = put;
+        }
     }
 
     std::uint8_t by_ = 0;
@@ -1210,6 +1246,8 @@ private:
     std::uint64_t thrown_us_ = 0;
     float own_floor_y_ = 0.0f;        // row 402: our Link's height when it was lifted (Ask)
     std::optional<Vec3> last_put_;    // row 402: the last held place put (the throw starts there)
+    std::array<Vec3, throw_flight::kRecent> recent_{};  // row 402 F1: the flight's last puts (the read back's check)
+    std::size_t recent_n_ = 0;
 };
 
 // lift-hot-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
