@@ -18,7 +18,7 @@ Per throw:
   (rc6: 0.39 m, A 24235 -> 24298); its game logged the flight's end; 5 s after the throw the thrower's copy of the
   thrown player is within COPY_M of the thrown player's own place (the copy followed the flight).
 - pose (FAIL on the fix's log line, shots for the eye): with row 400's module the thrower's game logs, at the end of
-  the follow window, 'P<n> carry over: its AS stays on '<name>'': <name> must not be a carry pose or 'Slide' (rc6
+  the follow window, 'P<n> carry over <k>: its AS stays on '<name>'' (one per throw, numbered): <name> must not be a carry pose or 'Slide' (rc6
   B 22770: stuck in 'Slide'). rc6's module has no such line: there only the shots show the pose (rc6 red = the
   distance check). Shots of both games 5 s after the first and the last throw (8 per test at most).
 MIN_THROW_M: the throw's speed is 120 / 19 = 6.3 m/s (coop_lift_player.h throw_arc); from the hands (rc6 'from' y
@@ -50,7 +50,7 @@ ANSWERED = r"coop: lift: P%d answered our lift (\d+): yes"
 TAKEN = r"coop: lift: P%d lifts our Link \(lift (\d+)\): yes"
 THREW = r"coop: lift: P%d threw our Link: it flies from"
 OVER = r"coop: lift: our thrown Link's own flight is over \(main verb ([^,]+), (\d+) velocity gives"
-STAYS = r"coop: puppet: P%d carry over: its AS stays on '([^']*)'"   # row 400 only (coop_puppet.cpp)
+STAYS = r"coop: puppet: P%d carry over \d+: its AS stays on '([^']*)'"   # row 400 only (coop_puppet.cpp)
 TRACE = r"coop: lift: throw \d+ frame \d+ "    # row 400 only (coop_objects.cpp ThrownVelocityStep): the fix's module
 FOLLOW_FRAMES = 60                  # after AFTER_FRAMES (5 s): kFollowAfterCarryMs 6 s + margin, the 'stays on' line
 
