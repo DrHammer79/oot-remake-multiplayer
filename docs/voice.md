@@ -2,7 +2,7 @@
 
 Players hear each other talk as if their Links were speaking: the voice comes from where that player's Link stands, louder up close, duller and quieter further off, silent past the range, and never from another scene. It plays in the game's own sound, so the game's volume, its effects and the speaker layout (stereo or 5.1) apply to it as to any other sound. Up to 16 players. Hookshot only for now (the emulator has no voice).
 
-**Voice chat is on by default** (since 0.13.0: everything that works ships on), and your microphone opens only while you are in a co-op session: never solo, never before Host or Join. Turn it off with the **Proximity voice chat** row of the co-op settings in the game (Multiplayer tab, Co-op settings; it writes `LICHII_COOP_VOICE=off`), or with that line in the kit's `coop-options.ini`. Off means off both ways: your microphone is never opened and you hear nobody's voice. On, it is **open mic**: just talk, you are heard when you speak (silence, fans and key clicks are not sent). The **Voice mode** row under it switches to **Push to talk (V)**: hold **V** to talk, let go and you are silent. The chat says which once, the first time voice can send in a session (`Voice chat on: open mic (change to push-to-talk in Settings)`; a solo game never says it). Everyone who wants to talk or listen turns it on in their own game.
+**Voice chat is off by default** (row 401, owner 2026-12-02: "mic should stay off for default"; 0.13.0's rc builds had it on): your microphone is never opened and you hear nobody's voice until you turn it on, and your own line in the player HUD says **You (mic off)**. Turn it on with the **Proximity voice chat** row of the co-op settings in the game (Multiplayer tab, Co-op settings; it writes `LICHII_COOP_VOICE=open`), or with that line in the kit's `coop-options.ini`; the row's Off writes `LICHII_COOP_VOICE=off`. On, your microphone opens only while you are in a co-op session: never solo, never before Host or Join. On, it is **open mic**: just talk, you are heard when you speak (silence, fans and key clicks are not sent). The **Voice mode** row under it switches to **Push to talk (V)**: hold **V** to talk, let go and you are silent. The chat says which once, the first time voice can send in a session (`Voice chat on: open mic (change to push-to-talk in Settings)`; a solo game never says it). Everyone who wants to talk or listen turns it on in their own game.
 
 **On speakers, not headphones?** Open mic hears the others' voices from your speakers and could send them back as an echo. While someone is heard, open mic needs your voice 10 dB louder before it sends (the echo guard below), which stops most of it; Opus has no echo cancellation, so headphones or push to talk are best.
 
@@ -10,7 +10,7 @@ Players hear each other talk as if their Links were speaking: the voice comes fr
 
 | Setting | `coop-options.ini` | Default |
 |---|---|---|
-| Voice chat and its mode | `LICHII_COOP_VOICE` = `off`; `open` (open mic: sends when you speak, what turning it on in the game writes); `ptt` (push to talk; an older file's `on`, `1` or `yes` still means push to talk, so nobody gets a live microphone they did not ask for) | `open` (on) |
+| Voice chat and its mode | `LICHII_COOP_VOICE` = `off`; `open` (open mic: sends when you speak, what turning it on in the game writes); `ptt` (push to talk; an older file's `on`, `1` or `yes` still means push to talk, so nobody gets a live microphone they did not ask for) | none: off (row 401) |
 | Push-to-talk key | `LICHII_COOP_VOICE_KEY` = a letter or digit, or a Windows key code (`0x14`) | `V` |
 | The others' volume | `LICHII_COOP_VOICE_VOLUME` = 0 to 200 (percent) | 100 |
 | How far you hear | `LICHII_COOP_VOICE_RANGE` = 5 to 100 (metres) | 30 |
@@ -30,7 +30,7 @@ The player HUD on the left (the names and hearts under your own hearts) says it 
 - **(muted)**: muted (by you, or by the host for everyone);
 - nothing: quiet (whether their voice chat is on is not known here).
 
-While your voice chat is on, a **You** row above them shows your own: "You (talking)" while you send, "You (mic on)" while your microphone is open and you are quiet (open mic in a session; "You" while it is closed), "You (muted)" when muted. Voice off: no words and no You row. The Multiplayer tab's Lobby page marks the same players as talking.
+While your voice chat is on, a **You** row above them shows your own: "You (talking)" while you send, "You (mic on)" while your microphone is open and you are quiet (open mic in a session; "You" while it is closed), "You (muted)" when muted. Voice off (the default, row 401): the You row says "You (mic off)", no words after the others. The Multiplayer tab's Lobby page marks the same players as talking.
 
 ## How it works
 
@@ -44,7 +44,7 @@ While your voice chat is on, a **You** row above them shows your own: "You (talk
 
 ## Switches
 
-`HOS_COOP_VOICE=0` (Hookshot): the module is never handed voice. `LICHII_COOP_VOICE=off`: no microphone opened and nobody heard (the server still relays the others' voices to this game, which drops them unplayed). The game's log says which at start: `coop: voice: off (LICHII_COOP_VOICE=off: ...)` or `coop: voice: on (open, key 0x56, ...)`, and `coop: voice: now open` / `now ptt` / `now off` when the settings rows change it.
+`HOS_COOP_VOICE=0` (Hookshot): the module is never handed voice. `LICHII_COOP_VOICE=off`: no microphone opened and nobody heard (the server still relays the others' voices to this game, which drops them unplayed). The game's log says which at start: `coop: voice: off (LICHII_COOP_VOICE=off or no line, the default: ...)` or `coop: voice: on (open, key 0x56, ...)`, and `coop: voice: now open` / `now ptt` / `now off` when the settings rows change it.
 
 **Linux**: the voice code is the same; Hookshot's patch 0009 does not attach the module there yet (no voice on Linux), and push to talk reads the key through Windows only, so once it attaches, open mic is the mode that works there. The Microphone row uses the same SDL list as the Insert menu, so it needs nothing more on Linux once voice attaches.
 

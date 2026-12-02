@@ -765,11 +765,10 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     CHECK(v.help.find("LICHII_") == std::string::npos);
 }
 
-TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (on by default, here turned off)") {
+TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off by default)") {
     Menu m;
     CoopTitleMenu::Options o;
-    CHECK(o.voice);   // on by default (defaults-sweep-0121); this player turned it off (no Voice mode row)
-    o.voice = false;
+    CHECK_FALSE(o.voice);   // off by default (row 401): no Voice mode row
     o.name = "Saria";
     m.Show(o);
     m.Open(Page::kSettings);

@@ -406,11 +406,12 @@ Options Options::Read(std::string_view coop_ini, std::string_view options_ini) {
     o.cheats = On(IniGet(options_ini, "LICHII_COOP_CHEATS"));
     {
         const auto v = IniGet(options_ini, "LICHII_COOP_VOICE");
-        o.voice = !Off(v);   // on by default (defaults-sweep-0121, OWNER 2026-11-29): only an off line turns it off
+        o.voice = On(v);   // off by default (row 401, OWNER 2026-12-02 "mic should stay off for default"): only an on line
+                           // (open, ptt, an older on/1/yes) turns it on; no line, an empty one or off: off
         std::string m(Trim(v.value_or("")));
         std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         // push to talk only when the line turns voice on and is not open (an older on, 1, yes: as it meant);
-        // no line: voice on with open mic (the microphone opens only in a co-op session, coop_voice.cpp); off: off
+        // open: open mic (the microphone opens only in a co-op session, coop_voice.cpp); no line or off: off
         o.voice_ptt = o.voice && !m.empty() && m != "open" && m != "open-mic";
         const std::string k(Trim(IniGet(options_ini, "LICHII_COOP_VOICE_KEY").value_or("")));
         if (k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) {
@@ -513,7 +514,7 @@ void Options::Write(std::string& coop_ini, std::string& options_ini) const {
     o = password.empty() ? IniUnset(o, "server_password") : IniSet(o, "server_password", password, true);
     o = debug_panel ? IniSet(o, "LICHII_COOP_DEBUG_PANEL", "1", false) : IniUnset(o, "LICHII_COOP_DEBUG_PANEL");
     o = cheats ? IniSet(o, "LICHII_COOP_CHEATS", "1", false) : IniUnset(o, "LICHII_COOP_CHEATS");
-    // (voice-mode: open = on with open mic, ptt = push to talk, off = off; no line = open, the default since defaults-sweep-0121)
+    // (voice-mode: open = on with open mic, ptt = push to talk, off = off; no line = off, the default since row 401)
     o = voice ? IniSet(o, "LICHII_COOP_VOICE", VoiceMode(), false) : IniSet(o, "LICHII_COOP_VOICE", "off", false);
     // (kept while voice is off too: turning it on again uses the same microphone)
     o = voice_mic.empty() ? IniUnset(o, "LICHII_COOP_VOICE_MIC") : IniSet(o, "LICHII_COOP_VOICE_MIC", voice_mic, false);

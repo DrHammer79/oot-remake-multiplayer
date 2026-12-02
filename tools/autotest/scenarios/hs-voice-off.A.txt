@@ -1,6 +1,6 @@
 #! switches A:LICHII_COOP_VOICE_TEST=tone,B:LICHII_COOP_VOICE_TEST=log,LICHII_COOP_VOICE=off
-# hs-voice-off (Hookshot only; docs/voice.md, "Testing"): voice chat turned off (on by default since
-# defaults-sweep-0121). hs-voice's two games with LICHII_COOP_VOICE=off: A's test tone has nowhere to go, nothing is
+# hs-voice-off (Hookshot only; docs/voice.md, "Testing"): voice chat turned off (off by default since
+# row 401; the line makes it sure). hs-voice's two games with LICHII_COOP_VOICE=off: A's test tone has nowhere to go, nothing is
 # sent, nothing is heard, no microphone is opened.
 # Run: tools\autotest\run.ps1 -Runtime hookshot -Scenario hs-voice-off
 # Grading lines (tools\autotest\groups.py expect=):

@@ -452,7 +452,7 @@ void SetBackend(Backend backend) {
                           "microphone is used");
     }
     if (g_settings.mode == coop::voice::Mode::off) {
-        LOG_INFO(Core, "coop: voice: off (LICHII_COOP_VOICE=off: no microphone, nothing heard) until it is turned "
+        LOG_INFO(Core, "coop: voice: off (LICHII_COOP_VOICE=off or no line, the default: no microphone, nothing heard) until it is turned "
                        "on in the co-op settings");
     } else {
         LOG_INFO(Core, "coop: voice: on ({}, key {:#x}, range {} m, volume {}%)", ModeName(g_settings.mode),
