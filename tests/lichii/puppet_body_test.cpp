@@ -241,6 +241,30 @@ TEST_CASE("puppet body: row 384: the copy of our carrier is never our Link's flo
     CHECK(p[1] == doctest::Approx(0.07f));
 }
 
+TEST_CASE("puppet body: row 399: the carrier's copy is not our Link's floor while he is HELD either") {
+    // rc5 B: held, our Link's game played 'Wait'/'Land' (he stood on the carrier copy, B 4674/4971) and every throw's
+    // Fall became Land 2 frames later (B 4821): 06ca0c171 took the floor away only once he was thrown, a frame late.
+    // FloorOk is false for the carrier for the whole carry (SetOurCarrier: from the yes to the landing, held or not).
+    CHECK_FALSE(CoopPuppetBody::FloorOk(1, 1));  // held by player 1, player 1's copy: never his floor
+    CHECK(CoopPuppetBody::FloorOk(1, 2));        // anyone else's copy: as before
+    CHECK(CoopPuppetBody::FloorOk(0, 1));        // not carried: as before
+    CHECK(CoopPuppetBody::FloorOk(0, 0));
+    // rc5's held place (B 4679/4804): the hands 1.33 m over the ground, so his feet 0.16 m over the child carrier's
+    // head (1.17 m), 0.3 m in front: before the throw the copy is already out from under him, back, away from him.
+    const Capsule carrier = CoopPuppetBody::LinkBody({0, 0, 0}, false);
+    const Capsule held = CoopPuppetBody::LinkBody({0.3f, 1.33f, 0}, false);
+    float moved = 0.0f;
+    const Vec3 p = CoopPuppetBody::Yield(carrier, held, &moved, CoopPuppetBody::FloorOk(1, 1));
+    CHECK(p[0] == doctest::Approx(-0.16f));  // 0.46 radii - 0.3 apart: they only touch, side by side
+    CHECK(p[1] == 0.0f);
+    CHECK(moved == doctest::Approx(0.16f));
+    // An adult carrier (0.35 x 1.68): the same rule, aside by its own radius.
+    const Capsule adult = CoopPuppetBody::LinkBody({0, 0, 0}, true);
+    const Vec3 a = CoopPuppetBody::Yield(adult, CoopPuppetBody::LinkBody({0.3f, 1.8f, 0}, false), &moved, false);
+    CHECK(a[0] == doctest::Approx(-0.28f));
+    CHECK(a[1] == 0.0f);
+}
+
 TEST_CASE("puppet body: a place on a platform is carried by our own platform") {
     // The platform slid 2 m and rose 1 m since the sample: the place went with it.
     Vec3 p = Carry({{10, 0, 10}, 0.0f}, {{12, 1, 10}, 0.0f}, {10.5f, 0.2f, 9.5f});
