@@ -1349,22 +1349,6 @@ struct Remote {
     std::uint32_t custom = 0;
 };
 
-// Row 409 (owner 12-02: "Both games should look identical"): while our Link is carried, our own screen draws the
-// same carry twin of us (Ruto's carried pose) the other games draw, and our real Link is hidden under it
-// (CoopCarriedPose::StandIn has the rules). Made ahead, parked out of sight (Show::hide, as a look donor), while a
-// carry may come, so the swap is one frame; never in solo play.
-inline constexpr std::string_view kSelfStandInPose = "Eaten";  // = CoopLiftPlayer::kCarriedPose (static_assert there)
-struct SelfStandIn {
-    std::uint8_t number = 0;  // our player number (never a remote's: its slot is free)
-    bool show = false;        // drawn now (carried); else parked out of sight
-    Vec3 position{};          // our Link's place (kept in the carrier's hands, row 406)
-    std::optional<Quat> rotation;
-    std::optional<std::string> tunic_copy;   // as Remote's, for us
-    std::optional<std::size_t> look_copy;    // as Remote's, for us
-    std::uint16_t character = 0;
-    std::uint32_t custom = 0;
-};
-
 struct PlannerSettings {
     // The actor pack; "" picks CoopPuppet_Child or CoopPuppet_Adult by the
     // player's age (LICHII_COOP_PUPPET_ACTOR overrides it).
@@ -1623,13 +1607,6 @@ public:
     void SetFailedLifts(std::vector<std::string> names) { failed_lifts_ = std::move(names); }
     // Row 7: the carry twins do not work here (Director::CarryOff): the plain copies.
     void SetCarryOff(bool off) { carry_off_ = off; }
-    // Row 409: our own carried stand-in (SelfStandIn), as the lift glue set it this frame; none: no stand-in.
-    void SetSelfStandIn(std::optional<SelfStandIn> self) { self_ = std::move(self); }
-    // Row 409: the stand-in's target (Plan adds it): the carry twin of our own copy, the same actor and the same
-    // carried pose (CoopLiftPlayer::CarriedAnimation) the other games draw for us; none when the pack has no carry
-    // twin for it (or the carry twins are off here): our real Link keeps its own Eaten then.
-    std::optional<Target> SelfTarget(const SelfStandIn& self, const Gear& own_gear, std::optional<std::uint8_t> own_drawn,
-                                     std::optional<std::uint32_t> own_color) const;
     const PlannerSettings& settings() const { return settings_; }
 
 private:
@@ -1637,7 +1614,6 @@ private:
     std::vector<std::string> failed_tunics_;
     std::vector<std::string> failed_lifts_;
     bool carry_off_ = false;
-    std::optional<SelfStandIn> self_;  // row 409
     std::string scene_;
     std::uint64_t scene_since_ms_ = 0;
     std::optional<Vec3> debug_spot_;
@@ -1698,10 +1674,6 @@ std::uint32_t ThirdLifters();
 // Row 399: for the whole carry (held, dropped, put down or thrown, until his landing) their copy's body steps aside
 // and is never our Link's floor (CoopPuppetBody::FloorOk / Yield floor_ok).
 void SetOurCarrier(std::uint8_t number);
-// Row 409: our carried stand-in this frame (none: no stand-in), read by the next Publish (present thread).
-void SetSelfStandIn(std::optional<SelfStandIn> self);
-// Row 409: our stand-in is live and drawn (Director::LiveMask bit `number`, as of the last calc frame).
-bool SelfStandInDrawn(std::uint8_t number);
 std::uint32_t ThirdLifted();
 // lift-hot-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
 // is held (not thrown), 0 none (set each frame by the lift glue). Any thread.
