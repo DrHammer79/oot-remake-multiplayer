@@ -565,7 +565,11 @@ std::optional<Pose> Track::At(std::uint64_t now_ms, std::uint64_t delay_ms) cons
 std::optional<float> Evenness::Step(const Pose& shown, std::uint64_t now_ms, int* moving) {
     if (start_ms_ == 0 || now_ms < start_ms_) start_ms_ = now_ms;
     const std::uint64_t dt = last_ms_ != 0 && now_ms > last_ms_ ? now_ms - last_ms_ : 0;
-    if (last_ && SameBones(*last_, shown) && dt > 0) {
+    // carry-smooth-0121 (b): a gap of kEvenGapMs or more is no frame step: the puppet was not written meanwhile (carried:
+    // AsShown, its AS shows the carried pose; its poses stopped; out of view). Compared across it, every bone held before
+    // the gap counted as a jump at once (rc11 B 8392 'raw 6.13, jumps 33.2/s' = ~141 bones in one step after a carry).
+    // It starts again, as a puppet coming into view does.
+    if (last_ && SameBones(*last_, shown) && dt > 0 && dt < kEvenGapMs) {
         held_.resize(shown.bones.size(), static_cast<std::uint8_t>(kNotMoved));
         float change = 0.0f;
         for (std::size_t i = 0; i < shown.bones.size(); ++i) {

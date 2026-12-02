@@ -962,6 +962,92 @@ private:
     bool yielding_ = false;
 };
 
+// carry-smooth-0121 (a): the copy our Link THREW, on our (the carrier's) screen. Our Link's Lifter throws the copy by
+// the game's own throw, the frame it lets go. Its player's samples still show them in our copy's hands then: their game
+// throws them only when our throw mark reaches it, and those places come back show-delay late (latency + show delay,
+// >= CoopShowDelay::kFloorUs). Placed from that frame on (the director's setter is the game's teleport) the copy was
+// pulled out of the game's own throw back into the hands, held there, then flown again on the samples' arc. So the
+// game's own throw keeps it: it stays left to the game (no place, turn or setter of ours, as while held) while the game
+// flies it, and is handed back to the samples once the game has it at rest (landed: kRestFrames frames moving less than
+// kRestM) and the samples are within kThrowHandM of it (they land on the same spot later), so the hand-over eases at
+// most that far, never back toward the hands. Guards: the game never flew it (at rest within kMovedM of the let-go:
+// handed back at once, as before this window); the samples land elsewhere (a wall on one screen): kThrowRestWaitMs
+// after the rest; any case: kThrowLeftMaxMs; the place not read: at once.
+inline constexpr float kThrowHandM = 0.35f;                 // samples this near the landed copy: handed back
+inline constexpr std::uint64_t kThrowRestWaitMs = 600;      // landed, samples elsewhere: handed back after this
+inline constexpr std::uint64_t kThrowLeftMaxMs = 3000;      // a thrown copy is left to the game at most this long
+
+class ThrowLeft {
+public:
+    enum class End { none, caught_up, not_flown, rest_wait, cap, not_read };
+
+    // The frame our Link's Lifter let go of this copy by a throw; `game`: where the game had it.
+    void Start(const std::optional<Vec3>& game, std::uint64_t now_ms) {
+        Reset();
+        if (!game) {
+            ended_ = End::not_read;
+            return;
+        }
+        active_ = true;
+        from_ = *game;
+        last_ = *game;
+        since_ms_ = now_ms;
+    }
+
+    // One director frame. `game`: where the game has the copy (before any write of ours); `target`: where its player's
+    // samples put it now. True: still left to the game this frame. False: handed back (Ended() says why, once).
+    bool Frame(const std::optional<Vec3>& game, const Vec3& target, std::uint64_t now_ms) {
+        if (!active_) return false;
+        if (!game) return Stop(End::not_read);
+        flown_ = std::max(flown_, Distance(*game, from_));
+        still_ = Distance(*game, last_) < kRestM ? still_ + 1 : 0;
+        last_ = *game;
+        if (now_ms - std::min(now_ms, since_ms_) >= kThrowLeftMaxMs) return Stop(End::cap);
+        if (still_ < kRestFrames) {
+            rest_ms_ = 0;
+            return true;  // the game's throw still moves it
+        }
+        if (flown_ < kMovedM) return Stop(End::not_flown);
+        if (Distance(target, *game) <= kThrowHandM) return Stop(End::caught_up);
+        if (rest_ms_ == 0) rest_ms_ = std::max<std::uint64_t>(now_ms, 1);
+        if (now_ms - std::min(now_ms, rest_ms_) >= kThrowRestWaitMs) return Stop(End::rest_wait);
+        return true;
+    }
+
+    bool Active() const { return active_; }
+    End Ended() const { return ended_; }
+    float Flown() const { return flown_; }
+    void Reset() { *this = ThrowLeft{}; }
+
+private:
+    bool Stop(End why) {
+        active_ = false;
+        ended_ = why;
+        return false;
+    }
+
+    bool active_ = false;
+    End ended_ = End::none;
+    Vec3 from_{};
+    Vec3 last_{};
+    float flown_ = 0.0f;
+    int still_ = 0;
+    std::uint64_t since_ms_ = 0;
+    std::uint64_t rest_ms_ = 0;
+};
+
+inline const char* ThrowLeftText(ThrowLeft::End e) {
+    switch (e) {
+    case ThrowLeft::End::caught_up: return "landed and its samples caught up";
+    case ThrowLeft::End::not_flown: return "the game did not fly it";
+    case ThrowLeft::End::rest_wait: return "landed, its samples elsewhere";
+    case ThrowLeft::End::cap: return "the time cap";
+    case ThrowLeft::End::not_read: return "its place not read";
+    case ThrowLeft::End::none: break;
+    }
+    return "-";
+}
+
 // Our own game, as the lifted side sees it.
 struct Local {
     std::uint8_t self = 0;
