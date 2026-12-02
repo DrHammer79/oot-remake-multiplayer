@@ -37,7 +37,7 @@
 //   physics-aware setter and answers "input off" to its Link's own input check meanwhile; after the landed
 //   place its Link is its own again (it falls and lands by its own character controller).
 // - The lifted game ends a lift by itself (LIFT_ANSWER freed) when its Link goes into an event or dies, when
-//   the places stop for kPlaceWaitUs (the lifter left or lost the copy), or after kMaxHeldUs (it wriggles free).
+//   the places stop for kPlaceWaitUs (the lifter left or lost the copy). No time limit (row 419: never dropped for no reason).
 // - Break free (owner 2026-11-27: "players should be able to break free from being grabbed"): the lifted player
 //   struggles as when an enemy holds Link (a Like Like, a ReDead): every new press of a face button and every new
 //   push of the stick in a direction while lifted fills a meter (Struggle), which drains kStruggleDrainPerS a
@@ -140,7 +140,8 @@ inline constexpr float kRestM = 0.02f;     // a flying copy moving less than thi
 inline constexpr int kRestFrames = 8;      // ... this many frames running is at rest
 inline constexpr std::uint64_t kFlightMaxUs = 2'000'000;   // a flight ends by this anyway
 inline constexpr std::uint64_t kPlaceWaitUs = 1'000'000;   // lifted, no place this long: free
-inline constexpr std::uint64_t kMaxHeldUs = 15'000'000;    // lifted this long: wriggles free
+// Row 419 (owner rc10: "the player getting held just gets dropped for no reason"): no hold time limit (was kMaxHeldUs 15 s).
+inline constexpr std::uint64_t kLongHoldUs = 60'000'000;   // tests only: a hold this long is still held
 // Row 402: the carried copy (or our reading of it) missing this long running ends a carry; one missed frame does not.
 inline constexpr std::uint64_t kLostUs = 500'000;
 inline constexpr std::uint64_t kThrownMaxUs = 4'000'000;  // a thrown flight ends by this (row 402: ThrowArc lands well before)
@@ -1158,7 +1159,6 @@ public:
         if (a.refusal == proto::LiftRefusal::none) {
             by_ = m.player_number;
             lift_ = m.lift;
-            since_us_ = now_us;
             place_us_ = now_us;
             at_.reset();
             hold_.reset();
@@ -1247,7 +1247,7 @@ public:
             why = proto::LiftRefusal::not_young;  // grown up while lifted: free, our Link falls by its own
         } else if (local.down || local.event || !local.our_link) {
             why = proto::LiftRefusal::freed;
-        } else if (now_us - place_us_ >= kPlaceWaitUs || now_us - since_us_ >= kMaxHeldUs) {
+        } else if (now_us - place_us_ >= kPlaceWaitUs) {
             why = proto::LiftRefusal::freed;
         } else if (meter_ >= kStruggleFull) {
             why = proto::LiftRefusal::freed;  // struggled free
@@ -1302,7 +1302,6 @@ private:
 
     std::uint8_t by_ = 0;
     std::uint16_t lift_ = 0;  // lift-hot-model: the number of the lift we took
-    std::uint64_t since_us_ = 0;
     std::uint64_t place_us_ = 0;
     std::optional<Vec3> at_;
     std::optional<proto::LiftHold> hold_;  // lift-view-0131: the last held place's hold (Place)
