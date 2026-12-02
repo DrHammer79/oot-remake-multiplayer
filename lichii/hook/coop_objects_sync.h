@@ -220,6 +220,10 @@ struct PoseWrite {
     // Row 385: its owner holds it (a carried copy) or another game carries/throws it (a world object it moves): the
     // Mover clears its body's speed after the teleport (CoopLiftPlayer::HeldCopyStill), so it does not sink.
     bool still = false;
+    // Row 414 (CoopLiftPlayer::object_hold): the player who holds it on its own screen (0: none known), and whether
+    // that is its owner's own word (a shared object's Lifted) rather than a world object it moves (held_strong).
+    std::uint8_t held_by = 0;
+    bool held_strong = false;
 };
 
 // A life to write into an actor (its +0x1c10 life value).

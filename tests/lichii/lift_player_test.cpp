@@ -2731,3 +2731,35 @@ TEST_CASE("lift: row 409: every lift end path shows the real Link again (EndOurL
     REQUIRE(frame != std::string::npos);
     CHECK(src.find("if (const auto hands = OurHoldHands()) in.position", frame) < src.find("\n}\n", frame));
 }
+
+TEST_CASE("row 414: another player's held object is held by its real Player's Lifter, never placed by us meanwhile") {
+    namespace oh = CoopLiftPlayer::object_hold;
+    // rc9 B: the cucco copy was teleported while its own AI flew it ('Flap'): the old rule never held it.
+    CHECK(oh::HoldCommand("LiftWait"));
+    CHECK(oh::HoldCommand("LiftWalk"));
+    CHECK_FALSE(oh::HoldCommand("LiftThrow"));  // a throw lets go at once: the owner's flight moves it
+    CHECK_FALSE(oh::HoldCommand("Lift"));
+    CHECK_FALSE(oh::HoldCommand("Wait"));
+    const std::uint64_t cucco = 0x104fabd490;
+    CHECK(oh::Wanted(cucco, "LiftWait", false, true));
+    CHECK_FALSE(oh::Wanted(0, "LiftWait", false, true));          // nothing held
+    CHECK_FALSE(oh::Wanted(cucco, "Wait", false, true));          // its player put it down
+    CHECK_FALSE(oh::Wanted(cucco, "LiftWait", true, true));       // a player carry has the Lifter
+    CHECK_FALSE(oh::Wanted(cucco, "LiftWait", false, false));     // link gate failed: follows places
+    std::array<std::uint64_t, oh::kPlayers> natively{};
+    CHECK_FALSE(oh::Skip(cucco, natively));  // before the Lifter holds it: placed as before
+    natively[1] = cucco;
+    CHECK(oh::Skip(cucco, natively));        // held by P1's Lifter: no teleport, no speed write of ours
+    CHECK_FALSE(oh::Skip(0x1050209b38, natively));
+    CHECK_FALSE(oh::Skip(0, natively));
+    // The same steps as the third-game carry: bind, lift, unbind; the game's own drop when no longer wanted.
+    CoopLiftPlayer::ThirdHold h;
+    using Do = CoopLiftPlayer::ThirdHold::Do;
+    CHECK(h.Frame(true, false, false) == Do::bind);
+    CHECK(h.Frame(true, false, false) == Do::lift);
+    CHECK(h.Frame(true, true, false) == Do::unbind);
+    CHECK(h.Frame(true, true, false) == Do::nothing);
+    CHECK(h.Frame(false, true, false) == Do::let_go);  // thrown / put down: no lasting hold
+    CHECK(h.Frame(false, false, false) == Do::nothing);
+    CHECK_FALSE(h.Bound());
+}
