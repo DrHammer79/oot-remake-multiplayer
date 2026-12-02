@@ -43,12 +43,56 @@ constexpr std::uint64_t kActorComponents = bn::addr::kActorComponents;      // 0
 constexpr std::uint64_t kActorPosition = CoopPuppet::addr::kActorPosition;  // 0x31c
 constexpr std::uint64_t kBlockSize = bn::addr::kRequestSize;
 // The copy's bodies and the game's layer-mask setter (fc::Body has the citations).
-constexpr std::uint64_t kLayerMaskSetter = fc::kLayerMaskSetter;
+constexpr std::uint64_t kLayerMaskSetter = 0x15b3a0;  // (body, u64 mask)
+constexpr std::uint64_t kComponentPhysics = 0x50;     // [actor+0x270]+0x50
+constexpr std::uint64_t kPhysicsBodies = 0x20;        // -> the body lists
+constexpr std::uint64_t kBodyMask = 0x120, kBodyPendingA = 0x68, kBodyPendingB = 0x60, kPendingFlags = 0x100;
+constexpr std::uint64_t kPendingBit = 1ull << 14;
+constexpr std::int32_t kMaxBodyList = 64;  // (a sanity bound for the read)
 constexpr float kPlaceM = 0.01f;           // put on its player's place when farther than this (every frame, moving)
 
-// The copy's bodies (fc::ReadBodies, shared with the director's row-409 stand-in).
+// The copy's bodies as the game's OneshotChangeForceNoHitMode walks them (fc::Body). A part unread: skipped.
 std::vector<fc::Body> ReadBodies(CoopPuppet::Guest& guest, std::uint64_t actor) {
-    return fc::ReadBodies([&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); }, actor);
+    std::vector<fc::Body> out;
+    std::uint64_t table = 0, physics = 0, lists = 0;
+    if (actor == 0 || !guest.Read(actor + kActorComponents, &table, sizeof table) || table == 0 ||
+        !guest.Read(table + kComponentPhysics, &physics, sizeof physics) || physics == 0 ||
+        !guest.Read(physics + kPhysicsBodies, &lists, sizeof lists) || lists == 0) {
+        return out;
+    }
+    constexpr std::array<std::pair<std::uint64_t, std::uint64_t>, 2> kLists{{{0x18, 0x20}, {0x38, 0x40}}};
+    for (const auto& [count_at, list_at] : kLists) {
+        std::int32_t n = 0;
+        std::uint64_t list = 0;
+        if (!guest.Read(lists + count_at, &n, sizeof n) || n <= 0 || n > kMaxBodyList ||
+            !guest.Read(lists + list_at, &list, sizeof list) || list == 0) {
+            continue;
+        }
+        for (std::int32_t i = 0; i < n; ++i) {
+            std::uint64_t entry = 0, group = 0, items = 0;
+            std::int32_t m = 0;
+            if (!guest.Read(list + 8 * static_cast<std::uint64_t>(i), &entry, sizeof entry) || entry == 0 ||
+                !guest.Read(entry + 8, &group, sizeof group) || group == 0 ||
+                !guest.Read(group + 0x10, &m, sizeof m) || m <= 0 || m > kMaxBodyList ||
+                !guest.Read(group + 0x18, &items, sizeof items) || items == 0) {
+                continue;
+            }
+            for (std::int32_t j = 0; j < m; ++j) {
+                fc::Body b;
+                std::uint64_t a = 0, pending = 0, flags = 0;
+                if (!guest.Read(items + 0x18 * static_cast<std::uint64_t>(j) + 8, &b.body, sizeof b.body) ||
+                    b.body == 0 || !guest.Read(b.body + kBodyMask, &b.mask, sizeof b.mask) ||
+                    !guest.Read(b.body + kBodyPendingA, &a, sizeof a) ||
+                    !guest.Read(b.body + kBodyPendingB, &pending, sizeof pending)) {
+                    continue;
+                }
+                b.settled = a == 0 && (pending == 0 || (guest.Read(pending + kPendingFlags, &flags, sizeof flags) &&
+                                                        (flags & kPendingBit) == 0));
+                out.push_back(b);
+            }
+        }
+    }
+    return out;
 }
 
 std::uint64_t SteadyMs() {
