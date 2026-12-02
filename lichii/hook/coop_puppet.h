@@ -984,6 +984,9 @@ private:
         CoopLiftPlayer::LiftYield lift_yield;
         bool lift_yield_said = false;
         CoopLiftPlayer::HeldBy lift_held_said = CoopLiftPlayer::HeldBy::nothing;  // round 7: last logged
+        // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and its samples
+        // catch up (CoopLiftPlayer::ThrowLeft), not put back into the hands by the late samples.
+        CoopLiftPlayer::ThrowLeft throw_left;
         // lift-hot-model (CoopLiftPlayer::LetGo): our Link's Lifter holds this copy while we would place, park or
         // delete it: the game's own let-go call is owed first (LetGoFirst, LetGoCall).
         CoopLiftPlayer::LetGo let_go;
@@ -1249,6 +1252,7 @@ private:
     std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
     bool own_lift_read_said_ = false;                       // 'verbs not read' logged
     bool own_throw_said_ = false;  // lift-throw-0131: the Lifter's throw words logged for this throw
+    std::uint64_t own_throw_ms_ = 0;  // carry-smooth-0121: the steady ms our Link's main verb last said Throw; 0 never
     float tint_ = 0.0f;
     std::atomic<bool> null_reads_zero_{true};
     mutable std::mutex tunic_mutex_;
