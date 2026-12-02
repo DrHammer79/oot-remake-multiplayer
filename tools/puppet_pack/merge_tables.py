@@ -1322,7 +1322,14 @@ def merge_mods(root, romfs, say=print, fit=None):
                 continue
             pack_in = []
         else:
-            if len(having) < 2 or is_ours(win_name, win_path):  # (one table, or our seed: left as it is but the fit)
+            # Our seed wins: the other mods' tables (the puppet pack's among them) are merged into it as into any mod
+            # (merge_one: its `in` lines name each input as it shipped), so a pack or mod made again after the seed
+            # has its entries in the table the game reads at this start. coop_rando (SeedMergedIn / BuiltCurrent)
+            # takes a seed whose stamp's `in` lines are the other mods' tables now as built beside them: no
+            # refresh, no hold, no restart (seed-rows-fit). Other seeds and the control folder stay out, as above.
+            ours = is_ours(win_name, win_path)
+            others = [(n, p) for n, p in having[:-1] if not is_ours(n, p)] if ours else having[:-1]
+            if not others:  # (one table, or our seed alone: left as it is but the fit)
                 if fit or has_keep(win_path, fname):
                     try:
                         fit_in_place(root, codec, win_name, win_path, fname, fit, say)
@@ -1331,8 +1338,7 @@ def merge_mods(root, romfs, say=print, fit=None):
                             "other players can't be shown with it on.")
                         failed += 1
                 continue
-            others = having[:-1]
-            pack_in = [p for n, p in others if fold(n) == PACK]
+            pack_in = [] if ours else [p for n, p in others if fold(n) == PACK]
         try:
             merged_before = os.path.isfile(os.path.join(win_path, KEEP_DIR, STAMP))
             if pack_in and len(others) == 1 and not merged_before:
