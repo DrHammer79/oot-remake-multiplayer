@@ -4737,6 +4737,67 @@ TEST_CASE("objects: a copy's own wake for our Link runs, the owner's rest is not
     CHECK(run(5.0f, "GetUp", false, "Wait", 3500).plays == std::vector<std::string>{"Wait"});
 }
 
+TEST_CASE("objects: B2: a dormant owner's rest is not put over the copy's own idle (rc14 Gold Skulltula)") {
+    // Owner rc14 (offline/owner-rc14-snap-2048): A's Gold Skulltulas never left 'Appear_Night' (game-out-A
+    // 17347-17350); B's copy turned for B's Link (Move_L / Move_R / Wait) and the Mover put 'Appear_Night' back over
+    // it every ~2 s (game-out-B 15078-16086). The copy is first seen in 'Appear_Night' (its rest animation).
+    auto wishes = [](const std::string& name, const std::string& theirs_late, std::uint64_t until) {
+        Sync sync;
+        sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+        Tick(sync, 0, {Acting(0x100, 0x11, 1, 15.0f, "Appear_Night", name)});
+        std::vector<PlayWish> plays;
+        const auto shared = sync.IdOf(0x100);
+        if (!shared) {
+            return plays;  // (not shared at all: nothing wished)
+        }
+        const proto::ObjectId id = *shared;
+        Own(sync, id, 2);
+        for (std::uint64_t t = 10; t <= until; t += 66) {
+            const std::string theirs = t >= 2000 ? theirs_late : "Appear_Night";
+            sync.Receive(OwnerSample(id, 2, t * kMs, 15.0f, 1, theirs));
+            Tick(sync, t * kMs, {Acting(0x100, 0x11, 1, 15.0f, "Move_L", name)});
+        }
+        sync.Plays(until * kMs + 5 * kMs, plays);
+        return plays;
+    };
+    const auto rests = [](const std::vector<PlayWish>& plays) {
+        return std::any_of(plays.begin(), plays.end(), [](const PlayWish& p) { return p.owner_rests; });
+    };
+    // Dormant 3 s or more: the wish is still made (the owner's animation), marked owner_rests.
+    const auto dormant = wishes("Enemy_Skulltula_Gold", "Appear_Night", 3200);
+    REQUIRE(dormant.size() == 1);
+    CHECK(dormant[0].name == "Appear_Night");
+    CHECK(dormant[0].owner_rests);
+    CHECK(CoopObjects::KeepsOwnIdle(dormant[0], "Move_L", false));
+    // Not yet 3 s: played as before.
+    CHECK_FALSE(rests(wishes("Enemy_Skulltula_Gold", "Appear_Night", 2900)));
+    // The owner's enemy acts (any other animation): a normal wish, put over the copy at once.
+    const auto acting = wishes("Enemy_Skulltula_Gold", "Damage", 3200);
+    REQUIRE(acting.size() == 1);
+    CHECK(acting[0].name == "Damage");
+    CHECK_FALSE(acting[0].owner_rests);
+    // Townspeople and bosses keep their own paths: never.
+    CHECK_FALSE(rests(wishes("Npc_Hylia_010_Child", "Appear_Night", 3200)));
+    CHECK_FALSE(rests(wishes("Enemy_DungeonBoss_Goma", "Appear_Night", 3200)));
+}
+
+TEST_CASE("objects: B2: KeepsOwnIdle keeps only the copy's own choice under a dormant owner") {
+    PlayWish w;
+    w.name = "Appear_Night";
+    w.owner_rests = true;
+    CHECK(CoopObjects::KeepsOwnIdle(w, "Move_L", false));
+    CHECK(CoopObjects::KeepsOwnIdle(w, "Wait", false));
+    CHECK_FALSE(CoopObjects::KeepsOwnIdle(w, "Move_L", true));        // one we played: not the AI's
+    CHECK_FALSE(CoopObjects::KeepsOwnIdle(w, "", false));              // nothing read
+    CHECK_FALSE(CoopObjects::KeepsOwnIdle(w, "Appear_Night", false));  // the same base: framed as before
+    PlayWish slot = w;
+    slot.slot = 1;
+    CHECK_FALSE(CoopObjects::KeepsOwnIdle(slot, "Move_L", false));     // a boss's other slot
+    PlayWish awake = w;
+    awake.owner_rests = false;
+    CHECK_FALSE(CoopObjects::KeepsOwnIdle(awake, "Move_L", false));
+}
+
 TEST_CASE("objects: a copy back in its rest animation has not woken for our Link (row 167)") {
     // Row 167 (player log hiddenblitz, Dodongo's Cavern): P3's Armos turned
     // ("Turn") and went back to "Wait"; P2's dormant copy, 5 m from P2's Link,

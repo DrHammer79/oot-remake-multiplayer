@@ -1380,9 +1380,15 @@ public:
             // It is put back below at once, so the walk would rarely see it:
             // told to Sync as a wake (TakeTakeovers). A LOD variant of ours
             // is not the AI's.
+            // B2 (reports/design-b2-skulltula.md): the owner's enemy is dormant and the copy's own AI chose this
+            // animation: kept (below). While kept, the takeover is told once per own animation, not every frame,
+            // so Sync's wake sees the cadence it had (one note per AI change).
+            const bool keep_idle = KeepsOwnIdle(p, slot_name, played_by_us);
+            const auto kept_idle = kept_idle_.find(p.address);
+            const bool kept_same = keep_idle && kept_idle != kept_idle_.end() && kept_idle->second == slot_name;
             std::string took_over;
             if (const auto last = played_at_.find(p.address);
-                p.slot == 0 && last != played_at_.end() && last->second.first == p.name &&
+                !kept_same && p.slot == 0 && last != played_at_.end() && last->second.first == p.name &&
                 !slot_name.empty() &&
                 AnimationBase(slot_name) != AnimationBase(p.name)) {
                 took_over = slot_name;
@@ -1404,6 +1410,19 @@ public:
                     wanted_[p.address] = {slot_name, now_ms};
                 }
             }
+            if (keep_idle) {
+                if (!kept_same) {
+                    if (kept_idle_.size() >= 512) {
+                        kept_idle_.clear();
+                    }
+                    kept_idle_[p.address] = slot_name;
+                    LOG_INFO(Core, "coop: objects: copy {:#x} shows its own '{}': the owner's resting '{}' is not put "
+                                   "over it (B2)",
+                             p.address, slot_name, p.name);
+                }
+                continue;
+            }
+            kept_idle_.erase(p.address);  // played again: a later dormancy logs again
             const u64 text = Cell(guest, p.name);
             if (text == 0) {
                 continue;
@@ -1975,6 +1994,7 @@ private:
     std::vector<std::pair<u64, std::string>> took_over_;  // copies whose own AI changed slot 0, and to what
     std::vector<std::pair<u64, std::string>> own_deaths_;  // row 175: copies whose own death was not covered
     std::unordered_set<u64> kept_own_;  // row 175: copies showing their own death/stun now (logged once)
+    std::unordered_map<u64, std::string> kept_idle_;  // B2: copies keeping their own idle, and which (KeepsOwnIdle)
     std::unordered_map<std::string, u64> cells_;
     u64 block_ = 0;
     bool allocating_ = false;

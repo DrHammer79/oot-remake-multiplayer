@@ -167,6 +167,10 @@ struct PlayWish {
     bool keep_own_death = false;
     bool keep_own_stun = false;
     bool stun_plain = false;
+    // B2 (reports/design-b2-skulltula.md): the owner's plain enemy has rested in the copy's rest animation for
+    // kOwnWakeIdleUs or more (dormant: its own Link is not near). Not played over an animation the copy's own AI
+    // chose (KeepsOwnIdle): the copy's game animates its idle for our Link.
+    bool owner_rests = false;
 };
 
 // The frame of an animation `age_us` after it showed `frame` at `rate`
@@ -192,6 +196,10 @@ bool PlaysOver(std::string_view slot_name, std::string_view only_over);
 // Row 175: this play would put the owner's animation over the copy's own death or stun that its own AI put in
 // slot 0 (PlayWish keep_own_death / keep_own_stun). Not played; the Mover tells Sync of a death (NoteOwnDeath).
 bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name);
+
+// B2: the owner's enemy is dormant (`owner_rests`) and slot 0 shows an animation the copy's own AI chose (another
+// base, not one we played): that animation is kept, the owner's resting one is not put over it.
+bool KeepsOwnIdle(const PlayWish& wish, std::string_view slot_name, bool played_by_us);
 
 // Row 349: whether a hit replayed on a copy holds the owner's animation of that moment back (kReactHoldUs), so the
 // copy's own reaction shows: not when it is a reaction already (a Damage*, stun or death animation), nor when the
