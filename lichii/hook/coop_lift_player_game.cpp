@@ -495,7 +495,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const std::uint16_t lift_now = g.victim.Lift();
     const auto step = g.victim.Frame(local, now_us);
     if (step.put) {
-        CoopObjects::PlaceOurLink(*step.put, step.facing);
+        CoopObjects::PlaceOurLink(*step.put, step.facing, step.launch.has_value());  // row 400: the launch once
         // lift-view-0131: said once a lift, so the owner's log shows the hands used and how far off the world place was.
         static std::uint16_t said_lift = 0;
         if (step.facing && world && lift_now != said_lift) {
