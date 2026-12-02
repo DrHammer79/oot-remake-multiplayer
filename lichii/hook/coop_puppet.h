@@ -1724,6 +1724,11 @@ void SetObjectHolders(const std::array<std::uint64_t, 32>& held);
 // Row 414: by player, the actor its real Player's Lifter holds for it as last read (0 none): the pose paths write
 // no place to these (object_hold::Skip). Any thread.
 std::array<std::uint64_t, 32> NativelyHeldObjects();
+// Row 414 step 2 (bombs): `held[n]`: our bomb copy (the game's own Item_Bomb) in player n's hands (0 none), set each
+// spawn director frame; an object of SetObjectHolders comes first. Any thread.
+void SetBombHolders(const std::array<std::uint64_t, 32>& held);
+// Row 414 step 2: player n's real Player is live here and not parked, so its Lifter can hold for it. Any thread.
+bool ObjectHoldReady(std::uint8_t player);
 std::vector<GamePlace> GamePlaces();
 // Native puppets phase 4 (coop_pvp_native.h, docs/native-puppets.md 5.0): bit n set = player n's copy is the
 // `_Pvp` actor (CoopPvpNative::PvpActor). Set each frame by coop_pvp_native_game.cpp; 0 (the default, and with

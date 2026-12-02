@@ -59,6 +59,8 @@ std::atomic<std::uint32_t> g_third_lifters{0};  // lift-hot-model-b: SetThirdCar
 std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-hot-model-b step 2: SetThirdHolders
 std::array<std::atomic<std::uint64_t>, 32> g_object_held{};    // row 414: SetObjectHolders (by player)
 std::array<std::atomic<std::uint64_t>, 32> g_object_native{};  // row 414: NativelyHeldObjects (by player)
+std::array<std::atomic<std::uint64_t>, 32> g_bomb_held{};      // row 414 step 2: SetBombHolders (by player)
+std::atomic<std::uint32_t> g_hold_ready{0};                    // row 414 step 2: ObjectHoldReady (bit = player)
 std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::mutex g_self_stand_in_mutex;
@@ -689,6 +691,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             // Row 414: the same for its object hold (the link cell is ours; the game's let-go was asked on the way).
             if (slot.object_actor != 0 && slot.number < kDonorBase && PlayerOf(slot.number) < g_object_native.size()) {
                 g_object_native[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
+            }
+            if (slot.number < kDonorBase && PlayerOf(slot.number) < 32) {
+                g_hold_ready.fetch_and(~(std::uint32_t{1} << PlayerOf(slot.number)), std::memory_order_relaxed);
             }
             slot.object_hold = CoopLiftPlayer::ThirdHold{};
             slot.object_actor = 0;
@@ -1565,6 +1570,14 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             // DressedByUs); it now wears theirs with the same equip call and
             // the same rules as its donor, so the two wear the same pieces and CoopNativeLook::Copy matches them
             // piece for piece. A local co-op player's real Player is the game's own: never equipped by us.
+            if (slot.number < kDonorBase && PlayerOf(slot.number) < 32) {  // row 414 step 2 (ObjectHoldReady)
+                const std::uint32_t bit = std::uint32_t{1} << PlayerOf(slot.number);
+                if (slot.native_parked) {
+                    g_hold_ready.fetch_and(~bit, std::memory_order_relaxed);
+                } else {
+                    g_hold_ready.fetch_or(bit, std::memory_order_relaxed);
+                }
+            }
             if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-hot-model-b step 2
             if (auto c = ObjectHoldCall(slot, guest, t, false)) return c;  // row 414
             if (auto c = CarrierPoseCall(slot, t, guest)) return c;     // lift-anim-0131 order 2
@@ -3468,8 +3481,11 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     if (slot.number >= kDonorBase) return std::nullopt;
     const std::uint8_t a = PlayerOf(slot.number);
     if (a >= oh::kPlayers) return std::nullopt;
-    const std::uint64_t candidate =
-        ending || !g_watch_places.load(std::memory_order_relaxed) ? 0 : g_object_held[a].load(std::memory_order_relaxed);
+    // Row 414 step 2: an object its player holds, else the bomb copy in its hands (the game's own Item_Bomb).
+    const std::uint64_t object = g_object_held[a].load(std::memory_order_relaxed);
+    const std::uint64_t candidate = ending || !g_watch_places.load(std::memory_order_relaxed) ? 0
+                                    : object != 0 ? object
+                                                  : g_bomb_held[a].load(std::memory_order_relaxed);
     if (candidate == 0 && slot.object_actor == 0 && !slot.object_hold.Bound()) return std::nullopt;
     if (slot.actor == 0 || slot.block == 0) return std::nullopt;
     const bool third_busy = slot.third_carried != 0 || slot.third_hold.Bound();
@@ -5899,6 +5915,7 @@ void WatchGamePlaces(bool on) {
         g_our_carrier.store(0);
         for (auto& h : g_third_held_by) h.store(0);
         for (auto& h : g_object_held) h.store(0);  // row 414 (g_object_native: each holder lets go, ObjectHoldCall)
+        for (auto& h : g_bomb_held) h.store(0);    // row 414 step 2
         std::lock_guard lock(g_places_mutex);
         g_places.clear();
     }
@@ -5965,6 +5982,18 @@ void SetObjectHolders(const std::array<std::uint64_t, 32>& held) {
     for (std::size_t n = 0; n < held.size(); ++n) {
         g_object_held[n].store(on ? held[n] : 0, std::memory_order_relaxed);
     }
+}
+
+void SetBombHolders(const std::array<std::uint64_t, 32>& held) {
+    const bool on = g_watch_places.load();
+    for (std::size_t n = 0; n < held.size(); ++n) {
+        g_bomb_held[n].store(on ? held[n] : 0, std::memory_order_relaxed);
+    }
+}
+
+bool ObjectHoldReady(std::uint8_t player) {
+    return player < 32 && g_watch_places.load(std::memory_order_relaxed) &&
+           (g_hold_ready.load(std::memory_order_relaxed) & (std::uint32_t{1} << player)) != 0;
 }
 
 std::array<std::uint64_t, 32> NativelyHeldObjects() {
