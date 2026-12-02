@@ -28,6 +28,7 @@ inline constexpr int kLiftRide = 47;      // jabu-lifts #65 (coop_lift_ride.h)
 inline constexpr int kDbnoBody = 48;      // down but not out: our downed Link (coop_dbno_body.h)
 inline constexpr int kSwitchShare = 49;   // room-objects: another player's timed switch held on ours
 inline constexpr int kBossRooms = 50;     // boss rooms (coop_boss_game.cpp)
+inline constexpr int kBossShots = 51;     // Twinrova hand-over: her bullets' wakes read (coop_boss_shots.h)
 inline constexpr int kBossShooter = 52;   // rows 222, 286: the owner's boss shots made on our copies (coop_boss_shooter_table.h); 51 is PR 335's
 inline constexpr int kEventResult = 58;   // row 98(2): our asker's result of another player's gimmick event (coop_hook.cpp)
 inline constexpr int kEyeSwitch = 59;     // deku-switches: before the live events' requester (coop_hook.cpp)
@@ -52,7 +53,7 @@ inline constexpr int kCarriedPose = 76;   // lift-anim-0131: our carried Link he
 inline constexpr int kLiftHeldStill = 78; // row 419: our Link's Liftable gate (LiftGateStep, coop_objects.cpp); no speed or put
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
-                                 kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShooter, kEventResult, kEyeSwitch,
+                                 kSwitchStand, kBrainState, kBossTable, kBossOrders, kLiftRide,    kDbnoBody,  kSwitchShare, kBossRooms, kBossShots, kBossShooter, kEventResult, kEyeSwitch,
                                  kLiveEvents, kTeleportEvent, kScrubs, kCounters, kStory,      kHorseCall, kOcarinaEquip, kPvpShield,
                                  kTestDress, kKeptShield, kLifeGauge, kEmote, kEnemyForms, kFormCopies, kPvpBlade,
                                  kCarriedPose, kLiftHeldStill};

@@ -9544,3 +9544,165 @@ TEST_CASE("objects: an enemy a game makes during play is shared, made in every g
     Tick(c, 8400 * kMs, {placed, Enemy(0x300, ~0ULL, 2, 5.5f, wolfos)}, 2);
     CHECK(c.Removes() == std::vector<std::uint64_t>{0x300});
 }
+
+TEST_CASE("objects: a boss sample with no shots clears the copy's owner shots (Twinrova hand-over)") {
+    const std::string twinrova = "Enemy_DungeonBoss_Twinrova";
+    Sync owner;
+    Seen e = Enemy(0x100, 0x11, 12, 0.0f, twinrova);
+    e.bsa = proto::BossBsa{1, 2, std::nullopt, {}};
+    e.shots = proto::BossShots{1, {{1, "Twinrova_Bullet_FireBullet", {1.0f, 2.0f, 3.0f}}}};
+    Tick(owner, 0, {e});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 4);
+    auto samples = All<proto::ObjectSample>(Tick(owner, 10 * kMs, {e}));
+    REQUIRE(samples.size() == 1);
+    REQUIRE(samples[0].state.shots);
+    // The owner's empty tail goes out too.
+    e.shots = proto::BossShots{1, {}};
+    e.bsa = proto::BossBsa{2, 3, std::nullopt, {}};
+    auto tail = All<proto::ObjectSample>(Tick(owner, 200 * kMs, {e}));
+    REQUIRE(tail.size() == 1);
+    REQUIRE(tail[0].state.shots);
+    CHECK(tail[0].state.shots->recent.empty());
+
+    Sync copy;
+    Seen c = Enemy(0x200, 0x11, 12, 0.0f, twinrova);
+    Tick(copy, 0, {c}, 2);
+    Own(copy, id, 1, 4);
+    proto::ObjectSample s = samples[0];
+    s.player_number = 1;
+    s.state.time = {1000 * kMs, 1};
+    copy.Receive(s);
+    Tick(copy, 1010 * kMs, {c}, 2);
+    auto in = copy.BossShotsIn();
+    REQUIRE(in.size() == 1);
+    CHECK(in[0].second.recent.size() == 1);
+    // The tail was missed: the next sample has no shots at all. None is awake there now.
+    s.state.shots.reset();
+    s.state.time = {1100 * kMs, 1};
+    copy.Receive(s);
+    Tick(copy, 1110 * kMs, {c}, 2);
+    in = copy.BossShotsIn();
+    REQUIRE(in.size() == 1);
+    CHECK(in[0].second.recent.empty());
+}
+
+TEST_CASE("objects: a late boss sample does not bring back older shots or orders (Twinrova hand-over)") {
+    const std::string twinrova = "Enemy_DungeonBoss_Twinrova";
+    Sync owner;
+    Seen e = Enemy(0x100, 0x11, 12, 0.0f, twinrova);
+    e.bsa = proto::BossBsa{1, 2, std::nullopt, {}};
+    Tick(owner, 0, {e});
+    const proto::ObjectId id = *owner.IdOf(0x100);
+    Own(owner, id, 1, 4);
+    const auto samples = All<proto::ObjectSample>(Tick(owner, 10 * kMs, {e}));
+    REQUIRE(samples.size() == 1);
+
+    Sync copy;
+    Seen c = Enemy(0x200, 0x11, 12, 0.0f, twinrova);
+    Tick(copy, 0, {c}, 2);
+    std::uint64_t now = 1000;
+    const auto next = [&] {
+        now += 10;
+        Tick(copy, now * kMs, {c}, 2);
+    };
+    const auto own = [&](std::uint8_t player, std::uint16_t epoch) {
+        Own(copy, id, player, epoch);
+        next();
+    };
+    own(1, 4);
+    CHECK(copy.EpochOf(0x200) == 4);
+    CHECK(copy.EpochOf(0x999) == 0);
+    proto::ObjectSample s = samples[0];
+    s.player_number = 1;
+    const auto take = [&](std::uint64_t sent_ms) {
+        s.state.time = {sent_ms * kMs, 1};
+        copy.Receive(s);
+        next();
+    };
+    const auto shots = [&] { return copy.BossShotsIn().at(0).second; };
+    const proto::BossShots one{1, {{1, "Twinrova_Bullet_FireBullet", {1.0f, 2.0f, 3.0f}}}};
+    const proto::BossShots two{2, {{2, "Twinrova_Bullet_FireBullet", {1.0f, 2.0f, 3.0f}}}};
+    const auto owner_life = [&] {
+        for (const auto& entry : copy.DigestEntries()) {
+            for (const auto& [name, value] : entry.fields) {
+                if (name == "local.owner_life") {
+                    return value;
+                }
+            }
+        }
+        return std::string("(none)");
+    };
+    const auto board = [](std::int32_t v) { return proto::KeyedValues{true, {{0, 9, v}}}; };
+    const proto::BossBsa bsa2{2, 5, std::nullopt, {}}, bsa1{1, 2, std::nullopt, {}};
+    s.state.bsa = bsa2;
+    s.state.brain = board(22);
+    s.state.life = proto::ObjectLife{4, 12};
+    s.state.shots = two;
+    s.state.orders = proto::BossOrders{2, {{2, 7, {}}}};
+    take(1100);
+    REQUIRE(copy.BossVerbsIn().size() == 1);
+    CHECK(owner_life() == "4");
+    REQUIRE(copy.BrainStateIn().size() == 1);
+    // The sample before it comes after it: with its shots, and with none.
+    s.state.bsa = bsa1;
+    s.state.variants = proto::BossVariants{};
+    s.state.brain = board(11);
+    s.state.life = proto::ObjectLife{9, 12};
+    s.state.shots = one;
+    s.state.orders = proto::BossOrders{1, {{1, 7, {}}}};
+    take(1050);
+    CHECK(shots() == two);
+    CHECK(copy.BossVerbsIn()[0].second == bsa2);
+    CHECK_FALSE(copy.BossVariantsIn(0x200));
+    CHECK(copy.BrainStateIn()[0].second == board(22));
+    CHECK(owner_life() == "4");
+    REQUIRE(copy.BossOrdersIn().size() == 1);
+    CHECK(copy.BossOrdersIn()[0].second.seq == 2);
+    s.state.shots.reset();
+    s.state.orders.reset();
+    take(1060);
+    CHECK(shots() == two);
+    // The same time again (a sample that came twice) and a newer one are taken.
+    s.state.shots = two;
+    take(1100);
+    CHECK(shots() == two);
+    s.state.shots = proto::BossShots{2, {}};
+    take(1150);
+    CHECK(shots().recent.empty());
+    // A late list does not fill the empty one.
+    s.state.shots = two;
+    take(1140);
+    CHECK(shots().recent.empty());
+    // The owner's clock set back: far behind is no late packet.
+    s.state.shots = one;
+    take(150);
+    CHECK(shots().recent.empty());  // (1 s behind: late)
+    now += 10000;
+    s.state.shots = two;
+    take(9000);
+    s.state.shots = one;
+    take(2000);
+    CHECK(shots() == one);
+    s.state.shots = two;
+    take(2010);
+    CHECK(shots() == two);
+    // Another ownership: the old one's shots are not the new one's, and its clock may be behind.
+    own(3, 5);
+    CHECK(copy.BossShotsIn().empty());
+    s.player_number = 3;
+    s.epoch = 5;
+    s.state.shots = one;
+    take(900);
+    CHECK(shots() == one);
+    // The same player's next ownership (a change away and back that this game saw as one): not the one before's.
+    own(3, 7);
+    CHECK(copy.BossShotsIn().empty());
+    CHECK(copy.EpochOf(0x200) == 7);
+    s.state.shots = two;
+    take(950);  // (the old ownership's sample: not taken)
+    CHECK(copy.BossShotsIn().empty());
+    s.epoch = 7;
+    take(960);
+    CHECK(shots() == two);
+}
