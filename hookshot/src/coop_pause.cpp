@@ -44,6 +44,9 @@
 #include "coop_look.h"
 #include "coop_look_view.h"
 #include "coop_mods_tab.h"
+#include "coop_mod_share.h"
+#include "coop_mods_runtime.h"
+#include "coop_seed_gate.h"
 #include "coop_original.h"
 #include "coop_pause_files.h"
 #include "coop_pause_tab.h"
@@ -1180,6 +1183,124 @@ void OpenRows(const Opening& o) {
     g_menu.SetMicrophones(o.options.voice ? o.microphones : std::nullopt);
 }
 
+// Seed gate (docs/seed-gate.md): a join the host refused for the randomizer seed, its offer on the Join page, and what
+// a Yes does: the host's seed made this game's own (built in the background) or the randomizer off, the refused game
+// kept for Join <host> again, then the game closes (Start Squadala starts it again, so the kit fits the seed for the
+// co-op players). g_mutex.
+std::optional<CoopSeedGate::Offer> g_seed;
+std::string g_seed_join;            // the refused join's code (coop.ini last_invite on a Yes)
+std::uint64_t g_seed_since_ms = 0;  // the Yes
+std::atomic<bool> g_seed_close{false};   // Tick closes the game, out of g_mutex (its exit stops co-op, which locks it)
+bool g_seed_repaint = false;   // (g_mutex) SeedGateWork changed the page: MenuStep publishes it
+bool g_seed_came = false;      // (g_mutex) a new offer: MenuStep brings Longshot's menu to the Multiplayer tab
+constexpr std::uint64_t kSeedGraceMs = 2000;   // (the randomizer's check starts its build at once; asked after this)
+
+// The page for the offer at `state`: its lines (coop_seed_gate.h, each fits a title button), Yes on the question,
+// `why` (a failure's) in the help line under the rows.
+CoopPauseMenu::SeedOffer SeedOfferOf(const CoopSeedGate::Offer& o, CoopPauseMenu::SeedOffer::State state,
+                                     std::string why = {}) {
+    using S = CoopPauseMenu::SeedOffer::State;
+    CoopPauseMenu::SeedOffer v;
+    v.state = state;
+    v.lines = state == S::kAsk       ? o.lines
+              : state == S::kWorking ? CoopSeedGate::WorkingLines(o)
+              : state == S::kDone    ? CoopSeedGate::DoneLines(o.action)
+                                     : CoopSeedGate::FailedLines(o.action);
+    if (state == S::kAsk) v.yes = o.yes;
+    v.help = state == S::kWorking ? std::string(CoopSeedGate::kBuildingHelp) : std::move(why);
+    // (Longshot's menu: the Yes and Okay rows' values and the page's help; the title keeps its plain rows)
+    if (state == S::kAsk) v.value = CoopSeedGate::YesValue(o.action), v.menu_help = CoopSeedGate::AskHelp(o.action);
+    if (state == S::kDone) v.value = CoopSeedGate::kOkayValue, v.menu_help = CoopSeedGate::DoneHelp(o);
+    return v;
+}
+
+// A Yes, g_mutex held: the refused game kept for Join <host> again, and the answer queued for Tick, which carries it
+// out without g_mutex (the randomizer's settings call the mods' own setting callbacks, and its folder scan is slow).
+std::optional<CoopSeedGate::Offer> g_seed_run;   // (g_mutex) the Yes waiting for Tick
+
+void SeedYes() {
+    if (!g_seed) return;
+    const CoopSeedGate::Offer& o = *g_seed;
+    // Join <host> again: the game that was refused, as a join that connected keeps it (Joined).
+    if (!g_seed_join.empty()) {
+        std::string coop = ReadText(CoopIni());
+        coop = CoopTitleMenu::IniSet(coop, "last_invite", g_seed_join, true);
+        coop = CoopTitleMenu::IniSet(coop, "last_host", o.host_name, true);
+        WriteText(CoopIni(), coop);
+        g_menu.SetRejoin(o.host_name, g_seed_join);
+    }
+    g_seed_run = o;
+    g_seed_since_ms = NowMs();
+    // (turning off is done at once: no page of its own while it runs)
+    if (o.action == CoopSeedGate::Action::kBuild) {
+        g_menu.SetSeedOffer(SeedOfferOf(o, CoopPauseMenu::SeedOffer::State::kWorking));
+    }
+}
+
+// Each frame, g_mutex held: a refusal that came becomes an offer. True when the page changed.
+bool SeedGateStep() {
+    std::optional<coop::protocol::JoinWorld> world = CoopModShare::TakeRefusal();
+    if (!world) return false;
+    const std::vector<coop::protocol::ModEntry> mine =
+        CoopModShare::HelloSeeds().value_or(std::vector<coop::protocol::ModEntry>{});
+    g_seed = CoopSeedGate::Plan(*world, mine, CoopHook::OwnRelease());
+    g_seed_join = g_join_text;
+    g_seed_run.reset();
+    g_seed_since_ms = 0;
+    LOG_INFO(Core, "coop: seed gate: the host's game refused this one for the randomizer seed: {}", g_seed->title);
+    g_menu.SetSeedOffer(SeedOfferOf(*g_seed, CoopPauseMenu::SeedOffer::State::kAsk));
+    g_seed_came = true;
+    return true;
+}
+
+// Each frame from Tick, without g_mutex: a queued Yes carried out, its build followed, the close timed.
+void SeedGateWork() {
+    std::optional<CoopSeedGate::Offer> run, working;
+    bool poll = false;
+    {
+        MenuLock lock(__func__);
+        run = std::exchange(g_seed_run, std::nullopt);
+        const auto& shown = g_menu.seed_offer();
+        poll = !run && g_seed && shown && shown->state == CoopPauseMenu::SeedOffer::State::kWorking &&
+               g_seed->action == CoopSeedGate::Action::kBuild && NowMs() >= g_seed_since_ms + kSeedGraceMs;
+        if (poll) working = g_seed;
+    }
+    if (run) {
+        std::string problem;
+        const bool ok = run->action == CoopSeedGate::Action::kBuild
+                            ? CoopModsRuntime::AdoptSeed(run->seed, run->preset, run->settings, &problem)
+                            : CoopModsRuntime::SeedsOff(&problem);
+        LOG_INFO(Core, "coop: seed gate: yes: {}{}",
+                 run->action == CoopSeedGate::Action::kBuild ? "the host's seed " + run->folder
+                                                             : std::string("randomizer off"),
+                 ok ? "" : ": " + problem);
+        MenuLock lock(__func__);
+        if (!g_seed) return;   // (dropped meanwhile)
+        if (!ok) {
+            g_menu.SetSeedOffer(SeedOfferOf(*run, CoopPauseMenu::SeedOffer::State::kFailed, problem));
+        } else if (run->action == CoopSeedGate::Action::kTurnOff) {
+            g_menu.SetSeedOffer(SeedOfferOf(*run, CoopPauseMenu::SeedOffer::State::kDone));
+        }
+        g_seed_since_ms = NowMs();
+        g_seed_repaint = true;
+        return;
+    }
+    if (!poll) return;
+    const CoopModsRuntime::Adoption a = CoopModsRuntime::Adopting(working->folder);
+    if (!a.ready && a.building) return;
+    MenuLock lock(__func__);
+    if (!g_seed) return;
+    if (a.ready) {
+        LOG_INFO(Core, "coop: seed gate: the host's seed {} is ready: the game closes on Okay", working->folder);
+        g_menu.SetSeedOffer(SeedOfferOf(*working, CoopPauseMenu::SeedOffer::State::kDone));
+    } else {
+        LOG_WARNING(Core, "coop: seed gate: the host's seed {} was not built: {}", working->folder, a.status);
+        g_menu.SetSeedOffer(SeedOfferOf(*working, CoopPauseMenu::SeedOffer::State::kFailed,
+                                        a.status.empty() ? std::string("the randomizer did not build it") : a.status));
+    }
+    g_seed_repaint = true;
+}
+
 void Act(const Request& r) {
     switch (r.kind) {
     case Request::Kind::kHost: Host(); break;
@@ -1287,6 +1408,18 @@ void Act(const Request& r) {
         FeedCharacterAges();
         break;
     }
+    case Request::Kind::kSeedYes:   // (seed gate: build the host's seed, or the randomizer off, then close)
+        SeedYes();
+        break;
+    case Request::Kind::kSeedOk:   // (the done page's Okay: Tick closes the game, out of g_mutex)
+        LOG_INFO(Core, "coop: seed gate: okay: the game closes");
+        g_seed_close = true;
+        break;
+    case Request::Kind::kSeedNo:
+        LOG_INFO(Core, "coop: seed gate: no: the offer is dropped");
+        g_seed.reset();
+        g_seed_run.reset();
+        break;
     case Request::Kind::kLocalStart:   // (the Local co-op page's Start: this PC's other games, into this game's session)
         LocalAsked(std::atoi(r.text.c_str()));
         break;
@@ -1953,17 +2086,26 @@ static void MenuStep() {
             if (e.event == HOS_COOP_MENU_SHOW && !opening) opening = GatherOpening();
         }
         MenuLock lock(__func__);
+        const bool seed_changed = SeedGateStep() || std::exchange(g_seed_repaint, false);   // (seed gate)
+        // (seed gate: a join refused from another tab, the Lobby's Public games: Longshot's menu goes to the Multiplayer
+        // tab, whose Join page shows the offer, as a private game picked there goes to it (OpenJoinRoom). Only while
+        // Longshot's menu shows one of co-op's tabs, and never over the title's own pages, which show it already)
+        if (std::exchange(g_seed_came, false) && !g_native &&
+            (g_shown || g_tab_shown[kLobbyTab] || g_tab_shown[kModsTab])) {
+            g_wanted = kMultiplayerTab;
+            LOG_INFO(Core, "coop: seed gate: Longshot's menu goes to the Multiplayer tab, where the offer is");
+        }
         g_outside = outside ? &*outside : nullptr;
         g_opening = opening ? &*opening : nullptr;
         for (const CoopMenuHandoff::Event& e : events) {
             MultiplayerPress(e);   // (a Host, Join or Leave reads live from there on: Fresh)
         }
         g_opening = nullptr;
-        if (outside && (g_shown || g_native || !events.empty())) {
+        if ((outside || seed_changed) && (g_shown || g_native || !events.empty() || seed_changed)) {
             RefreshSession(true);   // (also what NativeView reads: the title's rows and the - menu's page)
         }
         g_outside = nullptr;
-        if (g_shown || !events.empty()) {
+        if (g_shown || !events.empty() || seed_changed) {
             CoopMenuHandoff::Page page = InLanguage(g_menu.view(), g_menu.BackTaken(), true);
             page.picture = g_menu.Picture();
             g_handoff[kMultiplayerTab].Publish(std::move(page));
@@ -2006,6 +2148,17 @@ static void MenuStep() {
 void Tick() {
     FollowStep();
     MenuStep();
+    SeedGateWork();   // (seed gate: a Yes carried out, without g_mutex)
+    if (g_seed_close.exchange(false)) {
+        // Seed gate: the host's seed is this game's for the next start (or the randomizer off); the game closes as its
+        // own Quit does, out of every co-op lock (the exit stops co-op).
+        LOG_INFO(Core, "coop: seed gate: closing the game: start it again with Start Squadala, then Join again");
+        // Co-op stopped as the game's own exit stops it (its threads joined: the mods' hasher, the network, our server),
+        // then the process ends without static destructors, which would run while the game's threads still run.
+        CoopHookshot::Stop();
+        std::fflush(nullptr);
+        std::_Exit(0);
+    }
 }
 
 // The present's thread (hos_coop_menu.h): the page last published, with no co-op lock (coop_menu_handoff.h).

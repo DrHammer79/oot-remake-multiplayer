@@ -2,6 +2,7 @@
 #include "coop_mods_runtime.h"
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -10,12 +11,14 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include <vector>
 
 #include <monocypher.h>
 
+#include "coop/protocol/mod_world.hpp"
 #include "coop_exit_thread.h"
 #include "coop_hook.h"
 #include "coop_mod_plugins.h"
@@ -574,6 +577,76 @@ std::uint64_t HeldButtons() {
 
 bool FileSelectRuns() {
     return g_running && g_host->FileSelectRuns();
+}
+
+namespace {
+// Seed gate: a row the server counts as a randomizer seed (its mod id randomizer-..., coop/protocol/mod_world.hpp
+// is_seed_id), or one whose folder is named so in any case: switched off, unless it is `keep`.
+bool SeedRowsOff(const std::string& keep, std::string* problem) {
+    bool ok = true;
+    for (const CoopMods::Row& r : g_loader->Rows()) {
+        std::string low = r.name;
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool seed = coop::protocol::is_seed_id(r.id) || low.rfind(CoopRando::kSeedPrefix, 0) == 0;
+        if (seed && r.on && (keep.empty() || !CoopMods::NameSame(r.name, keep))) {
+            ok = g_loader->SetOn(r.name, false, problem) && ok;
+        }
+    }
+    return ok;
+}
+}  // namespace
+
+bool AdoptSeed(const std::string& seed, const std::string& preset, const std::string& settings, std::string* problem) {
+    if (!g_loader || !g_rando) {
+        if (problem != nullptr) *problem = "the mod loader is not running";
+        return false;
+    }
+    // Off first, then the values, then on: one build, of the host's seed (each Set runs the randomizer's check).
+    const char* folder = CoopRando::kFolder;
+    const bool ok = g_loader->Set(folder, "on", "0", problem) && g_loader->Set(folder, "seed", seed, problem) &&
+                    g_loader->Set(folder, "preset", preset.empty() ? "default" : preset, problem) &&
+                    g_loader->Set(folder, "settings", settings, problem) && g_loader->Set(folder, "on", "1", problem) &&
+                    SeedRowsOff(CoopRando::FolderFor(seed, CoopRando::SettingsString(settings).empty()
+                                                               ? (preset.empty() ? std::string("default") : preset)
+                                                               : CoopRando::SettingsString(settings)),
+                                problem);   // (a seed folder of another case or id the randomizer's own check passes over)
+    CoopRuntime::Log(std::string("coop: seed gate: the host's randomizer seed ") + seed + " (" +
+                     CoopRando::SettingsName(CoopRando::SettingsString(settings).empty() ? preset : settings) +
+                     ") becomes this game's own" + (ok ? "" : ": a setting could not be written"));
+    return ok;
+}
+
+bool SeedsOff(std::string* problem) {
+    if (!g_loader) {
+        if (problem != nullptr) *problem = "the mod loader is not running";
+        return false;
+    }
+    bool ok = g_loader->Set(CoopRando::kFolder, "on", "0", problem);
+    ok = SeedRowsOff({}, problem) && ok;   // (also a seed folder put in by hand: the host plays none)
+    CoopRuntime::Log(std::string("coop: seed gate: the randomizer and every seed folder off (the host plays the base "
+                                 "game)") + (ok ? "" : ": a switch could not be written"));
+    return ok;
+}
+
+Adoption Adopting(const std::string& folder) {
+    Adoption a;
+    if (!g_loader || !g_rando) {
+        a.status = "the mod loader is not running";
+        return a;
+    }
+    a.status = g_rando->Status();
+    if (g_rando->Building()) {
+        a.building = true;
+        return a;
+    }
+    g_loader->Refresh();   // (a seed built just now: its folder in the rows)
+    for (const CoopMods::Row& r : g_loader->Rows()) {
+        if (CoopMods::NameSame(r.name, folder) && r.on) {
+            a.ready = true;
+            break;
+        }
+    }
+    return a;
 }
 
 }  // namespace CoopModsRuntime
