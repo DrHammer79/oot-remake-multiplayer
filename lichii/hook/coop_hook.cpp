@@ -603,6 +603,13 @@ public:
         config.hello.nickname = settings_.name;
         config.player_key = settings_.player_key;
         config.join_password = settings_.password;
+        // Seed gate (docs/seed-gate.md): HELLO names the randomizer seeds this game plays; the join waits until its
+        // mods are hashed (the server lets in only the host's seed exactly).
+        if (settings_.hosting) {
+            config.seeds = [] { return CoopModShare::HelloSeeds().value_or(std::vector<coop::protocol::ModEntry>{}); };
+        } else {
+            config.seeds = [] { return CoopModShare::HelloSeeds(); };
+        }
         CoopGoldMode::OnConnection();  // row 63: an earlier session's mode ends here; Shared until told
         client_ = std::make_unique<coop::net::Client>(std::move(config));
         if (!client_->start()) {
@@ -2995,6 +3002,9 @@ private:
                     std::string(coop::net::refuse_text(event));
             LOG_WARNING(Core, "coop: server {}", note_);
             break;
+        case EventKind::checking_seeds:   // (seed gate, docs/seed-gate.md)
+            LOG_INFO(Core, "coop: the join waits until this game's mods are hashed (its randomizer seed goes in HELLO)");
+            break;
         case EventKind::disconnected:
             // Issue 143: what the link looked like, so a report tells a
             // firewall or VPN (nothing heard for seconds) from a slow line.
@@ -4603,6 +4613,10 @@ void OnFrameBody(Core::System& system) {
 
 void Shutdown() {
     Stop(false);
+}
+
+std::string OwnRelease() {
+    return coop::protocol::coop_release(kBuildId);
 }
 
 bool Begin(Settings settings) {

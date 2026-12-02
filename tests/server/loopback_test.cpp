@@ -44,6 +44,7 @@ ServerOptions server_options() {
   options.port = 0;  // any free port
   options.bind = 0x7F000001u;  // 127.0.0.1 only: a test listens on no other address
   options.session.join_password = kTestPassword;
+  options.session.seed_gate = false;  // (these raw games send no MOD_LIST; the gate's own tests are in session_test)
   return options;
 }
 
@@ -823,6 +824,7 @@ HostServiceConfig service_config(std::vector<std::string>* log) {
   config.port = 0;  // any free port
   config.bind = 0x7F000001u;  // 127.0.0.1 only: a test listens on no other address
   config.session.join_password = kTestPassword;
+  config.session.seed_gate = false;  // (as server_options)
   if (log != nullptr) config.log = [log](const std::string& line) { log->push_back(line); };
   return config;
 }

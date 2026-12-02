@@ -3602,7 +3602,7 @@ TEST_CASE("pvp on real bodies: types 540 to 542, round-trip and refuse bad value
 }
 
 TEST_CASE("object components 25-28 carry keyed values (protocol 18, sync plan S1)") {
-  CHECK(kProtocolVersion >= 18);  // one bump for the whole sync plan: 25-28 kept by the server
+  CHECK(kProtocolVersion >= 18);  // one bump for the whole sync plan: 25-28 kept by the server (19: the seed gate)
   CHECK(static_cast<int>(ObjectComponent::brain) == 25);
   CHECK(static_cast<int>(ObjectComponent::plugs) == 26);
   CHECK(static_cast<int>(ObjectComponent::clocks) == 27);
@@ -3944,4 +3944,76 @@ TEST_CASE("kill credit: type 572, session channel, both ways, the killer never t
   Bytes short_k = b;
   short_k.pop_back();
   CHECK(decode(short_k, back) != Error::none);
+}
+
+// Seed gate (docs/seed-gate.md): HELLO's seeds and REFUSED wrong_world's world.
+TEST_CASE("seed gate: HELLO carries the seeds, REFUSED wrong_world the host's world, and both round-trip") {
+  Hello h;
+  h.build_id = "coop test";
+  h.game_build_id = "e0f3ccfaf50065ae";
+  h.game_version = "1.1.1";
+  h.nickname = "Link";
+  ModEntry seed{"randomizer-abc", "", {}};
+  seed.hash[0] = 5;
+  h.seeds = {seed};
+  h.key_share = KeyShare{};
+  h.previous_number = 3;
+  Bytes b = must_encode(h);
+  Message m;
+  REQUIRE(decode(b, m) == Error::none);
+  CHECK(std::get<Hello>(m) == h);
+  // Without seeds (the base game), and without the tail.
+  Hello plain = h;
+  plain.seeds.clear();
+  plain.key_share.reset();
+  plain.previous_number.reset();
+  b = must_encode(plain);
+  REQUIRE(decode(b, m) == Error::none);
+  CHECK(std::get<Hello>(m) == plain);
+  // Refused: a seed with a zero hash (not hashed yet), a version, the same id twice, too many.
+  Bytes out;
+  Hello bad = h;
+  bad.seeds[0].hash = {};
+  CHECK(encode(bad, out) == Error::bad_value);
+  bad = h;
+  bad.seeds[0].version = "1";
+  CHECK(encode(bad, out) == Error::bad_value);
+  bad = h;
+  bad.seeds = {seed, seed};
+  CHECK(encode(bad, out) == Error::bad_value);
+  bad = h;
+  bad.seeds.clear();
+  for (int i = 0; i < 5; ++i) {
+    ModEntry e = seed;
+    e.id = "randomizer-" + std::to_string(i);
+    bad.seeds.push_back(e);
+  }
+  CHECK(encode(bad, out) == Error::bad_value);
+
+  JoinWorld w;
+  w.mismatch = WorldMismatch::other_files;
+  w.host_name = "Saria";
+  w.host_release = "v0.12.0";
+  w.host_seeds = {ModEntry{"randomizer-abc", "", {}}};   // (a hash may be zero here)
+  w.rando = {{"oot-remake-randomizer", "seed", "abc"},
+             {"oot-remake-randomizer", "settings", "OOTRR1-" + std::string(393, 'A')}};   // 400 characters
+  Refused r{RefuseReason::wrong_world, w};
+  b = must_encode(r);
+  REQUIRE(decode(b, m) == Error::none);
+  CHECK(std::get<Refused>(m) == r);
+  // The world only with wrong_world, and always with it.
+  CHECK(encode(Refused{RefuseReason::server_full, w}, out) == Error::bad_value);
+  CHECK(encode(Refused{RefuseReason::wrong_world}, out) == Error::bad_value);
+  CHECK(encode(Refused{RefuseReason::world_not_ready}, out) == Error::none);
+  JoinWorld no_name = w;
+  no_name.host_name.clear();
+  CHECK(encode(Refused{RefuseReason::wrong_world, no_name}, out) == Error::bad_value);
+  JoinWorld long_value = w;
+  long_value.rando[1].value += "A";   // 401
+  CHECK(encode(Refused{RefuseReason::wrong_world, long_value}, out) == Error::string_too_long);
+  // A MOD_SETTINGS value of 400 characters goes (256 before), 401 does not.
+  ModSettings settings{0, {{"oot-remake-randomizer", "settings", std::string(400, 'A')}}};
+  CHECK(encode(settings, out) == Error::none);
+  settings.settings[0].value += "A";
+  CHECK(encode(settings, out) == Error::string_too_long);
 }
