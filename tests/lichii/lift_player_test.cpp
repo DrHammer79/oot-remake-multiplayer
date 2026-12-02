@@ -1820,6 +1820,23 @@ TEST_CASE("carry-fall-385: a held copy's speed is cleared only when held and onl
     CHECK_FALSE(HeldCopyStill(true, main, main + 0x1000, main + tv::kSetLinearVelocity));
 }
 
+// carry-fall-385-3: a held cucco / pot / bomb / boulder copy is a rigid body: its speed is cleared by the call of the
+// game's OneShotPhysicsRigidBodySetVelocityMps (main+0x12dbe0 on [[[actor+0x270]+0x50]+0x20]+0x190).
+TEST_CASE("carry-fall-385-3: a held copy's rigid body is cleared only when held and only a live body of main") {
+    namespace rb = rigid_body_velocity;
+    namespace g = carried_gravity;
+    const std::uint64_t main = 0x8000000;
+    const std::uint64_t body = 0x20000000;
+    CHECK(rb::kChain == std::array<std::uint64_t, 4>{0x270, 0x50, 0x20, 0x190});
+    CHECK(rb::kSetNextLinearVelocity == 0x12dbe0);
+    CHECK(RigidBodyStillOk(true, main, body, main + g::kMainDataStart + 0x100));
+    CHECK_FALSE(RigidBodyStillOk(false, main, body, main + g::kMainDataStart + 0x100));  // not held
+    CHECK_FALSE(RigidBodyStillOk(true, main, 0, main + g::kMainDataStart + 0x100));     // no body
+    CHECK_FALSE(RigidBodyStillOk(true, main, body, main + 0x1000));                     // vtable in text
+    CHECK_FALSE(RigidBodyStillOk(true, main, body, main + g::kMainEnd));                // past main
+    CHECK_FALSE(RigidBodyStillOk(true, 0, body, g::kMainDataStart + 0x100));            // main not known
+}
+
 // lift-anim-0131 (B #216 order 1): our own carried Link on our own screen played Fall / Slide (owner-final2 A); while
 // carried it is held in the carried pose on slot 0 and the game's own slot-0 plays are skipped (no flashing).
 TEST_CASE("lift-anim-0131, our carried Link is held in the carried pose on our own screen") {

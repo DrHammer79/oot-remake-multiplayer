@@ -1584,24 +1584,46 @@ public:
             if (vtable != 0) guest.Read(vtable + tv::kSlotSetLinearVelocity, &function, sizeof function);
         }
         static constexpr std::array<float, 4> kZero{};
-        if (!CoopLiftPlayer::HeldCopyStill(true, main_, vtable, function) ||
-            !guest.Write(block_ + kBlockStill, kZero.data(), sizeof kZero)) {
-            if (still_said_.size() < 64 && still_said_.insert(vtable).second) {
-                LOG_INFO(Core, "coop: objects: held copy {:#x}: its controller {:#x} (vtable {:#x} = main+{:#x}, slot "
-                               "0x78 {:#x}) is not the proven class (main+{:#x}): its speed is not cleared (row 385)",
-                         actor, p, vtable, vtable >= main_ ? vtable - main_ : 0, function, tv::kControllerVtable);
+        if (CoopLiftPlayer::HeldCopyStill(true, main_, vtable, function) &&
+            guest.Write(block_ + kBlockStill, kZero.data(), sizeof kZero)) {
+            if (stilled_++ == 0) {
+                LOG_INFO(Core, "coop: objects: held copy {:#x}: its speed cleared after each teleport (controller "
+                               "vtable main+{:#x}, row 385)", actor, vtable - main_);
             }
-            return std::nullopt;
+            CoopPuppet::Call c;
+            c.function = function;
+            c.x[0] = p;
+            c.x[1] = block_ + kBlockStill;
+            return c;
         }
-        if (stilled_++ == 0) {
-            LOG_INFO(Core, "coop: objects: held copy {:#x}: its speed cleared after each teleport (controller vtable "
-                           "main+{:#x}, row 385)", actor, vtable - main_);
+        // Row 385 part 3: not a Player (cucco, pot, bomb, boulder): its rigid body's next linear velocity is 0, by
+        // the call of the game's OneShotPhysicsRigidBodySetVelocityMps (CoopLiftPlayer::RigidBodyStillOk).
+        namespace rb = CoopLiftPlayer::rigid_body_velocity;
+        u64 body = actor, body_vtable = 0;
+        for (const u64 offset : rb::kChain) {
+            if (body == 0 || !guest.Read(body + offset, &body, sizeof body)) body = 0;
         }
-        CoopPuppet::Call c;
-        c.function = function;
-        c.x[0] = p;
-        c.x[1] = block_ + kBlockStill;
-        return c;
+        if (body != 0 && !guest.Read(body, &body_vtable, sizeof body_vtable)) body_vtable = 0;
+        if (CoopLiftPlayer::RigidBodyStillOk(true, main_, body, body_vtable) &&
+            guest.Write(block_ + kBlockStill, kZero.data(), sizeof kZero)) {
+            if (body_stilled_++ == 0) {
+                LOG_INFO(Core, "coop: objects: held copy {:#x}: its rigid body's speed cleared after each teleport "
+                               "(body vtable main+{:#x}, main+{:#x}, row 385)",
+                         actor, body_vtable - main_, rb::kSetNextLinearVelocity);
+            }
+            CoopPuppet::Call c;
+            c.function = main_ + rb::kSetNextLinearVelocity;
+            c.x[0] = body;
+            c.x[1] = block_ + kBlockStill;
+            c.x[2] = 0;
+            return c;
+        }
+        if (still_said_.size() < 64 && still_said_.insert(vtable ^ body_vtable).second) {
+            LOG_INFO(Core, "coop: objects: held copy {:#x}: neither a proven controller ({:#x}, vtable main+{:#x}, "
+                           "slot 0x78 {:#x}) nor a rigid body ({:#x}, vtable {:#x}): its speed is not cleared (row 385)",
+                     actor, p, vtable >= main_ ? vtable - main_ : 0, function, body, body_vtable);
+        }
+        return std::nullopt;
     }
 
     // Present thread: the copies whose own AI put another animation in slot 0
@@ -1916,6 +1938,7 @@ private:
     std::optional<u64> still_after_;      // row 385: a held copy just teleported: its speed is cleared next
     std::unordered_set<u64> still_said_;  // row 385: controller classes (vtables) said once as not proven
     u64 stilled_ = 0;                     // row 385: speed clears made (the stats line)
+    u64 body_stilled_ = 0;                // row 385 part 3: rigid-body speed clears made
     // Walking townspeople (coop_npc_anim.h): actor, the AI's name pointer
     // and name, and what we played: aliased after the play.
     std::optional<std::tuple<u64, u64, std::string, std::string>> alias_after_;
