@@ -3656,7 +3656,8 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy is a body. Its
         // own AI's slot-0 play is answered "played" and not played; the Mover's play of the owner's animation runs
         // inside our own game call (RunCalls' OwnCall, synchronous on this thread: t_own_call) and goes on. Its own
-        // plain stun still plays (keep_own_stun, until phase 4). Fast: `slot` first, then one load with no copies.
+        // plain stun still plays (the N4 fallback; phase 4 keeps it uncovered: CoversOwnReaction). Fast: `slot`
+        // first, then one load with no copies.
         if (slot == 0 && x[0] != 0 && CoopCopyGate::TheTable().Count() != 0) {
             std::uint64_t text = 0;
             char name[CoopCopyGate::Table::kName] = {};

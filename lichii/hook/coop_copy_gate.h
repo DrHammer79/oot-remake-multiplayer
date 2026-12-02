@@ -132,7 +132,8 @@ public:
     // Any game thread, at the slot play: true = answer "played", do not run. `own_call`: the play runs inside one of
     // the module's own game calls (the Mover's play of the owner's animation, a native verb put in): never refused.
     // `slot` is tested first (most plays are other slots). `passes`: a name the copy's own AI may still play (its
-    // own plain stun until phase 4: keep_own_stun), tested only on a hit.
+    // own plain stun: the design's N4 fallback, kept by phase 4 with CoversOwnReaction's matching cover until the
+    // N4 line is seen in an owner's log), tested only on a hit.
     template <class Passes>
     bool Refuse(std::uint64_t controller, std::int32_t slot, bool own_call, std::string_view name, Passes passes) {
         if (slot != 0 || own_call || !Gated(controller) || passes(name)) {

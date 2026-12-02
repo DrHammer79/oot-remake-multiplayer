@@ -161,12 +161,15 @@ struct PlayWish {
     bool alias = false;
     float loop = 0.0f;
     float run = -1.0f;
-    // Row 175: never played over the copy's own death (`keep_own_death`) or a copy's own stun
-    // (`keep_own_stun`; ai-stuns: a plain enemy's too, `stun_plain`: only IsPlainStunAnimation) in slot 0. We read those from its own animation (PictureDeathHere, LifelessKillHere,
-    // row 169's own stun), and a play put over it at once erased it before any walk saw it (CoversOwnReaction).
+    // Row 175: never played over the copy's own death (`keep_own_death`) or a boss copy's own stun (`keep_own_stun`,
+    // row 169) in slot 0. We read those from its own animation (PictureDeathHere, LifelessKillHere, row 169's own
+    // stun), and a play put over it at once erased it before any walk saw it (CoversOwnReaction).
+    // design-enemy-sync phase 4: a plain enemy's own stun is no longer kept (ai-stuns' `stun_plain` removed): its
+    // stun is its owner's (the stunner's game once the server hands it over, else the owner's replay of the hit);
+    // a boss keeps its own until phase 6. Only the plain stun the gate still lets through (`gate`, its N4 fallback)
+    // is not covered (CoversOwnReaction), so that stun has one writer.
     bool keep_own_death = false;
     bool keep_own_stun = false;
-    bool stun_plain = false;
     // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy (Enemy_, not a boss
     // or its part, not a guard or townsperson) shown from fresh owner samples, outside an event here, and not dying by
     // its own animation (`keep_own_death`): the Mover gates its slot 0, so its own AI's plays are refused at the game's
@@ -203,10 +206,6 @@ bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name);
 // `in_event`: an event runs here (Sync::SetEvent): the copies' own AI runs as before.
 bool GatesCopy(std::string_view name, bool reacts, bool npc, bool guard, bool in_event, const PlayWish& wish);
 
-// Row 349: whether a hit replayed on a copy holds the owner's animation of that moment back (kReactHoldUs), so the
-// copy's own reaction shows: not when it is a reaction already (a Damage*, stun or death animation), nor when the
-// owner shows none.
-bool HoldsOverReplayedHit(std::string_view owner_animation);
 
 // Row 175: a copy whose death here we read from its own animation, not from a life: a Poe sister's painting
 // (PictureDeathHere) and a lifeless enemy that reacts (LifelessKillHere, issue 133).
@@ -269,6 +268,10 @@ struct LifeWrite {
     // held a test kill at 1 in LANE1 run 4). A copy's own Life step still holds a copy boss (HeldLifeStep); its hit
     // goes to the owner as DAMAGE, judged there as any hit.
     bool test_kill = false;
+    // design-enemy-sync phase 4 (step 3): a stun another player's game made on its copy of our enemy (DAMAGE 0 with
+    // its hit record), not handed to them within kStunReplayUs: `record` replayed through the game's own damage
+    // step with no life (`hurt` 0), so our game's AI makes the one stun (its look and animation go out as ours).
+    bool stun = false;
 };
 
 // Shared: enemies, animals (a cucco is Animal_Cucco), townspeople (Npc_, but
@@ -777,6 +780,7 @@ struct LifeAsk {
     bool heal = false;         // LifeWrite::heal: a raise to `life` through the Life step
     bool out_of_reach = false; // row 178: our boss is in a move its own game takes no hit in
                                // (CoopBossNative::Table::OutOfReach): another player's hit goes to its Life step
+    bool stun = false;         // LifeWrite::stun: a hit with no life, replayed (design-enemy-sync phase 4)
 };
 struct LifeRouted {
     LifeRoute route = LifeRoute::lost;
@@ -888,9 +892,22 @@ public:
     static constexpr std::uint64_t kHitHoldUs = 1'000'000;
     // After a hurt was written as life, a fall the game still makes for it.
     static constexpr std::uint64_t kHurtLateUs = 1'000'000;
-    // After our own hit on a copy its game plays the hit reaction itself: the
-    // owner's animation from before the hit is not played over it this long.
-    static constexpr std::uint64_t kReactHoldUs = 700'000;
+    // design-enemy-sync phase 4: a hit on a copy here (ours, or the owner's replayed): its own AI's reaction asks
+    // (refused or put back: the reaction is the owner's) are no wake for this long, so a hit never reads as the copy
+    // wanting our Link (the chase rule). Nothing is held back from the owner's animation or look any more (the old
+    // kReactHoldUs / HoldForReplayedHit hold, rows 349 and 175, removed).
+    static constexpr std::uint64_t kHitNoWakeUs = 700'000;
+    // design-enemy-sync phase 4 (step 1, N4): a new hit id of our game's own on a copy whose life did not fall is a
+    // stun (a nut, the boomerang, the hookshot). Said to the owner as a DAMAGE of 0 with its hit record once no fall
+    // came for it this long (a fall read a walk after its hit id is a hit that took life: summed as usual).
+    static constexpr std::uint64_t kZeroHitWaitUs = 100'000;
+    // design-enemy-sync phase 4 (step 3): the owner that got a DAMAGE 0 (a stun on another game's copy) and still
+    // owns the enemy this long after, with no hand-over asked of it, replays the hit itself (cooldown, far, busy).
+    static constexpr std::uint64_t kStunReplayUs = 300'000;
+    // ... a HANDOVER_ASK answered within this long, with no owner news since, is a hand-over still pending (the
+    // server waits handover_answer_us = 500 ms for our answer, then the news travels): the new owner's state carries
+    // the stun, so we do not replay it (review-0121-b's build note).
+    static constexpr std::uint64_t kAskPendingUs = 1'000'000;
     // Issue 150: a boss copy that went into a stun of its own sends a DAMAGE
     // of 0 (the server hands the boss to the stunner) at most this often.
     static constexpr std::uint64_t kStunEveryUs = 2'000'000;
@@ -902,7 +919,7 @@ public:
     // Row 342 P3: KILL_CREDIT sent for another player's kill (CreditKill). Only while enemy forms are in the build
     // (forms-off-0131: CoopEnemyForms::kBuilt, false for 0.13.0: no form needs it); the unit tests set it.
     bool credit_kills = CoopEnemyForms::kBuilt;
-    // A hold that waits for the owner's answer to our hit (kHitHoldUs, kReactHoldUs) is set for a LAN; over a
+    // A hold that waits for the owner's answer to our hit (kHitHoldUs, kHitNoWakeUs) is set for a LAN; over a
     // slower line the answer is later by the extra delay both ways (report 37: at 300 ms ping it came after the
     // hold, the copy played its old animation again and the hit was sent once more).
     static std::uint64_t AnswerHoldUs(std::uint64_t lan_us, std::uint8_t owner) {
@@ -1469,6 +1486,8 @@ public:
     std::size_t HurtsTaken() const { return hurt_taken_; }
     // Falls counted as our own hit while a replay waited (Seen::own_hit), not as the replay landing.
     std::size_t OwnHitsKept() const { return own_hits_kept_; }
+    // design-enemy-sync phase 4 (step 3): stuns of other games replayed on our own enemy (ReplayStuns).
+    std::size_t StunsReplayed() const { return stuns_replayed_; }
     std::size_t HurtsMissed() const { return hurt_missed_; }
     // Another player's hits our boss refused as a replay, given to its own Life step (boss-hits).
     std::size_t BossHitsStepped() const { return boss_hits_stepped_; }
@@ -1581,9 +1600,19 @@ private:
         std::uint64_t handed_until = 0;
         std::uint64_t returned_until = 0;
         bool handed_took = false;
-        std::uint64_t react_at = 0;  // our last hit on it, as seen in its life
-        std::string react_over;      // the owner's animation at that moment
-        bool replay_react = false;   // row 349: react_at is a hit replayed here (HoldForReplayedHit), not ours
+        std::uint64_t react_at = 0;  // a copy: our last hit on it, or the owner's replayed, or its own stun (kHitNoWakeUs)
+        // design-enemy-sync phase 4 (step 1): a copy's new hit id of our own game's with no fall (a stun), when seen
+        // and its hit record; a DAMAGE 0 with that record goes out kZeroHitWaitUs later unless a fall came.
+        std::uint64_t zero_hit_at = 0;
+        std::optional<coop::protocol::HitRecord> zero_hit_record;
+        std::optional<coop::protocol::HitRecord> stun_record;  // the record our next stun DAMAGE 0 carries
+        // design-enemy-sync phase 4 (step 3), owner side: the newest DAMAGE 0 with a hit record (another game's stun
+        // on its copy), when it came and from whom; and the last HANDOVER_ASK we answered for it (0: none since its
+        // last owner news).
+        std::uint64_t stun_in_at = 0;
+        std::optional<coop::protocol::HitRecord> stun_in_record;
+        std::uint8_t stun_in_from = 0;
+        std::uint64_t asked_at = 0;
         std::deque<Received> received;  // the owner's samples, oldest first
         // A hurt asked of the game: drops up to this much are not our hits.
         std::int32_t hurt_left = 0;
@@ -1707,9 +1736,9 @@ private:
     // and a part deleted under it is a null write in the boss's own code. Its own death ends it. Returns that boss
     // (nullptr: not held).
     const Object* HeldByItsBoss(const Object& o) const;
-    // Row 349: a hit replayed on a copy (Lower from its owner's sample): the owner's animation of that moment is
-    // not played over the copy's own reaction for kReactHoldUs (HoldsOverReplayedHit), as after our own hit.
-    static void HoldForReplayedHit(Object& o, std::uint64_t now_us);
+    // design-enemy-sync phase 4 (step 3): the stuns other games said to us (DAMAGE 0) whose kStunReplayUs is over:
+    // replayed on our own enemy when it is still ours and no hand-over is pending, else dropped (Apply).
+    void ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<LifeWrite>& writes);
     static std::string OwnerAnimationNow(const Object& o);  // its owner's newest sample's animation ("" none)
     void Lower(Object& o, std::int32_t life, std::uint64_t now_us, std::vector<LifeWrite>& writes,
                std::uint8_t hitter,
@@ -2038,6 +2067,7 @@ private:
     unsigned dying_finished_ = 0;     // DyingFinished
     std::size_t hurt_taken_ = 0;   // hurts the game took as asked
     std::size_t own_hits_kept_ = 0;  // OwnHitsKept
+    std::size_t stuns_replayed_ = 0;  // StunsReplayed
     std::size_t hurt_late_ = 0;    // late falls put back
     std::size_t hurt_missed_ = 0;  // hurts not taken after the wait (given to the Life step, or lost: never written)
     std::size_t boss_hits_stepped_ = 0;  // of those, another player's hits on our boss given to its Life step
