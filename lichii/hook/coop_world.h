@@ -587,7 +587,7 @@ public:
     static constexpr float kAtBlockM = 2.0f;                  // push diagnostics: our Link this near a block
     static constexpr std::uint64_t kAtBlockNoteUs = 10'000'000;
     static constexpr std::uint64_t kBehindUs = 100'000;      // copies show the mover this late
-    static constexpr std::size_t kKeepSamples = 16;
+    static constexpr std::size_t kKeepSamples = 24;  // row 392: > the longest show delay (static_assert in .cpp)
     static constexpr float kSignReachM = 1.5f;  // a swing this near a sign (level) is sent
     static constexpr float kSignHighM = 2.5f;   // and no more than this above or below its foot
     static constexpr std::uint64_t kHitEveryUs = 300'000;  // per sign
@@ -903,7 +903,9 @@ private:
     void LentGone(Break& b, std::uint64_t hash, std::uint64_t now_us);
     void Move(Object& o, std::uint8_t self, std::uint64_t now_us,
               const std::optional<coop::protocol::Vec3>& player, Out& out);
-    std::optional<Sample> PoseAt(const Remote& r, std::uint64_t now_us) const;
+    // `velocity` (if given): how fast the shown place moves, metres a second (0 when held at a sample or place).
+    std::optional<Sample> PoseAt(const Remote& r, std::uint64_t now_us,
+                                 coop::protocol::Vec3* velocity = nullptr) const;
 
     std::string scene_;
     std::uint64_t scene_since_ = 0;
