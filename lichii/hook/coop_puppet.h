@@ -347,7 +347,7 @@ void SetFairyOf(FairyOf of);
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0xa80;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
+inline constexpr std::uint64_t kSize = 0xa90;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
@@ -356,6 +356,9 @@ inline constexpr std::uint64_t kNativeLook = 0x980;
 // 0x18 bytes), and the const char* name its lift call is given a pointer to.
 inline constexpr std::uint64_t kThirdLink = 0xa60;  // rc17r merge: after her Navi's red cells (0x990 to 0xa60, coop_link_sound.h), where it collided
 inline constexpr std::uint64_t kThirdName = 0xa78;
+// carry-fable S2/S3 (a copy's slot only: a real Player's kThirdLink is its Lifter's): the link cell our Link's Rider is
+// given is kThirdLink too; the throw's velocity (4 x f32) the velocity call points at:
+inline constexpr std::uint64_t kSeatVelocity = 0xa80;
 inline constexpr std::uint64_t kCreateArg = 0x000;  // 0x100 bytes
 inline constexpr std::uint64_t kName = 0x100;       // {char*, u32 capacity}
 inline constexpr std::uint64_t kHandles = 0x110;    // kHandleCount slots of 8 bytes
@@ -1013,6 +1016,11 @@ private:
         bool third_busy_said = false;  // carry-hold-rc13: its 'waits to take' line said this carry
         std::uint32_t native_live_frames = 0;  // carry-hold-rc13: frames live on its place since the last park
         bool self_threw = false;       // row 419: the game's throw of our real Link was called this carry (once)
+        // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
+        // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
+        CoopLiftPlayer::SeatRide seat_ride;
+        bool seat_said = false;
+        bool seat_velocity_owed = false;
         bool third_going = false;      // (a donor) to be deleted or parked while held: the carrier lets go first
         // Row 414 (a real Player only, CoopLiftPlayer::object_hold): its Lifter holds our copy of what its player holds
         // (ObjectHoldCall, the same steps as third_hold); `object_actor`: that actor while held or let go (0 none).
@@ -1214,6 +1222,8 @@ private:
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
     // lift-hot-model-b step 2: the carrier's real Player's Lifter holds the carried player's donor (third games).
     std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
+    // carry-fable S2: our real Link rides the seat on the copy of the player carrying it (CoopLiftPlayer::SeatRide).
+    std::optional<Call> SeatRideCall(Slot& slot, Guest& guest, bool ending);
     std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414
     // lift-anim-0131 order 2 (CoopCarriedPose::Carriers): that carrier's real Player plays its player's sampled carry
     // (Lift*) on slot 0 while its Lifter holds the donor; its AI's own slot-0 plays are skipped meanwhile.
@@ -1708,6 +1718,11 @@ void SetOurCarrier(std::uint8_t number);
 // game's own throw (third_hold::kThrow); none: any other end, the game's own drop (release::kLetGo). Any thread.
 enum class OurCarry : std::uint8_t { none = 0, held = 1, thrown = 2 };
 void SetOurCarry(OurCarry carry);
+// carry-fable S3: the velocity of the throw of our Link (the carrier game's measure, LIFT_PLACE), set by the lift
+// glue while thrown; given once to our Link's controller when it is off the seat (Director::SeatRideCall). Any thread.
+void SetOurThrowVelocity(const std::array<float, 3>& velocity);
+// carry-fable S2: thrown, our Link is off the seat now (the game's get-off done). Any thread.
+bool OurLinkGotOff();
 // Row 419: the carrier copy's Lifter held our real Link when last read (the game's own state; false once it let go).
 // Any thread.
 bool OurLinkLifterHeld();

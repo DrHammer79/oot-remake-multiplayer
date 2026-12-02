@@ -64,6 +64,8 @@ std::atomic<std::uint32_t> g_third_lifted{0};
 std::atomic<std::uint8_t> g_our_carrier{0};  // lift-anim-0131: SetOurCarrier
 std::atomic<std::uint8_t> g_our_carry{0};    // row 419: SetOurCarry (CoopPuppet::OurCarry)
 std::atomic<bool> g_our_lifter_holds{false};  // row 419: OurLinkLifterHeld (the carrier copy's Lifter holds our Link)
+std::array<std::atomic<float>, 3> g_our_throw_velocity{};  // carry-fable S3: SetOurThrowVelocity
+std::atomic<bool> g_our_got_off{false};                    // carry-fable S2: OurLinkGotOff
 struct KeptPlace {
     Vec3 drawn{};
     bool drawn_known = false;
@@ -701,6 +703,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLiftPlayer::ForgetThirdCarry(slot.third_hold, slot.third_carried, slot.third_gate_said,
                                              slot.third_last_held, slot.third_going);
             slot.self_threw = false;
+            slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
+            slot.seat_said = false;
+            slot.seat_velocity_owed = false;
             // Row 414: the same for its object hold (the link cell is ours; the game's let-go was asked on the way).
             if (slot.object_actor != 0 && slot.number < kDonorBase && PlayerOf(slot.number) < g_object_native.size()) {
                 g_object_native[PlayerOf(slot.number)].store(0, std::memory_order_relaxed);
@@ -990,7 +995,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // carry-hold-rc13 (review carry-rca-rc13): in a carry its own commands are the carry's
                         // (CarrierPoseCall's 'LiftReady' ..., not move commands): the real Player that holds stays
                         // shown, never hidden for its donor as a settle.
-                        if (slot.third_carried != 0) {
+                        if (slot.third_carried != 0 || slot.object_actor != 0) {  // (rows 435/436: or a thing)
                             slot.native_settling = false;
                             slot.native_settle_frames = 0;
                         } else if (NativeSettle(slot.native_settling, slot.native_settle_frames, own) && !was_settling &&
@@ -1577,6 +1582,14 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             }
         }
         AfterLiftFrame(slot, t, now_ms);  // row 408: a lift over: lift_fresh (a hidden spare swapped in, FreshCopies)
+        // carry-fable S2: our real Link rides the seat on the copy of the player carrying it; a copy that goes
+        // (deleted, re-made, its player gone) lets it off first.
+        if (!slot.native) {
+            const bool going = t == nullptr || t->actor != slot.actor_name || input_.scene != slot.scene || slot.remake;
+            if (auto c = SeatRideCall(slot, guest, going)) return c;
+            // Off and unbound first (asked again): never a delete under a Rider that is pending or riding (P0).
+            if (going && slot.seat_ride.HoldsDelete()) return std::nullopt;
+        }
         // Phase 4: a copy lifted by our Link or holding something keeps its plain or _Pvp actor until that
         // ends; the re-make would drop what it carries (CoopPvpNative::RemakeNow).
         if (!PvpHold(slot, t, input_.scene) && (t == nullptr || t->actor != slot.actor_name ||
@@ -3412,9 +3425,11 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     }
     // Row 419: on OUR game, the player carrying our Link (SetOurCarrier) is this slot: its Lifter holds OUR real Link
     // (th::kSelf) while the carry is held, and throws it by the game's own throw when it is thrown (OurCarry).
-    const auto our_carry = static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
-    const bool our_carrier = !ending && a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
-    if (now == 0 && our_carrier && our_carry == OurCarry::held) now = th::kSelf;
+    // carry-fable S2: no longer. Our real Link is never held by a remote Lifter (it dropped it ~3 frames after every
+    // take, rc14): it rides the seat on the carrier's COPY (SeatRideCall), and that player is shown by their copy
+    // for the whole carry (Planner). `self` below stays only for a hold still kept from before (never set now).
+    const auto our_carry = OurCarry::none;
+    const bool our_carrier = false;
     if (now == 0 && slot.third_carried == 0 && !slot.third_hold.Bound()) return std::nullopt;
     if (slot.actor == 0 || slot.block == 0) return std::nullopt;
     // Another carry than the one held: the old one ends first (its let-go), then the new one is taken.
@@ -3574,6 +3589,188 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     return std::nullopt;
 }
 
+// carry-fable S2/S3 (CoopLiftPlayer::seat, SeatRide; coord reports/carry-fable.md): on OUR game, while another player
+// carries our Link (SetOurCarrier, OurCarry::held), our REAL Link rides the seat on that player's COPY (this slot: their
+// look donor, or their puppet with real Players off) by the game's own ride call, as Link rides a Like Like: the game
+// holds him on the copy's Weapon_R bone every frame, with no body of his own, so nothing falls or snaps back (rows
+// 430/431/434: the Lifter of a remote real Player dropped a held Link ~3 frames after every take). Every end is the
+// game's own get-off (mode 3: its safe-spot check); thrown, our Link's controller then gets the carrier game's
+// measured velocity once, through its own SetLinearVelocity, and its own fall flies and lands it. `ending`: this
+// slot's actor goes (deleted, re-made): off first.
+std::optional<Call> Director::SeatRideCall(Slot& slot, Guest& guest, bool ending) {
+    namespace st = CoopLiftPlayer::seat;
+    namespace th = CoopLiftPlayer::third_hold;
+    namespace ba = CoopBossNative::addr;
+    // A player's copy only (CoopPuppet_*): the fairies' director runs this code too, on their Navi copies.
+    if (slot.native || slot.actor == 0 || slot.block == 0 || slot.number >= kFreshBase ||
+        slot.actor_name.rfind("CoopPuppet_", 0) != 0) {
+        return std::nullopt;
+    }
+    const std::uint8_t a = PlayerOf(slot.number);
+    const auto our_carry = static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed));
+    const bool our_carrier = a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a;
+    const bool carry_held = !ending && our_carrier && our_carry == OurCarry::held;
+    if (!carry_held && !slot.seat_ride.Bound() && !slot.seat_velocity_owed) {
+        slot.seat_said = false;
+        return std::nullopt;
+    }
+    const std::string who = "P" + std::to_string(a);
+    const std::uint64_t ours = CoopPose::FindPlayer(guest, input_.main_base);  // our REAL Link, never a copy
+    std::uint64_t our_table = 0, rider = 0, host_table = 0, ridable = 0;
+    const bool rider_read = ours != 0 && ReadValue(guest, ours + ba::kActorComponents, our_table) && our_table != 0 &&
+                            ReadValue(guest, our_table + st::kComponentRider, rider) && rider != 0;
+    const bool ridable_read = ReadValue(guest, slot.actor + ba::kActorComponents, host_table) && host_table != 0 &&
+                              ReadValue(guest, host_table + st::kComponentRidable, ridable) && ridable != 0;
+    bool riding_any = false, riding_host = false;
+    std::uint32_t rider_state = 0;  // (not read: idle, nothing of ours is pending on a Rider that is gone)
+    std::uint32_t gen = st::kNoGeneration;
+    if (rider_read) {
+        ReadValue(guest, rider + st::kRiderState, rider_state);
+        std::uint64_t record = 0, ridden = 0;
+        if (ReadValue(guest, rider + st::kRiderGeneration, gen) && gen != st::kNoGeneration) {
+            riding_any = true;
+            riding_host = ReadValue(guest, rider + st::kRiderRecord, record) && record != 0 &&
+                          ReadValue(guest, record + st::kRecordActor, ridden) && ridden == slot.actor;
+        }
+    }
+    // The gate, as ThirdHoldCall's: the copy's record names it with its generation, and both vtables read.
+    std::uint64_t vt = 0, base_vt = 0;
+    const bool vt_read = ReadValue(guest, input_.main_base + th::kLinkVtableGot, vt) && vt != 0 &&
+                         ReadValue(guest, input_.main_base + th::kLinkBaseVtableGot, base_vt) && base_vt != 0;
+    bool gate = false;
+    if (vt_read) {
+        std::uint64_t record = 0, record_actor = 0;
+        std::uint32_t record_gen = 0, actor_gen = 0;
+        gate = ReadValue(guest, slot.actor + th::kActorRecord, record) && record != 0 &&
+               ReadValue(guest, record + th::kRecordActor, record_actor) &&
+               ReadValue(guest, record + th::kRecordGeneration, record_gen) &&
+               ReadValue(guest, slot.actor + th::kActorGeneration, actor_gen) &&
+               CoopLiftPlayer::LinkGateOk(slot.actor, record_actor, record_gen, actor_gen);
+    }
+    const bool want = carry_held && rider_read && ridable_read && gate;
+    if (carry_held && !want && !slot.seat_said) {
+        slot.seat_said = true;
+        Say(who + " carries our Link: no seat ride on " + slot.actor_name + " (" +
+            (!rider_read ? "our Link's Rider not read"
+             : !ridable_read ? "the copy has no Ridable: a pack without the carry seat"
+                             : "the link gate failed") +
+            "): our Link is not lifted (freed after " + std::to_string(CoopLiftPlayer::kNoHoldUs / 1000) + " ms)");
+    }
+    // What the Victim reads (OurLinkLifterHeld): our Link is on the carrier copy's seat now.
+    if (our_carrier && our_carry != OurCarry::none) g_our_lifter_holds.store(riding_host, std::memory_order_relaxed);
+    const int waited = slot.seat_ride.WaitFrames();
+    const auto step = slot.seat_ride.Frame(want, riding_host, riding_any, rider_state == 0);
+    // The watch while the mount is pending (P0: the ride is asynchronous): the Rider's state, what it rides and our
+    // Link's main verb, on the first pending frame and every 30th; then the frame it lands.
+    if (want && !riding_host && slot.seat_ride.RideTries() > 0 && rider_state != 0 &&
+        slot.seat_ride.WaitFrames() != waited && slot.seat_ride.WaitFrames() % 30 == 1) {
+        Say("our Link's ride on " + who + "'s copy is pending: frame " + std::to_string(slot.seat_ride.WaitFrames()) +
+            ", rider state " + std::to_string(rider_state) + ", riding gen " +
+            (gen == st::kNoGeneration ? std::string("none") : std::to_string(gen)) + ", our main verb " +
+            std::to_string(g_our_main_verb.load(std::memory_order_relaxed)));
+    }
+    if (slot.seat_ride.Mounted()) {
+        Say("our Link is ON the seat of " + who + "'s copy after " + std::to_string(waited) +
+            " pending frame(s) (rider state " + std::to_string(rider_state) + ", our main verb " +
+            std::to_string(g_our_main_verb.load(std::memory_order_relaxed)) + ")");
+    }
+    const std::uint64_t cell = slot.block + block::kThirdLink;
+    const std::int32_t seat = st::SeatOfEnv(std::getenv("LICHII_COOP_CARRY_SEAT"));
+    Call c;
+    switch (step) {
+    case CoopLiftPlayer::SeatRide::Do::nothing:
+        break;
+    case CoopLiftPlayer::SeatRide::Do::bind:
+        WriteValue(guest, cell, vt + th::kVtableOffset);  // want: vt read
+        WriteValue(guest, cell + 8, std::uint64_t{0});
+        WriteValue(guest, cell + 0x10, th::kLinkGeneration);
+        c.function = input_.main_base + th::kBind;
+        c.x[0] = cell;
+        c.x[1] = slot.actor;
+        c.x[2] = 0;
+        return c;
+    case CoopLiftPlayer::SeatRide::Do::ride:
+    case CoopLiftPlayer::SeatRide::Do::get_off: {
+        const bool off = step == CoopLiftPlayer::SeatRide::Do::get_off;
+        if (!rider_read) return std::nullopt;  // (our Link gone: a load; the next frames see nothing ridden)
+        std::uint64_t arg = 0;
+        ReadValue(guest, input_.main_base + st::kRideArgGot, arg);
+        if (off ? slot.seat_ride.OffTries() == 1 : true) {
+            Say(off ? "our Link gets off " + who + "'s copy (the game's own get-off, main+" + Hex(st::kRide) + " mode 3" +
+                          (our_carry == OurCarry::thrown ? ", thrown)" : ")")
+                    : "our Link rides " + who + "'s copy " + slot.actor_name + " (the game's own ride, main+" +
+                          Hex(st::kRide) + " seat " + std::to_string(seat) + ", call " +
+                          std::to_string(slot.seat_ride.RideTries()) + ", rider state " + std::to_string(rider_state) +
+                          ", carry-fable S2)");
+        }
+        c.function = input_.main_base + st::kRide;
+        c.x[0] = rider;
+        c.x[1] = cell;
+        c.x[2] = static_cast<std::uint64_t>(off ? st::kModeOff : st::kModeRide);
+        c.x[3] = static_cast<std::uint64_t>(seat);
+        c.x[4] = arg;
+        return c;
+    }
+    case CoopLiftPlayer::SeatRide::Do::unbind:
+        if (slot.seat_ride.GotOff()) {
+            const bool thrown = our_carrier && our_carry == OurCarry::thrown;
+            Say("our Link is off " + who + "'s copy" + (thrown ? " (thrown: its velocity is given next)" : ""));
+            if (thrown) {
+                slot.seat_velocity_owed = true;
+                g_our_got_off.store(true, std::memory_order_relaxed);
+            }
+        }
+        if (vt_read) WriteValue(guest, cell, base_vt + th::kVtableOffset);
+        c.function = input_.main_base + th::kUnbind;
+        c.x[0] = cell;
+        return c;
+    case CoopLiftPlayer::SeatRide::Do::ride_gave_up:
+        Say("our Link does not ride " + who + "'s copy (" + std::to_string(slot.seat_ride.RideTries()) +
+            " ride call(s), " + std::to_string(slot.seat_ride.WaitFrames()) + " frames pending, rider state " +
+            std::to_string(rider_state) + (riding_any ? ", it rides another actor" : "") + "): not lifted");
+        break;
+    case CoopLiftPlayer::SeatRide::Do::off_gave_up:
+        Say("our Link still rides after " + std::to_string(st::kOffTries) +
+            " get-off calls (rider state " + std::to_string(rider_state) + "): left to the game, the cell stays bound");
+        break;
+    }
+    if (slot.seat_velocity_owed && !slot.seat_ride.Bound()) {
+        // carry-fable S3: thrown and off the seat: the carrier game's measured velocity, once, through our Link's
+        // controller's own SetLinearVelocity (only the proven class: VelocityCallOk); its own fall does the rest.
+        slot.seat_velocity_owed = false;
+        namespace tv = CoopLiftPlayer::thrown_velocity;
+        const std::array<float, 4> v{g_our_throw_velocity[0].load(std::memory_order_relaxed),
+                                     g_our_throw_velocity[1].load(std::memory_order_relaxed),
+                                     g_our_throw_velocity[2].load(std::memory_order_relaxed), 0.0f};
+        std::uint64_t p = ours;
+        for (const std::uint64_t offset : CoopLiftPlayer::carried_gravity::kChain) {
+            if (p == 0 || !ReadValue(guest, p + offset, p)) p = 0;
+        }
+        std::uint64_t vtable = 0, function = 0;
+        if (p != 0 && ReadValue(guest, p, vtable) && vtable != 0) {
+            ReadValue(guest, vtable + tv::kSlotSetLinearVelocity, function);
+        }
+        const bool thrown = our_carrier && our_carry == OurCarry::thrown;
+        char text[96];
+        std::snprintf(text, sizeof text, "%.2f %.2f %.2f", static_cast<double>(v[0]), static_cast<double>(v[1]),
+                      static_cast<double>(v[2]));
+        if (!thrown || !CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function)) {
+            Say(std::string("our Link's throw velocity ") + text + " not given (" +
+                (!thrown ? "the throw is over" : "its controller is not the proven class") + "): it falls from the seat");
+            return std::nullopt;
+        }
+        WriteValue(guest, slot.block + block::kSeatVelocity, v);
+        Say(std::string("our Link thrown: velocity ") + text + " m/s given once (" + who +
+            "'s game measured it; its own fall flies it, carry-fable S3)");
+        c.function = function;
+        c.x[0] = p;
+        c.x[1] = slot.block + block::kSeatVelocity;
+        return c;
+    }
+    return std::nullopt;
+}
+static_assert(block::kSeatVelocity + 0x10 <= block::kSize);
+
 // Row 414 (CoopLiftPlayer::object_hold; reports/remote-hold-414.md): on a game where another player holds a thing (a
 // cucco or Ruto copy, a pot or rock), that player's real Player (this slot) holds our copy of it with its own Lifter,
 // as the game holds any carried thing, by the same steps as ThirdHoldCall (bind a link to the actor, the Lifter's
@@ -3631,14 +3828,18 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
                CoopLiftPlayer::LinkGateOk(actor, record_actor, record_gen, actor_gen);
     }
     const std::string command = target != nullptr && target->anim ? target->anim->name : std::string();
-    // A parked real Player (its donor stands in, out of sight) holds nothing for its player: the copy follows places.
+    // A parked real Player (its donor stands in, out of sight) holds nothing for its player, and one just put back on
+    // its place lifts only once it stands there (th::CarrierReady, as a player carry: a lift taken during the unpark's
+    // put and landing is dropped by the game): the copy follows places until then.
+    const bool carrier_ready = th::CarrierReady(slot.native, slot.native_parked, slot.native_live_frames);
     const bool want =
-        actor == candidate && lifter_read && !slot.native_parked && oh::Wanted(candidate, command, third_busy, gate);
+        actor == candidate && lifter_read && carrier_ready && oh::Wanted(candidate, command, third_busy, gate);
     if (candidate != 0 && actor == candidate && oh::HoldCommand(command) && !want && !slot.object_gate_said) {
         slot.object_gate_said = true;
         Say(who + " holds " + what + ": not held by its Lifter (" +
             (!lifter_read           ? "its Lifter not read"
              : slot.native_parked ? "its real Player is parked"
+             : !carrier_ready     ? "its real Player was just put back on its place"
              : third_busy         ? "it carries a player"
                                   : "the link gate failed") +
             "): it follows its owner's places");
@@ -3649,7 +3850,7 @@ std::optional<Call> Director::ObjectHoldCall(Slot& slot, Guest& guest, const Tar
     if (!want && !held && !slot.object_hold.Bound()) {
         if (slot.object_actor != 0) Say(who + "'s Lifter: " + what + " no longer held");
         slot.object_actor = 0;
-        slot.object_gate_said = false;
+        if (candidate == 0) slot.object_gate_said = false;  // (once a hold, not every frame it is not taken)
         slot.object_last_held = false;
     } else {
         slot.object_actor = actor;
@@ -4925,7 +5126,20 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             h.lift_near = LiftNear(h.lift_near, g_watch_places.load(std::memory_order_relaxed) &&
                                                     !settings_.no_lift_actors.empty(), r, position);
             const bool our_carrier = g_our_carrier.load(std::memory_order_relaxed) == r.number;
-            if (h.lift_near && !our_carrier) native = false;
+            // Rows 435/436 (owner rc14: a carried Cucco fell through the carrier and was invisible on the other
+            // screen): a player that holds a thing (their sample is in the carry, or our copy of what they hold is
+            // known: SetObjectHolders, SetBombHolders) is their REAL Player here for the whole hold, also near our
+            // Link. Parked, its Lifter never took the thing (ObjectHoldCall: 'its real Player is parked', every
+            // hold in the rc14 logs), and the copy was teleported between its owner's places with its own AI and
+            // gravity running.
+            const bool object_holder =
+                (anim && CoopLiftPlayer::object_hold::HoldCommand(*anim)) ||
+                g_object_held[r.number].load(std::memory_order_relaxed) != 0 ||
+                g_bomb_held[r.number].load(std::memory_order_relaxed) != 0;
+            // carry-fable S2: the player carrying OUR Link is shown by their COPY for the whole carry (row 419's rule
+            // reversed): our real Link rides the seat on that copy (Director::SeatRideCall), which takes their bones:
+            // the carry they play on their own screen.
+            if ((h.lift_near && !object_holder) || our_carrier) native = false;
             // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
             // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
             // arms down. Back to the real Player after the carry as after any hold (kNativeBackMs, below).
@@ -4934,8 +5148,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // and throws our real Link (ThirdHoldCall, OurCarry), with the game's Ruto carry set (CarrierPoseCall).
             // lift-hot-model-b: a player carrying another in our scene stays their real Player for the whole carry
             // (its Lifter is the one that can hold the carried player's liftable donor), whatever their animation.
-            const bool third_lifter =
-                our_carrier || (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
+            const bool third_lifter = (object_holder && !our_carrier) ||
+                                      (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
             if (third_lifter && native) {
                 h.native = true;
                 h.moving_since_ms = 0;
@@ -6061,6 +6275,15 @@ void SetOurCarrier(std::uint8_t number) {
 void SetOurCarry(OurCarry carry) {
     g_our_carry.store(g_watch_places.load() ? static_cast<std::uint8_t>(carry) : 0, std::memory_order_relaxed);
     if (carry == OurCarry::none) g_our_lifter_holds.store(false, std::memory_order_relaxed);
+    if (carry != OurCarry::thrown) g_our_got_off.store(false, std::memory_order_relaxed);
+}
+
+void SetOurThrowVelocity(const std::array<float, 3>& velocity) {
+    for (std::size_t i = 0; i < 3; ++i) g_our_throw_velocity[i].store(velocity[i], std::memory_order_relaxed);
+}
+
+bool OurLinkGotOff() {
+    return g_our_got_off.load(std::memory_order_relaxed);
 }
 
 bool OurLinkLifterHeld() {

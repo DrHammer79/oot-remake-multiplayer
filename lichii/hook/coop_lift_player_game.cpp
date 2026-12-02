@@ -499,7 +499,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const std::uint8_t by = g.victim.By();
     // Row 312: every lifted Link struggles free, downed (row 317) too: it falls, still downed, and crawls again.
     g.victim.Struggle(g.presses.exchange(0), now_us);
+    g.victim.SetGotOff(CoopPuppet::OurLinkGotOff());  // carry-fable S2: thrown and off the seat (the game's get-off)
     const auto step = g.victim.Frame(local, now_us);
+    // carry-fable S3: the throw's measured velocity, for the director's one call once our Link is off the seat.
+    if (const auto v = g.victim.ThrowVelocity()) CoopPuppet::SetOurThrowVelocity(*v);
     // Row 419 (owner: "The character should be natively carried and thrown. No copies, no fake anything. The player
     // should literally be lifted and thrown."): our Link is never put, given a speed or an arc by us. The carrier's
     // real Player copy on this game lifts and holds our REAL Link with its own Lifter while held, and throws it by the

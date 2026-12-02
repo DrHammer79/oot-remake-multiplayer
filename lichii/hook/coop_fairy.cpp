@@ -265,7 +265,19 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
     for (auto it = calls_.begin(); it != calls_.end();) {
         it = now_ms < it->second ? std::next(it) : calls_.erase(it);  // a call over
     }
-    for (const auto& p : puppets.targets) {
+    for (const auto& planned : puppets.targets) {
+        // carry-fable: a player whose copy our Link holds is drawn in our Link's hands (left to the game), not at the
+        // planner's target: her fairy goes beside the copy as the game has it (SetHeldPlace).
+        CoopPuppet::Target in_hands;
+        const CoopPuppet::Target* shown = &planned;
+        if (held_place_) {
+            if (const auto at = held_place_(planned.number)) {
+                in_hands = planned;
+                in_hands.position = *at;
+                shown = &in_hands;
+            }
+        }
+        const CoopPuppet::Target& p = *shown;
         const bool calling = Calling(p.number, now_ms);
         if (calling && log_ && called_logged_.insert(p.number).second) {
             log_("call: P" + std::to_string(p.number) + "'s Navi flies up over their head");
@@ -691,6 +703,15 @@ struct Glue {
         follower = std::make_unique<Follower>(
             std::move(settings), std::move(rooms),
             [](const std::string& line) { LOG_INFO(Core, "fairy coop: {}", line); });
+        // carry-fable: the fairy of a player whose copy our Link holds stays beside that copy, in our Link's hands
+        // (the place the game has it: CoopPuppet::GamePlaces, the copy our Link's lift holds: GameHolds).
+        follower->SetHeldPlace([](std::uint8_t number) -> std::optional<Vec3> {
+            if (number == 0 || CoopPuppet::GameHolds() != number) return std::nullopt;
+            for (const auto& place : CoopPuppet::GamePlaces()) {
+                if (place.number == number && place.game) return place.game;
+            }
+            return std::nullopt;
+        });
         // LICHII_COOP_FAIRY_WINGS=0: no wing beat (the fairies hang still).
         if (Env("LICHII_COOP_FAIRY_WINGS") != "0") {
             wings = std::make_unique<Wings>(
