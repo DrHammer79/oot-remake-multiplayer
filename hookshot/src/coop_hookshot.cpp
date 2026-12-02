@@ -80,6 +80,7 @@
 #include "coop_dbno_game.h"
 #include "coop_pvp_native.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_form_swap_screen.h"
 #include "coop_form_copies_game.h"
 #include "coop_enemy_shots.h"
 #include "coop_mod_api.h"
@@ -1917,6 +1918,12 @@ void NativeStep(void* ctx) {
     NativeGame game(ctx);
     const std::uint64_t now = SteadyMs();
     PartyStep(game, ctx, now);   // (its own memory: on even when the chat's texts got none)
+    {   // row 342 P-MENU: the form swap screen (coop_form_swap_screen.h) shows the open strip; its own memory
+        auto& swap = CoopFormSwapScreen::TheScreen();
+        swap.Step(game, CoopEnemyFormsGame::StripView(+[](std::string_view w) { return CoopI18n::Tr(w); },
+                                                      CoopI18n::GameLanguage()));
+        for (const auto& l : swap.TakeLines()) LOG_INFO(Core, "coop: {}", l);
+    }
     if (g_native.block == Native::Block::kFailed) return;
     if (g_native.block == Native::Block::kNone) {
         const auto block =
