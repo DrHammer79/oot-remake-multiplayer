@@ -2328,36 +2328,74 @@ TEST_CASE("row 406 rc8c (fails on 60fb2f97e, B 29930): a throw that finds our he
 }
 
 namespace {
-// Row 406: the game's Fall as rc8c B shows it on a held Link: the setter's put does not win, gravity 1 is given back
-// every frame (main+0x92c6d0), it moves on the velocity it was given (falling by g on top), the floor stops it.
-Vec3 FallStep(const Vec3& at, const Vec3& given, float floor_y) {
+// Row 410: the game's Fall on a held Link (rc9 B): gravity 1 given back every frame (main+0x92c6d0); a frame with the
+// setter's put lands at the hands with the speed then cleared (row 385's order); a frame with none falls on from where
+// it was with the speed it has, and the floor stops it.
+struct Body {
+    Vec3 at{};
+    float vy = 0.0f;
+};
+Body FallFrame(Body b, const std::optional<Vec3>& put, float floor_y) {
     const float dt = static_cast<float>(kFrame) / 1e6f;
-    Vec3 n{at[0] + given[0] * dt, at[1] + (given[1] - throw_flight::kGravity * dt) * dt, at[2] + given[2] * dt};
-    if (n[1] < floor_y) n[1] = floor_y;
-    return n;
+    if (put) {
+        b.at = *put;
+        b.vy = 0.0f;
+    }
+    b.vy -= throw_flight::kGravity * dt;
+    b.at[1] += b.vy * dt;
+    if (b.at[1] < floor_y) {
+        b.at[1] = floor_y;
+        b.vy = 0.0f;
+    }
+    return b;
+}
+std::string SourceOf(const char* file) {
+    std::ifstream f(std::filesystem::path(COOP_TEST_SOURCE_DIR) / ".." / "lichii" / "hook" / file, std::ios::binary);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
 }
 }  // namespace
 
-TEST_CASE("row 406 rc8c (B 30889-31495): held, our Link is pulled back to the hands, never sinks to the carrier's feet") {
-    // rc8c lift 4: the carrier's feet y 96.63 (A 32346), the hands ~1.3 m over them, our Link 96.78 for 6 s.
-    const float floor_y = 96.63f;
-    const Vec3 hands{-119.41f, 97.92f, 58.27f};
-    Vec3 old_rule = hands, new_rule = hands;
+TEST_CASE("row 410 rc9 (B 9030-9654): held, our Link is put in the hands every game frame, never only at the share's") {
+    // rc9 lift 1: the floor 96.68, thrown from the hands at 98.04 (A 10763); the share's Mover made 285 and 267 setter
+    // moves in 10 s (B 9306, 9526) at 56-58 fps: one put every ~2 frames (here: every 2nd, and 1 frame in 3 missed).
+    const float floor_y = 96.68f;
+    const Vec3 hands{-117.94f, 98.04f, 58.58f};
+    Body share_only{hands}, every_frame{hands};
+    float lowest_share = hands[1], lowest_every = hands[1];
     for (int i = 0; i < 6 * 60; ++i) {
-        old_rule = FallStep(old_rule, Vec3{}, floor_y);  // before: HeldStill gave 0 every frame
-        new_rule = FallStep(new_rule, HoldVelocity(hands, new_rule), floor_y);
+        const bool share_put = i % 2 == 0 && i % 3 != 1;
+        share_only = FallFrame(share_only, share_put ? std::optional<Vec3>(hands) : std::nullopt, floor_y);
+        const HeldFrame f = HeldFrameOf(std::nullopt, hands);  // HeldStillStep, every game frame
+        every_frame = FallFrame(every_frame, f.put, floor_y);
+        CHECK(f.velocity == Vec3{});  // the give right after the put: speed 0
+        lowest_share = std::min(lowest_share, share_only.at[1]);
+        lowest_every = std::min(lowest_every, every_frame.at[1]);
     }
-    CHECK(old_rule[1] < hands[1] - 0.5f);  // the sink the owner saw (fails the hold)
-    CHECK(std::abs(new_rule[1] - hands[1]) < 0.02f);
-    // Sunk already (B 30976: 96.78): taken back up within a few frames, never faster than kMaxMps.
-    Vec3 at{-119.41f, 96.78f, 58.27f};
-    for (int i = 0; i < 20; ++i) {
-        const Vec3 v = HoldVelocity(hands, at);
-        CHECK(std::hypot(v[0], v[1], v[2]) <= hold_track::kMaxMps + 1e-3f);
-        at = FallStep(at, v, floor_y);
-    }
-    CHECK(std::abs(at[1] - hands[1]) < 0.02f);
-    CHECK(HoldVelocity(hands, Vec3{hands[0], hands[1] - 0.005f, hands[2]}) == Vec3{});  // within kDeadM: 0, as before
+    CHECK(lowest_share < hands[1] - 0.005f);  // the drop between the share's puts
+    CHECK(lowest_every > hands[1] - 0.005f);  // one frame of gravity at most (~3 mm), taken back the next frame
+    // Thrown: no put, the arc's velocity (rc9b); not held: HeldStillStep gives nothing (HeldStill), nothing put.
+    const HeldFrame thrown = HeldFrameOf(Vec3{3.43f, 2.5f, 5.31f}, hands);
+    CHECK_FALSE(thrown.put);
+    CHECK(thrown.velocity == Vec3{3.43f, 2.5f, 5.31f});
+    CHECK_FALSE(HeldFrameOf(std::nullopt, std::nullopt).put);
+}
+
+TEST_CASE("row 410: HeldStillStep makes the setter's put first and the speed's give right after, in the same frame") {
+    const std::string src = SourceOf("coop_objects.cpp");
+    const auto a = src.find("HeldStillStep(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result) {");
+    REQUIRE(a != std::string::npos);
+    const auto b = src.find("\n}\n", a);
+    REQUIRE(b != std::string::npos);
+    const std::string fn = src.substr(a, b - a);
+    CHECK(fn.find("CoopLiftPlayer::HeldFrameOf(") != std::string::npos);
+    CHECK(fn.find("c.function = main + kSetMatrix;") != std::string::npos);
+    // after the put's call: the queued give is made (not left to the next frame)
+    const auto put_done = fn.find("} else if (pending_put) {");
+    REQUIRE(put_done != std::string::npos);
+    CHECK(fn.find("return c;", put_done) < fn.find("} else if (pending_give) {", put_done));
+    CHECK(fn.find("HoldVelocity") == std::string::npos);  // row 406's pull (read before the teleport) is gone
 }
 
 TEST_CASE("row 406: the hold's pull is only for a held Link: thrown, or the blocked frame after, it is not Carried") {
