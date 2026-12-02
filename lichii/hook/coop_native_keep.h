@@ -52,17 +52,16 @@ inline float Distance(const Vec3& a, const Vec3& b) {
     return std::sqrt(x * x + y * y + z * z);
 }
 
-// A body's own speed past this (metres a second) is not its run (a warp, a put-back read): no lead from it.
-inline constexpr float kOwnMaxMps = 20.0f;
-
 // `at`: where the real Player is now; `want`: where its player is (taken to this frame); `dt_ms`: since the last
-// call (0 on the first: no nudge); `far_m`: past this, at once (the Director's kNativeFarM). `own`: the real
-// Player's own velocity (m/s, from its last two reads; unset: none). review-carry-400: the game's setter may land
-// a frame late, after the Player's own move of that frame; a nudge written at this frame's read would then pull a
-// running Player back by one frame's move (a small rubber band). So a nudge goes on from where its own move takes
-// it: + own x dt on the ground plane.
-inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m,
-                 const std::optional<Vec3>& own = std::nullopt) {
+// call (0 on the first: no nudge); `far_m`: past this, at once (the Director's kNativeFarM).
+// Row 432 (owner rc13: "the puppet is extremely jumpy when looking at another player moving around"): the nudge
+// is the place only, never a move of its own on top. rc9..rc13 added the real Player's own velocity x dt to it
+// (2ddb9cb69, for a setter thought to land after the Player's own move). It lands before it: the Player then moved
+// its own step again from there, twice a frame, so a running Player (already a little ahead: its stick plays before
+// the show delay's place) ran off up to 1.5 m and was put back at once, ~1.6 m, up to 6 times in 5 s (owner rc13 B:
+// "38 of 300 frames nudged (ground gap max 1.49 m), 4 put there at once (max 1.68 m)"; rc8 without it: no put-back,
+// gap max 0.94 m). tests/lichii/native_keep_test.cpp "row 432".
+inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m) {
     Keep k;
     for (float v : at) {
         if (!std::isfinite(v)) return k;
@@ -89,13 +88,6 @@ inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m,
     k.to = at;
     k.to[0] += dx / h * step;
     k.to[2] += dz / h * step;
-    if (own && std::isfinite((*own)[0]) && std::isfinite((*own)[2])) {
-        const float speed = std::sqrt((*own)[0] * (*own)[0] + (*own)[2] * (*own)[2]);
-        if (speed <= kOwnMaxMps) {
-            k.to[0] += (*own)[0] * static_cast<float>(dt) / 1000.0f;
-            k.to[2] += (*own)[2] * static_cast<float>(dt) / 1000.0f;
-        }
-    }
     return k;
 }
 
