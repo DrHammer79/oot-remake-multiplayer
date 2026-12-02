@@ -48,7 +48,7 @@ inline constexpr int kFormCopies = 73;    // row 342 P3: the others' forms' copi
 inline constexpr int kPvpBlade = 74;      // gap 4: the _Pvp copies' swords' attack layer (coop_objects.cpp)
 inline constexpr int kLiftCarried = 75;   // lift-hold-0131: our carried Link's gravity 0 while a lift places it (coop_objects.cpp)
 inline constexpr int kCarriedPose = 76;   // lift-anim-0131: our carried Link held in the carried pose on our screen (coop_carried_pose.h)
-inline constexpr int kLiftThrown = 77;    // lift-throw-0131-2 (unused since row 402: the throw is a moving hold, no AddCaller: not in kAll; 77 stays reserved)
+// 77 stays reserved: lift-throw-0131-2's throw order, no AddCaller since row 402 (the throw is a moving hold).
 inline constexpr int kLiftHeldStill = 78; // row 385: our held Link's velocity 0 every held frame, after the throw's (coop_objects.cpp)
 
 inline constexpr std::array kAll{kSpawn,     kShotReflect, kFairy,       kMover,     kDrops,   kGrass,        kTime,
