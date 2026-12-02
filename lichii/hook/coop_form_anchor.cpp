@@ -33,8 +33,8 @@ void Put64(std::array<std::uint8_t, FakeNode::kSize>& out, std::size_t at, std::
 std::vector<EntityOff::Set> EntityOff::Off(const std::vector<Body>& now) {
     std::vector<Set> calls;
     for (const Body& b : now) {
-        if (b.body == 0 || !b.settled || b.mask == 0) {
-            continue;  // (not read as the node reads it, or no layer on: nothing to do)
+        if (b.body == 0 || !b.settled || (b.mask & addr::kCharacterBit) == 0) {
+            continue;  // (not read as the node reads it, or the Character layer already off: nothing to do)
         }
         auto it = std::find_if(kept_.begin(), kept_.end(), [&](const Set& k) { return k.first == b.body; });
         if (it == kept_.end()) {
@@ -42,7 +42,7 @@ std::vector<EntityOff::Set> EntityOff::Off(const std::vector<Body>& now) {
         } else {
             it->second = b.mask;  // the game turned it on again: its newer mask is the one given back
         }
-        calls.emplace_back(b.body, 0);
+        calls.emplace_back(b.body, b.mask & ~addr::kCharacterBit);
     }
     return calls;
 }
@@ -51,7 +51,7 @@ std::vector<EntityOff::Set> EntityOff::Back(const std::vector<Body>& now) {
     std::vector<Set> calls;
     for (const Set& k : kept_) {
         const auto it = std::find_if(now.begin(), now.end(), [&](const Body& b) { return b.body == k.first; });
-        if (it != now.end() && it->mask == 0) {
+        if (it != now.end() && it->mask == (k.second & ~addr::kCharacterBit)) {
             calls.push_back(k);
         }
     }
@@ -93,6 +93,12 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     pending_ = Pending::none;
     calls_.clear();
     malloc_tried_ = placed_ = state_done_ = false;
+    if (main != main_) {
+        // A new game (or none): the node block was the old game's heap, never written or called again
+        // (as coop_form_copies_game.cpp NewFrame on a main change).
+        block_ = 0;
+        frees_ = 0;
+    }
     if (main == 0 || link != link_) {
         // No game, or another Link (or none): nothing of ours is on him, never a call on his old bodies.
         hidden_ = false;
@@ -109,8 +115,24 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     }
     if (form_ != 0) {
         Hide(guest);
+        CheckSelfLock(guest);
     } else {
+        self_locks_ = 0;
         Show(guest);
+    }
+}
+
+void Anchor::CheckSelfLock(CoopPuppet::Guest& guest) {
+    std::uint64_t manager = 0;
+    std::uint32_t lock_id = addr::kNoLock, form_id = addr::kNoLock;
+    if (!guest.Read(main_ + addr::kLockManagerSlot, &manager, sizeof manager) || manager == 0 ||
+        !guest.Read(manager + addr::kLockLink + addr::kLockLinkId, &lock_id, sizeof lock_id) ||
+        !guest.Read(form_ + addr::kActorId, &form_id, sizeof form_id) || !SelfLock(lock_id, form_id)) {
+        return;
+    }
+    if (self_locks_++ % 600 == 0) {
+        say_("our lock-on is on our own form (id " + Hex(form_id) + ", " + std::to_string(self_locks_) +
+             " frames this spell): the form still has a lock-on sender (P-AI drops AttentionSenderRef)");
     }
 }
 
@@ -207,7 +229,8 @@ CoopCharColours::Game Anchor::GameOf(CoopPuppet::Guest& guest) const {
 }
 
 // Hidden while the form is on: his model bits (ef::BodyHide: only the bits we cleared come back), his sensor bodies'
-// no-hit, his entity bodies' layers off, his gear pieces. Done each frame: the game may change any of them itself.
+// no-hit, his entity bodies off the Character layer, his gear pieces. Done each frame: the game may change any of
+// them itself.
 void Anchor::Hide(CoopPuppet::Guest& guest) {
     std::uint32_t before = 0;
     if (!guest.Fetch32(link_ + kActorFlags, 0, ef::BodyHide::kBits, &before)) {
@@ -235,7 +258,7 @@ void Anchor::Hide(CoopPuppet::Guest& guest) {
     if (!std::exchange(hidden_, true)) {
         say_("our Link hidden under the form (model-visible bits " + Hex(body_.Ours()) + " off, " +
              std::to_string(gear_.size()) + " gear pieces, " + std::to_string(no_hit_.Count()) +
-             " sensor bodies no-hit, " + std::to_string(entities_.Kept()) + " entity bodies' layers off)");
+             " sensor bodies no-hit, " + std::to_string(entities_.Kept()) + " entity bodies off the Character layer)");
     }
 }
 
