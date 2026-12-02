@@ -1629,7 +1629,23 @@ Local At(const Vec3& at) {
 }
 }  // namespace
 
-TEST_CASE("row 402: thrown, our Link is put on the arc every frame, input off, let go over the floor") {
+namespace {
+// Row 402 rc9b: the game's own move of our thrown Link, as its controller does it with the velocity given: from `at`
+// along `v` for one frame, never past a wall at x = wall_x (it stops there) and never under the ground (ground(x)).
+struct FakeMove {
+    float wall_x = 1e9f;
+    float (*ground)(float) = nullptr;
+    Vec3 Step(const Vec3& at, const Vec3& v) const {
+        const float dt = static_cast<float>(kFrame) / 1e6f;
+        Vec3 n{at[0] + v[0] * dt, at[1] + v[1] * dt, at[2] + v[2] * dt};
+        if (n[0] > wall_x) n[0] = wall_x;
+        if (ground != nullptr && n[1] < ground(n[0])) n[1] = ground(n[0]);
+        return n;
+    }
+};
+}  // namespace
+
+TEST_CASE("row 402 rc9b: thrown, our Link is never put: its controller is given the arc's velocity every frame") {
     std::uint64_t now = 0;
     // Here(): our Link stood at y 0 when lifted (no carrier drawn: that is the floor); held at the hands, y 2.
     Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
@@ -1645,79 +1661,125 @@ TEST_CASE("row 402: thrown, our Link is put on the arc every frame, input off, l
     v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {9, 9, 9}, 4, {}, {}}, now);
     v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::landed, {9, 9, 9}, 4, {}, {}}, now);
     v.Struggle(100, now);
+    const FakeMove game;
     int frames = 0;
     float top = 2.0f;
-    Vec3 last{1, 2, 3};
+    Vec3 at{1, 2, 3};
     Victim::Step s;
     for (;;) {
-        s = v.Frame(At(last), now += kFrame);  // the game has it where we put it (nothing in the way)
+        s = v.Frame(At(at), now += kFrame);
         CHECK(s.flying);
         CHECK_FALSE(s.freed);
         CHECK_FALSE(s.facing);
+        CHECK_FALSE(s.put);  // never placed: no setter teleport through a wall
         if (s.released) break;
-        REQUIRE(s.put);
-        CHECK(s.input_off);
+        REQUIRE(s.velocity);
+        CHECK(s.input_off);  // gravity 0 (the arc's fall is in the velocity), not steered
         ++frames;
         const float secs = static_cast<float>(now - start) / 1e6f;
-        CHECK((*s.put)[0] == doctest::Approx(1.0f + 6.0f * secs));  // on along the throw
-        CHECK((*s.put)[2] == doctest::Approx(3.0f));
-        CHECK((*s.put)[0] > last[0]);
-        top = std::max(top, (*s.put)[1]);
-        last = *s.put;
+        CHECK((*s.velocity)[0] == doctest::Approx(6.0f));
+        CHECK((*s.velocity)[1] == doctest::Approx(throw_flight::kUpMps - throw_flight::kGravity * secs));
+        CHECK((*s.velocity)[2] == doctest::Approx(0.0f));
+        at = game.Step(at, *s.velocity);
+        top = std::max(top, at[1]);
         REQUIRE(frames < 200);
     }
     CHECK(top > 2.25f);  // it rose first (the up part): a lob, not a drop
     CHECK(frames == static_cast<int>(release * 1e6f / static_cast<float>(kFrame)));
-    // Let go: nothing put (its own fall from just over the floor), input back, no answer; the lift is over.
+    // Let go: nothing put or given (its own fall from just over the floor, the arc's velocity still on it), input back.
     CHECK_FALSE(s.blocked);
-    CHECK_FALSE(s.put);
+    CHECK_FALSE(s.velocity);
     CHECK_FALSE(s.input_off);
-    CHECK(last[1] < throw_flight::kReleaseAboveM + 0.15f);
-    CHECK(last[0] > 5.0f);  // rc7: 0 m (it fell where it was held)
+    CHECK(at[1] < throw_flight::kReleaseAboveM + 0.15f);
+    CHECK(at[1] > 0.0f);
+    CHECK(at[0] > 5.0f);  // rc7: 0 m (it fell where it was held)
     CHECK(v.By() == 0);
     CHECK_FALSE(v.Thrown());
-    s = v.Frame(At(last), now += kFrame);
+    s = v.Frame(At(at), now += kFrame);
     CHECK_FALSE(s.put);
+    CHECK_FALSE(s.velocity);
     CHECK_FALSE(s.flying);
     CHECK_FALSE(s.released);
 }
 
-TEST_CASE("row 402 F1: blocked mid-arc (a wall, rising ground), the flight ends there with nothing put") {
+TEST_CASE("row 402 rc9b: thrown at a wall, the game stops it at the wall: speed 0 once, it drops there") {
     std::uint64_t now = 0;
     Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
-    Vec3 last{1, 2, 3};
-    for (int i = 0; i < 10; ++i) {
-        const auto s = v.Frame(At(last), now += kFrame);
-        REQUIRE(s.put);
-        last = *s.put;
+    FakeMove game;
+    game.wall_x = 2.5f;  // 1.5 m ahead of the hands: reached in ~0.25 s, mid-arc
+    Vec3 at{1, 2, 3};
+    Victim::Step s;
+    int frames = 0;
+    for (; frames < 200; ++frames) {
+        s = v.Frame(At(at), now += kFrame);
+        CHECK_FALSE(s.put);
+        if (s.released) break;
+        REQUIRE(s.velocity);
+        at = game.Step(at, *s.velocity);
+        CHECK(at[0] <= game.wall_x);  // the game's own move never takes it into the wall
     }
-    // A frame or two behind the puts is not blocked (the read lags the walk).
-    Victim::Step s = v.Frame(At(last), now += kFrame);
-    REQUIRE(s.put);
-    const Vec3 two_back = last;
-    last = *s.put;
-    s = v.Frame(At(two_back), now += kFrame);
-    REQUIRE(s.put);
-    CHECK_FALSE(s.released);
-    // The game stopped it 0.5 m short (a wall): ends where the game has it, nothing put, input back.
-    const Vec3 wall{last[0] - 0.5f, last[1], last[2]};
-    s = v.Frame(At(wall), now += kFrame);
-    CHECK(s.released);
+    REQUIRE(s.released);
     CHECK(s.blocked);
-    CHECK_FALSE(s.put);
-    CHECK_FALSE(s.input_off);
+    CHECK_FALSE(s.velocity);  // HeldStill gives 0 ...
+    CHECK(s.input_off);       // ... this one frame more (input off), so it drops where the game stopped it
+    CHECK(at[0] == doctest::Approx(game.wall_x));
+    CHECK(at[1] > 1.0f);  // stopped mid-air at the wall, well before the arc's end
     CHECK(v.By() == 0);
-    // Pushed up by rising ground: the same.
-    std::uint64_t t = 0;
-    Victim u = ThrownVictim(t, Vec3{1, 2, 3}, Vec3{6, 0, 0});
-    const auto first = u.Frame(At(Vec3{1, 2, 3}), t += kFrame);
-    REQUIRE(first.put);
-    const auto up = u.Frame(At(Vec3{(*first.put)[0], (*first.put)[1] + 0.6f, (*first.put)[2]}), t += kFrame);
-    CHECK(up.released);
-    CHECK(up.blocked);
+    // Stopped by the 3rd frame at the wall (the first frame there still went on from the one before).
+    CHECK(frames <= static_cast<int>((1.5f / 6.0f) * 1e6f / static_cast<float>(kFrame)) + throw_flight::kStallFrames + 1);
+    s = v.Frame(At(at), now += kFrame);
+    CHECK_FALSE(s.input_off);  // its own again
+    CHECK_FALSE(s.velocity);
 }
 
-TEST_CASE("row 402: the throw starts where we last held our Link, let go over the carrier's floor as drawn") {
+TEST_CASE("row 402 rc9b: thrown uphill, the game's ground holds it up: blocked once it stops coming down") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+    FakeMove game;
+    game.ground = [](float x) { return 1.2f + 0.2f * (x - 1.0f); };  // rising ground, under the hands' 2 m
+    Vec3 at{1, 2, 3};
+    Victim::Step s;
+    for (int i = 0; i < 200; ++i) {
+        s = v.Frame(At(at), now += kFrame);
+        if (s.released) break;
+        REQUIRE(s.velocity);
+        at = game.Step(at, *s.velocity);
+        CHECK(at[1] >= game.ground(at[0]) - 1e-4f);  // never inside the slope
+    }
+    REQUIRE(s.released);
+    CHECK(s.blocked);
+    CHECK(s.input_off);
+    CHECK_FALSE(s.velocity);
+    CHECK(at[1] == doctest::Approx(game.ground(at[0])));  // on the slope, where the game holds it
+    CHECK(v.By() == 0);
+}
+
+TEST_CASE("row 402 rc9b: the read back lagging a frame or two is not blocked, the first frames are not checked") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
+    const FakeMove game;
+    // The first kRecent frames read the hands (the read still lags): no stall.
+    Vec3 at{1, 2, 3};
+    Victim::Step s;
+    for (std::size_t i = 0; i < throw_flight::kRecent; ++i) {
+        s = v.Frame(At(Vec3{1, 2, 3}), now += kFrame);
+        REQUIRE(s.velocity);
+        CHECK_FALSE(s.released);
+        at = game.Step(at, *s.velocity);
+    }
+    // Then a read that repeats once, twice (kStallFrames - 1): still flying.
+    for (int i = 0; i < throw_flight::kStallFrames - 1; ++i) {
+        s = v.Frame(At(at), now += kFrame);
+        REQUIRE(s.velocity);
+        CHECK_FALSE(s.released);
+    }
+    at = game.Step(at, *s.velocity);
+    s = v.Frame(At(at), now += kFrame);
+    REQUIRE(s.velocity);
+    CHECK_FALSE(s.released);
+}
+
+TEST_CASE("row 402: the throw's arc starts where we last held our Link, let go over the carrier's floor as drawn") {
     std::uint64_t now = 0;
     Victim v;
     REQUIRE(v.Ask(proto::LiftAsk{1, 2, 4}, Here(), Vec3{10.5f, 0.0f, 10.0f}, now).refusal == proto::LiftRefusal::none);
@@ -1728,25 +1790,33 @@ TEST_CASE("row 402: the throw starts where we last held our Link, let go over th
     REQUIRE(held.put);
     v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::flying, {10.5f, 1.8f, 10.9f}, 4, Vec3{0, 0, 6}, {}}, now);
     const auto first = v.Frame(At(*held.put), now);  // the same instant: the arc's start
-    REQUIRE(first.put);
-    CHECK((*first.put)[0] == doctest::Approx((*held.put)[0]));
-    CHECK((*first.put)[1] == doctest::Approx((*held.put)[1]));
-    CHECK((*first.put)[2] == doctest::Approx((*held.put)[2]));
-    Vec3 last = *first.put;
+    REQUIRE(first.velocity);
+    CHECK_FALSE(first.put);
+    CHECK((*first.velocity)[1] == doctest::Approx(throw_flight::kUpMps));
+    const FakeMove game;
+    Vec3 at = *held.put;
+    at = game.Step(at, *first.velocity);
     Victim::Step s = first;
     for (int i = 0; i < 200 && !s.released; ++i) {
-        s = v.Frame(At(last), now += kFrame);
-        if (s.put) last = *s.put;
+        s = v.Frame(At(at), now += kFrame);
+        if (s.velocity) at = game.Step(at, *s.velocity);
     }
     CHECK(s.released);
     CHECK_FALSE(s.blocked);
-    CHECK(last[1] > carrier[1]);  // over the carrier's floor, not ours (y 0) ...
-    CHECK(last[1] < carrier[1] + throw_flight::kReleaseAboveM + 0.15f);  // ... let go just over it
+    CHECK(at[1] > carrier[1]);  // over the carrier's floor, not ours (y 0) ...
+    CHECK(at[1] < carrier[1] + throw_flight::kReleaseAboveM + 0.2f);  // ... let go just over it
+    CHECK(at[2] > (*held.put)[2] + 3.0f);  // on along the throw (z)
     CHECK(v.By() == 0);
     // At or below the release height already: let go at once.
     const ThrowArc low{Throw{Vec3{0, 0.2f, 0}, Vec3{6, 0, 0}}, 0.0f};
     CHECK(low.ReleaseS() == 0.0f);
     CHECK(low.At(low.LandS())[1] == doctest::Approx(throw_flight::kAboveFloorM));
+    // The arc's velocity: flat part as thrown, up part kUpMps minus g*s (never before the let-go).
+    const ThrowArc arc{Throw{Vec3{0, 2, 0}, Vec3{3, 0, -4}}, 0.0f};
+    CHECK(arc.Velocity(-1.0f)[1] == doctest::Approx(throw_flight::kUpMps));
+    CHECK(arc.Velocity(0.5f)[0] == doctest::Approx(3.0f));
+    CHECK(arc.Velocity(0.5f)[1] == doctest::Approx(throw_flight::kUpMps - 0.5f * throw_flight::kGravity));
+    CHECK(arc.Velocity(0.5f)[2] == doctest::Approx(-4.0f));
 }
 
 TEST_CASE("lift-throw-0131-2: every end of a thrown flight (time, an event, down, grown up) ends it with no answer") {
@@ -1756,7 +1826,8 @@ TEST_CASE("lift-throw-0131-2: every end of a thrown flight (time, an event, down
         const auto first = v.Frame(At(Vec3{1, 2, 3}), now += kFrame);
         REQUIRE(first.flying);
         REQUIRE_FALSE(first.released);
-        Local local = At(*first.put);
+        REQUIRE(first.velocity);
+        Local local = At(Vec3{1, 2, 3});
         if (end == 0) now += kThrownMaxUs;
         if (end == 1) local.event = true;
         if (end == 2) local.down = true;
@@ -1764,6 +1835,7 @@ TEST_CASE("lift-throw-0131-2: every end of a thrown flight (time, an event, down
         const auto s = v.Frame(local, now += kFrame);
         CHECK_FALSE(s.flying);
         CHECK_FALSE(s.input_off);
+        CHECK_FALSE(s.velocity);
         CHECK_FALSE(s.freed);
         CHECK(v.By() == 0);
     }
@@ -2188,32 +2260,4 @@ TEST_CASE("row 402: while our verbs carry, the place does not end the carry, the
     out = m.Frame(kLink, {Copy(2, {0.8f, 0.0f, 0.0f}, Vec3{1.6f, 1.25f, 0.0f})}, t += kFrame);
     REQUIRE(out.place);
     CHECK(out.place->phase == proto::LiftPhase::flying);
-}
-
-TEST_CASE("row 402 rc9 guard: left inside a wall (read back stops going on along the throw), blocked in 3 frames") {
-    std::uint64_t now = 0;
-    Victim v = ThrownVictim(now, Vec3{1, 2, 3}, Vec3{6, 0, 0});
-    Vec3 last{1, 2, 3};
-    for (int i = 0; i < 8; ++i) {
-        const auto s = v.Frame(At(last), now += kFrame);
-        REQUIRE(s.put);
-        last = *s.put;
-    }
-    // From here the game leaves it where it is across (x), though it follows the arc's height: still within kBlockedM
-    // of a recent put for the first frames, so only the stall guard sees it.
-    const float stuck_x = last[0];
-    int stalled_frames = 0;
-    Victim::Step s;
-    for (int i = 0; i < 10; ++i) {
-        s = v.Frame(At(Vec3{stuck_x, last[1], last[2]}), now += kFrame);
-        ++stalled_frames;
-        if (s.released) break;
-        REQUIRE(s.put);
-        last = *s.put;
-    }
-    CHECK(s.released);
-    CHECK(s.blocked);
-    CHECK(stalled_frames == throw_flight::kStallFrames + 1);  // the first stuck read still went on from the one before
-    CHECK_FALSE(s.put);
-    CHECK(v.By() == 0);
 }

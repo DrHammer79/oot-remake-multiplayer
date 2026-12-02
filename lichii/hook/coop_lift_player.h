@@ -457,7 +457,8 @@ inline bool SameLift(std::uint16_t message, std::uint16_t ours) { return message
 // So the carrier sends ONE flying place (the hands) with the throw's velocity and lets go (its copy follows the
 // thrown player's own samples again); the carried game puts its Link there, gives gravity 1 and this velocity
 // (ThrowLaunch) until its own Fall has it, and the lift ends at its own landing (Victim).
-// Row 402: replaced: the carried game flies its Link itself on an arc as a moving hold (ThrowArc, below).
+// Row 402: replaced: the carried game flies its Link itself on an arc (ThrowArc, below; rc9b: by the arc's velocity
+// given each frame to this same slot 0x78, so the game's own collided move flies it).
 // - Speed: Player_Base / Player_Child Game/PlayerLifterParam/Player.game__component__PlayerLifterParam.bgyml,
 //   LiftThrowParams.Default (the child's own file inherits it): ImpulseBasedThrowSpdForwardMps 120, over the thrown
 //   thing's weight, Ruto's LiftableParam (Npc_Zora_Ruto_Child_001 Component/LiftableParam/NpcZoraRutoChild)
@@ -518,14 +519,29 @@ inline constexpr float kUpMps = 2.5f;     // the throw's up part (a short lob: ~
 inline constexpr float kGravity = 9.8f;   // m/s^2 along the arc
 inline constexpr float kAboveFloorM = 0.02f;    // (ThrowArc::At's floor place)
 inline constexpr float kReleaseAboveM = 0.3f;   // let go this far over the carrier's floor: its own fall from there
-inline constexpr float kBlockedM = 0.3f;        // read back this far off every recent put: the game stopped it
-inline constexpr std::size_t kRecent = 4;       // the puts the read back is checked against
-// Coordinator #225 (rc9 guard): a setter that leaves our Link inside a wall without pushing it out would let the arc
-// carry on in there. So the read back must also go on along the throw: kStallFrames frames running with its flat
-// place advancing less than kStallM along the throw's direction end the flight as blocked too. Not in the first
-// kRecent frames (the read still shows the hands while the walk catches up).
+inline constexpr std::size_t kRecent = 4;       // the first flight frames, where the read back may still lag
+// Coordinator #225 (rc9 guard): kStallFrames frames running with the read back not going on (its flat place advancing
+// less than kStallM along the throw, or, while the arc comes down faster than kDescendMps, its height not dropping by
+// kStallM) end the flight as blocked: a wall, or ground under it. Not in the first kRecent frames (the read lags).
 inline constexpr float kStallM = 0.01f;
 inline constexpr int kStallFrames = 3;
+inline constexpr float kDescendMps = 1.0f;
+// Row 402 rc9b (carry-throw-402-2): the flight is moved by the game's OWN collided move, never placed. The arc
+// before was put each frame through the walk's setter, a queued teleport that goes through walls (row 385,
+// docs/native-puppets.md): a throw at a wall or uphill could leave the Link inside geometry, and no read back can
+// tell (the read follows the puts). Now nothing is put while it flies: each frame its controller is GIVEN the arc's
+// velocity (ThrowArc::Velocity) through the proven SetLinearVelocity (slot 0x78, main+0x539cd0, the same call
+// HeldStill makes with 0 in the hands). Read in dump/main.plain:
+// - main+0x539cd0 takes a 3D vector: its length is the speed (slot 0x70 main+0x539df0 -> [cct+0x28]+0x1d8), its unit
+//   direction x, y AND z goes to [cct+0x28]+0x1c0..0x1c8 (slot 0x50 main+0x539e20). Nothing drops the y.
+// - The Player's Fall update (main+0x92c6d0) moves on that SAME direction each frame (main+0x92d064: x1 =
+//   [cct+0x28]+0x1c0 into the mover main+0x9352f0), at the speed slowed once by its air drag (main+0x92c4e0, a
+//   small step per frame), so a give each frame holds the arc's velocity; the controller then moves it with its own
+//   walls, floor and ceilings. rc7 proves the call works on the Player: HeldStill's give of 0 kept the held Link from
+//   sinking (B 7563-7681), i.e. the vertical speed IS this vector.
+// - Gravity stays 0 while it flies (CarriedGravity, input off): the arc's own fall is in the given velocity.
+// A blocked flight (the stall check) gets velocity 0 once and drops where the game stopped it; a free one is let go
+// kReleaseAboveM over the carrier's floor with the arc's velocity still on it and gravity back: its own Fall lands it.
 }  // namespace throw_flight
 struct ThrowArc {
     Throw t;
@@ -543,6 +559,11 @@ struct ThrowArc {
         if (!(h > 0.0f)) return 0.0f;
         const float up = throw_flight::kUpMps, g = throw_flight::kGravity;
         return (up + std::sqrt(up * up + 2.0f * g * h)) / g;
+    }
+    // Row 402 rc9b: the velocity on the arc `s` seconds after the let-go (m/s): the throw's flat part, up minus g*s.
+    Vec3 Velocity(float s) const {
+        const float u = std::max(s, 0.0f);
+        return Vec3{t.velocity[0], throw_flight::kUpMps - throw_flight::kGravity * u, t.velocity[2]};
     }
     // The place `s` seconds after the let-go; at or past LandS: the landing place (on the floor).
     Vec3 At(float s) const {
@@ -1051,10 +1072,13 @@ public:
         bool input_off = false;                    // our Link's own input check answers "off"
         std::optional<proto::LiftAnswer> freed;    // the lift ended here: tell the lifter
         bool struggled = false;                    // freed by the player's own struggle
-        // Row 402: thrown, `flying` every frame of the flight: `put` is the arc's place this frame (ThrowArc). The
-        // frame it ends (`released`): nothing put, the walk's last place is dropped (CoopObjects::ForgetOurLinkPut),
-        // our Link falls or stands by its own from where the game has it; `blocked`: the game's collision stopped it.
+        // Row 402: thrown, `flying` every frame of the flight. rc9b: nothing is put while it flies: `velocity` is
+        // given to our Link's controller this frame (ThrowArc::Velocity; input off keeps gravity 0), the game's own
+        // collided move flies it. The frame it ends (`released`): nothing put or given, the walk's last place is
+        // dropped (CoopObjects::ForgetOurLinkPut), our Link falls by its own; `blocked`: the game's collision stopped
+        // it: input off one frame more with no velocity, so HeldStill gives it 0 and it drops where it is.
         bool flying = false;
+        std::optional<Vec3> velocity;
         bool released = false;
         bool blocked = false;
         // lift-view-0131: held, our Link's facing (flat) as the carrier's copy holds it on our screen; nothing: keep
@@ -1112,11 +1136,10 @@ public:
             thrown_ = ThrowArc{Throw{last_put_.value_or(m.position), *m.velocity},
                                carrier_at_ ? (*carrier_at_)[1] : own_floor_y_};
             thrown_us_ = now_us;
-            recent_n_ = 0;
             flight_frames_ = 0;
             stalled_ = 0;
             read_along_.reset();
-            if (last_put_) Remember(*last_put_);  // where it is held now: the first read backs are there
+            read_y_.reset();
             at_ = m.position;
             return;
         }
@@ -1153,43 +1176,43 @@ public:
             return s;
         }
         if (thrown_) {
-            // Row 402: the flight is a moving hold (ThrowArc): put on the arc every frame, input off, gravity 0 and
-            // speed 0 (OurInputOff: CarriedGravity, HeldStill), so nothing of the game's own Fall can cut it short.
-            // At the floor: put there once more and our own again. A down, an event, grown up or kThrownMaxUs end it
-            // where it is. No answer either way (the carrier let go already).
+            // Row 402 rc9b: the flight is the game's own move: our Link's controller is given the arc's velocity every
+            // frame (input off: gravity 0, HeldStill gives `velocity`), nothing put. A down, an event, grown up or
+            // kThrownMaxUs end it where it is. No answer either way (the carrier let go already).
             if (now_us - thrown_us_ >= kThrownMaxUs || !local.young || local.down || local.event || !local.our_link) {
                 End();
                 return s;
             }
             const float secs = static_cast<float>(now_us - thrown_us_) / 1e6f;
+            const Vec3 vel = thrown_->Velocity(secs);
             s.flying = true;
-            bool blocked = recent_n_ > 0;
-            for (std::size_t i = 0; i < recent_n_ && blocked; ++i) {
-                if (Distance(*local.our_link, recent_[i]) <= throw_flight::kBlockedM) blocked = false;
-            }
-            // The rc9 guard: the flat read back must go on along the throw (stalled kStallFrames running: blocked).
+            // The stall check: the read back must go on along the throw, and come down while the arc does.
+            const Vec3& at = *local.our_link;
             const float vx = thrown_->t.velocity[0], vz = thrown_->t.velocity[2];
             const float speed = std::hypot(vx, vz);
-            if (speed > 0.0f) {
-                const float along = ((*local.our_link)[0] * vx + (*local.our_link)[2] * vz) / speed;
-                if (flight_frames_ >= static_cast<int>(throw_flight::kRecent) && read_along_ &&
-                    along - *read_along_ < throw_flight::kStallM) {
-                    ++stalled_;
-                } else {
-                    stalled_ = 0;
-                }
-                read_along_ = along;
-                if (stalled_ >= throw_flight::kStallFrames) blocked = true;
+            const float along = speed > 0.0f ? (at[0] * vx + at[2] * vz) / speed : 0.0f;
+            bool stall = false;
+            if (flight_frames_ >= static_cast<int>(throw_flight::kRecent) && read_along_ && read_y_) {
+                if (speed > 0.0f && along - *read_along_ < throw_flight::kStallM) stall = true;
+                if (vel[1] < -throw_flight::kDescendMps && *read_y_ - at[1] < throw_flight::kStallM) stall = true;
             }
+            stalled_ = stall ? stalled_ + 1 : 0;
+            read_along_ = along;
+            read_y_ = at[1];
             ++flight_frames_;
-            if (blocked || secs >= thrown_->ReleaseS()) {
-                s.released = true;  // its own from here: nothing put, the walk's last place dropped
-                s.blocked = blocked;
+            if (stalled_ >= throw_flight::kStallFrames) {
+                s.released = true;
+                s.blocked = true;
+                s.input_off = true;  // one frame more: HeldStill gives 0, it drops where the game stopped it
                 End();
                 return s;
             }
-            s.put = thrown_->At(secs);
-            Remember(*s.put);
+            if (secs >= thrown_->ReleaseS()) {
+                s.released = true;  // its own from here, the arc's velocity still on it: its own Fall lands it
+                End();
+                return s;
+            }
+            s.velocity = vel;
             s.input_off = true;  // as in the hands: the throw is not steered
             return s;
         }
@@ -1243,18 +1266,10 @@ private:
         meter_ = 0.0f;
         thrown_.reset();
         last_put_.reset();
-        recent_n_ = 0;
         flight_frames_ = 0;
         stalled_ = 0;
         read_along_.reset();
-    }
-    void Remember(const Vec3& put) {
-        if (recent_n_ < recent_.size()) {
-            recent_[recent_n_++] = put;
-        } else {
-            std::rotate(recent_.begin(), recent_.begin() + 1, recent_.end());
-            recent_.back() = put;
-        }
+        read_y_.reset();
     }
 
     std::uint8_t by_ = 0;
@@ -1273,11 +1288,10 @@ private:
     std::uint64_t thrown_us_ = 0;
     float own_floor_y_ = 0.0f;        // row 402: our Link's height when it was lifted (Ask)
     std::optional<Vec3> last_put_;    // row 402: the last held place put (the throw starts there)
-    std::array<Vec3, throw_flight::kRecent> recent_{};  // row 402 F1: the flight's last puts (the read back's check)
-    std::size_t recent_n_ = 0;
     int flight_frames_ = 0;            // rc9 guard: frames of this flight so far
     int stalled_ = 0;                  // ... running with the read back not going on along the throw
     std::optional<float> read_along_;  // ... the last read back's place along the throw
+    std::optional<float> read_y_;      // ... and its height
 };
 
 // lift-hot-model-b (third games): a game that neither lifts nor is lifted sees another pair's lift by the server's
@@ -1486,7 +1500,8 @@ inline bool VelocityCallOk(std::uint64_t main, std::uint64_t vtable, std::uint64
 // places, sank to the floor, was snapped back to the hands, again and again (the loop the owner saw on the carried
 // player's own screen), playing the game's Fall/Land between. So while held, its controller's velocity is 0 EVERY
 // frame (the same proven SetLinearVelocity as the throw): between two places it drops at most g*dt^2 (~1 cm).
-// - Held = a lift places our Link (OurInputOff), held or thrown: row 402's flight is a moving hold (ThrowArc).
+// - Held = a lift places our Link (OurInputOff), held or thrown. Row 402 rc9b: while thrown the give is the arc's
+//   velocity (CoopLiftPlayerGame::OurFlightVelocity, ThrowArc::Velocity) instead of 0: the same call flies it.
 // - Nothing given while not held: our Link's own controller runs it.
 // - `first` once per hold (the log line), on the first give that was made (Given).
 class HeldStill {
