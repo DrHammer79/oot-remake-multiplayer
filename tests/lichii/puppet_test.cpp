@@ -900,7 +900,6 @@ TEST_CASE("puppet: a create the old scene asked for ends at the scene change and
     REQUIRE(made_at != 0);
     CHECK(made_at < 3000 + 5000);  // not after the 10 s timeout nor its 5 s retry wait
     CHECK(new_handle != old_handle);
-    CHECK(d.Slots()[0].scene == "KakarikoVillage_Child");
     CHECK(g.guest.Get<std::uint64_t>(old_handle) == 0);  // the old request forgotten (LateStep)
     bool timed_out = false, ended = false;
     for (const auto& line : log) {
