@@ -3,6 +3,8 @@
 
 #include "coop_mod_api.h"
 
+#include <cstring>
+
 namespace CoopModScreens {
 
 namespace {
@@ -86,6 +88,48 @@ bool SoundName(const char* name) {
         }
     }
     return true;
+}
+
+std::uint64_t SoundAccessor(const Reader& read, std::uint64_t screen) {
+    if (screen == 0) {
+        return 0;
+    }
+    const std::uint64_t holder = Peek<std::uint64_t>(read, screen + kScreenSoundUser);
+    const std::uint64_t user = holder != 0 ? Peek<std::uint64_t>(read, holder + kSoundUserAt) : 0;
+    const std::uint64_t resource = user != 0 ? Peek<std::uint64_t>(read, user + kUserResource) : 0;
+    return resource != 0 ? Peek<std::uint64_t>(read, resource + kResourceAccessor) : 0;
+}
+
+const char* SoundSaid(Sound s) {
+    switch (s) {
+    case Sound::kNoUser: return "not asked: the screen has no sound user yet";
+    case Sound::kUnknown: return "NOT known by this screen's sound user: silent";
+    case Sound::kNoCall: return "not asked: the game call could not be made";
+    case Sound::kStarted: return "started (its sound user knows it)";
+    }
+    return "?";
+}
+
+Sound PlaySound(const Reader& read, const ScratchCall& call, std::uint64_t screen, const char* name) {
+    if (name == nullptr || *name == 0) {
+        return Sound::kUnknown;
+    }
+    const std::uint64_t accessor = SoundAccessor(read, screen);
+    if (accessor == 0) {
+        return Sound::kNoUser;
+    }
+    const std::size_t n = std::strlen(name) + 1;
+    std::vector<std::uint8_t> search(8 + n, 0);  // the asset the search fills, then the name and its 0
+    std::memcpy(search.data() + 8, name, n);
+    const auto found = call(kSoundSearch, accessor, search, 0, std::uint64_t{8});
+    if (!found) {
+        return Sound::kNoCall;
+    }
+    if ((*found & 1) == 0) {
+        return Sound::kUnknown;
+    }
+    const std::vector<std::uint8_t> text(name, name + n);
+    return call(kScreenSound, screen, text, 0, std::nullopt) ? Sound::kStarted : Sound::kNoCall;
 }
 
 std::uint8_t FocusState(const Reader& read, std::uint64_t button) {

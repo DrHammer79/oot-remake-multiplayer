@@ -44,11 +44,18 @@ inline constexpr std::size_t kNameMax = 63;
 // Collection's and Equipment's), so the walk goes far enough for them.
 inline constexpr int kMaxButtons = 256;
 
-// (screen, const char* name) -> bit 0: the sound started. A screen's own menu sound by name: its xlink user at
-// [screen+0x198]+8, then xlink2's searchAndEmit(name) ("searchAndEmit(%s)", main+0x43e400). Read from main and seen in
-// a run, 2026-11-19: the title's Continue starts "Pa_Button_00_decide" and "button_decide", a cursor step "button_on",
-// the pause menu's tabs "mc_TabToRight" and "mc_TabToLeft", all on that user.
+// (screen, const char* name), nothing back. A screen's own menu sound by name: its xlink user at [screen+0x198]+8,
+// then xlink2's searchAndEmit(name) ("searchAndEmit(%s)", main+0x43e400). Read from main and seen in a run, 2026-11-19:
+// the title's Continue starts "Pa_Button_00_decide" and "button_decide", a cursor step "button_on", the pause menu's
+// tabs "mc_TabToRight" and "mc_TabToLeft", all on that user.
+// It returns no value (read from main, 2026-12-02, row 424): it ends with no write of x0, so x0 after it is whatever
+// its last call left (the user's ready check, the search, or the emit's own tail call). Whether the user knows the
+// name is the search it makes first: kSoundSearch on the user's resource accessor ([[user+0x58]+0x18]), bit 0 found;
+// with it not found the game starts nothing. PlaySound below asks that search itself, then makes this call.
 inline constexpr std::uint64_t kScreenSound = 0x43e400;
+inline constexpr std::uint64_t kSoundSearch = 0x43db00;  // (accessor, &asset, name) -> bit 0: found (coop_link_sound.h)
+inline constexpr std::uint64_t kScreenSoundUser = 0x198, kSoundUserAt = 8;
+inline constexpr std::uint64_t kUserResource = 0x58, kResourceAccessor = 0x18;
 inline constexpr std::size_t kSoundNameMax = 63;
 
 // A sound name a mod may give: 1 to kSoundNameMax letters, digits or _.
@@ -56,6 +63,31 @@ bool SoundName(const char* name);
 
 // Reads n bytes at a guest address; false when not mapped.
 using Reader = std::function<bool(std::uint64_t address, void* out, std::size_t n)>;
+
+// The resource accessor of a screen's sound user, the one kScreenSound searches: [[[[screen+0x198]+8]+0x58]+0x18].
+// 0 when any link is missing (no sound user yet: the game starts nothing then either).
+std::uint64_t SoundAccessor(const Reader& read, std::uint64_t screen);
+
+// One game call (main offset) with a block of bytes in the call's scratch memory (at): x0 as given, x1 = at + x1_at,
+// x2 = at + x2_at when there is one. x0 back, or nothing when the call could not be made.
+using ScratchCall = std::function<std::optional<std::uint64_t>(std::uint64_t main_offset, std::uint64_t x0,
+                                                                 const std::vector<std::uint8_t>& block,
+                                                                 std::uint64_t x1_at, std::optional<std::uint64_t> x2_at)>;
+
+// What PlaySound did.
+enum class Sound {
+    kNoUser,    // the screen has no sound user (or its accessor): not asked
+    kUnknown,   // the user's search does not know the name: not asked (the game would start nothing)
+    kNoCall,    // a call could not be made
+    kStarted,   // the name is known and the game's own screen sound call made (it starts it)
+};
+// The log's words for it ("started", "NOT known by this screen's sound user: silent", ...).
+const char* SoundSaid(Sound s);
+
+// A screen's own menu sound by name, as the game's screens start theirs: the user's search first (kSoundSearch, the
+// one kScreenSound makes, given 8 zero bytes for the asset then the name), then kScreenSound(screen, name) only when
+// it found it. name: a game sound name (SoundName).
+Sound PlaySound(const Reader& read, const ScratchCall& call, std::uint64_t screen, const char* name);
 
 // COOP_MOD_SCREEN_* of a screen whose vtable is at main+vtable_offset.
 std::uint32_t KindOf(std::uint64_t vtable_offset);
