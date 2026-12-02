@@ -93,6 +93,12 @@ struct Spot {
     // Row 341: after the name, kept whole (coop_talk_marks.h Suffix: " …", " ♪", " ×"; ours, already clean)
     std::string mark;
 };
+// Row 387 (owner: a name tag's text in its player's tunic colour, every tunic): the tunic the player's puppet wears,
+// exactly (never lightened as the HUD's names, CoopDraw::Lifted): the Goron or Zora Tunic's cloth (`goron`, `zora`:
+// their look's, else the game's own) when `armor` (PLAYER_EQUIP's tunic piece) is that tunic, else `kokiri` (the
+// Kokiri tunic as painted on their puppet: CoopLook::PuppetTunic). 0xRRGGBB.
+std::uint32_t TagColour(std::string_view armor, std::uint32_t kokiri, std::uint32_t goron, std::uint32_t zora);
+
 // A scene pixel as a point of the game's layout: centre 0, y up, +-1920 across and +-1080 up (the projection's).
 std::array<float, 2> LayoutPoint(float x, float y, float width, float height);
 
