@@ -46,7 +46,7 @@ public:
             if (fec) continue;
             const auto time = std::filesystem::last_write_time(path, fec);
             if (fec) continue;
-            Entry& e = entries_[path.generic_string()];
+            ManifestFile& e = entries_[path.generic_string()];
             if (e.text == nullptr || e.size != size || e.time != time) {
                 auto text = std::make_unique<std::string>();
                 if (!ReadWhole(path, size, *text)) continue;   // (gone or denied between the look and the read)
@@ -75,13 +75,13 @@ private:
         out.resize(static_cast<std::size_t>(in.gcount()));   // (a file cut short since its size was read)
         return true;
     }
-    struct Entry {
+    struct ManifestFile {
         std::uintmax_t size = 0;
         std::filesystem::file_time_type time{};
         const std::string* text = nullptr;
     };
     mutable std::mutex mutex_;
-    std::map<std::string, Entry> entries_;
+    std::map<std::string, ManifestFile> entries_;
     std::vector<std::unique_ptr<std::string>> kept_;   // (never freed: the views stay valid)
     int reads_ = 0;
 };
