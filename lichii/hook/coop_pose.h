@@ -401,6 +401,15 @@ bool Writes(std::uint8_t number, std::uint64_t now_ms);
 // .carried, a carried player). Their puppets take no body pose (written or not) and Drives says no at once, so
 // the director plays the carried pose their samples name the same frame. Any thread.
 void SetAsShown(std::uint32_t players);
+// carry-fable-5 (owner rc0130 0931c9bff: "Carry animation still sliding"): what OnCalcFrame did on ONE watched actor
+// since the last call (a real Player that takes its player's poses while its Lifter holds, Director::PoseFrame):
+// frames a body pose was written, frames none came (no fresh pose of its skeleton), frames refused, and whether the
+// game kept the bone written the frame before or put its own over it. Calc thread. Another actor than the one
+// watched: watched from now on, zeros returned.
+struct ActorWrites {
+    unsigned written = 0, none = 0, refused = 0, kept = 0, overwritten = 0;
+};
+ActorWrites TakeWritesOf(std::uint64_t actor);
 // Tests only: every received track, our outbox, plan, log and SetAsShown back to a fresh start. The state is one
 // per process, so without it a test's poses (their times, their players) leak into the next test.
 void ResetForTests();

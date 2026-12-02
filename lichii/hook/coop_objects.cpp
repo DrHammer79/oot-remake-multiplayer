@@ -8032,9 +8032,17 @@ std::optional<LinkLifeWords> FindOurLinkLife(Core::System& system, std::uint64_t
 // LiftableRef (tools/puppet_pack/build.py write_player_liftable), so the carrier copy's own Lifter can lift our Link.
 // Every Lifter's try step (main+0x2e50570) takes a target only when its Liftable [[actor+0x270]+0x2c0] has halfword
 // +0x276 bit 2 set (lift-hot-model-3 (4)b.2). This step, on the calc thread every game frame, keeps that bit CLEAR on
-// our Link except while our co-op carry is on (held or thrown: OurInputOff) or the carrier's Lifter still holds us
-// (OurLinkLifterHeld), so nothing else (baby Dodongo, a hook, solo play) can ever take a real Link. It writes only
-// that bit, only when it differs; each change said once. No Liftable (an older pack, a skin's own player pack): nothing.
+// our Link except while our co-op carry is on (held or thrown: OurInputOff) and the carrier's Lifter does NOT hold us
+// yet (CoopLiftPlayer::LiftGateOpen), so nothing else (baby Dodongo, a hook, solo play) can ever take a real Link.
+// carry-fable-5 (owner rc0130 0931c9bff: "the player is just immediately dropped"; A 10426-10442, B 9313-9328: Lifter
+// state 3 for 8 frames, then state 0 with our Link still up and gravity 0): the bit means 'offered for a pick-up'. The
+// game's Liftable sets it itself only while its own state is idle (main+0x37bc48), and a Lifter that carries (state
+// 2 or 3) RESETS once its state counter +0x2b4 reaches 5 when the held Liftable still has it set (main+0x2e51cf0:
+// 0x2e51db8 `ldrh w8,[x0,#0x276]; tbnz w8,#2` -> return 1 -> main+0xff1660, state 0, held id -1). This step kept the
+// bit set for the whole carry (OurInputOff || OurLinkLifterHeld), so every hold ended 5 Lifter frames after its take.
+// Now it is open only until the take; while the Lifter holds us it is clear, as a held Cucco's is. After a drop the
+// Lifter no longer holds, so it opens again for the retries. It writes only that bit, only when it differs; each
+// change said once, with the Liftable's own state. No Liftable (an older pack, a skin's own player pack): nothing.
 void LiftGateStep(CoopPuppet::Guest& guest) {
     constexpr u64 kComponents = 0x270, kLiftable = 0x2c0, kFlags = 0x276;
     constexpr std::uint16_t kTakeBit = 1u << 2;
@@ -8049,15 +8057,25 @@ void LiftGateStep(CoopPuppet::Guest& guest) {
         !guest.Read(liftable + kFlags, &flags, sizeof flags)) {
         return;
     }
-    const bool want = CoopLiftPlayerGame::OurInputOff() || CoopPuppet::OurLinkLifterHeld();
+    const bool holds = CoopPuppet::OurLinkLifterHeld();
+    const bool want = CoopLiftPlayer::LiftGateOpen(CoopLiftPlayerGame::OurInputOff(), holds);
     const auto next = static_cast<std::uint16_t>(want ? (flags | kTakeBit) : (flags & ~kTakeBit));
     if (next != flags) guest.Write(liftable + kFlags, &next, sizeof next);
-    const int bit = want ? 1 : 0;
+    const int bit = want ? 1 : holds ? 2 : 0;
     if (bit != said || *link != said_link) {
         said = bit;
         said_link = *link;
-        LOG_INFO(Core, "coop: lift: our Link's Liftable (at {:#x}) {} (bit 2 of +0x276, was {:#x})", liftable,
-                 want ? "open to the carrier's Lifter (our co-op carry)" : "closed: no Lifter can take it", flags);
+        std::uint8_t valid = 0;
+        std::uint32_t state = 0;
+        guest.Read(liftable + 0x28, &valid, sizeof valid);  // the Liftable's own state (main+0x37bc48 reads both)
+        guest.Read(liftable + 0x2c, &state, sizeof state);
+        LOG_INFO(Core, "coop: lift: our Link's Liftable (at {:#x}) {} (bit 2 of +0x276, was {:#x}; its own state {}{})",
+                 liftable,
+                 want ? "open to the carrier's Lifter (our co-op carry, until the take)"
+                      : holds ? "closed while the carrier's Lifter holds it (a Lifter drops what is still offered: "
+                                "carry-fable-5)"
+                              : "closed: no Lifter can take it",
+                 flags, state, (valid & 1) != 0 ? "" : " (not set)");
     }
 }
 

@@ -831,6 +831,9 @@ struct StateData {
     std::map<std::uint8_t, Evenness> evenness;  // the puppets' shown body pose
     unsigned sent = 0, received = 0, written = 0, refused = 0, kept = 0, overwritten = 0;
     unsigned pieces_sent_n = 0, pieces_written = 0;
+    // carry-fable-5 (TakeWritesOf): the one watched actor and its counts.
+    std::uint64_t watch_actor = 0;
+    ActorWrites watch;
 };
 struct State : public StateData {
     std::mutex mutex;
@@ -984,8 +987,10 @@ bool WritePose(State& s, CoopPuppet::Guest& guest, std::uint64_t actor, const Po
         last->bone < bones.size()) {
         if (Moved(bones[last->bone].rows, last->rows, 12)) {
             ++s.overwritten;
+            if (actor == s.watch_actor) ++s.watch.overwritten;
         } else {
             ++s.kept;
+            if (actor == s.watch_actor) ++s.watch.kept;
         }
     }
 
@@ -1065,6 +1070,17 @@ bool Drives(std::uint8_t number, std::uint64_t now_ms) {
     std::uint64_t last = 0;
     for (const auto& [skeleton, track] : s.tracks[number]) last = std::max(last, track.last_ms());
     return last != 0 && now_ms - std::min(now_ms, last) < kFreshMs;
+}
+
+ActorWrites TakeWritesOf(std::uint64_t actor) {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    if (actor != s.watch_actor) {
+        s.watch_actor = actor;
+        s.watch = ActorWrites{};
+        return ActorWrites{};
+    }
+    return std::exchange(s.watch, ActorWrites{});
 }
 
 bool Writes(std::uint8_t number, std::uint64_t now_ms) {
@@ -1180,6 +1196,9 @@ void OnCalcFrame(CoopPuppet::Guest& guest, std::uint64_t main_base,
         if (actor == 0 || number >= s.tracks.size()) continue;
         if (AsShown(number)) continue;  // lift-anim-0131: carried: its AS command shows it, not its bones
         const Wrote body = WriteFor(s, guest, number, actor, now_ms, true);
+        if (actor == s.watch_actor) {
+            ++(body == Wrote::written ? s.watch.written : body == Wrote::refused ? s.watch.refused : s.watch.none);
+        }
         if (body == Wrote::written) {
             ++s.written;
             s.body_written_ms[number] = now_ms;
