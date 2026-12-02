@@ -166,6 +166,8 @@ void ForgetBosses();  // below: a new session, the title or a new game run
 std::optional<CoopPuppet::Call> CarriedGravityStep(CoopPuppet::Guest& guest, bool after_call);  // lift-hold-0131
 std::optional<CoopPuppet::Call> ThrownVelocityStep(CoopPuppet::Guest& guest, bool after_call,
                                                    std::uint64_t result);  // lift-throw-0131-2
+std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool after_call,
+                                              std::uint64_t result);  // row 385
 // Boss bodies whose intro this game has not played (SetUnreadyBosses, below).
 std::mutex g_unready_mutex;
 std::vector<std::string> g_unready;
@@ -293,7 +295,9 @@ constexpr u64 kNameCell = 0x50;
 constexpr u64 kNameCells = 400;
 // Row 362: the s32 the game's blackboard setter takes for the turning floor's direction keys (coop_pivot.h kDirKeys).
 constexpr u64 kBlockFloorDir = kBlockNames + kNameCell * kNameCells;
-constexpr u64 kBlockSize = kBlockFloorDir + 0x10;
+// Row 385: the zero velocity (3 x f32) a held copy's controller is given after its teleport (Mover::StillCall).
+constexpr u64 kBlockStill = kBlockFloorDir + 0x10;
+constexpr u64 kBlockSize = kBlockStill + 0x10;
 // The game's blackboard s32 setter (x0 the blackboard, x1 the key's name slot, x2 the value): coop_brain_state.h's.
 constexpr u64 kSetBoardS32 = CoopBrainState::addr::kSetS32;
 // Calls a finished turn's direction keys may take before they are given up (a key the game keeps locked).
@@ -768,6 +772,9 @@ public:
         // jitter-b (coop_follow.h): a townsperson's velocity, metres a second: followed
         // each game frame from when it was wished. Unset: written where it is.
         std::optional<std::array<float, 3>> velocity;
+        // Row 385 (PoseWrite::still): held by its owner / moved by another game: its speed is cleared after the
+        // teleport (StillCall), as the setter keeps it and it sank out of the holder's hands between places.
+        bool still = false;
     };
 
     using Hit = CoopHitReplay::Hit;
@@ -1061,6 +1068,12 @@ public:
             block_ = result;
             return std::nullopt;  // next frame
         }
+        if (after_call && still_after_) {
+            // Row 385: the teleport of a held copy just ran: its speed is cleared by its controller's own call.
+            if (auto c = StillCall(guest, *std::exchange(still_after_, std::nullopt))) {
+                return c;
+            }
+        }
         if (after_call && node_ask_) {
             // Row 244: the game's own answer to what the start would ask (ForceOnState, kLogicBoolFn) for a followed
             // block. On, with the rest off its goal: the start would put it back on its answer (the room load of a
@@ -1123,6 +1136,7 @@ public:
             }
         }
         if (!after_call) {
+            still_after_.reset();  // (its teleport's after-call never came)
             alias_after_.reset();  // its play's frame ended before we were asked again
             node_after_.reset();   // (its after-call never came: nothing to check)
             if (node_ask_ && node_starts_.size() < 16) {
@@ -1143,7 +1157,8 @@ public:
                 }
             }
             if (block_ == 0 && main_ != 0 && !allocating_ &&
-                (!plays_.empty() || !node_starts_.empty() || floor_.has_value() || floor_dir_.has_value()) &&
+                (!plays_.empty() || !node_starts_.empty() || floor_.has_value() || floor_dir_.has_value() ||
+                 std::any_of(poses_.begin(), poses_.end(), [](const Pose& p) { return p.still; })) &&
                 !alloc_tried_) {
                 allocating_ = true;
                 alloc_tried_ = true;
@@ -1493,6 +1508,9 @@ public:
                 guest.Write(p.actor + kActorPosition, followed.transform.data(), 12);
             }
             ++moved_;
+            if (p.still && block_ != 0) {
+                still_after_ = p.actor;  // row 385: its speed cleared right after this teleport
+            }
             CoopPuppet::Call c;
             c.function = main_ + kSetMatrix;
             c.x[0] = p.actor;
@@ -1545,6 +1563,45 @@ public:
             }
         }
         return std::nullopt;
+    }
+
+    // Row 385 (CoopLiftPlayer::HeldCopyStill): the call that clears a held copy's speed right after its teleport:
+    // its controller ([[[[[actor+0x270]+0x50]+0x20]+0x10]+8], as our Link's) gets velocity 0 through its own slot
+    // 0x78, only when that is the proven SetLinearVelocity; another class is said once per vtable (main+offset), so
+    // the rc log names the class whose call is to be proven next. Nothing: no call (the next work goes on).
+    std::optional<CoopPuppet::Call> StillCall(CoopPuppet::Guest& guest, u64 actor) {
+        namespace tv = CoopLiftPlayer::thrown_velocity;
+        if (block_ == 0 || main_ == 0 || !Alive(guest, actor)) {
+            return std::nullopt;
+        }
+        u64 p = actor;
+        for (const u64 offset : CoopLiftPlayer::carried_gravity::kChain) {
+            if (p == 0 || !guest.Read(p + offset, &p, sizeof p)) p = 0;
+        }
+        u64 vtable = 0, function = 0;
+        if (p != 0) {
+            guest.Read(p, &vtable, sizeof vtable);
+            if (vtable != 0) guest.Read(vtable + tv::kSlotSetLinearVelocity, &function, sizeof function);
+        }
+        static constexpr std::array<float, 4> kZero{};
+        if (!CoopLiftPlayer::HeldCopyStill(true, main_, vtable, function) ||
+            !guest.Write(block_ + kBlockStill, kZero.data(), sizeof kZero)) {
+            if (still_said_.size() < 64 && still_said_.insert(vtable).second) {
+                LOG_INFO(Core, "coop: objects: held copy {:#x}: its controller {:#x} (vtable {:#x} = main+{:#x}, slot "
+                               "0x78 {:#x}) is not the proven class (main+{:#x}): its speed is not cleared (row 385)",
+                         actor, p, vtable, vtable >= main_ ? vtable - main_ : 0, function, tv::kControllerVtable);
+            }
+            return std::nullopt;
+        }
+        if (stilled_++ == 0) {
+            LOG_INFO(Core, "coop: objects: held copy {:#x}: its speed cleared after each teleport (controller vtable "
+                           "main+{:#x}, row 385)", actor, vtable - main_);
+        }
+        CoopPuppet::Call c;
+        c.function = function;
+        c.x[0] = p;
+        c.x[1] = block_ + kBlockStill;
+        return c;
     }
 
     // Present thread: the copies whose own AI put another animation in slot 0
@@ -1856,6 +1913,9 @@ private:
     std::size_t framed_ = 0;  // frames set on a copy already showing the name
     u64 want_ms_ = 0;
     std::optional<std::tuple<u64, std::int32_t, float>> frame_after_;  // actor, slot, frame: set after the play
+    std::optional<u64> still_after_;      // row 385: a held copy just teleported: its speed is cleared next
+    std::unordered_set<u64> still_said_;  // row 385: controller classes (vtables) said once as not proven
+    u64 stilled_ = 0;                     // row 385: speed clears made (the stats line)
     // Walking townspeople (coop_npc_anim.h): actor, the AI's name pointer
     // and name, and what we played: aliased after the play.
     std::optional<std::tuple<u64, u64, std::string, std::string>> alias_after_;
@@ -2771,6 +2831,12 @@ public:
                                    [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                       std::uint64_t) -> std::optional<CoopPuppet::Call> {
                                        return ThrownVelocityStep(guest, after_call, result);
+                                   });
+                // Row 385: held, our Link's velocity is 0 every frame (the setter's teleport keeps its fall speed).
+                CoopSvc::AddCaller(CoopCallerOrders::kLiftHeldStill,
+                                   [](CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
+                                      std::uint64_t) -> std::optional<CoopPuppet::Call> {
+                                       return HeldStillStep(guest, after_call, result);
                                    });
                 // ai-switches: another player on our step switch: its contact bool through the game's set-bool.
                 CoopSvc::AddCaller(CoopCallerOrders::kSwitchStand,
@@ -7120,6 +7186,7 @@ private:
             Mover::Pose p;
             p.actor = w.address;
             p.asleep = asleep;
+            p.still = w.still;  // row 385: held by its owner / moved by another game
             std::copy(w.position.begin(), w.position.end(), p.transform.begin());
             if (w.rotation) {
                 std::copy(w.rotation->begin(), w.rotation->end(), p.transform.begin() + 3);
@@ -8034,6 +8101,79 @@ std::optional<CoopPuppet::Call> ThrownVelocityStep(CoopPuppet::Guest& guest, boo
         LOG_INFO(Core, "coop: lift: our thrown Link is given {:.2f} {:.2f} {:.2f} m/s (its controller's "
                        "SetLinearVelocity main+{:#x}, vtable main+{:#x})",
                  (*out.give)[0], (*out.give)[1], (*out.give)[2], tv::kSetLinearVelocity, vtable - main);
+    }
+    pending_give = true;
+    CoopPuppet::Call c;
+    c.function = function;
+    c.x[0] = p;
+    c.x[1] = block;
+    return c;
+}
+
+// Row 385 (CoopLiftPlayer::HeldStill, coop_lift_player.h): the calc thread's step while our Link is held. The
+// carrier's place reaches our Link through the game's setter, a queued teleport that KEEPS the body's speed, and
+// gravity 0 clears none: our Link sank to the floor between places and was snapped back to the hands (the owner's
+// loop). So, held, its controller's own SetLinearVelocity (slot 0x78, only the proven main+0x539cd0, as the throw)
+// gets 0 every frame, from a 16-byte block of the game's malloc (once, zeroed before each call). Each miss said once.
+std::optional<CoopPuppet::Call> HeldStillStep(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result) {
+    namespace tv = CoopLiftPlayer::thrown_velocity;
+    static CoopLiftPlayer::HeldStill still;
+    static u64 block = 0, block_main = 0;
+    static bool asked_block = false, pending_give = false, miss_said = false;
+    // A new game process (another main): the old block is not its memory (as ThrownVelocityStep).
+    if (const u64 m = TheWalkMain().load(); m != 0 && m != block_main) {
+        block_main = m;
+        block = 0;
+        asked_block = false;
+        pending_give = false;
+        still = CoopLiftPlayer::HeldStill{};
+        miss_said = false;
+    }
+    if (after_call) {
+        if (asked_block) {
+            block = result;
+        } else if (pending_give) {
+            still.Given();
+        }
+        asked_block = false;
+        pending_give = false;
+        return std::nullopt;
+    }
+    asked_block = false;
+    pending_give = false;
+    const bool held = CoopLiftPlayerGame::OurInputOff() && !CoopLiftPlayerGame::OurThrow();
+    const auto link = OurLinkActor();
+    const auto out = still.Frame(held, link.value_or(0));
+    if (!out.give) return std::nullopt;
+    const u64 main = TheWalkMain().load();
+    if (main == 0) return std::nullopt;
+    if (block == 0) {  // the velocity's guest block: the game's own malloc, once
+        asked_block = true;
+        CoopPuppet::Call c;
+        c.function = main + tv::kMalloc;
+        c.x[0] = tv::kBlockSize;
+        return c;
+    }
+    u64 p = *link;
+    for (const u64 offset : CoopLiftPlayer::carried_gravity::kChain) {
+        if (p == 0 || !guest.Read(p + offset, &p, sizeof p)) p = 0;
+    }
+    static constexpr std::array<float, 4> kZero{};
+    u64 vtable = 0, function = 0;
+    if (p == 0 || !guest.Read(p, &vtable, sizeof vtable) ||
+        !guest.Read(vtable + tv::kSlotSetLinearVelocity, &function, sizeof function) ||
+        !CoopLiftPlayer::VelocityCallOk(main, vtable, function) || !guest.Write(block, kZero.data(), sizeof kZero)) {
+        if (!std::exchange(miss_said, true)) {
+            LOG_WARNING(Core, "coop: lift: our held Link's controller is not the proven class (controller {:#x}, "
+                              "vtable {:#x} = main+{:#x}, slot 0x78 {:#x}; want main+{:#x}): its speed is not cleared",
+                        p, vtable, vtable >= main ? vtable - main : 0, function, tv::kSetLinearVelocity);
+        }
+        return std::nullopt;
+    }
+    if (out.first) {
+        LOG_INFO(Core, "coop: lift: our held Link's speed cleared each frame (its controller's SetLinearVelocity "
+                       "main+{:#x}, vtable main+{:#x}): no sinking out of the carrier's hands",
+                 tv::kSetLinearVelocity, vtable - main);
     }
     pending_give = true;
     CoopPuppet::Call c;

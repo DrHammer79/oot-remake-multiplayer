@@ -1235,6 +1235,7 @@ void WorldSync::Poses(std::uint64_t now_us, std::vector<CoopObjects::PoseWrite>&
             w.address = address;
             w.position = s->position;
             w.rotation = CoopObjects::MatOf(s->rotation);
+            w.still = true;  // row 385: placed from another game's moves each frame (carried, thrown, pushed)
             out.push_back(w);
         }
     }

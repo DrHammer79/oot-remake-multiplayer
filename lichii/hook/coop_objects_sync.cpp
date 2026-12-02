@@ -5128,6 +5128,8 @@ void Sync::Poses(std::uint64_t now_us, std::vector<PoseWrite>& out) const {
         if (rotation) {
             w.rotation = MatOf(*rotation);
         }
+        // Row 385: its owner holds it (the owner's slot 0 plays the lifted command): held still between places.
+        w.still = last.animation && CoopSensorClaim::Carried(AnimationBase(last.animation->name));
         if (IsBoss(o.name) && w.position[1] < o.first_position[1] - kBossFallBelowStartM) {
             ++boss_copies_kept_;
             continue;  // row 178: the owner's boss fell out of its room: ours stays in it
