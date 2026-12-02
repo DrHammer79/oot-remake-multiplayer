@@ -116,3 +116,26 @@ TEST_CASE("rejoin ease: its turn goes the short way round to the owner's (Gohma 
     CHECK_FALSE(f.Place(kBoss, Vec3{0.0f, 0.0f, 0.0f}, std::nullopt, Vec3{std::nanf(""), 0.0f, 0.0f}, std::nullopt,
                         0.0));
 }
+
+// enemy-sync phase 2 (reports/design-enemy-sync.md): plain enemy copies are eased too, but their first put is exact.
+TEST_CASE("rejoin ease: a plain enemy copy is put exactly the first time, eased only back from a gap") {
+    RejoinEase e;
+    constexpr std::uint64_t kBaba = 0x2000;
+    const Vec3 owner{0.0f, 0.0f, 0.0f};
+    // First put (a room entered after its owner), 5 m from where its own game spawned it: exactly there at once.
+    CHECK_FALSE(e.Place(kBaba, owner, std::nullopt, Vec3{5.0f, 0.0f, 0.0f}, std::nullopt, 0.0, false));
+    e.EndFrame();
+    CHECK_FALSE(e.Easing(kBaba));
+    // Not put for a while (its own time, or 2.5 s with no samples): its AI walked it 5 m off. The next put eases.
+    for (int i = 0; i < 30; ++i) {
+        e.EndFrame();
+    }
+    const auto p = e.Place(kBaba, owner, std::nullopt, Vec3{5.0f, 0.0f, 0.0f}, std::nullopt, 40 * kFrameMs, false);
+    REQUIRE(p);
+    CHECK(Apart(p->position, owner) > 4.0f);  // from where its game has it, not one frame to the owner's place
+    CHECK(e.Easing(kBaba));
+    e.EndFrame();
+    CHECK(e.TakeCounts().first == 1);
+    // A boss's first put still eases (row 347, unchanged).
+    CHECK(e.Place(kBoss, owner, std::nullopt, Vec3{5.0f, 0.0f, 0.0f}, std::nullopt, 41 * kFrameMs));
+}

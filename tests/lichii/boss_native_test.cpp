@@ -4647,3 +4647,98 @@ TEST_CASE("boss shots: a bullet's actor is read before she is listed, while its 
     CHECK(t.Bullets() == 0);
     CHECK_FALSE(t.OwnerShots(kTwinrova, 3000));
 }
+
+// enemy-sync phase 2 (reports/design-enemy-sync.md, 'held from the first frame').
+TEST_CASE("native boss: enemy-sync phase 2, the owner sends its state now from its first step, before any change") {
+    Table t;
+    t.SetOn(true, true);
+    CHECK(t.HeldFromFirstOn());  // on by default
+    Boss baba{kActor, kBsa, Role::owner, "Enemy_DekuBaba", 2};
+    baba.plain = true;
+    t.Publish({baba});
+    FakeGuest g;
+    const std::int32_t now = 7;
+    g.Write(kBsa + addr::kBsaBrainVerb, &now, 4);
+    CHECK_FALSE(t.OwnerState(kActor));  // (not stepped yet)
+    CHECK_FALSE(t.Step(g, false, 0, kMain));  // nothing to call
+    auto s = t.OwnerState(kActor);
+    REQUIRE(s);  // no change of its AI kept, its state now goes out all the same (no have_mine needed)
+    CHECK(s->seq == 0);
+    CHECK(s->brain_verb == 7);
+    CHECK(s->recent.empty());
+    CHECK_FALSE(s->action);
+    CHECK(t.Totals().owner_state_now == 1);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    CHECK(t.Totals().owner_state_now == 1);  // (once)
+    // Its first change joins on as seq 1.
+    CHECK_FALSE(t.OnBrainVerb(kBsa, 3, false, false));
+    s = t.OwnerState(kActor);
+    REQUIRE(s);
+    CHECK(s->seq == 1);
+    REQUIRE(s->recent.size() == 1);
+    CHECK(s->recent.front().seq == 1);
+}
+
+TEST_CASE("native boss: enemy-sync phase 2, no state now in our event or with the kill switch off") {
+    FakeGuest g;
+    const std::int32_t now = 7;
+    g.Write(kBsa + addr::kBsaBrainVerb, &now, 4);
+    {
+        Table t;
+        t.SetOn(true, true);
+        t.Publish({Gohma(Role::owner)});
+        t.SetEvent(true);  // our event's verbs are its cutscene's
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK_FALSE(t.OwnerState(kActor));
+    }
+    {
+        Table t;
+        t.SetOn(true, true);
+        t.SetHeldFromFirst(false);  // LICHII_COOP_COPY_BODY=0: as before
+        CHECK_FALSE(t.HeldFromFirstOn());
+        t.Publish({Gohma(Role::owner)});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK_FALSE(t.OwnerState(kActor));
+        CHECK(t.Totals().owner_state_now == 0);
+    }
+    CHECK(CopyBodySwitch(""));
+    CHECK(CopyBodySwitch("1"));
+    CHECK_FALSE(CopyBodySwitch("0"));
+}
+
+TEST_CASE("native boss: enemy-sync phase 2, a copy is held at the owner's state now, then makes its changes in order") {
+    Table t;
+    t.SetOn(true, true);
+    Boss baba{kActor, kBsa, Role::copy, "Enemy_DekuBaba", 2};
+    baba.plain = true;
+    t.Publish({baba});
+    FakeGuest g;
+    const std::int32_t here = 7;
+    g.Write(kBsa + addr::kBsaBrainVerb, &here, 4);
+    CHECK_FALSE(t.OnBrainVerb(kBsa, 2, false, false));  // before any owner's sample: its own, as before
+    t.Receive(kActor, BossBsa{0, 7, std::nullopt, {}});  // the owner's state now (seq 0, nothing recent)
+    CHECK(t.OnBrainVerb(kBsa, 2, false, false));  // held: its own change is skipped
+    CHECK(t.Totals().held_first == 1);
+    bool noted = false;
+    for (const std::string& line : t.TakeNotes()) {
+        noted = noted || line.find("held from the owner's first state") != std::string::npos;
+    }
+    CHECK(noted);
+    CHECK_FALSE(t.Step(g, false, 0, kMain));  // already in the owner's brain verb: no call
+    // Every sample carries the same state: nothing new.
+    t.Receive(kActor, BossBsa{0, 7, std::nullopt, {}});
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    // The owner's first change (seq 1) joins on and is made through the game's function.
+    t.Receive(kActor, BossBsa{1, 3, std::nullopt, {BossChange{1, BossBrain{3, false}}}});
+    auto c = t.Step(g, false, 0, kMain);
+    REQUIRE(c);
+    CHECK(c->function == kMain + addr::kSetBrainVerb);
+    CHECK(c->x[1] == 3);
+    CHECK(c->x[2] == 0);  // (the owner's change itself, not a resync)
+    CHECK(t.Totals().resyncs == 0);
+    // A new owner's first state: held again, but said once per copy.
+    baba.owner = 3;
+    t.Publish({baba});
+    t.Receive(kActor, BossBsa{0, 3, std::nullopt, {}});
+    CHECK(t.Totals().held_first == 1);
+}

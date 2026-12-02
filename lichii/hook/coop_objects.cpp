@@ -7451,12 +7451,19 @@ private:
         // game has it to its owner's place (coop_rejoin_ease.h), not put there in one frame.
         {
             const double now_ms = static_cast<double>(SteadyNowMs());
+            // enemy-sync phase 2: plain enemy copies of the brain path too (back from their own time or a sample
+            // gap: eased, not snapped); their first put is exact (a room entered after its owner). Off with
+            // LICHII_COOP_COPY_BODY=0.
+            const bool plain_eased = CoopBossNative::TheTable().HeldFromFirstOn();
             for (Mover::Pose& p : wish) {
                 const auto name = names_.find(p.actor);
                 // Copies only: never our own boss's row 178 put back (one frame, its fight start at once).
                 const u8 owner = sync_.OwnerAt(p.actor);
-                if (p.asleep || owner == 0 || owner == self_ || name == names_.end() ||
-                    !IsBossOrPart(name->second.first)) {
+                if (p.asleep || owner == 0 || owner == self_ || name == names_.end()) {
+                    continue;
+                }
+                const bool boss = IsBossOrPart(name->second.first);
+                if (!boss && !(plain_eased && OnBrainPath(name->second.first))) {
                     continue;
                 }
                 std::array<float, 12> game{};
@@ -7482,7 +7489,7 @@ private:
                     target_turn = QuatOf(m);
                 }
                 const CoopRejoinEase::Vec3 target{p.transform[0], p.transform[1], p.transform[2]};
-                const auto eased = rejoin_.Place(p.actor, target, target_turn, actual, actual_turn, now_ms);
+                const auto eased = rejoin_.Place(p.actor, target, target_turn, actual, actual_turn, now_ms, boss);
                 if (!eased) {
                     continue;
                 }
