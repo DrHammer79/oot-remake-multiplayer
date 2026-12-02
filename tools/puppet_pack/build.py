@@ -2651,7 +2651,9 @@ def write_skins(romfs, out_romfs, dicts, table, skins, ai_rows=None, new_ai=None
             t.add_new(strip_zs(dst), ((len(pack) + 0x1F) & ~0x1F) + PACK_SIZE_MARGIN)
             ap_size = max(t.get(actor_param_path(item)) or 0,
                           (sk.table.get(actor_param_path(item)) if sk.table is not None else None) or 0)
-            t.add_new(actor_param_path(actor), max(ap_size, len(ap) + PACK_SIZE_MARGIN))
+            # (the item's ActorParam with a longer ModelInfoRef: its entry grows by the room it grew, as grown_entry)
+            t.add_new(actor_param_path(actor), max(ap_size + grown_room(g_members, [actor_param_path(item)], ap),
+                                                   len(ap) + PACK_SIZE_MARGIN))
             t.add_new(f"Component/ModelInfo/{actor}.engine__component__ModelInfo.bgyml",
                           max(t.get(info_src) or 0, len(info) + PACK_SIZE_MARGIN))
             row = dict(ai_rows[item], __RowId=actor, ModelProjectName=project, FmdbName=fmdb)
