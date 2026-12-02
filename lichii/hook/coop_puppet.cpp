@@ -2939,12 +2939,13 @@ std::optional<float> Director::Frame(Guest& guest, std::uint64_t controller) {
     return frame;
 }
 
-std::optional<std::string> Director::Playing(Guest& guest, std::uint64_t controller) {
+std::optional<std::string> Director::Playing(Guest& guest, std::uint64_t controller, std::int32_t index) {
+    constexpr std::uint64_t kSlotStride = 0x48;  // (coop_puppet.h, Animation: 0x48 bytes each, the first 8 the slot)
     std::int32_t count = 0;
     std::uint64_t slots = 0, slot0 = 0, text = 0;
-    if (!ReadValue(guest, controller + addr::kSlotCount, count) || count <= 0 ||
+    if (!ReadValue(guest, controller + addr::kSlotCount, count) || count <= 0 || index < 0 || index >= count ||
         !ReadValue(guest, controller + addr::kSlots, slots) || slots == 0 ||
-        !ReadValue(guest, slots, slot0) || slot0 == 0 ||
+        !ReadValue(guest, slots + kSlotStride * static_cast<std::uint64_t>(index), slot0) || slot0 == 0 ||
         !ReadValue(guest, slot0 + addr::kSlotName, text) || text == 0) {
         return std::nullopt;
     }
@@ -2970,6 +2971,51 @@ std::optional<std::string> Director::Playing(Guest& guest, std::uint64_t control
         at = end;
     }
     return std::nullopt;  // no end within the buffer's size
+}
+
+// carry-fable-5 (CoopCarriedPose::WalkLayer): the Player AS's upper-body slot, never guessed: the slot of our own
+// Link that plays 'LiftWait' (seen while our Link carries: final), else the first slot from 1 on whose command name
+// holds 'Upper'. Scanned every 30 frames until final; what our Link's slots play is said once, and each find.
+std::int32_t Director::UpperSlot(Guest& guest) {
+    static std::int32_t s_upper = 0;
+    static bool s_final = false, s_listed = false;
+    static std::uint64_t s_scanned = 0, s_main = 0;
+    if (input_.main_base != s_main) {  // a new game process
+        s_main = input_.main_base;
+        s_upper = 0;
+        s_final = s_listed = false;
+        s_scanned = 0;
+    }
+    if (s_final || (s_scanned != 0 && frames_ - s_scanned < 30)) return s_upper;
+    s_scanned = frames_ != 0 ? frames_ : 1;
+    const std::uint64_t ours = CoopPose::FindPlayer(guest, input_.main_base);
+    const std::uint64_t controller = ours != 0 ? Controller(guest, ours) : 0;
+    std::int32_t count = 0;
+    if (controller == 0 || !ReadValue(guest, controller + addr::kSlotCount, count) || count <= 1) return s_upper;
+    std::int32_t found = 0;
+    bool final = false;
+    std::string found_name, list;
+    for (std::int32_t i = 0; i < std::min(count, addr::kMaxAsSlots); ++i) {
+        const std::optional<std::string> name = Playing(guest, controller, i);
+        list += (i != 0 ? ", " : "") + std::to_string(i) + " '" + name.value_or("?") + "'";
+        if (i == 0 || !name || final) continue;
+        if (*name == CoopCarriedPose::kWalkCommand) {
+            found = i;
+            found_name = *name;
+            final = true;
+        } else if (found == 0 && CoopCarriedPose::UpperCommand(*name)) {
+            found = i;
+            found_name = *name;
+        }
+    }
+    if (!std::exchange(s_listed, true)) Say("carry walk layer: our Link's AS slots play: " + list);
+    if (found != 0 && (found != s_upper || (final && !s_final))) {
+        Say("carry walk layer: AS slot " + std::to_string(found) + " is the upper-body slot (our Link plays '" +
+            found_name + "' on it" + (final ? ": final)" : ")") + "; all slots: " + list);
+    }
+    if (found != 0) s_upper = found;
+    s_final = final;
+    return s_upper;
 }
 
 std::optional<Call> Director::SetFrame(Slot& slot, std::uint64_t controller, float frame) {
@@ -3398,13 +3444,20 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     // holds an object and the sample is no Lift* command, the command is the game's own lift-up, which ends arms up
     // (CoopCarriedPose::HeldObjectCommand). Its body poses come on top (HolderTakesPose): this clip is what shows
     // under them, and all that shows if no pose comes.
-    command = std::string(
+    // carry-fable-5 (CoopCarriedPose::WalkLayer): once its upper slot shows 'LiftWait' (asked below), slot 0 follows
+    // its player's sampled stand or move instead of the pinned clip, so its legs walk under the raised arms.
+    static std::array<CoopCarriedPose::WalkLayer, CoopCarriedPose::Carriers::kNumbers> s_walk;
+    CoopCarriedPose::WalkLayer& walk = s_walk[number];
+    const std::string sample = command;
+    const bool holds_object = slot.object_actor != 0 && slot.object_last_held;
+    const bool legs = holds_object && walk.Shows() && !sample.empty() && !CoopCarriedPose::CarrierCommand(sample);
+    if (!legs) command = std::string(
         CoopCarriedPose::HeldObjectCommand(command, slot.object_actor != 0 && slot.object_last_held));
     // Row 414: an object its Lifter holds for its player is a carry too (arms up, as on its player's screen).
     const bool carrying = ((slot.third_carried != 0 && slot.third_last_held) ||
                            (slot.object_actor != 0 && slot.object_last_held)) &&
                           slot.actor != 0 && slot.block != 0 &&
-                          CoopCarriedPose::CarrierCommand(command) && command.size() < block::kAnimCapacity;
+                          (legs || CoopCarriedPose::CarrierCommand(command)) && command.size() < block::kAnimCapacity;
     const bool was = carriers.Held(number);
     if (!carrying && !was) return std::nullopt;
     if (carriers.SteppedIn(number, frames_)) return std::nullopt;  // once a frame (Carriers::Frame), before any read
@@ -3417,6 +3470,69 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     if (!was && carriers.Held(number)) {
         Say(who + " carries on this game: its real Player held in its carry '" + command + "' (was '" +
             playing.value_or("?") + "')");
+    }
+    // carry-fable-5, the walk layer's own step (not on a frame slot 0 is played: one call a step).
+    if (d != Do::play) {
+        using Walk = CoopCarriedPose::WalkLayer::Do;
+        const std::int32_t upper = carrying && holds_object ? UpperSlot(guest) : 0;
+        const bool want_upper = upper > 0 && carriers.Held(number) && !CoopCarriedPose::CarrierCommand(sample);
+        const std::optional<std::string> upper_now =
+            want_upper && controller != 0 ? Playing(guest, controller, upper) : std::nullopt;
+        const bool shows = upper_now && *upper_now == CoopCarriedPose::kWalkCommand;
+        const bool showed = walk.Shows();
+        const Walk wd = walk.Frame(want_upper, upper, shows, frames_);
+        carriers.SetUpper(number, want_upper ? upper : -1);
+        if (shows && !showed) {
+            Say(who + " carry walk layer: its real Player's AS slot " + std::to_string(upper) + " shows '" +
+                std::string(CoopCarriedPose::kWalkCommand) + "' after " + std::to_string(walk.Asks()) +
+                " asks: slot 0 follows its player's '" + sample + "' (legs walk, arms up)");
+        }
+        if (walk.GaveUp()) {
+            Say(who + " carry walk layer: AS slot " + std::to_string(upper) + " never showed '" +
+                std::string(CoopCarriedPose::kWalkCommand) + "' (it plays '" + upper_now.value_or("?") + "' after " +
+                std::to_string(CoopCarriedPose::WalkLayer::kMaxAsks) + " asks): the pinned carry clip stays");
+        }
+        if (wd == Walk::sync_upper && slot.actor != 0 && walk.Upper() > 0) {
+            Say(who + " carry walk layer over: AS slot " + std::to_string(walk.Upper()) + " follows slot 0 again");
+            if (d == Do::release) Say(who + "'s carry pose released: its own animation again");
+            Call c;
+            c.function = input_.main_base + addr::kSyncAsSlot;
+            c.x[0] = slot.actor;
+            c.x[1] = 0;
+            c.x[2] = static_cast<std::uint64_t>(walk.Upper());
+            pending_ = Pending::carrier_pose;
+            return c;
+        }
+        if (wd == Walk::play_upper && d == Do::nothing) {
+            const std::string_view lift = CoopCarriedPose::kWalkCommand;
+            const std::uint64_t text = slot.block + block::kAnimText + block::kAnimCapacity * slot.anim_buffer;
+            std::array<char, block::kAnimCapacity> name{};
+            std::memcpy(name.data(), lift.data(), lift.size());
+            std::array<std::uint8_t, 0x30> request{};
+            const float rate = 1.0f;
+            const float unset = -1.0f;
+            const float fade_in = addr::FadeInFrames(rate);
+            std::memcpy(request.data() + 0x00, &slot.actor, 8);
+            std::memcpy(request.data() + 0x08, &text, 8);
+            std::memcpy(request.data() + 0x10, &upper, 4);
+            std::memcpy(request.data() + addr::kPlayRate, &rate, 4);
+            std::memcpy(request.data() + addr::kPlayDefaultMorph, &unset, 4);
+            std::memcpy(request.data() + addr::kPlayFadeIn, &fade_in, 4);
+            const std::uint64_t at = slot.block + block::kPlayRequest;
+            if (guest.Write(text, name.data(), name.size()) && guest.Write(at, request.data(), request.size())) {
+                slot.anim_buffer ^= 1;
+                if (walk.Asks() == 1) {
+                    Say(who + " carry walk layer: '" + std::string(lift) + "' asked on its real Player's AS slot " +
+                        std::to_string(upper) + " (it plays '" + upper_now.value_or("?") + "'; slot 0 '" +
+                        playing.value_or("?") + "')");
+                }
+                Call c;
+                c.function = input_.main_base + addr::kPlayAs;
+                c.x[0] = at;
+                pending_ = Pending::carrier_pose;
+                return c;
+            }
+        }
     }
     switch (d) {
     case Do::nothing:

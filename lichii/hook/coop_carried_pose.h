@@ -212,6 +212,65 @@ inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now, bool
     if (CarryPose(now)) return UnderPoseCopy::keep;  // still in the carry (or its last frames in the show delay)
     return UnderPoseCopy::replay;
 }
+// carry-fable-5, the carry walk layer (coord reports/carry-walk-layer.md; owner rc0130 0931c9bff: "Carry animation
+// still sliding"). On its player's own screen a carried OBJECT shows as the game's 'LiftWait' on the Player's partial
+// upper-body AS slot (the Lift sub action plays it) over the ordinary stand or move on slot 0; the sample carries
+// slot 0 only. A real Player that holds an object for its player got one clip pinned on slot 0 ('LiftUp'), so under
+// the pose copy, or with the pose copy overwritten by its own animation, its legs stood still while it was moved.
+// The layer: 'LiftWait' asked on the upper slot U (the game's play call with the request's slot index U), and once U
+// shows it, slot 0 follows its player's sampled command (its legs walk) instead of the pinned clip. It runs UNDER
+// the pose copy at all times (nothing to detect): poses that take cover it, poses the game overwrites leave it
+// showing. U is never guessed: it is read from our own Link's slots (the slot playing 'LiftWait', else a command
+// whose name holds 'Upper': 'LiftWait' and 'ItemEmptyUpper' are the same command class in the AS file). No U: the
+// pinned clip as before.
+inline constexpr std::string_view kWalkCommand = "LiftWait";
+inline bool UpperCommand(std::string_view command) {
+    return command == kWalkCommand || command.find("Upper") != std::string_view::npos;
+}
+class WalkLayer {
+public:
+    enum class Do : std::uint8_t {
+        nothing,
+        play_upper,  // play kWalkCommand on slot Upper() of the real Player
+        sync_upper,  // the layer is over: slot Upper() follows slot 0 again (the game's own slot sync), once
+    };
+    static constexpr std::uint64_t kAskGapFrames = 10;  // between two asks (a play shows from the next frame on)
+    static constexpr int kMaxAsks = 30;                 // asks a carry; then left as it is (said once: GaveUp)
+    // One director frame. `want`: its Lifter holds an object, its sample is no Lift* command and its carry clip is
+    // held; `upper`: the upper slot (0 or less: not known); `shows`: slot `upper` plays kWalkCommand now.
+    Do Frame(bool want, std::int32_t upper, bool shows, std::uint64_t frame) {
+        if (!want || upper <= 0) {
+            const bool asked = asks_ > 0;
+            asks_ = 0;
+            shows_ = false;
+            gave_up_said_ = false;
+            return asked ? Do::sync_upper : Do::nothing;  // (upper_ kept for the sync)
+        }
+        upper_ = upper;
+        shows_ = shows;
+        if (shows) return Do::nothing;
+        if (asks_ >= kMaxAsks) return Do::nothing;
+        if (asks_ > 0 && frame - asked_frame_ < kAskGapFrames) return Do::nothing;
+        ++asks_;
+        asked_frame_ = frame;
+        return Do::play_upper;
+    }
+    bool Shows() const { return shows_; }  // slot 0 may follow the sample: the arms are up on the upper slot
+    std::int32_t Upper() const { return upper_; }
+    int Asks() const { return asks_; }
+    bool GaveUp() {  // true once a carry, when the asks ran out without the slot showing it
+        if (asks_ < kMaxAsks || shows_ || gave_up_said_) return false;
+        gave_up_said_ = true;
+        return true;
+    }
+
+private:
+    std::int32_t upper_ = -1;
+    int asks_ = 0;
+    std::uint64_t asked_frame_ = 0;
+    bool shows_ = false;
+    bool gave_up_said_ = false;
+};
 inline std::uint64_t SteadyMs() {
     return static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
@@ -266,6 +325,11 @@ public:
         return Skip(&Entry::controller, controller, slot, command, now_ms);
     }
     bool Any() const { return any_.load(std::memory_order_acquire) != 0; }
+    // carry-fable-5 (WalkLayer): the upper slot of player `number`'s held real Player whose own plays are skipped too
+    // (every command but kWalkCommand), -1 none. Only while its entry holds (Skip checks the entry first).
+    void SetUpper(std::uint8_t number, std::int32_t slot) {
+        if (number < kNumbers) e_[number].upper.store(slot, std::memory_order_release);
+    }
     std::uint64_t Skipped(std::uint8_t number) {
         if (number >= kNumbers) return 0;
         std::lock_guard lock(mutex_);
@@ -277,6 +341,7 @@ private:
         std::atomic<std::uint64_t> actor{0};
         std::atomic<std::uint64_t> controller{0};
         std::atomic<std::uint64_t> until_ms{0};
+        std::atomic<std::int32_t> upper{-1};  // carry-fable-5: SetUpper
         Rule rule;
         std::uint64_t skipped = 0;
         std::uint64_t frame = 0;  // the director frame of its last step
@@ -285,10 +350,16 @@ private:
     bool Skip(std::atomic<std::uint64_t> Entry::*key, std::uint64_t value, std::int32_t slot, std::string_view command,
               std::uint64_t now_ms) {
         std::uint32_t mask = any_.load(std::memory_order_acquire);
-        if (mask == 0 || value == 0 || slot != 0) return false;
+        if (mask == 0 || value == 0 || slot < 0) return false;
         for (std::size_t n = 0; n < kNumbers && mask != 0; ++n, mask >>= 1) {
             if ((mask & 1u) == 0 || (e_[n].*key).load(std::memory_order_acquire) != value) continue;
             if (now_ms >= e_[n].until_ms.load(std::memory_order_acquire)) return false;  // stale: not ours any more
+            if (slot != 0) {  // carry-fable-5: its upper slot keeps kWalkCommand; every other slot is its own
+                if (slot != e_[n].upper.load(std::memory_order_acquire) || command == kWalkCommand) return false;
+                std::lock_guard lock(mutex_);
+                ++e_[n].skipped;
+                return true;
+            }
             std::lock_guard lock(mutex_);
             if (!e_[n].rule.Skips(slot, command)) return false;
             ++e_[n].skipped;
