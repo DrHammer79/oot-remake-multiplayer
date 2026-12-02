@@ -183,8 +183,6 @@ constexpr const char* kBuildId = "coop fritchii-v5 " LICHII_COOP_VERSION;
 
 // A frame older than this means the game is not running (stopped, paused).
 constexpr auto kFrameStale = std::chrono::seconds(1);
-// A camera older than this is from a scene no longer drawn (a menu, a load).
-constexpr auto kCameraStale = std::chrono::milliseconds(250);
 // With LICHII_COOP_DEBUG_CAMERA, how often the local player's projection is logged.
 constexpr std::uint64_t kDebugLogUs = 2 * CoopEvery::kSecondUs;
 
@@ -2570,7 +2568,7 @@ private:
         // tags-jitter-0121: the finished frame's camera moved by how the game's view changed since (CoopCamera::Now).
         CoopCamera::Rebased how = CoopCamera::Rebased::none;
         const auto camera = CoopCamera::Now(&how);
-        const bool fresh = camera && view.at - camera->at < kCameraStale;
+        const bool fresh = CoopCamera::Fresh(camera_fresh_, camera, view.at, view.present);   // (row 394: no blink on a hitch)
         if (const unsigned bit = 1u << static_cast<unsigned>(how); fresh && !(rebased_said_ & bit)) {
             rebased_said_ |= bit;   // (each once: a camera cut is refused for a frame or two, every door)
             LOG_INFO(Core, "coop: camera: {}", how == CoopCamera::Rebased::rebased
@@ -3136,6 +3134,7 @@ private:
     // Present thread only.
     coop::overlay::Overlay overlay_{MarkerSettings()};
     bool camera_seen_ = false;
+    CoopFresh::Serial camera_fresh_;   // Place's (the present thread)
     unsigned rebased_said_ = 0;   // the CoopCamera::Rebased kinds Place logged (tags-jitter-0121)
     CoopEvery::Every debug_log_{kDebugLogUs};
     Kernel::KProcess* process_ = nullptr;
