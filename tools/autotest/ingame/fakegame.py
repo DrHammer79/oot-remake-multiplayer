@@ -124,6 +124,12 @@ class FakeGame:
         if tag in os.environ.get("BT_FAKE_BOOT_AT_TITLE", ""):
             self.at_title = True
             self.say("coop: live events: the title: the game's earlier event requests are forgotten")
+        # (BT_FAKE_BOOT_NO_MAP=A: the save is loaded and Link plays, but the bridge has no map, so the state's scene is
+        # None: rc12c d98cb3364, Longshot's per-player hook did not see our Link; puppet-split-423-2. Boot proof selftest)
+        self.no_map = tag in os.environ.get("BT_FAKE_BOOT_NO_MAP", "")
+        if self.no_map:
+            self.say("coop: live events: the title: the game's earlier event requests are forgotten")
+            self.say("coop: save: the game loaded a save (its own load nodes)")
         if tag in os.environ.get("BT_FAKE_BOOT_UI_DOWN", ""):
             self.scene, self.ui_down = "KakarikoVillage_Child", True
             self.say("coop: native ui: the game's play UI is down (a scene load or the title): no screen is live")
@@ -248,7 +254,7 @@ class FakeGame:
 
     def base_state(self):
         live = self.in_play()
-        return {"frame": self.frame, "paused": self.paused, "scene": self.scene if not self.at_title else None,
+        return {"frame": self.frame, "paused": self.paused, "scene": self.scene if not self.at_title and not self.no_map else None,
                 "pos": list(self.pos) if live else None, "facing": self.facing if live else None,
                 "age": self.age() if live else None, "loading": False if live else None, "event": self.event if live else None,
                 "not_ready": None if live else "no fresh Link sample", "control": True,
@@ -427,6 +433,8 @@ class FakeGame:
                 self.menu_pause = not self.menu_pause
         if "A" in buttons and getattr(self, "title_asked", False) and not self.at_title:
             self.say("fake: A pressed in play after the way back was asked")   # (load_both must never: pilot A :7015)
+        if self.no_map and "A" in buttons:
+            self.say("fake: A pressed in play with no map")
         if self.at_title and "A" in buttons:
             self.later(30, lambda: (setattr(self, "at_title", False), setattr(self, "title_asked", False)))
             return

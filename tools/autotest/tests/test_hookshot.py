@@ -665,9 +665,13 @@ class PlayerTest(unittest.TestCase):
         self.assertIn("coop: test warp done (map KakarikoVillage_Child)", log.lines)
 
     def test_warp_gives_up_when_the_map_never_comes(self):
-        game, log, _, _, _ = play("warp KakarikoVillage_Child\nwait 6", FakeGame(drop_teleports=99))
+        """puppet-split-423-2 (rc12c d98cb3364: 36 teleports asked, none taken): a warp that never lands is a FAILED
+        warp (live.py start / the lane's boot proof stop on it), with the bridge's map in its line."""
+        game, log, _, p, _ = play("warp KakarikoVillage_Child\nwait 6", FakeGame(drop_teleports=99))
         self.assertTrue(any("gave up" in line for line in log.lines))
         self.assertFalse(any(line.startswith("coop: test warp done") for line in log.lines))
+        self.assertEqual(len(p.warp_failed), 1, p.warp_failed)
+        self.assertTrue(p.warp_failed[0].startswith("KakarikoVillage_Child -> never taken ("), p.warp_failed)
 
     def test_warp_to_a_map_the_bridge_lacks_goes_to_the_module(self):
         """big-run-0115: `warp BarinadeStage BarinadeStage` (the boss rush) is not in the bridge's list (not_found):
@@ -696,8 +700,9 @@ class PlayerTest(unittest.TestCase):
             self.assertFalse(any("gave up after" in line for line in log.lines))
 
     def test_warp_to_a_map_the_bridge_lacks_without_the_module(self):
-        game, log, _, _, _ = play("warp GohmaStage GohmaStage\nwait 6", FakeGame(maps={"InsideTheDekuTree"}))
+        game, log, _, p, _ = play("warp GohmaStage GohmaStage\nwait 6", FakeGame(maps={"InsideTheDekuTree"}))
         self.assertEqual(len(game.cmds("teleport")), 1)
+        self.assertEqual(p.warp_failed, ["GohmaStage -> never taken (no such map, no module commands file)"])
         self.assertTrue(any("gave up: the bridge has no such map" in line for line in log.lines))
 
     def test_warp_to_a_bridge_map_still_uses_the_bridge(self):
