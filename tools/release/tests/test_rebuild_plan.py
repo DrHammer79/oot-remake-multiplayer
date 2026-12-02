@@ -52,7 +52,7 @@ class ModuleRule(unittest.TestCase):
 
     def test_not_module(self):
         found = plan(["tests/protocol/codec_test.cpp", "tools/coop_test/main.cpp", "hookshot/dropin/dropin.c",
-                      "docs/plan.md", "tools/autotest/pair.py"])
+                      "tools/notes/design.md", "tools/autotest/pair.py"])
         self.assertEqual(found, {"game": [], "pack": [], "module": []})
 
 
