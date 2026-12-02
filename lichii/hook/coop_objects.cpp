@@ -7192,6 +7192,23 @@ private:
         auto& memory = system.ApplicationMemory();
         Reader r(memory);
         TestDrops(r, poses);
+        // Row 414 (CoopLiftPlayer::object_hold): what each player holds on its own screen, as our copy, goes to its
+        // real Player here, whose Lifter then holds it (Director::ObjectHoldCall); a copy a Lifter holds gets no place
+        // of ours (no teleport, no speed write): the game's hold keeps it in the hands. A shared object (cucco, Ruto:
+        // its owner's Lifted) comes before a world object its player moves.
+        {
+            std::array<u64, CoopLiftPlayer::object_hold::kPlayers> held{};
+            for (const PoseWrite& w : poses) {
+                if (w.held_by != 0 && w.held_by < held.size() && (held[w.held_by] == 0 || w.held_strong)) {
+                    held[w.held_by] = w.address;
+                }
+            }
+            CoopPuppet::SetObjectHolders(held);
+            const auto natively = CoopPuppet::NativelyHeldObjects();
+            std::erase_if(poses, [&natively](const PoseWrite& w) {
+                return CoopLiftPlayer::object_hold::Skip(w.address, natively);
+            });
+        }
         std::unordered_map<u64, coop::protocol::Vec3> placed;
         std::vector<Mover::Pose> wish;
         if (drive_pose_) {
