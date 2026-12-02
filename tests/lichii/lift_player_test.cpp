@@ -2440,7 +2440,14 @@ TEST_CASE("row 414: another player's held object is held by its real Player's Li
     const std::uint64_t cucco = 0x104fabd490;
     CHECK(oh::Wanted(cucco, "LiftWait", false, true));
     CHECK_FALSE(oh::Wanted(0, "LiftWait", false, true));          // nothing held
-    CHECK_FALSE(oh::Wanted(cucco, "Wait", false, true));          // its player put it down
+    // owner rc0130: carried, the sample plays a stand or a move (Lift* only for the pick-up): still held; the hold
+    // ends when the owner's pose stream names nothing (candidate 0), or at once on a throw
+    CHECK(oh::Wanted(cucco, "Wait", false, true));
+    CHECK(oh::Wanted(cucco, "Run", false, true));
+    CHECK(oh::Wanted(cucco, "", false, true));
+    CHECK_FALSE(oh::Wanted(0, "Wait", false, true));              // its player put it down
+    CHECK_FALSE(oh::Wanted(cucco, "LiftThrow", false, true));     // thrown: the game's own drop
+    CHECK_FALSE(oh::Wanted(cucco, "ThrowObject", false, true));
     CHECK_FALSE(oh::Wanted(cucco, "LiftWait", true, true));       // a player carry has the Lifter
     CHECK_FALSE(oh::Wanted(cucco, "LiftWait", false, false));     // link gate failed: follows places
     std::array<std::uint64_t, oh::kPlayers> natively{};
