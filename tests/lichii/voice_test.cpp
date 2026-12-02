@@ -28,7 +28,7 @@ TEST_CASE("voice settings: defaults, then LICHII_COOP_VOICE*") {
     std::vector<std::string> errors;
     const Settings d = From({}, errors);
     CHECK(errors.empty());
-    CHECK(d.mode == coop::voice::Mode::open_mic);  // on by default (defaults-sweep-0121); the mic opens only in a session
+    CHECK(d.mode == coop::voice::Mode::off);  // off by default (row 401, owner 2026-12-02): no line, no microphone
     CHECK(d.test == Test::none);
     CHECK(d.key == 0x56u);
     CHECK(d.range_m == doctest::Approx(30.0f));
@@ -87,17 +87,20 @@ TEST_CASE("voice settings: the engine's, and where a voice comes from") {
 }
 
 TEST_CASE("voice off: no microphone and nobody heard, and the settings row turns it on and off") {
-    CHECK(Settings{}.mode == coop::voice::Mode::open_mic);   // the default since defaults-sweep-0121: on
-    const Settings off = WithEnabled(Settings{}, false);    // the settings row's Off
+    CHECK(Settings{}.mode == coop::voice::Mode::off);   // the default since row 401: off
+    CHECK_FALSE(MicWanted(Settings{}, true, true, true));   // a fresh player in a session: no microphone (row 401)
+    CHECK(EngineSettings(Settings{}, true).deafened);       // and nobody heard
+    CHECK(WithEnabled(Settings{}, true).mode == coop::voice::Mode::open_mic);   // the row's On: open mic, as chosen
+    const Settings off = WithEnabled(WithEnabled(Settings{}, true), false);    // the settings row's Off
     CHECK_FALSE(MicWanted(off, true, true, true));
-    CHECK_FALSE(MicWanted(Settings{}, false, false, false));   // on by default, but no session: no microphone
+    CHECK_FALSE(MicWanted(WithEnabled(Settings{}, true), false, false, false));   // on, but no session: no microphone
     CHECK(EngineSettings(off, true).deafened);
     CHECK(EngineSettings(off, true).gate.mode == coop::voice::Mode::off);
     const Settings on = WithEnabled(off, true);
     CHECK(on.mode == coop::voice::Mode::open_mic);   // turned on: open mic
     CHECK_FALSE(EngineSettings(on, true).deafened);
     CHECK(WithEnabled(on, false) == off);
-    CHECK(WithEnabled(off, true) == Settings{});
+    CHECK(WithEnabled(off, true) == WithEnabled(Settings{}, true));   // only the mode changed
     Settings ptt = on;
     ptt.mode = coop::voice::Mode::push_to_talk;
     ptt.volume = 0.5f;

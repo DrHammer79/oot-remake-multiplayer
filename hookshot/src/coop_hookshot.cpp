@@ -2233,8 +2233,12 @@ CoopDraw::Scene DrawScene() {
     for (const auto& row : game ? rows : std::vector<CoopHook::PlayerRow>{}) {
         if (row.self) {   // our own line over the blocks: "You" and our voice state
             const std::uint8_t marks = marks_of(row);   // (our own microphone: talking or muted; no typing)
-            if (voice_on) own = CoopI18n::Tr("You") + CoopHookshot::TalkSuffix(marks, talking_word, muted_word) +
-                                CoopDraw::MicOnWords(marks, CoopVoice::MicOpen());
+            if (voice_on) {
+                own = CoopI18n::Tr("You") + CoopHookshot::TalkSuffix(marks, talking_word, muted_word) +
+                      CoopDraw::MicOnWords(marks, CoopVoice::MicOpen());
+            } else if (CoopVoice::Available()) {   // voice off (the default, row 401): say the microphone is off
+                own = CoopI18n::Tr("You") + CoopDraw::MicOffWords();
+            }
             continue;
         }
         if (game_menu_up) continue;
