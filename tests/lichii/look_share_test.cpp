@@ -2,8 +2,6 @@
 // Each player's look of several parts over the network (lichii/hook/coop_look_share.h).
 #include <doctest/doctest.h>
 
-#include <map>
-#include <optional>
 #include <set>
 
 #include "coop/net/client.hpp"
@@ -748,75 +746,4 @@ TEST_CASE("character voices: each puppet's sound list is read from the pack's ma
     // Only our puppets, and a row it cannot finish is left out.
     CHECK(PackSoundLists(R"({"sound_lists": {"Player_Child": "X", "CoopPuppet_Adult": ""}})").empty());
     CHECK(PackSoundLists(R"({"sound_lists": {"CoopPuppet_Adult": "CoopPuppet_Adult", "CoopPuppet_Child")").size() == 0);
-}
-
-TEST_CASE("look share (row 409): our own copy comes after every other player's, and never moves one of theirs") {
-    using Job = CoopLookShare::Share::Job;
-    constexpr std::uint8_t self = 1;
-    const CoopLookShare::Parts red{{11, 0xFF0000}}, green{{4, 0x00FF00}}, ours{{11, 0x0000FF}};
-    CoopLookShare::Share s;
-    s.EnableCopies(CoopLookShare::kMaxCopies);
-    s.OnEvent(Look(2, red));
-    s.OnEvent(Look(3, green));
-    const auto two = s.CopyOf(2), three = s.CopyOf(3);
-    REQUIRE(two.has_value());
-    REQUIRE(three.has_value());
-    CHECK_FALSE(s.CopyOf(self).has_value());   // out of a session (no number): none of ours
-    s.Set(ours);
-    s.SetSelf(self);
-    CHECK(s.CopyOf(2) == two);                 // adding ours keeps every other player's copy
-    CHECK(s.CopyOf(3) == three);
-    REQUIRE(s.CopyOf(self).has_value());
-    CHECK(*s.CopyOf(self) != *two);
-    CHECK(*s.CopyOf(self) != *three);
-    auto jobs = s.Jobs(0);
-    REQUIRE(jobs.size() == 3);
-    CHECK(jobs[0].player == 2);
-    CHECK(jobs[1].player == 3);
-    CHECK(jobs[2] == Job{*s.CopyOf(self), self, ours});   // ours last, in our own look (Set's parts)
-    CHECK(s.OwnParts() == ours);
-    s.SetSelf(0);                              // the session ends: ours is freed, theirs stay
-    CHECK_FALSE(s.CopyOf(self).has_value());
-    CHECK(s.CopyOf(2) == two);
-    CHECK(s.CopyOf(3) == three);
-}
-
-TEST_CASE("look share (row 409): a full pool gives our copy back to the player who joins last") {
-    constexpr std::uint8_t self = 1;
-    CoopLookShare::Share s;
-    s.EnableCopies(CoopLookShare::kMaxCopies);
-    s.SetSelf(self);
-    REQUIRE(s.CopyOf(self).has_value());       // alone: a copy of ours (gear colours or not)
-    std::map<std::uint8_t, std::optional<std::size_t>> had;
-    const std::uint8_t last = coop::protocol::kMaxPlayers;
-    for (std::uint8_t n = 2; n < last; ++n) {
-        s.OnEvent(Look(n, {{11, 0x010101u * n}}));
-        had[n] = s.CopyOf(n);
-        REQUIRE(had[n].has_value());
-    }
-    const auto ours = s.CopyOf(self);
-    REQUIRE(ours.has_value());                 // one copy left over: still ours
-    s.OnEvent(Look(last, {{11, 0xABCDEF}}));
-    CHECK_FALSE(s.CopyOf(last).has_value());   // the pool is full: on the neutral copy for now
-    s.Jobs(0);
-    CHECK(s.CopyOf(last) == ours);             // ours is theirs now; we wear the neutral copy
-    CHECK_FALSE(s.CopyOf(self).has_value());
-    for (const auto& [n, copy] : had) {
-        CHECK(s.CopyOf(n) == copy);            // nobody else moved
-    }
-    s.OnEvent(Kind(EventKind::player_left, 5));
-    s.Jobs(CoopLookShare::kCopyDwellMs);
-    CHECK(s.CopyOf(self) == had[5]);           // a player leaves: their copy is ours again
-}
-
-TEST_CASE("look share (row 409): a remote with our number keeps their copy, we get none of ours") {
-    CoopLookShare::Share s;
-    s.EnableCopies(CoopLookShare::kMaxCopies);
-    s.OnEvent(Look(2, {{11, 0xFF0000}}));
-    const auto theirs = s.CopyOf(2);
-    s.SetSelf(2);
-    CHECK(s.CopyOf(2) == theirs);
-    const auto jobs = s.Jobs(0);
-    REQUIRE(jobs.size() == 1);
-    CHECK(jobs[0].parts == CoopLookShare::Parts{{11, 0xFF0000}});
 }

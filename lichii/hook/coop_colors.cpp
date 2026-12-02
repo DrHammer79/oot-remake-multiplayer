@@ -320,8 +320,7 @@ std::map<std::uint8_t, std::uint32_t> TunicsShown(const std::vector<std::pair<st
 }
 
 std::map<std::uint8_t, TunicCopy> AssignTunicCopies(const std::vector<std::pair<std::uint8_t, std::uint32_t>>& players,
-                                                   const std::map<std::uint8_t, TunicCopy>& before,
-                                                   std::optional<std::pair<std::uint8_t, std::uint32_t>> last) {
+                                                   const std::map<std::uint8_t, TunicCopy>& before) {
     auto sorted = players;
     std::sort(sorted.begin(), sorted.end());
     std::map<std::uint8_t, TunicCopy> out;
@@ -351,25 +350,6 @@ std::map<std::uint8_t, TunicCopy> AssignTunicCopies(const std::vector<std::pair<
         } else {
             out[number] = TunicCopy{std::string(TunicOf(rgb)), false};   // (more than nine: the nearest, shared)
         }
-    }
-    if (last && out.count(last->first) == 0) {   // row 409: ours, from what the others left
-        const auto& [number, rgb] = *last;
-        std::string_view best;
-        const auto it = before.find(number);
-        if (it != before.end() && it->second.exact && !it->second.suffix.empty() &&
-            std::find(taken.begin(), taken.end(), std::string_view(it->second.suffix)) == taken.end()) {
-            for (const auto& t : kTunics) {
-                if (!t.suffix.empty() && t.suffix == it->second.suffix) best = t.suffix;
-            }
-        }
-        double best_d = -1.0;
-        for (const auto& t : kTunics) {
-            if (!best.empty()) break;
-            if (t.suffix.empty() || std::find(taken.begin(), taken.end(), t.suffix) != taken.end()) continue;
-            const double d = TunicDistance(rgb, t.rgb);
-            if (best_d < 0.0 || d < best_d) best_d = d, best = t.suffix;
-        }
-        out[number] = best.empty() ? TunicCopy{std::string(TunicOf(rgb)), false} : TunicCopy{std::string(best), true};
     }
     return out;
 }
