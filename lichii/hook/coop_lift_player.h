@@ -446,6 +446,21 @@ inline bool Skip(std::uint64_t actor, const std::array<std::uint64_t, kPlayers>&
     }
     return false;
 }
+// Bombs (coop_spawn, row 414 step 2): another player's held bomb is held by that player's real Player's Lifter too,
+// only when the actor in the hands is liftable. The pack's held stand-in (CoopShot_Bomb: the bomb's model and
+// animations only, no physics, life or liftable; tools/puppet_pack/build.py) is not, so while that player's real
+// Player can hold (ObjectHoldReady) the copy in the hands is the game's own Item_Bomb; else the stand-in, placed as
+// before (a game's own bomb teleported each frame with no hold would fall between two places).
+inline constexpr bool kHeldBombStandInLiftable = false;
+inline bool HeldBombIsGameBomb(bool held, bool holder_ready) {
+    return held && holder_ready && !kHeldBombStandInLiftable;
+}
+// A held bomb copy is its holder's candidate (SetBombHolders) while it is live and the game's own bomb.
+inline bool BombCandidate(bool held, bool live, bool stand_in) { return held && live && !stand_in; }
+// A copy a Lifter holds is not deleted under it: the holder's Lifter lets go first (the game's own drop, asked the
+// next director frame once it is no longer the candidate); at most kLetGoWaitMs, then deleted anyway.
+inline constexpr std::uint64_t kLetGoWaitMs = 200;
+inline bool DeleteWaits(bool natively_held, std::uint64_t waited_ms) { return natively_held && waited_ms < kLetGoWaitMs; }
 }  // namespace object_hold
 
 // - The nearest one: the game takes the liftable thing nearest to our Link, so of our liftable copies only the one

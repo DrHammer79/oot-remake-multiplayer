@@ -2666,3 +2666,21 @@ TEST_CASE("row 414: another player's held object is held by its real Player's Li
     CHECK(h.Frame(false, false, false) == Do::nothing);
     CHECK_FALSE(h.Bound());
 }
+
+TEST_CASE("row 414 step 2: another player's held bomb is the game's own bomb in its real Player's Lifter") {
+    namespace oh = CoopLiftPlayer::object_hold;
+    // The pack's CoopShot_Bomb has no liftable (tools/puppet_pack/build.py): a Lifter cannot hold it.
+    CHECK_FALSE(oh::kHeldBombStandInLiftable);
+    CHECK(oh::HeldBombIsGameBomb(true, true));         // its holder's real Player can hold: the game's own bomb
+    CHECK_FALSE(oh::HeldBombIsGameBomb(true, false));  // no real Player to hold it: the stand-in, placed as before
+    CHECK_FALSE(oh::HeldBombIsGameBomb(false, true));  // not held: a flying bomb as before
+    CHECK(oh::BombCandidate(true, true, false));
+    CHECK_FALSE(oh::BombCandidate(true, true, true));   // the stand-in: never handed to a Lifter
+    CHECK_FALSE(oh::BombCandidate(true, false, false)); // not made yet
+    CHECK_FALSE(oh::BombCandidate(false, true, false)); // thrown: the owner's flight moves it
+    // Its delete waits for the Lifter's own let-go (no actor deleted under a hold), but never for long.
+    CHECK(oh::DeleteWaits(true, 0));
+    CHECK(oh::DeleteWaits(true, oh::kLetGoWaitMs - 1));
+    CHECK_FALSE(oh::DeleteWaits(true, oh::kLetGoWaitMs));
+    CHECK_FALSE(oh::DeleteWaits(false, 0));
+}

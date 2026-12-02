@@ -788,6 +788,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         c.setter = setter_;
         c.held = r.held;
+        if (r.held) {
+            c.holder = r.player;  // row 414 step 2
+        }
         c.yields_to_lift =
             CoopBombShare::YieldsToLift(bomb_share_, r.actor, r.held, r.taking, r.refused, r.removed.has_value());
         if (r.animation) {
@@ -2024,6 +2027,9 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
         }
     }
     std::set<std::uint64_t> lifted_by_us;
+    // Row 414 step 2: the copies a holder's real Player's Lifter holds (as last read): no place of ours on them.
+    const auto natively = CoopPuppet::NativelyHeldObjects();
+    std::array<std::uint64_t, CoopLiftPlayer::object_hold::kPlayers> bomb_holders{};
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         Slot& slot = slots_[i];
         if (slot.key == 0) {
@@ -2073,6 +2079,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                 }
             } else if (const Copy* c = Wanted(slot.key);
                        c != nullptr && c->act != Act::remove && c->place &&
+                       !CoopLiftPlayer::object_hold::Skip(slot.taken, natively) &&
                        !(c->yields_to_lift && c->act == Act::show &&
                          (OurLifterHolds(guest, our_held, slot, lifted_by_us) ||
                           CoopProjectiles::HeldByAnimation(PlayingName(guest, slot.taken)).value_or(false)))) {
@@ -2220,9 +2227,17 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
             if (const Copy* c = Wanted(slot.key); c != nullptr && CoopBombShare::IsBomb(c->actor)) {
                 // Also once taken (place off): the walk keeps seeing the lift until the hand-over.
                 OurLifterHolds(guest, our_held, slot, lifted_by_us);
+                // Row 414 step 2: the game's own bomb in another player's hands: that player's real Player's
+                // Lifter holds it (ObjectHoldCall), as the cucco or a pot; not while our Link takes it.
+                if (c->act == Act::show && !c->yields_to_lift && slot.copy_of == "Item_Bomb" &&
+                    c->holder < bomb_holders.size() &&
+                    CoopLiftPlayer::object_hold::BombCandidate(c->held, slot.taken != 0, slot.stand_in)) {
+                    bomb_holders[c->holder] = slot.taken;
+                }
             }
         }
     }
+    CoopPuppet::SetBombHolders(bomb_holders);
     for (const std::uint64_t key : lifted_by_us) {
         if (lifted_said_.count(key) == 0) {
             Say("bomb copy " + std::to_string(key) + ": our Link's Lifter holds it (the game's lift: the take)");
@@ -2305,6 +2320,16 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
                 continue;
             }
             if (want == nullptr || want->act == Act::remove) {
+                // Row 414 step 2: a holder's Lifter still holds it: that Lifter lets go first (the game's own drop,
+                // ObjectHoldCall, now that it is no longer a candidate), then it is deleted.
+                if (slot.let_go_since_ms == 0) {
+                    slot.let_go_since_ms = now_ms;
+                }
+                if (CoopLiftPlayer::object_hold::DeleteWaits(
+                        CoopLiftPlayer::object_hold::Skip(slot.taken, CoopPuppet::NativelyHeldObjects()),
+                        now_ms - slot.let_go_since_ms)) {
+                    continue;
+                }
                 CoopPuppet::Call c;
                 c.function = base_ + addr::kRequestDelete;
                 c.x[0] = slot.taken;
@@ -2375,7 +2400,13 @@ std::optional<CoopPuppet::Call> Director::Next(CoopPuppet::Guest& guest, std::ui
         std::memcpy(arg.data() + 0x40, &create_default, 8);
         arg[0x98] = 1;
         // (issue 166: Copy::real is the game's own actor whatever the pack has)
-        std::string_view stand_in = copy.real || no_stand_in_.count(copy.actor) != 0 ? std::string_view{}
+        // Row 414 step 2: a held bomb is the game's own Item_Bomb when its holder's real Player's Lifter can hold it
+        // (the held stand-in is not liftable: CoopLiftPlayer::object_hold::HeldBombIsGameBomb).
+        const bool held_game_bomb =
+            copy.held && CoopLiftPlayer::object_hold::HeldBombIsGameBomb(
+                             !HeldStandIn(copy.actor).empty(), CoopPuppet::ObjectHoldReady(copy.holder));
+        std::string_view stand_in = copy.real || held_game_bomb || no_stand_in_.count(copy.actor) != 0
+                                        ? std::string_view{}
                                     : copy.held ? HeldStandIn(copy.actor)
                                                 : StandIn(copy.actor);
         if (!stand_in.empty()) {
