@@ -159,15 +159,21 @@ int selftest() {
     std::memset(c, 0x61, 32);
     coopnet::join_proof("Jefe", a, b, c, h);
     ok &= hex_is(h, "10ccb8cfcb8bdd7f46c2a2ce66a166dc757555c0d1a73ae25f1ef1bf76819dfc");
-    // HELLO: type 1, body length, protocol, four strings, 32-byte share.
-    const coopnet::JoinConfig cfg{{127, 0, 0, 1}, 1, "pw", "nick", "build", "e0f3ccfaf50065ae", "1.1.1", 18};
-    uint8_t share[32] = {};
-    uint8_t out[256];
-    const size_t n = coopnet::encode_hello(cfg, share, out, sizeof out);
-    const size_t want = 4 + 2 + (2 + 5) + (2 + 16) + (2 + 5) + (2 + 4) + 32;
-    if (n != want || out[0] != 1 || out[1] != 0 || out[2] != (want - 4) || out[4] != 18) {
-        std::printf("selftest: HELLO layout wrong (%zu bytes)\n", n);
-        ok = false;
+    // HELLO: type 1, body length, protocol, four strings, (protocol 19 on: u8 seed count, 0 here), 32-byte share.
+    for (const uint16_t proto : {uint16_t(18), uint16_t(19)}) {
+        const coopnet::JoinConfig cfg{{127, 0, 0, 1}, 1, "pw", "nick", "build", "e0f3ccfaf50065ae", "1.1.1", proto};
+        uint8_t share[32];
+        std::memset(share, 0xAB, sizeof share);
+        uint8_t out[256];
+        const size_t n = coopnet::encode_hello(cfg, share, out, sizeof out);
+        const size_t strings = 4 + 2 + (2 + 5) + (2 + 16) + (2 + 5) + (2 + 4);
+        const size_t seeds = proto >= 19 ? 1 : 0;
+        const size_t want = strings + seeds + 32;
+        if (n != want || out[0] != 1 || out[1] != 0 || out[2] != (want - 4) || out[4] != proto ||
+            (seeds == 1 && out[strings] != 0) || out[strings + seeds] != 0xAB) {
+            std::printf("selftest: HELLO layout wrong (protocol %u, %zu bytes)\n", unsigned(proto), n);
+            ok = false;
+        }
     }
     std::printf("selftest: %s\n", ok ? "OK" : "FAILED");
     return ok ? 0 : 1;

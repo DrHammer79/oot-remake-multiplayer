@@ -309,6 +309,9 @@ size_t encode_hello(const JoinConfig& c, const uint8_t key_share[32], uint8_t* o
     w.str(c.game_build_id);
     w.str(c.game_version);
     w.str(c.nickname);
+    // Seed gate (protocol 19, docs/seed-gate.md): u8 count of the randomizer seeds played, then each one. This module
+    // plays the base game: none. A protocol 18 server reads no such byte.
+    if (c.protocol_version >= 19) w.u8(0);
     w.bytes(key_share, 32);
     if (!w.ok || w.n - 4 > 0xffff) return 0;
     const size_t body = w.n - 4;
