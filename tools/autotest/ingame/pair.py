@@ -600,11 +600,11 @@ class Pair:
         except Exception as e:                 # noqa: BLE001
             self.notes.append("%s: NOT held again after %s: %s: %s" % (x, why, type(e).__name__, e))
 
-    def step_both(self, frames=1):
-        """Both games run `frames` frames, A first then B, in chunks (no game is ever more than CHUNK ahead)."""
+    def step_both(self, frames=1, chunk=CHUNK):
+        """Both games run `frames` frames, A first then B, in chunks (no game is ever more than `chunk` ahead; CHUNK)."""
         left = int(frames)
         while left > 0:
-            n = min(CHUNK, left)
+            n = min(int(chunk), left)
             for x in ("A", "B"):
                 if x in self.c:
                     self.call(x, "step", frames=n)
@@ -647,8 +647,9 @@ class Pair:
             raise StaleState("%s; %s: pos still null (not_ready %r, scene %r, loading %r)" % (
                 e, x, st.get("not_ready"), st.get("scene"), st.get("loading"))) from None
 
-    def until(self, what, pred, max_frames=600, event_frames=None, games=None, cap=None):
-        """Steps both games CHUNK frames at a time until pred() is true (checked before the first step too).
+    def until(self, what, pred, max_frames=600, event_frames=None, games=None, cap=None, chunk=None):
+        """Steps both games CHUNK frames (or `chunk`: a wait for a module step gated on wall time, test_smoke
+        CREATE_CHUNK) at a time until pred() is true (checked before the first step too).
         Returns its value; AssertionError naming `what` after max_frames frames.
         event_frames (the event rule, a boss stage's intro: Pair._until_boot_play, test_boss_respawn's arrival): a
         game of `games` IN AN EVENT (state 'event') may run the wait on past max_frames, up to event_frames in all
@@ -690,8 +691,12 @@ class Pair:
                         self.event_growth["games"] = sorted(set(self.event_growth.get("games", [])) | set(in_event))
                     if in_event:
                         self._grow_for_event(in_event, cap)
-            self.step_both(CHUNK)
-            ran += CHUNK
+            if chunk is None:
+                self.step_both(CHUNK)   # (as before: selftest stubs' step_both(frames) take no chunk)
+                ran += CHUNK
+            else:
+                self.step_both(chunk, chunk=chunk)
+                ran += chunk
 
     def _grow_for_event(self, in_event, cap):
         """The event rule's deadline: EVENT_SLACK_S left again, never past cap (until's event_frames)."""
