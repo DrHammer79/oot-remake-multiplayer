@@ -464,6 +464,60 @@ TEST_CASE("dbno: letting go empties the ring and the bleed-out goes on") {
     CHECK(o.progress == doctest::Approx(1.0f / 5.0f).epsilon(0.1));
 }
 
+TEST_CASE("dbno: the downed line's share is the one told the reviver, never a new one each frame (row 404)") {
+    // rc7: the downed player's banner line ('Saria is reviving you  0:45  NN%') took Output::progress, a new share
+    // nearly every frame, and blinked; the reviver's line ('Reviving P2  NN%') takes the share from DBNO_STATE, at most
+    // ten a second, and stayed steady on the same banner code. One writer of the share for both lines: what is told.
+    const auto share = [](float p) { return static_cast<int>(p * 100.0f); };
+    Game g;
+    CHECK_FALSE(g.machine.ToldProgress());  // nothing told yet
+    g.Down();
+    REQUIRE(g.machine.ToldProgress());
+    CHECK(*g.machine.ToldProgress() == 0.0f);
+    g.sent.clear();
+    int frames = 0, changes = 0, raw_changes = 0, last = 0, last_raw = 0;
+    Output o;
+    while (g.machine.Now() == State::downed && frames < 400) {
+        const std::size_t sends = g.sent.size();
+        g.machine.Hold(1, true, g.now);
+        o = g.Step();
+        ++frames;
+        const auto told = g.machine.ToldProgress();
+        REQUIRE(told);
+        if (g.machine.Now() != State::downed) break;
+        // Always the value last sent: the reviver's line shows the same share at the same moment.
+        REQUIRE_FALSE(g.sent.empty());
+        CHECK(*told == doctest::Approx(static_cast<float>(g.sent.back().progress) / 255.0f));
+        if (share(*told) != last) {
+            ++changes;
+            CHECK(g.sent.size() == sends + 1);  // it changes only with a DBNO_STATE sent this frame
+            last = share(*told);
+        }
+        if (share(o.progress) != last_raw) {
+            ++raw_changes;
+            last_raw = share(o.progress);
+        }
+    }
+    CHECK(g.machine.Now() == State::up);
+    CHECK(g.Saw(Event::revived));
+    // 5 s held at kStateSendRevivingUs (100 ms): about 50 changes, against a new share each frame before.
+    const std::uint64_t held_us = static_cast<std::uint64_t>(frames) * kFrame;
+    CHECK(changes <= static_cast<int>(held_us / CoopDbno::kStateSendRevivingUs) + 1);
+    CHECK(raw_changes > changes);  // (the per-frame share the line used to show)
+    // Cancelled: the reviver lets go and the told share is 0 at once (the reviver's change is told the same frame).
+    Game c;
+    c.Down();
+    c.RunHeld(2 * kS);
+    REQUIRE(*c.machine.ToldProgress() > 0.3f);
+    c.machine.Hold(1, false, c.now);
+    c.Step();
+    CHECK(*c.machine.ToldProgress() == 0.0f);
+    // Offline nothing is told: the glue falls back to the frame's own share (nobody can revive us then anyway).
+    c.connected = false;
+    c.Step();
+    CHECK_FALSE(c.machine.ToldProgress());
+}
+
 TEST_CASE("dbno: a hold whose messages stop counts for a moment only") {
     Game g;
     g.Down();
