@@ -1283,22 +1283,22 @@ TEST_CASE("enemy forms P4: the first ask of a made form is its Appear, then the 
     const std::array<float, 3> at{0, 0, 0};
     Pad p;
     p.stick_y = 1;
-    auto m = d.Step(p, at, 0, Slot{verb::kWait});
+    auto m = d.Step(p, at, 0, Slot{verb::kWait, false});
     REQUIRE(m);
     CHECK(m->verb == verb::kAppear);
     d.Answer(false, 0);  // busy: asked again
-    m = d.Step(p, at, 1, Slot{verb::kWait});
+    m = d.Step(p, at, 1, Slot{verb::kWait, false});
     REQUIRE(m);
     CHECK(m->verb == verb::kAppear);
     d.Answer(true, 1);
-    CHECK_FALSE(d.Step(p, at, 2, Slot{verb::kAppear}));  // it plays
-    m = d.Step(p, at, 30, Slot{verb::kWait});
+    CHECK_FALSE(d.Step(p, at, 2, Slot{verb::kAppear, false}));  // it plays
+    m = d.Step(p, at, 30, Slot{verb::kWait, false});
     REQUIRE(m);
     CHECK(m->verb == verb::kRun);
     // A kind without Appear asks the pad's move at once.
     Driver r(Row("CoopForm_ReDead"));
     r.Start();
-    m = r.Step(p, at, 0, Slot{verb::kWait});
+    m = r.Step(p, at, 0, Slot{verb::kWait, false});
     REQUIRE(m);
     CHECK(m->verb == verb::kWalk);
     // Every kind's Appear is 95 or nothing.
