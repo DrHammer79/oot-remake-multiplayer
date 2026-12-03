@@ -2057,7 +2057,8 @@ TEST_CASE("carry-fable S2: our real Link rides the seat on the carrier's copy (t
     CHECK(off < fn.find("th::kBind"));
     CHECK(fn.find("const bool carry_held = seat_on && !ending") != std::string::npos);
     // with the seat ride on, the player carrying our Link is shown by their copy for the whole carry
-    CHECK(src.find("if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) native = false;") !=
+    CHECK(src.find("if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) {\n"
+                   "                native = false;") !=
           std::string::npos);
 }
 
