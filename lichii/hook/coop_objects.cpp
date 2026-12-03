@@ -5252,6 +5252,10 @@ private:
             }
             if (!members_wanted) {
                 members_said_.clear();
+                if (const std::size_t folded = members_fold_.End(); folded != 0) {
+                    LOG_INFO(Core, "coop: event: member: {} more actor lines left out in that event (each the same "
+                                   "name, state and slots as one said)", folded);
+                }
             }
         }
         const auto member_log = [&](u64 actor, const std::string& name) {
@@ -5271,6 +5275,10 @@ private:
             }
             std::string text = CoopEventMember::MemberText(m);
             if (said != members_said_.end() ? said->second == text : members_said_.size() >= kMembersSaidMax) {
+                return;
+            }
+            if (members_fold_.Fold(name, m)) {
+                members_said_[actor] = std::move(text);  // log-spam-0140: its change is kept, its line left out
                 return;
             }
             LOG_INFO(Core, "coop: event: member: {} {:#x}: {}{}; {}", name, actor, text,
@@ -7848,6 +7856,7 @@ private:
     std::string link_member_said_;
     std::map<u64, std::string> members_said_;
     static constexpr std::size_t kMembersSaidMax = 160;
+    CoopEventMember::MemberLogFold members_fold_;  // log-spam-0140: same name, state and slots said once an event
     std::size_t npc_ours_ = 0;     // how many of them the server gave us (log)
     u64 npc_log_at_ = 0;
     u64 npc_calls_at_ = 0;  // the 5 s line of the walking townspeople

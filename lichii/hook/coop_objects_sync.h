@@ -1854,6 +1854,11 @@ private:
     };
     std::vector<Away> away_;
     std::map<std::uint64_t, std::uint32_t> away_held_;  // sweep-fix-b2: SetAwayHeld
+    // log-spam-0140 (owner rc0130 game B: 15401 "away ... owner kept" lines, ~300 a minute): the game takes a far NPC
+    // (its far stand-in) off the walk's list and back about once a second, so each return made a fresh Away and its
+    // note again. The held state each id was last said with, for the scene: said again only when it changes, or after
+    // the id left for good (gone) and is away once more.
+    std::map<coop::protocol::ObjectId, std::uint32_t> away_said_;
     // Row 175/176 (run 20261119-233327): an away object still off the walk after kAwayKeepUs with no delete request
     // is told gone (left), but our game still has it (a Poe sister vanishes for longer in her fight). Its id is kept
     // here until it comes back, our game deletes it (GameDeleted), the scene changes or kStillOursUs: meanwhile
