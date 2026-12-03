@@ -119,6 +119,7 @@
 #include "coop_lift_player_game.h"
 #include "coop_lift_prompt.h"
 #include "coop_objects.h"
+#include "coop_copy_gate.h"
 #include "coop_local_game.h"
 #include "coop_native_guard.h"
 #include "coop_native_player_game.h"
@@ -492,6 +493,13 @@ void SetBossNative() {
         t.SetTurns(turns);
         LOG_INFO(Core, "coop: bosses: turns {} (LICHII_COOP_BOSS_TURNS)", turns ? "on" : "off");
     }
+    // enemy-sync phase 2: copies held from their owner's first state (the kill switch until phase 7).
+    const bool held = CoopBossNative::CopyBodySwitch(Env("LICHII_COOP_COPY_BODY"));
+    if (t.HeldFromFirstOn() != held) {
+        t.SetHeldFromFirst(held);
+        LOG_INFO(Core, "coop: bosses: copies held from the owner's first state {} (LICHII_COOP_COPY_BODY)",
+                 held ? "on" : "off");
+    }
     if (t.BrainOn() == brain && t.ActionsOn() == actions) {
         return;
     }
@@ -673,7 +681,8 @@ void LogBossNative() {
         c.copy_life_held == said.copy_life_held && c.copy_killed == said.copy_killed &&
         c.copy_finished == said.copy_finished && c.copy_shot_hits == said.copy_shot_hits &&
         c.copy_hits_to_owner == said.copy_hits_to_owner && c.copy_own_stuns == said.copy_own_stuns &&
-        c.plain_wakes == said.plain_wakes && c.plain_deaths == said.plain_deaths &&
+        c.copy_rallies == said.copy_rallies && c.made_ours_late == said.made_ours_late &&
+        c.plain_deaths == said.plain_deaths &&
         c.action_slot_busy == said.action_slot_busy && c.action_busy_again == said.action_busy_again &&
         c.body_deaths == said.body_deaths &&
         c.variant_named == said.variant_named && c.variant_plain == said.variant_plain &&
@@ -689,10 +698,10 @@ void LogBossNative() {
     said_ms = now;
     said = c;
     LOG_INFO(Core, "coop: bosses: ours sent {} brain + {} action verbs ({} by plug); copies: {} own skipped, {} brain + "
-                   "{} action verbs put in ({} waited for a node; {} answered a busy slot, {} of them asked again next frame), {} own run in our event or after our hit ({} late, {} hits by our shots, {} own stuns; "
+                   "{} action verbs put in ({} waited for a node; {} answered a busy slot, {} of them asked again next frame), {} own run in our event, a death or a rally ({} late, {} hits by our shots, {} own stuns, {} rallies, {} made ours after our hit; "
                    "{} hits that took life left to the owner), "
                    "{} own minions not made; {} own Life steps held at 1, {} let die after the owner's, {} ended in their death; "
-                   "plain enemies: {} own other phases told, {} own wakes run, {} deaths begun; {} boss bodies dead before the outro; "
+                   "plain enemies: {} own other phases told, {} deaths begun; {} boss bodies dead before the outro; "
                    "owner's brain verbs given to copies {} ({} the copy was in already); variations put in: {} named, {} "
                    "plain, {} not known, {} past the name pools; {} through another node (the move's chose another "
                    "variation), {} with no such node left (row 222); {} own asks of the owner's move run ({} renamed to its "
@@ -701,8 +710,8 @@ void LogBossNative() {
                    "with its own AI in another move; {} owner's repeats not sent, {} left out by a copy, {} early asks "
                    "learnt, {} moves asked again (not taken; {} given up)",
              c.owner_brain, c.owner_action, c.plug_actions, c.copy_skipped, c.brain_applied, c.action_applied,
-             c.action_waiting, c.action_slot_busy, c.action_busy_again, c.copy_own_run, c.copy_own_late, c.copy_shot_hits, c.copy_own_stuns, c.copy_hits_to_owner, c.minions_stopped, c.copy_life_held,
-             c.copy_killed, c.copy_finished, c.plain_wants, c.plain_wakes, c.plain_deaths, c.body_deaths, c.brain_came,
+             c.action_waiting, c.action_slot_busy, c.action_busy_again, c.copy_own_run, c.copy_own_late, c.copy_shot_hits, c.copy_own_stuns, c.copy_rallies, c.made_ours_late, c.copy_hits_to_owner, c.minions_stopped, c.copy_life_held,
+             c.copy_killed, c.copy_finished, c.plain_wants, c.plain_deaths, c.body_deaths, c.brain_came,
              c.brain_already, c.variant_named, c.variant_plain, c.variant_unknown, c.variant_pool_full,
              c.variant_node_moved, c.variant_node_conflict, c.copy_own_move, c.own_move_renamed, c.owner_move_left, c.owner_variants, g_plug_read.load(),
              g_plug_unread.load(), c.own_starts_held, c.own_start_reasks, c.own_start_holds_capped,
@@ -3714,10 +3723,35 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // played. Fast: one compare for every other controller.
         // lift-anim-0131: the same for our carried Link's controller and a third game's held carriers'
         // (coop_carried_pose.h).
+        const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
+        // enemy-sync phase 1 (reports/design-enemy-sync.md, coop_copy_gate.h): a plain enemy's copy is a body (phase 6:
+        // a boss's and its parts' too). Its
+        // own AI's slot-0 play is answered "played" and not played; the Mover's play of the owner's animation runs
+        // inside our own game call (RunCalls' OwnCall, synchronous on this thread: t_own_call) and goes on. Its own
+        // plain stun still plays (the N4 fallback; phase 4 keeps it uncovered: CoversOwnReaction). Fast: `slot`
+        // first, then one load with no copies.
+        if (slot == 0 && x[0] != 0 && CoopCopyGate::TheTable().Count() != 0) {
+            std::uint64_t text = 0;
+            char name[CoopCopyGate::Table::kName] = {};
+            const auto read_name = [&] {
+                return x[1] != 0 && CoopRuntime::Read(x[1], &text, sizeof text) && text != 0 &&
+                       CoopRuntime::Read(text, name, sizeof name - 1);
+            };
+            // Phase 6: a boss copy's own stun (row 169, its weak-point hit's only sign) plays too, until its bound.
+            const auto own_stun = [](std::string_view n, CoopCopyGate::Pass pass) {
+                return pass == CoopCopyGate::Pass::plain_stun ? CoopObjects::IsPlainStunAnimation(n)
+                       : pass == CoopCopyGate::Pass::boss_stun ? CoopObjects::IsStunAnimation(n)
+                                                                : false;
+            };
+            if (CoopCopyGate::TheTable().Gated(x[0]) && !t_own_call && read_name() &&
+                CoopCopyGate::TheTable().Refuse(x[0], slot, t_own_call, std::string_view(name), own_stun)) {
+                x[0] = 1;
+                return 1;
+            }
+        }
         const std::uint64_t held = CoopDbno::Body::TheCrawl().HeldController();
         const std::uint64_t carried = CoopCarriedPose::TheBody().HeldController();
         const bool carriers = CoopCarriedPose::TheCarriers().Any();
-        const std::int32_t slot = static_cast<std::int32_t>(x[2] & 0xffffffffu);
         if (x[0] == 0 || (x[0] != held && x[0] != carried && !carriers) || slot != 0) {
             return 0;
         }
