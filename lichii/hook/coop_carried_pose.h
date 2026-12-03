@@ -27,6 +27,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -244,6 +245,39 @@ inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now, bool
 // pinned 'LiftUp', which was the glide: b1965401a).
 inline constexpr std::string_view kWalkCommand = "CommonUpper";
 inline constexpr std::int32_t kUpperSlots = 3;  // kUpperSlot and the two after it (the game's mask 0xe)
+// hold-c (owner rc0130 988aa6111: "no carry animation and the thing they're holding is in their right hand"): a play
+// asked slot by slot on the upper slots was refused every time (B 3631, 3871-3874: slots 1-3 play ''). The game's own
+// lift code never plays them one by one: it fills ONE request and hands it to the Player's animation component
+// (main+0x26c3fb0: 0xf8b7f0(req, 0, &"CommonUpper", mask 0xe, 0); 0xf8b7f0(req, 1, &its legs' name, mask 1, flags);
+// 0x49ae20([[actor+0x270]+0x358], channel 0, req)). This is that request, byte for byte as 0x26c3fc8-0x26c401c and
+// 0xf8b7f0 leave it on the game's stack: +0 its vtable; four entries of 0x30 from +8 (char* to its own text at
+// +0x14+0x30*i, u32 capacity 0x20 at +0x10+0x30*i); the slot mask of entry i at +0xc8+i; its u16 flags at +0xcc+2*i.
+// 0x49ae20 copies it into the component (+0x230, channel 0) and plays the entry whose mask has bit 0 on the base slot
+// unless that slot plays the name already (0x2026f0); the component shows the other bits' entry on the partial slots.
+inline constexpr std::size_t kWalkRequestBytes = 0xd8;
+inline constexpr std::size_t kWalkRequestNameCapacity = 0x20;
+inline constexpr std::uint8_t kWalkUpperMask = 0xe, kWalkLegsMask = 0x1;
+// `at`: the guest address the bytes go to; `legs`: what slot 0 plays (its player's sampled stand or move). Nothing
+// when a name does not fit an entry.
+inline std::optional<std::array<std::uint8_t, kWalkRequestBytes>> WalkRequest(std::uint64_t at, std::uint64_t vtable,
+                                                                               std::string_view legs) {
+    if (kWalkCommand.size() >= kWalkRequestNameCapacity || legs.empty() || legs.size() >= kWalkRequestNameCapacity) {
+        return std::nullopt;
+    }
+    std::array<std::uint8_t, kWalkRequestBytes> r{};
+    std::memcpy(r.data(), &vtable, 8);
+    for (std::size_t i = 0; i < 4; ++i) {
+        const std::uint64_t text = at + 0x14 + 0x30 * i;
+        const std::uint32_t capacity = kWalkRequestNameCapacity;
+        std::memcpy(r.data() + 0x08 + 0x30 * i, &text, 8);
+        std::memcpy(r.data() + 0x10 + 0x30 * i, &capacity, 4);
+    }
+    std::memcpy(r.data() + 0x14, kWalkCommand.data(), kWalkCommand.size());
+    std::memcpy(r.data() + 0x44, legs.data(), legs.size());
+    r[0xc8] = kWalkUpperMask;
+    r[0xc9] = kWalkLegsMask;
+    return r;
+}
 // carry-walk-fable-2 (owner rc0130 3d547c248: "Walking around while carrying still glides"): U was looked for only on
 // our own Link, as the slot playing 'LiftWait' or an '...Upper' command. The held player's Link never carries, so on
 // the held game U stayed 0 for the whole session (B 16248, the one walk-layer line: slots 0 'Wait', 1 '', 4 'Wait',
