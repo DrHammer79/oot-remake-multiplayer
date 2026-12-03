@@ -11,7 +11,7 @@ test sees a change (B #149). Then:
   option in force the module's 'menu hold' release line comes, the hold is let go, `world_runs` is true, Link's
   snapshot is fresh under the menu (pos given, snapshot_stale false), the pad never walks Link, and B reads A's
   status without in_menu/paused (8/1). Option off: the hold stays, snapshot_stale true, B reads in_menu|paused (9).
-- the Settings page (fakes/menu_pages.py's menu.coop page "settings") lists the "World runs in menus" row.
+- the Settings page (fakes/menu_pages.py's menu.coop page "settings") lists the "World never pauses" row.
 BT_FAKE_PAUSE_WORLD_MODE=held: the option in force lets no hold go (the test must FAIL "still held");
 =walks: Link walks under the menu with the option on (FAIL "Link moved"); =status: B still reads A in a menu (FAIL
 "neither in a menu nor paused"); =hit: a Stalfos hits Link (Life -4) in the first stick window under the menu, and
@@ -22,7 +22,7 @@ import os
 STAGE = "StalfosWeakStage"
 STALFOS = "Enemy_Stalfos_Weak"
 PLUS_HOLD, MINUS_HOLD = (1, 0x5a5a), (2, 0x6b6b)
-ROW = {"name": "World runs in menus", "kind": "toggle"}
+ROW = {"name": "World never pauses", "kind": "toggle"}
 
 
 def _mode():
