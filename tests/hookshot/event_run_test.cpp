@@ -15,7 +15,7 @@
 
 using namespace CoopEventRun;
 
-TEST_CASE("event run: the plan refuses only the event kinds (0; 4 from the hide-thoroughly site), for a non-member, in force, no load, no kept event") {
+TEST_CASE("event run: the plan refuses only the event kinds (0, and 4 from the hide-thoroughly site), for a non-member, in force, no load, no kept event") {
     constexpr std::uint64_t kThorough = addr::kHideThoroughlySite, kOther = 0x123456;
     CHECK(kThorough == 0xb8e068);  // 0x80bae068 - main at 0x80020000
     for (const bool in_force : {false, true})
