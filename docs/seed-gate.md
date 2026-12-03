@@ -10,7 +10,7 @@ With the seed gate, the **server lets a game in only when it plays exactly the h
 
 ## How a join is checked
 
-1. **The joiner's game waits for its own hashes.** The game hashes its mods at start (`coop_mods_runtime.cpp`). Until that is done, the network client does not connect (`ClientConfig::seeds` returns nothing; the client asks again every 250 ms). This counts as no failed attempt. The log says "the join waits until this game's mods are hashed".
+1. **The joiner's game waits for its own hashes.** The game hashes its mods at start (`coop_mods_runtime.cpp`). Until that is done, the network client does not connect (`ClientConfig::seeds` returns nothing; the client asks again every 250 ms). This counts as no failed attempt. The log says "the join waits until this game's mods are hashed". Co-op starts before the mod loader in Hookshot (`coop_hookshot.cpp`), so Hookshot first marks a loader as coming (`CoopModShare::ExpectProvider`): a join made at the game's start (Join.bat, a server in coop.ini, `rejoin_once`) waits for the loader too. Before this (0.13.0 release gate) such a join named no seed and a host on the same seed refused it ("lacks the host's randomizer seed").
 2. **HELLO names the joiner's seeds**: each `randomizer-*` entry of its MOD_LIST, with the hash of its game files (`Hello::seeds`, at most 4).
 3. **The server checks them** after the join password and before host approval (`Session::admit`), with `coop::protocol::join_check` (`coop/protocol/mod_world.hpp`):
    - the same seed ids as the host's MOD_LIST, each with the same hash, made the same way: **let in**;
