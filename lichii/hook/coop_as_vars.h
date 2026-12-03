@@ -439,6 +439,13 @@ public:
     }
 
     std::int32_t Handle(std::size_t i) const { return handle_[i]; }
+    // carry-walk-fable-4 (review carry-design-a): the carry variables count as not written, so the next Next writes
+    // them again though the wanted value did not change (a real Player's own code may have put its own back).
+    void ReassertCarry() {
+        for (std::size_t i = 0; i < kVars; ++i) {
+            if (IsCarryVar(i)) written_[i] = false;
+        }
+    }
 
     static std::array<std::int32_t, kVars> Unknown() {
         std::array<std::int32_t, kVars> a{};

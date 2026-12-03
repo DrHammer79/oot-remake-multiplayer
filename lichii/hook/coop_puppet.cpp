@@ -3678,7 +3678,8 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                           (legs || CoopCarriedPose::CarrierCommand(command)) && command.size() < block::kAnimCapacity;
     const bool was = carriers.Held(number);
     // carry-walk-fable-4: LiftableType and UsingItem, as its player's own game has them (LiftableType 8 once nothing
-    // is held), by the game's own setter; after the carry until the sampled values are written back.
+    // is held), by the game's own setter; from its first carry on for as long as the slot lives (a call only when a
+    // sampled value changed, or on the re-write below while it carries).
     static std::array<bool, CoopCarriedPose::Carriers::kNumbers> s_vars{};
     const auto CarryVars = [&]() -> std::optional<Call> {
         if (target == nullptr || slot.actor == 0 || slot.block == 0) return std::nullopt;
@@ -3701,12 +3702,59 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         return v == coop::protocol::kAsVarIntUnsent ? "?" : std::to_string(v);
     };
     if (!carrying && !was && !walk.Syncing()) {
+        // Review rca-review-fable: after a throw its player's own game still samples the carry values for some
+        // frames, so the mirror is never dropped once a carry began: whenever the sampled values change later (8 =
+        // nothing held) they are written, and it does not stand in the carry pose after the throw.
         if (!s_vars[number]) return std::nullopt;
-        if (auto c = CarryVars()) return c;
-        s_vars[number] = false;  // nothing left to write: the sampled value is on it
-        Say("P" + std::to_string(PlayerOf(slot.number)) + " real Player's LiftableType / UsingItem back to its " +
-            "player's " + IntOf(1) + " / " + IntOf(2) + " after the carry");
-        return std::nullopt;
+        auto c = CarryVars();
+        if (c) {
+            Say("P" + std::to_string(PlayerOf(slot.number)) + " real Player after the carry: its player's " +
+                "LiftableType " + IntOf(1) + " / UsingItem " + IntOf(2) + " written on it");
+        }
+        return c;
+    }
+    // Review carry-design-a: its own code may write these from its own (not carrying) state, so while it carries
+    // they are read back and written again every kCarryVarsEvery frames, not only when the sampled value changes;
+    // about once a second a line says what the game kept.
+    if (carrying && s_vars[number] && target != nullptr && target->as_vars && target->as_vars->ints) {
+        constexpr std::uint64_t kCarryVarsEvery = 10, kCarryVarsSayEvery = 60;
+        static std::array<std::uint64_t, CoopCarriedPose::Carriers::kNumbers> s_at{}, s_said{};
+        static std::array<std::uint32_t, CoopCarriedPose::Carriers::kNumbers> s_kept{}, s_over{};
+        if (frames_ - s_at[number] >= kCarryVarsEvery) {
+            s_at[number] = frames_;
+            struct GuestMemory final : coop::host::GameMemory {
+                Guest& g;
+                std::uint64_t base;
+                GuestMemory(Guest& guest_in, std::uint64_t base_in) : g(guest_in), base(base_in) {}
+                std::uint64_t main_base() const override { return base; }
+                bool read(std::uint64_t address, std::span<std::uint8_t> out) override {
+                    return g.Read(address, out.data(), out.size());
+                }
+            } memory(guest, input_.main_base);
+            const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
+            const std::uint64_t as = CoopAsVars::Writer::AsOf(read, slot.actor);
+            std::string now;
+            for (const std::size_t i : {CoopAsVars::kLiftableTypeVar, CoopAsVars::kUsingItemVar}) {
+                const std::int32_t h = slot.as_vars.Handle(i);
+                const std::int32_t want = (*target->as_vars->ints)[i - CoopAsVars::kIntsAt];
+                if (h < 0 || as == 0 || want == coop::protocol::kAsVarIntUnsent) continue;
+                const auto v = coop::host::as_s32(memory, as, h);
+                if (!v) continue;
+                ++(*v == want ? s_kept : s_over)[number];
+                now += " " + std::string(CoopAsVars::NameOf(i)) + " " + std::to_string(*v) + " (its player's " +
+                       std::to_string(want) + ")";
+            }
+            slot.as_vars.ReassertCarry();
+            if (!now.empty() && frames_ - s_said[number] >= kCarryVarsSayEvery) {
+                s_said[number] = frames_;
+                Say("P" + std::to_string(PlayerOf(slot.number)) + " real Player's carry variables read back:" + now +
+                    "; since the last line " + std::to_string(s_kept[number]) + " kept, " +
+                    std::to_string(s_over[number]) + " overwritten by the game (written again every " +
+                    std::to_string(kCarryVarsEvery) + " frames)");
+                s_kept[number] = 0;
+                s_over[number] = 0;
+            }
+        }
     }
     if (carriers.SteppedIn(number, frames_)) return std::nullopt;  // once a frame (Carriers::Frame), before any read
     const std::uint64_t controller = carrying ? Controller(guest, slot.actor) : 0;
