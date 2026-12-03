@@ -445,6 +445,28 @@ inline bool ThrownClear(bool was, bool carrier_thrown, bool released_now) {
 // it starts only on a director frame with room for all of them, so the let-go and the park are never a frame apart.
 inline constexpr int kThrowCalls = 6;
 inline bool ThrowFits(int calls_made, int calls_a_frame) { return calls_made + kThrowCalls <= calls_a_frame; }
+// throw-up-fable-2 round 2 (owner rc0130-cand 988aa6111 B 4282-4352, the trace below): with the carrier out from
+// under it our Link is in the air all flight, the game wrote its speed (Liftable state 6, v17c (5.90 8.95 -2.26) m/s,
+// f1's step is that speed to the centimetre), and from f3 the flat step HALVES every frame (0.125, 0.066, 0.033 ...)
+// while the up part flies its arc: a Player's controller eases the flat body speed to its wanted direction x speed
+// each frame ('ctrl speed 0.00' all flight, the sticks are off). So every frame of the thrown state the flat part of
+// the game's own throw speed (Liftable+0x17c) is given through the controller's own SetLinearVelocity
+// (thrown_velocity, main+0x539cd0: it splits the vector into its direction and speed setters itself), and 0 once
+// when the flight ends. `state`: our Liftable's state (6 thrown); `flat`: the flat length of +0x17c, m/s.
+inline constexpr std::uint32_t kLiftableThrown = 6;
+inline constexpr float kThrowFlatMinMps = 0.5f;
+inline bool ThrowSpeedWanted(bool kept_clear, std::uint32_t state, float flat) {
+    return kept_clear && state == kLiftableThrown && std::isfinite(flat) && flat >= kThrowFlatMinMps;
+}
+// The fallback, same flight: after kThrowBodyAfter frames of that call, a frame whose measured flat speed is under
+// half the wanted one (the Player's AI put its own wanted speed back before the physics step) also gets the throw's
+// own body call (rigid_body_velocity, main+0x12dbe0) with the flat part and the up speed measured over that frame.
+inline constexpr std::uint32_t kThrowBodyAfter = 2;
+inline constexpr float kThrowUpMaxMps = 30.0f;
+inline bool ThrowBodyPush(std::uint32_t frames_given, float measured_flat, float wanted_flat, float measured_up) {
+    return frames_given >= kThrowBodyAfter && std::isfinite(measured_flat) && std::isfinite(measured_up) &&
+           std::fabs(measured_up) <= kThrowUpMaxMps && measured_flat < 0.5f * wanted_flat;
+}
 // The log-only trace of a throw (reports/throw-up-fable.md section 4): lines said after each release, one a frame.
 inline constexpr std::uint32_t kThrowTraceFrames = 45;
 // carry-hold-rc13 (row 430): frames a real Player is live on its place after an unpark before its Lifter is asked to

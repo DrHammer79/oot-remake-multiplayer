@@ -3187,6 +3187,25 @@ TEST_CASE("third_hold::ThrownClear: the carrier's real Player is out from under 
     CHECK_FALSE(ThrowFits(8, 8));
 }
 
+TEST_CASE("third_hold::ThrowSpeedWanted / ThrowBodyPush: the throw's flat speed every frame of the thrown state") {
+    using namespace CoopLiftPlayer::third_hold;
+    // Only while kept clear (thrown, released), in the Liftable's thrown state, with a flat speed worth giving.
+    CHECK(ThrowSpeedWanted(true, 6, 6.3f));
+    CHECK_FALSE(ThrowSpeedWanted(false, 6, 6.3f));
+    CHECK_FALSE(ThrowSpeedWanted(true, 3, 6.3f));   // still held
+    CHECK_FALSE(ThrowSpeedWanted(true, 0, 6.3f));   // landed (owner 988a B 4352: state 0)
+    CHECK_FALSE(ThrowSpeedWanted(true, 6, 0.0f));
+    CHECK_FALSE(ThrowSpeedWanted(true, 6, std::nanf("")));
+    // The body fallback: not in the first frames; then only while the flat step is under half the throw's
+    // (owner 988a B f4: 0.066 m a frame of 0.126 wanted) and the measured up speed is sane.
+    CHECK_FALSE(ThrowBodyPush(1, 0.0f, 6.3f, 5.0f));
+    CHECK(ThrowBodyPush(2, 3.0f, 6.3f, 5.0f));
+    CHECK_FALSE(ThrowBodyPush(2, 3.2f, 6.3f, 5.0f));
+    CHECK_FALSE(ThrowBodyPush(5, 6.3f, 6.3f, -4.0f));
+    CHECK_FALSE(ThrowBodyPush(5, 1.0f, 6.3f, 80.0f));
+    CHECK_FALSE(ThrowBodyPush(5, 1.0f, 6.3f, std::nanf("")));
+}
+
 TEST_CASE("third_hold::SelfThrow: the game's throw, then its own steps while still held") {
     using T = CoopLiftPlayer::third_hold::SelfThrow;
     T t;
