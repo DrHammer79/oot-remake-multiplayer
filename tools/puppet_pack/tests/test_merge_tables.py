@@ -1873,6 +1873,9 @@ class MergeMembersTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.mod, "romfs", *self.ACTOR.split("/"))), self.mod_pack)
 
     def test_the_puppet_packs_own_actor_packs_are_left_as_before(self):
+        # (Player_Adult: a pack the puppet pack ships whose members are merged on purpose, as for its liftable
+        # Player_Child, is not this test's case)
+        self.ACTOR = "Pack/Actor/Player_Adult.pack.zs"
         game = self.actor_packs()
         shutil.rmtree(self.seed)
         pack_pack = self.archive(dict(game, **{"AI/Player.action.walk.module.ainb": b"pack walk"}))
