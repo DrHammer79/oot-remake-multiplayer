@@ -49,12 +49,16 @@ RANDO_ON = r"coop: mods: oot-remake-randomizer \(oot-remake-randomizer \S+\): on
 #     minimap painted over: about 0.0 in its box. The whole frame (0.16: the windmill turns, the puppet stands
 #     elsewhere) and the hearts/items row and party text (they animate: 0.45 / 0.52 at full size) are SOFT only.
 #     Refs: pre-gate run 1's A and B shots (Coordinator #248 looked: HUD right, no heart ring).
+#     Final gate 397923fd (16:30 UTC): B's minimap box 0.873 < 0.90 with a right picture (the world shows through the
+#     minimap's edge and Link's own map arrow turns with him), so the minimap went SOFT too (Coordinator #248 16:3x);
+#     only the item box stays HARD: 0.979 / 0.957 (final A / B), 0.971 (460df2ad7 ref vs run 1), item box or ammo
+#     number painted over about 0.0. Every box's score is logged, HARD and SOFT.
 # (3) Both games' shots are taken before either is judged.
 LOOK_QUIET_FRAMES = 5 * FPS     # 5 s of game
 LOOK_WAIT_FRAMES = 1800         # ~60 s of game at most for the puppets + the quiet
-LOOK_HARD_BOX = [(0.89, 0.03, 0.96, 0.18),     # the item box (C buttons, ammo), top right
-                 (0.875, 0.71, 0.97, 0.93)]    # the minimap, bottom right
+LOOK_HARD_BOX = [(0.89, 0.03, 0.96, 0.18)]     # the item box (C buttons, ammo), top right
 LOOK_SOFT = (("whole frame", None),
+             ("minimap", (0.875, 0.71, 0.97, 0.93)),
              ("hearts + item row", (0.04, 0.05, 0.13, 0.23)),
              ("party list", (0.04, 0.415, 0.15, 0.50)))
 
@@ -118,8 +122,10 @@ def test_kit_overlay_game_look(pair):
             fails.append(str(e))
         last = pair.shots[-1] if pair.shots else {}
         if last.get("game") == x and last.get("path") and os.path.exists(last.get("ref") or ""):
+            hard = ["item box %.3f" % imagecheck.ssim(last["path"], last["ref"], box=b)[0] for b in LOOK_HARD_BOX]
             soft = ["%s %.3f" % (k, imagecheck.ssim(last["path"], last["ref"], box=b)[0]) for k, b in LOOK_SOFT]
-            pair.notes.append("%s look SOFT (reported only, the coordinator looks): colour SSIM %s" % (x, ", ".join(soft)))
+            pair.notes.append("%s look colour SSIM: HARD (>= 0.90) %s; SOFT (reported only, the coordinator looks) %s"
+                              % (x, ", ".join(hard), ", ".join(soft)))
     assert not fails, " | ".join(fails)
 
 
