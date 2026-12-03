@@ -72,6 +72,22 @@ LOOK_SOFT = (("whole frame", None),
              ("party list", (0.04, 0.415, 0.15, 0.50)))
 
 
+def keep_try(path):
+    """A copy of the shot at path as <name>-tryN.png beside it (N = the first free number from 1), so the rerun of a
+    failed test (bt_plugin's one FLAKY rerun) does not overwrite the shot that failed (Coordinator #248 17:38 12-03:
+    final gate rerun d9251d1a kept only the retry's B shot, not the 0.878 one). Returns the copy's path, or None."""
+    import shutil
+    if not path or not os.path.exists(path):
+        return None
+    stem, ext = os.path.splitext(path)
+    n = 1
+    while os.path.exists("%s-try%d%s" % (stem, n, ext)):
+        n += 1
+    out = "%s-try%d%s" % (stem, n, ext)
+    shutil.copyfile(path, out)
+    return out
+
+
 def puppet_in_world(pair, x):
     w = pair.c[x].world().get("world") or {}
     return any((a.get("name") or "").startswith(("CoopPuppet_", "CoopNative_")) for a in w.get("actors") or ())
@@ -130,6 +146,9 @@ def test_kit_overlay_game_look(pair):
         except AssertionError as e:
             fails.append(str(e))
         last = pair.shots[-1] if pair.shots else {}
+        kept = keep_try(last.get("path")) if last.get("game") == x else None
+        if kept:
+            pair.notes.append("%s look shot of this attempt kept as %s" % (x, kept))
         if last.get("game") == x and last.get("path") and os.path.exists(last.get("ref") or ""):
             hard = ["%s %.3f" % (k, imagecheck.ssim(last["path"], last["ref"], box=b)[0]) for k, b in LOOK_HARD]
             soft = ["%s %.3f" % (k, imagecheck.ssim(last["path"], last["ref"], box=b)[0]) for k, b in LOOK_SOFT]
