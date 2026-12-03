@@ -24,7 +24,6 @@
 #include <vector>
 
 #include "coop_native_ui.h"
-#include "coop_show_step.h"
 #include "coop_text_slots.h"
 
 namespace CoopPartyHud {
@@ -52,6 +51,10 @@ inline constexpr std::uint64_t kPaneXY = 0x6c;             // pane+: f32 x, y
 // GameHudBottom reads the game's HUD by; Longshot host/hos_wide_ui.c PANE_XX 0x28, the translation at PANE_X 0x4c)
 inline constexpr std::uint64_t kPaneMatrix = 0x28;
 inline constexpr std::uint64_t kPaneFlags = 0xa8;          // pane+: u32; bit 8 placed elsewhere, bit 20 tell the layout
+// Row 434 (main+0x152c890, read for design-heart-ring-434 phase 0): pane+0x74 its own alpha (kPaneAlpha), +0x78 its
+// alpha with its parents' as the last calc left it (what the draw uses).
+inline constexpr std::uint64_t kPaneOwnAlpha = 0x74;
+inline constexpr std::uint64_t kPaneDrawnAlpha = 0x78;
 // A text pane inside one of our part copies ("Pa_CoopName_0/T_Text_00"), set as the game's path text call sets each pane
 // it matches (coop_pause_tab.h, the same calls run in the game for the pause pages' copies): f_8045b970 (kSetPaneText)
 // takes no path, only a pane of the layout itself, so it set nothing on our labels (0.11.13 row 291).
@@ -214,10 +217,17 @@ inline constexpr std::uint64_t kGlowMs = 600;     // a glow's time when its anim
 // GlowState 3 with Glow played for a rise only (the game's heal side is not read); a drop uses kHitGlowState.
 inline constexpr float kGlowState = 3.0f;
 
-// Row 379 (one-frame flash): every show and hide of our panes goes through NextShow (coop_show_step.h: own alpha 0
-// while still visible, hidden at the next step, so a re-shown pane's one stale frame draws nothing).
-using CoopShowStep::NextShow;
-using CoopShowStep::ShowStep;
+// Row 434 (rows 379 + 434, reports/design-heart-ring-434.md "calculated before drawn"): the module never makes one of
+// our panes visible in play. The game's calc (main+0x1526240) skips a hidden pane, and our hook runs after the calc and
+// before the draw, so a pane made visible in the hook is drawn that frame from its LAST calc: a never-calculated one at
+// the canvas centre, scale 1. Each pane of ours stays visible (calculated every frame) and is lit and put out by its own
+// alpha alone (kPaneAlpha; a part's own alpha 0 hides its whole part: main+0x152c890, phase 0 of the design). A pane an
+// older pack stores hidden is made visible ONCE at own alpha 0 ("primed") the first time it is to be lit, and lit from
+// the next step on (a calc in between): one possible stale frame per pane per layout, with an old pack only.
+struct Lit {
+    int vis = -1;               // -1 not read yet, 0 stored hidden (not primed), 1 visible, 2 primed at step `primed`
+    std::uint64_t primed = 0;   // the step it was primed at
+};
 
 // Where a heart of a block goes, and a block's height, in the parent's frame; `top` is the block's top edge.
 std::array<float, 2> HeartAt(float top, int index);
@@ -268,6 +278,14 @@ public:
     // off the pack's slots show (hearts and names) and the rest go to "+N", as in 0.11.12. On only in the tests of the
     // clone path itself (tests/hookshot/party_hud_test.cpp), until a clone made in the screen's own set-up is proven.
     void AllowRunTimeClones(bool on) { clones_ = on; }
+    // Row 434 watch (log only, reports/design-heart-ring-434.md phase 1): a line when one of our parts or the game's
+    // Pa_Born_00 is drawn (visible, alpha with its parents' > 0) while we hold it out, with its name, the pause menu's
+    // state (`menu_state`, the tab strip's), its own alpha and scale, our last set animation frames and N_ScaleL_00's
+    // frame; and once per pause close (the strip leaving state 3) whether any of ours is drawn. At most kWatchLines lines
+    // a session. Call it each frame after Step.
+    void Watch(Game& game, int menu_state, std::vector<std::string>* log);
+    static constexpr int kWatchLines = 8, kWatchCloses = 16;
+    static constexpr float kCentreBox[2] = {200.0f, 150.0f};   // AtCentre: half width and height round the canvas centre
 
 private:
     struct Pane {
@@ -284,7 +302,7 @@ private:
         std::uint64_t defence = 0;
         std::int32_t defence_last = 0;
         float defence_at = -1.0f;
-        int shown = -1;                                 // what was last set (NextShow): -1 unknown
+        Lit lit;                                        // row 434: visible (calculated); lit = own alpha > 0
         float alpha = -1.0f;
         int state = -1;
         float frame = -1.0f;
@@ -293,7 +311,7 @@ private:
     };
     struct Label {
         std::uint64_t pane = 0;
-        int shown = -1;
+        Lit lit;
         float alpha = -1.0f;
         bool placed = false;
         std::array<float, 2> at{};
@@ -304,10 +322,17 @@ private:
         int drawn_frames = 0;                        // frames since the text was set, until its width is logged
     };
     bool Find(Game& game, std::uint64_t layout, std::vector<std::string>* log);
-    void Show(Game& game, Pane& p, bool shown);
-    void Show(Game& game, Label& l, bool shown);
-    // Row 379: a pane shown or hidden as NextShow says, `shown` and its own `alpha` kept with it.
-    static void ShowPane(Game& game, std::uint64_t pane, int& shown, float& alpha, bool want);
+    void Hide(Game& game, Pane& p);
+    void Hide(Game& game, Label& l);
+    // Row 434: a pane lit at its own alpha `want` (0: put out), never shown while lit (Lit). `alpha` is the own alpha
+    // last set.
+    void Light(Game& game, std::uint64_t pane, Lit& lit, float& alpha, float want);
+    int watch_lines_ = 0, watch_closes_ = 0, watch_state_ = -1;
+    std::vector<std::string> watch_close_;   // our parts drawn during this pause close
+    std::vector<float> watch_held_;          // each watched part's held alpha the frame before
+    std::string Drawn(Game& game, std::uint64_t pane, const char* name, float held, int menu_state);
+    int primed_ = 0;               // row 434: panes primed on this layout (an older pack), logged once per layout
+    bool said_primed_ = false;
     void Set(Game& game, Pane& p, int state, float frame, const std::array<float, 2>& at, float alpha);
     // `hit`: the shown life is above the real one (kHitGlowState, Glow at 0), over `glowing`.
     void Effects(Game& game, Pane& p, bool glowing, std::uint64_t glow_ms, bool pinch, std::uint64_t now_ms,
@@ -317,6 +342,15 @@ private:
     void SetLabel(Game& game, std::size_t index, const std::string& text, float y, float alpha,
                   std::vector<std::string>* log);
     std::uint64_t TextPane(Game& game, std::uint64_t layout, const std::string& path, std::string& why);
+    std::uint64_t PathPane(Game& game, std::uint64_t layout, const std::string& path, std::string& why);
+    // Row 434 watch: the game's own heart parts under Pa_HeartGauge_00 on this layout (Pa_NoGauge_00..19, Pa_Gauge_00/01,
+    // Pa_Born_00; read only), by their path.
+    std::vector<std::pair<std::string, std::uint64_t>> game_hearts_;
+    int game_lines_ = 0;
+    // heart-ring-434-2: where the last calc put a pane, from its global matrix (+0x28): the column lengths (its scale on
+    // the canvas) and its place; all 0 = never calculated. AtCentre: never calculated, or placed near the canvas centre.
+    bool AtCentre(Game& game, std::uint64_t pane);
+    std::string Pose(Game& game, std::uint64_t pane, const std::string& path);
     static void Alpha(Game& game, std::uint64_t pane, float& had, float alpha);
     std::uint64_t Name(Game& game, const std::string& text);
 
@@ -358,7 +392,8 @@ private:
         std::uint64_t part = 0, part_pane = 0, part2_pane = 0;
         std::int32_t gauge_last = -1;
         std::array<int, kHearts> state{};
-        int part_frame = -1, shown = -1, part_shown = -1, part_on = -1;
+        int part_frame = -1, part_on = -1;
+        Lit lit, part_lit;
         float alpha = -1.0f, part_alpha = -1.0f;
         std::array<float, 2> root_at{};
         bool placed = false;
