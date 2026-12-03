@@ -1699,7 +1699,6 @@ private:
         bool owner_life_zero = false;  // its owner's samples said life 0 (OwnerSaysDead)
         std::int32_t boss_stand_in_life = 0;   // a boss copy: the owner's life its stand-in hit was replayed for (once each)
         std::optional<std::int32_t> owner_life;  // its owner's last life, from the owner's samples (KeepBossLives)
-        bool owner_life_rose = false;  // a boss copy: its owner's life went back up (a refill) and ours has not followed yet
         bool death_given = false;      // a dying copy boss's remaining life went to its own Life step (once)
         bool kill_credited = false;    // row 342 P3: KILL_CREDIT sent for its death (Sync::CreditKill, once)
         // boss-body-life: a boss part's killing hit its game refused while its owner's still lives here: its own

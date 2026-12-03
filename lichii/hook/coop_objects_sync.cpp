@@ -4746,14 +4746,9 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // new owner's higher count): the drops from here are new hits, each shown by its stand-in again.
                 // Kept, the old mark hid every hit of the refilled life down to the life before the refill.
                 o->boss_stand_in_life = 0;
-                // (and a boss copy with less life takes the owner's below: its own life is where replays start)
-                o->owner_life_rose = IsBossOrPart(o->name);
             }
             o->owner_life = life;
             const std::int32_t have = o->hurt_until != 0 ? o->hurt_target : *o->life;
-            if (life <= have) {
-                o->owner_life_rose = false;  // (nothing to raise: its own game refilled it too, or never fell)
-            }
             const bool holding =
                 o->hit_sum > 0 || now_us - o->hit_at < AnswerHoldUs(kHitHoldUs, sample->player_number);
             // Protocol 14: the hit the owner's game took, once per seq (its samples carry it a while).
@@ -4799,24 +4794,6 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 notes_.emplace_back("killed here, owner still shows life: hit sent again: " +
                                     o->name);
             } else if (life > have && !holding && o->dead_at == 0 && o->reacts) {
-                if (o->owner_life_rose && have > 0 && !o->death_given) {
-                    // Known issue (#150 tail): after a boss's refill the copy kept the life it had before it. A hit
-                    // is replayed only below the copy's own life (Lower), so none of the owner's hits showed here
-                    // until its life fell under that old life, or the boss became ours (TakeOwnerLife). The copy
-                    // takes the refilled life now, the same way: a raise through its own Life step, never a write,
-                    // asked once per rise and only with no hit of ours on its way (`holding`). Its life is read
-                    // again by the walk once its game took the raise (not set here: a raise not taken yet would
-                    // read as a fall of ours).
-                    o->owner_life_rose = false;
-                    LifeWrite raise;
-                    raise.address = o->address;
-                    raise.life = life;
-                    raise.heal = true;
-                    writes.push_back(raise);
-                    notes_.emplace_back("a boss copy with less life than its owner's after the owner's rose (" +
-                                        std::to_string(have) + " < " + std::to_string(life) +
-                                        "): raised through its own Life step: " + o->name);
-                }
                 if (have <= 0 && o->killed_at != 0 && o->resent >= kResendMax && !o->split_said) {
                     o->split_said = true;
                     ++split_kills_;
