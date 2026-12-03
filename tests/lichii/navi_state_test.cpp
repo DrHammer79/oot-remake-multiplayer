@@ -157,7 +157,8 @@ TEST_CASE("navi state: States keeps each player's last, no target once stale, a 
 TEST_CASE("navi state: Applier looks up each property once per fairy, then sets what changed, 2 calls a frame") {
     Applier a;
     const std::vector<Applier::Fairy> live{{2, 0xA000}, {3, 0xB000}};
-    std::map<std::uint8_t, State> want{{2, State{proto::kNaviAttentionEnemy, proto::kNaviLockingOn, 0, {}}}};
+    std::map<std::uint8_t, State> want;
+    want[2] = State{proto::kNaviAttentionEnemy, proto::kNaviLockingOn, 0, {}};
     const Handle good0{5, 1}, good1{6, 3}, good2{7, 1};
     const std::array<Handle, kProps> handles{good0, good1, good2};
 
@@ -230,7 +231,8 @@ TEST_CASE("navi state: Applier looks up each property once per fairy, then sets 
 
 TEST_CASE("navi state: Applier skips a property the fairy's users do not use, and waits after a failed call") {
     Applier a;
-    std::map<std::uint8_t, State> want{{4, State{proto::kNaviAttentionGimmick, 0, 0, {}}}};
+    std::map<std::uint8_t, State> want;
+    want[4] = State{proto::kNaviAttentionGimmick, 0, 0, {}};
     a.Frame({{4, 0xD000}}, want);
     auto s = a.Next();
     REQUIRE(s.has_value());
