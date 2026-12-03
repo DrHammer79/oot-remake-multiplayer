@@ -13,7 +13,8 @@
 //
 // Phase 1 (the host's "World runs in menus", coop_pause_world_mode.h; docs/pause-world.md "Phase 1"): while it is in
 // force, each hold in kMenuHolds is let go with the game's own release at the next screen update while a menu is in
-// front (MenuGate, PlanFor: the ocarina's and the load check's same holds are kept). Off (the host turned
+// front (MenuGate, PlanFor: a menu kind includes the ocarina's notes since design-pause-run-v2 phase 1a; the load
+// check's same holds are kept outside a menu). Off (the host turned
 // it off; solo, co-op idle): nothing is released. On by default since 2026-11-29 (owner), so every failure falls back
 // to 0.12.0's menu pause (Plan::kFallback, logged once) instead of a half-run world. The probe's parts (the bridge's `state` member `pause_world`, the test step
 // `menu hold release N`) stay, test only.
@@ -76,9 +77,12 @@ const Hold* MenuHeld(const Snapshot& s);
 inline bool WorldFree(const Snapshot& s) { return s.ok && s.held.empty(); }
 
 // The release is gated on a menu (design-pause-run Changes 2026-12-03): the same three holds are also taken by the
-// ocarina's (Sequence OcarinaPauseOn) and the load check's (Sequence LoadCheck) sequences, which are not menus and must
-// pause as the game does. PreGamePause / GamePause go only while a menu kind is in front; PostGamePause (the closing
-// state, taken as the menu goes down) also for kTailUs after a menu kind was last in front; otherwise nothing goes.
+// ocarina's (Sequence OcarinaPauseOn) and the load check's (Sequence LoadCheck) sequences. PreGamePause / GamePause go
+// only while a menu kind is in front; PostGamePause (the closing state, taken as the menu goes down) also for kTailUs
+// after a menu kind was last in front; otherwise nothing goes. design-pause-run-v2 phase 1a (owner 2026-12-03: nothing
+// pauses in multiplayer): the ocarina's notes screen is a menu kind (MenuKind::kOcarina), so in a session its holds go
+// too; the load check stays the game's outside a menu (no menu kind is in front once its load starts; inside the +
+// menu's System page the + menu is in front and the world runs behind the dialog, design-pause-run-v2 4.4).
 inline constexpr std::uint32_t kPostGamePause = 0x90ddf88bu;
 inline constexpr std::uint64_t kTailUs = 1000000;
 struct MenuGate {
@@ -97,7 +101,7 @@ const Hold* Releasable(const Snapshot& s, MenuGate g);
 // What OnScreen does at one screen update (docs/pause-world.md "Phase 2"). kIdle: the setting is not in force (the
 // host turned it off, solo, co-op idle): nothing. kFallback: in force, but the exe cannot call the game's release, the
 // manager cannot be read, or a release failed earlier in this session: nothing is released, menus pause as in 0.12.0.
-// kWait: no hold may go now (none of the menu's held, or no menu in front: the ocarina, a load check). kRelease: let
+// kWait: no hold may go now (none of the menu's held, or no menu in front: a load check, solo never gets here). kRelease: let
 // Releasable(s, g) go.
 enum class Plan : std::uint8_t { kIdle, kFallback, kWait, kRelease };
 inline Plan PlanFor(bool in_force, bool can_call, bool failed, const Snapshot& s, MenuGate g) {
@@ -124,8 +128,24 @@ enum class MenuKind : std::uint8_t {
     kMenu,    // the + or the - menu (any page): backdrop MenuBG_00
     kQuick,   // the R item choice (UIShortCutScreen): backdrop ShortCutBG_00
     kForms,   // the forms swap menu (design-dpad-menu, not built): opens no capture and makes no layer call in a session
+    kOcarina, // the ocarina's notes, Ocarina_00 (UIOcarinaScreen; design-pause-run-v2 phase 1a): backdrop ShortCutBG_00
+              // (Sequence OcarinaPauseOn takes the item choice's capture, design-pause-run section 2)
 };
 const char* MenuName(MenuKind k);
+// The gate at one screen update: any menu kind in front (the ocarina's notes included) lets the menu holds go; with
+// none, only PostGamePause in its tail.
+constexpr MenuGate GateFor(MenuKind k, bool tail) {
+    return MenuGate{k != MenuKind::kNone, k == MenuKind::kNone && tail};
+}
+// The ocarina's notes screen is open (design-pause-run-v2 phase 1a), read as QuickSwitchOpen reads the R item choice
+// (coop_map_page.h): one of the screens patch 0018 says ran in the last 100 ms has the class UIOcarinaScreen's vtable
+// (0x84c0a4f8, named by its factory 0x84c0a860 slot 2: tools/game_scan/vtables.py on main 1.1.1, 2026-12-03;
+// game_names.tsv) and the screen state every screen has (+0x1a6, coop_pause_tab.h) reads 1 (opening) or 2 (open).
+inline constexpr std::uint64_t kOcarinaVtable = 0x4bea4f8;   // main+: UIOcarinaScreen (guest 0x84c0a4f8)
+inline constexpr std::uint64_t kScreenState = 0x1a6;         // screen +: u8 0, 1 opening, 2 open, 3 closing
+constexpr bool OcarinaShows(std::uint64_t vtable_offset, int state) {
+    return vtable_offset == kOcarinaVtable && (state == 1 || state == 2);
+}
 
 // The pane table: the backdrop's capture picture panes, each with its screen (by the MurmurHash3 of its name, as
 // SeqOneShotCloseScreen finds it, docs/pause-world.md "Phase 0 reading" 2). Read from romfs UI/Layout2Archive (design
@@ -144,7 +164,12 @@ inline constexpr std::array<BackdropPane, 3> kBackdropPanes{{
 }};
 using PaneSet = std::uint8_t;   // bit i = kBackdropPanes[i]
 static_assert(kBackdropPanes.size() <= 8, "PaneSet is 8 bits");
+// The backdrop a menu kind's open sequence shows: the ocarina takes the R item choice's (ShortCutBG_00).
+constexpr MenuKind BackdropOf(MenuKind k) {
+    return k == MenuKind::kOcarina ? MenuKind::kQuick : k;
+}
 constexpr PaneSet PanesOf(MenuKind k) {
+    k = BackdropOf(k);
     PaneSet s = 0;
     for (std::size_t i = 0; i < kBackdropPanes.size(); ++i) {
         if (kBackdropPanes[i].kind == k) s = static_cast<PaneSet>(s | (1u << i));
@@ -162,7 +187,8 @@ struct Backdrop {
     PaneSet restore = 0;
 };
 constexpr Backdrop BackdropPlan(bool world_runs, MenuKind kind, PaneSet hidden_now, bool keep_capture = false) {
-    const bool live = world_runs && !keep_capture && (kind == MenuKind::kMenu || kind == MenuKind::kQuick);
+    const MenuKind b = BackdropOf(kind);
+    const bool live = world_runs && !keep_capture && (b == MenuKind::kMenu || b == MenuKind::kQuick);
     const PaneSet want = live ? PanesOf(kind) : PaneSet{0};
     return Backdrop{live, static_cast<PaneSet>(want & ~hidden_now), static_cast<PaneSet>(hidden_now & ~want)};
 }
@@ -228,5 +254,8 @@ void OnScreen(void* ctx, MenuKind menu) noexcept;
 // A game menu is in front and the world runs under it (this menu's hold let go, nothing else holds the world): our
 // Link's input is held off (the input-off wrap) and PLAYER_STATUS sends neither in_menu nor paused. Any thread.
 bool WorldRuns() noexcept;
+// The ocarina's notes screen among `screens` (patch 0018's running screens, CoopMapPage::Menu::screens): OcarinaShows
+// on each screen's vtable and state, read from the game. Any thread.
+bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept;
 
 }  // namespace CoopPauseWorld

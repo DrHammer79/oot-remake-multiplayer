@@ -2524,7 +2524,7 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     CHECK(drops == 4);
     CHECK(on_body.find("Follow(ctx, menu_up && g_let_go && WorldFree(s), menu);") != std::string::npos);
     // The gate (design-pause-run Changes 2026-12-03): the plan and the release both take it; the tail follows menu_up.
-    CHECK(on_body.find("const MenuGate gate{menu_up, !menu_up && InTail(g_last_menu_us, now_us)};") != std::string::npos);
+    CHECK(on_body.find("const MenuGate gate = GateFor(menu, InTail(g_last_menu_us, now_us));") != std::string::npos);
     CHECK(on_body.find("PlanFor(in_force, CanCall(), g_failed, s, gate)") != std::string::npos);
     CHECK(on_body.find("const Hold* held = Releasable(s, gate);") != std::string::npos);
     CHECK(on_body.find("MenuHeld(") == std::string::npos);
@@ -2533,5 +2533,9 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     CHECK(src.find("return false;   // (never hide a pane we did not find)") != std::string::npos);
     // The call site passes which menu is in front.
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
-    CHECK(module.find("CoopPauseWorld::OnScreen(ctx, quick  ? CoopPauseWorld::MenuKind::kQuick") != std::string::npos);
+    CHECK(module.find("CoopPauseWorld::OnScreen(ctx, quick     ? CoopPauseWorld::MenuKind::kQuick") != std::string::npos);
+    // design-pause-run-v2 phase 1a: the ocarina's notes screen is a menu kind at the same call site.
+    CHECK(module.find(": ocarina ? CoopPauseWorld::MenuKind::kOcarina") != std::string::npos);
+    CHECK(module.find("CoopPauseWorld::OcarinaOpen(menu_state->screens.data(), menu_state->screen_count)") !=
+          std::string::npos);
 }
