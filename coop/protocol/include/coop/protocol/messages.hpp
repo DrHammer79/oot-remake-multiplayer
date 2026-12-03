@@ -223,6 +223,7 @@ enum class MessageType : std::uint16_t {
   pvp_result = 541,
   pvp_native = 542,
   navi_sample = 545,  // 545 to 549: the players' fairies (docs/protocol.md, "Navi")
+  navi_state = 546,
   player_input = 550,  // 550 to 554: a real second Player's input (docs/protocol.md, "Native player input")
   party_wait_mode = 560,  // 560 to 564: wait for the party (docs/party-wait.md, protocol 19)
   player_form = 570,  // 570 to 574: enemy forms in co-op (docs/enemy-forms.md, row 342 P3; 573 and 574 kept)
@@ -590,6 +591,30 @@ struct NaviSample {
   Vec3 offset{};
   Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
   bool operator==(const NaviSample&) const = default;
+};
+
+// NAVI_STATE (0.14.0, design-navi-target): the XLink properties a player's own Navi's effects pick her look by
+// (her AttentionType and her locking-on / hidden bools, which her AI sets), so the others set the same on their
+// copy of that player's fairy and the game shows her own target colour and lock ring. Sent on the samples channel
+// (unreliable) at once on a change, then every 500 ms (with every NAVI_SAMPLE while `target` is not 0). `target`
+// is the player she is locked on (1 to 16, never the sender's own number; 0 none) and `rel` her place minus that
+// player's body's place (world axes, metres, each within kMaxNaviOffset; zero when target is 0). `type` is the
+// game's enum (kNaviAttentionNone 0 to kNaviAttentionAsEnemyGimmick 4). Same player field rules as PLAYER_STATUS.
+// Floats must be finite. Relayed like NAVI_SAMPLE, never kept; a 0.13.0 reader and server ignore the type.
+inline constexpr std::uint8_t kNaviAttentionNone = 0;
+inline constexpr std::uint8_t kNaviAttentionNpc = 1;
+inline constexpr std::uint8_t kNaviAttentionGimmick = 2;
+inline constexpr std::uint8_t kNaviAttentionEnemy = 3;
+inline constexpr std::uint8_t kNaviAttentionAsEnemyGimmick = 4;
+inline constexpr std::uint8_t kNaviLockingOn = 0x01;  // ロックオン中か
+inline constexpr std::uint8_t kNaviHidden = 0x02;     // 隠れているか
+struct NaviState {
+  std::uint8_t player_number = kPlayerSelf;  // 0 from a client, 1 to 16 relayed
+  std::uint8_t type = kNaviAttentionNone;
+  std::uint8_t flags = 0;                     // kNaviLockingOn, kNaviHidden; other bits refused
+  std::uint8_t target = 0;                    // 0 none, 1 to 16 a player (never the sender)
+  Vec3 rel{};
+  bool operator==(const NaviState&) const = default;
 };
 
 // PLAYER_INPUT (row 11, 0.13.0; docs/native-player.md): the buttons and sticks the sender's own Link read, game
@@ -2690,7 +2715,7 @@ using Message = std::variant<Hello, Welcome, Refused, PlayerJoined, PlayerLeft,
                              LocalJoin, LocalJoined, LocalLeave, LocalSample, LocalMessage, LinkSound, LinkEffect,
                              BossScene, BossHeart, PlayerLook, SwitchState, JoinKnock, JoinAllow,
                              BombTake, BombAnswer, BombShare, LiftAsk, LiftAnswer, LiftPlace,
-                             LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample,
+                             LiftShare, PvpStrike, PvpResult, PvpNative, BossAlive, Emote, PartyWaitMode, NaviSample, NaviState,
                              PlayerInput, PlayerForm, FormMoves, KillCredit>;
 
 MessageType type_of(const Message& message);

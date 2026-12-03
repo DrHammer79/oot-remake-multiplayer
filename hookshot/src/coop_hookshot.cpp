@@ -170,6 +170,7 @@
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
 #include "coop_fairy.h"
+#include "coop_navi_state.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_lift_prompt.h"
 #include "hos_coop_pads.h"
@@ -3995,6 +3996,9 @@ void NaviGlowFrame() {
             }
         }
         ever = ever || glow.has_value();
+        // design-navi-target phase 1: while her player's Navi is on a target, the game's target colour shows
+        // untinted (her player's glow steps aside; listed as neutral, so a halo tinted before goes back).
+        glow = CoopNaviState::FairyGlow(glow, CoopFairy::NaviAttention(number));
         if (!glow && !ever) {
             continue;
         }

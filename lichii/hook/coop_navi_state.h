@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// design-navi-target phase 1 (0.14.0): Navi's target colour on every screen. Her look (the Wait halo, the trail,
+// LockOn_St/Ed) is picked by her ELink user from XLink properties her AI sets (navi-target-p0 F0-3): her attention
+// type (None 0, NPC 1, Gimmick 2, Enemy 3, AsEnemyGimick 4) and two bools, locking on and hidden. Each game reads
+// its own Npc_Navi's values and sends them as NAVI_STATE (Sender); the others keep each player's last one (States,
+// stale after kStaleMs = the player has no target) and set the same values on that player's fairy (Dm_Npc_Navi has
+// the same property table) with the game's own lookup and setter through the cave (Applier plans the calls), so the
+// game shows her own colour and lock ring. Nothing here draws or tints. Plain logic, tested in
+// tests/lichii/navi_state_test.cpp; the game glue is coop_fairy.cpp (ShareNavi reads, the fairy caller sets).
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+#include "coop/protocol/messages.hpp"
+
+namespace CoopNaviState {
+
+// Offsets into main of build e0f3ccfaf50065ae and into the game's objects (navi-target-p0, F0-2).
+namespace addr {
+// void LookupProperty(xlink, const char* const* name, Handle* out): out = 0x3ffff, then the index of `name` in the
+// xlink's property names and flags bit 0 / 1 when the ELink / SLink user's resource uses it.
+inline constexpr std::uint64_t kLookupProperty = 0x19160;
+// void SetPropertyS32(xlink, const Handle* h, s32 v): writes the value (and its dirty bit) into the users the
+// handle's flags name; nothing when index < 0.
+inline constexpr std::uint64_t kSetPropertyS32 = 0x3bd01a0;
+inline constexpr std::uint64_t kActorXLinkRef = 0x270;   // actor -> its xlink holder
+inline constexpr std::uint64_t kXLinkObject = 0x68;      // holder -> the xlink2 object (CoopNaviGlow::UserOf's chain)
+inline constexpr std::uint64_t kNames = 0x60;            // xlink -> the first property name table
+inline constexpr std::uint64_t kNames2 = 0x68;           // xlink -> the second (its indices after the first's)
+inline constexpr std::uint64_t kELinkUser = 0x70;        // xlink -> the ELink user (0x78 the SLink user)
+inline constexpr std::uint64_t kUserValues = 0x98;       // user -> s32 values, by property index
+// First table: s32 count +0x18, entry pointers +0x20. Second: s32 count +0x8, entry pointers +0x10.
+// An entry: the name's chars +0x8, s32 its size with the closing zero +0x10.
+inline constexpr std::uint64_t kNamesCount = 0x18, kNamesEntries = 0x20;
+inline constexpr std::uint64_t kNames2Count = 0x8, kNames2Entries = 0x10;
+inline constexpr std::uint64_t kEntryName = 0x8, kEntrySize = 0x10;
+}  // namespace addr
+
+// The properties we copy, in the romfs XLinkPropertyTable's own names (UTF-8).
+enum Prop : std::uint8_t { kType = 0, kLockingOn = 1, kHidden = 2 };
+inline constexpr std::size_t kProps = 3;
+inline constexpr std::array<std::string_view, kProps> kPropNames{
+    "\xe3\x82\xa2\xe3\x83\x86\xe3\x83\xb3\xe3\x82\xb7\xe3\x83\xa7\xe3\x83\xb3\xe3\x82\xbf\xe3\x82\xa4\xe3\x83\x97",  // アテンションタイプ
+    "\xe3\x83\xad\xe3\x83\x83\xe3\x82\xaf\xe3\x82\xaa\xe3\x83\xb3\xe4\xb8\xad\xe3\x81\x8b",  // ロックオン中か
+    "\xe9\x9a\xa0\xe3\x82\x8c\xe3\x81\xa6\xe3\x81\x84\xe3\x82\x8b\xe3\x81\x8b",  // 隠れているか
+};
+
+// What one player's Navi shows. `target` and `rel` are phase 2's (zero in phase 1).
+struct State {
+    std::uint8_t type = coop::protocol::kNaviAttentionNone;
+    std::uint8_t flags = 0;  // coop::protocol::kNaviLockingOn, kNaviHidden
+    std::uint8_t target = 0;
+    std::array<float, 3> rel{};
+    bool operator==(const State&) const = default;
+};
+
+inline std::int32_t ValueOf(const State& s, Prop p) {
+    switch (p) {
+    case kType: return s.type;
+    case kLockingOn: return (s.flags & coop::protocol::kNaviLockingOn) != 0 ? 1 : 0;
+    case kHidden: return (s.flags & coop::protocol::kNaviHidden) != 0 ? 1 : 0;
+    }
+    return 0;
+}
+
+// Our Navi's values as read (an unread one: nullopt) -> the state to send. A type outside the game's enum or an
+// unread type is None; a bool reads as on when not zero.
+inline State FromValues(const std::array<std::optional<std::int32_t>, kProps>& v) {
+    State s;
+    if (v[kType] && *v[kType] >= 0 && *v[kType] <= coop::protocol::kNaviAttentionAsEnemyGimmick) {
+        s.type = static_cast<std::uint8_t>(*v[kType]);
+    }
+    if (v[kLockingOn] && *v[kLockingOn] != 0) s.flags |= coop::protocol::kNaviLockingOn;
+    if (v[kHidden] && *v[kHidden] != 0) s.flags |= coop::protocol::kNaviHidden;
+    return s;
+}
+
+// The index of `name` in an xlink object's property names, read only, as the game's LookupProperty finds it
+// (first table, then the second with the first's count added). `read(address, out, size)` -> false when unreadable.
+// Used for our own Npc_Navi (the present thread may not call game code); nullopt: not found or not readable.
+template <class Read>
+std::optional<std::int32_t> FindIndex(Read&& read, std::uint64_t xlink, std::string_view name) {
+    constexpr std::int32_t kMostNames = 512;
+    const auto scan = [&](std::uint64_t table, std::uint64_t count_at, std::uint64_t entries_at) -> std::optional<std::int32_t> {
+        std::int32_t count = 0;
+        std::uint64_t entries = 0;
+        if (table == 0 || !read(table + count_at, &count, sizeof count) || count <= 0 || count > kMostNames ||
+            !read(table + entries_at, &entries, sizeof entries) || entries == 0) {
+            return std::nullopt;
+        }
+        for (std::int32_t i = 0; i < count; ++i) {
+            std::uint64_t entry = 0, chars = 0;
+            std::int32_t size = 0;
+            if (!read(entries + 8u * static_cast<std::uint64_t>(i), &entry, sizeof entry) || entry == 0 ||
+                !read(entry + addr::kEntryName, &chars, sizeof chars) || chars == 0 ||
+                !read(entry + addr::kEntrySize, &size, sizeof size)) {
+                continue;
+            }
+            // The game ends the name at size - 1; only a name of our length can match.
+            if (size - 1 != static_cast<std::int32_t>(name.size())) continue;
+            std::array<char, 64> text{};
+            if (name.size() > text.size() || !read(chars, text.data(), name.size())) continue;
+            if (std::string_view(text.data(), name.size()) == name) return i;
+        }
+        return std::nullopt;
+    };
+    std::uint64_t first = 0, second = 0;
+    if (!read(xlink + addr::kNames, &first, sizeof first)) return std::nullopt;
+    if (const auto i = scan(first, addr::kNamesCount, addr::kNamesEntries)) return i;
+    if (!read(xlink + addr::kNames2, &second, sizeof second)) return std::nullopt;
+    if (const auto i = scan(second, addr::kNames2Count, addr::kNames2Entries)) {
+        std::uint16_t before = 0;  // (the game adds the first table's count as a u16)
+        if (first != 0 && !read(first + addr::kNamesCount, &before, sizeof before)) return std::nullopt;
+        return *i + before;
+    }
+    return std::nullopt;
+}
+
+// Ours: when to send NAVI_STATE. A change at once; otherwise every kEveryMs (so a player who joins, or a lost
+// message, catches up), and every kTargetEveryMs while she is on a player (phase 2: her place moves with them).
+class Sender {
+public:
+    static constexpr std::uint64_t kEveryMs = 500;
+    static constexpr std::uint64_t kTargetEveryMs = 33;
+
+    std::optional<coop::protocol::NaviState> Tick(const State& now, std::uint64_t now_ms) {
+        const std::uint64_t every = now.target != 0 ? kTargetEveryMs : kEveryMs;
+        if (sent_ && now == last_ && now_ms - std::min(now_ms, last_ms_) < every) {
+            return std::nullopt;
+        }
+        sent_ = true;
+        last_ = now;
+        last_ms_ = now_ms;
+        coop::protocol::NaviState m;
+        m.type = now.type;
+        m.flags = now.flags;
+        m.target = now.target;
+        m.rel = now.target != 0 ? now.rel : std::array<float, 3>{};
+        return m;
+    }
+    void Reset() { *this = Sender{}; }
+    bool Changed(const State& now) const { return !sent_ || !(now == last_); }
+
+private:
+    bool sent_ = false;
+    State last_{};
+    std::uint64_t last_ms_ = 0;
+};
+
+// Theirs: each player's last NAVI_STATE. Receive and Forget on the network thread, Fresh and TypeOf on others.
+class States {
+public:
+    // As NaviSamples::kStaleMs (coop_fairy.h): older than this, the player's Navi shows no target.
+    static constexpr std::uint64_t kStaleMs = 600;
+
+    // True when the player's state differs from the one kept (the log line).
+    bool Receive(const coop::protocol::NaviState& m, std::uint64_t now_ms) {
+        if (m.player_number == 0 || m.player_number > coop::protocol::kMaxPlayers) return false;
+        State s{m.type, m.flags, m.target, m.rel};
+        std::lock_guard lock(mutex_);
+        Kept& k = kept_[m.player_number];
+        const bool changed = !k.heard || !(k.state == s) || now_ms - std::min(now_ms, k.ms) >= kStaleMs;
+        k = Kept{s, now_ms, true};
+        return changed;
+    }
+    void Forget(std::uint8_t number) {
+        std::lock_guard lock(mutex_);
+        kept_.erase(number);
+    }
+    // Every player heard from (since they joined): their state, or no target once it is stale. A player never
+    // heard from (an older build or server) is not listed: their fairy keeps what the game gives it.
+    std::map<std::uint8_t, State> Fresh(std::uint64_t now_ms) const {
+        std::map<std::uint8_t, State> out;
+        std::lock_guard lock(mutex_);
+        for (const auto& [number, k] : kept_) {
+            out[number] = now_ms - std::min(now_ms, k.ms) < kStaleMs ? k.state : State{};
+        }
+        return out;
+    }
+    std::uint8_t TypeOf(std::uint8_t number, std::uint64_t now_ms) const {
+        std::lock_guard lock(mutex_);
+        const auto it = kept_.find(number);
+        if (it == kept_.end() || now_ms - std::min(now_ms, it->second.ms) >= kStaleMs) return 0;
+        return it->second.state.type;
+    }
+
+private:
+    struct Kept {
+        State state{};
+        std::uint64_t ms = 0;
+        bool heard = false;
+    };
+    mutable std::mutex mutex_;
+    std::map<std::uint8_t, Kept> kept_;  // guarded
+};
+
+// The game's property handle, as LookupProperty writes it (4 bytes).
+struct Handle {
+    std::int16_t index = -1;
+    std::uint16_t flags = 0;  // bit 0 the ELink user uses it, bit 1 the SLink user
+    bool Usable() const { return index >= 0 && (flags & 3u) != 0; }
+};
+static_assert(sizeof(Handle) == 4);
+
+// The fairies' side: which game calls to make (the fairy caller, the calc thread, one call at a time). For each
+// live fairy whose player has a state: its handles looked up once (per fairy actor), then each property set when
+// the value it should show differs from the one set last. At most kCallsPerFairy calls a frame per fairy; a new
+// fairy actor (a remake, a load) starts over, so the state is set again on the fairy made later.
+class Applier {
+public:
+    static constexpr int kCallsPerFairy = 2;
+
+    struct Fairy {
+        std::uint8_t number = 0;
+        std::uint64_t actor = 0;
+    };
+    enum class Kind { lookup, set };
+    struct Step {
+        Kind kind = Kind::lookup;
+        std::uint8_t number = 0;
+        std::uint64_t actor = 0;
+        Prop prop = kType;
+        std::int32_t value = 0;  // set
+        Handle handle{};         // set
+    };
+
+    // The start of a frame: the live fairies and each player's wanted state (States::Fresh).
+    void Frame(const std::vector<Fairy>& live, const std::map<std::uint8_t, State>& want) {
+        std::map<std::uint8_t, Per> kept;
+        for (const Fairy& f : live) {
+            if (f.number == 0 || f.actor == 0) continue;
+            auto it = per_.find(f.number);
+            Per p = (it != per_.end() && it->second.actor == f.actor) ? it->second : Per{f.actor};
+            p.calls = 0;
+            kept[f.number] = p;
+        }
+        per_ = std::move(kept);
+        want_ = want;
+    }
+    std::optional<Step> Next() const {
+        for (const auto& [number, p] : per_) {
+            const auto w = want_.find(number);
+            if (w == want_.end() || p.calls >= kCallsPerFairy) continue;
+            for (std::size_t i = 0; i < kProps; ++i) {  // every handle first, then the sets
+                if (!p.handle[i]) return Step{Kind::lookup, number, p.actor, static_cast<Prop>(i), 0, {}};
+            }
+            for (std::size_t i = 0; i < kProps; ++i) {
+                const Prop prop = static_cast<Prop>(i);
+                if (!p.handle[i]->Usable()) continue;
+                const std::int32_t v = ValueOf(w->second, prop);
+                if (p.set[i] != v) return Step{Kind::set, number, p.actor, prop, v, *p.handle[i]};
+            }
+        }
+        return std::nullopt;
+    }
+    // The call of `step` was made (`handle`: what the lookup wrote; an unusable one is never asked again for that
+    // actor). A step whose fairy went in between is dropped.
+    void Looked(const Step& step, Handle handle) {
+        if (Per* p = Of(step)) {
+            p->handle[step.prop] = handle;
+            ++p->calls;
+        }
+    }
+    void Set(const Step& step) {
+        if (Per* p = Of(step)) {
+            p->set[step.prop] = step.value;
+            ++p->calls;
+        }
+    }
+    // The call could not be made (no guest block, the cave refused): this fairy waits for the next frame.
+    void Failed(const Step& step) {
+        if (Per* p = Of(step)) p->calls = kCallsPerFairy;
+    }
+    void Reset() { per_.clear(); want_.clear(); }
+
+private:
+    struct Per {
+        std::uint64_t actor = 0;
+        std::array<std::optional<Handle>, kProps> handle{};
+        std::array<std::optional<std::int32_t>, kProps> set{};
+        int calls = 0;
+    };
+    Per* Of(const Step& step) {
+        const auto it = per_.find(step.number);
+        return it != per_.end() && it->second.actor == step.actor ? &it->second : nullptr;
+    }
+    std::map<std::uint8_t, Per> per_;
+    std::map<std::uint8_t, State> want_;
+};
+
+// NaviGlowFrame's rule for a fairy (coop_hookshot.cpp): while her player's Navi is on a target (type not None),
+// her player's Customize glow steps aside, so the game's own target colour shows untinted (listed as neutral);
+// with no target, the glow as before. Our own Navi is not changed (owner question 7: the glow stays solo).
+inline std::optional<std::uint32_t> FairyGlow(std::optional<std::uint32_t> glow, std::uint8_t type) {
+    return type != coop::protocol::kNaviAttentionNone ? std::nullopt : glow;
+}
+
+}  // namespace CoopNaviState

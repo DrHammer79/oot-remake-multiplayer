@@ -2881,6 +2881,62 @@ TEST_CASE("player ride: type 385, samples channel, horse and offset, both ways")
   CHECK(decode(flag_two, back) != Error::none);
 }
 
+TEST_CASE("navi state: type 546, samples channel, her XLink look state and target, both ways (design-navi-target)") {
+  CHECK(static_cast<std::uint16_t>(MessageType::navi_state) == 546);
+  CHECK(channel_of(MessageType::navi_state) == kChannelPlayerSamples);
+  CHECK(allowed_on_channel(MessageType::navi_state, kChannelPlayerSamples));
+  CHECK_FALSE(allowed_on_channel(MessageType::navi_state, kChannelSession));
+  CHECK(may_send(Sender::client, MessageType::navi_state));
+  CHECK(may_send(Sender::server, MessageType::navi_state));
+
+  Message back;
+  const NaviState locked{3, kNaviAttentionEnemy, kNaviLockingOn, 0, {}};
+  const Bytes b = must_encode(Message{locked});
+  CHECK(b.size() == 4 + 4 + 12);  // type, length; u8 player, type, flags, target; 3 floats
+  REQUIRE(decode(b, back) == Error::none);
+  CHECK(back == Message{locked});
+  CHECK(sender_of(back) == std::optional<std::uint8_t>{3});
+
+  const NaviState on_player{0, kNaviAttentionAsEnemyGimmick, kNaviLockingOn | kNaviHidden, 7, {0.2f, 1.8f, -49.5f}};
+  REQUIRE(decode(must_encode(Message{on_player}), back) == Error::none);
+  CHECK(back == Message{on_player});
+  CHECK(check_received(Message{on_player}, Sender::client, kChannelPlayerSamples) == Error::none);
+  CHECK(check_received(Message{locked}, Sender::client, kChannelPlayerSamples) == Error::wrong_sender);
+  CHECK(check_received(Message{locked}, Sender::server, kChannelPlayerSamples) == Error::none);
+
+  Bytes out;
+  NaviState bad = locked;
+  bad.type = kNaviAttentionAsEnemyGimmick + 1;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // past the game's enum
+  bad = locked;
+  bad.flags = 0x04;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // unknown flag bit
+  bad = locked;
+  bad.target = kMaxPlayers + 1;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = locked;
+  bad.target = 3;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // never locked on herself
+  bad = locked;
+  bad.rel[1] = 1.0f;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);  // no target: no place
+  bad = on_player;
+  bad.rel[0] = kMaxNaviOffset + 0.5f;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = on_player;
+  bad.rel[2] = std::numeric_limits<float>::quiet_NaN();
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  bad = locked;
+  bad.player_number = kMaxPlayers + 1;
+  CHECK(encode(Message{bad}, out) == Error::bad_value);
+  Bytes short_state = b;
+  short_state.pop_back();
+  CHECK(decode(short_state, back) != Error::none);
+  Bytes odd = b;
+  odd[5] = 9;  // type byte
+  CHECK(decode(odd, back) == Error::bad_value);
+}
+
 TEST_CASE("navi sample: type 545, samples channel, offset and turn in its Link's frame, both ways (row 316)") {
   CHECK(static_cast<std::uint16_t>(MessageType::navi_sample) == 545);
   CHECK(channel_of(MessageType::navi_sample) == kChannelPlayerSamples);

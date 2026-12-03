@@ -178,7 +178,7 @@ struct SessionConfig {
   // over this rate): channels 3 and 4 had ONE budget of 240 a second, under the protocol's own need. A player's
   // stream (channel 3) alone sends up to ~430 a second: PLAYER_SAMPLE up to 71 (SamplerSettings::min_gap_us 14 ms),
   // PLAYER_POSE 30 sends x (the body, each held piece, our Navi: up to 8 messages a send, coop_pose.cpp
-  // TakeOutgoing), PLAYER_INPUT ~60, NAVI_SAMPLE 30, rides and lifts. The objects a game owns (channel 4) send 20
+  // TakeOutgoing), PLAYER_INPUT ~60, NAVI_SAMPLE 30, NAVI_STATE 2 (30 while she is on a player), rides and lifts. The objects a game owns (channel 4) send 20
   // a second each while they change (Sync/WorldSync kSampleEveryUs/kMoveEveryUs 50 ms) and 1 a second when still:
   // a fight or a crowded village is several hundred. Over the shared budget the server dropped whichever came next,
   // the puppet's samples and poses included: a gap, then a catch-up jump. Now each channel has its own budget with

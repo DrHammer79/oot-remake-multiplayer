@@ -328,7 +328,11 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
 // fairies off too (the others may have them on).
 void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Session* session,
                const std::optional<Vec3>& link_position, const std::optional<CoopPuppet::Quat>& link_rotation);
-// The network thread: NAVI_SAMPLE kept, a player who left forgotten.
+// The network thread: NAVI_SAMPLE and NAVI_STATE kept, a player who left forgotten.
 void OnEvent(const coop::net::Event& event);
+
+// design-navi-target phase 1, any thread: player `number`'s Navi's attention type as their last fresh NAVI_STATE
+// says (coop::protocol::kNaviAttentionNone when none, stale or never heard), for NaviGlowFrame's neutral rule.
+std::uint8_t NaviAttention(std::uint8_t number);
 
 } // namespace CoopFairy

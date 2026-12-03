@@ -1540,6 +1540,40 @@ Error decode_body(Reader& r, NaviSample& m) {
   return check_navi_sample(m);
 }
 
+Error check_navi_state(const NaviState& m) {
+  if (!valid_player_or_self(m.player_number)) return Error::bad_value;
+  if (m.type > kNaviAttentionAsEnemyGimmick) return Error::bad_value;
+  if ((m.flags & ~(kNaviLockingOn | kNaviHidden)) != 0) return Error::bad_value;
+  if (m.target > kMaxPlayers) return Error::bad_value;
+  if (m.target != 0 && m.target == m.player_number) return Error::bad_value;
+  if (!all_finite(m.rel)) return Error::bad_value;
+  for (float f : m.rel) {
+    if (std::fabs(f) > kMaxNaviOffset || (m.target == 0 && f != 0.0f)) return Error::bad_value;
+  }
+  return Error::none;
+}
+
+// NAVI_STATE: u8 player, u8 type, u8 flags, u8 target, rel 3 x f32.
+Error encode_body(const NaviState& m, Writer& w) {
+  COOP_TRY(check_navi_state(m));
+  w.u8(m.player_number);
+  w.u8(m.type);
+  w.u8(m.flags);
+  w.u8(m.target);
+  for (float f : m.rel) w.f32(f);
+  return Error::none;
+}
+
+Error decode_body(Reader& r, NaviState& m) {
+  m = NaviState{};
+  COOP_READ(r.u8(m.player_number));
+  COOP_READ(r.u8(m.type));
+  COOP_READ(r.u8(m.flags));
+  COOP_READ(r.u8(m.target));
+  for (float& f : m.rel) COOP_READ(r.f32(f));
+  return check_navi_state(m);
+}
+
 Error check_player_input(const PlayerInput& m) {
   if (!valid_player_or_self(m.player_number)) return Error::bad_value;
   for (float f : m.view) {
@@ -4251,7 +4285,7 @@ MessageType type_of(const Message& message) {
       MessageType::boss_alive,
       MessageType::emote,
       MessageType::party_wait_mode,
-      MessageType::navi_sample,
+      MessageType::navi_sample, MessageType::navi_state,
       MessageType::player_input,
       MessageType::player_form, MessageType::form_moves, MessageType::kill_credit,
   };
@@ -4267,6 +4301,7 @@ std::uint8_t channel_of(MessageType type) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::navi_state:
     case MessageType::player_input:
     case MessageType::form_moves:
     case MessageType::test_payload:
@@ -4387,6 +4422,7 @@ bool allowed_on_channel(MessageType type, std::uint8_t channel) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::navi_state:
     case MessageType::player_input:
     case MessageType::form_moves:
     case MessageType::local_sample:
@@ -4472,6 +4508,7 @@ bool may_send(Sender from, MessageType type) {
     case MessageType::player_pose:
     case MessageType::player_ride:
     case MessageType::navi_sample:
+    case MessageType::navi_state:
     case MessageType::player_input:
     case MessageType::test_payload:
     case MessageType::join_partner:
@@ -4566,7 +4603,7 @@ auto* player_field(M& message) {
                       std::is_same_v<T, SavePart> || std::is_same_v<T, PlayerLife> ||
                       std::is_same_v<T, PvpHit> || std::is_same_v<T, PvpHurt> ||
                       std::is_same_v<T, DungeonEvent> || std::is_same_v<T, SwitchState> ||
-                      std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> ||
+                      std::is_same_v<T, PlayerRide> || std::is_same_v<T, NaviSample> || std::is_same_v<T, NaviState> ||
                       std::is_same_v<T, PlayerInput> ||
                       std::is_same_v<T, OcarinaNote> ||
                       std::is_same_v<T, PlatformClock> ||
@@ -4709,6 +4746,7 @@ Error decode(std::span<const std::uint8_t> bytes, Message& out) {
     case MessageType::player_pose: return decode_as<PlayerPose>(body, out);
     case MessageType::player_ride: return decode_as<PlayerRide>(body, out);
     case MessageType::navi_sample: return decode_as<NaviSample>(body, out);
+    case MessageType::navi_state: return decode_as<NaviState>(body, out);
     case MessageType::player_input: return decode_as<PlayerInput>(body, out);
     case MessageType::time_of_day: return decode_as<TimeOfDay>(body, out);
     case MessageType::object_group: return decode_as<ObjectGroup>(body, out);
