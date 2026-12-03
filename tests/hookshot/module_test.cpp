@@ -44,6 +44,7 @@
 #include "hos_coop_pose_play.h"
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
+#include "hos_coop_item_step.h"
 #include "hos_coop_pose_slot.h"
 #include "hos_coop_crawl_camera.h"
 #include "hos_coop_event_pause.h"
@@ -1453,6 +1454,36 @@ TEST_CASE("hookshot: the camera switcher (patch 0064, cam-shake-0131) is one row
     const std::string crawl_camera = body.substr(a, b - a);
     CHECK(crawl_camera.find("Fetch32(") == std::string::npos);
     CHECK(crawl_camera.find("Write(") == std::string::npos);
+}
+
+TEST_CASE("hookshot: the game's selected-item step (patch 0066, design-carry-slot) is one row after 0064's, skipped only for the actors we dress") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0066-coop-item-step.patch");
+    CHECK(NewFile(patch, "host/hos_coop_item_step.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_item_step.h"));
+    // The row, with the function's first words (main+0x30150a0 in reports/main.flat: pacibsp; sub sp, sp, #0xe0;
+    // stp x29, x30, [sp, #0x90]; stp x26, x25, [sp, #0xa0]; stp x24, x23, [sp, #0xb0]; stp x22, x21, [sp, #0xc0]),
+    // right after 0064's row. Hookshot announces the hello's bit only when these words match (0005's check), so a game
+    // build with other words leaves it unwrapped and the module's branch never runs.
+    CHECK(patch.find("+    (42, 0x30150a0, (0xd503237f, 0xd10383ff, 0xa9097bfd, 0xa90a67fa, 0xa90b5ff8, 0xa90c57f6)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (41, 0x27bf960,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_ITEM_STEP == 42);  // the next id after 0064's 41; in the hello's 64 bits
+    // The patch says plainly that the skip also skips the step's two entry checks.
+    CHECK(patch.find("main+0x573ee0") != std::string::npos);
+    CHECK(patch.find("main+0x5741f0") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_ITEM_STEP && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // One read (the item object's actor, +0x110) and the Director's published actors; no write to the game.
+    CHECK(branch.find("x[0] + 0x110") != std::string::npos);
+    CHECK(branch.find("TheDirector().DressedByUs(actor)") != std::string::npos);
+    CHECK(branch.find("return 0;") < branch.find("return 1;"));  // (everything else runs the game's step)
+    CHECK(branch.find("Write(") == std::string::npos);
+    CHECK(branch.find("item step skipped") != std::string::npos);  // the once-per-actor line (Not proven 5)
+    CHECK(module.find("id == HOS_COOP_WRAP_ITEM_STEP", to) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_ITEM_STEP)") != std::string::npos);  // the hello's log line
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {
