@@ -1457,6 +1457,7 @@ void Sync::Reset() {
     copy_eggs_.clear();
     away_.clear();
     away_held_.clear();
+    away_said_.clear();  // log-spam-0140
     still_ours_.clear();
     left_.clear();
     game_deletes_.clear();
@@ -3710,14 +3711,19 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             a.until = std::max(a.until, now_us + kAwayKeepUs);
             if (!a.held_said) {
                 a.held_said = true;
-                notes_.emplace_back("away " + a.name + ": off our walk, our game still has it (state " +
-                                    std::to_string(held->second) + "): owner kept");
+                // log-spam-0140: once per id and held state in a scene, not once per return to the walk.
+                if (const auto said = away_said_.find(a.id); said == away_said_.end() || said->second != held->second) {
+                    away_said_[a.id] = held->second;
+                    notes_.emplace_back("away " + a.name + ": off our walk, our game still has it (state " +
+                                        std::to_string(held->second) + "): owner kept");
+                }
             }
         }
         if (now_us < a.until) {
             return false;
         }
         owners_.erase(a.id);
+        away_said_.erase(a.id);  // log-spam-0140: away again later is said again
         notes_.emplace_back("gone " + a.name + ": off our walk " + std::to_string(kAwayKeepUs / 1'000'000) +
                             " s with no delete request: left");
         still_ours_.push_back(a);  // (our game still has it: no encounter copy of it meanwhile)

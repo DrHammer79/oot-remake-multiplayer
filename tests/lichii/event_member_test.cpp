@@ -273,3 +273,42 @@ TEST_CASE("event member: in our Link's event when a member slot of each holds th
     // Records are per actor: our Link's and the actor's are never equal, and do not need to be.
     CHECK(link.record != navi.record);
 }
+
+TEST_CASE("event member: log fold, an actor of the same name, state and slots is said once an event (log-spam-0140)") {
+    CoopEventMember::MemberRead area;
+    area.member = 0x1000;
+    area.record = 0x2000;
+    area.slots[0] = {0x106da11c90, 0x1};
+    CoopEventMember::MemberRead area2 = area;
+    area2.member = 0x1100;
+    area2.record = 0x2100;  // another actor's own record: not part of the shape
+    CoopEventMember::MemberRead other_slot = area;
+    other_slot.slots[0].flags = 0x4;
+    CoopEventMember::MemberLogFold fold;
+    CHECK(CoopEventMember::MemberLogFold::Shape(area) == CoopEventMember::MemberLogFold::Shape(area2));
+    CHECK_FALSE(fold.Fold("Area", area));
+    for (int i = 0; i < 121; ++i) {
+        CHECK(fold.Fold("Area", area2));  // owner rc0130 A: 122 Areas said one by one
+    }
+    CHECK_FALSE(fold.Fold("Area", other_slot));           // another slot: said
+    CHECK_FALSE(fold.Fold("BuildingParts_A_43", area));   // another name: said
+    CHECK_FALSE(fold.Fold("Area", CoopEventMember::MemberRead{}));  // no member: said once
+    CHECK(fold.Fold("Area", CoopEventMember::MemberRead{}));
+    CHECK(fold.End() == 122);
+    CHECK(fold.End() == 0);
+    CHECK_FALSE(fold.Fold("Area", area2));  // a new event: said again
+}
+
+TEST_CASE("event member: log fold remembers at most kMax kinds, past it every line is said") {
+    CoopEventMember::MemberLogFold fold;
+    CoopEventMember::MemberRead m;
+    m.member = 0x1000;
+    m.slots[0] = {0x5000, 0x1};
+    for (std::size_t i = 0; i < CoopEventMember::MemberLogFold::kMax; ++i) {
+        CHECK_FALSE(fold.Fold("A" + std::to_string(i), m));
+    }
+    CHECK_FALSE(fold.Fold("past", m));
+    CHECK_FALSE(fold.Fold("past", m));
+    CHECK(fold.Fold("A0", m));
+    CHECK(fold.End() == 1);
+}
