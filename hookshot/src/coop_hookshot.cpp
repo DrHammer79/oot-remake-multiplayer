@@ -2653,12 +2653,18 @@ bool Start(const HosCoopApi* api) {
     // Row 63: the host's Gold Skulltula choice (coop-options.ini gold_skulltulas) before co-op starts, so a Host.bat
     // start, the first player in, puts it in force at its welcome (lane run of 2026-11-23: read later, it was lost).
     CoopFiles::ReadOptions();
-    // Seed gate: co-op starts before the mods (below): a join made now waits for their seeds (CoopModsRuntime::Start
-    // gives them) instead of naming none (release gate 0.13.0: refused by the host on the same seed).
+    // The mods folder and the code mods (docs/mods.md) BEFORE co-op starts, as a Host or Join from the menu has them
+    // (start-order-audit, 0.13.0): CoopHook::Start makes the session at once (Coop::Begin), and what the seed gives
+    // has to be known by then: the seed's ids for HELLO (CoopModShare's provider, seed-gate-0130), its shops
+    // (Begin's shop_sale_: the sold counters shared) and its tokens off the Skulltulas (Begin's set_tokens_anywhere,
+    // row 331). Started after it, a co-op-at-start game (Join.bat, Host.bat, a server in coop.ini, Local Co-op's
+    // games, row 281's rejoin) played a seed with shops without them shared. Nothing in the mods' start needs the
+    // session (its chat and rejoin calls are asked later; the code mods start at the first frame).
+    CoopModsRuntime::Start();
+    // Seed gate: a provider is set by now; this only makes a join wait should the mods ever start later again.
     CoopModShare::ExpectProvider();
     CoopHook::Start();
     g_on = true;
-    CoopModsRuntime::Start();  // the mods folder and the code mods (docs/mods.md)
     // (mod API v2: the menu screens' calls) A code mod's button choice waits while co-op is busy at the title, unless
     // the player pressed A on the title's first button just before: then it is theirs (Save Profiles' file select
     // takes that A and presses Continue for the file picked; refused, the player was left at the title).
