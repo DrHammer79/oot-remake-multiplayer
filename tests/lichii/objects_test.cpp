@@ -9767,3 +9767,120 @@ TEST_CASE("objects: a late boss sample does not bring back older shots or orders
     take(960);
     CHECK(shots() == two);
 }
+
+// sweep-fix-b2 (owner rc0130 log B, Kakariko): the game takes a far actor (a cucco in its far stand-in,
+// 'Wait_ModelOnlyLOD') off the list the walk reads for seconds at a time, alive at the same address. While our
+// game still holds it (the hook's read, SetAwayHeld) it keeps its owner and its listing past kAwayKeepUs: no
+// "gone ... left", so the server does not hand it to the other game and back.
+TEST_CASE("objects: delete events: an away actor our game still holds keeps its owner past kAwayKeepUs") {
+    const std::string cucco = "Animal_Cucco_CatchCucco";
+    Sync sync;
+    sync.SetDeleteEvents(true);
+    sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(sync, 0, {Enemy(0x100, 0x11, 100, 30.0f, cucco)}, 2);
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 2);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 100, 30.0f, cucco)}, 2);
+    REQUIRE(sync.OwnerAt(0x100) == 2);
+
+    // Off the walk for 3 s, held by our game the whole time.
+    Tick(sync, 40 * kMs, {}, 2);
+    Tick(sync, 80 * kMs, {}, 2);
+    REQUIRE(sync.AwayCount() == 1);
+    const auto reads = sync.AwayToRead();
+    REQUIRE(reads.size() == 1);
+    CHECK(reads[0].address == 0x100);
+    CHECK(reads[0].name == cucco);
+    CHECK(reads[0].id == 0x11);
+    bool said = false;
+    for (std::uint64_t t = 200; t <= 3'200; t += 200) {
+        sync.SetAwayHeld({{0x100, 6}});
+        Tick(sync, t * kMs, {}, 2);
+        for (const auto& n : sync.TakeNotes()) {
+            CHECK(n.find("gone " + cucco) == std::string::npos);
+            said = said || n.find("away " + cucco + ": off our walk, our game still has it (state 6)") == 0;
+        }
+    }
+    CHECK(said);
+    CHECK(sync.AwayCount() == 1);
+    CHECK(sync.StillOursCount() == 0);
+
+    // Back on the walk: the same id and owner: 0 owner changes.
+    sync.SetAwayHeld({});
+    Tick(sync, 3'300 * kMs, {Enemy(0x100, 0x11, 100, 30.0f, cucco)}, 2);
+    CHECK(sync.AwayCount() == 0);
+    CHECK(*sync.IdOf(0x100) == id);
+    CHECK(sync.OwnerAt(0x100) == 2);
+
+    // Off again and no longer held (the read finds another actor there): gone kAwayKeepUs after, as before.
+    Tick(sync, 3'340 * kMs, {}, 2);
+    Tick(sync, 3'380 * kMs, {}, 2);
+    REQUIRE(sync.AwayCount() == 1);
+    Tick(sync, 3'380 * kMs + Sync::kAwayKeepUs, {}, 2);
+    CHECK(sync.AwayCount() == 0);
+    CHECK(sync.StillOursCount() == 1);
+}
+
+TEST_CASE("objects: delete events: a held away actor of ours is let go when another player is nearer to it") {
+    const std::string cucco = "Animal_Cucco_CatchCucco";
+    Sync sync;
+    sync.SetDeleteEvents(true);
+    sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(sync, 0, {Enemy(0x100, 0x11, 100, 30.0f, cucco)}, 2);
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 2);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 100, 30.0f, cucco)}, 2);
+    Tick(sync, 40 * kMs, {}, 2);
+    Tick(sync, 80 * kMs, {}, 2);
+    REQUIRE(sync.AwayCount() == 1);
+    // Player 1 stands 5 m from it, we 30 m: their game runs it, ours only its far stand-in.
+    proto::PlayerSample p = Where(1, kScene, 100 * kMs);
+    p.position = proto::Vec3{25.0f, 0.0f, 0.0f};
+    sync.Receive(p);
+    for (std::uint64_t t = 200; t <= 2'400; t += 200) {
+        p.time = {t * kMs, 1};
+        sync.Receive(p);
+        sync.SetAwayHeld({{0x100, 6}});
+        Tick(sync, t * kMs, {}, 2);
+    }
+    CHECK(sync.AwayCount() == 0);
+    CHECK(sync.StillOursCount() == 1);  // left (the server gives it to player 1), still in our game
+
+    // An away actor held but owned by player 1 (player 1 nearer): kept listed, not dropped.
+    Tick(sync, 2'500 * kMs, {Enemy(0x100, 0x11, 100, 30.0f, cucco)}, 2);
+    Own(sync, id, 1, 1);
+    Tick(sync, 2'510 * kMs, {Enemy(0x100, 0x11, 100, 30.0f, cucco)}, 2);
+    Tick(sync, 2'540 * kMs, {}, 2);
+    Tick(sync, 2'580 * kMs, {}, 2);
+    REQUIRE(sync.AwayCount() == 1);
+    for (std::uint64_t t = 2'600; t <= 5'000; t += 200) {
+        p.time = {t * kMs, 1};
+        sync.Receive(p);
+        sync.SetAwayHeld({{0x100, 6}});
+        Tick(sync, t * kMs, {}, 2);
+    }
+    CHECK(sync.AwayCount() == 1);
+}
+
+TEST_CASE("objects: delete events: a held away actor still ends at its delete request and at a scene change") {
+    const std::string npc = "Npc_Hylia_049_Child";
+    Sync sync;
+    sync.SetDeleteEvents(true);
+    Tick(sync, 0, {Enemy(0x100, 0x11, 100, 0.0f, npc), Enemy(0x200, 0x22, 100, 5.0f, npc)});
+    Own(sync, *sync.IdOf(0x100), 1);
+    Own(sync, *sync.IdOf(0x200), 1);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 100, 0.0f, npc), Enemy(0x200, 0x22, 100, 5.0f, npc)});
+    Tick(sync, 40 * kMs, {});
+    Tick(sync, 80 * kMs, {});
+    REQUIRE(sync.AwayCount() == 2);
+    sync.SetAwayHeld({{0x100, 6}, {0x200, 4}});
+    sync.GameDeleted(0x100, 90 * kMs);
+    Tick(sync, 100 * kMs, {});
+    CHECK(sync.AwayCount() == 1);
+    sync.SetAwayHeld({{0x200, 4}});
+    Tick(sync, 200 * kMs, {}, 1, "KakarikoVillage_Child");
+    CHECK(sync.AwayCount() == 0);
+    sync.SetAwayHeld({{0x200, 4}});  // an old scene's read: nothing away to keep
+    Tick(sync, 300 * kMs, {}, 1, "KakarikoVillage_Child");
+    CHECK(sync.AwayCount() == 0);
+}

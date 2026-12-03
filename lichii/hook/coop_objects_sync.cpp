@@ -1456,6 +1456,7 @@ void Sync::Reset() {
     eggs_.clear();
     copy_eggs_.clear();
     away_.clear();
+    away_held_.clear();
     still_ours_.clear();
     left_.clear();
     game_deletes_.clear();
@@ -1870,6 +1871,15 @@ void Sync::GameHit(std::uint64_t address, std::int32_t amount) {
     }
 }
 
+std::vector<Sync::AwayRead> Sync::AwayToRead() const {
+    std::vector<AwayRead> out;
+    out.reserve(away_.size());
+    for (const Away& a : away_) {
+        out.push_back({a.address, a.name, a.id.value});
+    }
+    return out;
+}
+
 void Sync::GameDeleted(std::uint64_t address, std::uint64_t now_us, bool by_coop) {
     const auto it = objects_.find(address);
     if (it != objects_.end()) {
@@ -1884,6 +1894,7 @@ void Sync::GameDeleted(std::uint64_t address, std::uint64_t now_us, bool by_coop
     // an actor off the list is not run by its game (no fall, no burn), and
     // its address may be another actor's by now (review r1).
     std::erase_if(away_, [address](const Away& a) { return a.address == address; });
+    away_held_.erase(address);  // sweep-fix-b2: an older read of it no longer counts
     std::erase_if(still_ours_, [address](const Away& a) { return a.address == address; });
 }
 
@@ -2955,7 +2966,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             // (a split enemy off the walk at life 0 is judged again when its brood dies: split)
             // (skulltula-0118: a taken Gold Skulltula is never away: Flush says it dead)
             away_.push_back({o.id, o.address, now_us + kAwayKeepUs, o.name, o.position, now_us,
-                             SplitsAtZero(o.name) && o.life && *o.life <= 0});
+                             SplitsAtZero(o.name) && o.life && *o.life <= 0, false});
             it = objects_.erase(it);
             continue;
         }
@@ -3647,7 +3658,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
 
     // churn-b: an away object that came back goes on with its owner; one
     // still off the walk after kAwayKeepUs is gone (left), its owner forgotten.
-    std::erase_if(away_, [this, now_us, self, &send](Away& a) {
+    // sweep-fix-b2: where the other players of our scene stand (only read when an away actor is held).
+    const std::vector<proto::Vec3> others_here = away_held_.empty() ? std::vector<proto::Vec3>{} : OthersHere(now_us);
+    std::erase_if(away_, [this, now_us, self, &send, &others_here](Away& a) {
         if (std::any_of(objects_.begin(), objects_.end(), [&a](const auto& e) { return e.second.id == a.id; })) {
             return true;
         }
@@ -3680,6 +3693,25 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 a.until = std::max(a.until, now_us + kAwayKeepUs);
             } else if (event_end_ > a.since) {
                 a.until = std::max(a.until, event_end_ + kAwayKeepUs);
+            }
+        }
+        // sweep-fix-b2: our game still holds it at its address (the hook's read before this Tick): only off the
+        // list, not gone. Its owner and listing stay; the server's near rule moves it to a clearly nearer player.
+        // One of ours that another player's Link is nearer to is let go as before (left): our game runs only its far
+        // stand-in, theirs runs it, so the server gives it to them; back on our walk it is theirs (their game keeps it
+        // the same way), no hand-over back.
+        const auto own = owners_.find(a.id);
+        const bool ours = own != owners_.end() && own->second.player == self;
+        const bool other_nearer =
+            ours && player_ && std::any_of(others_here.begin(), others_here.end(), [&](const proto::Vec3& at) {
+                return Distance(at, a.position) < Distance(*player_, a.position);
+            });
+        if (const auto held = away_held_.find(a.address); held != away_held_.end() && !other_nearer) {
+            a.until = std::max(a.until, now_us + kAwayKeepUs);
+            if (!a.held_said) {
+                a.held_said = true;
+                notes_.emplace_back("away " + a.name + ": off our walk, our game still has it (state " +
+                                    std::to_string(held->second) + "): owner kept");
             }
         }
         if (now_us < a.until) {
