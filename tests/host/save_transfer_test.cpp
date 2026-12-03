@@ -1058,6 +1058,12 @@ TEST_CASE("save transfer: no solo saves yet starts empty multiplayer saves (row 
   CHECK(fs::is_empty(t.path / "none-mp"));
   CHECK_FALSE(fs::exists(t.path / "none-mp.part"));
   CHECK_FALSE(fs::exists(t.path / "none"));  // nothing made in the solo place
+  // A wrong path (its save root missing too) is a failure naming it, never an empty set that would stick.
+  why.clear();
+  CHECK_FALSE(save::copy_dir_whole(t.path / "noroot" / "none", t.path / "noroot" / "none-mp", &why, &code));
+  CHECK(why.find("noroot") != std::string::npos);
+  CHECK(code == std::errc::no_such_file_or_directory);
+  CHECK_FALSE(fs::exists(t.path / "noroot"));
 }
 
 TEST_CASE("save transfer: a file where the solo folder should be is not copied, and says so (row 433)") {
@@ -1078,10 +1084,13 @@ TEST_CASE("save transfer: a copy into an earlier try's .part file, nested folder
   fs::create_directories(solo / "slot_01" / "deep");
   fs::create_directories(solo / "empty");
   { std::ofstream(solo / "slot_01" / "deep" / "a.bin", std::ios::binary) << std::string("\0\1\2x", 4); }
+  { std::ofstream(solo / "slot_01" / "empty.sav", std::ios::binary); }  // a 0-byte file (review: inserts nothing)
   { std::ofstream(t.path / "account-mp.part", std::ios::binary) << "a file, not a folder"; }  // an earlier try's
   std::string why;
   REQUIRE(save::copy_dir_whole(solo, t.path / "account-mp", &why));
   CHECK(fs::is_directory(t.path / "account-mp" / "empty"));
+  CHECK(fs::is_regular_file(t.path / "account-mp" / "slot_01" / "empty.sav"));
+  CHECK(fs::file_size(t.path / "account-mp" / "slot_01" / "empty.sav") == 0);
   std::ifstream in(t.path / "account-mp" / "slot_01" / "deep" / "a.bin", std::ios::binary);
   CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == std::string("\0\1\2x", 4));
   CHECK_FALSE(fs::exists(t.path / "account-mp.part"));
@@ -1095,12 +1104,14 @@ TEST_CASE("save transfer: links are copied as what they point to, a broken one l
   { std::ofstream(t.path / "elsewhere.sav", std::ios::binary) << "linked"; }
   fs::create_symlink(t.path / "elsewhere.sav", solo / "option.sav");
   fs::create_symlink(t.path / "gone", solo / "broken");
+  fs::create_directory_symlink(solo, solo / "loop");  // a folder link (to itself): left out, never followed
   std::string why;
   REQUIRE(save::copy_dir_whole(solo, t.path / "account-mp", &why));
   CHECK(fs::is_regular_file(fs::symlink_status(t.path / "account-mp" / "option.sav")));
   std::ifstream in(t.path / "account-mp" / "option.sav", std::ios::binary);
   CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "linked");
   CHECK_FALSE(fs::exists(fs::symlink_status(t.path / "account-mp" / "broken")));
+  CHECK_FALSE(fs::exists(fs::symlink_status(t.path / "account-mp" / "loop")));
 }
 
 TEST_CASE("save transfer: a source file that cannot be read fails with its path, leaving no half folder (row 433)") {
@@ -1123,14 +1134,14 @@ TEST_CASE("save transfer: a source file that cannot be read fails with its path,
 
 TEST_CASE("save transfer: Longshot's save paths are this system's paths (row 433)") {
 #ifdef _WIN32
-  CHECK(save::longshot_path("C:\kit\user\save\0001") == fs::path("C:\kit\user\save\0001"));
+  CHECK(save::longshot_path("C:\\kit\\user\\save\\0001") == fs::path("C:\\kit\\user\\save\\0001"));
 #else
   // Longshot's nn_fs.c makes "<user dir>\save\<uid>" on Linux too: one name for std::filesystem until turned.
-  const fs::path p = save::longshot_path("/home/p/.local/share/longshot\save\0000000000000001");
+  const fs::path p = save::longshot_path("/home/p/.local/share/longshot\\save\\0000000000000001");
   CHECK(p == fs::path("/home/p/.local/share/longshot/save/0000000000000001"));
   CHECK(p.filename() == "0000000000000001");
   CHECK(save::coop_dir_of(p) == fs::path("/home/p/.local/share/longshot/save/0000000000000001-coop"));
-  CHECK(save::longshot_path("/run/media/p/Quickie/OoTR Rando/kit/data/game/user\save\1") ==
+  CHECK(save::longshot_path("/run/media/p/Quickie/OoTR Rando/kit/data/game/user\\save\\1") ==
         fs::path("/run/media/p/Quickie/OoTR Rando/kit/data/game/user/save/1"));
 #endif
 }
