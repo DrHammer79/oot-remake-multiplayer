@@ -174,10 +174,13 @@ struct Plan {
 };
 Plan PlanHearts(const std::vector<int>& quarters);
 
-// HeartGauge's frame for 1..4 quarters on an animation with this last frame. The game's damage path gives 0..3 (a
-// fill up to 1/4 -> 0, up to 1/2 -> 1, up to 3/4 -> 2, more -> 3); the HUD probe's first run read a last frame of 100
-// on the part heart's own layout, quarters at 25, 50, 75, 100. Both are kept: a short animation takes the game's
-// 0..3, a long one the fraction of its length.
+// HeartGauge's frame for 1..4 quarters on an animation with this last frame. The animation runs from a FULL heart at
+// frame 0 to an EMPTY one at its last frame (PaHeartGaugeChildGauge_00's keys: 1.0 at 0, 0.0 at 100, a straight line;
+// GlowGauge is its mirror), and the game rests its own part heart at last - GlowGauge's frame, GlowGauge at fraction x
+// last (main+0x33bc8f0 and main+0x33bc830): last x (1 - quarters / 4), so 75, 50, 25, 0 of 100. (It was last x
+// quarters / 4, a guess from the length alone: 3/4 drew as 1/4 and 1/4 as 3/4, the owner's rc0130-cand shot.) 0 with
+// no last frame read. The glow's own HeartGauge and GlowGauge frames (main+0x33bc874..0x33bc8e4) are NOT copied: ours
+// keeps the resting frame while it glows.
 float GaugeFrame(int quarters, std::int32_t last_frame);
 
 // Low life, as the game's own pinching hearts start (the original game's rule, Health_IsCritical: at most 1 heart left
