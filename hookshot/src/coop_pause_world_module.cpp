@@ -31,6 +31,7 @@ const HosCoopApi* g_api = nullptr;
 std::atomic<bool> g_listed{false};
 std::atomic<std::int64_t> g_release{-1};   // the hold index a test asked to release, -1 none
 std::atomic<bool> g_world_runs{false};     // WorldRuns
+std::atomic<MenuKind> g_runs_kind{MenuKind::kNone};   // the menu kind Follow last saw (OurInputOff)
 std::atomic<bool> g_menu_up{false};        // OnScreen's menu_up last time (state `menu_up`, for the test)
 std::atomic<std::uint64_t> g_last_us{0};   // the last OnScreen (steady clock): WorldRuns only while it is Fresh
 bool g_let_go = false;                     // a menu hold let go since the menu last came up (the game's thread)
@@ -343,6 +344,7 @@ void LogFallback(const std::string& why) {
 // cannot be made live falls back to 0.12.0's menu pause for the session, as a failed release does, with the picture
 // restored.
 void Follow(void* ctx, bool runs, MenuKind kind) {
+    g_runs_kind.store(kind);
     g_world_runs.store(runs);
     std::string why;
     if (!Picture(ctx, runs, kind, why)) {
@@ -471,6 +473,10 @@ void OnScreen(void* ctx, MenuKind menu) noexcept {
 
 bool WorldRuns() noexcept {
     return g_world_runs.load(std::memory_order_relaxed) && Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
+}
+
+bool OurInputOff() noexcept {
+    return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));
 }
 
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept {
