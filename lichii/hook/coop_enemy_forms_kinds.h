@@ -110,6 +110,11 @@ struct Kind {
     // The museum's framing radius (the kind's Enemy_*_Dictionary EnemyDictionaryParam CharacterBoundingRadius):
     // the camera distance the design wants for big forms. NOT used yet: no camera distance setter is cited.
     float camera_radius_m = 0;
+    // design-forms-control-452 P4 (review A2): the move asked first when the form is made, in the frame Link is hidden
+    // (Appear 95: the form rises into view instead of popping in). Set only where the kind's own AI asks 95 and its
+    // action root has it (the asked-verb lists at the top: Stalchild, Stalfos, Wolfos and White Wolfos, Dinolfos, Baby
+    // Dodongo, Freezard); 0: nothing asked first.
+    std::int32_t appear = 0;
 };
 
 // The rows (tools/puppet_pack/enemy_forms.py KINDS). Row 0 is the default kind (P1's Stalchild, unchanged); the
@@ -117,21 +122,21 @@ struct Kind {
 inline constexpr std::array<Kind, 20> kKinds{{
     {.enemy = "Enemy_Stalchild", .actor = "CoopForm_Stalchild", .age = Age::child, .walk = 1, .run = 4,
      .attack = 112, .a_press = APress::hide, .a_verb = 96, .a_back = 95,
-     .r_verb = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f},
+     .r_verb = 0, .places = false, .reach_m = 2.0f, .camera_radius_m = 2.3f, .appear = 95},
     {.enemy = "Enemy_Moblin", .actor = "CoopForm_Moblin", .age = Age::any, .walk = 1, .run = 0,
      .attack = 116, .a_press = APress::move, .a_verb = 118, .a_back = 0,
      .r_verb = 0, .places = true, .reach_m = 4.0f, .camera_radius_m = 3.8f},
     {.enemy = "Enemy_Stalfos", .actor = "CoopForm_Stalfos", .age = Age::any, .walk = 4, .run = 0,
      .attack = 112, .a_press = APress::move, .a_verb = 13, .a_back = 0,
-     .r_verb = 9, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.5f},
+     .r_verb = 9, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.5f, .appear = 95},
     {.enemy = "Enemy_Wolfos", .actor = "CoopForm_Wolfos", .age = Age::any, .walk = 1, .run = 4,
      .attack = 112, .a_press = APress::move, .a_verb = 13, .a_back = 0,
-     .r_verb = 10, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f},
+     .r_verb = 10, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.0f, .appear = 95},
     // P4 (forms-kinds-p4). (Move times: the game's own, P2.) Camera radius from each
     // Enemy_<X>_Dictionary EnemyDictionaryParam CharacterBoundingRadius.
     {.enemy = "Enemy_Dinolfos", .actor = "CoopForm_Dinolfos", .age = Age::any, .walk = 1, .run = 4,
      .attack = 116, .a_press = APress::move, .a_verb = 13, .a_back = 0,
-     .r_verb = 9, .places = true, .reach_m = 4.0f, .camera_radius_m = 2.0f},
+     .r_verb = 9, .places = true, .reach_m = 4.0f, .camera_radius_m = 2.0f, .appear = 95},
     {.enemy = "Enemy_IronKnuckle_Black", .actor = "CoopForm_IronKnuckle_Black", .age = Age::any, .walk = 1, .run = 4,
      .attack = 112, .a_press = APress::move, .a_verb = 118, .a_back = 0,
      .r_verb = 0, .places = true, .reach_m = 2.5f, .camera_radius_m = 3.8f},
@@ -156,19 +161,19 @@ inline constexpr std::array<Kind, 20> kKinds{{
      .r_verb = 0, .places = true, .reach_m = 2.5f, .camera_radius_m = 3.5f},
     {.enemy = "Enemy_Wolfos_White", .actor = "CoopForm_Wolfos_White", .age = Age::any, .walk = 1, .run = 4,
      .attack = 112, .a_press = APress::move, .a_verb = 13, .a_back = 0,
-     .r_verb = 10, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.2f},
+     .r_verb = 10, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.2f, .appear = 95},
     {.enemy = "Enemy_Dodongo", .actor = "CoopForm_Dodongo", .age = Age::any, .walk = 1, .run = 0,
      .attack = 112, .a_press = APress::move, .a_verb = 117, .a_back = 0,
      .r_verb = 0, .places = true, .reach_m = 3.0f, .camera_radius_m = 2.2f},
     // A burrower: A sinks (Dive) and, sunk, rises (Appear), as P1's Stalchild; B is asked with a place.
     {.enemy = "Enemy_BabyDodongo", .actor = "CoopForm_BabyDodongo", .age = Age::any, .walk = 1, .run = 0,
      .attack = 112, .a_press = APress::hide, .a_verb = 93, .a_back = 95,
-     .r_verb = 0, .places = true, .reach_m = 1.5f, .camera_radius_m = 1.4f},
+     .r_verb = 0, .places = true, .reach_m = 1.5f, .camera_radius_m = 1.4f, .appear = 95},
     // P6 (forms-kinds-p6). (Move times: the game's own, P2.) Camera radius as P4.
     // Freezard: no Walk asked, the stick runs; A sinks (Disappear) and, sunk, rises (Appear); B is the breath.
     {.enemy = "Enemy_Freezard", .actor = "CoopForm_Freezard", .age = Age::any, .walk = 4, .run = 0,
      .attack = 112, .a_press = APress::hide, .a_verb = 96, .a_back = 95,
-     .r_verb = 0, .places = true, .reach_m = 2.0f, .camera_radius_m = 1.6f},
+     .r_verb = 0, .places = true, .reach_m = 2.0f, .camera_radius_m = 1.6f, .appear = 95},
     {.enemy = "Enemy_MiddleBoss_Lizalfos", .actor = "CoopForm_MiddleBoss_Lizalfos", .age = Age::any, .walk = 1,
      .run = 4, .attack = 112, .a_press = APress::move, .a_verb = 13, .a_back = 0,
      .r_verb = 0, .places = true, .reach_m = 2.0f, .camera_radius_m = 2.3f},
