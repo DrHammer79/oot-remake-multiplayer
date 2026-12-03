@@ -89,6 +89,11 @@ void NoteShown(const void* director, std::uint8_t slot_number, const Vec3& place
     std::lock_guard lock(g_shown_mutex);
     g_shown[player] = ShownAt{place, std::max<std::uint64_t>(now_ms, 1)};
 }
+// design-navi-target phase 2 (ShownBodyPlace): where each player's _Pvp body drawn at their place (LivePvpAimActor) was
+// when the main director last read it (the real Player twin is drawn by the game, not by DrawAt, so ShownPlace has
+// no place for it).
+std::mutex g_aim_mutex;
+std::array<ShownAt, 32> g_aim_shown{};
 // Row 312 round 4 (SetOurLinkLifts): the steady ms our Link was last said to play its own lift; 0 never.
 std::atomic<std::uint64_t> g_our_lifts_ms{0};
 constexpr std::uint64_t kOurLiftStaleMs = 250;  // the glue says it each frame: older is no lift
@@ -1347,6 +1352,20 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     for (std::size_t n = 0; n < pvp_actors.size(); ++n) live_pvp_actor_[n].store(pvp_actors[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_parked.size(); ++n) live_pvp_parked_[n].store(pvp_parked[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_aim.size(); ++n) live_pvp_aim_[n].store(pvp_aim[n], std::memory_order_relaxed);
+    if (this == g_main_director.load(std::memory_order_relaxed)) {  // design-navi-target phase 2: ShownBodyPlace
+        std::array<std::optional<Vec3>, 32> aim_at{};
+        for (std::size_t n = 1; n < pvp_aim.size() && n < aim_at.size(); ++n) {
+            Vec3 at{};
+            if (pvp_aim[n] != 0 && guest.Read(pvp_aim[n] + addr::kActorPosition, at.data(), sizeof at) &&
+                std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2])) {
+                aim_at[n] = at;
+            }
+        }
+        std::lock_guard lock(g_aim_mutex);
+        for (std::size_t n = 0; n < aim_at.size(); ++n) {
+            if (aim_at[n]) g_aim_shown[n] = ShownAt{*aim_at[n], std::max<std::uint64_t>(now_ms, 1)};
+        }
+    }
     for (std::size_t n = 0; n < pvp_parked_all.size(); ++n) {
         for (std::size_t i = 0; i < kPvpParkedMax; ++i) {
             live_pvp_parked_all_[n][i].store(pvp_parked_all[n][i], std::memory_order_relaxed);
@@ -7596,6 +7615,15 @@ std::optional<Vec3> ShownPlace(std::uint8_t player) {
     if (player >= g_shown.size()) return std::nullopt;
     std::lock_guard lock(g_shown_mutex);
     return FreshShown(g_shown[player], SteadyMs());
+}
+
+std::optional<Vec3> ShownBodyPlace(std::uint8_t player) {
+    if (player == 0 || player >= g_aim_shown.size()) return std::nullopt;
+    {
+        std::lock_guard lock(g_aim_mutex);
+        if (const auto at = FreshShown(g_aim_shown[player], SteadyMs())) return at;
+    }
+    return ShownPlace(player);
 }
 
 std::vector<GamePlace> GamePlaces() {

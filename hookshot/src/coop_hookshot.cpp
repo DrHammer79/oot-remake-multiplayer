@@ -170,6 +170,7 @@
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
 #include "coop_fairy.h"
+#include "coop_navi_state.h"
 #include "hos_coop_native_guard.h"
 #include "hos_coop_lift_prompt.h"
 #include "hos_coop_pads.h"
@@ -3979,11 +3980,16 @@ void NaviGlowFrame() {
             search_ms = now_ms;
             own_navi = CoopFairy::FindActor(guest, base, "Npc_Navi");
         }
+        // design-navi-target phase 1 (OWNER 06:59, Q7): in a session, while our Navi is on a target, the game's
+        // target colour shows untinted on her too (listed neutral); solo her Customize glow is kept as before.
+        const std::optional<std::uint8_t> own_type = CoopFairy::OwnNaviAttention();
+        const std::optional<std::uint32_t> own_shown =
+            CoopNaviState::OwnGlow(own_glow, own_type.has_value(), own_type.value_or(0));
         const std::uint64_t user = CoopNaviGlow::UserOf(own_navi, read);
         if (user != 0) {
-            entries[count++] = {user, own_glow ? (*own_glow & 0xFFFFFFu) : CoopNaviGlow::kNeutral};
-            glows += own_glow ? 1 : 0;
-            first = own_glow ? (*own_glow & 0xFFFFFFu) : first;
+            entries[count++] = {user, own_shown ? (*own_shown & 0xFFFFFFu) : CoopNaviGlow::kNeutral};
+            glows += own_shown ? 1 : 0;
+            first = own_shown ? (*own_shown & 0xFFFFFFu) : first;
         }
     }
     for (std::uint8_t number = 1; number <= coop::protocol::kMaxPlayers && count < entries.size(); ++number) {
@@ -4001,6 +4007,9 @@ void NaviGlowFrame() {
             }
         }
         ever = ever || glow.has_value();
+        // design-navi-target phase 1: while her player's Navi is on a target, the game's target colour shows
+        // untinted (her player's glow steps aside; listed as neutral, so a halo tinted before goes back).
+        glow = CoopNaviState::FairyGlow(glow, CoopFairy::NaviAttention(number));
         if (!glow && !ever) {
             continue;
         }
