@@ -1268,6 +1268,81 @@ class MergeRowsBetweenModsTest(MergeRowsTest):
         self.assertEqual(self.heaps(self.HAND), {"Npc_Mido": 9, "Player_Child": 22})
         self.assertTrue(any("changed Npc_Mido too" in line for line in self.lines))
 
+    # HEAPS_NOTE: Character Select's characters need larger heaps for Link than the seed's row gives.
+    LINK = {"__RowId": "Player_Child", "InstanceHeapSize": 100, "PreActorRenderInfoHeapSize": 10, "Model": "Link"}
+    THIRD = "Another Mod"
+
+    def heap_mods(self):
+        game = os.path.join(self.romfs, "RSDB", AI)
+        os.makedirs(os.path.dirname(game), exist_ok=True)
+        with open(game, "wb") as f:
+            f.write(zstandard.ZstdCompressor(write_content_size=True).compress(byml.dumps([self.LINK])))
+        cs = self.put_rows(self.CS, [dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40)])
+        seed = self.put_rows(self.HAND, [dict(self.LINK, InstanceHeapSize=byml.UInt(110), Item=1)])
+        return read(cs), read(seed)
+
+    def link(self, mod):
+        return self.rows(mod)[0]
+
+    def test_a_row_both_changed_takes_the_largest_heap_sizes_and_the_winners_other_fields(self):
+        cs, seed = self.heap_mods()
+        self.assertEqual(self.run_all()[0], 0)
+        got = self.link(self.HAND)
+        self.assertEqual({k: mt._num(v) for k, v in got.items()},
+                         dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40, Item=1))
+        self.assertIsInstance(got["InstanceHeapSize"], byml.UInt)   # (the winner's kind of number kept)
+        self.assertTrue(any("changed Player_Child too: its own kept. More than one changed Player_Child: the largest "
+                            "heap sizes of them kept." in line for line in self.lines))
+        self.assertEqual(read(self.path(self.CS, "romfs", "RSDB", AI)), cs)
+        before = read(self.path(self.HAND, "romfs", "RSDB", AI))
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertTrue(any("already" in line for line in self.lines))
+        self.assertEqual(read(self.path(self.HAND, "romfs", "RSDB", AI)), before)
+        mt.undo(self.mods, self.say)
+        self.assertEqual(read(self.path(self.HAND, "romfs", "RSDB", AI)), seed)
+
+    def test_the_other_order_keeps_the_larger_heap_sizes_too(self):
+        cs, _ = self.heap_mods()
+        self.write_list(f"on {self.CS}\non {self.HAND}\n")
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertEqual(self.link(self.CS), dict(self.LINK, InstanceHeapSize=200, PreActorRenderInfoHeapSize=40))
+        self.assertFalse(any("largest heap sizes" in line for line in self.lines))   # (its own were the largest)
+
+    def test_a_row_only_one_mod_changed_keeps_its_own_heap_sizes(self):
+        """A smaller heap than the game's is the mod's own choice: the game's row is not a copy that counts."""
+        self.heap_mods()
+        self.put_rows(self.CS, [dict(self.LINK)])
+        self.put_rows(self.HAND, [dict(self.LINK, InstanceHeapSize=90), {"__RowId": "Rando_Item", "Heap": 5}])
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertEqual(self.link(self.HAND), dict(self.LINK, InstanceHeapSize=90))
+        self.assertFalse(any("largest heap sizes" in line for line in self.lines))
+
+    def test_two_lower_mods_that_changed_a_row_give_it_their_largest_heap_sizes(self):
+        self.heap_mods()
+        self.put_rows(self.HAND, [dict(self.LINK), {"__RowId": "Rando_Item", "Heap": 5}])   # (Link's row as the game's)
+        self.put_rows(self.THIRD, [dict(self.LINK, InstanceHeapSize=300, Model="Other")])
+        self.write_list(f"on {self.HAND}\non {self.CS}\non {self.THIRD}\n")
+        self.assertEqual(self.run_all()[0], 0)
+        # The row of the mod nearer the winner, with the largest heap size of each.
+        self.assertEqual(self.link(self.HAND), dict(self.LINK, InstanceHeapSize=300, PreActorRenderInfoHeapSize=40))
+
+    def test_a_table_merged_before_the_heap_rule_is_merged_again_once(self):
+        _, seed = self.heap_mods()
+        self.run_all()
+        stamp_path = self.path(self.HAND, mt.ROWS_KEEP, AI + ".txt")
+        stamp = read(stamp_path).decode("utf-8")
+        self.assertIn(f"\nrule {mt.ROWS_RULE}\n", stamp)
+        with open(stamp_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(stamp.replace(f"rule {mt.ROWS_RULE}\n", ""))   # (as an earlier kit wrote it)
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertFalse(any("already" in line for line in self.lines if line.startswith("Actor tables")))
+        self.assertEqual(mt._num(self.link(self.HAND)["InstanceHeapSize"]), 200)
+        self.assertIn(f"\nrule {mt.ROWS_RULE}\n", read(stamp_path).decode("utf-8"))
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertTrue(any("already" in line for line in self.lines if line.startswith("Actor tables")))
+        mt.undo(self.mods, self.say)
+        self.assertEqual(read(self.path(self.HAND, "romfs", "RSDB", AI)), seed)
+
     def test_without_the_games_own_table_nothing_is_written_and_it_is_said(self):
         cs, seed = self.both_mods()
         os.remove(os.path.join(self.romfs, "RSDB", AI))

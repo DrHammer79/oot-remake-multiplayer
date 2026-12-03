@@ -425,8 +425,10 @@ def merge_rows(root, romfs, say=print):
     GameActorInfo, PouchActorInfo, built from the game's table) hides the pack's rows, and the game refuses every
     puppet create. For each RSDB table the pack ships, the copy of the mod that wins (our seeds too: OOTRR builds
     them from the game's tables, not the pack's) gets every row of the pack's copy that it lacks, by __RowId (its
-    own rows stay: the seed's changes win). Its own copy is kept in `<mod>/_coop-rows/` with `<table>.txt`
-    (`coop-rows 1` / `out <the file written>` / `in <the pack's copy>` / `fit <size path> <size>`), so the next start
+    own rows stay: the seed's changes win; a row more than one changed takes the largest heap sizes, HEAPS_NOTE).
+    Its own copy is kept in `<mod>/_coop-rows/` with `<table>.txt`
+    (`coop-rows 1` / `out <the file written>` / `in <the pack's copy>` / `rule <ROWS_RULE>` / `fit <size path>
+    <size>`), so the next start
     merges again only when one of them changed, from the kept copy. `<mod>/coop-rows.txt` tells the module (coop_rando
     RowsMergedByKit) the table it serves holds the pack's rows: `coop-rows 1`, then per table `table <file name>
     <FNV-1a 64 of that table> <FNV-1a 64 of the pack's copy>`.
@@ -492,7 +494,7 @@ def merge_rows(root, romfs, say=print):
 def rows_stamp(root, table_path, pack_table, out_line=None, more=()):
     ins = ([pack_table] if pack_table else []) + list(more)
     return f"{ROWS_HEAD}\nout {out_line or file_line(root, table_path)}\n" + "".join(
-        f"in {file_line(root, t)}\n" for t in ins)
+        f"in {file_line(root, t)}\n" for t in ins) + f"rule {ROWS_RULE}\n"
 
 
 def stamp_holds(old, head):
@@ -514,6 +516,36 @@ def same(a, b):
 # mod under the winner counts: an entry it changed or added, told from the game's own copy, goes into the winner's
 # copy where the winner left that entry as the game has it. An entry both changed stays the winner's and is named.
 SHARED_NOTE = "player report 206"
+
+# Two mods that change one actor's row (HEAPS_NOTE: the Character Select mod and an OOTRR seed both change Player_Adult
+# and Player_Child in ActorInfo). The row both changed stays the nearer mod's, but its heap sizes are what the actor
+# may use: Character Select's characters need about twice Link's InstanceHeapSize (and a larger
+# PreActorRenderInfoHeapSize), the seed adds a little for its own changes. With the seed nearer, its row kept Link's
+# sizes and the characters were short of memory. So each heap size of such a row is the largest of every mod's
+# changed copy of it (the winner's, the pack's, the other mods'). The other fields stay the nearer mod's. The only
+# such sizes in the actor tables are these two (GameActorInfo's MaxLife or PouchActorInfo's counts are not memory).
+HEAPS_NOTE = "two mods that change one actor's row"
+HEAP_FIELDS = ("InstanceHeapSize", "PreActorRenderInfoHeapSize")
+# (in each rows stamp: a table merged before this rule is merged again once, from its kept copy)
+ROWS_RULE = "heaps largest"
+
+
+def larger_heaps(row, copies):
+    """HEAPS_NOTE: `row` with each HEAP_FIELDS field it has the largest of `copies` (every changed copy of that row,
+    the row itself among them). Returns (the row, a new dict when one was raised; [fields raised])."""
+    out, raised = row, []
+    for field in HEAP_FIELDS:
+        have = _whole(row.get(field))
+        if have is None:
+            continue
+        most = max((v for v in (_whole(c.get(field)) for c in copies) if v is not None), default=have)
+        if most > have:
+            if out is row:
+                out = dict(row)
+            old = row[field]
+            out[field] = type(old)(most) if isinstance(old, byml._Num) else most
+            raised.append(field)
+    return out, raised
 
 
 def changed_entries(theirs, games, mine, skip=()):
@@ -587,7 +619,17 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     # The pack's changed rows of the game's own (UIScreen's Title_00 with Common added to its archives): taken where
     # the winner's row is still the game's own, as another mod's changed row is.
     mine = {row_id(r): r for r in rows}
+    # Every mod's changed copy of each row, told from the game's own (HEAPS_NOTE).
+    copies = {}
+
+    def changed_copies(theirs, skip=()):
+        for k, r in theirs.items():
+            if k not in skip and (k not in games or not same(r, games[k])):
+                copies.setdefault(k, []).append(r)
+
     if games:
+        changed_copies(mine)
+        changed_copies({row_id(r): r for r in pack_rows})
         take, b = changed_entries({row_id(r): r for r in pack_rows if row_id(r) in games}, games, mine)
         both += b
         taken.update(take)
@@ -597,14 +639,21 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
             with open(t, "rb") as f:
                 their_data = codec.unpack(f.read())
             lengths.append((p, len(their_data)))
-            take, b = changed_entries({row_id(r): r for r in rows_of(their_data)}, games, mine,
-                                      skip={row_id(r) for r in added})
+            theirs = {row_id(r): r for r in rows_of(their_data)}
+            take, b = changed_entries(theirs, games, mine, skip={row_id(r) for r in added})
+            changed_copies(theirs, skip={row_id(r) for r in added})
             both += [k for k in b if k not in both]
             for k, r in take.items():
                 taken.setdefault(k, r)
-    if added or taken:
-        by_id = {row_id(r): r for r in rows + added}
-        by_id.update(taken)
+    by_id = {row_id(r): r for r in rows + added}
+    by_id.update(taken)
+    raised = []
+    for k, rs in copies.items():
+        if len(rs) > 1 and k in by_id:
+            by_id[k], fields = larger_heaps(by_id[k], rs)
+            if fields:
+                raised.append(k)
+    if added or taken or raised:
         # (sorted by the key's bytes, as the game's own tables are: __RowId, or Name in UIScreen)
         new_data = byml.dumps([by_id[k] for k in sorted(by_id, key=lambda s: s.encode("utf-8"))])
         data = codec.pack(new_data, orig_raw)
@@ -625,7 +674,8 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     write_atomic(table_path, data)
     say(f"Actor tables: the game reads {win_name}'s RSDB/{fname}; merged in {whose} rows ({len(added) + len(taken)} "
         f"added). Its own copy is kept in {win_name}/{ROWS_KEEP} (merge_tables.py --undo puts it back)."
-        + (f" {win_name} changed {', '.join(sorted(both))} too: its own kept." if both else ""))
+        + (f" {win_name} changed {', '.join(sorted(both))} too: its own kept." if both else "")
+        + (f" More than one changed {', '.join(sorted(raised))}: the largest heap sizes of them kept." if raised else ""))
     return (f"table {fname} {fnv64_bytes(data)} {fnv64_bytes(pack_raw)}" if pack_path else None), need
 
 
