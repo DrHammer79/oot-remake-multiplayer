@@ -4892,7 +4892,7 @@ TEST_CASE("objects: enemy-sync phase 6: a gated boss copy's own stun passes unti
         return pass == Pass::plain_stun ? n == "Stun" : pass == Pass::boss_stun ? n == "Down" : false;
     };
     CHECK(t.PassOf(0x2000) == Pass::none);  // not gated
-    CHECK(t.Update({{0x2000, 0x100, Pass::boss_stun}, {0x3010, 0x200}}) == 2);
+    CHECK(t.Update({{0x2000, 0x100, Pass::boss_stun}, {0x3010, 0x200, {}}}) == 2);
     CHECK(t.PassOf(0x2000) == Pass::boss_stun);
     CHECK(t.PassOf(0x3010) == Pass::plain_stun);  // (the default: a plain enemy)
     CHECK_FALSE(t.Refuse(0x2000, 0, false, "Down", own_stun));  // the boss's own stun plays (row 169)
@@ -4900,13 +4900,13 @@ TEST_CASE("objects: enemy-sync phase 6: a gated boss copy's own stun passes unti
     CHECK(t.Refuse(0x2000, 0, false, "Walk", own_stun));
     CHECK_FALSE(t.Refuse(0x3010, 0, false, "Stun", own_stun));
     // 500 ms after its DAMAGE 0, still a copy: its pass changes in place (the same entry), its stun is refused.
-    CHECK(t.Update({{0x2000, 0x100, Pass::none}, {0x3010, 0x200}}) == 2);
+    CHECK(t.Update({{0x2000, 0x100, Pass::none}, {0x3010, 0x200, {}}}) == 2);
     CHECK(t.PassOf(0x2000) == Pass::none);
     CHECK(t.Refuse(0x2000, 0, false, "Down", own_stun));
     // A one-argument rule (phase 1's) still works.
     CHECK(t.Refuse(0x2000, 0, false, "Down", [](std::string_view) { return false; }));
     // Made ours: out of the table, its own plays run.
-    CHECK(t.Update({{0x3010, 0x200}}) == 1);
+    CHECK(t.Update({{0x3010, 0x200, {}}}) == 1);
     CHECK(t.PassOf(0x2000) == Pass::none);
     CHECK_FALSE(t.Refuse(0x2000, 0, false, "Down", own_stun));
 }
@@ -4917,7 +4917,7 @@ TEST_CASE("objects: enemy-sync phase 1: the gate table refuses only a gated copy
     // Solo / no copies: nothing gated, nothing refused.
     CHECK(t.Count() == 0);
     CHECK_FALSE(t.Refuse(0x2000, 0, false, "Walk", never));
-    CHECK(t.Update({{0x2000, 0x100}, {0x3010, 0x200}}) == 2);
+    CHECK(t.Update({{0x2000, 0x100, {}}, {0x3010, 0x200, {}}}) == 2);
     CHECK(t.Gated(0x2000));
     CHECK(t.Gated(0x3010));
     CHECK_FALSE(t.Gated(0x4000));
@@ -4937,7 +4937,7 @@ TEST_CASE("objects: enemy-sync phase 1: the gate table refuses only a gated copy
     CHECK(taken[1].name == "Attack");
     CHECK(t.Take().empty());
     // Not wished this frame (stale samples, its own-time window, made ours): out the same frame.
-    CHECK(t.Update({{0x3010, 0x200}}) == 1);
+    CHECK(t.Update({{0x3010, 0x200, {}}}) == 1);
     CHECK_FALSE(t.Gated(0x2000));
     CHECK(t.Gated(0x3010));
     // An ask whose copy left the table before the Mover read it is dropped.
@@ -4946,11 +4946,11 @@ TEST_CASE("objects: enemy-sync phase 1: the gate table refuses only a gated copy
     CHECK(t.Count() == 0);
     CHECK(t.Take().empty());
     // A scene change (any thread): nothing gated at once, the slots wiped at the writer's next frame.
-    CHECK(t.Update({{0x2000, 0x100}}) == 1);
+    CHECK(t.Update({{0x2000, 0x100, {}}}) == 1);
     t.Clear();
     CHECK_FALSE(t.Gated(0x2000));
-    CHECK(t.Update({{0x2000, 0x100}}) == 0);  // (the wipe frame)
-    CHECK(t.Update({{0x2000, 0x100}}) == 1);
+    CHECK(t.Update({{0x2000, 0x100, {}}}) == 0);  // (the wipe frame)
+    CHECK(t.Update({{0x2000, 0x100, {}}}) == 1);
     CHECK(t.Gated(0x2000));
 }
 
@@ -4958,7 +4958,7 @@ TEST_CASE("objects: enemy-sync phase 1: the gate holds 128 copies, a full probe 
     CoopCopyGate::Table t;
     std::vector<CoopCopyGate::GateEntry> many;
     for (std::uint64_t i = 0; i < 6; ++i) {
-        many.push_back({0x10000 + i * (CoopCopyGate::Table::kSlots << 4), 0x100 + i});  // one hash for all six
+        many.push_back({0x10000 + i * (CoopCopyGate::Table::kSlots << 4), 0x100 + i, {}});  // one hash for all six
     }
     CHECK(t.Update(many) == CoopCopyGate::Table::kProbes);  // the 5th and 6th keep the Mover's corrector
     CHECK(t.Gated(many[0].controller));
@@ -4973,7 +4973,7 @@ TEST_CASE("objects: enemy-sync phase 1: the gate holds 128 copies, a full probe 
     CHECK(t.Gated(many[4].controller));
     std::vector<CoopCopyGate::GateEntry> spread;
     for (std::uint64_t i = 0; i < CoopCopyGate::Table::kSlots; ++i) {
-        spread.push_back({0x80000 + (i << 4), 0x100 + i});
+        spread.push_back({0x80000 + (i << 4), 0x100 + i, {}});
     }
     CoopCopyGate::Table full;
     CHECK(full.Update(spread) == CoopCopyGate::Table::kSlots);
@@ -5022,7 +5022,7 @@ TEST_CASE("objects: enemy-sync phase 3: resting owner -> copy gated -> own play 
     REQUIRE(plays[0].gate);
     // 2. Its own AI's play is refused at the slot play (controller 0x2000 of actor 0x100).
     CoopCopyGate::Table gate;
-    REQUIRE(gate.Update({{0x2000, 0x100}}) == 1);
+    REQUIRE(gate.Update({{0x2000, 0x100, {}}}) == 1);
     const auto never = [](std::string_view) { return false; };
     CHECK(gate.Refuse(0x2000, 0, false, "Move_L", never));
     // 3. The Mover's GateFrame: a new ask -> a takeover note to Sync.

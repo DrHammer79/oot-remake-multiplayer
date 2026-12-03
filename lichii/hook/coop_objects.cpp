@@ -7483,10 +7483,11 @@ private:
         }
         // Row 130 (two players entering Gohma's room together; only one could beat her): a boss copy that runs
         // its own changes now (CoopBossNative OwnTime: our event, its death; design-enemy-sync phase 6: no more our
-        // hit's reaction, its own stun or a mid-boss's own start; a rally's answer keeps its place) gets none of its
-        // owner's animation or frame meanwhile (so neither is its slot 0 gated), nor its place unless a rally's. Else its own game's event waited
-        // for a boss the owner's motion put back every frame (her appear: C01 at frame 1 over Pre_Battle_*), and
-        // our Link stayed in it until the owner's game killed her. Its owner's remove still comes.
+        // hit's reaction, its own stun or a mid-boss's own start) gets none of its owner's animation or frame
+        // meanwhile (so neither is its slot 0 gated), nor its owner's place (CopiesLeavingPlace: not for a rally's
+        // answer, which keeps it). Else its own game's event waited for a boss the owner's motion put back every
+        // frame (her appear: C01 at frame 1 over Pre_Battle_*), and our Link stayed in it until the owner's game
+        // killed her. Its owner's remove still comes.
         {
             const auto own = CoopBossNative::TheTable().CopiesRunningOwn();
             const auto runs_own = [&own](u64 a) { return std::find(own.begin(), own.end(), a) != own.end(); };
