@@ -107,14 +107,14 @@ int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {
     }
     if (!CoopPauseWorldMode::InForce()) return 0;  // solo, co-op idle, option off: the game's pause (one atomic read)
     const auto kind = static_cast<std::uint32_t>(x[1]);
-    if (!RefusedKind(kind)) {
+    const std::uint64_t site = x[30] - (g_api != nullptr ? g_api->main_base : 0);  // (main+ of the caller's return)
+    if (!RefusedKind(kind, site)) {
         // v1's appendix line for the other kinds (system B; kinds 0 and 4 are the event run's): once per kind per process, with the asking site.
         const std::uint32_t bit = kind < 32 ? 1u << kind : 0u;
         if (bit != 0 && (g_other_kinds_said.fetch_or(bit, std::memory_order_relaxed) & bit) == 0) {
-            const std::uint64_t base = g_api != nullptr ? g_api->main_base : 0;
-            char site[32];
-            std::snprintf(site, sizeof site, "main+%#llx", static_cast<unsigned long long>(x[30] - base));
-            Log("coop: event run: other pause kind " + std::to_string(kind) + " from " + site +
+            char where[32];
+            std::snprintf(where, sizeof where, "main+%#llx", static_cast<unsigned long long>(site));
+            Log("coop: event run: other pause kind " + std::to_string(kind) + " from " + where +
                 " (the game's pause applies)");
         }
         return 0;
@@ -122,7 +122,7 @@ int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {
     const bool load = CoopNativeUi::SceneLoading();
     const bool kept = KeptNow();
     const bool member = (load || kept) ? true : IsMember(Read, x[0]);
-    if (EventRunPlan(true, kind, member, load, kept) != Answer::refuse) return 0;
+    if (EventRunPlan(true, kind, site, member, load, kept) != Answer::refuse) return 0;
     refused = true;
     CoopEventShield::GateLive().store(true, std::memory_order_relaxed);
     if (g_refused_total.fetch_add(1, std::memory_order_relaxed) == 0) {
