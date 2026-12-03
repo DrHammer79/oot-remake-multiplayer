@@ -3550,14 +3550,20 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // s0 the speed). While the dbno body steers our downed Link held lying (the game's main+0x2e78250 with our
         // direction block), the game's own writes for his work (its stops among them) are skipped, so they cannot
         // cancel the steer in any frame order; ours run. Fast: one compare for every other mover.
+        // throw-c (CoopLiftPlayer::thrown_fly): the same for our thrown Link while it flies by its mover: the game's
+        // own writes for its work (Fall's every-frame one, main+0x27da9b0) are skipped; ours run.
         const std::uint64_t ours = CoopDbno::Body::TheCrawl().SteerWork();
-        if (ours == 0 || x[0] != ours) {
+        const std::uint64_t flying = CoopLiftPlayer::thrown_fly::TheMover().Work();
+        if (x[0] == 0 || (x[0] != ours && x[0] != flying)) {
             return 0;
         }
         const std::uint64_t now_us = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
                 .count());
-        return CoopDbno::Body::TheCrawl().SkipMove(x[0], x[1], now_us) ? 1 : 0;
+        if (x[0] == flying && CoopLiftPlayer::thrown_fly::TheMover().Skip(x[0], x[1], now_us)) {
+            return 1;
+        }
+        return x[0] == ours && CoopDbno::Body::TheCrawl().SkipMove(x[0], x[1], now_us) ? 1 : 0;
     }
     if (id == HOS_COOP_WRAP_CRAWL_TURN && phase == 0) {
         // Rows 44 + 337 (patch 0055, hos_coop_crawl_turn.h): the crawl's move step (x0 the crawl node). The game's
