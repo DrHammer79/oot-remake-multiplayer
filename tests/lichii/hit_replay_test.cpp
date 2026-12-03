@@ -538,6 +538,22 @@ TEST_CASE("hit replay (pvp-knockdown): a replay carries the attack's strength, a
             CHECK(g.Get<std::uint32_t>(at + 4 * i) == CoopHitReplay::kHitTemplate[i]);
         }
     }
+    // Protocol 14 (an enemy's copy): the other game's whole record came, its strength word is taken (enum bytes only).
+    for (const auto& [theirs, want] : {std::pair<std::uint32_t, std::uint32_t>{0x03020302u, 0x03020302u},
+                                       {0x03010302u, 0x03010302u}, {0x71234560u, plain}, {0u, plain}}) {
+        CoopHitReplay::Replayer r;
+        FakeGuest g = WithCopy();
+        CoopHitReplay::Record rec = CoopHitReplay::kHitTemplate;
+        rec[CoopHitReplay::kRecStrength] = theirs;
+        CHECK(CoopHitReplay::WithHitKind(rec)[CoopHitReplay::kRecStrength] == want);
+        CoopHitReplay::Hit h;
+        h.actor = kActor;
+        h.amount = 1;
+        h.record = rec;
+        r.Add(h, 1000);
+        REQUIRE(r.Run(g, 1010, [](std::uint64_t) { return true; }).size() == 1);
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2d0) == want);
+    }
     // No strength: the template's word, as before.
     CoopHitReplay::Replayer r;
     FakeGuest g = WithCopy();
