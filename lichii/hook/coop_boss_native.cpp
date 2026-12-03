@@ -509,6 +509,7 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     e.put_action.reset();
                     e.put_variant.reset();
                     e.own_action_ran = false;
+                    e.put_taken = false;  // B3 (3.3)
                 }
                 // Ours from here: we go on from the old owner's last state
                 // and seq (changes still queued here are dropped; Step takes
@@ -540,6 +541,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                 e.queued_seq = 0;
                 e.drift = 0;
                 e.drift_fixes = 0;
+                e.mine_asked = false;  // B3 (3.2): mine is the old owner's state: our first ask is a change
+                e.heal_tries = 0;      // B3 (3.3)
             }
         } else {
             e.actor = b.actor;
@@ -839,8 +842,6 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
             a->changed = changed;
             Stream(*e, "ours asks slot " + std::to_string(a->slot) + " verb " + std::to_string(a->verb) +
                            " (changed " + std::to_string(changed ? 1 : 0) + (plug ? ", by plug)" : ")"));
-            e->mine.action = *a;
-            Record(*e, std::move(*a));
             // Row 222 part 2: its variation (plain, or the plug's name), sent with this change (component 24). A
             // plug we could not read as a name: not known (the copies name their own AI's, as before).
             std::optional<std::string> variant;
@@ -849,6 +850,22 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
             } else if (plug_name && !plug_name->empty() && coop::protocol::ValidVariantName(*plug_name)) {
                 variant = std::move(plug_name);
             }
+            // B3 (design-b3-skulltula 3.2): its AI asks the move it is in again every frame (changed 0): not a
+            // change, nothing recorded or sent (the copies run that move already; the state now carries it). Only
+            // after our own game asked once as the owner: before that mine.action is the old owner's.
+            const bool repeat =
+                e->mine_asked && e->mine.action &&
+                IsRepeat(*e->mine.action,
+                         e->mine_action_variant ? std::optional<std::string>(e->mine_action_variant->name) : std::nullopt,
+                         *a, variant);
+            e->mine_asked = true;
+            if (repeat) {
+                ++counts_.owner_repeats;
+                ++e->hold_asks;  // (its AI is acting: the stall check, Hold)
+                return false;
+            }
+            e->mine.action = *a;
+            Record(*e, std::move(*a));
             std::erase_if(e->mine_variants, [&](const BossVariant& v) {
                 return e->mine.recent.empty() || v.seq < e->mine.recent.front().seq;  // (gone from recent)
             });
@@ -1480,8 +1497,9 @@ void Table::Resync(Entry& e, const BossBsa& state) {
         std::optional<std::string> variant = ActionVariantOf(state, e.wanted_variants);
         const BossVariant* entry = ActionVariantEntry(state, e.wanted_variants);
         if (e.put_action && *e.put_action == *state.action && e.put_variant == variant && !e.own_action_ran) {
-            ++counts_.moves_kept;
+            ++counts_.moves_kept;  // (put_taken stays: B3's heal asks it again only when it was not taken)
         } else {
+            e.put_taken = false;  // B3 (3.3): another move goes in; taken once the game says so
             Entry::Due d{BossChange{state.seq, *state.action}, true};
             d.variant = std::move(variant);
             if (entry != nullptr && d.variant && *d.variant == entry->name) {
@@ -1494,6 +1512,9 @@ void Table::Resync(Entry& e, const BossBsa& state) {
         }
     }
     e.queued_seq = state.seq;
+    e.heal_tries = 0;  // B3 (3.3): the heal's count starts again
+    e.heal_seq = state.seq;
+    e.heal_step = steps_ + kHealSteps;
 }
 
 bool Table::CopyMakes(std::string_view maker) {
@@ -1780,6 +1801,7 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         Resync(e, *e.wanted);
         Note(e.name + ": the copy takes the owner's state again");
     }
+    bool resynced = false;  // B3 (3.3): a copy with no node starts from the owner's state now at most once a step
     while (!e.due.empty()) {
         Entry::Due& d = e.due.front();
         if (const auto* brain = std::get_if<BossBrain>(&d.change.what)) {
@@ -1818,7 +1840,24 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 continue;
             }
         }
+        if (e.put_action && e.put_taken && !e.own_action_ran && IsRepeat(*e.put_action, e.put_variant, action, d.variant)) {
+            // B3 (design-b3-skulltula 3.3): the owner's repeat of the move the game took here (an older owner still
+            // sends them): not a change, its body runs that move already.
+            ++counts_.owner_repeat_left;
+            e.due.pop_front();
+            continue;
+        }
         if (e.own_node == 0) {
+            // B3 (3.3): its own AI has named no node yet: the changes would only queue up behind this one, so a
+            // queue holding an action change is the owner's state now (as a joiner's): the brain verb goes in at
+            // once (no node needed), the action waits for the node. Never a backlog of old moves.
+            if (!resynced && e.due.size() > 2 &&
+                std::any_of(e.due.begin(), e.due.end(),
+                            [](const Entry::Due& x) { return std::holds_alternative<BossAction>(x.change.what); })) {
+                resynced = true;
+                Resync(e, *e.wanted);
+                continue;
+            }
             ++counts_.action_waiting;  // (asked again next frame; the changes after it wait too)
             break;
         }
@@ -1879,6 +1918,38 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         pending_bsa_ = bsa;
         call = std::move(c);
         return true;
+    }
+    if (e.due.empty() && actions_on_ && e.wanted->action && e.put_action && *e.put_action == *e.wanted->action &&
+        !e.put_taken) {
+        // B3 (design-b3-skulltula 3.3): the owner's move was put in but not taken (a busy slot, a refusal) and no
+        // change came after it (the owner's repeats are not sent any more): asked again every kHealSteps frames, at
+        // most kHealTries times per owner's state; then left until its next change.
+        if (e.heal_seq != e.wanted->seq) {
+            e.heal_seq = e.wanted->seq;
+            e.heal_tries = 0;
+            e.heal_step = steps_ + kHealSteps;
+        }
+        if (e.heal_tries == kHealTries) {
+            ++e.heal_tries;  // (said once)
+            ++counts_.heal_given_up;
+            Note(e.name + ": the owner's move (verb " + std::to_string(e.wanted->action->verb) + ") was asked again " +
+                 std::to_string(kHealTries) + " times, not taken: left until its next change");
+        } else if (e.heal_tries < kHealTries && steps_ >= e.heal_step) {
+            ++e.heal_tries;
+            e.heal_step = steps_ + kHealSteps;
+            ++counts_.heal_asks;
+            const BossBsa& state = *e.wanted;
+            Entry::Due d{BossChange{state.seq, *state.action}, true};  // (as Resync's)
+            d.variant = ActionVariantOf(state, e.wanted_variants);
+            const BossVariant* entry = ActionVariantEntry(state, e.wanted_variants);
+            if (entry != nullptr && d.variant && *d.variant == entry->name) {
+                d.variant_places = entry->places;
+            }
+            if (entry != nullptr) {
+                d.variant_kind = entry->kind;
+            }
+            e.due.push_back(std::move(d));
+        }
     }
     if (!e.due.empty() || !read || now == e.wanted->brain_verb) {
         e.drift = 0;
@@ -1959,6 +2030,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
                 if (result == addr::kActionTaken) {
                     e->taken_step = steps_;
                 }
+                e->put_taken = result == addr::kActionTaken;  // B3 (3.3): of the move Made puts in put_action
             }
             ++counts_.action_applied;
             Made(true);
