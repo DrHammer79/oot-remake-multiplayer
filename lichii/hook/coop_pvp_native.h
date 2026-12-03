@@ -586,6 +586,25 @@ inline std::optional<proto::PvpOutcome> Refusal(const proto::PvpStrike& s, const
 
 // --- Path B only: the amount from the victim's own tables (5.4) ---
 
+// pvp-knockdown: a strike's kind also carries the hit record's STRENGTH word (CoopHitReplay::kRecStrength, the
+// record's +0x2d0: the attack's DamageIntensity and KnockbackIntensity as the attacker's game filled them) in its last
+// word, so the victim's replay knocks down for a finisher or a spin as the game does. No new field: PVP_STRIKE and
+// PVP_RESULT stay as they are on the wire (server untouched), and a kind from an older game has 0 there (the
+// template's plain slash, as before). The game's own word at that place (+0x278) was 0 in every record seen (91 of 91
+// in offline/owner-rc0130-f2ec-snap-0410, sword, spin and seed; kHitTemplate's too) and is written as 0.
+inline constexpr std::size_t kKindStrength = proto::kPvpKindWords - 1;
+// The kind a strike carries for a hit record's kind words and its strength word.
+inline proto::PvpKind StrikeKind(proto::PvpKind record_kind, std::uint32_t record_strength) {
+    record_kind[kKindStrength] = record_strength;
+    return record_kind;
+}
+// A received kind's two parts: the words that go into the game's record, and the strength word (0: none).
+inline proto::PvpKind RecordKind(proto::PvpKind kind) {
+    kind[kKindStrength] = 0;
+    return kind;
+}
+inline std::uint32_t KindStrength(const proto::PvpKind& kind) { return kind[kKindStrength]; }
+
 // The kind's key: its first two words (the attack kind, as the record's
 // header carries it: CoopHitReplay::kRecKind).
 inline std::uint64_t KindKey(const proto::PvpKind& kind) {
