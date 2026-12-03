@@ -96,6 +96,12 @@ struct Glue {
     std::array<CoopPvpNative::FallWatch, proto::kMaxPlayers + 1> falls;  // since when a player is fallen (a trade)
     CoopPvpNative::SeqGate seq_gate;
     CoopPvpNative::Mercy mercy;
+    // sweep-fix-b1: each attacker's game's last count per weapon and kind (a 0 strike of the same takes it).
+    // Present thread only; reset with the connection, a player forgotten when it leaves or joins.
+    CoopPvpNative::KnownCounts known_counts;
+    // sweep-fix-b1: each player's weapon as PLAYER_EQUIP names it (WeaponOf), written each Frame, read by
+    // coop_pvp_game.cpp's Frame for a native attacker's old sword 242 (MeleeAmount).
+    std::array<std::atomic<std::uint32_t>, proto::kMaxPlayers + 1> weapons{};
     CoopPvpNative::Tables tables = CoopPvpNative::FirstTables();
     std::set<std::string> guard_names;  // U5: each main AS name logged once while a strike is judged
     std::uint64_t not_ours = 0;         // copy hits not ours (an enemy's, ...): counted, logged on powers of 2
@@ -171,6 +177,13 @@ bool DropsLegacy(std::uint8_t number, std::uint8_t cause) {
     if (!Wants(number) || !CoopPvpNative::PathBLive(g.tables)) return false;
     std::lock_guard lock(g.ledger_mutex);
     return g.ledger.Drops(number, cause);
+}
+
+std::optional<std::int32_t> MeleeAmount(std::uint8_t number, std::uint8_t cause) {
+    if (!Wants(number) || number < 1 || number > proto::kMaxPlayers) return std::nullopt;
+    Glue& g = TheGlue();
+    // The tables are fixed at start (FirstTables), so reading them from any thread is safe.
+    return CoopPvpNative::LegacyMeleeAmount(g.tables, g.weapons[number].load(std::memory_order_relaxed), cause);
 }
 
 void NoteLegacyTaken(std::uint8_t number, std::uint8_t cause, std::int32_t amount, std::uint64_t server_us) {
@@ -360,6 +373,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         g.trusted = 0;
         g.outcomes.fill(0);
         g.mercy.Reset();
+        g.known_counts.Reset();
         g.own.Clear();
         g.guard.Clear();
         for (auto& ring : g.copies) ring.Clear();
@@ -373,6 +387,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if ((forget & Bit(n)) != 0) {
             g.native_ledger.Forget(n);
             g.seq_gate.Forget(n);
+            g.known_counts.Forget(n);
             ForgetInLedger(n);  // review-b213-1: its seq starts again, so must our sent strikes to it
             g.copies[n].Clear();
             g.copy_pushed_us[n] = 0;
@@ -471,6 +486,16 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         });
         return id;
     };
+    // sweep-fix-b1: every player's weapon for MeleeAmount (the old 242 of a native attacker), one read a frame.
+    session->with_client([&](coop::net::Client& client) {
+        for (std::uint8_t n = 1; n <= proto::kMaxPlayers; ++n) {
+            std::uint32_t id = CoopPvpNative::kWeaponNone;
+            if (const auto* p = client.find_player(n); p != nullptr && p->equipment && p->equipment->weapon) {
+                id = CoopPvpNative::WeaponOf(*p->equipment->weapon);
+            }
+            g.weapons[n].store(id, std::memory_order_relaxed);
+        }
+    });
 
     std::vector<proto::Message> send;
 
@@ -685,7 +710,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
             g.mercy.Since(CoopPvp::LastHurt());  // closes the native gate only (row 388: no mercy refusal)
             const auto d =
                 CoopPvpNative::DecidePathB(s, pvp_on, view, in, g.tables, g.seq_gate, g.mercy, now_us,
-                                           &g.native_ledger, legacy_paid);
+                                           &g.native_ledger, legacy_paid, &g.known_counts);
             if (!d) {
                 continue;  // not ours, a repeated seq, PvP off: no answer
             }
@@ -736,7 +761,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      : d->from == CoopPvpNative::CountFrom::table  ? "our tables"
                      : d->from == CoopPvpNative::CountFrom::game   ? "the game's count"
                      : d->from == CoopPvpNative::CountFrom::capped ? "over our ceiling for its weapon: capped"
-                                                                   : "today's sword amount: the game counted 0",
+                     : d->from == CoopPvpNative::CountFrom::known
+                         ? "the game counted 0: its last count for this weapon and kind"
+                     : d->from == CoopPvpNative::CountFrom::weapon
+                         ? "the game counted 0: the weapon's own BaseAttack (no count of this kind yet)"
+                         : "today's sword amount: the game counted 0, a weapon our tables do not name",
                      s.amount, d->result.life);
             send.emplace_back(d->result);
             if (d->replay && d->take > 0) {
