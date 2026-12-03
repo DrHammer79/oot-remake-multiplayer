@@ -178,6 +178,11 @@ void OwnCountDrops(const std::vector<std::uint32_t>& key_flags);
 // The host loaded a save (host-save's FLAG_RESET): forget the kept lock
 // breaks (WorldSync::ForgetKept). For the integrator to call on that event.
 void ForgetKeptBreaks();
+// Row 73 phase 2 (reports/design-locked-door.md): one entry of the flag sync's received list
+// (FlagWatcher::Received: live, join or reset). A locked door's open Bool (CoopDungeon::LockDoorFlags)
+// going from 0 to 1 hands each of that door's locks to WorldSync::DoorOpenedElsewhere in the next walk,
+// after a host save load's ForgetKeptBreaks. Other flags are ignored. Any thread.
+void LockDoorFlagReceived(std::uint32_t flag, std::uint32_t before, std::uint32_t after, std::uint8_t from);
 
 // Test only (coop_testinput's "kill NAME" step): the nearest actor of that
 // name to our Link takes a hit of its whole life from our Link in the next

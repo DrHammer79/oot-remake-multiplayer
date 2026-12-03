@@ -189,10 +189,16 @@ public:
     // (no bob, circle or adult scale: their game's Navi already sits by an
     // adult's shoulder), and is parked while their Navi is not out. A player
     // not in it gets Goal below (one log line each time that changes).
+    // `on_player` (design-navi-target phase 2): each player whose Navi is locked on a player (fresh NAVI_STATE with a
+    // target): her place over that player's body as shown here (CoopNaviState::Place), or nothing when that body has
+    // no place here (then her NAVI_SAMPLE place, as before; one log line each time that changes). A place given puts
+    // her there, closing at follow_rate (a jump over `snap`), turned as her sample says; a call still comes first.
+    using OnPlayer = std::map<std::uint8_t, std::pair<std::uint8_t, std::optional<Vec3>>>;  // player -> target, place
     CoopPuppet::Input Follow(const CoopPuppet::Input& puppets, std::uint64_t now_ms,
                              std::uint32_t live = ~0u,
                              const std::optional<Vec3>& local = std::nullopt,
-                             const std::map<std::uint8_t, coop::protocol::NaviSample>& navis = {});
+                             const std::map<std::uint8_t, coop::protocol::NaviSample>& navis = {},
+                             const OnPlayer& on_player = {});
 
     // carry-fable (owner rc14, game-out-A 12165-12202: P2's Navi copy jumped 18-27 m at every lift and at its end):
     // while our Link holds a player's copy, the director leaves that copy to the game (in our Link's hands), and the
@@ -235,6 +241,7 @@ private:
     std::map<std::uint8_t, std::uint64_t> live_ms_;  // per player: her puppet's last live frame while wanted shown
     std::set<std::uint8_t> called_logged_;      // per player: this call's log line written
     std::map<std::uint8_t, bool> sampled_logged_;  // row 316, per player: placed from a sample, as last logged
+    std::map<std::uint8_t, std::pair<std::uint8_t, bool>> over_logged_;  // phase 2, per player: target, placed over it
     static constexpr std::uint32_t kLocalKey = 0x100;  // our Link in rooms_
 };
 
@@ -328,7 +335,14 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
 // fairies off too (the others may have them on).
 void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Session* session,
                const std::optional<Vec3>& link_position, const std::optional<CoopPuppet::Quat>& link_rotation);
-// The network thread: NAVI_SAMPLE kept, a player who left forgotten.
+// The network thread: NAVI_SAMPLE and NAVI_STATE kept, a player who left forgotten.
 void OnEvent(const coop::net::Event& event);
+
+// design-navi-target phase 1, any thread: player `number`'s Navi's attention type as their last fresh NAVI_STATE
+// says (coop::protocol::kNaviAttentionNone when none, stale or never heard), for NaviGlowFrame's neutral rule.
+std::uint8_t NaviAttention(std::uint8_t number);
+// Any thread: our own Npc_Navi's attention type as last read for NAVI_STATE while we are in a session; nothing when
+// not in a session (or LICHII_COOP_NAVI_SHARE / LICHII_COOP_NAVI_STATE off), for NaviGlowFrame's own-Navi rule.
+std::optional<std::uint8_t> OwnNaviAttention();
 
 } // namespace CoopFairy

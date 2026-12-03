@@ -21,17 +21,19 @@
 //
 // Except where the copy's own game must run it (boss-fix, issues of player
 // reports #30/#31): while our game runs an event (the intro, the death; the
-// set brain verb's callers include the game's events) and for a moment after
-// our Link's own hit on a copy (its weak point hit, the stun and chance time
-// are its own AI's reaction), the copy's own changes run and the owner's
-// wait. Its own changes skipped just before (the event or the hit is seen up
-// to a few frames late) are made then, late. A new mid-boss copy also runs
-// its own start (its appear, issue 62) for kStartSteps, and so does one of ours
-// handed to another game during its start, and any whose start animation still
-// plays (#238), up to kStartMaxSteps. Afterwards the copy starts again
-// from the owner's state. The owner keeps nothing of its own events (their
-// verbs belong to its cutscene, not the fight) and sends its brain verb as a
-// change once the event is over.
+// set brain verb's callers include the game's events) and while it dies, the
+// copy's own changes run and the owner's wait. Its own changes skipped just
+// before (the event is seen up to a few frames late) are made then, late.
+// Afterwards the copy starts again from the owner's state.
+// design-enemy-sync phase 6 (one rule for bosses and plain enemies): that is
+// all of a copy's own time. Our hit, our shot, its own stun here and a new
+// mid-boss's start run none of its own: its stun's DAMAGE 0 hands it to us and
+// the asks its AI made since our hit are made late then (NoteOwnHit); its start
+// is held from the owner's first state (phase 2). The one listed exception is
+// a rally ball sent back to its maker (NoteOwnRally: Phantom Ganon,
+// Ganondorf). The owner keeps nothing of its own events (their verbs belong
+// to its cutscene, not the fight) and sends its brain verb as a change once
+// the event is over.
 #pragma once
 
 #include "coop/protocol/animation_words.hpp"
@@ -304,17 +306,9 @@ std::optional<std::string> ActionVariantOf(const BossBsa& state, const std::opti
 bool ContinuesChain(const BossBsa& ours, const BossBsa& theirs);
 
 enum class Role : std::uint8_t { owner, copy };
-// A boss whose new copy runs its own start first (Table::kStartSteps): a
-// mid-boss (Enemy_MiddleBoss_*: Lizalfos, Stalfos, ...) appears in its room
-// by its own AI with no intro event to run it (a dungeon boss's intro is an
-// event: SetEvent covers it).
-bool RunsOwnStart(std::string_view name);
 // Twinrova hand-over (tw-handover-3): a boss whose copy holds its own AI's starts of a move other than the owner's
 // (Table::OnActionVerb, answered busy) so its AI asks the owner's move when the owner's put-in comes. Twinrova only.
 bool HoldsOwnStarts(std::string_view name);
-// #238: whether a mid-boss's AS slot 0 animation is its start (the Lizalfos's 'Appear': it jumps into the fight
-// and shows only once its own appear has played).
-bool PlaysOwnStart(std::string_view animation);
 
 // Whether a plain enemy's death runs here now: its life is 0 in our game, or its owner's died.
 bool PlainDeath(std::optional<std::int32_t> life, bool owner_dead);
@@ -367,7 +361,7 @@ struct Boss {
     //   enemy): a body that dies before its fight's outro (Twinrova's Koume and Kotake, whose own death flow starts
     //   the fusion event) runs its own death, as the owner's body does;
     // - its own brain asking for another brain verb than the owner's is told (TakeOwnWants): it wants to act
-    //   on our Link (the wake and chase rules of the Sync hand it over, and NoteOwnWake lets it run).
+    //   on our Link (the wake and chase rules of the Sync hand it over; its AI then runs it as ours).
     bool plain = false;
     bool own_death = false;
     // Row 149 (the stall check, Table::kStallSteps): what our walk read of it now, its AS slot 0 animation and its
@@ -382,6 +376,9 @@ struct Boss {
 
 // Boss turns (Session::next_turn): LICHII_COOP_BOSS_TURNS's text; on unless "0".
 constexpr bool TurnsSwitch(std::string_view value) { return value != "0"; }
+// enemy-sync (reports/design-enemy-sync.md, "a copy is a body"): LICHII_COOP_COPY_BODY's text; on unless "0" (the
+// kill switch until phase 7). Phase 2 here: Table::SetHeldFromFirst.
+constexpr bool CopyBodySwitch(std::string_view value) { return value != "0"; }
 
 // What a copy that becomes ours does (Table::Publish), condition (1) of the boss turns: a hand-over between moves
 // must let the new owner's own brain go on from where the copy stands, not start the phase or the move over.
@@ -462,16 +459,17 @@ struct Counts {
     std::uint64_t resyncs = 0;        // a copy started again from the owner's state now
     std::uint64_t drift_fixes = 0;    // a copy's brain verb put back after it differed for long
     std::uint64_t minions_stopped = 0; // a copy boss's own minion not made (the owner's comes)
-    std::uint64_t copy_own_run = 0;   // a copy's own change run (our event, our hit)
-    std::uint64_t copy_own_late = 0;  // a copy's own skipped change made late (event or hit seen after it)
+    std::uint64_t copy_own_run = 0;   // a copy's own change run (our event, its death, a rally sent back)
+    std::uint64_t copy_own_late = 0;  // a copy's own skipped change made late (an event; made ours after our hit)
     std::uint64_t copy_life_held = 0; // a copy's own Life step that would have killed it, held at 1
     std::uint64_t copy_killed = 0;    // a copy let die by its Life step after its owner's died
     std::uint64_t copy_finished = 0;  // a dying copy's Life step that its own rules left alive, ended (#105)
-    std::uint64_t copy_shot_hits = 0; // our own shot's end at a copy, its own reaction let run (NoteOwnShotEnd)
-    std::uint64_t copy_own_stuns = 0; // a copy's own stun begun in our game, its own time (NoteOwnStun; row 169)
+    std::uint64_t copy_shot_hits = 0; // our own shot's end at a copy (NoteOwnShotEnd): its step kept (NoteOwnHit)
+    std::uint64_t copy_own_stuns = 0; // a copy's own stun begun in our game (row 169): its step kept, no own time
+    std::uint64_t copy_rallies = 0;   // a rally ball sent back to a copy's maker: its own answer runs (NoteOwnRally)
+    std::uint64_t made_ours_late = 0; // made ours soon after our hit: the asks its AI made since, made late (phase 6)
     std::uint64_t copy_hits_to_owner = 0; // our own hit on a copy that took life: the owner reacts (NoteOwnDamage)
     std::uint64_t plain_wants = 0;    // a plain enemy copy's own brain asked another brain verb than its owner's
-    std::uint64_t plain_wakes = 0;    // a plain enemy copy's own wake let run (NoteOwnWake)
     std::uint64_t plain_deaths = 0;   // a plain enemy copy whose death began here: its own runs
     std::uint64_t body_deaths = 0;    // a boss body copy dead here before its outro (Boss::own_death): its own runs
     std::uint64_t owner_stalls = 0;   // row 149: our boss held one move kStallSteps with no life change: re-chosen
@@ -523,6 +521,10 @@ struct Counts {
     std::uint64_t heal_asks = 0;
     std::uint64_t heal_given_up = 0;
     std::uint64_t early_asks_learnt = 0;
+    // enemy-sync phase 2 (held from the first frame): our bosses and enemies whose state now (the brain verb its
+    // BSA is in) went out before any change of theirs was kept; copies first held from such a state.
+    std::uint64_t owner_state_now = 0;
+    std::uint64_t held_first = 0;
 };
 
 class Table {
@@ -555,6 +557,14 @@ public:
     // FightsPlayerOnly's two (Phantom Ganon, Ganondorf), as before.
     void SetTurns(bool on);
     bool TurnsOn() const;
+    // enemy-sync phase 2, held from the first frame (on by default; LICHII_COOP_COPY_BODY=0 turns it off): our boss
+    // or brain-path enemy sends its state now (the brain verb its own BSA is in, read each Step) from the first
+    // Step our game runs it, not only after its AI's first change. Before, an owner whose enemy changed nothing
+    // yet (a Deku Baba waiting, a Stalchild walking its own loop) sent no state at all, and every copy's own AI
+    // ran it meanwhile (Receive never came): it stood or acted on its own on the other screen. Now every copy is
+    // held (its own changes skipped, the owner's made) from the owner's first sample. Off: as before.
+    void SetHeldFromFirst(bool on);
+    bool HeldFromFirstOn() const;
     bool BrainOn() const;
     bool ActionsOn() const;
 
@@ -609,12 +619,21 @@ public:
     void SetEvent(bool running);
     // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now (for BossEventHolds).
     std::vector<std::uint64_t> Actors() const;
-    // Our game took a hit of its own on this boss that took no life (the Objects walk: its Life's last hit id
-    // moved, not to one we replayed, and OwnHitTookLife is false; or our shot ended at it). A copy then runs its
-    // own reaction for kReactSteps: the stun, chance time and weak-point reactions are its own AI's, and the
-    // stun's DAMAGE of 0 hands the boss to us meanwhile.
-    // by_shot: NoteOwnShotEnd's reading (counted in Counts::copy_shot_hits).
-    void NoteOwnHit(std::uint64_t actor, bool by_shot = false);
+    // Our game took a hit of its own on this copy that took no life (the Objects walk: its Life's last hit id
+    // moved, not to one we replayed, and OwnHitTookLife is false; or our shot ended at it; or, `stun`, its own stun
+    // plays here, row 169: Sync::TakeOwnStuns, every walk while it plays). design-enemy-sync phase 6: no own time
+    // (before: its own AI ran kReactSteps and the owner's state snapped back after; a stun the same with its
+    // place). Only the hit's step is kept: made ours within kHitLateSteps of the last one (the stun's DAMAGE 0 hands
+    // it to us), the asks its AI made since the first are made late and no row-149 re-choice cuts them (Publish).
+    // by_shot: NoteOwnShotEnd's reading (counted in Counts::copy_shot_hits); stun: Counts::copy_own_stuns.
+    void NoteOwnHit(std::uint64_t actor, bool by_shot = false, bool stun = false);
+    // design-enemy-sync phase 6, the listed exception (design Changes 2026-12-03 00:35, rows 177/211): a rally
+    // ball our Link sent back to this copy's maker (CoopObjects RallyReturnedTo: Phantom Ganon, Ganondorf). Every
+    // boss ball is a split shot (each game fires its own), so its answer (the Shooter's reflected state, the
+    // 'Parry*' volley, the 'LightBallDamage_*' knockdown) is this game's own: the copy's own changes run and its
+    // slot 0 is not gated for kReactSteps (OwnTime, CopiesRunningOwn); its place stays the owner's
+    // (CopiesLeavingPlace). Ends early when it is made ours. Counted.
+    void NoteOwnRally(std::uint64_t actor);
     // Our game's own hit on this copy took life (OwnHitTookLife). Row 138 (2)(7), #238: it ran the copy's own
     // brain for kReactSteps too, every hit again, so with 3 or 4 players hitting a Lizalfos or King Dodongo each
     // hitter's copy ran its own AI against its own Link for much of the fight (one 0.11.4 host log: 11,230 own
@@ -622,16 +641,6 @@ public:
     // Dodongo twitching, frozen in his roll). Now nothing of its own runs: the owner judges the hit (its DAMAGE)
     // and its reaction comes as verbs. An own time already running (a stun of ours) is left as it is. Counted.
     void NoteOwnDamage(std::uint64_t actor);
-    // Row 169 (King Dodongo frozen in 'Down'): the objects walk reads this copy in a stun its owner's boss is not in
-    // (CoopObjects::Sync::TakeOwnStuns, every walk while it plays). A weak-point interrupt (a bomb King Dodongo
-    // swallowed, a seed in Gohma's eye) is the boss's own interrupt action, not an action request our wrap sees, so
-    // it runs in a copy whose brain is skipped and the copy's own game is stunned with no own time running. The
-    // stun's DAMAGE of 0 then handed the boss to us, the row-149 rule took it for a copy whose AI never ran its body
-    // and set its brain verb again (force), which cut the stun short: the new owner's boss lay in 'Down' at life 1,
-    // its chance time gone, no hit taken, the stall check's re-chooses no way out, until another player's stun
-    // took it back. Now the stun is the copy's own time (as NoteOwnHit, kReactSteps after the stun's last frame):
-    // its own interrupt and AI run, and a hand-over during it keeps the stun (no re-choose). Counted.
-    void NoteOwnStun(std::uint64_t actor);
     // Issue 150 (boss-stun-c): our game's own shot ended where it hit or went
     // off (coop_spawn's flights of ours: a seed, arrow, nut, bomb, bombchu, with
     // the remove's place; any thread). A weak-point hit that takes no life (a
@@ -645,14 +654,6 @@ public:
     // One of our shots ended within kShotNearBoss of `at` (a boss actor's
     // place, or one of its parts') in the last kShotEndKeepSteps.
     bool OwnShotNear(const coop::protocol::Vec3& at) const;
-    // A plain enemy copy wakes for our Link (the Sync's own wake, reports 109/111: a Deku Baba rising while its
-    // owner's rests): its own brain runs for kWakeSteps, the change it asked a moment ago is made late (its
-    // rise), then the owner's state again (by then the wake has handed it to us, or the owner's enemy acts).
-    void NoteOwnWake(std::uint64_t actor);
-    // Whether NoteOwnWake runs this actor's wake: a plain enemy copy whose own brain is skipped (the owner's
-    // verbs came). Its wake is then its own brain's alone; the Mover's pose-era give-back of the wake's
-    // animation (Sync::TakeOwnWakes) is for the other copies only, or the rise is played twice (rows 109/111).
-    bool WakesOwnBrain(std::uint64_t actor) const;
     // Test only (row 287, the `verb` step): our own boss of this name runs this action verb (slot 0), asked as a move
     // started over is (restart_action), named by the node its own AI names for it. False: none of ours, dying, or its
     // AI has asked no move yet (no node to name).
@@ -731,17 +732,15 @@ public:
     // (the owner's comes as a copy; CoopObjects::MinionMaker). Waits for the table, as the wraps.
     bool CopyMakes(std::string_view maker);
 
-    // The copies that run their own changes now (our event and kAfterEventSteps after it, kReactSteps after our
-    // hit, a new mid-boss's kStartSteps, its death: OwnTime), by actor. Row 130: the objects layer puts none of
+    // The copies that run their own changes now (our event and kAfterEventSteps after it, its death, a rally ball
+    // sent back for kReactSteps: OwnTime), by actor. Row 130: the objects layer puts none of
     // their owner's place, animation or frame on them meanwhile (CoopObjects), so their own game's event or
     // reaction runs to its end. Empty while the native sync is off (the old path: the owner's motion alone).
     std::vector<std::uint64_t> CopiesRunningOwn() const;
-    // Row 347: of those, the copies whose place is their own now too (our event and after it, their stun here,
-    // their start, their wake, their death), by actor; the objects layer puts no owner's place on these. A copy
-    // running its own only for our hit's or shot's reaction (NoteOwnHit: no stun of its own begun) keeps its
-    // owner's place: before, its own AI walked it off for kReactSteps and the owner's place then came back in one
-    // frame (the teleports the owner saw on a non-owner's Gohma, each seed or nut near her). Its stun, once its
-    // animation plays (NoteOwnStun), releases the place as before (Gohma falls from the ceiling here).
+    // Row 347: of those, the copies whose place is their own now too (our event and after it, their death), by
+    // actor; the objects layer puts no owner's place on these. design-enemy-sync phase 6: a rally's answer
+    // (NoteOwnRally) keeps its owner's place; a hit, a shot, its own stun and its start leave no own time at all
+    // (before: the stun, start and wake released the place and it came back in one frame after).
     std::vector<std::uint64_t> CopiesLeavingPlace() const;
     // Dodongo-roll-0131 (Arc, Dodongo's Cavern): a copy of a boss named one of `names` runs its own because of our
     // event (the event, or kAfterEventSteps after it): its body is the event's (a late arrival's own intro, skipped:
@@ -797,9 +796,13 @@ public:
     // A copy's own changes skipped up to this many steps before an event or
     // its own hit was seen are made then (about 0.2 s).
     static constexpr std::uint64_t kLookBackSteps = 12;
-    // Steps a copy runs its own changes after our own hit on it (about 2 s:
-    // the stun's start; its DAMAGE of 0 hands the boss to us meanwhile).
+    // Steps a copy runs its own answer to a rally ball sent back to it (NoteOwnRally, about 2 s: the volley or the
+    // knockdown's start; the knockdown's DAMAGE of 0 hands the boss to us meanwhile).
     static constexpr std::uint64_t kReactSteps = 120;
+    // design-enemy-sync phase 6: a copy made ours within this many steps of our last own hit or stun on it (its
+    // DAMAGE 0's hand-over: the server's 500 ms answer wait and the news's travel) makes the asks its AI made since
+    // the first one, late (about 1 s).
+    static constexpr std::uint64_t kHitLateSteps = 60;
     // Steps a copy still runs its own changes after our event ended (about
     // 2 s). An intro that began the fight here, while the owner's game has
     // not played its own (its boss still pre-battle), hands the boss to us
@@ -807,27 +810,19 @@ public:
     // state at once would put ours back on the ceiling, and its own AI would
     // ask the intro again (boss-copy-b).
     static constexpr std::uint64_t kAfterEventSteps = 120;
-    // Steps a new mid-boss copy runs its own start (RunsOwnStart; about 3 s:
-    // a Lizalfos's jump into the fight) before the owner's state.
+    // Steps a boss made ours between moves counts as just resumed (about 3 s; StateChanged). design-enemy-sync
+    // phase 6: no longer a new mid-boss copy's own start (issue 62, #238): its start is held from the owner's first
+    // state (phase 2), the owner's 'Appear' put in as any move.
     static constexpr std::uint64_t kStartSteps = 180;
-    // #238 (Revirie's 0.11.0 log, Dodongo's Cavern 2F): our two Lizalfos were made ours during player 1's
-    // FocusOnEnemy_02 and handed to player 1 while their appear still played; as copies they took the owner's
-    // verbs at once, the appear never finished ('Appear', moved 0.00) and one stayed unseen on our screen while it
-    // fought. A mid-boss of ours made a copy within kStartSteps of its first sighting, or while its start
-    // animation plays (PlaysOwnStart), runs its own start on for kStartSteps; a copy whose start animation still
-    // plays when that time ends keeps it, up to kStartMaxSteps from its first sighting (about 10 s).
-    static constexpr std::uint64_t kStartMaxSteps = 600;
     // A shot's end counts for a boss actor this near (metres, the actor's
     // place: Gohma's eye is about 3 m from it on the floor and on the
-    // ceiling, King Dodongo's mouth about 4 m). A wall hit this close only
-    // runs the copy's own AI for kReactSteps, then the owner's state again.
+    // ceiling, King Dodongo's mouth about 4 m). Phase 6: it keeps the hit's
+    // step only (NoteOwnHit), as any hit.
     static constexpr float kShotNearBoss = 6.0f;
     // Steps a shot's end is kept for the walks (about 0.3 s: the shot's
     // remove and the objects walk are a few frames apart).
     static constexpr std::uint64_t kShotEndKeepSteps = 20;
     static constexpr std::size_t kMaxShotEnds = 16;
-    // Steps a plain enemy copy runs its own wake (about 3 s, the Sync's kOwnWakeUs).
-    static constexpr std::uint64_t kWakeSteps = 180;
     // Row 149 (King Dodongo rolling forever, unwinnable): our own boss (never a plain enemy) whose AS slot 0
     // animation, brain verb and last action verb stayed the same for this many steps (about 25 s at 60 frames)
     // with its life unchanged, while its AI kept asking actions (the held move asked again: it is in a fight,
@@ -922,15 +917,22 @@ private:
         std::uint64_t taken_step = ~std::uint64_t{0};
         std::uint64_t busy_step = ~std::uint64_t{0};
         int busy_asks = 0;
-        std::uint64_t react_until = 0;  // (also a new mid-boss copy's start, kStartSteps)
-        // Row 347: until when its place is its own too (CopiesLeavingPlace): every own time but a hit's or shot's
-        // reaction alone (NoteOwnHit), whose copy stays where its owner's boss is.
-        std::uint64_t place_until = 0;
+        // design-enemy-sync phase 6: until when its own time runs after our event ended or after it came back from
+        // life 0 (kAfterEventSteps); its place is its own then too (CopiesLeavingPlace).
+        std::uint64_t own_until = 0;
+        // ... and until when its own answer to a rally ball sent back runs (NoteOwnRally); its place stays the owner's.
+        std::uint64_t rally_until = 0;
+        // Our own hits and stuns on the copy (NoteOwnHit): the first step of the last run of them (each within
+        // kHitLateSteps of the one before) and the last one. Made ours within kHitLateSteps of the last: its asks
+        // since the first are made late (phase 4 step 2, for bosses too).
+        std::optional<std::uint64_t> own_hit_first;
+        std::optional<std::uint64_t> own_hit_last;
         // Dodongo-roll-0131: until when its own time is our event's (kAfterEventSteps after it ended); a hit's
         // reaction or a start is not (CopyInOwnEvent).
         std::uint64_t event_until = 0;
-        std::uint64_t seen_since = 0;   // the step it was first seen in our walk (its start's: #238)
+        std::uint64_t seen_since = 0;   // the step it was first seen in our walk
         bool held = false;
+        bool held_noted = false;  // enemy-sync phase 2: 'held from the owner's first state' said (once per copy)
         // Owner: our event ended: send our brain verb as a change.
         bool record_after_event = false;
         std::uint64_t life_component = 0;  // (Publish's, for SetDying's release)
@@ -1029,9 +1031,12 @@ private:
     void Hold(Entry& e, const Boss& b);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
+    bool OwnWindow(const Entry& e) const; // ... because of an after-time (own_until, rally_until), not the event/death
+    bool LeavesPlace(const Entry& e) const;  // its place is its own now (our event, its death, own_until)
     void SetRestart(Entry& e);            // row 178: its put move starts over as ours (Publish, EndSession)
     void Keep(Entry& e, std::variant<BossBrain, BossAction> what);
     void MakeLate(Entry& e);              // its skipped ones of the last kLookBackSteps, to make
+    void MakeLateSince(Entry& e, std::uint64_t since);  // phase 6: its skipped ones since `since` (kLookBackSteps)
     std::optional<CoopPuppet::Call> Ask(CoopPuppet::Guest& guest, Entry& e, std::uint64_t bsa,
                                         const std::variant<BossBrain, BossAction>& what, std::uint64_t main_base,
                                         bool* made);
@@ -1070,6 +1075,7 @@ private:
     bool brain_on_ = false;
     bool actions_on_ = false;
     bool turns_ = false;
+    bool held_from_first_ = true;  // (enemy-sync phase 2: SetHeldFromFirst)
     bool event_ = false;           // our game runs an event (SetEvent)
     std::vector<std::string> dying_;  // the bodies whose death has begun (SetDying)
     bool Dying(std::string_view name) const;

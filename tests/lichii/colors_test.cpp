@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 #include <ostream>
+#include <string>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -517,4 +518,117 @@ TEST_CASE("colors (row 387): the colour each puppet's tunic is drawn in, for the
     shown = TunicsShown({{2, 0xFF3838}, {3, 0x30D040}}, {}, false, kPlain);
     CHECK(shown[2] == 0xFF3030u);
     CHECK(shown[3] == kPlain);
+}
+
+TEST_CASE("park reason text is never empty (rc0130 log sweep B: 'parked ()')") {
+    CHECK(CoopPuppet::ParkReasonText(true, "their cutscene", "x") == "clear of our thrown Link");
+    CHECK(CoopPuppet::ParkReasonText(false, "their cutscene", "x") == "their cutscene");
+    CHECK(CoopPuppet::ParkReasonText(false, "", "carrying our Link") == "carrying our Link");
+    CHECK(CoopPuppet::ParkReasonText(false, nullptr, nullptr) == "waiting to wear their look");
+    CHECK_FALSE(CoopPuppet::ParkReasonText(false, "", "").empty());
+}
+
+TEST_CASE("design-enemy-sync phase 4: a look written on a copy says one log line, at most one a second") {
+    constexpr std::uint64_t kActor = 0x1000, kParts = 0x2000, kModel = 0x3000;
+    Memory m;
+    m.Put(kActor + addr::kActorParts, kParts);
+    m.Put(kParts + addr::kPartsModel, kModel);
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    m.Put(kModel + addr::kModelStunShown, 0.0f);
+    m.Put(kModel + addr::kModelDirty, std::uint32_t{0});
+    CoopColors::StunLooks looks;
+    CHECK_FALSE(looks.Say(0));  // nothing written: nothing said
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{}}}) == 0);
+    CHECK_FALSE(looks.Say(10));
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.8f, 0.8f}}}) == 1);
+    const auto line = looks.Say(1'000'000);
+    REQUIRE(line);
+    CHECK(*line == "stun look 0.80 put on copy 0x1000 (its owner's, 1 write since the last line)");
+    CHECK_FALSE(looks.Say(1'100'000));  // said already, nothing new
+    m.Put(kModel + addr::kModelStun, 0.0f);  // its own AI put its look back
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.6f, 0.6f}}}) == 1);
+    CHECK_FALSE(looks.Say(1'500'000));  // within a second of the last line
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.4f, 0.4f}}}) == 1);
+    const auto next = looks.Say(2'000'000);
+    REQUIRE(next);
+    CHECK(*next == "stun look 0.40 put on copy 0x1000 (its owner's, 2 writes since the last line)");
+    // The 0 that ends it is no look put on a copy.
+    CHECK(looks.Show(m, {{kActor, std::nullopt}}) == 1);
+    CHECK_FALSE(looks.Say(4'000'000));
+    CHECK(CoopColors::Describe(CoopColors::Hurt{{1.0f, 0.0f, 0.0f, 1.0f}, 0.5f, 0.5f}) ==
+          "hurt look: flash 1.00, damage 0.50");
+}
+
+TEST_CASE("design-enemy-sync phase 5 (N5): the look probe names the frozen, burning and shocked commands") {
+    using P = CoopColors::LookProbe;
+    CHECK(P::Kind("Freeze") == "freeze");
+    CHECK(P::Kind("Damage_Freeze_Start") == "freeze");
+    CHECK(P::Kind("IceDamage") == "freeze");
+    CHECK(P::Kind("Frozen") == "freeze");
+    CHECK(P::Kind("Burn") == "burn");
+    CHECK(P::Kind("FireDamage") == "burn");
+    CHECK(P::Kind("ElecDamage") == "shock");
+    CHECK(P::Kind("Shock_Loop") == "shock");
+    CHECK_FALSE(P::Kind("Wait"));
+    CHECK_FALSE(P::Kind("Device"));  // "ice" only as a word start
+    CHECK_FALSE(P::Kind("Slice"));
+    CHECK_FALSE(P::Kind(""));
+}
+
+TEST_CASE("design-enemy-sync phase 5 (N5): the look probe dumps the model at a look's start, 0.3 s in and its end") {
+    using P = CoopColors::LookProbe;
+    Memory m = ActorWithModel();
+    m.Map(kModel + P::kFrom, P::kTo - P::kFrom);
+    m.Put<float>(kModel + 0x40, 1.0f);  // 3f800000
+    P probe;
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Wait", 0).empty());
+    auto lines = probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'000'000);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("N5 look probe: Enemy_Octarock 0x80001000 slot 0 'Freeze' (freeze) started: model 0x80003000") ==
+          0);
+    CHECK(lines[0].find(" |+20 00000000") != std::string::npos);
+    CHECK(lines[0].find(" |+40 3f800000") != std::string::npos);
+    CHECK(lines[0].find(" |+120 00000100") != std::string::npos);  // the dirty bits
+    CHECK(lines[0].find("????????") == std::string::npos);
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'100'000).empty());
+    m.Put<float>(kModel + 0xa0, 0.5f);  // a look's field set later: seen in the second dump
+    lines = probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'300'000);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("'Freeze' (freeze) 0.3 s in: model") != std::string::npos);
+    CHECK(lines[0].find(" |+a0 3f000000") != std::string::npos);
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 2'000'000).empty());  // 0.3 s in: once
+    lines = probe.Note(m, kActor, "Enemy_Octarock", "Wait", 3'000'000);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("'Freeze' (freeze) ended (slot 0 now 'Wait'): model") != std::string::npos);
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 4'000'000).empty());  // once per name and command
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Wait", 4'500'000).empty());
+    // Another enemy kind with the same command, and the same kind with another look: probed.
+    CHECK(probe.Note(m, kActor, "Enemy_Keese", "Freeze", 5'000'000).size() == 1);
+    CHECK(probe.Note(m, kActor, "Enemy_Keese", "ElecDamage", 5'100'000).size() == 2);  // Freeze ended + Elec started
+    // Another actor at the address (the watched one gone): no end dump of a model that is not it.
+    CHECK(probe.Note(m, kActor, "Enemy_Bari", "Wait", 5'200'000).empty());
+    CHECK(probe.Dumps() == 6);
+    // No model: said so; unreadable words: ????????.
+    Memory bare;
+    lines = P{}.Note(bare, kActor, "Enemy_Bari", "Shock", 0);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("(shock) started: model 0 (none)") != std::string::npos);
+    Memory part = ActorWithModel();  // only + 0x20 and + 0x120 mapped
+    lines = P{}.Note(part, kActor, "Enemy_Bari", "Shock", 0);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find(" |+30 ???????? ????????") != std::string::npos);
+}
+
+TEST_CASE("design-enemy-sync phase 5 (N5): the look probe says at most kMaxDumps lines a session") {
+    using P = CoopColors::LookProbe;
+    Memory m = ActorWithModel();
+    P probe;
+    std::size_t lines = 0;
+    for (std::size_t i = 0; i < 2 * P::kMaxDumps; ++i) {
+        const std::string name = "Enemy_" + std::to_string(i);
+        lines += probe.Note(m, kActor + 0x1000 * (i + 1), name, "Freeze", i).size();
+    }
+    CHECK(lines == P::kMaxDumps);
+    CHECK(probe.Dumps() == P::kMaxDumps);
 }

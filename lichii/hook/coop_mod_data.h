@@ -33,6 +33,9 @@ namespace CoopModData {
 // Co-op's own values (mod id "coop"). `skin`: the puppet skin a player shows (issue 250 part 2: its id and hash).
 inline constexpr std::string_view kCoopModId = "coop";
 inline constexpr std::string_view kSkinKey = "skin";
+// One byte 1 while the player's own PlayerStatus.IsDefenseUP (the Great Fairy's double defence) is true, cleared
+// otherwise (design-race-hearts-dd): the others show the rim on that player's party hearts, also in race mode.
+inline constexpr std::string_view kDefenceKey = "defence";
 
 using Bytes = std::vector<std::uint8_t>;
 

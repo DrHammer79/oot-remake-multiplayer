@@ -32,6 +32,7 @@
 #include "hos_coop_crash.h"
 #include "hos_coop_sound.h"
 #include "hos_coop_pane_body.h"
+#include "hos_coop_minimap_move.h"
 #include "hos_coop_pane_text.h"
 #include "hos_coop_world.h"
 #include "hos_coop_actors.h"
@@ -43,6 +44,7 @@
 #include "hos_coop_pose_play.h"
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
+#include "hos_coop_item_step.h"
 #include "hos_coop_pose_slot.h"
 #include "hos_coop_crawl_camera.h"
 #include "hos_coop_event_pause.h"
@@ -1073,6 +1075,29 @@ TEST_CASE("hookshot: the pane text wrap (patch 0041) is one row in 0005's table,
     CHECK(body.find("Write") == std::string::npos);
 }
 
+TEST_CASE("hookshot: minimap-blink-0130, patch 0068 gives the minimap's groups one move up and down, as across") {
+    // Owner, local co-op 0.13.0 (8:9 halves, patch 0047): the minimap's icons drawn at the map, then 440 px of the 2160
+    // picture above it, every other frame: up and down the icons' group took the plan's plany (bounds of the panes the
+    // game places by code), across the one move ui_ex (live_map_anchor). Now one move up and down too: down by ui_ey.
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0068-coop-minimap-move.patch");
+    CHECK(NewFile(patch, "host/hos_coop_minimap_move.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_minimap_move.h"));
+    CHECK(patch.find("-    const float up = pushed_y != 0.0f ? 0.0f : n->plany;\n") != std::string::npos);
+    CHECK(patch.find("+    const float up = hos_coop_minimap_up(pushed_y != 0.0f, live_map_anchor(n), ui_ey, n->plany);\n") !=
+          std::string::npos);
+    CHECK(patch.find("+#include \"hos_coop_minimap_move.h\"") != std::string::npos);
+    const float ey = 1080.0f * (1.0f / (16.0f / 27.0f) - 1.0f);   // 742.5 at 8:9 (k = (8/9) / 1.5)
+    // a minimap group: down by ey, whatever the plan said this present (0 or -ey: the old blink's two places)
+    CHECK(hos_coop_minimap_up(0, 1, ey, 0.0f) == doctest::Approx(-742.5f));
+    CHECK(hos_coop_minimap_up(0, 1, ey, -ey) == doctest::Approx(-742.5f));
+    // made from a parent already moved: moves with it, never twice
+    CHECK(hos_coop_minimap_up(1, 1, ey, 0.0f) == 0.0f);
+    // every other pane: the plan's move, as before
+    CHECK(hos_coop_minimap_up(0, 0, ey, ey) == doctest::Approx(742.5f));
+    CHECK(hos_coop_minimap_up(1, 0, ey, ey) == 0.0f);
+    // 16:9 and wider: ey 0, nothing moves up or down
+    CHECK(hos_coop_minimap_up(0, 1, 0.0f, 0.0f) == 0.0f);
+}
+
 TEST_CASE("hookshot: the pane body wraps (patch 0042) are two rows after 0041's, its header hookshot/src's") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0042-coop-pane-body-wrap.patch");
     CHECK(NewFile(patch, "host/hos_coop_pane_body.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_pane_body.h"));
@@ -1395,6 +1420,14 @@ TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): 
     CHECK(body.find("if (std::exchange(refused, false)) x[0] = 0;") < gate);
     CHECK(body.find("g_api->write") == std::string::npos);
     CHECK(body.find("Write(") == std::string::npos);
+    // Phase 2 (cutscenes): the kind test is the plan's own table (0 and the hide-thoroughly 4), before any read.
+    // Kind 4 only from f_80badf90's site: the site is the caller's return (x30) as main+ (review of 4e7701004).
+    CHECK(body.find("const std::uint64_t site = x[30] - (g_api != nullptr ? g_api->main_base : 0);") != std::string::npos);
+    CHECK(body.find("if (!RefusedKind(kind, site)) {") != std::string::npos);
+    CHECK(body.find("EventRunPlan(true, kind, site, member, load, kept)") != std::string::npos);
+    CHECK(body.find("kind != kEventKind") == std::string::npos);
+    CHECK(gate < body.find("if (!RefusedKind(kind, site)) {"));
+    CHECK(body.find("if (!RefusedKind(kind, site)) {") < body.find("IsMember("));
     // Phase 3 (appendix D3): only a refused actor goes in the refused set (after the plan said refuse), and the set
     // lives for one event (forgotten every frame on the event word's fall, a load's start, out of force).
     const std::size_t added = body.find("CoopEventRefused::TheSet().Add(x[0]);");
@@ -1436,6 +1469,36 @@ TEST_CASE("hookshot: the camera switcher (patch 0064, cam-shake-0131) is one row
     const std::string crawl_camera = body.substr(a, b - a);
     CHECK(crawl_camera.find("Fetch32(") == std::string::npos);
     CHECK(crawl_camera.find("Write(") == std::string::npos);
+}
+
+TEST_CASE("hookshot: the game's selected-item step (patch 0066, design-carry-slot) is one row after 0064's, skipped only for the actors we dress") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0066-coop-item-step.patch");
+    CHECK(NewFile(patch, "host/hos_coop_item_step.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_item_step.h"));
+    // The row, with the function's first words (main+0x30150a0 in reports/main.flat: pacibsp; sub sp, sp, #0xe0;
+    // stp x29, x30, [sp, #0x90]; stp x26, x25, [sp, #0xa0]; stp x24, x23, [sp, #0xb0]; stp x22, x21, [sp, #0xc0]),
+    // right after 0064's row. Hookshot announces the hello's bit only when these words match (0005's check), so a game
+    // build with other words leaves it unwrapped and the module's branch never runs.
+    CHECK(patch.find("+    (42, 0x30150a0, (0xd503237f, 0xd10383ff, 0xa9097bfd, 0xa90a67fa, 0xa90b5ff8, 0xa90c57f6)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (41, 0x27bf960,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_ITEM_STEP == 42);  // the next id after 0064's 41; in the hello's 64 bits
+    // The patch says plainly that the skip also skips the step's two entry checks.
+    CHECK(patch.find("main+0x573ee0") != std::string::npos);
+    CHECK(patch.find("main+0x5741f0") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_ITEM_STEP && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // One read (the item object's actor, +0x110) and the Director's published actors; no write to the game.
+    CHECK(branch.find("x[0] + 0x110") != std::string::npos);
+    CHECK(branch.find("TheDirector().DressedByUs(actor)") != std::string::npos);
+    CHECK(branch.find("return 0;") < branch.find("return 1;"));  // (everything else runs the game's step)
+    CHECK(branch.find("Write(") == std::string::npos);
+    CHECK(branch.find("item step skipped") != std::string::npos);  // the once-per-actor line (Not proven 5)
+    CHECK(module.find("id == HOS_COOP_WRAP_ITEM_STEP", to) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_ITEM_STEP)") != std::string::npos);  // the hello's log line
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {
@@ -2330,6 +2393,25 @@ TEST_CASE("hookshot: SDL's audio is started once for the microphones, not at eve
             }
         }
     }
+}
+
+TEST_CASE("hookshot: the mods start before co-op at the game's start (start-order-audit)") {
+    // Coop::Begin reads the seed's shops and tokens (CoopShopSale) and HELLO its seeds (CoopModShare's provider):
+    // CoopModsRuntime::Start sets all three, so it comes first, as on a menu Host or Join.
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const auto mods = module.find("    CoopModsRuntime::Start();\n");
+    const auto coop = module.find("    CoopHook::Start();\n    g_on = true;");
+    REQUIRE(mods != std::string::npos);
+    REQUIRE(coop != std::string::npos);
+    CHECK(mods < coop);
+    CHECK(module.find("CoopModsRuntime::Start();", mods + 5) == std::string::npos);   // (once; mods is the line's 4-space indent)
+    const std::string runtime = ReadFile(kRepo / "hookshot" / "src" / "coop_mods_runtime.cpp");
+    const auto shops = runtime.find("CoopShopSale::SetSeedHasShops(");
+    const auto share = runtime.find("    StartSharing();\n");
+    REQUIRE(shops != std::string::npos);
+    REQUIRE(share != std::string::npos);
+    CHECK(shops < share);
+    CHECK(runtime.find("CoopShopSale::SetSeedTokensElsewhere(") < share);
 }
 
 TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's F1 menu with co-op's tabs") {

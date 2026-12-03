@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -66,6 +67,11 @@ std::optional<bool> TakeRespawnMove();
 // cutscene-bleed (#197): a trip of ours is past its answer (travelling to its scene, settling there, or asking
 // again): no other player's event may be asked of our game now (coop_hook.cpp drops them). Any thread.
 bool Underway();
+
+// teleport-load-0130: how this game tells whether one of the game's menus (- or + menu, any page) is in front; the
+// module sets it once at its start (CoopHookshot's GameMenuCovers). Not set (the emulator's own build): never in front.
+// The map change event is not asked while it is true (its load would wait for the menu: Local::menu). Any thread.
+void SetMenuProbe(std::function<bool()> probe);
 
 // The chat notices since the last call (for the chat box).
 std::vector<std::string> TakeLines();

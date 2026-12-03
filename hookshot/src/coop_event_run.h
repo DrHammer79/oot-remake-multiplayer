@@ -36,19 +36,54 @@ inline constexpr std::uint64_t kComponents = 0x270;
 inline constexpr std::uint64_t kEventComponent = 0x88;
 inline constexpr std::uint64_t kEventTable = 0x18;
 inline constexpr std::uint64_t kEventSlots[4] = {0x10, 0x48, 0x80, 0xb8};
+// main+: the return address of the hide-thoroughly pause (f_80badf90's bl 0x83ad17d0 at 0x80bae064; the thunk ends in
+// `b 0x800c6740`, so the wrap's x30 is 0x80bae068). Kind 4 is refused ONLY from here: seven callers pass a kind read
+// from data (0x80b29c7c, 0x82ebcae0, 0x81149838, 0x802e8a20, 0x82dda294, 0x83af3d80, the AI OneShotRequestPauseOwn
+// 0x8293e9a8; reports/review-pause-run-v2-p2.md note 1) and are not proven never to pass 4.
+inline constexpr std::uint64_t kHideThoroughlySite = 0x80bae068 - 0x80020000;  // 0xb8e068
 }  // namespace addr
 
-// The pause kinds (bit kind + 10 of actor +0x30): 0 the event's (non-member pause); the others are left to the game
-// in phase 1 (1 the actor manager's, 4 AllPauseAndAllHideThoroughly's list: phase 2 decides).
+// The pause kinds (bit kind + 10 of actor +0x30). Refused (for non-members, in force): 0 the event's non-member walk
+// (f_80f66e20 -> 0x800c6740(actor, 0) at 0x80f67184) and 4, phase 2, the hide-thoroughly list: f_80badf90 (an event
+// begin callback registered by f_80eed560 at 0x80eed5c0) pauses kind 4 on its component's actor list (+0x100, count
+// +0xf8) through 0x83ad17d0 -> b 0x800c6740 (0x80bae064) only when the event's setting is 3 (0x80badfcc), and reads no
+// result (0x80bae068 reads [sp+0x10]); its end callback f_80bade20 (0x80eed5f8) un-pauses mask 1 << 4 through
+// 0x83ad17f0 -> f_80412e10 (0x80badef4): a no-op on a refused actor (bit clear, reports/pause-v2-p0.md section 3).
+// The others stay the game's: 1 the actor manager's, 2 (0x800b9230), 3, 5 (f_802c9ca0 / f_802d57c0).
 inline constexpr std::uint32_t kEventKind = 0;
+inline constexpr std::uint32_t kHideThoroughlyKind = 4;
+
+// site = the caller's return address as main+ (x30 - main base).
+constexpr bool RefusedKind(std::uint32_t kind, std::uint64_t site) {
+    return kind == kEventKind || (kind == kHideThoroughlyKind && site == addr::kHideThoroughlySite);
+}
+
+// design-pause-run-v2 phase 2 (cutscenes): what each NonEventMemberPauseType (setting +0x48, read by the event start
+// f_80bacd20 at 0x80bacfe8-0x80bad00c) asks the pause function for. The hiding (0x80bad6f8 / 0x80bad6ec, the event's
+// actor interface at +0x218) is not a pause kind and is left to the game: a refused actor keeps running, unseen.
+// AllPauseAndAllHide's file holds value 2 (AllPauseAndObstacleHide), so it is that row.
+enum class Setting : std::uint32_t { none = 0, all_pause = 1, obstacle_hide = 2, all_hide_thoroughly = 3 };
+struct SettingKinds {
+    Setting setting;
+    bool walk;            // event +0x3b8 bit 17: the non-member walk pauses kind 0
+    bool thoroughly;      // event +0x3b8 0x100000: the components' lists pause kind 4
+    bool hides;           // the game's hiding (kept)
+};
+inline constexpr SettingKinds kSettingKinds[] = {
+    {Setting::none, false, false, false},                 // 479 rows: the game's own "world runs" events
+    {Setting::all_pause, true, false, false},             // talk, signs, shops, Navi, item get (phase 1)
+    {Setting::obstacle_hide, true, false, true},          // TimelineEvent family / AllHideEvent / ObstacleHide* (phase 2)
+    {Setting::all_hide_thoroughly, true, true, true},     // Dm_Ending_0000, Dm_Kokiri_0090, Dm_SageRoom_0027 (phase 2)
+};
 
 enum class Answer : std::uint8_t { apply, refuse };
 
-// The one decision, in the design's order: not in force -> the game's pause; another kind -> the game's; a scene load
-// in progress or a kept event -> the game's; a member of the event -> the game's; else refused ("not paused").
-constexpr Answer EventRunPlan(bool in_force, std::uint32_t kind, bool actor_is_member, bool load_in_progress,
-                              bool kept) {
-    if (!in_force || kind != kEventKind || load_in_progress || kept || actor_is_member) return Answer::apply;
+// The one decision, in the design's order: not in force -> the game's pause; a kind the event run does not refuse ->
+// the game's; a scene load in progress or a kept event -> the game's; a member of the event -> the game's; else
+// refused ("not paused").
+constexpr Answer EventRunPlan(bool in_force, std::uint32_t kind, std::uint64_t site, bool actor_is_member,
+                              bool load_in_progress, bool kept) {
+    if (!in_force || !RefusedKind(kind, site) || load_in_progress || kept || actor_is_member) return Answer::apply;
     return Answer::refuse;
 }
 

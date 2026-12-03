@@ -49,11 +49,19 @@ public:
     // its game has it now (nothing: not read). Nothing back: put it at the target as before.
     std::optional<Placed> Place(std::uint64_t actor, const Vec3& target, const std::optional<Quat>& target_rotation,
                                 const std::optional<Vec3>& actual, const std::optional<Quat>& actual_rotation,
-                                double now_ms) {
+                                double now_ms, bool first_put_eases = true) {
         seen_.insert(actor);
         auto it = eases_.find(actor);
         if (it == eases_.end()) {
-            if (last_.contains(actor) || !actual || !Finite(*actual) || !Finite(target)) {
+            // enemy-sync phase 2: a plain enemy copy (first_put_eases false) is put exactly at its owner's place the
+            // first time we put it (a room entered after its owner: it stands where it stands there); only a put
+            // after a gap (its own time, 2.5 s with no samples) is eased.
+            const bool first = ever_.insert(actor).second;
+            if (ever_.size() > 4096) {
+                ever_.clear();  // (a bound: an actor put after it counts as a first put again)
+            }
+            if (last_.contains(actor) || (first && !first_put_eases) || !actual || !Finite(*actual) ||
+                !Finite(target)) {
                 return std::nullopt;
             }
             const float gap = Distance(*actual, target);
@@ -102,6 +110,20 @@ public:
     }
 
     bool Easing(std::uint64_t actor) const { return eases_.contains(actor); }
+    // enemy-sync phase 2: a copy removed here is forgotten (its address may be another actor's next: a first put).
+    void Forget(std::uint64_t actor) {
+        eases_.erase(actor);
+        seen_.erase(actor);
+        last_.erase(actor);
+        ever_.erase(actor);
+    }
+    // A new scene (or game): its actors are new, at addresses the scene before may have used: every put is a first.
+    void ForgetAll() {
+        eases_.clear();
+        seen_.clear();
+        last_.clear();
+        ever_.clear();
+    }
     // For the log: eases begun since the last ask and the longest gap among them (metres).
     std::pair<std::uint64_t, float> TakeCounts() {
         const auto out = std::make_pair(started_, longest_);
@@ -156,6 +178,7 @@ private:
     std::unordered_map<std::uint64_t, Ease> eases_;
     std::unordered_set<std::uint64_t> seen_;
     std::unordered_set<std::uint64_t> last_;
+    std::unordered_set<std::uint64_t> ever_;  // every actor put since the bound's last clear (first_put_eases)
     std::uint64_t started_ = 0;
     float longest_ = 0.0f;
 };

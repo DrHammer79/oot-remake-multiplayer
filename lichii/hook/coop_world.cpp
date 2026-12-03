@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_world.h"
+#include "coop_dungeon.h"
 #include "coop_gold_mode.h"
 #include "coop_pickups.h"
 #include "coop_show_delay.h"
@@ -852,6 +853,11 @@ void WorldSync::OwnCountDrop(std::uint32_t key_flag, std::uint64_t now_us) {
 }
 
 void WorldSync::Lend(Object& o, Break& b, std::uint64_t now_us, Out& out) {
+    // A boss door's lock opens on the boss key and spends no small key (BossDoorChainLock.root): a small
+    // key lent there was only taken back again (row 73 phase 2). The boss key is shared already.
+    if (const CoopDungeon::LockDoor* door = CoopDungeon::LockDoorOf(o.hash); door != nullptr && door->boss) {
+        return;
+    }
     const std::uint32_t key = SmallKeyFlag(scene_);
     if (key == 0 || b.lent || b.refunded || b.lends >= kMaxLends || lent_hash_ != 0 ||
         now_us < lend_quiet_until_ || now_us - o.held_us < kLendWaitUs) {
@@ -899,6 +905,26 @@ void WorldSync::ForgetKept() {
             o.life_written_us = 0;
         }
     }
+}
+
+void WorldSync::DoorOpenedElsewhere(std::uint64_t lock, std::uint8_t from, std::uint64_t now_us) {
+    if (lock == 0 || (from != 0 && from == self_) || broken_.contains(lock)) {
+        return;  // ours, or the record is there (their WORLD_BREAK, our own open)
+    }
+    const auto o = std::find_if(objects_.begin(), objects_.end(),
+                                [lock](const auto& e) { return e.second.hash == lock && e.second.kept; });
+    if (o == objects_.end() || o->second.sent_break || o->second.remove) {
+        return;  // not in our walk: it reads the Bool when its room loads and removes itself
+    }
+    Break k;
+    k.got_us = now_us;
+    k.kept = true;
+    broken_.emplace(lock, k);
+    char who[48];
+    std::snprintf(who, sizeof who, " (player %u)", static_cast<unsigned>(from));
+    refund_notes_.push_back(Line("world: %016llx %s: its door's open Bool came from another game%s: shut here, "
+                                 "opened as their break",
+                                 lock, o->second.name, who));
 }
 
 void WorldSync::OweToken(std::uint64_t placement, const proto::Vec3& at, std::uint64_t now_us) {
@@ -1043,9 +1069,7 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
             if (o.held_us == 0) {
                 o.held_us = now_us;
             }
-            if (!delete_locks_) {
-                Lend(o, b, now_us, out);  // only while locks are kept: with delete on, as before door-unlock
-            }
+            Lend(o, b, now_us, out);
             return;
         }
         o.held_us = 0;
@@ -1056,8 +1080,8 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
             TakeBack(b, o.hash, now_us, "our Link left the lock");
         }
     }
-    if (o.kept && !delete_locks_) {
-        return;  // the lock stays: our player opens it with a lent key (SetDeleteLocks)
+    if (o.kept) {
+        return;  // the lock stays: our player opens it with a lent key (Lend)
     }
     if (o.key) {
         // Taken in another game: ours goes at once (no life, no wait), also

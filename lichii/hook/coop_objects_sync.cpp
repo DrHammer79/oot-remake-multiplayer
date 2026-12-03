@@ -515,6 +515,11 @@ LifeRouted RouteLife(const LifeAsk& a) {
         }
         return {LifeRoute::lost, 0};
     }
+    if (a.stun) {
+        // design-enemy-sync phase 4 (step 3): a stun (no life) is a whole hit for the game's own damage step, or
+        // nothing (a life change it is not).
+        return a.replay_on && !a.direct && a.has_player ? LifeRouted{LifeRoute::replay, 0} : LifeRouted{};
+    }
     const bool to_step = a.out_of_reach && a.step_seen && a.has_component && a.old >= 0;  // (else replayed: none lost)
     if (a.hurt > 0 && a.replay_on && !a.direct && a.has_player && !to_step) {
         return {LifeRoute::replay, a.hurt};
@@ -1457,6 +1462,7 @@ void Sync::Reset() {
     copy_eggs_.clear();
     away_.clear();
     away_held_.clear();
+    away_said_.clear();  // log-spam-0140
     still_ours_.clear();
     left_.clear();
     game_deletes_.clear();
@@ -2147,41 +2153,20 @@ std::vector<Sync::Partner> Sync::EventPartnerList(std::uint64_t now_us) const {
     return out;
 }
 
-void Sync::OwnWake(Object& o, bool taken_away, std::uint64_t now_us) {
-    const auto& wanted = o.received.empty() ? std::nullopt : o.received.back().animation;
-    if (!o.reacts || o.npc || IsBossOrPart(o.name) || !wanted || wanted->name.empty() ||
-        IsDeathAnimation(wanted->name) || IsHideAnimation(wanted->name) ||
-        (o.own_wake_at != 0 && now_us < o.own_wake_at + kOwnWakeAgainUs)) {
-        return;
-    }
-    // The owner's enemy rests (its first animation) or idles: no new
-    // animation for kOwnWakeIdleUs. Its fight is never overplayed.
-    const bool resting = !o.rest_animation.empty() &&
-                         AnimationBase(wanted->name) == AnimationBase(o.rest_animation);
-    const bool idle = o.owner_anim_since != 0 && now_us >= o.owner_anim_since &&
-                      now_us - o.owner_anim_since >= kOwnWakeIdleUs;
-    if (!resting && !idle) {
-        return;
-    }
-    o.own_wake_at = now_us;
-    o.own_wake_over = wanted->name;
-    o.own_wake_given = false;
-    if (own_wake_starts_.size() < 64) {
-        own_wake_starts_.push_back(o.address);
-    }
-    notes_.emplace_back(o.name + ": its own wake for our Link runs; the owner's '" + wanted->name +
-                        "' is not put back over it (report 109)");
-    // The walk sees the owner's animation again: the Mover put the copy's
-    // own play back already, and its AI waits for that play's end.
-    if (taken_away && !o.took_over_name.empty() && own_wakes_.size() < 64) {
-        own_wakes_.emplace_back(o.address, o.took_over_name);
-        o.own_wake_given = true;
-    }
-}
-
 bool Sync::RestPlay(const Object& o, std::string_view name) {
     return o.reacts && !name.empty() && !o.rest_animation.empty() &&
            AnimationBase(name) == AnimationBase(o.rest_animation);
+}
+
+bool Sync::OwnerRests(const Object& o, std::string_view owner_anim, std::uint64_t now_us) {
+    if (!o.reacts || o.npc || IsBossOrPart(o.name) || owner_anim.empty()) {
+        return false;
+    }
+    if (IsLodAnimation(owner_anim)) {
+        return true;  // its owner's Link is far: dormant at once (design-enemy-sync 22:13, answer (a))
+    }
+    return RestPlay(o, owner_anim) && o.owner_anim_since != 0 && now_us >= o.owner_anim_since &&
+           now_us - o.owner_anim_since >= kOwnerRestUs;
 }
 
 void Sync::NoteTakeover(std::uint64_t address, std::uint64_t now_us, std::string_view name) {
@@ -2193,31 +2178,13 @@ void Sync::NoteTakeover(std::uint64_t address, std::uint64_t now_us, std::string
     o.own_ai_at = now_us;  // row 97: any kind; read only while our event runs
     // Row 167: a copy whose own AI went back to the animation it rested in
     // (a dormant Armos' 'Wait' under its owner's newer one) has not woken for
-    // our Link: no wake, no chase, nothing given back (RestPlay).
+    // our Link: no chase (RestPlay).
     if (RestPlay(o, name)) {
         return;
     }
     if (o.reacts || (o.guard && IsGuardReaction(name))) {
         o.took_over_at = now_us;
         o.took_over_name = std::string(name);
-    }
-    // Report 109: put back during its own wake (a wish from before it began):
-    // given back, at most once per own wake, and only while the owner's
-    // latest animation is still the one the wake holds back (own_wake_over).
-    // Once the owner's enemy plays a new one (its Link came, it rose or
-    // fights), Plays wishes that one and the Mover's put-back is right: no
-    // give-back, or the two would swap each tick (review of baba-pose).
-    if (o.own_wake_at == 0 || o.own_wake_given || name.empty() || now_us < o.own_wake_at ||
-        own_wakes_.size() >= 64 || o.received.empty() || !o.received.back().animation) {
-        return;
-    }
-    const auto owner = owners_.find(o.id);
-    const std::uint64_t hold =
-        owner != owners_.end() ? AnswerHoldUs(kOwnWakeUs, owner->second.player) : kOwnWakeUs;
-    if (now_us - o.own_wake_at < hold &&
-        AnimationBase(o.received.back().animation->name) == AnimationBase(o.own_wake_over)) {
-        own_wakes_.emplace_back(address, std::string(name));
-        o.own_wake_given = true;
     }
 }
 
@@ -2675,9 +2642,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // copy's own stun still asks; before, the boss rule read the owner's and kept the enemy there.)
                 if (!(o.animation && IsStunFor(s.name, o.animation->name))) {
                     own_stun = true;
-                    o.react_at = now_us;
-                    o.replay_react = false;
-                    o.react_over = owners;
+                    o.react_at = now_us;  // (its own reaction asks are no wake: kHitNoWakeUs)
                     // Not when another player's shot copy hit there: that stun is the thrower's (its game asks).
                     // Unless its game's own hit record says the hit was ours (issue 133): then the stun is ours.
                     const bool ours = (s.hit_ours && *s.hit_ours) ||
@@ -2686,6 +2651,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                     const bool theirs = !ours && shot_hit_near_ && shot_hit_near_(s.position, now_us);
                     if (!theirs && (o.stun_at == 0 || now_us - o.stun_at >= kStunEveryUs)) {
                         o.stun_due = true;
+                        // design-enemy-sync phase 4: the stun's hit record goes with it (the owner replays it if
+                        // the enemy is not handed to us): this walk's own hit, else the one waiting for its fall.
+                        if (s.own_hit && s.hit_record) {
+                            o.stun_record = s.hit_record;
+                        } else if (o.zero_hit_at != 0) {
+                            o.stun_record = o.zero_hit_record;
+                        }
+                        o.zero_hit_at = 0;
+                        o.zero_hit_record.reset();
                     }
                 } else {
                     own_stun = o.own_stun;
@@ -2766,6 +2740,9 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 life_events_ ? std::optional<std::int32_t>(StepHits(o, fell, life->life, now_us)) : std::nullopt;
             if (fell > 0 || stepped.value_or(0) > 0) {
                 o.fight_until = now_us + kFightUs;
+                // design-enemy-sync phase 4: a hit id seen before with its fall read now took life (no stun).
+                o.zero_hit_at = 0;
+                o.zero_hit_record.reset();
                 // (with step events: the part of the fall no step explained)
                 std::int32_t drop = stepped ? o.step_rest : fell;
                 o.step_rest = 0;
@@ -2915,12 +2892,23 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                         o.killed_at = now_us;  // our hit took it: a resend may follow
                         o.resent = 0;
                     }
-                    // Its own game is playing the hit reaction now.
+                    // Its own game reacts to the hit now: its reaction asks are no wake (kHitNoWakeUs). The
+                    // owner's animation and look are not held back for it (design-enemy-sync phase 4): the reaction
+                    // shown is the owner's, to our DAMAGE.
                     o.react_at = now_us;
-                    o.replay_react = false;
-                    o.react_over = !o.received.empty() && o.received.back().animation
-                                       ? o.received.back().animation->name
-                                       : std::string{};
+                }
+            }
+            if (s.own_hit && s.hit_ours && *s.hit_ours && fell == 0 && stepped.value_or(0) == 0 &&
+                o.zero_hit_at == 0) {
+                // design-enemy-sync phase 4 (step 1, N4): our game's own hit on a copy of another player's plain
+                // enemy (its Life's record id moved, our Link or one of our shots its attacker) and no fall: a stun
+                // (a nut, the boomerang, the hookshot). Its own reaction is refused or put back (the gate, the
+                // Mover); the owner's game makes the stun. Waits kZeroHitWaitUs for a fall read late.
+                const auto own = owners_.find(o.id);
+                if (own != owners_.end() && own->second.player != 0 && own->second.player != self && o.reacts &&
+                    !o.guard && !o.npc && !IsBossOrPart(o.name)) {
+                    o.zero_hit_at = std::max<std::uint64_t>(now_us, 1);
+                    o.zero_hit_record = s.hit_record;
                 }
             }
             o.life = life->life;
@@ -3556,6 +3544,24 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 notes_.emplace_back("its copy died here (a painting, our hit): the kill goes to its owner: " + o.name);
             }
         }
+        // design-enemy-sync phase 4 (step 1, N4): a hit of ours with no fall, kZeroHitWaitUs on: a stun. Said to the
+        // owner as a DAMAGE of 0 with its hit record (before: only once the copy's own stun animation showed, which
+        // the gate now refuses). The server hands the enemy to us (session.cpp ai-stuns), or the owner replays it.
+        if (o.zero_hit_at != 0 && now_us >= o.zero_hit_at && now_us - o.zero_hit_at >= kZeroHitWaitUs) {
+            const bool copy = known && owner->second.player != self;
+            const bool again = o.stun_at != 0 && now_us - o.stun_at < kStunEveryUs;
+            if (copy && !again) {
+                o.stun_due = true;
+                o.stun_record = o.zero_hit_record;
+            }
+            notes_.emplace_back("N4: a hit of ours took no life on the copy of " + o.name + " (new hit id" +
+                                (o.zero_hit_record ? ", its hit record read" : ", no hit record") + "): " +
+                                (!copy  ? "no other owner now, nothing said"
+                                 : again ? "a stun was said to its owner within 2 s, not again"
+                                         : "a stun, said to its owner (DAMAGE 0)"));
+            o.zero_hit_at = 0;
+            o.zero_hit_record.reset();
+        }
         // Issue 150: our boss copy's own stun, as a DAMAGE of 0 (ai-stuns: a plain enemy's copy too).
         if (o.stun_due) {
             o.stun_due = false;
@@ -3566,11 +3572,13 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 d.amount = 0;
                 d.cause = static_cast<std::uint8_t>(proto::DamageCause::unknown);
                 d.position = o.position;
+                d.hit_record = std::exchange(o.stun_record, std::nullopt);  // design-enemy-sync phase 4
                 send.emplace_back(d);
                 o.stun_at = now_us;
                 o.fight_until = now_us + kFightUs;
                 notes_.emplace_back("stunned here, said to the owner: " + o.name);
             }
+            o.stun_record.reset();
         }
         // A Gold Skulltula that came out of a tree here, or an encounter
         // our logic made (report 99): name it for the games that do not have it.
@@ -3718,14 +3726,19 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             a.until = std::max(a.until, now_us + kAwayKeepUs);
             if (!a.held_said) {
                 a.held_said = true;
-                notes_.emplace_back("away " + a.name + ": off our walk, our game still has it (state " +
-                                    std::to_string(held->second) + "): owner kept");
+                // log-spam-0140: once per id and held state in a scene, not once per return to the walk.
+                if (const auto said = away_said_.find(a.id); said == away_said_.end() || said->second != held->second) {
+                    away_said_[a.id] = held->second;
+                    notes_.emplace_back("away " + a.name + ": off our walk, our game still has it (state " +
+                                        std::to_string(held->second) + "): owner kept");
+                }
             }
         }
         if (now_us < a.until) {
             return false;
         }
         owners_.erase(a.id);
+        away_said_.erase(a.id);  // log-spam-0140: away again later is said again
         notes_.emplace_back("gone " + a.name + ": off our walk " + std::to_string(kAwayKeepUs / 1'000'000) +
                             " s with no delete request: left");
         still_ours_.push_back(a);  // (our game still has it: no encounter copy of it meanwhile)
@@ -3847,10 +3860,10 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 }
             } else if (wake_ && owner != owners_.end() && owner->second.player != 0 &&
                        !OwnerEventKeeps(o, now_us) &&  // S2: our copy's own logic runs; the owner keeps it
-                       now_seen.contains(address) && Distance(o.position, *player_) <= wake_m &&
+                       now_seen.contains(address) &&
                        !o.received.empty() && now_us >= o.received.back().time &&
                        now_us - o.received.back().time <= kPoseStaleUs &&
-                       !(o.react_at != 0 && now_us < o.react_at + AnswerHoldUs(kReactHoldUs, owner->second.player))) {
+                       !(o.react_at != 0 && now_us < o.react_at + AnswerHoldUs(kHitNoWakeUs, owner->second.player))) {
                 // A copy near our Link whose own AI plays something else than
                 // the owner's enemy (issue 132): it wants to act on our Link.
                 const auto& wanted = o.received.back().animation;
@@ -3867,9 +3880,15 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
                 // Or, on the enemies' brain path, its own brain asked for another phase (issue 101).
                 const bool brain_wants = o.brain_want_at != 0 && now_us >= o.brain_want_at &&
                                          now_us - o.brain_want_at <= kWakeLatchUs;
+                // Design enemy-sync phase 3: under a resting owner (OwnerRests) the ask flags targeting at once,
+                // at any distance: the server hands it to us and our game's own AI acts (no own wake here, no
+                // own idle kept: one animation writer). Else the chase rule: near our Link, held kChaseHoldUs.
                 if (differs || put_back || brain_wants) {
-                    ChaseStep(o, now_us);
-                    OwnWake(o, put_back && !differs, now_us);
+                    if (wanted && OwnerRests(o, wanted->name, now_us)) {
+                        o.chase_until = std::max(o.chase_until, now_us + kChaseKeepUs);
+                    } else if (Distance(o.position, *player_) <= wake_m) {
+                        ChaseStep(o, now_us);
+                    }
                 }
             }
             // Issue 35 (3): a copy whose owner's enemy waits on the ceiling
@@ -4591,6 +4610,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // The news a HANDOVER_STATE waited for (or a later one): our hits on it count again from here,
                 // to whoever owns it now (a stun hands it on within the old 2 s, and every hit there was lost).
                 h->handed_until = 0;
+                h->asked_at = 0;  // design-enemy-sync phase 4: no hand-over pending any more
             }
             Object* o = owner->owner != before ? find(owner->id) : nullptr;
             if (o == nullptr) {
@@ -4632,7 +4652,6 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 o->place_seen.reset();
                 o->hit_at = 0;
                 o->react_at = 0;
-                o->own_wake_at = 0;
                 o->sent_once = false;
                 if (before != 0 && (o->reacts || o->guard) && ours_now_.size() < 64) {
                     ours_now_.push_back(o->address);  // was a copy: its hold ends
@@ -4748,9 +4767,14 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // new owner's higher count): the drops from here are new hits, each shown by its stand-in again.
                 // Kept, the old mark hid every hit of the refilled life down to the life before the refill.
                 o->boss_stand_in_life = 0;
+                // (and a boss copy with less life takes the owner's below: its own life is where replays start)
+                o->owner_life_rose = IsBossOrPart(o->name);
             }
             o->owner_life = life;
             const std::int32_t have = o->hurt_until != 0 ? o->hurt_target : *o->life;
+            if (life <= have) {
+                o->owner_life_rose = false;  // (nothing to raise: its own game refilled it too, or never fell)
+            }
             const bool holding =
                 o->hit_sum > 0 || now_us - o->hit_at < AnswerHoldUs(kHitHoldUs, sample->player_number);
             // Protocol 14: the hit the owner's game took, once per seq (its samples carry it a while).
@@ -4773,8 +4797,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 const std::size_t asked = writes.size();
                 Lower(*o, life, now_us, writes, sample->player_number, std::nullopt, record);
                 o->fight_until = now_us + kFightUs;
-                if (writes.size() > asked && writes.back().hurt > 0) {
-                    HoldForReplayedHit(*o, now_us);  // row 349: its own reaction to the replayed hit shows
+                if (writes.size() > asked && writes.back().hurt > 0 && o->reacts && !IsBossOrPart(o->name)) {
+                    // Its own game reacts to the replayed hit (sparks, sound); the reaction shown is the owner's
+                    // (its sample's animation, played; design-enemy-sync phase 4). Its own reaction asks are no wake.
+                    o->react_at = now_us;
                 }
             } else if (life > have && !holding && have <= 0 && o->killed_at != 0 &&
                        now_us - o->killed_at < kKilledKeepUs && o->dead_at == 0 &&
@@ -4796,6 +4822,27 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 notes_.emplace_back("killed here, owner still shows life: hit sent again: " +
                                     o->name);
             } else if (life > have && !holding && o->dead_at == 0 && o->reacts) {
+                // (not while a replayed hit of the owner's is still on its way here: `have` is then that hit's
+                // target, not the copy's life, and its game may refuse it and keep the refilled life already; the
+                // mark stays, and the first sample after the hit is settled asks the raise, or drops the mark)
+                if (o->owner_life_rose && o->hurt_until == 0 && have > 0 && !o->death_given) {
+                    // Known issue (#150 tail): after a boss's refill the copy kept the life it had before it. A hit
+                    // is replayed only below the copy's own life (Lower), so none of the owner's hits showed here
+                    // until its life fell under that old life, or the boss became ours (TakeOwnerLife). The copy
+                    // takes the refilled life now, the same way: a raise through its own Life step, never a write,
+                    // asked once per rise and only with no hit of ours on its way (`holding`). Its life is read
+                    // again by the walk once its game took the raise (not set here: a raise not taken yet would
+                    // read as a fall of ours).
+                    o->owner_life_rose = false;
+                    LifeWrite raise;
+                    raise.address = o->address;
+                    raise.life = life;
+                    raise.heal = true;
+                    writes.push_back(raise);
+                    notes_.emplace_back("a boss copy with less life than its owner's after the owner's rose (" +
+                                        std::to_string(have) + " < " + std::to_string(life) +
+                                        "): raised through its own Life step: " + o->name);
+                }
                 if (have <= 0 && o->killed_at != 0 && o->resent >= kResendMax && !o->split_said) {
                     o->split_said = true;
                     ++split_kills_;
@@ -4811,7 +4858,21 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
         } else if (const auto* damage = std::get_if<proto::Damage>(&m)) {
             // The server sends DAMAGE only to the owner: that is us.
             Object* o = find(damage->id);
-            if (o == nullptr || damage->amount <= 0) {
+            if (o == nullptr || damage->amount < 0) {
+                continue;
+            }
+            if (damage->amount == 0) {
+                // design-enemy-sync phase 4 (step 3): another game's stun on its copy of our enemy. The server hands
+                // the enemy to the stunner when it can (session.cpp ai-stuns), whose game then makes the stun; if
+                // it is still ours kStunReplayUs from now with no hand-over asked, our game replays the hit
+                // (ReplayStuns). design-enemy-sync phase 6: a boss's too (its copy's own stun is bounded at 500 ms,
+                // then ours makes it). An older game, or a weak-point hit that moved no hit id, sends no record:
+                // nothing to replay.
+                if (damage->player_number != self && damage->hit_record && o->reacts && o->life) {
+                    o->stun_in_at = std::max<std::uint64_t>(now_us, 1);
+                    o->stun_in_record = damage->hit_record;
+                    o->stun_in_from = damage->player_number;
+                }
                 continue;
             }
             if (!o->life) {
@@ -4896,6 +4957,7 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
             state.id = ask->id;
             state.epoch = ask->epoch;
             if (Object* o = find(ask->id)) {
+                o->asked_at = std::max<std::uint64_t>(now_us, 1);  // design-enemy-sync phase 4: a hand-over pending
                 state.state = StateOf(*o, now_us);
                 // The life it hands over has every DAMAGE we were given in it, taken by our game yet or not
                 // (a replay waits up to kHurtWaitUs; Gohma's game never takes one): the new owner's game gets
@@ -4965,6 +5027,54 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 }
             }
         }
+    }
+    ReplayStuns(self, now_us, writes);
+}
+
+void Sync::ReplayStuns(std::uint8_t self, std::uint64_t now_us, std::vector<LifeWrite>& writes) {
+    for (auto& [address, o] : objects_) {
+        if (o.stun_in_at == 0 || now_us < o.stun_in_at || now_us - o.stun_in_at < kStunReplayUs) {
+            continue;
+        }
+        const std::uint8_t from = o.stun_in_from;
+        const std::optional<proto::HitRecord> record = std::exchange(o.stun_in_record, std::nullopt);
+        o.stun_in_at = 0;
+        o.stun_in_from = 0;
+        const auto owner = owners_.find(o.id);
+        const std::string who = "P" + std::to_string(from);
+        if (owner == owners_.end() || owner->second.player != self) {
+            notes_.emplace_back(who + "'s stun: " + o.name + " was handed on (its new owner's game stuns it)");
+            continue;
+        }
+        if (o.asked_at != 0 && now_us >= o.asked_at && now_us - o.asked_at < kAskPendingUs) {
+            // review-0121-b: a hand-over asked of us and not yet answered by owner news: the new owner's state
+            // carries the stun; a replay here would stun it twice (here now, there again).
+            notes_.emplace_back(who + "'s stun: a hand-over of " + o.name + " is pending: not replayed here");
+            continue;
+        }
+        if (!record || !o.life || !hurt_ || !o.reacts || o.dead_at != 0 || *o.life <= 0) {
+            continue;
+        }
+        LifeWrite w;
+        w.address = o.address;
+        w.life = *o.life;  // (no life change: the hit alone)
+        w.stun = true;
+        w.hitter = from;
+        w.record = record;
+        {
+            std::lock_guard lock(inbox_mutex_);
+            const auto place = places_.find(from);
+            const std::uint64_t at = place != places_.end() ? place->second.second : 0;
+            if (place != places_.end() && (at <= now_us ? now_us - at : at - now_us) < kPlaceStaleUs) {
+                w.from = place->second.first;
+            }
+        }
+        writes.push_back(w);
+        o.fight_until = now_us + kFightUs;
+        ++stuns_replayed_;
+        notes_.emplace_back(who + "'s stun on its copy of our " + o.name +
+                            " was not handed over in 300 ms (cooldown, far, busy): its hit replayed here, our game "
+                            "makes the stun");
     }
 }
 
@@ -5127,33 +5237,8 @@ void Sync::DeadByWrite(Object& o, std::uint16_t epoch, std::uint64_t now_us,
     notes_.emplace_back(std::string("dead by ") + why + ", said to the others: " + o.name);
 }
 
-void Sync::HoldForReplayedHit(Object& o, std::uint64_t now_us) {
-    // Row 349 (owner, 0.12.0: "hit effects on enemies do not show on the other player's game until the enemy
-    // dies"): the hit replayed on a copy makes its own game play the reaction (its own AI's 'Damage_Single', the
-    // knockback, sound and sparks of that animation), but the owner's animation from before the hit was put
-    // over it the next frame (Plays), so only a death showed (kept since row 175: CoversOwnReaction). As after
-    // our own hit on a copy (Tick's react_at), the owner's animation of that moment waits kReactHoldUs; its next
-    // one (its own reaction) plays as usual. Not for a boss (its flinch is the owner's verbs: docs/objects.md),
-    // and not when the owner's sample already shows its reaction (a hurt, stun or death animation: played).
-    if (!o.reacts || IsBossOrPart(o.name) || !HoldsOverReplayedHit(OwnerAnimationNow(o))) {
-        return;
-    }
-    o.react_at = now_us;
-    o.react_over = OwnerAnimationNow(o);
-    o.replay_react = true;
-}
-
 std::string Sync::OwnerAnimationNow(const Object& o) {
     return !o.received.empty() && o.received.back().animation ? o.received.back().animation->name : std::string{};
-}
-
-bool HoldsOverReplayedHit(std::string_view owner_animation) {
-    if (owner_animation.empty()) {
-        return false;
-    }
-    const std::string_view base = AnimationBase(owner_animation);
-    return !base.starts_with("Damage") && !coop::protocol::anim::IsStun(base) && !IsStunAnimation(base) &&
-           !IsDeathAnimation(base);
 }
 
 void Sync::Lower(Object& o, std::int32_t life, std::uint64_t now_us,
@@ -5288,15 +5373,9 @@ void Sync::Looks(std::uint64_t now_us, std::vector<LookWant>& out) const {
             for (const Received& r : o.received) {
                 if (r.time <= t) shown = &r;
             }
+            // design-enemy-sync phase 4: the owner's look always (one red flash, the owner's, also for our own hit;
+            // before, it was held back kReactHoldUs after our hit for the copy's own flash).
             w.look = shown->look.value_or(proto::ObjectLook{});
-            if (o.react_at != 0 && !o.replay_react && now_us >= o.react_at &&
-                now_us < o.react_at + AnswerHoldUs(kReactHoldUs, owner->second.player)) {
-                // Row 349: our own hit on it (its own game flashes it now): the owner's flash for that same hit
-                // would come back a round trip later as a second one. Its stun look still shows.
-                w.look->hurt = {};
-                w.look->damage = 0.0f;
-                w.look->damage_shown = 0.0f;
-            }
         }
         out.push_back(w);
     }
@@ -5346,15 +5425,22 @@ bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name) {
     if (wish.keep_own_death && IsDeathAnimation(slot_name) && !IsDeathAnimation(wish.name)) {
         return true;
     }
-    const auto stun = [&wish](std::string_view name) {
-        return wish.stun_plain ? IsPlainStunAnimation(name) : IsStunAnimation(name);
-    };
-    return wish.keep_own_stun && stun(slot_name) && !stun(wish.name);
+    if (wish.keep_own_stun && IsStunAnimation(slot_name) && !IsStunAnimation(wish.name)) {
+        return true;  // a boss copy's own stun (row 169; phase 6: until Sync::BossStunPasses's bound)
+    }
+    // design-enemy-sync phase 4 (review-0121-b): the gate still lets a gated plain copy's own plain stun play (the
+    // design's N4 fallback, coop_copy_gate.h `passes` = IsPlainStunAnimation, until the N4 line is seen in an owner's
+    // log). That stun is then not covered either, or the Mover would put the owner's animation over it every frame
+    // the copy's AI plays it (two writers for the stun's length). Same predicate as the gate's; both go together.
+    // Phase 6: not for a boss (Pass::boss_stun / none: its own stun is keep_own_stun's above, bounded).
+    return wish.gate && !wish.boss && IsPlainStunAnimation(slot_name) && !IsPlainStunAnimation(wish.name);
 }
 
-bool KeepsOwnIdle(const PlayWish& wish, std::string_view slot_name, bool played_by_us) {
-    return wish.slot == 0 && wish.owner_rests && !played_by_us && !slot_name.empty() &&
-           AnimationBase(slot_name) != AnimationBase(wish.name);
+bool GatesCopy(std::string_view name, bool reacts, bool npc, bool guard, bool in_event, const PlayWish& wish) {
+    // enemy-sync phase 6: a boss or its part too (its own time, our event and its death, takes it out of the
+    // Plays before the Mover: CoopBossNative::Table::CopiesRunningOwn).
+    return reacts && !npc && !guard && !in_event && (name.starts_with("Enemy_") || IsBossOrPart(name)) &&
+           wish.slot == 0 && !wish.keep_own_death;
 }
 
 bool DeathReadFromAnimation(std::string_view name, bool reacts, bool life_read) {
@@ -5440,28 +5526,8 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         if (IsLodAnimation(wanted->name) && !IsBossOrPart(o.name)) {
             continue;
         }
-        // Issue 35 (4): the owner's hide is not ours to play (IsHideAnimation).
-        // The copy shows its own animation until its own game kills it
-        // (OBJECT_REMOVE dead, the Life step) or deletes it kDeadGraceUs later.
-        if (o.reacts && !IsBossOrPart(o.name) && IsHideAnimation(wanted->name)) {
-            continue;
-        }
-        // Just hit here: the copy's own game shows the hit. The owner's
-        // animation from before the hit waits; its next one (its own
-        // reaction to our DAMAGE) is played as usual.
-        if (o.react_at != 0 && now_us < o.react_at + AnswerHoldUs(kReactHoldUs, owner->second.player) &&
-            wanted->name == o.react_over) {
-            continue;
-        }
         // Row 175: a painting that died here plays its own death; the owner's animation is not put on it.
         if (o.picture_die_at != 0) {
-            continue;
-        }
-        // Report 109: the copy's own wake for our Link (OwnWake) runs; the
-        // owner's animation of that moment waits, its next one plays.
-        if (o.own_wake_at != 0 && now_us >= o.own_wake_at &&
-            now_us < o.own_wake_at + AnswerHoldUs(kOwnWakeUs, owner->second.player) &&
-            AnimationBase(wanted->name) == AnimationBase(o.own_wake_over)) {
             continue;
         }
         const float rate = std::isfinite(wanted->rate) && wanted->rate > 0.0f ? wanted->rate : 1.0f;
@@ -5497,19 +5563,14 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
             wish.frame =
                 CoopNpcAnim::Wrapped(FrameAfter(wanted->frame, wish.run, age), wish.loop);
         }
-        // Row 175: its own death (or its own stun, ai-stuns: a plain enemy's too) here is read from its own
-        // animation: never covered by the owner's (CoversOwnReaction).
+        // Row 175: its own death (or a boss's own stun, row 169) here is read from its own animation: never covered
+        // by the owner's (CoversOwnReaction). design-enemy-sync phase 4: a plain enemy's own stun is covered (its
+        // stun is the owner's: the stunner's game once handed over, or the owner's replay of the hit).
         out.back().keep_own_death = DeathReadFromAnimation(o.name, o.reacts, o.life.has_value());
-        out.back().keep_own_stun = true;
-        out.back().stun_plain = !IsBossOrPart(o.name);
-        // B2 (reports/design-b2-skulltula.md; owner rc14 game-out-B 15078-16086): the owner's plain enemy rests in
-        // the copy's rest animation for kOwnWakeIdleUs or more (dormant: its Link is far; A's Gold Skulltulas never
-        // left 'Appear_Night'), while the copy's own AI is awake for our Link (Move_L/Move_R/Wait). Put back every
-        // frame, the copy snapped to its pop-out pose every ~2 s. Such a wish is not played over the copy's own
-        // choice (KeepsOwnIdle, the Mover); the owner's next animation (it wakes, is hit, dies) is a normal wish.
-        out.back().owner_rests = o.reacts && !o.npc && !IsBossOrPart(o.name) && RestPlay(o, wanted->name) &&
-                                 o.owner_anim_since != 0 && now_us >= o.owner_anim_since &&
-                                 now_us - o.owner_anim_since >= kOwnWakeIdleUs;
+        // Phase 6: a boss's own stun only until its bound (BossStunPasses: 500 ms after its DAMAGE 0, still a copy).
+        out.back().boss = IsBossOrPart(o.name);
+        out.back().keep_own_stun = out.back().boss && BossStunPasses(o.stun_at, now_us);
+        out.back().gate = GatesCopy(o.name, o.reacts, o.npc, o.guard, in_event_, out.back());
         // Issue 150: a boss's other slots (Gohma's eye guard and eyelids,
         // whose AS events open and close the eye's guard). Without them
         // each game's copy kept its own AI's guard: the eye stood open for
