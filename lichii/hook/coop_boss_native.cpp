@@ -855,6 +855,18 @@ void Table::KeepEarly(std::uint64_t bsa, const Request& request, const std::opti
     }
     EarlyAsks& list = it->second;
     list.step = steps_;
+    if (!list.asks.empty()) {
+        // Its AI's repeat of its newest ask (every frame): LearnOwnAsk would learn the same, so only the step moves.
+        const EarlyAsk& last = list.asks.back();
+        const auto same = [&](std::size_t at, std::size_t size) {
+            return std::memcmp(last.request.data() + at, request.data() + at, size) == 0;
+        };
+        if (last.brain == brain && last.plug_name == plug_name && same(addr::kReqSlot, 4) && same(addr::kReqVerb, 4) &&
+            same(addr::kReqNode, 8) && same(addr::kReqPlug, 8) && same(addr::kReqHasPlug, 1) &&
+            same(addr::kReqKind3, 4)) {
+            return;
+        }
+    }
     list.asks.push_back(EarlyAsk{brain, request, plug_name});
     if (list.asks.size() > kMaxOwnAsks) {
         list.asks.pop_front();
@@ -2331,6 +2343,11 @@ void Table::StateChanged(std::uint64_t actor) {
     Note(e->name + ": its old owner's move state differed from ours: the move its AI goes on with was chosen from "
                    "our stale state, its AI chooses again (row 149)");
 }
+std::size_t Table::EarlyBsas() const {
+    std::lock_guard lock(mutex_);
+    return early_.size();
+}
+
 std::vector<std::string> Table::TakeNotes() {
     std::lock_guard lock(mutex_);
     return std::exchange(notes_, {});
