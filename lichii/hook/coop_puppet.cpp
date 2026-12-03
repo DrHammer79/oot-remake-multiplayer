@@ -3864,7 +3864,12 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         // state handed channel 0 another request, or its player's legs' command changed (carry-design-a 03:47: a stale
         // 'Wait' under a walk), the request is handed again.
         const bool ours_now = channel && CoopCarriedPose::WalkRequestOurs(*channel, command);
-        if (want_upper && s_handed[number] && channel) shows = shows && ours_now;
+        // carry-arm-fix (owner f2ec4a382: "sometimes carrying puts the player on the arm"): shown IS the component
+        // holding our request, not the slots' names: the mask's slots are 2/3/4 by its own table (the log's 'mask
+        // bits 0-3 are AS slots 0/2/3/4'), so slots 1-3 never all played it, 'shown' was never true and the asks came
+        // about 6 frames apart and stopped at kMaxAsks; in between its own state's request played (arms down, the
+        // held player at the hand, a throw from there over in one frame: B 9007-9010).
+        if (want_upper && channel) shows = ours_now;
         const bool showed = walk.Shows();
         const Walk wd = walk.Frame(want_upper, upper, shows, frames_);
         carriers.SetUpper(number, want_upper ? upper : -1);

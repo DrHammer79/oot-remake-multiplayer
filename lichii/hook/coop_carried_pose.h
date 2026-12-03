@@ -351,7 +351,10 @@ public:
         // carry-walk-fable-5: kMaxAsks is for a request that never shows. Once it showed, the asks start again (the
         // frame after, so the frame it shows still tells how many it took): a later ask is a new need (its own state
         // handed the component another request, or its legs' command changed), however long the carry.
-        if (shows && shows_ && asks_ > 1) asks_ = 1;
+        // carry-arm-fix (owner f2ec4a382, B 8283-8438 and 8867-8982: its own state's 'Wait' replaced ours in the
+        // middle of two carries): from the frame after ANY shown frame, so a request lost again is handed again at
+        // once and the count never runs out while it keeps coming back.
+        if (shows_ && asks_ > 1) asks_ = 1;
         shows_ = shows;
         if (shows) return Do::nothing;
         if (asks_ >= kMaxAsks) return Do::nothing;
