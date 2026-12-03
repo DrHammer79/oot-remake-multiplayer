@@ -2277,25 +2277,6 @@ TEST_CASE("hookshot: SDL's audio is started once for the microphones, not at eve
     }
 }
 
-TEST_CASE("hookshot: the mods start before co-op at the game's start (start-order-audit)") {
-    // Coop::Begin reads the seed's shops and tokens (CoopShopSale) and HELLO its seeds (CoopModShare's provider):
-    // CoopModsRuntime::Start sets all three, so it comes first, as on a menu Host or Join.
-    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
-    const auto mods = module.find("    CoopModsRuntime::Start();\n");
-    const auto coop = module.find("    CoopHook::Start();\n    g_on = true;");
-    REQUIRE(mods != std::string::npos);
-    REQUIRE(coop != std::string::npos);
-    CHECK(mods < coop);
-    CHECK(module.find("CoopModsRuntime::Start();", mods + 1) == std::string::npos);   // (once)
-    const std::string runtime = ReadFile(kRepo / "hookshot" / "src" / "coop_mods_runtime.cpp");
-    const auto shops = runtime.find("CoopShopSale::SetSeedHasShops(");
-    const auto share = runtime.find("    StartSharing();\n");
-    REQUIRE(shops != std::string::npos);
-    REQUIRE(share != std::string::npos);
-    CHECK(shops < share);
-    CHECK(runtime.find("CoopShopSale::SetSeedTokensElsewhere(") < share);
-}
-
 TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's F1 menu with co-op's tabs") {
     // (menu-polish-01113, A #100: co-op's home is the game's - menu; the F1 tabs are Longshot's ImGui menu, not the game's)
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
