@@ -3162,6 +3162,12 @@ TEST_CASE("third_hold::ThrownClear: the carrier's real Player is out from under 
     CHECK_FALSE(ThrownClear(true, false, false));
     CHECK_FALSE(ThrownClear(false, false, true));
     CHECK(CoopLiftPlayer::third_hold::kThrowTraceFrames == 45);
+    // A throw starts only on a frame with room for all of its calls (8 a frame: after at most 2 others).
+    using CoopLiftPlayer::third_hold::ThrowFits;
+    CHECK(ThrowFits(0, 8));
+    CHECK(ThrowFits(2, 8));
+    CHECK_FALSE(ThrowFits(3, 8));
+    CHECK_FALSE(ThrowFits(8, 8));
 }
 
 TEST_CASE("third_hold::SelfThrow: the game's throw, then its own steps while still held") {
