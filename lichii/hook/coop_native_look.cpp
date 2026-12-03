@@ -167,7 +167,7 @@ Result CopyModel(const CoopCharColours::Game& game, std::uint64_t cell, Model& d
 }
 
 Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor, std::uint64_t target,
-            std::size_t max_calls) {
+            std::size_t max_calls, std::uint32_t idle_handles) {
     Result r;
     if (!Usable(game, state.cell) || donor == 0 || target == 0) {
         r.failed = true;
@@ -178,12 +178,15 @@ Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor
     c.Model2(state.body_donor, state.body, donor, target, false, "the body");
     if (c.Stopped()) return r;
     // The gear: piece by handle. One side wearing a piece the other does not is a gear mismatch (the real Player
-    // shows your save's item there, or none).
+    // shows your save's item there, or none). Not at a handle their player wears nothing in (idle_handles): the
+    // piece left on one side there is put away and never taken off, and a copy made later does not have it.
+    const auto idle = [&](std::uint32_t handle) { return handle < 32 && ((idle_handles >> handle) & 1u) != 0; };
     const auto dw = CoopCharColours::Worn(game, donor), tw = CoopCharColours::Worn(game, target);
     std::vector<State::Piece> kept;
     for (const auto& t : tw) {
         const auto d = std::find_if(dw.begin(), dw.end(), [&](const auto& w) { return w.handle == t.handle; });
         if (d == dw.end()) {
+            if (idle(t.handle)) continue;
             c.Mismatch(true, "gear handle " + std::to_string(t.handle) + ": worn by the real Player, not the puppet");
             continue;
         }
@@ -197,7 +200,7 @@ Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor
         kept.push_back(std::move(piece));
     }
     for (const auto& d : dw) {
-        if (std::none_of(tw.begin(), tw.end(), [&](const auto& w) { return w.handle == d.handle; })) {
+        if (!idle(d.handle) && std::none_of(tw.begin(), tw.end(), [&](const auto& w) { return w.handle == d.handle; })) {
             c.Mismatch(true, "gear handle " + std::to_string(d.handle) + ": worn by the puppet, not the real Player");
         }
     }
@@ -256,7 +259,8 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
             }
             continue;
         }
-        const Result r = Copy(game, k.state, w.donor, w.actor, std::min(kCallsPerWearer, kCallsPerFrame - calls));
+        const Result r = Copy(game, k.state, w.donor, w.actor, std::min(kCallsPerWearer, kCallsPerFrame - calls),
+                              w.idle_handles);
         calls += r.calls;
         if (r.body_mismatch || r.gear_mismatch) {
             if (k.mismatch_ms == 0) k.mismatch_ms = now_ms;

@@ -354,7 +354,13 @@ std::vector<Director::LookView> Director::NativeLooks() const {
         const Target* t = Wanted(s.number);
         if (t == nullptr || t->donor.empty() || t->actor != s.actor_name) continue;
         LookView v{.number = s.number, .actor = s.actor, .donor = 0, .cell = s.block + block::kNativeLook, .donor_name = t->donor,
-                   .look_key = t->look_key};
+                   .look_key = t->look_key, .idle_handles = 0};
+        for (std::size_t i = 0; i < t->gear.size(); ++i) {
+            // (Equip never takes a carried piece off: it is only put away, and stays on the copy that wore it)
+            if (GearIsCarried(i) && kGearSlots[i] >= 0 && t->gear[i] && t->gear[i]->empty()) {
+                v.idle_handles |= 1u << kGearSlots[i];
+            }
+        }
         for (const auto& d : slots_) {
             if (d.number == kDonorBase + s.number && d.phase == Phase::live && d.actor_name == t->donor) {
                 v.donor = d.actor;

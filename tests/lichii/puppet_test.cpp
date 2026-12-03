@@ -4862,6 +4862,20 @@ TEST_CASE("native look: the Director keeps the donor made and parked, and lets i
     CHECK(looks[0].cell == slots[0].block + block::kNativeLook);
     CHECK(looks[0].donor_name == "CoopPuppet_Child_Red");
     CHECK(looks[0].look_key == 77u);
+    CHECK(looks[0].idle_handles == 0u);   // (their gear not known: nothing is idle)
+
+    SUBCASE("a carried slot their player emptied is an idle handle, a worn one, or an empty sword slot, is not") {
+        // (owner rc0130: the held slingshot stays put away on the real Player, the donor's fresh copy has none)
+        t.gear[CoopPuppet::kGearHeld] = std::string();
+        t.gear[CoopPuppet::kGearSubWeapon] = std::string("Weapon_DekuStick");
+        t.gear[0] = std::string();
+        d.SetInput(Wants({t}));
+        FrameBlocks(d, g, now, heaps);
+        const auto idle = d.NativeLooks();
+        REQUIRE(idle.size() == 1);
+        CHECK(idle[0].idle_handles == (1u << CoopPuppet::kGearSlots[CoopPuppet::kGearHeld]));
+        CHECK(CoopPuppet::kGearSlots[CoopPuppet::kGearHeld] == 3);
+    }
 
     SUBCASE("the donor (stand-in or hidden) wears its player's look: eyes, hair, the same player") {
         // (looks-native-0130 G1: the donor's own number kDonorBase + 1 has no look; it was dressed with "none" and

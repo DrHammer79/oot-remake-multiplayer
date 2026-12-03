@@ -286,6 +286,21 @@ TEST_CASE("native look: gear pieces by handle, another item or one side only is 
         CHECK(r.gear_mismatch);
         CHECK(r.why == "gear handle 3: worn by the puppet, not the real Player");
     }
+    SUBCASE("a piece one side kept at a handle their player wears nothing in now is no mismatch (owner rc0130)") {
+        // The held slingshot (handle 3) stays put away on the real Player after its player emptied the slot; the
+        // donor's fresh copy after a lift was made without it. And the other way round (handle 5 on the donor only).
+        const auto sling_t = g.Model({{3}}, 0xE2000000), tool_d = g.Model({{3}}, 0xD2000000);
+        g.Wear(target.actor, 3, sling_t.actor, 12);
+        g.Wear(donor.actor, 5, tool_d.actor, 13);
+        const Result r = Copy(game, s, donor.actor, target.actor, 1000, (1u << 3) | (1u << 5));
+        CHECK_FALSE(r.gear_mismatch);
+        CHECK(r.Matches());
+        CHECK(s.pieces.size() == 1);   // (the sword, worn by both)
+        // Their player takes an item there again (no longer idle): one side only is a mismatch as before.
+        const Result r2 = Copy(game, s, donor.actor, target.actor, 1000, 1u << 5);
+        CHECK(r2.gear_mismatch);
+        CHECK(r2.why == "gear handle 3: worn by the real Player, not the puppet");
+    }
     SUBCASE("worn by the real Player only") {
         const auto shield_t = g.Model({{3}}, 0xE2000000);
         g.Wear(target.actor, 4, shield_t.actor, 12);
@@ -310,9 +325,9 @@ TEST_CASE("native look dresser: each real Player takes its donor's look, a lasti
     const Dresser::Say say = [&](const std::string& line) { said.push_back(line); };
     Dresser d;
     std::vector<Wearer> w = {{.number = 1, .actor = target1.actor, .donor = donor1.actor, .cell = Guest::kCell,
-                              .donor_name = "CoopPuppet_Child_Red", .look_key = 11},
+                              .donor_name = "CoopPuppet_Child_Red", .look_key = 11, .idle_handles = 0},
                              {.number = 2, .actor = target2.actor, .donor = donor2.actor, .cell = Guest::kCell + 0x100,
-                              .donor_name = "CoopPuppet_Child_Blue", .look_key = 22}};
+                              .donor_name = "CoopPuppet_Child_Blue", .look_key = 22, .idle_handles = 0}};
     std::uint64_t now = 1000;
     for (; now < 1000 + Dresser::kMismatchMs - 100; now += 100) d.Frame(game, w, now, fail, say);
     CHECK(g.Bound(target1.objects[2][2], 1) == g.Bound(donor1.objects[2][2], 1));   // player 1 wears it
@@ -346,7 +361,7 @@ TEST_CASE("native look dresser: no donor made, or a mismatch that goes (gear sti
     Dresser d;
     SUBCASE("no donor in kWaitMs: refused") {
         std::vector<Wearer> w = {{.number = 3, .actor = target.actor, .donor = 0, .cell = Guest::kCell,
-                                  .donor_name = "CoopPuppet_Adult_C002", .look_key = 5}};
+                                  .donor_name = "CoopPuppet_Adult_C002", .look_key = 5, .idle_handles = 0}};
         d.Frame(game, w, 0, fail, nullptr);
         d.Frame(game, w, Dresser::kWaitMs - 1, fail, nullptr);
         CHECK(refused.empty());
@@ -363,7 +378,7 @@ TEST_CASE("native look dresser: no donor made, or a mismatch that goes (gear sti
         const auto shield_d = g.Model({{3}}, 0xD2000000), shield_t = g.Model({{3}}, 0xE2000000);
         g.Wear(target.actor, 3, shield_t.actor, 12);
         std::vector<Wearer> w = {{.number = 1, .actor = target.actor, .donor = donor.actor, .cell = Guest::kCell,
-                                  .donor_name = "CoopPuppet_Child", .look_key = 5}};
+                                  .donor_name = "CoopPuppet_Child", .look_key = 5, .idle_handles = 0}};
         d.Frame(game, w, 0, fail, nullptr);
         d.Frame(game, w, 1000, fail, nullptr);
         g.Wear(donor.actor, 3, shield_d.actor, 11);

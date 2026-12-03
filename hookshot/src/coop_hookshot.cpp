@@ -4139,7 +4139,8 @@ void CopyNativeLooks(const CoopCharColours::Game& g) {
     wearers.reserve(looks.size());
     for (const auto& v : looks) {
         wearers.push_back({.number = v.number, .actor = v.actor, .donor = v.donor, .cell = v.cell,
-                           .donor_name = v.donor_name, .look_key = v.look_key});
+                           .donor_name = v.donor_name, .look_key = v.look_key,
+                           .idle_handles = v.idle_handles});
     }
     dresser.Frame(
         g, wearers, SteadyMs(),

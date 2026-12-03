@@ -83,9 +83,13 @@ struct Result {
 
 // Gives `target`'s model (a real Player) and its worn gear pieces every texture of `donor`'s (that player's puppet).
 // At most `max_calls` game calls. `state` keeps the look-ups; a donor or target actor other than the state's starts
-// that side anew.
+// that side anew. `idle_handles` (bit = equipment handle): handles their player wears nothing in now. A piece only
+// one side still has there is a carried piece (the held item, a tool) its player emptied the slot of: no call takes
+// such a piece off, it stays put away on the copy that wore it, and a copy made later never gets it. Nothing of
+// their look shows there, so it is no mismatch (owner rc0130: the donor's fresh copy after a lift had no slingshot,
+// the real Player still did, and the real Player was refused: no carry on that screen from then on).
 Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor, std::uint64_t target,
-            std::size_t max_calls = 64);
+            std::size_t max_calls = 64, std::uint32_t idle_handles = 0);
 
 // Only the model's textures (no gear walk): one actor's model to another's (the body, or one gear piece).
 Result CopyModel(const CoopCharColours::Game& game, std::uint64_t cell, Model& donor, Model& target,
@@ -104,6 +108,7 @@ struct Wearer {
     std::uint64_t cell = 0;         // kCellBytes of guest memory (the real Player's block)
     std::string donor_name;         // another donor actor: the copy starts anew
     std::uint64_t look_key = 0;     // passed to `fail`
+    std::uint32_t idle_handles = 0; // Copy's `idle_handles` (Director::LookView::idle_handles)
 };
 
 class Dresser {
