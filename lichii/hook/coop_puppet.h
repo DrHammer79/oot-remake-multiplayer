@@ -1042,6 +1042,12 @@ private:
         CoopLiftPlayer::third_hold::SelfThrow self_throw;
         std::uint32_t self_throw_kind = 0;  // the Lifter's throw kind, as the game's reader answered (Pending::throw_kind)
         bool self_velocity_owed = false;  // throw-fable: thrown; the carrier game's velocity is given at the release
+        // throw-up-fable-2 (third_hold::ThrownClear): this real Player threw our Link and is kept out from under it
+        // (parked, its donor stands in) until the throw is over; throw_trace: trace lines still to say (ThrowTrace).
+        bool throw_clear = false;
+        std::uint32_t throw_trace = 0;
+        std::uint32_t throw_trace_number = 0;
+        std::optional<Vec3> throw_trace_at;  // our Link's place on the trace's last frame (its step)
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
         // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
         CoopLiftPlayer::SeatRide seat_ride;
@@ -1253,6 +1259,8 @@ private:
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
     // lift-hot-model-b step 2: the carrier's real Player's Lifter holds the carried player's donor (third games).
     std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
+    void ThrowTrace(Slot& slot, Guest& guest);  // throw-up-fable-2: log only
+    bool ThrowClear(Slot& slot, Guest& guest);  // throw-up-fable-2: kept out from under our thrown Link
     // carry-fable S2: our real Link rides the seat on the copy of the player carrying it (CoopLiftPlayer::SeatRide).
     std::optional<Call> SeatRideCall(Slot& slot, Guest& guest, bool ending);
     std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414

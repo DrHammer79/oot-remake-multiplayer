@@ -1023,7 +1023,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         NativeFails(slot, slot.probe.Failed());
                     } else if (slot.vtable != input_.main_base + addr::kActorVtable) {
                         NativeFails(slot, "is not of the actor class the game's setter is known for");
-                    } else if (const Target* t = Wanted(slot.number); t != nullptr && NativeParked(*t)) {
+                    } else if (const Target* t = Wanted(slot.number);
+                               t != nullptr && (NativeParked(*t) || ThrowClear(slot, guest))) {
+                        // (throw-up-fable-2: or it threw our Link and the throw is not over: ThrowClear)
                         // Row 11 animations: parked out of sight above their place while their donor stands in
                         // (no input: CoopPlayerInput::Wraps::SetParked), put back there by the setter only when
                         // it has moved off it (once a park, then as rarely as a stray). Row 353: above, not under
@@ -1040,7 +1042,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                             const bool drifted = slot.native_parked && slot.native_park_at &&
                                                  CoopNativePlayer::Distance(at, *slot.native_park_at) > kNativeFarM;
                             if (!slot.native_parked) {
-                                Say("P" + std::to_string(slot.number) + " real Player parked (" + t->why + ")");
+                                Say("P" + std::to_string(slot.number) + " real Player parked (" +
+                                    (slot.throw_clear ? std::string("clear of our thrown Link") : t->why) + ")");
                                 slot.native_drift_said = false;
                             } else if (drifted) {
                                 // review-c123-27 nit: moved although parked (the game may have set its own scale
@@ -3711,6 +3714,99 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     return c;
 }
 
+// throw-up-fable-2 (third_hold::ThrownClear): whether this real Player, which threw our Link, is still kept out from
+// under it: until our carry is no longer thrown (the Victim's landing, a block, any end) or it is not our carrier.
+// Said when it ends; the trace line of this frame is said here too (once a director frame, NewFrame).
+bool Director::ThrowClear(Slot& slot, Guest& guest) {
+    if (slot.throw_trace > 0) ThrowTrace(slot, guest);
+    if (!slot.throw_clear) return false;
+    const std::uint8_t a = PlayerOf(slot.number);
+    const bool carrier_thrown = a != 0 && g_our_carrier.load(std::memory_order_relaxed) == a &&
+                                static_cast<OurCarry>(g_our_carry.load(std::memory_order_relaxed)) == OurCarry::thrown;
+    slot.throw_clear = CoopLiftPlayer::third_hold::ThrownClear(true, carrier_thrown, false);
+    if (!slot.throw_clear) {
+        Say("P" + std::to_string(a) + "'s real Player is no longer kept clear of our thrown Link (the throw is over)");
+    }
+    return slot.throw_clear;
+}
+
+// throw-up-fable-2 (reports/throw-up-fable.md section 4), LOG ONLY, plain reads: one line a director frame for
+// kThrowTraceFrames after a release, on the thrown player's game. Our Link's place and step, its action verbs, its
+// Liftable's state (+0x2c; 6 thrown), the throw vector it took (+0x128) and the speed it made of it (+0x17c), the
+// thrown state's step ([Liftable+0x70]+0x28), whether our Link has the rigid body the throw writes
+// ([[[actor+0x270]+0x50]+0x20]+0x190) and how many bodies its list holds, its controller's wanted direction and speed
+// ([ctrl+0x28]+0x1c0 / +0x1d8), and where the carrier's real Player is from our Link (parked: far above).
+void Director::ThrowTrace(Slot& slot, Guest& guest) {
+    --slot.throw_trace;
+    namespace bn = CoopBossNative::addr;
+    const std::uint64_t ours = CoopPose::FindPlayer(guest, input_.main_base);
+    Vec3 at{}, theirs{};
+    std::uint64_t table = 0;
+    if (ours == 0 || !ReadValue(guest, ours + addr::kActorPosition, at) ||
+        !ReadValue(guest, ours + bn::kActorComponents, table) || table == 0) {
+        Say("throw trace f" + std::to_string(slot.throw_trace_number++) + ": our Link not read");
+        return;
+    }
+    const Vec3 step = slot.throw_trace_at ? Vec3{at[0] - (*slot.throw_trace_at)[0], at[1] - (*slot.throw_trace_at)[1],
+                                                 at[2] - (*slot.throw_trace_at)[2]}
+                                          : Vec3{};
+    slot.throw_trace_at = at;
+    std::int32_t main_verb = -1, sub_verb = -1;
+    std::uint64_t bsa = 0;
+    if (ReadValue(guest, table + bn::kComponentBsa, bsa) && bsa != 0) {
+        ReadValue(guest, bn::ActionVerbAt(bsa, CoopLiftPlayer::kMainSlot), main_verb);
+        ReadValue(guest, bn::ActionVerbAt(bsa, CoopLiftPlayer::kSubSlot), sub_verb);
+    }
+    std::uint64_t liftable = 0, state_object = 0;
+    std::uint32_t liftable_state = 0xffffffffu, thrown_step = 0xffffffffu;
+    Vec3 v128{}, v17c{};
+    if (ReadValue(guest, table + 0x2c0, liftable) && liftable != 0) {
+        ReadValue(guest, liftable + 0x2c, liftable_state);
+        ReadValue(guest, liftable + 0x128, v128);
+        ReadValue(guest, liftable + 0x17c, v17c);
+        if (ReadValue(guest, liftable + 0x70, state_object) && state_object != 0) {
+            ReadValue(guest, state_object + 0x28, thrown_step);
+        }
+    }
+    std::uint64_t physics = 0, inner = 0, body = 0, list = 0, list_data = 0, holder = 0, cct = 0, cct_data = 0;
+    std::int32_t bodies = -1;
+    Vec3 direction{};
+    float speed = 0.0f;
+    if (ReadValue(guest, table + 0x50, physics) && physics != 0 && ReadValue(guest, physics + 0x20, inner) &&
+        inner != 0) {
+        ReadValue(guest, inner + 0x190, body);
+        if (ReadValue(guest, inner + 0x10, holder) && holder != 0 && ReadValue(guest, holder + 8, cct) && cct != 0 &&
+            ReadValue(guest, cct + 0x28, cct_data) && cct_data != 0) {
+            ReadValue(guest, cct_data + 0x1c0, direction);
+            ReadValue(guest, cct_data + 0x1d8, speed);
+        }
+    }
+    if (ReadValue(guest, table + 0x268, list) && list != 0 && ReadValue(guest, list + 0x20, list_data) &&
+        list_data != 0) {
+        ReadValue(guest, list_data + 0x40, bodies);
+    }
+    const bool theirs_read = slot.actor != 0 && ReadValue(guest, slot.actor + addr::kActorPosition, theirs);
+    const double flat = theirs_read ? std::sqrt(static_cast<double>((at[0] - theirs[0]) * (at[0] - theirs[0]) +
+                                                                    (at[2] - theirs[2]) * (at[2] - theirs[2])))
+                                    : -1.0;
+    char buf[640];
+    std::snprintf(buf, sizeof buf,
+                  "throw trace f%u: pos %.2f %.2f %.2f, step %.3f %.3f %.3f m, verb %d/%d, Liftable state %d v128 "
+                  "(%.1f %.1f %.1f) v17c (%.2f %.2f %.2f), thrown step %d, rigid body %s, bodies %d, ctrl dir "
+                  "(%.2f %.2f %.2f) speed %.2f; carrier real Player %s, dy %.2f m flat %.2f m",
+                  slot.throw_trace_number++, static_cast<double>(at[0]), static_cast<double>(at[1]),
+                  static_cast<double>(at[2]), static_cast<double>(step[0]), static_cast<double>(step[1]),
+                  static_cast<double>(step[2]), main_verb, sub_verb, static_cast<int>(liftable_state),
+                  static_cast<double>(v128[0]), static_cast<double>(v128[1]), static_cast<double>(v128[2]),
+                  static_cast<double>(v17c[0]), static_cast<double>(v17c[1]), static_cast<double>(v17c[2]),
+                  static_cast<int>(thrown_step), body != 0 ? "yes" : "NONE", bodies,
+                  static_cast<double>(direction[0]), static_cast<double>(direction[1]),
+                  static_cast<double>(direction[2]), static_cast<double>(speed),
+                  slot.native_parked ? "parked" : "NOT parked",
+                  theirs_read ? static_cast<double>(at[1] - theirs[1]) : 0.0, flat);
+    Say(buf);
+}
+
 // lift-hot-model-b step 2 (CoopLiftPlayer::ThirdHold, namespace third_hold for each address): on a third game, the
 // carrier's real Player (this slot) holds the carried player's liftable donor with its own Lifter for as long as the
 // carry is held (SetThirdHolders), by the game's own way into a carry; every end (set down, thrown, freed, a refusal,
@@ -3882,6 +3978,7 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     // The evidence ThirdHeld reads (CarrierHolds): what this Lifter held when last read.
     if (lifter_read) slot.third_last_held = held;
     if (self) g_our_lifter_holds.store(lifter_read && held, std::memory_order_relaxed);
+    if (self && our_carry == OurCarry::held) slot.throw_clear = false;  // throw-up-fable-2: a new carry, a new throw
     // Row 419: thrown, while this Lifter still holds our Link: the game's own throw (its arc, its walls), once a carry;
     // if it is still held the frame after, the let-go below drops it (every end path leaves nothing held).
     // carry-fable-5: the game's throw answers false for our real Link nearly every time (owner 7c3cbe93f B: 'throws'
@@ -3926,6 +4023,44 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
             slot.self_velocity_owed = false;
             Say("our Link released as thrown by " + who + ": the game's own release flies it with its Lifter's throw "
                 "vector (no speed given by us)");
+        }
+        // throw-up-fable-2 (third_hold::ThrownClear): the frame this Lifter let go of our thrown Link, its real Player
+        // is taken out from under it by the park's own put (above its place; gravity 0 and no draw follow from
+        // native_parked: NativeGravity, NewFrame), and the game's setter for it is this frame's next call, before the
+        // game steps our Link's thrown state. Its donor stands in from the next frame (NativeSettling).
+        if (CoopLiftPlayer::third_hold::ThrownClear(slot.throw_clear, true, !held && slot.self_throw.Started()) &&
+            !slot.throw_clear) {
+            slot.throw_clear = true;
+            slot.throw_trace = CoopLiftPlayer::third_hold::kThrowTraceFrames;
+            slot.throw_trace_number = 0;
+            slot.throw_trace_at.reset();
+            Vec3 at{}, ours{};
+            if (ReadValue(guest, slot.actor + addr::kActorPosition, at)) {
+                const bool ours_read = donor_actor != 0 && ReadValue(guest, donor_actor + addr::kActorPosition, ours);
+                Vec3 parked = at;
+                parked[1] += kNativeParkLift;
+                char buf[200];
+                std::snprintf(buf, sizeof buf, " (it stood %.2f m under it, %.2f m flat)",
+                              ours_read ? static_cast<double>(ours[1] - at[1]) : 0.0,
+                              ours_read ? std::sqrt(static_cast<double>((ours[0] - at[0]) * (ours[0] - at[0]) +
+                                                                        (ours[2] - at[2]) * (ours[2] - at[2])))
+                                        : 0.0);
+                Say(who + "'s real Player is taken out from under our thrown Link" + buf +
+                    ": parked until the throw is over, its donor stands in (the game's throw is one speed, lost at "
+                    "once by a Link that stands on something)");
+                Pose(slot, guest, parked, nullptr, slot.pose_log_ms);
+                slot.native_park_at = parked;
+                slot.native_parked = true;
+                slot.native_live_frames = 0;
+                slot.native_far = 0;
+                slot.native_keep_ms = 0;
+                slot.native_air = false;
+                slot.native_settling = true;
+                slot.native_settle_frames = 0;
+                slot.native_still_owed = true;
+                slot.body_move = true;
+                if (auto move = Move(slot, guest)) return move;
+            }
         }
         Call t;
         t.x[0] = lifter;
