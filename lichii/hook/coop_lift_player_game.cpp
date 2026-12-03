@@ -131,7 +131,7 @@ void CarriedPose(std::optional<coop::host::PlayerReading>& reading) {
     }
     const std::string own = reading->animation ? reading->animation->name : std::string("(not read)");
     if (own != own_logged) {
-        LOG_INFO(Core, "coop: lift: carried: our own Link plays '{}' (its copies play '{}')", own, kCarriedPose);
+        LOG_INFO(Core, "coop: lift: carried: our own Link plays '{}' (it sends '{}', the carried mark: its copies stand)", own, kCarriedPose);
         own_logged = own;
     }
     reading->animation = CarriedAnimation();

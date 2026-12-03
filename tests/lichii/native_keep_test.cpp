@@ -190,3 +190,25 @@ TEST_CASE("native keep: JUMP: the meter counts the frames in the air") {
     REQUIRE(line);
     CHECK(line->find("2 in the air with its player (height gap max 0.80 m)") != std::string::npos);
 }
+
+// carry-fable-6 (owner rc0130-cand 897ffd877: "Jumping updates the puppet position on the held player's screen.
+// Moving around does not"): a player's holder is put on its player's place every frame, on the ground too.
+TEST_CASE("native keep: PLAYER CARRY: its holder is put on its player's whole place on the ground too") {
+    CHECK(WholePut(false, true));   // walking with a player held: before, no put at all
+    CHECK(WholePut(true, true));
+    CHECK(WholePut(true, false));   // JUMP, as before
+    CHECK_FALSE(WholePut(false, false));  // an object's holder on the ground: the ground keep
+    Meter m;
+    CHECK_FALSE(m.Step(Keep{}, 1000));
+    m.Carry(0.12f);
+    m.Carry(8.3f);
+    const auto line = m.Step(Keep{}, 1000 + Meter::kReportMs);
+    REQUIRE(line);
+    CHECK(line->find("2 of 2 frames put on their place and facing while its Lifter holds a player "
+                     "(it was off by max 8.30 m)") != std::string::npos);
+    // No carry: the line is as it was.
+    m.Air(0.8f);
+    const auto plain = m.Step(Keep{}, 1000 + 2 * Meter::kReportMs);
+    REQUIRE(plain);
+    CHECK(plain->find("Lifter holds a player") == std::string::npos);
+}

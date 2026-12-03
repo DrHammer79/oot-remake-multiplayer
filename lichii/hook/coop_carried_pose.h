@@ -40,6 +40,17 @@ struct Call;
 namespace CoopCarriedPose {
 
 inline constexpr std::string_view kPose = "Eaten";  // = CoopLiftPlayer::kCarriedPose (static_assert in the .cpp)
+// carry-fable-6 (owner 2026-12-03 on rc0130-cand 897ffd877: "carry animation is still Link lying face down for the
+// player that's being carried", then: "instead of doing the Ruto pose, just have Link not do any pose: just have Link
+// stand"). What a carried Link SHOWS, on its own Link and on every copy of it: the game's own stand. kPose stays the
+// name a carried player SENDS (every game, and older builds, know a carried player by it: CopyBusy, the lift's
+// freshness, CarryPose below); only what is played for it changed. The Like Like's own 'Eaten' is not a carry and is
+// played as it is (ShownCommand: carried only).
+inline constexpr std::string_view kHeld = "Wait";
+// The command a copy's AS is told for its player's `command`; `carried`: that player is carried now (CoopPose::AsShown).
+inline std::string_view ShownCommand(std::string_view command, bool carried) {
+    return carried && command == kPose ? kHeld : command;
+}
 inline constexpr int kMaxFirstTries = 3;   // plays before slot 0 first shows the pose; then: not taken
 inline constexpr int kMaxReplays = 20;     // plays after it was shown once, a carry; then: left to the game
 
