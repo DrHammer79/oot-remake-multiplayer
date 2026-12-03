@@ -235,6 +235,9 @@ public:
     void Answer(bool taken, std::uint64_t frame);
     bool Sunk() const { return sunk_; }
     bool Playing() const { return playing_.has_value(); }
+    // The form was just made (design-forms-control-452 P4): the next Step asks the kind's Appear first (Kind::appear),
+    // which then plays to its end like any move.
+    void Start() { appear_due_ = kind_->appear != 0; }
     void Reset() { *this = Driver{*kind_}; }
     // A move that ended (for the caller's "form move" log line), taken once.
     struct Ended {
@@ -272,6 +275,7 @@ private:
     std::optional<float> walk_yaw_;       // the taken walk's yaw
     std::uint64_t walk_at_ = 0;           // ... and the frame it was taken
     std::uint64_t wait_at_ = 0;           // the frame Wait was last asked
+    bool appear_due_ = false;             // Start: Appear asked next
 };
 
 // The stick on the ground as the game's camera sees it: the world yaw (atan2(x, z), as Pad::camera_yaw) the stick
