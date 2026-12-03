@@ -725,6 +725,13 @@ def merge_members(root, romfs, say=print):
                            say, "Menus")
         for rel in files:
             real = [(n, p) for n, p in order if os.path.isfile(os.path.join(p, "romfs", *rel.split("/")))]
+            if real and is_actor_pack(rel) and rel not in PACK_ARCHIVES and pack_path is not None:
+                # (ACTOR_PACKS_NOTE: between the other mods only. The puppet pack's own actor packs stay as they
+                # were: served when it wins one, else the winner's whole; PACK_ARCHIVES (row 419) are merged with
+                # the pack's members as the menu archives)
+                if real[-1][1] == pack_path:
+                    continue
+                real = [(n, p) for n, p in real if p != pack_path]
             if not real:
                 continue
             win_name, win_path = real[-1]
@@ -741,11 +748,11 @@ def merge_members(root, romfs, say=print):
             game = os.path.join(romfs, *rel.split("/")) if romfs else ""
             if not os.path.isfile(game):
                 if pack is not None:
-                    tell(f"Menus: {win_name} ships {rel} too and wins it; not merged without the game's own copy "
+                    tell(f"{area_of(rel)}: {win_name} ships {rel} too and wins it; not merged without the game's own copy "
                         "(--romfs): the co-op menus' text and panes are missing with it on.")
                     failed += 1
                 else:
-                    tell(f"Menus: {win_name} and {names} both ship {rel}; the game reads {win_name}'s. Not merged without "
+                    tell(f"{area_of(rel)}: {win_name} and {names} both ship {rel}; the game reads {win_name}'s. Not merged without "
                         "the game's own copy (--romfs): the others' changes are missing.")
                 continue
             kept = os.path.join(win_path, MEMBERS_KEEP, *rel.split("/"))
@@ -756,11 +763,11 @@ def merge_members(root, romfs, say=print):
                 need = merge_members_one(root, codec, rel, win_name, win_path, pack, game, say, others)
             except (OSError, ValueError, KeyError, IndexError, MergeError, sarc.SarcError) as e:
                 if pack is not None:
-                    tell(f"Menus: {win_name}'s {rel} could not be merged with the puppet pack's ({e}): the co-op menus' "
+                    tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with the puppet pack's ({e}): the co-op menus' "
                         "text and panes are missing with it on.")
                     failed += 1
                 else:
-                    tell(f"Menus: {win_name}'s {rel} could not be merged with what {names} changed ({e}): their changes "
+                    tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with what {names} changed ({e}): their changes "
                         "are missing.")
                 continue
             if need:
@@ -891,16 +898,39 @@ ARCHIVE_TAILS = (".sarc.zs", ".blarc.zs")
 # LiftableParam file) where the winner left them as the game has them (his changes are cloth, controller and
 # animation params: both kept), as for the menu archives.
 PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
+# Two mods that change the same actor's pack (an archive of the actor's files: AI, parameters, physics). Longshot
+# serves the winner's whole pack, so the other mod's changed files in it were lost. With Character Select over an
+# OOTRR 0.9 seed: Player_Child and Player_Adult (the seed's Bunny Hood speed and boots change in Link's walk and boots
+# AI, its child ice trap freeze in Link's ConditionParam and ELinkParam, its low health colour in PlayerGameParam;
+# Character Select changes their cloth, controller and animation files) and Enemy_MiddleBoss_DarkLink (the seed's
+# damage in his AttackParam; Character Select's change is his ControllerSetParam). As for the message and layout
+# archives, the winner's copy gets every file of the pack another mod changed from the game's own where the winner
+# left that file as the game has it; a file both changed stays the winner's and is named. Only between the other
+# mods: the puppet pack's own actor packs are left as before (merge_members), except PACK_ARCHIVES (row 419).
+ACTOR_PACKS = ("Pack", "Actor")
+ACTOR_PACK_TAIL = ".pack.zs"
+ACTOR_PACKS_NOTE = "two mods that change one actor's pack"
+
+
+def is_actor_pack(rel):
+    """An actor's pack (romfs path with '/'): ACTOR_PACKS_NOTE."""
+    return rel.startswith("/".join(ACTOR_PACKS) + "/") and rel.endswith(ACTOR_PACK_TAIL)
+
+
+def area_of(rel):
+    """The word a line about archive `rel` starts with."""
+    return "Actor packs" if is_actor_pack(rel) else "Menus"
 
 
 def archives_of(path):
-    """A mod's message and layout archives (romfs paths with '/'): the files merge_members merges between mods."""
+    """A mod's message and layout archives and its actor packs (romfs paths with '/'): the files merge_members merges
+    between mods."""
     out = []
-    for parts in ARCHIVE_DIRS:
+    for parts, tails in [(parts, ARCHIVE_TAILS) for parts in ARCHIVE_DIRS] + [(ACTOR_PACKS, (ACTOR_PACK_TAIL,))]:
         d = os.path.join(path, "romfs", *parts)
         try:
             out += ["/".join(parts + (f,)) for f in sorted(os.listdir(d))
-                    if f.endswith(ARCHIVE_TAILS) and os.path.isfile(os.path.join(d, f))]
+                    if f.endswith(tails) and os.path.isfile(os.path.join(d, f))]
         except OSError:
             pass
     return out
@@ -1078,7 +1108,7 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     old = read_text(stamp_path)
     head = f"{MEMBERS_HEAD}\nout {file_line(root, path)}\n{ins}"
     if stamp_holds(old, head):
-        say(f"Menus: {win_name}'s {rel} has {whose} members already (merged at an earlier start).")
+        say(f"{area_of(rel)}: {win_name}'s {rel} has {whose} members already (merged at an earlier start).")
         return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
     ours = stamp_names(old, file_line(root, path)) and os.path.isfile(orig_path)
     if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
@@ -1202,12 +1232,12 @@ def merge_members_one(root, codec, rel, win_name, win_path, pack_path, game, say
     stamp += prev_line(root, path, ours)
     write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
     write_atomic(path, data)
-    say(f"Menus: the game reads {win_name}'s {rel}; merged in {whose} members ({len(take)}: "
+    lost = "other mod's change" if is_actor_pack(rel) else "co-op part"
+    say(f"{area_of(rel)}: the game reads {win_name}'s {rel}; merged in {whose} members ({len(take)}: "
         f"{', '.join(sorted(take)) or 'none'}). Its own copy is kept in {win_name}/{MEMBERS_KEEP}."
         + (f" Both changed {', '.join(sorted(ontop))}: co-op's part made on {win_name}'s (both kept)."
            if ontop else "")
-        + (f" Both changed {', '.join(sorted(both))}: {win_name}'s kept (the co-op part of it is missing)."
-           if both else "")
+        + (f" Both changed {', '.join(sorted(both))}: {win_name}'s kept (the {lost} of it is missing)." if both else "")
         + (f" More than one changed {', '.join(sorted(set(labelled)))}: the labels of each kept." if labelled else "")
         + (f" A label both changed, the nearer mod's kept: {', '.join(labels_kept)}." if labels_kept else "")
         + (f" {', '.join(gave_english)}: no archive in this language, its English messages taken."
@@ -1776,8 +1806,9 @@ def merge_gamedata(root, romfs, say=print):
     values, the Character Select mod adds its own (the picked characters) and with them the save's layout (MetaData).
     The game reads one mod's list, so either the seed's defaults or the mod's values were gone. The winner's copy
     becomes: the list of the one mod that adds values (its layout with it), with every value another mod changed from
-    the game's own, the winner's change first where two changed one. Two mods that both add values cannot be put
-    together here (two layouts): said, and nothing is written. The winner's own copy is kept in
+    the game's own, the winner's change first where two changed one. When two mods both add values (TWO_ADDERS_NOTE),
+    the values the others add go into that list too, and its layout gets the room each of them added; where they
+    cannot be put together, it is said and nothing is written. The winner's own copy is kept in
     `<mod>/_coop-gamedata/` with `<file>.txt` (`coop-gamedata 1` / `out` / `in` per other mod / `fit`), as merge_rows.
 
     Returns {size path: the size the merged file needs}."""
@@ -1818,6 +1849,113 @@ def merge_gamedata(root, romfs, say=print):
     return fit
 
 
+# Two mods that both add saved values (the Character Select mod: the picked characters; an OOTRR 0.9 seed: its ice
+# trap, key tracker and spare chest flags). Before, their lists were not merged ("each add saved values of their own,
+# with a save layout of their own"), so the winner's list lost every value and changed default of the other: with
+# Character Select over a 0.9 seed, the seed's starting items, bags, ice traps, key tracker, shop and story changes.
+# The two layouts can be put together: a mod's values go into the tables by their Hash (the game's tables are not
+# sorted, and a tool that adds values appends them), and each mod grows the layout's sizes (MetaData: the save's size
+# and the offsets after its values) by the room its own values need, as OOTRR's ap/saved.rs grow_meta does (8 bytes a
+# saved value). So the merged list has every mod's added values and the game's sizes grown by what each mod grew them.
+# Anything else is still refused, as before: two mods adding the same value (alike or differently), a hash one mod
+# adds in one table and another mod in another, a mod that took the game's own values out or shrank the layout, or
+# changed any other MetaData field.
+LAYOUT_SIZES = ("AllDataSaveOffset", "AllDataSaveSize", "SaveDataOffsetPos", "SaveDataSize")
+TWO_ADDERS_NOTE = "two mods that add saved values"
+
+
+def _whole(v):
+    """A BYML integer's value (a plain int or a byml number wrapper of an integer), else None."""
+    v = _num(v)
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def layout_growth(name, meta, game_meta):
+    """{MetaData key: how much a mod's list grew it from the game's (a list for a list key)} for LAYOUT_SIZES. Raises
+    MergeError when the mod changed any other MetaData field, or made a size smaller than the game's."""
+    if not isinstance(meta, dict) or not isinstance(game_meta, dict):
+        raise MergeError(f"{name}'s list or the game's has no MetaData")
+    if set(meta) != set(game_meta):
+        raise MergeError(f"{name}'s MetaData has other fields than the game's")
+    out = {}
+    for k, gv in game_meta.items():
+        v = meta[k]
+        if k not in LAYOUT_SIZES:
+            if not same(v, gv):
+                raise MergeError(f"{name} changed the save layout's {k}")
+            continue
+        pairs = list(zip(v, gv)) if isinstance(gv, list) and isinstance(v, list) and len(v) == len(gv) else \
+            [(v, gv)] if not isinstance(gv, list) and not isinstance(v, list) else None
+        if pairs is None or any(_whole(a) is None or _whole(b) is None for a, b in pairs):
+            raise MergeError(f"{name}'s save layout {k} is not like the game's")
+        grown = [_whole(a) - _whole(b) for a, b in pairs]
+        if any(g < 0 for g in grown):
+            raise MergeError(f"{name} made the save layout's {k} smaller than the game's")
+        out[k] = grown if isinstance(gv, list) else grown[0]
+    return out
+
+
+def _grown(node, by):
+    """A BYML integer `node` plus `by`, of the same kind (a plain int stays one, a byml.UInt stays a byml.UInt)."""
+    value = _whole(node) + by
+    return type(node)(value) if isinstance(node, byml._Num) else value
+
+
+def add_saved_values(base, more, game_root, games):
+    """TWO_ADDERS_NOTE: puts the values each mod of `more` adds into `base`'s list (base, more: merge_gamedata_one's
+    loaded tuples (name, path, data, root, {key: entry})) and grows base's layout by what each of `more` grew the game's.
+    Changes base's root and entries in place. Returns how many values were put in. Raises MergeError (nothing to use)
+    when they cannot be put together."""
+    game_meta = game_root.get("MetaData") if isinstance(game_root, dict) else None
+    growth = {}
+    for m in [base] + list(more):
+        missing = [k for k in games if k not in m[4]]
+        if missing:
+            raise MergeError(f"{m[0]} took {len(missing)} of the game's saved values out of its list (one is "
+                             f"{missing[0][0]} {missing[0][1] or 'table'}): its layout cannot be put with another's")
+        growth[m[0]] = layout_growth(m[0], m[3].get("MetaData"), game_meta)
+    data, saved = base[3]["Data"], base[4]
+    whose = {}   # (a hash -> the table it is in: the game finds a value by its hash, so one hash, one table)
+    for kind, entries in data.items():
+        if kind != KEY_TABLE and isinstance(entries, list):
+            for e in entries:
+                if isinstance(e, dict) and "Hash" in e:
+                    whose.setdefault(_num(e["Hash"]), kind)
+    put = 0
+    for m in more:
+        for k, e in m[4].items():
+            if k in games:
+                continue
+            kind, h = k
+            if h == "":
+                raise MergeError(f"{m[0]} adds a {kind} table of its own")
+            if k in saved:
+                if not same(saved[k], e):
+                    raise MergeError(f"{base[0]} and {m[0]} both add the {kind} value {_num(e['Hash'])}, each its own")
+                # (alike: each grew its layout for it, so the summed growth would give it room twice and the save's
+                # sizes and offsets would not be the game's for the merged list; how much room it took in each
+                # cannot be told from the layouts alone)
+                raise MergeError(f"{base[0]} and {m[0]} both add the {kind} value {_num(e['Hash'])}: the save layout "
+                                 "would get its room twice")
+            number = _num(e["Hash"])
+            if kind != KEY_TABLE and whose.get(number, kind) != kind:
+                raise MergeError(f"{m[0]} adds the {kind} value {number}, a hash {whose[number]} has already")
+            if not isinstance(data.get(kind), list):
+                raise MergeError(f"{base[0]}'s list has no {kind} table for {m[0]}'s values")
+            data[kind].append(e)
+            saved[k] = e
+            if kind != KEY_TABLE:
+                whose[number] = kind
+            put += 1
+    meta = base[3]["MetaData"]
+    for key in growth[base[0]]:
+        if isinstance(meta[key], list):
+            meta[key] = [_grown(x, sum(growth[m[0]][key][i] for m in more)) for i, x in enumerate(meta[key])]
+        else:
+            meta[key] = _grown(meta[key], sum(growth[m[0]][key] for m in more))
+    return put
+
+
 def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say):
     """Merges one list. Returns the size the written file needs, or 0."""
     path = os.path.join(win_path, *GAMEDATA, fname)
@@ -1840,7 +1978,7 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
     with open(orig_path, "rb") as f:
         orig_raw = f.read()
     with open(game, "rb") as f:
-        games = saved_of(codec.unpack(f.read()))[1]
+        game_root, games = saved_of(codec.unpack(f.read()))
     orig_data = codec.unpack(orig_raw)
     # The winner first, then the mod nearest to it: the first to change a value decides it.
     mods = [(win_name, win_path, orig_data)]
@@ -1849,10 +1987,11 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
             mods.append((n, p, codec.unpack(f.read())))
     loaded = [(n, p, d) + saved_of(d) for n, p, d in mods]
     adders = [m for m in loaded if any(k not in games for k in m[4])]
-    if len(adders) > 1:
-        raise MergeError(f"{' and '.join(m[0] for m in adders)} each add saved values of their own, with a save "
-                         "layout of their own")
     base = adders[0] if adders else loaded[0]
+    if len(adders) > 1:
+        added_too = add_saved_values(base, adders[1:], game_root, games)   # (TWO_ADDERS_NOTE)
+    else:
+        added_too = 0
     decided, both = {}, []
     for n, _, _, _, saved in loaded:
         for k, e in saved.items():
@@ -1865,7 +2004,7 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
                     raise MergeError(f"two mods change the {k[0]} values, which cannot be told apart")
                 if k not in both:
                     both.append(k)
-    changed = base is not loaded[0]
+    changed = base is not loaded[0] or added_too > 0
     new_root, base_saved = base[3], base[4]
     for (kind, h), e in decided.items():
         if (kind, h) in base_saved and same(base_saved[(kind, h)], e):
@@ -1893,9 +2032,15 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
     stamp += prev_line(root, path, ours)
     write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_rows_one)
     write_atomic(path, data)
+    if len(adders) > 1:
+        from_adders = (f", the values {' and '.join(m[0] for m in adders)} add ({added_too} of them put into "
+                       f"{base[0]}'s) and a save layout with room for all of them")
+    elif adders:
+        from_adders = ", the added ones and the save layout from " + base[0]
+    else:
+        from_adders = ""
     say(f"Saved values: the game reads {win_name}'s GameData/{fname}; merged with {whose} ({len(decided)} changed "
-        f"values kept{', the added ones and the save layout from ' + base[0] if adders else ''}). Its own copy is "
-        f"kept in {win_name}/{GAMEDATA_KEEP}."
+        f"values kept{from_adders}). Its own copy is kept in {win_name}/{GAMEDATA_KEEP}."
         + (f" {len(both)} values were changed by two mods: the one nearer the top of the list decides." if both else ""))
     return need
 
