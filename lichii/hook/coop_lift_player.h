@@ -350,6 +350,24 @@ inline constexpr std::uint64_t kThrowSet = 0x2e510a0;      // (Lifter*, mode, ki
 inline constexpr std::uint64_t kThrowNote = 0x2e515c0;     // (Lifter*)
 inline constexpr std::uint64_t kLifterReset = 0xff1660;    // (Lifter*)
 inline constexpr std::uint32_t kThrowMode = 3;
+// throw-fable (owner rc0130-cand 897ffd877: "sometimes it doesn't throw in the direction I'm facing, sometimes it just
+// throws straight up"; A: 4 of 11 throws flew 5.6-7.2 m, 7 landed 0.05-0.47 m from the hands). The set-up kThrowSet
+// writes the throw's velocity to Lifter+0x258 (3 x f32) from the Lifter OWNER's body (dump main+0x2e51278..0x2e5135c,
+// kind 2: the z column +0x88/+0x98/+0xa8 of [[[owner+0x270]+0x50]+0x20]+0x190, times its forward speed, plus its up
+// speed on y; no body: nothing written). On the held game the owner is the carrier's real Player: it stands where and
+// as it was at the pick-up (no put of ours in a player carry), so that vector is not the way its player faces on its
+// own game. The carrier's game threw its copy of us by its own throw from its own Link, and its measured velocity
+// comes with the throw (LiftPlace.velocity): that vector replaces the set-up's (before the note and the reset), and
+// our Link is given it once through its controller's own SetLinearVelocity the frame the Lifter let go (the same
+// vector whether or not the release hands a Player its Lifter's velocity).
+inline constexpr std::uint64_t kLifterThrowVelocity = 0x258;  // Lifter+: 3 x f32, written by kThrowSet
+inline constexpr float kThrowMinSpeed = 0.5f;   // m/s: under it the carrier's measure is no throw (kept: the game's)
+inline constexpr float kThrowMaxSpeed = 40.0f;  // m/s: over it the measure is a teleport of the copy, not a throw
+inline bool ThrowVelocityUsable(const Vec3& v) {
+    if (!std::isfinite(v[0]) || !std::isfinite(v[1]) || !std::isfinite(v[2])) return false;
+    const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    return speed >= kThrowMinSpeed && speed <= kThrowMaxSpeed;
+}
 // The steps of one throw of our real Link, one call each (ThirdHoldCall), while the Lifter still holds it.
 class SelfThrow {
 public:

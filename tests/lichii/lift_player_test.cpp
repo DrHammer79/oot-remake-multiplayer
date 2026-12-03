@@ -3045,6 +3045,19 @@ TEST_CASE("rows 435/436: a held copy placed by its owner's places has gravity 0 
 
 // carry-fable-5 (owner 7c3cbe93f: "throwing doesn't work 90 percent of the time"): the steps of one throw of our real
 // Link: the game's own throw first; while the Lifter still holds after it, the throw's own calls one by one.
+TEST_CASE("third_hold::ThrowVelocityUsable: the carrier game's measured throw, never a standstill, a teleport or a NaN") {
+    namespace th = CoopLiftPlayer::third_hold;
+    using CoopLiftPlayer::Vec3;
+    CHECK(th::ThrowVelocityUsable(Vec3{4.0f, 5.0f, -3.0f}));    // a throw: forward and up
+    CHECK(th::ThrowVelocityUsable(Vec3{0.0f, -0.6f, 0.0f}));    // let fall from the hands still counts
+    CHECK_FALSE(th::ThrowVelocityUsable(Vec3{0.0f, 0.0f, 0.0f}));  // nothing measured: the game's own vector stays
+    CHECK_FALSE(th::ThrowVelocityUsable(Vec3{0.1f, 0.2f, 0.1f}));
+    CHECK_FALSE(th::ThrowVelocityUsable(Vec3{300.0f, 0.0f, 0.0f}));  // the copy was put elsewhere, not thrown
+    CHECK_FALSE(th::ThrowVelocityUsable(Vec3{std::nanf(""), 1.0f, 1.0f}));
+    CHECK_FALSE(th::ThrowVelocityUsable(Vec3{1.0f, HUGE_VALF, 1.0f}));
+    CHECK(th::kLifterThrowVelocity == 0x258);  // dump main+0x2e51304: str s0, [x0, #0x258]
+}
+
 TEST_CASE("third_hold::SelfThrow: the game's throw, then its own steps while still held") {
     using T = CoopLiftPlayer::third_hold::SelfThrow;
     T t;
