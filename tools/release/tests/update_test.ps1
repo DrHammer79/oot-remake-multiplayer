@@ -168,17 +168,16 @@ try {
     $later = [string[]]@($m | ForEach-Object { if ($_ -eq 'pvp = on') { 'pvp = off' } else { $_ } })
     $m2 = Merge-KitOptions $later $tpl 'v0.12.2'
     Check ($m2 -contains 'pvp = off' -and $m2.Count -eq $later.Count) 'migration 0121: once only (the player''s later off stays off)'
-    # Row 11 (B #187): the native player the same way, once: '=0' / '=off' before the marker becomes '=1'.
-    $tplN = [string[]]@('LICHII_COOP_NATIVE_PLAYER=1', 'options_migrated = 0121')
-    foreach ($off in @('LICHII_COOP_NATIVE_PLAYER=0', 'LICHII_COOP_NATIVE_PLAYER = off')) {
-        $n = Merge-KitOptions ([string[]]@('# mine', $off)) $tplN 'v0.13.0'
-        Check ($n -contains 'LICHII_COOP_NATIVE_PLAYER=1' -and -not ($n -contains $off)) "migration 0121: $off becomes =1"
-        Check (@($n | Where-Object { $_ -match 'NATIVE_PLAYER' }).Count -eq 1) "migration 0121: one native player line ($off)"
+    # Row 11, native-off-0130: the native player is off by default in 0.13.0 and never migrated: a player's own line
+    # stays as it is (0, off or 1), a kit without the line gets the template's '=0'.
+    $tplN = [string[]]@('LICHII_COOP_NATIVE_PLAYER=0', 'options_migrated = 0121')
+    foreach ($own in @('LICHII_COOP_NATIVE_PLAYER=0', 'LICHII_COOP_NATIVE_PLAYER = off', 'LICHII_COOP_NATIVE_PLAYER=1')) {
+        $n = Merge-KitOptions ([string[]]@('# mine', $own)) $tplN 'v0.13.0'
+        Check ($n -contains $own) "native player: the player's own '$own' stays"
+        Check (@($n | Where-Object { $_ -match 'NATIVE_PLAYER' }).Count -eq 1) "native player: one native player line ($own)"
     }
     $n = Merge-KitOptions ([string[]]@('# mine')) $tplN 'v0.13.0'
-    Check ($n -contains 'LICHII_COOP_NATIVE_PLAYER=1') 'migration 0121: an older kit without the line gets it on'
-    $n2 = Merge-KitOptions ([string[]]@('LICHII_COOP_NATIVE_PLAYER=0', 'options_migrated = 0121')) $tplN 'v0.12.2'
-    Check ($n2 -contains 'LICHII_COOP_NATIVE_PLAYER=0') 'migration 0121: once only (the player''s later 0 stays 0)'
+    Check ($n -contains 'LICHII_COOP_NATIVE_PLAYER=0') 'native player: an older kit without the line gets it off (=0)'
     $m3 = Merge-KitOptions ([string[]]@('pvp = off')) ([string[]]@('pvp = on')) 'v0.12.0'
     Check ($m3 -contains 'pvp = off') 'no marker in the template: the player''s line is never changed'
     $same = Merge-KitOptions $mine ([string[]]@('LICHII_COOP_PUPPET=1')) 'v0.1.0-beta3'
