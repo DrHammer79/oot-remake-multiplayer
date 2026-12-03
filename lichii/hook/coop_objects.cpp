@@ -8299,7 +8299,11 @@ void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
     }
     std::lock_guard lock(PvpMutex());
     if (PvpAsks().size() < 16) {
-        PvpAsks().push_back({quarters, at, from});
+        PvpAsk ask;
+        ask.take = quarters;
+        ask.at = at;
+        ask.from = from;
+        PvpAsks().push_back(ask);
     }
 }
 
@@ -8326,7 +8330,10 @@ void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, co
     }
     std::lock_guard lock(PvpMutex());
     if (PvpAsks().size() < 16) {
-        PvpAsk ask{quarters, at, from};
+        PvpAsk ask;
+        ask.take = quarters;
+        ask.at = at;
+        ask.from = from;
         ask.native = true;
         ask.record = KindRecord(kind);
         ask.strength = CoopPvpNative::KindStrength(kind);
