@@ -930,8 +930,25 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 if (state != addr::kStatePresent) {
                     if (!slot.native_asleep) {
                         slot.native_asleep = true;
+                        // pickup-invis-fable-2: which of the game's suspend reasons holds it (addr::kActorRequest;
+                        // state 5 = suspended while one of bits 10-15 is set), and what its Lifter held then.
+                        std::uint32_t request = 0;
+                        const bool have_request = ReadValue(guest, slot.actor + addr::kActorRequest, request);
+                        std::uint64_t table = 0;
+                        std::uint64_t lifter = 0;
+                        CoopLiftPlayer::GameHeld g;
+                        const bool have_lifter =
+                            ReadValue(guest, slot.actor + CoopBossNative::addr::kActorComponents, table) && table != 0 &&
+                            ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+                            ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+                            ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id);
                         Say("P" + std::to_string(slot.number) + " real Player is not run by the game (state " +
                             std::to_string(state) + (slot.native_parked ? ", parked" : ", shown") +
+                            (have_request ? ", request word " + Hex(request) + ", suspend reasons " +
+                                                Hex((request & addr::kRequestSuspendReasons) >> 10)
+                                          : std::string(", request word not read")) +
+                            (have_lifter ? ", its Lifter state " + std::to_string(g.state) + " held id " + Hex(g.id)
+                                         : std::string(", its Lifter not read")) +
                             "): their donor stands in until it runs again");
                     }
                     slot.native_live_frames = 0;  // (CarrierReady: its Lifter takes nothing)
