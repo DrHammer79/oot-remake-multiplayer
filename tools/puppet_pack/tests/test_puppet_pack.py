@@ -5129,6 +5129,7 @@ class NupTest(unittest.TestCase):
                 n.read("Pack/Nope.zs")
 
     def test_nup_files_has_the_stand_in_sources(self):
+        from puppet_pack import native_copy, tag_table
         # The pack built from a .nup (before this fix) had "shots": []: only REQUIRED was extracted, so
         # every STAND_INS source was "left out". They are read from the .nup when it has them.
         self.assertEqual({f"Pack/Actor/{src}.pack.zs" for src, _ in build.STAND_INS} |
@@ -5145,7 +5146,10 @@ class NupTest(unittest.TestCase):
                          {f"Pack/Actor/{src}.pack.zs" for src in (build.PERCEPTION_SOURCE, build.LIFTABLE_SOURCE,
                                                                    build.ATTENTION_SOURCE)} |
                          {f"AS/Player_{asb_carry.CARRY_VARIANTS[0]}.root.asb.zs",    # build.py's carry_src
-                          asb_carry.RUTO_MODEL + ".zs"},   # (puppet-carry-0121: asb_carry.RUTO_SKELETON's source)
+                          asb_carry.RUTO_MODEL + ".zs"} |   # (puppet-carry-0121: asb_carry.RUTO_SKELETON's source)
+                         {native_copy.PLAYER_DEATH_TABLE,     # 0.13.0 gate: the native copies' death table,
+                          f"Pack/Actor/{build.FIELD_STAND_INS[0][1]}.pack.zs",   # the Din's Fire dome's source,
+                          tag_table.GLOB},                     # the _Pvp players' tags (NupFilesCoverTest)
                          set(dumpcheck.OPTIONAL))
         seed = "Pack/Actor/Shootable_DekuSeed.pack.zs"
         nup.write_nup(self.path, [(self.TID, 0, nup.KIND_BASE, dict(self.base, **{seed: (b"seed", nup.CODEC_RAW)}))])
@@ -5521,6 +5525,42 @@ class CarrySeat(unittest.TestCase):
         self.assertEqual(doc["Components"]["RidableRef"], "?" + path)
         self.assertEqual(files[path], data)
         self.assertTrue(path.startswith("Component/RidableParam/CoopPuppet_Child."))
+
+
+class NupFilesCoverTest(unittest.TestCase):
+    """0.13.0 release gate (testkit-0130 test_native_player): a .nup build extracts only dumpcheck's REQUIRED +
+    OPTIONAL (+ scene, menu and look files), so every file the build reads straight from the romfs by a constant
+    must be named there; else a kit pack (made from the player's .nup) silently lacks what the test lanes' RomFS
+    folder packs have (native copies, Din's Fire dome, the _Pvp players' tags)."""
+
+    def test_every_constant_source_is_extracted_from_a_nup(self):
+        from puppet_pack import native_copy, tag_table
+        named = set(dumpcheck.REQUIRED + dumpcheck.OPTIONAL)
+        want = {native_copy.PLAYER_DEATH_TABLE: "native_copy.PLAYER_DEATH_TABLE",
+                tag_table.GLOB: "tag_table.GLOB"}
+        sources = [s for s, _ in build.STAND_INS] + [s for _, s in build.FIELD_STAND_INS]
+        sources += [s for _, s, _, _ in build.IMPACTS if s]
+        sources += [build.IMPACT_SOURCE, build.LIFTABLE_SOURCE, build.ATTENTION_SOURCE, build.PERCEPTION_SOURCE]
+        for s in sources:
+            want.setdefault(f"Pack/Actor/{s}.pack.zs", s)
+        missing = sorted(f"{path} ({why})" for path, why in want.items() if path not in named)
+        self.assertEqual(missing, [], "read by the build but not extracted from a .nup")
+
+    def test_nup_files_picks_the_new_ones(self):
+        from puppet_pack import native_copy
+
+        class FakeNup:
+            files = [native_copy.PLAYER_DEATH_TABLE, "Pack/Actor/ExpandFireField.pack.zs",
+                     "RSDB/Tag.Product.111.rstbl.byml.zs"]
+
+            def glob(self, pattern):
+                import fnmatch
+                return [f for f in self.files if fnmatch.fnmatchcase(f, pattern)]
+
+        found = dumpcheck.nup_files(FakeNup())
+        self.assertEqual(found[native_copy.PLAYER_DEATH_TABLE], native_copy.PLAYER_DEATH_TABLE)
+        self.assertEqual(found["Pack/Actor/ExpandFireField.pack.zs"], "Pack/Actor/ExpandFireField.pack.zs")
+        self.assertEqual(found["RSDB/Tag.Product.*.rstbl.byml.zs"], "RSDB/Tag.Product.111.rstbl.byml.zs")
 
 if __name__ == "__main__":
     unittest.main()
