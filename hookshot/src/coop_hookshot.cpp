@@ -2805,6 +2805,7 @@ void Frame(void* ctx, int site) {
                                  : "screens handed out once the game's HUD screen has run");
             }
             CoopNativeUi::SetSceneLoading(loading);
+            CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
             // party-hud-crash-c126-6: the title's menu up is no play scene either (a title reached from play by the pause
             // menu's Title Screen has no scene load: the HUD and panel screens co-op knew are freed under it).
             static bool title_said = false;

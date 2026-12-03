@@ -75,6 +75,12 @@ void Init(const void* api) {
     g_api = static_cast<const HosCoopApi*>(api);
 }
 
+void Frame() {
+    // Every frame (the frame site, after the scene load flag is set): the latch sees every load's start and end, so
+    // its no-run fallback (appendix B) ends at the load's end, not only after 30 s; the pause wraps use g_kept too.
+    if (CoopPauseWorldMode::InForce() || g_kept.load(std::memory_order_relaxed)) KeptNow();
+}
+
 void NoteRequest(std::string_view name, bool taken) {
     const bool in_force = CoopPauseWorldMode::InForce();
     std::lock_guard lock(g_mutex);
@@ -110,7 +116,7 @@ int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {
         return 0;
     }
     const bool load = CoopNativeUi::SceneLoading();
-    const bool kept = !load && KeptNow();
+    const bool kept = KeptNow();
     const bool member = (load || kept) ? true : IsMember(Read, x[0]);
     if (EventRunPlan(true, kind, member, load, kept) != Answer::refuse) return 0;
     refused = true;
