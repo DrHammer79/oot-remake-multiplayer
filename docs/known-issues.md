@@ -46,6 +46,7 @@ This is an early test release. Everything under "Works" was seen in our two-game
 
 In 0.13.1 (protocol 19, the same as 0.13.0: 0.13.0 and 0.13.1 play together; Longshot v3.2.0, the game is not built again by the update).
 
+- **A white ring of hearts in the middle of the screen** (row 434): the party list's heart parts could be drawn in the middle of the screen, over the other player, before they took their place. They are now kept hidden until they are placed; in the automated two-game test the ring was gone on both screens. Not yet seen by me in a game.
 - **Linux: Saves Solo -> Multiplayer** (row 433): on Linux it said "The multiplayer saves could not be made". Longshot names its save folder with a backslash on Linux too, so co-op never found your solo saves. Fixed for the copy, a Linux guest's co-op save folder and the save slots. If the copy still fails, the note now says why (for example a full or read-only disk). Not seen in a game yet.
 - **Linux kit**: a game started from a terminal also writes `data/logs/game-output.log`, and `collect-logs` takes it; the false Vulkan warning on Fedora-based systems such as Bazzite is gone.
 
