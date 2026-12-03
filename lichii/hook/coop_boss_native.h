@@ -534,6 +534,12 @@ public:
     // the owner's, is asked again every kHealSteps frames, at most kHealTries times per owner's state (wanted seq).
     static constexpr std::uint64_t kHealSteps = 30;
     static constexpr int kHealTries = 3;
+    // B3 (3.4): asks of a BSA with no entry yet (a copy's AI asks before "native boss sync on"), kept this many frames
+    // for at most kMaxEarly BSAs (the oldest evicted), learnt when the entry is added as a copy.
+    static constexpr std::uint64_t kEarlySteps = 30;
+    static constexpr std::size_t kMaxEarly = 64;
+    // B3 (3.5): a copy's "the owner's move waits" note, at most once per this many frames.
+    static constexpr std::uint64_t kWaitNoteSteps = 300;
     // Twinrova hand-over: the frames a copy's own start of a move other than the owner's is answered busy, at most.
     static constexpr std::uint64_t kOwnStartHoldSteps = 60;
     // Frames without another ask after which a hold is over (its AI left that start; a later one is a new hold).
@@ -1009,6 +1015,9 @@ private:
         int heal_tries = 0;
         std::uint32_t heal_seq = 0;
         std::uint64_t heal_step = 0;
+        // B3 (3.5): copy: the step its owner's move first waited for a node, and the step of its last wait note.
+        std::uint64_t wait_since = 0;
+        std::uint64_t wait_noted = 0;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void Hold(Entry& e, const Boss& b);   // the owner's stall check (Publish)
@@ -1076,6 +1085,20 @@ private:
     bool StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::uint64_t main_base,
                  std::optional<CoopPuppet::Call>& call);
     Counts counts_{};
+    // B3 (design-b3-skulltula 3.4): asks made for a BSA with no entry yet, in order (its brain verb as the wrap passed
+    // it, the request, its plug name), with the step of the newest; fed to the entry added as a copy (Publish).
+    struct EarlyAsk {
+        std::optional<std::int32_t> brain;
+        Request request{};
+        std::optional<std::string> plug_name;
+    };
+    struct EarlyAsks {
+        std::uint64_t step = 0;
+        std::deque<EarlyAsk> asks;
+    };
+    std::map<std::uint64_t, EarlyAsks> early_;
+    void KeepEarly(std::uint64_t bsa, const Request& request, const std::optional<std::string>& plug_name,
+                   std::optional<std::int32_t> brain);
     std::vector<std::string> notes_;
     // The Life components HeldLifeStep reads (Publish writes, any thread
     // reads): a copy's held one, or its owner's died (`kReleased` bit: let die,

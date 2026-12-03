@@ -4918,3 +4918,104 @@ TEST_CASE("native boss: B3: a copy with no node holds the owner's state now, not
     CHECK(FramesToAsk(t, g, 5) == 0);
     CHECK(t.Totals().action_applied == 1);
 }
+
+TEST_CASE("native boss: B3: a copy learns its AI's asks made before its entry, so the owner's first move goes in") {
+    FakeGuest g;
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const BossAction a = PlainAction(95, true);
+    SUBCASE("added as a copy: its node at once, nothing waits") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false, std::nullopt, nullptr, nullptr, 2));
+        t.Publish({Gohma(Role::copy)});
+        CHECK(t.Totals().early_asks_learnt == 1);
+        t.Receive(kActor, BossBsa{1, 2, a, {BossChange{1, a}}});
+        auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kMalloc);
+        c = t.Step(g, true, kBlock, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kRequestActionVerb);
+        CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 95);
+        CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == kNode);
+        CHECK(t.Totals().action_waiting == 0);
+    }
+    SUBCASE("added as ours: dropped") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));
+        t.Publish({Gohma(Role::owner)});
+        t.Publish({Gohma(Role::copy)});  // (a role change later: not a new entry)
+        CHECK(t.Totals().early_asks_learnt == 0);
+        t.Receive(kActor, BossBsa{1, 2, a, {BossChange{1, a}}});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK(t.Totals().action_waiting == 1);
+    }
+    SUBCASE("node 0: not kept") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, 0), false, false));
+        t.Publish({Gohma(Role::copy)});
+        CHECK(t.Totals().early_asks_learnt == 0);
+    }
+    SUBCASE("older than kEarlySteps, or the same BSA another actor's after it: not learnt") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));
+        for (std::uint64_t i = 0; i <= Table::kEarlySteps; ++i) {
+            CHECK_FALSE(t.Step(g, false, 0, kMain));
+        }
+        t.Publish({Boss{kActor + 0x10, kBsa, Role::copy, "Enemy_DungeonBoss_Gohma", 2}});
+        CHECK(t.Totals().early_asks_learnt == 0);
+    }
+    SUBCASE("within kEarlySteps: learnt") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));
+        for (std::uint64_t i = 0; i + 1 < Table::kEarlySteps; ++i) {
+            CHECK_FALSE(t.Step(g, false, 0, kMain));
+        }
+        t.Publish({Gohma(Role::copy)});
+        CHECK(t.Totals().early_asks_learnt == 1);
+    }
+    SUBCASE("full: the oldest BSA is evicted for the new one") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));  // the oldest
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        for (std::uint64_t i = 1; i <= Table::kMaxEarly; ++i) {  // (the 65th BSA is the last)
+            CHECK_FALSE(t.OnActionVerb(kBsa + 0x1000 * i, PlainAsk(40, kNode + i), false, false));
+        }
+        t.Publish({Gohma(Role::copy), Boss{kActor + 0x10, kBsa + 0x1000, Role::copy, "Enemy_DungeonBoss_Gohma", 2}});
+        CHECK(t.Totals().early_asks_learnt == 1);  // the second BSA's; the first's was evicted
+    }
+    SUBCASE("a scene clear empties them") {
+        Table t;
+        t.SetOn(true, true);
+        CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(40, kNode), false, false));
+        t.Reset();
+        t.SetOn(true, true);
+        t.Publish({Gohma(Role::copy)});
+        CHECK(t.Totals().early_asks_learnt == 0);
+    }
+}
+
+TEST_CASE("native boss: B3: a copy whose AI names no node says so, at most every kWaitNoteSteps") {
+    Table t;
+    t.SetOn(true, true);
+    t.Publish({Gohma(Role::copy)});
+    FakeGuest g;
+    const std::int32_t brain = 2;
+    g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
+    const BossAction a = PlainAction(95, true);
+    t.Receive(kActor, BossBsa{1, 2, a, {BossChange{1, a}}});
+    for (std::uint64_t i = 0; i < 2 * Table::kWaitNoteSteps + 10; ++i) {
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+    int said = 0;
+    for (const std::string& n : t.TakeNotes()) {
+        said += n.find("the owner's move waits: its own AI has named no node for") != std::string::npos ? 1 : 0;
+    }
+    CHECK(said == 2);
+}
