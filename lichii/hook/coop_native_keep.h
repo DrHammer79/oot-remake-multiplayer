@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace CoopNativeKeep {
 
@@ -93,17 +94,41 @@ inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m) {
 
 // JUMP (owner rc0130-cand 7c3cbe93f: "when I jump on my screen, the puppet doesn't jump"). While its player holds
 // something (a carried player, a Cucco or other object, a bomb) their REAL Player stays shown whatever their command
-// (Planner: third_lifter), it gets the move stick only (CoopPlayerInput::MovementOnly: no button, so no jump of its
-// own) and the keep above moves it on the ground plane only, so it never rose with its player's jump, ledge hop or
-// fall. In the air: off its player's height by more than kAirM (up or down) while it holds; out again under
-// kAirEndM. The Director then puts it on its player's whole place each frame, gravity 0, and what its Lifter holds
-// goes up and down with it. Not holding: never in the air here (their donor shows a jump then).
-inline constexpr float kAirM = 0.25f;
+// (Planner: third_lifter; any other player in the air is shown by their look donor). It gets the move stick only
+// (CoopPlayerInput::MovementOnly: no button, so no jump of its own; its own ledge hop only when its own path, up to
+// 0.8 m off its player's, leaves the same ledge in the same frame) and the keep above moves it on the ground plane
+// only, so it stayed on the floor through its player's jump, ledge hop or fall.
+//
+// In the air (InAir): the Director puts it on its player's whole place each frame with the game's setter, gravity 0,
+// and what its Lifter holds goes up and down with it. The body's own jump is not asked for: it would need a button
+// on a body that may have none, start from its own place and frame, and never cover a fall or a knock-back; the
+// player's own arc, already sent with every sample, is the one both screens must show.
+//  - In: its player's command is an air one (AirCommand). Not by height alone: on a slope or a stair the body runs up
+//    to 0.8 m off on the ground plane, 0.3 to 0.5 m in height, and a height rule would put it back in small jumps
+//    there (row 432's "extremely jumpy"). Height alone only past kAirFarM while it holds (a command not on the list).
+//  - Out: a ground command again, on their height (under kAirEndM) and their place no longer rising or falling
+//    (under kAirEndMps): its own gravity and the keep above from there.
+inline constexpr float kAirFarM = 0.75f;
 inline constexpr float kAirEndM = 0.10f;
-inline bool InAir(bool was, bool holding, float dy) {
-    if (!holding || !std::isfinite(dy)) return false;
+inline constexpr float kAirEndMps = 1.0f;
+// The Player's AS commands off the ground (its command table, Player_Child / Player_Adult: "Jump", "JumpNearCriff",
+// "JumpSand", "JumpStagger", "Fall", "FallSpiderWeb", "CliffHoldFall", "BackFlip", "SideStep", "CutJumpSt" /
+// "CutJumpEd", "ClimbJump", "CliffHoldJump"...). The table has no carry jump of its own (the Lift* commands are
+// LiftUp, LiftWait, LiftPut...: the arms, on the upper slot), so a holder's hop reads Jump -> Fall -> Land like any
+// other. Every landing ("Land", "LandDamage", "SideStepLand", "CutJumpLand"...) is on the ground: the way out.
+inline bool AirCommand(std::string_view name) {
+    if (name.find("Land") != std::string_view::npos) return false;
+    return name.find("Jump") != std::string_view::npos || name.find("Fall") != std::string_view::npos ||
+           name == "BackFlip" || name == "SideStep";
+}
+// `was`: in the air on the frame before; `air_command`: AirCommand of its player's command; `holding`: its Lifter
+// holds something; `dy`: their height over its own; `vy`: how fast their place rises (metres a second; 0 unknown).
+inline bool InAir(bool was, bool air_command, bool holding, float dy, float vy) {
+    if (!std::isfinite(dy) || !std::isfinite(vy)) return false;
+    if (air_command) return true;
     const float gap = std::fabs(dy);
-    return was ? gap >= kAirEndM : gap > kAirM;
+    if (!was) return holding && gap > kAirFarM;
+    return gap >= kAirEndM || std::fabs(vy) > kAirEndMps;
 }
 
 // The proof line: every kReportMs while anything was done, how often and how far it was off.

@@ -6214,18 +6214,21 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
     // JUMP (CoopNativeKeep::InAir; owner rc0130-cand 7c3cbe93f "when I jump on my screen, the puppet doesn't jump"):
     // a real Player that holds something is shown whatever its player plays, with no button and a keep on the ground
     // plane only (none in a player carry), so it stayed on the floor through its player's jump, ledge hop or fall.
-    // Off their height by more than kAirM while it holds: put on their whole place each frame (gravity 0 in
-    // NativeGravity), so it and what its Lifter holds rise and fall with them. On the ground the rules below stand.
+    // While their command is an air one (a real Player is live through one only as a holder: Planner third_lifter;
+    // any other is parked at once), or it holds and is far off their height: put on their whole place each frame
+    // (gravity 0 in NativeGravity), so it and what its Lifter holds rise, fall and land with them. This is the one
+    // writer of a holder's place in the air; on the ground the rules below stand (no put in a player carry).
     const bool holding = (slot.third_carried != 0 && slot.third_last_held) ||
                          (slot.object_actor != 0 && slot.object_last_held);
     const float dy = want[1] - at[1];
-    const bool air = CoopNativeKeep::InAir(slot.native_air, holding, dy);
+    const bool air = CoopNativeKeep::InAir(slot.native_air, t.anim && CoopNativeKeep::AirCommand(t.anim->name),
+                                           holding, dy, t.velocity ? (*t.velocity)[1] : 0.0f);
     if (air != slot.native_air) {
         slot.native_air = air;
         char buf[160];
         std::snprintf(buf, sizeof(buf),
-                      air ? " real Player in the air with its player while it holds (%.2f m off): put on their place, "
-                            "gravity 0"
+                      air ? " real Player in the air with its player (%.2f m off their height): put on their place "
+                            "each frame, gravity 0"
                           : " real Player down with its player again (%.2f m off): its own gravity",
                       static_cast<double>(dy));
         Say("P" + std::to_string(slot.number) + buf);
