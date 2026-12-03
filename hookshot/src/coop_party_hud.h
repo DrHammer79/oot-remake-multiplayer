@@ -55,6 +55,8 @@ inline constexpr std::uint64_t kPaneFlags = 0xa8;          // pane+: u32; bit 8 
 // alpha with its parents' as the last calc left it (what the draw uses).
 inline constexpr std::uint64_t kPaneOwnAlpha = 0x74;
 inline constexpr std::uint64_t kPaneDrawnAlpha = 0x78;
+inline constexpr std::uint32_t kOwnAlphaUsed = 1u << 3;     // pane flags: own alpha folded into +0x78 (file bit 1)
+inline constexpr float kDrawnMin = 0.001f;                   // the game's draw test (0x3a83126f at main+0x152c9fc)
 // A text pane inside one of our part copies ("Pa_CoopName_0/T_Text_00"), set as the game's path text call sets each pane
 // it matches (coop_pause_tab.h, the same calls run in the game for the pause pages' copies): f_8045b970 (kSetPaneText)
 // takes no path, only a pane of the layout itself, so it set nothing on our labels (0.11.13 row 291).
@@ -89,6 +91,10 @@ inline constexpr std::uint64_t kGaugePart = 0x6c8;         // gauge+: the part h
 inline constexpr std::uint64_t kHeartBase = 0x30;          // controller+: its BaseState animation (the setter's first)
 inline constexpr std::uint64_t kHeartGauge = 0x58;         // controller+: HeartGauge (f_833dcb60)
 inline constexpr std::uint64_t kPaneScale = 0x84;          // pane+: f32 scale x, y (after translate and rotate; NOT proven)
+// (Row 434, pre-gate run 1: +0x84 is NOT the scale: it reads -72 x -72 on a calculated 144 x 144 heart, 0 before any
+// calc, so a value the calc derives from the size. The pane's scale is +0x60, kPaneOwnScale: coop_map_icons.h
+// kPaneScaleAt, proven by row 383's mark. The run-time gauges' writes here (off: they crash) do nothing lasting.)
+inline constexpr std::uint64_t kPaneOwnScale = 0x60;
 // No pack: the run-time name lines' text part, from the game's own Common archive (dump romfs UI/Layout2Archive/
 // Common.Product.100 *.blarc, read with tools/puppet_pack/ui_pack.read_layout / part_layouts): MenuOverlay_00 (screens
 // table UIScreen: LifetimeGroup Resident, ArchiveCategory Common) is the only layout with PaMenuCategory_00 parts

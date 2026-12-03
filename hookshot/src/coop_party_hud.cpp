@@ -930,29 +930,51 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     return true;
 }
 
-// Row 434 watch: "" when the pane is not drawn (hidden, or its alpha with its parents' 0 at the last calc), else what
-// it is drawn as.
+// Row 434 watch: "" when the game would not draw the pane, else what it is drawn as. The game's own test (the alpha calc
+// main+0x152c890, its end 0x152c9f0..0x152ca14): the pane is drawn when +0x78 x (flag bit 3 ? 1 : own alpha) > 0.001.
+// +0x78 is written only by that calc (own x the parent's +0x78 with bit 3, the parent's alone without), which runs only
+// when the pane's dirty word (pane+0) has bit 5, set by the own-alpha setter (main+0x2d8ac0) only when the value
+// changes and the update mask (pane+4) has bit 5. So with bit 3, own 0 and +0x78 above 0 the calc has not run since:
+// said as STALE. A global matrix all 0 has never been calculated: every corner lands on one point, no pixels (the
+// pre-gate run 1 lines at the "centre" were these).
 std::string Hud::Drawn(Game& game, std::uint64_t pane, const char* name, float held, int menu_state) {
     std::uint32_t flags = 0;
     float own = -1.0f, drawn = 0.0f;
     if (pane == 0 || !ReadValue(game, pane + addr::kPaneFlags, flags) || (flags & 1u) == 0) return {};
-    if (!ReadValue(game, pane + addr::kPaneDrawnAlpha, drawn) || !(drawn > 0.0f)) return {};
+    if (!ReadValue(game, pane + addr::kPaneDrawnAlpha, drawn)) return {};
     ReadValue(game, pane + addr::kPaneOwnAlpha, own);
+    float m[12] = {};
+    game.Read(pane + addr::kPaneMatrix, m, sizeof m);
+    bool zero = true;
+    for (const float v : m) zero = zero && v == 0.0f;
+    if (zero) return {};
+    const bool own_used = (flags & addr::kOwnAlphaUsed) != 0;
+    const float shown = drawn * (own_used ? 1.0f : own);
+    if (!(shown > addr::kDrawnMin)) return {};
+    const bool stale = own_used && !(own > addr::kDrawnMin);
+    std::uint32_t words[2] = {};
+    game.Read(pane, words, sizeof words);
     float scale[2] = {};
-    game.Read(pane + addr::kPaneScale, scale, sizeof scale);
+    game.Read(pane + addr::kPaneOwnScale, scale, sizeof scale);
     std::uint32_t parent_flags = 0;
     float parent_drawn = -1.0f;
     if (frame_pane_ != 0) {
         ReadValue(game, frame_pane_ + addr::kPaneFlags, parent_flags);
         ReadValue(game, frame_pane_ + addr::kPaneDrawnAlpha, parent_drawn);
     }
-    char b[320];
-    std::snprintf(b, sizeof b, "%s (menu state %d): visible, drawn alpha %.2f, own %.2f (we hold %.2f), scale %.2f x %.2f; "
-                  "N_ScaleL_00 %s, drawn alpha %.2f, at (%.1f, %.1f) scale (%.3f, %.3f)",
-                  name, menu_state, static_cast<double>(drawn), static_cast<double>(own), static_cast<double>(held),
-                  static_cast<double>(scale[0]), static_cast<double>(scale[1]), (parent_flags & 1u) != 0 ? "visible" : "hidden",
-                  static_cast<double>(parent_drawn), static_cast<double>(frame_.left), static_cast<double>(frame_.top),
-                  static_cast<double>(frame_.scale_x), static_cast<double>(frame_.scale_y));
+    char b[480];
+    std::snprintf(b, sizeof b, "%s (menu state %d): visible, %s, +0x78 %.2f, own %.2f (we hold %.2f): drawn at %.2f by the "
+                  "game's test%s; own scale %.2f x %.2f; dirty word %#x, update mask %#x (alpha bit 5 %s); N_ScaleL_00 %s, "
+                  "+0x78 %.2f, at (%.1f, %.1f) scale (%.3f, %.3f)",
+                  name, menu_state, own_used ? "own alpha in its +0x78 (bit 3)" : "own alpha applied at the draw (no bit 3)",
+                  static_cast<double>(drawn), static_cast<double>(own), static_cast<double>(held), static_cast<double>(shown),
+                  stale ? " (STALE: own 0 yet +0x78 above 0, its alpha not recalculated since it changed; its children "
+                          "take this +0x78)" : "",
+                  static_cast<double>(scale[0]), static_cast<double>(scale[1]), words[0], words[1],
+                  (words[1] & 0x20u) != 0 ? "set" : "CLEAR: our alpha never reaches the calc",
+                  (parent_flags & 1u) != 0 ? "visible" : "hidden", static_cast<double>(parent_drawn),
+                  static_cast<double>(frame_.left), static_cast<double>(frame_.top), static_cast<double>(frame_.scale_x),
+                  static_cast<double>(frame_.scale_y));
     return b;
 }
 
@@ -995,13 +1017,12 @@ void Hud::Watch(Game& game, int menu_state, std::vector<std::string>* log) {
         }
         look(labels_[i].pane, LabelPart(i), labels_[i].alpha, "");
     }
-    // The game's own heart parts: said when drawn at the canvas centre (or never calculated); its new-heart effect also
-    // when drawn at a menu. Their own cap, so ours are never crowded out.
+    // The game's own heart parts: said when drawn at the canvas centre (its new-heart effect at a menu, in its own place,
+    // is the game's and not said: pre-gate run 1). Their own cap, so ours are never crowded out.
     for (const auto& [name, pane] : game_hearts_) {
         if (!log || game_lines_ >= kWatchLines) break;
-        const bool born = name.find("Pa_Born_00") != std::string::npos;
         const std::string d = Drawn(game, pane, name.c_str(), -1.0f, menu_state);
-        if (d.empty() || !(AtCentre(game, pane) || (born && menu_state != 0))) continue;
+        if (d.empty() || !AtCentre(game, pane)) continue;
         ++game_lines_;
         log->push_back(std::string(kSay) + "watch (row 434): THE GAME'S drawn: " + d + "; " + Pose(game, pane, name));
     }
@@ -1028,10 +1049,11 @@ bool Hud::AtCentre(Game& game, std::uint64_t pane) {
     if (pane == 0 || !game.Read(pane + addr::kPaneMatrix, m, sizeof m)) return false;
     bool zero = true;
     for (const float v : m) zero = zero && v == 0.0f;
+    if (zero) return false;   // (never calculated: no pixels, Drawn)
     // (the matrix's place is in the canvas's units, centre 0, y up: N_ScaleL_00's reads (-1920, 1080) on a 16:9 picture,
     // FrameFrom / the "frame:" log line; a box of 200 x 150 round the centre holds no HUD heart of ours or the game's,
     // which sit in the top left corner)
-    return zero || (std::fabs(m[9]) < kCentreBox[0] && std::fabs(m[10]) < kCentreBox[1]);
+    return std::fabs(m[9]) < kCentreBox[0] && std::fabs(m[10]) < kCentreBox[1];
 }
 
 std::string Hud::Pose(Game& game, std::uint64_t pane, const std::string& path) {
