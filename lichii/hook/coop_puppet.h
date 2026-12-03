@@ -1017,7 +1017,9 @@ private:
         std::uint32_t native_live_frames = 0;  // carry-hold-rc13: frames live on its place since the last park
         std::uint32_t take_log_frames = 0;  // carry-held-grav: post-take lines still to say (TakeLog)
         std::uint32_t take_log_number = 0;  // carry-held-grav: the frame number of the next post-take line
-        bool self_threw = false;       // row 419: the game's throw of our real Link was called this carry (once)
+        // Row 419: the game's throw of our real Link this carry (once); carry-fable-5: and its own steps after a no.
+        CoopLiftPlayer::third_hold::SelfThrow self_throw;
+        std::uint32_t self_throw_kind = 0;  // the Lifter's throw kind, as the game's reader answered (Pending::throw_kind)
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
         // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
         CoopLiftPlayer::SeatRide seat_ride;
@@ -1129,7 +1131,7 @@ private:
     enum class Pending {
         none, malloc, create, take, drop, remove, play, frame, sync, equip, unequip, hold, gravity,
         hold_check, move, sound, link_sound, link_effect, link_piece, link_navi, navi_red, stray, own_state, head_show, head_hair, flame, dress, as_var,
-        late_take, late_drop, carrier_pose
+        late_take, late_drop, carrier_pose, throw_kind
     };
     // A late create's next call (Slot::Late), if any is due; Finish of its take or drop.
     std::optional<Call> LateStep(Slot& slot, Guest& guest);
