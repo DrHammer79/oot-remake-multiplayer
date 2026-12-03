@@ -656,3 +656,98 @@ TEST_CASE("time: the test set is the host's only and off without the switch") {
     off.SaveLoaded(0);
     CHECK_FALSE(off.Due(100'000 * kMs, true, true));
 }
+
+TEST_CASE("time: ClockMayStand: a menu pause as before, an event only with World runs in force (pause-run-v2 phase 3)") {
+    using CoopTime::ClockMayStand;
+    // menu_paused, event_running, in force
+    CHECK(ClockMayStand(true, false, false));
+    CHECK(ClockMayStand(true, false, true));
+    CHECK_FALSE(ClockMayStand(false, true, false));  // solo, co-op idle, option off: an event is no pause (as before)
+    CHECK(ClockMayStand(false, true, true));         // in force: the others' clocks run on through our event
+    CHECK_FALSE(ClockMayStand(false, false, true));
+    CHECK_FALSE(ClockMayStand(false, false, false));
+}
+
+TEST_CASE("time: a host's event under World runs: a clock that stood is made up after the event (pause-run-v2 phase 3)") {
+    std::vector<proto::Message> send;
+    // The host talks for 10 s at dusk and its game stood its clock: once the talk ends it makes the time up (no
+    // nudge inside the event, issue 192), so the guests' clocks, which ran on, are not nudged back.
+    {
+        Sync host;
+        std::uint32_t clock = 64'000;
+        std::uint64_t t = 0;
+        for (int i = 0; i < 20; ++i, t += 100 * kMs, clock += 12) host.Tick(clock, true, t, send);
+        host.SetEvent(true);
+        host.SetPaused(CoopTime::ClockMayStand(false, true, true), t);
+        for (int i = 0; i < 100; ++i, t += 100 * kMs) {
+            host.Tick(clock, true, t, send);
+            CHECK_FALSE(host.TakeNudge());  // never inside the event
+        }
+        host.SetEvent(false);
+        host.SetPaused(CoopTime::ClockMayStand(false, false, true), t);
+        host.Tick(clock, true, t, send);
+        const auto n = host.TakeNudge();
+        REQUIRE(n.has_value());
+        CHECK(*n >= clock + 1'150);  // about 10 s x 120
+        CHECK(*n <= clock + 1'250);
+        CHECK(host.CatchUps() == 1);
+    }
+    // The game ran its clock through the event: nothing stood, nothing to make up.
+    {
+        Sync host;
+        std::uint32_t clock = 64'000;
+        std::uint64_t t = 0;
+        for (int i = 0; i < 20; ++i, t += 100 * kMs, clock += 12) host.Tick(clock, true, t, send);
+        host.SetEvent(true);
+        host.SetPaused(true, t);
+        for (int i = 0; i < 100; ++i, t += 100 * kMs, clock += 12) host.Tick(clock, true, t, send);
+        host.SetEvent(false);
+        host.SetPaused(false, t);
+        host.Tick(clock, true, t, send);
+        CHECK_FALSE(host.TakeNudge());
+        CHECK(host.CatchUps() == 0);
+    }
+    // Option not in force: an event is no pause, as before (nothing made up).
+    {
+        Sync host;
+        std::uint32_t clock = 64'000;
+        std::uint64_t t = 0;
+        for (int i = 0; i < 20; ++i, t += 100 * kMs, clock += 12) host.Tick(clock, true, t, send);
+        host.SetEvent(true);
+        host.SetPaused(CoopTime::ClockMayStand(false, true, false), t);
+        for (int i = 0; i < 100; ++i, t += 100 * kMs) host.Tick(clock, true, t, send);
+        host.SetEvent(false);
+        host.SetPaused(false, t);
+        host.Tick(clock, true, t, send);
+        CHECK_FALSE(host.TakeNudge());
+        CHECK(host.CatchUps() == 0);
+    }
+}
+
+TEST_CASE("time: a clock that jumps inside a pause or an event makes nothing up on the new time (pause-run-v2 phase 3)") {
+    std::vector<proto::Message> send;
+    Sync host;
+    std::uint32_t clock = 64'000;
+    std::uint64_t t = 0;
+    for (int i = 0; i < 20; ++i, t += 100 * kMs, clock += 12) host.Tick(clock, true, t, send);
+    host.SetEvent(true);
+    host.SetPaused(true, t);
+    // 5 s standing, then the event sets the clock to morning (a jump every game takes), then 5 s standing.
+    for (int i = 0; i < 50; ++i, t += 100 * kMs) host.Tick(clock, true, t, send);
+    clock = 21'600;
+    send.clear();
+    host.Tick(clock, true, t, send);
+    t += 100 * kMs;
+    int jumps = 0;
+    for (const auto& m : send) {
+        if (const auto* d = std::get_if<proto::TimeOfDay>(&m); d && (d->flags & proto::time_of_day::jump) != 0) ++jumps;
+    }
+    CHECK(jumps == 1);  // the jump goes out as before
+    CHECK(host.CatchUpsDropped() == 1);
+    for (int i = 0; i < 50; ++i, t += 100 * kMs) host.Tick(clock, true, t, send);
+    host.SetEvent(false);
+    host.SetPaused(false, t);
+    host.Tick(clock, true, t, send);
+    CHECK_FALSE(host.TakeNudge());  // not 10 s x 120 on top of the morning
+    CHECK(host.CatchUps() == 0);
+}

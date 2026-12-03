@@ -418,6 +418,53 @@ TEST_CASE("host sampler: typing (row 341) is a status bit of its own, sent on ch
   }
 }
 
+TEST_CASE("host sampler: world_stopped_bits, in force + in_cutscene = shielded, not stopped (pause-run-v2 phase 3)") {
+  namespace st = proto::status;
+  // The two masks co-op keys on (coop_objects.cpp kCounterAway, kSwitchAway).
+  const std::uint8_t counter = st::paused | st::in_menu | st::loading | st::in_cutscene;
+  const std::uint8_t sw = st::paused | st::loading;
+  SUBCASE("not in force (solo, co-op idle, option off): every mask as before") {
+    CHECK(world_stopped_bits(counter, false) == counter);
+    CHECK(world_stopped_bits(sw, false) == sw);
+    CHECK(world_stopped_bits(st::away, false) == st::away);
+  }
+  SUBCASE("in force: in_cutscene no longer stops, paused, loading, in_menu, dead keep") {
+    CHECK(world_stopped_bits(counter, true) == (st::paused | st::in_menu | st::loading));
+    CHECK(world_stopped_bits(sw, true) == sw);
+    CHECK(world_stopped_bits(st::away, true) == (st::paused | st::in_menu | st::loading | st::dead));
+  }
+  SUBCASE("the status table: a player's flags against the counters' mask") {
+    struct Row {
+      std::uint8_t flags;
+      bool in_force;
+      bool stopped;
+    };
+    const Row rows[] = {
+        {0, false, false},
+        {0, true, false},
+        {st::in_cutscene, false, true},   // 0.13.x / option off: his world stands in his event
+        {st::in_cutscene, true, false},   // in force: shielded only, his world runs
+        {st::paused, true, true},         // a pause menu that stops his world (not under "World runs")
+        {st::paused, false, true},
+        {st::loading, true, true},        // the one exception: a load
+        {st::loading | st::in_cutscene, true, true},  // a load inside an event
+        {st::paused | st::in_cutscene, true, true},
+        {st::in_menu, true, true},
+    };
+    for (const Row& r : rows) {
+      CHECK_MESSAGE(((r.flags & world_stopped_bits(counter, r.in_force)) != 0) == r.stopped, "flags ",
+                    static_cast<int>(r.flags), " in force ", r.in_force);
+    }
+  }
+  SUBCASE("the sent bits are unchanged: an event still sends in_cutscene, never paused") {
+    PlayerReading r = at(1.0f, false);
+    r.event_running = true;
+    r.event_whose = EventWhose::ours;
+    r.in_menu = true;  // a talk's choices
+    CHECK(status_bits(0, r, false) == (st::in_cutscene | st::in_menu));
+  }
+}
+
 TEST_CASE("host sampler: status_bits, every away bit (issue 150, away-status)") {
   namespace st = proto::status;
   PlayerReading r = at(1.0f, false);

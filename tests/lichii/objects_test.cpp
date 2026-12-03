@@ -7147,6 +7147,45 @@ TEST_CASE("objects: another player's event here keeps its bound actors acting, c
     CHECK(run(true, std::nullopt, 200).targeting);  // in our Link's event it is, as before
 }
 
+TEST_CASE("objects: a copy the game left out of our event (refused) is never guessed in, a member still is (pause-run-v2 phase 3)") {
+    // design-pause-run-v2 appendix D2.2: with "World runs" in force the gate refuses the event's pause of every actor
+    // that is in no event (CoopEventRefused), so its own AI acting no longer means the event moves it: without this
+    // every acting copy within kEventNpcM would be claimed by each event (handed over to us).
+    constexpr const char* kKeese = "Enemy_Keese";
+    struct Out {
+        bool partner = false;
+        bool targeting = false;
+    };
+    auto run = [&](bool refused, std::optional<bool> member) {
+        Sync sync;
+        sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+        Seen bat = Acting(0x100, 0x11, 100, 20.0f, "Fly", kKeese);
+        Tick(sync, 0, {bat});
+        const proto::ObjectId id = *sync.IdOf(0x100);
+        Own(sync, id, 2);
+        sync.SetEvent(true, 10 * kMs, true);
+        bat.event_member = member;
+        bat.refused = refused;
+        std::optional<std::uint8_t> flags;
+        for (std::uint64_t t = 10; t < 700; t += 66) {
+            sync.Receive(OwnerSample(id, 2, t * kMs, 20.0f, 100, "Fly"));
+            if (t >= 200) sync.NoteTakeover(0x100, t * kMs, "Attack");
+            for (const auto& p : All<proto::ObjectPresent>(Tick(sync, t * kMs, {bat}))) {
+                flags = p.objects[0].flags;
+            }
+        }
+        return Out{sync.EventPartner(0x100, 700 * kMs), flags && (*flags & kTargeting) != 0};
+    };
+    const Out guessed = run(false, std::nullopt);
+    CHECK(guessed.targeting);  // never refused (solo, option off, the emulator): as before, its own AI guesses it in
+    const Out refused = run(true, std::nullopt);
+    CHECK_FALSE(refused.partner);    // the game left it out: it follows its owner
+    CHECK_FALSE(refused.targeting);  // not claimed
+    const Out member = run(true, true);
+    CHECK(member.partner);  // the member test wins over the refused set (it joined the cast)
+    CHECK(member.targeting);
+}
+
 TEST_CASE("objects: our event's actor is flagged in_event in its samples (S2, issue 144)") {
     // The owner's side: an actor our Link's event binds (a scrub we talk to) carries
     // object_state::in_event in its samples, so every copy keeps its own logic meanwhile.
