@@ -535,9 +535,11 @@ public:
     static constexpr std::uint64_t kHealSteps = 30;
     static constexpr int kHealTries = 3;
     // B3 (3.4): asks of a BSA with no entry yet (a copy's AI asks before "native boss sync on"), kept this many frames
-    // for at most kMaxEarly BSAs (the oldest evicted), learnt when the entry is added as a copy.
+    // for at most kMaxEarly BSAs (the oldest evicted), learnt when the entry is added as a copy. Every actor's AI asks
+    // (Link, NPCs, all enemies), each its move again every frame: an ask equal to its BSA's newest only refreshes the
+    // step, and kMaxEarly is room for a busy scene's askers (review-design-342 01:11).
     static constexpr std::uint64_t kEarlySteps = 30;
-    static constexpr std::size_t kMaxEarly = 64;
+    static constexpr std::size_t kMaxEarly = 256;
     // B3 (3.5): a copy's "the owner's move waits" note, at most once per this many frames.
     static constexpr std::uint64_t kWaitNoteSteps = 300;
     // Twinrova hand-over: the frames a copy's own start of a move other than the owner's is answered busy, at most.
@@ -780,6 +782,8 @@ public:
 
     // Lines for the log since the last call (first sightings, first applies).
     std::vector<std::string> TakeNotes();
+    // B3 (3.4): the BSAs whose early asks are kept now (tests).
+    std::size_t EarlyBsas() const;
     // Everything forgotten, the block too (tests; co-op off).
     void Reset();
 

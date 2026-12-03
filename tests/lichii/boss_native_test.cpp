@@ -5019,3 +5019,21 @@ TEST_CASE("native boss: B3: a copy whose AI names no node says so, at most every
     }
     CHECK(said == 2);
 }
+
+TEST_CASE("native boss: B3: a busy scene's per-frame asks keep one early ask per BSA, the copy's among them") {
+    // review-design-342 01:11: the wrap sees every actor's ask, each asked again every frame.
+    Table t;
+    t.SetOn(true, true);
+    FakeGuest g;
+    for (int frame = 0; frame < 5; ++frame) {
+        for (std::uint64_t i = 0; i < 100; ++i) {
+            CHECK_FALSE(t.OnActionVerb(kBsa + 0x1000 * i, PlainAsk(40, kNode + i), false, false, std::nullopt, nullptr,
+                                       nullptr, 2));
+        }
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+    }
+    CHECK(t.EarlyBsas() == 100);
+    t.Publish({Boss{kActor, kBsa + 0x1000 * 57, Role::copy, "Enemy_DungeonBoss_Gohma", 2}});
+    CHECK(t.Totals().early_asks_learnt == 1);  // its list held 1 ask
+    CHECK(t.EarlyBsas() == 99);
+}
