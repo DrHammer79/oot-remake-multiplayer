@@ -13,6 +13,7 @@
 namespace {
 
 namespace P = CoopPauseWorld;
+constexpr P::MenuGate kUp{true, false};   // a menu in front
 constexpr std::uint64_t kBase = 0x80020000;
 constexpr std::uint64_t kGlobal = 0x85000000, kManager = 0x86000000, kArray = 0x86100000;
 
@@ -117,19 +118,69 @@ TEST_CASE("pause world: on by default, so every failure falls back to 0.12.0's p
     const P::Snapshot held = P::Take(m.Reader(), kBase);
     REQUIRE(held.ok);
     // Not in force (the host turned it off, solo, co-op idle): nothing, whatever else is true.
-    CHECK(P::PlanFor(false, true, false, held) == P::Plan::kIdle);
-    CHECK(P::PlanFor(false, false, true, P::Snapshot{}) == P::Plan::kIdle);
+    CHECK(P::PlanFor(false, true, false, held, kUp) == P::Plan::kIdle);
+    CHECK(P::PlanFor(false, false, true, P::Snapshot{}, kUp) == P::Plan::kIdle);
     // In force: the menu's hold is let go.
-    CHECK(P::PlanFor(true, true, false, held) == P::Plan::kRelease);
+    CHECK(P::PlanFor(true, true, false, held, kUp) == P::Plan::kRelease);
     // The fallbacks: an exe with no call/cas, a release that failed this session, a manager not read.
-    CHECK(P::PlanFor(true, false, false, held) == P::Plan::kFallback);
-    CHECK(P::PlanFor(true, true, true, held) == P::Plan::kFallback);
-    CHECK(P::PlanFor(true, true, false, P::Take(Memory{}.Reader(), kBase)) == P::Plan::kFallback);
+    CHECK(P::PlanFor(true, false, false, held, kUp) == P::Plan::kFallback);
+    CHECK(P::PlanFor(true, true, true, held, kUp) == P::Plan::kFallback);
+    CHECK(P::PlanFor(true, true, false, P::Take(Memory{}.Reader(), kBase), kUp) == P::Plan::kFallback);
     // Nothing of the menu's held (free play, or only an event's hold): wait, release nothing.
     m.Put32(kArray + P::kHoldSize * 1 + P::kHoldCount, 0);
-    CHECK(P::PlanFor(true, true, false, P::Take(m.Reader(), kBase)) == P::Plan::kWait);
+    CHECK(P::PlanFor(true, true, false, P::Take(m.Reader(), kBase), kUp) == P::Plan::kWait);
     m.Put32(kArray + P::kHoldCount, 1);   // (hold 0, key 0x100: not the menu's)
-    CHECK(P::PlanFor(true, true, false, P::Take(m.Reader(), kBase)) == P::Plan::kWait);
+    CHECK(P::PlanFor(true, true, false, P::Take(m.Reader(), kBase), kUp) == P::Plan::kWait);
+}
+
+// design-pause-run Changes 2026-12-03: the release is gated on a menu. The ocarina (OcarinaPauseOn) and the load check
+// (LoadCheck) take the same three holds with no menu in front: they must pause as the game does.
+TEST_CASE("pause world: the menu gate, Pre/GamePause only with a menu in front, PostGamePause also in its 1 s tail") {
+    constexpr P::MenuGate none{false, false}, tail{false, true}, up{true, false};
+    struct GateRow {
+        std::uint32_t key;
+        P::MenuGate gate;
+        P::Plan plan;
+    };
+    const GateRow rows[] = {
+        {0xb584333eu, none, P::Plan::kWait},    {0xba597383u, none, P::Plan::kWait},
+        {0x90ddf88bu, none, P::Plan::kWait},    // (no menu, no tail: the ocarina, a load check)
+        {0xb584333eu, tail, P::Plan::kWait},    {0xba597383u, tail, P::Plan::kWait},
+        {0x90ddf88bu, tail, P::Plan::kRelease},   // (the closing state as the menu goes down)
+        {0xb584333eu, up, P::Plan::kRelease},   {0xba597383u, up, P::Plan::kRelease},
+        {0x90ddf88bu, up, P::Plan::kRelease},   {0x100u, up, P::Plan::kWait},   // (not the menu's: never)
+    };
+    for (const GateRow& r : rows) {
+        Memory m;
+        m.Manager({1});
+        m.Put32(kArray + P::kHoldKey, r.key);
+        const P::Snapshot s = P::Take(m.Reader(), kBase);
+        REQUIRE(s.ok);
+        CAPTURE(r.key);
+        CAPTURE(r.gate.menu_up);
+        CAPTURE(r.gate.tail);
+        CHECK(P::PlanFor(true, true, false, s, r.gate) == r.plan);
+        CHECK(P::MayGo(r.key, r.gate) == (r.plan == P::Plan::kRelease));
+        CHECK(P::PlanFor(false, true, false, s, r.gate) == P::Plan::kIdle);   // (solo, idle: nothing either way)
+    }
+    // Pre held (the ocarina) and Post held in the tail: only Post goes.
+    Memory m;
+    m.Manager({1, 1});
+    m.Put32(kArray + P::kHoldKey, 0xb584333eu);
+    m.Put32(kArray + P::kHoldSize + P::kHoldKey, 0x90ddf88bu);
+    const P::Snapshot both = P::Take(m.Reader(), kBase);
+    const P::Hold* h = P::Releasable(both, tail);
+    REQUIRE(h != nullptr);
+    CHECK(h->key == 0x90ddf88bu);
+    CHECK(P::Releasable(both, none) == nullptr);
+    CHECK(P::Releasable(both, up)->key == 0xb584333eu);
+    // The tail: 1 s after the last update with a menu in front, never before one, never on a clock that went back.
+    CHECK_FALSE(P::InTail(0, 1000));
+    CHECK(P::InTail(1000, 1000));
+    CHECK(P::InTail(1000, 1000 + P::kTailUs));
+    CHECK_FALSE(P::InTail(1000, 1001 + P::kTailUs));
+    CHECK_FALSE(P::InTail(2000, 1000));
+    CHECK(P::kTailUs == 1000000);
 }
 
 TEST_CASE("pause world: the world runs only while screen updates keep coming") {
@@ -138,4 +189,86 @@ TEST_CASE("pause world: the world runs only while screen updates keep coming") {
     CHECK(P::Fresh(1000, 1000 + P::kFreshUs));
     CHECK_FALSE(P::Fresh(1000, 1001 + P::kFreshUs));   // (the screens stopped: our Link's input is not kept off)
     CHECK_FALSE(P::Fresh(2000, 1000));   // (a clock that went back: not fresh)
+}
+
+// design-pause-run phase 1: the live picture follows WorldRuns (BackdropPlan), for every menu kind x world runs x what
+// we already hold hidden; the restore on every drop is the same table's world_runs false rows.
+TEST_CASE("pause world: BackdropPlan, the live picture iff the world runs") {
+    using K = P::MenuKind;
+    const P::PaneSet menu = P::PanesOf(K::kMenu), quick = P::PanesOf(K::kQuick);
+    const auto all = static_cast<P::PaneSet>(menu | quick);
+    CHECK(menu == 0x1);    // MenuBG_00 P_Capture_00
+    CHECK(quick == 0x6);   // ShortCutBG_00 P_CaptureBG_00 + P_CaptureClearBG_00
+    CHECK(P::PanesOf(K::kForms) == 0);
+    CHECK(P::PanesOf(K::kNone) == 0);
+    for (const K kind : {K::kNone, K::kMenu, K::kQuick, K::kForms}) {
+        for (const bool runs : {false, true}) {
+            for (unsigned hidden = 0; hidden <= all; ++hidden) {
+                if ((hidden & ~all) != 0) continue;
+                const auto h = static_cast<P::PaneSet>(hidden);
+                const P::Backdrop b = P::BackdropPlan(runs, kind, h);
+                const bool live = runs && (kind == K::kMenu || kind == K::kQuick);
+                const P::PaneSet want = live ? P::PanesOf(kind) : P::PaneSet{0};
+                CAPTURE(static_cast<int>(kind));
+                CAPTURE(runs);
+                CAPTURE(hidden);
+                CHECK(b.layer_on == live);   // (forms: no layer call, its menu makes none in a session)
+                CHECK(b.hide == (want & ~h));
+                CHECK(b.restore == (h & ~want));
+                CHECK((b.hide & b.restore) == 0);
+                // After the plan we hold exactly the panes the menu's live picture wants: nothing left hidden
+                // behind a menu whose world stopped, nor behind another menu's backdrop.
+                CHECK(static_cast<P::PaneSet>((h | b.hide) & ~b.restore) == want);
+                if (!runs) CHECK(b.restore == h);   // (every drop of WorldRuns shows every pane again)
+                // Owner question 3 answer a: a page that keeps the game's picture is the world-stopped row.
+                const P::Backdrop kept = P::BackdropPlan(runs, kind, h, true);
+                CHECK_FALSE(kept.layer_on);
+                CHECK(kept.hide == 0);
+                CHECK(kept.restore == h);
+            }
+        }
+    }
+    // The table: one source, names as the romfs layouts give them.
+    CHECK(std::string(P::kBackdropPanes[0].screen) == "MenuBG_00");
+    CHECK(std::string(P::kBackdropPanes[0].pane) == "P_Capture_00");
+    CHECK(P::kBackdropPanes[1].screen_hash == 0xc5a49707u);
+    CHECK(P::kBackdropPanes[0].screen_hash == 0xf5b7168bu);
+    CHECK(std::string(P::MenuName(K::kQuick)) == "quick");
+}
+
+TEST_CASE("pause world: the menu layer's index, as SeqOneShotSetLayerVisible's run searches the registry") {
+    Memory m;
+    constexpr std::uint64_t kReg = 0x87000000, kG1 = 0x87100000, kG2 = 0x87200000, kT1 = 0x87300000,
+                            kT2 = 0x87400000;
+    m.Put32(kReg + P::kRegistryBits, (1u << 3) | (1u << 5));
+    m.Put64(kReg + P::kRegistryGroups + 8 * 3, kG1);
+    m.Put64(kReg + P::kRegistryGroups + 8 * 5, kG2);
+    // Group 3: tags without the menu's.
+    m.Put32(kG1 + P::kGroupCap, 4);
+    m.Put32(kG1 + P::kGroupCount, 3);
+    m.Put64(kG1 + P::kGroupTags, kT1);
+    m.Put32(kT1, 0x10), m.Put32(kT1 + 4, 0x20), m.Put32(kT1 + 8, 0xfffffff0u);
+    m.Put32(kG1 + P::kGroupIndex, 1);
+    // Group 5: sorted tags with it.
+    const std::uint32_t tags[] = {0x01000000u, 0x1b6ce343u, 0x450f9d67u, 0xabb747f4u, 0xb9f65e9au};
+    m.Put32(kG2 + P::kGroupCap, 8);
+    m.Put32(kG2 + P::kGroupCount, 5);
+    m.Put64(kG2 + P::kGroupTags, kT2);
+    for (std::uint32_t i = 0; i < 5; ++i) m.Put32(kT2 + 4 * i, tags[i]);
+    m.Put32(kG2 + P::kGroupIndex, 7);
+    CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == 7);
+    for (const std::uint32_t t : tags) CHECK(P::LayerIndex(m.Reader(), kReg, t) == 7);   // (every place of the search)
+    CHECK(P::LayerIndex(m.Reader(), kReg, 0x20) == 1);
+    CHECK(P::LayerIndex(m.Reader(), kReg, 0x12345678) == -1);
+    // A group whose count is past its cap is skipped, as the run's `ccmp; b.hs`.
+    m.Put32(kG2 + P::kGroupCount, 9);
+    CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == -1);
+    m.Put32(kG2 + P::kGroupCount, 0);
+    CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == -1);
+    // One tag: no loop, tags[0] alone.
+    m.Put32(kG2 + P::kGroupCount, 1);
+    m.Put32(kT2, P::kMenuLayerTag);
+    CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == 7);
+    CHECK(P::LayerIndex(m.Reader(), 0, P::kMenuLayerTag) == -1);
+    CHECK(P::LayerIndex(Memory{}.Reader(), kReg, P::kMenuLayerTag) == -1);
 }
