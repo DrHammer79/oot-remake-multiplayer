@@ -3104,14 +3104,18 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         }
         // pvp-knockdown-2 (coop_pvp_native.h CopySteps): a _Pvp copy's hits, read here too, where its step has them.
         // The record holds an attack for this one frame (the next step takes the emptied slot) and the walk runs
-        // every two, so the walk read half of the hits with no count, no kind and no strength. The sum is the game's
-        // own count, before anything below changes it; a step that took our own replay is not a hit of our game's.
+        // every two, so the walk read half of the hits with no count, no kind and no strength. The count is the
+        // Life's own word (+0x228, as the walk read it; the step's sum when unread), before anything below changes
+        // the sum; a step that took our own replay is not a hit of our game's.
         if (taken_copy && CoopPvpNative::TheCopyLives().Holds(a) &&
             CoopPvpNative::TheCopySteps().Moved(a, CoopHitReplay::Fingerprint(*taken_copy),
                                                 replay_taken != CoopHitReplay::kNoId)) {
             CoopPvpNative::CopyStepHit hit;
             hit.life = a;
             hit.sum = *sum;
+            if (std::int32_t hurt = 0; CoopRuntime::Read(a + CoopPvpNative::kCopyLifeHurt, &hurt, sizeof hurt)) {
+                hit.sum = hurt;
+            }
             if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, hit.record.data(), sizeof hit.record) &&
                 CoopPvpNative::RecordHasAttack(hit.record)) {
                 hit.attacker = CoopHitReplay::ResolveAttacker(hit.record, CoopRuntimeRead);
