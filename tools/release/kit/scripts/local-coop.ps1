@@ -701,13 +701,63 @@ function Get-KitLocalRunning([string]$Game) {
     return @($out | Sort-Object -Unique)
 }
 
+# Row 446: game 1 started alone keeps the picture shape it started with (the game reads HOS_ASPECT / HOS_OUTPUT_RES
+# once, at its start: Hookshot patch 0047), so in its half it showed bars while the games started here filled theirs.
+# With -Restart (the module asks it only after the player pressed Start twice: "Save first"), game 1 ($HostPid, the
+# exe $Exe) is closed as its window's close button does (WM_CLOSE: the game exits) and started again as
+# Start-KitLocalCoop starts game 1: its part's shape, OOT_COOP_LOCAL_HOST on the same $Port and $Password (the same
+# session, so the others join it), controller 1 and the keyboard, its own folder and saves (its player loads a save or
+# presses Continue, as every player of the session does). Never a lost game: when the window does not take the close or
+# the game does not end within $CloseSeconds, game 1 keeps running as it is (it hosts already) and 'kept' comes back.
+# Returns @{ State = 'restarted' | 'kept' | 'lost'; Game = the new process or $null; Why = '' or one line }.
+# $Launch: tests (a scriptblock starting the game: the process); $Close: tests (closing the old one: $true when asked).
+function Restart-KitLocalHost([string]$Exe, [int]$HostPid, [int]$Port, [string]$Password, [int]$Fps, [hashtable]$Layout,
+        [int]$CloseSeconds = 20, [scriptblock]$Launch = $null, [scriptblock]$Close = $null) {
+    $old = $null
+    try { $old = Get-Process -Id $HostPid -ErrorAction Stop } catch { return @{ State = 'kept'; Game = $null; Why = "Game 1 (process $HostPid) was not found, so it was not restarted." } }
+    $path = "$($old.Path)"
+    $same = $true   # (the process's exe not readable: it is the pid game 1 gave for itself)
+    if ($path) { try { $same = [string]::Equals([System.IO.Path]::GetFullPath($path), [System.IO.Path]::GetFullPath($Exe), [StringComparison]::OrdinalIgnoreCase) } catch { $same = $false } }
+    if (-not $same) {
+        return @{ State = 'kept'; Game = $null; Why = 'Game 1 was not restarted (another program has its process number).' }
+    }
+    $asked = $false
+    try { $asked = if ($Close) { [bool](& $Close $old) } else { $old.CloseMainWindow() } } catch { }
+    if (-not $asked) { return @{ State = 'kept'; Game = $null; Why = 'This game did not take the close, so it keeps its picture (bars in its part).' } }
+    $ended = $false
+    try { $ended = $old.WaitForExit($CloseSeconds * 1000) } catch { }
+    if (-not $ended) { return @{ State = 'kept'; Game = $null; Why = "This game did not close in $CloseSeconds s, so it keeps its picture (bars in its part)." } }
+    $dir = Split-Path -Parent $Exe
+    $saved = @{}
+    $keys = $script:KitLocalRunKeys + @('HOS_RESTART_OF')
+    foreach ($k in $keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
+    $script:KitLocalPlayer1Color = "$($saved['LICHII_COOP_COLOR'])"   # (the colour the kit gave game 1, kept)
+    $g = $null; $why = ''
+    try {
+        Remove-Item -Path 'env:HOS_RESTART_OF' -ErrorAction SilentlyContinue   # (game 1 may itself have been a restart of Longshot's)
+        Set-KitLocalEnvironment 1 $Port $Password $Fps (Get-KitLocalPlayerShape $Layout 1 $dir)
+        for ($try = 1; $try -le 2 -and -not $g; $try++) {   # (one more try: the old one's files may still be let go)
+            try {
+                $g = if ($Launch) { & $Launch } else { Start-Process -FilePath $Exe -WorkingDirectory $dir -PassThru -ErrorAction Stop }
+            } catch { $why = $_.Exception.Message }
+            if (-not $g -and $try -lt 2) { Start-Sleep -Seconds 2 }
+        }
+    } finally {
+        foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
+    }
+    if (-not $g) { return @{ State = 'lost'; Game = $null; Why = "Game 1 did not start again: $why" } }
+    return @{ State = 'restarted'; Game = $g; Why = '' }
+}
+
 # Started from game 1 (its Local co-op page, Start the games / Start missing games: the module runs
 # local-coop-start.ps1): game 1 runs already and hosts the session on $Port with $Password; the games of players 2 to
 # $Players that do not run are started into it, as Start-KitLocalCoop starts them (the same folders, files, controllers,
 # frame cap), and placed in their part of the screen (game 1's own window is moved too unless it fills the screen).
 # A game that runs already is left as it is (its player is in, or joins again from its own menu). $Result gets what
 # happened, for the game's page: started=2,3 / running=4 / failed=... / problem=<one line>. Returns the started games.
-function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result) {
+# -Restart (row 446): game 1 is restarted first with its part's shape (Restart-KitLocalHost), then the others start.
+function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port, [string]$Password, [int]$HostPid, [string]$Result,
+        [switch]$Restart, [int]$Pause = 12) {
     $game = Split-Path -Parent $Exe
     $Players = [math]::Max(2, [math]::Min(4, $Players))
     $running = @(Get-KitLocalRunning $game)
@@ -737,6 +787,15 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     $saved = @{}
     foreach ($k in $script:KitLocalRunKeys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k) }
     $layout = Get-KitLocalLayout $Players
+    $host1 = $null   # (row 446: game 1 started again, its window placed with the others)
+    if ($Restart -and $HostPid -gt 0) {
+        $r = Restart-KitLocalHost $Exe $HostPid $Port $Password $fps $layout
+        Write-Host "Local co-op: game 1: $($r.State)$(if ($r.Why) { ": $($r.Why)" })"
+        if ($r.State -eq 'restarted') {
+            $host1 = $r.Game
+            if ($want.Count) { Start-Sleep -Seconds $Pause }   # (game 1 first: it hosts; the others keep trying until it is up)
+        } elseif ($r.Why) { $problem = $r.Why }
+    }
     try {
         foreach ($p in $want) {
             $exeN = Join-Path $folders[$p - 2] (Split-Path -Leaf $Exe)
@@ -748,29 +807,33 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
-    if (-not $problem) { $problem = if ($note) { $note } else { $slow } }   # (a game that did not start says more than the RAM)
+    if (-not $problem) { $problem = if ($note) { $note } else { $slow } }   # (a restart that did not happen is said first)   # (a game that did not start says more than the RAM)
     $problem = ($problem -replace '[\r\n]+', ' ').Trim()   # (one line of the result file)
     $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n"
     if ($Result) { try { [System.IO.File]::WriteAllText($Result, $line) } catch { } }
     # The windows: every game of the session in its part of the screen (game 1 too when it is in a window). Game 1 started
-    # alone keeps the picture's shape it started with (the game sets it at its start): its picture fits its part, with
-    # bars at two sides when the shapes differ, until it is started again from Start Squadala.bat with the others.
+    # alone keeps the picture's shape it started with (the game sets it at its start) unless it was restarted (-Restart,
+    # row 446): kept, its picture fits its part with bars at two sides when the shapes differ.
     try {
         Initialize-KitLocalWin32
         $rects = $layout.Rects
-        if ($HostPid -gt 0) {
+        if ($HostPid -gt 0 -and -not $host1) {
             $h = [KitLocalWin32]::MainWindow([uint32]$HostPid)
             if ($h -ne [IntPtr]::Zero -and -not [KitLocalWin32]::FillsScreen($h)) { Set-KitLocalWindowPlace $h $rects[0] 1 }
         }
+        # (each window once it shows: game 1 started again (row 446) first, player 1's part, then the started ones)
+        $place = @(); $who = @()
+        if ($host1) { $place += $host1; $who += 1 }
+        for ($i = 0; $i -lt $games.Count; $i++) { $place += $games[$i]; $who += $started[$i] }
         $until = (Get-Date).AddSeconds(120)
         $placed = @{}
-        while ($placed.Count -lt $games.Count -and (Get-Date) -lt $until) {
-            for ($i = 0; $i -lt $games.Count; $i++) {
+        while ($placed.Count -lt $place.Count -and (Get-Date) -lt $until) {
+            for ($i = 0; $i -lt $place.Count; $i++) {
                 if ($placed[$i]) { continue }
-                if ($games[$i].HasExited) { $placed[$i] = $true; continue }
-                $h = [KitLocalWin32]::MainWindow([uint32]$games[$i].Id)
+                if ($place[$i].HasExited) { $placed[$i] = $true; continue }
+                $h = [KitLocalWin32]::MainWindow([uint32]$place[$i].Id)
                 if ($h -eq [IntPtr]::Zero) { continue }
-                Set-KitLocalWindowPlace $h $rects[$started[$i] - 1] $started[$i]
+                Set-KitLocalWindowPlace $h $rects[$who[$i] - 1] $who[$i]
                 $placed[$i] = $true
             }
             Start-Sleep -Milliseconds 500
