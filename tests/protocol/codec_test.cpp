@@ -3779,11 +3779,24 @@ TEST_CASE("player sample: row 324's s32 AS variables ride in their own component
   Message back;
   REQUIRE(decode(raw, back) == Error::none);
   CHECK(std::get<PlayerSample>(back) == s);
-  // Written last: u16 id 9, u16 length 4, one s32. An older build skips id 9 and keeps the rest.
-  REQUIRE(raw.size() > 8);
-  const std::size_t at = raw.size() - 8;
+  // Written last: u16 id 9, u16 length, one s32 a name. An older build skips id 9 and keeps the rest.
+  constexpr std::size_t kIntsLen = 4 * kAsVarIntNames.size();
+  REQUIRE(raw.size() > 4 + kIntsLen);
+  const std::size_t at = raw.size() - 4 - kIntsLen;
   CHECK(raw[at] == 9);
-  CHECK(raw[at + 2] == 4);
+  CHECK(raw[at + 2] == kIntsLen);
+  // carry-walk-fable-4: an older sender's component holds the first name only: the others arrive as unsent.
+  Bytes one = raw;
+  one[at + 2] = 4;  // (the bytes after it become a component this build does not know: id 201, 8 bytes)
+  one[at + 8] = 201;
+  one[at + 9] = 0;
+  one[at + 10] = 8;
+  one[at + 11] = 0;
+  PlayerSample first_only = s;
+  first_only.as_vars->ints->fill(kAsVarIntUnsent);
+  (*first_only.as_vars->ints)[0] = -3;
+  REQUIRE(decode(one, back) == Error::none);
+  CHECK(std::get<PlayerSample>(back) == first_only);
   Bytes older = raw;
   older[at] = 201;
   PlayerSample without = s;
@@ -3793,7 +3806,7 @@ TEST_CASE("player sample: row 324's s32 AS variables ride in their own component
   // A component shorter than one s32 a name is refused.
   Bytes cut = raw;
   cut[at + 2] = 2;
-  cut.resize(cut.size() - 2);
+  cut.resize(at + 4 + 2);
   CHECK(decode_bytes(cut) != Error::none);
 }
 

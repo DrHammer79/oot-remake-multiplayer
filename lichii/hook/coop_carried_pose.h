@@ -234,7 +234,16 @@ inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now, bool
 // showing. U is never guessed: it is read from our own Link's slots (the slot playing 'LiftWait', else a command
 // whose name holds 'Upper': 'LiftWait' and 'ItemEmptyUpper' are the same command class in the AS file). No U: the
 // pinned clip as before.
-inline constexpr std::string_view kWalkCommand = "LiftWait";
+// carry-walk-fable-4 (owner rc0130 cd044db67: "gliding while carrying persists"; A 12223-12439: 'LiftWait' asked 17
+// times on slot 1, never shown). The command was the wrong one. The game's own lift code (main+0x26b4fe8-0x26b50dc)
+// asks 'LiftWait' on slots 0-3 (mask 0xf) only when the held thing's LiftableType is 1 (RockM: the command's whole
+// tree is the one clip Lift_Wait_RockM, root node 8923); for every other thing it asks 'CommonUpper' on slots 1-3
+// (mask 0xe: Upper, RightArm, LeftArm) over 'Wait' on slot 0. CommonUpper's tree picks Pose_<Type> / _Run by the AS
+// variable LiftableType (coop::protocol::kAsVarIntNames; coord reports/asb-walk). So: CommonUpper on the three
+// slots, LiftableType written, and slot 0 follows its player's sampled stand or move from the first frame (no
+// pinned 'LiftUp', which was the glide: b1965401a).
+inline constexpr std::string_view kWalkCommand = "CommonUpper";
+inline constexpr std::int32_t kUpperSlots = 3;  // kUpperSlot and the two after it (the game's mask 0xe)
 // carry-walk-fable-2 (owner rc0130 3d547c248: "Walking around while carrying still glides"): U was looked for only on
 // our own Link, as the slot playing 'LiftWait' or an '...Upper' command. The held player's Link never carries, so on
 // the held game U stayed 0 for the whole session (B 16248, the one walk-layer line: slots 0 'Wait', 1 '', 4 'Wait',
@@ -256,17 +265,20 @@ public:
         play_upper,  // play kWalkCommand on slot Upper() of the real Player
         sync_upper,  // the layer is over: slot Upper() follows slot 0 again (the game's own slot sync), once
     };
-    static constexpr std::uint64_t kAskGapFrames = 10;  // between two asks (a play shows from the next frame on)
-    static constexpr int kMaxAsks = 30;                 // asks a carry; then left as it is (said once: GaveUp)
+    static constexpr std::uint64_t kAskGapFrames = 2;  // between two asks (a play shows from the next frame on)
+    static constexpr int kMaxAsks = 90;                // asks a carry; then left as it is (said once: GaveUp)
     // One director frame. `want`: its Lifter holds an object, its sample is no Lift* command and its carry clip is
     // held; `upper`: the upper slot (0 or less: not known); `shows`: slot `upper` plays kWalkCommand now.
     Do Frame(bool want, std::int32_t upper, bool shows, std::uint64_t frame) {
         if (!want || upper <= 0) {
-            const bool asked = asks_ > 0;
+            if (asks_ > 0) sync_left_ = kUpperSlots;  // every slot asked goes back to following slot 0, one a frame
             asks_ = 0;
             shows_ = false;
             gave_up_said_ = false;
-            return asked ? Do::sync_upper : Do::nothing;  // (upper_ kept for the sync)
+            if (sync_left_ <= 0) return Do::nothing;
+            sync_slot_ = upper_ + (kUpperSlots - sync_left_);  // (upper_ kept for the sync)
+            --sync_left_;
+            return Do::sync_upper;
         }
         upper_ = upper;
         shows_ = shows;
@@ -279,6 +291,10 @@ public:
     }
     bool Shows() const { return shows_; }  // slot 0 may follow the sample: the arms are up on the upper slot
     std::int32_t Upper() const { return upper_; }
+    // The slot of the ask Frame just gave (play_upper): Upper(), +1, +2 in turn, so all kUpperSlots get the command.
+    std::int32_t AskSlot() const { return upper_ + (asks_ > 0 ? (asks_ - 1) % kUpperSlots : 0); }
+    std::int32_t SyncSlot() const { return sync_slot_; }  // the slot of the sync Frame just gave (sync_upper)
+    bool Syncing() const { return sync_left_ > 0; }       // syncs still owed after the carry
     int Asks() const { return asks_; }
     bool GaveUp() {  // true once a carry, when the asks ran out without the slot showing it
         if (asks_ < kMaxAsks || shows_ || gave_up_said_) return false;
@@ -288,6 +304,8 @@ public:
 
 private:
     std::int32_t upper_ = -1;
+    std::int32_t sync_slot_ = -1;
+    int sync_left_ = 0;
     int asks_ = 0;
     std::uint64_t asked_frame_ = 0;
     bool shows_ = false;
@@ -377,7 +395,8 @@ private:
             if ((mask & 1u) == 0 || (e_[n].*key).load(std::memory_order_acquire) != value) continue;
             if (now_ms >= e_[n].until_ms.load(std::memory_order_acquire)) return false;  // stale: not ours any more
             if (slot != 0) {  // carry-fable-5: its upper slot keeps kWalkCommand; every other slot is its own
-                if (slot != e_[n].upper.load(std::memory_order_acquire) || command == kWalkCommand) return false;
+                const std::int32_t up = e_[n].upper.load(std::memory_order_acquire);
+                if (up <= 0 || slot < up || slot >= up + kUpperSlots || command == kWalkCommand) return false;
                 std::lock_guard lock(mutex_);
                 ++e_[n].skipped;
                 return true;
