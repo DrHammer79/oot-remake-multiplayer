@@ -83,6 +83,7 @@
 #include "coop_camera.h"
 #include "coop_colors.h"
 #include "coop_chat.h"
+#include "coop_hud_hearts.h"
 #include "coop_hud.h"  // the HUD's hearts (PLAYER_LIFE), docs/overlay.md
 #include "coop_cheats.h"
 #include "coop_link_life.h"
@@ -1279,7 +1280,13 @@ public:
         }
         session_->set_typing(g_typing.load(std::memory_order_relaxed));  // SetTyping (row 341)
         if (memory) {  // docs/flags.md, "Saves": no scene for a while is the title screen
-            session_->set_scene_readable(coop::host::PlayerReader(*memory).read_scene().has_value());
+            const bool scene_reads = coop::host::PlayerReader(*memory).read_scene().has_value();
+            session_->set_scene_readable(scene_reads);
+            // Our double defence, told to the others (design-race-hearts-dd). Only while the scene reads: at the
+            // title or in a load the flag may read false and would clear what we said.
+            CoopHud::SetOwnDefence(scene_reads
+                                       ? coop::host::GameFlags(*memory).get_bool(CoopHudHearts::kDefenceUpHash)
+                                       : std::nullopt);
         }
 #ifdef COOP_HOOKSHOT
         // The title's menu up: a guest's load through it is a save load (player report #96, docs/flags.md "Saves").

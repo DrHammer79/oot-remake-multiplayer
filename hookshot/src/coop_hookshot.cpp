@@ -1760,12 +1760,17 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
         menu_up = g_party.game_menu_up;
     }
     if (PartyTest() && !menu_up) blocks = CoopPartyHud::TestBlocks(now), own = CoopPartyHud::TestOwn();
-    // Double defence is one for all players (a shared flag): ours is theirs. Race mode shares no flag and no message
-    // carries theirs, so it is off on their hearts then.
-    if (!blocks.empty() && !CoopRaceMode::InForce()) {
-        CoopHook::EmulatorMemory memory(g_system.ApplicationMemory(), CoopRuntime::MainBase());
-        const bool defence = coop::host::GameFlags(memory).get_bool(CoopPartyHud::kDefenceUpHash).value_or(false);
-        for (auto& b : blocks) b.double_defence = defence;
+    // Double defence (design-race-hearts-dd): each block has what that player's own game said (MOD_DATA
+    // coop/defence, set where the blocks are built). In co-op the flag is shared, so our own also counts for everyone
+    // (as before, and for a 0.13.0 player who says nothing); race mode shares no flag: only what each one said.
+    if (!blocks.empty()) {
+        const bool race = CoopRaceMode::InForce();
+        bool own_flag = false;
+        if (!race) {
+            CoopHook::EmulatorMemory memory(g_system.ApplicationMemory(), CoopRuntime::MainBase());
+            own_flag = coop::host::GameFlags(memory).get_bool(CoopHudHearts::kDefenceUpHash).value_or(false);
+        }
+        for (auto& b : blocks) b.double_defence = CoopHudHearts::ShowsDefence(b.double_defence, race, own_flag);
     }
     PartyGame party(game, ctx);
     static const bool no_pack = EnvOn("COOP_TEST_PARTY_HUD_NO_PACK");   // scenario hs-party-hud-probe: as without a pack
@@ -2308,6 +2313,7 @@ CoopDraw::Scene DrawScene() {
             b.hearts = CoopHudHearts::Quarters(life->life, life->max);
         }
         b.dim = dim_hold.Dim(row.number, row.state == "connected", dim_now);
+        b.double_defence = CoopHud::PlayerDefence(row.number);   // what their own game said (design-race-hearts-dd)
         party.push_back(std::move(b));
     }
     {   // row 141: the blocks go below the game's own HUD as it is laid out now
