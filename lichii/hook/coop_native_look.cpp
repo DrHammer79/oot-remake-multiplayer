@@ -74,10 +74,14 @@ public:
         return base != 0 ? base + 0x80 * static_cast<std::uint64_t>(i) : 0;
     }
 
-    void Mismatch(bool gear, const std::string& why) {
+    // `handle`: the gear piece's equipment handle (design-look-mismatch: only that piece is left undressed).
+    void Mismatch(bool gear, const std::string& why, std::uint32_t handle = 32) {
         (gear ? r_.gear_mismatch : r_.body_mismatch) = true;
+        if (gear && handle < 32) r_.undressed |= 1u << handle;
         if (r_.why.empty()) r_.why = why;
     }
+    void Mismatch(bool gear, std::uint32_t handle, const std::string& why) { Mismatch(gear, why, handle); }
+    std::uint32_t gear_handle = 32;   // the handle of the piece Model2 walks (gear)
 
     // Every drawn place (< the material's samplers) of the target's material objects gets the donor's texture.
     void Model2(Model& donor, Model& target, std::uint64_t donor_actor, std::uint64_t target_actor, bool gear,
@@ -88,7 +92,7 @@ public:
             return;
         }
         if (donor.units.size() != target.units.size()) {
-            Mismatch(gear, what + ": " + std::to_string(target.units.size()) + " model unit(s), the puppet's " +
+            Mismatch(gear, gear_handle, what + ": " + std::to_string(target.units.size()) + " model unit(s), the puppet's " +
                                std::to_string(donor.units.size()));
             return;
         }
@@ -96,7 +100,7 @@ public:
             Model::Unit &du = donor.units[u], &tu = target.units[u];
             if (!Materials(du) || !Materials(tu)) return;
             if (du.materials != tu.materials) {
-                Mismatch(gear, what + ": unit " + std::to_string(u) + " has " + std::to_string(tu.materials) +
+                Mismatch(gear, gear_handle, what + ": unit " + std::to_string(u) + " has " + std::to_string(tu.materials) +
                                    " material(s), the puppet's " + std::to_string(du.materials));
                 return;
             }
@@ -109,7 +113,7 @@ public:
                 }
                 const std::uint8_t samplers = R8(tres + kResSamplers);
                 if (R8(dres + kResSamplers) != samplers) {
-                    Mismatch(gear, what + ": unit " + std::to_string(u) + " material " + std::to_string(m) +
+                    Mismatch(gear, gear_handle, what + ": unit " + std::to_string(u) + " material " + std::to_string(m) +
                                        " samples " + std::to_string(samplers) + " texture(s), the puppet's " +
                                        std::to_string(R8(dres + kResSamplers)));
                     return;
@@ -187,13 +191,15 @@ Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor
         const auto d = std::find_if(dw.begin(), dw.end(), [&](const auto& w) { return w.handle == t.handle; });
         if (d == dw.end()) {
             if (idle(t.handle)) continue;
-            c.Mismatch(true, "gear handle " + std::to_string(t.handle) + ": worn by the real Player, not the puppet");
+            c.Mismatch(true, "gear handle " + std::to_string(t.handle) + ": worn by the real Player, not the puppet",
+                       t.handle);
             continue;
         }
         auto old = std::find_if(state.pieces.begin(), state.pieces.end(),
                                 [&](const State::Piece& p) { return p.handle == t.handle; });
         State::Piece piece = old != state.pieces.end() ? *old : State::Piece{t.handle, {}, {}};
         if (!c.Stopped()) {
+            c.gear_handle = t.handle;
             c.Model2(piece.donor, piece.target, d->piece.piece, t.piece.piece, true,
                      "gear handle " + std::to_string(t.handle));
         }
@@ -201,7 +207,8 @@ Result Copy(const CoopCharColours::Game& game, State& state, std::uint64_t donor
     }
     for (const auto& d : dw) {
         if (!idle(d.handle) && std::none_of(tw.begin(), tw.end(), [&](const auto& w) { return w.handle == d.handle; })) {
-            c.Mismatch(true, "gear handle " + std::to_string(d.handle) + ": worn by the puppet, not the real Player");
+            c.Mismatch(true, "gear handle " + std::to_string(d.handle) + ": worn by the puppet, not the real Player",
+                       d.handle);
         }
     }
     state.pieces = std::move(kept);
@@ -262,7 +269,7 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
         const Result r = Copy(game, k.state, w.donor, w.actor, std::min(kCallsPerWearer, kCallsPerFrame - calls),
                               w.idle_handles);
         calls += r.calls;
-        if (r.body_mismatch || r.gear_mismatch) {
+        if (r.body_mismatch) {   // (the model itself: this real Player cannot show their look)
             if (k.mismatch_ms == 0) k.mismatch_ms = now_ms;
             if (now_ms - k.mismatch_ms >= kMismatchMs) refuse(r.why, false);
             continue;
@@ -279,11 +286,32 @@ std::size_t Dresser::Frame(const CoopCharColours::Game& game, const std::vector<
             }
             continue;
         }
-        if (r.Matches() && !k.dressed) {
+        if (r.cut) continue;   // (the rest next frame: the pieces not walked yet are not known)
+        // design-look-mismatch: a gear difference never ends the real Player (its Lifter is the only way this
+        // screen lifts that player). The body and every matching piece wear their look; the differing piece is
+        // left as it is (CoopPuppet::NativeUndressed: the Director wears it again when it can). A difference
+        // counts once it lasted kMismatchMs (a donor still putting its gear on, a piece being made).
+        if (r.undressed == 0) {
+            k.gear_ms = 0;
+            if (k.undressed != 0 && say) say("native look: " + p + " gear matches again");
+            k.undressed = 0;
+        } else {
+            if (k.gear_ms == 0) k.gear_ms = std::max<std::uint64_t>(now_ms, 1);
+            if (now_ms - k.gear_ms < kMismatchMs) {
+                if (!k.dressed) continue;
+            } else if (k.undressed != r.undressed) {
+                k.undressed = r.undressed;
+                if (say) {
+                    say("native look: " + p + " " + r.why + ": that piece is left as it is, the real Player stays");
+                }
+            }
+        }
+        if (!k.dressed) {
             k.dressed = true;
             if (say) {
                 say("native look: " + p + " wears its player's look (" + w.donor_name + ", " + std::to_string(r.set + r.same) +
-                    " textures, " + std::to_string(k.state.pieces.size()) + " gear pieces)");
+                    " textures, " + std::to_string(k.state.pieces.size()) + " gear pieces" +
+                    (r.undressed != 0 ? ", one or more left as they are" : "") + ")");
             }
         }
     }
