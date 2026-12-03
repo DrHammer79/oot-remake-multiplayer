@@ -35,6 +35,13 @@ inline constexpr std::uint64_t kBalloonVtable = 0x84c042e8 - 0x80020000;  // UIB
 inline constexpr std::size_t kParts = 16;
 inline constexpr std::uint64_t kPartTable = 0xc60;    // screen+: 16 part objects, 0x20 apart (f_807906c0)
 inline constexpr std::uint64_t kPartStride = 0x20;
+// Row 430: a part's record (screen + kPartTable + i * kPartStride) has the part object at +0 and, at +0x18, a byte
+// the game sets while one of its own balloons (an NPC's speech bubble) has the part: the balloon step f_8022b900
+// clears it through the balloon's record pointer when that balloon ends (0x8022bc48: ldur x8,[x12,#-0x88];
+// strb wzr,[x8,#0x18]). We set it on the parts our tags hold, so the game does not hand one to an NPC's bubble.
+inline constexpr std::uint64_t kPartTaken = 0x18;
+// The text box (*(*(pane+8)+8) of a text pane) keeps the pointer of the text it shows here (f_80459680).
+inline constexpr std::uint64_t kTextBoxText = 0xf0;
 inline constexpr std::uint64_t kScreenLayout = 0x28;  // screen+: its layout
 inline constexpr std::uint64_t kPartRootPane = 0x80229650 - 0x80020000;  // (part + 0x40) -> the part's root pane
 inline constexpr std::uint64_t kPaneShow = 0x8022aea0 - 0x80020000;      // (pane, 0/1)
@@ -193,6 +200,10 @@ public:
         bool screen_root = false;
     };
     Seen seen() const { return seen_; }
+    // Row 430: how often a part of ours was found showing a text that is not ours (the game's own balloon set its
+    // text on it) and was named again; and how often a tag went to another part because the game had its part.
+    std::uint64_t renamed() const { return renamed_; }
+    std::uint64_t moved_parts() const { return moved_parts_; }
     std::uint64_t screen() const { return screen_; }
     bool no_memory() const { return block_failed_; }
 
@@ -220,6 +231,9 @@ private:
     bool Block(Game& game);
     bool Name(Game& game, std::size_t part_index, std::uint64_t part, const std::string& name);
     void Colour(Game& game, std::size_t part_index, std::uint64_t part, std::uint32_t rgb);
+    std::uint64_t TextBox(Game& game, std::size_t part_index, std::uint64_t part);
+    bool Take(Game& game, std::size_t part_index, std::uint64_t part);
+    void GiveBack(Game& game, std::size_t part_index);
 
     std::uint64_t screen_ = 0;
     std::uint64_t block_ = 0;
@@ -240,6 +254,21 @@ private:
     std::uint64_t now_ms_ = 0;                              // Game::NowMs at this step (the reuse clock in ms)
     // Which of each part's name slots its box shows, and when each was left (row 411).
     std::array<CoopTextSlots::Rotation<kNameSlots>, addr::kParts> slots_{};
+    // Row 430 (owner rc0130: a tag "starts becoming a bunch of random letters" when an NPC has a speech bubble): our
+    // tags are the game's own balloon parts, and the game never knew we held one. Its balloon step sets its own text
+    // on a part it takes whenever that part is closed (f_8022b900 at 0x8022d420: f_8045b970(part, "T_Text_00",
+    // balloon+0x30) only at state 0), which ours is each time its tag left the screen. The box then points at the
+    // game's message, freed when the bubble ends, while we still believed our name was set (named_on_) and only
+    // opened the part again: the box drew whatever lay in that memory. Two halves:
+    // - Take / GiveBack: the parts we hold are marked taken in the game's own records (kPartTaken), given back when
+    //   we let go; a part the game has is never ours (the tag goes to another free part).
+    // - Name: the pointer the box held right after our own set (box_text_) is read again each step; another one
+    //   there means someone else set the box: the name (and colour) are set again.
+    std::array<std::uint64_t, addr::kParts> box_{};         // each part's text box (0 not found) ...
+    std::array<std::uint64_t, addr::kParts> box_on_{};      // ... of which part object
+    std::array<std::uint64_t, addr::kParts> box_text_{};    // the box's text pointer after our last set (0 not known)
+    std::array<std::uint64_t, addr::kParts> taken_{};       // the part object whose record we marked taken (0 none)
+    std::uint64_t renamed_ = 0, moved_parts_ = 0;
 };
 
 }  // namespace CoopNativeTags
