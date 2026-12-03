@@ -2488,3 +2488,45 @@ TEST_CASE("hookshot: the native guard (patch 0053, row 11 G1) guards the five Pl
     CHECK(module.find("COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_native_copies(void) {") != std::string::npos);
     CHECK(module.find("return CoopNativeGuard::Words();") != std::string::npos);
 }
+
+TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns false shows the backdrop's picture again") {
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_world_module.cpp");
+    const std::size_t follow = src.find("void Follow(void* ctx, bool runs, MenuKind kind) {");
+    REQUIRE(follow != std::string::npos);
+    const std::size_t follow_end = src.find("\n}\n", follow);
+    REQUIRE(follow_end != std::string::npos);
+    const std::string body = src.substr(follow, follow_end - follow);
+    // Follow sets WorldRuns and makes the picture follow it in the same update, also on its own fallback.
+    CHECK(body.find("g_world_runs.store(runs);") != std::string::npos);
+    CHECK(body.find("Picture(ctx, runs, kind, why)") != std::string::npos);
+    CHECK(body.find("g_world_runs.store(false);\n        std::string ignored;\n        Picture(ctx, false, kind, ignored);") !=
+          std::string::npos);
+    // Outside Follow, g_world_runs is stored only in OnScreen's last-resort catch, after Follow(ctx, false, ...) threw.
+    std::size_t outside = 0;
+    for (std::size_t at = src.find("g_world_runs.store("); at != std::string::npos;
+         at = src.find("g_world_runs.store(", at + 1)) {
+        if (at > follow && at < follow_end) continue;
+        ++outside;
+        const std::size_t tried = src.rfind("Follow(ctx, false, menu);", at);
+        CHECK(tried != std::string::npos);
+        CHECK(src.substr(tried, at - tried).find("} catch (...) {") != std::string::npos);
+    }
+    CHECK(outside == 1);
+    // OnScreen: kIdle, kFallback, a failed release and the catch each Follow(false); the normal end Follows WorldRuns.
+    const std::size_t on = src.find("void OnScreen(void* ctx, MenuKind menu) noexcept {");
+    REQUIRE(on != std::string::npos);
+    const std::string on_body = src.substr(on, src.find("\nbool WorldRuns() noexcept", on) - on);
+    std::size_t drops = 0;
+    for (std::size_t at = on_body.find("Follow(ctx, false, menu);"); at != std::string::npos;
+         at = on_body.find("Follow(ctx, false, menu);", at + 1)) {
+        ++drops;
+    }
+    CHECK(drops == 4);
+    CHECK(on_body.find("Follow(ctx, menu_up && g_let_go && WorldFree(s), menu);") != std::string::npos);
+    // The picture: the layer only when it reads hidden, under its own mutex; panes only as found.
+    CHECK(src.find("if (before == 1) return true;") != std::string::npos);
+    CHECK(src.find("return false;   // (never hide a pane we did not find)") != std::string::npos);
+    // The call site passes which menu is in front.
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("CoopPauseWorld::OnScreen(ctx, quick  ? CoopPauseWorld::MenuKind::kQuick") != std::string::npos);
+}

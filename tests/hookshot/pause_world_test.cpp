@@ -139,3 +139,85 @@ TEST_CASE("pause world: the world runs only while screen updates keep coming") {
     CHECK_FALSE(P::Fresh(1000, 1001 + P::kFreshUs));   // (the screens stopped: our Link's input is not kept off)
     CHECK_FALSE(P::Fresh(2000, 1000));   // (a clock that went back: not fresh)
 }
+
+// design-pause-run phase 1: the live picture follows WorldRuns (BackdropPlan), for every menu kind x world runs x what
+// we already hold hidden; the restore on every drop is the same table's world_runs false rows.
+TEST_CASE("pause world: BackdropPlan, the live picture iff the world runs") {
+    using K = P::MenuKind;
+    const P::PaneSet menu = P::PanesOf(K::kMenu), quick = P::PanesOf(K::kQuick);
+    const auto all = static_cast<P::PaneSet>(menu | quick);
+    CHECK(menu == 0x1);    // MenuBG_00 P_Capture_00
+    CHECK(quick == 0x6);   // ShortCutBG_00 P_CaptureBG_00 + P_CaptureClearBG_00
+    CHECK(P::PanesOf(K::kForms) == 0);
+    CHECK(P::PanesOf(K::kNone) == 0);
+    for (const K kind : {K::kNone, K::kMenu, K::kQuick, K::kForms}) {
+        for (const bool runs : {false, true}) {
+            for (unsigned hidden = 0; hidden <= all; ++hidden) {
+                if ((hidden & ~all) != 0) continue;
+                const auto h = static_cast<P::PaneSet>(hidden);
+                const P::Backdrop b = P::BackdropPlan(runs, kind, h);
+                const bool live = runs && (kind == K::kMenu || kind == K::kQuick);
+                const P::PaneSet want = live ? P::PanesOf(kind) : P::PaneSet{0};
+                CAPTURE(static_cast<int>(kind));
+                CAPTURE(runs);
+                CAPTURE(hidden);
+                CHECK(b.layer_on == live);   // (forms: no layer call, its menu makes none in a session)
+                CHECK(b.hide == (want & ~h));
+                CHECK(b.restore == (h & ~want));
+                CHECK((b.hide & b.restore) == 0);
+                // After the plan we hold exactly the panes the menu's live picture wants: nothing left hidden
+                // behind a menu whose world stopped, nor behind another menu's backdrop.
+                CHECK(static_cast<P::PaneSet>((h | b.hide) & ~b.restore) == want);
+                if (!runs) CHECK(b.restore == h);   // (every drop of WorldRuns shows every pane again)
+                // Owner question 3 answer a: a page that keeps the game's picture is the world-stopped row.
+                const P::Backdrop kept = P::BackdropPlan(runs, kind, h, true);
+                CHECK_FALSE(kept.layer_on);
+                CHECK(kept.hide == 0);
+                CHECK(kept.restore == h);
+            }
+        }
+    }
+    // The table: one source, names as the romfs layouts give them.
+    CHECK(std::string(P::kBackdropPanes[0].screen) == "MenuBG_00");
+    CHECK(std::string(P::kBackdropPanes[0].pane) == "P_Capture_00");
+    CHECK(P::kBackdropPanes[1].screen_hash == 0xc5a49707u);
+    CHECK(P::kBackdropPanes[0].screen_hash == 0xf5b7168bu);
+    CHECK(std::string(P::MenuName(K::kQuick)) == "quick");
+}
+
+TEST_CASE("pause world: the menu layer's index, as SeqOneShotSetLayerVisible's run searches the registry") {
+    Memory m;
+    constexpr std::uint64_t kReg = 0x87000000, kG1 = 0x87100000, kG2 = 0x87200000, kT1 = 0x87300000,
+                            kT2 = 0x87400000;
+    m.Put32(kReg + P::kRegistryBits, (1u << 3) | (1u << 5));
+    m.Put64(kReg + P::kRegistryGroups + 8 * 3, kG1);
+    m.Put64(kReg + P::kRegistryGroups + 8 * 5, kG2);
+    // Group 3: tags without the menu's.
+    m.Put32(kG1 + P::kGroupCap, 4);
+    m.Put32(kG1 + P::kGroupCount, 3);
+    m.Put64(kG1 + P::kGroupTags, kT1);
+    m.Put32(kT1, 0x10), m.Put32(kT1 + 4, 0x20), m.Put32(kT1 + 8, 0xfffffff0u);
+    m.Put32(kG1 + P::kGroupIndex, 1);
+    // Group 5: sorted tags with it.
+    const std::uint32_t tags[] = {0x01000000u, 0x1b6ce343u, 0x450f9d67u, 0xabb747f4u, 0xb9f65e9au};
+    m.Put32(kG2 + P::kGroupCap, 8);
+    m.Put32(kG2 + P::kGroupCount, 5);
+    m.Put64(kG2 + P::kGroupTags, kT2);
+    for (std::uint32_t i = 0; i < 5; ++i) m.Put32(kT2 + 4 * i, tags[i]);
+    m.Put32(kG2 + P::kGroupIndex, 7);
+    CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == 7);
+    for (const std::uint32_t t : tags) CHECK(P::LayerIndex(m.Reader(), kReg, t) == 7);   // (every place of the search)
+    CHECK(P::LayerIndex(m.Reader(), kReg, 0x20) == 1);
+    CHECK(P::LayerIndex(m.Reader(), kReg, 0x12345678) == -1);
+    // A group whose count is past its cap is skipped, as the run's `ccmp; b.hs`.
+    m.Put32(kG2 + P::kGroupCount, 9);
+    CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == -1);
+    m.Put32(kG2 + P::kGroupCount, 0);
+    CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == -1);
+    // One tag: no loop, tags[0] alone.
+    m.Put32(kG2 + P::kGroupCount, 1);
+    m.Put32(kT2, P::kMenuLayerTag);
+    CHECK(P::LayerIndex(m.Reader(), kReg, P::kMenuLayerTag) == 7);
+    CHECK(P::LayerIndex(m.Reader(), 0, P::kMenuLayerTag) == -1);
+    CHECK(P::LayerIndex(Memory{}.Reader(), kReg, P::kMenuLayerTag) == -1);
+}
