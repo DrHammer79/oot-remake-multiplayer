@@ -4927,6 +4927,74 @@ TEST_CASE("native look: the Director keeps the donor made and parked, and lets i
 }
 
 // Row 11 animations (native-look-0121 3/n): the real Player only while they move; their puppet for the rest.
+TEST_CASE("native looks (design-look-mismatch): a piece the game took off a real Player is worn again") {
+    // Owner rc0130 (A 16767): our own held-item change emptied their real Player's held slot; the look compare
+    // tells the handle (SetNativeUndressed) and the Director wears the piece again instead of dropping the player.
+    NativeReset reset;
+    g_native_fails.clear();
+    CoopPuppet::SetNativeAllowed(0xffffu);
+    CoopPuppet::SetNativeFail(&RecordNativeFail);
+    Game g;
+    std::vector<std::string> log;
+    Director d([&](const std::string& line) { log.push_back(line); });
+    Target t = At(1, 0, 0, 0, "Player_Child");
+    MakeNativeLive(d, g, t, kBase + addr::kActorVtable, true);
+    constexpr std::uint64_t kParts = 0x500000000;   // (GiveComponents' table)
+    constexpr std::uint64_t kEu = 0x510000000;
+    g.guest.Map(kEu, 0x3000);
+    g.guest.Set(kParts + addr::kPartsEquipmentUser, kEu);
+    for (std::uint32_t s = 0; s < 8; ++s) {
+        g.guest.Set(kEu + addr::kEquipSlots + addr::kEquipSlotStride * s + addr::kEquipSlotId,
+                    std::uint32_t{0xFFFFFFFF});
+    }
+    std::uint64_t now = 300;
+    g.equip_result = 1;   // (the game wears it: the Director's worn name is set)
+    t.gear[CoopPuppet::kGearHeld] = "Weapon_Range_SlingShot";
+    d.SetInput(Wants({t}));
+    int equips = 0;
+    const auto run = [&](std::uint64_t until) {
+        for (; now < until; now += 33) {
+            for (const auto& c : Frame(d, g, now)) {
+                equips += c.function == kBase + addr::kEquip && c.x[0] == kEu ? 1 : 0;
+            }
+        }
+    };
+    const auto said = [&] {
+        int n = 0;
+        for (const auto& line : log) n += line.find("its slot is empty (taken off by the game") != std::string::npos ? 1 : 0;
+        return n;
+    };
+    run(now + 3000);
+    REQUIRE(equips == 1);   // worn once; the slot stays empty in this fake, and nothing asks again by itself
+    CHECK(said() == 0);
+    // The look compare tells handle 3 (the held slot) differs: worn again, kRewearMs apart, kRewearTries at most.
+    d.SetNativeUndressed(1, 1u << 3);
+    run(now + 500);
+    CHECK(equips == 2);
+    run(now + 10000);
+    CHECK(equips == 1 + Director::kRewearTries);
+    CHECK(said() == Director::kRewearTries);
+    // It matched again (bit 0), then our next item switch empties it again: tried anew (not a cap for the session).
+    d.SetNativeUndressed(1, 0);
+    run(now + 200);
+    d.SetNativeUndressed(1, 1u << 3);
+    run(now + 500);
+    CHECK(equips == 2 + Director::kRewearTries);
+    // A slot that holds a piece is not ours to wear again (the other side's difference).
+    d.SetNativeUndressed(1, 0);
+    run(now + 200);
+    const std::uint64_t link = kEu + addr::kEquipSlots + addr::kEquipSlotStride * 3;
+    g.guest.Set(link + addr::kEquipSlotId, std::uint32_t{0x30});
+    g.guest.Set(link + addr::kEquipSlotHolder, kEu + 0x2800);
+    g.guest.Set(kEu + 0x2800 + addr::kHolderActor, kEu + 0x2900);
+    d.SetNativeUndressed(1, 1u << 3);
+    const int before = equips;
+    run(now + 3000);
+    CHECK(equips == before);
+    CHECK(d.Slots()[0].actor == kActor);   // never made again or dropped for it
+    CHECK(g_native_fails.empty());
+}
+
 TEST_CASE("native moves: the real Player shows standing and moving, the puppet everything else") {
     using CoopPuppet::Planner;
     CoopPuppet::Remote r;

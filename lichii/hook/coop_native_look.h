@@ -23,7 +23,8 @@
 //   caller puts on the real Player's model with CoopCharColours / CoopGearParams as on a puppet.
 // - Gear: each worn piece (the equipment handles CoopCharColours walks) of the donor is matched to the real Player's
 //   piece in the same handle; the same item model takes the donor piece's textures. A different item (your save's
-//   sword where they hold another) is a mismatch: Result::gear_mismatch, the caller shows the puppet for it.
+//   sword where they hold another) is a mismatch: Result::gear_mismatch + its handle in Result::undressed. Only that piece is left as it is:
+//   the real Player stays (its Lifter is the only way this screen lifts that player), Dresser::Undressed.
 //
 // No emulator or Hookshot code: the runtime gives the reads and the calls (CoopCharColours::Game). Any one thread.
 #pragma once
@@ -77,6 +78,7 @@ struct Result {
     bool body_mismatch = false;   // the models are not the same layout: the real Player cannot show this look
     bool gear_mismatch = false;   // a worn piece is another item than the donor's (or worn on one side only)
     std::string why;              // the first mismatch, for the log
+    std::uint32_t undressed = 0;  // gear_mismatch: bit = the equipment handle of each piece that differs
     // Every place of the body and of each worn piece is the donor's (nothing waiting, cut, failed or mismatched).
     bool Matches() const { return !failed && !cut && !waiting && !body_mismatch && !gear_mismatch; }
 };
@@ -115,7 +117,8 @@ class Dresser {
 public:
     // A donor not live, or a model not there, this long after the real Player came: that player is refused.
     static constexpr std::uint64_t kWaitMs = 15000;
-    // A mismatch seen this long without a break (a donor still putting its gear on): refused.
+    // A body mismatch seen this long without a break: refused. A gear difference seen this long (a donor still
+    // putting its gear on) never refuses: the real Player is dressed with that piece left as it is (Undressed).
     static constexpr std::uint64_t kMismatchMs = 3000;
     static constexpr std::size_t kCallsPerFrame = 192, kCallsPerWearer = 64;
     // `transient`: a wait ran out (no donor made, or its model not there, in kWaitMs: a slow scene load), not a look
@@ -134,6 +137,15 @@ public:
         return 0;
     }
 
+    // design-look-mismatch: the equipment handles (bits) of player `number`'s real Player whose piece differs from
+    // its donor's as of the last Frame (seen kMismatchMs); 0 none. The body and the other pieces wear their look.
+    std::uint32_t Undressed(std::uint8_t number) const {
+        for (const auto& k : kept_) {
+            if (k.number == number && !k.refused) return k.undressed;
+        }
+        return 0;
+    }
+
 private:
     struct Kept {
         std::uint8_t number = 0;
@@ -141,7 +153,9 @@ private:
         std::string donor_name;
         State state;
         std::uint64_t since_ms = 0;       // this real Player with this donor
-        std::uint64_t mismatch_ms = 0;    // the mismatch seen since; 0 none
+        std::uint64_t mismatch_ms = 0;    // the body mismatch seen since; 0 none
+        std::uint64_t gear_ms = 0;        // a gear difference seen since; 0 none
+        std::uint32_t undressed = 0;      // the differing handles said (Undressed)
         bool dressed = false;             // matched once (said)
         bool refused = false;             // failed (said once)
         bool said_failed = false;         // a failed read/call said once

@@ -4149,7 +4149,11 @@ void CopyNativeLooks(const CoopCharColours::Game& g) {
         },
         [](const std::string& line) { LOG_INFO(Core, "coop: {}", line); });
     // Row 11 animations: a real Player is shown only once it wears its player's look (their puppet stands in).
-    for (const auto& v : looks) CoopPuppet::NativeDressed(v.number, dresser.Dressed(v.number));
+    // design-look-mismatch: a gear piece that differs never drops the real Player; the Director wears it again.
+    for (const auto& v : looks) {
+        CoopPuppet::NativeDressed(v.number, dresser.Dressed(v.number));
+        CoopPuppet::NativeUndressed(v.number, dresser.Undressed(v.number));
+    }
 }
 
 // Character Select's Customize options on the puppets, co-op's own (coop_char_colours.h): each frame, the game's own
