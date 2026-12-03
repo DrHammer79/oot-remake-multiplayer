@@ -711,6 +711,9 @@ def merge_members(root, romfs, say=print):
               and os.path.isfile(os.path.join(pack_path, "romfs", *rel.split("/")))]
     # The archives two other mods share too (SHARED_NOTE: a seed's and the Character Select mod's messages).
     files += sorted({rel for _, p in order for rel in archives_of(p)} - set(files))
+    # ootrr-seed-merge (0.13.0): every actor pack two or more mods ship (the pack included), e.g. an OOTRR 0.9.0 seed's
+    # Player_Adult (always written: quick gear) over the Character Select mod's.
+    files += shared_actor_packs(order, files)
     if CATEGORY_FILE not in files and any(os.path.isfile(os.path.join(p, "romfs", *CATEGORY_FILE.split("/")))
                                           for _, p in order):
         files.append(CATEGORY_FILE)
@@ -891,6 +894,37 @@ ARCHIVE_TAILS = (".sarc.zs", ".blarc.zs")
 # LiftableParam file) where the winner left them as the game has them (his changes are cloth, controller and
 # animation params: both kept), as for the menu archives.
 PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
+ACTOR_PACK_DIR = ("Pack", "Actor")
+ACTOR_PACK_TAIL = ".pack.zs"
+
+
+def actor_packs_of(path):
+    """A mod's actor packs (romfs paths with '/': Pack/Actor/*.pack.zs)."""
+    d = os.path.join(path, "romfs", *ACTOR_PACK_DIR)
+    try:
+        return ["/".join(ACTOR_PACK_DIR + (f,)) for f in sorted(os.listdir(d))
+                if f.endswith(ACTOR_PACK_TAIL) and os.path.isfile(os.path.join(d, f))]
+    except OSError:
+        return []
+
+
+def shared_actor_packs(order, skip=()):
+    """The actor packs (Pack/Actor/*.pack.zs) that two or more mods of `order` ship, sorted, without `skip`.
+
+    ootrr-seed-merge (0.13.0): OOTRR 0.9.0 writes Pack/Actor/Player_Child AND Player_Adult into every seed (quick
+    gear's boots-hop drop is always on: its qol.rs sets gear_cycle = true and stacks patch_boots_hop on both player
+    packs; its Difficulty page also writes Player_Base). 0.8.2 wrote none of them by default. The seed is the first
+    coop-mods.list row and wins, so Longshot served the seed's whole Player_Adult and the Character Select mod's 13
+    changed adult members (ClothParam, AnimationParam, ClothReaction, ControllerSetParam, ...) were lost; only
+    Player_Child was merged (PACK_ARCHIVES). Every actor pack two mods ship now gets the same member merge: the winner
+    keeps its own changes and gets each member another mod changed from the game's where the winner left it as the
+    game has it."""
+    count = {}
+    for _, p in order:
+        for rel in actor_packs_of(p):
+            count[rel] = count.get(rel, 0) + 1
+    skip = set(skip)
+    return sorted(rel for rel, n in count.items() if n >= 2 and rel not in skip)
 
 
 def archives_of(path):
