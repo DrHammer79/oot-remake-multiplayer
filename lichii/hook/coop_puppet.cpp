@@ -3046,13 +3046,15 @@ std::optional<std::string> Director::Playing(Guest& guest, std::uint64_t control
 // carry-fable-5 (CoopCarriedPose::WalkLayer): the Player AS's upper-body slot, never guessed: the slot of our own
 // Link that plays 'LiftWait' (seen while our Link carries: final), else the first slot from 1 on whose command name
 // holds 'Upper'. Scanned every 30 frames until final; what our Link's slots play is said once, and each find.
+// carry-walk-fable-2: until such a find it is the AS file's own 'Upper' slot (CoopCarriedPose::kUpperSlot), not 0: a
+// game whose own Link never carries (the held player's) found none, so its carrier's legs never walked.
 std::int32_t Director::UpperSlot(Guest& guest) {
-    static std::int32_t s_upper = 0;
+    static std::int32_t s_upper = CoopCarriedPose::kUpperSlot;
     static bool s_final = false, s_listed = false;
     static std::uint64_t s_scanned = 0, s_main = 0;
     if (input_.main_base != s_main) {  // a new game process
         s_main = input_.main_base;
-        s_upper = 0;
+        s_upper = CoopCarriedPose::kUpperSlot;
         s_final = s_listed = false;
         s_scanned = 0;
     }
@@ -3078,7 +3080,10 @@ std::int32_t Director::UpperSlot(Guest& guest) {
             found_name = *name;
         }
     }
-    if (!std::exchange(s_listed, true)) Say("carry walk layer: our Link's AS slots play: " + list);
+    if (!std::exchange(s_listed, true)) {
+        Say("carry walk layer: our Link's AS slots play: " + list + "; the upper-body slot is " +
+            std::to_string(s_upper) + " (the AS file's 'Upper') unless one of them plays 'LiftWait'");
+    }
     if (found != 0 && (found != s_upper || (final && !s_final))) {
         Say("carry walk layer: AS slot " + std::to_string(found) + " is the upper-body slot (our Link plays '" +
             found_name + "' on it" + (final ? ": final)" : ")") + "; all slots: " + list);
