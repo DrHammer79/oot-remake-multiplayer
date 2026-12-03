@@ -947,6 +947,25 @@ private:
             Drop();
             return;
         }
+        // carry-walk-fable (owner rc0130 3d547c248: "drop someone and try to pick them up again immediately"): put
+        // down and picked up again before the old lift's landed place (the copy at rest kRestFrames, or
+        // kFlightMaxUs): our Link's main verb is PreLift again and its Lifter holds THIS copy. The old lift ends now
+        // (its landed place) and the new one is asked the same frame; before, the old lift's places went on, its
+        // landed place let the carried game go while our Link held the copy, and the copy was blocked for the rest
+        // of our Link's lift (Drop).
+        if (state_ == State::flying && our_lift_ == OurLift::picking && held.value_or(false)) {
+            const std::uint8_t who = who_;
+            out.place = Place(proto::LiftPhase::landed, at);
+            Drop();
+            std::erase(blocked_, who);
+            state_ = State::asking;
+            who_ = who;
+            since_us_ = now_us;
+            last_ = at;
+            lift_ = NextLift();
+            out.ask = proto::LiftAsk{proto::kPlayerSelf, who, lift_};
+            return;
+        }
         // Flying: on until it rests.
         still_ = last_ && Distance(at, *last_) < kRestM ? still_ + 1 : 0;
         last_ = at;
@@ -1410,8 +1429,8 @@ public:
             a.refusal = proto::LiftRefusal::busy;  // not for us (the server names us; kept for safety)
         } else if (!local.young) {
             a.refusal = proto::LiftRefusal::not_young;  // only a young Link is lifted (owner rule)
-        } else if (by_ != 0 && by_ != m.player_number) {
-            a.refusal = proto::LiftRefusal::busy;
+        } else if (by_ != 0 && by_ != m.player_number && !thrown_) {
+            a.refusal = proto::LiftRefusal::busy;  // in another player's hands (thrown: out of them, may be caught)
         } else if (by_ == 0 && free_us_ != 0 && now_us >= free_us_ && now_us - free_us_ < kFreeGraceUs) {
             a.refusal = proto::LiftRefusal::busy;  // just struggled free: not caught again at once
         } else if (local.lifting) {
@@ -1431,6 +1450,19 @@ public:
             landed_ = false;
             meter_ = 0.0f;
             meter_us_ = now_us;
+            // carry-walk-fable (owner rc0130 3d547c248: "Carrying doesnt work if you drop someone and try to pick them
+            // up again immediately"; B 17789 -> 17877 -> 18064: lift 4 thrown, never seen landed, lift 5 answered yes
+            // while still `thrown_`, so Frame stayed in the old flight: OurCarry thrown, the carrier's Lifter never
+            // asked to take our Link, and kThrownMaxUs ended lift 5 with no answer). A yes starts a NEW lift: held,
+            // nothing of the lift before it (its throw, its fall, its velocity) is left.
+            thrown_ = false;
+            fell_ = false;
+            thrown_us_ = 0;
+            held_last_ = true;
+            held_at_throw_ = true;
+            got_off_ = false;
+            out_us_ = 0;
+            throw_velocity_ = Vec3{};
         }
         return a;
     }
@@ -1509,6 +1541,21 @@ public:
                 End();
                 return s;
             }
+            // carry-walk-fable (owner rc0130 3d547c248, B 17796 -> 18064: lift 4's throw let our Link down where it
+            // stood, its animation 'Land' at once and its main verb never Fall, so its input stayed off for
+            // kThrownMaxUs = 4 s): out of the carrier's hands (read: no), its verb read and never Fall or JumpAttack
+            // for kThrownNoFallUs since it left them: it stands already, its own at once.
+            const bool out = local.lifter_holds.has_value() && !*local.lifter_holds;
+            if (!out) {
+                out_us_ = 0;
+            } else if (out_us_ == 0) {
+                out_us_ = now_us == 0 ? 1 : now_us;
+            }
+            if (!fell_ && out && local.main_verb && now_us - out_us_ >= kThrownNoFallUs) {
+                s.released = true;
+                End();
+                return s;
+            }
             s.input_off = true;  // as in the hands: the throw is not steered
             s.buttons = local.lifter_holds.has_value() && !*local.lifter_holds;  // out of the hands (known only)
             return s;
@@ -1561,6 +1608,7 @@ private:
         held_last_ = true;
         held_at_throw_ = true;
         got_off_ = false;
+        out_us_ = 0;
         throw_velocity_ = Vec3{};
     }
 
@@ -1580,6 +1628,7 @@ private:
     bool held_last_ = true;
     bool held_at_throw_ = true;
     bool got_off_ = false;         // carry-fable S2: off the seat since the throw (SetGotOff)
+    std::uint64_t out_us_ = 0;     // carry-walk-fable: thrown, since when out of the carrier's hands (0: not, not known)
     Vec3 throw_velocity_{};        // carry-fable S3: the throw's measured velocity (Place)
 };
 
