@@ -232,6 +232,30 @@ TEST_CASE("pause world: the ocarina's notes, released in a session, kept solo") 
     CHECK(std::string(P::MenuName(K::kOcarina)) == "ocarina");
 }
 
+// carry-rca-rc13 on pause-run-p1c: the notes are played with the Player's pad, so both input-off wraps (kWrapInputOff
+// and the pad read main+0x574ab0) keep our Link's input on under the ocarina's notes, also while the world runs; every
+// other menu kind cuts it while the world runs, and nothing cuts it while the world is held.
+TEST_CASE("pause world: our Link's input stays on under the ocarina's notes") {
+    using K = P::MenuKind;
+    struct InputRow {
+        bool world_runs;
+        K kind;
+        bool off;
+    };
+    const InputRow rows[] = {
+        {true, K::kOcarina, false}, {true, K::kMenu, true},     {true, K::kQuick, true},
+        {true, K::kForms, true},    {true, K::kNone, true},     // (the menu shut this update: WorldRuns goes false next)
+        {false, K::kOcarina, false}, {false, K::kMenu, false},  {false, K::kQuick, false},
+        {false, K::kForms, false},   {false, K::kNone, false},
+    };
+    for (const InputRow& r : rows) {
+        CAPTURE(r.world_runs);
+        CAPTURE(static_cast<int>(r.kind));
+        CHECK(P::InputOff(r.world_runs, r.kind) == r.off);
+    }
+    static_assert(!P::InputOff(true, K::kOcarina), "the songs are played with our Link's pad");
+}
+
 TEST_CASE("pause world: the world runs only while screen updates keep coming") {
     CHECK_FALSE(P::Fresh(0, 1000));   // (never updated)
     CHECK(P::Fresh(1000, 1000));

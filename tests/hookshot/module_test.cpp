@@ -2538,4 +2538,14 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     CHECK(module.find(": ocarina ? CoopPauseWorld::MenuKind::kOcarina") != std::string::npos);
     CHECK(module.find("CoopPauseWorld::OcarinaOpen(menu_state->screens.data(), menu_state->screen_count)") !=
           std::string::npos);
+    // carry-rca-rc13 on p1c: both input-off wraps (kWrapInputOff, the pad read) read OurInputOff, which keeps our
+    // Link's input on under the ocarina's notes; none reads WorldRuns directly.
+    CHECK(module.find("CoopPauseWorld::WorldRuns()") == std::string::npos);
+    std::size_t input_reads = 0;
+    for (std::size_t at = module.find("CoopPauseWorld::OurInputOff()"); at != std::string::npos;
+         at = module.find("CoopPauseWorld::OurInputOff()", at + 1)) {
+        ++input_reads;
+    }
+    CHECK(input_reads == 2);
+    CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));") != std::string::npos);
 }

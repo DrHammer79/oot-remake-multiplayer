@@ -137,6 +137,13 @@ const char* MenuName(MenuKind k);
 constexpr MenuGate GateFor(MenuKind k, bool tail) {
     return MenuGate{k != MenuKind::kNone, k == MenuKind::kNone && tail};
 }
+// Our Link's input held off (both input-off wraps: kWrapInputOff and the Player's pad read main+0x574ab0) while the
+// world runs under a game menu, EXCEPT under the ocarina's notes: the notes are played with the Player's pad, so a cut
+// there would make every song unplayable in a session (0.13.0 kept input on under the notes; carry-rca-rc13 CHANGES on
+// pause-run-p1c, design-pause-run-v2 phase 1a).
+constexpr bool InputOff(bool world_runs, MenuKind k) {
+    return world_runs && k != MenuKind::kOcarina;
+}
 // The ocarina's notes screen is open (design-pause-run-v2 phase 1a), read as QuickSwitchOpen reads the R item choice
 // (coop_map_page.h): one of the screens patch 0018 says ran in the last 100 ms has the class UIOcarinaScreen's vtable
 // (0x84c0a4f8, named by its factory 0x84c0a860 slot 2: tools/game_scan/vtables.py on main 1.1.1, 2026-12-03;
@@ -254,6 +261,8 @@ void OnScreen(void* ctx, MenuKind menu) noexcept;
 // A game menu is in front and the world runs under it (this menu's hold let go, nothing else holds the world): our
 // Link's input is held off (the input-off wrap) and PLAYER_STATUS sends neither in_menu nor paused. Any thread.
 bool WorldRuns() noexcept;
+// InputOff(WorldRuns(), the menu kind the world runs under): what both input-off wraps read. Any thread.
+bool OurInputOff() noexcept;
 // The ocarina's notes screen among `screens` (patch 0018's running screens, CoopMapPage::Menu::screens): OcarinaShows
 // on each screen's vtable and state, read from the game. Any thread.
 bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept;
