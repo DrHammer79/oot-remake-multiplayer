@@ -214,3 +214,54 @@ The owner: rows 298 and 299 must be on by default, the host can still turn each 
   keep coming (`Fresh`, 250 ms): with no screen update after a menu went, our Link is never left without input.
 - Tests: `tests/hookshot/pause_world_test.cpp` (PlanFor, Fresh), `tests/hookshot/pause_menu_test.cpp` (the rows on by
   default, the ini lines), `tests/lichii/pause_world_mode_test.cpp` (the default choice in force when we host).
+
+## Phase 0 reading: the live picture under a menu (design-pause-run, 2026-12-03)
+
+Read from `dump/main.plain` (build `e0f3ccfaf50065ae`, the build of the tables above: `SeqOneShotRequestPause`'s slot 39
+there is still main+0xd9aec0) with capstone; `main+X` = game address `0x80020000 + X`. A vtable slot holds a main
+offset. This answers design-pause-run "Not proven" 1 and 4 (`coord-multiplayer/reports/design-pause-run.md`).
+
+### 1. `SeqOneShotSetLayerVisible` (the layer the menus hide)
+
+| What | Value | How it was read |
+|---|---|---|
+| The node's class | vtable `0x84bdd210` (main+0x4bbd210) | name string `0x83d7aa42`; its only code ref is the name getter `0x83305460`, which sits in slot 19 of this vtable (`0x84bdd2a8`), as `SeqOneShotRequestPause`'s getter sits in slot 19 of `0x84bd6e08` |
+| Properties (slot 28 = main+0xa2eb10) | `LayerTag` at node `+0x20`, `IsVisible` at node `+0x28`: each a pointer (low 2 bits masked) to the value, u32 and u8 | slot 28 binds name `0x83d5c367` "LayerTag" to `x0+0x20` and `0x83d9070b` "IsVisible" to `x0+0x28` |
+| The run (slot 39) | main+0x32e4ea0 (`0x83304ea0`). It calls NO game function for the flag: it writes the flag itself | disassembly below |
+| Tag to look up | the u32 at `*(node+0x20)`: `0xb9f65e9a`, `0xabb747f4`, `0x450f9d67` pass through, anything else becomes `0x1b6ce343` (the menus' tag) | `csel` on the three constants -> index into the u32 table at `0x83f05220` = `{0x1b6ce343, 0xb9f65e9a, 0xabb747f4, 0x450f9d67}`; that table is main data at file offset `0x3ee44f0`, the first of design section 2's five "tag in main's data" places |
+| Tag -> layer index | `R = *(*(0x84eb50a8)) + 0x38` (global in bss, main+0x4e950a8). Under `nn::os::LockMutex(R+0x120)`: for each bit i (0..31) set in u32 `R+0x108`, group `g = *(R+8+8*i)` (skip 0); `g+0x10` count (skipped unless count-1 < u32 `g+0`), `g+8` a sorted u32 array; binary search for the tag; on the first hit, index = s32 `g+0x38`. Then `UnlockMutex` | the run, `0x83304efc..0x83304fd4`; the lock pair are PLT `0x83c62460` / `0x83c62470`, imports `_ZN2nn2os9LockMutexEPNS0_9MutexTypeE` / `_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE` (MOD0 .rela.plt, GOT main+0x4cbf3f8 / +0x400) |
+| Index -> layer | `T = *(0x84ea1cf0)` (bss, main+0x4e81cf0): count u32 `T+0x20`, array `T+0x28`; layer = `array[index < count ? index : 0]`; a negative index or a 0 layer = nothing done | `0x83304fd8..0x83304ffc` |
+| **The flag** | **layer `+0x88` (u16) bit 0 = visible.** Written only when it differs from `IsVisible`: `nn::os::LockMutex(*(layer+0x20) + 0x4c0)`, `flag = (flag & 0xfffe) \| IsVisible`, `UnlockMutex` | `0x83305000..0x8330503c` (`ldrh w8,[x20,#0x88]; and w8,w8,#1; cmp w8,w21; b.eq` skip) |
+| Done | node `+0x18` gets bit 31 (the one-shot's done mark) | `0x83305040..0x83305050` |
+
+- So phase 1's "the game's own layer-visible call" is this write, done the way the run does it: look the layer up with
+  tag `0x1b6ce343`, read `+0x88` bit 0 (the "never call when the flag already reads visible" rule is the run's own
+  `b.eq`), and set it under the same mutex with the two imports. No game function to call; nothing to patch.
+- The close sequence uses the same node class (one class per node name), so its "visible 1" is the same write; the
+  phase table's fallback (the close sequence's caller of the same tag) is not needed.
+- Not read here: what else reads `+0x88` bit 0 (the table global `0x84ea1cf0` has 36 code refs). That the world is
+  drawn with the bit set under a menu stays design "Not proven" 2 (phase 1's owner check).
+
+### 2. `SeqOneShotCloseScreen` and the screen lookup (`MenuBG_00`)
+
+| What | Value | How it was read |
+|---|---|---|
+| The node's class | vtable `0x84bce368` (docs/game-ui.md lists it) | name getter `0x832ee790` in its slot 19 (`0x84bce400`) |
+| Properties (slot 28 = main+0x86a4f0) | `ScreenName` at node `+0x20` (pointer to the string pointer), `IsDirect` at `+0x30` (u8) | slot 28 binds `0x83e11f1d` "ScreenName" and `0x83da97fe` "IsDirect" |
+| The run (slot 39) | main+0xb80e60 (`0x80ba0e60`) | disassembly |
+| Lookup | `mgr = **0x84c9e098` (GOT main+0x4c7e098); `h = f_801939e0(name, 0)` (MurmurHash3, seed 0); `index = (*(mgr+0x48))->vtable[10](*(mgr+0x48), h)`; `screen = *(mgr+0x10)[index < u32 *(mgr+8) ? index : 0]` | `0x80ba0e70..0x80ba0eb8`: the same lookup as `SeqOneShotOpenScreen` (docs/game-ui.md "Opening a screen") |
+| Close | only if `screen` != 0, state `+0x1a6` == 0 and request s8 `+0x1a5` >= 1: `screen->vtable[6](screen, IsDirect ? -4 : -1)` | `0x80ba0ebc..0x80ba0f0c` |
+| `MenuBG_00` | hash `0xf5b7168b` (docs/game-ui.md); `PlusMinusPauseOff.module.ainb` has `SeqOneShotCloseScreen` with `ScreenName` strings `MenuBG_00` and `MenuOverlay_00` | ainb strings |
+
+- So `MenuBG_00`, though its UIScreen row has no Class, is a screen object in the UI manager's array: the game's own
+  close sequence finds it by this lookup with its name hash. Its layout is `*(screen+0x28)` (docs/game-ui.md:97,
+  `coop_pause_tab.h` kScreenLayout), and its panes are found as the tab strip finds its parts (`kFindPane`). The same
+  lookup with `0xc5a49707` gives `ShortCutBG_00`.
+- A miss is not a 0: the lookup clamps a bad index to slot 0. Phase 1 must check the screen it gets (its layout's
+  `P_Capture_00` pane found by name; else `g_failed` and the 0.12.0 pause), never trust the index alone.
+
+### 3. The LayerTag word in the Sequence files (design review nit 1)
+
+The u32 `0x1b6ce343` itself sits at file offset `0x1ee8` (PlusMinusPauseCapture), `0x1da8` (PlusMinusPauseOff),
+`0xe08` (ShortCutPauseOn) and `0xb10` (ShortCutPauseOff) of each `.module.ainb`, once in each (searched today). Design
+section 2's first offsets are the starts of the records; the value is the record's word at `+0xc`.
