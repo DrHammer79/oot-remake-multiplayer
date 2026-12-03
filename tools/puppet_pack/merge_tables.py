@@ -698,6 +698,7 @@ def merge_members(root, romfs, say=print):
     `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 2` / `out <the file written>` / `in <the pack's
     copy>` / `fit <size path> <size>`), so the next start merges again only when one of them changed, from the kept
     copy; --undo puts it back. Needs the game's romfs (to tell which member changed); without it nothing is merged.
+    Texture archives two mods ship go to merge_textures_one (TEXTURES_NOTE), kept and stamped in the same place.
 
     Returns (archives not merged, {size path: the size the merged file needs})."""
     order = load_order(root)
@@ -717,9 +718,9 @@ def merge_members(root, romfs, say=print):
                            say, "Menus")
         for rel in files:
             real = [(n, p) for n, p in order if os.path.isfile(os.path.join(p, "romfs", *rel.split("/")))]
-            if real and is_actor_pack(rel) and pack_path is not None:
-                # (ACTOR_PACKS_NOTE: between the other mods only. The puppet pack's own actor packs stay as they
-                # were: served when it wins one, else the winner's whole)
+            if real and between_mods_only(rel) and pack_path is not None:
+                # (ACTOR_PACKS_NOTE, TEXTURES_NOTE: between the other mods only. The puppet pack's own copies stay as
+                # they were: served when it wins one, else the winner's whole)
                 if real[-1][1] == pack_path:
                     continue
                 real = [(n, p) for n, p in real if p != pack_path]
@@ -751,7 +752,9 @@ def merge_members(root, romfs, say=print):
                 touched.add(os.path.normcase(os.path.abspath(kept)))
                 continue
             try:
-                need = merge_members_one(root, codec, rel, win_name, win_path, pack, game, say, others)
+                need = (merge_textures_one(root, codec, rel, win_name, win_path, game, say, others)
+                        if is_texture_archive(rel) else
+                        merge_members_one(root, codec, rel, win_name, win_path, pack, game, say, others))
             except (OSError, ValueError, KeyError, IndexError, MergeError, sarc.SarcError) as e:
                 if pack is not None:
                     tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with the puppet pack's ({e}): the co-op menus' "
@@ -903,12 +906,18 @@ def is_actor_pack(rel):
 
 def area_of(rel):
     """The word a line about archive `rel` starts with."""
-    return "Actor packs" if is_actor_pack(rel) else "Menus"
+    return "Actor packs" if is_actor_pack(rel) else "Textures" if is_texture_archive(rel) else "Menus"
+
+
+def between_mods_only(rel):
+    """Archives merged between the other mods only (ACTOR_PACKS_NOTE, TEXTURES_NOTE): the puppet pack's own copy stays
+    as it was, served when it wins, else the winner's whole file."""
+    return is_actor_pack(rel) or is_texture_archive(rel)
 
 
 def archives_of(path):
-    """A mod's message and layout archives and its actor packs (romfs paths with '/'): the files merge_members merges
-    between mods."""
+    """A mod's message and layout archives, its actor packs and its texture archives (romfs paths with '/'): the files
+    merge_members merges between mods."""
     out = []
     for parts, tails in [(parts, ARCHIVE_TAILS) for parts in ARCHIVE_DIRS] + [(ACTOR_PACKS, (ACTOR_PACK_TAIL,))]:
         d = os.path.join(path, "romfs", *parts)
@@ -917,7 +926,244 @@ def archives_of(path):
                     if f.endswith(tails) and os.path.isfile(os.path.join(d, f))]
         except OSError:
             pass
+    return out + texture_archives_of(path)
+
+
+# Two mods that change one texture archive (TEXTURES_NOTE: a .bntx.zs, the textures of the menus or of a model).
+# Longshot serves the winner's whole file, so the other mod's textures in it were lost. With an OOTRR 0.9 seed over the
+# Character Select mod: UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs, where Character Select adds his
+# picker's 117 portraits (CharacterPortrait_NNN) and the seed changes the title logo's image (Logo_USEU_00, same format
+# and size as the game's): the picker showed no portraits. With Character Select over the seed, the logo was the
+# game's. A texture's image sits in the file's data block at an offset its BRTI record names, so an image of the same
+# format, size and layout can be put in place of another without moving anything. The merged file is the copy of the
+# one mod that adds, takes out or resizes textures (or changes anything else in the file), else the winner's; each
+# texture another mod changed in place goes into it, the mod nearer the winner first, where that copy has the
+# texture in the game's format and size. A texture two changed stays the nearer one's and is named, and so is one
+# the merged copy resized or took out. Two mods that both add, take out or resize textures: the winner's file, as
+# before, and said.
+TEXTURES_NOTE = "two mods that change one texture archive"
+TEXTURE_TAIL = ".bntx.zs"
+TEXTURES_HEAD = "coop-textures 1"
+BRTI_FIELDS = (0x10, 0x60)   # a texture's format, size, layout, mip count and image size (none of its pointers)
+
+
+def is_texture_archive(rel):
+    """A texture archive (romfs path with '/'): TEXTURES_NOTE."""
+    return rel.endswith(TEXTURE_TAIL)
+
+
+def texture_archives_of(path):
+    """A mod's texture archives anywhere in its romfs (romfs paths with '/', sorted)."""
+    root = os.path.join(path, "romfs")
+    out = []
+    for dirpath, dirnames, fnames in os.walk(root):
+        dirnames.sort()
+        rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        out += [(f if rel_dir == "." else f"{rel_dir}/{f}") for f in sorted(fnames) if f.endswith(TEXTURE_TAIL)]
+    return sorted(out)
+
+
+def unpack_large(codec, raw):
+    """codec.unpack, but a zstd frame made without a dictionary that names its size is read in one call: the menus'
+    texture archive is about 250 MB, which decompressobj takes some 40 s to give and one call about 0.1 s (the same
+    bytes). A frame cut short is a MergeError here (decompressobj gives what it got, even nothing)."""
+    if raw[:4] == zs.ZSTD_MAGIC and zs.frame_dict_id(raw) == 0:
+        z = zs._zstd()
+        try:
+            size = z.get_frame_parameters(raw).content_size
+            if size != z.CONTENTSIZE_UNKNOWN:
+                out = z.ZstdDecompressor().decompress(raw)
+                if len(out) != size:
+                    raise MergeError(f"a zstd frame of {size} bytes gave {len(out)}")
+                return out
+        except z.ZstdError as e:
+            raise MergeError(f"a damaged zstd frame ({e})") from e
+    return codec.unpack(raw)
+
+
+def bntx_layout(data):
+    """{texture name: (its BRTI_FIELDS bytes, image offset, image size, its mip offsets from the first)} of a .bntx, in
+    the file's order. MergeError when it is not one, or an image lies outside the file or over another."""
+    def u(fmt, at):
+        if at < 0 or at + struct.calcsize(fmt) > len(data):
+            raise MergeError(f"a texture archive cut short at {at:#x}")
+        return struct.unpack_from(fmt, data, at)
+    if data[:4] != b"BNTX":
+        raise MergeError("not a texture archive (.bntx)")
+    count, table = u("<IQ", 0x24)
+    out, spans = {}, []
+    for i in range(count):
+        p = u("<Q", table + 8 * i)[0]
+        if data[p:p + 4] != b"BRTI":
+            raise MergeError(f"texture {i} has no BRTI record")
+        mips = u("<H", p + 0x16)[0]
+        size = u("<I", p + 0x50)[0]
+        name_at, ptrs = u("<Q", p + 0x60)[0], u("<Q", p + 0x70)[0]
+        n = u("<H", name_at)[0]
+        name = bytes(data[name_at + 2:name_at + 2 + n]).decode("utf-8", "replace")
+        if mips < 1 or name in out:
+            raise MergeError(f"texture {name}: no mip levels, or a name twice")
+        offs = u(f"<{mips}Q", ptrs)
+        at = offs[0]
+        rel = tuple(o - at for o in offs)
+        if at + size > len(data) or any(r < 0 or r >= size for r in rel[1:]):
+            raise MergeError(f"texture {name}: its image lies outside the file")
+        out[name] = (bytes(data[p + BRTI_FIELDS[0]:p + BRTI_FIELDS[1]]), at, size, rel)
+        spans.append((at, at + size))
+    spans.sort()
+    if any(b[0] < a[1] for a, b in zip(spans, spans[1:])):
+        raise MergeError("two textures' images overlap")
     return out
+
+
+def same_frame(layout, data, game_layout, game):
+    """Whether a copy is the game's file but for its images (TEXTURES_NOTE): the same textures in the same order and
+    format, size and place, and every byte outside the images the game's."""
+    if len(data) != len(game) or list(layout) != list(game_layout):
+        return False
+    if any(layout[n] != game_layout[n] for n in layout):
+        return False
+    a, b, at = memoryview(data), memoryview(game), 0
+    for start, end in sorted((e[1], e[1] + e[2]) for e in game_layout.values()):
+        if a[at:start] != b[at:start]:
+            return False
+        at = end
+    return a[at:] == b[at:]
+
+
+def merge_textures(game, copies):
+    """TEXTURES_NOTE. game: the game's .bntx; copies: [(mod name, its .bntx)], the winner first, then the mod nearer
+    it. Returns (the merged bytes, or None when they are the winner's own; the mod whose copy they are made on;
+    [textures put in from another mod]; [textures two changed: the nearer one's kept]; [textures the merged copy
+    resized or took out: another's change missing]; the mods that add, take out or resize textures when more than one
+    does (nothing merged))."""
+    g_layout = bntx_layout(game)
+    layouts = [bntx_layout(d) for _, d in copies]
+    reshaped = [i for i, (lay, (_, d)) in enumerate(zip(layouts, copies)) if not same_frame(lay, d, g_layout, game)]
+    if len(reshaped) > 1:
+        return None, copies[0][0], [], [], [], [copies[i][0] for i in reshaped]
+    b = reshaped[0] if reshaped else 0
+    base, base_layout = copies[b][1], layouts[b]
+
+    def image(d, e):
+        return memoryview(d)[e[1]:e[1] + e[2]]
+
+    def version(i, name):   # (None: as the game has it, or has not; "gone": taken out; else (fields, mips, image))
+        e, g = layouts[i].get(name), g_layout.get(name)
+        if e is None and g is None:
+            return None
+        if (e is not None and g is not None and e[0] == g[0] and e[3] == g[3]
+                and image(copies[i][1], e) == image(game, g)):
+            return None
+        return "gone" if e is None else (e[0], e[3], bytes(image(copies[i][1], e)))
+
+    out, put, both, lost = None, [], [], []
+    for name in list(g_layout) + [n for n in base_layout if n not in g_layout]:
+        versions = [(i, version(i, name)) for i in range(len(copies))]
+        changed = [(i, v) for i, v in versions if v is not None]
+        if not changed:
+            continue
+        w, wanted = changed[0]   # (the nearest mod that changed it)
+        if any(v != wanted for _, v in changed[1:]):
+            both.append(name)
+        if w == b:
+            continue
+        # (w's copy is the game's but for images: the texture is there in the game's format and size)
+        e, g = base_layout.get(name), g_layout[name]
+        if e is None or e[0] != g[0] or e[3] != g[3]:
+            lost.append(name)
+            continue
+        if out is None:
+            out = bytearray(base)
+        out[e[1]:e[1] + e[2]] = wanted[2]
+        put.append(name)
+    if out is not None:
+        return bytes(out), copies[b][0], put, both, lost, []
+    return (None if b == 0 else base), copies[b][0], put, both, lost, []
+
+
+def merge_textures_one(root, codec, rel, win_name, win_path, game, say, others=()):
+    """Merges one texture archive (TEXTURES_NOTE) between the winner and the other mods under it (others [(name,
+    path)] in load order), as merge_members_one does an archive: the winner's own copy kept in `_coop-archives`, a
+    stamp (`coop-textures 1` / `out` / `in` per other mod / `fit`). Returns the size the written file needs, or 0."""
+    path = os.path.join(win_path, "romfs", *rel.split("/"))
+    more = [os.path.join(p, "romfs", *rel.split("/")) for _, p in others]
+    for t in more:
+        if not os.path.isfile(t):
+            raise MergeError(f"{t} is gone")
+    ins = "".join(f"in {in_line(root, t, t)}\n" for t in more)
+    whose = " and ".join(f"{n}'s" for n, _ in others)
+    keep = os.path.join(win_path, MEMBERS_KEEP)
+    orig_path = os.path.join(keep, *rel.split("/"))
+    stamp_path = orig_path + ".txt"
+    old = read_text(stamp_path)
+    live = file_line(root, path)   # (once: the menus' texture archive is some 70 MB to hash)
+    head = f"{TEXTURES_HEAD}\nout {live}\n{ins}"
+    if stamp_holds(old, head):
+        say(f"Textures: {win_name}'s {rel} has {whose} textures already (merged at an earlier start).")
+        return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
+    ours = stamp_names(old, live) and os.path.isfile(orig_path)
+    if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
+        os.makedirs(os.path.dirname(orig_path), exist_ok=True)
+        shutil.copyfile(path, orig_path + ".tmp")
+        os.replace(orig_path + ".tmp", orig_path)
+    with open(orig_path, "rb") as f:
+        orig_raw = f.read()
+
+    def own_back():   # (nothing of this merge stays: the winner's own file, no kept copy, no stamp, as undo leaves it)
+        if ours:
+            write_atomic(path, orig_raw)
+        for f in (stamp_path, orig_path):
+            if os.path.isfile(f):
+                os.remove(f)
+
+    try:
+        with open(game, "rb") as f:
+            game_data = unpack_large(codec, f.read())
+        win_data = unpack_large(codec, orig_raw)
+        copies, lengths = [(win_name, win_data)], []
+        for (n, p), t in reversed(list(zip(others, more))):   # (the mod nearer the winner first)
+            with open(t, "rb") as f:
+                their_data = unpack_large(codec, f.read())
+            copies.append((n, their_data))
+            lengths.append((p, len(their_data)))
+        made, on, put, both, lost, reshaped = merge_textures(game_data, copies)
+        del game_data, copies
+        if made is not None:
+            new_length, data = len(made), codec.pack(made, orig_raw)
+        else:
+            new_length, data = len(win_data), orig_raw
+        del made
+    except Exception as e:
+        own_back()   # (an earlier start's merge must not stay)
+        if isinstance(e, MemoryError):
+            raise MergeError("not enough memory to read the copies") from None
+        if isinstance(e, zs._zstd().ZstdError):
+            raise MergeError(f"a damaged zstd frame ({e})") from e
+        raise
+    if reshaped:   # (nothing merged: said at every start, no stamp that would call it merged)
+        own_back()
+        say(f"Textures: {', '.join(reshaped)} each add, take out or resize textures in {rel}; the game reads "
+            f"{win_name}'s (the others' textures are missing).")
+        return 0
+    # The size the game needs for it: each table's entry for the copy it sized, plus what this one is longer.
+    key = rel[:-3] if rel.endswith(".zs") else rel
+    need = size_needed(root, codec, key, new_length, lengths + [(win_path, len(win_data))])
+    rel_out = os.path.relpath(path, root).replace(os.sep, "/")
+    stamp = f"{TEXTURES_HEAD}\nout {rel_out} {len(data)} {fnv64_bytes(data)}\n{ins}"
+    if need:
+        stamp += f"fit {key} {need}\n"
+    stamp += f"prev {live}\n" if ours else ""   # (prev_line: the file there now, hashed above)
+    write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_members_one)
+    write_atomic(path, data)
+    say(f"Textures: the game reads {win_name}'s {rel}; "
+        + (f"made on {on}'s copy (it adds, takes out or resizes textures), " if on != win_name else "")
+        + f"merged in {whose} textures ({len(put)}: {', '.join(sorted(put)) or 'none'}). Its own copy is kept in "
+        f"{win_name}/{MEMBERS_KEEP}."
+        + (f" More than one changed {', '.join(sorted(both))}: the nearer mod's kept." if both else "")
+        + (f" {on} resized or took out {', '.join(sorted(lost))}: another mod's change of it is missing."
+           if lost else ""))
+    return need
 
 
 # Row 224 (Character Select's - menu tab read 'msgnotfound', and his page crashed): two ways a mod's messages were lost.

@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from puppet_pack import byml, merge_tables as mt, rstb, sarc, ui_pack  # noqa: E402
+from puppet_pack import byml, merge_tables as mt, rstb, sarc, texture, ui_pack  # noqa: E402
 
 try:
     import zstandard
@@ -2501,6 +2501,261 @@ class MergeGameDataUnderContentsTest(MergeGameDataTest):
 class MergeMembersUnderContentsTest(MergeMembersTest):
     """The menu archives, the winning mod under contents/<title id>/ beside the pack (player report 259)."""
     MOD = "contents/0400486024DEC000/zz-voices"
+
+
+COMMON_TEX = "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs"
+
+
+def make_textures(textures, tail=b"_RLT test tail"):
+    """A small .bntx laid out as the game's: [(name, format, width, image)], one mip each, each image at a 0x200
+    boundary in the data block, then `tail` (the relocation table's place)."""
+    n = len(textures)
+    table, brti_size = 0x40, 0xA0
+    brti_at = table + 8 * n
+    names_at = brti_at + brti_size * n
+    names, name_offs = b"", []
+    for t in textures:
+        name_offs.append(names_at + len(names))
+        nb = t[0].encode()
+        names += struct.pack("<H", len(nb)) + nb + b"\0" * ((-len(nb) - 2) % 8)
+    ptrs_at = names_at + len(names)
+    data_at = (ptrs_at + 8 * n + 0x1FF) & ~0x1FF
+    data, data_offs = b"", []
+    for t in textures:
+        data_offs.append(data_at + len(data))
+        data += t[3] + b"\0" * ((-len(t[3])) % 0x200)
+    b = bytearray(data_at + len(data))
+    b[0:4] = b"BNTX"
+    b[0x20:0x24] = b"Ounc"
+    struct.pack_into("<IQ", b, 0x24, n, table)
+    for i, (name, fmt, w, image) in enumerate(textures):
+        p = brti_at + brti_size * i
+        struct.pack_into("<Q", b, table + 8 * i, p)
+        b[p:p + 4] = b"BRTI"
+        struct.pack_into("<H", b, p + 0x16, 1)
+        struct.pack_into("<IIIIIII", b, p + 0x1C, fmt, 0, w, 1, 1, 1, 0)
+        struct.pack_into("<I", b, p + 0x50, len(image))
+        struct.pack_into("<I", b, p + 0x58, 0x05040302)
+        struct.pack_into("<Q", b, p + 0x60, name_offs[i])
+        struct.pack_into("<Q", b, p + 0x70, ptrs_at + 8 * i)
+        struct.pack_into("<Q", b, ptrs_at + 8 * i, data_offs[i])
+    b[names_at:names_at + len(names)] = names
+    b[data_at:] = data
+    return bytes(b) + tail
+
+
+@unittest.skipIf(zstandard is None, "needs zstandard")
+class MergeTexturesTest(unittest.TestCase):
+    """TEXTURES_NOTE: an OOTRR 0.9 seed over the Character Select mod served the seed's menus' texture archive (only its
+    title logo changed), so the picker had none of Character Select's portraits; the other order lost the logo."""
+
+    CS = "OoT Character Select"
+    SEED = "zz_OOTRR-test"
+    GAME = [("Logo_USEU_00", 0x2d06, 16, b"game logo " * 6), ("HeartW_00", 0x1d02, 8, b"game heart" * 3),
+            ("Icon_00", 0x1d02, 8, b"game icon " * 3)]
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="merge_tables_textures_")
+        self.mods = os.path.join(self.dir, "mods")
+        self.romfs = os.path.join(self.dir, "romfs")
+        os.makedirs(self.mods)
+        self.put(os.path.join(self.romfs, *COMMON_TEX.split("/")), self.zs(make_textures(self.GAME)))
+        self.portraits = [("CharacterPortrait_000", 0x1d02, 8, b"portrait 0" * 4),
+                          ("CharacterPortrait_002", 0x1d02, 8, b"portrait 2" * 4)]
+        self.cs_raw = self.put_tex(self.CS, self.GAME + self.portraits)
+        self.logo = b"seed logo " * 6
+        self.seed_raw = self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo))
+        self.write_list(f"on {self.SEED}\non {self.CS}\n")   # (the first row wins: the seed)
+        self.lines = []
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    @staticmethod
+    def zs(data):
+        return zstandard.ZstdCompressor(write_content_size=True).compress(data)
+
+    @staticmethod
+    def put(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+        return data
+
+    @staticmethod
+    def with_tex(textures, name, image, fmt=None):
+        return [(n, fmt if fmt is not None and n == name else f, w, image if n == name else d)
+                for n, f, w, d in textures]
+
+    def path(self, mod, rel=COMMON_TEX):
+        return os.path.join(self.mods, *mod.split("/"), "romfs", *rel.split("/"))
+
+    def put_tex(self, mod, textures, rel=COMMON_TEX, tail=b"_RLT test tail"):
+        return self.put(self.path(mod, rel), self.zs(make_textures(textures, tail)))
+
+    def write_list(self, text):
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write("coop-mods 1\n" + text)
+
+    def served(self, mod, rel=COMMON_TEX):
+        """{texture name: image} of a mod's file as written."""
+        data = zstandard.ZstdDecompressor().decompressobj().decompress(read(self.path(mod, rel)))
+        return {n: t.data for n, t in texture.read_bntx(data).items()}
+
+    def merge(self):
+        self.lines = []
+        return mt.merge_members(self.mods, self.romfs, self.lines.append)
+
+    def said(self, text):
+        return any(text in line for line in self.lines)
+
+    def expected(self):
+        return {n: d for n, _, _, d in self.with_tex(self.GAME, "Logo_USEU_00", self.logo) + self.portraits}
+
+    def test_the_winning_seed_gets_the_portraits_and_keeps_its_logo(self):
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(self.served(self.SEED), self.expected())
+        self.assertTrue(self.said(f"made on {self.CS}'s copy") and self.said("(1: Logo_USEU_00)"), self.lines)
+        self.assertEqual(read(self.path(self.CS)), self.cs_raw)   # (the lower mod is not written)
+        before = read(self.path(self.SEED))
+        self.assertEqual(self.merge()[0], 0)
+        self.assertTrue(self.said("textures already"))
+        self.assertEqual(read(self.path(self.SEED)), before)
+        mt.undo(self.mods, self.lines.append)
+        self.assertEqual(read(self.path(self.SEED)), self.seed_raw)
+        self.assertFalse(os.path.exists(os.path.join(self.mods, self.SEED, mt.MEMBERS_KEEP)))
+
+    def test_the_other_order_gives_the_same_file(self):
+        self.merge()
+        seed_first = zstandard.ZstdDecompressor().decompressobj().decompress(read(self.path(self.SEED)))
+        self.write_list(f"on {self.CS}\non {self.SEED}\n")
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(read(self.path(self.SEED)), self.seed_raw)   # (no longer the winner: its own back)
+        self.assertEqual(self.served(self.CS), self.expected())
+        cs_first = zstandard.ZstdDecompressor().decompressobj().decompress(read(self.path(self.CS)))
+        self.assertEqual(cs_first, seed_first)
+        self.assertFalse(self.said("made on"))   # (the winner's copy is the one that adds textures)
+
+    def test_a_mod_switched_off_or_taken_out_gives_the_others_their_own_file_back(self):
+        self.write_list(f"on {self.SEED}\noff {self.CS}\n")    # Character Select off: nothing to merge
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(read(self.path(self.SEED)), self.seed_raw)
+        self.assertFalse(self.said("Textures"))
+        self.write_list(f"on {self.SEED}\non {self.CS}\n")
+        self.merge()
+        self.assertNotEqual(read(self.path(self.SEED)), self.seed_raw)
+        self.write_list(f"on {self.SEED}\noff {self.CS}\n")    # switched off after a merge: the seed's own back
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(read(self.path(self.SEED)), self.seed_raw)
+        self.assertFalse(os.path.exists(os.path.join(self.mods, self.SEED, mt.MEMBERS_KEEP)))
+        self.write_list(f"off {self.SEED}\non {self.CS}\n")    # the seed off: Character Select's own, untouched
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(read(self.path(self.CS)), self.cs_raw)
+        self.write_list(f"on {self.SEED}\non {self.CS}\n")
+        self.merge()
+        shutil.rmtree(os.path.join(self.mods, self.CS))        # taken out
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(read(self.path(self.SEED)), self.seed_raw)
+
+    def test_a_texture_both_changed_stays_the_nearer_ones_and_is_named(self):
+        self.put_tex(self.CS, self.with_tex(self.GAME, "Logo_USEU_00", b"cs logo   " * 6) + self.portraits)
+        self.merge()
+        self.assertEqual(self.served(self.SEED), self.expected())
+        self.assertTrue(self.said("More than one changed Logo_USEU_00: the nearer mod's kept."), self.lines)
+        self.write_list(f"on {self.CS}\non {self.SEED}\n")
+        self.merge()
+        self.assertEqual(self.served(self.CS)["Logo_USEU_00"], b"cs logo   " * 6)
+
+    def test_two_mods_that_both_add_textures_keep_the_winners_file_and_it_is_said(self):
+        self.merge()   # (merged first: the new seed copy below must not leave that merge behind)
+        seed_raw = self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo)
+                                + [("Race_00", 0x1d02, 8, b"race icon " * 2)])
+        for _ in range(2):   # (said again at the next start: nothing is stamped as merged)
+            self.assertEqual(self.merge()[0], 0)
+            self.assertEqual(read(self.path(self.SEED)), seed_raw)
+            self.assertTrue(self.said(f"{self.SEED}, {self.CS} each add, take out or resize textures"), self.lines)
+            self.assertTrue(self.said("the others' textures are missing"))
+            self.assertFalse(os.path.exists(os.path.join(self.mods, self.SEED, mt.MEMBERS_KEEP, *COMMON_TEX.split("/"))))
+        mt.undo(self.mods, self.lines.append)
+        self.assertEqual(read(self.path(self.SEED)), seed_raw)
+
+    def test_a_texture_the_adding_copy_resized_keeps_its_size_and_is_named(self):
+        self.put_tex(self.CS, self.with_tex(self.GAME, "Logo_USEU_00", b"big cs logo " * 10) + self.portraits)
+        self.merge()
+        got = self.served(self.SEED)
+        self.assertEqual(got["Logo_USEU_00"], b"big cs logo " * 10)   # (it has no room for the seed's)
+        self.assertIn("CharacterPortrait_000", got)
+        self.assertTrue(self.said(f"{self.CS} resized or took out Logo_USEU_00: another mod's change of it is "
+                                  "missing."), self.lines)
+
+    def test_a_format_change_or_a_change_outside_the_images_counts_as_reshaping(self):
+        seed_raw = self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo, fmt=0x2d02))
+        self.merge()
+        self.assertEqual(read(self.path(self.SEED)), seed_raw)   # (both reshape: nothing merged)
+        self.assertTrue(self.said("each add, take out or resize textures"))
+        seed_raw = self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo), tail=b"_RLT seed tail")
+        self.merge()
+        self.assertEqual(read(self.path(self.SEED)), seed_raw)
+        self.assertTrue(self.said("each add, take out or resize textures"))
+
+    def test_a_texture_archive_anywhere_in_romfs_is_merged(self):
+        rel = "Tex/Npc_Test.bntx.zs"
+        self.put(os.path.join(self.romfs, *rel.split("/")), self.zs(make_textures(self.GAME)))
+        self.put_tex(self.CS, self.GAME + self.portraits, rel)
+        self.put_tex(self.SEED, self.with_tex(self.GAME, "Logo_USEU_00", self.logo), rel)
+        self.assertEqual(self.merge()[0], 0)
+        self.assertEqual(self.served(self.SEED, rel), self.expected())
+
+    def test_the_puppet_packs_texture_archive_is_left_as_before(self):
+        pack = os.path.join(self.mods, *PACK.split("/"))
+        pack_raw = self.put(os.path.join(pack, "romfs", *COMMON_TEX.split("/")),
+                            self.zs(make_textures(self.with_tex(self.GAME, "HeartW_00", b"pack heart" * 3))))
+        shutil.rmtree(os.path.join(self.mods, self.SEED))
+        self.merge()   # (the mod over the pack: its whole file, as before)
+        self.assertEqual(read(self.path(self.CS)), self.cs_raw)
+        self.assertFalse(self.said("Textures"))
+        self.assertEqual(read(os.path.join(pack, "romfs", *COMMON_TEX.split("/"))), pack_raw)
+
+    def test_a_damaged_copy_is_said_and_an_earlier_merge_does_not_stay(self):
+        self.merge()
+        self.put(self.path(self.CS), self.zs(b"not a texture archive"))
+        self.assertEqual(self.merge()[0], 0)
+        self.assertTrue(self.said("could not be merged") and self.said("not a texture archive"), self.lines)
+        self.assertEqual(read(self.path(self.SEED)), self.seed_raw)   # (the seed's own, not the earlier merge)
+        self.put(self.path(self.CS), b"\x28\xb5\x2f\xfd damaged")
+        self.merge()
+        self.assertTrue(self.said("could not be merged"), self.lines)
+        self.assertEqual(read(self.path(self.SEED)), self.seed_raw)
+
+    def test_the_merged_file_gets_a_size_that_fits_the_larger_copy(self):
+        key = COMMON_TEX[:-3]
+        cs_len = len(make_textures(self.GAME + self.portraits))
+        seed_len = len(make_textures(self.GAME))
+        for mod, entry in ((self.CS, cs_len + 1000), (self.SEED, seed_len + 500)):
+            self.put(os.path.join(self.mods, mod, "romfs", "System", "Resource", NAME),
+                     self.zs(rstb.Rstb(by_crc={rstb.Rstb.crc(key): entry}).dumps()))
+        failed, fit = self.merge()
+        self.assertEqual(failed, 0)
+        self.assertEqual(fit[key], max(cs_len + 1000, seed_len + 500 + cs_len - seed_len))
+
+    def test_without_the_games_copy_nothing_is_written_and_it_is_said(self):
+        os.remove(os.path.join(self.romfs, *COMMON_TEX.split("/")))
+        self.merge()
+        self.assertEqual(read(self.path(self.SEED)), self.seed_raw)
+        self.assertTrue(self.said("Not merged without the game's own copy"))
+
+    def test_a_large_frame_reads_as_decompressobj_gives_it_and_a_cut_one_is_refused(self):
+        data = os.urandom(1 << 16) * 64
+        raw = self.zs(data)
+        self.assertEqual(mt.unpack_large(mt.Codec(self.romfs), raw), data)
+        with self.assertRaises(mt.MergeError):
+            mt.unpack_large(mt.Codec(self.romfs), raw[:100])
+
+
+class MergeTexturesUnderContentsTest(MergeTexturesTest):
+    """The same, both mods under contents/<title id>/ (player report 259)."""
+    CS = "contents/0400486024DEC000/OoT Character Select"
+    SEED = "contents/0400486024DEC000/zz_OOTRR-test"
 
 
 if __name__ == "__main__":
