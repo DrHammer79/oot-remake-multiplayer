@@ -334,6 +334,21 @@ TEST_CASE("puppet: a quaternion turns into the matrix the reader reads back") {
     CHECK(id[8] == 1.0f);
 }
 
+TEST_CASE("row 430: a name tag takes the drawn copy's place only while that copy was drawn lately") {
+    // Owner rc0130: the tag of a carried player floated beside the pair (it stood at the network place while the body
+    // was in the hands). A place older than kShownFreshMs (the copy hidden or gone) is not used: the network place.
+    const CoopPuppet::ShownAt never{};
+    CHECK_FALSE(CoopPuppet::FreshShown(never, 1000).has_value());
+    const CoopPuppet::ShownAt at{{1.0f, 2.0f, 3.0f}, 1000};
+    REQUIRE(CoopPuppet::FreshShown(at, 1000).has_value());
+    CHECK((*CoopPuppet::FreshShown(at, 1000 + CoopPuppet::kShownFreshMs))[1] == 2.0f);
+    CHECK_FALSE(CoopPuppet::FreshShown(at, 1001 + CoopPuppet::kShownFreshMs).has_value());
+    CHECK_FALSE(CoopPuppet::FreshShown(at, 999).has_value());  // (a clock behind the write: not trusted)
+    // No main director drew a copy in this test: nothing, so the tag keeps the network place (co-op idle too).
+    CHECK_FALSE(CoopPuppet::ShownPlace(1).has_value());
+    CHECK_FALSE(CoopPuppet::ShownPlace(200).has_value());
+}
+
 TEST_CASE("row 423: a copy wanted hidden is made where it is parked, not beside their drawn copy") {
     // rc11 owner A: row 408's hidden spare P194 was made at its player's place and drawn there, unposed, until its first
     // park: a second puppet beside the moving one. Hidden: made kHideDrop under their place; shown: at their place; a

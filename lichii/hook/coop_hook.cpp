@@ -2551,6 +2551,14 @@ private:
         std::erase_if(players, [&](const coop::overlay::Shown& s) {
             return std::find(view.hidden.begin(), view.hidden.end(), s.number) != view.hidden.end();
         });
+        // Row 430: a tag sits over the copy as it is drawn here (in the hands while carried, on its throw), not over
+        // its player's network place; no fresh drawn copy: the network place, as before. Tags only (the voice and
+        // the map keep the network place).
+        for (auto& s : players) {
+            if (const auto shown = CoopPuppet::ShownPlace(s.number)) {
+                s.position = {(*shown)[0], (*shown)[1], (*shown)[2]};
+            }
+        }
         if (debug_camera_ && view.position) {
             players.push_back({0, "you", *view.position, view.scene, 1.0f, HeadHeight(view.age)});
         }
