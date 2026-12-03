@@ -137,12 +137,12 @@ TEST_CASE("pause world: on by default, so every failure falls back to 0.12.0's p
 // (LoadCheck) take the same three holds with no menu in front: they must pause as the game does.
 TEST_CASE("pause world: the menu gate, Pre/GamePause only with a menu in front, PostGamePause also in its 1 s tail") {
     constexpr P::MenuGate none{false, false}, tail{false, true}, up{true, false};
-    struct Row {
+    struct GateRow {
         std::uint32_t key;
         P::MenuGate gate;
         P::Plan plan;
     };
-    const Row rows[] = {
+    const GateRow rows[] = {
         {0xb584333eu, none, P::Plan::kWait},    {0xba597383u, none, P::Plan::kWait},
         {0x90ddf88bu, none, P::Plan::kWait},    // (no menu, no tail: the ocarina, a load check)
         {0xb584333eu, tail, P::Plan::kWait},    {0xba597383u, tail, P::Plan::kWait},
@@ -150,7 +150,7 @@ TEST_CASE("pause world: the menu gate, Pre/GamePause only with a menu in front, 
         {0xb584333eu, up, P::Plan::kRelease},   {0xba597383u, up, P::Plan::kRelease},
         {0x90ddf88bu, up, P::Plan::kRelease},   {0x100u, up, P::Plan::kWait},   // (not the menu's: never)
     };
-    for (const Row& r : rows) {
+    for (const GateRow& r : rows) {
         Memory m;
         m.Manager({1});
         m.Put32(kArray + P::kHoldKey, r.key);
