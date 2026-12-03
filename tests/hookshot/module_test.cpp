@@ -2523,6 +2523,11 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     }
     CHECK(drops == 4);
     CHECK(on_body.find("Follow(ctx, menu_up && g_let_go && WorldFree(s), menu);") != std::string::npos);
+    // The gate (design-pause-run Changes 2026-12-03): the plan and the release both take it; the tail follows menu_up.
+    CHECK(on_body.find("const MenuGate gate{menu_up, !menu_up && InTail(g_last_menu_us, now_us)};") != std::string::npos);
+    CHECK(on_body.find("PlanFor(in_force, CanCall(), g_failed, s, gate)") != std::string::npos);
+    CHECK(on_body.find("const Hold* held = Releasable(s, gate);") != std::string::npos);
+    CHECK(on_body.find("MenuHeld(") == std::string::npos);
     // The picture: the layer only when it reads hidden, under its own mutex; panes only as found.
     CHECK(src.find("if (before == 1) return true;") != std::string::npos);
     CHECK(src.find("return false;   // (never hide a pane we did not find)") != std::string::npos);

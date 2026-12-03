@@ -74,6 +74,13 @@ const Hold* MenuHeld(const Snapshot& s) {
     return nullptr;
 }
 
+const Hold* Releasable(const Snapshot& s, MenuGate g) {
+    for (const Hold& h : s.held) {
+        if (MayGo(h.key, g)) return &h;
+    }
+    return nullptr;
+}
+
 std::string Json(const Snapshot& s) {
     if (!s.ok) return "{\"ok\":false,\"why\":\"" + s.why + "\"}";
     std::string out = "{\"ok\":true,\"manager\":\"" + Hex(s.manager) + "\",\"holds\":" + std::to_string(s.holds) +

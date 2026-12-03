@@ -12,7 +12,8 @@
 //   the manager's +0x40 table), e.g. main+0x2cf094..0x2cf0c4 tests 0x7bf055fc and 0x0778e566, never the menu's keys.
 //
 // Phase 1 (the host's "World runs in menus", coop_pause_world_mode.h; docs/pause-world.md "Phase 1"): while it is in
-// force, each hold in kMenuHolds is let go with the game's own release at the next screen update. Off (the host turned
+// force, each hold in kMenuHolds is let go with the game's own release at the next screen update while a menu is in
+// front (MenuGate, PlanFor: the ocarina's and the load check's same holds are kept). Off (the host turned
 // it off; solo, co-op idle): nothing is released. On by default since 2026-11-29 (owner), so every failure falls back
 // to 0.12.0's menu pause (Plan::kFallback, logged once) instead of a half-run world. The probe's parts (the bridge's `state` member `pause_world`, the test step
 // `menu hold release N`) stay, test only.
@@ -74,15 +75,35 @@ const Hold* MenuHeld(const Snapshot& s);
 // menu's in force.
 inline bool WorldFree(const Snapshot& s) { return s.ok && s.held.empty(); }
 
+// The release is gated on a menu (design-pause-run Changes 2026-12-03): the same three holds are also taken by the
+// ocarina's (Sequence OcarinaPauseOn) and the load check's (Sequence LoadCheck) sequences, which are not menus and must
+// pause as the game does. PreGamePause / GamePause go only while a menu kind is in front; PostGamePause (the closing
+// state, taken as the menu goes down) also for kTailUs after a menu kind was last in front; otherwise nothing goes.
+inline constexpr std::uint32_t kPostGamePause = 0x90ddf88bu;
+inline constexpr std::uint64_t kTailUs = 1000000;
+struct MenuGate {
+    bool menu_up = false;   // a menu kind is in front at this screen update
+    bool tail = false;      // none is, but one was within kTailUs (InTail)
+};
+inline bool InTail(std::uint64_t last_menu_us, std::uint64_t now_us) {
+    return last_menu_us != 0 && now_us >= last_menu_us && now_us - last_menu_us <= kTailUs;
+}
+constexpr bool MayGo(std::uint32_t key, MenuGate g) {
+    return IsMenuHold(key) && (g.menu_up || (g.tail && key == kPostGamePause));
+}
+// The first held hold that MayGo now, if any: the one to let go at this update.
+const Hold* Releasable(const Snapshot& s, MenuGate g);
+
 // What OnScreen does at one screen update (docs/pause-world.md "Phase 2"). kIdle: the setting is not in force (the
 // host turned it off, solo, co-op idle): nothing. kFallback: in force, but the exe cannot call the game's release, the
 // manager cannot be read, or a release failed earlier in this session: nothing is released, menus pause as in 0.12.0.
-// kWait: no menu hold is held now. kRelease: let MenuHeld(s) go.
+// kWait: no hold may go now (none of the menu's held, or no menu in front: the ocarina, a load check). kRelease: let
+// Releasable(s, g) go.
 enum class Plan : std::uint8_t { kIdle, kFallback, kWait, kRelease };
-inline Plan PlanFor(bool in_force, bool can_call, bool failed, const Snapshot& s) {
+inline Plan PlanFor(bool in_force, bool can_call, bool failed, const Snapshot& s, MenuGate g) {
     if (!in_force) return Plan::kIdle;
     if (!can_call || failed || !s.ok) return Plan::kFallback;
-    return MenuHeld(s) != nullptr ? Plan::kRelease : Plan::kWait;
+    return Releasable(s, g) != nullptr ? Plan::kRelease : Plan::kWait;
 }
 // The world runs under a menu now: a menu in front, one of its holds let go since it came up, nothing else holds the
 // world. And the last screen update is recent (kFreshUs): with no screen update after the menu went (nothing calls
@@ -153,9 +174,9 @@ constexpr Backdrop BackdropPlan(bool world_runs, MenuKind kind, PaneSet hidden_n
 //   u32 array *(g+8); the first hit's index = s32 g+0x38; UnlockMutex(R+0x120).
 //   T = *(main+kLayerTable); layer = (*(T+0x28))[index < u32 T+0x20 ? index : 0]; index < 0 or layer 0 = nothing.
 //   Flag: layer +0x88 u16 bit 0 = visible; written only when it differs, under LockMutex(*(layer+0x20)+0x4c0).
-// (0x83305008..0x8330500c `ldr x9,[x9]; ldr x21,[x9,#0x38]` and 0x833050e4..0x833050f8 `ldr x8,[x8,#0x28]; ldr x20,
-// [x8,w9,uxtw #3]`, guest addresses as capstone printed them +0x100: the registry and the layer array are each one load
-// deeper than docs/pause-world.md's phase 0 table says.)
+// (main+0x32e4f08..0x32e4f0c `ldr x9,[x9]; ldr x21,[x9,#0x38]` and main+0x32e4fec..0x32e4ff8 `ldr x8,[x8,#0x28]; ...;
+// ldr x20,[x8,w9,uxtw #3]`, guest 0x83304f08 and 0x83304fec..0x83304ff8, re-read 2026-12-03: the registry and the layer
+// array are each one load deeper than phase 0's table said; docs/pause-world.md is fixed.)
 inline constexpr std::uint32_t kMenuLayerTag = 0x1b6ce343u;   // the menus' LayerTag (Sequence ainb, word at +0xc)
 inline constexpr std::uint64_t kLayerRegistry = 0x4e950a8;    // main+: global (0x84eb50a8)
 inline constexpr std::uint64_t kRegistryAt = 0x38;            // *global +: -> R
