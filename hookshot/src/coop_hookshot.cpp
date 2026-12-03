@@ -147,6 +147,7 @@
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
 #include "coop_pause_world.h"
+#include "coop_event_run.h"
 #include "coop_longshot_settings.h"
 #include "coop_title.h"
 #include "coop_title_menu.h"
@@ -168,6 +169,7 @@
 #include "hos_coop_equip_skip.h"
 #include "hos_coop_pose_slot.h"
 #include "hos_coop_crawl_camera.h"
+#include "hos_coop_event_pause.h"
 #include "hos_coop_local_layers.h"
 #include "hos_coop_navi_glow.h"
 #include "coop_navi_glow.h"
@@ -2702,6 +2704,7 @@ bool Start(const HosCoopApi* api) {
     CoopTitle::Init(api);
     CoopPauseTab::Init(api);   // the pause menu's Multiplayer tab (patch 0030)
     CoopPauseWorld::Init(api);   // row 299's PauseMgr probe (test only: the bridge asks)
+    CoopEventRun::Init(api);     // design-pause-run-v2 phase 1: events stop only their own cast (patch 0067)
     CoopLongshotSettings::Init(api);   // Longshot's own settings for the Settings tab (patch 0032; none from an older Hookshot)
     CoopPause::Init(server);
     CoopTestInput::SetMenuOpener(CoopPause::TestMenu);   // (the autotest's menu step; only a commands file asks it)
@@ -2827,6 +2830,7 @@ void Frame(void* ctx, int site) {
                                  : "screens handed out once the game's HUD screen has run");
             }
             CoopNativeUi::SetSceneLoading(loading);
+            CoopEventRun::Frame();   // design-pause-run-v2: the kept latch sees every load's start and end
             // party-hud-crash-c126-6: the title's menu up is no play scene either (a title reached from play by the pause
             // menu's Title Screen has no scene load: the HUD and panel screens co-op knew are freed under it).
             static bool title_said = false;
@@ -2951,6 +2955,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_CRAWL_CAMERA)
                          ? "wrapped (a downed Link's Crawl view is set on the game's thread)"
                          : "not wrapped in this hookshot.exe (patch 0064): no Crawl view for a downed Link");
+            LOG_INFO(Core, "coop: event run: the game's pause of one actor {}",
+                     WrapIn(HOS_COOP_WRAP_EVENT_PAUSE) && WrapIn(HOS_COOP_WRAP_EVENT_PAUSE_QUICK)
+                         ? "wrapped (with World runs in force, an event stops only its own cast)"
+                         : "not wrapped in this hookshot.exe (patch 0067): events stop the world as in solo");
             LOG_INFO(Core, "coop: world hooks: hookshot.exe has level {} (this module {}), wraps {:#x}{}", level.version,
                      HOS_COOP_WORLD_VERSION, level.wraps,
                      level.version < HOS_COOP_WORLD_VERSION ? ": an older Hookshot build, some hooks are missing" : "");
@@ -3375,6 +3383,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
     }
+    if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {
+        // design-pause-run-v2 phase 1 (patch 0067, hos_coop_event_pause.h): the game's pause of one actor (x0 the
+        // actor, w1 the kind). Hot (every pause of every actor): first here, one atomic read when not in force.
+        return CoopEventRun::Wrap(id, phase, x);
+    }
     if (id == HOS_COOP_WRAP_LOCAL_LAYERS) {
         // Split screen's views (patch 0052, coop_local_layer.h SetUp): the game's scene set-up, once at boot. Only a
         // split-screen start (LICHII_COOP_LOCAL_SPLIT=2..4) adds the other players' layers to Main's list; the
@@ -3576,6 +3589,7 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             if (named) {
                 named = false;
                 CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
+                CoopEventRun::NoteRequest(name, x[0] != 0);  // (design-pause-run-v2: the kept latch, the log's event)
             }
         }
         return 0;
