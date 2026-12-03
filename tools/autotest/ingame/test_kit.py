@@ -22,6 +22,8 @@ Sources:
   (tools/release/kit/scripts/kit-paths.ps1 '$mods\\oot-remake-randomizer'); 0.11.13's gate log:
   "coop: mods: oot-remake-randomizer (oot-remake-randomizer " (offline/testkit-01113/result.txt).
 """
+import os
+
 import pytest
 
 from pair import CHUNK, FPS
@@ -40,13 +42,21 @@ RANDO_ON = r"coop: mods: oot-remake-randomizer \(oot-remake-randomizer \S+\): on
 #     (state coop_menu 'closed', menu.minus / menu.coop not open), not loading, no event, and a fresh Link sample (the
 #     game's own pause screen runs no Link update, so its 'pos' is null: docs/playtest.md "State"). Any frame that
 #     fails one of these starts the 5 s again, so the place-name banner and a closing pause are gone (Coordinator #246).
-# (2) Whole frame, as before. A HUD-box compare was tried and dropped (release-0131, 12-03): the 0.13.0 native-ON
-#     ref and the native-OFF ref have the same HUD but the camera stands elsewhere, and the world behind the HUD
-#     moves with it: per-box colour SSIM 0.15 / 0.34 / 0.73 / 0.72 even at full size (hearts, party list, item box,
-#     minimap), while blanking a heart gave 0.96: no tolerance tells the two apart.
+# (2) HARD on the HUD boxes that stay still run to run, SOFT (reported, the coordinator looks) on the rest
+#     (Coordinator #248 15:1x 12-03, carry-design-a's middle way; release-0131 measured, imagecheck's own 320-wide 8x8
+#     colour SSIM): pre-gate run 1 (c242dc3d) vs the native-OFF ref of 460df2ad7, same setup: item box 0.971, minimap
+#     0.969; the ref of another camera (native ON): 0.58 / 0.42; that ref with the item box, the ammo number or the
+#     minimap painted over: about 0.0 in its box. The whole frame (0.16: the windmill turns, the puppet stands
+#     elsewhere) and the hearts/items row and party text (they animate: 0.45 / 0.52 at full size) are SOFT only.
+#     Refs: pre-gate run 1's A and B shots (Coordinator #248 looked: HUD right, no heart ring).
 # (3) Both games' shots are taken before either is judged.
 LOOK_QUIET_FRAMES = 5 * FPS     # 5 s of game
 LOOK_WAIT_FRAMES = 1800         # ~60 s of game at most for the puppets + the quiet
+LOOK_HARD_BOX = [(0.89, 0.03, 0.96, 0.18),     # the item box (C buttons, ammo), top right
+                 (0.875, 0.71, 0.97, 0.93)]    # the minimap, bottom right
+LOOK_SOFT = (("whole frame", None),
+             ("hearts + item row", (0.04, 0.05, 0.13, 0.23)),
+             ("party list", (0.04, 0.415, 0.15, 0.50)))
 
 
 def puppet_in_world(pair, x):
@@ -99,12 +109,17 @@ def test_kit_overlay_game_look(pair):
             "%s draws the plain look: the kit's game misses our hos_coop_draw2 patch: %s" % (x, line))
     ran = wait_look_ready(pair)
     pair.notes.append("look shot after %d frames of wait (puppets in both worlds, %d quiet frames)" % (ran, LOOK_QUIET_FRAMES))
+    import imagecheck
     fails = []
     for x in ("A", "B"):       # both shots first (row 432: B's was never taken when A failed)
         try:
-            pair.check_shot(x, "kit-in-play")
+            pair.check_shot(x, "kit-in-play", box=LOOK_HARD_BOX)   # HARD: a missing shot or a HUD box below 0.90
         except AssertionError as e:
             fails.append(str(e))
+        last = pair.shots[-1] if pair.shots else {}
+        if last.get("game") == x and last.get("path") and os.path.exists(last.get("ref") or ""):
+            soft = ["%s %.3f" % (k, imagecheck.ssim(last["path"], last["ref"], box=b)[0]) for k, b in LOOK_SOFT]
+            pair.notes.append("%s look SOFT (reported only, the coordinator looks): colour SSIM %s" % (x, ", ".join(soft)))
     assert not fails, " | ".join(fails)
 
 
