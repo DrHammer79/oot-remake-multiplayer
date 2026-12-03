@@ -255,7 +255,7 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     layout_ = layout;
     native_ = false;
     primed_ = 0, said_primed_ = false;   // (row 434)
-    born_ = 0;
+    game_hearts_.clear();
     hearts_ = {};
     gauges_ = {};
     glows_ = {};
@@ -320,7 +320,15 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     if (parent_ == 0) gauge_part_ = 0;
     if (gauge_part_ != 0) {   // (row 434 watch: the game's own new-heart effect, read only)
         std::string why;
-        born_ = PathPane(game, layout, "Pa_HeartGauge_00/Pa_Born_00", why);
+        for (int i = 0; i < kHearts + 3; ++i) {
+            char name[48];
+            if (i < kHearts) std::snprintf(name, sizeof name, "Pa_HeartGauge_00/Pa_NoGauge_%02d", i);
+            else if (i < kHearts + 2) std::snprintf(name, sizeof name, "Pa_HeartGauge_00/Pa_Gauge_%02d", i - kHearts);
+            else std::snprintf(name, sizeof name, "Pa_HeartGauge_00/Pa_Born_00");
+            if (const std::uint64_t p = PathPane(game, layout, name, why); p != 0) game_hearts_.emplace_back(name, p);
+        }
+        if (log) log->push_back(std::string(kSay) + "watch (row 434): " + std::to_string(game_hearts_.size()) +
+                                " of the game's own heart parts under Pa_HeartGauge_00 found by path");
     }
     frame_pane_ = pane("N_ScaleL_00");   // (row 326: the frame our panes are placed in, clones or not)
     const bool could_clone = gauge_part_ != 0;
@@ -961,9 +969,11 @@ void Hud::Watch(Game& game, int menu_state, std::vector<std::string>* log) {
         const std::string d = Drawn(game, pane, name.c_str(), held, menu_state);
         if (d.empty()) return;
         ours.push_back(name);
-        if (held <= 0.0f && before <= 0.0f && log && watch_lines_ < kWatchLines) {   // (lit by someone else)
+        const bool out = held <= 0.0f && before <= 0.0f;   // (lit by someone else)
+        if ((out || AtCentre(game, pane)) && log && watch_lines_ < kWatchLines) {
             ++watch_lines_;
-            log->push_back(std::string(kSay) + "watch (row 434): drawn while held out: " + d + set);
+            log->push_back(std::string(kSay) + "watch (row 434): OURS drawn " +
+                           (out ? "while held out: " : "at the canvas centre: ") + d + "; " + Pose(game, pane, name) + set);
         }
     };
     for (int s = 0; s < slots_; ++s) {
@@ -985,10 +995,15 @@ void Hud::Watch(Game& game, int menu_state, std::vector<std::string>* log) {
         }
         look(labels_[i].pane, LabelPart(i), labels_[i].alpha, "");
     }
-    if (const std::string d = Drawn(game, born_, "Pa_HeartGauge_00/Pa_Born_00 (the game's)", -1.0f, menu_state);
-        !d.empty() && menu_state != 0 && log && watch_lines_ < kWatchLines) {   // (the game's own, at a menu: say it)
-        ++watch_lines_;
-        log->push_back(std::string(kSay) + "watch (row 434): " + d);
+    // The game's own heart parts: said when drawn at the canvas centre (or never calculated); its new-heart effect also
+    // when drawn at a menu. Their own cap, so ours are never crowded out.
+    for (const auto& [name, pane] : game_hearts_) {
+        if (!log || game_lines_ >= kWatchLines) break;
+        const bool born = name.find("Pa_Born_00") != std::string::npos;
+        const std::string d = Drawn(game, pane, name.c_str(), -1.0f, menu_state);
+        if (d.empty() || !(AtCentre(game, pane) || (born && menu_state != 0))) continue;
+        ++game_lines_;
+        log->push_back(std::string(kSay) + "watch (row 434): THE GAME'S drawn: " + d + "; " + Pose(game, pane, name));
     }
     // Once per pause close (the strip in state 3, closing): whether any of ours was drawn meanwhile.
     if (menu_state == 3) {
@@ -1006,6 +1021,38 @@ void Hud::Watch(Game& game, int menu_state, std::vector<std::string>* log) {
     }
     if (menu_state != 3) watch_close_.clear();
     watch_state_ = menu_state;
+}
+
+bool Hud::AtCentre(Game& game, std::uint64_t pane) {
+    float m[12] = {};
+    if (pane == 0 || !game.Read(pane + addr::kPaneMatrix, m, sizeof m)) return false;
+    bool zero = true;
+    for (const float v : m) zero = zero && v == 0.0f;
+    // (the matrix's place is in the canvas's units, centre 0, y up: N_ScaleL_00's reads (-1920, 1080) on a 16:9 picture,
+    // FrameFrom / the "frame:" log line; a box of 200 x 150 round the centre holds no HUD heart of ours or the game's,
+    // which sit in the top left corner)
+    return zero || (std::fabs(m[9]) < kCentreBox[0] && std::fabs(m[10]) < kCentreBox[1]);
+}
+
+std::string Hud::Pose(Game& game, std::uint64_t pane, const std::string& path) {
+    float m[12] = {};
+    game.Read(pane + addr::kPaneMatrix, m, sizeof m);
+    bool zero = true;
+    for (const float v : m) zero = zero && v == 0.0f;
+    std::string dd = "P_DoubleDefense_00 not found";
+    std::string why;
+    if (const std::uint64_t d = PathPane(game, layout_, path + "/P_DoubleDefense_00", why); d != 0) {
+        std::uint32_t flags = 0;
+        ReadValue(game, d + addr::kPaneFlags, flags);
+        dd = std::string("P_DoubleDefense_00 ") + ((flags & 1u) != 0 ? "visible" : "hidden");
+    }
+    char b[240];
+    std::snprintf(b, sizeof b, "global matrix [%.2f %.2f; %.2f %.2f] at (%.1f, %.1f): scale %.2f x %.2f on the canvas%s; %s",
+                  static_cast<double>(m[0]), static_cast<double>(m[1]), static_cast<double>(m[3]), static_cast<double>(m[4]),
+                  static_cast<double>(m[9]), static_cast<double>(m[10]), std::hypot(static_cast<double>(m[0]), static_cast<double>(m[1])),
+                  std::hypot(static_cast<double>(m[3]), static_cast<double>(m[4])),
+                  zero ? " (all 0: never calculated)" : "", dd.c_str());
+    return b;
 }
 
 std::string TestOwn() { return "You (talking)"; }

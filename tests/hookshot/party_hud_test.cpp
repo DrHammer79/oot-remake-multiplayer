@@ -228,6 +228,12 @@ struct FakeGame final : party::Game {
         if (f == At(party::addr::kTablePane)) {
             const std::string name = Str(x[1]);
             const auto part = parts.find(x[0] - 0x800);
+            if (part != parts.end() && part->second == "Pa_HeartGauge_00" &&
+                (name.rfind("Pa_NoGauge_", 0) == 0 || name.rfind("Pa_Gauge_", 0) == 0 || name == "Pa_Born_00")) {
+                const std::string path = part->second + "/" + name;   // (row 434 watch: the game's own heart parts)
+                if (panes.count(path) == 0) panes[path] = kPanes + 0x800 + 0x1000 * panes.size();
+                return panes[path];
+            }
             if (!text_panes || part == parts.end() || (name != "T_Text_00" && name != "T_Text_01")) return 0;
             const std::string path = part->second + "/" + name;
             for (const auto& [box, p] : boxes) if (p == path) return box;
@@ -1296,4 +1302,47 @@ TEST_CASE("party hud: row 434 watch, a part drawn while held out is named, a pau
     hud.Watch(game, 3, &log);
     hud.Watch(game, 0, &log);
     CHECK(log.back().find("none of our HUD parts drawn while it closed") != std::string::npos);
+}
+
+TEST_CASE("party hud: row 434 watch, ours or the game's: a heart drawn never calculated or at the canvas centre, with its pose") {
+    FakeGame game;
+    game.game_gauge = true;   // (Pa_HeartGauge_00 there: the game's own heart parts are looked for by path)
+    game.Hud();
+    party::Hud hud;
+    std::vector<std::string> log;
+    const std::vector<party::Block> one = {{"Saria", Quarters(12, 12)}};
+    REQUIRE(hud.Step(game, one, 0.15, &log));
+    bool found = false;
+    for (const auto& l : log) found = found || l.find("23 of the game's own heart parts") != std::string::npos;
+    CHECK(found);
+    // Ours, lit, in its place (the top left corner): silent. Then the same heart with no calc behind it (matrix all 0).
+    const std::uint64_t h0 = game.panes.at(HeartName(0, 0));
+    const float drawn = 1.0f;
+    game.Write(h0 + party::addr::kPaneDrawnAlpha, &drawn, sizeof drawn);
+    float placed[12] = {0.75f, 0, 0, 0, 0.75f, 0, 0, 0, 1, -1700.0f, 900.0f, 0};
+    game.Write(h0 + party::addr::kPaneMatrix, placed, sizeof placed);
+    std::size_t before = log.size();
+    hud.Watch(game, 0, &log);
+    CHECK(log.size() == before);
+    const float none[12] = {};
+    game.Write(h0 + party::addr::kPaneMatrix, none, sizeof none);
+    hud.Watch(game, 3, &log);
+    REQUIRE(log.size() == before + 1);
+    CHECK(log.back().find("OURS drawn at the canvas centre: " + HeartName(0, 0)) != std::string::npos);
+    CHECK(log.back().find("(all 0: never calculated)") != std::string::npos);
+    CHECK(log.back().find("P_DoubleDefense_00") != std::string::npos);
+    // The game's own spare heart drawn at the centre, stretched as the shot's ring (9 x 1.4): named as the game's.
+    const std::uint64_t g = game.panes.at("Pa_HeartGauge_00/Pa_NoGauge_05");
+    const std::uint32_t visible = 1;
+    game.Write(g + party::addr::kPaneFlags, &visible, sizeof visible);
+    game.Write(g + party::addr::kPaneDrawnAlpha, &drawn, sizeof drawn);
+    float stretched[12] = {9.03f, 0, 0, 0, 1.47f, 0, 0, 0, 1, 0.0f, 0.0f, 0};
+    game.Write(g + party::addr::kPaneMatrix, stretched, sizeof stretched);
+    before = log.size();
+    hud.Watch(game, 0, &log);
+    REQUIRE(log.size() == before + 3);   // (ours again, the game's, and the pause close: state 3 -> 0)
+    const std::string& theirs = log[before + 1];
+    CHECK(theirs.find("THE GAME'S drawn: Pa_HeartGauge_00/Pa_NoGauge_05") != std::string::npos);
+    CHECK(theirs.find("scale 9.03 x 1.47") != std::string::npos);
+    CHECK(log.back().find("pause closed: 1 of our HUD parts") != std::string::npos);
 }
