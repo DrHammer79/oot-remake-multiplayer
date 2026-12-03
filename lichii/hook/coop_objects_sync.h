@@ -124,6 +124,9 @@ struct Seen {
     // Row 97 (coop_event_member.h): whether it is an event member in our Link's event
     // (InSameEvent, the game's own test); nullopt when it has no event member component.
     std::optional<bool> event_member;
+    // design-pause-run-v2 phase 3 (coop_event_refused.h): the event run's gate refused its pause in the event running
+    // here (the game left it out of the event): never guessed into our event (EventPartnerWhy). Read only in an event.
+    bool refused = false;
     // Row 138(8) (coop_sensor_claim.h): whether our Link is in its area by its own logic input (the game's own
     // sensor of our Link: Jabu-Jabu's IsInOpenMouthArea ...); nullopt when it has none of them.
     std::optional<bool> sensor_in_area;
@@ -1661,6 +1664,7 @@ private:
         std::uint64_t owner_event_until = 0;    // a copy: its owner's samples say its owner's event binds it (S2)
         PartnerWhy event_why = PartnerWhy::none; // ... and why (row 97)
         std::optional<bool> event_member;       // Seen::event_member, the last walk (row 97)
+        bool refused = false;                   // Seen::refused, the last walk (design-pause-run-v2 phase 3)
         std::optional<bool> sensor_in_area;     // Seen::sensor_in_area, the last walk (row 138(8))
         std::uint64_t sensor_until = 0;         // claimed by our Link in its area until then (row 138(8))
         std::uint64_t own_ai_at = 0;            // its own AI's play put back last (NoteTakeover, any kind)

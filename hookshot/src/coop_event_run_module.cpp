@@ -15,6 +15,7 @@
 #include <string_view>
 #include <utility>
 
+#include "coop_event_refused.h"  // phase 3 (appendix D): the actors refused in this event
 #include "coop_event_shield.h"
 #include "coop_native_ui.h"
 #include "coop_pause_world_mode.h"
@@ -79,6 +80,13 @@ void Frame() {
     // Every frame (the frame site, after the scene load flag is set): the latch sees every load's start and end, so
     // its no-run fallback (appendix B) ends at the load's end, not only after 30 s; the pause wraps use g_kept too.
     if (CoopPauseWorldMode::InForce() || g_kept.load(std::memory_order_relaxed)) KeptNow();
+    // Phase 3 (appendix D3): the refused set lives for one event: forgotten when the event word falls, a load
+    // begins or the option leaves force.
+    static CoopEventRefused::Forgetter forgetter;
+    if (forgetter.Frame(CoopEventShield::EventRunning().load(std::memory_order_relaxed), CoopNativeUi::SceneLoading(),
+                        CoopPauseWorldMode::InForce())) {
+        CoopEventRefused::TheSet().Forget();
+    }
 }
 
 void NoteRequest(std::string_view name, bool taken) {
@@ -121,6 +129,7 @@ int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {
     if (EventRunPlan(true, kind, member, load, kept) != Answer::refuse) return 0;
     refused = true;
     CoopEventShield::GateLive().store(true, std::memory_order_relaxed);
+    CoopEventRefused::TheSet().Add(x[0]);  // phase 3: this actor is no part of the event (it follows its owner)
     if (g_refused_total.fetch_add(1, std::memory_order_relaxed) == 0) {
         Log("coop: event run: the first non-member pause refused (type 0): events stop only their own cast while the "
             "host's World runs option is in force");

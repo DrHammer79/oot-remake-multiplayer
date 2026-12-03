@@ -607,6 +607,8 @@ public:
     // reader's event flag). Copies then run their own changes; the owner keeps
     // none of its event's.
     void SetEvent(bool running);
+    // design-pause-run-v2 phase 3: the boss and boss-part actors the table knows now (for BossEventHolds).
+    std::vector<std::uint64_t> Actors() const;
     // Our game took a hit of its own on this boss that took no life (the Objects walk: its Life's last hit id
     // moved, not to one we replayed, and OwnHitTookLife is false; or our shot ended at it). A copy then runs its
     // own reaction for kReactSteps: the stun, chance time and weak-point reactions are its own AI's, and the

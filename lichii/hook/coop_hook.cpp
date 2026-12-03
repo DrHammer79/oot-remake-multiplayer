@@ -145,6 +145,8 @@
 #include "coop_map_refresh.h"
 #include "coop_life_gauge.h"
 #include "coop_time.h"
+#include "coop_time_sync.h"  // pause-run-v2 phase 3: CoopTime::ClockMayStand
+#include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force (InForce)
 #include "coop_testinput.h"
 #include "coop_boundary.h"
 #include "coop_world.h"
@@ -2135,8 +2137,13 @@ public:
                         reading && reading->event_running.value_or(false),  // issue 192: no nudge in a cutscene
                         // Row 164 follow-up: our game paused (a menu in front, no event), for the host's catch-up.
                         // Row 299: not while the world runs under the menu (its clock runs: nothing to make up).
-                        reading && reading->in_menu.value_or(false) && !reading->menu_world_runs &&
-                            !reading->event_running.value_or(false));
+                        // pause-run-v2 phase 3: with "World runs" in force an event of ours too (the others' clocks
+                        // run on through it; a clock that ran through it makes nothing up: CoopTime::ClockMayStand).
+                        CoopTime::ClockMayStand(reading && reading->in_menu.value_or(false) &&
+                                                    !reading->menu_world_runs &&
+                                                    !reading->event_running.value_or(false),
+                                                reading && reading->event_running.value_or(false),
+                                                CoopPauseWorldMode::InForce()));
         // Boss rooms together (docs/dungeons-boss.md). Issue 148: the room's
         // "shut in" flag says when we are past its door.
         std::optional<bool> boss_shut_in;
