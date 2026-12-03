@@ -1228,7 +1228,7 @@ check 'collect-logs: the last line names the file to send' bash -c '[ "$(tail -n
 check 'collect-logs: it says to attach it to /bugreport on the Discord, no DM' bash -c 'grep -q "type /bugreport" "$1" && grep -q "discord.gg/GwtRKAqng5" "$1" && ! grep -qw "DM" "$1"' _ "$tmp/logs.txt"
 check 'collect-logs: with the game log in, no help about finding it' bash -c '! grep -q "not in this file" "$1"' _ "$tmp/logs.txt"
 # No game log: where to find it and how to add it; one copied into data/logs goes in.
-rm -f "$D/game/longshot_log.txt" "$kit"/coop-logs-*.zip
+rm -f "$D/game/longshot_log.txt" "$kit"/coop-logs-*.zip "$D"/logs/game-output*.log
 bash "$kit/scripts/collect-logs.sh" >"$tmp/logs2.txt" 2>&1
 check 'collect-logs, no game log: says so and how to add it' bash -c 'grep -q "longshot_log.txt) is not in this file" "$1" && grep -q "Copy longshot_log.txt into" "$1"' _ "$tmp/logs2.txt"
 rm -f "$kit"/coop-logs-*.zip
@@ -1237,6 +1237,14 @@ bash "$kit/scripts/collect-logs.sh" >"$tmp/logs3.txt" 2>&1
 out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
 check 'collect-logs: a log copied into data/logs goes in' bash -c 'python3 -c "import sys, zipfile; print(*zipfile.ZipFile(sys.argv[1]).namelist(), sep=chr(10))" "$1" | grep -qx "game/copied/longshot_log.txt" && ! grep -q "not in this file" "$2"' _ "$out" "$tmp/logs3.txt"
 rm -f "$D/logs/longshot_log.txt"
+# Row 433: a game started by start-squadala.sh logs into data/logs/game-output.log (from a terminal too): that is a game log.
+rm -f "$kit"/coop-logs-*.zip
+printf 'coop: save: the multiplayer saves could not be made
+' >"$D/logs/game-output.log"
+bash "$kit/scripts/collect-logs.sh" >"$tmp/logs4.txt" 2>&1
+out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
+check 'collect-logs: game-output.log goes in and counts as the game log (row 433)' bash -c 'python3 -c "import sys, zipfile; print(*zipfile.ZipFile(sys.argv[1]).namelist(), sep=chr(10))" "$1" | grep -qx "logs/game-output.log" && ! grep -q "not in this file" "$2"' _ "$out" "$tmp/logs4.txt"
+rm -f "$D/logs/game-output.log" "$kit"/coop-logs-*.zip
 
 # --- The real make_kit_linux.sh: its MANIFEST.txt lists only files that are in the kit (Linux only: ELF stand-ins) ---
 if [[ $(uname -s) == Linux ]]; then

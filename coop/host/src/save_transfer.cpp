@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <cstring>
 #include <fstream>
@@ -399,6 +400,14 @@ fs::path coop_dir_of(const fs::path& own_dir) {
   return p;
 }
 
+fs::path longshot_path(std::string_view text) {
+  std::string s(text);
+#ifndef _WIN32
+  std::replace(s.begin(), s.end(), '\\', '/');
+#endif
+  return fs::path(s);
+}
+
 fs::path own_dir_of(const fs::path& coop_dir) {
   fs::path p = coop_dir;
   if (!p.has_filename()) p = p.parent_path();
@@ -407,23 +416,90 @@ fs::path own_dir_of(const fs::path& coop_dir) {
   return p.parent_path() / name.substr(0, name.size() - kCoopSuffix.size());
 }
 
-bool copy_dir_whole(const fs::path& from, const fs::path& to, std::string* error) {
-  auto fail = [error](const std::string& why) {
+namespace {
+// One file's bytes, without its permissions (fs::copy_file sets the copy's mode, which exFAT, NTFS and FUSE drives
+// refuse with EPERM: row 433). The error names the file.
+bool copy_file_bytes(const fs::path& from, const fs::path& to, std::string& why, std::error_code& code) {
+  errno = 0;
+  std::ifstream in(from, std::ios::binary);
+  if (!in) {
+    code = std::error_code(errno != 0 ? errno : EIO, std::generic_category());
+    why = "could not read " + from.string() + ": " + code.message();
+    return false;
+  }
+  errno = 0;
+  std::ofstream out(to, std::ios::binary | std::ios::trunc);
+  if (out) out << in.rdbuf();
+  if (out) out.flush();
+  if (!out || in.bad()) {
+    code = std::error_code(errno != 0 ? errno : EIO, std::generic_category());
+    why = "could not write " + to.string() + ": " + code.message();
+    return false;
+  }
+  return true;
+}
+
+// `from`'s folders and files into the new folder `to` (made here). A link to a file or folder is copied as what it
+// points to; a link to nothing and special files (sockets, pipes, devices) are left out: a save folder has none.
+bool copy_tree(const fs::path& from, const fs::path& to, std::string& why, std::error_code& code) {
+  fs::create_directory(to, code);
+  if (code) {
+    why = "could not make " + to.string() + ": " + code.message();
+    return false;
+  }
+  for (fs::directory_iterator it(from, code), end; !code && it != end; it.increment(code)) {
+    const fs::path src = it->path();
+    const fs::path dst = to / src.filename();
+    std::error_code sec;
+    const fs::file_status st = fs::status(src, sec);   // (a link: what it points to)
+    if (fs::is_directory(st)) {
+      if (!copy_tree(src, dst, why, code)) return false;
+    } else if (fs::is_regular_file(st)) {
+      if (!copy_file_bytes(src, dst, why, code)) return false;
+    }
+  }
+  if (code) {
+    why = "could not list " + from.string() + ": " + code.message();
+    return false;
+  }
+  return true;
+}
+}  // namespace
+
+bool copy_dir_whole(const fs::path& from, const fs::path& to, std::string* error, std::error_code* code) {
+  std::error_code ec;
+  auto fail = [error, code, &ec](const std::string& why) {
     if (error != nullptr) *error = why;
+    if (code != nullptr) *code = ec;
     return false;
   };
-  std::error_code ec;
-  if (fs::exists(to, ec)) return fail("already there");
-  if (!fs::is_directory(from, ec)) return fail("no folder to copy from");
+  if (fs::exists(to, ec)) return fail("already there: " + to.string());
+  ec.clear();
+  const fs::file_status st = fs::status(from, ec);
+  if (ec && st.type() != fs::file_type::not_found) return fail("could not look at " + from.string() + ": " + ec.message());
+  ec.clear();
   fs::path part = to;
   part += ".part";
   fs::remove_all(part, ec);  // an earlier try's
-  if (ec) return fail("could not remove an earlier copy: " + ec.message());
-  fs::copy(from, part, fs::copy_options::recursive, ec);
-  if (!ec) fs::rename(part, to, ec);
+  if (ec) return fail("could not remove an earlier copy " + part.string() + ": " + ec.message());
+  if (!fs::exists(st)) {
+    // A player who never saved solo (row 433): the multiplayer saves start empty, as the solo ones did.
+    fs::create_directories(to, ec);
+    if (ec) return fail("could not make " + to.string() + ": " + ec.message());
+    return true;
+  }
+  if (!fs::is_directory(st)) {
+    ec = std::make_error_code(std::errc::not_a_directory);
+    return fail("not a folder: " + from.string());
+  }
+  std::string why;
+  if (copy_tree(from, part, why, ec)) {
+    fs::rename(part, to, ec);
+    if (ec) why = "could not rename " + part.string() + " to " + to.string() + ": " + ec.message();
+  }
   if (ec) {
-    const std::string why = ec.message();
-    fs::remove_all(part, ec);
+    std::error_code rec;
+    fs::remove_all(part, rec);
     return fail(why);
   }
   return true;
