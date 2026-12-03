@@ -1471,48 +1471,117 @@ TEST_CASE("pvp native row 388: a copy hit whose handle names nothing of ours is 
     CHECK_FALSE(OursByPlace({NAN, 0, 0}, us, false));
 }
 
-TEST_CASE("pvp native: rc14 A1: the game's echo record of a counted swing is not a second strike") {
-    // Owner rc14 (offline/owner-rc14-snap-2048 game-out-A): each swing on P2's copy left a counted record and, 32-46
-    // ms later, an echo our game counted 0 (attacker 0x0, credited by place). Times are the strikes' seen times.
-    SwingEcho e;
-    CopyHit counted;
-    counted.victim = 2;
-    counted.from.our_link = true;
-    counted.amount = 1;
-    CopyHit echo = counted;
-    echo.amount = 0;
-    const std::uint64_t t1 = 322'127'494;
-    CHECK_FALSE(e.Echo(counted, t1));            // strike 1: counted 1
-    CHECK(e.Echo(echo, t1 + 46'870));            // strike 2: the echo, 46 ms on: not sent
-    CHECK_FALSE(e.Echo(echo, t1 + 60'000));      // one echo per counted hit
-    const std::uint64_t t4 = 323'556'194;
-    CHECK_FALSE(e.Echo(echo, t4 + 3'001'208));   // strike 5: counted 0, 3 s after any counted hit: a strike
-    const std::uint64_t t14 = 334'485'182;
-    CHECK_FALSE(e.Echo(counted, t14));           // strike 14
-    CHECK(e.Echo(echo, t14 + 39'447));           // strike 15: echo
-    CHECK_FALSE(e.Echo(echo, t14 + 444'339));    // strike 16: a new swing (CutS2) the game counted 0: a strike
-    // Another victim keeps its own swing.
-    CopyHit other = counted;
+namespace {
+// Owner rc0130 f2ec4a382 (offline/owner-rc0130-f2ec-snap-0410 game-out-A "U2 record" lines), whole records.
+// Line 13788: the spin our game counted 1 for (strike 6, attack id 0x27f).
+constexpr CopyRecord kSpinRecord{
+    0x4cbd7288, 0x00000010, 0x000000b9, 0x00000001, 0x80060010, 0x40000111, 0x00000014, 0x00000000,
+    0x00220000, 0x00000000, 0x0000000a, 0x00000000, 0x00000200, 0x00000000, 0x00000000, 0xc287328f,
+    0x42c5c2d6, 0x41f04219, 0x3f3f0537, 0xbe90738b, 0x3f1a5f3e, 0xc03af060, 0xc13f601c, 0x406c2c40,
+    0xc2878db4, 0x42c48359, 0x41f28235, 0x3fbc4488, 0xbe127a28, 0x3eec3d70, 0x000343ff, 0x00200000,
+    0x00000004, 0x0000027f, 0x00000002, 0x03000080, 0x03020302, 0x00030000};
+// Line 13799: the slot the next step took (the same places; no attacker, no kind, the knock-back byte kept).
+constexpr CopyRecord kEmptiedSlot{
+    0x4cbd7288, 0x00000010, 0xffffffff, 0x00000001, 0x00000000, 0x00000000, 0x00000014, 0x00000000,
+    0x00220000, 0x00000000, 0x0000000a, 0x00000000, 0x00000200, 0x00000000, 0x00000000, 0xc287328f,
+    0x42c5c2d6, 0x41f04219, 0x3f3f0537, 0xbe90738b, 0x3f1a5f3e, 0xc03af060, 0xc13f601c, 0x406c2c40,
+    0xc2878db4, 0x42c48359, 0x41f28235, 0x3fbc4488, 0xbe127a28, 0x3eec3d70, 0x00000100, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x03020000, 0x00030000};
+}  // namespace
+
+TEST_CASE("pvp native (pvp-knockdown-2): the slot a Life step takes the frame after a hit is never a hit") {
+    CHECK(RecordHasAttack(kSpinRecord));
+    CHECK_FALSE(RecordHasAttack(kEmptiedSlot));
+    CHECK(kSpinRecord[kCopyRecAttackId] == 0x27fu);
+    // An attack whose handle is already gone (row 388: credited by place) is still an attack: its kind words.
+    CopyRecord unnamed = kSpinRecord;
+    unnamed[kCopyRecHandleId] = kNoHandleIdWord;
+    CHECK(RecordHasAttack(unnamed));
+}
+
+TEST_CASE("pvp native (pvp-knockdown-2): a copy's Life step notes each record it takes once, and never our replay") {
+    CopySteps steps;
+    CHECK_FALSE(steps.Moved(0x1000, 5, false));  // the first step seen of a Life: no hit
+    CHECK_FALSE(steps.Moved(0x1000, 5, false));  // nothing taken
+    CHECK(steps.Moved(0x1000, 7, false));        // frame N: the attack's record
+    CHECK(steps.Moved(0x1000, 8, false));        // frame N+1: the emptied slot (the caller drops it: no attack)
+    CHECK_FALSE(steps.Moved(0x1000, 8, false));
+    CHECK_FALSE(steps.Moved(0x1000, 9, true));   // our own replay of a third game's strike
+    CHECK(steps.Moved(0x1000, 8, false));        // (its emptied slot again: the caller drops it)
+    CHECK_FALSE(steps.Moved(0x2000, 7, false));  // each Life its own
+    CHECK(steps.Moved(0x2000, 11, false));
+
+    // The walk takes every hit noted since its last turn, in order (two frames' worth and more).
+    CopyStepHit a;
+    a.life = 0x1000;
+    a.record = kSpinRecord;
+    a.sum = 1;
+    CopyStepHit b = a;
+    b.sum = 0;
+    steps.Note(a);
+    steps.Note(b);
+    const auto taken = steps.Take();
+    REQUIRE(taken.size() == 2);
+    CHECK(taken[0].sum == 1);
+    CHECK(taken[1].sum == 0);
+    CHECK(steps.Take().empty());
+    // A walk that does not run: bounded, the newest kept.
+    for (std::size_t i = 0; i < CopySteps::kMaxWaiting + 3; ++i) {
+        a.sum = static_cast<std::int32_t>(i);
+        steps.Note(a);
+    }
+    const auto kept = steps.Take();
+    REQUIRE(kept.size() == CopySteps::kMaxWaiting);
+    CHECK(kept.back().sum == static_cast<std::int32_t>(CopySteps::kMaxWaiting + 2));
+    steps.Note(a);
+    steps.Reset();
+    CHECK(steps.Take().empty());
+    CHECK_FALSE(steps.Moved(0x1000, 99, false));  // after a reset: first sight again
+}
+
+TEST_CASE("pvp native (pvp-knockdown-2): one strike per swing by the game's own attack id") {
+    // Owner rc0130 game-out-A: the attack id (+0x2c4) grows by 2 a swing (strikes 22-24: 0x2b3 CutS1, 0x2b5 CutS2,
+    // 0x2b9 CutS4), and two slashes 333 ms apart that the game counted 1 each have two ids (strikes 27/28: 0x2c9,
+    // 0x2cb).
+    SwingOnce once;
+    CopyHit hit;
+    hit.victim = 2;
+    hit.from.our_link = true;
+    hit.amount = 1;
+    hit.attack = 0x2c9;
+    CHECK_FALSE(once.Again(hit));  // strike 27
+    hit.attack = 0x2cb;
+    CHECK_FALSE(once.Again(hit));  // strike 28: another swing, counted: a strike
+    // The same attack touching the copy again (a spin sweeping through: strikes 6/7, 213 ms apart), counted 0.
+    CopyHit spin = hit;
+    spin.attack = 0x27f;
+    CHECK_FALSE(once.Again(spin));
+    CopyHit touch = spin;
+    touch.amount = 0;
+    CHECK(once.Again(touch));      // not a second strike
+    CHECK(once.Again(touch));      // nor a third
+    // The same attack counted again by the game itself: the game's own hit, a strike.
+    CHECK_FALSE(once.Again(spin));
+    // Row 388: a NEW swing our game counted 0 for (the copy in its invincible frames) is a strike.
+    CopyHit refused = touch;
+    refused.attack = 0x281;
+    CHECK_FALSE(once.Again(refused));
+    CHECK(once.Again(refused));    // and its second touch is not
+    // Each victim its own swing.
+    CopyHit other = refused;
     other.victim = 3;
-    CHECK_FALSE(e.Echo(other, t14 + 500'000));
-    CopyHit echo2 = echo;
-    CHECK_FALSE(e.Echo(echo2, t14 + 520'000));   // P2: no counted hit just before
-    CopyHit echo3 = echo;
-    echo3.victim = 3;
-    CHECK(e.Echo(echo3, t14 + 540'000));
-    // Over the window: a new hit.
-    CHECK_FALSE(e.Echo(counted, 1'000'000));
-    CHECK_FALSE(e.Echo(echo, 1'000'000 + kSwingEchoUs + 1));
-    // A shot or a blast is never a sword's echo.
-    CHECK_FALSE(e.Echo(counted, 2'000'000));
-    CopyHit shot = echo;
+    CHECK_FALSE(once.Again(other));
+    // A shot, a blast or a cast is never a swing's second touch; nor a record with no id.
+    CopyHit shot = refused;
     shot.own_shot = true;
-    CHECK_FALSE(e.Echo(shot, 2'010'000));
-    CHECK(e.Echo(echo, 2'020'000));
+    CHECK_FALSE(once.Again(shot));
+    CopyHit no_id = refused;
+    no_id.attack = 0;
+    CHECK_FALSE(once.Again(no_id));
     // Forget: a victim that left starts again.
-    CHECK_FALSE(e.Echo(counted, 3'000'000));
-    e.Forget(2);
-    CHECK_FALSE(e.Echo(echo, 3'010'000));
+    CHECK(once.Again(refused));
+    once.Forget(2);
+    CHECK_FALSE(once.Again(refused));
 }
 
 TEST_CASE("pvp native (pvp-knockdown): a strike's kind carries the record's strength word to the victim and every screen") {

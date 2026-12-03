@@ -3102,6 +3102,22 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
             }
         }
+        // pvp-knockdown-2 (coop_pvp_native.h CopySteps): a _Pvp copy's hits, read here too, where its step has them.
+        // The record holds an attack for this one frame (the next step takes the emptied slot) and the walk runs
+        // every two, so the walk read half of the hits with no count, no kind and no strength. The sum is the game's
+        // own count, before anything below changes it; a step that took our own replay is not a hit of our game's.
+        if (taken_copy && CoopPvpNative::TheCopyLives().Holds(a) &&
+            CoopPvpNative::TheCopySteps().Moved(a, CoopHitReplay::Fingerprint(*taken_copy),
+                                                replay_taken != CoopHitReplay::kNoId)) {
+            CoopPvpNative::CopyStepHit hit;
+            hit.life = a;
+            hit.sum = *sum;
+            if (CoopRuntime::Read(a + CoopHitReplay::kHitRecord, hit.record.data(), sizeof hit.record) &&
+                CoopPvpNative::RecordHasAttack(hit.record)) {
+                hit.attacker = CoopHitReplay::ResolveAttacker(hit.record, CoopRuntimeRead);
+                CoopPvpNative::TheCopySteps().Note(hit);
+            }
+        }
         // Difficulty (coop_difficulty.h): what the game takes of the frame's own damage. What another
         // game's hit gives (the life table) was scaled where that hit was dealt.
         const std::int32_t own = CoopDifficulty::TheKinds().Step(
