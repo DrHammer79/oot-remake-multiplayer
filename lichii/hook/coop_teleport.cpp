@@ -580,15 +580,22 @@ Trip::Actions Trip::Accepted(std::uint8_t number, const coop::protocol::JoinTarg
     since_us_ = now_us;
     asked_us_ = now_us;
     event_us_ = now_us;
-    event_asks_ = map_event_ ? 1 : 0;
+    // teleport-load-0130: never under a game menu (Local::menu): its load would wait for the menu, and the trip be given
+    // up meanwhile. Tick asks it at the first frame with no menu.
+    const bool event_now = map_event_ && !local.menu;
+    event_asks_ = event_now ? 1 : 0;
+    if (map_event_ && !event_now) {
+        event_us_ = now_us >= kEventAgainUs ? now_us - kEventAgainUs : 0;
+    }
     settle_us_ = 0;
+    menu_up_ = false;
     taken_ = false;
     seen_request_ = false;
     loaded_ = false;
     requested_ = true;
     a.scene = scene_;
     a.start = start_;
-    a.start_event = map_event_;  // no event runs here (Accepted refuses during one)
+    a.start_event = event_now;  // no event runs here (Accepted refuses during one)
     a.lines.push_back("teleport: going to " + name_ + " in " + scene_);
     if (!map_event_) {
         a.lines.push_back("teleport: talk to someone or read a sign within a minute to go there");
@@ -654,6 +661,26 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
         return a;
     }
     if (phase_ == Phase::travelling) {
+        const bool reserved_ours = local.reserved_banc && *local.reserved_banc == scene_;
+        // teleport-load-0130: the clock waits while a game menu is in front (nothing of ours can start, nor the game's
+        // load: Local::menu), and never gives up a load the game's own event has asked of our scene (Local::load_pending):
+        // that load is coming, and the game's event waits for it; emptied, the picture stays black for ever.
+        // gamebreak-sweep-0130: the menu holds the clock for kMenuWaitUs at most in one stretch (Trip::kMenuWaitUs).
+        if (local.menu && !menu_up_) {
+            menu_up_ = true;
+            menu_over_ = false;
+            menu_us_ = now_us;
+        } else if (!local.menu) {
+            menu_up_ = false;
+        }
+        const bool menu_holds = menu_up_ && now_us - menu_us_ < kMenuWaitUs;
+        if (menu_up_ && !menu_holds && !menu_over_) {
+            menu_over_ = true;
+            a.menu_wait_over = true;   // (once a stretch)
+        }
+        if (menu_holds || (local.load_pending && reserved_ours)) {
+            since_us_ = now_us;
+        }
         if (local.scene && *local.scene == scene_) {
             phase_ = Phase::settling;
             settle_us_ = 0;
@@ -713,8 +740,7 @@ Trip::Actions Trip::Tick(const Local& local, std::uint64_t now_us) {
             if (local.event) {
                 event_us_ = now_us;
             }
-            const bool reserved_ours = local.reserved_banc && *local.reserved_banc == scene_;
-            if (map_event_ && !local.event && !local.loading_banc && !reserved_ours && !LoadReserved(local) &&
+            if (map_event_ && !local.menu && !local.event && !local.loading_banc && !reserved_ours && !LoadReserved(local) &&
                 now_us - event_us_ >= kEventAgainUs) {
                 if (event_asks_ >= kMaxEventAsks) {
                     phase_ = Phase::idle;

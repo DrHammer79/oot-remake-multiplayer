@@ -103,6 +103,7 @@
 #include "coop_link_sound.h"
 #include "coop_map_page.h"
 #include "coop_map_refresh.h"
+#include "coop_teleport_game.h"
 #include "coop_testinput.h"
 #include "coop_maps.h"
 #include "coop_ngplus.h"
@@ -1787,6 +1788,7 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     hud.IgnorePack(no_pack);
     std::vector<std::string> log;
     const bool on = hud.Step(party, blocks, bottom, &log, now, own);
+    if (on) hud.Watch(party, CoopPauseTab::StripState(), &log);   // (row 434: log only, at most a few lines a session)
     g_party_box.reset();   // (tag-hud-0130: the name tags keep out of what the HUD shows now)
     if (const auto c = hud.covered(); on && c) g_party_box = CoopNativeTags::Box{c->left, c->right, c->bottom, c->top};
     g_party_box_ms = now;
@@ -2703,6 +2705,7 @@ bool Start(const HosCoopApi* api) {
     CoopLongshotSettings::Init(api);   // Longshot's own settings for the Settings tab (patch 0032; none from an older Hookshot)
     CoopPause::Init(server);
     CoopTestInput::SetMenuOpener(CoopPause::TestMenu);   // (the autotest's menu step; only a commands file asks it)
+    CoopTeleport::SetMenuProbe(GameMenuCovers);   // teleport-load-0130: no map change event under a game menu
     CoopPlaytest::Start(g_system, CoopRuntime::GameDir());   // the play-test bridge: off unless LICHII_COOP_PLAYTEST_PORT
     CoopLook::StartModule();  // the look chosen in the pause menu (coop_look.h)
     return true;
@@ -3326,6 +3329,48 @@ bool KeyItemTallyNow(coop::host::KeyItemTally& out) {
 // The wrapped game functions (patch 0005, nx2/coop_world_wraps.py). The game's function always runs (0 at phase 0).
 void LocalSetUp(std::uint64_t desc, void* ctx);   // (below)
 
+// carry-chest-0130 (log only): after a lift, the lifted player's game starts no event until a load; the event
+// manager's request main+0xd7a820 refuses a starter with actor +0x30 bit 16 or +0x4ac & 3 (carry-rca-rc13). When it
+// refuses a request whose starter link (arg + 0x1950 or + 0x1968: unit +0x8, id +0x10, CoopNativeGuard) is our
+// Link, one line per distinct (name, +0x30, +0x4ac) with the fields that say which and why. Reads only.
+void SayOurRefusedRequest(std::uint64_t arg, const char* name) {
+    const auto link = CoopObjects::OurLinkActor();
+    if (!link || *link == 0) return;
+    const auto rd = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+    std::uint64_t unit = 0;
+    std::uint32_t id = 0;
+    if (!rd(*link + CoopNativeGuard::kActorUnit, &unit, 8) || !rd(*link + CoopNativeGuard::kActorId, &id, 4)) return;
+    bool ours = false;
+    for (const std::uint64_t l : {arg + CoopNativeGuard::kArgStarter, arg + CoopNativeGuard::kArgStarter2}) {
+        std::uint64_t u = 0;
+        std::uint32_t i = 0;
+        ours = ours || (rd(l + CoopNativeGuard::kLinkUnit, &u, 8) && rd(l + CoopNativeGuard::kLinkId, &i, 4) &&
+                        u == unit && i == id);
+    }
+    if (!ours) return;
+    std::uint32_t w30 = 0, w4ac = 0;
+    std::uint64_t table = 0, c10 = 0, cb0 = 0, b8 = 0;
+    std::uint8_t b0 = 0, b5 = 0;
+    rd(*link + 0x30, &w30, 4);
+    rd(*link + 0x4ac, &w4ac, 4);
+    if (rd(*link + 0x270, &table, 8) && table != 0) {
+        if (rd(table + 0x10, &c10, 8) && c10 != 0) rd(c10 + 0xb0, &b0, 1);
+        if (rd(table + 0xb0, &cb0, 8) && cb0 != 0) rd(cb0 + 0xb5, &b5, 1), rd(cb0 + 0xb8, &b8, 8);
+    }
+    static std::mutex mutex;
+    static std::vector<std::string> said;
+    std::string key = std::string(name) + "|" + std::to_string(w30) + "|" + std::to_string(w4ac);
+    {
+        std::lock_guard lock(mutex);
+        if (said.size() >= 64 || std::find(said.begin(), said.end(), key) != said.end()) return;
+        said.push_back(std::move(key));
+    }
+    LOG_INFO(Core,
+             "coop: lift probe: the manager refused our Link's request '{}': actor {:#x} +30 {:#x} (bit 16 {}) +4ac "
+             "{:#x} (&3 {}) c10 {:#x} +b0 {:#x} cb0 {:#x} +b5 {:#x} +b8 {:#x}",
+             name, *link, w30, (w30 >> 16) & 1, w4ac, w4ac & 3, c10, b0, cb0, b5, b8);
+}
+
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
@@ -3493,7 +3538,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // it after the game's function (phase 1: x0). Both on the same game thread, one after the other.
         thread_local char name[sizeof(CoopLiveEvents::GameRequest::name)];
         thread_local bool named = false;
+        thread_local std::uint64_t request_arg = 0;
         if (phase == 0) {
+            request_arg = 0;
             std::uint64_t text = 0;
             named = x[1] != 0 && CoopRuntime::Read(x[1] + CoopLiveEvents::addr::kArgName, &text, sizeof text) &&
                     text != 0 && CoopRuntime::Read(text, name, sizeof name - 1);
@@ -3521,9 +3568,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 x[0] = 0;
                 return 1;
             }
-        } else if (named) {
-            named = false;
-            CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
+            request_arg = x[1];   // (carry-chest-0130 probe: the game's own answer is read at phase 1)
+        } else if (phase == 1) {
+            // carry-chest-0130 log-only probe: the manager (main+0xd7a820) refused a request our Link starts.
+            if (x[0] == 0 && request_arg != 0) SayOurRefusedRequest(request_arg, named ? name : "");
+            request_arg = 0;
+            if (named) {
+                named = false;
+                CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
+            }
         }
         return 0;
     }
@@ -4491,10 +4544,33 @@ void UseSaveSwitch() {
     CoopSave::SetSwitch(
         [root] {
             char buf[1024] = {};   // (save-crash-0118: read up to its end inside the buffer, never past it)
-            return root(buf, sizeof buf) ? std::string(CoopBoundary::EndedText(buf, sizeof buf)) : std::string();
+            // (row 433: Longshot's backslashes as this system's separators; on Linux they were part of the name)
+            return root(buf, sizeof buf)
+                       ? coop::host::save::longshot_path(CoopBoundary::EndedText(buf, sizeof buf)).string()
+                       : std::string();
         },
         [remount](const std::string& dir) { return remount(dir.c_str()) != 0; });
 }
+
+namespace {
+using SlotOpenedRaw = unsigned (*)(char*, size_t, int*);
+std::atomic<SlotOpenedRaw> g_ls_slot_opened{nullptr};
+// Patch 0025's slot folder with Longshot's backslashes as this system's separators (row 433, as the save root above:
+// CoopSave compares it with that root). The text stays in `out` (a slash for a backslash: the same length).
+unsigned SlotOpenedNative(char* out, size_t cap, int* write) {
+    const auto opened = g_ls_slot_opened.load(std::memory_order_acquire);
+    if (opened == nullptr) return 0;
+    const unsigned n = opened(out, cap, write);
+#ifndef _WIN32
+    if (out != nullptr) {
+        for (size_t i = 0; i < cap && out[i] != 0; ++i) {
+            if (out[i] == '\\') out[i] = '/';
+        }
+    }
+#endif
+    return n;
+}
+}  // namespace
 
 // Player report 120: patch 0025's opens of a slot's progress.sav, so the host sends the slot its game plays (not the
 // newest file on disk). An exe without it: the newest slot, as before.
@@ -4511,7 +4587,8 @@ void UseSlotOpens() {
                        "sends its newest slot");
         return;
     }
-    CoopSave::SetSlotOpens(opened);   // (also read at each load-window mark, on the game's thread)
+    g_ls_slot_opened.store(opened, std::memory_order_release);
+    CoopSave::SetSlotOpens(&SlotOpenedNative);   // (also read at each load-window mark, on the game's thread)
 }
 
 COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {

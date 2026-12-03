@@ -22,6 +22,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -323,6 +324,13 @@ std::optional<std::filesystem::file_time_type> newest_write(const std::filesyste
 // A slot folder's files (progress.sav must be there).
 std::optional<SaveSlot> read_slot(const std::filesystem::path& slot_dir);
 
+// A folder path as Longshot's save exports give it (patch 0008's hos_coop_fs_save_root, patch 0025's slot opens) as
+// this system's path. Longshot builds them with backslashes (its nn_fs.c: "%s\\save\\%s"), on Linux too, where its
+// own file calls turn each backslash into '/' (host/posix/win32_posix.c) but std::filesystem reads it as part of a
+// name: the save folder ~/.local/share/longshot\save\<uid> was one file name there, so the multiplayer saves were copied from a
+// folder that did not exist (row 433). On Windows the text as it is.
+std::filesystem::path longshot_path(std::string_view text);
+
 // Whether a folder is a co-op save folder (its name ends in kCoopSuffix).
 bool is_coop_dir(const std::filesystem::path& dir);
 // The co-op folder of a game save folder, and back.
@@ -332,9 +340,13 @@ std::filesystem::path own_dir_of(const std::filesystem::path& coop_dir);
 // The first multiplayer saves (the hook's solo/multiplayer save sets, coop_save ChooseSaveSet): `from` copied whole
 // to `to`. The copy goes to `to` + ".part" and is renamed to `to` only once it is complete, so a failed copy never
 // leaves a half `to` that would be played from ever after (a ".part" left by an earlier try is removed first). `from`
-// is only read. False when `to` already exists (nothing done), when `from` is not a folder, or on a failure (`to` then
-// absent, `error` says why).
-bool copy_dir_whole(const std::filesystem::path& from, const std::filesystem::path& to, std::string* error);
+// is only read. No `from` at all (a player who never saved solo) in a folder that is there: `to` is made empty (`from`'s folder
+// missing too: a wrong path, a failure). Files are copied as bytes, without
+// their permissions (exFAT, NTFS and FUSE drives refuse a copy's mode: row 433); links are copied as what they point
+// to, special files left out. False when `to` already exists (nothing done), when `from` is not a folder, or on a
+// failure (`to` then absent; `error` says why, naming the path, and `code` is the system's error).
+bool copy_dir_whole(const std::filesystem::path& from, const std::filesystem::path& to, std::string* error,
+                    std::error_code* code = nullptr);
 
 enum class WriteResult {
   written,

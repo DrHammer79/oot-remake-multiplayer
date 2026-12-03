@@ -332,16 +332,23 @@ function Get-KitAutoUpdate([string]$KitDir) {
 # One-time changes of a player's own line (row 309, B #185: the owner wants everything on): when the new template
 # names the marker 'options_migrated = 0121' and the player's file does not have it yet, a 'pvp = off' line (the
 # old template's default, PvP being off before 0.13.0) becomes 'pvp = on', once; the template's marker line is then
-# added like any new key, so a player who turns PvP off afterwards stays off. The same once for
-# 'LICHII_COOP_NATIVE_PLAYER=0' / '=off' -> '=1' (row 11, B #187: on by default in 0.13.0).
+# added like any new key, so a player who turns PvP off afterwards stays off. The native player the other way, once
+# (native-off-0130, Coordinator #245: off by default in 0.13.0, with it on co-op talk and chests fail): when the new
+# template names 'options_migrated_native = 0130' and the player's file does not have it yet, a
+# 'LICHII_COOP_NATIVE_PLAYER=1' / '=on' line (the old 0121 migration's, or the player's own) or one behind '#' / ';'
+# (the module reads none of those, so it was on) becomes '=0', once; the
+# marker is then added like any new key, so a player who turns it on afterwards stays on. A kit without the line
+# gets the template's '=0'.
 function Merge-KitOptions([string[]]$Mine, [string[]]$New, [string]$Version) {
     $have = Get-KitOptionNames $Mine
     $out = New-Object System.Collections.Generic.List[string]
     $marker = '^\s*options_migrated\s*=\s*0121\s*$'   # (a literal: a newer kit's copy of this function runs dot-sourced)
     $migrate = @($New | Where-Object { $_ -match $marker }).Count -gt 0 -and -not @($Mine | Where-Object { $_ -match $marker }).Count
+    $markerN = '^\s*options_migrated_native\s*=\s*0130\s*$'   # (a literal, as $marker)
+    $migrateN = @($New | Where-Object { $_ -match $markerN }).Count -gt 0 -and -not @($Mine | Where-Object { $_ -match $markerN }).Count
     foreach ($l in $Mine) {
         if ($migrate -and $l -match '^\s*pvp\s*=\s*off\s*$') { $out.Add('pvp = on'); continue }
-        if ($migrate -and $l -match '^\s*LICHII_COOP_NATIVE_PLAYER\s*=\s*(0|off)\s*$') { $out.Add('LICHII_COOP_NATIVE_PLAYER=1'); continue }
+        if ($migrateN -and $l -match '^\s*(LICHII_COOP_NATIVE_PLAYER\s*=\s*(1|on)|[#;]\s*LICHII_COOP_NATIVE_PLAYER\s*=.*)\s*$') { $out.Add('LICHII_COOP_NATIVE_PLAYER=0'); continue }
         $out.Add($l)
     }
     $added = New-Object System.Collections.Generic.List[string]

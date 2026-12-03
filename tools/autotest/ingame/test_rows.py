@@ -148,14 +148,16 @@ def face_each_other(pair):
 def test_puppets_spawn(pair):
     with pair.setup():
         need_child_in_play(pair)
-    # the old row's expects, since the session start (the puppets spawn at the connect)
-    assert pair.log["B"].find(r"P1 CoopPuppet_(Child|Adult)\S* spawned after", pos=0), "B: no P1 puppet spawned"
-    assert pair.log["A"].find(r"P2 CoopPuppet_(Child|Adult)\S* spawned after", pos=0), "A: no P2 puppet spawned"
+    # the old row's expects, since the session start (the puppets spawn at the connect). With the native Player on
+    # (0.13.0 default) the other player is CoopNative_<Age>[_Pvp], not CoopPuppet_<Age> (testkit-0130 pre-gate 76fe1392:
+    # B's log 'P1 CoopNative_Child_Pvp spawned after 1836 ms', no P1 CoopPuppet line; A's the same for P2).
+    assert pair.log["B"].find(r"P1 Coop(Puppet|Native)_(Child|Adult)\S* spawned after", pos=0), "B: no P1 puppet spawned"
+    assert pair.log["A"].find(r"P2 Coop(Puppet|Native)_(Child|Adult)\S* spawned after", pos=0), "A: no P2 puppet spawned"
     # and the puppet is in each game's world list now (Client.world(): the whole list, the bridge's dump)
     for x, other in (("A", 2), ("B", 1)):
         w = pair.c[x].world().get("world") or {}
         names = [a.get("name") or "" for a in w.get("actors", [])]
-        assert any(n.startswith("CoopPuppet_") for n in names), "%s: no CoopPuppet_ actor in the world list (%s)" % (
+        assert any(n.startswith(("CoopPuppet_", "CoopNative_")) for n in names), "%s: no CoopPuppet_/CoopNative_ actor in the world list (%s)" % (
             x, w.get("why") or "%d actors" % len(names))
 
 

@@ -145,9 +145,28 @@ std::string Clean(std::string_view utf8, std::size_t max_bytes) {
     return out;
 }
 
+std::array<float, 2> PictureScale(float width, float height) {
+    // (host/hos_wide_ui.c: GAME 16:9, HUD_FULL 3:2, hos_hud_scale; the same 1.001 / 0.999 margins)
+    constexpr float kGame = 16.0f / 9.0f, kHudFull = 1.5f;
+    if (!(width > 0.0f) || !(height > 0.0f) || !std::isfinite(width) || !std::isfinite(height)) return {1.0f, 1.0f};
+    const float r = width / height;
+    if (r > kGame * 1.001f) return {kGame / r, 1.0f};
+    if (r < kGame * 0.999f) {
+        const float k = r < kHudFull ? r / kHudFull : 1.0f;
+        return {k * kGame / r, k};
+    }
+    return {1.0f, 1.0f};
+}
+
+std::array<float, 2> PictureHalf(float width, float height) {
+    const auto q = PictureScale(width, height);
+    return {addr::kHalfWidth / q[0], addr::kHalfHeight / q[1]};
+}
+
 std::array<float, 2> LayoutPoint(float x, float y, float width, float height) {
     if (!(width > 0.0f) || !(height > 0.0f)) return {0.0f, 0.0f};
-    return {(x / width * 2.0f - 1.0f) * addr::kHalfWidth, (1.0f - y / height * 2.0f) * addr::kHalfHeight};
+    const auto half = PictureHalf(width, height);
+    return {(x / width * 2.0f - 1.0f) * half[0], (1.0f - y / height * 2.0f) * half[1]};
 }
 
 std::optional<Box> PaneBox(const float m[12], float w, float h) {
@@ -176,14 +195,14 @@ float TagWidth(const std::string& name) {
 }
 
 std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::array<float, 2>& at,
-                                          const std::vector<Box>& keep_out) {
+                                          const std::vector<Box>& keep_out, std::array<float, 2> half) {
     const float w = TagWidth(name) / 2.0f + kTagMargin, h = kTagHeight + kTagMargin;
     // (the point is clear of a box when it is outside the box grown by the balloon's reach)
     const auto inside = [&](const Box& b, const std::array<float, 2>& p) {
         return p[0] > b.left - w && p[0] < b.right + w && p[1] > b.bottom - h && p[1] < b.top + h;
     };
-    const auto on_canvas = [](const std::array<float, 2>& p) {
-        return std::fabs(p[0]) <= addr::kHalfWidth && std::fabs(p[1]) <= addr::kHalfHeight;
+    const auto on_canvas = [&half](const std::array<float, 2>& p) {   // (on the picture: PictureHalf)
+        return std::fabs(p[0]) <= half[0] && std::fabs(p[1]) <= half[1];
     };
     std::array<float, 2> p = at;
     for (std::size_t pass = 0; pass <= keep_out.size() + 1; ++pass) {
@@ -222,6 +241,7 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
                                const std::vector<Box>& keep_out) {
     std::vector<PartTag> out;
     if (!(width > 0.0f) || !(height > 0.0f)) return out;
+    const auto half = PictureHalf(width, height);
     for (auto it = far_to_near.rbegin(); it != far_to_near.rend() && out.size() < kMaxTags; ++it) {
         if (!(it->alpha > 0.0f) || !std::isfinite(it->x) || !std::isfinite(it->y)) continue;
         PartTag t;
@@ -229,9 +249,9 @@ std::vector<PartTag> PlanParts(const std::vector<Spot>& far_to_near, float width
         if (t.name.empty()) continue;
         t.name += it->mark;   // (after the cut: a long name never loses its mark; Name's slot has room for it)
         t.at = LayoutPoint(it->x, it->y, width, height);
-        if (std::fabs(t.at[0]) > addr::kHalfWidth || std::fabs(t.at[1]) > addr::kHalfHeight) continue;
+        if (std::fabs(t.at[0]) > half[0] || std::fabs(t.at[1]) > half[1]) continue;   // (off the picture)
         if (!keep_out.empty()) {   // tag-hud-0130: never over a co-op HUD panel
-            const auto clear = Avoid(t.name, t.at, keep_out);
+            const auto clear = Avoid(t.name, t.at, keep_out, half);
             if (!clear) continue;
             t.at = *clear;
         }
