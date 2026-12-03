@@ -122,9 +122,11 @@
 #include "coop_pivot.h"
 #include "coop/host/game_items.hpp"
 #include "coop/host/key_item_tally.hpp"
+#include "coop/host/sampler.hpp"  // pause-run-v2 phase 3: world_stopped_bits
 #include "coop/host/session.hpp"
 #include "coop/net/client.hpp"
 #include "coop_objects_sync.h"
+#include "coop_pause_world_mode.h"  // pause-run-v2 phase 3: the host's "World runs" in force
 #include "coop_follow.h"
 #include "coop_rejoin_ease.h"
 #include "coop_frame_clock.h"
@@ -158,6 +160,7 @@
 #include "coop_scrub_sale.h"
 #include "coop_scrubs.h"
 #include "coop_event_member.h"
+#include "coop_event_refused.h"  // design-pause-run-v2 phase 3: actors the event run's gate refused
 #include "coop_event_owner.h"
 #include "coop_world_snapshot.h"
 #include "coop_core_switches.h"
@@ -3820,6 +3823,7 @@ public:
                     LOG_INFO(Core, "coop: objects: the scene changed: {} waiting changes dropped", dropped);
                 }
                 guard_said_ = false;
+                refused_who_.clear();
             }
             where_.clear();
             for (const Seen& s : seen) {
@@ -3834,6 +3838,7 @@ public:
                 const u64 who = CoopGuard::Who(s.hash, s.name, object);
                 where_.emplace(s.address, std::make_pair(s.position, who));
             }
+            NoteRefused();
             const CoopGuard::Local local = GuardLocal(server_now_us);
             auto passed = held_writes_.Pass(
                 std::move(writes), local, [this](std::uint64_t a) { return Where(a); },
@@ -3881,10 +3886,13 @@ public:
         if (platforms_mode_ != 0) {
             // Row 164: the players whose game stands still now (ourselves too): their lifts stop while the server
             // clock runs, so they lead no lift (CoopCounters::CounterSync::Tick's `away`).
+            // pause-run-v2 phase 3: with the host's "World runs" in force an event stops only its own cast, so a
+            // player in one (in_cutscene: a talk, a sign, an item get, a cutscene) keeps leading and following lifts.
+            const u8 counter_away = coop::host::world_stopped_bits(kCounterAway, CoopPauseWorldMode::InForce());
             counter_away_.clear();
             session->with_client([&](coop::net::Client& c) {
                 for (const auto& p : c.players()) {
-                    if ((p.status.value_or(0) & kCounterAway) != 0) {
+                    if ((p.status.value_or(0) & counter_away) != 0) {
                         counter_away_.insert(p.number);
                     }
                 }
@@ -4063,11 +4071,13 @@ public:
     std::vector<coop::protocol::PlatformCounter> counters_in_;  // under platforms_mutex_
     CoopCounters::CounterSync counters_;
     // Row 164: PLAYER_STATUS bits of a game whose world stands still (a pause or quick-switch menu, a load, a
-    // cutscene), and the players with one of them now (filled each share, before Platforms).
+    // cutscene), and the players with one of them now (filled each share, before Platforms). pause-run-v2 phase 3:
+    // in_cutscene drops out while the host's "World runs" is in force (coop::host::world_stopped_bits).
     static constexpr u8 kCounterAway = coop::protocol::status::paused | coop::protocol::status::in_menu |
                                        coop::protocol::status::loading | coop::protocol::status::in_cutscene;
     std::set<u8> counter_away_;
     // Row 164 follow-up: a presser whose world stands still (not a cutscene: a press often plays its own) is not held.
+    // (pause-run-v2 phase 3: no in_cutscene here, so nothing changes with "World runs" in force.)
     static constexpr u8 kSwitchAway = coop::protocol::status::paused | coop::protocol::status::loading;
     std::set<u8> switch_away_;
     std::set<u64> counter_nodes_;  // the platform nodes the ring named, while their actor is here
@@ -4121,6 +4131,8 @@ public:
     // event (coop_guard.h). Where each actor of the last walk was, kills and
     // hurts held back, and what was said about it.
     std::unordered_map<u64, std::pair<coop::protocol::Vec3, u64>> where_;  // place, who (hash and name)
+    std::unordered_map<u64, u64> refused_who_;  // phase 3: address -> who first seen refused there, this event
+    bool refused_said_ = false;                 // its log line said for this event
     CoopGuard::Held<LifeWrite> held_writes_{
         [](LifeWrite& kept, LifeWrite&& newer) { CoopGuard::MergeLife(kept, std::move(newer)); }};
     std::string guard_scene_;
@@ -4431,8 +4443,46 @@ public:
         // G1: near-by changes wait in our Link's event; the event's own actors in any event here.
         const bool any = TheLocalEvent().load();
         const bool ours = any && TheOwnEvent().load();
-        return {ours, player_,
-                [this, now_us](std::uint64_t a) { return sync_.EventPartner(a, now_us); }, any && !ours};
+        CoopGuard::Local local{ours, player_,
+                               [this, now_us](std::uint64_t a) { return sync_.EventPartner(a, now_us); }, any && !ours,
+                               {}};
+        // design-pause-run-v2 phase 3 (appendix D2): an actor the gate refused in this event, still the one first seen
+        // refused at that address (a reused address does not follow), follows its owner. None refused (solo, option
+        // off, the emulator, a None event, a kept event, a load): no function, every rule as before.
+        if (!refused_who_.empty()) {
+            local.follows = [this](std::uint64_t a) {
+                const auto r = refused_who_.find(a);
+                if (r == refused_who_.end()) return false;
+                const auto w = where_.find(a);
+                return w != where_.end() && w->second.second == r->second && CoopEventRefused::TheSet().Has(a);
+            };
+        }
+        return local;
+    }
+    // design-pause-run-v2 phase 3 (appendix D3): after each walk's where_, the actor first seen refused at each address
+    // in this event (its CoopGuard::Who), kept for the event; forgotten when no event runs here (and at a scene change).
+    void NoteRefused() {
+        if (!TheLocalEvent().load()) {
+            if (refused_said_ && !refused_who_.empty()) {
+                LOG_INFO(Core, "coop: objects: the event ended: {} actors the game left out of it followed their owners",
+                         refused_who_.size());
+            }
+            refused_who_.clear();
+            refused_said_ = false;
+            return;
+        }
+        auto& set = CoopEventRefused::TheSet();
+        if (set.Size() == 0) return;
+        for (const auto& [address, place_who] : where_) {
+            if (!refused_who_.contains(address) && set.Has(address)) {
+                refused_who_.emplace(address, place_who.second);
+            }
+        }
+        if (!refused_said_ && !refused_who_.empty() && TheOwnEvent().load()) {
+            refused_said_ = true;
+            LOG_INFO(Core, "coop: objects: our Link is in an event: {} actors the game left out of it follow their owners",
+                     refused_who_.size());
+        }
     }
     std::optional<coop::protocol::Vec3> Where(u64 address) const {
         const auto it = where_.find(address);
@@ -5981,6 +6031,8 @@ private:
                 // while our Link is in an event; the Sync claims such an actor at any distance.
                 if (TheLocalEvent().load()) {
                     s.event_member = member_of(a, s.name);
+                    // design-pause-run-v2 phase 3 (appendix D2.2): the gate refused its pause in this event.
+                    s.refused = CoopEventRefused::TheSet().Has(a);
                 }
                 // Row 138(8) (coop_sensor_claim.h): whether our Link is in its area by its own sensor input
                 // (Jabu-Jabu's mouth). Read only; a placement whose live logic has none of the inputs is

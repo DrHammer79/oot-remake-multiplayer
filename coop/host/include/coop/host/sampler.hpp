@@ -76,6 +76,15 @@ inline std::uint64_t frame_aligned_us(std::uint64_t server_now_us, std::uint64_t
 // - dead: our Link's life at 0 (PlayerReading::dead); unknown keeps the bit.
 std::uint8_t status_bits(std::uint8_t previous, const std::optional<PlayerReading>& reading, bool title_up);
 
+// pause-run-v2 phase 3 (docs/pause-world.md, reports/design-pause-run-v2.md): which of the PLAYER_STATUS bits in `mask`
+// say "that player's world stands still". With the host's "World runs" in force (CoopPauseWorldMode::InForce) an event
+// stops only its own cast (phase 1: the game's non-member pause is refused), so in_cutscene means only "shielded" (not
+// a target: PvP, lifts, the away rules) and no longer "stopped": nothing is handed over or caught up because of it.
+// paused, loading, in_menu and dead keep their meaning. Not in force (solo, co-op idle, option off): `mask` as is.
+inline std::uint8_t world_stopped_bits(std::uint8_t mask, bool world_runs_in_force) {
+  return world_runs_in_force ? static_cast<std::uint8_t>(mask & ~protocol::status::in_cutscene) : mask;
+}
+
 // Our world stands still with no game menu in front (row 164 follow-up): the quick-switch item menu stops the world
 // as the pause menu does, but patch 0018's menu state does not name it (it is no screen with a focused button), so a
 // player there was "playing" to every away rule: a lift they led held the others, a boss they owned stood still on
