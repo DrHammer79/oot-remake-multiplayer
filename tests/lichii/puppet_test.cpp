@@ -5094,7 +5094,9 @@ TEST_CASE("native moves: a player whose poses come is shown by their look donor 
     remotes[0].anim = CoopPuppet::Anim{"Wait"};
     pose(2, 100'700);
     CHECK(plan(100'720).native_parked);
-    // The player carrying our Link too (row 419, seat ride off).
+    // The player carrying our Link too (row 419, seat ride off). (SetOurCarrier counts only in a connected session:
+    // WatchGamePlaces; this pack has no lifting, so there is no lift ring here.)
+    CoopPuppet::WatchGamePlaces(true);
     CoopPuppet::SetCarrySeat(std::nullopt);
     CoopPuppet::SetOurCarrier(2);
     CHECK_FALSE(plan(100'740).native_parked);
