@@ -767,6 +767,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             CoopLiftPlayer::ForgetThirdCarry(slot.third_hold, slot.third_carried, slot.third_gate_said,
                                              slot.third_last_held, slot.third_going);
             slot.self_throw.Reset();
+            slot.self_velocity_owed = false;
             slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
             slot.seat_said = false;
             slot.seat_velocity_owed = false;
@@ -3856,6 +3857,43 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
                 ((lown & 1) != 0 ? std::to_string(ltype) : std::string("from its parent")) +
                 (params != 0 ? "): the throw's own steps are called one by one" : "): no throw, the game's drop"));
         }
+        // throw-fable: this throw's velocity as the carrier's game measured it on its own copy of us (its own Link's
+        // facing, its own throw's arc; third_hold::kLifterThrowVelocity). It replaces the set-up's vector (from the
+        // real Player's body here, which stands as it was at the pick-up) and is given to our Link once at the
+        // release, through its controller's own SetLinearVelocity (the proven class only: VelocityCallOk).
+        const Vec3 measured{g_our_throw_velocity[0].load(std::memory_order_relaxed),
+                            g_our_throw_velocity[1].load(std::memory_order_relaxed),
+                            g_our_throw_velocity[2].load(std::memory_order_relaxed)};
+        const bool measured_ok = th::ThrowVelocityUsable(measured);
+        if (td == Throw::game_throw) slot.self_velocity_owed = true;
+        if (!held && slot.self_velocity_owed) {
+            slot.self_velocity_owed = false;
+            namespace tv = CoopLiftPlayer::thrown_velocity;
+            std::uint64_t p = donor_actor;
+            for (const std::uint64_t offset : CoopLiftPlayer::carried_gravity::kChain) {
+                if (p == 0 || !ReadValue(guest, p + offset, p)) p = 0;
+            }
+            std::uint64_t vtable = 0, function = 0;
+            if (p != 0 && ReadValue(guest, p, vtable) && vtable != 0) {
+                ReadValue(guest, vtable + tv::kSlotSetLinearVelocity, function);
+            }
+            if (!measured_ok || !CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function)) {
+                Say("our Link released as thrown by " + who + ": its game's throw velocity " + VecText(measured) +
+                    " m/s not given (" + (!measured_ok ? "no throw measured there" : "our controller is not the proven class") +
+                    "): the game's own release alone");
+            } else {
+                WriteValue(guest, slot.block + block::kSeatVelocity,
+                           std::array<float, 4>{measured[0], measured[1], measured[2], 0.0f});
+                Say("our Link released as thrown by " + who + ": velocity " + VecText(measured) +
+                    " m/s given once (the way " + who + " faces on its own game, its throw's arc there; our own fall "
+                    "flies it)");
+                Call v;
+                v.function = function;
+                v.x[0] = p;
+                v.x[1] = slot.block + block::kSeatVelocity;
+                return v;
+            }
+        }
         Call t;
         t.x[0] = lifter;
         switch (td) {
@@ -3881,9 +3919,17 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
             t.x[4] = 0;
             t.s0 = 1.0f;
             return t;
-        case Throw::note:
+        case Throw::note: {
+            Vec3 game{};
+            const bool game_read = ReadValue(guest, lifter + th::kLifterThrowVelocity, game);
+            if (measured_ok) WriteValue(guest, lifter + th::kLifterThrowVelocity, measured);
+            Say(who + "'s Lifter: the set-up's throw velocity " + (game_read ? VecText(game) : std::string("(not read)")) +
+                " m/s (from its real Player's body on this game) " +
+                (measured_ok ? "replaced by its own game's measured " + VecText(measured) + " m/s"
+                             : "kept: no throw measured on its game (" + VecText(measured) + ")"));
             t.function = input_.main_base + th::kThrowNote;
             return t;
+        }
         case Throw::reset:
             t.function = input_.main_base + th::kLifterReset;
             return t;
@@ -3916,6 +3962,7 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
         if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + (self ? " no longer held" : "'s donor no longer held"));
         if (self) g_our_lifter_holds.store(false, std::memory_order_relaxed);
         slot.self_throw.Reset();
+        slot.self_velocity_owed = false;
         slot.third_carried = 0;
         slot.third_gate_said = false;
         slot.third_last_held = false;
