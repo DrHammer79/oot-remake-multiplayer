@@ -697,6 +697,7 @@ struct Glue {
             EnvOn("LICHII_COOP_DEBUG_PUPPET"));
         // Navi has a physics body: a plain write of her place is undone.
         director->SetMatrixCall(true);
+        director->SetAfterLift(false);  // sweep-fix-a A1: never lifted; no remake of Navi after her player's lift
         CoopPuppet::SetFairyOf(&FairyActor);  // row 316: the puppets' director plays their Navi's effects on her
         planner = std::make_unique<CoopPuppet::Planner>(puppet_settings);
         CoopRooms::Table rooms = settings.rooms ? LoadRooms() : CoopRooms::Table{};

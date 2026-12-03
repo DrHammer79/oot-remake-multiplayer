@@ -663,7 +663,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         d.native_parked = false;
         input_.targets.push_back(std::move(d));
     }
-    FreshCopies();  // row 408: after the donors (a donor is a copy too), before anything is drawn this frame
+    if (after_lift_) FreshCopies();  // row 408: after the donors (a donor is a copy too), before anything is drawn this frame
     for (auto& t : input_.targets) {
         for (auto& slot : slots_) {
             if (slot.number == t.number && !t.sounds.empty()) {
@@ -923,7 +923,8 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         return guest.Read(a, out, size);
                     };
                     const std::uint64_t local_link = CoopPose::FindPlayer(guest, input_.main_base);
-                    if (auto line = slot.probe.Step(read, input_.main_base, slot.actor, local_link, now_ms)) {
+                    if (auto line = slot.probe.Step(read, input_.main_base, slot.actor, local_link, now_ms,
+                                                     slot.native_parked)) {  // (B5)
                         Say("P" + std::to_string(slot.number) + " " + *line);
                     }
                     // rc4 tour: a shown, dressed real Player IS their shown copy (LiveMask: the fairy, the name
@@ -1008,6 +1009,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                 slot.native_drift_said = true;
                             }
                             Pose(slot, guest, parked, &t->rotation, now_ms);
+                            if (!slot.native_parked || drifted) slot.native_still_owed = true;  // (A2: NativeStill)
                             slot.native_park_at = parked;
                             slot.body_move = true;
                         }
@@ -1715,6 +1717,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (auto c = ObjectHoldCall(slot, guest, t, false)) return c;  // row 414
             if (auto c = CarrierPoseCall(slot, t, guest)) return c;     // lift-anim-0131 order 2
             if (auto c = NativeGravity(slot, guest)) return c;
+            if (auto c = NativeStill(slot, guest)) return c;  // sweep-fix-a A2: after gravity 0, before the setter
             if (slot.body_move) return Move(slot, guest);
             return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
         }
@@ -2013,6 +2016,8 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.native_gravity_again = 0;
     slot.native_park_at.reset();
     slot.native_no_cct = false;
+    slot.native_still_owed = false;
+    slot.native_still_no_said = false;
     slot.native_hid_bits = 0;  // row 353: a new actor: nothing of it hidden by us
     slot.native_hid_gear.clear();
     slot.native_hid_said = false;
@@ -2931,6 +2936,45 @@ std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
     }
     return c;
 }
+
+// sweep-fix-a A2 (rc0130 owner logs: 'gravity scale 0 (parked) again (20100 times since said)', a put-back every ~4
+// frames): the park's setter is a queued teleport that keeps the body's speed (docs/native-puppets.md, measured,
+// reports/held-bomb.md) and gravity scale 0 does not clear a speed already there (reports/carry-fall-385.md: the same
+// 1.5 m put-back line in rc4). So once a park and after each put-back, the parked real Player's character controller
+// (NativeGravity's chain) is given velocity {0,0,0} through its own SetLinearVelocity (only the proven class:
+// CoopLiftPlayer::VelocityCallOk). Safe whatever else moves it: a speed 0 never adds a move, and the drift check stays.
+std::optional<Call> Director::NativeStill(Slot& slot, Guest& guest) {
+    if (!slot.native_still_owed) return std::nullopt;
+    slot.native_still_owed = false;
+    if (!slot.native_parked || slot.native_no_cct || slot.block == 0 ||
+        slot.vtable != input_.main_base + addr::kActorVtable) {
+        return std::nullopt;
+    }
+    std::uint64_t p = slot.actor;
+    for (const std::uint64_t offset : CoopLiftPlayer::carried_gravity::kChain) {
+        if (p == 0 || !ReadValue(guest, p + offset, p)) p = 0;
+    }
+    std::uint64_t vtable = 0, function = 0;
+    if (p != 0 && ReadValue(guest, p, vtable) && vtable != 0) {
+        ReadValue(guest, vtable + CoopLiftPlayer::thrown_velocity::kSlotSetLinearVelocity, function);
+    }
+    if (!CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function)) {
+        if (!slot.native_still_no_said) {
+            slot.native_still_no_said = true;
+            Say("P" + std::to_string(slot.number) + " parked real Player: its controller " + Hex(vtable) +
+                " is not the proven class: its speed is not cleared (gravity 0 and the put-back only)");
+        }
+        return std::nullopt;
+    }
+    WriteValue(guest, slot.block + block::kNativeStill, std::array<float, 4>{});
+    Call c;
+    c.function = function;
+    c.x[0] = p;
+    c.x[1] = slot.block + block::kNativeStill;
+    pending_ = Pending::gravity;  // (nothing to read back)
+    return c;
+}
+static_assert(block::kNativeStill + 0x10 <= block::kSize);
 
 std::optional<std::string> Director::OwnCommand(Guest& guest, std::uint64_t actor) {
     const std::uint64_t controller = actor != 0 ? Controller(guest, actor) : 0;
@@ -4261,7 +4305,7 @@ static_assert(block::kThirdName + 8 <= block::kSize);
 // anyway; the new one starts with no lift state (the create's reset). A real Player (slot.native) is the game's own and
 // keeps its actor (its donor slot is the one made fresh); a spare (kFreshBase) is never lifted.
 void Director::AfterLiftFrame(Slot& slot, const Target* t, std::uint64_t now_ms) {
-    if (slot.native || t == nullptr || slot.number >= kFreshBase) {
+    if (!after_lift_ || slot.native || t == nullptr || slot.number >= kFreshBase) {  // (A1: not the fairies)
         slot.after_lift.Reset();
         return;
     }
