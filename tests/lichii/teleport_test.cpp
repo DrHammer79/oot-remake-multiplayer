@@ -337,6 +337,73 @@ TEST_CASE("teleport: a map change event the game does not take is asked again, t
     CHECK(t < 15 * kS);  // well before the 60 s give-up
 }
 
+TEST_CASE("teleport: no map change event under a game menu, asked once it closes (teleport-load-0130)") {
+    // Owner's game 2026-12-03: /teleport from the - menu's row; with the world running in menus the event ran under
+    // the menu, reserved HyruleField_Child, and the load (Main.module's Event case) never ran while the menu was up.
+    Trip trip(true);
+    Local menu = At("KokiriForest_Child", 0, 0, 0);
+    menu.menu = true;
+    trip.Start(2, "B", menu, 0);
+    auto a = trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), menu, kS);
+    REQUIRE(a.scene);
+    CHECK_FALSE(a.start_event);  // not under the menu
+    CHECK(trip.phase() == Trip::Phase::travelling);
+    // The menu stays up far past the give-up time: no event, never given up.
+    for (std::uint64_t t = kS; t < kS + 2 * Trip::kGiveUpUs; t += kS / 2) {
+        a = trip.Tick(menu, t);
+        CHECK_FALSE(a.start_event);
+        CHECK_FALSE(a.cancel_scene);
+    }
+    CHECK(trip.phase() == Trip::Phase::travelling);
+    // Closed: the event at once.
+    Local here = menu;
+    here.menu = false;
+    a = trip.Tick(here, kS + 2 * Trip::kGiveUpUs);
+    CHECK(a.start_event);
+    REQUIRE(a.scene);
+    CHECK(*a.scene == "HyruleField_Child");
+}
+
+TEST_CASE("teleport: a load the game's own event asked is never given up nor emptied (teleport-load-0130)") {
+    Trip trip(true);
+    const Local here = At("KokiriForest_Child", 0, 0, 0);
+    trip.Start(2, "B", here, 0);
+    REQUIRE(trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), here, kS).start_event);
+    // The event reserved our scene and asked its load (ChangeBancOnEvent); the load waits (a menu came up after it).
+    Local waiting = here;
+    waiting.reserved_banc = "HyruleField_Child";
+    waiting.load_pending = true;
+    waiting.event = true;
+    Trip::Actions a;
+    for (std::uint64_t t = 2 * kS; t < 3 * Trip::kGiveUpUs; t += kS / 2) {
+        a = trip.Tick(waiting, t);
+        CHECK_FALSE(a.cancel_scene);
+        CHECK_FALSE(a.start_event);
+    }
+    CHECK(trip.phase() == Trip::Phase::travelling);
+    // The load comes: taken, as any trip.
+    Local loading;
+    loading.loading_banc = true;
+    CHECK(trip.Tick(loading, 3 * Trip::kGiveUpUs).release);
+}
+
+TEST_CASE("teleport: a reservation that no event of the game waits for is still given up (teleport-load-0130)") {
+    Trip trip(true);
+    const Local here = At("KokiriForest_Child", 0, 0, 0);
+    trip.Start(2, "B", here, 0);
+    REQUIRE(trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), here, kS).start_event);
+    Local stale = here;
+    stale.reserved_banc = "HyruleField_Child";  // load_pending false
+    Trip::Actions a;
+    std::uint64_t t = 2 * kS;
+    for (; t < 3 * Trip::kGiveUpUs && trip.phase() == Trip::Phase::travelling; t += kS / 2) {
+        a = trip.Tick(stale, t);
+    }
+    CHECK(trip.phase() == Trip::Phase::idle);
+    CHECK(a.cancel_scene);
+    CHECK(Has(a.lines, "did not change scene in time"));
+}
+
 TEST_CASE("teleport: no second map change event in the gap between the first one's end and its load (row 329)") {
     // Owner P1 log 2026-11-28: the first Dm_SY_BancChangeGo began late and ended 1.2 s later, past 3 s after the ask;
     // the second was asked in the very next frame, the game's load began 0.1 s into it, the arrival never came.
