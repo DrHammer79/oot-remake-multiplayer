@@ -193,6 +193,8 @@ inline std::vector<Message> every_message() {
                            {12.5f, -3.0f, 840.25f}});
   all.push_back(NaviSample{0, kNaviShown, {0.2f, 0.8f, -0.1f}, {0, 0.38f, 0, 0.92f}});
   all.push_back(NaviSample{3, 0, {}, {0, 0, 0, 1}});
+  all.push_back(NaviState{0, kNaviAttentionEnemy, kNaviLockingOn, 0, {}});
+  all.push_back(NaviState{2, kNaviAttentionNone, kNaviHidden, 5, {0.1f, 1.9f, -0.4f}});
   all.push_back(PlayerForm{0, 1, true, "Enemy_Stalchild", "HyruleField"});
   all.push_back(PlayerForm{4, 7, false, "", ""});
   {
