@@ -1,6 +1,7 @@
 """Row 432: the kit look shot's wait (ingame/test_kit.py wait_look_ready / look_quiet) on a stub pair, no game.
 The shot waits for both puppets and 5 s of game with no menu; any menu, load, pause (no fresh Link sample) or a
-missing puppet starts the 5 s again; past the bound it fails naming the last reason."""
+missing puppet starts the 5 s again; past the bound it fails naming the last reason. The look compare: HARD only on
+the item box and the minimap of the stored refs (a HUD part painted over fails there), SOFT on the rest."""
 import os
 import sys
 import unittest
@@ -76,6 +77,50 @@ class LookWait432(unittest.TestCase):
         with self.assertRaises(AssertionError) as c:
             K.wait_look_ready(p, max_frames=10 * CHUNK)
         self.assertIn("B: no CoopPuppet_/CoopNative_", str(c.exception))
+
+
+
+class LookBoxes432(unittest.TestCase):
+    """The HARD boxes on the stored refs (refs/kit-in-play-A/-B.png, pre-gate run 1 of 0.13.1)."""
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.refs = os.path.join(os.path.dirname(HERE), "ingame", "refs")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def painted(self, x, box_px):
+        """refs/kit-in-play-<x>.png with box_px (l, t, r, b pixels) painted over by the picture 200 px below it."""
+        import numpy as np
+        from PIL import Image
+        a = np.asarray(Image.open(os.path.join(self.refs, "kit-in-play-%s.png" % x)).convert("RGB")).copy()
+        l, t, r, b = box_px
+        a[t:b, l:r] = a[t + 200:b + 200, l:r] if b + 200 <= a.shape[0] else a[t - 200:b - 200, l:r]
+        out = os.path.join(self.tmp, "painted-%s-%d.png" % (x, l))
+        Image.fromarray(a).save(out)
+        return out
+
+    def test_boxes_are_hud_corners(self):
+        for left, top, right, bottom in K.LOOK_HARD_BOX:
+            self.assertTrue(0.85 <= left < right <= 1 and 0 <= top < bottom <= 1, (left, right))
+        self.assertIn(("whole frame", None), K.LOOK_SOFT)
+
+    def test_each_ref_passes_itself(self):
+        import imagecheck
+        for x in ("A", "B"):
+            ref = os.path.join(self.refs, "kit-in-play-%s.png" % x)
+            r = imagecheck.compare(ref, ref, 0.90, box=K.LOOK_HARD_BOX)
+            self.assertTrue(r["ok"], (x, r["why"]))
+
+    def test_a_hud_part_painted_over_fails(self):
+        import imagecheck
+        for x in ("A", "B"):
+            ref = os.path.join(self.refs, "kit-in-play-%s.png" % x)
+            for px in ((1140, 40, 1225, 130), (1100, 500, 1250, 690)):    # the item box, the minimap (1280x720)
+                r = imagecheck.compare(self.painted(x, px), ref, 0.90, box=K.LOOK_HARD_BOX)
+                self.assertFalse(r["ok"], (x, px, r["why"]))
 
 
 if __name__ == "__main__":
