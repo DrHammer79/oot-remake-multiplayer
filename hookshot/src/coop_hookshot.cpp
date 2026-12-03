@@ -130,6 +130,7 @@
 #include "coop_player_input.h"
 #include "coop_png.h"
 #include "coop_window_brand.h"
+#include "coop_local_pace.h"
 #include "coop_pose.h"
 #include "coop_puppet.h"
 #include "coop_puppet_config.h"
@@ -2750,6 +2751,15 @@ void TestState() {
     }
 }
 
+// Rows 436 + 83 (coop_local_pace.h): this game is in play for the local pace's log line: past the title and not in a scene
+// load (Sequence_IsLoadingBanc, read as the native UI's scene load below). Once a second, solo too.
+static bool LocalPaceInPlay() {
+    if (g_api == nullptr || CoopTitle::Up()) return false;
+    static const std::uint32_t loading_hash = coop::host::flag_hash("Sequence_IsLoadingBanc");
+    CoopHook::EmulatorMemory memory(g_system.ApplicationMemory(), CoopRuntime::MainBase());
+    return !coop::host::GameFlags(memory).get_bool(loading_hash).value_or(true);
+}
+
 void Frame(void* ctx, int site) {
     if (g_original_on) {
         return;   // (original game: not even the window's title)
@@ -2761,6 +2771,7 @@ void Frame(void* ctx, int site) {
         CoopGameClock::NoteFrame();   // the game's clock: one frame ran (coop_game_clock.h), solo too
     }
     CoopWindowBrand::Tick(CoopRuntime::GameDir());  // the window's title and icon, co-op on or idle (solo too)
+    CoopLocalPace::Tick(site == HOS_COOP_SITE_FRAME, LocalPaceInPlay);  // rows 436 + 83: games sharing this PC (solo too)
     if (site == HOS_COOP_SITE_FRAME) {  // row 271: this game's memory once a minute, solo too (coop_host_menu.h)
         // Row 292: read on a thread of its own, never in the frame. fps-spike-0121: counters only; the heap walk froze
         // the whole game even off the frame, so it runs only for a memory hunt (OOT_COOP_MEMORY_HEAPS=1).
