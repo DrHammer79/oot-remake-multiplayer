@@ -76,9 +76,9 @@ Plan PlanHearts(const std::vector<int>& quarters) {
 }
 
 float GaugeFrame(int quarters, std::int32_t last_frame) {
+    if (last_frame <= 0) return 0.0f;
     const int q = std::clamp(quarters, 1, 4);
-    if (last_frame <= 3) return static_cast<float>(std::min<std::int32_t>(q - 1, std::max<std::int32_t>(last_frame, 0)));
-    return static_cast<float>(last_frame) * static_cast<float>(q) / 4.0f;
+    return static_cast<float>(last_frame) * static_cast<float>(4 - q) / 4.0f;
 }
 
 bool LowLife(int life, int max) {
@@ -887,7 +887,14 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         }
         CoverHearts(plan.hearts);
         if (plan.part_at >= 0) {
-            Set(game, gauge, 2, GaugeFrame(plan.part_quarters, gauge.gauge_last), HeartAt(top, plan.part_at), alpha);
+            const float frame = GaugeFrame(plan.part_quarters, gauge.gauge_last);
+            if (log && gauge.frame != frame) {   // (once a change: what the next shot of this row is read against)
+                char said[160];
+                std::snprintf(said, sizeof said, "%s's part heart: heart %d, %d of 4 quarters (life %d): HeartGauge frame %.0f of %d",
+                              who.c_str(), plan.part_at + 1, plan.part_quarters, life, frame, gauge.gauge_last);
+                log->push_back(std::string(kSay) + said);
+            }
+            Set(game, gauge, 2, frame, HeartAt(top, plan.part_at), alpha);
             Effects(game, gauge, glow.heart == plan.part_at, glow_ms, pinch, now_ms, b.double_defence);
         } else {
             Show(game, gauge, false);
