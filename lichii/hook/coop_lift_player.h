@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -445,28 +446,6 @@ inline bool ThrownClear(bool was, bool carrier_thrown, bool released_now) {
 // it starts only on a director frame with room for all of them, so the let-go and the park are never a frame apart.
 inline constexpr int kThrowCalls = 6;
 inline bool ThrowFits(int calls_made, int calls_a_frame) { return calls_made + kThrowCalls <= calls_a_frame; }
-// throw-up-fable-2 round 2 (owner rc0130-cand 988aa6111 B 4282-4352, the trace below): with the carrier out from
-// under it our Link is in the air all flight, the game wrote its speed (Liftable state 6, v17c (5.90 8.95 -2.26) m/s,
-// f1's step is that speed to the centimetre), and from f3 the flat step HALVES every frame (0.125, 0.066, 0.033 ...)
-// while the up part flies its arc: a Player's controller eases the flat body speed to its wanted direction x speed
-// each frame ('ctrl speed 0.00' all flight, the sticks are off). So every frame of the thrown state the flat part of
-// the game's own throw speed (Liftable+0x17c) is given through the controller's own SetLinearVelocity
-// (thrown_velocity, main+0x539cd0: it splits the vector into its direction and speed setters itself), and 0 once
-// when the flight ends. `state`: our Liftable's state (6 thrown); `flat`: the flat length of +0x17c, m/s.
-inline constexpr std::uint32_t kLiftableThrown = 6;
-inline constexpr float kThrowFlatMinMps = 0.5f;
-inline bool ThrowSpeedWanted(bool kept_clear, std::uint32_t state, float flat) {
-    return kept_clear && state == kLiftableThrown && std::isfinite(flat) && flat >= kThrowFlatMinMps;
-}
-// The fallback, same flight: after kThrowBodyAfter frames of that call, a frame whose measured flat speed is under
-// half the wanted one (the Player's AI put its own wanted speed back before the physics step) also gets the throw's
-// own body call (rigid_body_velocity, main+0x12dbe0) with the flat part and the up speed measured over that frame.
-inline constexpr std::uint32_t kThrowBodyAfter = 2;
-inline constexpr float kThrowUpMaxMps = 30.0f;
-inline bool ThrowBodyPush(std::uint32_t frames_given, float measured_flat, float wanted_flat, float measured_up) {
-    return frames_given >= kThrowBodyAfter && std::isfinite(measured_flat) && std::isfinite(measured_up) &&
-           std::fabs(measured_up) <= kThrowUpMaxMps && measured_flat < 0.5f * wanted_flat;
-}
 // The log-only trace of a throw (reports/throw-up-fable.md section 4): lines said after each release, one a frame.
 inline constexpr std::uint32_t kThrowTraceFrames = 45;
 // carry-hold-rc13 (row 430): frames a real Player is live on its place after an unpark before its Lifter is asked to
@@ -481,6 +460,118 @@ inline bool CarrierReady(bool native, bool parked, std::uint32_t live_frames) {
     return !native || (!parked && live_frames >= kCarrierReadyFrames);
 }
 }  // namespace third_hold
+
+// throw-c (owner on rc0130-cand 988aa6111: "throw still does not work ... an invisible wall blocking the player from
+// going forward"; offline/owner-rc0130-988a-snap-0324 hookshot_log-B, 4 throws: the game's throw velocity is on the
+// thrown Link's rigid body, v17c (5.90 8.95 -2.26), the up part flies its whole arc, the flat part halves every frame
+// from f2 and its controller's wanted speed reads 0.00 on every frame).
+// Why: a Player is not a free rigid body. Its character controller steers the body's FLAT speed to its mover's wanted
+// direction x speed ([cct+0x28]+0x1c0 / +0x1d8) every step; the up part is not the mover's. Every Player action
+// writes that mover through ONE function, main+0x9352f0(work, &dir f32x3, s0 = speed per frame: stored x 60, capped
+// at main+0x3e41004 = 0.926), 86 direct callers plus main+0x9339f0 (169) and main+0x9351f0 (126) which end in it.
+// Fall (verb 33) writes it every frame at main+0x27da9b0: the controller's own forward direction and a speed that is 0
+// for a Link that did not run into the fall. So the game's thrown state (Liftable state 6, main+0x2f9a490) sets a
+// rigid-body speed once and Fall's mover eats its flat part: a pot or a Cucco has no such mover and flies.
+// How the game itself throws a Player (Like Like, Morpha, Bongo Bongo: ExecutePlayerReleaseRestraint, the node at
+// main+0x28015f0): main+0x973520 reads the throw's velocity, then main+0x9339f0(work, its flat length) gives it to
+// the SAME mover (main+0x9352f0) on every frame of the node. That is the launch this does, through the same function:
+// every director frame of the game's own thrown state, our Link's mover is given the flat part of the game's own
+// throw velocity (Liftable+0x17c, m/s: its heading is the carrier's, its length the Lifter's throw), and the wrap of
+// main+0x9352f0 the downed crawl already uses (Hookshot patch 0056, HOS_COOP_WRAP_STEER_MOVE) skips the game's own
+// writes for our Link's work meanwhile, so Fall cannot zero it in any frame order. The thrown state over (the game's
+// own landing): one stop through the mover and it is the game's again. Nothing of ours writes a place or a body.
+namespace thrown_fly {
+inline constexpr std::uint64_t kMoverSet = 0x9352f0;      // main+ (work, &dir, s0 speed per frame)
+inline constexpr std::uint64_t kWork = 0x358;             // component table -> the Player's work (main+0x944e50)
+inline constexpr std::uint64_t kLiftable = 0x2c0;         // component table -> its Liftable (main+0x2e5142c)
+inline constexpr std::uint64_t kLiftableState = 0x2c;     // u32; 6 = thrown (main+0x5ef97c)
+inline constexpr std::uint32_t kStateThrown = 6;
+inline constexpr std::uint64_t kThrownVelocity = 0x17c;   // f32x3 m/s, what the thrown state gives the body
+inline constexpr float kFramesPerS = 60.0f;               // the mover's own x 60 (main+0x935428)
+inline constexpr float kMaxPerFrame = 0.9258333f;         // main+0x3e41004 (the mover's own cap)
+inline constexpr float kMinFlatMps = 0.25f;               // under this the throw has no flat part to keep (a drop)
+// Frames a throw waits for the game's thrown state and its velocity before it is left to the game (said once).
+inline constexpr std::uint32_t kWaitFrames = 20;
+
+struct Move {
+    std::array<float, 3> dir{};  // on the ground, length 1
+    float speed = 0;             // per frame (the mover's own unit)
+};
+// The mover's move for the game's throw velocity (m/s), or nothing (no flat part, not a number). Pure.
+inline std::optional<Move> MoveFor(const std::array<float, 3>& v) {
+    const float flat = std::sqrt(v[0] * v[0] + v[2] * v[2]);
+    if (!std::isfinite(flat) || !std::isfinite(v[1]) || flat < kMinFlatMps) return std::nullopt;
+    Move m;
+    m.dir = {v[0] / flat, 0.0f, v[2] / flat};
+    m.speed = std::min(flat / kFramesPerS, kMaxPerFrame);
+    return m;
+}
+
+enum class Phase : std::uint8_t { idle, waiting, flying, done };
+enum class Do : std::uint8_t { nothing, fly, stop, gave_up };
+// One director frame. `throw_on`: our Link is thrown by this carrier and the throw is not over (ThrownClear);
+// `thrown_state`: our Link's Liftable is in the game's thrown state; `has_move`: a move is known (MoveFor, kept for
+// the throw once taken). fly: give the mover this frame; stop: one stop (speed 0), the mover is the game's again.
+inline Do Step(Phase& phase, std::uint32_t& waited, bool throw_on, bool thrown_state, bool has_move) {
+    if (!throw_on) {
+        const bool was = phase == Phase::flying;
+        phase = Phase::idle;
+        waited = 0;
+        return was ? Do::stop : Do::nothing;
+    }
+    if (phase == Phase::idle) {
+        phase = Phase::waiting;
+        waited = 0;
+    }
+    if (phase == Phase::waiting) {
+        if (thrown_state && has_move) {
+            phase = Phase::flying;
+            return Do::fly;
+        }
+        if (++waited >= kWaitFrames) {
+            phase = Phase::done;
+            return Do::gave_up;
+        }
+        return Do::nothing;
+    }
+    if (phase == Phase::flying) {
+        if (thrown_state) return Do::fly;
+        phase = Phase::done;  // (the game's own landing ended its thrown state)
+        return Do::stop;
+    }
+    return Do::nothing;
+}
+
+// The wrap's answer (HOS_COOP_WRAP_STEER_MOVE, a game thread, main+0x9352f0 runs for every mover), lock-free: skip
+// the game's own mover write `work`, `dir` (its x0, x1) because it is our flying Link's and not our own call. A flight
+// not renewed within kFreshUs is not ours any more (a load, a pause), so nothing is skipped for a reused work.
+class Mover {
+public:
+    static constexpr std::uint64_t kFreshUs = 100'000;
+    void Renew(std::uint64_t work, std::uint64_t dir, std::uint64_t now_us) noexcept {
+        dir_.store(dir, std::memory_order_release);
+        at_us_.store(now_us == 0 ? 1 : now_us, std::memory_order_release);
+        work_.store(work, std::memory_order_release);
+    }
+    void Clear() noexcept { work_.store(0, std::memory_order_release); }
+    std::uint64_t Work() const noexcept { return work_.load(std::memory_order_acquire); }
+    bool Skip(std::uint64_t work, std::uint64_t dir, std::uint64_t now_us) const noexcept {
+        const std::uint64_t ours = work_.load(std::memory_order_acquire);
+        if (ours == 0 || work != ours || dir == dir_.load(std::memory_order_acquire)) return false;
+        const std::uint64_t at = at_us_.load(std::memory_order_acquire);
+        return now_us >= at && now_us - at <= kFreshUs;
+    }
+
+private:
+    std::atomic<std::uint64_t> work_{0};
+    std::atomic<std::uint64_t> dir_{0};
+    std::atomic<std::uint64_t> at_us_{0};
+};
+inline Mover& TheMover() {
+    static Mover mover;
+    return mover;
+}
+}  // namespace thrown_fly
 // carry-fable-5 (LiftGateStep, coop_objects.cpp): whether our Link's Liftable is offered for a pick-up (halfword
 // +0x276 bit 2). `carry_on`: our co-op carry is on (asked yes, or thrown); `lifter_holds`: the carrier's Lifter holds
 // our Link now. Open only until the take: a Lifter in its carry resets when the held Liftable is still offered

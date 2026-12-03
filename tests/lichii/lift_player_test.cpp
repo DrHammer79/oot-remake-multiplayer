@@ -3187,25 +3187,6 @@ TEST_CASE("third_hold::ThrownClear: the carrier's real Player is out from under 
     CHECK_FALSE(ThrowFits(8, 8));
 }
 
-TEST_CASE("third_hold::ThrowSpeedWanted / ThrowBodyPush: the throw's flat speed every frame of the thrown state") {
-    using namespace CoopLiftPlayer::third_hold;
-    // Only while kept clear (thrown, released), in the Liftable's thrown state, with a flat speed worth giving.
-    CHECK(ThrowSpeedWanted(true, 6, 6.3f));
-    CHECK_FALSE(ThrowSpeedWanted(false, 6, 6.3f));
-    CHECK_FALSE(ThrowSpeedWanted(true, 3, 6.3f));   // still held
-    CHECK_FALSE(ThrowSpeedWanted(true, 0, 6.3f));   // landed (owner 988a B 4352: state 0)
-    CHECK_FALSE(ThrowSpeedWanted(true, 6, 0.0f));
-    CHECK_FALSE(ThrowSpeedWanted(true, 6, std::nanf("")));
-    // The body fallback: not in the first frames; then only while the flat step is under half the throw's
-    // (owner 988a B f4: 0.066 m a frame of 0.126 wanted) and the measured up speed is sane.
-    CHECK_FALSE(ThrowBodyPush(1, 0.0f, 6.3f, 5.0f));
-    CHECK(ThrowBodyPush(2, 3.0f, 6.3f, 5.0f));
-    CHECK_FALSE(ThrowBodyPush(2, 3.2f, 6.3f, 5.0f));
-    CHECK_FALSE(ThrowBodyPush(5, 6.3f, 6.3f, -4.0f));
-    CHECK_FALSE(ThrowBodyPush(5, 1.0f, 6.3f, 80.0f));
-    CHECK_FALSE(ThrowBodyPush(5, 1.0f, 6.3f, std::nanf("")));
-}
-
 TEST_CASE("third_hold::SelfThrow: the game's throw, then its own steps while still held") {
     using T = CoopLiftPlayer::third_hold::SelfThrow;
     T t;
@@ -3412,4 +3393,52 @@ TEST_CASE("carry-walk-fable: put down and picked up again before the landed plac
     REQUIRE(out.place);
     CHECK(out.place->phase == proto::LiftPhase::held);
     CHECK(out.place->lift == l.Lift());
+}
+
+TEST_CASE("thrown_fly: our thrown Link's mover gets the flat part of the game's throw velocity while the thrown state lasts") {
+    namespace tf = CoopLiftPlayer::thrown_fly;
+    // The owner's throw (988a log B 4282): v17c (5.90 8.95 -2.26) m/s -> 6.32 m/s flat along its heading, per frame.
+    const auto move = tf::MoveFor({5.90f, 8.95f, -2.26f});
+    REQUIRE(move);
+    CHECK(move->dir[0] == doctest::Approx(0.9338f).epsilon(0.001));
+    CHECK(move->dir[1] == 0.0f);
+    CHECK(move->dir[2] == doctest::Approx(-0.3577f).epsilon(0.001));
+    CHECK(move->speed * tf::kFramesPerS == doctest::Approx(6.318f).epsilon(0.001));
+    // A drop (no flat part) and a broken read give no move; a huge one is the mover's own cap.
+    CHECK_FALSE(tf::MoveFor({0.0f, 8.95f, 0.1f}));
+    CHECK_FALSE(tf::MoveFor({std::nanf(""), 1.0f, 1.0f}));
+    CHECK(tf::MoveFor({600.0f, 0.0f, 0.0f})->speed == doctest::Approx(tf::kMaxPerFrame));
+
+    tf::Phase phase = tf::Phase::idle;
+    std::uint32_t waited = 0;
+    // No throw: nothing.
+    CHECK(tf::Step(phase, waited, false, false, false) == tf::Do::nothing);
+    // Thrown, the game's thrown state not there yet: waits; then every frame of the state is a mover call.
+    CHECK(tf::Step(phase, waited, true, false, false) == tf::Do::nothing);
+    CHECK(tf::Step(phase, waited, true, true, true) == tf::Do::fly);
+    for (int i = 0; i < 34; ++i) CHECK(tf::Step(phase, waited, true, true, true) == tf::Do::fly);
+    // The game's own landing ends its thrown state: one stop, then nothing more this throw (no slide on the ground).
+    CHECK(tf::Step(phase, waited, true, false, true) == tf::Do::stop);
+    CHECK(tf::Step(phase, waited, true, true, true) == tf::Do::nothing);
+    CHECK(tf::Step(phase, waited, false, false, false) == tf::Do::nothing);
+    // The throw ended mid-air (blocked, freed, the carrier gone): one stop.
+    CHECK(tf::Step(phase, waited, true, true, true) == tf::Do::fly);
+    CHECK(tf::Step(phase, waited, false, true, true) == tf::Do::stop);
+    CHECK(phase == tf::Phase::idle);
+    // The thrown state never comes: given up once, left to the game.
+    for (std::uint32_t i = 0; i + 1 < tf::kWaitFrames; ++i) CHECK(tf::Step(phase, waited, true, false, false) == tf::Do::nothing);
+    CHECK(tf::Step(phase, waited, true, false, false) == tf::Do::gave_up);
+    CHECK(tf::Step(phase, waited, true, true, true) == tf::Do::nothing);
+
+    // The wrap: only the game's own writes for our flying Link's work are skipped, only while the flight is fresh.
+    tf::Mover m;
+    CHECK_FALSE(m.Skip(0x1000, 0x2000, 50));
+    m.Renew(0x1000, 0x2000, 100);
+    CHECK(m.Skip(0x1000, 0x7fff0000, 100));            // the game's (Fall's stack direction)
+    CHECK_FALSE(m.Skip(0x1000, 0x2000, 100));          // ours
+    CHECK_FALSE(m.Skip(0x3000, 0x7fff0000, 100));      // another character's mover
+    CHECK(m.Skip(0x1000, 0x7fff0000, 100 + tf::Mover::kFreshUs));
+    CHECK_FALSE(m.Skip(0x1000, 0x7fff0000, 101 + tf::Mover::kFreshUs));  // not renewed: a load, a pause
+    m.Clear();
+    CHECK_FALSE(m.Skip(0x1000, 0x7fff0000, 100));
 }
