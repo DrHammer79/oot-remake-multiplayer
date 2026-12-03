@@ -62,7 +62,12 @@ inline std::string Fields(const CoopEventMember::ReadWord& read, std::uint64_t a
     const std::uint64_t f = Part(read, actor, addr::kPartLifter);
     const std::uint64_t r = Part(read, actor, addr::kPartRider);
     const auto at = [](std::uint64_t base, std::uint64_t off) { return base ? base + off : 0; };
-    std::string s = "player " + Hex(read, p, 8) + "(" + Hex(read, actor + addr::kComponents, 8) + ")";
+    // carry-rca-rc13: the event request main+0xd7a820 refuses a starter with actor +0x30 bit 16 or +0x4ac & 3.
+    const std::uint64_t c10 = Part(read, actor, 0x10), cb0 = Part(read, actor, 0xb0);
+    std::string s = "actor +30 " + Hex(read, actor + 0x30, 4) + " +4ac " + Hex(read, actor + 0x4ac, 4) + " c10+b0 " +
+                    Hex(read, at(c10, 0xb0), 1) + " cb0+b5 " + Hex(read, at(cb0, 0xb5), 1) + " cb0+b8 " +
+                    Hex(read, at(cb0, 0xb8), 8) + "; ";
+    s += "player " + Hex(read, p, 8) + "(" + Hex(read, actor + addr::kComponents, 8) + ")";
     s += " P+1850 " + Hex(read, at(p, 0x1850), 4) + " P+1854 " + Hex(read, at(p, 0x1854), 4) + " P+1c2c " +
          Hex(read, at(p, 0x1c2c), 4) + " P+e4c " + Hex(read, at(p, 0xe4c), 4) + " P+e5d " + Hex(read, at(p, 0xe5d), 1);
     s += "; liftable " + std::string(l ? "" : "none") + (l ? "L+28 " + Hex(read, l + 0x28, 1) + " L+2c " +
