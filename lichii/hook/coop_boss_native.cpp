@@ -549,6 +549,20 @@ void Table::Publish(const std::vector<Boss>& bosses) {
             e.seen_since = steps_;
             Note(b.name + ": native boss sync on (BSA " + Hex(b.bsa) + ", " +
                  (b.role == Role::owner ? "ours" : "a copy") + ")");
+            if (const auto early = early_.find(b.bsa); early != early_.end()) {
+                // B3 (3.4): its AI's asks before this entry: a copy learns their nodes now (the owner's first move
+                // then goes in at once); ours needs none. Only within kEarlySteps of its newest (Step ages them out).
+                if (b.role == Role::copy && steps_ - early->second.step <= kEarlySteps) {
+                    for (const EarlyAsk& x : early->second.asks) {
+                        if (x.brain) {
+                            SwitchOwnAsks(e, *x.brain);
+                        }
+                        LearnOwnAsk(e, x.request, x.plug_name);
+                        ++counts_.early_asks_learnt;
+                    }
+                }
+                early_.erase(early);
+            }
             if (b.role == Role::copy && RunsOwnStart(b.name)) {
                 // Issue 62 (seed N2BTEYKM, Dodongo's Cavern): a mid-boss copy
                 // made while its owner already fights (the second Lizalfos,
@@ -819,6 +833,34 @@ bool Table::OnBrainVerb(std::uint64_t bsa, std::int32_t verb, bool force, bool o
     return true;
 }
 
+void Table::KeepEarly(std::uint64_t bsa, const Request& request, const std::optional<std::string>& plug_name,
+                      std::optional<std::int32_t> brain) {
+    // B3 (design-b3-skulltula 3.4): a copy's AI may ask before its entry exists (hand-over 1 of the owner's rc0130 log:
+    // first read 'action verbs 40 0 0 0 0', then "native boss sync on"); that ask named the node the owner's moves need.
+    // Kept kEarlySteps (Step), for kMaxEarly BSAs: the wrap sees every actor's asks, an unsynced one's are evicted
+    // oldest first. Node 0 is not kept (LearnOwnAsk learns none).
+    std::uint64_t node = 0;
+    std::memcpy(&node, request.data() + addr::kReqNode, sizeof node);
+    if (node == 0) {
+        return;
+    }
+    auto it = early_.find(bsa);
+    if (it == early_.end()) {
+        if (early_.size() >= kMaxEarly) {
+            early_.erase(std::min_element(early_.begin(), early_.end(), [](const auto& a, const auto& b) {
+                return a.second.step < b.second.step;
+            }));
+        }
+        it = early_.emplace(bsa, EarlyAsks{}).first;
+    }
+    EarlyAsks& list = it->second;
+    list.step = steps_;
+    list.asks.push_back(EarlyAsk{brain, request, plug_name});
+    if (list.asks.size() > kMaxOwnAsks) {
+        list.asks.pop_front();
+    }
+}
+
 bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed, bool own,
                          std::optional<std::string> plug_name, std::optional<Request>* renamed,
                          std::uint64_t* answer, std::optional<std::int32_t> brain) {
@@ -831,6 +873,9 @@ bool Table::OnActionVerb(std::uint64_t bsa, const Request& request, bool changed
     }
     Entry* e = Find(bsa);
     if (e == nullptr) {
+        if (!own) {
+            KeepEarly(bsa, request, plug_name, brain);  // B3 (3.4): its node, for a copy made of it soon
+        }
         return false;
     }
     if (e->role == Role::owner) {
@@ -1074,6 +1119,7 @@ void Table::SetRestart(Entry& e) {
 
 void Table::EndSession() {
     std::lock_guard lock(mutex_);
+    early_.clear();  // B3 (3.4): the table is emptied (its released entries aside)
     std::map<std::uint64_t, Entry> kept;
     for (auto& [bsa, e] : by_bsa_) {
         // As Publish's hand-over to us: a copy that took the owner's state, no plain enemy, not in its death or its
@@ -1859,6 +1905,14 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
                 continue;
             }
             ++counts_.action_waiting;  // (asked again next frame; the changes after it wait too)
+            if (e.wait_since == 0) {
+                e.wait_since = steps_;
+            }
+            if (steps_ - e.wait_since >= kWaitNoteSteps && steps_ - e.wait_noted >= kWaitNoteSteps) {
+                e.wait_noted = steps_;  // B3 (3.5): what is left of the wait (N1 of the design)
+                Note(e.name + ": the owner's move waits: its own AI has named no node for " +
+                     std::to_string(steps_ - e.wait_since) + " frames");
+            }
             break;
         }
         if (block_ == 0) {
@@ -1978,6 +2032,7 @@ std::optional<CoopPuppet::Call> Table::Step(CoopPuppet::Guest& guest, bool after
     std::unique_lock lock(mutex_);
     if (!after_call) {
         ++steps_;  // once a frame (coop_callers.h)
+        std::erase_if(early_, [&](const auto& x) { return steps_ - x.second.step > kEarlySteps; });  // B3 (3.4)
     }
     if (!after_call && pending_ != Pending::none) {
         // Last frame's call was not made (the runtime could not, or the
@@ -2284,6 +2339,7 @@ std::vector<std::string> Table::TakeNotes() {
 void Table::Reset() {
     std::lock_guard lock(mutex_);
     by_bsa_.clear();
+    early_.clear();  // B3 (3.4)
     wants_.clear();
     served_ = 0;
     counts_ = {};
