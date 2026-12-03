@@ -263,6 +263,7 @@ public:
     // a session. Call it each frame after Step.
     void Watch(Game& game, int menu_state, std::vector<std::string>* log);
     static constexpr int kWatchLines = 8, kWatchCloses = 16;
+    static constexpr float kCentreBox[2] = {200.0f, 150.0f};   // AtCentre: half width and height round the canvas centre
 
 private:
     struct Pane {
@@ -316,7 +317,14 @@ private:
                   std::vector<std::string>* log);
     std::uint64_t TextPane(Game& game, std::uint64_t layout, const std::string& path, std::string& why);
     std::uint64_t PathPane(Game& game, std::uint64_t layout, const std::string& path, std::string& why);
-    std::uint64_t born_ = 0;       // row 434 watch: the game's Pa_HeartGauge_00/Pa_Born_00 on this layout (read only)
+    // Row 434 watch: the game's own heart parts under Pa_HeartGauge_00 on this layout (Pa_NoGauge_00..19, Pa_Gauge_00/01,
+    // Pa_Born_00; read only), by their path.
+    std::vector<std::pair<std::string, std::uint64_t>> game_hearts_;
+    int game_lines_ = 0;
+    // heart-ring-434-2: where the last calc put a pane, from its global matrix (+0x28): the column lengths (its scale on
+    // the canvas) and its place; all 0 = never calculated. AtCentre: never calculated, or placed near the canvas centre.
+    bool AtCentre(Game& game, std::uint64_t pane);
+    std::string Pose(Game& game, std::uint64_t pane, const std::string& path);
     static void Alpha(Game& game, std::uint64_t pane, float& had, float alpha);
     std::uint64_t Name(Game& game, const std::string& text);
 
