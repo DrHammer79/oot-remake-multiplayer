@@ -76,6 +76,21 @@ Glue& TheGlue() {
 
 }  // namespace
 
+void FitSettings(std::vector<proto::ModSetting>& settings) {
+    std::size_t bytes = 0;
+    std::vector<proto::ModSetting> kept;
+    kept.reserve(settings.size());
+    for (proto::ModSetting& s : settings) {
+        if (s.value.size() > proto::kMaxModSettingValueChars ||
+            bytes + s.value.size() > proto::kMaxModSettingValuesBytes) {
+            continue;
+        }
+        bytes += s.value.size();
+        kept.push_back(std::move(s));
+    }
+    settings = std::move(kept);
+}
+
 std::vector<std::string> Compare(const proto::ModList& host, const proto::ModList& mine, std::size_t max) {
     std::vector<std::string> out;
     std::size_t more = 0;
@@ -351,6 +366,7 @@ void Frame(coop::host::Session* session) {
                 if (shared.size() > proto::kMaxModSettingEntries) {
                     shared.resize(proto::kMaxModSettingEntries);
                 }
+                FitSettings(shared);
                 if (g.shared_sent != shared) {
                     g.shared_sent = shared;
                     send_settings = proto::ModSettings{proto::kPlayerSelf, std::move(shared)};

@@ -46,6 +46,11 @@ std::uint8_t HashWay(const coop::protocol::ModHash& hash);
 std::vector<std::string> Compare(const coop::protocol::ModList& host, const coop::protocol::ModList& mine,
                                  std::size_t max = 6);
 
+// The host's MOD_SETTINGS list made to fit one message (protocol 20, row 447): a value longer than
+// kMaxModSettingValueChars, or one that would take all values past kMaxModSettingValuesBytes, is left out (each player
+// keeps its own, docs/mods.md); the rest stay in their order.
+void FitSettings(std::vector<coop::protocol::ModSetting>& settings);
+
 // A randomizer seed's mod id (the folder OOTRR builds, randomizer-<seed word>; its id is the folder's name in lower
 // case).
 bool IsSeedId(std::string_view id);
