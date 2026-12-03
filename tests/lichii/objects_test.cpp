@@ -9821,6 +9821,68 @@ TEST_CASE("objects: delete events: an away actor our game still holds keeps its 
     CHECK(sync.StillOursCount() == 1);
 }
 
+// log-spam-0140 (owner rc0130 game B: 15401 "share away ... owner kept" lines, ~300 a minute, the same Kakariko cuccos,
+// children and guard): the game takes a far actor off the walk's list and back about once a second; each return made a
+// fresh Away and the note again. Said once per id and held state in a scene; again only when the state changes or after
+// it left for good (gone) and is away once more.
+TEST_CASE("objects: delete events: a held away actor back and off the walk again and again is said once") {
+    const std::string npc = "Npc_Hylia_009_Child";
+    Sync sync;
+    sync.SetDeleteEvents(true);
+    sync.SetPlayer(proto::Vec3{0.0f, 0.0f, 0.0f});
+    Tick(sync, 0, {Enemy(0x100, 0x11, 100, 30.0f, npc)}, 2);
+    const proto::ObjectId id = *sync.IdOf(0x100);
+    Own(sync, id, 2);
+    Tick(sync, 10 * kMs, {Enemy(0x100, 0x11, 100, 30.0f, npc)}, 2);
+    const auto says = [&](const std::string& state) {
+        int n = 0;
+        for (const auto& note : sync.TakeNotes()) {
+            n += note.find("away " + npc + ": off our walk, our game still has it (state " + state + ")") == 0;
+        }
+        return n;
+    };
+    (void)sync.TakeNotes();
+    int said = 0;
+    std::uint64_t t = 100;
+    const auto flap = [&](std::uint32_t state) {
+        // Off the walk for two walks (away), held by our game, then back on it.
+        Tick(sync, t * kMs, {}, 2);
+        Tick(sync, (t + 40) * kMs, {}, 2);
+        sync.SetAwayHeld({{0x100, state}});
+        Tick(sync, (t + 80) * kMs, {}, 2);
+        said += says(std::to_string(state));
+        sync.SetAwayHeld({});
+        Tick(sync, (t + 120) * kMs, {Enemy(0x100, 0x11, 100, 30.0f, npc)}, 2);
+        said += says(std::to_string(state));
+        t += 1'000;
+    };
+    for (int i = 0; i < 10; ++i) {
+        flap(5);
+    }
+    CHECK(said == 1);  // was 10
+    CHECK(*sync.IdOf(0x100) == id);
+    CHECK(sync.OwnerAt(0x100) == 2);  // the decision itself is unchanged: owner kept every time
+
+    said = 0;
+    flap(6);  // another held state: said again, once
+    flap(6);
+    CHECK(said == 1);
+
+    // Off the walk and no longer held: gone (left); away and held again later is said again.
+    Tick(sync, t * kMs, {}, 2);
+    Tick(sync, (t + 40) * kMs, {}, 2);
+    REQUIRE(sync.AwayCount() == 1);
+    Tick(sync, (t + 40) * kMs + Sync::kAwayKeepUs, {}, 2);
+    REQUIRE(sync.AwayCount() == 0);
+    t += 3'000;
+    Tick(sync, t * kMs, {Enemy(0x100, 0x11, 100, 30.0f, npc)}, 2);
+    Own(sync, id, 2, 1);
+    t += 100;
+    said = 0;
+    flap(6);
+    CHECK(said == 1);
+}
+
 TEST_CASE("objects: delete events: a held away actor of ours is let go when another player is nearer to it") {
     const std::string cucco = "Animal_Cucco_CatchCucco";
     Sync sync;
