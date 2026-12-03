@@ -23,12 +23,14 @@
 #include <optional>
 #include <string>
 #include <thread>
+
 #include <vector>
 
 
 #include "common/logging.h"
 #include "coop/host/game_items.hpp"
 #include "coop_camera.h"
+#include "coop_exit_thread.h"
 #include "coop_cheat_give.h"
 #include "coop_cheats.h"
 #include "coop_fairy.h"
@@ -36,8 +38,11 @@
 #include "coop_hookshot.h"
 #include "coop_map_drawn.h"
 #include "coop_menu_state.h"
+#include "coop_native_ui.h"
 #include "coop_pause.h"
 #include "coop_pause_tab.h"
+#include "coop_pause_world.h"
+#include "coop_navi_probe.h"
 #include "coop_playtest_core.h"
 #include "coop_talk_text.h"
 #include "coop_teleport_game.h"
@@ -81,7 +86,7 @@ std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_stop{false};
 std::unique_ptr<Gate> g_gate;
 MoveHold g_move;  // `move`: the world yaw the pad hook turns into the stick (PadMove)
-std::thread g_thread;
+CoopExitThread::Thread g_thread;   // (crash-age-0130: coop_exit_thread.h)
 Core::System* g_system = nullptr;
 std::filesystem::path g_dir;  // <game>/playtest
 SocketHandle g_listener = kNoSocket;
@@ -373,7 +378,10 @@ std::string StateMembers(bool full_world = false, std::optional<Value> status = 
     for (const char* slot : {"weapon", "shield", "head", "armor", "boots"}) {
         const auto flag = CoopTestInput::WearFlag(slot);
         const auto v = flag ? CoopTestInput::FlagText(sys, "PlayerStatus." + *flag) : std::nullopt;
-        out += std::string(first ? "" : ",") + "\"" + slot + "\":" + (v ? Quote(*v) : "null");
+        // An empty slot (no mask: 'wear head none' empties the flag) is null, as docs/playtest.md "State" has it
+        // ("head":null) and the fake games answer: GameFlags::get_string64 reads an empty String64 as "", and a
+        // test waiting for null never saw the mask come off (B #148 gate-look 309d7180c hair_under_mask).
+        out += std::string(first ? "" : ",") + "\"" + slot + "\":" + (v && !v->empty() ? Quote(*v) : "null");
         first = false;
     }
     out += "},\"inventory\":{";
@@ -391,18 +399,36 @@ std::string StateMembers(bool full_world = false, std::optional<Value> status = 
     for (const auto& p : CoopHook::PlayerList()) {
         out += std::string(first ? "" : ",") + "{\"number\":" + std::to_string(p.number) + ",\"name\":" +
                Quote(p.name) + ",\"self\":" + (p.self ? "true" : "false") + ",\"state\":" + Quote(p.state) +
-               ",\"scene\":" + (p.scene ? Quote(*p.scene) : "null") + "}";
+               ",\"scene\":" + (p.scene ? Quote(*p.scene) : "null") +
+               ",\"status\":" + (p.status ? std::to_string(*p.status) : std::string("null")) + "}";
         first = false;
     }
     out += "]}";
     out += ",\"coop_menu\":" + Quote(CoopPause::MenuState());
-    out += ",\"menu\":" + CoopMenuState::Json(CoopPause::MenuTab(), CoopPauseTab::CustomizeScreen(), CoopPauseTab::MinusNow());
+    out += ",\"menu\":" + CoopMenuState::Json(CoopPause::MenuTab(), CoopPauseTab::CustomizeScreen(), CoopPauseTab::MinusNow(),
+                                             CoopPauseTab::MapPageNow());
     {
         std::uint64_t presents = 0;
         const CoopMapDrawn::Frame drawn = CoopMapDrawn::Last(&presents);
         out += ",\"map_icons\":" + CoopMapDrawn::Json(drawn, presents);
     }
+    out += ",\"banner\":" + CoopNativeUi::StatsJson(CoopNativeUi::Stats());   // (typing-blink-0121: our banner's opens)
+    out += ",\"pause_world\":" + CoopPauseWorld::StateJson();   // (row 299: the PauseMgr's holds, reads only)
+    out += ",\"navi\":" + CoopNaviProbe::StateJson();   // (row 316 probes: our Npc_Navi + the fairies, reads only)
     out += ",\"map_native\":" + CoopMapIcons::StateJson();   // (coop_map_icons.h State: the others on the game's map icons)
+    {   // hud-stepped-0121: the last party HUD and name-tag steps a second or more after the one before (coop_hookshot.h)
+        const auto slow = [](const CoopHookshot::SlowStep& x) {
+            return "{\"count\":" + std::to_string(x.count) + ",\"gap_ms\":" + std::to_string(x.gap_ms) +
+                   ",\"shown\":" + std::to_string(x.shown) + "}";
+        };
+        out += ",\"slow_steps\":{\"party_hud\":" + slow(CoopHookshot::PartySlow()) +
+               ",\"name_tags\":" + slow(CoopHookshot::TagsSlow()) + "}";
+    }
+    {   // nametags-300: our tags as the game holds them (open parts, the balloon screen's root pane shown)
+        const auto t = CoopHookshot::TagsSeen();
+        out += ",\"name_tags\":{\"shown\":" + std::to_string(t.shown) + ",\"open\":" + std::to_string(t.open) +
+               ",\"screen_root\":" + (t.screen_root ? "true" : "false") + "}";
+    }
     out += WorldText(full_world);
     out += StrikeMember(CoopStrike::TheBook().Last());
     return out;
@@ -609,7 +635,8 @@ std::string Handle(const Request& r) {
         }
         return ErrorReply(r.id, gate.Frame(), gate.Held(), "timeout",
                           "not in " + wait_for + " after " + std::to_string(static_cast<int>(r.timeout_s)) +
-                              " s; held; the state: " + StateObject());
+                              " s (via " + (plan.route == WarpRoute::event ? "event" : plan.route == WarpRoute::map_event ? "map_event" : "teleport") +
+                              "); held; the state: " + StateObject());
     }
     if (r.cmd == "flag") {
         std::string error;
@@ -754,6 +781,10 @@ std::string Handle(const Request& r) {
         // reaches no wire. A key co-op leaves is Longshot's, and the bridge never plays Longshot's own keys, with one
         // exception: F1 left while co-op's tab shows is Longshot's F1 closing its menu (gpu/vk/vk_menu.cpp, F1 toggles
         // it), done here as HOS_COOP_MENU_WANT_CLOSE does it, so a test can shut what its F1 opened.
+        if (!r.chars.empty()) {   // typed characters (typing-blink-0121): hos_coop_char's steps, one per byte
+            const std::size_t taken = CoopHookshot::BridgeChars(r.chars);
+            return ok("\"text\":" + Quote(r.chars) + ",\"taken\":" + std::to_string(taken));
+        }
         const bool shown = CoopPause::TabShown();
         const std::string head = "\"key\":" + Quote(r.key) + ",\"vk\":" + std::to_string(r.vk);
         if (CoopHookshot::BridgeKey(r.vk)) return ok(head + ",\"taken\":true");

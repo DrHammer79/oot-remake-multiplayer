@@ -132,7 +132,12 @@ struct Piece {
     int cells = 1;
     bool space = false;
     bool stops = false;
+    bool ends = false;   // a sentence's end (. ! ? and the Chinese ones): HelpPages' page break of choice
 };
+
+bool Ends(std::uint32_t cp) {
+    return cp == '.' || cp == '!' || cp == '?' || cp == 0x3002 || cp == 0xFF01 || cp == 0xFF1F;
+}
 
 
 bool Stops(std::uint32_t cp) {
@@ -185,6 +190,7 @@ std::vector<Piece> Pieces(const std::string& text) {
         p.cells = CoopTextFit::Half(cp);   // (half-letters: the native list's own measure, coop_text_fit.h)
         p.space = cp == ' ';
         p.stops = Stops(cp);
+        p.ends = Ends(cp);
         out.push_back(std::move(p));
         i += n;
     }
@@ -285,13 +291,19 @@ std::vector<std::string> HelpPages(const std::string& text) {
             continue;
         }
         std::string cur;
-        std::size_t took = 0, brk = 0;
+        std::size_t took = 0, brk = 0, end = 0;
         for (std::size_t k = i; k < pieces.size(); ++k) {
             if (!FitsHelp(cur + pieces[k].bytes)) break;
             cur += pieces[k].bytes;
             ++took;
             if (pieces[k].space || pieces[k].stops || pieces[k].bytes == "\n") brk = took;
+            // (a sentence's end: a stop with a space, a line end or nothing after it, or a Chinese one; "1.1.1" is none)
+            const bool next_breaks = k + 1 >= pieces.size() || pieces[k + 1].space || pieces[k + 1].bytes == "\n";
+            if ((pieces[k].ends && (next_breaks || pieces[k].bytes.size() > 1)) || pieces[k].bytes == "\n") end = took;
         }
+        // tabs-card-0121 (rc4: the Mods list's help read "... A new seed needs a restart of the"): a page ends where a
+        // sentence does when one ends in its second half, else where a word does; the list shows the first page alone.
+        if (i + took < pieces.size() && end > 0 && end * 2 >= took) brk = end;
         if (i + took < pieces.size() && brk > 0 && brk * 2 >= took) {   // (a page ends where a sentence or word does)
             cur.clear();
             for (std::size_t k = 0; k < brk; ++k) cur += pieces[i + k].bytes;
@@ -325,10 +337,19 @@ void Tab::Say(std::string line) {
 void Tab::Show() {
     if (src_.loader != nullptr) src_.loader->Refresh();
     note_.clear();
-    Clamp();
+    Clamp();   // (row 355 (d): the row picked where it is now; the rows may have changed while hidden)
+}
+
+const std::string* Tab::PendingFor(const CoopMods::SettingRow& s) const {
+    if (pending_key_.empty() || pending_mod_ != mod_ || pending_key_ != s.setting.key || s.locked ||
+        pending_base_ != s.value) {
+        return nullptr;  // (the stored value changed meanwhile, as by the host's: the browse is over)
+    }
+    return &pending_value_;
 }
 
 void Tab::Hide() {
+    DropPending();
     typing_ = false;
     typed_.clear();
     paste_wanted_ = false;
@@ -456,17 +477,19 @@ std::vector<Tab::Line> Tab::Lines() const {
         l.act = Act::kSetting;
         l.name = s.setting.key;
         const std::string caption = s.setting.name.empty() ? s.setting.key : s.setting.name;
+        const std::string* pending = PendingFor(s);   // (row 359: browsed, not set yet)
+        const std::string& value = pending != nullptr ? *pending : s.value;
         switch (s.setting.type) {
         case CoopMods::SettingType::Toggle:
             l.row = Make(caption, "", RowKind::kToggle);
             l.row.on = s.value == "1";
             break;
         case CoopMods::SettingType::Choice: {
-            std::string shown = s.value;
+            std::string shown = value;
             std::size_t at = 0;
             for (std::size_t i = 0; i < s.setting.choices.size(); ++i) {
-                if (s.setting.choices[i].first == s.value) {
-                    shown = s.setting.choices[i].second.empty() ? s.value : s.setting.choices[i].second;
+                if (s.setting.choices[i].first == value) {
+                    shown = s.setting.choices[i].second.empty() ? value : s.setting.choices[i].second;
                     at = i;
                 }
             }
@@ -476,8 +499,8 @@ std::vector<Tab::Line> Tab::Lines() const {
             break;
         }
         case CoopMods::SettingType::Number: {
-            l.row = Make(caption, s.value, RowKind::kChoice);
-            const double v = std::atof(s.value.c_str());
+            l.row = Make(caption, value, RowKind::kChoice);
+            const double v = std::atof(value.c_str());
             l.row.left = v > s.setting.min;
             l.row.right = v < s.setting.max;
             break;
@@ -498,6 +521,11 @@ std::vector<Tab::Line> Tab::Lines() const {
         if (s.setting.restart) {
             l.help += (l.help.empty() ? "" : " ") + CoopI18n::Tr("Counts after a restart.");
         }
+        if (pending != nullptr) {
+            // (row 359: A sets it; the line is already in the player's language, shown as it is)
+            l.help = CoopI18n::Tr("Press again to confirm");
+            l.own_help = true;
+        }
         out.push_back(std::move(l));
     }
     return out;
@@ -507,34 +535,56 @@ bool Tab::Selectable(const Line& l) {
     return l.row.kind != RowKind::kHeading && l.row.kind != RowKind::kNote;
 }
 
+namespace {
+// The row that can be picked nearest `from` in `lines` (at it, else the first after it, else the last before it).
+template <class L, class Pick>
+std::size_t NearestPickable(const std::vector<L>& lines, std::size_t from, Pick pick) {
+    if (lines.empty()) return 0;
+    from = std::min(from, lines.size() - 1);
+    if (pick(lines[from])) return from;
+    for (std::size_t i = from; i < lines.size(); ++i) {
+        if (pick(lines[i])) return i;
+    }
+    for (std::size_t i = from; i-- > 0;) {
+        if (pick(lines[i])) return i;
+    }
+    return from;
+}
+}  // namespace
+
+std::size_t Tab::Resolve(const std::vector<Line>& lines) const {
+    if (picked_known_) {
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            const Line& l = lines[i];
+            if (Selectable(l) && l.act == picked_act_ && l.name == picked_name_ && l.row.name == picked_caption_) return i;
+        }
+    }
+    return NearestPickable(lines, selected_, &Tab::Selectable);
+}
+
+void Tab::Remember(const std::vector<Line>& lines) {
+    picked_known_ = selected_ < lines.size() && Selectable(lines[selected_]);
+    if (!picked_known_) return;
+    const Line& l = lines[selected_];
+    picked_act_ = l.act, picked_name_ = l.name, picked_caption_ = l.row.name;
+}
+
 void Tab::Clamp() {
+    // (row 355 (d): by the row's identity first: a press may itself add or take away a note line above it, e.g. a
+    // mod switched on the list brings the "Restart needed" note; by place only for a row that is gone)
     const std::vector<Line> lines = Lines();
-    if (lines.empty()) {
-        selected_ = 0;
-        return;
-    }
-    selected_ = std::min(selected_, lines.size() - 1);
-    if (Selectable(lines[selected_])) return;
-    for (std::size_t i = selected_; i < lines.size(); ++i) {
-        if (Selectable(lines[i])) {
-            selected_ = i;
-            return;
-        }
-    }
-    for (std::size_t i = selected_; i-- > 0;) {
-        if (Selectable(lines[i])) {
-            selected_ = i;
-            return;
-        }
-    }
+    selected_ = Resolve(lines);
+    Remember(lines);
 }
 
 void Tab::Move(int step) {
+    DropPending();   // (row 359: a browsed value not confirmed is dropped)
     const std::vector<Line> lines = Lines();
     const auto n = static_cast<std::ptrdiff_t>(lines.size());
     for (std::ptrdiff_t i = static_cast<std::ptrdiff_t>(selected_) + step; i >= 0 && i < n; i += step) {
         if (Selectable(lines[static_cast<std::size_t>(i)])) {
             selected_ = static_cast<std::size_t>(i);
+            Remember(lines);   // (row 355 (d): the row moved to, by identity)
             return;
         }
     }
@@ -564,23 +614,36 @@ void Tab::Change(const Line& l, int step) {
                 problem = "In this co-op game the host sets this.";
                 break;
             }
-            std::string value = s.value;
+            // Row 359: a "restart" choice or number is browsed (pending_*), set by A (Decide) only.
+            const bool browse = s.setting.restart && (s.setting.type == CoopMods::SettingType::Choice ||
+                                                      s.setting.type == CoopMods::SettingType::Number);
+            const std::string* pending = PendingFor(s);
+            const std::string from = pending != nullptr ? *pending : s.value;
+            std::string value = from;
             if (s.setting.type == CoopMods::SettingType::Toggle) {
                 value = step > 0 ? "1" : "0";
             } else if (s.setting.type == CoopMods::SettingType::Choice) {
                 const auto& c = s.setting.choices;
-                auto at = std::find_if(c.begin(), c.end(), [&](const auto& p) { return p.first == s.value; });
+                auto at = std::find_if(c.begin(), c.end(), [&](const auto& p) { return p.first == from; });
                 const std::ptrdiff_t i = at == c.end() ? 0 : (at - c.begin()) + step;
                 if (i < 0 || i >= static_cast<std::ptrdiff_t>(c.size())) break;
                 value = c[static_cast<std::size_t>(i)].first;
             } else if (s.setting.type == CoopMods::SettingType::Number) {
-                const double v = std::clamp(std::atof(s.value.c_str()) + step * s.setting.step, s.setting.min,
+                const double v = std::clamp(std::atof(from.c_str()) + step * s.setting.step, s.setting.min,
                                             s.setting.max);
                 value = NumberText(v);
             } else {
                 break;
             }
-            if (value != s.value) ok = loader.Set(mod_, l.name, value, &problem);
+            if (browse) {
+                if (value == s.value) {
+                    DropPending();   // back on the value set: nothing to confirm
+                } else {
+                    pending_mod_ = mod_, pending_key_ = l.name, pending_value_ = value, pending_base_ = s.value;
+                }
+            } else if (value != s.value) {
+                ok = loader.Set(mod_, l.name, value, &problem);
+            }
         }
         break;
     }
@@ -598,6 +661,7 @@ void Tab::Decide(const Line& l) {
         mod_ = l.name;
         about_page_ = 0;
         selected_ = 0;
+        picked_known_ = false;   // (row 355 (d): the page's first row that can be picked)
         Clamp();
         return;
     case Act::kOn:
@@ -617,6 +681,17 @@ void Tab::Decide(const Line& l) {
         }
         if (l.row.kind == RowKind::kToggle) {
             Change(l, l.row.on ? -1 : 1);
+        } else if (!pending_key_.empty() && pending_mod_ == mod_ && pending_key_ == l.name) {
+            // Row 359: the browsed value is set now (the one Set: the randomizer builds and shares only this one).
+            for (const CoopMods::SettingRow& s : src_.loader->Settings(mod_)) {
+                if (const std::string* pending = PendingFor(s)) {
+                    const std::string value = *pending;
+                    DropPending();
+                    if (!src_.loader->Set(mod_, l.name, value, &problem)) Say(problem);
+                    return;
+                }
+            }
+            DropPending();   // (its stored value changed meanwhile: nothing set)
         } else if (l.row.kind == RowKind::kAction) {  // text: type it
             for (const CoopMods::SettingRow& s : src_.loader->Settings(mod_)) {
                 if (s.setting.key == l.name) typed_ = s.value;
@@ -634,6 +709,7 @@ void Tab::Decide(const Line& l) {
 bool Tab::Press(Input input) {
     if (src_.loader == nullptr) return false;
     const std::vector<Line> lines = Lines();
+    Sync(lines);   // (row 355 (d): the press is for the row the player sees picked)
     if (typing_) {
         if (input == Input::kErase) {
             EraseUtf8(typed_);
@@ -665,9 +741,20 @@ bool Tab::Press(Input input) {
         break;
     case Input::kBack:
         if (mod_.empty()) return false;
-        mod_.clear();
-        about_page_ = 0;
-        selected_ = list_selected_;
+        DropPending();
+        {
+            const std::string was = mod_;
+            mod_.clear();
+            about_page_ = 0;
+            selected_ = list_selected_;
+            picked_known_ = false;
+            // (row 355 (d): back on the row of the mod whose page it was, wherever the list has it now)
+            const std::vector<Line> list = Lines();
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                if (list[i].act == Act::kMod && list[i].name == was) selected_ = i;
+            }
+            Remember(list);
+        }
         break;
     case Input::kErase: break;
     }
@@ -678,7 +765,10 @@ bool Tab::Press(Input input) {
 void Tab::Select(std::size_t row) {
     if (typing_) return;
     const std::vector<Line> lines = Lines();
-    if (row < lines.size() && Selectable(lines[row])) selected_ = row;
+    if (row < lines.size() && Selectable(lines[row])) {
+        if (row != selected_) DropPending();
+        selected_ = row, Remember(lines);
+    }
 }
 
 void Tab::Click(std::size_t row, int side) {
@@ -725,6 +815,7 @@ bool Tab::TakePasteRequest() {
 void Tab::Paste(const std::optional<std::string>& clip, bool into_typing) {
     if (src_.loader == nullptr) return;
     const std::vector<Line> lines = Lines();
+    Sync(lines);   // (row 355 (d))
     if (selected_ >= lines.size() || !IsText(lines[selected_])) return;
     const Line& l = lines[selected_];
     if (into_typing ? !typing_ : (typing_ || paste_for_ != mod_ + "\n" + l.name)) {
@@ -764,6 +855,7 @@ bool Tab::Char(std::uint32_t cp) {
     if (!typing_) return false;
     if (cp < 0x20 || cp == 0x7F || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000)) return true;
     const std::vector<Line> lines = Lines();
+    Sync(lines);   // (row 355 (d))
     const std::size_t max = selected_ < lines.size() ? MaxLength(lines[selected_].name) : CoopMods::kMaxSettingValue;
     std::string one;
     AppendUtf8(one, cp);
@@ -775,14 +867,16 @@ CoopPauseMenu::View Tab::view() const {
     CoopPauseMenu::View v;
     const std::vector<Line> lines = Lines();
     for (const Line& l : lines) v.rows.push_back(l.row);
-    if (selected_ < lines.size() && Selectable(lines[selected_])) {
-        v.selected = static_cast<int>(selected_);
-        const Line& l = lines[selected_];
+    // (row 355 (d): the row picked where it is now, not the place it had: a note above it may have come or gone)
+    const std::size_t selected = Resolve(lines);
+    if (selected < lines.size() && Selectable(lines[selected])) {
+        v.selected = static_cast<int>(selected);
+        const Line& l = lines[selected];
         // (a mod's title, caption and help are its author's own text: not looked up in the table)
         v.help_title = l.row.own_name ? l.row.name : CoopI18n::Tr(l.row.name);
         v.help = l.own_help ? l.help : CoopI18n::Tr(l.help);
         if (typing_) {
-            v.rows[selected_].value = TailShown(typed_) + "_";   // (the end: where the next character goes)
+            v.rows[selected].value = TailShown(typed_) + "_";   // (the end: where the next character goes)
             v.typing = true;
             v.help = CoopI18n::Tr("Type or Ctrl+V, then Enter. Esc: as it was.");   // (a line of the table: keep it whole)
             // (the module's split shape reads "12 characters (34 of 64 bytes)" whole)
@@ -796,7 +890,7 @@ CoopPauseMenu::View Tab::view() const {
     } else if (src_.loader != nullptr && src_.loader->RestartNeeded().needed) {
         v.gold = CoopI18n::Tr("Restart the game to use the changes.");
     }
-    const bool on_text = !typing_ && selected_ < lines.size() && IsText(lines[selected_]) && !lines[selected_].row.fixed;
+    const bool on_text = !typing_ && selected < lines.size() && IsText(lines[selected]) && !lines[selected].row.fixed;
     v.change = typing_ ? "" : CoopI18n::Tr(on_text ? "Paste" : "Switch");
     v.confirm = typing_ ? CoopI18n::Tr("Done") : CoopI18n::Tr(mod_.empty() ? "Open" : "Choose");
     v.back = CoopI18n::Tr(mod_.empty() && !typing_ ? "Close" : "Back");

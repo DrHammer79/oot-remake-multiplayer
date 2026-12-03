@@ -211,13 +211,16 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
                              ? std::string(coop::net::refuse_text(event))
                              : std::string();
         g.seen.banned = event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::banned;
+        g.seen.host_ended = event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::host_ended;
         if (event.kind == EventKind::refused && StopsRejoin(event.refuse_reason)) {
             ++g.refusals;   // (kept across the disconnect that clears `refused`: Seen::refusals)
         }
         if (event.kind == EventKind::refused && event.refuse_reason == proto::RefuseReason::name_taken) {
             ++g.names_taken;
         }
-        if (!g.seen.refused.empty()) {
+        if (g.seen.host_ended) {
+            g.Line(g.seen.refused);   // (no refusal: the host ended the session, plainly)
+        } else if (!g.seen.refused.empty()) {
             g.Line("refused: " + g.seen.refused);   // the full reason in the chat (the tabs show its first part)
         }
         return;
@@ -239,7 +242,12 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
         return;
     case EventKind::waiting_for_host:
         // Host approval: our own join waits for the host's answer.
-        if (const auto* k = std::get_if<proto::JoinKnock>(&event.message)) {
+        if (const auto* k = std::get_if<proto::JoinKnock>(&event.message); k && (k->flags & proto::join_knock::world)) {
+            // Seed gate (docs/seed-gate.md): the server waits for the host's randomizer seed check, not for an answer.
+            g.Line("waiting for the host's game to check its randomizer seed (up to " + std::to_string(k->wait_s) +
+                   " s)");
+            LOG_INFO(Core, "coop: lobby: the server checks the host's randomizer seed first (up to {} s)", k->wait_s);
+        } else if (k) {
             g.seen.held = true;   // (the Lobby tab says so: row 208)
             g.Line(WaitingLine(k->wait_s));
             LOG_INFO(Core, "coop: lobby: waiting for the host to let this game in (up to {} s)", k->wait_s);

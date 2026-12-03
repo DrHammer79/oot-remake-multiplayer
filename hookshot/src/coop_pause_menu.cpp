@@ -235,6 +235,8 @@ const std::vector<Command>& Commands() {
          "you move. Nothing happens when you play alone."},
         {"/pvp", "Says whether players can hurt each other (PvP) in this game."},
         {"/pvp on, /pvp off", "The host only: lets players hurt each other, or stops it, for everyone."},
+        {"/wait", "Says whether players are told to wait for the party in this game."},
+        {"/wait on, /wait off", "The host only: tells players to wait for the party before a boss door, or stops it."},
         // Down but not out (docs/play-online.md "Down but not out"; lichii/hook/coop_dbno.cpp Parse).
         {"/dbno", "Says the down-but-not-out rules in this game: on or off, the bleed-out time, the revive hold and the "
                   "hearts a revived player gets."},
@@ -441,7 +443,8 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                          ? "On: everyone sees each other, chats and talks, and plays the world alone: "
                                            "no items, enemies, doors, switches or saves are shared. PvP works as "
                                            "set below. Applies at your next Host."
-                                         : "Off: the world is shared (the usual co-op). Applies at your next Host.")});
+                                         : "Off: the world is shared (the usual co-op). On suits players who each play their "
+                                           "own randomizer seed. Applies at your next Host.")});
     // Shared floor switches (coop_switch_stand_mode.h), the same way: on by default (the stander in coop_objects.cpp
     // shares none in a race).
     const std::string switches_now =
@@ -456,6 +459,19 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                     "Applies at your next Host."
                                   : "Off: a floor switch is held only by your own Link or a block. Applies at your "
                                     "next Host.")});
+    // World runs in menus (row 299, coop_pause_world_mode.h), the same way: on by default (owner 2026-11-29); race mode does not
+    // change it (each world goes on alone either way).
+    const std::string pause_world_now =
+        !live ? std::string() : std::string(session_.pause_world ? "This game: On." : "This game: Off.");
+    out.push_back({Toggle("World runs in menus", options_.pause_world), Act::kPauseWorld,
+                   guest ? std::string(kYourNextHost) + " " + pause_world_now
+                   : live && options_.pause_world != session_.pause_world
+                       ? "Applies at your next Host: stop hosting, then start again. " + pause_world_now
+                       : std::string(options_.pause_world
+                                         ? "On: in a game you host, the world keeps going while a player is in the "
+                                           "pause menu (enemies can still hit them). Applies at your next Host."
+                                         : "Off: the pause menu stops your world, as in the original game. Applies "
+                                           "at your next Host.")});
     Row pvp = Toggle("PvP", live ? session_.pvp : options_.pvp);
     pvp.fixed = guest;
     out.push_back({pvp, Act::kPvp,
@@ -463,6 +479,14 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                          : std::string("On: sword hits, arrows and other attacks hurt the other players too, both "
                                        "ways. In a game you host it changes at once for everyone (as /pvp on and "
                                        "/pvp off); else it is used at your next Host.")});
+    Row party_wait = Toggle("Wait for the party", live ? session_.party_wait : options_.party_wait);
+    party_wait.fixed = guest;
+    out.push_back({party_wait, Act::kPartyWait,
+                   guest ? std::string(kHostOnly)
+                         : std::string("On: before a boss door, a player whose party is "
+                                       "not all there is told on the banner to wait for the others (never stopped). "
+                                       "In a game you host it changes at once (as /wait on and /wait off); else it "
+                                       "is used at your next Host.")});
     Row dbno = Toggle("Down but not out", live ? session_.dbno : true);
     dbno.fixed = guest || !live;
     const std::string dbno_help =
@@ -623,6 +647,10 @@ std::vector<Menu::Line> Menu::Lines() const {
         break;
     }
     case Page::kJoin:
+        if (seed_offer_) {   // (seed gate: the refused join's offer, until it is answered)
+            SeedOfferLines(out);
+            break;
+        }
         if (title_ && !session_.by_launcher && !guest) {
             TitleCodeLines(out, host);
             break;
@@ -1093,7 +1121,7 @@ bool Menu::BackLeaves() const {
     if (typing_) return false;
     switch (page_) {
     case Page::kMain: return true;
-    case Page::kJoin: return !title_ || InSession();   // (the title's Join page: back to the list)
+    case Page::kJoin: return !seed_offer_ && (!title_ || InSession());   // (the title's Join page: back to the list; a seed offer: No)
     case Page::kFind: return title_;
     case Page::kCustomize: return false;
     case Page::kHost:
@@ -1258,6 +1286,36 @@ void Menu::PrefillJoin(const std::string& room) {
 
 void Menu::SetNote(std::vector<std::string> lines) {
     note_ = std::move(lines);
+}
+
+// Seed gate (docs/seed-gate.md): the offer's rows. Its words are the module's own (names, seed words): shown as they are.
+void Menu::SeedOfferLines(std::vector<Line>& out) const {
+    const SeedOffer& o = *seed_offer_;
+    for (const std::string& text : o.lines) {
+        Row r = Note(text);
+        r.own_name = true;
+        out.push_back({r, Act::kNone, {}, true});
+    }
+    const std::string help = !title_ && !o.menu_help.empty() ? o.menu_help : o.help;
+    const auto action = [&](const std::string& name, Act act) {
+        Row r = Action(name, title_ ? std::string() : o.value);   // (the value off the title only)
+        r.own_name = true;
+        r.own_value = true;
+        out.push_back({r, act, help, true});
+    };
+    if (o.state == SeedOffer::State::kAsk && !o.yes.empty()) action(o.yes, Act::kSeedYes);
+    if (o.state == SeedOffer::State::kDone) action("Okay", Act::kSeedOk);
+}
+
+void Menu::SetSeedOffer(std::optional<SeedOffer> offer) {
+    const bool moved = offer && (!seed_offer_ || seed_offer_->state != offer->state);
+    seed_offer_ = std::move(offer);
+    if (moved) {   // (a new offer or a new step: the page opens on its one row to press, if any)
+        note_.clear();
+        Go(Page::kJoin, seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedYes);
+    } else if (page_ == Page::kJoin) {
+        Clamp();
+    }
 }
 
 void Menu::SetRejoin(std::string host, std::string code) {
@@ -1706,6 +1764,10 @@ bool Menu::Press(Input input) {
             Go(Page::kMain, Act::kOpenHost);
             break;
         case Page::kJoin:
+            if (seed_offer_) {   // (seed gate: Back is No; nothing while the seed is built; on the done page, as Okay)
+                Decide(seed_offer_->state == SeedOffer::State::kDone ? Act::kSeedOk : Act::kSeedNo);
+                break;
+            }
             if (title_ && !InSession()) {   // (the title's code page or a game's password: the list again)
                 picked_.clear();
                 Go(Page::kFind, Act::kOpenJoin);
@@ -1756,6 +1818,23 @@ bool Menu::Press(Input input) {
 
 void Menu::Decide(Act act) {
     switch (act) {
+    case Act::kSeedYes:
+        if (seed_offer_ && seed_offer_->state == SeedOffer::State::kAsk && !seed_offer_->yes.empty()) {
+            request_ = Request{Request::Kind::kSeedYes, {}};
+        }
+        break;
+    case Act::kSeedNo:
+        if (seed_offer_ && (seed_offer_->state == SeedOffer::State::kAsk || seed_offer_->state == SeedOffer::State::kFailed)) {
+            seed_offer_.reset();
+            request_ = Request{Request::Kind::kSeedNo, {}};
+            Go(Page::kJoin);
+        }
+        break;
+    case Act::kSeedOk:
+        if (seed_offer_ && seed_offer_->state == SeedOffer::State::kDone) {
+            request_ = Request{Request::Kind::kSeedOk, {}};
+        }
+        break;
     case Act::kOpenHost:
         // (the title's Host page opens on Start hosting: one A hosts with the choices as they are (Private, the
         // players from Co-op Settings), the most a host needs; the choices are one Up away. It opened on Who can join,
@@ -2025,7 +2104,9 @@ void Menu::Decide(Act act) {
     case Act::kGoldSkulltulas:
     case Act::kRace:
     case Act::kFloorSwitches:
+    case Act::kPauseWorld:
     case Act::kPvp:
+    case Act::kPartyWait:
     case Act::kDbno:
         Change(act, 0);   // (a toggle: A flips it)
         break;
@@ -2174,11 +2255,23 @@ void Menu::Change(Act act, int step) {
         options_.floor_switches = step > 0 ? true : step < 0 ? false : !options_.floor_switches;
         request_ = Request{Request::Kind::kSave, {}};
         break;
+    case Act::kPauseWorld:
+        options_.pause_world = step > 0 ? true : step < 0 ? false : !options_.pause_world;
+        request_ = Request{Request::Kind::kSave, {}};
+        break;
     case Act::kPvp: {
         const bool now = session_.rules ? session_.pvp : options_.pvp;
         const bool want = step > 0 ? true : step < 0 ? false : !now;
         options_.pvp = want;   // (the next Host's too: the module saves the options with the chat line)
         request_ = session_.rules ? Request{Request::Kind::kChat, want ? "/pvp on" : "/pvp off"}
+                                  : Request{Request::Kind::kSave, {}};
+        break;
+    }
+    case Act::kPartyWait: {
+        const bool now = session_.rules ? session_.party_wait : options_.party_wait;
+        const bool want = step > 0 ? true : step < 0 ? false : !now;
+        options_.party_wait = want;   // (the next Host's too, as PvP's)
+        request_ = session_.rules ? Request{Request::Kind::kChat, want ? "/wait on" : "/wait off"}
                                   : Request{Request::Kind::kSave, {}};
         break;
     }
@@ -2601,7 +2694,10 @@ View Menu::view() const {
         v.help_title = CoopI18n::Tr("Browse games");
         break;
     }
-    if (!note_.empty()) {
+    if (page_ == Page::kJoin && seed_offer_) {   // (seed gate: its lines are the rows; the help line only says why)
+        v.help = !title_ && !seed_offer_->menu_help.empty() ? seed_offer_->menu_help
+                                                             : seed_offer_->help;   // (the title stays the Join page's)
+    } else if (!note_.empty()) {
         v.help = JoinedTr(note_);
     } else if (said && !(line != nullptr && confirm_leave_)) {
         v.help = JoinedTr(session_.lines);

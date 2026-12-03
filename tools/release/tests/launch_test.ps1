@@ -123,17 +123,32 @@ try {
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`n")
     $a = Read-KitServerAccess $opt
     Check ($a.Allow -eq '' -and $a.Bind -eq '') 'server_allow behind # is off'
-    Check (-not $a.Pvp) 'no pvp line: PvP is off'
+    Check ($a.Pvp) 'no pvp line: PvP is on (row 309: on by default)'
     # pvp (the host's server only): read for the server, never set for the emulator.
     [System.IO.File]::WriteAllText($opt, "pvp = on`r`nLICHII_COOP_PUPPET=1`r`n")
     $said = Read-KitOptions $opt 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }
     $o = Read-KitOptions $opt 6>$null
     Check ((($o.Keys) -join ',') -eq 'LICHII_COOP_PUPPET' -and -not $said) 'pvp is not an emulator switch and is not warned about'
     Check ((Read-KitServerAccess $opt).Pvp) 'pvp = on is read'
-    foreach ($off in 'pvp = off', '# pvp = on', 'pvp = maybe', 'pvp =') {
+    [System.IO.File]::WriteAllText($opt, "# pvp = off`r`n")
+    Check ((Read-KitServerAccess $opt).Pvp) "'# pvp = off' (no line): PvP is on"
+    foreach ($off in 'pvp = off', 'pvp = maybe', 'pvp =') {
         [System.IO.File]::WriteAllText($opt, "$off`r`n")
         Check (-not (Read-KitServerAccess $opt).Pvp) "'$off': PvP is off"
     }
+    # party_wait (defaults-show-0130: Host.bat passed none, so its sessions had Wait for the party off): on unless off.
+    [System.IO.File]::WriteAllText($opt, "# party_wait = off`r`n")
+    Check ((Read-KitServerAccess $opt).PartyWait) 'no party_wait line: Wait for the party is on'
+    foreach ($on in 'party_wait = on', 'party_wait = yes') {
+        [System.IO.File]::WriteAllText($opt, "$on`r`n")
+        Check ((Read-KitServerAccess $opt).PartyWait) "'$on': Wait for the party is on"
+    }
+    foreach ($off in 'party_wait = off', 'party_wait = no', 'party_wait = 0') {
+        [System.IO.File]::WriteAllText($opt, "$off`r`n")
+        Check (-not (Read-KitServerAccess $opt).PartyWait) "'$off': Wait for the party is off"
+    }
+    $ss = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\kit\scripts\start-server.ps1'))
+    Check ($ss.Contains('@(''--pvp'', $(if ($kitAccess.Pvp) { ''on'' } else { ''off'' }))') -and $ss.Contains('@(''--party-wait'', $(if ($kitAccess.PartyWait) { ''on'' } else { ''off'' }))')) 'Host.bat names --pvp and --party-wait on or off for coop_server'
     [System.IO.File]::WriteAllText($opt, "# server_allow = 9.9.9.9`r`n")
     $a = Read-KitServerAccess $opt
     # server_password (join-password): $null when no line sets it or it is empty (Host.bat makes one).
@@ -208,6 +223,11 @@ try {
     (Get-Item (Join-Path $tool 'b_c.py')).LastWriteTimeUtc = [datetime]::UtcNow.AddHours(10)
     Check ($null -eq (Get-PuppetPackHint $man $tool)) 'the same tool, its files dated hours ahead (a zip from another time zone): nothing said'
     Check ($null -eq (Get-PuppetPackHint $man (Join-Path $ph 'no-tool'))) 'no tool folder: nothing said'
+    # puppets-missing-0121: 0.13.0 rc1's pack (made with --puppet-liftable) showed no young Link of the others: made again
+    # while the kit's command does not ask for lifting; and the kit's command asks for neither body nor lifting.
+    Check (@(Get-KitPackArgs '' '' '') -contains '--puppet-carry') 'the kit''s pack command: --puppet-carry (row 7, puppet-carry-0121: the pose on <copy>_Carry twins)'
+    Write-File $man "{`"actors`": [], `"sound`": true, `"tunics`": {`"Red`": [`"x`"]}, `"tool_sha256`": `"$hash`", `"liftable`": true}"
+    Check ($null -eq (Get-PuppetPackHint $man $tool)) 'a lifting pack while the kit asks for lifting: nothing said (lift-create-0121)'
     Write-File $man '{"actors": [], "sound": true, "tunics": {"Red": ["x"]}}'
     Check ((Get-PuppetPackHint $man $tool) -match 'older version of the pack tool') 'sound and no tool hash (a pack from before the hash): made again (pack-retry)'
     Check ($null -eq (Get-PuppetPackHint $man (Join-Path $ph 'no-tool'))) 'no tool hash and no tool folder: nothing said'
@@ -999,7 +1019,7 @@ try {
         Write-File (Join-Path $ck 'hookshot\CHARACTER-SELECT.txt') ("# pin`nrelease=$Tag`nurl=https://example.invalid/cs`nzip=CS-$Tag.zip`nzip_sha256=$zsha`n" +
             "zip_folder=CS-$Tag/mods/OoT Character Select`nfolder=OoT Character Select`noverlay_url=https://example.invalid/characters.json`n" +
             "overlay_sha256=$osha`nips_url=$IpsUrl`nips_sha256=$IpsSha`n")
-        return "$Tag $zsha $osha $(if ($IpsUrl) { $IpsSha } else { '-' }) full cz3g"
+        return "$Tag $zsha $osha $(if ($IpsUrl) { $IpsSha } else { '-' }) full cz4a"
     }
     $csJson = '{"format": 1, "mod": "OoT Character Select", "puppet_colours": {"offset": 62574416, "head": "FD7BBFA9000100B40B2C40B96B1D0051"}, "characters": []}'
     $onlineWas = $env:OOT_COOP_OFFLINE; $env:OOT_COOP_OFFLINE = '0'
@@ -1217,7 +1237,7 @@ try {
         $csNew = Install-KitCharacterSelect $ck $cm242 '' 'ui'
         Check ($csNew.Ok -and (Test-Path -LiteralPath $csLinkTex) -and -not (Test-Path -LiteralPath (Join-Path $cs242 $csNpcFiles[0])) -and
                (Read-KitFirstLine (Join-Path $cs242 'coop-charsel.txt')) -eq $want242) "Character Select: a new default part keeps Link's own textures (row 242) [$($csNew.Why)]"
-        Write-File (Join-Path $cs242 'coop-charsel.txt') (($want242 -replace ' cz3g$', ' cz1') + "`n")
+        Write-File (Join-Path $cs242 'coop-charsel.txt') (($want242 -replace ' cz4a$', ' cz1') + "`n")
         Remove-Item -LiteralPath (Join-Path $cs242 'romfs\Tex') -Recurse -Force -ErrorAction SilentlyContinue
         Copy-Item -LiteralPath $csZipKept -Destination $csZip242 -Force
         $csOld = Install-KitCharacterSelect $ck $cm242 '' 'ui'
@@ -1259,6 +1279,12 @@ try {
             $csCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot "..\kit\$csBat") | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
             Check ($csCode.Count -eq 1 -and $csCode[0] -like '*scripts\character-select.ps1*' -and $csCode[0] -like '*Start Squadala.bat*' -and $csMake.Contains("'$csBat'")) "$($csBat): one command line (an update may replace it while it runs), runs the start, in the kit"
         }
+        # "Start Squadala Local Co-op.bat" (0.13.0): one line too, its own zip check, the count asked once (2 after 10 s)
+        # or given as its first argument, handed to Read-KitLocalPlayers by OOT_COOP_LOCAL_PLAYERS, then the same start.
+        $lcCode = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\kit\Start Squadala Local Co-op.bat') | Where-Object { $_.Trim() -and $_ -notmatch '^\s*rem\b' -and $_ -ne '@echo off' })
+        Check ($lcCode.Count -eq 1 -and $csMake.Contains("'Start Squadala Local Co-op.bat'") -and $lcCode[0] -like 'if not exist "%~dp0scripts\start.ps1" (*' -and
+               $lcCode[0] -like '*choice /c 234 /t 10 /d 2 *' -and ([regex]::Matches($lcCode[0], 'call "%~dp0Start Squadala\.bat"')).Count -eq 4 -and
+               ([regex]::Matches($lcCode[0], 'set "OOT_COOP_LOCAL_PLAYERS=[234]"')).Count -eq 7 -and $lcCode[0] -notmatch 'start\.ps1" %\*') 'Start Squadala Local Co-op.bat: one line, zip check, asks 2/3/4 once (or its argument), then Start Squadala.bat, in the kit'
         Write-File (Join-Path $ck 'coop-options.ini') "character_select = no`n"
         Set-KitCharacterSelectChoice $ck 'no'
         Check ((Get-Content -LiteralPath (Join-Path $csDir $csUiFiles[0]) -Raw) -match 'v2' -and -not (Test-Path -LiteralPath $csPrev)) 'Character Select: confirmed: the linked files stay whole when the kept copy goes'
@@ -1675,6 +1701,34 @@ exit 0
         $got = @(Get-KitHookshotLogFiles $lf)
         Check ($got.Count -eq 3 -and @($got | Where-Object { $_.Sub -eq '' }).Count -eq 2) 'hookshot log files: rc.3 beside the exe too, other files left out'
         Check (@(Get-KitHookshotLogFiles '').Count -eq 0) 'hookshot log files: no folder, none'
+        # A game's crash records for collect-logs (player report fabosteo 12-01: 'the game crashed last time
+        # (crash-<UTC>.txt)', and that record was not in the zip)
+        Check (@(Get-KitGameCrashFiles $lf).Count -eq 0) 'crash files: none yet'
+        Write-File (Join-Path $lf 'bug-reports\pending\crash-20261201T154110Z.txt') 'crash'
+        Write-File (Join-Path $lf 'bug-reports\pending\unclean-20261201T154110Z.txt') 'unclean'
+        Write-File (Join-Path $lf 'bug-reports\pending\report-20261201T154110Z.txt') 'report'
+        Write-File (Join-Path $lf 'bug-reports\pending\sending-x.json') 'not a record'
+        Write-File (Join-Path $lf 'bug-reports\coop-stuck\stuck-20261201T154110Z.txt') 'stuck'
+        Write-File (Join-Path $lf 'cache\longshot_driver_faults.txt') 'faults'
+        Write-File (Join-Path $lf 'cache\longshot_programs.bin') 'cache'
+        Write-File (Join-Path $lf 'bug-reports\local-only\1.dmp') 'dump1'
+        Write-File (Join-Path $lf 'bug-reports\local-only\1.outcome.txt') 'outcome1'
+        $got = @(Get-KitGameCrashFiles $lf)
+        $names = @($got | ForEach-Object { "$($_.Sub)\$($_.File.Name)" } | Sort-Object)
+        Check ($got.Count -eq 5 -and ($names -join ',') -eq 'bug-reports\coop-stuck\stuck-20261201T154110Z.txt,bug-reports\pending\crash-20261201T154110Z.txt,bug-reports\pending\report-20261201T154110Z.txt,bug-reports\pending\unclean-20261201T154110Z.txt,cache\longshot_driver_faults.txt' -and @($got | Where-Object Binary).Count -eq 0) "crash files: records, report, stuck record, driver faults; no dump without -WithDumps, other files left out [$($names -join ', ')]"
+        Start-Sleep -Milliseconds 20
+        Write-File (Join-Path $lf 'bug-reports\local-only\2.dmp') 'dump2'
+        Start-Sleep -Milliseconds 20
+        Write-File (Join-Path $lf 'bug-reports\local-only\3.dmp') 'dump3'
+        $dumps = @(Get-KitGameCrashFiles $lf -WithDumps | Where-Object { $_.Sub -eq 'bug-reports\local-only' })
+        $dn = @($dumps | ForEach-Object { $_.File.Name })
+        Check ($dn.Count -eq 2 -and $dn -contains '3.dmp' -and $dn -contains '2.dmp' -and @($dumps | Where-Object Binary).Count -eq 2) "crash files -WithDumps: the newest 2 dumps, binary [$($dn -join ', ')]"
+        (Get-Item -LiteralPath (Join-Path $lf 'bug-reports\local-only\1.dmp')).LastWriteTime = (Get-Date).AddMinutes(1)
+        $dn = @(Get-KitGameCrashFiles $lf -WithDumps | Where-Object { $_.Sub -eq 'bug-reports\local-only' } | ForEach-Object { $_.File.Name })
+        Check ($dn -contains '1.dmp' -and $dn -contains '1.outcome.txt' -and $dn.Count -eq 3) "crash files -WithDumps: a dump's .outcome.txt with it [$($dn -join ', ')]"
+        Check (@(Get-KitGameCrashFiles '').Count -eq 0 -and @(Get-KitGameCrashFiles (Join-Path $lf 'gone')).Count -eq 0) 'crash files: no folder, none'
+        $cl = [System.IO.File]::ReadAllText((Join-Path $kitSrc 'scripts\collect-logs.ps1'))
+        Check (([regex]::Matches($cl, 'Get-GameCrashPicks \$')).Count -eq 3) 'collect-logs: crash files from the game, each Nucleus instance and each local-players\playerN'
     } finally {
         Remove-Item -LiteralPath $lf -Recurse -Force -ErrorAction SilentlyContinue
     }

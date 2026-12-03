@@ -173,9 +173,9 @@ TEST_CASE("command line: --dbno on or off, on by default") {
   }
 }
 
-TEST_CASE("command line: --pvp on or off, off by default") {
+TEST_CASE("command line: --pvp on or off, on by default") {
   std::string error;
-  CHECK_FALSE(parse_command_line({}, error)->pvp);
+  CHECK(parse_command_line({}, error)->pvp);   // (defaults-show-0130: a bare coop_server's session had PvP off)
   for (const char* on : {"on", "1", "yes"}) {
     auto line = parse_command_line({"--pvp", on}, error);
     REQUIRE(line.has_value());
@@ -187,6 +187,28 @@ TEST_CASE("command line: --pvp on or off, off by default") {
   CHECK(off->port == 4000);
   for (std::vector<std::string> bad : std::vector<std::vector<std::string>>{
            {"--pvp"}, {"--pvp", "maybe"}, {"--pvp", ""}}) {
+    error.clear();
+    CHECK(!parse_command_line(bad, error).has_value());
+    CHECK(!error.empty());
+  }
+}
+
+TEST_CASE("command line: --party-wait on or off, on by default") {
+  // defaults-show-0130: coop_server had no --party-wait, so Host.bat's and every bare server's session had Wait for
+  // the party off while the game's own Host had it on.
+  std::string error;
+  CHECK(parse_command_line({}, error)->party_wait);
+  for (const char* on : {"on", "1", "yes"}) {
+    auto line = parse_command_line({"--party-wait", on}, error);
+    REQUIRE(line.has_value());
+    CHECK(line->party_wait);
+  }
+  auto off = parse_command_line({"--party-wait", "off", "--port", "4000"}, error);
+  REQUIRE(off.has_value());
+  CHECK_FALSE(off->party_wait);
+  CHECK(off->port == 4000);
+  for (std::vector<std::string> bad : std::vector<std::vector<std::string>>{
+           {"--party-wait"}, {"--party-wait", "maybe"}, {"--party-wait", ""}}) {
     error.clear();
     CHECK(!parse_command_line(bad, error).has_value());
     CHECK(!error.empty());

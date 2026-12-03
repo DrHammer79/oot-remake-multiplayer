@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_mod_screens.h"
 #include "coop_mods.h"
 #include "coop_rando.h"
 #include "hos_coop_api.h"
@@ -29,6 +30,23 @@ CoopRando::Rando* Rando();  // the built-in randomizer: its status line for the 
 // out (the game's own used), for the banner and the Mods tab. Read once, at the first call after Start (the kit
 // writes it before the game starts); empty before Start.
 std::vector<std::string> PartFallbackLines();
+
+// Seed gate (docs/seed-gate.md, coop_seed_gate.h): the answer to a join refused for the randomizer seed, as this
+// game's own choice (it stays so after the restart: the player's own randomizer settings, the Mods tab's).
+// AdoptSeed: the host's values (`seed`, `preset`, `settings`: a settings string or "") become this game's own and the
+// randomizer on: its seed is built in the background when it is not built yet, and switched on (the first row) with
+// every other seed folder off. SeedsOff: the randomizer off and every seed folder off (also one put in by hand). False
+// (and `problem`) when a setting or a switch could not be written.
+bool AdoptSeed(const std::string& seed, const std::string& preset, const std::string& settings, std::string* problem);
+bool SeedsOff(std::string* problem);
+// How AdoptSeed's seed stands: still building (`status` the randomizer's line), ready (its folder `folder` built and
+// switched on for the next start), or failed (the build ended without it: `status` says why).
+struct Adoption {
+    bool building = false;
+    bool ready = false;
+    std::string status;
+};
+Adoption Adopting(const std::string& folder);
 
 // The module's exports' parts. Each is cheap when no code mod registered for it.
 void Frame();                                   // the calc thread, every frame (HOS_COOP_SITE_FRAME)
@@ -56,5 +74,10 @@ std::uint64_t HeldButtons();
 // that asked for the game's menu screens (the title's own menu then has one Start row, CoopTitleMenu::MenuFor). Any
 // other menu-screen mod is not one. Takes no lock of co-op's.
 bool FileSelectRuns();
+
+// A screen's own menu sound by name on its update (ctx may call()), with the caller's game table:
+// CoopModScreens::PlaySound through api's scratch + call (the user's search, then the screen sound call). The mod API's
+// play_sound, the - menu's pages and strip, and the title use it (row 424: what the game did, read from the search).
+CoopModScreens::Sound ScreenSound(const HosCoopApi* api, void* ctx, std::uint64_t screen, const char* name);
 
 }  // namespace CoopModsRuntime

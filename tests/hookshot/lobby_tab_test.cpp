@@ -221,6 +221,23 @@ TEST_CASE("lobby tab: the list shows the players, the host, open places, the inv
     CHECK(t.view().gold == "The invite code is on the clipboard.");
 }
 
+TEST_CASE("lobby tab: row 415: a race session says so under the host's game, the usual session does not") {
+    const std::string line = "Race mode: everyone plays their own world; nothing of it is shared.";
+    for (const bool host : {true, false}) {
+        Tab t;
+        t.Show();
+        Lobby l = Game(host);
+        t.Set(l);
+        CHECK_FALSE(Has(t.view(), line));
+        l.race = true;
+        t.Set(l);
+        const View v = t.view();
+        REQUIRE(Has(v, line));
+        CHECK(v.rows[RowOf(v, line)].kind == RowKind::kNote);
+        CHECK(RowOf(v, line) > RowOf(v, "Host's game"));
+    }
+}
+
 TEST_CASE("lobby tab: a guest sees no invite code and no host controls") {
     Tab t;
     t.Show();

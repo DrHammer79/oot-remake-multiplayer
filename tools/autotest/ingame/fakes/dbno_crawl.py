@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 import hookshot   # noqa: E402  (BOTTLE_ITEMS: the one bottle list, as the test uses it)
+import playtest_client as pc   # noqa: E402  (REVIVE_BUTTON, as the test presses it)
 
 BOTTLES = hookshot.BOTTLE_ITEMS
 CHARSEL = "CharacterMenu_SelectedCharacter"
@@ -38,7 +39,7 @@ def num(game):
 def setup(game):
     game.dbno = {"state": "up", "life": 12, "fairy": game.tag == "B", "held": 0, "on": False}
     if not game.env_on("COOP_TEST_NO_CHARACTER_SELECT=1"):   # (no_cs.SWITCH: that game boots without the mod, the
-        game.flags.setdefault(CHARSEL, 0)                     # flag unset = kind unknown/None, no_cs.has_character_select)
+        game.flags.setdefault(CHARSEL, 0)                     # flag unset = kind unknown/None: the fake module's ModPresent)
     game.dbno_rules = {"on": True, "bleed": 45, "hold": 50}
 
 
@@ -87,8 +88,8 @@ def go_down(game):
         game.say("coop: dbno: our downed Link: the game offers Crawl (its do action is 14): Crawl asked")
         game.say("coop: dbno: our downed Link: Crawl (234) asked and taken")
         if adult(game):
-            game.say("coop: dbno: our downed adult Link: the game's AS 'DamageLStand' held at frame 0 (lying; the "
-                     "crawl's own clips are the child's)")
+            game.say("coop: dbno: our downed adult Link: the game's AS 'DamageLStand' held at frame 0, "
+                     "no fade-in (lying; the crawl's own clips are the child's)")
         elif bug("stand"):
             game.say("coop: dbno: our downed Link: Crawl taken but not crawling ('CrouchLockOnMove')")
         else:
@@ -147,7 +148,7 @@ def after(game, m, r):
     # another row's fake of the same flag (fakes/levitate.py nochar, later in file-name order) still takes effect;
     # a `command` hook here answered it for every test and hid theirs.
     if m.get("cmd") == "flag_read" and m.get("name") == CHARSEL:
-        if r.get("value") is not None:     # (unset = no Character Select in the fake: no_cs.has_character_select)
+        if r.get("value") is not None:     # (unset = no pick Int in the fake; no_cs reads the boot mod lines)
             r["kind"] = "int"
         return
     if m.get("cmd") == "flag" and m.get("name") == CHARSEL:
@@ -166,7 +167,7 @@ def after(game, m, r):
         game.pos = [game.pos[0] + rate * frames * math.sin(yaw), game.pos[1],
                     game.pos[2] + rate * frames * math.cos(yaw)]
     o = game.other
-    if "A" in (m.get("buttons") or []) and o.dbno["state"] == "down" and not bug("norevive") and \
+    if pc.REVIVE_BUTTON in (m.get("buttons") or []) and o.dbno["state"] == "down" and not bug("norevive") and \
             math.dist(game.pos[::2], o.pos[::2]) < 2.5 * 1.3:
         o.dbno["held"] += frames
         if o.dbno["held"] >= o.dbno_rules["hold"] * FPS // 10:

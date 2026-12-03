@@ -6,11 +6,13 @@ name: Build
 #   Content guard (its own workflow). The Fritchii emulator is retired (0.11.12): no job
 #   builds or ships it; lichii/hook stays, compiled into the Hookshot module. A
 #   branch's real gate is the local check (coord-multiplayer offline local-ci.ps1: MSVC
-#   build, ctest and the windows job's script steps), so windows-hook runs only for a
-#   pull request from a fork into another branch than main, which has no local check.
+#   build, ctest and the windows job's script steps). windows-hook (msvc-hook.yml: the module with the shipping
+#   VS 2022 / cl 19.44, compile only) runs in the full tier and for a pull request from a fork; a work-branch push
+#   touching the module's files runs msvc-hook.yml on its own (its path filter).
 # - full tier (batch tier): every job below. On a push to main or integrate-* (the
 #   integrator's merge of a batch of branches), on a pull request into main, and on a
-#   manual run (Actions > Build > Run workflow). There windows builds the module itself.
+#   manual run (Actions > Build > Run workflow). There windows builds the module itself
+#   (cl 19.52) and windows-hook builds it again with the shipping cl 19.44.
 # - tag tier, on a tag push: only what a release needs. A release tag (v*) runs
 #   linux-longshot (the Linux kit, artifact oot-coop-linux: an after-check of the
 #   prebuilt kit the release uploads); any other tag (longshot-mirror-*) runs no Build job.
@@ -19,8 +21,14 @@ name: Build
 # A pull request from a branch of this repo into anything but main runs nothing:
 # the push already ran it. A pull request from a fork runs the branch tier.
 # Docs-only changes skip Build; Content guard still checks them.
+# BRANCH TIER of a manual run (OWNER 2026-11-28 00:16 UTC via B #160): a workflow_dispatch on a work branch runs scope,
+# python-tools (ubuntu 3.12, windows 3.12), windows, linux (clang), and linux-longshot unless every changed
+# file is one it never reads (tools/ci_scope.py LONGSHOT_NEVER_READ_*; scope output `longshot`). asan, tsan, gcc and Python 3.10 run only on integrate-*/main/
+# release-*/tag Builds (and a pull request into main); a red integrate batch gets bisected. The work-branch dispatch test:
+#   github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate-')
+#   && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/')
 # Scope (B #131, 2026-11-26): a manual run on a work branch whose diff vs its merge-base with the `base` input
-# (default integrate-0120) touches only python-only paths (tools/ci_scope.py SCOPED: tools/autotest, docs, *.md, ...)
+# (default auto = the newest origin/integrate-* by merge-base, tools/ci_scope.py auto_base) touches only python-only paths (tools/ci_scope.py SCOPED: tools/autotest, docs, *.md, ...)
 # runs python-tools only; windows, linux and linux-longshot are SKIPPED and the scope job's summary says
 # 'scope: python-only (files: ...)'. main, integrate-*, release-*, tags, pushes and pull requests always run full.
 #
@@ -55,9 +63,9 @@ on:
   workflow_dispatch:
     inputs:
       base:
-        description: "Branch the scope job diffs against (merge-base); a python-only diff skips the C++ jobs"
+        description: "Branch the scope job diffs against (merge-base); auto = the newest integrate-*; a python-only diff skips the C++ jobs"
         required: false
-        default: integrate-0120
+        default: auto
 
 permissions:
   contents: read
@@ -79,6 +87,7 @@ jobs:
     runs-on: ${{ (github.repository == 'daurosk/oot-remake-multiplayer' && github.actor == 'daurosk' && github.triggering_actor == 'daurosk' && vars.COOP_SELF_HOSTED_LINUX == 'on' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/tags/'))))) && fromJSON('["self-hosted", "linux", "x64", "squadala-wsl"]') || 'ubuntu-latest' }}
     outputs:
       full: ${{ steps.scope.outputs.full }}
+      longshot: ${{ steps.scope.outputs.longshot }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -86,7 +95,7 @@ jobs:
           filter: blob:none
       - id: scope
         env:
-          SCOPE_BASE: ${{ inputs.base || 'integrate-0120' }}
+          SCOPE_BASE: ${{ inputs.base || 'auto' }}
         run: python3 tools/ci_scope.py --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --base "$SCOPE_BASE" >> "$GITHUB_OUTPUT"
 
   # The puppet pack tool runs on the player's PC (Windows, any recent Python 3), so its
@@ -98,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-        python: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["3.10", "3.12"]' || '["3.12"]') }}
+        python: ${{ fromJSON(!(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/')) && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["3.10", "3.12"]' || '["3.12"]') }}
     runs-on: ${{ matrix.os == 'ubuntu-latest' && (github.repository == 'daurosk/oot-remake-multiplayer' && github.actor == 'daurosk' && github.triggering_actor == 'daurosk' && vars.COOP_SELF_HOSTED_LINUX == 'on' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/heads/release-') || startsWith(github.ref, 'refs/tags/'))))) && fromJSON('["self-hosted", "linux", "x64", "squadala-wsl"]') || matrix.os }}
     name: python-tools (${{ matrix.os }}, ${{ matrix.python }})
     steps:
@@ -123,8 +132,16 @@ jobs:
         run: python tools/puppet_pack/tests/test_pause_menu.py -v
       - name: Co-op's own - menu screen (CoopMenu_00) tests
         run: python tools/puppet_pack/tests/test_coop_menu.py -v
+      - name: Co-op's chat window (CoopTalk_00) tests
+        run: python tools/puppet_pack/tests/test_coop_talk.py -v
       - name: Difficulty designed enemies tests
         run: python tools/puppet_pack/tests/test_designed_enemies.py -v
+      - name: Enemy forms' actors (row 342) tests
+        run: python tools/puppet_pack/tests/test_enemy_forms.py -v
+      - name: Pack size-table guard (every new pack actor's entries vs the game's) tests
+        run: python tools/puppet_pack/tests/test_size_guard.py -v
+      - name: Enemy kill counters table (row 342 kill gate) tests
+        run: python tools/puppet_pack/tests/test_defeat_counters.py -v
       - name: Enemies deleted by our Link's area tests
         run: python tools/puppet_pack/tests/test_area_deleted.py -v
       - name: Difficulty extra enemy spots tests
@@ -149,6 +166,8 @@ jobs:
         run: python tools/autotest/tests/test_ocarina_notes.py -v
       - name: Live play-test kit tests (desync check, MCP server)
         run: python tools/autotest/tests/test_playtest.py -v
+      - name: Session server start checks + watchdog kill-on-close job
+        run: python tools/autotest/tests/test_server_alive.py -v
       - name: Sync digest compare tests
         run: python tools/autotest/tests/test_compare_digest.py -v
       - name: Play-test bridge client and MCP tools tests (fake bridge)
@@ -157,10 +176,26 @@ jobs:
       # tools/autotest/ingame/test_gear_link.py and tools/autotest/ingame/test_leather_link.py on two fake bridges)
       - name: In-game test system selftests (fake games, no game)
         run: python tools/autotest/tests/test_ingame.py -v
+      - name: Smoke pause page shot compare (other backdrop passes, wrong ammo fails; smoke-pause-ssim)
+        run: python tools/autotest/tests/test_pause_ssim.py -v
+      - name: In-game test source check ('%' format arity, SETUP-FAIL source; probe0121-c53046a6)
+        run: python tools/autotest/tests/test_fmtcheck.py -v
+      - name: In-game state's null Link members (StaleState, Pair.pos; gate-epona-182cd53b)
+        run: python tools/autotest/tests/test_stale_state.py -v
+      - name: Pair.until chunk selftests (smoke-copy-rc4, the create wait's steps)
+        run: python tools/autotest/tests/test_until_chunk.py -v
+      - name: Rebuild plan selftests (game, pack and module inputs incl. lichii/hook; review-b220-1)
+        run: python tools/release/tests/test_rebuild_plan.py -v
+      - name: In-game tests' flag names are the game's (flag_table.json from GameDataList; probe0121e Get_Epona)
+        run: python tools/autotest/tests/test_flag_names.py -v
+      - name: In-game VOID gpu-reset label selftests (fake driver events)
+        run: python tools/autotest/tests/test_gpu_reset.py -v
       - name: In-game rejoin, server restart, lan251 and host-menu (rows 292/170) selftests (fake live.py)
         run: |
           python tools/autotest/tests/test_ingame_rejoin.py -v
           python tools/autotest/tests/test_ingame_host_menu.py -v
+      - name: Host-starved reading of a set-up frame timeout selftests (no game)
+        run: python tools/autotest/tests/test_host_starved.py -v
       - name: Test game window placement tests
         run: python tools/autotest/tests/test_placement.py -v
       - name: hs.py cache, locks and game build tests
@@ -195,10 +230,24 @@ jobs:
         run: python tools/hookshot/tests/test_exefs_patches.py -v
       - name: Puppet bow guard (Longshot patch 0038) tests
         run: python tools/hookshot/tests/test_puppet_bow_guard.py -v
+      - name: This PC's pad numbers (Longshot patch 0050) tests
+        run: python tools/hookshot/tests/test_pad_numbers.py -v
+      - name: Native copies' contact guard (Longshot patch 0053) tests
+        run: python tools/hookshot/tests/test_native_guard.py -v
+      - name: Native copies leave the action prompt to our Link (Longshot patch 0060, row 362) tests
+        run: python tools/hookshot/tests/test_copy_prompt.py -v
+      - name: The lift's action prompt (Longshot patch 0062, row 312) tests
+        run: python tools/hookshot/tests/test_lift_prompt.py -v
+      - name: Native copies leave the control guide to our Link (Longshot patch 0063, row 312) tests
+        run: python tools/hookshot/tests/test_copy_guide.py -v
       - name: The kit's size table, actor rows and menu archives merge tests
         run: python tools/puppet_pack/tests/test_merge_tables.py -v
+      - name: The game's actor tag table (PvP enemy lock-on cursor) tests
+        run: python tools/puppet_pack/tests/test_tag_table.py -v
       - name: The kit's Character Select part check (row 280) tests
         run: python tools/puppet_pack/tests/test_part_check.py -v
+      - name: The kit's Character Select arm fold for the hand IK (row 314) tests
+        run: python tools/puppet_pack/tests/test_charsel_arms.py -v
       - name: Character Select's readable names tests
         run: python tools/puppet_pack/tests/test_charsel_names.py -v
       - name: Test lanes tests
@@ -233,6 +282,20 @@ jobs:
         run: python tools/game_scan/tests/test_game_names.py -v
       - name: MSBT reader tests
         run: python tools/puppet_pack/tests/test_msbt.py -v
+      - name: ExeFS prototype NSO converter tests
+        run: python tools/switch_mod/elf2nso_test.py -v
+      - name: ExeFS module lift check tests
+        run: python tools/switch_mod/lift_check_test.py -v
+      # Builds the ExeFS module with stock LLVM; build.py refuses it if a recomp could not lift it.
+      - name: ExeFS module build + lift check
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v clang >/dev/null || ! command -v ld.lld >/dev/null; then
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends clang lld
+          fi
+          clang --version | head -1
+          python tools/switch_mod/build.py
+          cat build/switch-proto/subsdk1.entries
       # The kit's patch applier for Hookshot (hookshot-kit); skipped until that branch is merged.
       - name: Kit patch applier tests
         if: hashFiles('tools/release/tests/test_apply_patch.py') != ''
@@ -254,12 +317,16 @@ jobs:
         run: python tools/puppet_pack/tests/test_eye_switches.py -v
       - name: HUD pack tests
         run: python tools/puppet_pack/tests/test_hud.py -v
+      - name: Talk marks font tests (row 341)
+        run: python tools/puppet_pack/tests/test_talk_marks.py -v
       - name: Puppet pack map icons tests
         run: python tools/puppet_pack/tests/test_map_icons.py -v
       - name: Party HUD pack tests
         run: python tools/puppet_pack/tests/test_party_hud.py -v
       - name: Look cap tests
         run: python tools/puppet_pack/tests/test_look_cap.py -v
+      - name: Native copy pack tests (row 11 G2)
+        run: python tools/puppet_pack/tests/test_native_copy.py -v
       - name: Look metal tests
         run: python tools/puppet_pack/tests/test_look_metal.py -v
       - name: Presence gate tests
@@ -379,6 +446,19 @@ jobs:
           key: longshot-dl-${{ hashFiles('hookshot/PIN', 'tools/release/kit/hookshot/TOOLS.txt') }}
       - name: Our patches' Windows host code compiles (Longshot's clang, syntax only)
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/hookshot/host_compile_check.ps1 -Cache "$env:GITHUB_WORKSPACE\.longshot-dl"
+      # The v1 drop-in proof (hookshot/dropin: winmm.dll on a stock Longshot game) built and run on its stand-in game with
+      # the same llvm-mingw and Python the step above unpacked (its default work folder, RUNNER_TEMP\longshot-host-check):
+      # no other job compiles hookshot/dropin, so b68c92ecb's unterminated L'\' literal was green here (review-c123-20).
+      - name: Drop-in proof builds and passes its stand-in test (hookshot/dropin/test.ps1)
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:RUNNER_TEMP 'longshot-host-check\tools'
+          $cc = @(Get-ChildItem -LiteralPath $tools -Recurse -Depth 3 -Filter 'x86_64-w64-mingw32-clang.exe' -File)
+          $py = @(Get-ChildItem -LiteralPath $tools -Depth 2 -Filter 'python.exe' -File)
+          if ($cc.Count -ne 1 -or $py.Count -ne 1) { Write-Output "SETUP-FAIL want one clang and one python under $tools, found $($cc.Count) and $($py.Count)"; exit 2 }
+          Write-Output "toolchain $($cc[0].DirectoryName), python $($py[0].FullName)"
+          powershell -NoProfile -ExecutionPolicy Bypass -File hookshot/dropin/test.ps1 -Toolchain $cc[0].DirectoryName -Python $py[0].FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: sccache stats
         run: sccache --show-stats
       - name: Kit updater tests
@@ -422,50 +502,16 @@ jobs:
       - name: CI runner script checks
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci-runner/scripts_test.ps1
 
-  # The Windows module's compile (MSVC, the hook's own compiler) for a pull request from a
-  # fork into another branch than main (the windows job does not run there, and a fork has
-  # no local check): hookshot_coop only, no tests or kit. Our own branches get the same
-  # compile from local-ci.ps1 (their gate), so pushes skip it. Always GitHub's runner.
+  # The Windows module's compile with the shipping compiler (Visual Studio 2022, cl 19.44: .github/workflows/msvc-hook.yml),
+  # compile only. The `windows` job above also builds hookshot_coop, but with windows-latest's cl 19.52, which accepted
+  # d7af52031's StripLine declaration that 19.44 rejects (C2065/C2275): three green Builds, then a red rc build.
+  # Runs wherever `windows` runs (push to main/integrate-*, pull request into main, manual run with a full scope) and
+  # for a pull request from a fork into another branch. A work-branch push that touches the module's files gets the
+  # same compile from msvc-hook.yml's own push trigger. Always GitHub's runner.
   windows-hook:
-    if: github.event_name == 'pull_request' && github.base_ref != 'main' && github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - name: Fetched libraries cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
-        with:
-          path: .deps
-          key: deps-${{ hashFiles('cmake/enet.cmake', 'cmake/doctest.cmake', 'cmake/monocypher.cmake') }}
-      - name: Fetch libraries (ENet, Monocypher) at their pinned commits
-        shell: bash
-        run: |
-          fetch() {  # name, url, cmake file with the GIT_TAG commit
-            local dir=".deps/$1" rev
-            rev=$(sed -n 's/.*GIT_TAG *\([0-9a-f]\{40\}\).*/\1/p' "$3")
-            [ -n "$rev" ] || { echo "no GIT_TAG commit in $3"; exit 1; }
-            if [ -f "$dir.rev" ] && [ "$(cat "$dir.rev")" = "$rev" ]; then return; fi
-            rm -rf "$dir"; git init -q "$dir"
-            git -C "$dir" fetch -q --depth 1 "$2" "$rev"
-            git -C "$dir" checkout -q FETCH_HEAD
-            echo "$rev" > "$dir.rev"
-          }
-          fetch enet https://github.com/lsalzman/enet.git cmake/enet.cmake
-          fetch monocypher https://github.com/LoupVaillant/Monocypher.git cmake/monocypher.cmake
-      - name: MSVC environment
-        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756  # v1.13.0
-      - name: sccache
-        uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad  # v0.0.9
-      - name: Compile the hook code (the Hookshot module)
-        shell: bash
-        run: |
-          cmake -S . -B build -G Ninja -DCOOP_BUILD_TESTS=OFF -DCOOP_BUILD_HOOKSHOT=ON -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache \
-            -DFETCHCONTENT_SOURCE_DIR_ENET="$(pwd -W)/.deps/enet" \
-            -DFETCHCONTENT_SOURCE_DIR_MONOCYPHER="$(pwd -W)/.deps/monocypher"
-          cmake --build build --target hookshot_coop --parallel
+    needs: scope
+    if: needs.scope.outputs.full == 'true' && ((github.event_name == 'pull_request' && github.base_ref != 'main' && github.event.pull_request.head.repo.full_name != github.repository) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-'))))
+    uses: ./.github/workflows/msvc-hook.yml
 
   # gcc: Release, -Werror (fast tier). clang: the same with clang. asan: clang
   # Debug with ASan + UBSan. tsan: clang Debug with TSan. asan and tsan also run
@@ -477,7 +523,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: ${{ fromJSON((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["gcc", "clang", "asan", "tsan"]' || '["gcc"]') }}
+        job: ${{ fromJSON((github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/integrate-') && !startsWith(github.ref, 'refs/heads/release-') && !startsWith(github.ref, 'refs/tags/')) && '["clang"]' || ((github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-')))) && '["gcc", "clang", "asan", "tsan"]' || '["gcc"]')) }}
     name: linux (${{ matrix.job }})
     env:
       ASAN_OPTIONS: detect_leaks=1:abort_on_error=1:strict_string_checks=1
@@ -585,6 +631,16 @@ jobs:
       - name: Kit dependency licence tests (Linux)
         if: matrix.job == 'gcc'
         run: bash tools/release/tests/kit_deps_test.sh
+      # The ExeFS module's net code (switch/net) built for this PC as the module builds it
+      # (freestanding, shim headers), then joined to this build's coop_server next to a coop_test
+      # client: HELLO, JOIN_PROOF, sealed WELCOME with the other player in it (cross-play handshake).
+      - name: ExeFS net code, PC build + join a real coop_server
+        if: matrix.job == 'gcc'
+        run: |
+          if ! command -v clang >/dev/null; then
+            sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends clang
+          fi
+          python3 tools/switch_mod/net_host.py --server build/server/coop_server --client build/tools/coop_test/coop_test
       - name: coop_test, 2 clients for 20 seconds
         if: env.COOP_SOAK == '1'
         run: |
@@ -601,7 +657,7 @@ jobs:
   # (a release tag v*: the only Build job of a tag push).
   linux-longshot:
     needs: scope
-    if: needs.scope.outputs.full == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/linux-longshot')))
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.longshot == 'true' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/integrate-') || startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/linux-longshot')))
     runs-on: ubuntu-22.04
     name: linux-longshot (module, kit, patched renderer)
     env:
@@ -670,6 +726,20 @@ jobs:
       # tests/ is not in the AppImage, so the test is ours)
       - name: Patch 0039's menu pads on the patched source
         run: python3 -I -B tools/hookshot/menu_pads_behind_test.py "$KIT/data/builder/source" --cc gcc-12
+      # (patches 0047 and 0048: a local co-op window's own shape, HOS_ASPECT shapes and narrow HOS_OUTPUT_RES, and local
+      # co-op's Field of view, HOS_FOV_DEFAULT; Longshot's own tests/ is not in the AppImage, so the test is ours)
+      - name: Patches 0047 and 0048, split screen shapes and local co-op's Field of view, on the patched source
+        run: python3 -I -B tools/hookshot/split_shapes_test.py "$KIT/data/builder/source" --cc gcc-12
+      # (patch 0023: its tests, tools/hookshot/null_guards_cases_test.py (ours: the AppImage ships no tests/), on the patched
+      # source: the install, the words, a real Lifter's text, the lift's own chain (fastfp, guest locals) writing and
+      # counting the guard, and the emitted C compiled with gcc and run on fake memory; with Longshot's own
+      # Python from the kit, which has what nx2/lift.py imports: capstone)
+      - name: Patch 0023's null guards on the patched source
+        run: '"$KIT/data/builder/image/usr/python/bin/python3" -I -B tools/hookshot/null_guards_test.py "$KIT/data/builder/source" --cc gcc-12'
+      # (patch 0061, row 379: a left-out GPU write is still written back where it lies over a texture the GPU drew;
+      # tools/hookshot/drawn_writeback/ holds the tests, ours: the AppImage ships no tests/)
+      - name: Patch 0061's drawn write-back on the patched source
+        run: python3 -I -B tools/hookshot/drawn_writeback_test.py "$KIT/data/builder/source" --cxx g++-12
       - name: A first start without a game stops in plain words
         run: |
           set +e

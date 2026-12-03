@@ -34,7 +34,7 @@ Check ((Compare-KitVersion 'v0.12.0' 'v0.11.12') -eq 1) 'v0.12.0 is newer than v
 Check ((Compare-KitVersion 'v0.11.12' 'v0.12.0') -eq -1) 'v0.11.12 is older than v0.12.0'
 Check ((Compare-KitVersion 'v0.12.0' 'v0.11.99') -eq 1) 'v0.12.0 is newer than any v0.11.x'
 Check ((Compare-KitVersion 'v0.12.0-test-1234abcd' 'v0.11.12') -eq 1) 'a v0.12.0 test kit is newer than v0.11.12'
-Check ((Compare-KitVersion 'v0.12.1' 'v0.12.0') -eq 1) 'a hotfix v0.12.1 is newer than v0.12.0'
+Check ((Compare-KitVersion 'v0.13.0' 'v0.12.0') -eq 1) 'v0.13.0 is newer than v0.12.0'
 $r0120 = Select-KitRelease @(
     [pscustomobject]@{ tag_name = 'v0.11.12'; draft = $false; html_url = 'p/v0.11.12'; assets = @(
         [pscustomobject]@{ name = 'Squadala-v0.11.12-windows.zip'; browser_download_url = 'dl/a'; size = 1 },
@@ -159,6 +159,37 @@ try {
     Check ($m -contains '# Time of day follows the host. To turn it off:') 'with its comment'
     Check (-not ($m -contains '# The puppet')) 'without the comment of a switch the player has'
     Check (-not ($m -contains '# No Navi:')) 'without the comment of a switch the player has behind #'
+    # Row 309: an older kit's 'pvp = off' becomes on once, when the new template has the marker; after that the
+    # player's own off stays off.
+    $tpl = [string[]]@('# PvP', 'pvp = on', '# Leave it as it is.', 'options_migrated = 0121')
+    $m = Merge-KitOptions ([string[]]@('# mine', 'pvp = off')) $tpl 'v0.13.0'
+    Check ($m -contains 'pvp = on' -and -not ($m -contains 'pvp = off')) 'migration 0121: an older kit''s pvp = off becomes on'
+    Check (@($m | Where-Object { $_ -match '^pvp' }).Count -eq 1 -and $m -contains 'options_migrated = 0121') 'migration 0121: one pvp line, the marker added'
+    $later = [string[]]@($m | ForEach-Object { if ($_ -eq 'pvp = on') { 'pvp = off' } else { $_ } })
+    $m2 = Merge-KitOptions $later $tpl 'v0.12.2'
+    Check ($m2 -contains 'pvp = off' -and $m2.Count -eq $later.Count) 'migration 0121: once only (the player''s later off stays off)'
+    # Row 11, native-off-0130: the native player is off by default in 0.13.0: once (marker options_migrated_native =
+    # 0130), an old '=1' / '=on' becomes '=0'; '=0' / '=off' stay; a kit without the line gets the template's '=0';
+    # after the marker a player's own '=1' stays (once only).
+    $tplN = [string[]]@('LICHII_COOP_NATIVE_PLAYER=0', 'options_migrated = 0121', 'options_migrated_native = 0130')
+    foreach ($on in @('LICHII_COOP_NATIVE_PLAYER=1', 'LICHII_COOP_NATIVE_PLAYER = on', '# LICHII_COOP_NATIVE_PLAYER=1')) {
+        $n = Merge-KitOptions ([string[]]@('# mine', $on, 'options_migrated = 0121')) $tplN 'v0.13.0'
+        Check ($n -contains 'LICHII_COOP_NATIVE_PLAYER=0' -and -not ($n -contains $on)) "migration 0130: $on becomes =0"
+        Check (@($n | Where-Object { $_ -match 'NATIVE_PLAYER' }).Count -eq 1) "migration 0130: one native player line ($on)"
+        Check ($n -contains 'options_migrated_native = 0130') "migration 0130: the marker added ($on)"
+    }
+    foreach ($off in @('LICHII_COOP_NATIVE_PLAYER=0', 'LICHII_COOP_NATIVE_PLAYER = off')) {
+        $n = Merge-KitOptions ([string[]]@('# mine', $off)) $tplN 'v0.13.0'
+        Check ($n -contains $off -and @($n | Where-Object { $_ -match 'NATIVE_PLAYER' }).Count -eq 1) "migration 0130: $off stays"
+    }
+    $n = Merge-KitOptions ([string[]]@('# mine')) $tplN 'v0.13.0'
+    Check ($n -contains 'LICHII_COOP_NATIVE_PLAYER=0') 'migration 0130: an older kit without the line gets it off (=0)'
+    $n2 = Merge-KitOptions ([string[]]@('LICHII_COOP_NATIVE_PLAYER=1', 'options_migrated = 0121', 'options_migrated_native = 0130')) $tplN 'v0.13.1'
+    Check ($n2 -contains 'LICHII_COOP_NATIVE_PLAYER=1') 'migration 0130: once only (the player''s later 1 stays 1)'
+    $n3 = Merge-KitOptions ([string[]]@('LICHII_COOP_NATIVE_PLAYER=1')) ([string[]]@('LICHII_COOP_NATIVE_PLAYER=0')) 'v0.12.0'
+    Check ($n3 -contains 'LICHII_COOP_NATIVE_PLAYER=1') 'migration 0130: no marker in the template: the player''s line is never changed'
+    $m3 = Merge-KitOptions ([string[]]@('pvp = off')) ([string[]]@('pvp = on')) 'v0.12.0'
+    Check ($m3 -contains 'pvp = off') 'no marker in the template: the player''s line is never changed'
     $same = Merge-KitOptions $mine ([string[]]@('LICHII_COOP_PUPPET=1')) 'v0.1.0-beta3'
     Check ($same.Count -eq $mine.Count) 'nothing new, nothing added'
     # Any key, not only known names (an older updater knew a list and never added server_allow).

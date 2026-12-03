@@ -103,6 +103,9 @@ struct FrameReport {
   int save_load_frames = 0;
   bool save_load_native = false;  // said by the game's own load nodes (patch 0024), not the old signs
   bool save_load_retry = false;   // Game Over's Try Again (row 159: the host sends no BOSS_ALIVE for it)
+  // Row 360: the host's own load of a save behind the group mid-session: the group's progress goes back into the
+  // host's game and no FLAG_RESET goes out, so session-wide state is kept as for Try Again.
+  bool save_load_kept = false;
 };
 
 class Session {
@@ -128,8 +131,8 @@ class Session {
   void note_save_load_start() {
     if (watcher_) watcher_->note_save_load_start();
   }
-  void note_save_loaded(bool retry = false) {
-    if (watcher_) watcher_->note_save_loaded(retry);
+  void note_save_loaded(bool retry = false, std::optional<bool> same_play = std::nullopt) {
+    if (watcher_) watcher_->note_save_loaded(retry, same_play);
   }
 
   // Emulator thread, once per emulated frame. `reading` is this frame's
@@ -151,6 +154,11 @@ class Session {
   void set_color(std::optional<std::uint32_t> color) {
     std::lock_guard lock(sampler_mutex_);
     sampler_.set_color(color);
+  }
+  // Emulator thread: the chat box is open with text in it (Sampler::set_typing).
+  void set_typing(bool typing) {
+    std::lock_guard lock(sampler_mutex_);
+    sampler_.set_typing(typing);
   }
   // Any thread: the game is held now (the play-test bridge's hold: no frame()
   // comes while it lasts). service() then sends the last sample again each
@@ -250,6 +258,10 @@ class Session {
     watcher_->guard_count(count, sources);
     return true;
   }
+  // Emulator thread only: FlagWatcher::set_tokens_anywhere (row 331: the seed places a token off a Skulltula).
+  void set_tokens_anywhere(bool on) {
+    if (watcher_) watcher_->set_tokens_anywhere(on);
+  }
   // Emulator thread only: FlagWatcher::guard_reward (row 272, a once-per-save
   // reward got in two games at once). False when flags are not shared.
   bool guard_reward(std::span<const std::vector<FlagKey>> units, std::span<const FlagKey> sources) {
@@ -308,6 +320,11 @@ class Session {
   // While held, service() also sends samples: read the sequence with
   // next_sample_sequence() then.
   const Sampler& sampler() const { return sampler_; }
+  // Any thread: Sampler::take_stall_counts, under the sampler's lock (puppet-smooth-405-2).
+  Sampler::StallCounts take_stall_counts() {
+    std::lock_guard lock(sampler_mutex_);
+    return sampler_.take_stall_counts();
+  }
   // Any thread: Sampler::next_sequence, under the sampler's lock.
   std::uint32_t next_sample_sequence() {
     std::lock_guard lock(sampler_mutex_);

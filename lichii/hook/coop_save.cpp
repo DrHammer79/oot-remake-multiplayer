@@ -101,6 +101,10 @@ fs::path g_home_failed;
 // Row 273: this game took over the host's role with other players staying, on the co-op folder (the group's game): it
 // keeps playing that save for the session (save::keeps_group_save), never sent its own older save instead.
 bool g_group_save = false;
+// Row 378b: this session's choice was race mode's, a guest on its own saves: no host's save is asked or waited for
+// (KeepsOwnSaves: the title, the join). Kept with the choice; an ask for the host's save ends it (AskAtTitle).
+bool g_own_race = false;
+bool g_race_now = false;   // the session is in race mode now (each OnFrame; CanResync)
 // The session the choice was made for was seen over while a file was loaded (the choice is kept then: no switch under
 // a game being played). A new session connected in that state chooses again (save::rejoined_in_game).
 bool g_ended = false;
@@ -190,6 +194,7 @@ void DecideInGame(coop::net::Client& client) {
     g_decided_host = client.is_host();
     g_group_save = client.is_host() && save::keeps_group_save(save::is_coop_dir(g_dir), OthersIn(client));
     g_ended = false;
+    g_own_race = !client.is_host() && client.race();
     g_race_dir.clear();
     if (client.is_host()) {
         g_use = false;
@@ -209,6 +214,7 @@ void DecideInGame(coop::net::Client& client) {
         g_suspended = false;
         LOG_INFO(Core, "coop: save: {}: this guest keeps its own saves",
                  client.race() ? "race mode" : "LICHII_COOP_TEST_OWN_SAVE (a test)");
+        if (g_own_race) Say(std::string(save::GuestNotices::kRaceOwn));
         return;
     }
     AskAtTitle();
@@ -260,6 +266,7 @@ void OverLocked() {
         g_guest_played = false;   // (the title's ask is this session's)
         g_title_ask = false;
         g_group_save = false;
+        g_own_race = false;
         LOG_INFO(Core, "coop: save: the session is over: the next one chooses the save folder again");
     } else if (g_decided) {
         g_ended = true;   // (a file is loaded: the choice is kept for the title, or for a rejoin)
@@ -299,7 +306,13 @@ void SwitchFrame(coop::net::Client& client) {
     if (client.race() && g_use && !g_pending.empty()) {
         g_use = false;
         g_pending.clear();
+        g_suspended = false;
+        // (row 378b: whatever the ask brought is not waited for, and a load is never "too early")
+        g_guest = save::GuestSession{};
+        g_lines = save::GuestNotices{g_in_game};
+        g_own_race = true;
         LOG_INFO(Core, "coop: save: race mode: this guest keeps its own saves (no host's save asked)");
+        Say(std::string(save::GuestNotices::kRaceOwn));
     }
     if (!g_decided && !g_dir.empty()) {
         const bool connected = client.state() == coop::net::State::connected && client.host_number() != 0;
@@ -313,6 +326,7 @@ void SwitchFrame(coop::net::Client& client) {
             PendingFrame();
             return;
         }
+        g_own_race = choice == save::FolderChoice::coop && client.race();
         if (choice == save::FolderChoice::coop && (TestOwnSave() || client.race())) {
             LOG_INFO(Core, "coop: save: {}: this guest keeps its own saves",
                      client.race() ? "race mode" : "LICHII_COOP_TEST_OWN_SAVE (a test)");
@@ -420,6 +434,7 @@ void AskAtTitle() {
     const fs::path own = save::is_coop_dir(g_dir) ? save::own_dir_of(g_dir) : g_dir;
     g_guest = save::GuestSession{};
     g_lines = save::GuestNotices{g_in_game};   // (the file played now was loaded before this ask: never "too early")
+    g_own_race = false;
     g_use = true;
     g_pending = save::coop_dir_of(own);
     g_suspended = false;
@@ -563,8 +578,8 @@ save::WriteResult WriteSlotTo(const fs::path& dir, const save::SaveSlot& slot_in
         LOG_INFO(Core, "coop: save: the host's save written to {}", dir.string());
         // (row 249: rupees, ammo, bottles, life and magic are each player's own)
         if (own_kept < 0) {
-            LOG_INFO(Core, "coop: save: no values of our own kept yet (a first join here): the host's rupees, ammo and "
-                           "bottles are where ours start");
+            LOG_INFO(Core, "coop: save: no values of our own kept yet (a first join here): ours start as a new "
+                           "player's (no rupees, no ammo, empty bottles, full life and magic), never the host's");
         } else {
             LOG_INFO(Core, "coop: save: our own {} rupees/ammo/bottles/life/magic values kept in it", own_kept);
         }
@@ -593,6 +608,7 @@ void WriteSlot(const save::SaveSlot& slot) {
             LOG_INFO(Core, "coop: save: the host's save not written: this game uses its own saves ({})",
                      g_dir.string());
         }
+        g_lines.on_kept_own();   // (the save is in: a load from now on is not "too early"; smoke-load-0130)
         return;
     }
     WriteSlotTo(g_dir, slot);
@@ -665,6 +681,11 @@ bool HostHasNoSave() {
     return g_guest.no_save;
 }
 
+bool KeepsOwnSaves() {
+    std::lock_guard lock(g_mutex);
+    return g_own_race;
+}
+
 bool SessionLive() {
     std::lock_guard lock(g_mutex);
     return g_live;
@@ -692,6 +713,7 @@ std::atomic<unsigned> g_load_starts{0};
 std::atomic<std::uint64_t> g_load_starts_ever{0};   // (SaveLoadStarts: never taken back)
 std::atomic<long long> g_load_start_ms{0};
 std::atomic<unsigned> g_loads{0};
+std::atomic<std::uint64_t> g_game_over_saves{0};  // GameOverSaves: never taken back
 std::atomic<long long> g_game_over_ms{0};  // NoteGameOverSave; 0: none, or the title came since
 std::atomic<bool> g_load_retry{false};     // the last save in came after a fresh Game Over mark
 std::atomic<bool> g_keeper_load{false};
@@ -929,6 +951,22 @@ void PollSlotOpens() {
     LogPlayed(before);
 }
 
+std::optional<bool> LoadedSlotSamePlay() {
+    PollSlotOpens();   // the load's own read (its window marks), before PlaythroughLocked takes the slot
+    std::lock_guard lock(g_mutex);
+    if (!g_playthroughs || g_playthroughs->Current().empty()) return std::nullopt;
+    if (!g_played.slot() || g_played.source() != save::PlayedSlot::Source::load_read) return std::nullopt;
+    const auto& slots = g_playthroughs->Slots();
+    const auto it = slots.find(g_played.slot()->filename().string());
+    // A slot with no id: not known (review-a105-2). Ids are recorded only while hosting, so an older save of the
+    // same play written in solo play has none; the group check (FlagWatcher::decide_keep) decides then.
+    if (it == slots.end() || it->second.empty()) return std::nullopt;
+    const bool same = it->second == g_playthroughs->Current();
+    LOG_INFO(Core, "coop: save: the save loaded ({}) is {} playthrough (row 360)", g_played.slot()->filename().string(),
+             same ? "of our" : "another");
+    return same;
+}
+
 void RequestResync() {
     std::lock_guard lock(g_mutex);
     g_resync = true;
@@ -936,7 +974,7 @@ void RequestResync() {
 
 bool CanResync() {
     std::lock_guard lock(g_mutex);
-    return g_guest_live && g_root && g_remount;
+    return g_guest_live && g_root && g_remount && !(g_own_race && g_race_now);
 }
 
 void NoteGameSaveLoad(bool start) {
@@ -958,6 +996,11 @@ void NoteGameSaveLoad(bool start) {
 
 void NoteGameOverSave() {
     g_game_over_ms.store(NowMs(), std::memory_order_relaxed);
+    g_game_over_saves.fetch_add(1, std::memory_order_relaxed);
+}
+
+std::uint64_t GameOverSaves() {
+    return g_game_over_saves.load(std::memory_order_relaxed);
 }
 
 void SetNativeSaveLoads(bool on) {
@@ -1101,6 +1144,9 @@ void OnEvent(const coop::net::Event& event, coop::net::Client& client) {
     if (part == nullptr) {
         return;
     }
+    if (g_own_race && client.race()) {
+        return;   // (race mode, our own saves: a host's save that still comes is nothing to announce or keep)
+    }
     save::note_part(g_guest, part->transfer_id, CoopEvery::NowUs());   // (a new transfer: gave_up ends)
     if (part->player_number == client.host_number() && !client.is_host()) {
         Say(g_lines.on_part(part->transfer_id, part->count));
@@ -1192,6 +1238,11 @@ void TitleResync(bool connected_guest) {
 }
 
 void Resync(bool connected_guest) {
+    if (connected_guest && g_own_race && g_race_now) {   // (row 378b: the ask would be given up the next frame)
+        LOG_INFO(Core, "coop: save: resync from host: refused (race mode: this guest keeps its own saves)");
+        Say(std::string(save::GuestNotices::kRaceOwn));
+        return;
+    }
     switch (save::resync_check(connected_guest, g_root && g_remount && !g_dir.empty(), SaveComingLocked())) {
     case save::ResyncCheck::not_guest:
         LOG_INFO(Core, "coop: save: resync from host: refused (not a guest in a session)");
@@ -1241,10 +1292,11 @@ void PlaythroughLocked(bool new_game) {
 }
 }  // namespace
 
-void OnFrame(coop::net::Client& client, bool host_reset) {
+void OnFrame(coop::net::Client& client, bool host_reset, bool host_kept) {
     std::lock_guard lock(g_mutex);
     SwitchFrame(client);
     const bool connected = client.state() == coop::net::State::connected && client.host_number() != 0;
+    g_race_now = client.race();
     g_guest_live = connected && !client.is_host() && g_live;
     if (std::exchange(g_resync, false)) Resync(g_guest_live);
     if (std::exchange(g_title_ask, false)) TitleResync(g_guest_live);
@@ -1289,13 +1341,18 @@ void OnFrame(coop::net::Client& client, bool host_reset) {
         }
         return;
     }
-    if (host_reset) {
+    if (host_reset || host_kept) {
         const auto before = g_played.slot();
         g_played.on_load_seen();
         LogPlayed(before);
         const bool known = g_played.slot().has_value();
-        g_planner.on_host_load(fs::file_time_type::clock::now(), known);
-        if (known) {
+        // Row 360: after a kept load the file on disk is older than our game (the group's progress went back in):
+        // every guest gets the game's next save instead (a door or a save point), as for a slot not known.
+        g_planner.on_host_load(fs::file_time_type::clock::now(), known && !host_kept);
+        if (host_kept) {
+            LOG_INFO(Core, "coop: save: we loaded a save behind the group: every guest gets our game's next save "
+                           "(the group's progress in it), not that file (row 360)");
+        } else if (known) {
             LOG_INFO(Core, "coop: save: we loaded {}: every guest gets it now", g_played.slot()->filename().string());
         } else {
             LOG_INFO(Core, "coop: save: we loaded a save (which slot is not known here): a guest that asks gets our "

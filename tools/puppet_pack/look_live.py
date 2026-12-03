@@ -75,6 +75,17 @@ GEAR = (
     # Link's hair (hair-link, BC7; child Link's name has no file: System/Gfx/UnifyTex gives it this
     # one), painted whole by the module's hair rule (CoopLookPaint::HairRecolour).
     "Mt_Hairs_Player_Adult_Alb",
+    # Row 316: your Navi (coop_look_parts.cpp Gear(): body, glow = the wings' emission, wings), after the hair.
+    # The puppets' fairies wear copies of Dm_Npc_Navi (look_items.ITEMS), whose models name copies of these.
+    "Npc_Navi_Body_Alb.00",
+    "Npc_Navi_Body_Alb.01",
+    "Mt_Body_Npc_Navi2_Alb",
+    "Mt_Hair_Dm_Npc_Navi_Alb",
+    "Npc_Navi_Wings_Emc.00",
+    "Npc_Navi_Wings_Emc.01",
+    "Npc_Navi_Wings_Alb.00",
+    "Npc_Navi_Wings_Gn0.00",
+    "Npc_Navi_Wings_Gn0.01",
     # The metalness textures of the metal parts (#202, look_metal: a painted metal part's metal is
     # painted down with it). In gear.bin for the game's own texels; the item copies name their own.
 ) + METAL_TEXTURES

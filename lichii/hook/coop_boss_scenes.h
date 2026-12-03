@@ -112,6 +112,10 @@ struct Local {
     // Whether the room's boss lives in our game (the object walk: life above 0; nothing when not seen). Another's
     // death is asked as the boss's own death setting only once our copy does not (player report #105).
     std::optional<bool> boss_alive;
+    // Row 361: whether our game has made the room's boss (CoopObjects::LastBossAlive of CoopBoss::AppearBodies:
+    // true while one is there with life left; nothing when unread). Nobody is moved in where
+    // CoopBoss::MayMoveIn says no: that move skips the door's appear event, the only maker of the boss.
+    std::optional<bool> boss_made;
 };
 
 // One of our game's own event requests since the last tick.
@@ -212,6 +216,7 @@ private:
         std::uint64_t wait_copy_since = 0;  // the setting waits for our copy to read dead (0: not)
         bool death_played = false;          // our game took its death (flow or setting): never a second one here
         bool refused_said = false;          // a late ask of it was logged (once per fight)
+        bool unmade_said = false;           // row 361: the no-move line was logged (once per fight)
     };
     struct Playing {
         std::uint8_t boss = 0;

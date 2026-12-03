@@ -12,6 +12,7 @@
 #include "common/logging.h"
 #include "coop/net/bind_guard.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop_exit_thread.h"
 #include "coop_pause_tab.h"
 #include "coop_title_menu.h"
 #include "relay_link.hpp"
@@ -31,7 +32,7 @@ std::string g_relay_asked;
 std::atomic<bool> g_busy{false};
 std::atomic<bool> g_stop{false};   // the list left (or the module going): the asks end within 0.1 s
 std::atomic<bool> g_done{true};    // the thread has nothing more of ours to touch
-std::thread g_thread;              // under g_mutex
+CoopExitThread::Thread g_thread;   // under g_mutex (crash-age-0130: coop_exit_thread.h)
 
 // The kit's own relay as the proofs name it, and until when it is not asked for proofs again after it did not answer
 // (a relay before 0.11.8 never does: asked again every kProofsRetryMs, not with every refresh).

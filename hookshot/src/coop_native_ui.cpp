@@ -390,20 +390,53 @@ namespace {
 std::size_t TextWidth(std::string_view speaker) {
     return speaker.empty() ? kBannerWidth : kBannerWidth - std::min(Width(std::string(speaker) + ": "), kBannerWidth);
 }
+// A dropped line the unread notice counts: chat from others. Our own line ("you: ", lichii/hook/coop_hook.cpp SendChat)
+// was typed here, and a notice is never in the chat window (msg-notice-0131: "N new messages" names only lines
+// H brings back that the player has not read).
+bool Unread(const Shown& page) {
+    return !page.notice && page.speaker != "you";
+}
 }  // namespace
 
-void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
+void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms, const Take& take) {
+    // What is older than this is forgotten below. The hook serves its last few lines at ANY age (CoopChat::Log::Lines,
+    // kKeep), so a line past it is never new: taken as new it came again every frame once forgotten, was dropped as
+    // stale and counted unread, and "1 new message (H)" never stopped (msg-notice-0131).
+    const std::uint64_t keep_from = now_ms > kForgetMs ? (now_ms - kForgetMs) / kSameMs : 0;
     for (const auto& line : lines) {
         const std::uint64_t came = now_ms >= line.age_ms ? now_ms - line.age_ms : 0;
         // Two looks at one line can differ by a frame in age: the step absorbs it, and the step either side is
         // checked too.
         const std::uint64_t step = came / kSameMs;
+        // (seen long ago, or from before: never shown, never counted; the step at the edge too, as a look a frame
+        // older finds its mark forgotten)
+        if (keep_from > 0 && step <= keep_from) continue;
         if (seen_.count({line.text, step}) != 0 || seen_.count({line.text, step + 1}) != 0 ||
             (step > 0 && seen_.count({line.text, step - 1}) != 0)) {
             continue;
         }
         seen_.insert({line.text, step});
         if (!primed_) continue;  // there before co-op's UI was
+        if (take && !take(line)) continue;   // (another feed's: seen here too, so never queued twice)
+        Queue(line, came);
+    }
+    primed_ = true;
+    // Forget what is past keep_from: such a line is skipped above whenever it comes again.
+    for (auto it = seen_.begin(); it != seen_.end();) {
+        it = it->second < keep_from ? seen_.erase(it) : std::next(it);
+    }
+}
+
+void ChatFeed::Again(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
+    // (the replay is what H shows; lines still waiting that it does not bring back are not counted as new: a
+    // "N new messages (H)" after H would name lines H never shows, B #185)
+    waiting_.clear();
+    busy_until_ = 0;
+    for (const auto& line : lines) Queue(line, now_ms);
+}
+
+void ChatFeed::Queue(const ChatIn& line, std::uint64_t came) {
+    {
         std::string speaker, text;
         if (line.notice) {
             text = Clean(line.text, kTextBytes);
@@ -412,7 +445,8 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
             speaker = CutWidth(Clean(said.speaker, kSpeakerBytes), kNameWidth);
             text = Clean(said.text, kTextBytes);
         }
-        const auto pages = BannerPages(text, TextWidth(speaker));   // (kBannerLines: one)
+        // The banner: one line after "speaker: " (kBannerLines); the chat window: three under the name plate.
+        const auto pages = talk_ ? TalkPages(text) : BannerPages(text, TextWidth(speaker));
         for (std::size_t k = 0; k < pages.size(); ++k) {
             Shown shown;
             shown.notice = line.notice;
@@ -420,21 +454,16 @@ void ChatFeed::Update(const std::vector<ChatIn>& lines, std::uint64_t now_ms) {
             shown.speaker = speaker;
             shown.text = pages[k];
             shown.colour = line.notice ? 0 : line.colour;
-            shown.seconds = Seconds(Columns(BannerText(shown)));
+            shown.seconds = talk_ ? TalkSeconds(Columns(shown.text)) : Seconds(Columns(BannerText(shown)));
             shown.came_ms = came;
             waiting_.push_back(std::move(shown));
         }
         // Too many waiting: the oldest line goes, all of it (never half a line).
         while (waiting_.size() > kWaiting) {
+            if (waiting_.front().first && Unread(waiting_.front())) ++dropped_;
             waiting_.pop_front();
             while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
         }
-    }
-    primed_ = true;
-    // Forget what can no longer come back (the hook keeps a few lines only).
-    const std::uint64_t keep_from = now_ms > 10 * kStaleMs ? (now_ms - 10 * kStaleMs) / kSameMs : 0;
-    for (auto it = seen_.begin(); it != seen_.end();) {
-        it = it->second < keep_from ? seen_.erase(it) : std::next(it);
     }
 }
 
@@ -450,6 +479,7 @@ std::optional<Shown> ChatFeed::Next(std::uint64_t now_ms) {
         waiting_.pop_front();
         if (w.first && now_ms > w.came_ms + kStaleMs) {
             // Stale before it began: the whole line goes.
+            if (Unread(w)) ++dropped_;
             while (!waiting_.empty() && !waiting_.front().first) waiting_.pop_front();
             continue;
         }
@@ -528,21 +558,25 @@ namespace {
 std::atomic<bool> g_scene_loading{false};
 std::atomic<bool> g_title_up{false};   // (party-hud-crash-c126-6: the title's menu is up)
 std::atomic<bool> g_ui_up{false};        // patch 0018's HUD screen ran since the last scene load ended
+std::atomic<std::uint64_t> g_down_gen{0};   // PlayUiGeneration: +1 each time the play UI goes down
 std::mutex g_running_mutex;
 std::vector<std::uint64_t> g_running;   // patch 0018's running screens (empty: none, or not said)
 }  // namespace
 
 void SetSceneLoading(bool on) {
+    if (on && !g_scene_loading.exchange(true) && !g_title_up.load()) g_down_gen.fetch_add(1);
     g_scene_loading.store(on);
     if (on) g_ui_up.store(false);   // (a load: the play UI is up again only once the HUD screen has run after it)
 }
 bool SceneLoading() { return g_scene_loading.load(); }
 
 void SetTitleUp(bool up) {
+    if (up && !g_title_up.exchange(true) && !g_scene_loading.load()) g_down_gen.fetch_add(1);
     g_title_up.store(up);
     if (up) g_ui_up.store(false);   // (the title: the play UI is up again only once the HUD screen has run after it)
 }
 bool PlayUiDown() { return g_scene_loading.load() || g_title_up.load(); }
+std::uint64_t PlayUiGeneration() { return g_down_gen.load(); }
 
 void SetRunningScreens(std::optional<std::vector<std::uint64_t>> screens, std::optional<bool> hud_runs) {
     {
@@ -587,6 +621,33 @@ std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset) {
     return 0;
 }
 
+std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset, std::uint64_t pane_name) {
+    if (PlayUiDown()) return 0;
+    const std::uint64_t vtable = game.At(vtable_offset);
+    std::uint64_t got = 0, manager = 0, screens = 0;
+    std::uint32_t count = 0;
+    if (!ReadValue(game, game.At(addr::kUiManagerGot), got) || got == 0 || !ReadValue(game, got, manager) ||
+        manager == 0 || !ReadValue(game, manager + addr::kUiCount, count) ||
+        !ReadValue(game, manager + addr::kUiScreens, screens) || screens == 0 || count > 512) {
+        return 0;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint64_t screen = 0, vt = 0;
+        if (!ReadValue(game, screens + i * 8ull, screen) || screen == 0 || !ReadValue(game, screen, vt) ||
+            vt != vtable || !ScreenLive(screen)) {
+            continue;
+        }
+        const std::uint64_t layout = ScreenLayout(game, screen);
+        if (layout == 0) continue;
+        const auto pane = game.Call(game.At(addr::kPaneByName), {layout, game.At(pane_name), 0, 0, 0});
+        if (pane && *pane != 0) return screen;
+    }
+    return 0;
+}
+
+std::uint64_t BannerScreen(Game& game) { return ScreenByVtable(game, addr::kInfoVtable, addr::kNameT_Text_00); }
+std::uint64_t TalkScreen(Game& game) { return ScreenByVtable(game, addr::kInfoVtable, addr::kNameT_Message_00); }
+
 bool TextTint::Colours(Game& game, const TextRing& ring, const float (&rgba)[8]) {
     const std::uint64_t scratch = ring.Scratch();
     if (scratch == 0 || box_ == 0 || !game.Write(scratch, rgba, sizeof rgba)) return false;
@@ -630,7 +691,7 @@ bool TextTint::Restore(Game& game, const TextRing& ring) {
 }
 
 Holds Banner::Holding(Game& game, const TextRing& ring) {
-    const std::uint64_t screen = ScreenByVtable(game, addr::kInfoVtable);
+    const std::uint64_t screen = BannerScreen(game);
     if (screen == 0) {
         ours_ = 0;   // (gone: whatever comes next is not ours)
         return Holds::kGames;  // (none: nothing to show on)
@@ -653,12 +714,163 @@ Holds Banner::Holding(Game& game, const TextRing& ring) {
     return (text != 0 && (ring.Owns(text) || text == ours_)) ? Holds::kOurs : Holds::kGames;
 }
 
-bool Banner::Set(Game& game, std::uint64_t screen, std::uint64_t ref) {
+namespace {
+std::mutex g_stats_mutex;
+BannerStats g_stats;                  // (under g_stats_mutex)
+std::vector<std::string> g_lines;     // (under g_stats_mutex) TakeBannerLines
+std::uint64_t g_line_count = 0;
+
+const char* HoldsWord(Holds h) {
+    switch (h) {
+    case Holds::kNothing: return "shut";
+    case Holds::kOurs: return "ours";
+    case Holds::kGames: return "the game's";
+    }
+    return "?";
+}
+
+void AddLine(std::string line) {   // (under g_stats_mutex)
+    ++g_line_count;
+    if (g_line_count > 300 && g_line_count % 100 != 0) return;
+    if (g_lines.size() < 64) g_lines.push_back("coop: native ui: banner: " + std::move(line));
+}
+
+// The screen's state and request now (-1, 0 when unreadable).
+std::pair<int, int> Look(Game& game, std::uint64_t screen) {
+    std::int8_t request = 0;
+    std::uint8_t state = 0;
+    if (screen == 0 || !ReadValue(game, screen + addr::kScreenRequest, request) ||
+        !ReadValue(game, screen + addr::kScreenState, state)) {
+        return {-1, 0};
+    }
+    return {state, request};
+}
+
+// revive-bar-0131-2: the game's banner queue, 0 when unreadable (no menu manager or queue yet). The manager holds a
+// POINTER to it at addr::kInfoQueue (every game use: 'ldr x0, [manager, #0x520]', a null check, then the queue).
+std::uint64_t InfoQueue(Game& game) {
+    std::uint64_t manager = 0, queue = 0;
+    if (!ReadValue(game, game.At(addr::kMenuManagerAt), manager) || manager == 0 ||
+        !ReadValue(game, manager + addr::kInfoQueue, queue)) {
+        return 0;
+    }
+    return queue;
+}
+
+// A line of ours is up: its time on the queue's idle clock back to 0, as the game does for a line of its own it
+// posts again (f_804d4180), so the queue's idle close (past 180, about 3 s) never shuts it. Never for the game's own.
+void HoldIdle(Game& game) {
+    const std::uint64_t queue = InfoQueue(game);
+    float idle = 0.0f;
+    if (queue != 0 && ReadValue(game, queue + addr::kInfoQueueIdle, idle) && idle != 0.0f) {
+        WriteValue(game, queue + addr::kInfoQueueIdle, 0.0f);
+    }
+}
+
+// The game wants the banner for a line of its own: the queue closes ours for it (request -4), or the banner is shut
+// and the queue holds a line it is about to show. Then the game wins: ours waits and comes back once it is gone.
+bool GameLineWaits(Game& game, int request, bool shut) {
+    if (request == addr::kCloseForQueued) return true;
+    if (!shut) return false;
+    const std::uint64_t queue = InfoQueue(game);
+    std::int32_t count = 0;
+    return queue != 0 && ReadValue(game, queue + addr::kInfoQueueCount, count) && count > 0;
+}
+}  // namespace
+
+BannerStats Stats() {
+    std::lock_guard lock(g_stats_mutex);
+    return g_stats;
+}
+
+std::string StatsJson(const BannerStats& s) {
+    const auto b = [](bool v) { return v ? "true" : "false"; };
+    return std::string("{\"opens\":") + std::to_string(s.opens) + ",\"reopens\":" + std::to_string(s.reopens) +
+           ",\"shut_by_game\":" + std::to_string(s.shut_by_game) + ",\"taken_by_game\":" +
+           std::to_string(s.taken_by_game) + ",\"put_back\":" + std::to_string(s.put_back) + ",\"sets\":" + std::to_string(s.sets) + ",\"type_resets\":" + std::to_string(s.type_resets) + ",\"state\":" +
+           std::to_string(s.state) + ",\"request\":" + std::to_string(s.request) + ",\"holds\":\"" +
+           (s.holds == Holds::kOurs ? "ours" : s.holds == Holds::kGames ? "game" : "shut") + "\",\"page\":" +
+           b(s.page) + ",\"held\":" + b(s.held) + "}";
+}
+
+std::vector<std::string> TakeBannerLines() {
+    std::lock_guard lock(g_stats_mutex);
+    return std::exchange(g_lines, {});
+}
+
+bool Banner::KeptUp(Game& game, std::uint64_t screen) {
+    const auto [state, request] = Look(game, screen);
+    // Up (1 opening, 2 open) or an open already asked, and no close of ours pending (request below 0): it shows, or
+    // is about to. The game's open would play its "open" again, and the Type reset would replay too (BannerStats):
+    // it stays as it is, the text set is all.
+    const bool up = ((state == 1 || state == addr::kStateOpen) && request >= 0) || (state == 0 && request >= 1);
+    if (!up) return false;
+    std::lock_guard lock(g_stats_mutex);
+    ++g_stats.reopens;
+    AddLine("open asked while up (state " + std::to_string(state) + ", request " + std::to_string(request) + ", " +
+            (up_ ? "held line" : page_ ? "page" : "new") + "): kept up, not opened again");
+    return true;
+}
+
+bool Banner::KeepUp(Game& game, std::uint64_t screen, int state, int request, const char* what) {
+    {
+        std::lock_guard lock(g_stats_mutex);
+        ++g_stats.put_back;
+        // (its own count: the banner's log is sampled after 300 lines, these are the proof of who closed it)
+        static std::uint64_t said = 0;
+        if ((said < 50 || said % 100 == 0) && g_lines.size() < 64) {
+            g_lines.push_back(std::string("coop: native ui: banner: the game closed the ") + what + " (state " +
+                              std::to_string(state) + ", request " + std::to_string(request) +
+                              "): put back up at once (open_Direct)");
+        }
+        ++said;
+    }
+    closed_ = false;
+    return Open(game, screen, addr::kInfoOpenDirect);
+}
+
+bool Banner::Raise(Game& game, std::uint64_t screen) {
+    {
+        std::lock_guard lock(g_stats_mutex);
+        ++g_stats.opens;
+    }
+    closed_ = false;
+    return Open(game, screen, addr::kInfoOpenMode);
+}
+
+void Banner::Note(Game& game, std::uint64_t screen, Holds holds) {
+    const auto [state, request] = Look(game, screen);
+    std::lock_guard lock(g_stats_mutex);
+    const bool ours_up = page_ || up_;
+    if (holds != noted_) {
+        if (ours_up && noted_ == Holds::kOurs && holds == Holds::kNothing && !closed_) ++g_stats.shut_by_game;
+        if (ours_up && noted_ == Holds::kOurs && holds == Holds::kGames) ++g_stats.taken_by_game;
+        AddLine(std::string(HoldsWord(noted_)) + " -> " + HoldsWord(holds) + " (state " + std::to_string(state) +
+                ", request " + std::to_string(request) + (up_ ? ", held line" : "") + (page_ ? ", page" : "") +
+                (closed_ ? ", our close asked" : "") + ")");
+        noted_ = holds;
+    }
+    g_stats.state = state;
+    g_stats.request = request;
+    g_stats.holds = holds;
+    g_stats.page = page_;
+    g_stats.held = up_;
+}
+
+bool Banner::Set(Game& game, std::uint64_t screen, std::uint64_t ref, bool opening) {
+    {
+        std::lock_guard lock(g_stats_mutex);
+        ++g_stats.sets;
+    }
     // As the game's f_83419b10 puts up a banner of an ordinary kind: its Type animation at its first frame (only
     // kind 0x1d plays it to its end), then T_Text_00. A banner the game showed last as that kind looks ordinary again.
+    // Only when it is put up: on a banner of ours that is up the Type is ordinary already, and putting it back at its
+    // first frame again made the banner blink at each new text (revive-flicker-0121).
     std::uint64_t type = 0;
-    if (ReadValue(game, screen + addr::kInfoType, type) && type != 0) {
+    if (opening && ReadValue(game, screen + addr::kInfoType, type) && type != 0) {
         game.Call(game.At(addr::kAnimFirstFrame), {type, 0, 0, 0, 0});
+        std::lock_guard lock(g_stats_mutex);
+        ++g_stats.type_resets;
     }
     if (!SetPane(game, screen, addr::kNameT_Text_00, ref)) return false;
     // What the text box holds after our set: ours from now on, even when the game keeps a copy of its own.
@@ -674,21 +886,26 @@ void Banner::Close(Game& game, std::uint64_t screen) {
         close != 0) {
         game.Call(close, {screen, static_cast<std::uint64_t>(-1), 0, 0, 0});
     }
+    closed_ = true;
 }
 
 bool Banner::Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t now_ms) {
     if (up_) return false;  // the held line has the banner
     const Holds holds = Holding(game, ring);
     if (holds == Holds::kGames) return false;  // the game's own banner (or none): the page waits
-    const std::uint64_t screen = ScreenByVtable(game, addr::kInfoVtable);
+    const std::uint64_t screen = BannerScreen(game);
+    // revive-bar-0131-2: the game is about to show a line of its own (or closes ours for it): the page waits too.
+    if (screen != 0 && GameLineWaits(game, Look(game, screen).second, holds == Holds::kNothing)) return false;
     const std::uint64_t ref = ring.Put(game, BannerText(page));
-    if (screen == 0 || ref == 0 || !Set(game, screen, ref)) return false;
+    // (a page of ours up already, or a banner of ours that shows: only the text changes, typing-blink-0121)
+    const bool reopen = !(page_ && holds == Holds::kOurs) && !(screen != 0 && KeptUp(game, screen));
+    if (screen == 0 || ref == 0 || !Set(game, screen, ref, reopen)) return false;
     // The speaker's colour on the line; a notice (or a text box not found) the game's own.
     if (page.notice || page.colour == 0 || !tint_.Set(game, ring, screen, addr::kNameT_Text_00, page.colour)) {
         tint_.Restore(game, ring);
     }
     // Up with ours already (open, or opening): only the text changed. Shut: opened, with the game's in animation.
-    if (!(page_ && holds == Holds::kOurs) && !Open(game, screen, addr::kInfoOpenMode)) return false;
+    if (reopen && !Raise(game, screen)) return false;
     page_ = true;
     until_ = now_ms + static_cast<std::uint64_t>(page.seconds * 1000.0f);
     return true;
@@ -697,7 +914,7 @@ bool Banner::Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t n
 void Banner::End(Game& game, const TextRing& ring) {
     if (!page_) return;
     page_ = false;
-    const std::uint64_t screen = ScreenByVtable(game, addr::kInfoVtable);
+    const std::uint64_t screen = BannerScreen(game);
     if (screen != 0 && Holding(game, ring) == Holds::kOurs) Close(game, screen);  // (never the game's own)
     ours_ = 0;
     tint_.Restore(game, ring);
@@ -724,16 +941,38 @@ std::optional<std::string> HeldBanner() {
 }
 
 bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& held, std::uint64_t now_ms) {
-    const std::uint64_t screen = ScreenByVtable(game, addr::kInfoVtable);
+    ++steps_;   // (row 411: the fixed slots' clock in steps)
+    const std::uint64_t screen = BannerScreen(game);
     if (screen == 0) {
+        {
+            std::lock_guard lock(g_stats_mutex);
+            g_stats.state = -1;
+            g_stats.page = g_stats.held = false;
+        }
+        noted_ = Holds::kNothing;
         up_ = page_ = false;   // (no banner now: the title, a load; shown again once it is back)
         shown_.clear();
         return held.has_value();
     }
-    const Holds holds = Holding(game, ring);
+    Holds holds = Holding(game, ring);
+    Note(game, screen, holds);
     if (holds != Holds::kOurs && tint_.tinted()) {
         tint_.Restore(game, ring);   // (the game's own banner, or shut: its own colour)
     }
+    // revive-bar-0131-2: a page of ours in its time (a chat page, a notice, the typed line Show keeps up) that the game
+    // closes, not for a line of its own: back up at once, nothing replayed (before, the typed line came back with its
+    // 'open' played again). For a game line it goes (pages are one-shot; the typed line comes back by Show after it).
+    if (page_ && !held && !closed_ && now_ms < until_ && holds != Holds::kGames) {
+        const auto [state, request] = Look(game, screen);
+        const bool shut = holds == Holds::kNothing;
+        if (!GameLineWaits(game, request, shut) && (shut || state == addr::kStateClosing || request < 0) &&
+            KeepUp(game, screen, state, request, "page")) {
+            holds = Holds::kOurs;
+        }
+    }
+    // The root cause of the blinks (revive-bar-0131-2): the game's queue closes ANY open banner after about 3 s idle.
+    // While a line of ours is up, its idle clock stays at 0, as the game's own repost does: never for the game's own.
+    if (holds == Holds::kOurs && (page_ || up_)) HoldIdle(game);
     if (holds == Holds::kNothing) page_ = false;   // (our page closed by itself)
     if (page_ && !held && now_ms >= until_) End(game, ring);   // the page's time is over
     if (!held) {
@@ -753,14 +992,169 @@ bool Banner::Step(Game& game, TextRing& ring, const std::optional<std::string>& 
         shown_.clear();
         return true;
     }
-    const bool shut = holds == Holds::kNothing;  // closed (by itself, or never opened) and no open asked
+    // revive-bar-0131: the held line was up and the game closed it (no close of ours: we never close a held line):
+    // it was put up again only once shut, with the Type reset and the 'open' played after the game's 'close': the
+    // line blinked out and back while a player was helped up (row 381, owner-final3 game-out-A 218710: "ours -> shut
+    // (state 0, request 0, held line)" mid-revive). revive-bar-0131-2: that close was the queue's idle close (HoldIdle
+    // above stops it at its source).
+    bool shut = holds == Holds::kNothing;  // closed (by itself, or never opened) and no open asked
+    const auto [state, request] = Look(game, screen);
+    if (GameLineWaits(game, request, shut)) {
+        // The game wants the banner for a line of its own: it wins, the held line waits (as for kGames above) and is
+        // put up again once the game's line is gone. Never fought over (an open of ours now: closed again, -4).
+        up_ = false;
+        shown_.clear();
+        return true;
+    }
+    // Any other close not ours (none known once the idle close is held off): back up at once, nothing replayed.
+    if (up_ && !closed_ && (shut || state == addr::kStateClosing || request < 0)) {
+        if (!KeepUp(game, screen, state, request, "held line")) return true;
+        shut = false;   // (up again: only its text may change below)
+    }
     if (text != shown_ || !up_ || shut) {
-        const std::uint64_t ref = ring.PutFixed(game, 0, text);
-        if (ref == 0 || !Set(game, screen, ref)) return true;
+        // Up with the held line already: only its text changes (the revive's share, the clock), nothing replayed.
+        const bool opening = (!up_ || shut) && !KeptUp(game, screen);   // (shows already: typing-blink-0121)
+        // Into the fixed slot the box does NOT show (banner-steady-0121): the game keeps the shown text's pointer and
+        // length (game-ui.md Text: +0xf0, +0x124) and lays it out from there, so the text it shows is never rewritten
+        // under it. Before, each change rewrote the one shown buffer in place (0.12.0's blank line after each set,
+        // revive-flicker-0121: the leading cause; the owner's rc check proves it).
+        // give-revive-0130 / row 411: a slot the box showed less than 4 steps AND kFixedReuseMs ago may still be on a
+        // picture being drawn (rc9: stalls of 150 to 225 ms): the text waits for a later step (the box keeps showing
+        // the last one, unchanged). Only for a banner of ours that is up: a banner put up now shows nothing of ours
+        // yet, so the next slot after the one set last is taken then.
+        const auto free = fixed_.Free(steps_, now_ms);
+        if (!free && up_ && !shut) return true;
+        const std::size_t shown = fixed_.shown();
+        const std::size_t next = free ? *free : (shown < TextRing::kFixed ? shown + 1 : 0) % TextRing::kFixed;
+        const std::uint64_t ref = ring.PutFixed(game, next, text);
+        if (ref == 0 || !Set(game, screen, ref, opening)) return true;
+        fixed_.Shows(next, steps_, now_ms);   // (only once set: a failed set leaves the box on the slot it shows)
         tint_.Restore(game, ring);   // (the held line in the game's own colour)
-        if ((!up_ || shut) && !Open(game, screen, addr::kInfoOpenMode)) return true;
+        if (opening && !Raise(game, screen)) return true;
         shown_ = text;
         up_ = true;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- the chat window (chat-box-340)
+float TalkSeconds(std::size_t columns) {
+    return std::min(8.0f, 3.0f + 0.06f * static_cast<float>(columns));
+}
+
+std::vector<std::string> TalkPages(std::string_view clean) {
+    return Wrap(clean, kTalkWidth, kTalkLines);
+}
+
+Shown TalkTypingPage(std::string_view speaker, std::string_view typed, bool failed, std::string_view not_sent) {
+    Shown s;
+    s.speaker = CutWidth(Clean(speaker, kSpeakerBytes), kNameWidth);
+    const std::string tail = failed ? "_ " + Clean(not_sent, 64) : "_";   // the caret: the game font's own underscore
+    // Every line of what is typed as the window breaks it; the last kTalkLines show (where the caret is).
+    const auto lines = Wrap(Clean(typed, kTextBytes) + tail, kTalkWidth, 1);
+    const std::size_t from = lines.size() > kTalkLines ? lines.size() - kTalkLines : 0;
+    for (std::size_t k = from; k < lines.size(); ++k) {
+        if (k > from) s.text.push_back('\n');
+        s.text += lines[k];
+    }
+    s.colour = failed ? kFailedColour : 0;
+    s.seconds = kTypingSeconds;
+    return s;
+}
+
+namespace {
+void CloseScreen(Game& game, std::uint64_t screen) {
+    std::uint64_t vtable = 0, close = 0;
+    if (ReadValue(game, screen, vtable) && vtable != 0 && ReadValue(game, vtable + addr::kSlotClose * 8, close) &&
+        close != 0) {
+        game.Call(close, {screen, static_cast<std::uint64_t>(-1), 0, 0, 0});
+    }
+}
+
+// Up (1 opening, 2 open) with no close pending, or an open asked: an open now would replay its "open" (BannerStats).
+bool UpOrAsked(Game& game, std::uint64_t screen) {
+    const auto [state, request] = Look(game, screen);
+    return ((state == 1 || state == addr::kStateOpen) && request >= 0) || (state == 0 && request >= 1);
+}
+}  // namespace
+
+bool ScreenShows(Game& game, std::uint64_t vtable_offset) {
+    const std::uint64_t screen = ScreenByVtable(game, vtable_offset);
+    if (screen == 0) return false;
+    const auto [state, request] = Look(game, screen);
+    return state != 0 || request >= 1;   // (unreadable, -1: counted as showing, never covered)
+}
+
+Holds TalkWindow::Holding(Game& game, const TextRing& ring) {
+    const std::uint64_t screen = TalkScreen(game);
+    if (screen == 0) {
+        ours_ = 0;
+        return Holds::kGames;   // (none: nothing to show on)
+    }
+    const auto [state, request] = Look(game, screen);
+    if (state < 0) return Holds::kGames;
+    if (state == 0 && request < 1) {
+        ours_ = 0;
+        return Holds::kNothing;
+    }
+    const std::uint64_t box = PaneTextBox(game, screen, addr::kNameT_Message_00);
+    std::uint64_t text = 0;
+    if (box == 0 || !ReadValue(game, box + addr::kBoxText, text)) return Holds::kGames;
+    return (text != 0 && (ring.Owns(text) || text == ours_)) ? Holds::kOurs : Holds::kGames;
+}
+
+bool TalkWindow::Show(Game& game, TextRing& ring, const Shown& page, std::uint64_t now_ms) {
+    const Holds holds = Holding(game, ring);
+    if (holds == Holds::kGames) return false;
+    const std::uint64_t screen = TalkScreen(game);
+    if (screen == 0) return false;
+    // A page of ours up already (or opening): only the texts change, nothing replayed.
+    const bool up = page_ && holds == Holds::kOurs && UpOrAsked(game, screen);
+    const std::uint64_t name = ring.Put(game, page.speaker);
+    const std::uint64_t text = ring.Put(game, page.text);
+    if (name == 0 || text == 0) return false;
+    std::uint64_t type = 0;   // (the layout's Type animation, if the screen found one: its ordinary look)
+    if (!up && ReadValue(game, screen + addr::kInfoType, type) && type != 0) {
+        game.Call(game.At(addr::kAnimFirstFrame), {type, 0, 0, 0, 0});
+    }
+    if (!SetPane(game, screen, addr::kNameT_Name_00, name) || !SetPane(game, screen, addr::kNameT_Message_00, text)) {
+        return false;
+    }
+    const std::uint64_t box = PaneTextBox(game, screen, addr::kNameT_Message_00);
+    std::uint64_t shown = 0;
+    ours_ = box != 0 && ReadValue(game, box + addr::kBoxText, shown) ? shown : 0;
+    if (page.colour == 0 || !tint_.Set(game, ring, screen, addr::kNameT_Name_00, page.colour)) tint_.Restore(game, ring);
+    if (!up && !Open(game, screen, addr::kInfoOpenMode)) return false;
+    if (!up) since_ = now_ms;
+    page_ = true;
+    until_ = now_ms + static_cast<std::uint64_t>(page.seconds * 1000.0f);
+    return true;
+}
+
+void TalkWindow::End(Game& game, const TextRing& ring) {
+    if (!page_) return;
+    page_ = false;
+    const std::uint64_t screen = TalkScreen(game);
+    if (screen != 0 && Holding(game, ring) == Holds::kOurs) CloseScreen(game, screen);   // (never a text not ours)
+    ours_ = 0;
+    tint_.Restore(game, ring);
+}
+
+bool TalkWindow::Step(Game& game, TextRing& ring, std::uint64_t now_ms) {
+    if (!page_) return false;
+    if (TalkScreen(game) == 0) {   // (gone: the title, a load)
+        page_ = false;
+        ours_ = 0;
+        return false;
+    }
+    if (Holding(game, ring) != Holds::kOurs) {   // (shut without us, or showing a text not ours)
+        page_ = false;
+        tint_.Restore(game, ring);
+        return false;
+    }
+    if (now_ms >= until_) {
+        End(game, ring);
+        return false;
     }
     return true;
 }

@@ -74,20 +74,25 @@ std::string With(std::string_view options_ini, bool on) {
 
 std::vector<std::string> ModNames(const fs::path& mods) {
     std::vector<std::string> out;
-    std::error_code ec;
-    for (const auto& top : fs::directory_iterator(mods, ec)) {
-        if (!top.is_directory(ec)) continue;
+    // ++ with an error_code (one per loop; the entry checks use their own): a folder gone or denied mid-scan ends
+    // that scan instead of throwing.
+    std::error_code ec, tec, mec, sec;
+    for (fs::directory_iterator it(mods, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& top = *it;
+        if (!top.is_directory(sec)) continue;
         const std::string name = Utf8(top.path().filename());
         if (Hidden(name)) continue;
         if (name != "contents") {
             out.push_back(name);
             continue;
         }
-        for (const auto& title : fs::directory_iterator(top.path(), ec)) {
-            if (!title.is_directory(ec)) continue;
-            for (const auto& mod : fs::directory_iterator(title.path(), ec)) {
+        for (fs::directory_iterator t(top.path(), tec), tend; !tec && t != tend; t.increment(tec)) {
+            const auto& title = *t;
+            if (!title.is_directory(sec)) continue;
+            for (fs::directory_iterator m_it(title.path(), mec), mend; !mec && m_it != mend; m_it.increment(mec)) {
+                const auto& mod = *m_it;
                 const std::string m = Utf8(mod.path().filename());
-                if (mod.is_directory(ec) && !Hidden(m)) {
+                if (mod.is_directory(sec) && !Hidden(m)) {
                     out.push_back("contents/" + Utf8(title.path().filename()) + "/" + m);
                 }
             }

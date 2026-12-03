@@ -350,8 +350,8 @@ enum class WriteResult {
 // folder has none yet (copied, never moved). Refuses any folder that is not
 // a co-op folder.
 // Row 249: the guest's own values (keep_own_values first, from the slot there now) go into the host's progress.sav
-// before it is written; `own_kept` (optional) says how many (-1: none kept yet, the first join: the host's values
-// are the start).
+// before it is written; `own_kept` (optional) says how many (-1: none kept yet, the first join: a new player's values,
+// new_player_values, are the start; row 328: never the host's wallet, bags and bottles).
 WriteResult write_coop_save(const std::filesystem::path& coop_dir, const SaveSlot& slot,
                             const std::filesystem::path& own_dir, int* own_kept = nullptr);
 
@@ -507,6 +507,8 @@ class GuestNotices {
       "title and load a save once the chat says Success.";
   // A guest back on the title after playing in the session (save::title_resync_due): the host's save is asked for.
   static constexpr std::string_view kTitleAsked = "The host's save is coming: load a save once the chat says Success.";
+  // A guest of a session in race mode (it keeps its own saves; row 378b): no host's save is asked or waited for.
+  static constexpr std::string_view kRaceOwn = "Race mode is on: you play your own save, not the host's.";
   // A part of transfer `transfer_id` (of `count` parts) came: kLoading when it is a new transfer of a save, else "".
   // A "no save" answer is one part (pack_no_save: a few bytes); a save slot is about 170 KB, many parts.
   std::string on_part(std::uint32_t transfer_id, std::size_t count);
@@ -514,6 +516,10 @@ class GuestNotices {
   // the folder switch failed): no Loading any more (the caller says what happened), no kTooEarly.
   void on_no_save() { loading_ = false; }
   void on_failed() { loading_ = false; }
+  // The save came whole but this guest keeps its own saves (race mode, LICHII_COOP_TEST_OWN_SAVE): nothing is
+  // written, so no Success line; Loading is over, and a save loaded from now on is never kTooEarly (smoke-load-0130:
+  // the rc11 smoke's B said kTooEarly after 'the host's save is in').
+  void on_kept_own() { loading_ = false; }
   // The guest stopped asking (give_up_due): no Loading any more, no kTooEarly; kGaveUp.
   std::string on_gave_up();
   // The save is written and played from: kSuccessTitle when Link is not in the game, else kSuccessPlaying.
@@ -570,6 +576,9 @@ std::vector<OwnValue> read_own_values(std::span<const std::uint8_t> progress);
 // it (wallet, bomb bag, quiver, bullet bag, stick and nut capacity, MPMax, MaxLife; at least 0), a bottle's content
 // only where that save's bottle IsValid is true, and never a life of 0. Returns how many values were written.
 int put_own_values(std::vector<std::uint8_t>& progress, std::span<const OwnValue> own);
+// Row 328: where a new player's own values start in `progress` (a guest's first join, nothing kept): 0 rupees, no
+// ammo, every bottle empty, full life and magic (as much as that save's MaxLife and MPMax). Only values the save has.
+std::vector<OwnValue> new_player_values(std::span<const std::uint8_t> progress);
 
 inline constexpr std::string_view kOwnValuesFile = "coop-own-values.txt";
 std::string own_values_text(std::span<const OwnValue> own);

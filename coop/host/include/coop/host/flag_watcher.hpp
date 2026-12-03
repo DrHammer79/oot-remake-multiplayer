@@ -86,6 +86,8 @@ struct FlagStats {
   std::uint64_t old_sign_loads = 0;    // with native loads on: windows the old signs called a save load (cross-check)
   std::uint64_t native_timeouts = 0;   // a load node's start with no save in after kNativeLoadMaxFrames
   std::uint64_t retry_loads = 0;       // of native_loads: Game Over's Try Again (the group's values back, no reset)
+  std::uint64_t kept_loads = 0;        // host: a save behind the group loaded mid-session, the group's progress kept (row 360)
+  std::uint64_t other_play_loads = 0;  // host: a save loaded mid-session of another play: it decides (row 360)
   std::uint64_t offline_loads = 0;     // player: the title was up while not connected, our changes put back (#96)
   std::uint64_t one_way_restores = 0;  // a one-way Bool (map, compass) back to 0: written back
   std::uint64_t down_only_kept = 0;    // a group's 1 not written over our 0 (share_down_only)
@@ -296,6 +298,18 @@ class FlagWatcher {
   static constexpr std::uint64_t kGuardHoldFrames = 90;
   static constexpr std::uint64_t kRaceFrames = 2 * kGuardHoldFrames;
   static constexpr std::uint64_t kGuardRecentFrames = 5 * 60 * 60;
+  // Row 331 (a randomizer's Gold Skulltula token not counted): a seed puts tokens in chests, pots, freestanding
+  // spots and rewards (OOTRR shuffle_skulltulas, on in its open_world preset), so a token can come with no
+  // Skulltula key at all. Two rules keep such a token: (1) another one-time pickup of ours (a pickup key or named
+  // pickup going 0 to 1 in our own game, not one of `sources`) within kOtherPickupFrames before the gain pays for
+  // it like a source does (a chest's key is set when it opens, the item a few seconds later); (2) each source
+  // written here for another player puts back at most ONE gain (the one token copy that stayed here), not every
+  // unmatched gain for kGuardRecentFrames. Rule (1) pays a gain before the put-back only when tokens can lie
+  // elsewhere (set_tokens_anywhere: the seed places a token off a Skulltula); otherwise (no seed, or a seed with
+  // the Skulltulas vanilla) a token comes only from a Skulltula, so a pending take is used first and (1) pays only
+  // the gains beyond the pending takes: the copy taken again right after a chest is still put back, as before.
+  static constexpr std::uint64_t kOtherPickupFrames = 10 * 60;
+  void set_tokens_anywhere(bool on) { tokens_anywhere_ = on; }
   struct CountGuarded {
     FlagKey count;
     std::int32_t amount = 0;  // the gain put back
@@ -501,7 +515,11 @@ class FlagWatcher {
   // `retry`: Game Over's Try Again (patch 0024's Game Over mark, no title since). Not a save the player chose: as
   // host too, the group's values go back into our game and no FLAG_RESET goes out, so a host's death never takes
   // the group's unsaved progress (coordinator A's decision, 2026-11-16). A guest's load does that anyway.
-  void note_save_loaded(bool retry = false) {
+  // `same_play` (row 360, the host): whether the slot loaded is a save of the playthrough the host played until now
+  // (CoopGoldMode::Playthroughs, the slot's id against the one in force); nullopt: not known (decide_keep's own check).
+  void note_save_loaded(bool retry = false, std::optional<bool> same_play = std::nullopt) {
+    if (!native_loading_) native_fresh_ = true;  // row 360: no load start before it: the title's New Game
+    native_same_play_ = same_play;
     native_loaded_ = true;
     native_retry_ = native_retry_ || retry;
   }
@@ -540,11 +558,12 @@ class FlagWatcher {
     int frames = 0;
     bool native = false;  // the game's own load nodes said it (set_native_loads), not the old signs
     bool retry = false;   // Game Over's Try Again (the game's own load nodes said so): not a save chosen
+    bool kept = false;    // host (row 360): a save behind the group mid-session; the group's progress goes back in
   };
   std::optional<SaveLoadSeen> take_save_load() {
     if (!seen_) return std::nullopt;
     seen_ = false;
-    SaveLoadSeen s{seen_flags_, seen_frames_, native_loads_, window_retry_};
+    SaveLoadSeen s{seen_flags_, seen_frames_, native_loads_, window_retry_, window_keep_};
     seen_flags_ = 0;
     seen_frames_ = 0;
     return s;
@@ -609,6 +628,12 @@ class FlagWatcher {
   // Takes the save-load sign when both parts are in (kSaveLoadMin distinct
   // flags back, kTitleFrames with no scene); from frame() and from diff().
   void see_save_load();
+  // Row 360: on the host's own save load (not Try Again) whether the group's progress is kept (window_keep_).
+  void decide_keep(FlagStore& store);
+  // Row 360: `now` (the loaded save) is ahead of `before` (the group) by the key's own rule: a Bool raised (a
+  // down-only one lowered), a max-rule Int higher, a bits UInt with a new bit.
+  bool progress_raise(FlagStore& store, FlagKey key, const protocol::FlagEntry& before,
+                      const protocol::FlagEntry& now) const;
   void answer_set(FlagStore& store, const protocol::FlagSet& set, Table& answers);
   bool write(FlagStore& store, const protocol::FlagEntry& entry);
   void add(FlagStore& store, const protocol::FlagEntry& delta);
@@ -661,12 +686,15 @@ class FlagWatcher {
     std::uint64_t held_since = 0;   // frame the oldest held gain was seen
     std::int32_t credit = 0;        // own source 0 to 1 not matched yet
     std::uint64_t credit_since = 0;
-    std::uint64_t others_at = 0;    // frame a source was last written 0 to 1 for another player
+    std::deque<std::uint64_t> others;  // frames a source was written 0 to 1 for another player, not used by a put-back yet (row 331)
+    std::int32_t other_credit = 0;  // row 331: own other one-time pickups 0 to 1 not matched yet
+    std::uint64_t other_credit_since = 0;
     std::int32_t put_back = 0;      // gain just put back: an own drop cancels against it
     std::uint64_t put_back_at = 0;
     std::int32_t own = 0;           // that change, ours only
   };
   std::map<FlagKey, Guard> guards_;          // guard_count, by count
+  bool tokens_anywhere_ = false;             // row 331: set_tokens_anywhere
   struct Raced {
     std::int32_t gains = 0;  // a player's gains of the count still to drop
     std::uint64_t at = 0;    // the frame the last raced source came
@@ -819,7 +847,17 @@ class FlagWatcher {
   bool native_loaded_ = false;   // note_save_loaded, taken by the next frame()
   bool native_forced_ = false;   // loading_ held true by a load node's load (frame())
   bool native_retry_ = false;    // note_save_loaded(true), taken with it
+  bool native_fresh_ = false;    // note_save_loaded with no note_save_load_start (New Game), taken with it
+  bool window_new_game_ = false;  // row 360: this window's save is a new file: the host's, not kept
+  std::optional<bool> native_same_play_;  // note_save_loaded's same_play, taken with it
+  std::optional<bool> window_same_play_;  // row 360: this window's save is of the host's play (or another), if known
   bool window_retry_ = false;    // this window's save load is Game Over's Try Again
+  // Row 360: host, this window's save load is behind the group (no item or up-only gate ahead of it) after the
+  // host played in this session: the group's progress goes back into our game, only what the save is ahead in
+  // goes out (FLAG_STATE), no FLAG_RESET. keep_decided_: decide_keep ran for this window.
+  bool window_keep_ = false;
+  bool keep_decided_ = false;
+  bool host_played_ = false;  // host: Link in play (no load window) since we became host or the last reset()
   bool link_loading_ = false;    // set_loading's last value (no Link), for when that ends
   bool old_counted_ = false;     // this window's old sign counted in old_sign_loads
   bool scene_readable_ = true;  // set_scene

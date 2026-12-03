@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <utility>
@@ -99,6 +100,7 @@ constexpr std::uint64_t kOwnPaneByName = 0x43e300;   // (coop_pause_tab.h kPaneB
 constexpr std::uint64_t kPathText = 0xa67d30;        // (coop_pause_tab.h kPaneText, coop_title.cpp kPaneText)
 constexpr std::size_t kPathAt = 160;                 // a copy's slot+: the label's path (the name before it)
 static_assert(kPathAt + 64 <= Icons::kSlotBytes);
+static_assert(kPathAt <= Icons::kTextBytes);   // (a name {ref, text, 0} of at most kPathAt bytes fits a name slot)
 
 std::uint64_t PartIn(CoopNativeTags::Game& game, std::uint64_t table, const char* name) {
     if (table == 0) return 0;
@@ -187,7 +189,7 @@ bool Icons::Block(CoopNativeTags::Game& game) {
     for (const char* n : kIconHidden) names_.emplace_back(n);
     for (const char* n : kEntranceHidden) names_.emplace_back(n);
     for (const char* n : {"N_Player_00", "Pa_Player_00", "N_Entrance_00", "Pa_Entrance_00", "N_Location_00",
-                          "T_Location_00", "N_Type_00", "N_Type_01", "N_PlayerRotate_00", kGamePart}) {
+                          "T_Location_00", "N_Type_00", "N_Type_01", "N_PlayerRotate_00", kGamePart, kOwnOnlyPane}) {
         names_.emplace_back(n);
     }
     const auto got = game.Call(game.MainBase() + addr::kMalloc, {kBlockBytes, 0, 0, 0, 0});
@@ -238,6 +240,8 @@ bool Icons::Ready(CoopNativeTags::Game& game, std::size_t i) {
     // their own pane, as the pause tab's)
     if (c.pane == 0) c.pane = Own(game, table_, CopyName(i).c_str());
     if (c.pane == 0) return why_ = "no " + CopyName(i), false;
+    // (copy 0 carries the pack's turn mark: put back to 0 on this screen before it is ever shown)
+    if (i == 0 && !TurnMark(game)) return why_ = CopyName(0) + ": its turn mark not read", false;
     if (c.icon == 0) c.icon = PartIn(game, table_, CopyName(i).c_str());
     if (c.icon == 0) return why_ = CopyName(i) + ": no part layout", false;
     if (c.player == 0) c.player = PartIn(game, c.icon, "Pa_Player_00");
@@ -250,14 +254,52 @@ bool Icons::Ready(CoopNativeTags::Game& game, std::size_t i) {
     for (const char* n : kEntranceHidden) Show(game, Own(game, c.entrance, n), false);
     Show(game, Own(game, c.player, "N_Type_01"), false);   // N_Type_00: Link's look
     Show(game, Own(game, c.player, "N_Type_00"), true);
+    Show(game, Own(game, c.player, kOwnOnlyPane), false);   // row 383: the view cone is the own player's only
     Show(game, Own(game, c.entrance, "N_Location_00"), true);
     Show(game, c.label, true);
     c.arrow = Own(game, c.icon, "N_Player_00");
     Show(game, Own(game, c.icon, "N_Entrance_00"), true);
     Show(game, c.arrow, true);
     c.arrow_shown = true;
+    c.arrow_fade.shown = 1;   // (under the copy's pane, stored hidden: never computed yet, nothing stale to draw)
+    // The parts' own layout objects (opened when shown: Open) and the arrow's turn animation, found by its path on the
+    // map layout (written into the copy's slot where the label's path goes later: Step writes that one again).
+    const std::uint64_t nodes[3] = {c.icon, c.player, c.entrance};
+    for (std::size_t k = 0; k < 3; ++k) {
+        if (!ReadValue(game, nodes[k] + kPartObjectAt, c.parts[k]) || c.parts[k] < 0x80000000ull) c.parts[k] = 0;
+    }
+    const std::uint64_t slot = block_ + kNames * kNameBytes + i * kSlotBytes;
+    const std::string anim = CopyName(i) + "/Pa_Player_00/" + kRotateAnim;
+    if (anim.size() < 64 && game.Write(slot + kPathAt, anim.c_str(), anim.size() + 1)) {
+        const auto a = game.Call(game.MainBase() + kAnimFind, {layout_, slot + kPathAt, 0, 0, 0});
+        c.rotate = a ? *a : 0;
+        std::uint64_t player = 0;
+        if (c.rotate != 0 && ReadValue(game, c.rotate + kAnimPlayer, player) && player != 0) {
+            const auto last = game.Call(game.MainBase() + kAnimLastFrame, {player, 0, 0, 0, 0});
+            c.rotate_last = last ? static_cast<std::int32_t>(static_cast<std::uint32_t>(*last)) : 0;
+        }
+    }
     c.ready = true;
     return true;
+}
+
+void Icons::Open(CoopNativeTags::Game& game, const Copy& c) {
+    for (const std::uint64_t part : c.parts) {
+        std::uint8_t state = 0;
+        if (part == 0 || !ReadValue(game, part + addr::kLayoutState, state) || state != 0) continue;
+        std::uint64_t open_arg = 0;   // (as CoopNativeTags::OpenPart: the balloon step's own call)
+        ReadValue(game, part + addr::kLayoutOpenArg, open_arg);
+        game.Call(game.MainBase() + addr::kLayoutOpen, {part, 0, 0, 1, open_arg != 0 ? 1u : 0u});
+    }
+}
+
+float RotateFrame(float turn, std::int32_t last) {
+    constexpr float kTwoPi = 6.28318530718f;
+    if (last <= 0 || !std::isfinite(turn)) return 0.0f;
+    float t = std::fmod(turn, kTwoPi);
+    if (t < 0) t += kTwoPi;
+    const float f = t / kTwoPi * static_cast<float>(last);
+    return f >= static_cast<float>(last) ? 0.0f : f;
 }
 
 std::uint64_t Icons::Own(CoopNativeTags::Game& game, std::uint64_t table, const char* name) {
@@ -267,7 +309,7 @@ std::uint64_t Icons::Own(CoopNativeTags::Game& game, std::uint64_t table, const 
     return pane ? *pane : 0;
 }
 
-bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
+bool Icons::Screen(CoopNativeTags::Game& game) {
     const std::uint64_t screen = CoopNativeTags::ScreenByVtable(game, CoopNativeTags::kMapMenuVtable);
     // A new screen, or the same address holding another layout (a load whose new screen reuses the old one's memory):
     // its panes are new, the old ones may be freed. Forget them without a game call.
@@ -278,8 +320,68 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
         screen_ = screen;
         layout_ = layout_now;
     }
-    if (screen == 0) return why_ = "no map screen", up_ = false;
-    if (layout_ == 0 || !Block(game)) return why_ = layout_ == 0 ? "no map layout" : "no memory", up_ = false;
+    if (screen == 0) return why_ = "no map screen", false;
+    if (layout_ == 0 || !Block(game)) return why_ = layout_ == 0 ? "no map layout" : "no memory", false;
+    return true;
+}
+
+bool Icons::TurnMark(CoopNativeTags::Game& game) {
+    Copy& c = copies_[0];
+    if (c.mark_checked) return true;
+    if (table_ == 0) {
+        const auto t = game.Call(game.MainBase() + kPaneTable, {layout_ + 0x40, 0, 0, 0, 0});
+        table_ = t ? *t : 0;
+    }
+    if (table_ == 0) return false;
+    if (c.pane == 0) c.pane = Own(game, table_, CopyName(0).c_str());
+    std::uint32_t word = 0;
+    if (c.pane == 0 || !game.Read(c.pane + kTurnMarkAt, &word, sizeof word)) return false;
+    if (word == kTurnMarkBits) {
+        const float zero = 0.0f;
+        if (!game.Write(c.pane + kTurnMarkAt, &zero, sizeof zero)) return false;
+        CoopNativeTags::MarkPaneMoved(game, c.pane);
+        turn_proven_ = true;
+    } else if (!turn_proven_) {
+        turn_proven_ = false;
+    }
+    turn_seen_ = word;
+    // Row 383: the pack's scale mark (kScaleMarkBits as copy 0's scale x) read on the same pane, put back to 1.
+    std::uint32_t scale_word = 0;
+    if (game.Read(c.pane + kPaneScaleAt, &scale_word, sizeof scale_word)) {
+        const float one = 1.0f;
+        if (scale_word == kScaleMarkBits && game.Write(c.pane + kPaneScaleAt, &one, sizeof one)) {
+            CoopNativeTags::MarkPaneMoved(game, c.pane);
+            if (!scale_proven_.value_or(false)) {
+                scale_note_ = Text("scale +%#llx proven (the pack's mark %#x read on %s): the others' arrows are drawn "
+                                   "%.2f of the game's own, without its view cone",
+                                   U(kPaneScaleAt), scale_word, CopyName(0).c_str(), static_cast<double>(kOtherScale));
+            }
+            scale_proven_ = true;
+            scale_here_ = true;   // (this screen's panes: the mark read on them)
+        } else if (!scale_proven_) {
+            scale_proven_ = false;
+            scale_note_ = Text("scale not proven (+%#llx holds %#x, not the mark %#x): the others' arrows keep the "
+                               "pack's scale", U(kPaneScaleAt), scale_word, kScaleMarkBits);
+        }
+    }
+    c.mark_checked = true;
+    return true;
+}
+
+std::optional<bool> Icons::CheckTurn(CoopNativeTags::Game& game) {
+    if (turn_proven_) return turn_proven_;
+    if (!Screen(game) || !TurnMark(game)) return std::nullopt;
+    return turn_proven_;
+}
+
+std::uint64_t TurnPlace(const std::string& turn_env, std::optional<bool> proven) {
+    if (TurnChecks(turn_env)) return proven.value_or(false) ? kTurnMarkAt : 0;
+    return std::strtoull(turn_env.c_str(), nullptr, 16);   // ("off": no hex digit, 0)
+}
+
+bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
+    ++steps_, now_ms_ = game.NowMs();   // (row 411: the name slots' clock)
+    if (!Screen(game)) return up_ = false;
     if (clip_ == 0) clip_ = Find(game, layout_, kClipPane);
     float m[12] = {};
     const auto inverse = clip_ != 0 && game.Read(clip_ + kPaneMatrix, m, sizeof m) ? Inverse(m) : std::nullopt;
@@ -289,23 +391,40 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
     }
     if (!Ready(game, 0)) return up_ = false;   // (copy 0 missing: no pack; the rest are made with it)
     up_ = true;
+    CheckDrawn(game, m);   // (what the game made of the copies placed on the steps before)
+    FadeRest(game);        // (row 379: the copies faded out on the step before hidden now)
+    std::string miss;      // (a copy that could not be used: said, never a silent zero icons)
     std::vector<std::size_t> now;
-    for (const Slot& s : Plan(frame, *inverse)) {
-        if (!Ready(game, s.copy)) continue;
+    const std::vector<Slot> plan = Plan(frame, *inverse);
+    // Row 383: the game's own arrow as drawn now (kept from the last time seen while the game shows none), and the
+    // clip's scale (the map's zoom) the copies sit under.
+    const auto clip_scale = MatrixScale(m);
+    if (!plan.empty() && scale_here_) {
+        if (const auto seen = GameArrowScale(game)) game_scale_ = seen;
+    }
+    for (const Slot& s : plan) {
+        if (!Ready(game, s.copy)) {
+            if (miss.empty()) miss = why_;
+            continue;
+        }
         Copy& c = copies_[s.copy];
         const std::string text = s.name_shown ? CoopNativeTags::Clean(s.name, kPathAt - sizeof(Ref) - 1) : "";
-        if (c.named != text) {
+        const auto free = c.named != text ? texts_[s.copy].Free(steps_, now_ms_) : std::nullopt;
+        if (free) {   // (none free: the old name a step longer)
             // The game's path setter on the map layout (the pause tab's and the title's kPaneText, main+0xa67d30:
-            // (layout, "part/pane", &ref, 1, 0)), the path through the copy's label part; slot: {ref, text, path}.
+            // (layout, "part/pane", &ref, 1, 0)), the path through the copy's label part; the path in the copy's
+            // slot, the name {ref, text} in one of its name slots the label has not shown for a while (row 411: the
+            // text box keeps the pointer; one slot rewritten in place could be read half written).
             const std::uint64_t slot = block_ + kNames * kNameBytes + s.copy * kSlotBytes;
+            const std::uint64_t named = block_ + kTextsAt + (s.copy * kTextSlots + *free) * kTextBytes;
             const std::string path = CopyName(s.copy) + "/Pa_Entrance_00/T_Location_00";
             Ref ref;
-            ref.text = slot + sizeof(Ref);
+            ref.text = named + sizeof(Ref);
             ref.bytes = static_cast<std::uint32_t>(text.size());
-            c.name_set = game.Write(ref.text, text.c_str(), text.size() + 1) && game.Write(slot, &ref, sizeof ref) &&
+            c.name_set = game.Write(ref.text, text.c_str(), text.size() + 1) && game.Write(named, &ref, sizeof ref) &&
                          game.Write(slot + kPathAt, path.c_str(), path.size() + 1) &&
-                         game.Call(game.MainBase() + kPathText, {layout_, slot + kPathAt, slot, 1, 0}).has_value();
-            if (c.name_set) c.named = text;
+                         game.Call(game.MainBase() + kPathText, {layout_, slot + kPathAt, named, 1, 0}).has_value();
+            if (c.name_set) c.named = text, texts_[s.copy].Shows(*free, steps_, now_ms_);
         }
         if (!c.rgb_set || c.rgb != s.rgb) {   // (as Balloons::Colour: both colours of the text box)
             std::uint64_t inner = 0, box = 0;
@@ -320,12 +439,17 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
                 }
             }
         }
-        if (c.arrow_shown != s.arrow) {   // (the arrow and the label panes found once in Ready, shown on a change)
-            Show(game, c.arrow, s.arrow);
-            c.arrow_shown = s.arrow;
-        }
+        // (the arrow and the label panes found once in Ready; the arrow faded out before it is hidden: row 379)
+        CoopNativeTags::FadeShow(game, c.arrow, c.arrow_fade, s.arrow);
+        c.arrow_shown = s.arrow;
         c.turned.reset();
-        if (turn_at_ != 0 && c.turn != 0 && s.turn) {
+        if (s.turn && c.rotate != 0 && c.rotate_last > 0) {   // (the game's own way: its PlayerRotate animation)
+            const float frame = RotateFrame(*s.turn, c.rotate_last);
+            if (c.rotate_frame != frame &&
+                game.CallFloat(game.MainBase() + kAnimStopAt, c.rotate, frame).has_value()) {
+                c.rotate_frame = frame;
+            }
+        } else if (turn_at_ != 0 && c.turn != 0 && s.turn) {
             const float turn = *s.turn;
             if (game.Write(c.turn + turn_at_, &turn, sizeof turn)) {
                 CoopNativeTags::MarkPaneMoved(game, c.turn);
@@ -333,16 +457,180 @@ bool Icons::Step(CoopNativeTags::Game& game, const Frame& frame) {
             }
         }
         if (CoopNativeTags::MovePane(game, c.pane, s.at)) {
-            Show(game, c.pane, true);
+            CoopNativeTags::FadeShow(game, c.pane, c.fade, true);
+            Open(game, c);   // (a closed part is never seen: map-icons-0121)
+            if (clip_scale && s.arrow) Scale(game, c, *clip_scale);
+            c.placed_before = c.placed;
+            c.placed = s.at;
             now.push_back(s.copy);
+        } else if (miss.empty()) {
+            std::uint32_t flags = 0;
+            ReadValue(game, c.pane + addr::kPaneFlags, flags);
+            miss = Text("%s: not moved (flags %#x)", CopyName(s.copy).c_str(), flags);
         }
     }
     for (const std::size_t old : shown_) {
-        if (std::find(now.begin(), now.end(), old) == now.end()) Show(game, copies_[old].pane, false);
+        if (std::find(now.begin(), now.end(), old) == now.end()) {
+            CoopNativeTags::FadeShow(game, copies_[old].pane, copies_[old].fade, false);
+            copies_[old].placed.reset();
+            copies_[old].placed_before.reset();
+        }
     }
     shown_ = std::move(now);
-    why_.clear();
+    why_ = miss;
     return true;
+}
+
+std::optional<float> MatrixScale(const float m[12]) {
+    for (const int i : {0, 1, 3, 4}) {
+        if (!std::isfinite(m[i])) return std::nullopt;
+    }
+    const float det = std::fabs(m[0] * m[4] - m[3] * m[1]);
+    if (!(det > 1e-12f) || !std::isfinite(det)) return std::nullopt;
+    return std::sqrt(det);
+}
+
+std::optional<float> CopyScale(float clip, float inner, float game) {
+    for (const float v : {clip, inner, game}) {
+        if (!std::isfinite(v) || !(v > 0.0f)) return std::nullopt;
+    }
+    const float k = kOtherScale * game / (clip * inner);
+    if (!std::isfinite(k)) return std::nullopt;
+    return std::clamp(k, kMinScale, kMaxScale);
+}
+
+std::optional<float> Icons::GameArrowScale(CoopNativeTags::Game& game) {
+    auto shown = [&](std::uint64_t pane) {
+        std::uint32_t flags = 0;
+        return pane != 0 && ReadValue(game, pane + addr::kPaneFlags, flags) && (flags & 1u) != 0;
+    };
+    auto seen = [&]() -> std::optional<float> {
+        for (const GameArrow& a : game_arrows_) {
+            float alpha = 0.0f, mat[12] = {};
+            if (!shown(a.part) || !shown(a.holder) || !shown(a.arrow) ||
+                !game.Read(a.arrow + kPaneGlobalAlpha, &alpha, sizeof alpha) || !std::isfinite(alpha) ||
+                alpha <= kDrawnAlpha || !game.Read(a.arrow + kPaneMatrix, mat, sizeof mat)) {
+                continue;
+            }
+            if (const auto s = MatrixScale(mat)) return s;
+        }
+        return std::nullopt;
+    };
+    // (looked for again every kArrowRescan steps, seen or not: the game makes and drops its run-time copies, and an
+    // arrow kept past its drop must not decide the size for long)
+    if (arrow_scan_wait_ > 0 && !game_arrows_.empty()) {
+        --arrow_scan_wait_;
+        return seen();
+    }
+    arrow_scan_wait_ = kArrowRescan;
+    game_arrows_.clear();
+    // The layout's own icon part (when the game shows Link through it) ...
+    const std::uint64_t own = PartIn(game, table_, kGamePart);
+    game_arrows_.push_back({Own(game, table_, kGamePart), Own(game, own, "N_Player_00"), ArrowTurnPane(game, table_)});
+    // ... and the game's run-time icon copies, held in the map screen's first 0x3000 bytes (as Probe finds them).
+    std::vector<std::uint64_t> words(0x3000 / 8), seen_at;
+    if (screen_ != 0 && game.Read(screen_, words.data(), words.size() * 8)) {
+        for (const std::uint64_t p : words) {
+            if (game_arrows_.size() >= 9) break;
+            if (p < 0x80000000ull || (p & 7) != 0 || std::find(seen_at.begin(), seen_at.end(), p) != seen_at.end()) {
+                continue;
+            }
+            seen_at.push_back(p);
+            if (LayoutName(game, p + kPartLayoutAt).rfind(kIconLayout, 0) != 0) continue;
+            const auto root = game.Call(game.MainBase() + addr::kPartRootPane, {p + kPartLayoutAt, 0, 0, 0, 0});
+            const std::uint64_t arrow = Find(game, PartObjectLayout(game, p, kPlayerLayout), "N_PlayerRotate_00");
+            if (root && *root != 0 && arrow != 0) {
+                game_arrows_.push_back({*root, Find(game, p + kPartLayoutAt, "N_Player_00"), arrow});
+            }
+        }
+    }
+    return seen();
+}
+
+void Icons::Scale(CoopNativeTags::Game& game, Copy& c, float clip_scale) {
+    if (!scale_here_ || !game_scale_ || c.turn == 0) return;
+    // The arrow's own scale under the copy's pane, measured once the game computed the scale written (two steps on)
+    // and the arrow is fully in (its part's In animation over: alpha 1), within a sane range.
+    if (++c.scale_age >= 2) {
+        float alpha = 0.0f, a[12] = {};
+        if (game.Read(c.turn + kPaneGlobalAlpha, &alpha, sizeof alpha) && alpha >= 0.95f &&
+            game.Read(c.turn + kPaneMatrix, a, sizeof a)) {
+            if (const auto ours = MatrixScale(a)) {
+                const float inner = *ours / (clip_scale * c.scale);
+                if (std::isfinite(inner) && inner >= 0.25f && inner <= 4.0f) c.inner = inner;
+            }
+        }
+    }
+    const auto k = CopyScale(clip_scale, c.inner, *game_scale_);
+    if (!k || std::fabs(*k - c.scale) <= kScaleSlack * c.scale) return;
+    const float both[2] = {*k, *k};
+    if (!game.Write(c.pane + kPaneScaleAt, both, sizeof both)) return;
+    CoopNativeTags::MarkPaneMoved(game, c.pane);
+    c.scale = *k;
+    c.scale_age = 0;
+    if (!scale_said_) {
+        scale_said_ = true;
+        scale_note_ = Text("scaled: the game's arrow drawn at %.3f, the map's zoom %.3f: a copy's pane at %.3f",
+                           static_cast<double>(*game_scale_), static_cast<double>(clip_scale), static_cast<double>(*k));
+    }
+}
+
+void Icons::CheckDrawn(CoopNativeTags::Game& game, const float clip[12]) {
+    if (drawn_) return;
+    // (a shown copy's place as the game computed it: the clip's matrix applied to a spot we wrote)
+    auto near = [&](const float m[12], const std::array<float, 2>& at) {
+        const float x = clip[0] * at[0] + clip[3] * at[1] + clip[9], y = clip[1] * at[0] + clip[4] * at[1] + clip[10];
+        return std::fabs(m[9] - x) <= kDrawnNear && std::fabs(m[10] - y) <= kDrawnNear;
+    };
+    auto real = [](const float m[12]) {
+        for (const int i : {0, 1, 3, 4, 9, 10}) {
+            if (!std::isfinite(m[i])) return false;
+        }
+        return std::fabs(m[0] * m[4] - m[3] * m[1]) > 1e-6f;
+    };
+    // One pane's flags, alpha with its parents' and global matrix; false when not readable.
+    auto read = [&](std::uint64_t pane, std::uint32_t& flags, float& alpha, float m[12]) {
+        return pane != 0 && ReadValue(game, pane + addr::kPaneFlags, flags) &&
+               game.Read(pane + kPaneGlobalAlpha, &alpha, sizeof alpha) && game.Read(pane + kPaneMatrix, m, 12 * 4);
+    };
+    std::string failed;
+    bool any = false, all = true;
+    for (const std::size_t i : shown_) {
+        const Copy& c = copies_[i];
+        if (!c.placed || !c.arrow_shown || c.arrow == 0) continue;   // (the arrow is the proof: another floor has none)
+        any = true;
+        std::uint32_t flags = 0, arrow_flags = 0;
+        float alpha = 0, arrow_alpha = 0, m[12] = {}, a[12] = {};
+        // (the arrow's N_PlayerRotate_00 when found: it sits under N_InOut_00, whose alpha the part's In / AlphaOut
+        // drive, so a closed arrow part reads 0 there; N_Player_00 sits above it)
+        const std::uint64_t arrow_pane = c.turn != 0 ? c.turn : c.arrow;
+        const bool got = read(c.pane, flags, alpha, m) && read(arrow_pane, arrow_flags, arrow_alpha, a);
+        const bool placed = got && real(m) && (near(m, *c.placed) || (c.placed_before && near(m, *c.placed_before)));
+        const bool arrow = got && real(a) && std::hypot(a[9] - m[9], a[10] - m[10]) <= kOverlap;
+        const bool ok = got && (flags & 1u) != 0 && (arrow_flags & 1u) != 0 && std::isfinite(alpha) &&
+                        alpha > kDrawnAlpha && std::isfinite(arrow_alpha) && arrow_alpha > kDrawnAlpha && placed && arrow;
+        if (!ok && failed.empty()) {
+            const float x = clip[0] * (*c.placed)[0] + clip[3] * (*c.placed)[1] + clip[9];
+            const float y = clip[1] * (*c.placed)[0] + clip[4] * (*c.placed)[1] + clip[10];
+            failed = Text("%s not drawn: shown %u alpha %.2f at (%.1f, %.1f) for (%.1f, %.1f); arrow shown %u alpha %.2f "
+                          "at (%.1f, %.1f); clip (%.3f %.3f %.3f %.3f | %.1f, %.1f)",
+                          CopyName(i).c_str(), flags & 1u, static_cast<double>(alpha), static_cast<double>(m[9]),
+                          static_cast<double>(m[10]), static_cast<double>(x), static_cast<double>(y),
+                          arrow_flags & 1u, static_cast<double>(arrow_alpha), static_cast<double>(a[9]),
+                          static_cast<double>(a[10]), static_cast<double>(clip[0]), static_cast<double>(clip[1]),
+                          static_cast<double>(clip[3]), static_cast<double>(clip[4]), static_cast<double>(clip[9]),
+                          static_cast<double>(clip[10]));
+        }
+        all = all && ok;
+    }
+    if (!any) return;   // (nothing to judge this step: the count waits)
+    if (all) {
+        drawn_missed_ = 0;
+        if (++drawn_seen_ >= kDrawnChecks) drawn_ = true, draw_why_.clear();
+        return;
+    }
+    drawn_seen_ = 0;
+    if (++drawn_missed_ == kDrawnGiveUp) draw_why_ = failed;
 }
 
 std::uint64_t Icons::ArrowTurnPane(CoopNativeTags::Game& game, std::uint64_t table) {
@@ -397,6 +685,11 @@ State Icons::ProbeArrow(CoopNativeTags::Game& game) {
         const std::uint64_t turn = ArrowTurnPane(game, table);
         st.game_arrow = turn != 0;
         if (turn != 0) game.Read(turn + 0x60, st.game_arrow_words.data(), sizeof(float) * st.game_arrow_words.size());
+        std::array<float, State::kRawWords> raw{};
+        if (turn != 0) game.Read(turn + 0x28, raw.data(), sizeof(float) * raw.size());
+        st.arrow_raw.push_back(raw);   // [0] the template's (zeros when it has no arrow)
+    } else {
+        st.arrow_raw.emplace_back();
     }
     // The run-time copies, found as Probe finds them: part objects held in the screen's first 0x3000 bytes whose layout
     // is a PaMapIcon_00, their PaMapIconPlayer_00 layout, its N_PlayerRotate_00.
@@ -409,7 +702,12 @@ State Icons::ProbeArrow(CoopNativeTags::Game& game) {
         if (LayoutName(game, p + kPartLayoutAt).rfind(kIconLayout, 0) != 0) continue;
         const std::uint64_t turn = Find(game, PartObjectLayout(game, p, kPlayerLayout), "N_PlayerRotate_00");
         std::array<float, 8> w{};
-        if (turn != 0 && game.Read(turn + 0x60, w.data(), sizeof(float) * w.size())) st.run_arrow_words.push_back(w);
+        std::array<float, State::kRawWords> raw{};
+        if (turn != 0 && game.Read(turn + 0x60, w.data(), sizeof(float) * w.size()) &&
+            game.Read(turn + 0x28, raw.data(), sizeof(float) * raw.size())) {
+            st.run_arrow_words.push_back(w);
+            st.arrow_raw.push_back(raw);
+        }
     }
     return st;
 }
@@ -436,6 +734,12 @@ std::string Json(const State& st) {
     for (std::size_t k = 0; k < st.run_arrow_words.size(); ++k) {
         o += k ? ",[" : "[";
         for (std::size_t i = 0; i < st.run_arrow_words[k].size(); ++i) o += (i ? "," : "") + num(st.run_arrow_words[k][i]);
+        o += "]";
+    }
+    o += "],\"arrow_raw\":[";
+    for (std::size_t k = 0; k < st.arrow_raw.size(); ++k) {
+        o += k ? ",[" : "[";
+        for (std::size_t i = 0; i < st.arrow_raw[k].size(); ++i) o += (i ? "," : "") + num(st.arrow_raw[k][i]);
         o += "]";
     }
     o += std::string("],\"probe\":") + (st.probe ? "true" : "false") + ",\"shown\":[";
@@ -519,12 +823,38 @@ std::vector<std::string> Icons::Probe(CoopNativeTags::Game& game) {
 void Icons::Forget() {
     screen_ = layout_ = clip_ = table_ = 0;
     copies_ = {};
+    for (auto& t : texts_) t.Leave(steps_, now_ms_);   // (row 411: a label of the screen before may still be drawn)
+    game_arrows_.clear();
+    arrow_scan_wait_ = 0;
+    scale_here_ = false;   // (a new screen's panes: proven again by their own mark before any scale is written)
     shown_.clear();
 }
 
+// Row 379: one fade step (the copies' own alpha 0 while still shown); the next call, or Step, hides them.
 void Icons::HideAll(CoopNativeTags::Game& game) {
-    for (const std::size_t i : shown_) Show(game, copies_[i].pane, false);
+    FadeRest(game);
+    for (const std::size_t i : shown_) {
+        CoopNativeTags::FadeShow(game, copies_[i].pane, copies_[i].fade, false);
+        copies_[i].placed.reset();
+        copies_[i].placed_before.reset();
+    }
     shown_.clear();
+}
+
+// The copies faded out on a step before (not shown since: not in shown_) hidden; called before this step's fades.
+void Icons::FadeRest(CoopNativeTags::Game& game) {
+    for (std::size_t i = 0; i < kCopies; ++i) {
+        Copy& c = copies_[i];
+        const bool shown = std::find(shown_.begin(), shown_.end(), i) != shown_.end();
+        if (!shown && c.fade.Fading()) CoopNativeTags::FadeShow(game, c.pane, c.fade, false);
+    }
+}
+
+bool Icons::Settled() const {
+    for (const Copy& c : copies_) {
+        if (c.fade.Fading()) return false;
+    }
+    return true;
 }
 
 }  // namespace CoopMapIcons

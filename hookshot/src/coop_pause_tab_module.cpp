@@ -6,6 +6,7 @@
 // tests drive Page and Probe themselves).
 #include "coop_i18n.h"
 #include "coop_pause_tab.h"
+#include "coop_fresh.h"
 #include "coop_chat_history.h"
 #include "coop_list_pages.h"
 #include "coop_text_fit.h"
@@ -13,6 +14,7 @@
 #include "coop_browse.h"
 #include "coop_title.h"
 #include "coop_game_clock.h"
+#include "coop_show_step.h"
 
 #include <algorithm>
 #include <array>
@@ -25,6 +27,7 @@
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <vector>
 #include <utility>
 #include <string>
@@ -120,6 +123,7 @@ std::array<std::atomic<bool>, kMenuMost + 1> g_menu_line_pick{};
 std::atomic<int> g_menu_open{-1};
 std::atomic<int> g_strip_state{0};            // row 199: the tab strip's state at its last update
 std::atomic<std::uint64_t> g_strip_seen_ms{0};   // and when (GameMenuUp)
+std::atomic<std::uint64_t> g_strip_seen_present{0};   // and at which present (CoopFresh::Presents, MenuUpFrom)
 // Co-op's menu types into its row (a name, a port, the relay): the list's rows are the typing keys then, as for the
 // page's own fields (TypingLines): the key picked, Letter's letter (its place in kMenuLetters) and the rows shown
 // (empty while it does not type). g_mutex.
@@ -265,22 +269,58 @@ void SetVisible(void* ctx, std::uint64_t pane, bool on) {
     Call(ctx, kSetVisible, pane, on ? 1 : 0);
 }
 
+// Row 379 (one-frame flash, as the party HUD, map icons and name tags): one of our panes on these pages shown or hidden
+// through CoopShowStep::Step. The game's calc skips a hidden pane, and the pages slide and their words change while one
+// is hidden, so a pane shown straight after a plain hide drew one frame as its last calc left it (old place, old words).
+// A hide fades its own alpha to 0 first and hides it at the next call; called every step until Fading() is false.
+void FadeVisible(void* ctx, std::uint64_t pane, CoopShowStep::Fade& fade, bool want) {
+    if (pane == 0) return;
+    struct Ops {
+        void* ctx;
+        std::uint64_t pane;
+        bool shown() { return (Read<std::uint32_t>(pane + 0xa8) & 1u) != 0; }
+        std::optional<float> own() {
+            float a = 0.0f;
+            return CoopRuntime::Read(pane + 0x74, &a, sizeof a) ? std::optional<float>(a) : std::nullopt;
+        }
+        bool alpha(float a) {
+            HosCoopCall k{};
+            k.function = CoopRuntime::MainBase() + kPaneAlpha;
+            k.x[0] = pane;
+            k.s0 = a;
+            std::uint64_t r = 0;
+            return g_api->call(ctx, &k, &r);
+        }
+        bool show(bool on) { return Call(ctx, kSetVisible, pane, on ? 1 : 0); }
+    } ops{ctx, pane};
+    CoopShowStep::Step(ops, fade, want);
+}
+
 // A text pane's text from a label of the pack's (LayoutMsg/<file>), the way the game sets its own (coop_title.cpp's
 // SetRowTexts): [0x00] the message ref, [0x20] &file, [0x28] &label, [0x30] file, [0x50] label, [0x90] the pane's path.
-bool SetText(void* ctx, std::uint64_t layout, const std::string& path, const std::string& file, const std::string& label) {
-    if (file.size() >= 0x20 || label.size() >= 0x40 || path.size() >= 0x40) return false;
+// (the game's call's own count of the panes it set; nullopt: the call could not be made. chartab-0121: Snail's
+// Customize keys count as shown only when each of their panes took its text)
+std::optional<std::uint64_t> SetTextCount(void* ctx, std::uint64_t layout, const std::string& path,
+                                          const std::string& file, const std::string& label) {
+    if (file.size() >= 0x20 || label.size() >= 0x40 || path.size() >= 0x40) return std::nullopt;
     std::uint8_t b[0xd0] = {};
     const std::uint64_t base = g_api->scratch(ctx, b, sizeof b);
-    if (base == 0) return false;
+    if (base == 0) return std::nullopt;
     const std::uint64_t at_file = base + 0x30, at_label = base + 0x50, at_path = base + 0x90;
     std::memcpy(b + 0x20, &at_file, 8);
     std::memcpy(b + 0x28, &at_label, 8);
     std::memcpy(b + 0x30, file.c_str(), file.size() + 1);
     std::memcpy(b + 0x50, label.c_str(), label.size() + 1);
     std::memcpy(b + 0x90, path.c_str(), path.size() + 1);
-    if (g_api->scratch(ctx, b, sizeof b) != base) return false;
-    return Call(ctx, kMsgRefInit, base) && Call(ctx, kMsgRefSet, base, base + 0x20, base + 0x28, 1) &&
-           Call(ctx, kPaneText, layout, at_path, base, 1, 0);
+    if (g_api->scratch(ctx, b, sizeof b) != base) return std::nullopt;
+    std::uint64_t set = 0;
+    if (!Call(ctx, kMsgRefInit, base) || !Call(ctx, kMsgRefSet, base, base + 0x20, base + 0x28, 1) ||
+        !Call(ctx, kPaneText, layout, at_path, base, 1, 0, &set))
+        return std::nullopt;
+    return set & 0xffffffffu;
+}
+bool SetText(void* ctx, std::uint64_t layout, const std::string& path, const std::string& file, const std::string& label) {
+    return SetTextCount(ctx, layout, path, file, label).has_value();
 }
 
 // --- Live text: our own words in the game's text panes ---
@@ -310,10 +350,18 @@ struct LiveSlot {
     std::string fit_for;
     std::size_t fit_n = 0;
     bool fit_done = false;
+    bool said_no_width = false;   // (row 429: the row's 'no width kept' said once)
+    std::string learned_for;    // (row 429: a list value's words its drawn width was read for, FitPut; read once each)
+    bool said_box = false;      // (rows-0131: the kept box read not as the game keeps it, said once)
     bool fit_brief = false;     // the words' brief tag shown in place of their tag (FitPut: the two were too wide)
 };
 std::mutex g_live_mutex;        // the slots (the pages' updates come on several threads)
 LiveSlot g_live[kLiveSlots];
+// Row 429: the font's scale on the lists' rows, learned on their values (FitPut), for the language it was learned in
+// (another language may draw another font). g_live_mutex.
+CoopTextFit::FontScale g_row_scale;
+const CoopI18n::Lang* g_row_scale_lang = nullptr;
+bool g_row_scale_said = false;
 std::uint64_t g_live_gen = 0, g_live_ms = 0;
 
 // The slot's placeholder, looked up again for each opening of the pages (the reference the game makes for it now): a
@@ -428,12 +476,50 @@ bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& 
     const std::string shown = CoopTextFit::FitShown(words, tail, brief, l.fit_brief, l.fit_n);
     const bool drawn_before = l.shown == shown;   // (the game drew these words already: its width is theirs)
     if (!put(shown)) return false;
-    if (l.fit_done || !drawn_before || words.size() <= 4) return true;
+    // Row 429: a list value's drawn width teaches the font's scale on the lists' rows (once for each words it shows),
+    // whatever its own fit needs: the names beside it are measured by it.
+    const bool learn = drawn_before && RowValuePane(path) && l.learned_for != shown;
+    if (!learn && (l.fit_done || !drawn_before || words.size() <= 4)) return true;
     const std::uint64_t pane = TextPaneAt(ctx, layout, path);
-    const float drawn = pane != 0 ? Read<float>(pane + kPaneTextWidth) : 0.0f;
-    const float box = pane != 0 ? Read<float>(pane + kPaneBoxWidth) : 0.0f;
-    if (!(drawn > 0.0f) || !(box > 10.0f)) return true;
-    if (box < drawn * 0.5f) {   // (a box read under half the words: not the pane's real width; nothing cut, said once)
+    if (pane == 0) return true;
+    const float kept = Read<float>(pane + kPaneTextWidth);
+    const float box = Read<float>(pane + kPaneBoxWidth);
+    if (kept > 0.0f && !CoopTextFit::CentredBoxReads(Read<float>(pane + kPaneTextLeft), kept) && !l.said_box) {
+        // (the offsets read something else than the game's kept box: no scale is learned from it; said once a row)
+        l.said_box = true;
+        LOG_WARNING(Core, "coop: pause tab: {}: its kept box (+{:#x}..+{:#x}) reads {:.1f} {:.1f} {:.1f} {:.1f}, not a "
+                    "centred box (left -width/2): not the game's kept box?", path, kPaneTextBox, kPaneTextHeight,
+                    Read<float>(pane + kPaneTextLeft), Read<float>(pane + kPaneTextBox + 4), kept,
+                    Read<float>(pane + kPaneTextHeight));
+    }
+    if (learn) {
+        l.learned_for = shown;
+        if (CoopI18n::Current() != g_row_scale_lang) g_row_scale = {}, g_row_scale_lang = CoopI18n::Current();
+        if (!l.said_box && g_row_scale.Learn(kept, CoopNativeUi::Width(shown)) && !g_row_scale_said) {
+            g_row_scale_said = true;
+            LOG_INFO(Core, "coop: pause tab: the lists' rows' font scale {:.4f} a measure unit (learned on {}: '{}' "
+                     "drew {:.1f} wide)", g_row_scale.Of(1000) / 1000.0f, path, shown, kept);
+        }
+        if (l.fit_done || words.size() <= 4) return true;
+    }
+    // A list row's name: the game keeps no width for its left-aligned words, so they are measured with the font's
+    // scale its values taught (none yet: read again at the next set).
+    const bool measured = !(kept > 0.0f) && RowNamePane(path);
+    const float drawn = measured ? g_row_scale.Of(CoopNativeUi::Width(shown)) : kept;
+    if (!(drawn > 0.0f) || !(box > 10.0f)) {
+        // Row 429: the game keeps no width (+0x13c) for left-aligned text. Said once per row with the pane's kept box,
+        // so a run shows it (a list row's name: until a value of the lists taught the font's scale).
+        if (!l.said_no_width) {
+            l.said_no_width = true;
+            LOG_INFO(Core, "coop: pause tab: {} not fitted yet: the game keeps no width for it (+{:#x} {:.1f}, box {:.1f}; "
+                     "kept box {:.1f} {:.1f} {:.1f} {:.1f}){}", path, kPaneTextWidth, kept, box,
+                     Read<float>(pane + kPaneTextLeft), Read<float>(pane + kPaneTextBox + 4), kept,
+                     Read<float>(pane + kPaneTextHeight),
+                     RowNamePane(path) ? " - measured once the lists' font scale is learned" : "");
+        }
+        return true;
+    }
+    if (!measured && box < drawn * 0.5f) {   // (a box read under half the drawn words: not the pane's real width; nothing cut, said once)
         l.fit_done = true;
         LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide, its box read {:.0f}: not trusted, left whole", path, drawn, box);
         return true;
@@ -442,10 +528,10 @@ bool FitPut(void* ctx, std::uint64_t layout, const std::string& path, LiveSlot& 
         l.fit_done = true;
     } else if (!l.fit_brief && !brief.empty() && CoopTextFit::FitShown(words, tail, brief, true, 0) != shown) {
         l.fit_brief = true;   // (the brief tag first: the words before it may fit whole beside it)
-        LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide in a box of {:.0f}: its tag made brief", path, drawn, box);
+        LOG_INFO(Core, "coop: pause tab: {} {} {:.0f} wide in a box of {:.0f}: its tag made brief", path, measured ? "measured" : "drew", drawn, box);
     } else {
         l.fit_n = n;
-        LOG_INFO(Core, "coop: pause tab: {} drew {:.0f} wide in a box of {:.0f}: cut to {} letters", path, drawn, box, n);
+        LOG_INFO(Core, "coop: pause tab: {} {} {:.0f} wide in a box of {:.0f}: cut to {} letters", path, measured ? "measured" : "drew", drawn, box, n);
     }
     return true;
 }
@@ -519,6 +605,7 @@ bool g_snail_open = false, g_snail_fallback = false;
 // its close applied the look, so a change made before co-op let go of it stayed a preview, never sent nor saved.
 bool g_snail_changed = false;
 std::uint64_t g_snail_screen = 0, g_snail_layout = 0, g_snail_seen_ms = 0, g_snail_gen = 0, g_snail_pad_last = 0;
+std::uint64_t g_snail_reads = 0;   // pad reads since his screen's last update (SnailPadFrom)
 std::uint64_t g_snail_edge_ms = 0;   // when his screen's state was first seen open (0: not open), SnailEdgeFrom
 // Which layouts are his Customize screen's: looked at again at each opening (CoopPauseTab::ScreenPanes, row 262).
 ScreenPanes g_snail_layouts;
@@ -530,6 +617,7 @@ std::string g_snail_failed_said;   // (the panes last named as not set: said onc
 bool g_snail_wait = false;   // his screen open, his panes not found in its layout: co-op waits (keys kept from his rows)
 CoopMenuNav::Repeat g_snail_repeat;     // his screen's held Up / Down (SnailPad)
 std::uint64_t g_snail_repress = 0;     // a repeat let go at the last read, pressed again at this one (SnailPad)
+std::uint64_t g_snail_kept = 0;        // a B or - co-op took (its mixer), held back from him until let go (GameKeys)
 std::atomic<bool> g_snail_driven{false};   // (CharacterCustomizeOpen: any thread)
 // menu-customize-01113: his screen's keys as the game's guide keys (the pack's Pa_CoopKeyY_00 / Pa_CoopKeyA_00 in his
 // layout, stored hidden: merge_tables.py add_snail_keys), looked up at each opening (0: not in this layout, a kit not
@@ -537,11 +625,34 @@ std::atomic<bool> g_snail_driven{false};   // (CharacterCustomizeOpen: any threa
 std::uint64_t g_snail_key_page = 0, g_snail_key_mix = 0;
 std::array<int, 2> g_snail_keys_on{-1, -1};
 
+// chartab-0121 (owner, v0.12.0: "no more indicator to pick the exact hue or change page"): a copied part's text panes
+// are not given their "<part>-<pane>" labels by the game when its layout is made (the - tabs' copies Pa_Category_04..06
+// are set by the module too: ApplyMinus), so the two keys showed with empty words and no button letter, nothing at
+// all, while the title had dropped its worded hints for them. Each key's button letter and words are set here, as the
+// game sets its own guide keys (kPaneText on the part's "@" panes: PaGuideKey_00 has @T_Icon_00 and @T_Guide_00), and
+// the keys count as shown only when all four took their text; otherwise the title keeps the hints in words.
 void SnailKeysLookUp(void* ctx, std::uint64_t layout) {
     g_snail_key_page = FindOwnPane(ctx, layout, "Pa_CoopKeyY_00");
     g_snail_key_mix = FindOwnPane(ctx, layout, "Pa_CoopKeyA_00");
     g_snail_keys_on = {-1, -1};
-    g_snail.SetKeysShown(g_snail_key_page != 0 && g_snail_key_mix != 0);
+    bool texts = g_snail_key_page != 0 && g_snail_key_mix != 0;
+    std::string said;
+    for (const char* key : CoopSnailCustom::kKeyParts) {
+        for (const char* pane : CoopSnailCustom::kKeyPanes) {
+            if (!texts) break;
+            const std::string path = std::string(key) + "/" + pane, label = std::string(key) + "-" + pane;
+            const auto n = SetTextCount(ctx, layout, path, "LayoutMsg/CharacterCustomize_00", label);
+            said += fmt::format("{}{} {}", said.empty() ? "" : ", ", path, n ? static_cast<long long>(*n) : -1ll);
+            texts = n.value_or(0) != 0;
+        }
+    }
+    g_snail.SetKeysShown(CoopSnailCustom::KeysShownFrom(g_snail_key_page != 0, g_snail_key_mix != 0, texts));
+    LOG_INFO(Core, "coop: characters: Character Select's Customize screen keys: Y part {:#x}, A part {:#x}, texts set "
+                   "[{}]: {}",
+             g_snail_key_page, g_snail_key_mix, said,
+             g_snail_key_page != 0 && g_snail_key_mix != 0 && texts ? "shown as the game's guide keys"
+                                                                    : "the title keeps its worded hints");
+    if (!texts) g_snail_key_page = g_snail_key_mix = 0;   // (never shown empty)
 }
 
 // Each key shown while it does something (both hidden: on = {false, false}); only a change is written.
@@ -667,7 +778,7 @@ void SnailScreen(void* ctx, std::uint64_t screen) {
             return;
         case SnailEdge::kOpen: break;
     }
-    g_snail_seen_ms = now;
+    g_snail_seen_ms = now, g_snail_reads = 0;
     if (!g_snail_open || screen != g_snail_screen || layout != g_snail_layout) {
         g_snail_open = true, g_snail_fallback = false;
         g_snail_screen = screen, g_snail_layout = layout, ++g_snail_gen;
@@ -750,7 +861,8 @@ void SnailScreen(void* ctx, std::uint64_t screen) {
 // The pad while his screen is open: the buttons the game gets (or nothing to do: false).
 bool SnailPad(std::uint64_t in, std::uint64_t* out) {
     std::lock_guard lock(g_snail_mutex);
-    const CoopPauseTab::SnailPadState seen = CoopPauseTab::SnailPadFrom(g_snail_seen_ms, NowMs());
+    if (g_snail_reads < ~std::uint64_t{0}) ++g_snail_reads;
+    const CoopPauseTab::SnailPadState seen = CoopPauseTab::SnailPadFrom(g_snail_seen_ms, NowMs(), g_snail_reads);
     if (g_snail_open && seen == CoopPauseTab::SnailPadState::kGone) SnailClose("not seen");
     std::uint64_t down = in & ~g_snail_pad_last;
     g_snail_pad_last = in;
@@ -765,6 +877,7 @@ bool SnailPad(std::uint64_t in, std::uint64_t* out) {
     const bool driving = g_snail_open && seen == CoopPauseTab::SnailPadState::kDrive;
     if (!driving) {
         g_snail_repress = 0;   // (none left over for his screen's next opening)
+        g_snail_kept = 0;
     } else if (g_snail_repress != 0) {
         down |= g_snail_repress & in;   // (pressed again now: his step and the driver's)
         g_snail_repress = 0;
@@ -778,8 +891,11 @@ bool SnailPad(std::uint64_t in, std::uint64_t* out) {
     constexpr std::uint64_t kDirs = kUp | kDown | kLeft | kRight | kStickUp | kStickDown | kStickLeft | kStickRight;
     std::uint64_t pass = kDirs | kB | kMinus | kPadPlus;
     if (g_snail.Active()) {
-        g_snail.Pad(down);
-        if (g_snail.Editing()) pass &= ~(kB | kMinus);   // (B leaves co-op's mixer, not his screen)
+        // (the driver's own word on what he gets: B out of the mixer is co-op's, at its press and while held)
+        const std::uint64_t his = g_snail.Pad(down);
+        pass = GameKeys(in, down, his, g_snail.Editing(), &g_snail_kept);
+    } else {
+        g_snail_kept = 0;
     }
     *out = in & pass & ~let_go;
     return true;
@@ -890,9 +1006,12 @@ SessionView ViewNow(View view) {
     v.players = seen.connected ? static_cast<int>(seen.players.size()) : 0;
     v.s.listed = v.players;
     v.s.page = g_players_page.load();
-    if (view == View::kPlayers && v.s.in_one) {   // (the session's chat to look back at, row 282: as the banner words it)
+    if ((view == View::kPlayers || view == View::kChat) && v.s.in_one) {   // (the session's chat to look back at, row 282;
+                                                                          // the Chat view's too, row 340)
         v.s.chat_page = g_chat_page.load();
-        for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) v.chat.push_back(l.notice ? CoopI18n::Tr(l.text) : l.text);
+        for (const CoopHook::ChatLine& l : CoopHook::ChatHistory()) {   // ("12:03 Saria: hi", chat-box-340)
+            v.chat.push_back(CoopChatHistory::Stamped(l.age_ms, l.notice ? CoopI18n::Tr(l.text) : l.text));
+        }
     }
     if (seen.connected) {
         for (const CoopLobby::PlayerSeen& p : seen.players) {
@@ -907,11 +1026,12 @@ SessionView ViewNow(View view) {
         v.own_mutes = p->own_mutes;
         v.host_mutes = p->host_mutes;
     }
-    if (view == View::kMain && !v.s.in_one && !v.s.by_launcher) {
+    // (row 339b: the Host and Join views show the status card too, with these settings on it: DetailLines)
+    if ((view == View::kMain || view == View::kHost || view == View::kJoin) && !v.s.in_one && !v.s.by_launcher) {
         v.room_name = CoopPause::RoomName();
         v.s.list_room = CoopPause::ListRoom();
         v.s.auto_rejoin = CoopPause::AutoRejoin();
-        v.s.rejoining = v.s.auto_rejoin && CoopPause::AutoRejoining();
+        v.s.rejoining = CoopPause::AutoRejoining();   // (a drop is tried again with the setting off too: reconnect)
     }
     if (view == View::kLan) {
         v.search = BrowseSearch();
@@ -954,7 +1074,8 @@ SessionView ViewNow(View view) {
         v.s.rejoin = CoopPause::Rejoin(&v.rejoin_host);
         v.relay_set = CoopPause::RelaySet();   // (co-op's own lock: before ours, never inside it)
     }
-    if (view == View::kSession || view == View::kMain || view == View::kPassword) {   // (the details list)
+    if (view == View::kSession || view == View::kMain || view == View::kPassword ||
+        view == View::kHost) {   // (the details list; row 339b: the Host view's card)
         v.s.has_password = v.s.hosting && st.password[0] != 0;
         v.s.password_shown = v.s.has_password && g_show_password.load();
         if (v.s.password_shown) v.host_password.assign(st.password, strnlen(st.password, sizeof st.password));
@@ -1018,7 +1139,7 @@ std::uint64_t g_cells_gen = 0;
 // (the list's panes: kListRows, and the eighth, Pa_List_07, only Settings and look shows: kMenuMost a page)
 constexpr int kLinePanes = kMenuMost + 1;
 std::array<std::uint64_t, kLinePanes> g_list_panes{};
-std::array<int, kLinePanes> g_list_vis{};
+std::array<CoopShowStep::Fade, kLinePanes> g_list_vis{};   // row 379: FadeVisible
 std::array<float, kLinePanes> g_list_alpha{};
 std::array<float, kLinePanes> g_list_home{};   // their own x (+0x6c) as the layout puts them (Settings and look moves them)
 // Our page's five rows: dimmed while the list has the pad (the game's cursor frame stays on its row there); on the
@@ -1031,6 +1152,9 @@ std::uint64_t g_rows_keep = 0;   // (the button left shown in a moment's hiding,
 // line of text (the details' header and their problem or hint), as Longshot Settings' header.
 std::array<std::array<std::uint64_t, 2>, kLinePanes> g_list_box{};
 std::array<std::array<bool, 2>, kLinePanes> g_list_box_own{};   // (as the layout has them: shown again so)
+// (row 355 (c): each box's own bit as the first opening read it, -1 not yet: LayoutOwnShown. The panes live on across
+// openings with the bits we set, so a later reading is ours, not the layout's)
+std::array<std::array<int, 2>, kLinePanes> g_list_box_seen = CoopPauseTab::NoneSeen<kLinePanes>();
 std::array<int, kLinePanes> g_list_box_vis{};
 // Each list row's own value arrows (N_Content_00): shown only on a line that changes with Left and Right (ListLine::
 // arrows: the typing keys' Letter).
@@ -1171,7 +1295,7 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
             g_list_panes[k] = IsPart(pane) ? pane : 0;
             if (i > 0) g_cell_pane_at[k - 1] = g_list_panes[k];
             if (i == 0) g_head_pane_at = g_list_panes[k];
-            g_list_vis[k] = -1, g_list_alpha[k] = -1, g_list_box_vis[k] = -1, g_list_box[k] = {};
+            g_list_vis[k] = {}, g_list_alpha[k] = -1, g_list_box_vis[k] = -1, g_list_box[k] = {};
             g_list_arrows[k] = 0, g_list_arrows_vis[k] = 0;
             g_list_home[k] = IsPart(pane) ? Read<float>(pane + 0x6c) : 0.0f;
             if (!IsPart(pane)) continue;
@@ -1188,7 +1312,7 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
             g_plus_line_frames[k] = LookFrame(ctx, ours, name, layout, anim);
             for (std::size_t j = 0; j < 2; ++j) {
                 const std::uint64_t b = g_list_box[k][j];
-                g_list_box_own[k][j] = b != 0 && (Read<std::uint32_t>(b + 0xa8) & 1u) != 0;
+                g_list_box_own[k][j] = b != 0 && LayoutOwnShown(&g_list_box_seen[k][j], (Read<std::uint32_t>(b + 0xa8) & 1u) != 0);
             }
         }
         for (int r = 0; r < kRows; ++r) {
@@ -1214,6 +1338,9 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
     MenuList ml;
     if (menu) {   // (co-op's menu's page: its rows; the lines' menu rows kept for the pad and the mouse)
         ml = MenuLines(v.menu, v.menu_tab, v.menu_top, v.s.menu_list, g_menu_per_page.load());
+        for (std::size_t k = 0; k < ml.lines.size() && k < static_cast<std::size_t>(kLinePanes); ++k) {
+            if (g_list_arrows[k] == 0) TypedArrows(&ml.lines[k]);   // (no arrows in the row: typed, as before)
+        }
         // (kept within the rows, or with the selected row in view; not over a header click made since the view was
         // read: a review's lost update)
         int was = v.menu_top;
@@ -1262,7 +1389,7 @@ void LiveCells(void* ctx, std::uint64_t layout, std::uint64_t gen, const Session
                 g_list_box_vis[k] = box;
             }
         }
-        if (g_list_vis[k] != (on ? 1 : 0)) SetVisible(ctx, pane, on), g_list_vis[k] = on ? 1 : 0;
+        FadeVisible(ctx, pane, g_list_vis[k], on);
         if (const int arrows = on && lines[k].arrows ? 1 : 0; g_list_arrows[k] != 0 && g_list_arrows_vis[k] != arrows) {
             SetVisible(ctx, g_list_arrows[k], arrows != 0), g_list_arrows_vis[k] = arrows;
         }
@@ -1366,6 +1493,7 @@ std::uint64_t g_tap = 0, g_tap_until = 0, g_tap_next = 0;   // (a button held fo
 std::atomic<int> g_tap_downs{0};   // (the steps toward Title Screen so far)
 std::atomic<std::uint64_t> g_pages_seen_ms{0};
 std::atomic<std::uint64_t> g_pages_seen_game_ms{0};   // (the same, on the game's clock: ToTitle)
+std::atomic<std::uint64_t> g_pages_seen_present{0};   // (the same, at which present: CoopFresh::Presents, PagesUpFrom)
 std::atomic<int> g_pages_seen_state{-1}, g_pages_seen_page{-1};
 std::atomic<std::uint64_t> g_test_tab_in{0}, g_test_tab_out{0};   // (the last pad with buttons, in and out: TestState)
 int g_set_keep = -1;
@@ -1482,7 +1610,7 @@ void ChangeSetting(int index, int dir) {
 std::uint64_t g_set_gen = 0;
 std::array<std::uint64_t, kSettingListRows> g_set_list{};
 std::array<std::uint64_t, kSettingRows> g_set_rows{};
-std::array<int, kSettingListRows> g_set_vis{};
+std::array<CoopShowStep::Fade, kSettingListRows> g_set_vis{};   // row 379: FadeVisible
 std::array<float, kSettingListRows> g_set_alpha{};
 // Settings a page: seven when the pack's page has its eighth list row (Pa_List_07), else six. Any thread.
 std::atomic<int> g_set_per_page{kSettingsPerPage};
@@ -1503,7 +1631,7 @@ void LiveSettings(void* ctx, std::uint64_t layout, std::uint64_t gen) {
             std::snprintf(name, sizeof name, "Pa_List_%02d", i);
             const std::uint64_t pane = PaneIn(ctx, page, name);
             g_set_list[static_cast<std::size_t>(i)] = IsPart(pane) ? pane : 0;
-            g_set_vis[static_cast<std::size_t>(i)] = -1, g_set_alpha[static_cast<std::size_t>(i)] = -1;
+            g_set_vis[static_cast<std::size_t>(i)] = {}, g_set_alpha[static_cast<std::size_t>(i)] = -1;
             if (const std::uint64_t mark = PaneIn(ctx, PartLayout(page, name), "P_CheckMark_00"); mark != 0) {
                 SetVisible(ctx, mark, false);   // (an Options row's check mark: never ours)
             }
@@ -1552,7 +1680,7 @@ void LiveSettings(void* ctx, std::uint64_t layout, std::uint64_t gen) {
             LiveText(ctx, layout, gen, path, SetValueSlot(i),
                      lines[k].value.empty() ? std::string(" ") : CoopI18n::Tr(lines[k].value));
         }
-        if (g_set_vis[k] != (on ? 1 : 0)) SetVisible(ctx, pane, on), g_set_vis[k] = on ? 1 : 0;
+        FadeVisible(ctx, pane, g_set_vis[k], on);
         // (the header a little dim, as the browser's; a setting bright when picked, or all while the rows have the pad)
         const std::size_t at = static_cast<std::size_t>(at_page * per_page + i - 1);
         const bool fixed = i > 0 && at < rows.size() && rows[at].fixed;
@@ -2145,20 +2273,20 @@ void ApplyPages(void* ctx, const Facts& f, const Page::Do& d) {
     }
 }
 
-// A screen's own menu sound by name (kScreenSound), on its update.
+// A screen's own menu sound by name, on its update (CoopModsRuntime::ScreenSound: the screen's sound user's search,
+// then kScreenSound; row 424: kScreenSound returns nothing, so the search says whether the game knows the name).
 void PlaySound(void* ctx, std::uint64_t screen, const char* name) {
-    const std::uint64_t at = g_api->scratch(ctx, name, std::strlen(name) + 1);
-    std::uint64_t started = 0;
-    if (at == 0 || !Call(ctx, kScreenSound, screen, at, 0, 0, 0, &started)) return;
-    // (each name's first play said once: whether the game knows it, bit 0 started. menu-polish-01113: B's
-    // "button_cancel" was never heard in a run; a name the game does not know is silent)
+    const CoopModScreens::Sound got = CoopModsRuntime::ScreenSound(g_api, ctx, screen, name);
+    // (each name's first play, and each change of what it did, said once; menu-polish-01113: B's "button_cancel" was
+    // never heard in a run, a name the game does not know is silent)
     static std::mutex said_mutex;
-    static std::vector<std::string> said;
+    static std::vector<std::pair<std::string, CoopModScreens::Sound>> said;
     std::lock_guard lock(said_mutex);
-    if (std::find(said.begin(), said.end(), name) == said.end()) {
-        said.emplace_back(name);
-        LOG_INFO(Core, "coop: pause tab: the menu sound {} {}", name, (started & 1) != 0 ? "started" : "NOT started (unknown name?)");
-    }
+    auto it = std::find_if(said.begin(), said.end(), [&](const auto& s) { return s.first == name; });
+    if (it != said.end() && it->second == got) return;
+    if (it == said.end()) said.emplace_back(name, got);
+    else it->second = got;
+    LOG_INFO(Core, "coop: pause tab: the menu sound {} {}", name, CoopModScreens::SoundSaid(got));
 }
 
 // --- The - menu's tabs of ours (0.11.9): Multiplayer, Lobby, Mods, right of Map ---
@@ -2192,6 +2320,87 @@ struct GuidePart {
 };
 std::array<GuidePart, kGuideParts> g_guide{};
 bool g_guide_logged = false;
+// Row 339b: the footer's "A Select" key on our - pages (the game's own guide said only "Back" there): the pack's
+// Pa_CoopGuide_00 (pause_menu.py GUIDE_KEY), a copy of the strip's Pa_Guide_04 under the footer's alignment pane, which
+// places it beside the game's keys; stored hidden. Its letter is the pack's label (the game's A, U+E040), its words the
+// game's own Guide_Select. 0: not in this strip or a text not set (the game's guide alone, as 0.12.0: never shown
+// empty). g_coop_guide_on: what it shows now (-1 not set since the lookup); g_coop_guide_texts: its texts set (at its
+// first showing, as the - tabs' words: the strip's message file is the one the game reads then).
+std::uint64_t g_coop_guide = 0, g_coop_guide_layout = 0;
+int g_coop_guide_on = -1;
+bool g_coop_guide_texts = false;
+int g_coop_guide_frames = 0;   // strip updates it has been shown (CoopGuideFits judges it at kGuideCheckFrames)
+constexpr const char* kCoopGuide = "Pa_CoopGuide_00";
+
+void CoopGuideLookUp(void* ctx, std::uint64_t layout) {
+    g_coop_guide = FindOwnPane(ctx, layout, kCoopGuide);
+    g_coop_guide_layout = layout, g_coop_guide_on = -1, g_coop_guide_texts = false, g_coop_guide_frames = 0;
+    if (g_coop_guide == 0) {
+        LOG_INFO(Core, "coop: pause tab: no footer A key in this strip (an older pack): the game's guide alone");
+        return;
+    }
+    SetVisible(ctx, g_coop_guide, false);   // (a strip opened again on the same layout: hidden until ours is lit)
+    g_coop_guide_on = 0;
+}
+
+// Shown while one of our tabs is lit (CoopPauseTab::MinusGuideKeyShown); only a change is written. Its letter and
+// words are set before it first shows; when either is not set it stays hidden for this strip (said once).
+// Whether the game laid our shown key clear of its own shown keys ("Back"; CoopPauseTab::FooterKeysClash): each
+// shown Pa_Guide_00..04's global matrix against ours and our size. False, with the reason logged, on a clash or a read
+// that failed.
+bool CoopGuideFits() {
+    float m[12] = {};
+    const float w = Read<float>(g_coop_guide + 0x58), h = Read<float>(g_coop_guide + 0x5c);
+    if (!CoopRuntime::Read(g_coop_guide + 0x28, m, sizeof m)) {
+        LOG_INFO(Core, "coop: pause tab: footer A key: its place not readable: hidden, the game's guide alone");
+        return false;
+    }
+    for (int i = 0; i < kGuideParts; ++i) {
+        const std::uint64_t part = g_guide[static_cast<std::size_t>(i)].part;
+        if (part == 0 || part == g_coop_guide || (Read<std::uint32_t>(part + 0xa8) & 1u) == 0) continue;
+        float g[12] = {};
+        const bool read = CoopRuntime::Read(part + 0x28, g, sizeof g);
+        if (read && !FooterKeysClash(m, w, h, g)) continue;
+        LOG_INFO(Core, "coop: pause tab: footer A key at ({:.0f}, {:.0f}) {:.0f} x {:.0f} on the game's guide {} at "
+                       "({:.0f}, {:.0f}){}: hidden, the game's guide alone",
+                 m[9], m[10], w, h, i, read ? g[9] : 0.0f, read ? g[10] : 0.0f, read ? "" : " (not readable)");
+        return false;
+    }
+    LOG_INFO(Core, "coop: pause tab: footer A key at ({:.0f}, {:.0f}) {:.0f} x {:.0f}: clear of the game's keys", m[9],
+             m[10], w, h);
+    return true;
+}
+
+void CoopGuideShow(void* ctx, bool want) {
+    if (g_coop_guide == 0) return;
+    if (want && g_coop_guide_on == 1) {
+        // (a few updates shown: where the game laid it, once per strip; on "Back" it goes for this strip)
+        if (g_coop_guide_frames < kGuideCheckFrames && ++g_coop_guide_frames == kGuideCheckFrames && !CoopGuideFits()) {
+            SetVisible(ctx, g_coop_guide, false);
+            g_coop_guide = 0;
+        }
+        return;
+    }
+    if (g_coop_guide_on == (want ? 1 : 0)) return;
+    if (want && !g_coop_guide_texts) {
+        const std::string part = kCoopGuide;
+        const auto icon = SetTextCount(ctx, g_coop_guide_layout, part + "/T_Icon_00", "LayoutMsg/MenuOverlay_00",
+                                       part + "-T_Icon_00");
+        const auto words = SetTextCount(ctx, g_coop_guide_layout, part + "/T_Guide_00", "LayoutMsg/MenuOverlay_00",
+                                        "Guide_Select");
+        const bool ok = icon.value_or(0) != 0 && words.value_or(0) != 0;
+        LOG_INFO(Core, "coop: pause tab: footer A key {:#x}: letter {}, words {}: {}", g_coop_guide,
+                 icon ? static_cast<long long>(*icon) : -1ll, words ? static_cast<long long>(*words) : -1ll,
+                 ok ? "shown on our pages" : "texts not set, the game's guide alone");
+        if (!ok) {
+            g_coop_guide = 0;   // (never shown empty; stored hidden, and hidden at the lookup)
+            return;
+        }
+        g_coop_guide_texts = true;
+    }
+    SetVisible(ctx, g_coop_guide, want);
+    g_coop_guide_on = want ? 1 : 0;
+}
 float g_minus_page_x = 0.0f;   // Pa_CoopMinus_00's own x (LookMinusPage), the slide's offsets added to it
 // The strip's L and R labels (T_BtnL_00, T_BtnR_00) and their own places; whether the row is laid out as ours now.
 std::array<std::uint64_t, 2> g_strip_btns{};
@@ -2209,6 +2418,7 @@ std::atomic<bool> g_minus_native_now{false};     // (the same, for the other scr
 std::atomic<std::uint64_t> g_strip_gen_now{0};   // the strip's opening (Page::Track), for CoopMenu_00's update
 std::uint64_t g_coop_screen = 0, g_coop_layout = 0;   // (g_mutex) CoopMenu_00 as its page was looked up in
 std::atomic<std::uint64_t> g_coop_open_ms{0}, g_coop_seen_ms{0};   // its page looked up, its last update (0: none)
+std::atomic<std::uint64_t> g_coop_seen_present{0};   // (its last update's present, CoopFresh: a held game's kept)
 std::atomic<std::uint32_t> g_minus_live_epoch{0};   // (each look-up: the page's texts set again, a new layout's panes)
 
 void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
@@ -2218,6 +2428,7 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
         g_minus_shown = false;
         g_strip_btns = {}, g_strip_moved = false;
         g_minus_native = false, g_minus_native_now = false;
+        g_coop_guide = 0, g_coop_guide_layout = 0, g_coop_guide_on = -1, g_coop_guide_texts = false;
     }
     if (g_strip_looked || !calls || f.layout == 0) return;
     g_strip_looked = true;
@@ -2251,6 +2462,7 @@ void LookStrip(void* ctx, bool calls, const Facts& f, std::uint64_t gen) {
         g.words = part_layout != 0 ? PaneIn(ctx, part_layout, "T_Guide_00") : 0;
     }
     g_guide_logged = false;
+    CoopGuideLookUp(ctx, f.layout);
     for (int i = 0; i < kMinusTabs; ++i) {
         char name[16];
         std::snprintf(name, sizeof name, "Pa_Category_%02d", 4 + i);
@@ -2321,6 +2533,7 @@ void ApplyMinus(void* ctx, const Facts& f, const Page::Do& d) {
     g_minus_lit_was = d.minus_shown ? d.minus_lit : -1;
     if (!d.minus_shown) g_mslide_ms = 0;
     for (int i = 0; i < kMinusTabs; ++i) SetVisible(ctx, g_minus_panes[static_cast<std::size_t>(i)], d.minus_shown);
+    CoopGuideShow(ctx, MinusGuideKeyShown(d.minus_shown, d.minus_lit));   // (row 339b: the footer's A key)
     if (!d.minus_shown) return;
     if (static_cast<int>(Read<std::uint32_t>(f.screen + kStripTabs)) < 4 + kMinusTabs) return;   // (an older strip)
     for (int i = 0; i < kMinusTabs; ++i) {
@@ -2457,10 +2670,12 @@ struct MinusList {
     std::uint64_t pane = 0, arrows = 0;
     std::array<std::uint64_t, 2> box{};
     std::array<bool, 2> box_own{};
-    int vis = -1, box_vis = -1, arrows_vis = -1;
+    CoopShowStep::Fade vis;   // row 379: FadeVisible
+    int box_vis = -1, arrows_vis = -1;
     float alpha = -1.0f;
 };
 std::array<MinusList, kLinePanes> g_minus_lists{};
+std::array<std::array<int, 2>, kLinePanes> g_minus_box_seen = CoopPauseTab::NoneSeen<kLinePanes>();   // (row 355 (c), as g_list_box_seen)
 // The list's ZL and ZR (row 264): the game's own button icons beside the heading of a list with pages. The game shows a
 // button as a letter of its button-icon font (External_00) in an icon pane of its own, never inside words
 // (coop_list_pages.h: in our heading's words pane the letters drew as empty boxes). Our page is a copy of the System
@@ -2469,23 +2684,41 @@ std::array<MinusList, kLinePanes> g_minus_lists{};
 // the heading has pages the picture shows with only those two keys, their labels hidden, each key's icon the game's own
 // GuideKeyIcon message (Longshot points those letters at the player's own controls), one left and one right of the
 // heading row, as the strip's L and R stand either side of its tabs. Looked up with the page (LookMinusPage).
+// Row 339b: the same picture's card (its paper window P_BG_00, drawn through its capture C_Base_00 into P_Base_00: the
+// System page's own dark burnt-paper card behind its controller picture) is the list's panel (ListCardShown): the
+// picture then shows with the card alone, or with the card and the keys.
 struct MinusKeys {
     std::uint64_t picture = 0;              // Pa_SystemController_00's pane (0: not found, the heading alone)
     std::array<std::uint64_t, 2> keys{};    // its Pa_BtnZL_00, Pa_BtnZR_00
+    std::array<std::uint64_t, 2> card{};    // its C_Base_00, P_Base_00 (0: not found, no card)
     std::vector<std::uint64_t> hide;        // the picture's other panes, and the two keys' labels
-    int vis = -1;                           // shown (1) or not (0) as last set; -1 not set
+    int vis = -1;                           // what shows as last set (bit 0 the keys, bit 1 the card); -1 not set
     float alpha = -1.0f;
     bool icons_said = false;
 };
 MinusKeys g_minus_keys;
-// The picture's panes other than the ZL and ZR keys (PaSystemController_00: N_All_00's and N_Basic_00's children).
-constexpr const char* kKeysOthers[] = {"N_CapGuide_00", "N_CapGuideSh_00", "C_Base_00", "P_Base_00", "P_ReCapGuide_00",
-                                       "P_Guide_00", "N_L_00", "N_R_00", "N_Minus_00", "N_Plus_00", "N_LStick_00",
-                                       "N_ABXY_00", "N_CrossKey_00", "N_RStick_00"};
-// Each key's part in its own N_ZL_00 / N_ZR_00 (the game's at (-+268, 0)): the picture at (540, -146) on the page,
-// N_Basic_00 at (0, 230) in it, N_ZL_00 / N_ZR_00 at (-+580, 210), each key's icon 213.28 inward of its part and 8 up;
-// so the ZL icon's centre stands at (-490, 420) and ZR's at (1570, 420): level with the heading row (pause_menu.py: the
-// rows at x 540, 1880 wide, the heading at y 420), 90 outside its ends. ZL's x is -kKeyX, ZR's kKeyX.
+// The picture's panes other than the ZL and ZR keys and the card (PaSystemController_00: N_All_00's and N_Basic_00's
+// children).
+constexpr const char* kKeysOthers[] = {"N_CapGuide_00", "N_CapGuideSh_00", "P_ReCapGuide_00", "P_Guide_00", "N_L_00",
+                                       "N_R_00", "N_Minus_00", "N_Plus_00", "N_LStick_00", "N_ABXY_00", "N_CrossKey_00",
+                                       "N_RStick_00"};
+constexpr const char* kCardPanes[] = {"C_Base_00", "P_Base_00"};
+// tabs-card-0121 (rc4 shots 18 / 34: the controller drawn over our list): the capture C_Base_00 holds, beside the card
+// P_BG_00, the System page's controls guide: its title A_Title_00, the controller picture Pa_Controller_00 and the
+// guide's label lines N_Guide_00 (the game's PaSystemController_00). Ours hides them, so only the card is captured;
+// the System page's own picture is another copy of the part, untouched. Any of them missing: no card (keys alone).
+constexpr const char* kCardOthers[] = {"A_Title_00", "Pa_Controller_00", "N_Guide_00"};
+// The card where the list is: in the game's place (the picture at (540, -146) on the page, PaSystemMenu_00; P_Base_00 at
+// (0, 60) in it, 2560 x 1360) it spans y -766..594, but the list's eight rows (pause_menu.py: ROW_TOP 420, ROW_STEP
+// -172, 126 high) span 483..-847, centre -182. So the picture goes kCardDrop lower (its y kPictureY - kCardDrop): the
+// card centred on the rows, -862..498 (15 to spare each end; x -740..1820 around the rows' -420..1500, clear of the
+// buttons' column at -1690..-970 and of the title's shown name and underline, whose bottom is near 570).
+constexpr float kPictureY = -146.0f, kCardDrop = 96.0f;
+// Each key's part in its own N_ZL_00 / N_ZR_00 (the game's at (-+268, 0)): the picture at (540, -146 - kCardDrop) on
+// the page, N_Basic_00 at (0, 230) in it, N_ZL_00 / N_ZR_00 at (-+580, 210), each key's icon 213.28 inward of its part
+// and 8 up; so with the key at y kKeyY + kCardDrop the ZL icon's centre stands at (-490, 420) and ZR's at (1570, 420):
+// level with the heading row (pause_menu.py: the rows at x 540, 1880 wide, the heading at y 420), 90 outside its ends.
+// ZL's x is -kKeyX, ZR's kKeyX.
 constexpr float kKeyX = 663.0f, kKeyY = 118.0f;
 // The keys' icons: the game's own messages (StaticMsg/GuideKeyIcon's ZL and ZR), or the System page's own texts for
 // them (LayoutMsg/PlusMenu_00) when that file is not loaded.
@@ -2517,26 +2750,86 @@ constexpr int kMinusSlots = kRows + 2 * kLinePanes;
 constexpr int kMinusHelpSlot = kMinusSlots;
 constexpr std::uint32_t kHelpPlaceholder = 512;
 constexpr const char* kMinusHelpPath = "Pa_CoopMinus_00/Pa_CoopHelp_00/T_Caption_00";
-std::array<LiveSlot, kMinusSlots + 1> g_minus_live{};
+// Row 339b: an empty list's note (CoopPauseTab::NoteLine) in the game's own empty-page message box over the list:
+// CoopMenu_00's Pa_Message_00 (PaMenuMessage_00, Key Items' "not open yet" box; coop_menu.py stores it hidden at the
+// list's place), its T_Message_00's words through Coop_Minus_22. Co-op's own screen only: with no box (the strip's
+// page, an older pack) or its words not set, the note stays the list's line as before.
+constexpr int kMinusNoteSlot = kMinusSlots + 1;
+constexpr const char* kMinusNotePath = "Pa_Message_00/T_Message_00";
+// Row 339b: the page's title (CoopPauseTab::PageTitle) in the game's item-name heading top-left of the page (pause_menu.py's
+// Pa_CoopTitle_00, a part of PaActorInfo_00: its name PaActorName_00's T_Name_00 over its underline), its words through
+// Coop_Minus_23. An older pack (no title): none, as 0.12.0.
+constexpr int kMinusTitleSlot = kMinusSlots + 2;
+constexpr const char* kMinusTitlePath = "Pa_CoopMinus_00/Pa_CoopTitle_00/Pa_Name_00/T_Name_00";
+std::array<LiveSlot, kMinusSlots + 3> g_minus_live{};
 std::uint64_t g_minus_help = 0;     // Pa_CoopHelp_00's pane (LookMinusPage; 0: an older pack). g_mutex
 std::string g_minus_help_text;      // the help shown ("" none: hidden), MinusWords. g_mutex
-int g_minus_help_vis = -1;          // shown (1) or not (0) as last set; -1 not set
+CoopShowStep::Fade g_minus_help_vis;   // row 379: FadeVisible (shown as last set)
+std::uint64_t g_minus_note = 0;     // Pa_Message_00's pane (LookMinusPage, co-op's own screen; 0: none). g_mutex
+float g_minus_note_x = 0.0f;        // its own x as the pack placed it (the page's slide added, as the rows')
+std::string g_minus_note_text;      // the note shown in it ("" none: hidden), MinusWords. g_mutex
+CoopShowStep::Fade g_minus_note_vis;   // row 379: FadeVisible (shown as last set)
+// Row 339b: the list heading's ornament (pause_menu.py's Pa_CoopDeco_00, the game's list separator under the heading
+// row), stored hidden in the pack. Row 365: no heading above the list any more (CoopPauseTab::BottomHeading), so it
+// is kept hidden (LookMinusPage). 0: an older pack, none.
+std::uint64_t g_minus_deco = 0;     // its pane in our page's part (LookMinusPage). g_mutex
+bool g_minus_card_want = false;     // row 339b: the list's card (MinusKeys) as MinusWords last said. g_mutex
+// Row 370: the list's ZL / ZR keys as MinusWords last said: the list pages (its heading's `paged`, read before
+// BottomHeading, which shows no heading of words: "Chat  Page 3/3" is not drawn, its keys are). g_mutex
+bool g_minus_keys_want = false;
+// Row 365: how far line 0's pane went down, from the top place to the bottom one (LookMinusPage, ListPlaces); the
+// ZL / ZR keys go down as far, so they stay level with it. g_mutex
+float g_minus_head_drop = 0.0f;
+// Row 339b (2b): the Players rows' hearts (pause_menu.py's Pa_CoopHeart_00..03, parts of the game's file-select heart,
+// stored hidden; inside each, the whole heart and its node shown once found); shown as CoopPauseTab::PlayerHearts says.
+// 0: an older pack, none (0.12.0's rows).
+std::array<std::uint64_t, CoopPauseTab::kHeartRows> g_minus_hearts{};   // g_mutex
+std::array<bool, CoopPauseTab::kHeartRows> g_minus_hearts_want{};       // MinusWords' last say. g_mutex
+std::array<CoopShowStep::Fade, CoopPauseTab::kHeartRows> g_minus_hearts_vis{};   // row 379: FadeVisible
+// Row 339b: the buttons' column's panel (pause_menu.py's P_CoopColumn_00, a copy of the System page's own P_SystemBg_00
+// behind its buttons), stored hidden; shown while any of the page's rows shows. 0: an older pack, none.
+std::uint64_t g_minus_column = 0;   // its pane in our page's part (LookMinusPage). g_mutex
+CoopShowStep::Fade g_minus_column_vis;   // row 379: FadeVisible (shown as last set)
+std::uint64_t g_minus_title = 0;    // Pa_CoopTitle_00's pane in our page's part (LookMinusPage; 0: an older pack). g_mutex
+std::string g_minus_title_text;     // its words shown ("" none: hidden), MinusWords. g_mutex
+CoopShowStep::Fade g_minus_title_vis;   // row 379: FadeVisible (shown as last set)
 std::atomic<bool> g_map_hide{false};                    // the Map page under ours to be hidden
 std::atomic<bool> g_minus_on{false};                    // our page shown, its slide out back to the Map included
 std::uint64_t g_map_layout = 0, g_map_screen = 0;   // the Map screen its panes were looked up in
 int g_map_state = -1;                                 // that screen's state at its last update (LayoutLookAgain)
 // The Map page's own content in MapMenu_00 (read from the game's layout, tabs-overhaul-01110 (a)): hidden under ours.
-// Its RootPane is NOT hidden: it holds the - menu's full-screen backdrop BG_00 (3840 x 2160, material MenuOpenBg_00) and
+// Its RootPane is NOT hidden: it holds the - menu's full-screen BG_00 (3840 x 2160, an untextured BLACK picture) and
 // the vignette (N_WorldMap_00/N_Vignette_00), which our page shows on as the game's own pages do (hiding the root left
-// ours on black). Each pane's own shown bit is kept and given back as it was.
-constexpr const char* kMapContent[] = {"N_LocalMap_00", "N_MiniMap_00", "N_Common_00", "Pa_WorldMap_00",
-                                       "N_EventEndIn_01", "Pa_KeySmall_00"};
+// ours on nothing). Each pane's own shown bit is kept and given back as it was (MapPaneGiveBack).
+// Row 355 (a): N_LocalMap_00 is not hidden whole any more: it holds the game's own "page not open" backdrop
+// P_NotOpen_00 (4080 x 2160, MenuOpenBg_00's brown glow; stored hidden, the IsOpen animation shows it on a Map page not
+// open yet), which shows under ours instead (kMapBackdrop), as on co-op's own screen CoopMenu_00 (coop_menu.py
+// BACKDROP, row 339). Hiding all of N_LocalMap_00 left only BG_00: our tabs on black (rc8 hand shot 06) wherever the
+// pack has no CoopMenu_00 (Character Select's mod in the mods: build.py makes it only with co-op's own Characters tab).
+// Its other children are hidden instead: the parchment, the map, and the not-open message box.
+// `kMapTypeKeyed`: MapType (the Map as the pause page or as the HUD's minimap) keys its shown bit (row 355 (b)).
+// `kMapCounted`: in the bridge's menu.map_page count (Pa_Message_00 is hidden on an open Map page: not counted).
+struct MapContentPane {
+    const char* name;
+    bool map_type_keyed;
+    bool counted;
+};
+constexpr MapContentPane kMapContent[] = {
+    {"P_MapBase_00", false, true},   {"N_LocalMapContents_00", false, true}, {"Pa_Message_00", false, false},
+    {"N_MiniMap_00", false, true},   {"N_Common_00", false, true},           {"Pa_WorldMap_00", false, true},
+    {"N_EventEndIn_01", true, true}, {"Pa_KeySmall_00", false, true}};
 constexpr std::size_t kMapContentPanes = std::size(kMapContent);
+constexpr const char* kMapBackdrop = "P_NotOpen_00";   // (row 355 (a): shown while ours hides the content)
+constexpr const char* kMapBg = "BG_00";                // (shown: the Map is the pause page, not the minimap; MapType)
+std::uint64_t g_map_backdrop = 0, g_map_bg = 0;        // (their panes in g_map_layout; 0 not found)
+bool g_map_backdrop_was = false;                       // (its own bit when ours showed it)
 std::array<std::uint64_t, kMapContentPanes> g_map_content{};
 std::array<bool, kMapContentPanes> g_map_content_was{};
 std::array<float, kMapContentPanes> g_map_content_x{};   // their own x when a slide began
 bool g_map_sliding = false;
 bool g_map_hidden = false;                              // (the map screen's updates: one thread)
+std::atomic<int> g_map_page_panes{0}, g_map_page_shown{0};   // (MapPageNow: as its last update left them)
+std::atomic<std::uint64_t> g_map_page_ms{0}, g_map_page_present{0};   // (and at which present: CoopFresh)
 
 // The page's controller picture's ZL and ZR keys (MinusKeys), in the page's part layout `part`: found, the rest of the
 // picture and the keys' labels hidden, the keys placed beside the heading; the picture itself then shown by
@@ -2565,9 +2858,27 @@ void LookMinusKeys(void* ctx, std::uint64_t part) {
         return;
     }
     for (const std::uint64_t q : k.hide) SetVisible(ctx, q, false);
-    for (std::size_t i = 0; i < 2; ++i) {
+    for (std::size_t i = 0; i < 2; ++i) k.card[i] = PaneIn(ctx, inner, kCardPanes[i]);
+    std::vector<std::uint64_t> card_others;
+    for (const char* name : kCardOthers) {
+        if (const std::uint64_t q = PaneIn(ctx, inner, name); q != 0) card_others.push_back(q);
+    }
+    if (card_others.size() == std::size(kCardOthers)) {
+        for (const std::uint64_t q : card_others) k.hide.push_back(q), SetVisible(ctx, q, false);
+    }
+    const bool picture_off = card_others.size() == std::size(kCardOthers);   // (never the card with the picture on it)
+    if (k.card[0] == 0 || k.card[1] == 0 || !picture_off) {   // (no card: the keys alone, in the game's place)
+        for (const std::uint64_t q : k.card) {
+            if (q != 0) k.hide.push_back(q), SetVisible(ctx, q, false);
+        }
+        k.card = {};
+        LOG_INFO(Core, "coop: pause tab: the - menu's page: no card in its controller picture: the list on the backdrop");
+    }
+    const float drop = k.card[0] != 0 ? kCardDrop : 0.0f;   // (the card centred on the rows: kCardDrop)
+    PlacePaneY(ctx, picture, kPictureY - drop);
+    for (std::size_t i = 0; i < 2; ++i) {   // (row 365: level with line 0's pane, at the list's foot)
         PlacePane(ctx, k.keys[i], i == 0 ? -kKeyX : kKeyX);
-        PlacePaneY(ctx, k.keys[i], kKeyY);
+        PlacePaneY(ctx, k.keys[i], kKeyY + drop + g_minus_head_drop);
     }
     k.picture = picture;
     std::erase(g_minus_hide, picture);   // (shown with the keys alone: ApplyMinusKeys)
@@ -2576,13 +2887,21 @@ void LookMinusKeys(void* ctx, std::uint64_t part) {
 }
 
 // The keys shown while `paged` (the list's heading has pages, the page shown), at the heading's alpha; their icons set
-// each time they show (a new opening's panes). g_mutex.
-void ApplyMinusKeys(void* ctx, bool paged, float alpha) {
+// each time they show (a new opening's panes). The card shown while `card` (ListCardShown), at full alpha. g_mutex.
+void ApplyMinusKeys(void* ctx, bool paged, bool card, float alpha) {
     MinusKeys& k = g_minus_keys;
     if (k.picture == 0) return;
-    if (k.vis != (paged ? 1 : 0)) {
-        if (paged) {
+    card = card && k.card[0] != 0;
+    const int vis = (paged ? 1 : 0) | (card ? 2 : 0);
+    if (k.vis != vis) {
+        if (paged || card) {
             for (const std::uint64_t q : k.hide) SetVisible(ctx, q, false);   // (the part's own animations may show them)
+        }
+        for (const std::uint64_t q : k.keys) SetVisible(ctx, q, paged);
+        for (const std::uint64_t q : k.card) {
+            if (q != 0) SetVisible(ctx, q, card);
+        }
+        if (paged && (k.vis < 0 || (k.vis & 1) == 0)) {   // (their icons each time they show)
             std::string why;
             for (std::size_t i = 0; i < 2; ++i) {
                 if (GameMessageIn(ctx, g_minus_layout, kKeyIconPaths[i], "StaticMsg/GuideKeyIcon", kKeyIconLabels[i]) ||
@@ -2597,10 +2916,14 @@ void ApplyMinusKeys(void* ctx, bool paged, float alpha) {
                          why.empty() ? std::string("set") : why);
             }
         }
-        SetVisible(ctx, k.picture, paged);
-        k.vis = paged ? 1 : 0, k.alpha = -1.0f;
+        SetVisible(ctx, k.picture, paged || card);
+        if (paged || card) CallAlpha(ctx, k.picture, 1.0f);   // (the card at full alpha; the keys at the heading's)
+        k.vis = vis, k.alpha = -1.0f;
     }
-    if (paged && k.alpha != alpha) CallAlpha(ctx, k.picture, alpha), k.alpha = alpha;
+    if (paged && k.alpha != alpha) {
+        for (const std::uint64_t q : k.keys) CallAlpha(ctx, q, alpha);
+        k.alpha = alpha;
+    }
 }
 
 void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
@@ -2645,28 +2968,105 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
         const std::uint64_t q = PaneIn(ctx, part, name);
         if (!IsPart(q)) continue;
         l.pane = q, ++lists;
-        SetVisible(ctx, q, false);   // (shown line by line: ApplyMinusPage)
+        SetVisible(ctx, q, false), l.vis.shown = 0;   // (shown line by line: ApplyMinusPage)
         const std::uint64_t row = PartLayout(part, name);
         if (const std::uint64_t mark = PaneIn(ctx, row, "P_CheckMark_00"); mark != 0) SetVisible(ctx, mark, false);
         l.arrows = PaneIn(ctx, row, "N_Content_00");
         l.box = {PaneIn(ctx, row, "W_Base_01"), PaneIn(ctx, row, "W_Base_03")};
-        for (std::size_t j = 0; j < 2; ++j) l.box_own[j] = l.box[j] != 0 && (Read<std::uint32_t>(l.box[j] + 0xa8) & 1u) != 0;
+        for (std::size_t j = 0; j < 2; ++j) {   // (row 355 (c): the layout's own bit, LayoutOwnShown)
+            const bool now = l.box[j] != 0 && (Read<std::uint32_t>(l.box[j] + 0xa8) & 1u) != 0;
+            l.box_own[j] = l.box[j] != 0 && LayoutOwnShown(&g_minus_box_seen[static_cast<std::size_t>(i)][j], now);
+        }
         char anim[48];
         std::snprintf(anim, sizeof anim, "Pa_CoopMinus_00/Pa_List_%02d/Select", i);
         g_minus_line_frames[static_cast<std::size_t>(i)] = LookFrame(ctx, part, name, layout, anim);
     }
+    // Row 365: the lines moved up one place, line 0's pane to the bottom place (CoopPauseTab::BottomHeading). The
+    // places are the panes' own y as the pack laid them, whichever pane holds which now (a layout opened again keeps
+    // where this put them), so the move is the same every time.
+    {
+        std::array<float, kLinePanes> ys{};
+        for (int i = 0; i < kLinePanes; ++i) {
+            const std::uint64_t q = g_minus_lists[static_cast<std::size_t>(i)].pane;
+            ys[static_cast<std::size_t>(i)] = q != 0 ? Read<float>(q + kPaneOwnY) : 0.0f;
+        }
+        std::uint32_t have = 0;
+        for (int i = 0; i < kLinePanes; ++i) have |= g_minus_lists[static_cast<std::size_t>(i)].pane != 0 ? 1u << i : 0u;
+        const CoopPauseTab::ListPlaces places = CoopPauseTab::FootHeadingPlaces(ys, have);
+        g_minus_head_drop = places.ok ? places.head_drop : 0.0f;
+        for (int i = 0; i < kLinePanes && places.ok; ++i) {
+            PlacePaneY(ctx, g_minus_lists[static_cast<std::size_t>(i)].pane, places.y[static_cast<std::size_t>(i)]);
+        }
+        LOG_INFO(Core, "coop: pause tab: the - menu's list: {}",
+                 places.ok ? "line 1 on the top row, the heading's pane at the foot (row 365)"
+                           : "lines not as the pack lays them: left in place");
+    }
     g_minus_lines = {}, g_minus_line_alpha.fill(1.0f), g_minus_rows_set.fill(-1.0f);
     LookMinusKeys(ctx, part);
     if (found == kRows) g_minus_page = page, g_minus_part = part, g_minus_page_x = Read<float>(page + 0x6c);
-    g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = -1;
-    if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis = 0;   // (shown with a help: ApplyMinusPage)
+    g_minus_help = PaneIn(ctx, part, "Pa_CoopHelp_00"), g_minus_help_text.clear(), g_minus_help_vis = {};
+    if (g_minus_help != 0) SetVisible(ctx, g_minus_help, false), g_minus_help_vis.shown = 0;   // (shown with a help: ApplyMinusPage)
+    // (row 339b: the heading's ornament, a part of the game's list separator; hidden until a heading shows)
+    g_minus_deco = PaneIn(ctx, part, "Pa_CoopDeco_00");
+    g_minus_card_want = false, g_minus_keys_want = false;
+    if (!IsPart(g_minus_deco)) g_minus_deco = 0;
+    if (g_minus_deco != 0) SetVisible(ctx, g_minus_deco, false);   // (row 365: never shown, no heading above the list)
+    // (row 339b, 2b: the Players rows' hearts; the heart inside each is stored hidden in the game's layout: shown here
+    // once, the part itself hidden until a row names a player)
+    int hearts = 0;
+    g_minus_hearts_want = {}, g_minus_hearts_vis = {};
+    for (int i = 0; i < CoopPauseTab::kHeartRows; ++i) {
+        char name[24];
+        std::snprintf(name, sizeof name, "Pa_CoopHeart_%02d", i);
+        std::uint64_t& h = g_minus_hearts[static_cast<std::size_t>(i)];
+        h = PaneIn(ctx, part, name);
+        if (!IsPart(h)) h = 0;
+        if (h == 0) continue;
+        const std::uint64_t inner = PartLayout(part, name);
+        const std::uint64_t node = PaneIn(ctx, inner, "N_InOut_00"), whole = PaneIn(ctx, inner, "P_HeartNormal_00");
+        if (node == 0 || whole == 0) {
+            h = 0;   // (not the heart this was made for: none, as an older pack)
+            continue;
+        }
+        SetVisible(ctx, node, true), SetVisible(ctx, whole, true);
+        SetVisible(ctx, h, false), g_minus_hearts_vis[static_cast<std::size_t>(i)].shown = 0;
+        ++hearts;
+    }
+    if (hearts != CoopPauseTab::kHeartRows) g_minus_hearts.fill(0);   // (all or none: never a heart on some rows only)
+    LOG_INFO(Core, "coop: pause tab: the - menu's page: the Players rows' hearts {}",
+             hearts == CoopPauseTab::kHeartRows ? "found" : "not in the pack (or not whole)");
+    // (row 339b: the page's title, the game's item-name heading; its caption under the name is not ours: hidden for
+    // good, so the heading's alignment stacks the name and its underline alone. Hidden until its words are set)
+    g_minus_title = PaneIn(ctx, part, "Pa_CoopTitle_00"), g_minus_title_text.clear(), g_minus_title_vis = {};
+    if (!IsPart(g_minus_title)) g_minus_title = 0;
+    g_minus_column = PaneIn(ctx, part, "P_CoopColumn_00"), g_minus_column_vis = {};   // (row 339b: with the rows)
+    if (g_minus_column != 0) SetVisible(ctx, g_minus_column, false), g_minus_column_vis.shown = 0;
+    LOG_INFO(Core, "coop: pause tab: the - menu's page: the buttons' column panel {}", g_minus_column != 0 ? "found" : "not in the pack");
+    if (g_minus_title != 0) {
+        if (const std::uint64_t cap = PaneIn(ctx, PartLayout(part, "Pa_CoopTitle_00"), "Pa_Caption_00"); cap != 0) {
+            SetVisible(ctx, cap, false);
+        }
+        SetVisible(ctx, g_minus_title, false), g_minus_title_vis.shown = 0;
+    }
+    // (row 339b: the empty-page message box, only in co-op's own screen's layout: the strip's is the game's own)
+    g_minus_note = g_minus_native ? FindOwnPane(ctx, layout, "Pa_Message_00") : 0;
+    if (!IsPart(g_minus_note)) g_minus_note = 0;
+    g_minus_note_text.clear(), g_minus_note_vis = {};
+    if (g_minus_note != 0) {
+        g_minus_note_x = Read<float>(g_minus_note + 0x6c);
+        SetVisible(ctx, g_minus_note, false), g_minus_note_vis.shown = 0;   // (shown with a note: ApplyMinusPage)
+    }
     int frames = 0, anims = 0, line_frames = 0, line_anims = 0;
     for (const FocusFrame& q : g_minus_row_frames) frames += q.select != 0 ? 1 : 0, anims += q.anim != 0 ? 1 : 0;
     for (const FocusFrame& q : g_minus_line_frames) line_frames += q.select != 0 ? 1 : 0, line_anims += q.anim != 0 ? 1 : 0;
     LOG_INFO(Core, "coop: pause tab: the - menu's page (Pa_CoopMinus_00): {} of {} buttons, {} focus frames (W_Select_00, "
-                   "{} Select animations), {} list rows ({} frames, {} Select animations), {}{}",
+                   "{} Select animations), {} list rows ({} frames, {} Select animations), {}, {}, {}{}{}",
              found, kRows, frames, anims, lists, line_frames, line_anims,
-             g_minus_help != 0 ? "the help's caption" : "no help caption (an older pack)", found == kRows ? "" : " (not used)");
+             g_minus_help != 0 ? "the help's caption" : "no help caption (an older pack)",
+             g_minus_note != 0 ? "the empty list's message box" : "no message box (an empty list's note on its line)",
+             g_minus_deco != 0 ? "the heading's ornament (kept hidden)" : "no heading ornament (an older pack)",
+             g_minus_title != 0 ? ", the page's title" : ", no page title (an older pack)",
+             found == kRows ? "" : " (not used)");
 }
 
 // The strip's update, g_mutex: the page shown while one of ours is lit, its buttons those with words (MinusWords, set
@@ -2719,18 +3119,25 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     }
     if (!on) {
         g_minus_page_tab = -1;
+        FadeVisible(ctx, g_minus_note, g_minus_note_vis, false);
         return -1;
     }
+    // (row 339b: the empty list's message box slides with the rows)
+    if (g_minus_note != 0 && g_minus_note_vis.shown != 0) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
     if (tab < 0) return -1;   // (leaving: its rows as they were)
     if (tab != g_minus_page_tab) {   // (another tab: its rows read again before they show)
         g_minus_page_tab = tab, g_minus_rows_ms = 0, g_minus_shown_rows = ~0u, g_minus_cursor_set = false;
         g_minus_pickable = 0, g_minus_words_picked = -1, g_minus_raw = false;   // (the last tab's pick not this one's cursor)
-        g_minus_texts = {}, g_minus_help_text.clear();
+        g_minus_texts = {}, g_minus_help_text.clear(), g_minus_note_text.clear(), g_minus_title_text.clear();
     }
+    if (const bool note = !g_minus_note_text.empty(); g_minus_note != 0) {
+        if (note && g_minus_note_vis.shown != 1) PlacePane(ctx, g_minus_note, g_minus_note_x + MinusSlideNow(now).page);
+        FadeVisible(ctx, g_minus_note, g_minus_note_vis, note);
+    }
+    // (row 339b: the page's title, shown once MinusWords set its words)
+    FadeVisible(ctx, g_minus_title, g_minus_title_vis, !g_minus_title_text.empty());
     // (the help: shown while what is selected has one, its words set by MinusWords)
-    if (const int help = g_minus_help_text.empty() ? 0 : 1; g_minus_help != 0 && help != g_minus_help_vis) {
-        SetVisible(ctx, g_minus_help, help != 0), g_minus_help_vis = help;
-    }
+    FadeVisible(ctx, g_minus_help, g_minus_help_vis, !g_minus_help_text.empty());
     std::uint32_t rows = 0;
     for (int r = 0; r < kRows; ++r) rows |= g_minus_texts[static_cast<std::size_t>(r)].empty() ? 0u : 1u << r;
     g_page.SetMinusRows(rows);
@@ -2738,6 +3145,8 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
         for (int r = 0; r < kRows; ++r) SetVisible(ctx, g_minus_buttons[static_cast<std::size_t>(r)], ((rows >> r) & 1u) != 0);
         g_minus_shown_rows = rows, g_minus_cursor_set = false;
     }
+    // (row 339b: the column's panel behind the rows while any shows, as the System page's behind its buttons)
+    FadeVisible(ctx, g_minus_column, g_minus_column_vis, rows != 0);
     // The page's one cursor (player report 276), read from the Page at this update: the rows' (MinusRow) or, while
     // the list or a field's keys have the pad, the list's line (the Page's MinusLine, or co-op's menu's own pick and a
     // key as MinusWords read them). The frame and every alpha below come from it, so the outline is on the one row or
@@ -2789,7 +3198,7 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
         if (l.pane == 0) continue;
         const ListLine& line = g_minus_lines[k];
         const bool shown = !line.name.empty();
-        if (l.vis != (shown ? 1 : 0)) SetVisible(ctx, l.pane, shown), l.vis = shown ? 1 : 0;
+        FadeVisible(ctx, l.pane, l.vis, shown);
         if (!shown) continue;
         if (const int box = line.value.empty() ? 0 : 1; l.box_vis != box) {
             for (std::size_t j = 0; j < 2; ++j) {
@@ -2802,9 +3211,13 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
         }
         if (l.alpha != g_minus_line_alpha[k]) CallAlpha(ctx, l.pane, g_minus_line_alpha[k]), l.alpha = g_minus_line_alpha[k];
     }
+    // (row 339b, 2b: a heart beside each Players row that names a player)
+    for (std::size_t i = 0; i < g_minus_hearts.size(); ++i) {
+        FadeVisible(ctx, g_minus_hearts[i], g_minus_hearts_vis[i], g_minus_hearts_want[i]);
+    }
     // (the heading's ZL and ZR icons beside it while its list has pages)
-    ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_lines[0].paged && !g_minus_lines[0].name.empty(),
-                   g_minus_line_alpha[0]);
+    // (and the list's card behind it while any line shows, ListCardShown)
+    ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_keys_want, g_minus_card_want, g_minus_line_alpha[0]);
     // (the rows: the framed one bright, the others a little dim, all dimmed while the list has the pad)
     for (int r = 0; r < kRows; ++r) {
         const std::size_t k = static_cast<std::size_t>(r);
@@ -2857,6 +3270,9 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     const int per_page = g_minus_lists[kLinePanes - 1].pane != 0 ? kMenuMost : kCells;
     const auto menu_list = [&](const CoopPauseMenu::View& mv, int menu_tab, int* top, const std::string& head) {
         MenuList ml = MenuLines(mv, menu_tab, *top, in_list, per_page);
+        for (std::size_t k = 0; k < ml.lines.size() && k < static_cast<std::size_t>(kLinePanes); ++k) {
+            if (g_minus_lists[k].arrows == 0) TypedArrows(&ml.lines[k]);   // (no arrows in the row: typed, as before)
+        }
         *top = ml.top;
         if (!head.empty()) ml.lines[0].name = CoopI18n::Tr(head);
         lines = ml.lines;
@@ -2906,6 +3322,14 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         drawn.open = true;
         drawn.tab = tab == static_cast<int>(MinusPage::kMultiplayer) ? "multiplayer" : mods ? "mods" : "lobby";
         drawn.view = ViewWord(view);
+        drawn.keys = !mods && !v.typing_lines.empty();   // (row 297: the typing keys drawn on the list)
+        if (drawn.keys) {   // (its first line's value: what is typed, as drawn; counted, never given)
+            const std::string& typed = v.typing_lines[0].value;
+            drawn.typed_chars = static_cast<int>(std::count_if(typed.begin(), typed.end(), [](char c) {
+                return (static_cast<unsigned char>(c) & 0xC0) != 0x80;   // (UTF-8: one per character)
+            }));
+        }
+        drawn.row = row_now, drawn.list = in_list;
         if (!mods && v.typing_lines.empty()) {   // (the details list drawn: DetailLines' own page rule)
             const DetailPaging paging = DetailPages(view, v);
             drawn.details_pages = paging.pages, drawn.details_page = paging.page;
@@ -2919,11 +3343,18 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
         g_minus_drawn = std::move(drawn);
     }
     lines.resize(kLinePanes);
+    // (row 365: no heading above the list: line 0 is the list's foot; row 370: shown only as a row, a name and its
+    // value box (the browser's Refresh, co-op's state, a field's words), and picked only for that Refresh (last in the
+    // pad's order: Page's FootOrder). The ZL / ZR keys follow the list's pages, not what the foot keeps)
+    const bool keys_paged = lines[0].paged && !lines[0].name.empty();
+    lines[0] = CoopPauseTab::BottomHeading(lines[0], !mods && !v.typing_lines.empty());
+    if (lines[0].act != RowAction::kBrowseRefresh) pickable &= ~1u;
     // (the help of what is selected: a row's, the list's line's, co-op's menu's or the Mods tab's; CoopPauseTab::MinusHelp)
     HelpAt at;
     at.view = view, at.tab = static_cast<MinusPage>(tab), at.list = in_list, at.typing = !v.typing_lines.empty();
     at.row = rows[static_cast<std::size_t>(std::clamp(row_now, 0, kRows - 1))].empty() ? -1 : row_now;
     at.menu = menu_help;
+    at.copied = NoteSaysCopied(v.note);   // (row 339b, 2b: the copy's confirm in the caption)
     if (const int pick = raw ? picked : line_now; in_list && pick >= 0 && pick < kLinePanes) {
         at.line = lines[static_cast<std::size_t>(pick)].act;
         at.game = view == View::kLan && pick >= 1 && CellIndex(v.s, pick - 1) >= 0;
@@ -2940,6 +3371,19 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     // (the words: the rows' Coop_Minus_00..04, the lines' 05.. a name and a value each)
     std::array<std::string, kRows> texts{};
     for (std::size_t k = 0; k < texts.size(); ++k) texts[k] = rows[k];
+    std::string note;   // (row 339b: the note shown in the message box, "" none)
+    bool note_box = false, title_pane = false;
+    {
+        std::lock_guard lock(g_mutex);
+        note_box = g_minus_note != 0, title_pane = g_minus_title != 0;
+    }
+    std::string title;   // (row 339b: the page's title, its words translated one by one; "" none)
+    if (const CoopPauseTab::PageTitleWords t = CoopPauseTab::PageTitle(tab, view); title_pane && t.tab != nullptr) {
+        title = CoopI18n::Tr(t.tab);
+        if (t.view != nullptr) title += " - " + CoopI18n::Tr(t.view);
+    }
+    if (const std::string who = CoopPauseTab::LetInTitle(view, v); title_pane && !who.empty())
+        title = CoopI18n::Tr(who);   // (row 339b, 2b: who asks, in the heading's big letters)
     {
         std::lock_guard lock(g_live_mutex);
         static std::uint32_t epoch_seen = 0;
@@ -2969,6 +3413,12 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             std::snprintf(path, sizeof path, "Pa_CoopMinus_00/Pa_Button_%02d/T_Btn_00", static_cast<int>(k));
             if (!fit_put(static_cast<int>(k), path, texts[k])) texts[k].clear();
         }
+        // (row 339b: an empty list's note in the game's message box over the list, its line then not shown; the box
+        // not there or its words not set: the line, as before)
+        if (const int k = note_box ? NoteLine(lines) : -1; k >= 0) {
+            ListLine& line = lines[static_cast<std::size_t>(k)];
+            if (fit_put(kMinusNoteSlot, kMinusNotePath, line.name)) note = line.name, line.name.clear();
+        }
         for (int i = 0; i < kLinePanes; ++i) {
             ListLine& line = lines[static_cast<std::size_t>(i)];
             if (line.name.empty() || g_minus_lists[static_cast<std::size_t>(i)].pane == 0) {
@@ -2983,6 +3433,7 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
             const bool valued = fit_put(kRows + 2 * i + 1, path, line.value.empty() ? std::string(" ") : line.value);
             if (!named || !valued) line.name.clear(), pickable &= ~(1u << i);   // (a line without its words: not shown)
         }
+        if (!title.empty() && !fit_put(kMinusTitleSlot, kMinusTitlePath, title)) title.clear();   // (not set: hidden)
         g_minus_live[kMinusHelpSlot].room = kHelpPlaceholder;
         if (!help.empty() && !put(kMinusHelpSlot, kMinusHelpPath, help)) help.clear();   // (no caption: none shown)
     }
@@ -2990,12 +3441,17 @@ void MinusWords(void* ctx, std::uint64_t layout, std::uint64_t gen, int tab) {
     if (g_minus_page_tab != tab || g_page.MinusTab() != tab) return;   // (another tab meanwhile: its own turn)
     g_minus_texts = texts, g_minus_rows_ms = NowMs();
     g_minus_help_text = help;
+    g_minus_note_text = note;
+    g_minus_title_text = title;
+    g_minus_keys_want = keys_paged;
+    g_minus_hearts_want = mods ? std::array<bool, CoopPauseTab::kHeartRows>{} : CoopPauseTab::PlayerHearts(view, v);
+    g_minus_card_want = CoopPauseTab::ListCardShown(lines, !mods && view == View::kPlayers, !note.empty());
     g_page.SetMinusInView(!mods && view != View::kMain);
     g_page.SetMinusLines(pickable, raw);
     g_page.SetMinusRawBack(raw_back);
     if (mods_read) g_mods_reading.Fill(mods_sent, std::move(mods_pickable), mods_selected);
     g_page.SetMinusPageable(!mods && ((view == View::kLan && CellPages(BrowseListed(v.s)) > 1) ||
-                                      (view == View::kPlayers && lines[0].paged) ||   // (row 282: the chat list's pages)
+                                      ((view == View::kPlayers || view == View::kChat) && keys_paged) ||   // (row 282)
                                        ((view == View::kMain || view == View::kSession) && v.tally_ok)));
     for (int i = 0; i < kLinePanes; ++i) g_minus_lines[static_cast<std::size_t>(i)] = lines[static_cast<std::size_t>(i)];
     // (the cursor's part of what was read: the frames and the alphas from it at each update, ApplyMinusPage)
@@ -3036,11 +3492,11 @@ void SayCharactersHeld(const char* how) {
 // window's or present's thread, OnPad on the input thread). g_players_no_tabs: a - menu opened without tabs of ours.
 std::mutex g_players_mutex;
 CoopPlayersOpen::Run g_players_run;
-// Free play as the module last read it (SetFreePlay: our Link in a scene, no event, no load), and when: a reading older
-// than kFreePlayFreshMs counts as not free.
+// Free play as the module last read it (SetFreePlay: our Link in a scene, no event, no load), when and at which present:
+// stale by FreePlayFresh (coop_pause_tab.h: kFreePlayFreshMs old AND presents went on without a new stamp).
 std::atomic<bool> g_free_play{false};
 std::atomic<std::uint64_t> g_free_play_ms{0};
-constexpr std::uint64_t kFreePlayFreshMs = 500;
+std::atomic<std::uint64_t> g_free_play_present{0};
 // The game's event manager: an event (cutscene, talk, item get) runs while [[main + 0x4e94840] + 0x68] is set
 // (lichii/hook/coop_live_events.h kEventStatePtr / kEventSession, docs/dungeons-boss.md). Read at each Minus press.
 constexpr std::uint64_t kEventStatePtr = 0x4e94840, kEventSession = 0x68;
@@ -3049,7 +3505,9 @@ bool EventNow() {
     return manager != 0 && Read<std::uint64_t>(manager + kEventSession) != 0;
 }
 bool FreePlayNow() {
-    return g_free_play.load() && NowMs() - g_free_play_ms.load() < kFreePlayFreshMs && !EventNow();
+    return FreePlayFresh(g_free_play.load(), g_free_play_ms.load(), NowMs(), g_free_play_present.load(),
+                         CoopFresh::Presents()) &&
+           !EventNow();
 }
 void MinusDecide(int tab, int row) {
     if (tab < 0 || tab >= kMinusTabs) return;
@@ -3098,16 +3556,25 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
     if (layout == 0) return;
     const int state = g_strip_state.load();
     const std::uint64_t now = NowMs();
-    const bool up = now - g_strip_seen_ms.load() < 300 && (state == 1 || state == 2);
+    // (by wall time AND presents, menu-tab-0121: a held or hitching game's menu stays up, the Map's content hidden)
+    const std::uint64_t strip_seen = g_strip_seen_ms.load();
+    const bool up = strip_seen != 0 && now >= strip_seen && (state == 1 || state == 2) &&
+                    !CoopFresh::Stale(now - strip_seen, 300, g_strip_seen_present.load(), CoopFresh::Presents());
     // (a slide between the Map and ours: the Map's content shown, moved with ours; else hidden under ours. Native:
     // the Map sequence plays the Map's own animations, nothing moved; hidden once CoopMenu_00 has been up a while)
     const bool native = g_minus_native_now.load();
     const bool sliding = !native && up && MinusSliding(now) && (g_mslide_from.load() < 0 || g_mslide_to.load() < 0);
-    const bool want = MapUnderHidden(g_map_hide.load(), up, sliding, native, g_coop_open_ms.load(), g_coop_seen_ms.load(), now);
+    const bool want = MapUnderHidden(g_map_hide.load(), up, sliding, native, g_coop_open_ms.load(), g_coop_seen_ms.load(), now,
+                                     g_coop_seen_present.load(), CoopFresh::Presents());
+    // (row 355 (b): the Map is still the pause page (BG_00 shown), not the HUD's minimap MapType made it meanwhile)
+    const auto menu_mode = [&] { return g_map_bg != 0 && (Read<std::uint32_t>(g_map_bg + 0xa8) & 1u) != 0; };
     const auto give_back = [&] {
+        const bool menu = menu_mode();
         for (std::size_t i = 0; i < kMapContentPanes; ++i) {
-            if (g_map_content[i] != 0 && g_map_content_was[i]) SetVisible(ctx, g_map_content[i], true);
+            if (g_map_content[i] != 0 && MapPaneGiveBack(g_map_content_was[i], kMapContent[i].map_type_keyed, menu))
+                SetVisible(ctx, g_map_content[i], true);
         }
+        if (g_map_backdrop != 0) SetVisible(ctx, g_map_backdrop, g_map_backdrop_was);   // (row 355 (a): as it was)
     };
     // (looked up again with another layout, and at every opening of a Map screen at the same addresses: one freed and
     // made again there has its own panes, the old ones are gone and never touched again; CoopPauseTab::LayoutLookAgain)
@@ -3115,15 +3582,39 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
     const bool reopened = layout == g_map_layout && LayoutLookAgain(true, g_map_screen, g_map_state, screen, map_state);
     g_map_state = map_state;
     if (layout != g_map_layout || reopened) {
-        if (g_map_hidden && !reopened) give_back();   // (an old layout's: shown back)
-        g_map_layout = layout, g_map_screen = screen, g_map_hidden = false, g_map_sliding = false;
-        int found = 0;
-        for (std::size_t i = 0; i < kMapContentPanes; ++i) {
-            g_map_content[i] = FindOwnPane(ctx, layout, kMapContent[i]);
-            found += g_map_content[i] != 0 ? 1 : 0;
+        // (row 364: another layout = the HUD screen made again; its old panes went with it, never written to; only the
+        // reopened look-up below gives panes back, each found at its own address)
+        if (g_map_hidden && !MapOldPanesTouched(g_map_layout, layout, reopened)) {
+            LOG_INFO(Core, "coop: pause tab: the Map screen was made again (layout {:#x} -> {:#x}) while ours hid its "
+                           "page: the old panes are gone with it, not touched",
+                     g_map_layout, layout);
         }
-        LOG_INFO(Core, "coop: pause tab: the Map page's content: {} of {} panes found (its backdrop BG_00 stays)", found,
-                 kMapContentPanes);
+        // (row 295: L from ours, native, opens the SAME Map screen again; the panes found where they were are the ones
+        // we hid or moved, so they are given back here, or the Map page stays blank, its backdrop only, until the
+        // menu is opened again. A pane at another address is a new one: never touched)
+        int found = 0, back = 0;
+        const std::uint64_t backdrop_was = g_map_backdrop;
+        g_map_backdrop = FindOwnPane(ctx, layout, kMapBackdrop), g_map_bg = FindOwnPane(ctx, layout, kMapBg);
+        const bool menu = menu_mode();
+        for (std::size_t i = 0; i < kMapContentPanes; ++i) {
+            const std::uint64_t was = g_map_content[i];
+            g_map_content[i] = FindOwnPane(ctx, layout, kMapContent[i].name);
+            found += g_map_content[i] != 0 ? 1 : 0;
+            if (!reopened) continue;
+            const MapPaneBack b =
+                MapPaneOnLookAgain(was, g_map_content[i], g_map_hidden, g_map_content_was[i], g_map_sliding);
+            if (b.place) PlacePane(ctx, g_map_content[i], g_map_content_x[i]);
+            if (b.show && MapPaneGiveBack(true, kMapContent[i].map_type_keyed, menu)) {
+                SetVisible(ctx, g_map_content[i], true), ++back;
+            }
+        }
+        // (row 355 (a): the backdrop we showed, found where it was: its own bit back)
+        if (reopened && g_map_hidden && g_map_backdrop != 0 && g_map_backdrop == backdrop_was) {
+            SetVisible(ctx, g_map_backdrop, g_map_backdrop_was);
+        }
+        g_map_layout = layout, g_map_screen = screen, g_map_hidden = false, g_map_sliding = false;
+        LOG_INFO(Core, "coop: pause tab: the Map page's content: {} of {} panes found (its backdrop BG_00 stays){}", found,
+                 kMapContentPanes, back != 0 ? fmt::format(", {} hidden by us shown again", back) : std::string{});
     }
     // (the slide: each content pane's own x when it began, the offset added; given back when it ends)
     if (sliding != g_map_sliding) {
@@ -3144,32 +3635,49 @@ void FollowMapUnder(void* ctx, std::uint64_t screen) {
             if (g_map_content[i] != 0) PlacePane(ctx, g_map_content[i], g_map_content_x[i] + off);
         }
     }
-    if (want == g_map_hidden) return;
-    if (want) {
-        for (std::size_t i = 0; i < kMapContentPanes; ++i) {
-            const std::uint64_t q = g_map_content[i];
-            g_map_content_was[i] = q != 0 && (Read<std::uint32_t>(q + 0xa8) & 1u) != 0;
-            if (g_map_content_was[i]) SetVisible(ctx, q, false);
+    if (want != g_map_hidden) {
+        if (want) {
+            for (std::size_t i = 0; i < kMapContentPanes; ++i) {
+                const std::uint64_t q = g_map_content[i];
+                g_map_content_was[i] = q != 0 && (Read<std::uint32_t>(q + 0xa8) & 1u) != 0;
+                if (g_map_content_was[i]) SetVisible(ctx, q, false);
+            }
+            // (row 355 (a): the game's "page not open" glow under ours, not BG_00's black)
+            g_map_backdrop_was = g_map_backdrop != 0 && (Read<std::uint32_t>(g_map_backdrop + 0xa8) & 1u) != 0;
+            if (g_map_backdrop != 0) SetVisible(ctx, g_map_backdrop, true);
+        } else {
+            give_back();
         }
-    } else {
-        give_back();
+        g_map_hidden = want;
+        LOG_INFO(Core, "coop: pause tab: the Map page's content under the - menu's page {} ({}){}",
+                 want ? "hidden" : "shown again", g_map_backdrop != 0 ? "its not-open backdrop P_NotOpen_00 under ours"
+                                                                      : "no P_NotOpen_00: BG_00 under ours",
+                 !want && !menu_mode() ? ", the Map is the minimap now: MapType's panes left to it" : "");
     }
-    g_map_hidden = want;
-    LOG_INFO(Core, "coop: pause tab: the Map page's content under the - menu's page {} (backdrop kept)",
-             want ? "hidden" : "shown again");
+    // (row 295: the play-test bridge's menu.map_page, the panes as this update leaves them)
+    int panes = 0, shown = 0;
+    for (std::size_t i = 0; i < kMapContentPanes; ++i) {
+        const std::uint64_t q = g_map_content[i];
+        if (q == 0 || !kMapContent[i].counted) continue;
+        ++panes;
+        shown += (Read<std::uint32_t>(q + 0xa8) & 1u) != 0 ? 1 : 0;
+    }
+    g_map_page_panes = panes, g_map_page_shown = shown, g_map_page_ms = now;
+    g_map_page_present = CoopFresh::Presents();
 }
 
 // Native mode, the strip's update (g_mutex): R took ours but CoopMenu_00 never came (another mod's Map.module, or the
-// pack's not loaded): the Map again at once, so no tab of ours is lit over the Map page.
+// pack's not loaded): the Map again at once, so no tab of ours is lit over the Map page. By wall time AND presents
+// (CoopMenuGivenUp, menu-tab-0121): a held or hitching game never gives up an open CoopMenu_00 (a blank page, no tab).
 void MinusNativeWatch(std::uint64_t now) {
-    static std::uint64_t ours_since = 0;
+    static std::uint64_t ours_since = 0, ours_present = 0;
     if (g_page.MinusTab() < 0) {
         ours_since = 0;
         return;
     }
-    if (ours_since == 0) ours_since = now;
-    const std::uint64_t seen = g_coop_seen_ms.load();
-    if (now - ours_since < 1000 || (seen != 0 && now - seen < 1000)) return;
+    const std::uint64_t presents = CoopFresh::Presents();
+    if (ours_since == 0) ours_since = now, ours_present = presents;
+    if (!CoopMenuGivenUp(ours_since, ours_present, g_coop_seen_ms.load(), g_coop_seen_present.load(), now, presents)) return;
     g_page.MinusToMap();
     ours_since = 0;
     LOG_INFO(Core, "coop: pause tab: the - menu: CoopMenu_00 did not open after R (a mod's Map sequence?): the Map again");
@@ -3184,6 +3692,9 @@ void ForgetCoopMenu(const char* why) {
     for (MinusList& l : g_minus_lists) l = MinusList{};
     g_minus_keys = MinusKeys{};
     g_minus_help = 0, g_minus_vis = -1, g_minus_page_tab = -1, g_minus_cursor_set = false;
+    g_minus_note = 0, g_minus_note_text.clear(), g_minus_note_vis = {};
+    g_minus_title = 0, g_minus_title_text.clear(), g_minus_title_vis = {};
+    g_minus_column = 0, g_minus_column_vis = {};
     g_map_hide = false, g_minus_on = false, g_coop_open_ms = 0;
     LOG_INFO(Core, "coop: pause tab: CoopMenu_00 {}: its page forgotten", why);
 }
@@ -3218,9 +3729,12 @@ void CoopMenuScreen(void* ctx, std::uint64_t screen) {
         }
         // (a new opening: another screen or layout, a gap in its updates (unloaded and made again at the same place),
         // or another strip opening)
-        const std::uint64_t seen = g_coop_seen_ms.exchange(now);
-        if (g_coop_screen == 0 || screen != g_coop_screen || layout != g_coop_layout || gen != g_minus_page_gen ||
-            now - seen > 200) {
+        // (the gap by wall time AND presents, CoopMenuNewOpening: a game held by the play-test bridge or in a hitch is the
+        // same opening; menu-tab-0121, its page forgotten and looked up again at every held step)
+        const std::uint64_t presents = CoopFresh::Presents();
+        const std::uint64_t seen = g_coop_seen_ms.exchange(now), seen_present = g_coop_seen_present.exchange(presents);
+        if (CoopMenuNewOpening(g_coop_screen != 0, screen == g_coop_screen && layout == g_coop_layout && gen == g_minus_page_gen,
+                               seen, now, seen_present, presents)) {
             ForgetCoopMenu("opened again");
             LookMinusPage(ctx, layout, gen);
             // (not every pane there: said once by LookMinusPage; ApplyMinusPage shows nothing then, until it opens again)
@@ -3297,8 +3811,7 @@ bool g_b_swallow = false;           // (that B, held: not the page's)
 std::uint64_t g_list_left_ms = 0;    // (the mouse's Left off the list: the last one)
 std::uint64_t g_page_since_ms = 0;
 int g_mouse_steps_logged = 0;        // (trace: the mouse's steps logged so far)
-float g_skip_mouse_x = 0, g_skip_mouse_y = 0;   // (the mouse's last place and when it moved: RowSkip waits then)
-std::uint64_t g_skip_mouse_ms = 0;   // (when our page showed last: RowSkip waits a moment after)
+MouseHold g_mouse_hold;   // (Longshot's mouse has the game's cursor: none of our steps move it then, report 296)
 int g_slow_logged = 0;               // (trace: slow updates of ours logged so far)
 RowSkip g_row_skip;          // (the game's cursor kept off hidden buttons on the Multiplayer page)
 int g_skip_logged = 0;       // (its steps logged the first times)
@@ -3515,7 +4028,9 @@ void SetView(View v) {
     if (const int was = g_view.exchange(static_cast<int>(v)); was != static_cast<int>(v)) {
         g_live_poke = true;       // (its rows and list at the next update: the list's place too)
         // (the Players view opens its chat on the newest page; back from a player's view it stays where it was)
-        if (v == View::kPlayers && was != static_cast<int>(View::kPlayer) && was != static_cast<int>(View::kPlayerHost)) {
+        // (and the Chat view on the newest page, where a quick message just said shows; back from it, the newest too)
+        if ((v == View::kPlayers && was != static_cast<int>(View::kPlayer) && was != static_cast<int>(View::kPlayerHost)) ||
+            v == View::kChat) {
             g_chat_page = CoopChatHistory::kNewest;
         }
         g_view_ms = NowMs();
@@ -3704,14 +4219,23 @@ void Act(int row, int line = -1, bool clicked = false, RowAction forced = RowAct
         break;
     case RowAction::kViewPlayer: {
         const CoopLobby::Seen seen = CoopLobby::Now();
-        const int i = PlayerIndex(static_cast<int>(seen.players.size()), v.s.page, row);
+        const int i = PlayerIndex(static_cast<int>(seen.players.size()), v.s.page, row, PlayerSlots(v.s));
         if (seen.connected && i >= 0 && i < static_cast<int>(seen.players.size())) {
             g_player = seen.players[static_cast<std::size_t>(i)].number;
             SetView(View::kPlayer);
         }
         break;
     }
-    case RowAction::kMorePlayers: g_players_page = (v.s.page + 1) % PlayerPages(v.s.listed); break;
+    case RowAction::kMorePlayers: g_players_page = (v.s.page + 1) % PlayerPages(v.s.listed, PlayerSlots(v.s)); break;
+    case RowAction::kViewChat: SetView(View::kChat); break;   // (row 340)
+    case RowAction::kQuickChat:
+        if (const char* said = QuickChat(row)) {   // (said in the player's language, as typed with T: one path)
+            const bool sent = CoopHook::SendChat(CoopI18n::Tr(said));
+            LOG_INFO(Core, "coop: multiplayer tab: quick chat {}{}", said, sent ? "" : " (not sent)");
+            g_chat_page = CoopChatHistory::kNewest;   // (the list shows it)
+            g_live_poke = true;
+        }
+        break;
     case RowAction::kChatPage:   // (the chat list's heading: older lines, round)
         g_chat_page = CoopChatHistory::Step(v.s.chat_page, ChatPages(v), -1);
         g_live_poke = true;
@@ -4027,6 +4551,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         if (f.kind == Kind::kStrip) {   // (row 199: any thread may ask whether the menu is up, GameMenuUp)
             g_strip_state = Read<std::uint8_t>(screen + kScreenState);
             g_strip_seen_ms = NowMs();
+            g_strip_seen_present = CoopFresh::Presents();
         }
         f.screen = screen;
         f.state = Read<std::uint8_t>(screen + kScreenState);
@@ -4045,6 +4570,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         if (f.kind == Kind::kPages) {
             g_pages_seen_ms = NowMs(), g_pages_seen_state = f.state, g_pages_seen_page = f.page;
             g_pages_seen_game_ms = CoopGameClock::NowMs();
+            g_pages_seen_present = CoopFresh::Presents();
         }
         // (back to the title: the question "Return to the title screen?" open, its first button, Title Screen, chosen
         // as the player's A on it would)
@@ -4072,6 +4598,8 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         bool early_live = false;   // our page back at the strip's update: its rows' words set there too
         int focused = -1;
         int minus_words = -1, minus_tab = -1, minus_decide = -1;   // (the - menu's page: after the lock)
+        int minus_shown_tab = -1, minus_row = -1;   // (the - menu's tab of ours and its rows' cursor: the second A's wait)
+        bool minus_in_list = false;
         std::uint64_t gen = 0;
         const bool calls = ctx != nullptr && CanCall();
         const std::uint64_t update_t0 = NowMs();   // (trace: a slow update of ours is logged, below)
@@ -4109,6 +4637,7 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
             why = g_page.TakeWhy();
             g_mouse = g_page.MousePage();
             if (f.kind == Kind::kPages && now_shown) focused = FocusedRow();
+            minus_shown_tab = g_page.MinusTab(), minus_row = g_page.MinusRow(), minus_in_list = g_page.MinusInList();
             if (d.any() && calls) {
                 if (f.kind == Kind::kPages) ApplyPages(ctx, f, d);
                 if (f.kind == Kind::kStrip && d.set_page && g_pages_screen != 0 && g_pages_ok &&
@@ -4175,7 +4704,11 @@ void OnScreen(void* ctx, std::uint64_t screen) noexcept {
         if (early_live && calls && LiveDue(g_pages_gen) && CoopNativeUi::ScreenLive(g_pages_screen)) {
             LiveRows(ctx, g_pages_layout, g_pages_gen, ViewNow(ViewShown()));   // (another screen's layout: live only)
         }
-        if (!now_shown) g_confirm_until = 0;
+        // (the + page not shown: the wait stays only on the - menu's tab of ours, its cursor on that row; row 365)
+        if (!now_shown && !KeepConfirmMinus(minus_shown_tab, minus_row, minus_in_list, g_confirm_row.load(),
+                                            g_confirm_by_mouse.load())) {
+            g_confirm_until = 0;
+        }
         // (trace) A tester saw the screen stop for a moment as the Multiplayer page opened: an update of ours that
         // took long is logged, with the part under our lock (the page's calls) and the rest (the rows' words).
         if (const std::uint64_t took = NowMs() - update_t0; took >= 25 && g_slow_logged < 20) {
@@ -4349,7 +4882,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 // (only while the pause menu's pages update: closed, System's layout keeps its last focus, and every A
                 // in the game read as one on our button and was kept from it: nobody could roll or talk, four
                 // testers 2026-11-20)
-                if ((in & kPadA) != 0 && !g_page.Shown() && NowMs() - g_pages_seen_ms.load() < 500) {
+                if ((in & kPadA) != 0 && !g_page.Shown() &&
+                    PagesUpFrom(g_pages_seen_ms.load(), NowMs(), g_pages_seen_present.load(), CoopFresh::Presents())) {
                     on = OurSystemButtonFocused();
                 }
                 g_page.SetSystemButton(on);
@@ -4423,7 +4957,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             // deletes, + is OK; the mouse presses a key it is let go on). The PC's keys go to co-op's menu itself
             // (CoopPause::Key, Char). Nothing reaches the page or the game meanwhile.
             {
-                const bool menu_typing = g_page.Shown() && g_page.Typing() < 0 && ViewShown() == View::kMenu && mv.typing;
+                const bool menu_typing = CoopPauseTab::MenuKeysOn(g_page.Shown(), g_page.MinusTab(), g_page.Typing(),
+                                                                  ViewShown() == View::kMenu, mv.typing);   // (row 297)
                 const std::uint64_t now = NowMs();
                 if (g_menu_typed_last && !menu_typing) {
                     // (the press that ended it, still held now (+, B, A on OK, Enter): not the page's or the game's.
@@ -4526,6 +5061,11 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     case CoopPlayersOpen::Step::kTapL: in |= kPadL; break;
                     case CoopPlayersOpen::Step::kTapR: in |= kPadR; break;
                     case CoopPlayersOpen::Step::kShowPlayers:
+                        // tabs-card-0121 (rc4 shots 19-25: F1 logged 'Join view', every page drawn the main one): the
+                        // run's last R moved the tab at an earlier pad and the strip's update had not yet taken that
+                        // change (MinusTabChanged: back to the main view), so it undid the view set here. The run's view
+                        // is the one for the tab it landed on: the change is taken now.
+                        (void)g_page.MinusTabChanged();
                         if (g_players_to_main.load()) {
                             ShowRunPage(g_run_page.exchange(-1));   // (it says which view)
                         } else {
@@ -4642,6 +5182,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             decide = g_page.TakeDecide();
             // The mouse over our rows (MouseRows): the game's cursor stepped to the row under it, and an A just after
             // a click (Longshot presses A for it) is the clicked row's, not the row the game's cursor is on.
+            bool mouse_holds = false;   // (Longshot's mouse has the game's cursor this read: MouseHold)
             if (shown && !typing && !mv.typing) {   // (co-op's menu typing: the keyboard's)
                 MouseRows::In mi;
                 mi.now_ms = NowMs();
@@ -4681,22 +5222,12 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 // cursor on the hidden button under it, and stepping it off there went on without end as the mouse
                 // passed, a tester's "bounces between Hosting and Stop hosting", 2026-11-19. The cursor is left there
                 // then; the next step of the pad or the mouse onto a row takes it on)
-                bool mouse_over_gap = false;
-                if (mi.inside) {
-                    if (std::abs(mi.x - g_skip_mouse_x) > 2 || std::abs(mi.y - g_skip_mouse_y) > 2) {
-                        g_skip_mouse_x = mi.x, g_skip_mouse_y = mi.y, g_skip_mouse_ms = mi.now_ms;
-                    }
-                    float x0 = 1e30f, x1 = -1e30f;
-                    for (const RowBox& b : mi.boxes) {
-                        if (b.shown) x0 = std::min(x0, b.x0), x1 = std::max(x1, b.x1);
-                    }
-                    mouse_over_gap = (mi.x >= x0 && mi.x <= x1 && RowAt(mi.boxes, mi.x, mi.y) < 0) ||
-                                     mi.now_ms - g_skip_mouse_ms < 300;
-                }
+                // (the one guard of every page's steps: MouseHold, coop_pause_tab.h)
+                mouse_holds = g_mouse_hold.Step(mi.inside, mi.x, mi.y, mi.now_ms, mi.boxes);
                 // (not while the page opens: the cursor is still on System's button then, and an Up there went into
                 // the opening's own landing, a run's log)
                 if (g_page.Which() == 0 && !g_rows_moment.load() && g_slide.dir == 0 && g_rows_back_ms == 0 &&
-                    mi.now_ms - g_page_since_ms > 500 && !mouse_over_gap) {
+                    mi.now_ms - g_page_since_ms > 500 && !mouse_holds) {
                     RowSkip::In si;
                     si.now_ms = mi.now_ms;
                     si.focused = FocusedButtonRow(&si.hidden);
@@ -4714,6 +5245,7 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             } else {
                 g_mouse_rows.Reset();
                 g_row_skip.Reset();
+                g_mouse_hold.Reset();
             }
             // The game browser's cells (View::kLan): Right goes into them, the arrows move among them (none reaches the
             // game's cursor), Left from the left column or B gives the pad back to the rows; the mouse picks one by
@@ -4837,10 +5369,14 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     if (g_set_keep < 0) g_set_keep = g_set_category.load();
                     g_set_keep_until = now + 1500;
                 }
+                // (Longshot's mouse has the game's cursor (MouseHold, report 296): on the list or a gap, or just moved.
+                // A step of ours now was undone at the mouse's next move, the hover went between a category and the
+                // list's row without end; the steps wait until the mouse rests off the list)
+                const bool set_hold = mouse_holds || mouse_on_list;
                 if (const int focused = FocusedRow(); focused >= 0 && g_set_keep >= 0 && now < g_set_keep_until) {
                     if (focused == g_set_keep && !on_list_now) {
                         g_set_keep = -1, g_set_seen_row = focused;   // (back: the category as it was)
-                    } else if (!on_list_now && now - g_set_keep_step_ms >= 120) {
+                    } else if (!on_list_now && !set_hold && now - g_set_keep_step_ms >= 120) {
                         g_set_keep_step_ms = now;
                         keep_step = focused > g_set_keep ? kPadUp : kPadDown;
                     }
@@ -4952,7 +5488,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                 // mouse's steps toward a category went down and up the list, the category never changed, B was needed
                 // first). A Left sends it back to the categories, each 300 ms at most while it is there.
                 out |= keep_step;
-                if (const std::string on = FocusedShownName(); on.rfind("Pa_List_", 0) == 0 && now - g_list_focus_fix_ms > 300) {
+                if (const std::string on = FocusedShownName(); on.rfind("Pa_List_", 0) == 0 && !set_hold &&
+                                                           now - g_list_focus_fix_ms > 300) {
                     g_list_focus_fix_ms = now;
                     out |= kPadLeft;
                     if (g_set_keep < 0) g_set_keep = g_set_category.load();
@@ -5150,6 +5687,10 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
             settings_shown = shown && g_page.Which() == 1;
         }
         if (stick != nullptr) g_model_spin = shown ? static_cast<float>(stick[2]) / 32767.0f : 0.0f;   // (Link's turn)
+        if (!shown && stick != nullptr &&
+            CoopPauseTab::MenuKeysOn(false, minus_tab, g_page.Typing(), ViewShown() == View::kMenu, mv.typing)) {
+            stick[0] = 0, stick[1] = 0, stick[2] = 0, stick[3] = 0;   // (row 297: the - menu's keys have the pad, not the game)
+        }
         if (shown && stick != nullptr) {
             stick[0] = 0, stick[2] = 0, stick[3] = 0;   // (only the left stick's up and down: the game's cursor over our rows)
             if (typing || g_cell.load() >= 0 || (g_page.Which() == 1 && g_set_row.load() >= 0) ||
@@ -5213,8 +5754,8 @@ std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4]) noexcept {
                     g_live_poke = true;
                 }
             }
-            if (minus_page_step != 0 && view == View::kPlayers) {   // (ZL / ZR: the chat list's older / newer page)
-                const SessionView players = ViewNow(View::kPlayers);
+            if (minus_page_step != 0 && (view == View::kPlayers || view == View::kChat)) {   // (ZL / ZR: the chat list's
+                const SessionView players = ViewNow(view);                                     // older / newer page)
                 if (const int pages = ChatPages(players); pages > 1) {
                     g_chat_page = CoopChatHistory::Step(players.s.chat_page, pages, minus_page_step);
                     g_live_poke = true;
@@ -5316,12 +5857,14 @@ void CensusFromMenuState() noexcept {
 bool CharacterCustomizeOpen() noexcept { return g_snail_driven.load(); }
 
 bool GameMenuUp() noexcept {
-    return MenuUpFrom(g_strip_state.load(), g_strip_seen_ms.load(), NowMs());
+    return MenuUpFrom(g_strip_state.load(), g_strip_seen_ms.load(), NowMs(), g_strip_seen_present.load(),
+                      CoopFresh::Presents());
 }
 
 void SetFreePlay(bool free_play) noexcept {
     g_free_play = free_play;
     g_free_play_ms = NowMs();
+    g_free_play_present = CoopFresh::Presents();
 }
 
 bool OpenPlayers() noexcept {
@@ -5388,7 +5931,9 @@ bool MinusMenuNow() noexcept {
 }
 
 bool OwnMinusPageShown() noexcept {
-    return (g_map_hide.load() || g_minus_on.load()) && MenuUpFrom(g_strip_state.load(), g_strip_seen_ms.load(), NowMs());
+    return (g_map_hide.load() || g_minus_on.load()) &&
+           MenuUpFrom(g_strip_state.load(), g_strip_seen_ms.load(), NowMs(), g_strip_seen_present.load(),
+                      CoopFresh::Presents());
 }
 
 std::array<MenuActor, 4> MenuActors() noexcept {
@@ -5410,6 +5955,16 @@ std::array<MenuActor, 4> MenuActors() noexcept {
 CoopMenuState::Screen CustomizeScreen() {
     std::lock_guard lock(g_snail_mutex);
     return CoopMenuState::FromDriver(g_snail, g_snail_open, !g_snail_wait && !g_snail_fallback);
+}
+
+CoopMenuState::MapPage MapPageNow() {
+    CoopMenuState::MapPage m;
+    const std::uint64_t seen = g_map_page_ms.load(), now = NowMs();
+    // (a held or stepped game: the last update kept until 2 presents passed without one, as MenuUpFrom)
+    m.up = seen != 0 && now >= seen &&
+           !CoopFresh::Stale(now - seen, 300, g_map_page_present.load(), CoopFresh::Presents());
+    m.panes = g_map_page_panes.load(), m.shown = g_map_page_shown.load();
+    return m;
 }
 
 CoopMenuState::Minus MinusNow() {

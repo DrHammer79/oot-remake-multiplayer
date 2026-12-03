@@ -92,3 +92,45 @@ TEST_CASE("mod world: the host's settings name and the room list's tag (one home
   CHECK(proto::world_tag(rando, &bad) == "Randomizer N2BTEYKM (a?" "?)");
   for (const char c : tag) CHECK((c >= 0x20 && c <= 0x7E));
 }
+
+namespace {
+using namespace coop::protocol;
+// Seed gate (docs/seed-gate.md): the join check, the server's and the game's alike.
+TEST_CASE("seed gate: join_check lets in only the host's seeds exactly, and waits for the host's hash") {
+  ModEntry abc{"randomizer-abc", "1", {}};
+  abc.hash[0] = 5;
+  ModEntry abc_hello{"randomizer-abc", "", abc.hash};
+  ModEntry other = abc_hello;
+  other.hash[0] = 6;
+  ModEntry xyz{"randomizer-xyz", "", {}};
+  xyz.hash[0] = 7;
+  const ModList seeded{1, {ModEntry{"hud", "2", {}}, abc}};
+  const ModList base{1, {ModEntry{"hud", "2", {}}}};
+  CHECK(join_check(&seeded, {abc_hello}).gate == JoinGate::ok);
+  CHECK(join_check(&base, {}).gate == JoinGate::ok);
+  const JoinCheck missing = join_check(&seeded, {});
+  CHECK(missing.gate == JoinGate::refuse);
+  CHECK(missing.mismatch == WorldMismatch::missing);
+  CHECK(missing.seed == "ABC");
+  CHECK(join_check(&seeded, {xyz}).mismatch == WorldMismatch::missing);
+  CHECK(join_check(&seeded, {other}).mismatch == WorldMismatch::other_files);
+  const JoinCheck extra = join_check(&seeded, {abc_hello, xyz});
+  CHECK(extra.mismatch == WorldMismatch::extra);
+  CHECK(extra.seed == "XYZ");
+  CHECK(join_check(&base, {xyz}).mismatch == WorldMismatch::extra);
+  // Another way of hashing (another kit) can't be checked: refused.
+  ModEntry way1 = abc_hello;
+  way1.hash = {};
+  way1.hash[0] = 5;
+  ModEntry way2 = way1;
+  mark_hash_way(way2.hash);
+  const ModList seeded2{1, {ModEntry{"randomizer-abc", "1", way2.hash}}};
+  CHECK(join_check(&seeded2, {way1}).mismatch == WorldMismatch::other_files);
+  // Not checked yet: no host list, or the host's seed not hashed.
+  CHECK(join_check(nullptr, {}).gate == JoinGate::wait);
+  const ModList unhashed{1, {ModEntry{"randomizer-abc", "1", {}}}};
+  CHECK(join_check(&unhashed, {abc_hello}).gate == JoinGate::wait);
+  // seed_entries: the seeds only, without versions, at most kMaxHelloSeeds.
+  CHECK(seed_entries(seeded) == std::vector<ModEntry>{abc_hello});
+}
+}  // namespace

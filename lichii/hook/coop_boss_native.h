@@ -34,6 +34,8 @@
 // change once the event is over.
 #pragma once
 
+#include "coop/protocol/animation_words.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -249,6 +251,17 @@ std::optional<OwnAsk> AskFor(const std::map<std::pair<std::int32_t, std::int32_t
                              AskRule* rule = nullptr);
 // The variation of a copy's own ask (OwnVariants): "" plain, the plug's name, "?" a plug not read as a name.
 std::string OwnAskVariant(const Request& r, const std::optional<std::string>& plug_name);
+// B3 (design-b3-skulltula 3.1): the game's AI asks its current move again every frame with "changed" 0; the request
+// function starts another move only for changed 1 (a plug-name mismatch) or kReqStartOver (h: kReqStartOver), so such
+// a repeat is not a change: the owner does not record it, a copy does not put it in. True when `now` is not changed,
+// has no kReqStartOver, and its slot, verb, flags, places, extra and variation equal `last`'s (`last.changed` is not
+// read).
+constexpr bool IsRepeat(const BossAction& last, const std::optional<std::string>& last_variant, const BossAction& now,
+                        const std::optional<std::string>& now_variant) {
+    return !now.changed && (now.flags & addr::kReqStartOver) == 0 && now.slot == last.slot && now.verb == last.verb &&
+           now.flags == last.flags && now.places == last.places && now.extra == last.extra &&
+           now_variant == last_variant;
+}
 
 // Row 222 part 2 (component 24): a boss move's variation is its request's plug name. The game runs the command
 // '<verb's name>:<plug>' (no plug: the plain command; main+0xbe070): Twinrova's ranged attack is plain for Fire and
@@ -376,10 +389,12 @@ enum class MadeOurs : std::uint8_t {
     resume,        // its own AI goes on: nothing asked again (a turn between moves)
     restart_move,  // its move starts over as ours (row 178: made ours mid-move)
     rechoose,      // its brain verb is set again (row 149: its AI never ran its body as a copy)
+    roll_on,       // row 361: made ours mid-roll: its roll goes on to its old owner's target place (carried)
 };
 // `turns`: the switch; `attacking`: the move its body runs is an attack in our game (nothing: not read);
 // `put_action`: the owner's move was put into it; `own_ask_same`: its own AI asked that same move itself (slot and
-// verb: its own brain is in the move its body runs); `own_node`: its own AI named a node for it.
+// verb: its own brain is in the move its body runs; row 361: its LAST ask in that slot, Entry::own_last_verb, not any
+// move it ever asked); `own_node`: its own AI named a node for it.
 // Row 325: only an ATTACK starts over (row 178: Phantom Ganon's rush, else lost). A move that is no attack (a walk, a
 // turn, the tail of a reaction) is the AI's own placing between attacks: started over from where the copy stands it
 // leaves the boss's own cycle (King Dodongo's turn after a roll, started over, rolled him on in his old facing to the
@@ -390,15 +405,44 @@ enum class MadeOurs : std::uint8_t {
 // last ask in that slot as a copy, or its own start held now, named another move (it had left the owner's move). Started over, the owner's move ran one frame here and went to
 // every copy, then our own AI's next ask took the boss on: the copies played an attack the owner never made (no
 // shot). Its own AI goes on instead (resume): its next ask is the move it is in.
+// Row 287 (painting ride): `in_ride` (RideStartsInOwnGame): made ours in his ride's own steps, it never goes on: its
+// AI chooses again, so the ride starts in our own game.
+// Row 361 (`in_roll`, RollsOnToItsWall): made ours mid-roll (the owner's move put in, his body in it), it never
+// chooses again nor starts over: a roll chosen or begun anew from mid-arena aims from there (at its own Link, or at
+// the corner after the one the leg was heading for) and can cross the lava pit, where no wall ends it. Its roll goes
+// on instead, to the place its old owner's roll was heading for (CoopBrainState: put into our Target slot in the
+// frame of the hand-over, before this table's caller); the next leg goes on from the carried corner.
 constexpr MadeOurs PlanMadeOurs(bool turns, std::optional<bool> attacking, bool put_action, bool own_ask_same,
-                                bool own_node, bool own_ask_other = false) {
+                                bool own_node, bool own_ask_other = false, bool in_ride = false,
+                                bool in_roll = false) {
+    if (put_action && in_roll) {
+        return MadeOurs::roll_on;
+    }
     if (turns && attacking.has_value() && !*attacking && put_action) {
-        return own_ask_same ? MadeOurs::resume : MadeOurs::rechoose;
+        return own_ask_same && !in_ride ? MadeOurs::resume : MadeOurs::rechoose;
     }
     if (put_action && own_ask_other) {
         return MadeOurs::resume;
     }
     return put_action && own_node ? MadeOurs::restart_move : MadeOurs::rechoose;
+}
+
+// Row 287 (painting ride, run-probe-8bf5f256): Phantom Ganon's ride after a ride-jump is his Disappear (verb 96, AS
+// 'RideJumpAttack_End': PhantomGanon.action.disappear.module, whose OneShotPhantomGanonRequestSendDisappearNotification
+// tells his own game's paintings he rode in) and then 'Run' in the painting (PhantomGanon.action.run.module: it ends
+// only on his horse's message, SelectorRiderIsReceivedMessageFromRidable). The owner's put-in of the Disappear runs it
+// in the owner's game only. Made ours there with nothing else differing, his own AI went on in 'Run' with no
+// Disappear of its own: no message, 'Run' for 4+ min (game-out-A.txt:7486-7492, the stall check 3 of 3 gave up). The
+// other game, made ours the same way, went on only because a blackboard value differed (row 149 re-choice:
+// game-out-B.txt:6450-6476, its own 96 for 29 frames, then 'Run' ended after 261 at :6631). True: its AI must choose
+// again, never go on.
+// Row 361: a boss whose roll rolls straight to the place its own game set and ends at a wall (King Dodongo).
+constexpr bool RollsOnToItsWall(std::string_view name, std::string_view animation) {
+    return name == "Enemy_DungeonBoss_Dodongo" && coop::protocol::anim::IsRoll(animation);
+}
+
+constexpr bool RideStartsInOwnGame(std::string_view name, std::string_view animation) {
+    return name == "Enemy_DungeonBoss_PhantomGanon" && (animation == "RideJumpAttack_End" || animation == "Run");
 }
 
 struct Counts {
@@ -433,6 +477,7 @@ struct Counts {
     std::uint64_t owner_stalls = 0;   // row 149: our boss held one move kStallSteps with no life change: re-chosen
     std::uint64_t owner_rechosen = 0; // its brain verb set again by our caller (a stall, or a copy just made ours)
     std::uint64_t owner_restarted = 0; // row 178: a copy made ours mid-move: that move started over as ours
+    std::uint64_t session_end_copies = 0; // boss-3p G1: copies left with a re-choice or restart at a session's end
     std::uint64_t owner_fell = 0;      // row 178: our boss fell far below its fight start (the fall guard)
     std::uint64_t moves_kept = 0;     // a resync's action the copy already runs (put in, none of its own since): not asked
     // Row 190: of our action requests (action_applied, copy_own_late, owner_restarted), the ones the game answered
@@ -466,6 +511,18 @@ struct Counts {
     std::uint64_t own_start_holds_met = 0;
     // Made ours mid-move whose own AI's last ask as a copy was another move: its AI goes on (PlanMadeOurs).
     std::uint64_t made_ours_own_other = 0;
+    // Row 361: made ours mid-roll: its roll went on to its old owner's target place (PlanMadeOurs roll_on).
+    std::uint64_t made_ours_mid_roll = 0;
+    // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
+    std::uint64_t mid_roll_rechosen = 0;
+    // B3 (design-b3-skulltula): our AI's asks of the move it is in (a repeat, IsRepeat): not recorded, not sent; an
+    // owner's repeat a copy left out (an older owner still sends them); the owner's move asked again on a copy after
+    // it was not taken and no change came (the heal), and copies whose heal gave up after kHealTries; early asks.
+    std::uint64_t owner_repeats = 0;
+    std::uint64_t owner_repeat_left = 0;
+    std::uint64_t heal_asks = 0;
+    std::uint64_t heal_given_up = 0;
+    std::uint64_t early_asks_learnt = 0;
 };
 
 class Table {
@@ -473,6 +530,18 @@ public:
     // Row 222: the frames a copy's own ask of the owner's move keeps the owner's repeats of that move out.
     static constexpr std::uint64_t kOwnMoveSteps = 30;
     static constexpr int kBusyAsks = 3;  // row 211: an owner's move answered busy, asked again on this many frames
+    // B3 (design-b3-skulltula 3.3): a copy's put-in of the owner's move that was not taken, with no later change of
+    // the owner's, is asked again every kHealSteps frames, at most kHealTries times per owner's state (wanted seq).
+    static constexpr std::uint64_t kHealSteps = 30;
+    static constexpr int kHealTries = 3;
+    // B3 (3.4): asks of a BSA with no entry yet (a copy's AI asks before "native boss sync on"), kept this many frames
+    // for at most kMaxEarly BSAs (the oldest evicted), learnt when the entry is added as a copy. Every actor's AI asks
+    // (Link, NPCs, all enemies), each its move again every frame: an ask equal to its BSA's newest only refreshes the
+    // step, and kMaxEarly is room for a busy scene's askers (review-design-342 01:11).
+    static constexpr std::uint64_t kEarlySteps = 30;
+    static constexpr std::size_t kMaxEarly = 256;
+    // B3 (3.5): a copy's "the owner's move waits" note, at most once per this many frames.
+    static constexpr std::uint64_t kWaitNoteSteps = 300;
     // Twinrova hand-over: the frames a copy's own start of a move other than the owner's is answered busy, at most.
     static constexpr std::uint64_t kOwnStartHoldSteps = 60;
     // Frames without another ask after which a hold is over (its AI left that start; a later one is a new hold).
@@ -493,6 +562,12 @@ public:
     // A boss gone from the walk is forgotten; one whose role changed starts
     // again from its current verb.
     void Publish(const std::vector<Boss>& bosses);
+    // boss-3p G1: the session ended with our game still in its scene (we left, the server dropped, the host's game
+    // crashed). Every copy is made ours as a hand-over to us would (Publish): its AI goes on, its move starts over or
+    // it chooses again (row 149: its own asks were skipped and answered as taken, so its brain may wait for the end of
+    // a move its body never ran). Each one that needs a call is kept (released) until Step made it, then forgotten;
+    // every other entry is forgotten now. Publish({}) without it dropped them with no plan: the boss stood waiting.
+    void EndSession();
 
     // The wraps, phase 0 (any game thread). own: the call is our caller's.
     // True: skip the game's function (a copy's own change). changed: the game's w2 (the verb changed), sent with
@@ -659,6 +734,20 @@ public:
     // their owner's place, animation or frame on them meanwhile (CoopObjects), so their own game's event or
     // reaction runs to its end. Empty while the native sync is off (the old path: the owner's motion alone).
     std::vector<std::uint64_t> CopiesRunningOwn() const;
+    // Row 347: of those, the copies whose place is their own now too (our event and after it, their stun here,
+    // their start, their wake, their death), by actor; the objects layer puts no owner's place on these. A copy
+    // running its own only for our hit's or shot's reaction (NoteOwnHit: no stun of its own begun) keeps its
+    // owner's place: before, its own AI walked it off for kReactSteps and the owner's place then came back in one
+    // frame (the teleports the owner saw on a non-owner's Gohma, each seed or nut near her). Its stun, once its
+    // animation plays (NoteOwnStun), releases the place as before (Gohma falls from the ceiling here).
+    std::vector<std::uint64_t> CopiesLeavingPlace() const;
+    // Dodongo-roll-0131 (Arc, Dodongo's Cavern): a copy of a boss named one of `names` runs its own because of our
+    // event (the event, or kAfterEventSteps after it): its body is the event's (a late arrival's own intro, skipped:
+    // King Dodongo at his appear place, his own AI in the intro's end), not the fight's. Such a game is not ready to
+    // own that boss (coop_boss_game Readiness): a turn, the near rule, a hitter or a chase handed to it took the
+    // copy as it was, its own time never planned (PlanMadeOurs needs !OwnTime), so the fight went on from the
+    // event's place on every screen. False while the native sync is off.
+    bool CopyInOwnEvent(std::span<const std::string_view> names) const;
 
     // The owner's state to send for one of our bosses; nothing before its
     // first change was seen.
@@ -693,6 +782,8 @@ public:
 
     // Lines for the log since the last call (first sightings, first applies).
     std::vector<std::string> TakeNotes();
+    // B3 (3.4): the BSAs whose early asks are kept now (tests).
+    std::size_t EarlyBsas() const;
     // Everything forgotten, the block too (tests; co-op off).
     void Reset();
 
@@ -763,6 +854,7 @@ public:
     static constexpr std::size_t kMaxHeld = 8;  // copy bosses held at once (more: not held)
     static constexpr std::size_t kMaxOwnAsks = 64;     // moves kept per copy (AskFor)
     static constexpr std::size_t kMaxOwnBrains = 16;   // brain verbs whose own asks are kept per copy
+    static constexpr std::uint64_t kReleasedSteps = 30;  // boss-3p G1: steps a released copy (EndSession) waits for its call
     static constexpr std::uint64_t kMaxStreamNotes = 240;  // row 177's action stream lines per game
 
 private:
@@ -829,6 +921,12 @@ private:
         std::uint64_t busy_step = ~std::uint64_t{0};
         int busy_asks = 0;
         std::uint64_t react_until = 0;  // (also a new mid-boss copy's start, kStartSteps)
+        // Row 347: until when its place is its own too (CopiesLeavingPlace): every own time but a hit's or shot's
+        // reaction alone (NoteOwnHit), whose copy stays where its owner's boss is.
+        std::uint64_t place_until = 0;
+        // Dodongo-roll-0131: until when its own time is our event's (kAfterEventSteps after it ended); a hit's
+        // reaction or a start is not (CopyInOwnEvent).
+        std::uint64_t event_until = 0;
         std::uint64_t seen_since = 0;   // the step it was first seen in our walk (its start's: #238)
         bool held = false;
         // Owner: our event ended: send our brain verb as a change.
@@ -888,10 +986,14 @@ private:
         std::array<std::optional<coop::protocol::Vec3>, 3> put_variant_places{};
         std::optional<std::uint32_t> put_variant_kind = std::nullopt;  // row 222: the owner's places' kind it was put in with
         bool own_action_ran = false;
+        // Row 361: made ours mid-roll (roll_on) while its own AI's last ask as a copy in that slot was another move
+        // (skipped, answered as taken: its brain may wait for that move's end): it chooses again once the roll is
+        // over (its animation no Rolling* any more), from the wall it stopped at.
+        bool roll_rechoose = false;
         // Row 222: per slot, the owner's move (verb) the copy's own AI last asked itself, and the step it did.
         std::map<std::int32_t, std::pair<std::int32_t, std::uint64_t>> own_moves;
-        // Twinrova hand-over: per slot, the move its own AI last asked as a copy and was not held (PlanMadeOurs's
-        // own_ask_other), and the own start held now (OnActionVerb's answer): its slot, verb, first step, asks again.
+        // Per slot, the move its own AI last asked as a copy and was not held (PlanMadeOurs's own_ask_same, every
+        // boss, row 361; Twinrova hand-over: own_ask_other), and the own start held now (OnActionVerb's answer): its slot, verb, first step, asks again.
         std::map<std::int32_t, std::int32_t> own_last_verb;
         struct StartHold {
             std::int32_t slot = 0;
@@ -902,11 +1004,30 @@ private:
             bool capped = false;
         };
         std::optional<StartHold> start_hold;
+        // boss-3p G1: what the walk read of it last (Publish), for EndSession's made-ours plan; `released`: kept by
+        // EndSession until its one re-choice or restart is made (since `released_at`), then forgotten.
+        std::string seen_animation;
+        std::optional<bool> seen_attacking;
+        bool released = false;
+        std::uint64_t released_at = 0;
+        // B3 (design-b3-skulltula 3.2): owner: our own game asked a move since this entry became ours (mine.action
+        // before that is the old owner's state, a move our game never asked: our first ask is always a change).
+        bool mine_asked = false;
+        // B3 (3.3): copy: the game took put_action (its answer); the heal's asks of it for wanted->seq heal_seq, and
+        // the step it may ask next.
+        bool put_taken = false;
+        int heal_tries = 0;
+        std::uint32_t heal_seq = 0;
+        std::uint64_t heal_step = 0;
+        // B3 (3.5): copy: the step its owner's move first waited for a node, and the step of its last wait note.
+        std::uint64_t wait_since = 0;
+        std::uint64_t wait_noted = 0;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void Hold(Entry& e, const Boss& b);   // the owner's stall check (Publish)
     void Fall(Entry& e, const Boss& b);   // row 178's fall guard (Publish; a boss, owner or copy: its start)
     bool OwnTime(const Entry& e) const;   // the copy's own changes run now
+    void SetRestart(Entry& e);            // row 178: its put move starts over as ours (Publish, EndSession)
     void Keep(Entry& e, std::variant<BossBrain, BossAction> what);
     void MakeLate(Entry& e);              // its skipped ones of the last kLookBackSteps, to make
     std::optional<CoopPuppet::Call> Ask(CoopPuppet::Guest& guest, Entry& e, std::uint64_t bsa,
@@ -968,6 +1089,20 @@ private:
     bool StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::uint64_t main_base,
                  std::optional<CoopPuppet::Call>& call);
     Counts counts_{};
+    // B3 (design-b3-skulltula 3.4): asks made for a BSA with no entry yet, in order (its brain verb as the wrap passed
+    // it, the request, its plug name), with the step of the newest; fed to the entry added as a copy (Publish).
+    struct EarlyAsk {
+        std::optional<std::int32_t> brain;
+        Request request{};
+        std::optional<std::string> plug_name;
+    };
+    struct EarlyAsks {
+        std::uint64_t step = 0;
+        std::deque<EarlyAsk> asks;
+    };
+    std::map<std::uint64_t, EarlyAsks> early_;
+    void KeepEarly(std::uint64_t bsa, const Request& request, const std::optional<std::string>& plug_name,
+                   std::optional<std::int32_t> brain);
     std::vector<std::string> notes_;
     // The Life components HeldLifeStep reads (Publish writes, any thread
     // reads): a copy's held one, or its owner's died (`kReleased` bit: let die,

@@ -213,7 +213,7 @@ function Read-KitOptions([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $values }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         $t = $line.Trim()
-        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|pvp|character_select)\s*=') { continue }
+        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|pvp|character_select|options_migrated|options_migrated_native|reconnect)\s*=') { continue }
         if ($t -match '^color\s*=\s*(.*?)\s*$') {
             $c = $Matches[1] -replace '\s+[#;].*$', ''  # a comment after it: 'color = blue  # mine'
             if (-not $c) { continue }  # none chosen: the player number's colour
@@ -277,7 +277,9 @@ function Read-KitHostSession([string]$Kit, $Servers) {
 # no), Stun (stun_servers), Relay (relay = address[:port]), RelayKey (relay_key) and RelayRoom (relay_room, a
 # room name on the relay) are the router forward, the invite code and the relay (docs/play-online.md). ApproveJoins:
 # $true for 'approve_joins = on': each new player waits for the host's /allow or /deny (issue 261). Pvp: $true
-# only for 'pvp = on' (or yes, 1, true); anything else, or no line, is off. Relay: the project's own
+# without a pvp line (row 309: PvP is on by default, as the game's own Host) or for 'pvp = on' (or yes, 1, true);
+# any other value on a pvp line is off. PartyWait: $true (wait for the party, docs/party-wait.md, on as the game's own
+# Host) unless 'party_wait = off' (or no, false, 0). Relay: the project's own
 # ($script:KitDefaultRelay, as the game's CoopTitleMenu::kDefaultRelay) without a relay line, or with an empty one: it is
 # never removed. SameNetworkOpen: players on this network join without the password, unless 'same_network_password =
 # on' (docs/protocol.md, "Same network").
@@ -297,7 +299,7 @@ function Get-KitPublicRoom($Access, [string]$Override = '') {
     return '{0}-{1}' -f ($words | Get-Random), (Get-Random -Minimum 1000 -Maximum 10000)
 }
 function Read-KitServerAccess([string]$Path) {
-    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; Pvp = $false; SameNetworkOpen = $true; PublicGame = $false }
+    $access = [ordered]@{ Allow = ''; Bind = ''; Password = $null; Upnp = $true; Invite = $true; Stun = ''; Relay = $script:KitDefaultRelay; RelayKey = ''; RelayRoom = ''; ApproveJoins = $false; Pvp = $true; PartyWait = $true; SameNetworkOpen = $true; PublicGame = $false }
     if (-not (Test-Path -LiteralPath $Path)) { return $access }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         if ($line -match '^\s*server_allow\s*=\s*(.*?)\s*$') { $access.Allow = $Matches[1] }
@@ -312,6 +314,7 @@ function Read-KitServerAccess([string]$Path) {
         elseif ($line -match '^\s*relay_room\s*=\s*(.*?)\s*$') { $access.RelayRoom = $Matches[1] }
         elseif ($line -match '^\s*approve_joins\s*=\s*(.*?)\s*$') { $access.ApproveJoins = $Matches[1] -match '^(on|yes|1|true)$' }
         elseif ($line -match '^\s*pvp\s*=\s*(.*?)\s*$') { $access.Pvp = $Matches[1] -match '^(on|yes|1|true)$' }
+        elseif ($line -match '^\s*party_wait\s*=\s*(.*?)\s*$') { $access.PartyWait = $Matches[1] -notmatch '^(off|no|false|0)$' }
         elseif ($line -match '^\s*public_game\s*=\s*(.*?)\s*$') { $access.PublicGame = $Matches[1] -match '^(on|yes|1|true)$' }
     }
     return $access
@@ -1019,6 +1022,42 @@ function Get-KitHookshotLogFiles([string]$Dir) {
         if (-not (Test-Path -LiteralPath $d -PathType Container)) { continue }
         Get-ChildItem (Join-Path $d '*') -Include 'longshot_log*.txt', 'hookshot_log*.txt' -File -ErrorAction SilentlyContinue |
             ForEach-Object { [pscustomobject]@{ File = $_; Sub = $sub } }
+    }
+}
+
+# What a game folder keeps about its crashes and hangs, for collect-logs (player report fabosteo 12-01: the crash
+# record of an earlier crash, named by 'coop: title: the game crashed last time (crash-<UTC>.txt)', was not in the
+# zip). Each as @{ File; Sub; Binary }, Sub the folder under $Dir:
+# - bug-reports\pending: Longshot's crash records crash-<UTC>.txt and unclean-<UTC>.txt (host/hos_crash_record.c,
+#   at most 15 kept) and the report its crash window saved, report-<UTC>.txt (host/hos_crash_dialog.c)
+# - bug-reports\coop-stuck: ours, stuck-<UTC>.txt (a game that stopped, hookshot/src/coop_problem_ask.h)
+# - cache: longshot_driver_faults.txt, the shaders the graphics driver crashed on (gpu/vk/vk_draw.cpp; row 154);
+#   beside the game too, where a game from before cache\ (host/game_layout.c) left it
+# - bug-reports\local-only: Longshot's minidumps *.dmp, only with -WithDumps (memory images: they cannot be masked),
+#   the newest 2, and the .outcome.txt beside each
+function Get-KitGameCrashFiles([string]$Dir, [switch]$WithDumps) {
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return @() }
+    $take = {
+        param([string]$Sub, [string[]]$Include, [bool]$Binary)
+        $d = if ($Sub) { Join-Path $Dir $Sub } else { $Dir }
+        if (Test-Path -LiteralPath $d -PathType Container) {
+            Get-ChildItem (Join-Path $d '*') -Include $Include -File -ErrorAction SilentlyContinue |
+                ForEach-Object { [pscustomobject]@{ File = $_; Sub = $Sub; Binary = $Binary } }
+        }
+    }
+    & $take 'bug-reports\pending' @('crash-*.txt', 'unclean-*.txt', 'report-*.txt') $false
+    & $take 'bug-reports\coop-stuck' @('stuck-*.txt') $false
+    & $take 'cache' @('longshot_driver_faults.txt') $false
+    & $take '' @('longshot_driver_faults.txt') $false
+    if ($WithDumps) {
+        $dumps = @(& $take 'bug-reports\local-only' @('*.dmp') $true | Sort-Object { $_.File.LastWriteTime } -Descending | Select-Object -First 2)
+        foreach ($dmp in $dumps) {
+            $dmp
+            $outcome = Join-Path $dmp.File.DirectoryName ($dmp.File.BaseName + '.outcome.txt')
+            if (Test-Path -LiteralPath $outcome -PathType Leaf) {
+                [pscustomobject]@{ File = (Get-Item -LiteralPath $outcome); Sub = $dmp.Sub; Binary = $false }
+            }
+        }
     }
 }
 
@@ -1781,6 +1820,29 @@ function Set-KitCharacterSelectChoice([string]$Kit, [string]$Value) {
     try { [System.IO.File]::WriteAllText((Join-Path $Kit 'hookshot\character-select-answer.txt'), "$Value`n") } catch { }
 }
 
+# Every key the kit reads or throws away while it starts (row 302): a 2, 3 or 4 is kept for local co-op's question in
+# the file Show-KitLocalPlayersHint named ($env:OOT_COOP_LOCAL_PRESSED; local-coop.ps1 Receive-KitLocalDigit takes it).
+# No hint said (a solo-only start, no console, OOT_COOP_LOCAL_PLAYERS set, or past the question): nothing kept. $true
+# when it was such a digit. It never answers a question by itself (C2-2). Never fails.
+function Save-KitLocalDigit($Key) {
+    if (-not $Key -or "$($Key.KeyChar)" -notmatch '^[2-4]$') { return $false }
+    $file = "$env:OOT_COOP_LOCAL_PRESSED"
+    if ($file) { try { [System.IO.File]::WriteAllText($file, "$($Key.KeyChar)`r`n") } catch { } }
+    return $true
+}
+
+# Keys typed ahead of a question taken out (they are not its answer), each handed to Save-KitLocalDigit first. The
+# kit's one way to empty the window's keys. $ReadKey: tests (a scriptblock giving a key object or $null). Never fails.
+function Clear-KitKeysAhead([scriptblock]$ReadKey = $null) {
+    $n = 0
+    try {
+        if ($ReadKey) { while ($n -lt 64 -and ($k = & $ReadKey)) { [void](Save-KitLocalDigit $k); $n++ }; return $n }
+        if ([Console]::IsInputRedirected) { return 0 }
+        while ([Console]::KeyAvailable) { [void](Save-KitLocalDigit ([Console]::ReadKey($true))); $n++ }
+    } catch { }
+    return $n
+}
+
 # The question at a start (owner, 0.11.9: the NPC characters are an opt-in download): Y is yes; Enter, N or no key in
 # $Seconds is no. No console (input redirected: a scripted or unattended start) is no. $ReadKey: tests (a scriptblock
 # giving a key object or $null). The Characters page itself comes with every kit either way.
@@ -1796,7 +1858,7 @@ function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey
     $redirected = $true
     try { $redirected = [Console]::IsInputRedirected } catch { }
     if ($redirected -and -not $ReadKey) { Write-Host "$($q): skipped (no console)"; return $false }
-    if (-not $ReadKey) { try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch { } }
+    if (-not $ReadKey) { [void](Clear-KitKeysAhead) }
     $end = (Get-Date).AddSeconds($Seconds)
     $left = -1
     while ((Get-Date) -lt $end) {
@@ -1806,6 +1868,7 @@ function Read-KitCharacterSelectAnswer([int]$Seconds = 15, [scriptblock]$ReadKey
         if ($key) {
             if ("$($key.Key)" -eq 'Y') { Write-Host 'Y'; return $true }
             if ("$($key.Key)" -eq 'N' -or "$($key.Key)" -eq 'Enter') { Write-Host 'N'; return $false }
+            [void](Save-KitLocalDigit $key)   # (not this question's key: a local co-op digit is kept)
         }
         Start-Sleep -Milliseconds 100
     }
@@ -1865,8 +1928,9 @@ $script:KitCharselIpsShift = 0x8001FF00L
 # has them is made again. cz3, row 280: the default part keeps Model/Player_Dark_Animation.Skeleton, which his adult Link
 # packs name; a default part stamped with an older one has no adult Link, so it is made again. cz3g, row 280: each part
 # is checked (tools\puppet_pack\part_check.py: a kept file naming a file neither the part nor the game has is left out,
-# the game's own used); a part stamped with an older one was never checked, so it is made again.)
-$script:KitCharselStrip = 'cz3g'
+# the game's own used); a part stamped with an older one was never checked, so it is made again. cz4a, row 314: every
+# character's arm stubs are folded for the hand IK (charsel_arms.py); a copy stamped with an older one was not.)
+$script:KitCharselStrip = 'cz4a'
 
 # An IPS32 file's records: @{ At (offset); Size (bytes it changes); From; To (the record's bytes in the file) }, or a
 # throw when it is not one. IPS32: 'IPS32', records (u32 BE offset, u16 BE size, the bytes; size 0: u16 BE run length
@@ -2094,6 +2158,18 @@ function Get-KitGameRomfs([string]$ModsDir) {
 # its release, <mod>\coop-release-files.txt) or 'check' (after: a kept file naming a released file neither the part nor
 # the game has is left out, the game's own used, and <mod>\coop-fallback.txt holds one line the module shows).
 # @{ Code (0 done, 2 could not, -1 no tool or Python); Lines }.
+# Row 314: tools\puppet_pack\charsel_arms.py on a Character Select folder the kit makes: each character's arm stubs
+# (Fx_Arm_2 / Fx_Wrist, Snail's rig) folded into their joints, so the game's hand IK (Wrist's parent and grandparent:
+# the bow, hookshot, hammer, Epona, lifts, climbing) bends the elbow and the shoulder as on Link. Nothing moves at rest.
+# @{ Code (0 done, 2 could not, -1 no tool or Python); Lines }.
+function Invoke-KitCharselArms([string]$Kit, [string]$Mod, [string]$Romfs) {
+    $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
+    $tool = Join-Path $Kit 'tools\puppet_pack\charsel_arms.py'
+    if (-not (Test-Path -LiteralPath $tool) -or -not (Test-Path -LiteralPath $python)) { return @{ Code = -1; Lines = @() } }
+    $out = @(& $python -I -B $tool --mod $Mod --romfs $Romfs 2>&1 | ForEach-Object { "$_" })
+    return @{ Code = $LASTEXITCODE; Lines = $out }
+}
+
 function Invoke-KitPartCheck([string]$Kit, [string]$What, [string]$Mod, [string[]]$More = @()) {
     $python = Join-Path $Kit 'hookshot\tools\python\python.exe'
     $tool = Join-Path $Kit 'tools\puppet_pack\part_check.py'
@@ -2230,6 +2306,8 @@ function Install-KitCharacterSelect([string]$Kit, [string]$ModsDir, [string]$Dow
             # models are guarded by the module itself (coop_char_slots). Never stops the install.)
             $gr = Get-KitGameRomfs $ModsDir
             if ($gr) {
+                $ar = Invoke-KitCharselArms $Kit $new $gr
+                if ($ar.Code -eq 2) { $r.Lines += "Character Select: $(@($ar.Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1); the characters' arms stay as his release has them." }
                 $pc = Invoke-KitPartCheck $Kit 'check' $new @('--romfs', $gr, '--name', 'Character Select', '--guarded', '^Model/Player_(Adult|Child)_C\d{3}\.')
                 if ($pc.Code -eq 2) { $r.Lines += "Character Select: its files could not be checked ($(@($pc.Lines | Where-Object { "$_".Trim() }) | Select-Object -Last 1)); it is put in as it is." }
                 elseif ($pc.Code -eq 0) {
@@ -2530,7 +2608,7 @@ function Get-KitPackCharactersKey($Json) {
 
 # Every start after the question (row 206: the NPC characters on or off without editing a file): one line, and a key
 # within $Seconds changes it. Off: N (the in-game page says "press N at the kit's start") or Y downloads them; on: N
-# takes them out. Any other key goes on at once. $true when changed. No console (a scripted start): no wait, no change.
+# takes them out. Any other key goes on at once (a local co-op digit is kept: Save-KitLocalDigit). $true when changed. No console (a scripted start): no wait, no change.
 # $ReadKey: tests.
 function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scriptblock]$ReadKey = $null) {
     $now = if ($Choice -eq 'yes') { "on. To take them out press N within $Seconds s (no key: they stay)." }
@@ -2539,7 +2617,7 @@ function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scri
     try { $redirected = [Console]::IsInputRedirected } catch { }
     if ($redirected -and -not $ReadKey) { return $false }
     Write-Host "NPC characters (Characters page): $now"
-    if (-not $ReadKey) { try { while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) } } catch { } }
+    if (-not $ReadKey) { [void](Clear-KitKeysAhead) }
     $end = (Get-Date).AddSeconds($Seconds)
     while ((Get-Date) -lt $end) {
         $key = if ($ReadKey) { & $ReadKey } elseif ([Console]::KeyAvailable) { [Console]::ReadKey($true) } else { $null }
@@ -2549,6 +2627,7 @@ function Read-KitCharacterSelectToggle([string]$Choice, [int]$Seconds = 3, [scri
                 Write-Host $(if ($Choice -eq 'yes') { '  N: taking them out now.' } else { "  $($k): downloading them now." })
                 return $true
             }
+            [void](Save-KitLocalDigit $key)   # (row 302: a 2 pressed for local co-op goes on too, and is kept for its question)
             return $false
         }
         Start-Sleep -Milliseconds 100
@@ -3136,6 +3215,11 @@ function Get-PuppetPackHint([string]$Manifest, [string]$ToolDir) {
                 return "Puppet pack: made $(if ($cs) { 'without the Character Select characters now in mods' } else { 'with a Character Select mod that is not in mods any more' }). $script:KitPackRemake"
             }
         }
+        # A pack made with lifting (0.13.0 rc1's kit, --puppet-liftable) while the kit's command no longer asks for it: in
+        # it the game never makes another player's young Link (puppets-missing-0121), so it is made again.
+        if ($json.liftable -eq $true -and -not (@(Get-KitPackArgs '' '' '') -like '--puppet-liftable*')) {
+            return "Puppet pack: made with lifting on, so other players' young Link did not show. $script:KitPackRemake"
+        }
         $tool = Get-PuppetToolHash $ToolDir
         if ($tool -and $json.tool_sha256 -and $json.tool_sha256 -ne $tool) {
             return "Puppet pack: made by another version of the pack tool. $script:KitPackRemake (for the latest puppet fixes)"
@@ -3368,8 +3452,21 @@ function Get-KitDownloadFailText([string]$File, [string]$Why, [string]$TestUrl, 
 # archives), larger than the game's, with their sizes in the pack's size table; merge_tables.py (every start) takes
 # them out of play when the size table the game reads cannot hold them (another mod's table wins), as that crashed the
 # game at boot in 0.11.5's test (the old pack left in mods\contents as coop-puppet.old-b26; its table won).
+# --puppet-body=auto --puppet-liftable=auto (row 317): lifting a young player, on by default; the lift needs the copy's
+# body (docs/native-puppets.md phase 3); each 'auto' makes the pack without that piece (a note), never a failed pack.
+# History (lift-create-0121, before puppet-carry-0121 brought the flag back on twins): without --puppet-carry, in 0.13.0 rc1 the carried pose (an AS root of the copy's own, Ruto's
+# animations retargeted onto Link) came with every young copy and the game dropped each one's create (state 4): nobody
+# saw the other player. A carried copy now plays Link's own Eaten. Linux: build.sh's pack line has the same flags.
+# No --enemy-forms (forms-off-0131, owner 2026-12-01: enemy forms are out of 0.13.0; the module's CoopEnemyForms::kBuilt
+# is false): the pack makes no CoopForm_*/CoopFormCopy_* actors. The row 342 redo puts the flag back here, in
+# build.sh's pack line and in tools/autotest/lanes.py PACK_TOOL_ARGS.
+# --puppet-carry (row 7, puppet-carry-0121): a carried young player plays Ruto's carried pose. In 0.13.0 rc1 it came
+# with every young copy and the game dropped each one's create (state 4): the retargeted clips had no skeleton
+# (Model/<project>.Skeleton.bfres, now made from Ruto's model). It is now on a twin of its own (<copy>_Carry); the hook
+# goes back to the plain copy (Link's own Eaten) for the session if the game drops a twin. Linux: build.sh's pack line
+# has the same flags.
 function Get-KitPackArgs([string]$Tool, [string]$From, [string]$Mod) {
-    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab')
+    return @('-I', '-B', $Tool, '--romfs', $From, '--mod-dir', $Mod, '--title-rows', '--pause-tab', '--puppet-body=auto', '--puppet-liftable=auto', '--puppet-pvp=auto', '--puppet-carry')
 }
 
 # Row 235: the no-Python start. The puppet pack's menu files (coop_puppet.json "title_menu" and "pause_menu": larger copies

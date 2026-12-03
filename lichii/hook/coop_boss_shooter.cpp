@@ -25,27 +25,72 @@ void Add(Shots& mine, Kind kind, std::uint32_t key, std::int32_t asked, std::int
     }
 }
 
+namespace {
+
+// The newest run of `recent` with no hole in its seqs (Add keeps the list whole; OwnerShots cuts only its oldest).
+std::size_t WholeFrom(const std::vector<Shot>& recent) {
+    std::size_t from = recent.size();
+    while (from > 0 && (from == recent.size() || recent[from - 1].seq + 1 == recent[from].seq)) {
+        --from;
+    }
+    return from;
+}
+
+}  // namespace
+
+std::vector<Shot> OpenPrepares(const std::vector<Shot>& recent) {
+    std::vector<Shot> open;
+    for (std::size_t i = WholeFrom(recent); i < recent.size(); ++i) {
+        const Shot& s = recent[i];
+        // A prepare's record is its answer (index); a shoot's or sleep's is what was asked (< 0: the first of the key).
+        const std::int32_t record = s.kind == Kind::prepare ? s.index : s.asked;
+        auto same = open.end();
+        if (record >= 0) {
+            same = std::find_if(open.begin(), open.end(),
+                                [&s, record](const Shot& o) { return o.key == s.key && o.index == record; });
+        } else if (s.kind != Kind::prepare) {
+            for (auto o = open.begin(); o != open.end(); ++o) {  // the lowest record of the key, as IndexMap
+                if (o->key == s.key && (same == open.end() || o->index < same->index)) {
+                    same = o;
+                }
+            }
+        }
+        if (same != open.end()) {
+            open.erase(same);  // shot, slept, or prepared again: the older one is over
+        }
+        if (s.kind == Kind::prepare && record >= 0) {
+            open.push_back(s);
+        }
+    }
+    return open;
+}
+
 Planned Plan(const Shots& owner, std::uint32_t delivered, bool started) {
     Planned out;
-    out.delivered = delivered;
-    if (!started || owner.seq < delivered) {
-        out.delivered = owner.seq;  // a first sample or a new owner: from its next shot on
-        out.restarted = true;
-        return out;
-    }
-    if (owner.seq == delivered) {
-        return out;
-    }
-    // Covered only when the list holds every seq from delivered + 1 to the newest.
-    const std::uint32_t missing = owner.seq - delivered;
-    if (owner.recent.size() < missing || owner.recent.back().seq != owner.seq ||
-        owner.recent[owner.recent.size() - missing].seq != delivered + 1) {
-        out.delivered = owner.seq;
-        out.restarted = true;
-        return out;
-    }
-    out.make.assign(owner.recent.end() - static_cast<std::ptrdiff_t>(missing), owner.recent.end());
     out.delivered = owner.seq;
+    // A first sample or a new owner (its count behind ours): this owner's count from its start.
+    const bool fresh = !started || owner.seq < delivered;
+    const std::uint32_t from = fresh ? 1 : delivered + 1;
+    if (!fresh && owner.seq == delivered) {
+        return out;
+    }
+    out.restarted = fresh;
+    if (owner.seq < from) {
+        return out;  // an owner with no shot yet
+    }
+    // Covered: the list holds every seq from `from` to the newest. A fresh copy whose list holds the owner's first
+    // shot on makes all of it (a new owner's first shots come in its first samples, rows 222, 286: twinrova-286).
+    const std::uint32_t missing = owner.seq - from + 1;
+    if (owner.recent.size() >= missing && owner.recent.back().seq == owner.seq &&
+        owner.recent[owner.recent.size() - missing].seq == from) {
+        out.make.assign(owner.recent.end() - static_cast<std::ptrdiff_t>(missing), owner.recent.end());
+        return out;
+    }
+    // Not covered (shots before we came, or a gap): no old moment is made, but a prepare not shot or slept yet is
+    // a bullet the owner holds awake now (state): it is made, so the owner's shoot of it that follows is made too.
+    out.restarted = true;
+    out.make = OpenPrepares(owner.recent);
+    out.open = out.make.size();
     return out;
 }
 

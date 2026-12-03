@@ -16,9 +16,10 @@ using Clock = std::chrono::steady_clock;
 
 // How many lines the banner reads (Lines); older ones are only in the history.
 inline constexpr std::size_t kKeep = 6;
-// How many lines the session's history keeps (History: the - menu's Players view lists them, row 282); older ones
-// are dropped. The log lives as long as the session (Coop): a new session starts with none.
-inline constexpr std::size_t kHistory = 100;
+// How many lines the session's history keeps (History: the - menu's Players view lists them, row 282; the chat
+// window's H replays its last, chat-box-340); older ones are dropped. The log lives as long as the session (Coop): a
+// new session starts with none. 1000 (chat-box-340, the owner's chat history: the whole of a session's chat).
+inline constexpr std::size_t kHistory = 1000;
 
 struct Line {
     std::string text;

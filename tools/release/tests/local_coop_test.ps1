@@ -89,6 +89,71 @@ try {
     $st = Read-File (Join-Path $scripts 'start.ps1')
     Check ($st.Contains('Show-KitLocalPlayersHint')) 'Start Squadala says at its start how to ask for local co-op'
 
+    # --- Row 302: the 2 pressed while Squadala starts reaches the question, whatever reads keys in between ---
+    # (the Character Select line at every start read it as "go on" and threw it away; so did the update and
+    # problem-report questions and every "keys typed ahead" drain. They now hand each key to Save-KitLocalDigit.)
+    . (Join-Path $scripts 'kit-paths.ps1')
+    $pressedFile = Join-Path $kit 'hookshot\local-players-pressed.txt'
+    $keys = { param([string[]]$Chars) $q = [System.Collections.Queue]::new(); foreach ($c in $Chars) { $q.Enqueue([pscustomobject]@{ KeyChar = $c; Key = $(if ($c -match "^[0-9]$") { "D$c" } else { $c.ToUpperInvariant() }) }) }; { if ($q.Count) { $q.Dequeue() } else { $null } }.GetNewClosure() }
+    $startKept = { $env:OOT_COOP_LOCAL_PRESSED = $pressedFile; Remove-Item -LiteralPath $pressedFile -Force -ErrorAction SilentlyContinue }   # (as Show-KitLocalPlayersHint on a console)
+    Remove-Item env:OOT_COOP_LOCAL_HINT_AT -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $lpFile -Force -ErrorAction SilentlyContinue
+    # The cause, step by step: 2 pressed while the Character Select line waits (every start after its first answer).
+    & $startKept
+    Check (-not (Read-KitCharacterSelectToggle 'no' 1 $two)) 'row 302: a 2 at the Character Select line goes on (no change)'
+    Check ((Read-File $pressedFile).Trim() -eq '2') 'row 302: ... and the 2 is kept for local co-op'
+    Check ((Read-KitLocalPlayers $kit 5 $three @()) -eq 3) 'row 302: the kept 2 makes the question come (answered 3 -> 3 games)'
+    Check (-not (Test-Path -LiteralPath $pressedFile) -and -not $env:OOT_COOP_LOCAL_PRESSED) 'row 302: the kept digit is taken once, and keeping ends at the question'
+    Write-File $lpFile "1`r`n"
+    & $startKept
+    Check ((Clear-KitKeysAhead (& $keys @('x', '4', 'y'))) -eq 3) 'row 302: a drain of typed-ahead keys empties them all'
+    Check ((Read-File $pressedFile).Trim() -eq '4') 'row 302: ... and keeps the local co-op digit among them'
+    Check ((Read-KitLocalPlayers $kit 5 $nKey @()) -eq 1) 'row 302: a kept digit only asks; N answers 1 game (C2-2)'
+    & $startKept
+    Check (-not (Read-KitCharacterSelectAnswer 1 (& $keys @('3', 'N')))) 'row 302: the Character Select question takes its own N'
+    Check ((Read-File $pressedFile).Trim() -eq '3') 'row 302: ... and keeps the 3 pressed before it'
+    [void](Receive-KitLocalDigit)
+    & $startKept
+    [void](Clear-KitKeysAhead (& $keys @('1', 'x', '5')))
+    Check (-not (Test-Path -LiteralPath $pressedFile)) 'row 302: 1, 5 and other keys are not kept'
+    $env:OOT_COOP_LOCAL_PRESSED = ''
+    Check (Save-KitLocalDigit ([pscustomobject]@{ KeyChar = '2'; Key = 'D2' })) 'row 302: a digit with no hint said is still a digit'
+    Check (-not (Test-Path -LiteralPath $pressedFile)) 'row 302: ... but nothing is kept (no hint: solo only, no console or past the question)'
+    Check ((Read-KitLocalPlayers $kit 5 $two @()) -eq 1) 'row 302: no digit kept, none waiting -> no question (solo waits for nothing)'
+    # The short window on a quick start (the hint stays up Window s; a digit there asks too).
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    Check ((Read-KitLocalPlayers $kit 5 $three @() 2) -eq 3) 'row 302: a 3 pressed in the quick-start window asks; answered 3 -> 3 games'
+    Check ($t.ElapsedMilliseconds -lt 1500) "row 302: a digit ends the window at once ($($t.ElapsedMilliseconds) ms)"
+    Write-File $lpFile "1`r`n"
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    Check ((Read-KitLocalPlayers $kit 5 $none @() 1) -eq 1) 'row 302: no key in the window -> 1 game'
+    Check ($t.ElapsedMilliseconds -ge 900 -and $t.ElapsedMilliseconds -lt 3000) "row 302: the window lasts its seconds ($($t.ElapsedMilliseconds) ms)"
+    $env:OOT_COOP_LOCAL_HINT_AT = "$([DateTime]::UtcNow.Ticks)"
+    $wl = Get-KitLocalWindowLeft
+    Check ($wl -gt 2 -and $wl -le 3) "row 302: right after the hint the window has its 3 s ($wl)"
+    $env:OOT_COOP_LOCAL_HINT_AT = "$([DateTime]::UtcNow.AddSeconds(-20).Ticks)"
+    Check ((Get-KitLocalWindowLeft) -eq 0) 'row 302: a start with an update or a build is past the window (no wait)'
+    Remove-Item env:OOT_COOP_LOCAL_HINT_AT
+    Check ((Get-KitLocalWindowLeft) -eq 0) 'row 302: no hint said -> no window'
+    if (Test-KitLocalConsole) {
+        Write-File $pressedFile "2`r`n"
+        $said = @(& { Show-KitLocalPlayersHint $kit } 6>&1 | ForEach-Object { "$_" }) -join ' '
+        Check (-not (Test-Path -LiteralPath $pressedFile) -and $env:OOT_COOP_LOCAL_PRESSED -eq $pressedFile) 'row 302: the hint drops a start before''s digit and keeps from now'
+        Check ($said.Contains('Multiplayer, Local co-op')) "row 302: the hint names the in-game way ($said)"
+        $env:OOT_COOP_LOCAL_PRESSED = ''; Remove-Item env:OOT_COOP_LOCAL_HINT_AT -ErrorAction SilentlyContinue
+    }
+    Check ($lc.Contains('$($script:KitLocalInGame)') -and $script:KitLocalInGame -match 'the - menu, Multiplayer, Local co-op, Start the games') 'row 302: the hint and the window line name the in-game way'
+    # Every key read of the start goes through the one helper: no other script throws typed-ahead keys away by itself.
+    foreach ($f in @('kit-paths.ps1', 'play.ps1', 'problem-send.ps1', 'hookshot-build.ps1', 'start.ps1')) {
+        $txt = Read-File (Join-Path $scripts $f)
+        Check (-not $txt.Contains('[void][Console]::ReadKey($true) }') -and -not $txt.Contains('[Console]::ReadKey($true) | Out-Null')) "row 302: $f throws no key away by itself (Clear-KitKeysAhead / Save-KitLocalDigit)"
+    }
+    $cm = Read-File (Join-Path $scripts 'console-mode.ps1')
+    Check ($cm.Contains('return (Clear-KitKeysAhead)')) 'row 302: console-mode.ps1 Clear-KitTypedAhead keeps the digit too (with kit-paths.ps1)'
+    $kp = Read-File (Join-Path $scripts 'kit-paths.ps1')
+    Check ($kp.Contains('$env:OOT_COOP_LOCAL_PRESSED') -and $lc.Contains('$env:OOT_COOP_LOCAL_PRESSED = $file')) 'row 302: the keeper and the hint use the same file variable'
+    Remove-Item -LiteralPath $lpFile -Force -ErrorAction SilentlyContinue
+
     # --- The instance folder ---
     $inst = Join-Path $game 'local-players\player2'
     $said = @(Sync-KitLocalInstance $game $inst)
@@ -261,7 +326,21 @@ try {
     Set-KitLocalEnvironment 3 27561 'pw' 30
     Check (-not $env:OOT_COOP_LOCAL_HOST -and -not $env:LICHII_COOP_PAD -and -not $env:LICHII_COOP_KEYBOARD -and -not $env:LICHII_COOP_COLOR) 'game 3: no host, its controller and colour from its coop-player.ini (not player 1''s)'
     Check ($env:HOS_WINDOW_NOACTIVATE -eq '1' -and -not $env:HOS_FPS_MAX) 'game 3: opens behind (its cap is in its own options file)'
-    foreach ($k in 'OOT_COOP_LOCAL_HOST', 'HOS_WINDOW_NOACTIVATE', 'HOS_FULLSCREEN', 'HOS_FPS_MAX', 'LICHII_COOP_PAD', 'LICHII_COOP_KEYBOARD', 'LICHII_COOP_COLOR') { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+    # (row 301: each game's window shape, Hookshot patch 0047's switches; none given: none set, none left from before)
+    Check (-not $env:HOS_ASPECT -and -not $env:HOS_OUTPUT_RES -and -not $env:HOS_WINDOW_SIZE) 'game 3 with no shape: the game''s own picture'
+    Set-KitLocalEnvironment 2 27561 'pw' 0 @{ HOS_ASPECT = '1904:2048'; HOS_OUTPUT_RES = '1904x2048'; HOS_WINDOW_SIZE = '1269x1365' }
+    Check ($env:HOS_ASPECT -eq '1904:2048' -and $env:HOS_OUTPUT_RES -eq '1904x2048' -and $env:HOS_WINDOW_SIZE -eq '1269x1365' -and $env:HOS_WINDOW_NOACTIVATE -eq '1') 'game 2: starts with its window''s shape and size'
+    Set-KitLocalEnvironment 3 27561 'pw' 0
+    Check (-not $env:HOS_ASPECT -and -not $env:HOS_OUTPUT_RES -and -not $env:HOS_WINDOW_SIZE) 'the next game: the shape of the one before is not kept'
+    # (row 325: every game of the session starts its Field of view at 150%, Hookshot patch 0048's HOS_FOV_DEFAULT)
+    $fovs = @()
+    foreach ($pl in 1, 2, 4) { Set-KitLocalEnvironment $pl 27561 'pw' 0; $fovs += "$env:HOS_FOV_DEFAULT" }
+    Check (($fovs -join ',') -eq '150,150,150') "row 325: games 1, 2 and 4 start with HOS_FOV_DEFAULT=150 ($($fovs -join ','))"
+    foreach ($k in $script:KitLocalRunKeys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue }
+    Check (-not $env:HOS_FOV_DEFAULT) 'row 325: HOS_FOV_DEFAULT is put back with the other run variables (a game started alone after it: none)'
+    $lcText = Read-File (Join-Path $scripts 'local-coop.ps1')
+    Check (-not ($lcText -match "KitLocalKeys \+ @\('OOT_COOP_LOCAL_HOST'.*\{ \`$saved")) 'the starts put back every variable of KitLocalRunKeys (one list)'
+    foreach ($k in 'HOS_ASPECT', 'HOS_OUTPUT_RES', 'HOS_WINDOW_SIZE', 'HOS_FOV_DEFAULT', 'HOS_FULLSCREEN', 'OOT_COOP_LOCAL_HOST') { Check ($script:KitLocalRunKeys -contains $k) "the starts put back $k" }
 
     # --- The session's port and password ---
     $p = Get-KitLocalPort
@@ -274,6 +353,40 @@ try {
     # --- The windows ---
     $two = Get-KitLocalRects @(0, 0, 1920, 1040) 2
     Check ($two.Count -eq 2 -and $two[0][0] -eq 0 -and $two[1][0] -eq 960 -and $two[0][2] -eq 960 -and $two[0][1] -eq $two[1][1]) "2 games side by side ($(($two | ForEach-Object { $_ -join ',' }) -join ' / '))"
+    Check ($two[0][1] -eq 0 -and $two[0][3] -eq 1040 -and $two[1][3] -eq 1040) 'row 301: 2 games each fill their half, the whole height (no 16:9 band in the middle)'
+    # (the owner's 4K screen at 150 %: the work area in physical pixels, 3840 x 2100 with a 60-pixel taskbar)
+    $k4 = Get-KitLocalRects @(0, 0, 3840, 2100) 2
+    Check ($k4[0][2] -eq 1920 -and $k4[0][3] -eq 2100 -and $k4[1][0] -eq 1920) "row 301: 4K, 2 games: two 1920 x 2100 halves ($(($k4 | ForEach-Object { $_ -join ',' }) -join ' / '))"
+    Initialize-KitLocalWin32
+    $f144 = [KitLocalWin32]::Frame(144)   # (WS_OVERLAPPEDWINDOW's frame at 144 dpi, from Windows: AdjustWindowRectExForDpi)
+    $fw = $f144[2] - $f144[0]; $fh = $f144[3] - $f144[1]
+    $c4 = Get-KitLocalClient $k4[0] $f144
+    Check ($c4[0] -eq 1920 - $fw -and $c4[1] -eq 2100 - $fh) "row 301: the half's picture area is the window less its frame ($($c4 -join 'x'), frame $($f144 -join ','))"
+    $sh = Get-KitLocalShapeEnv $c4 144
+    $ew = [int]([math]::Floor($c4[0] / 8) * 8); $eh = [int]([math]::Floor($c4[1] / 8) * 8)
+    Check ($sh.HOS_ASPECT -eq "$($c4[0]):$($c4[1])" -and $sh.HOS_OUTPUT_RES -eq "${ew}x${eh}" -and $sh.HOS_WINDOW_SIZE -eq "$([int][math]::Round($c4[0] * 96 / 144))x$([int][math]::Round($c4[1] * 96 / 144))") "row 301: game switches for that half: shape, size (8-pixel steps), the window at 96 dpi ($($sh.HOS_ASPECT) $($sh.HOS_OUTPUT_RES) $($sh.HOS_WINDOW_SIZE))"
+    Check ($c4[0] / $c4[1] -lt 1.0 -and $c4[0] / $c4[1] -gt 0.85) "row 301: a 4K half is about 8:9, narrower than 5:4 (Hookshot patch 0047 takes it: $([math]::Round($c4[0] / $c4[1], 4)))"
+    $own = Get-KitLocalShapeEnv $c4 144 1080
+    $ow, $oh = $own.HOS_OUTPUT_RES -split 'x'
+    Check ($own.HOS_ASPECT -eq $sh.HOS_ASPECT -and [int]$oh -eq 1080 -and [math]::Abs([int]$ow / 1080 - $c4[0] / $c4[1]) -lt 0.01) "row 301: a player's own lower output_res (1080) keeps its height, at the window's shape ($($own.HOS_OUTPUT_RES))"
+    $big = Get-KitLocalShapeEnv @(3824, 4200) 96
+    $bw, $bh = $big.HOS_OUTPUT_RES -split 'x'
+    Check ([int]$bw * [int]$bh -le 5120 * 2880 -and [math]::Abs([int]$bw / [int]$bh - 3824 / 4200) -lt 0.01) "row 301: a half of an 8K screen: at most 5120 x 2880's pixels, its shape kept ($($big.HOS_OUTPUT_RES))"
+    Check ((Get-KitLocalClient @(0, 0, 300, 300) $f144)[0] -eq 0 -and (Get-KitLocalShapeEnv @(0, 0) 96).Count -eq 0) 'row 301: a window too small: no switches (the game''s own picture)'
+    $qc = Get-KitLocalClient (Get-KitLocalRects @(0, 0, 3840, 2100) 4)[3] $f144
+    $q = Get-KitLocalShapeEnv $qc 144
+    Check ($qc[0] -eq 1920 - $fw -and $qc[1] -eq 1050 - $fh -and $q.HOS_ASPECT -eq "$($qc[0]):$($qc[1])") "row 301: 4K, a quarter: its own shape ($($q.HOS_ASPECT))"
+    Write-File (Join-Path $root 'opts\longshot_options.ini') "output_res=1920x1080`r`nfullscreen=0`r`n"
+    Check ((Get-KitLocalOutputHeight (Join-Path $root 'opts')) -eq 1080) 'row 301: the player''s own output_res height is read'
+    Write-File (Join-Path $root 'opts\longshot_options.ini') "output_res=2`r`n"
+    Check ((Get-KitLocalOutputHeight (Join-Path $root 'opts')) -eq 2160) 'row 301: an output_res number saved before (2: 3840 x 2160)'
+    Check ((Get-KitLocalOutputHeight (Join-Path $root 'none')) -eq 0) 'row 301: no options file: the game''s own'
+    Initialize-KitLocalWin32
+    $dpi = [KitLocalWin32]::Dpi(); $fr = [KitLocalWin32]::Frame($dpi); $wa = [KitLocalWin32]::WorkArea()
+    Check ($dpi -ge 96 -and $fr[0] -lt 0 -and $fr[1] -lt $fr[0] -and $fr[2] -gt 0) "row 301: this PC's DPI ($dpi) and the window frame there ($($fr -join ','))"
+    Check ($wa[2] -gt $wa[0] -and $wa[3] -gt $wa[1]) "row 301: the work area in physical pixels ($($wa -join ','))"
+    $f96 = [KitLocalWin32]::Frame(96); $f2 = [KitLocalWin32]::Frame(192)
+    Check (($f2[2] - $f2[0]) -gt ($f96[2] - $f96[0]) -and ($f2[3] - $f2[1]) -gt ($f96[3] - $f96[1])) "row 301: the frame grows with the DPI ($($f96 -join ',') at 96, $($f2 -join ',') at 192)"
     $four = Get-KitLocalRects @(-1920, 100, 0, 1180) 4
     Check ($four.Count -eq 4 -and $four[3][0] -eq -960 -and $four[3][1] -eq 640 -and $four[0][3] -eq 540) "4 games in quarters, on a monitor left of the primary ($(($four | ForEach-Object { $_ -join ',' }) -join ' / '))"
     $three = Get-KitLocalRects @(0, 0, 1920, 1040) 3
@@ -312,6 +425,58 @@ try {
     Check (-not [KitLocalWin32]::FillsScreen([IntPtr]::Zero)) 'from the game: no window is not a full-screen one (game 1''s window is placed only when not full screen)'
     Check ((Read-File (Join-Path $scripts 'collect-logs.ps1')).Contains("local-players")) 'collect-logs takes the local players'' logs'
     Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s*local_fps') 'coop-options.ini explains local_fps'
+    # Split screen: one game for every player (Start-KitLocalSplit), else one window each.
+    $exe1 = Join-Path $game 'longshot.exe'
+    $answerFile = Join-Path $game 'coop-local-split.txt'
+    # (globals: the scriptblocks run inside Start-KitLocalSplit)
+    $global:splitSeen = @{}
+    $global:splitLaunches = 0
+    $global:splitAnswerFile = $answerFile
+    function global:New-FakeGame { [pscustomobject]@{ HasExited = $false; Closed = 0 } }
+    $close = { param($g) $g.Closed++; $g.HasExited = $true }
+    $launchWith = {
+        param([string]$Write)
+        $global:splitWrite = $Write
+        {
+            $global:splitLaunches++
+            foreach ($k in @('LICHII_COOP_LOCAL_SPLIT', 'HOS_FOV_DEFAULT', 'LICHII_COOP_PAD', 'OOT_COOP_LOCAL_HOST', 'HOS_FULLSCREEN')) {
+                $global:splitSeen[$k] = [Environment]::GetEnvironmentVariable($k)
+            }
+            $global:splitStale = Test-Path -LiteralPath $global:splitAnswerFile
+            if ($global:splitWrite) { [System.IO.File]::WriteAllText($global:splitAnswerFile, $global:splitWrite) }
+            New-FakeGame
+        }
+    }
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`nlocal_split = off`r`n"
+    $global:splitLaunches = 0
+    Check ($null -eq (Start-KitLocalSplit $kit $exe1 2 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: off with coop-options.ini local_split = off'
+    Check ($global:splitLaunches -eq 0) 'split screen off: the game is not started for it'
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`n"   # (no line: on by default, DONE MEANS ON)
+    Check (Get-KitLocalSplitWanted $kit) 'split screen: on by default (no local_split line)'
+    Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -notmatch '(?m)^local_split') 'the shipped coop-options.ini does not turn split screen off'
+    Check ($null -eq (Start-KitLocalSplit $kit $exe1 1 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: never for one player'
+    Write-File $answerFile "failed: an old answer`n"
+    $env:LICHII_COOP_PAD = 'kept'
+    $env:LICHII_COOP_LOCAL_SPLIT = $null
+    $g = Start-KitLocalSplit $kit $exe1 3 -PollMs 10 -Launch (& $launchWith "on 3`n") -Close $close
+    Check ($null -ne $g -and $g.Closed -eq 0) 'split screen: "on 3" from the game: that one game plays, not closed'
+    Check (-not $global:splitStale) 'split screen: an earlier start''s answer is taken away before the game starts'
+    Check ($global:splitSeen['LICHII_COOP_LOCAL_SPLIT'] -eq '3') 'split screen: the game starts with LICHII_COOP_LOCAL_SPLIT=3'
+    Check ($global:splitSeen['HOS_FOV_DEFAULT'] -eq '150') 'split screen: Field of view 150% (row 325)'
+    Check (-not $global:splitSeen['LICHII_COOP_PAD'] -and -not $global:splitSeen['OOT_COOP_LOCAL_HOST'] -and -not $global:splitSeen['HOS_FULLSCREEN']) 'split screen: every controller, no session hosted, the player''s own full screen'
+    Check ($env:LICHII_COOP_PAD -eq 'kept' -and -not $env:LICHII_COOP_LOCAL_SPLIT) 'split screen: the variables are put back after the start'
+    $env:LICHII_COOP_PAD = $null
+    Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+    $g = $null
+    $fallback = Start-KitLocalSplit $kit $exe1 2 -PollMs 10 -Launch { $global:failedGame = New-FakeGame; [System.IO.File]::WriteAllText($answerFile, "failed: the maker made 0 of 1 layers`n"); $global:failedGame } -Close $close
+    Check ($null -eq $fallback -and $global:failedGame.Closed -eq 1) 'split screen: "failed" from the game: it is closed, one window each instead'
+    Remove-Item -LiteralPath $answerFile -Force -ErrorAction SilentlyContinue
+    $fallback = Start-KitLocalSplit $kit $exe1 2 -WaitSeconds 1 -PollMs 50 -Launch { $global:silentGame = New-FakeGame; $global:silentGame } -Close $close
+    Check ($null -eq $fallback -and $global:silentGame.Closed -eq 1) 'split screen: no answer (the module was not loaded at the set-up): closed, one window each'
+    $fallback = Start-KitLocalSplit $kit $exe1 2 -WaitSeconds 5 -PollMs 10 -Launch { $global:goneGame = New-FakeGame; $global:goneGame.HasExited = $true; $global:goneGame } -Close $close
+    Check ($null -eq $fallback -and $global:goneGame.Closed -eq 0) 'split screen: the game closed by itself: one window each, nothing to close'
+    Check ((Read-KitLocalSplitAnswer $answerFile).State -eq 'none') 'split screen: no file is no answer'
+    Check ((Read-File (Join-Path $scripts 'local-coop.ps1')) -match 'Start-KitLocalSplit \$Kit \$Exe \$Players') 'Start-KitLocalCoop tries split screen first'
 } finally {
     if (Test-Path -LiteralPath $root) {
         # (the junctions first: removing a junction leaves what it names)

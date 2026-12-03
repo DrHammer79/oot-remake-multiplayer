@@ -24,9 +24,13 @@
 #include <vector>
 
 #include "coop_native_ui.h"
+#include "coop_show_step.h"
+#include "coop_text_slots.h"
 
 namespace CoopPartyHud {
 
+// Row 411: text slots per line of the HUD, used in turn (Hud::label_texts_).
+inline constexpr std::size_t kLabelTexts = 8;
 inline constexpr int kSlots = 15;      // at most: every other player of a full game (16 players); the pack has
                                        // party_hud.py SLOTS of them (Hud::slots_), the rest go to "+N"
 inline constexpr int kHearts = 20;     // party_hud.py HEARTS
@@ -44,6 +48,9 @@ inline constexpr std::uint64_t kPaneAlpha = 0x2d8ac0;      // (pane, s0 alpha 0.
 inline constexpr std::uint64_t kPaneMarkA = 0x815457d0 - 0x80020000;  // what the game's pane mover calls after a move
 inline constexpr std::uint64_t kPaneMarkB = 0x8154d540 - 0x80020000;
 inline constexpr std::uint64_t kPaneXY = 0x6c;             // pane+: f32 x, y
+// pane+: its global matrix, 3 x 4 by column, as moved for the screen's shape (coop_map_page.h kPaneMatrix, which
+// GameHudBottom reads the game's HUD by; Longshot host/hos_wide_ui.c PANE_XX 0x28, the translation at PANE_X 0x4c)
+inline constexpr std::uint64_t kPaneMatrix = 0x28;
 inline constexpr std::uint64_t kPaneFlags = 0xa8;          // pane+: u32; bit 8 placed elsewhere, bit 20 tell the layout
 // A text pane inside one of our part copies ("Pa_CoopName_0/T_Text_00"), set as the game's path text call sets each pane
 // it matches (coop_pause_tab.h, the same calls run in the game for the pause pages' copies): f_8045b970 (kSetPaneText)
@@ -54,6 +61,8 @@ inline constexpr std::uint64_t kTablePane = 0x43e300;      // (table, name) -> t
 inline constexpr std::uint64_t kPaneSetMsg = 0x439520;     // (text pane, &{text, bytes, attributes}, 0)
 inline constexpr std::uint64_t kPaneMsgAttrs = 0x10;       // text pane+: the message attributes it keeps
 inline constexpr std::uint64_t kPaneTextWidth = 0x13c;     // text pane+: f32 the width its text was drawn
+inline constexpr std::uint64_t kPaneTextBox = 0x134;       // text pane+: 4 f32 the game keeps for its text
+                                                           //  (left, ?, width, height: docs/game-ui.md; row 429)
 inline constexpr std::uint32_t kTextPaneKind = 2;          // pane flags bits 22..25: a text box
 // Run-time gauges (R2/R3: a player without a pack copy), made as the status screen makes its own (f_834053e0 at
 // 0x83405b70): the HUD's Pa_HeartGauge_00 part layout cloned (f_80791f70), a gauge object built on the clone
@@ -113,6 +122,27 @@ inline constexpr float kBlockGap = 45.0f;   // between blocks: a name sits on it
                                             // above it (14 before: a name was as near the last block's hearts)
 inline constexpr float kDefaultTop = -330.0f;              // under two rows of hearts and the magic bar
 inline constexpr float kLayoutHeight = 2160.0f;
+inline constexpr float kLayoutWidth = 3840.0f;
+
+// Row 326 (owner 2026-11-28, split screen halves 8:9 with patch 0047): on a picture narrower than 16:9 Longshot draws
+// the HUD's 3840 x 2160 canvas smaller (host/hos_wide_ui.c hos_wide_ui_tick: the projection's rows times k < 1) and
+// moves the HUD's corner panes out to the picture's corners, up by 1080 (1/k - 1) and in at the sides; N_ScaleL_00
+// moves with them. The game's HUD bottom (GameHudBottom) is a fraction of the canvas's 2160 from its 16:9 top (+1080);
+// read as if N_ScaleL_00 still sat there, our blocks went up by that move, into the game's own hearts. So both are
+// taken in N_ScaleL_00's frame as it is now: its global matrix's top-left (tx, ty) and scale (sx, sy), in the canvas's
+// units, y up from its middle. The 16:9 picture (and a wider one: the HUD keeps the middle 16:9) has it at (-1920, 1080)
+// scale 1, which gives the values before row 326 exactly.
+struct ParentFrame {
+    float left = -kLayoutWidth / 2, top = kLayoutHeight / 2;   // the parent's origin on the canvas (y up)
+    float scale_x = 1.0f, scale_y = 1.0f;
+};
+// The frame from N_ScaleL_00's global matrix (m[0] sx, m[4] sy, m[9] tx, m[10] ty); the 16:9 one when the matrix is
+// not believable (not finite, a scale outside 0.25..4, or an origin not in the canvas's top-left quarter or beyond it).
+ParentFrame FrameFrom(const float m[12]);
+// The picture's height and width in the parent's units: the parent sits at the picture's top-left corner (the HUD's
+// corner panes are moved to it), and the picture is centred on the canvas's middle.
+float PictureHeight(const ParentFrame& f);
+float PictureWidth(const ParentFrame& f);
 inline constexpr float kDimAlpha = 150.0f / 255.0f;        // a player not connected: as the drawn blocks (coop_draw)
 
 // The module's game: the chat's, and a call with a float in s0.
@@ -144,11 +174,30 @@ struct Plan {
 };
 Plan PlanHearts(const std::vector<int>& quarters);
 
-// HeartGauge's frame for 1..4 quarters on an animation with this last frame. The game's damage path gives 0..3 (a
-// fill up to 1/4 -> 0, up to 1/2 -> 1, up to 3/4 -> 2, more -> 3); the HUD probe's first run read a last frame of 100
-// on the part heart's own layout, quarters at 25, 50, 75, 100. Both are kept: a short animation takes the game's
-// 0..3, a long one the fraction of its length.
+// HeartGauge's frame for 1..4 quarters on an animation with this last frame. The animation runs from a FULL heart at
+// frame 0 to an EMPTY one at its last frame (PaHeartGaugeChildGauge_00's keys: 1.0 at 0, 0.0 at 100, a straight line;
+// GlowGauge is its mirror), and the game rests its own part heart at last - GlowGauge's frame, GlowGauge at fraction x
+// last (main+0x33bc8f0 and main+0x33bc830): last x (1 - quarters / 4), so 75, 50, 25, 0 of 100. (It was last x
+// quarters / 4, a guess from the length alone: 3/4 drew as 1/4 and 1/4 as 3/4, the owner's rc0130-cand shot.) 0 with
+// no last frame read. GlowGauge stands at the real life's fraction x its last frame, at rest too (main+0x1011760 from
+// the draw's rest branch 0x2d7e6c): GlowGaugeFrame.
 float GaugeFrame(int quarters, std::int32_t last_frame);
+float GlowGaugeFrame(int quarters, std::int32_t last_frame);
+
+// A hit as the game shows it (reports/hearts-fable-2.md section 3; the gauge's step main+0x17de20, its draw 0x2d7070):
+// on a drop the SHOWN life (float quarters, gauge+0x750) is set to the OLD life (0x17e38c: w21, read from +0x754 at
+// 0x17de60 before 0x17e37c stores the new life there), held kHitHoldMs (+0x764 = 30 frames, 0x17e304-0x17e328), then
+// eased down to the real life (0x17e1f0-0x17e298): t = 1 - 0.85^frames, shown + t x (real - shown) - frames x 0.001,
+// never below real. While it is above, the part heart stands at the shown life's heart with HeartGauge at the shown
+// fraction, GlowGauge at the REAL fraction in that heart (0 when the real life is in an earlier heart), GlowState 1 and
+// Glow stopped at 0 (0x2d77f8-0x2d78c8, 0x2d7c04-0x2d7c74, vtable +0x60 = 0x2d5eb0).
+inline constexpr std::uint64_t kHitHoldMs = 1000;   // 30 frames at 30 a second
+inline constexpr float kHitGlowState = 1.0f;        // GlowState while the shown life is above the real (0x2d5eb0, w1 = 1)
+float EaseShown(float shown, int real, float frames);
+// The heart a (shown) life in quarters stands on: its last heart with anything in it (0 for none); and that life's fill
+// of heart `heart` (0..1).
+int ShownHeart(float life);
+float FillOf(float life, int heart);
 
 // Low life, as the game's own pinching hearts start (the original game's rule, Health_IsCritical: at most 1 heart left
 // with up to 5, 1 1/2 with up to 10, 2 with up to 15, 2 3/4 above; not read from this game yet). Nothing left (0) is
@@ -160,25 +209,36 @@ int GlowHeart(int was_quarters, int now_quarters, int hearts);
 // round again (`loop`).
 float PlayedFrame(std::uint64_t ms, std::int32_t last, bool loop);
 inline constexpr std::uint64_t kGlowMs = 600;     // a glow's time when its animation has no last frame we could read
-inline constexpr float kGlowState = 3.0f;         // GlowState while glowing (f_833dc830)
+// GlowState while a RISE glows: main+0x33bc830 (vtable 0x4be1298 +0x68) sets GlowState 3, plays HeartNoticeLoop and
+// stops Glow at 0; the game calls it only for the item heal preview (0x17e90c-0x17eb34), never on a hit. Ours keeps
+// GlowState 3 with Glow played for a rise only (the game's heal side is not read); a drop uses kHitGlowState.
+inline constexpr float kGlowState = 3.0f;
+
+// Row 379 (one-frame flash): every show and hide of our panes goes through NextShow (coop_show_step.h: own alpha 0
+// while still visible, hidden at the next step, so a re-shown pane's one stale frame draws nothing).
+using CoopShowStep::NextShow;
+using CoopShowStep::ShowStep;
 
 // Where a heart of a block goes, and a block's height, in the parent's frame; `top` is the block's top edge.
 std::array<float, 2> HeartAt(float top, int index);
 float BlockHeight(int hearts);
-// The first block's top from the bottom of the game's own HUD (a fraction of the picture height), kDefaultTop none.
+// The first block's top from the bottom of the game's own HUD (GameHudBottom: a fraction of the canvas's 2160 down
+// from its 16:9 top), in the parent's frame `frame` as it is now (row 326); kDefaultTop none or not on the picture.
 // `own`: our own line ("You" and our voice state) goes first, so the blocks start one line lower.
-float TopFrom(std::optional<double> game_hud_bottom, bool own = false);
+float TopFrom(std::optional<double> game_hud_bottom, bool own = false, const ParentFrame& frame = {});
 
-// A line as it shows: cut at its end with "..." to kLabelRoom (CoopNativeUi::Width, the game's font), so every line is
-// on the picture whatever the name, voice words, place and language; at least "...".
-std::string FitLabel(const std::string& text);
+// A line as it shows: cut at its end with "..." to `room` (CoopNativeUi::Width, the game's font), so every line is
+// on the picture whatever the name, voice words, place and language; at least "...". kLabelRoom on the 16:9 picture;
+// LabelRoom(frame) 30% of the picture's width as it is now (row 326).
+std::string FitLabel(const std::string& text, float room = kLabelRoom);
+float LabelRoom(const ParentFrame& frame);
 // Where a line's pane goes so its (fitted) text starts at kLabelLeft: the pane's middle, in the parent's units.
 float LabelX(const std::string& fitted);
 // "+N" for the players not shown (no slot or no room left on the picture); "" none.
 std::string MoreText(std::size_t hidden);
 // How many of the blocks (their heart counts, in order) are shown from `top` down: at most `slots`, every one on the
 // picture, and when some are left out the "+N" line under them too (0.11.12's rule, CoopHudLayout::BlocksThatFit).
-std::size_t BlocksThatFit(float top, const std::vector<int>& hearts, std::size_t slots);
+std::size_t BlocksThatFit(float top, const std::vector<int>& hearts, std::size_t slots, const ParentFrame& frame = {});
 
 class Hud {
 public:
@@ -190,6 +250,13 @@ public:
     bool Step(Game& game, const std::vector<Block>& blocks, std::optional<double> game_hud_bottom,
               std::vector<std::string>* log = nullptr, std::uint64_t now_ms = 0, const std::string& own = {});
     bool native() const { return native_; }
+    // tag-hud-0130: what the shown lines and hearts cover after the last Step, on the canvas (centre 0, y up, 3840 x
+    // 2160; N_ScaleL_00's frame applied): from the picture's left edge to the widest line or heart row, from our own
+    // line's top to the last line's bottom. Nothing when none is shown. The name tags keep out of it.
+    struct Covered {
+        float left = 0.0f, right = 0.0f, bottom = 0.0f, top = 0.0f;
+    };
+    std::optional<Covered> covered() const { return covered_; }
     // A test's switch (COOP_TEST_PARTY_HUD_NO_PACK=1, scenario hs-party-hud-probe): the pack's panes are not looked
     // for, so a game with the pack shows what a game without it shows (run-time gauges, no name lines).
     void IgnorePack(bool ignore) { ignore_pack_ = ignore; }
@@ -207,14 +274,17 @@ private:
         std::uint64_t pane = 0;
         std::uint64_t base = 0, heart = 0, gauge = 0;   // its animations
         std::int32_t gauge_last = 0;
+        std::uint64_t glow_gauge = 0;                   // the part heart's GlowGauge (0: not there or a whole heart)
+        std::int32_t glow_gauge_last = 0;
+        float glow_gauge_at = -1.0f;
         std::uint64_t glow_state = 0, glow = 0, pinch = 0;   // the glow and pinch animations (0: not there)
         std::int32_t glow_last = -1, pinch_last = -1;
         float glow_state_at = -1.0f, glow_at = -1.0f, pinch_at = -1.0f;
-        // Double defence's look (each one there: at its last frame with it, 0 without)
-        std::array<std::uint64_t, 2> defence{};
-        std::array<std::int32_t, 2> defence_last{};
-        std::array<float, 2> defence_at{-1.0f, -1.0f};
-        int shown = -1;                                 // what was last set: -1 unknown
+        // Double defence's look: DefenceBorn (0: not there), at its last frame with it, 0 without
+        std::uint64_t defence = 0;
+        std::int32_t defence_last = 0;
+        float defence_at = -1.0f;
+        int shown = -1;                                 // what was last set (NextShow): -1 unknown
         float alpha = -1.0f;
         int state = -1;
         float frame = -1.0f;
@@ -236,9 +306,12 @@ private:
     bool Find(Game& game, std::uint64_t layout, std::vector<std::string>* log);
     void Show(Game& game, Pane& p, bool shown);
     void Show(Game& game, Label& l, bool shown);
+    // Row 379: a pane shown or hidden as NextShow says, `shown` and its own `alpha` kept with it.
+    static void ShowPane(Game& game, std::uint64_t pane, int& shown, float& alpha, bool want);
     void Set(Game& game, Pane& p, int state, float frame, const std::array<float, 2>& at, float alpha);
+    // `hit`: the shown life is above the real one (kHitGlowState, Glow at 0), over `glowing`.
     void Effects(Game& game, Pane& p, bool glowing, std::uint64_t glow_ms, bool pinch, std::uint64_t now_ms,
-                 bool defence);
+                 bool defence, bool hit = false);
     static void StopAt(Game& game, std::uint64_t anim, float& had, float frame);
     // A line at height `y` (its middle), left-aligned at kLabelLeft and fitted to kLabelRoom.
     void SetLabel(Game& game, std::size_t index, const std::string& text, float y, float alpha,
@@ -247,6 +320,9 @@ private:
     static void Alpha(Game& game, std::uint64_t pane, float& had, float alpha);
     std::uint64_t Name(Game& game, const std::string& text);
 
+    std::optional<Covered> covered_;
+    float cover_right_ = 0.0f;     // this Step: the right edge of what is shown, in the parent's units
+    void CoverHearts(int hearts);
     int slots_ = 0;                // the pack's complete slots on this layout (an older pack: fewer than kSlots)
     bool said_loading_ = false;    // the last scene-load state logged (CoopNativeUi::SceneLoading)
     std::uint64_t layout_ = 0;     // the layout the panes below were found on (the HUD made again: found again)
@@ -257,11 +333,19 @@ private:
     struct Glow {
         std::string who;          // whose life it was (another player in the slot: no glow for the move)
         int life = -1;            // their last life in quarters, -1 none
-        int heart = -1;           // glowing on this heart since `since`
+        int heart = -1;           // glowing on this heart since `since` (a rise only)
         std::uint64_t since = 0;
+        float shown = -1.0f;      // a drop: the shown life in quarters while above `life` (EaseShown), -1 none
+        std::uint64_t hold_until = 0, eased_at = 0;
+        std::string said;         // the part heart's last log line (one per change)
     };
     std::array<Glow, kSlots> glows_{};
     std::array<Label, kSlots + 2> labels_{};   // then "+N", then our own line
+    // Row 411: each line's text slots (kLabelTexts a line, used in turn: a text box keeps the pointer, so a line is
+    // never rewritten under the box showing it or that showed it a moment ago); kept over Find (a layout found again
+    // may still be drawn), with the clock they go by.
+    std::array<CoopTextSlots::Rotation<kLabelTexts>, kSlots + 2> label_texts_{};
+    std::uint64_t steps_ = 0, now_ms_ = 0;
 
     // A run-time gauge (a slot past the pack's, or every slot without a pack): made the first time a player needs it,
     // never in solo. It hangs in the HUD's layout: when that layout goes (scene, title, HUD made again) its panes go with
@@ -275,7 +359,7 @@ private:
         std::int32_t gauge_last = -1;
         std::array<int, kHearts> state{};
         int part_frame = -1, shown = -1, part_shown = -1, part_on = -1;
-        float alpha = -1.0f;
+        float alpha = -1.0f, part_alpha = -1.0f;
         std::array<float, 2> root_at{};
         bool placed = false;
         std::uint64_t name_root = 0;                  // its name line's clone root (MakeLiveName; 0: none)
@@ -288,6 +372,11 @@ private:
     void Drop(Game& game);
     std::uint64_t gauge_part_ = 0;   // the HUD's Pa_HeartGauge_00 part layout (0: no run-time gauges)
     std::uint64_t parent_ = 0;       // N_ScaleL_00
+    std::uint64_t frame_pane_ = 0;   // N_ScaleL_00 whether run-time clones are on or not: its frame (row 326)
+    ParentFrame frame_{};            // its frame this frame (the 16:9 one until read)
+    ParentFrame said_frame_{};       // the frame last logged
+    bool frame_said_ = false;
+    int frame_says_ = 0;
     bool ignore_pack_ = false;
     bool clones_ = false;          // AllowRunTimeClones
     std::uint64_t name_part_ = 0;    // the pack's line of the game's text (PaEnemyLocation_00), else the game's (kBarePart)

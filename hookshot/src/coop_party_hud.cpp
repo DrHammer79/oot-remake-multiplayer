@@ -3,6 +3,7 @@
 #include "coop_party_hud.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -14,7 +15,9 @@ constexpr const char* kSay = "coop: party hud: ";
 constexpr std::size_t kNameBytes = 64;                    // block+0: a name for one call
 constexpr std::size_t kTextBytes = 200;                   // a line's text at most
 constexpr std::size_t kLineBytes = sizeof(CoopNativeUi::Ref) + kTextBytes + 8;
-constexpr std::size_t kOutAt = kNameBytes + kLineBytes * (kSlots + 2);   // block+: the path lookup's layout out
+// block+kNameBytes: per line kLabelTexts slots of kLineBytes {ref, text} (row 411)
+constexpr std::size_t kLinesBytes = kLineBytes * (kSlots + 2) * kLabelTexts;
+constexpr std::size_t kOutAt = kNameBytes + kLinesBytes;  // block+: the path lookup's layout out
 constexpr std::size_t kNamesAt = kOutAt + 16;             // block+: the run-time gauges' names (32 bytes each)
 constexpr std::size_t kLiveNamesAt = kNamesAt + 32 * kSlots;   // block+: their name lines' names (32 bytes each)
 constexpr std::size_t kBlockBytes = kLiveNamesAt + 32 * kSlots;
@@ -73,9 +76,29 @@ Plan PlanHearts(const std::vector<int>& quarters) {
 }
 
 float GaugeFrame(int quarters, std::int32_t last_frame) {
+    if (last_frame <= 0) return 0.0f;
     const int q = std::clamp(quarters, 1, 4);
-    if (last_frame <= 3) return static_cast<float>(std::min<std::int32_t>(q - 1, std::max<std::int32_t>(last_frame, 0)));
-    return static_cast<float>(last_frame) * static_cast<float>(q) / 4.0f;
+    return static_cast<float>(last_frame) * static_cast<float>(4 - q) / 4.0f;
+}
+
+float GlowGaugeFrame(int quarters, std::int32_t last_frame) {
+    if (last_frame <= 0) return 0.0f;
+    return static_cast<float>(last_frame) * static_cast<float>(std::clamp(quarters, 0, 4)) / 4.0f;
+}
+
+float EaseShown(float shown, int real, float frames) {
+    const float r = static_cast<float>(real);
+    if (shown <= r || frames <= 0.0f) return std::max(shown, r);
+    const float t = 1.0f - std::pow(0.85f, frames);   // (0.15 = [0x3e408e4], 0x17e244-0x17e254)
+    return std::max(shown + t * (r - shown) - frames * 0.001f, r);   // (0.001: [0x3c83768 + 4]; 0x17e260-0x17e298)
+}
+
+int ShownHeart(float life) {
+    return life > 0.0f ? std::max(static_cast<int>(std::ceil(life / 4.0f)) - 1, 0) : 0;
+}
+
+float FillOf(float life, int heart) {
+    return std::clamp((life - 4.0f * static_cast<float>(heart)) / 4.0f, 0.0f, 1.0f);
 }
 
 bool LowLife(int life, int max) {
@@ -108,17 +131,46 @@ float BlockHeight(int hearts) {
     return kLabelHeight + kStepY * static_cast<float>(rows) + kBlockGap;
 }
 
-float TopFrom(std::optional<double> game_hud_bottom, bool own) {
-    const float own_line = own ? kLabelHeight + kBlockGap : 0.0f;
-    if (!game_hud_bottom || !(*game_hud_bottom > 0.0) || !(*game_hud_bottom < 1.0)) return kDefaultTop;
-    // (never so low that our own line, one block of two rows and the "+N" line leave the picture; more blocks are
-    // shown as they fit, BlocksThatFit)
-    const float lowest = -kLayoutHeight + kBlockGap + own_line + BlockHeight(kHearts) + kLabelHeight + kBlockGap;
-    return std::max(-static_cast<float>(*game_hud_bottom) * kLayoutHeight - kBlockGap, lowest);
+ParentFrame FrameFrom(const float m[12]) {
+    ParentFrame f;
+    const float sx = m[0], sy = m[4], tx = m[9], ty = m[10];
+    const auto scale_ok = [](float s) { return std::isfinite(s) && s >= 0.25f && s <= 4.0f; };
+    // (its origin is the picture's top-left corner: left of the canvas's middle and above it, on the canvas or past it)
+    if (!scale_ok(sx) || !scale_ok(sy) || !std::isfinite(tx) || !std::isfinite(ty) || !(tx < 0.0f) || !(ty > 0.0f)) return f;
+    f.left = tx, f.top = ty, f.scale_x = sx, f.scale_y = sy;
+    return f;
 }
 
-std::string FitLabel(const std::string& text) {
-    const std::size_t room = static_cast<std::size_t>(kLabelRoom / kLabelEm * 100.0f);   // (CoopNativeUi::Width units)
+float PictureHeight(const ParentFrame& f) {
+    // (the picture's top is the parent's, or the canvas's 16:9 top if the parent sits lower: a HUD moved down by hand)
+    return (f.top + std::max(f.top, kLayoutHeight / 2)) / f.scale_y;
+}
+
+float PictureWidth(const ParentFrame& f) {
+    return -2.0f * f.left / f.scale_x;   // (the picture centred: its right edge as far right as its left one is left)
+}
+
+float TopFrom(std::optional<double> game_hud_bottom, bool own, const ParentFrame& frame) {
+    const float own_line = own ? kLabelHeight + kBlockGap : 0.0f;
+    if (!game_hud_bottom || !std::isfinite(*game_hud_bottom)) return kDefaultTop;
+    // (the HUD's bottom on the canvas, y up from its middle, then in the parent's frame; row 326: before, the parent
+    // was taken to sit at the canvas's 16:9 top, so on a narrower picture the blocks went up into the game's hearts)
+    const float on_canvas = kLayoutHeight / 2 - static_cast<float>(*game_hud_bottom) * kLayoutHeight;
+    const float bottom = (on_canvas - frame.top) / frame.scale_y;
+    const float floor = -PictureHeight(frame);
+    if (!(bottom < 0.0f) || !(bottom > floor)) return kDefaultTop;   // (not on the picture: not believable)
+    // (never so low that our own line, one block of two rows and the "+N" line leave the picture; more blocks are
+    // shown as they fit, BlocksThatFit)
+    const float lowest = floor + kBlockGap + own_line + BlockHeight(kHearts) + kLabelHeight + kBlockGap;
+    return std::max(bottom - kBlockGap, lowest);
+}
+
+float LabelRoom(const ParentFrame& frame) {
+    return 0.3f * PictureWidth(frame);   // (kLabelRoom on the 16:9 picture)
+}
+
+std::string FitLabel(const std::string& text, float room_units) {
+    const std::size_t room = static_cast<std::size_t>(room_units / kLabelEm * 100.0f);   // (CoopNativeUi::Width units)
     if (CoopNativeUi::Width(text) <= room) return text;
     const std::size_t dots = CoopNativeUi::Width("...");
     std::string out;
@@ -144,8 +196,8 @@ std::string MoreText(std::size_t hidden) {
     return hidden > 0 ? "+" + std::to_string(hidden) : std::string();
 }
 
-std::size_t BlocksThatFit(float top, const std::vector<int>& hearts, std::size_t slots) {
-    const float floor = -kLayoutHeight + kBlockGap;
+std::size_t BlocksThatFit(float top, const std::vector<int>& hearts, std::size_t slots, const ParentFrame& frame) {
+    const float floor = -PictureHeight(frame) + kBlockGap;
     for (std::size_t n = std::min(hearts.size(), slots);; --n) {
         float need = n < hearts.size() ? kLabelHeight + kBlockGap : 0.0f;   // (the "+N" line)
         for (std::size_t i = 0; i < n; ++i) need += BlockHeight(hearts[i]);
@@ -220,6 +272,7 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     gauges_ = {};
     glows_ = {};
     labels_ = {};
+    for (auto& t : label_texts_) t.Leave(steps_, now_ms_);   // (row 411: the boxes found before may still be drawn)
     if (block_ == 0) {
         const auto block = game.Call(game.At(CoopNativeUi::addr::kMalloc), {kBlockBytes, 0, 0, 0, 0});
         if (!block || *block == 0) return false;
@@ -277,6 +330,7 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
         parent_ = pane("N_ScaleL_00");
     }
     if (parent_ == 0) gauge_part_ = 0;
+    frame_pane_ = pane("N_ScaleL_00");   // (row 326: the frame our panes are placed in, clones or not)
     const bool could_clone = gauge_part_ != 0;
     if (!clones_) gauge_part_ = parent_ = 0;   // (run-time clones off: AllowRunTimeClones)
     live_layout_ = layout;
@@ -312,12 +366,13 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
             p.base = anim(name + "/BaseState");
             p.heart = anim(name + "/HeartState");
             if (part) p.gauge = anim(name + "/HeartGauge", &p.gauge_last);
+            if (part) p.glow_gauge = anim(name + "/GlowGauge", &p.glow_gauge_last);   // (not needed to show)
             // (glow and pinch: played when there; the hearts show without them)
             p.glow_state = anim(name + "/GlowState");
             p.glow = anim(name + "/Glow", &p.glow_last);
             p.pinch = anim(name + "/Pinch", &p.pinch_last);
-            p.defence[0] = anim(name + "/IsDoubleDefense", &p.defence_last[0]);
-            p.defence[1] = anim(name + "/DefenceBorn", &p.defence_last[1]);
+            // (row 396: the owner's rc4 log, both heart layouts: DefenceBorn is there, IsDoubleDefense is not)
+            p.defence = anim(name + "/DefenceBorn", &p.defence_last);
             all = all && p.pane != 0 && p.base != 0 && p.heart != 0 && (!part || p.gauge != 0);
         }
         labels_[static_cast<std::size_t>(s)].pane = pane(PaneName("Name", s));
@@ -368,12 +423,17 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
     }
     if (log) {
         // What the screenshots are read against: every animation of the two heart layouts, and its last frame.
-        for (const char* part : {"Pa_CoopHeart_0_00", "Pa_CoopGauge_0"}) {
+        // (row 396: only the ones each layout has, the owner's rc4 log: HeartGauge and GlowGauge are the part heart's
+        // (PaHeartGaugeChildGauge_00) alone; a whole heart has none, so they are not asked of Pa_CoopHeart_*)
+        for (const bool part : {false, true}) {
             for (const char* a : {"BaseState", "HeartState", "GlowState", "Glow", "Pinch", "HeartGauge", "GlowGauge",
-                                  "HeartNoticeLoop", "DefenceBorn", "IsDoubleDefense"}) {
+                                  "HeartNoticeLoop", "DefenceBorn"}) {
+                const std::string what = a;
+                if (!part && (what == "HeartGauge" || what == "GlowGauge")) continue;
                 std::int32_t last = -1;
-                const bool found = anim(std::string(part) + "/" + a, &last) != 0;
-                log->push_back(std::string(kSay) + "anim " + part + "/" + a +
+                const std::string name = part ? PaneName("Gauge", 0) : PaneName("Heart", 0, 0);
+                const bool found = anim(name + "/" + what, &last) != 0;
+                log->push_back(std::string(kSay) + "anim " + name + "/" + what +
                                (found ? ": last frame " + std::to_string(last) : ": not found"));
             }
         }
@@ -473,6 +533,13 @@ bool Hud::MakeLive(Game& game, int slot, std::vector<std::string>* log) {
                  {first[0] + 78.0f * static_cast<float>(i % kPerRow), first[1] - 61.0f * static_cast<float>(i / kPerRow)});
     }
     if (v.part2_pane != 0) game.Call(game.At(addr::kPaneShow), {v.part2_pane, 0, 0, 0, 0});
+    // Row 379: the gauge's new-heart effect (Pa_Born_00: the game's gauge set-up, main+0xc004c4, hangs its Born
+    // animation on it, gauge+0x730) is never ours to play: a copy's would show at the clone's place at its first frame.
+    if (const std::uint64_t n = Name(game, "Pa_Born_00"); n != 0) {
+        if (const std::uint64_t born = call(addr::kTablePane, {v.root, n, 0, 0, 0}); born != 0) {
+            game.Call(game.At(addr::kPaneShow), {born, 0, 0, 0, 0});
+        }
+    }
     HideLive(game, v);
     MakeLiveName(game, slot, log);
     if (log) {
@@ -544,8 +611,8 @@ void Hud::MakeLiveName(Game& game, int slot, std::vector<std::string>* log) {
 }
 
 void Hud::HideLive(Game& game, Live& v) {
-    if (v.root == 0 || v.shown == 0) return;
-    if (game.Call(game.At(addr::kPaneShow), {v.root, 0, 0, 0, 0})) v.shown = 0;
+    if (v.root == 0) return;
+    ShowPane(game, v.root, v.shown, v.alpha, false);
 }
 
 // A run-time gauge set as the game sets its own: each whole heart (none past the player's), the part heart moved onto
@@ -582,41 +649,54 @@ void Hud::StepLive(Game& game, int slot, const Plan& plan, float top, float alph
             if (a && b) v.part_frame = frame;
         }
     }
-    if (v.part_shown != (part ? 1 : 0) && game.Call(game.At(addr::kPaneShow), {v.part_pane, part ? 1u : 0u, 0, 0, 0})) {
-        v.part_shown = part ? 1 : 0;
-    }
+    if (part) Alpha(game, v.part_pane, v.part_alpha, 1.0f);   // (row 379: 0 while it faded out)
+    ShowPane(game, v.part_pane, v.part_shown, v.part_alpha, part);
     Alpha(game, v.root, v.alpha, alpha);
-    if (v.shown != 1 && game.Call(game.At(addr::kPaneShow), {v.root, 1, 0, 0, 0})) v.shown = 1;
+    ShowPane(game, v.root, v.shown, v.alpha, true);
 }
 
-void Hud::Show(Game& game, Pane& p, bool shown) {
-    if (p.pane == 0 || p.shown == (shown ? 1 : 0)) return;   // (0: a slot an older pack does not have)
-    if (game.Call(game.At(addr::kPaneShow), {p.pane, shown ? 1u : 0u, 0, 0, 0})) p.shown = shown ? 1 : 0;
+void Hud::ShowPane(Game& game, std::uint64_t pane, int& shown, float& alpha, bool want) {
+    if (pane == 0) return;   // (0: a slot an older pack does not have)
+    const auto show = [&](bool on) { return game.Call(game.At(addr::kPaneShow), {pane, on ? 1u : 0u, 0, 0, 0}).has_value(); };
+    switch (NextShow(shown, want)) {
+    case ShowStep::kNone: return;
+    case ShowStep::kShow:
+        // (the caller set its alpha first: back from 0 after a fade)
+        if (show(true)) shown = 1;
+        return;
+    case ShowStep::kFadeOut:
+        Alpha(game, pane, alpha, 0.0f);
+        if (alpha == 0.0f) shown = 2;
+        else if (show(false)) shown = 0;   // (its alpha could not be set: hidden at once, as before)
+        return;
+    case ShowStep::kHide:
+        if (show(false)) shown = 0;
+        return;
+    }
 }
 
-void Hud::Show(Game& game, Label& l, bool shown) {
-    if (l.pane == 0 || l.shown == (shown ? 1 : 0)) return;
-    if (game.Call(game.At(addr::kPaneShow), {l.pane, shown ? 1u : 0u, 0, 0, 0})) l.shown = shown ? 1 : 0;
-}
+void Hud::Show(Game& game, Pane& p, bool shown) { ShowPane(game, p.pane, p.shown, p.alpha, shown); }
+
+void Hud::Show(Game& game, Label& l, bool shown) { ShowPane(game, l.pane, l.shown, l.alpha, shown); }
 
 void Hud::StopAt(Game& game, std::uint64_t anim, float& had, float frame) {
     if (anim == 0 || had == frame) return;
     if (game.CallFloat(game.At(addr::kAnimStopAt), anim, frame)) had = frame;
 }
 
-// The glow (f_833dc830: GlowState 3, Glow played; ended as f_833dc8f0, GlowState 0) and the pinch (Pinch played round
-// while life is low), set frame by frame: no game object plays our copies.
-// Double defence: IsDoubleDefense and DefenceBorn (the heart's white rim coming) held at their end with it, at 0
-// without; which of them the game's own hearts use was not read (the run's log gives their last frames).
+// The rise glow (GlowState 3 = main+0x33bc830's, which the game uses for the item heal preview only; ours plays Glow
+// with it; ended as f_833dc8f0, GlowState 0), the hit look (`hit`: GlowState 1, Glow stopped at 0, as 0x2d5eb0 from the
+// draw while the shown life is above the real one) and the pinch (Pinch played round while life is low), set frame by
+// frame: no game object plays our copies.
+// Double defence: DefenceBorn (the heart's white rim coming) held at its end with it, at 0 without (the game's heart
+// layouts have no IsDoubleDefense: row 396, the owner's rc4 log).
 void Hud::Effects(Game& game, Pane& p, bool glowing, std::uint64_t glow_ms, bool pinch, std::uint64_t now_ms,
-                  bool defence) {
-    for (std::size_t i = 0; i < p.defence.size(); ++i) {
-        StopAt(game, p.defence[i], p.defence_at[i],
-               defence ? static_cast<float>(std::max<std::int32_t>(p.defence_last[i], 0)) : 0.0f);
-    }
+                  bool defence, bool hit) {
+    StopAt(game, p.defence, p.defence_at,
+           defence ? static_cast<float>(std::max<std::int32_t>(p.defence_last, 0)) : 0.0f);
     if (p.glow != 0 && p.glow_state != 0) {
-        StopAt(game, p.glow_state, p.glow_state_at, glowing ? kGlowState : 0.0f);
-        StopAt(game, p.glow, p.glow_at, glowing ? PlayedFrame(glow_ms, p.glow_last, false) : 0.0f);
+        StopAt(game, p.glow_state, p.glow_state_at, hit ? kHitGlowState : glowing ? kGlowState : 0.0f);
+        StopAt(game, p.glow, p.glow_at, !hit && glowing ? PlayedFrame(glow_ms, p.glow_last, false) : 0.0f);
     }
     StopAt(game, p.pinch, p.pinch_at, pinch ? PlayedFrame(now_ms, p.pinch_last, true) : 0.0f);
 }
@@ -647,16 +727,20 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
     Label& l = labels_[index];
     if (l.pane == 0) return;
     // Fitted each frame (cheap: one Width unless cut), so a font measured after the line was first set counts too.
-    const std::string text = FitLabel(line);
+    const std::string text = FitLabel(line, LabelRoom(frame_));
+    cover_right_ = std::max(cover_right_, kLabelLeft + static_cast<float>(CoopNativeUi::Width(text)) * kLabelEm / 100.0f);
     const std::array<float, 2> at{LabelX(text), y};
     if (!l.placed || l.at != at) {
         if (MovePane(game, l.pane, at)) l.placed = true, l.at = at;
     }
-    if (!l.has_text || l.text != text) {
+    const auto free = !l.has_text || l.text != text ? label_texts_[index].Free(steps_, now_ms_) : std::nullopt;
+    if (free) {   // (none free: the old text a step longer)
         // The line's text in its own place, kept while it shows (a text box keeps the pointer, not a copy), set on the
         // part's two text panes as the game's path text call sets each pane: {text, bytes, the pane's own attributes}.
+        // Row 411: in one of the line's slots the boxes have not shown for a while (was: one slot rewritten in place
+        // under the boxes, a mark coming and going read half written).
         const std::string clean = CoopNativeUi::Clean(text, kTextBytes);
-        const std::uint64_t ref = block_ + kNameBytes + kLineBytes * index;
+        const std::uint64_t ref = block_ + kNameBytes + kLineBytes * (index * kLabelTexts + *free);
         CoopNativeUi::Ref r;
         r.text = ref + sizeof r;
         r.bytes = static_cast<std::uint32_t>(clean.size());
@@ -672,6 +756,7 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
             else if (!game.Call(game.At(addr::kPaneSetMsg), {box, ref, 0, 0, 0})) why = "the game's set failed";
             else ++set;
         }
+        if (set > 0) label_texts_[index].Shows(*free, steps_, now_ms_);   // (a box shows it: never written under it)
         if (why.empty() && set > 0) l.text = text, l.has_text = true, l.drawn_frames = 0, l.said_width = false;
         if (log && !l.said_set) {
             l.said_set = true;
@@ -680,22 +765,47 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
                                         : ": not set (" + why + ")"));
         }
     }
-    // Once per layout: the width the game drew the text (0 after a second: set but not drawn).
+    // Once per layout: the width the game keeps for the text (+0x13c), with the pane's whole kept box (+0x134 ..
+    // +0x140) of both text panes. Row 429: on these left-aligned panes +0x13c stays 0 although the shots show the
+    // text drawn (it is filled for centred text only, as far as the logs show), so a 0 is said as "no width kept",
+    // never "not drawn"; the box words are there to find where the game keeps a left-aligned text's width.
     if (log && l.has_text && !l.said_width && l.boxes[0] != 0 && ++l.drawn_frames >= 2) {
         float drawn = 0.0f;
         ReadValue(game, l.boxes[0] + addr::kPaneTextWidth, drawn);
         if (drawn > 0.0f || l.drawn_frames >= 60) {
             l.said_width = true;
-            log->push_back(std::string(kSay) + "text " + LabelPart(index) + " drawn " + std::to_string(static_cast<int>(drawn)) +
-                           " wide" + (drawn > 0.0f ? "" : " (not drawn)"));
+            std::string boxes;
+            for (std::size_t k = 0; k < l.boxes.size(); ++k) {
+                if (l.boxes[k] == 0) continue;
+                std::array<float, 4> kept{};   // +0x134 +0x138 +0x13c +0x140
+                for (std::size_t w = 0; w < kept.size(); ++w) {
+                    ReadValue(game, l.boxes[k] + addr::kPaneTextBox + 4 * w, kept[w]);
+                }
+                char line[160];
+                std::snprintf(line, sizeof line, "%s T_Text_0%zu kept %.1f %.1f %.1f %.1f", boxes.empty() ? "" : ";", k,
+                              static_cast<double>(kept[0]), static_cast<double>(kept[1]), static_cast<double>(kept[2]),
+                              static_cast<double>(kept[3]));
+                boxes += line;
+            }
+            log->push_back(std::string(kSay) + "text " + LabelPart(index) +
+                           (drawn > 0.0f ? " drawn " + std::to_string(static_cast<int>(drawn)) + " wide"
+                                         : std::string(" has no width kept by the game (+0x13c 0: left-aligned text?)")) +
+                           " (box +0x134..+0x140:" + boxes + ")");
         }
     }
     Alpha(game, l.pane, l.alpha, alpha);
     Show(game, l, true);
 }
 
+void Hud::CoverHearts(int hearts) {
+    if (hearts > 0) cover_right_ = std::max(cover_right_, HeartAt(0.0f, std::min(hearts, kPerRow) - 1)[0] + kStepX / 2.0f);
+}
+
 bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<double> game_hud_bottom,
                std::vector<std::string>* log, std::uint64_t now_ms, const std::string& own) {
+    ++steps_, now_ms_ = now_ms;   // (row 411: the line slots' clock; now_ms 0: the steps alone)
+    covered_.reset();
+    cover_right_ = 0.0f;
     // The status screen is called into only while it is live (CoopNativeUi::ScreenLive, party-hud-crash-c126): not
     // during a scene load (SceneLoading, logged here) and not before the game's HUD screen has run after it (listed
     // from the title on, it first runs at the first play frame); its panes are found again after.
@@ -717,7 +827,20 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     if (layout != layout_ && !Find(game, layout, log)) return false;
     if (!native_) return false;
     const bool own_shown = !own.empty() && !blocks.empty();
-    float top = TopFrom(game_hud_bottom, own_shown);
+    // Row 326: N_ScaleL_00's frame as Longshot placed it for the picture's shape (moved to the corner of a narrower one)
+    frame_ = ParentFrame{};
+    if (float m[12] = {}; frame_pane_ != 0 && game.Read(frame_pane_ + addr::kPaneMatrix, m, sizeof m)) frame_ = FrameFrom(m);
+    if (log && frame_says_ < 8 && (!frame_said_ || said_frame_.left != frame_.left || said_frame_.top != frame_.top ||
+                said_frame_.scale_x != frame_.scale_x || said_frame_.scale_y != frame_.scale_y)) {
+        frame_said_ = true, said_frame_ = frame_, ++frame_says_;   // (at most 8 lines: a HUD sliding in moves it)
+        char b[200];
+        std::snprintf(b, sizeof b, "frame: N_ScaleL_00 at (%.1f, %.1f) scale (%.3f, %.3f): picture %.0f x %.0f of our units "
+                      "(16:9: (-1920.0, 1080.0) scale 1, 3840 x 2160)", frame_.left, frame_.top, frame_.scale_x,
+                      frame_.scale_y, PictureWidth(frame_), PictureHeight(frame_));
+        log->push_back(std::string(kSay) + b);
+    }
+    float top = TopFrom(game_hud_bottom, own_shown, frame_);
+    const float first_top = top;
     if (own_shown) {
         SetLabel(game, kSelf, own, top - kLabelHeight / 2.0f, 1.0f, log);
         top -= kLabelHeight + kBlockGap;
@@ -727,7 +850,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     std::vector<int> counts;
     for (const Block& b : blocks) counts.push_back(PlanHearts(b.hearts).hearts);
     // The pack's slots first, then a run-time gauge for each player past them (R2/R3).
-    const std::size_t shown = BlocksThatFit(top, counts, static_cast<std::size_t>(gauge_part_ != 0 ? kSlots : slots_));
+    const std::size_t shown = BlocksThatFit(top, counts, static_cast<std::size_t>(gauge_part_ != 0 ? kSlots : slots_), frame_);
     std::size_t shown_now = shown;
     for (int s = 0; s < kSlots; ++s) {
         auto& hearts = hearts_[static_cast<std::size_t>(s)];
@@ -758,9 +881,34 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         int life = 0;
         for (int i = 0; i < plan.hearts; ++i) life += std::clamp(b.hearts[static_cast<std::size_t>(i)], 0, 4);
         const std::string who = b.text.substr(0, b.text.find("  "));   // (the name: the place may change)
-        if (glow.who != who) glow = Glow{who};
-        if (const int h = GlowHeart(glow.life, life, plan.hearts); h >= 0) glow.heart = h, glow.since = now_ms;
+        if (glow.who != who) glow = Glow{}, glow.who = who;   // (another player in the slot: none of the last one's state)
+        if (glow.life >= 0 && life < glow.life) {
+            // A drop, as the game's step (reports/hearts-fable-2.md section 3): the shown life := the OLD life (w21 at
+            // main+0x17e38c is [gauge+0x754] read at 0x17de60, before 0x17e37c stores the new life there; so a second
+            // hit restarts from the life before it, not from the shown one), held 30 frames, then eased. No glow on a
+            // drop: the game's GlowState 3 (and its whole hearts' 0x33bcb60/0x33bcb70) is the heal preview's only.
+            glow.shown = static_cast<float>(glow.life);
+            glow.hold_until = glow.eased_at = now_ms + kHitHoldMs;
+            glow.heart = -1;
+        } else if (const int h = GlowHeart(glow.life, life, plan.hearts); h >= 0) {   // a rise: glows as before
+            glow.heart = h, glow.since = now_ms;
+            glow.shown = -1.0f;
+        }
         glow.life = life;
+        if (glow.shown >= 0.0f && now_ms > glow.eased_at) {   // (after the hold: eased by the time gone, in frames)
+            glow.shown = EaseShown(glow.shown, life, static_cast<float>(now_ms - glow.eased_at) * 30.0f / 1000.0f);
+            glow.eased_at = now_ms;
+        }
+        if (glow.shown >= 0.0f && glow.shown <= static_cast<float>(life)) glow.shown = -1.0f;   // (reached: at rest)
+        // (rca-review-fable 03:11: one gauge pane a row. When the real life's part heart is in an EARLIER heart than the
+        // shown life's, the game draws it with its second part heart (0x2d792c-0x2d7a14), which ours does not copy: the
+        // hit look would leave that heart drawn empty by its whole-heart pane for the hold and ease. Until the second part
+        // heart is copied, such a drop goes straight to rest.)
+        if (glow.shown >= 0.0f && plan.part_at >= 0 &&
+            std::min(ShownHeart(glow.shown), plan.hearts - 1) != plan.part_at) {
+            glow.shown = -1.0f;
+        }
+        const bool hit = glow.shown >= 0.0f;
         const std::uint64_t glow_ms = now_ms - glow.since;
         const std::int32_t glow_last = hearts[0].glow_last;
         const std::uint64_t glow_for = glow_last > 0 ? static_cast<std::uint64_t>(glow_last) * 1000 / 30 + 1 : kGlowMs;
@@ -769,6 +917,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         if (live) {   // (its name line: the pack's text part cloned, none without the pack)
             SetLabel(game, static_cast<std::size_t>(s), b.text, top - kLabelHeight / 2.0f, alpha, log);
             StepLive(game, s, plan, top, alpha);
+            CoverHearts(plan.hearts);
             top -= BlockHeight(plan.hearts);
             continue;
         }
@@ -784,9 +933,41 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
                 Show(game, p, false);
             }
         }
-        if (plan.part_at >= 0) {
-            Set(game, gauge, 2, GaugeFrame(plan.part_quarters, gauge.gauge_last), HeartAt(top, plan.part_at), alpha);
-            Effects(game, gauge, glow.heart == plan.part_at, glow_ms, pinch, now_ms, b.double_defence);
+        CoverHearts(plan.hearts);
+        // The part heart: at rest on the real life's part heart; after a drop on the shown life's heart, which is the real
+        // part heart's or the real life has none (above; the whole hearts keep their state from the real life).
+        const int part_at = hit ? std::min(ShownHeart(glow.shown), plan.hearts - 1) : plan.part_at;
+        if (part_at >= 0) {
+            const float frame = hit ? std::round(static_cast<float>(std::max(gauge.gauge_last, 0)) *
+                                                  (1.0f - FillOf(glow.shown, part_at)))
+                                    : GaugeFrame(plan.part_quarters, gauge.gauge_last);
+            // GlowGauge always at the REAL life's fraction in that heart (0x2d785c-0x2d78a0; at rest 0x1011760)
+            const float glow_frame = hit ? std::round(static_cast<float>(std::max(gauge.glow_gauge_last, 0)) *
+                                                       FillOf(static_cast<float>(life), part_at))
+                                         : GlowGaugeFrame(plan.part_quarters, gauge.glow_gauge_last);
+            const float glow_state = hit ? kHitGlowState : glow.heart == part_at ? kGlowState : 0.0f;
+            if (log) {   // (once a change: what the next shot of this row is read against; a hit's ease once, not each frame)
+                char said[260];
+                if (hit) {
+                    std::snprintf(said, sizeof said, "%s's part heart: hit, life %d shown from %.2f (%s) on heart %d: HeartGauge "
+                                  "frame %.0f of %d, GlowGauge %.0f of %d, GlowState %.0f",
+                                  who.c_str(), life, static_cast<double>(glow.shown), now_ms < glow.hold_until ? "held" : "easing",
+                                  part_at + 1, static_cast<double>(frame), gauge.gauge_last, static_cast<double>(glow_frame),
+                                  gauge.glow_gauge_last, static_cast<double>(glow_state));
+                } else {
+                    std::snprintf(said, sizeof said, "%s's part heart: heart %d, %d of 4 quarters (life %d): HeartGauge frame %.0f "
+                                  "of %d, GlowGauge %.0f of %d, GlowState %.0f",
+                                  who.c_str(), part_at + 1, plan.part_quarters, life, static_cast<double>(frame), gauge.gauge_last,
+                                  static_cast<double>(glow_frame), gauge.glow_gauge_last, static_cast<double>(glow_state));
+                }
+                const std::string key = hit ? std::string(said).substr(0, std::string(said).find(" shown from")) +
+                                                  (now_ms < glow.hold_until ? " held" : " easing")
+                                            : std::string(said);
+                if (glow.said != key) glow.said = key, log->push_back(std::string(kSay) + said);
+            }
+            Set(game, gauge, 2, frame, HeartAt(top, part_at), alpha);
+            StopAt(game, gauge.glow_gauge, gauge.glow_gauge_at, glow_frame);
+            Effects(game, gauge, glow.heart == part_at, glow_ms, pinch, now_ms, b.double_defence, hit);
         } else {
             Show(game, gauge, false);
         }
@@ -794,7 +975,11 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
     }
     const std::string more = MoreText(blocks.size() - std::min(shown, shown_now));
     if (more.empty()) Show(game, labels_[kMore], false);
-    else SetLabel(game, kMore, more, top - kLabelHeight / 2.0f, 1.0f, log);
+    else SetLabel(game, kMore, more, top - kLabelHeight / 2.0f, 1.0f, log), top -= kLabelHeight;
+    if (cover_right_ > 0.0f && top < first_top) {   // (tag-hud-0130: something shown; parent units to the canvas)
+        covered_ = Covered{frame_.left, frame_.left + cover_right_ * frame_.scale_x, frame_.top + top * frame_.scale_y,
+                           frame_.top + first_top * frame_.scale_y};
+    }
     return true;
 }
 

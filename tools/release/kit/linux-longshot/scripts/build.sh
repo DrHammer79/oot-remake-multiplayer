@@ -576,7 +576,7 @@ charsel_step() {
     fi
     part=ui
     [[ $choice == yes ]] && part=full
-    want="$rel $zsha $osha ${isha:--} $part cz3g"   # (cz2, row 242: the default part keeps Link own textures; an older ui copy is never derived from. cz2v: his voice files deleted. cz3, row 280: it keeps Model/Player_Dark_Animation.Skeleton. cz3g, row 280: each part is checked by part_check.py)
+    want="$rel $zsha $osha ${isha:--} $part cz4a"   # (cz4a, row 314: the characters' arm stubs folded for the hand IK. cz2, row 242: the default part keeps Link own textures; an older ui copy is never derived from. cz2v: his voice files deleted. cz3, row 280: it keeps Model/Player_Dark_Animation.Skeleton. cz3g, row 280: each part is checked by part_check.py)
     local what='the Characters page (NPC characters not downloaded: reinstall-character-select.sh or n at a start gets them)'
     [[ $part == full ]] && what='with its NPC characters'
     if [[ -d $dir && ! -f $dir/coop-charsel.txt ]]; then say "Character Select: your own copy in $dir is used as it is."; return 0; fi
@@ -585,7 +585,7 @@ charsel_step() {
     # The copy there, of this release (a 0.11.8 stamp, four fields: full): its part decides whether it can give the one wanted.
     local hf wf
     read -r -a hf <<<"$have"; read -r -a wf <<<"$want"
-    if [[ -d $dir/romfs && ${#hf[@]} -ge 4 && "${hf[*]:0:4}" == "${wf[*]:0:4}" && ( ${hf[4]:-full} == full || ( $part == ui && ${hf[5]:-} == cz3g ) ) ]]; then derive=1; fi
+    if [[ -d $dir/romfs && ${#hf[@]} -ge 4 && "${hf[*]:0:4}" == "${wf[*]:0:4}" && ( ${hf[4]:-full} == full || ( $part == ui && ${hf[5]:-} == cz4a ) ) ]]; then derive=1; fi
     dl=$B/charsel new=$CS_HOME/_$folder.new json=$dl/characters.json ips=''
     mkdir -p "$dl" "$CS_HOME"
     rm -rf "$new"
@@ -678,7 +678,12 @@ with zipfile.ZipFile(z) as f:
         # (row 280: a kept file that names a file neither this part nor the game has makes every load of it wait for good
         # (a black world); such files are left out, so the game's own are used, and the module says so. Character models
         # are guarded by the module itself (coop_char_slots). Never stops the install.)
-        local pc prc=0
+        local pc prc=0 ar arc=0
+        # (row 314: each character's arm stubs folded for the game's hand IK, as the Windows kit's Invoke-KitCharselArms)
+        if [[ -f $DATA/tools/puppet_pack/charsel_arms.py ]]; then
+            ar=$("$PY" -I -B "$DATA/tools/puppet_pack/charsel_arms.py" --mod "$new" --romfs "$GAME/romfs" 2>&1) || arc=$?
+            ((arc == 2)) && warn "Character Select: $(printf '%s\n' "$ar" | grep -v '^[[:space:]]*$' | tail -n 1); the characters' arms stay as his release has them."
+        fi
         pc=$(part_check check --mod "$new" --romfs "$GAME/romfs" --name 'Character Select' --guarded '^Model/Player_(Adult|Child)_C\d{3}\.') || prc=$?
         if ((prc == 2)); then warn "Character Select: its files could not be checked ($(printf '%s\n' "$pc" | grep -v '^[[:space:]]*$' | tail -n 1)); it is put in as it is."
         elif [[ -f $new/coop-fallback.txt ]]; then warn "$(head -n1 "$new/coop-fallback.txt")"
@@ -1317,7 +1322,7 @@ mod=$GAME/mods/contents/0400486024DEC000/coop-puppet
 # Windows kit's Test-KitPuppetPackStale does; the look files and the copies' marks change with it)
 # (not Longshot's patches, src_stamp: the pack is made from the game file and the pack tool only, and every update that
 # changed a patch made it again, 1 to 4 minutes; player report 210. The Windows kit never keyed it on them.)
-pack_stamp="pack:2 menus:1 tool:$(cd "$DATA/tools/puppet_pack" && LC_ALL=C sha256sum -- *.py | sha256sum | cut -d' ' -f1)"
+pack_stamp="pack:4 menus:1 tool:$(cd "$DATA/tools/puppet_pack" && LC_ALL=C sha256sum -- *.py | sha256sum | cut -d' ' -f1)"
 # (the Character Select mod's characters.json, its NPC models there and its row in the Mods tab's list: the pack's
 # character puppets follow all three (tools/puppet_pack find_characters), so putting the mod in, replacing it, taking
 # its NPC part out or in (charsel_step: ui / full), or switching it in the Mods tab makes the pack again, as the Windows
@@ -1445,7 +1450,7 @@ elif [[ -n $pack_from && -e $pack_from ]]; then
             say "  numpy could not be installed in Longshot's builder Python: Character Select's characters stay silent"
     fi
     [[ -n ${OOT_COOP_PACK_FRESH-} ]] || pack_save   # (kept: switching Character Select back puts it back in seconds)
-    if "$PY" -I -B "$DATA/tools/puppet_pack/build.py" --romfs "$pack_from" --mod-dir "$mod" --title-rows --pause-tab 2>&1 | sed 's/^/    /'; then
+    if "$PY" -I -B "$DATA/tools/puppet_pack/build.py" --romfs "$pack_from" --mod-dir "$mod" --title-rows --pause-tab --puppet-body=auto --puppet-liftable=auto --puppet-pvp=auto --puppet-carry 2>&1 | sed 's/^/    /'; then
         printf '%s' "$pack_stamp" >"$mod/.coop-stamp"
         rm -f "$pack_asked"
     else
