@@ -1023,6 +1023,7 @@ private:
         // Row 419: the game's throw of our real Link this carry (once); carry-fable-5: and its own steps after a no.
         CoopLiftPlayer::third_hold::SelfThrow self_throw;
         std::uint32_t self_throw_kind = 0;  // the Lifter's throw kind, as the game's reader answered (Pending::throw_kind)
+        bool self_velocity_owed = false;  // throw-fable: thrown; the carrier game's velocity is given at the release
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
         // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
         CoopLiftPlayer::SeatRide seat_ride;
