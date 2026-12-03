@@ -4799,7 +4799,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 notes_.emplace_back("killed here, owner still shows life: hit sent again: " +
                                     o->name);
             } else if (life > have && !holding && o->dead_at == 0 && o->reacts) {
-                if (o->owner_life_rose && have > 0 && !o->death_given) {
+                // (not while a replayed hit of the owner's is still on its way here: `have` is then that hit's
+                // target, not the copy's life, and its game may refuse it and keep the refilled life already; the
+                // mark stays, and the first sample after the hit is settled asks the raise, or drops the mark)
+                if (o->owner_life_rose && o->hurt_until == 0 && have > 0 && !o->death_given) {
                     // Known issue (#150 tail): after a boss's refill the copy kept the life it had before it. A hit
                     // is replayed only below the copy's own life (Lower), so none of the owner's hits showed here
                     // until its life fell under that old life, or the boss became ours (TakeOwnerLife). The copy
