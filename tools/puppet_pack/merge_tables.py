@@ -1809,9 +1809,11 @@ def merge_gamedata(root, romfs, say=print):
     """SHARED_NOTE, for the game's list of saved values (GameData/GameDataList): a seed changes the defaults of some
     values, the Character Select mod adds its own (the picked characters) and with them the save's layout (MetaData).
     The game reads one mod's list, so either the seed's defaults or the mod's values were gone. The winner's copy
-    becomes: the list of the one mod that adds values (its layout with it), with every value another mod changed from
-    the game's own, the winner's change first where two changed one. Two mods that both add values cannot be put
-    together here (two layouts): said, and nothing is written. The winner's own copy is kept in
+    becomes: the list of the mod nearest the winner that adds values (its layout with it), with every value another
+    mod changed from the game's own, the winner's change first where two changed one. charsel-swap-0130: an OOTRR 0.9.0
+    seed adds values too; the values every other adder adds go into that list and its layout grows by what each grew
+    the game's (save_layout_grown). Two mods that add the same value, or change the layout's other keys: said, and
+    nothing is written. The winner's own copy is kept in
     `<mod>/_coop-gamedata/` with `<file>.txt` (`coop-gamedata 1` / `out` / `in` per other mod / `fit`), as merge_rows.
 
     Returns {size path: the size the merged file needs}."""
@@ -1852,6 +1854,44 @@ def merge_gamedata(root, romfs, say=print):
     return fit
 
 
+# The save layout's sizes (GameDataList MetaData): each a sum over the list's values (refs/recomp-docs/save-format.md
+# section 2: an 8-byte table row per saved value plus its pool data; AllData* for one file holding them all).
+LAYOUT_SUMS = ("AllDataSaveOffset", "AllDataSaveSize", "SaveDataOffsetPos", "SaveDataSize")
+
+
+def save_layout_grown(game_root, base_root, other_roots, names):
+    """The base adder's MetaData grown by what each other adder grew the game's (charsel-swap-0130). The sizes are sums
+    over the values, and the added values of two adders are disjoint, so each adder's growth adds up. A layout key
+    other than these sums (FormatVersion, SaveDirectory, SaveTypeHash) that an adder changed: MergeError."""
+    game_meta, meta = game_root.get("MetaData"), base_root.get("MetaData")
+    if not isinstance(game_meta, dict) or not isinstance(meta, dict):
+        raise MergeError("a list of saved values without a save layout (no MetaData)")
+    meta = dict(meta)
+    for name, other in zip(names[1:], other_roots):
+        theirs = other.get("MetaData")
+        if not isinstance(theirs, dict) or set(theirs) != set(game_meta):
+            raise MergeError(f"{name}'s save layout has other keys than the game's")
+        for key, g in game_meta.items():
+            t, m = theirs[key], meta.get(key)
+            if key not in LAYOUT_SUMS:
+                if not same(t, g):
+                    raise MergeError(f"{name} changes the save layout's {key}")
+                continue
+            if isinstance(g, list):
+                if not (isinstance(t, list) and isinstance(m, list) and len(t) == len(g) == len(m)):
+                    raise MergeError(f"{name}'s save layout {key} has another file count")
+                meta[key] = [_grown(mi, gi, ti) for mi, gi, ti in zip(m, g, t)]
+            else:
+                meta[key] = _grown(m, g, t)
+    return meta
+
+
+def _grown(mine, game, theirs):
+    """mine + (theirs - game), in mine's number type."""
+    v = _num(mine) + _num(theirs) - _num(game)
+    return type(mine)(v) if isinstance(mine, byml._Num) else v
+
+
 def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say):
     """Merges one list. Returns the size the written file needs, or 0."""
     path = os.path.join(win_path, *GAMEDATA, fname)
@@ -1874,7 +1914,7 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
     with open(orig_path, "rb") as f:
         orig_raw = f.read()
     with open(game, "rb") as f:
-        games = saved_of(codec.unpack(f.read()))[1]
+        game_root, games = saved_of(codec.unpack(f.read()))
     orig_data = codec.unpack(orig_raw)
     # The winner first, then the mod nearest to it: the first to change a value decides it.
     mods = [(win_name, win_path, orig_data)]
@@ -1883,10 +1923,22 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
             mods.append((n, p, codec.unpack(f.read())))
     loaded = [(n, p, d) + saved_of(d) for n, p, d in mods]
     adders = [m for m in loaded if any(k not in games for k in m[4])]
-    if len(adders) > 1:
-        raise MergeError(f"{' and '.join(m[0] for m in adders)} each add saved values of their own, with a save "
-                         "layout of their own")
     base = adders[0] if adders else loaded[0]
+    # charsel-swap-0130: an OOTRR 0.9.0 seed adds 1159 values and the Character Select mod 144 (the picked
+    # characters): both are adders. The nearest adder to the winner is the base; the others' added values go into it
+    # and its save layout grows by what each other adder grew the game's (save_layout_grown).
+    added = {k: base[0] for k in base[4] if k not in games}
+    extra = []
+    for n, _, _, _, saved in adders[1:]:
+        for k, e in saved.items():
+            if k in games:
+                continue
+            if k[1] == "":
+                raise MergeError(f"{n} adds a {k[0]} block, which cannot be put together with {base[0]}'s")
+            if k in added:   # (both add it: the layouts below would count it twice)
+                raise MergeError(f"{added[k]} and {n} both add the {k[0]} value {k[1]}")
+            added[k] = n
+            extra.append((k[0], e))
     decided, both = {}, []
     for n, _, _, _, saved in loaded:
         for k, e in saved.items():
@@ -1899,8 +1951,13 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
                     raise MergeError(f"two mods change the {k[0]} values, which cannot be told apart")
                 if k not in both:
                     both.append(k)
-    changed = base is not loaded[0]
+    changed = base is not loaded[0] or bool(extra)
     new_root, base_saved = base[3], base[4]
+    if extra:
+        for kind, e in extra:
+            new_root["Data"].setdefault(kind, []).append(e)
+        new_root["MetaData"] = save_layout_grown(game_root, base[3], [m[3] for m in adders[1:]],
+                                                 [m[0] for m in adders])
     for (kind, h), e in decided.items():
         if (kind, h) in base_saved and same(base_saved[(kind, h)], e):
             continue
@@ -1930,6 +1987,8 @@ def merge_gamedata_one(root, codec, fname, win_name, win_path, others, game, say
     say(f"Saved values: the game reads {win_name}'s GameData/{fname}; merged with {whose} ({len(decided)} changed "
         f"values kept{', the added ones and the save layout from ' + base[0] if adders else ''}). Its own copy is "
         f"kept in {win_name}/{GAMEDATA_KEEP}."
+        + (f" Added by {', '.join(m[0] for m in adders[1:])} too: their {len(extra)} values put in, the save layout "
+           "grown by theirs." if extra else "")
         + (f" {len(both)} values were changed by two mods: the one nearer the top of the list decides." if both else ""))
     return need
 
