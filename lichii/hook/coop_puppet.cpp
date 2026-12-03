@@ -302,7 +302,9 @@ bool Director::NativeReady(std::uint8_t number) const {
     if (number < 1 || number > coop::protocol::kMaxPlayers) return false;
     for (const auto& s : slots_) {
         if (s.number == number) {
-            return s.native && s.phase == Phase::live && s.actor != 0 &&
+            // pickup-invis-fable: and the game runs it (Slot::native_asleep): one it no longer steps is never the
+            // body shown, so their donor is not hidden for it.
+            return s.native && s.phase == Phase::live && s.actor != 0 && !s.native_asleep &&
                    native_dressed_[number].load(std::memory_order_relaxed) == s.actor;
         }
     }
@@ -919,6 +921,31 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
             } else if (slot.native) {
                 // A real Player (coop_native_player.h): the game runs it; nothing of
                 // ours is written into it, it is only watched.
+                // pickup-invis-fable (owner rc0130-cand 3d547c248: "Player goes invisible for a second when they pick
+                // something up on others screens"; game-out-B 18968 on): the game stopped running P1's real Player
+                // (pad reads 'for copies' stay 18683 from 19015 to the end; no park, show or probe line of it again)
+                // while this slot stayed live, so every later pick-up hid their donor for a real Player that nothing
+                // showed. A real Player whose state is not 'present' is not the body shown (NativeReady): their
+                // donor stands in, it is not drawn, and it lifts nothing, until the game runs it again.
+                if (state != addr::kStatePresent) {
+                    if (!slot.native_asleep) {
+                        slot.native_asleep = true;
+                        Say("P" + std::to_string(slot.number) + " real Player is not run by the game (state " +
+                            std::to_string(state) + (slot.native_parked ? ", parked" : ", shown") +
+                            "): their donor stands in until it runs again");
+                    }
+                    slot.native_live_frames = 0;  // (CarrierReady: its Lifter takes nothing)
+                    slot.native_keep_ms = 0;
+                    NativeHide(slot, guest);
+                } else if (slot.native_asleep) {
+                    // Run again: their donor drew this frame (NativeReady at the frame's start), so it settles first
+                    // (not drawn this frame, as a real Player just put back: row 381).
+                    slot.native_asleep = false;
+                    slot.native_settling = true;
+                    slot.native_settle_frames = 0;
+                    Say("P" + std::to_string(slot.number) + " real Player is run by the game again (state " +
+                        std::to_string(state) + ")");
+                }
                 if (state == addr::kStatePresent) {
                     const auto read = [&guest](std::uint64_t a, void* out, std::size_t size) {
                         return guest.Read(a, out, size);
@@ -2011,6 +2038,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.native_settling = false;  // row 381: a new actor has not fallen yet
     slot.native_settle_frames = 0;
     slot.native_hidden = false;
+    slot.native_asleep = false;  // pickup-invis-fable: a new actor is run by the game
     slot.native_own_said.clear();
     slot.native_gravity = 1.0f;
     slot.native_gravity_said = Slot::kGravityUnknown;
