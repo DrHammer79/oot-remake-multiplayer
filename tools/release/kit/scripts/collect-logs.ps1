@@ -188,7 +188,17 @@ $about = @(
     "collected: $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')) UTC",
     "windows: $([System.Environment]::OSVersion.VersionString)"
 )
-try { $about += Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object { "gpu: $($_.Name), driver $($_.DriverVersion)" } } catch {}
+# Which graphics adapter drives a monitor (row 428: a black window on a PC with an NVIDIA card and
+# Intel graphics; the game drew and presented on the card, and nothing said where the monitor was
+# plugged in). Windows fills the current mode only for an adapter with a monitor on it.
+try {
+    $about += Get-CimInstance Win32_VideoController -ErrorAction Stop | ForEach-Object {
+        $shows = if ($_.CurrentHorizontalResolution) {
+            "monitor on it: $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution) at $($_.CurrentRefreshRate) Hz"
+        } else { 'no monitor on it' }
+        "gpu: $($_.Name), driver $($_.DriverVersion), $shows"
+    }
+} catch {}
 # For low frame rates (docs/setup.md, "Low frame rate"): the CPU, memory, battery and power plan.
 try { $about += Get-CimInstance Win32_Processor -ErrorAction Stop | ForEach-Object { "cpu: $($_.Name.Trim()), $($_.NumberOfCores) cores, $($_.NumberOfLogicalProcessors) threads" } } catch {}
 try { $about += Get-CimInstance Win32_ComputerSystem -ErrorAction Stop | ForEach-Object { 'memory: {0:N1} GB' -f ($_.TotalPhysicalMemory / 1GB) } } catch {}
