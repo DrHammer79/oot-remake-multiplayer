@@ -670,6 +670,9 @@ public:
         std::uint64_t cell = 0;
         std::string donor_name;   // (another donor actor starts the copy anew)
         std::uint64_t look_key = 0;   // Target::look_key
+        // Equipment handles (bit = handle = the slot of kGearSlots) of the carried pieces (GearIsCarried: the held
+        // item, the tools) their player has none of now: CoopNativeLook::Copy's `idle_handles`.
+        std::uint32_t idle_handles = 0;
     };
     std::vector<LookView> NativeLooks() const;
     // Row 11 animations: the look Dresser's word (CoopNativeLook::Dresser::Dressed): player `number`'s real Player
