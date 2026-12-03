@@ -301,13 +301,14 @@ TEST_CASE("party hud: a player's hearts as the game sets its own") {
     CHECK(party::PlanHearts({}) == party::Plan{});
 }
 
-TEST_CASE("party hud: the part heart's frame on a long and on a short animation") {
-    CHECK(party::GaugeFrame(1, 100) == 25.0f);
-    CHECK(party::GaugeFrame(3, 100) == 75.0f);
-    CHECK(party::GaugeFrame(1, 3) == 0.0f);    // the game's damage path: up to 1/4 -> 0 ... more than 3/4 -> 3
-    CHECK(party::GaugeFrame(3, 3) == 2.0f);
-    CHECK(party::GaugeFrame(4, 3) == 3.0f);
+TEST_CASE("party hud: the part heart's frame runs from full to empty") {
+    // The game's HeartGauge runs from full (frame 0) to empty (its last frame): main+0x33bc8f0.
+    CHECK(party::GaugeFrame(1, 100) == 75.0f);
+    CHECK(party::GaugeFrame(2, 100) == 50.0f);
+    CHECK(party::GaugeFrame(3, 100) == 25.0f);
+    CHECK(party::GaugeFrame(4, 100) == 0.0f);
     CHECK(party::GaugeFrame(2, -1) == 0.0f);
+    CHECK(party::GaugeFrame(2, 0) == 0.0f);
 }
 
 TEST_CASE("party hud: the blocks stay on the picture") {
@@ -397,7 +398,10 @@ TEST_CASE("party hud: shows, sets and hides the copies") {
     }
     CHECK(game.Shown("Pa_CoopGauge_0"));                                   // the part heart on the third heart
     CHECK(game.Where("Pa_CoopGauge_0") == party::HeartAt(top, 2));
-    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 75.0f);
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 25.0f);   // (3 of 4 quarters: a quarter from full)
+    CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) {
+        return l.find("Saria's part heart: heart 3, 3 of 4 quarters (life 11): HeartGauge frame 25 of 100") != std::string::npos;
+    }));
     CHECK_FALSE(game.Shown("Pa_CoopGauge_1"));
     CHECK(game.Shown(HeartName(1, 11)));
     CHECK(game.Where(HeartName(1, 0)) == party::HeartAt(top - party::BlockHeight(5), 0));   // under the first block
