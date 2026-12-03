@@ -9041,7 +9041,7 @@ TEST_CASE("row 211: a boss's attack goes on while a rally ball of its own flies 
 TEST_CASE("rows 177/211: a rally ball our Link sent back is answered by its maker's own AI: which bosses") {
     // Proof run 20261123-083911: the copy's own 'Parry02_Ready' was played over by the owner's 'Parry', 0 own stuns.
     // The walk hands the makers of the balls our Link sent back; each boss in Seen that made one gets its own time
-    // (NoteOwnHit, which lets only a copy run its own), once each.
+    // (NoteOwnRally, which lets only a copy run its own), once each.
     using CoopObjects::RallyMakers;
     using CoopObjects::RallyReturnedTo;
     const Seen dorf = Enemy(0x100, 0x11, 70, 0.0f, "Enemy_DungeonBoss_Ganondorf");
