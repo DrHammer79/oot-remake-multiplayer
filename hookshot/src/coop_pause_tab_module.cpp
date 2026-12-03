@@ -2785,7 +2785,65 @@ float g_minus_head_drop = 0.0f;
 // 0: an older pack, none (0.12.0's rows).
 std::array<std::uint64_t, CoopPauseTab::kHeartRows> g_minus_hearts{};   // g_mutex
 std::array<bool, CoopPauseTab::kHeartRows> g_minus_hearts_want{};       // MinusWords' last say. g_mutex
-std::array<CoopShowStep::Fade, CoopPauseTab::kHeartRows> g_minus_hearts_vis{};   // row 379: FadeVisible
+// Row 434 (reports/design-heart-ring-434.md, as the party HUD's Hud::Light): each heart part is never shown by us while
+// lit and never hidden: lit and put out by its own alpha alone, so the game calculates it every frame and its first lit
+// frame is in place (a part shown in our step was drawn that frame from its last calc: never calculated = the canvas
+// centre). An older pack's part (stored hidden) is made visible once at alpha 0 the first time it is lit ("primed") and
+// lit from the next present on. g_mutex
+struct HeartLit {
+    int vis = -1;               // -1 not read yet, 0 stored hidden (not primed), 1 visible, 2 primed at present `primed`
+    std::uint64_t primed = 0;
+    float alpha = -1.0f;        // its own alpha as last set
+    bool out_before = false;    // (the watch: held out at the last step too)
+};
+std::array<HeartLit, CoopPauseTab::kHeartRows> g_minus_hearts_lit{};
+int g_heart_watch_lines = 0, g_heart_watch_closes = 0, g_heart_watch_state = -1;   // row 434 watch (log only)
+bool g_heart_watch_drawn = false;   // one of the hearts drawn during this pause close (strip state 3)
+
+// Row 434 watch (log only): a heart of ours drawn (visible, alpha with its parents' > 0 at the last calc) while it was
+// held out at this step and the one before (not lit by us), at most 8 lines a session.
+void WatchHeart(std::uint64_t pane, HeartLit& l, std::size_t row) {
+    const bool out = l.alpha <= 0.0f;
+    float drawn = 0.0f, own = -1.0f;
+    const bool visible = pane != 0 && (Read<std::uint32_t>(pane + 0xa8) & 1u) != 0;
+    if (visible) CoopRuntime::Read(pane + 0x78, &drawn, sizeof drawn), CoopRuntime::Read(pane + 0x74, &own, sizeof own);
+    const bool is_drawn = visible && drawn > 0.0f;
+    if (is_drawn && CoopPauseTab::StripState() == 3) g_heart_watch_drawn = true;
+    if (is_drawn && out && l.out_before && g_heart_watch_lines < 8) {
+        ++g_heart_watch_lines;
+        LOG_INFO(Core, "coop: pause tab: watch (row 434): Pa_CoopHeart_{:02d} drawn while held out (menu state {}): "
+                 "drawn alpha {:.2f}, own {:.2f}", row, CoopPauseTab::StripState(), drawn, own);
+    }
+    l.out_before = out;
+}
+
+// Row 434 watch: once per pause close (the strip leaving state 3), whether any Players heart was drawn while it closed.
+void WatchHeartsClose() {
+    const int state = CoopPauseTab::StripState();
+    if (state != 3 && g_heart_watch_state == 3 && g_heart_watch_closes < 16 && g_minus_hearts[0] != 0) {
+        ++g_heart_watch_closes;
+        LOG_INFO(Core, "coop: pause tab: watch (row 434): pause closed: {}",
+                 g_heart_watch_drawn ? "a Players heart was drawn while it closed" : "no Players heart drawn while it closed");
+    }
+    if (state != 3) g_heart_watch_drawn = false;
+    g_heart_watch_state = state;
+}
+
+// Row 434: one Players heart lit (`want`) or put out by its own alpha (HeartLit).
+void LightHeart(void* ctx, std::uint64_t pane, HeartLit& l, bool want, std::size_t row) {
+    if (pane == 0) return;
+    if (l.vis < 0) l.vis = (Read<std::uint32_t>(pane + 0xa8) & 1u) != 0 ? 1 : 0;
+    const std::uint64_t now = CoopFresh::Presents();
+    if (l.vis == 2 && now > l.primed) l.vis = 1;   // (a present went by: the game calculated it at alpha 0)
+    const float a = want && l.vis == 1 ? 1.0f : 0.0f;
+    if (l.alpha != a) CallAlpha(ctx, pane, a), l.alpha = a;
+    if (want && l.vis == 0 && Call(ctx, kSetVisible, pane, 1)) {   // (its own alpha 0 just above: drawn as nothing)
+        l.vis = 2, l.primed = now;
+        LOG_INFO(Core, "coop: pause tab: Pa_CoopHeart_{:02d} stored hidden (an older pack): made visible at alpha 0, "
+                 "lit from the next frame", row);
+    }
+    WatchHeart(pane, l, row);
+}
 // Row 339b: the buttons' column's panel (pause_menu.py's P_CoopColumn_00, a copy of the System page's own P_SystemBg_00
 // behind its buttons), stored hidden; shown while any of the page's rows shows. 0: an older pack, none.
 std::uint64_t g_minus_column = 0;   // its pane in our page's part (LookMinusPage). g_mutex
@@ -3014,7 +3072,7 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
     // (row 339b, 2b: the Players rows' hearts; the heart inside each is stored hidden in the game's layout: shown here
     // once, the part itself hidden until a row names a player)
     int hearts = 0;
-    g_minus_hearts_want = {}, g_minus_hearts_vis = {};
+    g_minus_hearts_want = {}, g_minus_hearts_lit = {};
     for (int i = 0; i < CoopPauseTab::kHeartRows; ++i) {
         char name[24];
         std::snprintf(name, sizeof name, "Pa_CoopHeart_%02d", i);
@@ -3028,8 +3086,17 @@ void LookMinusPage(void* ctx, std::uint64_t layout, std::uint64_t gen) {
             h = 0;   // (not the heart this was made for: none, as an older pack)
             continue;
         }
-        SetVisible(ctx, node, true), SetVisible(ctx, whole, true);
-        SetVisible(ctx, h, false), g_minus_hearts_vis[static_cast<std::size_t>(i)].shown = 0;
+        // (row 434: the node and whole heart an older pack stores hidden, made visible only while the part is hidden,
+        // so they are first drawn after a calc; the part itself is put out by its own alpha, never hidden)
+        const bool part_up = (Read<std::uint32_t>(h + 0xa8) & 1u) != 0;
+        for (const std::uint64_t in : {node, whole}) {
+            if ((Read<std::uint32_t>(in + 0xa8) & 1u) != 0) continue;
+            if (part_up) LOG_INFO(Core, "coop: pause tab: {} has a hidden inner pane under a visible part (shown now)", name);
+            SetVisible(ctx, in, true);
+        }
+        HeartLit& lit = g_minus_hearts_lit[static_cast<std::size_t>(i)];
+        lit.vis = part_up ? 1 : 0;
+        CallAlpha(ctx, h, 0.0f), lit.alpha = 0.0f;
         ++hearts;
     }
     if (hearts != CoopPauseTab::kHeartRows) g_minus_hearts.fill(0);   // (all or none: never a heart on some rows only)
@@ -3213,8 +3280,9 @@ int ApplyMinusPage(void* ctx, std::uint64_t gen) {
     }
     // (row 339b, 2b: a heart beside each Players row that names a player)
     for (std::size_t i = 0; i < g_minus_hearts.size(); ++i) {
-        FadeVisible(ctx, g_minus_hearts[i], g_minus_hearts_vis[i], g_minus_hearts_want[i]);
+        LightHeart(ctx, g_minus_hearts[i], g_minus_hearts_lit[i], g_minus_hearts_want[i], i);
     }
+    WatchHeartsClose();
     // (the heading's ZL and ZR icons beside it while its list has pages)
     // (and the list's card behind it while any line shows, ListCardShown)
     ApplyMinusKeys(ctx, g_minus_lists[0].pane != 0 && g_minus_keys_want, g_minus_card_want, g_minus_line_alpha[0]);
@@ -5855,6 +5923,8 @@ void CensusFromMenuState() noexcept {
 }
 
 bool CharacterCustomizeOpen() noexcept { return g_snail_driven.load(); }
+
+int StripState() noexcept { return g_strip_state.load(); }
 
 bool GameMenuUp() noexcept {
     return MenuUpFrom(g_strip_state.load(), g_strip_seen_ms.load(), NowMs(), g_strip_seen_present.load(),

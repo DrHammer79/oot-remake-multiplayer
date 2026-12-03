@@ -1570,6 +1570,8 @@ inline constexpr std::uint64_t kSystemWindowVtable = 0x4befbf8;
 // the last 100 ms, through the same census (any thread; nothing without the variable).
 void CensusFromMenuState() noexcept;
 bool GameMenuUp() noexcept;
+// Row 434: the tab strip's state at its last update (0 shut, 1 opening, 2 open, 3 closing), for the party HUD's watch.
+int StripState() noexcept;
 // npc-customize: Character Select's Customize screen is open and co-op drives it (any thread).
 bool CharacterCustomizeOpen() noexcept;
 // One of our - menu tabs (Multiplayer, Lobby, Mods) has the screen, its page shown or sliding in, as of the strip's
