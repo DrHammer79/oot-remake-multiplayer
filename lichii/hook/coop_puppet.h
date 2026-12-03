@@ -1495,7 +1495,7 @@ struct PlannerSettings {
     // you wear), so it would wear your tunic; a green player, and any puppet
     // whose colour is off or failed, gets CoopPuppet_<Age>_Green instead.
     bool green_puppet = false;
-    // LICHII_COOP_NATIVE_PLAYER (on unless 0/off, coop_native_player.h): the other
+    // LICHII_COOP_NATIVE_PLAYER (off unless 1/on, native-off-0130; coop_native_player.h): the other
     // player is the game's own Player_<Age>, made and then left alone.
     bool native_player = false;
     bool debug = false;           // LICHII_COOP_TEST_PUPPET: one more, beside you,
