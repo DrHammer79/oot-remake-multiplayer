@@ -2077,7 +2077,7 @@ std::span<const LockDoor> LocksOfDoorFlag(std::uint32_t flag) {
     const auto first = std::find_if(kLockDoors.begin(), kLockDoors.end(),
                                     [flag](const LockDoor& l) { return l.flag == flag; });
     const auto last = std::find_if(first, kLockDoors.end(), [flag](const LockDoor& l) { return l.flag != flag; });
-    return {first, last};
+    return std::span<const LockDoor>(first, last);
 }
 
 namespace {
