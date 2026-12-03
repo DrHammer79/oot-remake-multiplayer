@@ -2947,6 +2947,31 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
         using CoopCarriedPose::WalkLayer;
         using Do = WalkLayer::Do;
         CHECK(CoopCarriedPose::kWalkCommand == "CommonUpper");  // carry-walk-fable-4: the game's own (main+0x26b5068)
+        {
+            // hold-c: the game's own request for the carry (main+0x26c3fb0), byte for byte.
+            const std::uint64_t at = 0x5000;
+            const auto r = CoopCarriedPose::WalkRequest(at, 0x7100, "Move");
+            REQUIRE(r);
+            const auto u64 = [&r](std::size_t o) { std::uint64_t v = 0; std::memcpy(&v, r->data() + o, 8); return v; };
+            const auto u32 = [&r](std::size_t o) { std::uint32_t v = 0; std::memcpy(&v, r->data() + o, 4); return v; };
+            CHECK(r->size() == 0xd8);
+            CHECK(u64(0) == 0x7100);
+            for (std::size_t i = 0; i < 4; ++i) {
+                CHECK(u64(0x08 + 0x30 * i) == at + 0x14 + 0x30 * i);  // each entry's char* is its own text
+                CHECK(u32(0x10 + 0x30 * i) == 0x20);
+            }
+            CHECK(std::string(reinterpret_cast<const char*>(r->data() + 0x14)) == "CommonUpper");
+            CHECK(std::string(reinterpret_cast<const char*>(r->data() + 0x44)) == "Move");
+            CHECK((*r)[0x74] == 0);
+            CHECK((*r)[0xa4] == 0);
+            CHECK((*r)[0xc8] == 0xe);  // the arms: slots 1-3
+            CHECK((*r)[0xc9] == 0x1);  // the legs: slot 0
+            CHECK(((*r)[0xca] == 0 && (*r)[0xcb] == 0));
+            CHECK(u64(0xcc) == 0);     // no flags
+            CHECK_FALSE(CoopCarriedPose::WalkRequest(at, 0x7100, ""));
+            CHECK_FALSE(CoopCarriedPose::WalkRequest(at, 0x7100, std::string(0x20, 'a')));
+            CHECK(CoopCarriedPose::WalkRequest(at, 0x7100, std::string(0x1f, 'a')));
+        }
         CHECK(CoopCarriedPose::UpperCommand("CommonUpper"));
         CHECK(CoopCarriedPose::UpperCommand("ItemEmptyUpper"));
         CHECK(!CoopCarriedPose::UpperCommand("Wait"));

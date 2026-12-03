@@ -3819,33 +3819,37 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
             return c;
         }
         if (wd == Walk::play_upper && d == Do::nothing) {
-            const std::string_view lift = CoopCarriedPose::kWalkCommand;
-            const std::uint64_t text = slot.block + block::kAnimText + block::kAnimCapacity * slot.anim_buffer;
-            std::array<char, block::kAnimCapacity> name{};
-            std::memcpy(name.data(), lift.data(), lift.size());
-            std::array<std::uint8_t, 0x30> request{};
-            const float rate = 1.0f;
-            const float unset = -1.0f;
-            const float fade_in = addr::FadeInFrames(rate);
-            std::memcpy(request.data() + 0x00, &slot.actor, 8);
-            std::memcpy(request.data() + 0x08, &text, 8);
-            const std::int32_t ask_slot = walk.AskSlot();  // (slots upper, +1, +2 in turn)
-            std::memcpy(request.data() + 0x10, &ask_slot, 4);
-            std::memcpy(request.data() + addr::kPlayRate, &rate, 4);
-            std::memcpy(request.data() + addr::kPlayDefaultMorph, &unset, 4);
-            std::memcpy(request.data() + addr::kPlayFadeIn, &fade_in, 4);
-            const std::uint64_t at = slot.block + block::kPlayRequest;
-            if (guest.Write(text, name.data(), name.size()) && guest.Write(at, request.data(), request.size())) {
-                slot.anim_buffer ^= 1;
-                if (walk.Asks() <= CoopCarriedPose::kUpperSlots) {
-                    Say(who + " carry walk layer: '" + std::string(lift) + "' asked on its real Player's AS slot " +
-                        std::to_string(ask_slot) + " (slots " + std::to_string(upper) + "-" +
-                        std::to_string(upper + CoopCarriedPose::kUpperSlots - 1) + " play " + upper_all +
-                        "; slot 0 '" + playing.value_or("?") + "')");
-                }
+            // hold-c: the game's own request (CoopCarriedPose::WalkRequest), handed to the real Player's animation
+            // component as the game's lift code does (main+0x26c40a8-0x26c40c4), not a play on each upper slot.
+            constexpr std::uint64_t kComponents = 0x270, kAnimComponent = 0x358;  // [[actor+0x270]+0x358]
+            constexpr std::uint64_t kSubmitRequest = 0x49ae20;    // (component, channel, request)
+            constexpr std::uint64_t kRequestVtableCell = 0x4c7ec10;  // the request's vtable: [cell] + 0x10 (0x26c3fc8)
+            constexpr std::uint64_t kPartSlots = 0xfe0;           // component: s32 AS slot of mask bit 0, 1, 2, 3
+            static_assert(block::kWalkRequest + CoopCarriedPose::kWalkRequestBytes <= block::kSize);
+            const std::uint64_t at = slot.block + block::kWalkRequest;
+            std::uint64_t table = 0, component = 0, vtable = 0;
+            std::array<std::int32_t, 4> parts{-1, -1, -1, -1};
+            const bool have = ReadValue(guest, slot.actor + kComponents, table) && table != 0 &&
+                              ReadValue(guest, table + kAnimComponent, component) && component != 0 &&
+                              ReadValue(guest, input_.main_base + kRequestVtableCell, vtable) && vtable != 0;
+            const auto request = have ? CoopCarriedPose::WalkRequest(at, vtable + 0x10, command) : std::nullopt;
+            if (have) guest.Read(component + kPartSlots, parts.data(), sizeof parts);
+            if (walk.Asks() <= 1 || walk.Asks() % 30 == 0) {
+                Say(who + " carry walk layer: the game's own request " +
+                    (request ? "handed to" : "NOT handed to (no component, vtable or name too long)") +
+                    " its real Player's animation component: '" + std::string(CoopCarriedPose::kWalkCommand) +
+                    "' mask 0xe + '" + command + "' mask 1 (ask " + std::to_string(walk.Asks()) + "; mask bits 0-3 are" +
+                    " AS slots " + std::to_string(parts[0]) + "/" + std::to_string(parts[1]) + "/" +
+                    std::to_string(parts[2]) + "/" + std::to_string(parts[3]) + "; slots " + std::to_string(upper) +
+                    "-" + std::to_string(upper + CoopCarriedPose::kUpperSlots - 1) + " play " + upper_all +
+                    "; slot 0 '" + playing.value_or("?") + "')");
+            }
+            if (request && guest.Write(at, request->data(), request->size())) {
                 Call c;
-                c.function = input_.main_base + addr::kPlayAs;
-                c.x[0] = at;
+                c.function = input_.main_base + kSubmitRequest;
+                c.x[0] = component;
+                c.x[1] = 0;
+                c.x[2] = at;
                 pending_ = Pending::carrier_pose;
                 return c;
             }
