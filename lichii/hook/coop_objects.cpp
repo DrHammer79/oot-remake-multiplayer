@@ -140,6 +140,7 @@
 #include "coop_switch_stand_mode.h"
 #include "coop_lift_player.h"
 #include "coop_lift_player_game.h"
+#include "coop_lift_probe.h"
 #include "coop_lift_ride.h"
 #include "coop_platform_carry.h"
 #include "coop_room_objects.h"
@@ -3999,6 +4000,8 @@ public:
     CoopOcarina::OcarinaProbe ocarina_probe_;
     CoopOcarina::HoldProbe ocarina_hold_probe_;
     u64 our_link_ = 0;                        // our Link's actor, from the last walk
+    CoopLiftProbe::Timer lift_probe_;         // carry-chest-0130: the log-only probe (coop_lift_probe.h)
+    bool lift_probe_event_ = false;           // (our Link's event running at the last probe step)
     std::vector<CoopWorld::WorldSync::Out::Word> sign_words_;  // SIGN_CUT words to write
     std::vector<CoopWorld::WorldSync::Out::BlockFix> block_fixes_;  // issue 147: blocks to fix
     std::vector<CoopWorld::WorldSync::Out::BlockFix> block_retry_;  // node not found or busy: next walk
@@ -5252,6 +5255,26 @@ private:
             }
             if (!members_wanted) {
                 members_said_.clear();
+            }
+        }
+        // carry-chest-0130: the log-only probe (coop_lift_probe.h): before the first lift, at a lift's end and every
+        // 5 s after it until our Link's next event, the report's fields of our Link and of every other real Player.
+        // Reads only; only with the lift on.
+        if (CoopLiftPlayerGame::On()) {
+            const bool own_event = TheLocalEvent().load() && TheOwnEvent().load();
+            const bool began = own_event && !lift_probe_event_;
+            lift_probe_event_ = own_event;
+            if (const auto why = lift_probe_.Step(CoopLiftPlayerGame::Carried(), began, our_link_ != 0,
+                                                  CoopEvery::NowUs())) {
+                LOG_INFO(Core, "coop: lift probe: {}: manager {}; our Link {:#x}: {}", *why,
+                         CoopLiftProbe::ManagerWord(read_word, main_), our_link_,
+                         CoopLiftProbe::Fields(read_word, our_link_));
+                for (const u64 a : actors) {
+                    if (a != our_link_ && CoopLiftProbe::IsPlayer(read_word, a)) {
+                        LOG_INFO(Core, "coop: lift probe: {}: other Player {:#x}: {}", *why, a,
+                                 CoopLiftProbe::Fields(read_word, a));
+                    }
+                }
             }
         }
         const auto member_log = [&](u64 actor, const std::string& name) {
