@@ -789,11 +789,25 @@ std::string ApplySaveSetLocked() {
     if (g_mp_saves && !fs::exists(want, ec)) {   // (the first time: the solo saves as they are, to start from)
         // Copied to a temporary folder and renamed once whole: a failed copy leaves no half folder (review of PR 236).
         // The solo saves are only read.
+        // Row 433: no solo folder (a player who never saved solo) starts an empty set; a failure logs both paths and why.
         std::string why;
-        const bool made = save::copy_dir_whole(solo, want, &why);
-        LOG_INFO(Core, "coop: save: the multiplayer saves made as a copy of the solo saves: {}{}", want.string(),
-                 made ? std::string() : " (copy failed: " + why + ")");
-        if (!made) return "The multiplayer saves could not be made (see the log).";
+        std::error_code code;
+        const bool had_solo = fs::exists(solo, ec);
+        const bool made = save::copy_dir_whole(solo, want, &why, &code);
+        if (made) {
+            LOG_INFO(Core, "coop: save: the multiplayer saves made {}: {}",
+                     had_solo ? "as a copy of the solo saves " + solo.string() : std::string("empty (no solo saves yet)"),
+                     want.string());
+        } else {
+            LOG_WARNING(Core, "coop: save: the multiplayer saves could not be made from {} to {}: {}", solo.string(),
+                        want.string(), why);
+            if (code == std::errc::no_space_on_device) return "The multiplayer saves could not be made: the disk is full.";
+            if (code == std::errc::permission_denied || code == std::errc::read_only_file_system ||
+                code == std::errc::operation_not_permitted) {
+                return "The multiplayer saves could not be made: the folder is read-only.";
+            }
+            return "The multiplayer saves could not be made (see the log).";
+        }
     }
     // (the one switch path: the title has the game re-read its save list, so the new set shows at once, report 124)
     if (!RemountLocked(want)) {

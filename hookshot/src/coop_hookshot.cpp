@@ -1773,6 +1773,7 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     hud.IgnorePack(no_pack);
     std::vector<std::string> log;
     const bool on = hud.Step(party, blocks, bottom, &log, now, own);
+    if (on) hud.Watch(party, CoopPauseTab::StripState(), &log);   // (row 434: log only, at most a few lines a session)
     g_party_box.reset();   // (tag-hud-0130: the name tags keep out of what the HUD shows now)
     if (const auto c = hud.covered(); on && c) g_party_box = CoopNativeTags::Box{c->left, c->right, c->bottom, c->top};
     g_party_box_ms = now;
@@ -4486,10 +4487,33 @@ void UseSaveSwitch() {
     CoopSave::SetSwitch(
         [root] {
             char buf[1024] = {};   // (save-crash-0118: read up to its end inside the buffer, never past it)
-            return root(buf, sizeof buf) ? std::string(CoopBoundary::EndedText(buf, sizeof buf)) : std::string();
+            // (row 433: Longshot's backslashes as this system's separators; on Linux they were part of the name)
+            return root(buf, sizeof buf)
+                       ? coop::host::save::longshot_path(CoopBoundary::EndedText(buf, sizeof buf)).string()
+                       : std::string();
         },
         [remount](const std::string& dir) { return remount(dir.c_str()) != 0; });
 }
+
+namespace {
+using SlotOpenedRaw = unsigned (*)(char*, size_t, int*);
+std::atomic<SlotOpenedRaw> g_ls_slot_opened{nullptr};
+// Patch 0025's slot folder with Longshot's backslashes as this system's separators (row 433, as the save root above:
+// CoopSave compares it with that root). The text stays in `out` (a slash for a backslash: the same length).
+unsigned SlotOpenedNative(char* out, size_t cap, int* write) {
+    const auto opened = g_ls_slot_opened.load(std::memory_order_acquire);
+    if (opened == nullptr) return 0;
+    const unsigned n = opened(out, cap, write);
+#ifndef _WIN32
+    if (out != nullptr) {
+        for (size_t i = 0; i < cap && out[i] != 0; ++i) {
+            if (out[i] == '\\') out[i] = '/';
+        }
+    }
+#endif
+    return n;
+}
+}  // namespace
 
 // Player report 120: patch 0025's opens of a slot's progress.sav, so the host sends the slot its game plays (not the
 // newest file on disk). An exe without it: the newest slot, as before.
@@ -4506,7 +4530,8 @@ void UseSlotOpens() {
                        "sends its newest slot");
         return;
     }
-    CoopSave::SetSlotOpens(opened);   // (also read at each load-window mark, on the game's thread)
+    g_ls_slot_opened.store(opened, std::memory_order_release);
+    CoopSave::SetSlotOpens(&SlotOpenedNative);   // (also read at each load-window mark, on the game's thread)
 }
 
 COOP_HOOKSHOT_EXPORT int hos_coop_start(const HosCoopApi* api) {

@@ -1,8 +1,8 @@
-# Known issues in the newest release (0.13.0)
+# Known issues in the newest release (0.13.1)
 
 This is an early test release. Everything under "Works" was seen in our two-game tests: two copies of the game on one PC talking through the server, driven by the [autotest](../tools/autotest) scripts or played by hand, with the logs and screenshots of both games read afterwards. Testers play the releases on separate PCs, over a LAN and the internet. Please report what you see ([setup.md, Reporting a problem](setup.md#reporting-a-problem)); every open problem is on the [issues page](https://github.com/daurosk/oot-remake-multiplayer/issues).
 
-**Every player needs the same release.** 0.13.0 is protocol 19: it refuses every older version at join (and they refuse it), with the note to run `Update.bat`, so update together. 0.12.0 is protocol 18, 0.11.12 is protocol 16, 0.11.6 to 0.11.11 are protocol 15, 0.11.5 is 14 and 0.11.0 to 0.11.4 are 12. A 0.10.1 or newer kit offers the update when you start it. A kit from before 0.10.1 cannot: download `Update.bat` from the release page into the kit folder and double-click it. `Revert.bat` goes back to the version you had before.
+**Every player needs the same protocol.** 0.13.1 and 0.13.0 are both protocol 19, so they play together; they refuse every older version at join (and it refuses them), with the note to run `Update.bat`, so update together. 0.12.0 is protocol 18, 0.11.12 is protocol 16, 0.11.6 to 0.11.11 are protocol 15, 0.11.5 is 14 and 0.11.0 to 0.11.4 are 12. A 0.10.1 or newer kit offers the update when you start it. A kit from before 0.10.1 cannot: download `Update.bat` from the release page into the kit folder and double-click it. `Revert.bat` goes back to the version you had before.
 
 **The game runs on Longshot v3.2.0** (Team MagicBean's recompilation; its changes are being merged into [Hookshot](https://git.notrexed.dev/Hookshot/Hookshot)). There is no emulator in this release: emulator players keep the last emulator release (the early test release of 2026-11-12 on the [releases page](https://github.com/daurosk/oot-remake-multiplayer/releases)), which cannot join a Longshot game. The first start builds the game from your own copy (10 to 45 minutes); later updates put the new co-op into it in a few minutes, or build it again when Longshot or our game patches move (0.11.12 builds it again, once, for Longshot v3.1.1). If Longshot's server cannot be reached, the build takes the same files from our [mirror](https://github.com/daurosk/oot-remake-multiplayer/releases/tag/longshot-mirror-v3.1.1), each checked by its SHA-256.
 
@@ -41,6 +41,14 @@ This is an early test release. Everything under "Works" was seen in our two-game
 - **Mods that sort before the co-op files** (fixed for 0.11.3): a randomizer seed from OOTRR's website, or another mod with its own game tables whose folder name sorts before the co-op files, no longer crashes the game 1 s into the start, and the other players show as usual.
 - **Joining by address** (new in 0.11.2, from bmitch87's PR #230): IP address, Port and Password rows in Join, and a Port row when you host.
 - **Chinese** (new in 0.11.2, from cirnoice9's PR #231): the co-op tabs in Simplified and Traditional Chinese when the game is set to Chinese.
+
+## New in 0.13.1
+
+In 0.13.1 (protocol 19, the same as 0.13.0: 0.13.0 and 0.13.1 play together; Longshot v3.2.0, the game is not built again by the update).
+
+- **A white ring of hearts in the middle of the screen** (row 434): the party list's heart parts could be drawn in the middle of the screen, over the other player, before they took their place. They are now kept hidden until they are placed, so the ring should no longer show; in the automated two-game test it was gone on both screens. Not yet seen by me in a game: if you still see it, send `/bugreport` right away.
+- **Linux: Saves Solo -> Multiplayer** (row 433): on Linux it said "The multiplayer saves could not be made". Longshot names its save folder with a backslash on Linux too, so co-op never found your solo saves. Fixed for the copy, a Linux guest's co-op save folder and the save slots. If the copy still fails, the note now says why (for example a full or read-only disk). Not seen in a game yet.
+- **Linux kit**: a game started from a terminal also writes `data/logs/game-output.log`, and `collect-logs` takes it; the false Vulkan warning on Fedora-based systems such as Bazzite is gone.
 
 ## New in 0.13.0
 
