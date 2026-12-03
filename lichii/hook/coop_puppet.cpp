@@ -2160,6 +2160,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.native_shadow.reset();
     if (slot.native && slot.number >= 1 && slot.number <= coop::protocol::kMaxPlayers) {
         native_dressed_[slot.number].store(0, std::memory_order_relaxed);  // (a new actor wears no look yet)
+        native_undressed_[slot.number].store(0, std::memory_order_relaxed);
     }
     // Decided per actor (a --puppet-pvp pack gives only its _Pvp copies a body), and all of the rule's
     // state starts again: the new actor is warped to its place, never "at rest" by the old one's.
@@ -2199,6 +2200,8 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.hold_id = {};
     slot.far_since_ms = {};
     slot.rewear_tries = {};
+    slot.undressed_tries = {};
+    slot.undressed_ms = {};
     slot.refused_since_ms = {};   // (a new actor: no reading of the old one's pieces carries over)
     slot.refused_for = {};
     slot.twin_since_ms = {};
@@ -2451,6 +2454,7 @@ std::optional<Call> Director::Equip(Slot& slot, const Target& target, Guest& gue
     }
     // (row 11 looks: a donor is never shown; it wears its player's pieces under the floor, so the real Player
     // can take their gear textures, CoopNativeLook::Copy)
+    Undressed(slot, target, guest, now_ms);
     TwinCheck(slot, guest, now_ms);   // (row 320: before LeftBehind, so a refused twin is not said as row 198's)
     if (target.show == Show::show && now_ms >= slot.rewear_ms) {
         LeftBehind(slot, guest, now_ms);
@@ -2714,6 +2718,48 @@ void Director::RefusedCopy(Slot& slot, Guest& guest, std::size_t i, std::uint64_
     Say("P" + std::to_string(slot.number) + " " + kGearNames[i] + " copy '" + slot.worn[i] +
         "' was not made by the game: the puppet still wears '" + made +
         "' (row 198: its colours are the viewer's own; make the puppet pack again)");
+}
+
+void Director::Undressed(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms) {
+    const std::uint8_t player = PlayerOf(slot.number);
+    if (player < 1 || player > coop::protocol::kMaxPlayers ||
+        (!slot.native && slot.number != kDonorBase + player)) {
+        return;   // (only a real Player and its look donor are compared)
+    }
+    const std::uint32_t handles = native_undressed_[player].load(std::memory_order_relaxed);
+    std::uint64_t parts = 0;
+    std::uint64_t eu = 0;
+    for (std::size_t i = 0; i < kGearSlots.size() && i < target.gear.size(); ++i) {
+        const int s = kGearSlots[i];
+        if (s < 0) continue;
+        if (((handles >> s) & 1u) == 0) {
+            slot.undressed_tries[i] = 0;   // it matches (again): a later take-off is tried anew
+            continue;
+        }
+        const std::optional<std::string> want = Wearable(target.gear[i]);
+        if (!want || want->empty() || LeftOff(*want) || slot.worn[i] != *want ||   // (not worn yet: Equip asks)
+            slot.undressed_tries[i] >= kRewearTries || now_ms < slot.undressed_ms[i]) {
+            continue;
+        }
+        if (eu == 0 && (!ReadValue(guest, slot.actor + addr::kActorParts, parts) || parts == 0 ||
+                        !ReadValue(guest, parts + addr::kPartsEquipmentUser, eu) || eu == 0)) {
+            return;   // not set up (yet)
+        }
+        const std::uint64_t link = eu + addr::kEquipSlots + addr::kEquipSlotStride * static_cast<std::uint64_t>(s);
+        std::uint32_t id = 0xFFFFFFFFu;
+        std::uint64_t holder = 0;
+        std::uint64_t piece = 0;
+        if (!ReadValue(guest, link + addr::kEquipSlotId, id)) continue;
+        if (id != 0xFFFFFFFFu && ReadValue(guest, link + addr::kEquipSlotHolder, holder) && holder != 0 &&
+            ReadValue(guest, holder + addr::kHolderActor, piece) && piece != 0) {
+            continue;   // its slot holds a piece: the other side's difference, or another item (RefusedCopy)
+        }
+        ++slot.undressed_tries[i];
+        slot.undressed_ms[i] = now_ms + kRewearMs;
+        Say("P" + std::to_string(slot.number) + " " + kGearNames[i] + " '" + slot.worn[i] +
+            "': its slot is empty (taken off by the game: a real Player follows our own gear changes): worn again");
+        slot.worn[i].clear();   // Equip asks for it again
+    }
 }
 
 bool Director::GameReplaced(Slot& slot, std::size_t i, const std::string& made) {
@@ -7505,6 +7551,10 @@ std::vector<Director::LookView> NativeLooks() {
 
 void NativeDressed(std::uint8_t number, std::uint64_t actor) {
     if (g_configured && g_director) g_director->SetNativeDressed(number, actor);
+}
+
+void NativeUndressed(std::uint8_t number, std::uint32_t handles) {
+    if (g_configured && g_director) g_director->SetNativeUndressed(number, handles);
 }
 
 std::vector<Remote> Collect(coop::host::Session* session, std::uint64_t server_now_us) {
