@@ -1641,9 +1641,12 @@ Error decode_component(SampleComponent id, Reader& c, PlayerSample& m, bool& kno
     }
     case SampleComponent::as_ints: {
       // One s32 per kAsVarIntNames entry; a newer build's further names are read and dropped.
-      if (c.left() % 4 != 0 || c.left() < 4 * kAsVarIntNames.size()) return Error::bad_length;
+      // carry-walk-fable-4: an older build sends fewer (the first names only): the rest stay kAsVarIntUnsent.
+      if (c.left() % 4 != 0 || c.left() < 4) return Error::bad_length;
       std::array<std::int32_t, kAsVarIntNames.size()> ints{};
+      ints.fill(kAsVarIntUnsent);
       for (auto& v : ints) {
+        if (c.left() == 0) break;
         std::uint32_t raw = 0;
         COOP_READ(c.u32(raw));
         v = static_cast<std::int32_t>(raw);

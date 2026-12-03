@@ -647,7 +647,17 @@ inline constexpr std::array<AsVarBool, 8> kAsVarBools{{{"IsLeftStickInput", kAsV
 // _Rain, _Hot, _Cold, _SwordSpin, _RetightBelt clips in the player's AS); only the player's own code sets it, so a
 // puppet without it stands in the plain wait. Sent as component as_ints: one s32 per name; a receiver reads the
 // names it knows and skips any more (a newer build's), and a sample without it leaves the puppet's values alone.
-inline constexpr std::array<std::string_view, 1> kAsVarIntNames{"WaitServiceType"};
+// carry-walk-fable-4 (owner rc0130 cd044db67: "gliding while carrying persists"): what the game's own carry reads.
+// LiftableType is the kind of thing held (the held actor's Liftable parameter, main+0x2d0c610: 0 Rock, 1 RockM,
+// 3 Pod, 4 Bomb, 5 Cucco, 6 Plant, 7 Ruto, 12 BombChu, 14 Box; 8 = nothing held): the 'CommonUpper' command's tree
+// (root node 12097 > UsingItem and WeaponType at their defaults > 13394 > 13396) picks Pose_<Type>, blended with
+// Pose_<Type>_Run by LinearVelXZ, and 'Wait' and 'Move' pick their carry legs by it (nodes 808, 1370, 2637).
+// UsingItem and WeaponType are the two switches above it in that tree: UsingItem is written with it on a real Player
+// that holds (as sampled, never a value of ours), WeaponType is only logged. An older sender sends WaitServiceType only: the others then arrive as kAsVarIntUnsent and
+// are not written.
+inline constexpr std::array<std::string_view, 4> kAsVarIntNames{"WaitServiceType", "LiftableType", "UsingItem",
+                                                                "WeaponType"};
+inline constexpr std::int32_t kAsVarIntUnsent = INT32_MIN;
 // Row 380 (a character's puppet stands still in its full-stick run while its half-stick jog animates): the rest of
 // what the game's 'Move' command reads (AS/Player_Child.root.asb, the same in Player_Adult's: the command's tree, its
 // value references and blackboard indices, reports/jog-anim-380.md). The full-stick run's frame controller plays
