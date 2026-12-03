@@ -1004,6 +1004,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         slot.native_live_frames = 0;
                         slot.native_far = 0;
                         slot.native_keep_ms = 0;  // row 405: no nudge from the frame before the swap
+                        slot.native_air = false;  // JUMP: parked, its gravity is the park's
                         // Row 381: up there it is in the game's fall; once back it settles first (NativeSettle).
                         slot.native_settling = true;
                         slot.native_settle_frames = 0;
@@ -2874,7 +2875,7 @@ void Director::NativeUnhide(Slot& slot, Guest& guest) {
 }
 
 std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
-    const float want = slot.native_parked ? 0.0f : 1.0f;
+    const float want = slot.native_parked || slot.native_air ? 0.0f : 1.0f;  // JUMP: in the air with its player
     if (slot.native_no_cct || slot.native_gravity == want || slot.vtable != input_.main_base + addr::kActorVtable) {
         return std::nullopt;
     }
@@ -2914,7 +2915,7 @@ std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
     if (!again) slot.native_gravity_again = 0;
     if (!again || ++slot.native_gravity_again % kSayEvery == 0) {
         Say("P" + std::to_string(slot.number) + " real Player gravity scale " +
-            (want == 0.0f ? "0 (parked)" : "1 (shown)") +
+            (want == 0.0f ? (slot.native_parked ? "0 (parked)" : "0 (in the air with its player)") : "1 (shown)") +
             (again ? " again (" + std::to_string(slot.native_gravity_again) + " times since said)" : std::string()));
     }
     return c;
@@ -6266,16 +6267,49 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
     // donor), the carrier is moved only by its own input and the game: no put of ours (rc13 B 7467/8058: 'put there
     // at once (max 1.6 m)' and nudges DURING carries; a teleport of the holder risks the game's drop of what it
     // holds). Its keeping starts again after its Lifter lets go (from a fresh frame: no nudge from the carry's).
-    if (slot.third_carried != 0 && slot.third_last_held) {
-        slot.native_keep_ms = 0;
-        slot.native_far = 0;
-        return;
-    }
     Vec3 want = t.position;
     if (t.velocity && input_.made_ms != 0 && now_ms > input_.made_ms) {
         const double ahead_s =
             static_cast<double>(std::min<std::uint64_t>(now_ms - input_.made_ms, CoopFollow::kAheadMaxMs)) / 1000.0;
         for (std::size_t i = 0; i < 3; ++i) want[i] += (*t.velocity)[i] * static_cast<float>(ahead_s);
+    }
+    // JUMP (CoopNativeKeep::InAir; owner rc0130-cand 7c3cbe93f "when I jump on my screen, the puppet doesn't jump"):
+    // a real Player that holds something is shown whatever its player plays, with no button and a keep on the ground
+    // plane only (none in a player carry), so it stayed on the floor through its player's jump, ledge hop or fall.
+    // While their command is an air one (a real Player is live through one only as a holder: Planner third_lifter;
+    // any other is parked at once), or it holds and is far off their height: put on their whole place each frame
+    // (gravity 0 in NativeGravity), so it and what its Lifter holds rise, fall and land with them. This is the one
+    // writer of a holder's place in the air; on the ground the rules below stand (no put in a player carry).
+    const bool holding = (slot.third_carried != 0 && slot.third_last_held) ||
+                         (slot.object_actor != 0 && slot.object_last_held);
+    const float dy = want[1] - at[1];
+    const bool air = CoopNativeKeep::InAir(slot.native_air, t.anim && CoopNativeKeep::AirCommand(t.anim->name),
+                                           holding, dy, t.velocity ? (*t.velocity)[1] : 0.0f);
+    if (air != slot.native_air) {
+        slot.native_air = air;
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+                      air ? " real Player in the air with its player (%.2f m off their height): put on their place "
+                            "each frame, gravity 0"
+                          : " real Player down with its player again (%.2f m off): its own gravity",
+                      static_cast<double>(dy));
+        Say("P" + std::to_string(slot.number) + buf);
+    }
+    if (air) {
+        Pose(slot, guest, want, nullptr, now_ms);
+        slot.body_move = true;
+        slot.native_keep_ms = now_ms;
+        slot.native_far = 0;
+        slot.native_keep_meter.Air(dy);
+        if (const auto line = slot.native_keep_meter.Step(CoopNativeKeep::Keep{}, now_ms)) {
+            Say("P" + std::to_string(slot.number) + " " + *line);
+        }
+        return;
+    }
+    if (slot.third_carried != 0 && slot.third_last_held) {
+        slot.native_keep_ms = 0;
+        slot.native_far = 0;
+        return;
     }
     const double dt_ms = slot.native_keep_ms != 0 && now_ms > slot.native_keep_ms
                              ? static_cast<double>(now_ms - slot.native_keep_ms)

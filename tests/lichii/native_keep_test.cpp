@@ -147,3 +147,46 @@ TEST_CASE("native keep: row 432: a running real Player is never put back (the nu
     CHECK(old.snaps > 0);
     CHECK(old.worst_gap > kFar);
 }
+
+TEST_CASE("native keep: JUMP: the player's air commands, never a landing or a ground command") {
+    for (const char* name : {"Jump", "JumpNearCriff", "JumpSand", "Fall", "CliffHoldFall", "BackFlip", "SideStep",
+                             "CutJumpSt", "CutJumpEd", "ClimbJump"}) {
+        CAPTURE(name);
+        CHECK(AirCommand(name));
+    }
+    for (const char* name : {"", "Wait", "Move", "Turn", "Brake", "Land", "LandDamage", "SideStepLand", "CutJumpLand",
+                             "LiftUp", "LiftWait", "LiftPut", "LiftThrow", "Rolling"}) {
+        CAPTURE(name);
+        CHECK_FALSE(AirCommand(name));
+    }
+}
+
+TEST_CASE("native keep: JUMP: in the air with its player's air command, out on the ground on their height") {
+    // A jump from the first frame, whatever the height gap; holding or not (only a holder is live through one).
+    CHECK(InAir(false, true, true, 0.0f, 0.0f));
+    CHECK(InAir(false, true, false, 0.0f, 0.0f));
+    // A slope or a stair (the body 0.3 to 0.5 m off their height on a ground command): never, the ground keep's.
+    CHECK_FALSE(InAir(false, false, true, 0.5f, 3.0f));
+    CHECK_FALSE(InAir(false, false, true, -0.5f, -3.0f));
+    // Far off their height while it holds (a command not on the list, up or down); never when it holds nothing.
+    CHECK(InAir(false, false, true, kAirFarM + 0.05f, 0.0f));
+    CHECK(InAir(false, false, true, -kAirFarM - 0.05f, 0.0f));
+    CHECK_FALSE(InAir(false, false, false, 2.0f, 0.0f));
+    // Out: a ground command, on their height, their place no longer rising or falling.
+    CHECK(InAir(true, false, true, 0.0f, -kAirEndMps - 0.5f));  // still coming down
+    CHECK(InAir(true, false, true, kAirEndM + 0.05f, 0.0f));    // not on their height yet
+    CHECK_FALSE(InAir(true, false, true, 0.02f, 0.2f));
+    CHECK_FALSE(InAir(true, false, false, 0.02f, 0.0f));
+    // A height that is not a number: never.
+    CHECK_FALSE(InAir(true, true, true, std::nanf(""), 0.0f));
+}
+
+TEST_CASE("native keep: JUMP: the meter counts the frames in the air") {
+    Meter m;
+    CHECK_FALSE(m.Step(Keep{}, 1000));
+    m.Air(0.8f);
+    m.Air(-0.3f);
+    const auto line = m.Step(Keep{}, 1000 + Meter::kReportMs);
+    REQUIRE(line);
+    CHECK(line->find("2 in the air with its player (height gap max 0.80 m)") != std::string::npos);
+}
