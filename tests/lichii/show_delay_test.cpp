@@ -14,13 +14,13 @@ TEST_CASE("show delay (hook): a player's delay is the floor until set, and reach
     CoopShowDelay::Set(5, 40'000);                              // under the floor: the floor
     CHECK(CoopShowDelay::Us(5) == CoopShowDelay::kFloorUs);
     CHECK(Sync::BehindUs(5) == Sync::kBehindUs);
-    CHECK(Sync::AnswerHoldUs(Sync::kReactHoldUs, 5) == Sync::kReactHoldUs);  // a LAN: as before
+    CHECK(Sync::AnswerHoldUs(Sync::kHitNoWakeUs, 5) == Sync::kHitNoWakeUs);  // a LAN: as before
 
     CoopShowDelay::Set(5, 300'000);
     CHECK(CoopShowDelay::Us(5) == 300'000);
     CHECK(Sync::BehindUs(5) == 300'000);
     // 200 ms later each way than on a LAN.
-    CHECK(Sync::AnswerHoldUs(Sync::kReactHoldUs, 5) == Sync::kReactHoldUs + 400'000);
+    CHECK(Sync::AnswerHoldUs(Sync::kHitNoWakeUs, 5) == Sync::kHitNoWakeUs + 400'000);
     CHECK(Sync::AnswerHoldUs(Sync::kHitHoldUs, 5) == Sync::kHitHoldUs + 400'000);
     CoopShowDelay::Set(5, 0);
     CHECK(Sync::BehindUs(5) == Sync::kBehindUs);
