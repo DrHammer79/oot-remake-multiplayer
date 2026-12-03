@@ -53,12 +53,21 @@ RANDO_ON = r"coop: mods: oot-remake-randomizer \(oot-remake-randomizer \S+\): on
 #     minimap's edge and Link's own map arrow turns with him), so the minimap went SOFT too (Coordinator #248 16:3x);
 #     only the item box stays HARD: 0.979 / 0.957 (final A / B), 0.971 (460df2ad7 ref vs run 1), item box or ammo
 #     number painted over about 0.0. Every box's score is logged, HARD and SOFT.
+#     Final gate rerun d9251d1a (17:36 UTC): B's item box 0.878 on a right picture (the sky/rock behind the frame;
+#     passed on the rerun), so (Coordinator #248 17:4x) the item box AND the minimap are HARD at LOOK_TOLERANCE 0.75.
+#     Measured (release-0131), item box / minimap: right HUD, all 3 gate runs' A/B shots vs the refs 0.957-1.000 /
+#     0.873-1.000 (lowest seen: item 0.878, minimap 0.873); item box painted over -0.06, the ammo number painted over
+#     0.15, ONE digit changed (43 -> 44) 0.13-0.14, the item icon mirrored -0.02, minimap painted over -0.13: all FAIL.
+#     NOT caught: a change outside these two boxes (hearts, party list, the rest of the frame: SOFT, the coordinator
+#     looks at the shots), and a minimap change smaller than its map art (Link's arrow turning scores right).
 # (3) Both games' shots are taken before either is judged.
 LOOK_QUIET_FRAMES = 5 * FPS     # 5 s of game
 LOOK_WAIT_FRAMES = 1800         # ~60 s of game at most for the puppets + the quiet
-LOOK_HARD_BOX = [(0.89, 0.03, 0.96, 0.18)]     # the item box (C buttons, ammo), top right
+LOOK_TOLERANCE = 0.75
+LOOK_HARD = (("item box", (0.89, 0.03, 0.96, 0.18)),      # the item box (C buttons, ammo), top right
+             ("minimap", (0.875, 0.71, 0.97, 0.93)))      # the minimap, bottom right
+LOOK_HARD_BOX = [b for _, b in LOOK_HARD]                 # imagecheck.compare scores the LOWEST box: each must pass
 LOOK_SOFT = (("whole frame", None),
-             ("minimap", (0.875, 0.71, 0.97, 0.93)),
              ("hearts + item row", (0.04, 0.05, 0.13, 0.23)),
              ("party list", (0.04, 0.415, 0.15, 0.50)))
 
@@ -117,15 +126,15 @@ def test_kit_overlay_game_look(pair):
     fails = []
     for x in ("A", "B"):       # both shots first (row 432: B's was never taken when A failed)
         try:
-            pair.check_shot(x, "kit-in-play", box=LOOK_HARD_BOX)   # HARD: a missing shot or a HUD box below 0.90
+            pair.check_shot(x, "kit-in-play", tolerance=LOOK_TOLERANCE, box=LOOK_HARD_BOX)   # HARD: a missing shot or a box below 0.75
         except AssertionError as e:
             fails.append(str(e))
         last = pair.shots[-1] if pair.shots else {}
         if last.get("game") == x and last.get("path") and os.path.exists(last.get("ref") or ""):
-            hard = ["item box %.3f" % imagecheck.ssim(last["path"], last["ref"], box=b)[0] for b in LOOK_HARD_BOX]
+            hard = ["%s %.3f" % (k, imagecheck.ssim(last["path"], last["ref"], box=b)[0]) for k, b in LOOK_HARD]
             soft = ["%s %.3f" % (k, imagecheck.ssim(last["path"], last["ref"], box=b)[0]) for k, b in LOOK_SOFT]
-            pair.notes.append("%s look colour SSIM: HARD (>= 0.90) %s; SOFT (reported only, the coordinator looks) %s"
-                              % (x, ", ".join(hard), ", ".join(soft)))
+            pair.notes.append("%s look colour SSIM: HARD (>= %.2f) %s; SOFT (reported only, the coordinator looks) %s"
+                              % (x, LOOK_TOLERANCE, ", ".join(hard), ", ".join(soft)))
     assert not fails, " | ".join(fails)
 
 

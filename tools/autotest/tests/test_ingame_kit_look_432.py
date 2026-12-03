@@ -1,7 +1,8 @@
 """Row 432: the kit look shot's wait (ingame/test_kit.py wait_look_ready / look_quiet) on a stub pair, no game.
 The shot waits for both puppets and 5 s of game with no menu; any menu, load, pause (no fresh Link sample) or a
 missing puppet starts the 5 s again; past the bound it fails naming the last reason. The look compare: HARD only on
-the item box of the stored refs (painted over: fails), SOFT on the rest (the minimap too: painted over, still passes)."""
+the item box and the minimap of the stored refs at 0.75 (painted over, one ammo digit changed or the icon mirrored:
+fails), SOFT on the rest."""
 import os
 import sys
 import unittest
@@ -106,24 +107,48 @@ class LookBoxes432(unittest.TestCase):
         for left, top, right, bottom in K.LOOK_HARD_BOX:
             self.assertTrue(0.85 <= left < right <= 1 and 0 <= top < bottom <= 1, (left, right))
         self.assertIn(("whole frame", None), K.LOOK_SOFT)
-        self.assertIn("minimap", [k for k, _ in K.LOOK_SOFT])
-        self.assertEqual(len(K.LOOK_HARD_BOX), 1)
+        self.assertEqual([k for k, _ in K.LOOK_HARD], ["item box", "minimap"])
+        self.assertNotIn("minimap", [k for k, _ in K.LOOK_SOFT])
+        self.assertEqual(K.LOOK_TOLERANCE, 0.75)
 
     def test_each_ref_passes_itself(self):
         import imagecheck
         for x in ("A", "B"):
             ref = os.path.join(self.refs, "kit-in-play-%s.png" % x)
-            r = imagecheck.compare(ref, ref, 0.90, box=K.LOOK_HARD_BOX)
+            r = imagecheck.compare(ref, ref, K.LOOK_TOLERANCE, box=K.LOOK_HARD_BOX)
             self.assertTrue(r["ok"], (x, r["why"]))
 
-    def test_item_box_painted_over_fails_minimap_is_soft(self):
+    def changed(self, x, name, fn):
+        import numpy as np
+        from PIL import Image
+        a = np.asarray(Image.open(os.path.join(self.refs, "kit-in-play-%s.png" % x)).convert("RGB")).copy()
+        fn(a)
+        out = os.path.join(self.tmp, "changed-%s-%s.png" % (x, name))
+        Image.fromarray(a).save(out)
+        return out
+
+    def test_each_hard_box_painted_over_fails(self):
         import imagecheck
         for x in ("A", "B"):
             ref = os.path.join(self.refs, "kit-in-play-%s.png" % x)
-            r = imagecheck.compare(self.painted(x, (1140, 40, 1225, 130)), ref, 0.90, box=K.LOOK_HARD_BOX)   # item box
-            self.assertFalse(r["ok"], (x, r["why"]))
-            r = imagecheck.compare(self.painted(x, (1100, 500, 1250, 690)), ref, 0.90, box=K.LOOK_HARD_BOX)  # minimap
-            self.assertTrue(r["ok"], (x, r["why"]))
+            for px in ((1140, 40, 1225, 130), (1100, 500, 1250, 690)):    # the item box, the minimap (1280x720)
+                r = imagecheck.compare(self.painted(x, px), ref, K.LOOK_TOLERANCE, box=K.LOOK_HARD_BOX)
+                self.assertFalse(r["ok"], (x, px, r["why"]))
+
+    def test_small_item_box_faults_fail(self):
+        import numpy as np
+        import imagecheck
+
+        def digit(a):   # the ammo '43' -> '44': the 3 replaced by the 4 left of it
+            a[97:123, 1201:1220] = a[97:123, 1182:1201]
+
+        def icon(a):    # the item icon mirrored
+            a[52:100, 1150:1195] = np.ascontiguousarray(a[52:100, 1150:1195][:, ::-1])
+        for x in ("A", "B"):
+            ref = os.path.join(self.refs, "kit-in-play-%s.png" % x)
+            for name, fn in (("digit", digit), ("icon", icon)):
+                r = imagecheck.compare(self.changed(x, name, fn), ref, K.LOOK_TOLERANCE, box=K.LOOK_HARD_BOX)
+                self.assertFalse(r["ok"], (x, name, r["why"]))
 
 
 if __name__ == "__main__":
