@@ -3165,7 +3165,14 @@ std::optional<Call> Director::Animate(Slot& slot, const Target& target, Guest& g
         target.anim->name.size() >= block::kAnimCapacity) {
         return std::nullopt;
     }
-    const Anim& anim = *target.anim;
+    // carry-fable-6 (owner 12-03: "just have Link stand"): a carried player's copy is told the game's own stand
+    // for the carried pose its player sends (CoopCarriedPose::ShownCommand; a _Carry twin's 'Wait' is Link's own).
+    Anim shown = *target.anim;
+    if (const std::string_view as = CoopCarriedPose::ShownCommand(shown.name, CoopPose::AsShown(PlayerOf(slot.number)));
+        as != shown.name) {
+        shown.name = std::string(as);
+    }
+    const Anim& anim = shown;
     // Backstop (puppet-anim, #36/#41, Hot Onion's idea): what the puppet's slot 0 really
     // plays is read now and then; another command than its player's, twice in a row, is
     // played again through the game's own play call (0x2022a0, below) and logged.
@@ -6383,10 +6390,17 @@ void Director::TunicFails(const std::string& actor, const std::string& why) {
 // this frame by its velocity, as their puppet is drawn (coop_follow.h: at most kAheadMaxMs ahead). A nudge writes
 // the place only (its own facing stays) and owes the game's setter like any move.
 void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target& t, std::uint64_t now_ms) {
-    // carry-hold-rc13 (row 430/431): while its own Lifter holds a carried player (our real Link, or a third game's
-    // donor), the carrier is moved only by its own input and the game: no put of ours (rc13 B 7467/8058: 'put there
-    // at once (max 1.6 m)' and nudges DURING carries; a teleport of the holder risks the game's drop of what it
-    // holds). Its keeping starts again after its Lifter lets go (from a fresh frame: no nudge from the carry's).
+    // PLAYER CARRY (carry-fable-6; owner rc0130-cand 897ffd877: "When being held, the puppet doesn't move but the
+    // nametag does ... Jumping updates the puppet position on the held player's screen. Moving around does not").
+    // carry-hold-rc13 left a real Player whose Lifter holds a carried player (our real Link, or a third game's donor)
+    // to its own stick and the game: no put of ours, for fear the game drops what a moved holder holds. Its stick
+    // does not move it in a carry (owner A 5378..5900: it read (-119.15, 96.71, 59.56) to the centimetre for 300+
+    // frames while its player walked 8.3 m, moved there only by the jump's put below, stood again, then 21 m by the
+    // next jump's), and those two puts, 8.3 m and 21 m in one frame, did not end the hold (it held 900 frames, to the
+    // throw; the drops of rc13 were the Liftable's offered bit, fixed in 5944f68d8). So for the whole of a player
+    // carry it is put on its player's place and facing every frame, on the ground as in the air: it, what its Lifter
+    // holds and the facing its Lifter throws along are its player's 1:1. Gravity: its own on the ground, 0 in the
+    // air (NativeGravity, as before). This is the one writer of that holder's place and facing.
     Vec3 want = t.position;
     if (t.velocity && input_.made_ms != 0 && now_ms > input_.made_ms) {
         const double ahead_s =
@@ -6399,7 +6413,8 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
     // While their command is an air one (a real Player is live through one only as a holder: Planner third_lifter;
     // any other is parked at once), or it holds and is far off their height: put on their whole place each frame
     // (gravity 0 in NativeGravity), so it and what its Lifter holds rise, fall and land with them. This is the one
-    // writer of a holder's place in the air; on the ground the rules below stand (no put in a player carry).
+    // writer of a holder's place in the air; on the ground the rules below stand for an object's holder, and a
+    // player's holder is put the same way there (above).
     const bool holding = (slot.third_carried != 0 && slot.third_last_held) ||
                          (slot.object_actor != 0 && slot.object_last_held);
     const float dy = want[1] - at[1];
@@ -6415,22 +6430,20 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
                       static_cast<double>(dy));
         Say("P" + std::to_string(slot.number) + buf);
     }
-    if (air) {
+    const bool player_carry = slot.third_carried != 0 && slot.third_last_held;
+    if (CoopNativeKeep::WholePut(air, player_carry)) {
         // (their facing too: in the air its own stick turns it little or not at all, and the ground keep's facing
         // rule never runs here; the put-at-once below writes both the same way)
         Pose(slot, guest, want, &t.rotation, now_ms);
         slot.body_move = true;
-        slot.native_keep_ms = now_ms;
+        // (a player carry on the ground: the ground keep starts from a fresh frame after it, no nudge from now)
+        slot.native_keep_ms = air ? now_ms : 0;
         slot.native_far = 0;
-        slot.native_keep_meter.Air(dy);
+        if (air) slot.native_keep_meter.Air(dy);
+        if (player_carry) slot.native_keep_meter.Carry(CoopNativeKeep::Distance(at, want));
         if (const auto line = slot.native_keep_meter.Step(CoopNativeKeep::Keep{}, now_ms)) {
             Say("P" + std::to_string(slot.number) + " " + *line);
         }
-        return;
-    }
-    if (slot.third_carried != 0 && slot.third_last_held) {
-        slot.native_keep_ms = 0;
-        slot.native_far = 0;
         return;
     }
     const double dt_ms = slot.native_keep_ms != 0 && now_ms > slot.native_keep_ms

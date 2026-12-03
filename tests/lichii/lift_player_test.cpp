@@ -3085,3 +3085,37 @@ TEST_CASE("third_hold::SelfThrow: the game's throw, then its own steps while sti
     CHECK(t.Frame(true, true) == T::Do::nothing);
     CHECK(CoopLiftPlayer::third_hold::kThrowMode == 3);
 }
+
+// carry-fable-6 (owner 2026-12-03, rc0130-cand 897ffd877: "carry animation is still Link lying face down for the
+// player that's being carried ... just have Link stand").
+TEST_CASE("carry-fable-6: a carried Link stands, on its own screen and on its copies") {
+    using CoopCarriedPose::Rule;
+    using Do = Rule::Do;
+    CHECK(CoopCarriedPose::kHeld == "Wait");
+    // A copy of a carried player is told the stand for the carried pose its player sends; nothing else changes.
+    CHECK(CoopCarriedPose::ShownCommand(kCarriedPose, true) == "Wait");
+    CHECK(CoopCarriedPose::ShownCommand("LiftWait", true) == "LiftWait");
+    CHECK(CoopCarriedPose::ShownCommand("Move", true) == "Move");
+    // Not carried (a Like Like has them): the game's own 'Eaten', as before.
+    CHECK(CoopCarriedPose::ShownCommand(kCarriedPose, false) == kCarriedPose);
+    // The name a carried player sends is unchanged (every game knows a carried player by it).
+    CHECK(CarriedAnimation().name == "Eaten");
+    CHECK(CoopCarriedPose::CarryPose("Eaten"));
+    CHECK_FALSE(CoopCarriedPose::CarryPose("Wait"));
+    // Our own Link: held in the stand; the game's own 'Wait' goes through, its 'Fall' and 'Eaten' do not.
+    constexpr std::uint64_t link = 0x1000;
+    const std::optional<std::string> fall = std::string("Fall");
+    const std::optional<std::string> wait = std::string("Wait");
+    Rule r;
+    CHECK(r.Frame(true, link, false, fall, CoopCarriedPose::kHeld) == Do::play);
+    CHECK(r.Skips(0, "Fall"));
+    CHECK(r.Skips(0, "Eaten"));
+    CHECK_FALSE(r.Skips(0, "Wait"));
+    for (int i = 0; i < 100; ++i) CHECK(r.Frame(true, link, false, wait, CoopCarriedPose::kHeld) == Do::nothing);
+    CHECK(r.Replays() == 0);
+    // Already standing at the take: nothing is played at all.
+    Rule s;
+    CHECK(s.Frame(true, link, false, wait, CoopCarriedPose::kHeld) == Do::nothing);
+    CHECK(s.Held() == link);
+    CHECK(s.Frame(false, link, false, wait, CoopCarriedPose::kHeld) == Do::release);
+}

@@ -131,6 +131,12 @@ inline bool InAir(bool was, bool air_command, bool holding, float dy, float vy) 
     return gap >= kAirEndM || std::fabs(vy) > kAirEndMps;
 }
 
+// PLAYER CARRY (carry-fable-6; owner rc0130-cand 897ffd877: on the held player's screen the carrier moved when it
+// jumped, never when it walked). A real Player whose Lifter holds a PLAYER is not moved by its stick, and the keep
+// above was not run for it, so only the air put moved it. It is put on its player's whole place and facing every
+// frame of that carry, in the air or not (an object's holder keeps the ground keep above: it walks by its stick).
+inline bool WholePut(bool air, bool player_carry) { return air || player_carry; }
+
 // The proof line: every kReportMs while anything was done, how often and how far it was off.
 class Meter {
 public:
@@ -140,6 +146,11 @@ public:
     void Air(float dy) {
         ++air_;
         air_max_ = std::max(air_max_, std::fabs(dy));
+    }
+    // PLAYER CARRY: a frame it was put on its player's place because its Lifter holds a player; `gap` how far off.
+    void Carry(float gap) {
+        ++carry_;
+        if (std::isfinite(gap)) carry_max_ = std::max(carry_max_, gap);
     }
     std::optional<std::string> Step(const Keep& k, std::uint64_t now_ms) {
         if (start_ms_ == 0 || now_ms < start_ms_) start_ms_ = now_ms;
@@ -153,13 +164,20 @@ public:
         }
         if (now_ms - start_ms_ < kReportMs) return std::nullopt;
         std::optional<std::string> line;
-        if (nudged_ != 0 || snapped_ != 0 || air_ != 0) {
-            char buf[260];
+        if (nudged_ != 0 || snapped_ != 0 || air_ != 0 || carry_ != 0) {
+            char buf[400];
             std::snprintf(buf, sizeof(buf),
                           "real Player kept on their place: %d of %d frames nudged (ground gap max %.2f m), "
                           "%d put there at once (max %.2f m), %d in the air with its player (height gap max %.2f m)",
                           nudged_, frames_, nudge_max_, snapped_, snap_max_, air_, air_max_);
             line = buf;
+            if (carry_ != 0) {
+                std::snprintf(buf, sizeof(buf),
+                              "; %d of %d frames put on their place and facing while its Lifter holds a player "
+                              "(it was off by max %.2f m)",
+                              carry_, frames_, carry_max_);
+                *line += buf;
+            }
         }
         *this = Meter();
         start_ms_ = now_ms;
@@ -176,6 +194,8 @@ private:
     float snap_max_ = 0.0f;
     int air_ = 0;
     float air_max_ = 0.0f;
+    int carry_ = 0;
+    float carry_max_ = 0.0f;
 };
 
 }  // namespace CoopNativeKeep
