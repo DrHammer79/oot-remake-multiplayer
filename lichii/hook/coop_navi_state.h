@@ -239,7 +239,12 @@ public:
         for (const Fairy& f : live) {
             if (f.number == 0 || f.actor == 0) continue;
             auto it = per_.find(f.number);
-            Per p = (it != per_.end() && it->second.actor == f.actor) ? it->second : Per{f.actor};
+            Per p;
+            if (it != per_.end() && it->second.actor == f.actor) {
+                p = it->second;
+            } else {
+                p.actor = f.actor;
+            }
             p.calls = 0;
             kept[f.number] = p;
         }
