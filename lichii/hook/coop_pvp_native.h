@@ -26,6 +26,7 @@
 #include <deque>
 #include <iterator>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <utility>
@@ -1525,6 +1526,83 @@ inline CopyLives& TheCopyLives() {
     return lives;
 }
 
+// --- pvp-knockdown-2: a copy's hits are noted in its own Life step, never sampled by the walk ---
+//
+// Owner rc0130 f2ec4a382 (offline/owner-rc0130-f2ec-snap-0410 game-out-A, 91 "U2 record" lines). The game's incoming
+// hit record (Life+0x240..) holds an attack for ONE frame: the Life step takes it (its copy at +0x1b20..), and the
+// next step takes the emptied slot (attacker handle id 0xffffffff, kind words 0 0, +0x2b8 0x100, the strength word's
+// intensity and weapon bytes 0), which keeps the last hit's places and its knock-back byte. Every one of the 27
+// counted records in that log is followed by such a record with the same places bit for bit. The walk
+// (CoopObjects' ReadPvpCopies) runs every two frames (coop_objects.cpp NoteOurLinkStepHit: "a walk every two
+// frames"; the game steps at 60, "frame 16.7 ms"), so it read the attack itself for about half of the hits (27) and
+// only the emptied slot for the other half (31 "our game counted 0" strikes with places of their own; strike 5 is the
+// first spin of the fight and its emptied slot already holds the spin's knock-back byte, 0x0302 0000: the slot HAD
+// the spin's record, we looked a frame late). A hit read that way went out with no count (the victim took a
+// remembered one, KnownCounts), no kind and no intensity, so half of the finishers and spins could not knock down,
+// and a second touch of one attack (a spin's: strikes 6/7, 41/42, 43/44) could not be told from a new swing.
+// Row 230 found the same for our own Link ("the step sets and clears our Link's hit id inside one frame") and reads
+// its hits in the Life step hook; the copies now do the same. The emptied slot is never a hit.
+using CopyRecord = std::array<std::uint32_t, 0x98 / 4>;  // CoopHitReplay::Record (asserted in coop_objects.cpp)
+inline constexpr std::size_t kCopyRecHandleId = 2;       // +0x248: the attacker handle's id (0xffffffff: none)
+inline constexpr std::size_t kCopyRecKind = 4;           // +0x250, +0x254: the attack kind's first two words
+inline constexpr std::size_t kCopyRecAttackId = 33;      // +0x2c4: the attack's own id (one per swing)
+inline constexpr std::uint32_t kNoHandleIdWord = 0xffffffffu;
+
+// False for the emptied slot (no attacker, no attack kind): the step after a hit, never a hit.
+inline bool RecordHasAttack(const CopyRecord& rec) {
+    return rec[kCopyRecHandleId] != kNoHandleIdWord || rec[kCopyRecKind] != 0 || rec[kCopyRecKind + 1] != 0;
+}
+
+// One hit a _Pvp copy's Life step took, as the step had it.
+struct CopyStepHit {
+    std::uint64_t life = 0;      // the copy's Life component
+    CopyRecord record{};         // the incoming record, whole (attack kind, places, strength word)
+    std::int32_t sum = 0;        // the frame's damage sum as the game made it (before CopyLives holds the death)
+    std::uint64_t attacker = 0;  // the actor the record's handle names (CoopHitReplay::ResolveAttacker), 0: none
+};
+
+// The copies' Life steps (game thread) note their hits here; the walk (present thread) takes them all.
+class CopySteps {
+public:
+    static constexpr std::size_t kMaxWaiting = 64;                  // a stuck walk: the oldest go
+    static constexpr std::size_t kMaxLives = 4 * CopyLives::kSlots;  // a bound on remembered prints, not a value
+
+    // Game thread, every step of a copy's Life: true when the step took a new record that is not our replay's
+    // (`print`: the Fingerprint of the step's copy, `replay_taken`: the step took a replay of ours, StepRan).
+    // The first step seen of a Life is never a hit.
+    bool Moved(std::uint64_t life, std::uint64_t print, bool replay_taken) {
+        std::lock_guard lock(mutex_);
+        if (prints_.size() >= kMaxLives && prints_.find(life) == prints_.end()) prints_.clear();
+        const auto [it, fresh] = prints_.try_emplace(life, print);
+        if (fresh) return false;
+        const std::uint64_t before = std::exchange(it->second, print);
+        return before != print && !replay_taken;
+    }
+    void Note(const CopyStepHit& hit) {
+        std::lock_guard lock(mutex_);
+        if (waiting_.size() >= kMaxWaiting) waiting_.pop_front();
+        waiting_.push_back(hit);
+    }
+    std::deque<CopyStepHit> Take() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(waiting_, {});
+    }
+    void Reset() {
+        std::lock_guard lock(mutex_);
+        prints_.clear();
+        waiting_.clear();
+    }
+
+private:
+    std::mutex mutex_;
+    std::map<std::uint64_t, std::uint64_t> prints_;
+    std::deque<CopyStepHit> waiting_;
+};
+inline CopySteps& TheCopySteps() {
+    static CopySteps steps;
+    return steps;
+}
+
 // --- Row 382: only the body a player is SHOWN as can be locked on to ---
 //
 // Owner (rc17s): "targeting players makes the camera go crazy". Root cause: a PvP player has two live _Pvp bodies
@@ -1653,6 +1731,7 @@ struct CopyHit {
     Vec3 attacker_at{};       // the record's attacker place (our Link)
     bool own_shot = false;    // a shot, blast or cast of ours (OwnShots::Find; its record is logged, U2)
     std::uint8_t cause = 0;   // a shot's or blast's item (OwnShots::Shot::cause), for the 242 ledger's kind
+    std::uint32_t attack = 0;  // the record's +0x2c4: the attack's own id, one per swing (0: not known)
 };
 
 // Row 388: whose a hit on a copy is when its attacker handle does not name our Link or a piece it holds. The
@@ -1701,35 +1780,41 @@ inline std::optional<proto::PvpStrike> MakeStrike(const CopyHit& hit, std::uint8
 // attack words 00060001 40040000) and, 32-46 ms later, an echo (attacker handle 0x0, word 2 0xffffffff, attack words
 // 0, our game counted 0) that row 388's place rule credits to us. Both were sent: 24 strikes for ~13 swings, so the
 // victim lost twice the life per swing (16 -> 0 in five). In OoT one swing hits once. The echo is a record our game
-// counted 0 for, from the same attacker (our Link's sword, not a shot), on the same victim, within kSwingEchoUs of
+// counted 0 for, from the same attacker (our Link's sword, not a shot), on the same victim, within 150 ms of
 // a hit our game counted; it is the same swing and never sent. A hit our game counted 0 with no counted one just
 // before it (owner rc14 strikes 5 and 16: a new swing, 400+ ms on) is still a strike (row 388: every hit that lands).
-inline constexpr std::uint64_t kSwingEchoUs = 150'000;  // echoes came 32-46 ms on; a new swing 400+ ms on
-class SwingEcho {
+//
+// pvp-knockdown-2: that "echo" is the emptied slot the step takes the frame after a hit (RecordHasAttack: see
+// CopySteps); it is no longer read as a hit at all, so the 150 ms window that told it apart is gone. What stays of
+// one strike per swing is the game's own rule, by the game's own word: every attack has an id (the record's +0x2c4,
+// kept at Life+0x1b94 and at the attacker's +0x1324, where the game's f_7100384a40 asks "did this attack hit
+// already"; in the owner's rc0130 log it grows by 2 a swing: 0x2b3 CutS1, 0x2b5 CutS2, 0x2b9 CutS4). A record with
+// the id of the attack that already struck this victim, for which our game counted nothing, is the same swing
+// touching again (a spin sweeping through twice): not a second strike. A record our game counted is always a strike
+// (the game's own count), and so is a NEW attack it counted 0 for (row 388: every swing that lands, no invincible
+// frames in PvP; the victim takes the known count, sweep-fix-b1).
+class SwingOnce {
 public:
-    // True: `hit` is the echo of a counted hit of this swing (not sent). Call once per hit, in order.
-    bool Echo(const CopyHit& hit, std::uint64_t now_us) {
+    // True: `hit` is the attack that already struck this victim, touching again (not sent). Call once per hit, in
+    // order.
+    bool Again(const CopyHit& hit) {
         if (hit.victim == 0 || hit.victim > proto::kMaxPlayers || hit.own_shot || hit.from.made || hit.from.cast ||
-            hit.from.blast) {
+            hit.from.blast || hit.attack == 0) {
             return false;
         }
-        std::uint64_t& counted = counted_at_[hit.victim];
-        if (hit.amount > 0) {
-            counted = now_us;
-            return false;
+        std::uint32_t& last = last_[hit.victim];
+        if (hit.amount <= 0 && hit.attack == last) {
+            return true;
         }
-        if (counted == 0 || now_us < counted || now_us - counted > kSwingEchoUs) {
-            return false;
-        }
-        counted = 0;  // one echo per counted hit
-        return true;
+        last = hit.attack;
+        return false;
     }
     void Forget(std::uint8_t victim) {
-        if (victim <= proto::kMaxPlayers) counted_at_[victim] = 0;
+        if (victim <= proto::kMaxPlayers) last_[victim] = 0;
     }
 
 private:
-    std::array<std::uint64_t, proto::kMaxPlayers + 1> counted_at_{};
+    std::array<std::uint32_t, proto::kMaxPlayers + 1> last_{};
 };
 
 // What a game that is not the victim does with a PVP_RESULT (5.4): the attacker plays the guard's recoil when
