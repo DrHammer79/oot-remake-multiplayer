@@ -238,10 +238,13 @@ public:
     const std::string& Failed() const { return failed_; }
 
     // `local`: the local Link's actor now (0: not found). The first call
-    // keeps where both stood and who the local Link was.
+    // keeps where both stood and who the local Link was. `parked`: we put it
+    // out of sight ourselves (the Director's park and put-backs, which follow
+    // their place): its moves are ours, not reported (sweep-fix-a B5: 1217
+    // 'the second one moved' lines in the rc0130 owner log, 8 % of co-op's).
     std::optional<std::string> Step(const ReadFn& read, std::uint64_t main_base,
                                     std::uint64_t second, std::uint64_t local,
-                                    std::uint64_t now_ms) {
+                                    std::uint64_t now_ms, bool parked = false) {
         const Facts f = Look(read, main_base, second, local);
         if (!started_ && (f.player == 0 || f.life == 0 || f.physics == 0)) {
             failed_ = "has no Player, Life or Physics component";
@@ -272,7 +275,7 @@ public:
         }
         const float moved = Distance(f.at, last_.at);
         const float local_moved = Distance(f.local_at, last_.local_at);
-        if (moved > kMovedM) {
+        if (moved > kMovedM && !parked) {
             // Both moving the same way: it reads the local pad (controller 0).
             const Vec3 d{f.at[0] - last_.at[0], f.at[1] - last_.at[1], f.at[2] - last_.at[2]};
             const Vec3 l{f.local_at[0] - last_.local_at[0], f.local_at[1] - last_.local_at[1],

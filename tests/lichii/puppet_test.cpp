@@ -3392,6 +3392,23 @@ TEST_CASE("native player: the probe says when the second one moves, with the loc
     line = probe.Step(read, kBase, second, second, 9500);
     REQUIRE(line);
     CHECK(line->find("THE GAME'S PLAYER IS NOW THE SECOND ONE") != std::string::npos);
+    // sweep-fix-a B5: parked by us (500 m up, put back, following their place): our moves are not reported; only the
+    // 5 s line.
+    CoopNativePlayer::Probe parked;
+    put(second, 0.0f);
+    put(local, 0.0f);
+    REQUIRE(parked.Step(read, kBase, second, local, 0, true));
+    put(second, 500.0f);
+    CHECK_FALSE(parked.Step(read, kBase, second, local, 1500, true));
+    put(second, 501.5f);
+    CHECK_FALSE(parked.Step(read, kBase, second, local, 3000, true));
+    line = parked.Step(read, kBase, second, local, 5000, true);
+    REQUIRE(line);
+    CHECK(line->find("no change") != std::string::npos);
+    put(second, 3.0f);  // shown again: the game's own moves are reported as before
+    line = parked.Step(read, kBase, second, local, 6500, false);
+    REQUIRE(line);
+    CHECK(line->find("the second one moved") != std::string::npos);
 }
 
 // Row 11 (3/n): when a copy may be the real Player, and what ends the session's real Players.
@@ -5418,9 +5435,20 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     g.guest.Set(kController + Director::kModelDirty, std::uint32_t{0x1u});
     g.guest.Set(kCct, kCctVtable);
     g.guest.Set(kCctVtable + 0x1f0, kGravityFn);
+    // sweep-fix-a A2: its SetLinearVelocity (slot 0x78, the proven function): speed 0 once a park and a put-back.
+    constexpr std::uint64_t kVelocityFn = kBase + CoopLiftPlayer::thrown_velocity::kSetLinearVelocity;
+    g.guest.Set(kCctVtable + CoopLiftPlayer::thrown_velocity::kSlotSetLinearVelocity, kVelocityFn);
     std::vector<float> gravity;   // every scale given, in order
+    int stills = 0;
     const auto take = [&](const std::vector<Call>& calls) {
         for (const auto& c : calls) {
+            if (c.function == kVelocityFn) {
+                ++stills;
+                CHECK(c.x[0] == kCct);
+                std::array<float, 3> v{1, 1, 1};
+                CHECK(g.guest.Read(c.x[1], v.data(), sizeof v));
+                CHECK((v == std::array<float, 3>{0, 0, 0}));
+            }
             if (c.function != kGravityFn) continue;
             CHECK(c.x[0] == kCct);
             gravity.push_back(c.s0);
@@ -5457,11 +5485,13 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK(player().parked);
     CHECK((gravity == std::vector<float>{0.0f}));   // parked: no gravity, once (it does not fall under the floor)
+    CHECK(stills == 1);                             // and its speed 0, once (A2: the teleport keeps a speed)
     // It moved anyway (the game's own scale back on it): put back, and gravity 0 given again, once.
     g.guest.Set(kActor + addr::kActorPosition + 4, 0.0f);
     take(FrameBlocks(d, g, now += 33, heaps));
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK((gravity == std::vector<float>{0.0f, 0.0f}));
+    CHECK(stills == 2);   // (A2: the put-back clears its speed again)
     CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
               return l.find("parked real Player moved off its spot") != std::string::npos;
           }) == 1);
@@ -5469,6 +5499,7 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK_FALSE(player().parked);
     CHECK((gravity == std::vector<float>{0.0f, 0.0f, 1.0f}));   // shown: the game's own 1.0 back
+    CHECK(stills == 2);   // (shown: its speed is the game's)
     // Row 381: back on their place this frame, their donor still drawn (it settles); its own command is not read
     // here (no AS chain), so it is drawn on the next frame, as before.
     CHECK(d.LiveMask() == (1u << 1));
@@ -5812,4 +5843,44 @@ TEST_CASE("stall 352b: a carry twin taken late counts as made: a later drop does
     REQUIRE(Count(calls, kBase + addr::kCreate) == 1);
     DropCreate(d, g, calls, t + 100);                    // ... dropped while it loads
     CHECK_FALSE(d.CarryOff());
+}
+
+// sweep-fix-a A1 (owner rc0130 logs: 47 'fairy coop: puppet: P2 lift over (Dm_Npc_Navi_Look1)', 22 Navi re-makes):
+// the fairies' director shares its slots' numbers with the players' copies, so a lift of the player (player-keyed lift
+// globals) made Navi again after every lift. SetAfterLift(false) (the fairies' director): no lift over, no spare.
+TEST_CASE("puppet: a director with SetAfterLift(false) never makes a copy fresh after its player's lift") {
+    for (const bool on : {true, false}) {
+        CAPTURE(on);
+        Game g;
+        std::vector<std::string> log;
+        Director d([&](const std::string& line) { log.push_back(line); });
+        d.SetAfterLift(on);
+        d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
+        auto calls = Frame(d, g, 0);
+        REQUIRE(calls.size() == 2);
+        g.Spawn(calls[1].x[3]);
+        Frame(d, g, 10);
+        Frame(d, g, 15);
+        REQUIRE(d.Slots()[0].phase == Phase::live);
+        // Its player carried (the carried pose on its sample: a fairy director's target has its player's anim too).
+        Target carried = At(1, 0, 0, 0, "CoopPuppet_Child");
+        carried.anim = CoopPuppet::Anim{std::string(CoopLiftPlayer::kCarriedPose), 0.0f, 1.0f};
+        d.SetInput(Wants({carried}));
+        for (std::uint64_t ms = 20; ms <= 200; ms += 33) Frame(d, g, ms);
+        d.SetInput(Wants({At(1, 0, 0, 0, "CoopPuppet_Child")}));
+        std::size_t creates = 0;
+        for (std::uint64_t ms = 233; ms <= 233 + 3 * 500; ms += 33) {
+            for (const auto& c : Frame(d, g, ms)) {
+                if (c.function == kBase + addr::kCreate) ++creates;
+            }
+        }
+        bool over = false;
+        for (const auto& l : log) over = over || l.find("lift over") != std::string::npos;
+        CHECK(over == on);
+        CHECK((creates > 0) == on);  // (on: the hidden spare's create, row 408)
+        if (!on) {
+            CHECK(creates == 0);
+            for (const auto& s : d.Slots()) CHECK(s.number < CoopPuppet::kFreshBase);
+        }
+    }
 }

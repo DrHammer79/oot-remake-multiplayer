@@ -347,7 +347,7 @@ void SetFairyOf(FairyOf of);
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0xa90;  // to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
+inline constexpr std::uint64_t kSize = 0xaa0;  // (0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
@@ -359,6 +359,8 @@ inline constexpr std::uint64_t kThirdName = 0xa78;
 // carry-fable S2/S3 (a copy's slot only: a real Player's kThirdLink is its Lifter's): the link cell our Link's Rider is
 // given is kThirdLink too; the throw's velocity (4 x f32) the velocity call points at:
 inline constexpr std::uint64_t kSeatVelocity = 0xa80;
+// sweep-fix-a A2 (a real Player's slot): the zero velocity (4 x f32) a parked real Player's SetLinearVelocity is given.
+inline constexpr std::uint64_t kNativeStill = 0xa90;
 inline constexpr std::uint64_t kCreateArg = 0x000;  // 0x100 bytes
 inline constexpr std::uint64_t kName = 0x100;       // {char*, u32 capacity}
 inline constexpr std::uint64_t kHandles = 0x110;    // kHandleCount slots of 8 bytes
@@ -572,6 +574,9 @@ public:
     // Move each puppet with the game's own setter as well (addr::kSetMatrix),
     // once a frame: for an actor with a physics body, such as the fairy.
     void SetMatrixCall(bool on) { matrix_call_ = on; }
+    // Row 408's lift-over remake (AfterLiftFrame + FreshCopies), on by default; the fairies' director turns it
+    // off (sweep-fix-a A1: a fairy is never lifted, but its slots share their player's number and so its lift state).
+    void SetAfterLift(bool on) { after_lift_ = on; }
     // Tint each live puppet in its target's colour with this strength (the
     // alpha of the game's hit-flash colour, coop_colors.h); 0, the default,
     // writes no colour (the fairies' director).
@@ -924,6 +929,10 @@ private:
         static constexpr float kGravityUnknown = -1.0f;  // (no scale wanted is negative: given again)
         bool native_no_cct = false;
         bool native_drift_said = false;     // a parked real Player found off its spot (said once a park)
+        // sweep-fix-a A2: its speed is owed a clear (NativeStill) after a park or a put-back: the setter is a teleport
+        // that keeps the body's speed, and gravity scale 0 only stops it growing (rc0130: 20,100 put-backs).
+        bool native_still_owed = false;
+        bool native_still_no_said = false;  // its controller is not the proven class: said once
         // sync-lag-0131-2: where the park last put it (Pose). Only a move off THAT spot is a drift that wants gravity 0
         // again; their walking moves the park spot itself and is only followed (no gravity call, no line a frame).
         std::optional<Vec3> native_park_at;
@@ -1114,6 +1123,7 @@ private:
     // Row 11 animations: the call that gives a real Player's character controller the gravity scale it wants now
     // (0 parked, 1 shown), when it differs from the one last given (Slot::native_gravity).
     std::optional<Call> NativeGravity(Slot& slot, Guest& guest);
+    std::optional<Call> NativeStill(Slot& slot, Guest& guest);  // sweep-fix-a A2: a parked real Player's speed 0
     // Row 11 animations: player `number`'s real Player is live and wears its player's look (NativeDressed), so it
     // may be shown; until then their donor stands in, drawn as their puppet.
     bool NativeReady(std::uint8_t number) const;
@@ -1278,6 +1288,7 @@ private:
     int dress_not_made_ = 0;
     static constexpr int kDressNotMade = 2;
     bool matrix_call_ = false;
+    bool after_lift_ = true;  // SetAfterLift
     std::vector<std::string> body_actors_;  // SetBodyActors
     // Our own Link this frame, for CoopPuppetBody::Yield: read once a frame, when a copy with a body is drawn.
     std::uint64_t own_body_frame_ = 0;
