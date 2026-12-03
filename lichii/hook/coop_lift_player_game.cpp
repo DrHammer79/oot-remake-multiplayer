@@ -82,6 +82,8 @@ struct Glue {
     // Our Link's input is off while this stamp (SteadyUs, 0 none) is fresh (InputOffFresh): the frame renews it
     // each frame while lifted, so a frame that stops being called gives the input back by itself.
     std::atomic<std::uint64_t> input_off_us{0};
+    std::atomic<std::uint64_t> buttons_us{0};  // throw-fable-2: flying, our Link's buttons reach it (Step::buttons)
+    bool attacking = false;                    // (the calc thread: the log's change line)
     // Our Link is lifted (Victim::Carried): Read() gives its samples the carried pose (CarriedPose).
     std::atomic<bool> carried{false};
     // Break free: the pad reads' struggle bits (NotePad, the pad thread) and the new presses not yet taken.
@@ -145,6 +147,10 @@ bool OurInputOff() {
     return On() && InputOffFresh(TheGlue().input_off_us.load(std::memory_order_relaxed), SteadyUs());
 }
 
+bool OurFlightButtons() {
+    return On() && InputOffFresh(TheGlue().buttons_us.load(std::memory_order_relaxed), SteadyUs());
+}
+
 namespace {
 // Row 408 (owner: "after a player is dropped or thrown there should be no lasting effects lingering"): the ONE
 // end-of-lift reset of our Link's own state, run by every end path (set down, a throw's landing or block, a drop on a
@@ -153,6 +159,7 @@ namespace {
 // copy's Lifter lets go (OurCarry none). Nothing of ours ever moved our Link.
 void EndOurLift(Glue& g) {
     g.input_off_us.store(0);
+    g.buttons_us.store(0);
     g.carried.store(false);
     CoopLiftPrompt::Set(CoopLiftPrompt::Mode::none);
     g.flying = false;
@@ -502,7 +509,13 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     g.victim.SetGotOff(CoopPuppet::OurLinkGotOff());  // carry-fable S2: thrown and off the seat (the game's get-off)
     const auto step = g.victim.Frame(local, now_us);
     // carry-fable S3: the throw's measured velocity, for the director's one call once our Link is off the seat.
-    if (const auto v = g.victim.ThrowVelocity()) CoopPuppet::SetOurThrowVelocity(*v);
+    // throw-fable-2 (carry-design-a's note): held and not thrown (every pick-up) the stored vector is cleared, so a
+    // throw before this one can never be given (0 is no throw: ThrowVelocityUsable).
+    if (const auto v = g.victim.ThrowVelocity()) {
+        CoopPuppet::SetOurThrowVelocity(*v);
+    } else if (g.victim.Carried()) {
+        CoopPuppet::SetOurThrowVelocity(Vec3{});
+    }
     // Row 419 (owner: "The character should be natively carried and thrown. No copies, no fake anything. The player
     // should literally be lifted and thrown."): our Link is never put, given a speed or an arc by us. The carrier's
     // real Player copy on this game lifts and holds our REAL Link with its own Lifter while held, and throws it by the
@@ -532,6 +545,20 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     const bool was_off = g.input_off_us.exchange(step.input_off ? now_us : 0) != 0;
     if (was_off != step.input_off) {
         LOG_INFO(Core, "coop: lift: our Link's input {} (held by P{})", step.input_off ? "off" : "back", by);
+    }
+    // throw-fable-2: flying and out of the hands, our Link's buttons reach it (hookshot's pad site keeps the sticks
+    // off): its attack starts the game's own jump attack out of Fall (verb::kJumpAttack), on its own Link; its copies
+    // play the commands its samples name (CutJumpSt / CutJumpEd / CutJumpLand: CoopCarriedPose::ShownCommand).
+    if ((g.buttons_us.exchange(step.buttons ? now_us : 0) != 0) != step.buttons) {
+        LOG_INFO(Core, "coop: lift: our thrown Link's buttons {} (the sticks stay off until it lands)",
+                 step.buttons ? "on: its attack is the game's own jump attack out of the fall" : "as its input again");
+    }
+    if (step.attacking != g.attacking) {
+        g.attacking = step.attacking;
+        if (step.attacking) {
+            LOG_INFO(Core, "coop: lift: our thrown Link attacks in the air: the game's own JumpAttack (verb 114), "
+                           "still flying until its own landing");
+        }
     }
     g.carried.store(g.victim.Carried());
     // Row 312 (patch 0062, coop_lift_prompt.h): no action prompt while our Link is carried (Hookshot's guard).
