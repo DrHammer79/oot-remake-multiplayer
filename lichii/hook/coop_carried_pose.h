@@ -286,6 +286,22 @@ inline std::optional<std::array<std::uint8_t, kWalkRequestBytes>> WalkRequest(st
 // and slot 0 is asked its old legs name every frame. The component's channel is the same 0xd8 layout; an image here
 // is a request with every text inline (as WalkRequest builds it), whatever its pointers were.
 inline constexpr std::uint64_t kWalkChannel0 = 0x230;  // component + this: channel 0 (0x49ae40)
+// carry-walk-fable-7 (owner f2ec4a382: "sometimes carrying puts the player on the arm still and causing throwing to
+// bug out"; B 8284-8438, 8868-8982, 17745-17783, 17916-17984, 18181-18255: every carry whose real Player ran its own
+// Walk ended with channel 0 holding its 'Wait' or 'Move'). Channel 0 is the MAIN state's: ExecutePlayerMoveBase hands
+// its plain 'Move' / 'LockOnWait' / 'LockOnMove' / 'Turn' / 'Brake' there with mask 0xf (main+0x27e9d50-0x27e9f7c:
+// 0x933270(component, 0, name, 0xf, flags)) and never looks at what it replaces. The game's own carry arms are NOT on
+// that channel: its Lift sub action (ExecutePlayerLift, name at main+0x27e5da4) hands 'LiftWait' mask 0xf
+// (0x27e5c10-0x27e5c80) or 'CommonUpper' mask 0xe (0x27e5c90-0x27e5d00) on CHANNEL 1, and the component's step
+// (main+0xa2b258-0xa2b4dc) walks channels 0, 1, 2 in that order (its table at main+0x3eef780) for every mask bit and
+// lets each later entry with the bit overwrite the earlier one (the walk only stops early on bit 0 with entry flag
+// bit 0, or bit 1 with flag bit 1, which no Move / Wait hand-over sets: their flags are 0, 4, 0x40, 0x44). So the
+// arms on channel 1 stay over whatever the main state hands on channel 0. A watcher's real Player never runs the Lift
+// sub action, so its channel 1 is free: our request goes there, where the game keeps its own, and its Walk can no
+// longer replace it. (The "first entry" wording above was wrong: the last one wins.)
+inline constexpr std::uint64_t kWalkChannel = 1;  // the Lift sub action's channel (0x49ae20's / 0x933270's x1)
+inline constexpr std::uint64_t kWalkChannelAt = kWalkChannel0 + kWalkRequestBytes * kWalkChannel;  // component + this
+static_assert(kWalkChannelAt == 0x308);
 inline std::string_view WalkRequestText(const std::array<std::uint8_t, kWalkRequestBytes>& r, std::size_t entry) {
     const char* t = reinterpret_cast<const char*>(r.data()) + 0x14 + 0x30 * (entry < 4 ? entry : 0);
     std::size_t n = 0;
