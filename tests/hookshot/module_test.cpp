@@ -1369,6 +1369,8 @@ TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): 
     CHECK(HOS_COOP_WRAP_EVENT_PAUSE == 43);        // after 0066's 42; in the hello's 64 bits
     CHECK(HOS_COOP_WRAP_EVENT_PAUSE_QUICK == 44);
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    // The module's wrap: not in force -> the game's (before any read); refused -> 1 at phase 0, x0 0 at phase 1; no write.
+    const std::string run = ReadFile(kRepo / "hookshot" / "src" / "coop_event_run_module.cpp");
     const std::size_t wrap = module.find("int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {");
     REQUIRE(wrap != std::string::npos);
     const std::size_t from = module.find("if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {", wrap);
@@ -1376,9 +1378,12 @@ TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): 
     CHECK(module.find("if (id == ", wrap) == from);  // the first branch (hot: every pause of every actor)
     CHECK(module.find("return CoopEventRun::Wrap(id, phase, x);", from) < NextWrapBranch(module, from));
     CHECK(module.find("CoopEventRun::NoteRequest(name, x[0] != 0);") != std::string::npos);
+    // The kept latch is sampled every frame right after the load flag (appendix B's load-end fallback; review nit of
+    // 9c7545a79: sampled only in the wrap, and never during a load, the fallback could end only by 30 s).
+    CHECK(module.find("CoopNativeUi::SetSceneLoading(loading);\n            CoopEventRun::Frame();") != std::string::npos);
+    CHECK(run.find("void Frame() {") != std::string::npos);
+    CHECK(run.find("const bool kept = !load") == std::string::npos);
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_EVENT_PAUSE) && WrapIn(HOS_COOP_WRAP_EVENT_PAUSE_QUICK)") != std::string::npos);
-    // The module's wrap: not in force -> the game's (before any read); refused -> 1 at phase 0, x0 0 at phase 1; no write.
-    const std::string run = ReadFile(kRepo / "hookshot" / "src" / "coop_event_run_module.cpp");
     const std::size_t w = run.find("int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {");
     REQUIRE(w != std::string::npos);
     const std::string body = run.substr(w);

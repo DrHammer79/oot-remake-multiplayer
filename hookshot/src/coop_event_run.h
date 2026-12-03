@@ -113,6 +113,7 @@ private:
 // request wrap's taken requests (phase 1, the event's name); the pause wraps 43 / 44 (patch 0067, hos_coop_event_pause.h).
 void Init(const void* api);
 void NoteRequest(std::string_view event_name, bool taken);
+void Frame();   // every frame, after CoopNativeUi::SetSceneLoading: samples the kept latch (its load-end fallback)
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x);
 
 }  // namespace CoopEventRun
