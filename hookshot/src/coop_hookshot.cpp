@@ -164,6 +164,7 @@
 #include "hos_coop_steer_move.h"
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
+#include "hos_coop_item_step.h"
 #include "hos_coop_pose_slot.h"
 #include "hos_coop_crawl_camera.h"
 #include "hos_coop_local_layers.h"
@@ -2924,6 +2925,10 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                      WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)
                          ? "wrapped (our copies of Link keep their players' gear)"
                          : "not wrapped in this hookshot.exe (patch 0058): a copy's gear is worn again once if replaced");
+            LOG_INFO(Core, "coop: puppets: the game's selected-item step {}",
+                     WrapIn(HOS_COOP_WRAP_ITEM_STEP)
+                         ? "wrapped (my item switch leaves another player's held item in their hands)"
+                         : "not wrapped in this hookshot.exe (patch 0066): a held piece my item switch takes off is worn again");
             LOG_INFO(Core, "coop: down but not out: the game's slot play {}",
                      WrapIn(HOS_COOP_WRAP_POSE_SLOT) ? "wrapped (the Player's own state steps do not stand a held Link up)"
                                                      : "not wrapped in this hookshot.exe (patch 0059)");
@@ -3641,6 +3646,41 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             return 1;
         }
         return 0;
+    }
+    if (id == HOS_COOP_WRAP_ITEM_STEP && phase == 0) {
+        // design-carry-slot phase 1 (patch 0066, hos_coop_item_step.h): a Player's item object follows the save's
+        // selected item (x0 the item object, +0x110 its actor). It reads OUR save on every Player actor, and on a
+        // change takes the old item's piece off (the hand slot emptied), so my item switch took another player's held
+        // piece out of their hands on my screen. For the actors the Director dresses itself it is skipped (1; x0 0,
+        // which the selected-item step never reads); our own Link and a local co-op player's are never among them.
+        // Fast: one read and a compare per published actor.
+        std::uint64_t actor = 0;
+        if (x[0] == 0 || !CoopRuntime::Read(x[0] + 0x110, &actor, sizeof actor) ||
+            !CoopPuppet::TheDirector().DressedByUs(actor)) {
+            return 0;
+        }
+        // Once per skipped actor (design Not proven 5): the item its item object is left with, and that item's code.
+        static std::array<std::atomic<std::uint64_t>, 32> said{};
+        bool known = false;
+        for (const auto& s : said) known = known || s.load(std::memory_order_relaxed) == actor;
+        if (!known) {
+            static std::mutex said_mutex;
+            static std::size_t said_next = 0;
+            std::lock_guard<std::mutex> guard(said_mutex);
+            bool again = false;
+            for (const auto& s : said) again = again || s.load(std::memory_order_relaxed) == actor;
+            if (!again) {
+                said[said_next++ % said.size()].store(actor, std::memory_order_relaxed);
+                std::int32_t item = -1;
+                std::int32_t code = -1;
+                CoopRuntime::Read(x[0] + 0x10, &item, sizeof item);
+                CoopRuntime::Read(x[0] + 0x44, &code, sizeof code);
+                LOG_INFO(Core, "coop: puppets: actor {:#x} item step skipped: its item object holds item {}, code {}",
+                         actor, item, code);
+            }
+        }
+        x[0] = 0;
+        return 1;
     }
     if (id == HOS_COOP_WRAP_EQUIP_SKIP && phase == 0) {
         // gear-refused-0130 (patch 0058, hos_coop_equip_skip.h): the game's equip from the save (x0 an EquipmentUser,
