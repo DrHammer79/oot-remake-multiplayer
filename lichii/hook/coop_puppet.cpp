@@ -579,6 +579,67 @@ void Director::AsVarsProbeFrame(Guest& guest, std::uint64_t now_ms) {
     Say(line);
 }
 
+// pickup-invis-fable-3: the game's own wake of a suspended actor is pending (state 5, no suspend reason left, its
+// request word asks addr::kRequestWake: main+0x1a66f0).
+bool Director::NativeWaking(std::uint32_t state, bool have_request, std::uint32_t request) {
+    return state == addr::kStateSuspended && have_request && (request & addr::kRequestSuspendReasons) == 0 &&
+           (request & addr::kRequestWake) != 0;
+}
+
+// Whether a real Player that is not 'present' is taken as not run (their donor stands in). `counted`: its frames in
+// a row off without the game's wake pending; `all`: all its frames in a row off.
+bool Director::NativeOffLong(std::uint32_t state, std::uint32_t counted, std::uint32_t all) {
+    if (state == addr::kStatePresent) return false;
+    if (state != addr::kStateSuspended) return true;
+    return counted >= kNativeSuspendFrames || all >= kNativeWakeFrames;
+}
+
+// Read only, for the log: a real Player's state, request word and suspend reasons, its Lifter's state and held id,
+// and the same three words of the actor that Lifter holds (the object copy it took, else the actor of ours with that
+// id). The only proof path for who suspends it (rca-review-fable).
+std::string Director::NativeOffWords(const Slot& slot, Guest& guest, std::uint32_t state) const {
+    const auto words = [&guest](std::uint64_t actor, std::uint32_t st, bool have_st) {
+        std::uint32_t request = 0;
+        std::string out = have_st ? "state " + std::to_string(st) : std::string("state not read");
+        if (ReadValue(guest, actor + addr::kActorRequest, request)) {
+            out += ", request word " + Hex(request) + ", suspend reasons " +
+                   Hex((request & addr::kRequestSuspendReasons) >> 10);
+        } else {
+            out += ", request word not read";
+        }
+        return out;
+    };
+    std::string out = words(slot.actor, state, true);
+    std::uint64_t table = 0;
+    std::uint64_t lifter = 0;
+    CoopLiftPlayer::GameHeld g;
+    if (!(ReadValue(guest, slot.actor + CoopBossNative::addr::kActorComponents, table) && table != 0 &&
+          ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
+          ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
+          ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id))) {
+        return out + ", its Lifter not read";
+    }
+    out += ", its Lifter state " + std::to_string(g.state) + " held id " + Hex(g.id);
+    if (g.id == CoopLiftPlayer::held::kNoId) return out;
+    const auto has_id = [&](std::uint64_t actor) {
+        std::uint32_t id = CoopLiftPlayer::held::kNoId;
+        return actor != 0 && actor != slot.actor && ReadValue(guest, actor + CoopLiftPlayer::held::kActorId, id) &&
+               id == g.id;
+    };
+    std::uint64_t held = has_id(slot.object_actor) ? slot.object_actor : 0;
+    if (held == 0) {
+        const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+        if (has_id(link)) held = link;
+    }
+    for (const auto& s : slots_) {
+        if (held == 0 && has_id(s.actor)) held = s.actor;
+    }
+    if (held == 0) return out + ", the held actor not found";
+    std::uint32_t held_state = 0;
+    const bool have = ReadValue(guest, held + addr::kActorState, held_state);
+    return out + ", the held actor " + Hex(held) + ": " + words(held, held_state, have);
+}
+
 void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     ++frames_;
     calls_ = 0;
@@ -927,29 +988,36 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 // while this slot stayed live, so every later pick-up hid their donor for a real Player that nothing
                 // showed. A real Player whose state is not 'present' is not the body shown (NativeReady): their
                 // donor stands in, it is not drawn, and it lifts nothing, until the game runs it again.
+                // pickup-invis-fable-2/-3 (owner rc0130-cand cd044db67, game-out-A 12129/12166/12200: "state 5, shown,
+                // request word 0x200000, suspend reasons 0, its Lifter state 3 held id 0x298", each a few lines after
+                // 'P2's Lifter takes object' and each followed by 'is run by the game again'): the game suspends a
+                // real Player for a frame or two while its Lifter holds a thing and wakes it itself. Treating that
+                // frame as 'not run' took the thing out of its hands again (native_live_frames 0 -> let-go), so the
+                // carry never held: take, let go, take ... The WHOLE reaction waits (carry-design-a):
+                // - state 5 with no reason left and the game's own wake request pending (addr::kRequestWake, what
+                //   main+0x1a66f0 asks for such an actor; all three samples): on its way back, left as it is and not
+                //   counted. Bounded by kNativeWakeFrames (ours) so a wake the game never serves ends in the stand-in.
+                // - state 5 with a reason still set (or its request word not read): left as it is for fewer than
+                //   kNativeSuspendFrames frames in a row (ours, an upper bound only).
+                // - any other state (6: another request, main+0x1a6c90): the reaction at once, as before.
+                // Who sets the reason is NOT known: the first suspended frame's words go to the log (NativeOffWords).
+                bool off_long = false;
                 if (state != addr::kStatePresent) {
+                    std::uint32_t request = 0;
+                    const bool have_request = ReadValue(guest, slot.actor + addr::kActorRequest, request);
+                    const bool waking = NativeWaking(state, have_request, request);
+                    if (slot.native_off_all == 0) slot.native_off_first = NativeOffWords(slot, guest, state);
+                    ++slot.native_off_all;
+                    if (!waking) ++slot.native_off_frames;
+                    off_long = NativeOffLong(state, slot.native_off_frames, slot.native_off_all);
+                }
+                if (off_long) {
                     if (!slot.native_asleep) {
                         slot.native_asleep = true;
-                        // pickup-invis-fable-2: which of the game's suspend reasons holds it (addr::kActorRequest;
-                        // state 5 = suspended while one of bits 10-15 is set), and what its Lifter held then.
-                        std::uint32_t request = 0;
-                        const bool have_request = ReadValue(guest, slot.actor + addr::kActorRequest, request);
-                        std::uint64_t table = 0;
-                        std::uint64_t lifter = 0;
-                        CoopLiftPlayer::GameHeld g;
-                        const bool have_lifter =
-                            ReadValue(guest, slot.actor + CoopBossNative::addr::kActorComponents, table) && table != 0 &&
-                            ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) && lifter != 0 &&
-                            ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
-                            ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id);
-                        Say("P" + std::to_string(slot.number) + " real Player is not run by the game (state " +
-                            std::to_string(state) + (slot.native_parked ? ", parked" : ", shown") +
-                            (have_request ? ", request word " + Hex(request) + ", suspend reasons " +
-                                                Hex((request & addr::kRequestSuspendReasons) >> 10)
-                                          : std::string(", request word not read")) +
-                            (have_lifter ? ", its Lifter state " + std::to_string(g.state) + " held id " + Hex(g.id)
-                                         : std::string(", its Lifter not read")) +
-                            "): their donor stands in until it runs again");
+                        Say("P" + std::to_string(slot.number) + " real Player is not run by the game (" +
+                            NativeOffWords(slot, guest, state) + (slot.native_parked ? ", parked" : ", shown") +
+                            "; frame " + std::to_string(slot.native_off_all) + " of it, on its first: " +
+                            slot.native_off_first + "): their donor stands in until it runs again");
                     }
                     slot.native_live_frames = 0;  // (CarrierReady: its Lifter takes nothing)
                     slot.native_keep_ms = 0;
@@ -962,7 +1030,15 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     slot.native_settle_frames = 0;
                     Say("P" + std::to_string(slot.number) + " real Player is run by the game again (state " +
                         std::to_string(state) + ")");
+                } else if (state == addr::kStatePresent && slot.native_off_all != 0) {
+                    if (++slot.native_short_said <= 16 || slot.native_short_said % 200 == 0) {
+                        Say("P" + std::to_string(slot.number) + " real Player was suspended by the game for " +
+                            std::to_string(slot.native_off_all) + " frame(s) and runs again: left as it was (on its " +
+                            "first suspended frame: " + slot.native_off_first + "; " +
+                            std::to_string(slot.native_short_said) + " so far)");
+                    }
                 }
+                if (state == addr::kStatePresent) slot.native_off_frames = slot.native_off_all = 0;
                 if (state == addr::kStatePresent) {
                     const auto read = [&guest](std::uint64_t a, void* out, std::size_t size) {
                         return guest.Read(a, out, size);
@@ -2056,6 +2132,7 @@ std::optional<Call> Director::Create(Slot& slot, const Target& target, Guest& gu
     slot.native_settle_frames = 0;
     slot.native_hidden = false;
     slot.native_asleep = false;  // pickup-invis-fable: a new actor is run by the game
+    slot.native_off_frames = slot.native_off_all = 0;
     slot.native_own_said.clear();
     slot.native_gravity = 1.0f;
     slot.native_gravity_said = Slot::kGravityUnknown;
