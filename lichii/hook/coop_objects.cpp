@@ -450,7 +450,8 @@ static_assert(sizeof(CoopHitReplay::Record) == sizeof(coop::protocol::HitRecord)
 static_assert(std::is_same_v<CoopPvpNative::CopyRecord, CoopHitReplay::Record> &&
               CoopPvpNative::kCopyRecHandleId == CoopHitReplay::kRecHandleId &&
               CoopPvpNative::kCopyRecKind == CoopHitReplay::kRecKind &&
-              CoopPvpNative::kCopyRecAttackId == CoopHitReplay::kRecIdAgain);
+              CoopPvpNative::kCopyRecAttackId == CoopHitReplay::kRecIdAgain &&
+              CoopPvpNative::kCopyLifeHurt == kLifeHurt);
 static_assert(kComponentLife == CoopHitReplay::kComponentLife && kActorComponents == CoopHitReplay::kActorComponents &&
               kHitRecord == CoopHitReplay::kHitRecord && kHitHeader == CoopHitReplay::kHitHeader &&
               kHitAmount == CoopHitReplay::kHitAmount && kLastRecordId == CoopHitReplay::kLifeLastRecordId);
