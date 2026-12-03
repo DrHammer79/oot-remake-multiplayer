@@ -597,7 +597,8 @@ void Table::Publish(const std::vector<Boss>& bosses) {
                     Note(b.name + ": dead here (its life 0 or its owner's death): the copy runs all its own from now on");
                 }
             } else if (was_dying && !e.dying && b.role == Role::copy) {
-                e.own_until = std::max(e.own_until, steps_ + kAfterEventSteps);  // (a part back from life 0: its death's end)
+                // (a part back from life 0: its death's end)
+                e.own_until = std::max(e.own_until, steps_ + kAfterEventSteps);
             }
             if (b.role == Role::owner) {
                 Hold(e, b);

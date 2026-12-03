@@ -30,9 +30,10 @@
 // mid-boss's start run none of its own: its stun's DAMAGE 0 hands it to us and
 // the asks its AI made since our hit are made late then (NoteOwnHit); its start
 // is held from the owner's first state (phase 2). The one listed exception is
-// a rally ball sent back to its maker (NoteOwnRally: Phantom Ganon, Ganondorf). The owner keeps nothing of its own events (their
-// verbs belong to its cutscene, not the fight) and sends its brain verb as a
-// change once the event is over.
+// a rally ball sent back to its maker (NoteOwnRally: Phantom Ganon,
+// Ganondorf). The owner keeps nothing of its own events (their verbs belong
+// to its cutscene, not the fight) and sends its brain verb as a change once
+// the event is over.
 #pragma once
 
 #include "coop/protocol/animation_words.hpp"

@@ -142,7 +142,10 @@ public:
             return Pass::none;
         }
         const int i = Find(controller);
-        return i < 0 ? Pass::none : static_cast<Pass>(pass_[static_cast<std::size_t>(i)].load(std::memory_order_acquire));
+        if (i < 0) {
+            return Pass::none;
+        }
+        return static_cast<Pass>(pass_[static_cast<std::size_t>(i)].load(std::memory_order_acquire));
     }
 
     // Any game thread, at the slot play: true = answer "played", do not run. `own_call`: the play runs inside one of
