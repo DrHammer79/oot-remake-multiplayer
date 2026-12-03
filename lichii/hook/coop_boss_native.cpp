@@ -1340,6 +1340,16 @@ bool Table::TurnsOn() const {
     return turns_;
 }
 
+void Table::SetHeldFromFirst(bool on) {
+    std::lock_guard lock(mutex_);
+    held_from_first_ = on;
+}
+
+bool Table::HeldFromFirstOn() const {
+    std::lock_guard lock(mutex_);
+    return held_from_first_;
+}
+
 bool Table::OutOfReach(std::uint64_t actor, const HitGuard& guard) const {
     std::lock_guard lock(mutex_);
     const Entry* e = FindActor(actor);
@@ -1659,6 +1669,13 @@ void Table::Receive(std::uint64_t actor, const BossBsa& state, const std::option
     if (first) {
         Note(e->name + ": the owner's verbs came (brain " + std::to_string(state.brain_verb) +
              "): the copy's own brain is skipped from now");
+        if (!e->held_noted) {
+            // enemy-sync phase 2 (once per copy): held from here, also when the owner has changed nothing yet.
+            e->held_noted = true;
+            ++counts_.held_first;
+            Note(e->name + ": held from the owner's first state (seq " + std::to_string(state.seq) + ", brain " +
+                 std::to_string(state.brain_verb) + ")");
+        }
     }
 }
 
@@ -1682,6 +1699,14 @@ bool Table::StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::
         const std::int32_t own = now;
         if (!event_ && read) {
             e.mine.brain_verb = own;
+            if (held_from_first_ && !e.have_mine && !e.dying) {
+                // enemy-sync phase 2: its state now goes out from this step (OwnerState), with no change kept yet
+                // (seq 0, nothing recent): every copy is held from the owner's first sample (Receive's resync puts
+                // this brain verb, skipped when it is so already) instead of running its own AI until our enemy's
+                // first change. Its next change (seq 1) joins on in order.
+                e.have_mine = true;
+                ++counts_.owner_state_now;
+            }
             if (std::exchange(e.record_after_event, false)) {
                 Record(e, BossBrain{own, true});
                 ++counts_.owner_brain;

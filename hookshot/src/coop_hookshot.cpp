@@ -491,6 +491,13 @@ void SetBossNative() {
         t.SetTurns(turns);
         LOG_INFO(Core, "coop: bosses: turns {} (LICHII_COOP_BOSS_TURNS)", turns ? "on" : "off");
     }
+    // enemy-sync phase 2: copies held from their owner's first state (the kill switch until phase 7).
+    const bool held = CoopBossNative::CopyBodySwitch(Env("LICHII_COOP_COPY_BODY"));
+    if (t.HeldFromFirstOn() != held) {
+        t.SetHeldFromFirst(held);
+        LOG_INFO(Core, "coop: bosses: copies held from the owner's first state {} (LICHII_COOP_COPY_BODY)",
+                 held ? "on" : "off");
+    }
     if (t.BrainOn() == brain && t.ActionsOn() == actions) {
         return;
     }
