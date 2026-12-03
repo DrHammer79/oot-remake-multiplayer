@@ -361,6 +361,7 @@ bool Balloons::Take(Game& game, std::size_t i, std::uint64_t part) {
 
 void Balloons::GiveBack(Game& game, std::size_t i) {
     if (taken_[i] == 0) return;
+    if (screen_ == 0 || screen_ != taken_screen_) return;   // (its screen is not there now: kept, given back once it is)
     const std::uint64_t record = screen_ + addr::kPartTable + i * addr::kPartStride;
     std::uint64_t part = 0;
     const std::uint8_t none = 0;
@@ -440,7 +441,6 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
         named_on_ = {};
         rgb_on_ = {};
         box_on_ = {}, box_ = {}, box_text_ = {};
-        taken_ = {};   // (the old screen's records went with it)
         // review-b212-2: the screen's root keeps its fade while no screen is found for a moment (a read, not
         // live) and the same screen comes back: a root forgotten mid-fade stayed lit at own alpha 0, so no balloon
         // (ours or the game's own) was ever seen again. The same screen = the same address in the same play-UI
@@ -451,6 +451,10 @@ bool Balloons::Step(Game& game, const std::vector<Spot>& far_to_near, float widt
             root_forced_ = false;
             root_fade_ = {};
             root_screen_ = screen, root_gen_ = gen;
+        }
+        if (screen != 0 && (screen != taken_screen_ || gen != taken_gen_)) {
+            taken_ = {};   // row 430: another screen: the old one's records went with it
+            taken_screen_ = screen, taken_gen_ = gen;
         }
         part_fade_ = {};
         part_of_ = {};

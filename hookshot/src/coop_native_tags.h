@@ -268,6 +268,10 @@ private:
     std::array<std::uint64_t, addr::kParts> box_on_{};      // ... of which part object
     std::array<std::uint64_t, addr::kParts> box_text_{};    // the box's text pointer after our last set (0 not known)
     std::array<std::uint64_t, addr::kParts> taken_{};       // the part object whose record we marked taken (0 none)
+    // The screen taken_ is of, and its CoopNativeUi::PlayUiGeneration (as root_screen_): the same screen not found for
+    // a step and found again still has our marks, so they are kept (forgotten there, the mark stayed in the game's
+    // record with no owner: the tag moved to another part and the game lost that one for good).
+    std::uint64_t taken_screen_ = 0, taken_gen_ = 0;
     std::uint64_t renamed_ = 0, moved_parts_ = 0;
 };
 
