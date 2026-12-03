@@ -77,16 +77,25 @@ Glue& TheGlue() {
 }  // namespace
 
 void FitSettings(std::vector<proto::ModSetting>& settings) {
+    // Whole entries only, never a cut value (a cut settings string is another world). The randomizer's values are
+    // counted first, so another mod's long value can never push the host's OOTRR settings string out (the guest
+    // would build its own settings: another world); they always fit (30000 + a seed and a few words < 48 KiB).
+    std::vector<bool> keep(settings.size(), false);
     std::size_t bytes = 0;
-    std::vector<proto::ModSetting> kept;
-    kept.reserve(settings.size());
-    for (proto::ModSetting& s : settings) {
-        if (s.value.size() > proto::kMaxModSettingValueChars ||
-            bytes + s.value.size() > proto::kMaxModSettingValuesBytes) {
-            continue;
+    for (const bool rando : {true, false}) {
+        for (std::size_t i = 0; i < settings.size(); ++i) {
+            const proto::ModSetting& s = settings[i];
+            if ((s.mod_id == proto::kRandoModId) != rando || s.value.size() > proto::kMaxModSettingValueChars ||
+                bytes + s.value.size() > proto::kMaxModSettingValuesBytes) {
+                continue;
+            }
+            bytes += s.value.size();
+            keep[i] = true;
         }
-        bytes += s.value.size();
-        kept.push_back(std::move(s));
+    }
+    std::vector<proto::ModSetting> kept;
+    for (std::size_t i = 0; i < settings.size(); ++i) {
+        if (keep[i]) kept.push_back(std::move(settings[i]));
     }
     settings = std::move(kept);
 }

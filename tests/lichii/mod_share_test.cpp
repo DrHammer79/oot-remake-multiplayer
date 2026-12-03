@@ -218,4 +218,11 @@ TEST_CASE("mod share: the host's settings fit one MOD_SETTINGS, a long settings 
     CHECK(s[1].value == longest);
     CHECK(s[2].key == "seed");
     CHECK(encode(Message{ModSettings{kPlayerSelf, s}}).has_value());
+    // Another mod's long value before the randomizer's: the settings string is still kept whole, the other left out.
+    std::vector<ModSetting> t{{"other", "a", longest}, {"oot-remake-randomizer", "seed", "abcd1234"},
+                              {"oot-remake-randomizer", "settings", longest}};
+    CoopModShare::FitSettings(t);
+    REQUIRE(t.size() == 2);
+    CHECK(t[0].key == "seed");
+    CHECK(t[1].value == longest);
 }
