@@ -1031,6 +1031,24 @@ public:
     // kAwayEventMaxUs off the walk.
     static constexpr std::uint64_t kAwayEventMaxUs = 30'000'000;
     std::size_t AwayCount() const { return away_.size(); }
+    // sweep-fix-b2 (owner rc0130 log B: Kakariko cuccos, children and the guard changed owner every few seconds, one
+    // cucco 29 times): the game takes an actor far from its Link (its far stand-in, 'Wait_ModelOnlyLOD'; state 6 at
+    // ~25 m, objects.md "States seen") off the list the walk reads for seconds at a time, alive and at the same
+    // address (it comes back there with no delete request). kAwayKeepUs then ran out, its owner was forgotten and
+    // the server handed it to the other game, whose own far copy did the same: a hand-over back and forth.
+    // The hook reads each away actor's address before Tick (AwayToRead): one our game still holds (same name and
+    // placement, not being deleted) is told here (SetAwayHeld) and stays away with its owner and its OBJECT_PRESENT
+    // listing for as long as it is held; who should own it is the server's near rule (a player clearly nearer,
+    // held 3 s, session.cpp). A delete request (GameDeleted), a read that no longer finds it, or a scene change
+    // ends it as before (2 s after the last held read).
+    struct AwayRead {
+        std::uint64_t address = 0;
+        std::string name;
+        std::uint64_t id = 0;  // its id's value: the placement hash of a scene-placed actor (a made one: its scene order)
+    };
+    std::vector<AwayRead> AwayToRead() const;
+    // address -> the actor state our game has there (only actors it still holds: AwayToRead's name and hash, alive).
+    void SetAwayHeld(std::map<std::uint64_t, std::uint32_t> held) { away_held_ = std::move(held); }
 
     // Projectiles (coop_projectiles.h): true for a life drop at a place and
     // server time that a projectile copy's blast here may have made. A copy
@@ -1832,8 +1850,10 @@ private:
         coop::protocol::Vec3 position{};  // where it was last seen (Left)
         std::uint64_t since = 0;          // when it left (kAwayEventMaxUs)
         bool split = false;               // row 172: a split enemy that left at life 0 (dead when its brood is)
+        bool held_said = false;           // sweep-fix-b2: its "still in our game" note was logged
     };
     std::vector<Away> away_;
+    std::map<std::uint64_t, std::uint32_t> away_held_;  // sweep-fix-b2: SetAwayHeld
     // Row 175/176 (run 20261119-233327): an away object still off the walk after kAwayKeepUs with no delete request
     // is told gone (left), but our game still has it (a Poe sister vanishes for longer in her fight). Its id is kept
     // here until it comes back, our game deletes it (GameDeleted), the scene changes or kStillOursUs: meanwhile

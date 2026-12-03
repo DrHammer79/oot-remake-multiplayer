@@ -194,6 +194,7 @@ constexpr u32 kStateAlive = 4;
 // its owner's place when that is this near our Link (issue 101), so an
 // enemy chasing another player to us comes along and the game wakes it.
 constexpr u32 kStateAsleep = 6;
+constexpr u32 kStateKeptFirst = 3;  // sweep-fix-b2: 3 made and kept (coop_boss_shots.h), 4 present, 6 asleep
 constexpr float kAsleepPlaceM = 30.0f;
 float Apart(const coop::protocol::Vec3& a, const coop::protocol::Vec3& b) {
     const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
@@ -2977,6 +2978,7 @@ public:
             sync_.SetSharesOrders(CoopBossOrders::TheTable().On());  // row 222: option A, else C's flag
             sync_.SetDying(g_dying);
         }
+        sync_.SetAwayHeld(AwayHeld(r));  // sweep-fix-b2: actors off the list our game still holds keep their owner
         sync_.Tick(*scene, self, server_now_us, seen, send, writes);
         // Sync digest (coop_digest.h): what we hold of each shared object, every 2 s of server time, for
         // tools/autotest/compare_digest.py to compare with the other games' logs. The entries are built only
@@ -5185,6 +5187,26 @@ private:
         const u64 table = r.Get<u64>(actor + kActorComponents).value_or(0);
         const u64 c = table ? r.Get<u64>(table + 8 * (region - CoopPlatforms::kRegionComponent)).value_or(0) : 0;
         return c ? c + offset : 0;
+    }
+
+    // sweep-fix-b2: the away objects (off the walk, no delete request: Sync::AwayToRead) that our game still holds
+    // at their address: the same name, the same placement (its id's hash, or none for a made one) and a state of
+    // a live actor (3 kept, 4 present, 6 asleep: coop_boss_shots.h; 7 to 11 are a delete), by address -> state.
+    std::map<u64, std::uint32_t> AwayHeld(Reader& r) {
+        std::map<u64, std::uint32_t> held;
+        for (const Sync::AwayRead& a : sync_.AwayToRead()) {
+            const auto state = r.Get<u32>(a.address + kActorState);
+            if (!state || *state < kStateKeptFirst || *state > kStateAsleep || r.Name(a.address) != a.name) {
+                continue;
+            }
+            const auto placement = r.Ptr(a.address + kActorPlacement);
+            const u64 hash = placement ? r.Get<u64>(*placement + kPlacementHash).value_or(0) : 0;
+            if (hash != a.id && hash != 0 && hash != ~u64{0}) {
+                continue;  // another placed actor at the address now
+            }
+            held.emplace(a.address, *state);
+        }
+        return held;
     }
 
     bool Collect(Reader& r, std::vector<Seen>& out) {
