@@ -1079,10 +1079,8 @@ TEST_CASE("hookshot: minimap-blink-0130, patch 0068 gives the minimap's groups o
     // game places by code), across the one move ui_ex (live_map_anchor). Now one move up and down too: down by ui_ey.
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0068-coop-minimap-move.patch");
     CHECK(NewFile(patch, "host/hos_coop_minimap_move.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_minimap_move.h"));
-    CHECK(patch.find("-    const float up = pushed_y != 0.0f ? 0.0f : n->plany;
-") != std::string::npos);
-    CHECK(patch.find("+    const float up = hos_coop_minimap_up(pushed_y != 0.0f, live_map_anchor(n), ui_ey, n->plany);
-") !=
+    CHECK(patch.find("-    const float up = pushed_y != 0.0f ? 0.0f : n->plany;\n") != std::string::npos);
+    CHECK(patch.find("+    const float up = hos_coop_minimap_up(pushed_y != 0.0f, live_map_anchor(n), ui_ey, n->plany);\n") !=
           std::string::npos);
     CHECK(patch.find("+#include \"hos_coop_minimap_move.h\"") != std::string::npos);
     const float ey = 1080.0f * (1.0f / (16.0f / 27.0f) - 1.0f);   // 742.5 at 8:9 (k = (8/9) / 1.5)
