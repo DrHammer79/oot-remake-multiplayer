@@ -1441,7 +1441,7 @@ class MergeGameDataTest(unittest.TestCase):
         return {"Data": {"Bool": [{"Hash": byml.UInt(1), "DefaultValue": False},
                                   {"Hash": byml.UInt(2), "DefaultValue": False}],
                          "Int": [{"Hash": byml.UInt(3), "DefaultValue": 5}]},
-                "MetaData": {"AllDataSaveSize": 100}}
+                "MetaData": {"AllDataSaveSize": 100, "FormatVersion": 1, "SaveDataSize": [200, 30]}}
 
     @staticmethod
     def put(path, root):
@@ -1506,12 +1506,58 @@ class MergeGameDataTest(unittest.TestCase):
             f.write(zstandard.ZstdCompressor(write_content_size=True).compress(t.dumps()))
         self.assertGreater(self.merge()[GD_KEY], 3000)
 
-    def test_two_mods_that_both_add_values_are_said_and_nothing_is_written(self):
+    def adder_seed(self):
+        """An OOTRR 0.9.0 seed: it adds values of its own (and grows the layout), and changes a default."""
         seed = self.game_list()
-        seed["Data"]["Int"].append({"Hash": byml.UInt(901), "DefaultValue": 1})
+        seed["Data"]["Bool"][1]["DefaultValue"] = True
+        seed["Data"]["Bool"].append({"Hash": byml.UInt(901), "DefaultValue": True})
+        seed["Data"]["Bool"].append({"Hash": byml.UInt(902), "DefaultValue": False})
+        seed["MetaData"]["AllDataSaveSize"] = 116
+        seed["MetaData"]["SaveDataSize"] = [216, 30]
+        return seed
+
+    def test_two_mods_that_both_add_values_both_get_their_values_and_the_layout_grows_by_both(self):
+        # charsel-swap-0130: the owner's 0.9.0 seed and Character Select both add values; the seed's list was served
+        # whole and Character Select's picked characters had nowhere to go (a pick went back to Link).
+        raw = self.put(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD), self.adder_seed())
+        self.merge()
+        values, size = self.served(self.HAND)
+        self.assertEqual(values, {("Bool", 1): False, ("Bool", 2): True, ("Bool", 901): True, ("Bool", 902): False,
+                                  ("Int", 3): 5, ("Int", 900): 0})
+        self.assertEqual(size, 100 + 16 + 8)   # (the game's, + the seed's growth, + Character Select's)
+        meta = byml.loads(mt.Codec(self.romfs).unpack(
+            read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD))))["MetaData"]
+        self.assertEqual(meta["SaveDataSize"], [216, 30])   # (only the seed grew it)
+        self.assertIn("Added by", self.lines[-1])
+        mt.undo(self.mods, say=self.lines.append)
+        self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD)), raw)
+
+    def test_two_adders_in_the_other_order_give_the_same_values_and_layout(self):
+        self.put(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD), self.adder_seed())
+        self.merge()
+        one = self.served(self.HAND)
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {self.CS}\non {self.HAND}\n")   # the first row wins
+        self.merge()
+        self.assertEqual(self.served(self.CS), one)
+
+    def test_two_mods_that_add_the_same_value_are_said_and_nothing_is_written(self):
+        seed = self.adder_seed()
+        seed["Data"]["Int"].append({"Hash": byml.UInt(900), "DefaultValue": 1})
         raw = self.put(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD), seed)
         self.assertEqual(self.merge(), {})
-        self.assertIn("each add saved values", self.lines[0])
+        self.assertIn("both add the Int value", self.lines[0])
+        self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD)), raw)
+
+    def test_an_adder_that_changes_the_layouts_other_keys_is_said_and_nothing_is_written(self):
+        cs = self.game_list()
+        cs["Data"]["Int"].append({"Hash": byml.UInt(900), "DefaultValue": 0})
+        cs["MetaData"]["FormatVersion"] = 2
+        self.put(os.path.join(self.mods, self.CS, "romfs", "GameData", GD), cs)
+        raw = self.put(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD), self.adder_seed())
+        self.assertEqual(self.merge(), {})
+        self.assertIn("could not be merged", self.lines[0])
+        self.assertIn("changes the save layout's FormatVersion", self.lines[0])
         self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD)), raw)
 
     def test_the_other_mod_off_gone_or_moved_up_gives_the_winner_its_own_list_back(self):
