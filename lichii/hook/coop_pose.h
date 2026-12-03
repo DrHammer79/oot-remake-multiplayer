@@ -390,6 +390,10 @@ void SetLog(std::function<void(const std::string&)> log, bool debug, bool as_too
 // Calc thread: whether the pose copy drives this player's puppet now (poses
 // arrived in the last kFreshMs), so the director plays no AS command on it.
 bool Drives(std::uint8_t number, std::uint64_t now_ms);
+// Row 431: whether player `number`'s body poses come now (one arrived in the last kFreshMs), whatever plays the AS
+// commands and whoever is shown by them (Drives without those two): the planner's question, "is there a pose for a
+// body that takes bones to show". Any thread.
+bool Comes(std::uint8_t number, std::uint64_t now_ms);
 inline constexpr std::uint64_t kFreshMs = 1000;
 // Calc thread, after OnCalcFrame: whether a body pose of this player was
 // written on its puppet in the last kFreshMs (puppet-anim, issue #36/#41).

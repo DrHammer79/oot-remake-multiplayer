@@ -19,6 +19,7 @@
 #include "coop_fairy.h"
 #include "coop_lift_player.h"
 #include "coop_move_probe.h"
+#include "coop_pose.h"
 #include "coop_callers.h"
 #include "coop_puppet.h"
 #include "coop_puppet_own.h"
@@ -3384,6 +3385,7 @@ struct NativeReset {
     NativeReset() { Clear(); }
     ~NativeReset() { Clear(); }
     static void Clear() {
+        CoopPose::ResetForTests();  // row 431: the planner asks whether a player's poses come (CoopPose::Comes)
         CoopPuppet::SetNativeAllowed(0);
         CoopPuppet::SetNativeFail(nullptr);
         CoopPuppet::SetPvpCopies(0);
@@ -5042,6 +5044,70 @@ TEST_CASE("native moves: a young player near our Link is shown by their liftable
     auto in = no_lift.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{10.9f, 0, 10}, false, remotes, 3000);
     REQUIRE(in.targets.size() == 1);
     CHECK_FALSE(in.targets[0].native_parked);
+}
+
+// Row 431 (owner rc0130 7c3cbe93f: "puppet poses/animations only sync once I get really close"): the real Player
+// shows no bones of its player, their look donor takes them all, and the donor stood in only inside the 2 m lift ring.
+// While a player's body poses come, their donor is the body shown at any distance; the real Player stays kept, parked,
+// and is shown only while it holds (an object, our Link) or when no pose comes.
+TEST_CASE("native moves: a player whose poses come is shown by their look donor at any distance (row 431)") {
+    NativeReset reset;
+    using CoopPuppet::Planner;
+    CoopPuppet::PlannerSettings s;
+    s.native_player = true;
+    Planner p(s);
+    std::vector<CoopPuppet::Remote> remotes(1);
+    remotes[0].number = 2;
+    remotes[0].young = true;
+    remotes[0].scene = "Kokiri";
+    remotes[0].anim = CoopPuppet::Anim{"Move"};
+    remotes[0].position = {10.0f, 0.0f, 10.0f};
+    CoopPuppet::SetNativeAllowed(1u << 2);
+    const std::string native = CoopNativePlayer::RemoteActorFor(false);
+    const auto plan = [&](std::uint64_t now) {
+        auto in = p.Plan(kBase, std::string("Kokiri"), CoopPuppet::Vec3{60.0f, 0, 10}, false, remotes, now);  // 50 m
+        REQUIRE(in.targets.size() == 1);
+        CHECK(in.targets[0].actor == native);   // the real Player is kept (never deleted for this)
+        CHECK_FALSE(in.targets[0].donor.empty());
+        return in.targets[0];
+    };
+    const auto pose = [](std::uint8_t number, std::uint64_t now) {
+        coop::protocol::PlayerPose m;
+        m.player_number = number;
+        m.skeleton = CoopPose::SkeletonId(120, "Player_Child");
+        CoopPose::Receive(m, now);
+    };
+    CHECK_FALSE(CoopPose::Comes(2, 100'000));
+    CHECK_FALSE(plan(100'000).native_parked);        // no pose comes: their real Player, as before
+    pose(3, 100'010);                                // another player's
+    CHECK_FALSE(plan(100'020).native_parked);
+    pose(2, 100'030);
+    CHECK(CoopPose::Comes(2, 100'040));
+    CHECK(plan(100'040).native_parked);              // theirs come: their donor, 50 m away, walking
+    remotes[0].anim = CoopPuppet::Anim{"Wait"};
+    pose(2, 100'500);
+    CHECK(plan(100'520).native_parked);              // and standing
+    // While they hold a thing their real Player is the body (rows 435/436: its Lifter holds our copy of it).
+    remotes[0].anim = CoopPuppet::Anim{"LiftReady"};
+    pose(2, 100'600);
+    CHECK_FALSE(plan(100'620).native_parked);
+    remotes[0].anim = CoopPuppet::Anim{"Wait"};
+    pose(2, 100'700);
+    CHECK(plan(100'720).native_parked);
+    // The player carrying our Link too (row 419, seat ride off).
+    CoopPuppet::SetCarrySeat(std::nullopt);
+    CoopPuppet::SetOurCarrier(2);
+    CHECK_FALSE(plan(100'740).native_parked);
+    CoopPuppet::SetOurCarrier(0);
+    CHECK(plan(100'760).native_parked);
+    // Their poses stop (an older build, a lost stream): the real Player again once they have moved for kNativeBackMs.
+    remotes[0].anim = CoopPuppet::Anim{"Move"};
+    const std::uint64_t late = 100'700 + CoopPose::kFreshMs + 100;
+    CHECK_FALSE(CoopPose::Comes(2, late));
+    CHECK(plan(late).native_parked);
+    CHECK_FALSE(plan(late + Planner::kNativeBackMs).native_parked);
+    // A pose from another time (a leaked track) never counts.
+    CHECK_FALSE(CoopPose::Comes(2, 1000));
 }
 
 // rc4 tour (the Kakariko gate): a hold, our cutscene or a ride only parks the real Player (their donor stands in);
