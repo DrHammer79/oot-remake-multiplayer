@@ -91,11 +91,31 @@ inline Keep Step(const Vec3& at, const Vec3& want, double dt_ms, float far_m) {
     return k;
 }
 
+// JUMP (owner rc0130-cand 7c3cbe93f: "when I jump on my screen, the puppet doesn't jump"). While its player holds
+// something (a carried player, a Cucco or other object, a bomb) their REAL Player stays shown whatever their command
+// (Planner: third_lifter), it gets the move stick only (CoopPlayerInput::MovementOnly: no button, so no jump of its
+// own) and the keep above moves it on the ground plane only, so it never rose with its player's jump, ledge hop or
+// fall. In the air: off its player's height by more than kAirM (up or down) while it holds; out again under
+// kAirEndM. The Director then puts it on its player's whole place each frame, gravity 0, and what its Lifter holds
+// goes up and down with it. Not holding: never in the air here (their donor shows a jump then).
+inline constexpr float kAirM = 0.25f;
+inline constexpr float kAirEndM = 0.10f;
+inline bool InAir(bool was, bool holding, float dy) {
+    if (!holding || !std::isfinite(dy)) return false;
+    const float gap = std::fabs(dy);
+    return was ? gap >= kAirEndM : gap > kAirM;
+}
+
 // The proof line: every kReportMs while anything was done, how often and how far it was off.
 class Meter {
 public:
     static constexpr std::uint64_t kReportMs = 5000;
 
+    // JUMP: a frame its real Player was put on its player's place in the air (InAir); `dy` how far it was off.
+    void Air(float dy) {
+        ++air_;
+        air_max_ = std::max(air_max_, std::fabs(dy));
+    }
     std::optional<std::string> Step(const Keep& k, std::uint64_t now_ms) {
         if (start_ms_ == 0 || now_ms < start_ms_) start_ms_ = now_ms;
         ++frames_;
@@ -108,12 +128,12 @@ public:
         }
         if (now_ms - start_ms_ < kReportMs) return std::nullopt;
         std::optional<std::string> line;
-        if (nudged_ != 0 || snapped_ != 0) {
-            char buf[200];
+        if (nudged_ != 0 || snapped_ != 0 || air_ != 0) {
+            char buf[260];
             std::snprintf(buf, sizeof(buf),
                           "real Player kept on their place: %d of %d frames nudged (ground gap max %.2f m), "
-                          "%d put there at once (max %.2f m)",
-                          nudged_, frames_, nudge_max_, snapped_, snap_max_);
+                          "%d put there at once (max %.2f m), %d in the air with its player (height gap max %.2f m)",
+                          nudged_, frames_, nudge_max_, snapped_, snap_max_, air_, air_max_);
             line = buf;
         }
         *this = Meter();
@@ -129,6 +149,8 @@ private:
     int snapped_ = 0;
     float nudge_max_ = 0.0f;
     float snap_max_ = 0.0f;
+    int air_ = 0;
+    float air_max_ = 0.0f;
 };
 
 }  // namespace CoopNativeKeep
