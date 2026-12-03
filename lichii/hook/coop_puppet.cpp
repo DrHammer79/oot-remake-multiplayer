@@ -78,6 +78,17 @@ struct KeptPlace {
 };
 std::mutex g_places_mutex;
 std::map<std::uint8_t, KeptPlace> g_places;
+// Row 430 (ShownPlace): where the main director's drawn copy of each player was on its last frame. Only the main
+// director writes it (the fairy's own Director draws a player's Navi under the same slot number).
+std::mutex g_shown_mutex;
+std::array<ShownAt, 32> g_shown{};
+std::atomic<const void*> g_main_director{nullptr};
+void NoteShown(const void* director, std::uint8_t slot_number, const Vec3& place, std::uint64_t now_ms) {
+    const std::uint8_t player = PlayerOf(slot_number);
+    if (director != g_main_director.load(std::memory_order_relaxed) || player == 0 || player >= g_shown.size()) return;
+    std::lock_guard lock(g_shown_mutex);
+    g_shown[player] = ShownAt{place, std::max<std::uint64_t>(now_ms, 1)};
+}
 // Row 312 round 4 (SetOurLinkLifts): the steady ms our Link was last said to play its own lift; 0 never.
 std::atomic<std::uint64_t> g_our_lifts_ms{0};
 constexpr std::uint64_t kOurLiftStaleMs = 250;  // the glue says it each frame: older is no lift
@@ -4795,6 +4806,8 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
             // spot) through the whole carry, so the first frame after the let-go eased from there to the drop. It
             // is drawn where the game has it now (in the hands, then where it let go), so the ease starts there.
             if (game_read) slot.smooth.Set(*game_read);
+            // Row 430: the name tag follows the body: in the hands, or flying, where the game has it now.
+            if (game_read) NoteShown(this, slot.number, *game_read, now_ms);
             // The game moves the body with our Link's hands: nothing is owed, and when he lets go the copy
             // is warped to their place (the way it went in his hands is not "the game had it ... from ours").
             slot.body_move = false;
@@ -5019,6 +5032,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
     } else {
         Pose(slot, guest, drawn, &rotation, now_ms);
     }
+    NoteShown(this, slot.number, drawn, now_ms);  // row 430: the name tag's place (ShownPlace)
     if (g_watch_places.load(std::memory_order_relaxed) && lift_keyed) {
         std::lock_guard lock(g_places_mutex);
         KeptPlace& k = g_places[PlayerOf(slot.number)];
@@ -6553,6 +6567,7 @@ void OnEvent(const coop::net::Event& event) {
 void Configure(PlannerSettings settings, bool verbose, Director::Log log) {
     std::call_once(g_once, [&] {
         g_director = std::make_unique<Director>(std::move(log), verbose, settings.debug_anim);
+        g_main_director.store(g_director.get(), std::memory_order_relaxed);  // row 430 (ShownPlace)
         g_director->SetPoseCopy(true);
         g_director->SetAsVarsProbe(settings.as_vars_probe);
         g_director->SetDebugVoice(settings.debug_voice);
@@ -6788,6 +6803,12 @@ bool NativeLookRefused(std::uint8_t number, std::uint64_t look_key) {
     // Their look changed: the real Player is tried with it (once more per look).
     g_look_refused[number].compare_exchange_strong(refused, 0, std::memory_order_relaxed);
     return false;
+}
+
+std::optional<Vec3> ShownPlace(std::uint8_t player) {
+    if (player >= g_shown.size()) return std::nullopt;
+    std::lock_guard lock(g_shown_mutex);
+    return FreshShown(g_shown[player], SteadyMs());
 }
 
 std::vector<GamePlace> GamePlaces() {
