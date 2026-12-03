@@ -257,6 +257,7 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
         coop::protocol::AsVars s{};
         s.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{2, 5, 3, 1};
         std::uint64_t f = 100;
+        CHECK_FALSE(c.CarryWritten(s));  // carry-leftovers-0131: names not looked up yet
         for (int k = 0; k < 2; ++k) {  // two lookups only: LiftableType, UsingItem
             const auto a = c.Next(read, write, actor, block, s, ++f, true);
             REQUIRE(a);
@@ -274,14 +275,18 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
         REQUIRE(u);
         CHECK(u->x1 == 30);
         CHECK(u->x2 == 3);
+        CHECK_FALSE(c.CarryWritten(s));  // UsingItem's set asked, not finished
         c.Finish(0);
+        CHECK(c.CarryWritten(s));
         CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // both written: nothing more
         s.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{2, 8, coop::protocol::kAsVarIntUnsent, 1};
+        CHECK_FALSE(c.CarryWritten(s));  // the sampled 8 is not on it yet: the mirror stays on
         const auto back = c.Next(read, write, actor, block, s, ++f, true);  // the carry over: 8 = nothing held
         REQUIRE(back);
         CHECK(back->x1 == 22);
-        CHECK(back->x2 == 8);
+        CHECK(back->x2 == CoopAsVars::kLiftableNothing);
         c.Finish(0);
+        CHECK(c.CarryWritten(s));  // UsingItem unsent counts as nothing to write: the mirror may end
         CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // UsingItem unsent: left alone
         c.ReassertCarry();  // review carry-design-a: written again though the value did not change
         const auto re = c.Next(read, write, actor, block, s, ++f, true);

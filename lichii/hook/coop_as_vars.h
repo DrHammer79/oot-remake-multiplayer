@@ -306,6 +306,9 @@ inline constexpr bool IsMove(std::size_t i) { return i >= kMoveFloatsAt; }
 // WeaponType is sent to be logged only: never written there.
 inline constexpr std::size_t kLiftableTypeVar = kIntsAt + 1;
 inline constexpr std::size_t kUsingItemVar = kIntsAt + 2;
+// LiftableType's 'nothing held' value (the AS file's own case 8: coord reports/carry-walk-fable-4.md; owner d73f8dbf1
+// B 31600: what its player's game samples once a carry is over).
+inline constexpr std::int32_t kLiftableNothing = 8;
 inline constexpr bool IsCarryVar(std::size_t i) { return i == kLiftableTypeVar || i == kUsingItemVar; }
 inline constexpr bool IsBool(std::size_t i) {
     return (i >= kFloatVars && i < kIntsAt) || (i >= kMoveBoolsAt && i < kVars);
@@ -447,6 +450,15 @@ public:
         for (std::size_t i = 0; i < kVars; ++i) {
             if (IsCarryVar(i)) written_[i] = false;
         }
+    }
+    // carry-leftovers-0131: every carry variable this AS has is written with `wanted`'s value (nothing left for Next).
+    bool CarryWritten(const coop::protocol::AsVars& wanted) const {
+        for (std::size_t i = 0; i < kVars; ++i) {
+            if (!IsCarryVar(i) || !Has(wanted, i)) continue;
+            if (handle_[i] == kUnknown) return false;
+            if (handle_[i] >= 0 && (!written_[i] || value_[i] != Value(wanted, i))) return false;
+        }
+        return true;
     }
 
     static std::array<std::int32_t, kVars> Unknown() {
