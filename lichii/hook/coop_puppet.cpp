@@ -3948,10 +3948,15 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         // 'Wait' under a walk), the request is handed again.
         const bool ours_now = channel && CoopCarriedPose::WalkRequestOurs(*channel, command);
         // carry-arm-fix (owner f2ec4a382: "sometimes carrying puts the player on the arm"): shown IS the component
-        // holding our request, not the slots' names: the mask's slots are 2/3/4 by its own table (the log's 'mask
-        // bits 0-3 are AS slots 0/2/3/4'), so slots 1-3 never all played it, 'shown' was never true and the asks came
-        // about 6 frames apart and stopped at kMaxAsks; in between its own state's request played (arms down, the
-        // held player at the hand, a throw from there over in one frame: B 9007-9010).
+        // holding our request, not the slots' names: slots 2 and 3 read '' while slot 1 plays it (f2ec B 8041
+        // 'CommonUpper'/''), so 'shown' was never true and the asks came about 6 frames apart and stopped at
+        // kMaxAsks; in between its own state's request played (arms down, the held player at the hand, a throw from
+        // there over in one frame: B 9007-9010).
+        // carry-leftovers-0131: the old log's 'mask bits 0-3 are AS slots 0/2/3/4' was a misread, not a mask table:
+        // the component's +0xfdc.. words are AS slot indices looked up BY NAME when it is made (main+0x2e710b8 'Upper'
+        // -> +0xfdc, 0x2e7114c 'Lower' -> +0xfe0, 0x2e71204 'RightArm' -> +0xfe4, 0x2e712b0 'LeftArm' -> +0xfe8,
+        // 0x2e71338 'Face' -> +0xfec), and the log read +0xfe0..+0xfec (Lower/RightArm/LeftArm/Face = 0/2/3/4). Mask
+        // 0xe is Upper/RightArm/LeftArm = AS slots 1/2/3, the slots the end-of-carry syncs give back (WalkLayer).
         if (want_upper && channel) shows = ours_now;
         const bool showed = walk.Shows();
         const Walk wd = walk.Frame(want_upper, upper, shows, frames_);
@@ -3983,7 +3988,8 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         if (wd == Walk::play_upper && d == Do::nothing) {
             // hold-c: the game's own request (CoopCarriedPose::WalkRequest), handed to the real Player's animation
             // component as the game's lift code does (main+0x26c40a8-0x26c40c4), not a play on each upper slot.
-            constexpr std::uint64_t kPartSlots = 0xfe0;           // component: s32 AS slot of mask bit 0, 1, 2, 3
+            // component: s32 AS slot of 'Upper', 'Lower', 'RightArm', 'LeftArm' (named at main+0x2e710b8-0x2e712b0)
+            constexpr std::uint64_t kPartSlots = 0xfdc;
             const std::uint64_t at = slot.block + block::kWalkRequest;
             std::array<std::int32_t, 4> parts{-1, -1, -1, -1};
             // carry-walk-fable-5: what our channel holds that is not ours is kept for the take-back (its own state's
@@ -4014,9 +4020,9 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                     " its real Player's animation component on channel " +
                     std::to_string(CoopCarriedPose::kWalkChannel) + ": '" + std::string(CoopCarriedPose::kWalkCommand) +
                     "' mask 0xe + '" + command + "' mask 1 (ask " + std::to_string(walk.Asks()) + "; " + Proof() +
-                    "; mask bits 0-3 are" +
-                    " AS slots " + std::to_string(parts[0]) + "/" + std::to_string(parts[1]) + "/" +
-                    std::to_string(parts[2]) + "/" + std::to_string(parts[3]) + "; slots " + std::to_string(upper) +
+                    "; its AS slots Upper " + std::to_string(parts[0]) + ", Lower " + std::to_string(parts[1]) +
+                    ", RightArm " + std::to_string(parts[2]) + ", LeftArm " + std::to_string(parts[3]) +
+                    "; slots " + std::to_string(upper) +
                     "-" + std::to_string(upper + CoopCarriedPose::kUpperSlots - 1) + " play " + upper_all +
                     "; slot 0 '" + playing.value_or("?") + "')");
             }
