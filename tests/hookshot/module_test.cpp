@@ -45,6 +45,7 @@
 #include "hos_coop_equip_skip.h"
 #include "hos_coop_pose_slot.h"
 #include "hos_coop_crawl_camera.h"
+#include "hos_coop_event_pause.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -1352,6 +1353,48 @@ TEST_CASE("hookshot: the game's equip from the save (patch 0058, gear-refused-01
     CHECK(branch.find("Write(") == std::string::npos);
     CHECK(branch.find("find(\"") == std::string::npos);
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): two rows after 0059's, first in the wrap, passes through when not in force") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0067-coop-event-pause.patch");
+    CHECK(NewFile(patch, "host/hos_coop_event_pause.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_event_pause.h"));
+    // main+0xa6740 / main+0xa66a0's first words, from dump/main.plain (reports/pause-run-v2-p1.md): pacibsp; stp x29,
+    // x30, [sp, #-0x40]!; stp x24, x23; stp x22, x21; stp x20, x19; mov x29, sp / ldr w8, [x0, #0x30]; mov w9, #1;
+    // lsl w9, w9, w1; and w8, w9, w8, lsr #10; tst w8, #0x3f; b.ne.
+    CHECK(patch.find("+    (43, 0xa6740, (0xd503237f, 0xa9bc7bfd, 0xa9015ff8, 0xa90257f6, 0xa9034ff4, 0x910003fd)),") !=
+          std::string::npos);
+    CHECK(patch.find("+    (44, 0xa66a0, (0xb9403008, 0x52800029, 0x1ac12129, 0x0a482928, 0x7200151f, 0x54000401)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (40, 0x2028f0,") != std::string::npos);  // (context: after 0059's row, before 0064's)
+    CHECK(HOS_COOP_WRAP_EVENT_PAUSE == 43);        // after 0066's 42; in the hello's 64 bits
+    CHECK(HOS_COOP_WRAP_EVENT_PAUSE_QUICK == 44);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t wrap = module.find("int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {");
+    REQUIRE(wrap != std::string::npos);
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {", wrap);
+    REQUIRE(from != std::string::npos);
+    CHECK(module.find("if (id == ", wrap) == from);  // the first branch (hot: every pause of every actor)
+    CHECK(module.find("return CoopEventRun::Wrap(id, phase, x);", from) < NextWrapBranch(module, from));
+    CHECK(module.find("CoopEventRun::NoteRequest(name, x[0] != 0);") != std::string::npos);
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_EVENT_PAUSE) && WrapIn(HOS_COOP_WRAP_EVENT_PAUSE_QUICK)") != std::string::npos);
+    // The module's wrap: not in force -> the game's (before any read); refused -> 1 at phase 0, x0 0 at phase 1; no write.
+    const std::string run = ReadFile(kRepo / "hookshot" / "src" / "coop_event_run_module.cpp");
+    const std::size_t w = run.find("int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {");
+    REQUIRE(w != std::string::npos);
+    const std::string body = run.substr(w);
+    const std::size_t gate = body.find("if (!CoopPauseWorldMode::InForce()) return 0;");
+    REQUIRE(gate != std::string::npos);
+    CHECK(gate < body.find("IsMember("));
+    CHECK(gate < body.find("KeptNow()"));
+    CHECK(gate < body.find("SceneLoading()"));
+    CHECK(body.find("if (std::exchange(refused, false)) x[0] = 0;") < gate);
+    CHECK(body.find("g_api->write") == std::string::npos);
+    CHECK(body.find("Write(") == std::string::npos);
+    // The shield has one writer: the downed system's key (coop_dbno_body.cpp Step), wanted while lying or shielded.
+    const std::string dbno = ReadFile(kRepo / "lichii" / "hook" / "coop_dbno_body.cpp");
+    CHECK(dbno.find("Step(guest, shield_, Pending::shield, want_.life, main_base, want_.lying || want_.shielded)") !=
+          std::string::npos);
+    CHECK(dbno.find("Step(guest, unseen_, Pending::unseen, want_.emitter, main_base, want_.lying)") != std::string::npos);
 }
 
 TEST_CASE("hookshot: the camera switcher (patch 0064, cam-shake-0131) is one row after 0059's, the Crawl bit is set there, on the game's thread") {

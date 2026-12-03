@@ -1,0 +1,145 @@
+// design-pause-run-v2 phase 1: the event run's pure parts (hookshot/src/coop_event_run.h, lichii/hook/coop_event_shield.h).
+#include <doctest/doctest.h>
+
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+
+#include "coop_event_run.h"
+#include "coop_event_shield.h"
+
+using namespace CoopEventRun;
+
+TEST_CASE("event run: the plan refuses only the event kind, for a non-member, in force, no load, no kept event") {
+    for (const bool in_force : {false, true})
+        for (std::uint32_t kind = 0; kind < 6; ++kind)
+            for (const bool member : {false, true})
+                for (const bool load : {false, true})
+                    for (const bool kept : {false, true}) {
+                        const bool refuse = in_force && kind == 0 && !member && !load && !kept;
+                        CHECK((EventRunPlan(in_force, kind, member, load, kept) == Answer::refuse) == refuse);
+                    }
+    // Solo / co-op idle / option off: every call is the game's.
+    CHECK(EventRunPlan(false, 0, false, false, false) == Answer::apply);
+    CHECK(EventRunPlan(true, 0, false, false, false) == Answer::refuse);
+}
+
+namespace {
+struct Memory {
+    std::map<std::uint64_t, std::uint64_t> words;
+    std::set<std::uint64_t> unreadable;
+    ReadFn Fn() {
+        return [this](std::uint64_t a, void* out, std::size_t n) {
+            if (n != 8 || unreadable.count(a)) return false;
+            const auto it = words.find(a);
+            const std::uint64_t v = it == words.end() ? 0 : it->second;
+            std::memcpy(out, &v, 8);
+            return true;
+        };
+    }
+};
+}  // namespace
+
+TEST_CASE("event run: the member test is the game's walk's (components +0x88 -> +0x18, four event slots)") {
+    Memory m;
+    const std::uint64_t actor = 0x1000, comps = 0x2000, ev = 0x3000, table = 0x4000;
+    CHECK_FALSE(IsMember(m.Fn(), actor));  // no components: in no event
+    m.words[actor + 0x270] = comps;
+    CHECK_FALSE(IsMember(m.Fn(), actor));  // no event component
+    m.words[comps + 0x88] = ev;
+    CHECK_FALSE(IsMember(m.Fn(), actor));  // no table
+    m.words[ev + 0x18] = table;
+    CHECK_FALSE(IsMember(m.Fn(), actor));  // all four slots empty
+    for (const std::uint64_t slot : {0x10ull, 0x48ull, 0x80ull, 0xb8ull}) {
+        m.words[table + slot] = 0x5000;
+        CHECK(IsMember(m.Fn(), actor));
+        m.words[table + slot] = 0;
+    }
+    CHECK_FALSE(IsMember(m.Fn(), actor));
+    // A read that fails is never a refusal (treated as a member).
+    m.unreadable.insert(table + 0x48);
+    CHECK(IsMember(m.Fn(), actor));
+    CHECK(IsMember(m.Fn(), 0));
+    CHECK(IsMember(ReadFn{}, actor));
+}
+
+TEST_CASE("event run: the kept table is the appendix's 24 event names, matched exactly") {
+    const auto& names = KeptNames();
+    CHECK(names.size() == 24);
+    std::set<std::string_view> unique(names.begin(), names.end());
+    CHECK(unique.size() == names.size());
+    for (const std::string_view n : {"DmF_SY_GameOver", "DreamWorld_GameOver", "MiniGame_BombchuBowling_GameOver",
+                                     "MiniGame_DampeRace_GameOver", "MiniGame_Diving_GameOver", "MiniGame_Fishing_GameOver",
+                                     "MiniGame_Fishing_GameOver_Adult", "MiniGame_Fishing_GameOver_Child",
+                                     "MiniGame_HitTarget_GameOver", "Minigame_FindOutCucco_GameOver",
+                                     "MiniGame_ChoiceTreasure_GameOver", "FaroreWind", "FaroreWindArrive",
+                                     "Opening_LoadingKokiriForest", "TitleEventBase", "Title_Background", "Dm_Title_0005",
+                                     "Dm_Title_0045", "Dm_Title_0055", "Dm_Title_0065", "Dm_Title_0075", "Dm_Title_0095",
+                                     "Dm_StaffCredit_0000", "Dm_StaffCredit_0005"}) {
+        CHECK_MESSAGE(KeptName(n), n);
+    }
+    // Exact, never a prefix: entry points and look-alikes are not kept.
+    for (const std::string_view n : {"GameOver", "Start", "None", "FaroreWind_Arrive", "Dm_Title", "Dm_Title_00",
+                                     "Dm_StaffCredit_0000x", "Delayed_GameOver", "WarpEvent", "Dm_SY_Get", "", "faroreWind"}) {
+        CHECK_FALSE_MESSAGE(KeptName(n), n);
+    }
+}
+
+TEST_CASE("event run: a kept event keeps the game's pause for its own length, scene changes inside it too") {
+    KeptLatch l;
+    CHECK_FALSE(l.Kept(true, false, 0));                 // nothing taken yet
+    l.Request("Dm_StaffCredit_0000", false, 0);          // not taken: nothing
+    CHECK_FALSE(l.On());
+    l.Request("Dm_StaffCredit_0000", true, 100);
+    CHECK(l.Kept(false, false, 110));                    // taken, not run yet
+    CHECK(l.Kept(true, false, 200));                     // runs
+    CHECK(l.Kept(false, true, 60000));                   // its own scene change (a load): still kept, past 30 s too
+    CHECK(l.Kept(true, false, 120000));                  // runs again after the load
+    CHECK_FALSE(l.Kept(false, false, 120100));           // its end: the event word off outside a load
+    CHECK_FALSE(l.FellBack());
+    CHECK_FALSE(l.Kept(true, false, 120200));            // a later event is not kept
+}
+
+TEST_CASE("event run: another request taken ends the kept latch, a not-kept request never sets it") {
+    KeptLatch l;
+    l.Request("Dm_SY_Get", true, 0);
+    CHECK_FALSE(l.Kept(true, false, 1));
+    l.Request("FaroreWind", true, 10);
+    CHECK(l.Kept(true, false, 20));
+    l.Request("Dm_SY_Get", false, 30);                   // not taken: the kept one is still the taken one
+    CHECK(l.Kept(true, false, 40));
+    l.Request("Dm_SY_Get", true, 50);                    // taken: no longer the taken one
+    CHECK_FALSE(l.Kept(true, false, 60));
+}
+
+TEST_CASE("event run: the fallback when no run is seen: the next load's end or 30 s, said once") {
+    KeptLatch a;
+    a.Request("DmF_SY_GameOver", true, 1000);
+    CHECK(a.Kept(false, false, 1000 + kKeptNoRunMs - 1));
+    CHECK_FALSE(a.Kept(false, false, 1000 + kKeptNoRunMs));
+    CHECK(a.FellBack());
+    CHECK(a.Name() == "DmF_SY_GameOver");
+    CHECK_FALSE(a.FellBack());                           // once
+    KeptLatch b;
+    b.Request("FaroreWindArrive", true, 0);
+    CHECK(b.Kept(false, true, 10));                      // a load, no run seen
+    CHECK_FALSE(b.Kept(false, false, 20));               // the load's end
+    CHECK(b.FellBack());
+}
+
+TEST_CASE("event shield: only in force, gate live and our Link held, 0.5 s tail after the event lets go") {
+    using namespace CoopEventShield;
+    for (const bool f : {false, true})
+        for (const bool g : {false, true})
+            for (const bool h : {false, true}) CHECK(LinkShielded(f, g, h) == (f && g && h));
+    Tail t;
+    CHECK_FALSE(t.Frame(false, 0));                      // never held: off (no tail from time 0)
+    CHECK(t.Frame(true, 1000));
+    CHECK(t.Frame(false, 1000 + kTailMs - 1));           // the tail
+    CHECK_FALSE(t.Frame(false, 1000 + kTailMs));
+    CHECK(t.Frame(true, 5000));
+    CHECK(kTailMs == 500);
+}

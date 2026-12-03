@@ -1013,6 +1013,32 @@ TEST_CASE("dbno body: an event of ours pauses the crawl, it is asked again after
     CHECK(Verbs(RunFrame(c, g, 3000)) == std::vector<std::int32_t>{verb::kCrawl});
 }
 
+TEST_CASE("dbno body: the event shield (design-pause-run-v2) is the same key, alone: no unseen, no crawl, off after") {
+    Guest g;
+    Crawl c;
+    g_lists = {};
+    Crawl::Wanted w = Want(false, true);
+    w.shielded = true;
+    c.Want(w);
+    const auto held = RunFrame(c, g, 1000);
+    REQUIRE(Count(held, addr::kInvincibleNoReaction) == 1);
+    CHECK(Count(held, addr::kEmitterSwitch) == 0);  // still perceived: only safe
+    CHECK(Verbs(held).empty());                     // no crawl
+    CHECK(g_lists.no_reaction.count({kLife, addr::kOurKey}) == 1);
+    CHECK(RunFrame(c, g, 1100).empty());            // once
+    // Downed while shielded: one key, the same writer (no second add).
+    w.lying = true;
+    c.Want(w);
+    CHECK(Count(RunFrame(c, g, 1200), addr::kInvincibleNoReaction) == 0);
+    w.lying = false;
+    w.shielded = false;
+    w.event = false;
+    c.Want(w);
+    const auto off = RunFrame(c, g, 2000);
+    CHECK(Count(off, addr::kInvincibleNoReaction) == 1);
+    CHECK_FALSE(g_lists.Holds(kLife, addr::kOurKey));
+}
+
 TEST_CASE("dbno body: shield and unseen through the game's own functions, on while down, off when up") {
     Guest g;
     Crawl c;

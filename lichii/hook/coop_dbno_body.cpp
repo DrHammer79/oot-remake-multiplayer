@@ -1440,7 +1440,8 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
                 ++(was == Pending::shield ? counts_.shield_on : counts_.unseen_on);
             }
             Note(std::string(was == Pending::shield ? "the game's invincibility (no reaction)" : "the game's perception emitter") +
-                 (pending_on_ ? (was == Pending::shield ? " on for our downed Link" : " off for our downed Link")
+                 (pending_on_ ? (was == Pending::shield ? (want_.lying ? " on for our downed Link" : " on: an event holds our Link while the world runs")
+                                                         : " off for our downed Link")
                               : (was == Pending::shield ? " off: our Link is up" : " on again: our Link is up")));
             break;
         }
@@ -1574,7 +1575,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
     for (const auto& [n, h] : puppets_) {
         puppets_held = puppets_held || h.on_at != 0;
     }
-    const bool need_block = want_.lying || shield_.on_at != 0 || unseen_.on_at != 0 || stand_due_ ||
+    const bool need_block = want_.lying || want_.shielded || shield_.on_at != 0 || unseen_.on_at != 0 || stand_due_ ||
                             want_.lying != was_lying_ || puppets_held || standing_ || releases_left_ > 0;
     if (block_ == 0) {
         if (!need_block || pending_ != Pending::none || (after_call && result == 0)) {
@@ -1589,7 +1590,7 @@ std::optional<CoopPuppet::Call> Crawl::Next(CoopPuppet::Guest& guest, bool after
 
     // Shield and unseen (any time, events too).
     if (!shield_.tried) {
-        if (auto c = Step(guest, shield_, Pending::shield, want_.life, main_base, want_.lying)) {
+        if (auto c = Step(guest, shield_, Pending::shield, want_.life, main_base, want_.lying || want_.shielded)) {
             return c;
         }
     }
