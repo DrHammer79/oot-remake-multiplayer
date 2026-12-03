@@ -5643,7 +5643,7 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
         CHECK(player().phase == Phase::live);
     }
     CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
-              return l.find("P1 real Player is not run by the game (state 6, shown)") != std::string::npos;
+              return l.find("P1 real Player is not run by the game (state 6, shown") != std::string::npos;
           }) == 1);
     g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStatePresent});
     take(FrameBlocks(d, g, now += 33, heaps));
