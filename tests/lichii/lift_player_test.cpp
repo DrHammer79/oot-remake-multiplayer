@@ -3201,3 +3201,149 @@ TEST_CASE("carry-fable-6: a carried Link stands, on its own screen and on its co
     CHECK(s.Held() == link);
     CHECK(s.Frame(false, link, false, wait, CoopCarriedPose::kHeld) == Do::release);
 }
+
+// carry-walk-fable (owner rc0130 3d547c248: "Carrying doesnt work if you drop someone and try to pick them up again
+// immediately"). B 17789 -> 17877 -> 18064: lift 4 thrown and never seen landed, lift 5 answered yes inside it.
+TEST_CASE("carry-walk-fable: a yes while the lift before it is still thrown starts a new held lift") {
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    Victim v;
+    Local l = Here();
+    l.lifter_holds = true;
+    std::uint64_t now = 1'000'000;
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 4}, l, close_by, now).refusal == proto::LiftRefusal::none);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {10.5f, 1.0f, 10.0f}, 4, {}, {}}, now);
+    CHECK(v.Frame(l, now += kFrame).input_off);
+    proto::LiftPlace thrown{1, 2, proto::LiftPhase::flying, {10.5f, 1.0f, 10.0f}, 4, {}, {}};
+    thrown.velocity = Vec3{3.0f, 8.0f, 0.0f};
+    v.Place(thrown, now);
+    REQUIRE(v.Thrown());
+    l.lifter_holds = false;
+    CHECK(v.Frame(l, now += kFrame).flying);
+    // The same carrier picks our Link up again at once (lift 5).
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 5}, l, close_by, now += kFrame).refusal == proto::LiftRefusal::none);
+    CHECK(v.Carried());
+    CHECK_FALSE(v.Thrown());
+    CHECK_FALSE(v.ThrowVelocity());
+    CHECK(v.Lift() == 5);
+    v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {10.5f, 1.0f, 10.0f}, 5, {}, {}}, now);
+    auto s = v.Frame(l, now += kFrame);
+    CHECK(s.input_off);
+    CHECK_FALSE(s.flying);
+    CHECK_FALSE(s.released);
+    // A late place of lift 4 changes nothing; lift 5 is held for as long as its places come and the Lifter holds.
+    v.Place(thrown, now);
+    CHECK(v.Carried());
+    l.lifter_holds = true;
+    for (int i = 0; i < 400; ++i) {  // past kThrownMaxUs since lift 4's throw
+        v.Place(proto::LiftPlace{1, 2, proto::LiftPhase::held, {10.5f, 1.0f, 10.0f}, 5, {}, {}}, now);
+        s = v.Frame(l, now += kFrame);
+        REQUIRE(s.input_off);
+        REQUIRE_FALSE(s.flying);
+    }
+    CHECK(v.By() == 1);
+}
+
+TEST_CASE("carry-walk-fable: a thrown Link is out of the hands: another player may pick it up, a held one is busy") {
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    Victim v;
+    Local l = Here();
+    l.lifter_holds = true;
+    std::uint64_t now = 1'000'000;
+    REQUIRE(v.Ask(proto::LiftAsk{1, 2, 1}, l, close_by, now).refusal == proto::LiftRefusal::none);
+    CHECK(v.Ask(proto::LiftAsk{3, 2, 1}, l, close_by, now).refusal == proto::LiftRefusal::busy);
+    proto::LiftPlace thrown{1, 2, proto::LiftPhase::flying, {10.5f, 1.0f, 10.0f}, 1, {}, {}};
+    thrown.velocity = Vec3{3.0f, 8.0f, 0.0f};
+    v.Place(thrown, now);
+    l.lifter_holds = false;
+    CHECK(v.Frame(l, now += kFrame).flying);
+    CHECK(v.Ask(proto::LiftAsk{3, 2, 7}, l, close_by, now).refusal == proto::LiftRefusal::none);
+    CHECK(v.By() == 3);
+    CHECK(v.Carried());
+}
+
+TEST_CASE("carry-walk-fable: thrown, out of the hands and never in Fall: its own after kThrownNoFallUs, not 4 s") {
+    const Vec3 close_by{10.5f, 0.0f, 10.0f};
+    const auto thrown_victim = [&](Victim& v, Local& l, std::uint64_t& now) {
+        l.lifter_holds = true;
+        REQUIRE(v.Ask(proto::LiftAsk{1, 2, 1}, l, close_by, now).refusal == proto::LiftRefusal::none);
+        CHECK(v.Frame(l, now += kFrame).input_off);
+        proto::LiftPlace thrown{1, 2, proto::LiftPhase::flying, {10.5f, 1.0f, 10.0f}, 1, {}, {}};
+        thrown.velocity = Vec3{3.0f, 8.0f, 0.0f};
+        v.Place(thrown, now);
+    };
+    SUBCASE("never Fall (B lift 4: 'Land' at once)") {
+        Victim v;
+        Local l = Here();
+        std::uint64_t now = 1'000'000;
+        thrown_victim(v, l, now);
+        l.main_verb = 1;
+        // Still in the hands (the throw's own steps): flying, however long.
+        for (int i = 0; i < 60; ++i) REQUIRE(v.Frame(l, now += kFrame).flying);
+        l.lifter_holds = false;
+        const std::uint64_t out = now + kFrame;
+        Victim::Step s;
+        while (v.By() != 0 && now < out + 2 * kThrownNoFallUs) s = v.Frame(l, now += kFrame);
+        CHECK(s.released);
+        CHECK(v.By() == 0);
+        CHECK(now - out >= kThrownNoFallUs);
+        CHECK(now - out < kThrownNoFallUs + 2 * kFrame);
+    }
+    SUBCASE("in Fall: only its own landing ends it") {
+        Victim v;
+        Local l = Here();
+        std::uint64_t now = 1'000'000;
+        thrown_victim(v, l, now);
+        l.lifter_holds = false;
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 120; ++i) REQUIRE(v.Frame(l, now += kFrame).flying);  // 2 s in the air
+        l.main_verb = 1;
+        CHECK(v.Frame(l, now += kFrame).released);
+    }
+    SUBCASE("the hold not known, or the verb not read: the guard as before") {
+        Victim v;
+        Local l = Here();
+        std::uint64_t now = 1'000'000;
+        thrown_victim(v, l, now);
+        l.lifter_holds = std::nullopt;
+        l.main_verb = 1;
+        for (int i = 0; i < 120; ++i) REQUIRE(v.Frame(l, now += kFrame).flying);
+    }
+}
+
+TEST_CASE("carry-walk-fable: put down and picked up again before the landed place: old lift landed, new one asked") {
+    std::uint64_t now = 0;
+    Lifter l = Carrying(now);
+    REQUIRE(l.Now() == Lifter::State::holding);
+    const std::uint16_t first = l.Lift();
+    // Put down: the game's Lifter lets go, no throw verb: flying places (still held on the carried game).
+    l.SetOurLift(OurLift::releasing);
+    l.SetOurThrow(false);
+    auto out = l.Frame(kLink, {LetGoCopy(Vec3{0.6f, 0.4f, 0.0f})}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::flying);
+    CHECK(l.Now() == Lifter::State::flying);
+    l.SetOurLift(OurLift::none);
+    out = l.Frame(kLink, {LetGoCopy(Vec3{0.6f, 0.2f, 0.0f})}, now += kFrame);
+    CHECK(l.Now() == Lifter::State::flying);
+    CHECK_FALSE(out.ask);
+    // Picked up again at once: PreLift and the Lifter holds this copy.
+    l.SetOurLift(OurLift::picking);
+    CopyView again = LetGoCopy(Vec3{0.6f, 0.1f, 0.0f});
+    again.held = true;
+    out = l.Frame(kLink, {again}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::landed);
+    CHECK(out.place->lift == first);
+    REQUIRE(out.ask);
+    CHECK(out.ask->lifted == 2);
+    CHECK(out.ask->lift != first);
+    CHECK(l.Now() == Lifter::State::asking);
+    CHECK(l.Held() == 2);
+    CHECK_FALSE(l.Blocked(2));
+    REQUIRE(l.Answer(proto::LiftAnswer{2, proto::kPlayerSelf, proto::LiftRefusal::none, out.ask->lift}, now));
+    CHECK(l.Now() == Lifter::State::holding);
+    out = l.Frame(kLink, {again}, now += kFrame);
+    REQUIRE(out.place);
+    CHECK(out.place->phase == proto::LiftPhase::held);
+    CHECK(out.place->lift == l.Lift());
+}
