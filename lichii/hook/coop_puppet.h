@@ -1068,6 +1068,15 @@ private:
         std::uint32_t throw_trace = 0;
         std::uint32_t throw_trace_number = 0;
         std::optional<Vec3> throw_trace_at;  // our Link's place on the trace's last frame (its step)
+        // round 2 (ThrowSpeedCall): the throw's flat speed through our Link's controller every frame of the flight.
+        std::uint64_t throw_speed_frame = 0;   // the director frame of its last step
+        std::uint32_t throw_speed_step = 0;    // calls made this frame (controller, then the body fallback)
+        std::uint32_t throw_speed_given = 0;   // frames the controller call was made this flight (0: nothing owed)
+        std::uint32_t throw_speed_pushed = 0;  // frames the body fallback was made this flight
+        std::optional<Vec3> throw_speed_at;    // our Link's place on the last frame
+        std::uint64_t throw_speed_ms = 0;
+        bool throw_speed_push = false;         // this frame's measure asks for the body fallback
+        float throw_speed_up = 0.0f;           // the up speed measured over the last frame, m/s
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
         // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
         CoopLiftPlayer::SeatRide seat_ride;
@@ -1281,6 +1290,7 @@ private:
     std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
     void ThrowTrace(Slot& slot, Guest& guest);  // throw-up-fable-2: log only
     bool ThrowClear(Slot& slot, Guest& guest);  // throw-up-fable-2: kept out from under our thrown Link
+    std::optional<Call> ThrowSpeedCall(Slot& slot, Guest& guest, std::uint64_t now_ms);  // round 2
     // carry-fable S2: our real Link rides the seat on the copy of the player carrying it (CoopLiftPlayer::SeatRide).
     std::optional<Call> SeatRideCall(Slot& slot, Guest& guest, bool ending);
     std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414
