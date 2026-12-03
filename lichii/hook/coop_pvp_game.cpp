@@ -310,13 +310,18 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
         if (!reading) {
             local.status |= proto::status::loading;  // no Link to read: a load
         }
-        for (const auto& h : hits) {
+        for (auto h : hits) {
             if (CoopPvpNativeGame::DropsLegacy(h.player_number, h.cause)) {
                 // PvP on real bodies judges this player's hits (PVP_STRIKE: every weapon, shot, blast and magic,
                 // gap 8): this one would count twice.
                 LOG_INFO(Core, "coop: pvp: hit from P{} (cause {}) dropped: its strikes are judged natively",
                          h.player_number, static_cast<int>(h.cause));
                 continue;
+            }
+            // sweep-fix-b1: a native attacker's melee 242 takes its weapon's own count, as its strikes do (the 242's
+            // fixed sword 2 was double the Kokiri Sword's 1).
+            if (const auto own = CoopPvpNativeGame::MeleeAmount(h.player_number, h.cause); own && *own > 0) {
+                h.amount = *own;
             }
             Hitter who;
             for (const auto& t : targets) {

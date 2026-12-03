@@ -533,6 +533,97 @@ TEST_CASE("pvp native: row 309 count: own table, else the game's count, a 0 swor
     CHECK(c.from == CountFrom::game);
 }
 
+TEST_CASE("pvp native: sweep-fix-b1: a 0-counted slash takes the game's own count, every slash the same") {
+    // Owner rc0130 game B, P1's Kokiri Sword: the attacker's game counted 0,0,0,1,0,1,0,1,0 (its copy of us in the
+    // game's invincible frames: a record of the same kind with no attack); before, every 0 took 2, every 1 took 1.
+    const Tables t = FirstTables();  // no kind rows: the game's count
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    KnownCounts known;
+    PathBInput in;
+    in.weapon = kWeaponKokiri;
+    const std::int32_t counted[] = {0, 0, 0, 1, 0, 1, 0, 1, 0};
+    std::uint32_t n = 1;
+    for (const std::int32_t c : counted) {
+        auto s = Strike(n++);
+        s.source = proto::PvpSource::sword;
+        s.amount = c;
+        const auto d = DecidePathB(s, true, sc.view, in, t, seq, mercy, kNow, nullptr, std::nullopt, &known);
+        REQUIRE(d);
+        CHECK(d->result.outcome == proto::PvpOutcome::taken);
+        CHECK(d->take == 1);
+        CHECK((d->from == (c == 0 ? (n <= 5 ? CountFrom::weapon : CountFrom::known) : CountFrom::game)));
+    }
+    // The spin (another kind) keeps its own count; a 0 spin after it takes the spin's, the slash keeps 1.
+    auto spin = Strike(n++);
+    spin.kind[1] = 2;
+    spin.amount = 2;
+    auto d = DecidePathB(spin, true, sc.view, in, t, seq, mercy, kNow, nullptr, std::nullopt, &known);
+    REQUIRE(d);
+    CHECK(d->take == 2);
+    spin = Strike(n++);
+    spin.kind[1] = 2;
+    spin.amount = 0;
+    d = DecidePathB(spin, true, sc.view, in, t, seq, mercy, kNow, nullptr, std::nullopt, &known);
+    REQUIRE(d);
+    CHECK(d->take == 2);
+    CHECK(d->from == CountFrom::known);
+    auto slash = Strike(n++);
+    slash.amount = 0;
+    d = DecidePathB(slash, true, sc.view, in, t, seq, mercy, kNow, nullptr, std::nullopt, &known);
+    REQUIRE(d);
+    CHECK(d->take == 1);
+    // Each sword its own: the Master Sword's first 0 takes its BaseAttack 2, not the Kokiri Sword's 1.
+    PathBInput master;
+    master.weapon = kWeaponMaster;
+    slash = Strike(n++);
+    slash.amount = 0;
+    d = DecidePathB(slash, true, sc.view, master, t, seq, mercy, kNow, nullptr, std::nullopt, &known);
+    REQUIRE(d);
+    CHECK(d->take == 2);
+    CHECK(d->from == CountFrom::weapon);
+    // Biggoron's: 4; no weapon our tables name: today's 242 amount; a shot at 0 stays a stun.
+    CHECK(CountPathB(t, kWeaponBiggoron, slash).amount == 4);
+    CHECK(CountPathB(t, kWeaponBroken, slash).from == CountFrom::fallback);
+    auto shot = slash;
+    shot.source = proto::PvpSource::shot;
+    CHECK(CountPathB(t, kWeaponKokiri, shot, 3).amount == 0);
+    // A known count is still held under our ceiling (it came from the attacker's word).
+    CHECK(CountPathB(t, kWeaponKokiri, slash, 1000).amount == CountCeiling(t, kWeaponKokiri));
+    // Per attacker, forgotten with it.
+    CHECK(known.Count(1, kWeaponKokiri, slash.kind) == 1);
+    CHECK_FALSE(known.Count(3, kWeaponKokiri, slash.kind));
+    known.Forget(1);
+    CHECK_FALSE(known.Count(1, kWeaponKokiri, slash.kind));
+    known.Note(1, kWeaponKokiri, slash.kind, 0);  // a 0 is never remembered
+    CHECK_FALSE(known.Count(1, kWeaponKokiri, slash.kind));
+    for (std::uint32_t k = 0; k < 2 * KnownCounts::kPerPlayer; ++k) {
+        proto::PvpKind kind{};
+        kind[0] = k;
+        known.Note(1, kWeaponKokiri, kind, 1);
+    }
+    known.Note(1, kWeaponKokiri, slash.kind, 3);
+    CHECK(known.Count(1, kWeaponKokiri, slash.kind) == 3);
+}
+
+TEST_CASE("pvp native: sweep-fix-b1: a native attacker's old melee 242 takes its weapon's own count") {
+    const Tables t = FirstTables();
+    const auto sword = static_cast<std::uint8_t>(proto::DamageCause::sword);
+    const auto hammer = static_cast<std::uint8_t>(proto::DamageCause::hammer);
+    const auto arrow = static_cast<std::uint8_t>(proto::DamageCause::arrow);
+    CHECK(LegacyMeleeAmount(t, kWeaponKokiri, sword) == 1);
+    CHECK(LegacyMeleeAmount(t, kWeaponMaster, sword) == 2);
+    CHECK(LegacyMeleeAmount(t, kWeaponBiggoron, sword) == 4);
+    CHECK(LegacyMeleeAmount(t, kWeaponStick, sword) == 2);
+    CHECK(LegacyMeleeAmount(t, kWeaponHammer, hammer) == 3);
+    CHECK_FALSE(LegacyMeleeAmount(t, kWeaponHammer, sword));
+    CHECK_FALSE(LegacyMeleeAmount(t, kWeaponKokiri, hammer));
+    CHECK_FALSE(LegacyMeleeAmount(t, kWeaponKokiri, arrow));
+    CHECK_FALSE(LegacyMeleeAmount(t, kWeaponBroken, sword));
+    CHECK_FALSE(LegacyMeleeAmount(t, kWeaponNone, sword));
+}
+
 TEST_CASE("pvp native: row 309 switch: the glue is on by default, 0 or off turns it off") {
     CHECK(GlueOn(nullptr));
     CHECK(GlueOn("1"));
