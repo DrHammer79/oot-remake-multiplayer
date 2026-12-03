@@ -1581,6 +1581,13 @@ public:
                 }
             }
         }
+        // Row 73 phase 2: a locked door's open Bool from another game (live, join, a host save load) opens a lock
+        // our game has loaded already (it reads the Bool only at its room's load): a key is lent at it.
+        for (const auto& r : report.received) {
+            if (r.key.kind == coop::protocol::FlagKeyKind::named && r.key.index == 0) {
+                CoopObjects::LockDoorFlagReceived(r.key.hash, r.before.value, r.after.value, r.from);
+            }
+        }
         // Chat notices (docs/setup.md): what another player's change gave us.
         if (notify_ && !report.received.empty()) {
             std::uint8_t self = 0;

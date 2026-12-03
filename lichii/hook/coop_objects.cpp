@@ -49,6 +49,7 @@
 // dropped, and an actor counts as gone only when two walks in a row miss it.
 
 #include "coop_objects.h"
+#include "coop_dungeon.h"
 #include "coop_life_gauge.h"
 #include "coop_strike.h"
 #include "coop_gold_mode.h"
@@ -494,6 +495,10 @@ std::vector<std::uint32_t>& OwnDropQueue() {  // our own key spends, for WorldSy
 bool& ForgetKeptFlag() {  // a host save load: WorldSync::ForgetKept before the next walk
     static bool f = false;
     return f;
+}
+std::vector<std::pair<std::uint32_t, std::uint8_t>>& LockDoorQueue() {  // row 73: door Bools come true, by whom
+    static std::vector<std::pair<std::uint32_t, std::uint8_t>> q;
+    return q;
 }
 struct TestStrike {
     std::string name;
@@ -3384,17 +3389,19 @@ public:
                 if (std::exchange(ForgetKeptFlag(), false)) {
                     world_.ForgetKept();
                 }
+                // Row 73 phase 2: a door Bool that came true elsewhere, after the reset's ForgetKept (the
+                // reset's own Bools re-make the records of locks still loaded here).
+                for (const auto& [flag, from] : LockDoorQueue()) {
+                    for (const CoopDungeon::LockDoor& lock : CoopDungeon::LocksOfDoorFlag(flag)) {
+                        world_.DoorOpenedElsewhere(lock.lock, from, server_now_us);
+                    }
+                }
+                LockDoorQueue().clear();
             }
             // dungeon-sync-b (#75): a lock another player opened is kept here and our player opens it
             // with a lent key, the game's own way: the door set unlocks only on the lock's
-            // ReceiveDoAttention pulse, so a deleted lock left the door shut. The lent key stays in our
-            // game (coop::host::LentKeys), so the group's count is right. LICHII_COOP_LOCK_DELETE=1:
-            // deleted, as in 0.11.0.
-            static const bool delete_locks = [] {
-                const char* v = std::getenv("LICHII_COOP_LOCK_DELETE");
-                return v != nullptr && std::string_view(v) == "1";
-            }();
-            world_.SetDeleteLocks(delete_locks);
+            // ReceiveDoAttention pulse. The lent key stays in our game (coop::host::LentKeys), so the
+            // group's count is right. (The 0.11.0 delete, LICHII_COOP_LOCK_DELETE=1, is removed: row 73.)
             // Row 98(2) trigger guards (Trigger::follow): another game's push of a block onto a press switch, its press
             // of a hammer switch or the box puzzle's last corner would raise our own asker's trigger here (a replay
             // that binds our Link): those world objects follow only once our game has played the event.
@@ -8540,6 +8547,16 @@ void QueueTestStun(std::string name) {
 void ForgetKeptBreaks() {
     std::lock_guard lock(KeyRefundMutex());
     ForgetKeptFlag() = true;
+}
+
+void LockDoorFlagReceived(std::uint32_t flag, std::uint32_t before, std::uint32_t after, std::uint8_t from) {
+    if (before != 0 || after == 0 || CoopDungeon::LocksOfDoorFlag(flag).empty()) {
+        return;
+    }
+    std::lock_guard lock(KeyRefundMutex());
+    if (LockDoorQueue().size() < 64) {
+        LockDoorQueue().emplace_back(flag, from);
+    }
 }
 
 std::vector<std::uint32_t> TakeKeyRefunds() {
