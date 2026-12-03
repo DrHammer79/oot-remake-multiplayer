@@ -77,19 +77,23 @@ Glue& TheGlue() {
 }  // namespace
 
 void FitSettings(std::vector<proto::ModSetting>& settings) {
-    // Whole entries only, never a cut value (a cut settings string is another world). The randomizer's values are
-    // counted first, so another mod's long value can never push the host's OOTRR settings string out (the guest
-    // would build its own settings: another world); they always fit (30000 + a seed and a few words < 48 KiB).
+    // Whole entries only, never a cut value (a cut settings string is another world). The randomizer's entries are
+    // counted first, for both limits (bytes and kMaxModSettingEntries), so other mods' entries can never push the host's
+    // OOTRR settings string or seed out (the guest would build its own settings: another world); they always fit
+    // (30000 + a seed and a few words < 48 KiB, a handful of entries). Co-op's own values lead the rest (the caller
+    // puts them first), so they come next.
     std::vector<bool> keep(settings.size(), false);
     std::size_t bytes = 0;
+    std::size_t count = 0;
     for (const bool rando : {true, false}) {
-        for (std::size_t i = 0; i < settings.size(); ++i) {
+        for (std::size_t i = 0; i < settings.size() && count < proto::kMaxModSettingEntries; ++i) {
             const proto::ModSetting& s = settings[i];
             if ((s.mod_id == proto::kRandoModId) != rando || s.value.size() > proto::kMaxModSettingValueChars ||
                 bytes + s.value.size() > proto::kMaxModSettingValuesBytes) {
                 continue;
             }
             bytes += s.value.size();
+            ++count;
             keep[i] = true;
         }
     }
@@ -372,10 +376,7 @@ void Frame(coop::host::Session* session) {
                         }
                     }
                 }
-                if (shared.size() > proto::kMaxModSettingEntries) {
-                    shared.resize(proto::kMaxModSettingEntries);
-                }
-                FitSettings(shared);
+                FitSettings(shared);   // (at most kMaxModSettingEntries, the randomizer's kept first)
                 if (g.shared_sent != shared) {
                     g.shared_sent = shared;
                     send_settings = proto::ModSettings{proto::kPlayerSelf, std::move(shared)};
