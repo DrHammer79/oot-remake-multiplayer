@@ -559,6 +559,24 @@ TEST_CASE("party hud: a second hit starts again from the life before it, a big h
     CHECK(game.Frame(HeartName(0, 0) + "/Pinch") == 0.0f);
 }
 
+TEST_CASE("party hud: a hit over a heart's edge with a part heart left goes straight to rest (no second part heart)") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<party::Block> blocks = {{"Saria", Quarters(9, 20)}};
+    const float top = party::TopFrom(0.15);
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 1000));
+    blocks[0].hearts = Quarters(7, 20);                          // 9 -> 7: the part heart now on the second heart, 3/4
+    for (const std::uint64_t t : {2000u, 2500u, 3100u, 3500u, 6000u}) {
+        REQUIRE(hud.Step(game, blocks, 0.15, nullptr, t));
+        CHECK(game.Where("Pa_CoopGauge_0") == party::HeartAt(top, 1));   // never the third heart's
+        CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 25.0f);          // never emptier than 3/4
+        CHECK(game.Frame("Pa_CoopGauge_0/GlowGauge") == 75.0f);
+        CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == 0.0f);
+    }
+    for (int i = 0; i < 5; ++i) CHECK(game.Frame(HeartName(0, i) + "/GlowState") == 0.0f);
+}
+
 TEST_CASE("party hud: a rise glows as before (GlowState 3, Glow played), GlowGauge set by the rest rule") {
     FakeGame game;
     game.Hud();
