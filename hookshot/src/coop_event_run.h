@@ -61,12 +61,12 @@ struct SettingKinds {
     bool thoroughly;      // event +0x3b8 0x100000: the components' lists pause kind 4
     bool hides;           // the game's hiding (kept)
 };
-inline constexpr std::array<SettingKinds, 4> kSettingKinds = {{
+inline constexpr SettingKinds kSettingKinds[] = {
     {Setting::none, false, false, false},                 // 479 rows: the game's own "world runs" events
     {Setting::all_pause, true, false, false},             // talk, signs, shops, Navi, item get (phase 1)
     {Setting::obstacle_hide, true, false, true},          // TimelineEvent family / AllHideEvent / ObstacleHide* (phase 2)
     {Setting::all_hide_thoroughly, true, true, true},     // Dm_Ending_0000, Dm_Kokiri_0090, Dm_SageRoom_0027 (phase 2)
-}};
+};
 
 enum class Answer : std::uint8_t { apply, refuse };
 
