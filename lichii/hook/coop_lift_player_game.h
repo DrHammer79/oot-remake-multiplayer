@@ -37,6 +37,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
 // Any thread (the input-off wrap): another player's Link holds ours, so our Link's own input check answers
 // "off" (the game's check main+0x3025850, wrap 18).
 bool OurInputOff();
+// throw-fable-2: thrown, flying and out of the carrier's hands: our Link's buttons are NOT held off (its sticks are):
+// the game's own jump attack out of Fall. Only meaningful while OurInputOff(). Any thread.
+bool OurFlightButtons();
 
 
 // Read()'s step (coop_hook.cpp): while our Link is lifted, its reading's animation is the carried pose

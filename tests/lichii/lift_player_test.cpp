@@ -1612,6 +1612,48 @@ TEST_CASE("row 419: a thrown flight ends on the game's own landing (Fall, then a
     CHECK_FALSE(v.Thrown());
 }
 
+TEST_CASE("throw-fable-2: a thrown Link's buttons reach it once out of the hands, and its jump attack is the flight") {
+    std::uint64_t now = 0;
+    Victim v = ThrownVictim(now);
+    Local l = At(Vec3{1, 2, 3});
+    // Thrown, the carrier's Lifter still holds us (or not known): no button yet.
+    l.main_verb = verb::kThrow;
+    l.lifter_holds = true;
+    CHECK_FALSE(v.Frame(l, now += kFrame).buttons);
+    l.lifter_holds.reset();
+    CHECK_FALSE(v.Frame(l, now += kFrame).buttons);
+    // Out of the hands, falling: buttons on, the sticks still off.
+    l.lifter_holds = false;
+    l.main_verb = verb::kFall;
+    auto s = v.Frame(l, now += kFrame);
+    CHECK(s.flying);
+    CHECK(s.buttons);
+    CHECK(s.input_off);
+    CHECK_FALSE(s.attacking);
+    // The game's own jump attack out of the fall: still the flight (not a landing).
+    l.main_verb = verb::kJumpAttack;
+    for (int i = 0; i < 30; ++i) {
+        s = v.Frame(l, now += kFrame);
+        CHECK(s.flying);
+        CHECK(s.attacking);
+        CHECK(s.input_off);
+        CHECK_FALSE(s.released);
+    }
+    // Its own landing (any other verb) ends the flight: everything back.
+    l.main_verb = verb::kFall - 1;  // Land
+    s = v.Frame(l, now += kFrame);
+    CHECK(s.released);
+    CHECK_FALSE(s.buttons);
+    CHECK_FALSE(s.input_off);
+    CHECK(v.By() == 0);
+    // A jump attack with no Fall read before it (started the frame of the release) is in the air as well.
+    Victim w = ThrownVictim(now);
+    l.main_verb = verb::kJumpAttack;
+    CHECK(w.Frame(l, now += kFrame).attacking);
+    l.main_verb = verb::kFall - 1;
+    CHECK(w.Frame(l, now += kFrame).released);
+}
+
 TEST_CASE("lift-throw-0131-2: only the proven SetLinearVelocity of the Player controller is called") {
     namespace tv = thrown_velocity;
     namespace cg = carried_gravity;
