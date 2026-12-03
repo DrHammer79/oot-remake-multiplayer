@@ -1696,6 +1696,23 @@ struct GamePlace {
 };
 void WatchGamePlaces(bool on);
 void SetGameHolds(std::uint8_t number);
+// Row 430 (owner rc0130: "name tags also don't really match"): a name tag was placed from its player's network place,
+// never from where the copy is drawn here. A copy the director leaves to the game (carried in our Link's or another
+// copy's hands, let go, thrown) is drawn somewhere else, so the tag floated beside the pair, at a different spot on
+// each screen. ShownPlace: where the main director's drawn copy of `player` (its plain copy or its drawn look donor)
+// was on its last frame: the place it wrote, or, left to the game, the place the game had it. Nothing when that copy
+// was not drawn in the last kShownFreshMs (hidden, another scene, no copies): the tag keeps the network place. Any
+// thread; co-op idle: always nothing.
+struct ShownAt {
+    Vec3 place{};
+    std::uint64_t at_ms = 0;  // steady ms; 0 never
+};
+inline constexpr std::uint64_t kShownFreshMs = 250;  // (as GamePlaces)
+inline std::optional<Vec3> FreshShown(const ShownAt& shown, std::uint64_t now_ms) {
+    if (shown.at_ms == 0 || now_ms < shown.at_ms || now_ms - shown.at_ms > kShownFreshMs) return std::nullopt;
+    return shown.place;
+}
+std::optional<Vec3> ShownPlace(std::uint8_t player);
 // Row 312 round 4: whether our Link plays its own lift now (CoopLiftPlayer::OurLinkLifts of its main animation),
 // set each frame by the lift glue; the director leaves a copy the game raises in our Link's hands to the game from
 // the first frame (Slot::lift_yield), before the Lifter asks. Not said for kOurLiftStaleMs: no lift. Any thread.
