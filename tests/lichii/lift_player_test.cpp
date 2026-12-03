@@ -2950,6 +2950,10 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
         {
             // hold-c: the game's own request for the carry (main+0x26c3fb0), byte for byte.
             const std::uint64_t at = 0x5000;
+            // carry-walk-fable-7: the request goes on the Lift sub action's channel (main+0x27e5c64 / 0x27e5ce4:
+            // mov w1, #1), one 0xd8 channel after channel 0 (main+0x49ae40-0x49ae5c), never on the main state's.
+            CHECK(CoopCarriedPose::kWalkChannel == 1);
+            CHECK(CoopCarriedPose::kWalkChannelAt == CoopCarriedPose::kWalkChannel0 + 0xd8);
             const auto r = CoopCarriedPose::WalkRequest(at, 0x7100, "Move");
             REQUIRE(r);
             const auto u64 = [&r](std::size_t o) { std::uint64_t v = 0; std::memcpy(&v, r->data() + o, 8); return v; };

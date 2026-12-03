@@ -3703,7 +3703,8 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         return v == coop::protocol::kAsVarIntUnsent ? "?" : std::to_string(v);
     };
     // carry-walk-fable-5: the game's own carry request this real Player's animation component was handed and not yet
-    // taken back (below), and what its channel 0 held before (texts inline).
+    // taken back (below), and what that channel held before (texts inline). carry-walk-fable-7: channel 1, the
+    // Lift sub action's (CoopCarriedPose::kWalkChannel), not the main state's channel 0.
     static std::array<bool, CoopCarriedPose::Carriers::kNumbers> s_handed{}, s_kept_any{};
     static std::array<std::array<std::uint8_t, CoopCarriedPose::kWalkRequestBytes>,
                       CoopCarriedPose::Carriers::kNumbers> s_kept{};
@@ -3798,8 +3799,8 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                 ", WeaponType " + IntOf(3) + " (the first two are written on its real Player; slot 0 follows '" +
                 sample + "')");
         }
-        // carry-walk-fable-5: the component and what its channel 0 holds now (main+0x49ae40: component + 0x230; each
-        // entry's text read through its own char*).
+        // carry-walk-fable-5: the component and what a channel of it holds now (main+0x49ae40: component + 0x230 +
+        // 0xd8 a channel; each entry's text read through its own char*).
         constexpr std::uint64_t kComponents = 0x270, kAnimComponent = 0x358;  // [[actor+0x270]+0x358]
         constexpr std::uint64_t kSubmitRequest = 0x49ae20;    // (component, channel, request)
         constexpr std::uint64_t kRequestVtableCell = 0x4c7ec10;  // the request's vtable: [cell] + 0x10 (0x26c3fc8)
@@ -3809,9 +3810,9 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                           ReadValue(guest, slot.actor + kComponents, table) && table != 0 &&
                           ReadValue(guest, table + kAnimComponent, component) && component != 0 &&
                           ReadValue(guest, input_.main_base + kRequestVtableCell, vtable) && vtable != 0;
-        const auto Channel = [&]() -> std::optional<WalkImage> {
+        const auto Channel = [&](std::uint64_t channel_at) -> std::optional<WalkImage> {
             WalkImage raw{}, image{};
-            if (!have || !guest.Read(component + CoopCarriedPose::kWalkChannel0, raw.data(), raw.size())) {
+            if (!have || !guest.Read(component + channel_at, raw.data(), raw.size())) {
                 return std::nullopt;
             }
             for (std::size_t i = 0; i < 4; ++i) {
@@ -3825,9 +3826,37 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
             std::memcpy(image.data() + 0xc8, raw.data() + 0xc8, 0x10);  // the masks and the flags
             return image;
         };
-        const std::optional<WalkImage> channel = Channel();
+        // carry-walk-fable-7: ours is on the Lift sub action's channel (CoopCarriedPose::kWalkChannel has the
+        // game's code): its main state's 'Wait' / 'Move' on channel 0 no longer replaces it.
+        const std::optional<WalkImage> channel = Channel(CoopCarriedPose::kWalkChannelAt);
+        // For the log (the owner's next play decides what the game's own states see): the component's flag word
+        // (+0x1c3c, bit 10 = its Lifter holds) and +0x28 (bit 12: the word is computed), its Lifter's link
+        // (+0x1a8) and generation (+0x1c0), the held actor's state (+0x2c), and what its main state has on channel 0.
+        const auto Proof = [&]() -> std::string {
+            if (!have) return "component not read";
+            std::uint16_t word = 0;
+            std::uint32_t bits = 0, link = 0, generation = 0, held_state = 0;
+            std::uint64_t lifter = 0, record = 0, held = 0;
+            ReadValue(guest, component + 0x1c3c, word);
+            ReadValue(guest, component + 0x28, bits);
+            const bool lifter_read = ReadValue(guest, table + CoopLiftPlayer::held::kComponentLifter, lifter) &&
+                                     lifter != 0 && ReadValue(guest, lifter + 0x1a8, link) &&
+                                     ReadValue(guest, lifter + 0x1c0, generation);
+            const bool held_read = lifter_read && ReadValue(guest, lifter + 0x1b8, record) && record != 0 &&
+                                   ReadValue(guest, record + 0x40, held) && held != 0 &&
+                                   ReadValue(guest, held + 0x2c, held_state);
+            const std::optional<WalkImage> main_state = Channel(CoopCarriedPose::kWalkChannel0);
+            return "component +0x1c3c " + Hex(word) + " +0x28 " + Hex(bits) +
+                   (lifter_read ? ", Lifter +0x1a8 " + Hex(link) + " +0x1c0 " + Hex(generation) : ", Lifter not read") +
+                   (held_read ? ", held +0x2c " + std::to_string(held_state) : ", held not read") + ", channel 0 " +
+                   (main_state ? "'" + std::string(CoopCarriedPose::WalkRequestText(*main_state, 0)) + "' mask " +
+                                     std::to_string((*main_state)[0xc8]) + " + '" +
+                                     std::string(CoopCarriedPose::WalkRequestText(*main_state, 1)) + "' mask " +
+                                     std::to_string((*main_state)[0xc9])
+                               : "not read");
+        };
         // The take-back, before anything else of the layer once the arms are no longer wanted (the carry is over, or
-        // its player's sample is a Lift* command again: the put-down, the throw): if channel 0 still holds ours, the
+        // its player's sample is a Lift* command again: the put-down, the throw): if our channel still holds ours, the
         // request we replaced goes back through the same call (its own last one: the component is as it was before
         // the carry), or an empty one when none was read (the channel as the game's own clears leave it: every bit
         // falls to the other channels, or 'Wait'). Not ours any more: its own state already handed another, nothing
@@ -3839,7 +3868,8 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                 const std::uint64_t at = slot.block + block::kWalkRequest;
                 const WalkImage back = CoopCarriedPose::WalkRequestAt(
                     s_kept_any[number] ? s_kept[number] : WalkImage{}, at, vtable + 0x10);
-                Say(who + " carry walk layer over: its real Player's animation component gets the request it held " +
+                Say(who + " carry walk layer over: its real Player's animation component's channel " +
+                    std::to_string(CoopCarriedPose::kWalkChannel) + " gets the request it held " +
                     "before the carry back ('" + std::string(CoopCarriedPose::WalkRequestText(back, 0)) + "' mask " +
                     std::to_string(back[0xc8]) + ", '" + std::string(CoopCarriedPose::WalkRequestText(back, 1)) +
                     "' mask " + std::to_string(back[0xc9]) + (s_kept_any[number] ? ")" : "; none was read: empty)"));
@@ -3848,13 +3878,14 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                     Call c;
                     c.function = input_.main_base + kSubmitRequest;
                     c.x[0] = component;
-                    c.x[1] = 0;
+                    c.x[1] = CoopCarriedPose::kWalkChannel;
                     c.x[2] = at;
                     pending_ = Pending::carrier_pose;
                     return c;
                 }
             } else {
-                Say(who + " carry walk layer over: its real Player's animation component " +
+                Say(who + " carry walk layer over: its real Player's animation component's channel " +
+                    std::to_string(CoopCarriedPose::kWalkChannel) + " " +
                     (channel ? "already holds another request ('" +
                                    std::string(CoopCarriedPose::WalkRequestText(*channel, 0)) + "'): nothing to take back"
                              : "was not read: nothing taken back"));
@@ -3903,11 +3934,23 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
             constexpr std::uint64_t kPartSlots = 0xfe0;           // component: s32 AS slot of mask bit 0, 1, 2, 3
             const std::uint64_t at = slot.block + block::kWalkRequest;
             std::array<std::int32_t, 4> parts{-1, -1, -1, -1};
-            // carry-walk-fable-5: what channel 0 holds that is not ours is kept for the take-back (its own state's
+            // carry-walk-fable-5: what our channel holds that is not ours is kept for the take-back (its own state's
             // last request, also one it handed in the middle of the carry).
             if (channel && !CoopCarriedPose::WalkRequestOurs(*channel)) {
                 s_kept[number] = *channel;
                 s_kept_any[number] = true;
+                // carry-walk-fable-7: ours was there and something of its own handed this channel another request
+                // (not expected: no Lift, item or other sub action of its own runs while it carries). Said, with what
+                // the game's states see, the first times of a carry and then every 60th.
+                static std::array<std::uint32_t, CoopCarriedPose::Carriers::kNumbers> s_replaced{};
+                if (!s_handed[number]) s_replaced[number] = 0;
+                if (s_handed[number] && (++s_replaced[number] <= 3 || s_replaced[number] % 60 == 0)) {
+                    Say(who + " carry walk layer: its real Player's own code handed channel " +
+                        std::to_string(CoopCarriedPose::kWalkChannel) + " '" +
+                        std::string(CoopCarriedPose::WalkRequestText(*channel, 0)) + "' mask " +
+                        std::to_string((*channel)[0xc8]) + " over ours (time " + std::to_string(s_replaced[number]) +
+                        " this carry; " + Proof() + "): handed again");
+                }
             } else if (!channel) {
                 s_kept_any[number] = false;
             }
@@ -3916,8 +3959,10 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
             if (walk.Asks() <= 1 || walk.Asks() % 30 == 0) {
                 Say(who + " carry walk layer: the game's own request " +
                     (request ? "handed to" : "NOT handed to (no component, vtable or name too long)") +
-                    " its real Player's animation component: '" + std::string(CoopCarriedPose::kWalkCommand) +
-                    "' mask 0xe + '" + command + "' mask 1 (ask " + std::to_string(walk.Asks()) + "; mask bits 0-3 are" +
+                    " its real Player's animation component on channel " +
+                    std::to_string(CoopCarriedPose::kWalkChannel) + ": '" + std::string(CoopCarriedPose::kWalkCommand) +
+                    "' mask 0xe + '" + command + "' mask 1 (ask " + std::to_string(walk.Asks()) + "; " + Proof() +
+                    "; mask bits 0-3 are" +
                     " AS slots " + std::to_string(parts[0]) + "/" + std::to_string(parts[1]) + "/" +
                     std::to_string(parts[2]) + "/" + std::to_string(parts[3]) + "; slots " + std::to_string(upper) +
                     "-" + std::to_string(upper + CoopCarriedPose::kUpperSlots - 1) + " play " + upper_all +
@@ -3928,7 +3973,7 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                 Call c;
                 c.function = input_.main_base + kSubmitRequest;
                 c.x[0] = component;
-                c.x[1] = 0;
+                c.x[1] = CoopCarriedPose::kWalkChannel;
                 c.x[2] = at;
                 pending_ = Pending::carrier_pose;
                 return c;
