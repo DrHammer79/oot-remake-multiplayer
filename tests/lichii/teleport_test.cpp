@@ -364,6 +364,34 @@ TEST_CASE("teleport: no map change event under a game menu, asked once it closes
     CHECK(*a.scene == "HyruleField_Child");
 }
 
+TEST_CASE("teleport: a game menu holds the give-up clock at most kMenuWaitUs, then the trip is given up (gamebreak-sweep-0130)") {
+    // A menu reading stuck at true must not keep the trip (and Underway) for ever.
+    Trip trip(true);
+    Local menu = At("KokiriForest_Child", 0, 0, 0);
+    menu.menu = true;
+    trip.Start(2, "B", menu, 0);
+    REQUIRE(trip.Accepted(2, Target("HyruleField_Child", 0, 0, 0), menu, kS).scene);
+    Trip::Actions a;
+    int said = 0;
+    std::uint64_t t = kS;
+    for (; t < kS + Trip::kMenuWaitUs; t += kS / 2) {
+        a = trip.Tick(menu, t);
+        CHECK_FALSE(a.cancel_scene);
+        said += a.menu_wait_over ? 1 : 0;
+    }
+    CHECK(said == 0);
+    CHECK(trip.phase() == Trip::Phase::travelling);
+    for (; t < kS + Trip::kMenuWaitUs + 2 * Trip::kGiveUpUs && trip.phase() == Trip::Phase::travelling; t += kS / 2) {
+        a = trip.Tick(menu, t);
+        said += a.menu_wait_over ? 1 : 0;
+    }
+    CHECK(said == 1);
+    CHECK(trip.phase() == Trip::Phase::idle);
+    CHECK(a.cancel_scene);
+    CHECK(Has(a.lines, "did not change scene in time"));
+    CHECK(t > kS + Trip::kMenuWaitUs + Trip::kGiveUpUs);   // the normal give-up time after the cap, not at once
+}
+
 TEST_CASE("teleport: a load the game's own event asked is never given up nor emptied (teleport-load-0130)") {
     Trip trip(true);
     const Local here = At("KokiriForest_Child", 0, 0, 0);
