@@ -86,6 +86,12 @@ inline constexpr std::uint64_t kActorRotation = 0x328;
 inline constexpr std::uint64_t kActorPositionRequest = 0x358;
 inline constexpr std::uint64_t kActorRotationRequest = 0x364;
 inline constexpr std::uint32_t kStatePresent = 4;
+// The actor's request word (u32, its step main+0x1a64ac reads it): bits 10-15 are the game's suspend reasons. One set
+// on a present actor asks state 5 (main+0x1a6608 -> 0x1a67a8 writes 5 and calls vtable +0xc8); state 5 goes back
+// to 4 only once all six are clear (main+0x1a66f0). The only setters are in main+0xadbe0 (0xafe84 and 0xb00a4:
+// 0x400 << reason). Read for the log only (pickup-invis-fable-2), never written.
+inline constexpr std::uint64_t kActorRequest = 0x30;
+inline constexpr std::uint32_t kRequestSuspendReasons = 0xfc00;
 inline constexpr std::uint64_t kLinkHolder = 0x08;
 inline constexpr std::uint64_t kLinkId = 0x10;
 inline constexpr std::uint64_t kHolderActor = 0x40;
