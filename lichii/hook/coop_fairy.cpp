@@ -231,7 +231,8 @@ Vec3 Follower::Goal(const CoopPuppet::Target& puppet, float t, std::uint8_t numb
 
 CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64_t now_ms,
                                    std::uint32_t live, const std::optional<Vec3>& local,
-                                   const std::map<std::uint8_t, coop::protocol::NaviSample>& navis) {
+                                   const std::map<std::uint8_t, coop::protocol::NaviSample>& navis,
+                                   const OnPlayer& on_player) {
     CoopPuppet::Input out;
     out.main_base = puppets.main_base;
     out.scene = puppets.scene;
@@ -302,10 +303,29 @@ CoopPuppet::Input Follower::Follow(const CoopPuppet::Input& puppets, std::uint64
             }
             sampled_logged_[p.number] = sampled;
         }
-        const Vec3 goal = sampled ? SampledGoal(p, navi->second) : Goal(p, t, p.number, calling);
+        // design-navi-target phase 2: her player's Navi is locked on a player: over that player's body as shown
+        // here (their game measured her place from it), not beside her own player's puppet. A call comes first.
+        std::optional<Vec3> over;
+        const auto on = on_player.find(p.number);
+        if (on != on_player.end() && !calling) {
+            over = on->second.second;
+            const std::pair<std::uint8_t, bool> now_over{on->second.first, over.has_value()};
+            const auto was = over_logged_.find(p.number);
+            if ((was == over_logged_.end() || was->second != now_over) && log_) {
+                log_(over ? "P" + std::to_string(p.number) + "'s Navi over P" + std::to_string(now_over.first) +
+                                "'s head as shown here (NAVI_STATE target)"
+                          : "P" + std::to_string(p.number) + "'s Navi is on P" + std::to_string(now_over.first) +
+                                ", whose body has no place here: placed from NAVI_SAMPLE");
+            }
+            over_logged_[p.number] = now_over;
+        } else if (over_logged_.erase(p.number) != 0 && log_ && !calling) {
+            log_("P" + std::to_string(p.number) + "'s Navi let go of the player: placed from NAVI_SAMPLE again");
+        }
+        const Vec3 goal = over ? *over : sampled ? SampledGoal(p, navi->second) : Goal(p, t, p.number, calling);
         Track track{goal, now_ms};
-        // A sampled place is already where she trails in her own game: drawn there, at the puppet as it is now.
-        if (const auto it = tracks_.find(p.number); !sampled && it != tracks_.end()) {
+        // A sampled place is already where she trails in her own game: drawn there, at the puppet as it is now. Her
+        // place over a player closes at follow_rate (the step from her sampled place, and each NAVI_STATE's lag).
+        if (const auto it = tracks_.find(p.number); (over || !sampled) && it != tracks_.end()) {
             const Track& was = it->second;
             const float dt =
                 now_ms > was.ms ? static_cast<float>(now_ms - was.ms) / 1000.0f : 0.0f;
@@ -548,6 +568,7 @@ void Wings::Frame(CoopPuppet::Guest& guest, std::uint64_t main_base,
 #include "coop_link_sound.h"
 #include "coop_look_share.h"
 #include "coop_puppet_config.h"
+#include "coop_pvp_native.h"
 
 namespace CoopFairy {
 
@@ -798,6 +819,7 @@ struct NaviShare {
     std::uint64_t state_search_ms = 0;
     std::array<std::optional<std::int32_t>, CoopNaviState::kProps> state_index{};
     std::optional<CoopNaviState::State> logged_state;
+    std::uint8_t logged_no_body = 0;  // phase 2: the locked player whose body had no shown place, as last logged
     // OwnNaviAttention: 0x100 | type while in a session and read, 0 otherwise (written by the present thread).
     std::atomic<std::uint32_t> own_type{0};
 };
@@ -994,10 +1016,21 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
         }
     }
     CoopPuppet::StampDrawing(puppets, now_ms);
+    // design-navi-target phase 2: each player whose Navi is locked on a player: her place over that body as shown here.
+    Follower::OnPlayer on_player;
+    if (session != nullptr && !NaviStateOff()) {
+        const std::uint8_t self = session->with_client([](coop::net::Client& c) { return c.player_number(); });
+        const CoopNaviState::ShownPlace shown = [](std::uint8_t n) { return CoopPuppet::ShownBodyPlace(n); };
+        for (const auto& [number, state] : TheShare().states.Fresh(SteadyMs())) {
+            if (state.target == 0 || state.target == number) continue;
+            on_player[number] = {state.target, CoopNaviState::Place(state, number, self, position, shown)};
+        }
+    }
     glue.director->SetInput(glue.follower->Follow(puppets, now_ms, CoopPuppet::LivePuppets(), position,
                                                   TheShare().samples.Fresh(SteadyMs(), [](std::uint8_t number) {
                                                       return CoopShowDelay::Us(number) / 1000;  // the puppet's lateness
-                                                  })));
+                                                  }),
+                                                  on_player));
 }
 
 namespace {
@@ -1005,7 +1038,34 @@ namespace {
 // design-navi-target phase 1: our Npc_Navi's look state (her XLink property values, read where her AI's setter writes
 // them: [[xlink+0x70]+0x98][index]) sent as NAVI_STATE. The indices are found by name, read only, once per Navi actor
 // (again at most every Wings::kSearchMs while one is missing). No Navi, or one not read: no target (None).
-void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session* session, std::uint64_t now_ms) {
+// Phase 2: while our lock-on (the cursor manager's ActorLink, CoopPvpNative::kCursorLockLink) names a body of another
+// player (any of their live _Pvp bodies), `target` is that player and `rel` her place minus their body as SHOWN here
+// (CoopPuppet::ShownBodyPlace), the body every other screen anchors her to.
+std::uint8_t LockedPlayer(CoopPuppet::Guest& guest, std::uint64_t main_base) {
+    namespace pn = CoopPvpNative;
+    std::uint64_t manager = 0;
+    std::uint32_t lock_id = pn::kNoLockId;
+    if (main_base == 0 || !guest.Read(main_base + pn::kCursorManagerSlot, &manager, sizeof manager) || manager == 0 ||
+        !guest.Read(manager + pn::kCursorLockLink + pn::kLinkActorId, &lock_id, sizeof lock_id) ||
+        lock_id == pn::kNoLockId) {
+        return 0;
+    }
+    const auto& director = CoopPuppet::TheDirector();
+    std::vector<CoopNaviState::Body> bodies;
+    for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
+        std::vector<std::uint64_t> actors{director.LivePvpAimActor(n), director.LivePvpActor(n)};
+        for (const std::uint64_t a : director.LivePvpParkedActors(n)) actors.push_back(a);
+        for (const std::uint64_t a : actors) {
+            CoopNaviState::Body b;
+            b.player = n;
+            if (a != 0 && guest.Read(a + pn::kActorId, &b.id, sizeof b.id)) bodies.push_back(b);
+        }
+    }
+    return CoopNaviState::PlayerOfLock(lock_id, bodies);
+}
+
+void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session* session, std::uint64_t main_base,
+                    const NaviSeen& seen, std::uint64_t now_ms) {
     if (NaviStateOff()) {
         s.own_type.store(0, std::memory_order_relaxed);
         return;
@@ -1038,17 +1098,30 @@ void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session*
             }
         }
     }
-    const CoopNaviState::State now = CoopNaviState::FromValues(values);
+    CoopNaviState::State now = CoopNaviState::FromValues(values);
+    if (const std::uint8_t target = seen.present ? LockedPlayer(guest, main_base) : 0; target != 0) {
+        now = CoopNaviState::WithTarget(now, target, seen.position, CoopPuppet::ShownBodyPlace(target));
+        if (now.target == 0 && s.logged_no_body != target) {
+            s.logged_no_body = target;
+            LOG_INFO(Core, "coop: navi state: our lock-on is on P{}, whose body has no shown place here (or she is over "
+                     "{} m from it): sent with no target, the others place her by NAVI_SAMPLE",
+                     target, coop::protocol::kMaxNaviOffset);
+        }
+    }
+    if (now.target != 0) s.logged_no_body = 0;
     s.own_type.store(0x100u | now.type, std::memory_order_relaxed);
     const auto m = s.state_sender.Tick(now, now_ms);
     if (!m) {
         return;
     }
     const bool sent = session->with_client([&](coop::net::Client& c) { return c.send(*m); });
-    if (s.logged_state != now) {
+    if (!s.logged_state || !CoopNaviState::Sender::SameLook(*s.logged_state, now)) {  // (not her place alone)
         s.logged_state = now;
-        LOG_INFO(Core, "coop: navi state: ours type {} lock {} hidden {}, sending NAVI_STATE{}", now.type,
+        LOG_INFO(Core, "coop: navi state: ours type {} lock {} hidden {} target {}, sending NAVI_STATE{}", now.type,
                  CoopNaviState::ValueOf(now, CoopNaviState::kLockingOn), CoopNaviState::ValueOf(now, CoopNaviState::kHidden),
+                 now.target != 0 ? fmt::format("P{} ({:.2f} {:.2f} {:.2f} from their body)", now.target, now.rel[0],
+                                               now.rel[1], now.rel[2])
+                                 : std::string("none"),
                  sent ? "" : " (not sent)");
     }
 }
@@ -1084,7 +1157,7 @@ void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Sessio
                        guest.Read(s.navi + pa::kActorPosition, seen.position.data(), sizeof seen.position) &&
                        guest.Read(s.navi + pa::kActorRotation, seen.rotation.data(), sizeof seen.rotation);
     }
-    ShareNaviState(guest, s, session, now_ms);
+    ShareNaviState(guest, s, session, main_base, seen, now_ms);
     const auto m = s.sender.Tick(seen, link_position, link_rotation, now_ms);
     if (!m) {
         return;

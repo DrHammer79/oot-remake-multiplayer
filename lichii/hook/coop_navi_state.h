@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -54,7 +56,8 @@ inline constexpr std::array<std::string_view, kProps> kPropNames{
     "\xe9\x9a\xa0\xe3\x82\x8c\xe3\x81\xa6\xe3\x81\x84\xe3\x82\x8b\xe3\x81\x8b",  // 隠れているか
 };
 
-// What one player's Navi shows. `target` and `rel` are phase 2's (zero in phase 1).
+// What one player's Navi shows; `target` the player she is locked on and `rel` her place minus that player's shown
+// body's place (phase 2).
 struct State {
     std::uint8_t type = coop::protocol::kNaviAttentionNone;
     std::uint8_t flags = 0;  // coop::protocol::kNaviLockingOn, kNaviHidden
@@ -125,16 +128,78 @@ std::optional<std::int32_t> FindIndex(Read&& read, std::uint64_t xlink, std::str
     return std::nullopt;
 }
 
+// design-navi-target phase 2: who our Navi is locked on. One live body of another player as our game has it: the
+// shown `_Pvp` body, a parked twin or donor, a lift's spare (CoopPuppet::Director::LivePvp*); `id` the game's actor id
+// [actor + 0x18], what the lock-on manager's ActorLink keeps (CoopPvpNative::kLinkActorId).
+struct Body {
+    std::uint8_t player = 0;
+    std::uint32_t id = 0xffffffffu;
+};
+inline constexpr std::uint32_t kNoLock = 0xffffffffu;  // (CoopPvpNative::kNoLockId)
+// The player whose body our lock-on names; 0: no lock, or a lock on anything else (an enemy, a sign, an NPC).
+inline std::uint8_t PlayerOfLock(std::uint32_t lock_id, const std::vector<Body>& bodies) {
+    if (lock_id == kNoLock) return 0;
+    for (const Body& b : bodies) {
+        if (b.player != 0 && b.player <= coop::protocol::kMaxPlayers && b.id == lock_id) return b.player;
+    }
+    return 0;
+}
+// Our state with her target: `target` the locked player (0 none), `navi` her place, `body` that player's body as SHOWN
+// here (CoopPuppet::ShownBodyPlace: the body every screen anchors to, never a parked one 500 m away). Anything missing,
+// not finite or farther than kMaxNaviOffset on an axis: no target (the others place her by NAVI_SAMPLE, the 0.13.0 way).
+inline State WithTarget(State s, std::uint8_t target, const std::optional<std::array<float, 3>>& navi,
+                        const std::optional<std::array<float, 3>>& body) {
+    s.target = 0;
+    s.rel = {};
+    if (target == 0 || target > coop::protocol::kMaxPlayers || !navi || !body) return s;
+    std::array<float, 3> rel{};
+    for (int i = 0; i < 3; ++i) {
+        rel[i] = (*navi)[i] - (*body)[i];
+        if (!std::isfinite(rel[i]) || std::fabs(rel[i]) > coop::protocol::kMaxNaviOffset) return s;
+    }
+    s.target = target;
+    s.rel = rel;
+    return s;
+}
+// Theirs: where player `sender`'s fairy goes while their Navi is on a player: that player's body as shown on THIS
+// screen plus `rel`. The target is us (`self`): our own Link's place (`self_place`); anyone else: `shown(target)`.
+// Nothing (no target, a target naming the sender, no place for that body here: not in our scene, hidden, gone): the
+// fairy keeps her NAVI_SAMPLE place. A stale state reaches here as no target (States::Fresh).
+using ShownPlace = std::function<std::optional<std::array<float, 3>>(std::uint8_t player)>;
+inline std::optional<std::array<float, 3>> Place(const State& s, std::uint8_t sender, std::uint8_t self,
+                                                 const std::optional<std::array<float, 3>>& self_place,
+                                                 const ShownPlace& shown) {
+    if (s.target == 0 || s.target == sender || s.target > coop::protocol::kMaxPlayers) return std::nullopt;
+    std::optional<std::array<float, 3>> body;
+    if (self != 0 && s.target == self) {
+        body = self_place;
+    } else if (shown) {
+        body = shown(s.target);
+    }
+    if (!body) return std::nullopt;
+    std::array<float, 3> out{};
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(s.rel[i]) || !std::isfinite((*body)[i])) return std::nullopt;
+        out[i] = (*body)[i] + s.rel[i];
+    }
+    return out;
+}
+
 // Ours: when to send NAVI_STATE. A change at once; otherwise every kEveryMs (so a player who joins, or a lost
-// message, catches up), and every kTargetEveryMs while she is on a player (phase 2: her place moves with them).
+// message, catches up), and every kTargetEveryMs while she is on a player (phase 2: her place moves with them). Her
+// place alone (`rel`) is no change: it moves every frame while she flies, so it goes at the kTargetEveryMs pace
+// (<= 30 a second), never at the frame rate.
 class Sender {
 public:
     static constexpr std::uint64_t kEveryMs = 500;
     static constexpr std::uint64_t kTargetEveryMs = 33;
 
+    static bool SameLook(const State& a, const State& b) {
+        return a.type == b.type && a.flags == b.flags && a.target == b.target;
+    }
     std::optional<coop::protocol::NaviState> Tick(const State& now, std::uint64_t now_ms) {
         const std::uint64_t every = now.target != 0 ? kTargetEveryMs : kEveryMs;
-        if (sent_ && now == last_ && now_ms - std::min(now_ms, last_ms_) < every) {
+        if (sent_ && SameLook(now, last_) && now_ms - std::min(now_ms, last_ms_) < every) {
             return std::nullopt;
         }
         sent_ = true;
@@ -148,7 +213,7 @@ public:
         return m;
     }
     void Reset() { *this = Sender{}; }
-    bool Changed(const State& now) const { return !sent_ || !(now == last_); }
+    bool Changed(const State& now) const { return !sent_ || !SameLook(now, last_); }
 
 private:
     bool sent_ = false;
