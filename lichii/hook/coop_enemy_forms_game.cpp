@@ -160,6 +160,8 @@ struct Shared {
     std::array<float, 3> link_at{};     // (place_mutex)
     std::atomic<bool> form_live{false};
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
+    // The frame to the gameplay view hook (row 458: CameraEvent).
+    std::atomic<bool> event{false};
 
 };
 
@@ -672,6 +674,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     Shared& s = TheShared();
     FrameSide& f = TheFrameSide();
     s.main_base.store(main_base, std::memory_order_release);
+    s.event.store(event, std::memory_order_release);  // (row 458: the form camera is the game's at once in events)
     if (!f.pack) {
         f.pack = InstalledForms();
         {
@@ -857,6 +860,26 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
     // and never runs, from the form's first frame to its delete, so the form never moves or attacks by itself.
     *answer = bn::addr::kActionTaken;
     return true;
+}
+
+std::optional<float> CameraRadius() noexcept {
+    const Shared& s = TheShared();
+    if (!SwitchOnNow() || !s.on.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
+    return ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)].camera_radius_m;
+}
+
+std::string_view CameraKind() noexcept {
+    const Shared& s = TheShared();
+    if (!s.on.load(std::memory_order_acquire)) {
+        return {};
+    }
+    return ef::kKinds[std::min(s.form_kind.load(std::memory_order_acquire), ef::kKinds.size() - 1)].actor;
+}
+
+bool CameraEvent() noexcept {
+    return TheShared().event.load(std::memory_order_acquire);
 }
 
 }  // namespace CoopEnemyFormsGame
