@@ -8,7 +8,12 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <system_error>
 #include <vector>
+
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "coop/host/save_transfer.hpp"
 #include "coop/protocol/codec.hpp"
@@ -1044,13 +1049,90 @@ TEST_CASE("save transfer: the first multiplayer saves are a whole copy, never a 
   CHECK(std::string(std::istreambuf_iterator<char>(kept), {}) == "played");
 }
 
-TEST_CASE("save transfer: a copy with nothing to copy from leaves no folder") {
+TEST_CASE("save transfer: no solo saves yet starts empty multiplayer saves (row 433)") {
   TempDir t("coop_copy_dir_whole_missing_test");
   std::string why;
-  CHECK_FALSE(save::copy_dir_whole(t.path / "none", t.path / "none-mp", &why));
-  CHECK_FALSE(why.empty());
-  CHECK_FALSE(fs::exists(t.path / "none-mp"));
+  std::error_code code;
+  REQUIRE(save::copy_dir_whole(t.path / "none", t.path / "none-mp", &why, &code));
+  CHECK(fs::is_directory(t.path / "none-mp"));
+  CHECK(fs::is_empty(t.path / "none-mp"));
   CHECK_FALSE(fs::exists(t.path / "none-mp.part"));
+  CHECK_FALSE(fs::exists(t.path / "none"));  // nothing made in the solo place
+}
+
+TEST_CASE("save transfer: a file where the solo folder should be is not copied, and says so (row 433)") {
+  TempDir t("coop_copy_dir_whole_file_test");
+  { std::ofstream(t.path / "account", std::ios::binary) << "not a folder"; }
+  std::string why;
+  std::error_code code;
+  CHECK_FALSE(save::copy_dir_whole(t.path / "account", t.path / "account-mp", &why, &code));
+  CHECK(why.find("account") != std::string::npos);  // the path named
+  CHECK(code == std::errc::not_a_directory);
+  CHECK_FALSE(fs::exists(t.path / "account-mp"));
+  CHECK_FALSE(fs::exists(t.path / "account-mp.part"));
+}
+
+TEST_CASE("save transfer: a copy into an earlier try's .part file, nested folders and an empty folder (row 433)") {
+  TempDir t("coop_copy_dir_whole_part_test");
+  const fs::path solo = t.path / "account";
+  fs::create_directories(solo / "slot_01" / "deep");
+  fs::create_directories(solo / "empty");
+  { std::ofstream(solo / "slot_01" / "deep" / "a.bin", std::ios::binary) << std::string("\0\1\2x", 4); }
+  { std::ofstream(t.path / "account-mp.part", std::ios::binary) << "a file, not a folder"; }  // an earlier try's
+  std::string why;
+  REQUIRE(save::copy_dir_whole(solo, t.path / "account-mp", &why));
+  CHECK(fs::is_directory(t.path / "account-mp" / "empty"));
+  std::ifstream in(t.path / "account-mp" / "slot_01" / "deep" / "a.bin", std::ios::binary);
+  CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == std::string("\0\1\2x", 4));
+  CHECK_FALSE(fs::exists(t.path / "account-mp.part"));
+}
+
+#ifndef _WIN32
+TEST_CASE("save transfer: links are copied as what they point to, a broken one left out (row 433)") {
+  TempDir t("coop_copy_dir_whole_link_test");
+  const fs::path solo = t.path / "account";
+  fs::create_directories(solo);
+  { std::ofstream(t.path / "elsewhere.sav", std::ios::binary) << "linked"; }
+  fs::create_symlink(t.path / "elsewhere.sav", solo / "option.sav");
+  fs::create_symlink(t.path / "gone", solo / "broken");
+  std::string why;
+  REQUIRE(save::copy_dir_whole(solo, t.path / "account-mp", &why));
+  CHECK(fs::is_regular_file(fs::symlink_status(t.path / "account-mp" / "option.sav")));
+  std::ifstream in(t.path / "account-mp" / "option.sav", std::ios::binary);
+  CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == "linked");
+  CHECK_FALSE(fs::exists(fs::symlink_status(t.path / "account-mp" / "broken")));
+}
+
+TEST_CASE("save transfer: a source file that cannot be read fails with its path, leaving no half folder (row 433)") {
+  if (::geteuid() == 0) return;  // (root reads everything)
+  TempDir t("coop_copy_dir_whole_unreadable_test");
+  const fs::path solo = t.path / "account";
+  fs::create_directories(solo);
+  { std::ofstream(solo / "progress.sav", std::ios::binary) << "x"; }
+  fs::permissions(solo / "progress.sav", fs::perms::none);
+  std::string why;
+  std::error_code code;
+  CHECK_FALSE(save::copy_dir_whole(solo, t.path / "account-mp", &why, &code));
+  CHECK(why.find("progress.sav") != std::string::npos);
+  CHECK(static_cast<bool>(code));  // (the system's error, EACCES here)
+  CHECK_FALSE(fs::exists(t.path / "account-mp"));
+  CHECK_FALSE(fs::exists(t.path / "account-mp.part"));
+  fs::permissions(solo / "progress.sav", fs::perms::owner_all);
+}
+#endif
+
+TEST_CASE("save transfer: Longshot's save paths are this system's paths (row 433)") {
+#ifdef _WIN32
+  CHECK(save::longshot_path("C:\kit\user\save\0001") == fs::path("C:\kit\user\save\0001"));
+#else
+  // Longshot's nn_fs.c makes "<user dir>\save\<uid>" on Linux too: one name for std::filesystem until turned.
+  const fs::path p = save::longshot_path("/home/p/.local/share/longshot\save\0000000000000001");
+  CHECK(p == fs::path("/home/p/.local/share/longshot/save/0000000000000001"));
+  CHECK(p.filename() == "0000000000000001");
+  CHECK(save::coop_dir_of(p) == fs::path("/home/p/.local/share/longshot/save/0000000000000001-coop"));
+  CHECK(save::longshot_path("/run/media/p/Quickie/OoTR Rando/kit/data/game/user\save\1") ==
+        fs::path("/run/media/p/Quickie/OoTR Rando/kit/data/game/user/save/1"));
+#endif
 }
 
 TEST_CASE("save transfer: an ask while the host plays a file waits for the save its game is asked for (case 1)") {

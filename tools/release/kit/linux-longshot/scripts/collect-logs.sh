@@ -47,7 +47,11 @@ for d in "${log_dirs[@]}"; do
 done
 for f in "$LOGS"/longshot_log*.txt; do [[ -f $f ]] && pick "$f" "game/copied/${f##*/}" && game_logs=$((game_logs + 1)); done
 pick "$GAME/coop.ini" game/coop.ini
-for f in "$LOGS"/*.log; do [[ -f $f ]] && pick "$f" "logs/${f##*/}"; done
+# (row 433: the game's own lines when started by start-squadala.sh, with or without a terminal: Longshot writes no
+# longshot_log.txt then, its output goes to game-output.log, so that is a game log too)
+for f in "$LOGS"/*.log; do
+    [[ -f $f ]] && pick "$f" "logs/${f##*/}" && [[ ${f##*/} == game-output*.log && -s $f ]] && game_logs=$((game_logs + 1))
+done
 pick "$KIT/VERSION.txt" VERSION.txt
 pick "$DATA/coop-options.ini" coop-options.ini
 pick "$GAME/mods/contents/0400486024DEC000/coop-puppet/coop_puppet.json" game/coop_puppet.json
@@ -168,7 +172,8 @@ if ((game_logs == 0)); then
     # (as in the zip: the user name masked)
     u=$(id -un 2>/dev/null)
     {
-        echo "The game's log (longshot_log.txt) is not in this file: none in $GAME or $GAME/logs."
+        echo "The game's log (longshot_log.txt) is not in this file: none in $GAME or $GAME/logs, no game-output.log in $LOGS."
+        echo '  Started from a terminal with an older kit? The game printed its log there only: copy that text into a file and send it.'
     if [[ -x $GAME/longshot ]]; then
         echo '  Start the game once (it writes the log when it starts), close it, then run this again (bash start-squadala.sh --logs).'
     else

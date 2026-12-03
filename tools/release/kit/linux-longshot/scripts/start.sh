@@ -68,7 +68,19 @@ missing=()
 command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || missing+=('curl')
 for c in sha256sum find sed awk df; do command -v "$c" >/dev/null 2>&1 || missing+=("$c"); done
 ((${#missing[@]} == 0)) || fail "Missing on this PC: ${missing[*]}. Install it with your system's package manager (for example: sudo apt install ${missing[*]}), then start again."
-if ! { ldconfig -p 2>/dev/null | grep -q 'libvulkan\.so\.1'; } && ! ls /usr/lib*/libvulkan.so.1 /usr/lib/*/libvulkan.so.1 >/dev/null 2>&1; then
+# Row 433 (Bazzite, Mesa RADV working, warned all the same): under pipefail 'ldconfig -p | grep -q' failed when grep
+# stopped at its first match (ldconfig then dies of SIGPIPE), and one 'ls' of two patterns failed whenever either
+# matched nothing (Fedora has /usr/lib64 alone). The whole cache read once, each place looked at on its own.
+kit_has_vulkan() {
+    local cache f
+    cache=$(ldconfig -p 2>/dev/null || /sbin/ldconfig -p 2>/dev/null) || true
+    [[ $cache == *libvulkan.so.1* ]] && return 0
+    for f in /usr/lib*/libvulkan.so.1 /usr/lib/*/libvulkan.so.1 /lib*/libvulkan.so.1 /lib/*/libvulkan.so.1; do
+        [[ -e $f ]] && return 0
+    done
+    return 1
+}
+if ! kit_has_vulkan; then
     warn 'no Vulkan driver found (libvulkan.so.1). The game needs Vulkan 1.3: install your graphics driver (Mesa or NVIDIA) and the Vulkan loader (Ubuntu: sudo apt install libvulkan1 mesa-vulkan-drivers).'
 fi
 
@@ -234,8 +246,22 @@ cd "$GAME"
 # Not exec'd: once the game closes (a crash too), its problems are sent when the player said yes (problem_report.py
 # after-game-bg starts it on its own and returns at once; nothing waits for the upload).
 code=0
+# (the game's output log, appended each start: over 20 MB it becomes game-output.1.log, so --logs stays quick)
+if [[ -f $LOGS/game-output.log ]] && (($(stat -c %s -- "$LOGS/game-output.log" 2>/dev/null || echo 0) > 20971520)); then
+    mv -f -- "$LOGS/game-output.log" "$LOGS/game-output.1.log" 2>/dev/null || true
+fi
 if kit_tty; then
-    ./longshot || code=$?
+    # Row 433: from a terminal the game logs to the terminal alone (Longshot writes logs/longshot_log.txt only when its
+    # stderr goes nowhere: host/hos_main.c, a tty is the console), so --logs found no game log. The same lines into
+    # data/logs/game-output.log too, as without a terminal. tee -i: Ctrl+C stops the game, not the copy of its last lines;
+    # warn-nopipe: a log that cannot be written (a full disk) never stops the game's own output.
+    if [[ -w $LOGS ]] && tee --output-error=warn-nopipe </dev/null >/dev/null 2>&1; then
+        say "--- $(date '+%Y-%m-%d %H:%M:%S') the game, from a terminal" >>"$LOGS/game-output.log"
+        ./longshot > >(tee -i --output-error=warn-nopipe -a "$LOGS/game-output.log") 2>&1 || code=$?
+        wait "$!" 2>/dev/null || true   # (the copy's last lines before the problem report and the exit)
+    else
+        ./longshot || code=$?
+    fi
 else
     ./longshot >>"$LOGS/game-output.log" 2>&1 || code=$?
 fi
