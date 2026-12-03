@@ -60,6 +60,7 @@
 #include "coop_flags.h"
 #include "coop_game_build.h"
 #include "coop_i18n.h"
+#include "coop_mod_share.h"
 #include "coop_native_ui.h"
 #include "coop_party_hud.h"
 #include "coop_race_mode.h"
@@ -2652,6 +2653,9 @@ bool Start(const HosCoopApi* api) {
     // Row 63: the host's Gold Skulltula choice (coop-options.ini gold_skulltulas) before co-op starts, so a Host.bat
     // start, the first player in, puts it in force at its welcome (lane run of 2026-11-23: read later, it was lost).
     CoopFiles::ReadOptions();
+    // Seed gate: co-op starts before the mods (below): a join made now waits for their seeds (CoopModsRuntime::Start
+    // gives them) instead of naming none (release gate 0.13.0: refused by the host on the same seed).
+    CoopModShare::ExpectProvider();
     CoopHook::Start();
     g_on = true;
     CoopModsRuntime::Start();  // the mods folder and the code mods (docs/mods.md)

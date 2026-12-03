@@ -102,6 +102,11 @@ struct Provider {
     std::function<std::vector<std::string>()> notes;
 };
 void SetProvider(Provider provider);
+// Seed gate (release gate 0.13.0, seed-gate-0130): a mod loader is coming (Hookshot, before co-op starts): until its
+// SetProvider, HelloSeeds is nullopt (the join waits) instead of "none, the base game". Without it a join made at the
+// game's start (Join.bat, coop.ini's server, rejoin_once) sent no seed and the host refused it. SetProvider({})
+// (no loader) ends the wait too.
+void ExpectProvider();
 
 // Network thread, from the session's on_event (the network lock is held).
 void OnEvent(const coop::net::Event& event, coop::net::Client& client);

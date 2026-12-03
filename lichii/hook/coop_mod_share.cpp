@@ -33,6 +33,7 @@ std::string Short(const proto::ModEntry& e) {
 struct Glue {
     std::mutex mutex;
     Provider provider;
+    bool provider_expected = false;  // ExpectProvider until SetProvider
     bool connected = false;
     bool hosting = false;
     std::uint8_t host_number = 0;
@@ -197,12 +198,17 @@ std::string SeedBackLine(std::uint8_t number, std::string_view name) {
 
 std::optional<std::vector<proto::ModEntry>> HelloSeeds() {
     Provider p;
+    bool expected = false;
     {
         Glue& g = TheGlue();
         std::lock_guard lock(g.mutex);
         p = g.provider;
+        expected = g.provider_expected;
     }
-    if (!p.mine) return std::vector<proto::ModEntry>{};  // (no mod loader: the base game)
+    if (!p.mine) {
+        if (expected) return std::nullopt;  // (the mod loader starts after co-op: its seeds are not known yet)
+        return std::vector<proto::ModEntry>{};  // (no mod loader: the base game)
+    }
     if (p.hashed && !p.hashed()) return std::nullopt;   // (asked first: true, then `mine` is final)
     const std::optional<proto::ModList> mine = p.mine();
     return mine ? proto::seed_entries(*mine) : std::vector<proto::ModEntry>{};
@@ -218,6 +224,13 @@ void SetProvider(Provider provider) {
     Glue& g = TheGlue();
     std::lock_guard lock(g.mutex);
     g.provider = std::move(provider);
+    g.provider_expected = false;
+}
+
+void ExpectProvider() {
+    Glue& g = TheGlue();
+    std::lock_guard lock(g.mutex);
+    if (!g.provider.mine) g.provider_expected = true;
 }
 
 void OnEvent(const coop::net::Event& event, coop::net::Client& client) {

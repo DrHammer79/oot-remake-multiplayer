@@ -183,5 +183,21 @@ TEST_CASE("mod share: seed gate, HELLO's seeds wait for the hash, and come as th
     CHECK(CoopModShare::HelloSeeds() == std::optional<std::vector<ModEntry>>(std::vector<ModEntry>{}));
     CoopModShare::SetProvider({});
     CHECK(CoopModShare::HelloSeeds() == std::optional<std::vector<ModEntry>>(std::vector<ModEntry>{}));   // no loader
+    // Release gate 0.13.0: co-op started before the mod loader: the join waits for it, never "no seed".
+    CoopModShare::ExpectProvider();
+    CHECK_FALSE(CoopModShare::HelloSeeds().has_value());
+    hashed = false;
+    list.mods.push_back(Mod("randomizer-abc", "1"));
+    CoopModShare::SetProvider(p);
+    CHECK_FALSE(CoopModShare::HelloSeeds().has_value());   // its list, not hashed yet: still waits
+    hashed = true;
+    list.mods.back() = Mod("randomizer-abc", "1", 5);
+    REQUIRE(CoopModShare::HelloSeeds().has_value());
+    CHECK(*CoopModShare::HelloSeeds() == std::vector<ModEntry>{Mod("randomizer-abc", "", 5)});
+    CoopModShare::ExpectProvider();   // (a loader already there: no wait)
+    CHECK(CoopModShare::HelloSeeds().has_value());
+    CoopModShare::ExpectProvider();
+    CoopModShare::SetProvider({});
+    CHECK(CoopModShare::HelloSeeds() == std::optional<std::vector<ModEntry>>(std::vector<ModEntry>{}));   // no loader
     CHECK_FALSE(CoopModShare::TakeRefusal().has_value());
 }
