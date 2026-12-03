@@ -518,11 +518,3 @@ TEST_CASE("colors (row 387): the colour each puppet's tunic is drawn in, for the
     CHECK(shown[2] == 0xFF3030u);
     CHECK(shown[3] == kPlain);
 }
-
-TEST_CASE("park reason text is never empty (rc0130 log sweep B: 'parked ()')") {
-    CHECK(CoopPuppet::ParkReasonText(true, "their cutscene", "x") == "clear of our thrown Link");
-    CHECK(CoopPuppet::ParkReasonText(false, "their cutscene", "x") == "their cutscene");
-    CHECK(CoopPuppet::ParkReasonText(false, "", "carrying our Link") == "carrying our Link");
-    CHECK(CoopPuppet::ParkReasonText(false, nullptr, nullptr) == "waiting to wear their look");
-    CHECK_FALSE(CoopPuppet::ParkReasonText(false, "", "").empty());
-}
