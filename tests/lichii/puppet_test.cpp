@@ -3271,7 +3271,7 @@ TEST_CASE("native player: a copy's table is listed until the Director sees it go
     CHECK(Frame(d, g, 200).size() == 1);  // the take
     g.guest.Map(kParts, 0x1000);
     g.guest.Set(kActor + addr::kActorParts, kParts);
-    CHECK(Frame(d, g, 210).empty());
+    for (std::uint64_t t = 210; t < 300; t += 33) CHECK(Frame(d, g, t).empty());
     REQUIRE(d.Slots()[0].phase == Phase::live);
     CHECK(CoopNativeGuard::IsCopy(kParts));  // a remote real Player: listed
 
@@ -3307,10 +3307,10 @@ TEST_CASE("native player: a live copy seen gone without a delete (a load freed i
     CHECK(Frame(d, g, 200).size() == 1);
     g.guest.Map(kParts, 0x1000);
     g.guest.Set(kActor + addr::kActorParts, kParts);
-    CHECK(Frame(d, g, 210).empty());
+    for (std::uint64_t t = 210; t < 300; t += 33) CHECK(Frame(d, g, t).empty());
     REQUIRE(CoopNativeGuard::IsCopy(kParts));
     g.guest.Set(kActor + addr::kActorState, std::uint32_t{9});
-    Frame(d, g, 243);
+    Frame(d, g, 333);
     CHECK(d.Slots()[0].phase != Phase::live);
     CHECK_FALSE(CoopNativeGuard::IsCopy(kParts));
     CoopNativeGuard::ClearAll();
