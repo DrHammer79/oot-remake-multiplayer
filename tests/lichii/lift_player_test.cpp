@@ -2984,6 +2984,17 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
         CHECK(!c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 110));
     }
     CHECK(src.find("walk.Frame(want_upper, upper, shows, frames_)") != std::string::npos);
+    // carry-walk-fable-2: the upper slot is the AS file's 'Upper' (1) from the start and after a new game process,
+    // never 0 (a game whose own Link never carries found none: the carrier glided on the held player's screen).
+    CHECK(CoopCarriedPose::kUpperSlot == 1);
+    CHECK(src.find("static std::int32_t s_upper = CoopCarriedPose::kUpperSlot;") != std::string::npos);
+    CHECK(src.find("s_upper = 0;") == std::string::npos);
+    {
+        CoopCarriedPose::WalkLayer w;  // with the slot known from the first frame the layer asks at once
+        CHECK(w.Frame(true, CoopCarriedPose::kUpperSlot, false, 1) == CoopCarriedPose::WalkLayer::Do::play_upper);
+        CHECK(w.Frame(true, CoopCarriedPose::kUpperSlot, true, 2) == CoopCarriedPose::WalkLayer::Do::nothing);
+        CHECK(w.Shows());
+    }
     CHECK(src.find("const bool want_upper = wanted && upper_now.has_value();") != std::string::npos);
     CHECK(src.find("carriers.SetUpper(number, want_upper ? upper : -1)") != std::string::npos);
     const auto a = src.find("bool Director::HolderTakesPose(const Slot& slot) const {");
