@@ -1808,6 +1808,11 @@ inline std::optional<Vec3> FreshShown(const ShownAt& shown, std::uint64_t now_ms
     return shown.place;
 }
 std::optional<Vec3> ShownPlace(std::uint8_t player);
+// design-navi-target phase 2: where player `player`'s body is DRAWN here, for a Navi locked on them (coop_navi_state.h
+// WithTarget, Place): their `_Pvp` body drawn at their place (Director::LivePvpAimActor: the real Player's shown twin,
+// a drawn donor or the plain _Pvp puppet, the body a lock-on picks) as the main director read it on its last frame,
+// else ShownPlace. Nothing when neither is fresh (kShownFreshMs). Any thread; co-op idle: always nothing.
+std::optional<Vec3> ShownBodyPlace(std::uint8_t player);
 // Row 312 round 4: whether our Link plays its own lift now (CoopLiftPlayer::OurLinkLifts of its main animation),
 // set each frame by the lift glue; the director leaves a copy the game raises in our Link's hands to the game from
 // the first frame (Slot::lift_yield), before the Lifter asks. Not said for kOurLiftStaleMs: no lift. Any thread.

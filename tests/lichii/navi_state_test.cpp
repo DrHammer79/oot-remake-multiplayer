@@ -2,6 +2,7 @@
 // others' kept and gone stale, the fairy calls planned, and the glow rule.
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <string>
@@ -272,4 +273,99 @@ TEST_CASE("navi state: a fairy's glow steps aside while her player's Navi is on 
     CHECK_FALSE(OwnGlow(0x102030u, true, proto::kNaviAttentionEnemy).has_value());
     CHECK_FALSE(OwnGlow(0x102030u, true, proto::kNaviAttentionAsEnemyGimmick).has_value());
     CHECK_FALSE(OwnGlow(std::nullopt, true, proto::kNaviAttentionNone).has_value());
+}
+
+// design-navi-target phase 2: her target and place.
+TEST_CASE("navi state: Sender sends her place on a player at the 33 ms pace, never every frame") {
+    Sender s;
+    State on{proto::kNaviAttentionEnemy, proto::kNaviLockingOn, 3, {0.0f, 1.0f, 0.0f}};
+    REQUIRE(s.Tick(on, 1000).has_value());
+    State moved = on;
+    moved.rel = {0.5f, 1.2f, 0.0f};  // she flies: not a change of her look
+    CHECK_FALSE(s.Tick(moved, 1016).has_value());
+    const auto m = s.Tick(moved, 1033);
+    REQUIRE(m.has_value());
+    CHECK(m->rel[0] == 0.5f);
+    State other = moved;
+    other.target = 5;  // a new target: at once
+    CHECK(s.Tick(other, 1034).has_value());
+    CHECK(s.Changed(State{}));
+    CHECK_FALSE(s.Changed(State{other.type, other.flags, other.target, {9.0f, 9.0f, 9.0f}}));
+}
+
+TEST_CASE("navi state: PlayerOfLock names the player whose body our lock-on holds") {
+    const std::vector<Body> bodies{{2, 0x100}, {2, 0x101}, {3, 0x200}};
+    CHECK(PlayerOfLock(kNoLock, bodies) == 0);
+    CHECK(PlayerOfLock(0x100, bodies) == 2);
+    CHECK(PlayerOfLock(0x101, bodies) == 2);  // a parked body (the hand-over moves the lock) is still theirs
+    CHECK(PlayerOfLock(0x200, bodies) == 3);
+    CHECK(PlayerOfLock(0x999, bodies) == 0);  // an enemy
+    CHECK(PlayerOfLock(0x300, {{0, 0x300}, {17, 0x300}}) == 0);  // no player / out of range
+    CHECK(PlayerOfLock(0x100, {}) == 0);
+}
+
+TEST_CASE("navi state: WithTarget measures her place from the target's shown body, else no target") {
+    State s{proto::kNaviAttentionEnemy, proto::kNaviLockingOn, 0, {}};
+    const std::array<float, 3> navi{10.0f, 3.0f, -4.0f};
+    const std::array<float, 3> body{9.0f, 1.0f, -4.5f};
+    State t = WithTarget(s, 2, navi, body);
+    CHECK(t.target == 2);
+    CHECK(t.rel == std::array<float, 3>{1.0f, 2.0f, 0.5f});
+    CHECK(t.type == s.type);
+    CHECK(t.flags == s.flags);
+    // No lock, no Navi place, no body shown: no target, zero rel (the codec refuses a rel with target 0).
+    CHECK(WithTarget(s, 0, navi, body).target == 0);
+    CHECK(WithTarget(s, 2, std::nullopt, body) == s);
+    CHECK(WithTarget(s, 2, navi, std::nullopt) == s);
+    CHECK(WithTarget(s, 17, navi, body) == s);
+    // A body parked 500 m away (a wrong place) or a non-finite read: no target.
+    CHECK(WithTarget(s, 2, navi, std::array<float, 3>{10.0f, -497.0f, -4.0f}) == s);
+    CHECK(WithTarget(s, 2, std::array<float, 3>{std::nanf(""), 0.0f, 0.0f}, body) == s);
+    // The bound itself is kept (the codec allows |rel| <= 50).
+    CHECK(WithTarget(s, 2, std::array<float, 3>{59.0f, 1.0f, -4.5f}, body).target == 2);
+    State old = s;
+    old.target = 4;
+    old.rel = {1.0f, 1.0f, 1.0f};
+    CHECK(WithTarget(old, 0, navi, body) == s);  // let go: target and rel cleared
+    // What it makes encodes.
+    Sender sender;
+    const auto m = sender.Tick(t, 1000);
+    REQUIRE(m.has_value());
+    std::vector<std::uint8_t> bytes;
+    CHECK(proto::encode(proto::Message{*m}, bytes) == proto::Error::none);
+}
+
+TEST_CASE("navi state: Place puts her over the target as shown here: us, another player, not here, stale") {
+    const std::array<float, 3> ours{1.0f, 0.0f, 1.0f};
+    const std::array<float, 3> p3{20.0f, 5.0f, 20.0f};
+    const ShownPlace shown = [&](std::uint8_t n) -> std::optional<std::array<float, 3>> {
+        if (n == 3) return p3;
+        return std::nullopt;
+    };
+    State s{proto::kNaviAttentionEnemy, proto::kNaviLockingOn, 2, {0.0f, 1.8f, 0.2f}};
+    // P4's Navi on P2 = us: over our own Link, wherever our Link is now.
+    CHECK(Place(s, 4, 2, ours, shown) == std::optional<std::array<float, 3>>{{1.0f, 1.8f, 1.2f}});
+    CHECK(Place(s, 4, 2, std::array<float, 3>{5.0f, 2.0f, 0.0f}, shown) ==
+          std::optional<std::array<float, 3>>{{5.0f, 3.8f, 0.2f}});
+    CHECK_FALSE(Place(s, 4, 2, std::nullopt, shown).has_value());  // our place not read
+    // On P3, another player: over our copy of P3 as drawn.
+    s.target = 3;
+    CHECK(Place(s, 4, 2, ours, shown) == std::optional<std::array<float, 3>>{{20.0f, 6.8f, 20.2f}});
+    // On P5, whose body is not shown here (another scene, hidden, gone): her NAVI_SAMPLE place.
+    s.target = 5;
+    CHECK_FALSE(Place(s, 4, 2, ours, shown).has_value());
+    CHECK_FALSE(Place(s, 4, 2, ours, {}).has_value());
+    // No target, a stale state (Fresh gives no target), a target naming the sender: nothing.
+    CHECK_FALSE(Place(State{}, 4, 2, ours, shown).has_value());
+    s.target = 4;
+    CHECK_FALSE(Place(s, 4, 2, ours, shown).has_value());
+    States states;
+    proto::NaviState m;
+    m.player_number = 4;
+    m.type = proto::kNaviAttentionEnemy;
+    m.target = 2;
+    m.rel = {0.0f, 1.8f, 0.2f};
+    states.Receive(m, 1000);
+    CHECK(Place(states.Fresh(1100).at(4), 4, 2, ours, shown).has_value());
+    CHECK_FALSE(Place(states.Fresh(1000 + States::kStaleMs).at(4), 4, 2, ours, shown).has_value());
 }
