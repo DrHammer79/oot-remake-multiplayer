@@ -921,6 +921,9 @@ private:
         bool native_settling = false;
         std::uint32_t native_settle_frames = 0;  // its frames in a row on a stand-and-move command while settling
         bool native_hidden = false;              // NativeHide is in force (NativeUnhide not yet called)
+        // pickup-invis-fable: the game does not run this real Player (its actor state is not 'present', and not a
+        // delete's): never the body shown (NativeReady), their donor stands in.
+        bool native_asleep = false;
         std::vector<std::string> native_own_said;  // its own commands that made it settle, logged once each
         // Row 11 animations: the gravity scale last given to the real Player's character controller (NativeGravity):
         // 0 while parked (it stays where it is put), 1 shown (the value the game's own resets give it); a new actor
