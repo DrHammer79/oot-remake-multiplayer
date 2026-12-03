@@ -4031,6 +4031,7 @@ public:
         std::optional<s32> life;
     };
     std::vector<OwnMob> own_mobs_;
+    CoopColors::LookProbe look_probe_;  // design-enemy-sync phase 5 (N5): the frozen/burning/shocked looks' fields
     bool ocarina_probe_on_ = false;           // issue 152: LICHII_COOP_OCARINA_PROBE=1
     CoopOcarina::OcarinaProbe ocarina_probe_;
     CoopOcarina::HoldProbe ocarina_hold_probe_;
@@ -5693,6 +5694,13 @@ private:
                 s.animation = PlaysByFrame(s.name)
                                   ? AnimationAt(r, a, 0, false, CoopNpcAnim::kSlotPlayFrame)
                                   : Animation(r, a);
+                {  // design-enemy-sync phase 5 (N5): where the frozen / burning / shocked looks live (log only)
+                    ReaderGuest g(r);
+                    for (const auto& line : look_probe_.Note(g, a, s.name, s.animation ? s.animation->name : "",
+                                                             CoopEvery::NowUs())) {
+                        LOG_INFO(Core, "coop: objects: {}", line);
+                    }
+                }
                 // Row 344: its model's stun look (a nut's, the boomerang's, the hookshot's blue), sent while not 0.
                 {
                     ReaderGuest g(r);
