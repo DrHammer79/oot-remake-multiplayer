@@ -97,6 +97,13 @@ player sends tens of bytes a frame, which is what 16 players need.
   put there in one frame (owner rc7: "desynced for a little bit then syncs back ... teleported"). Past 1.5 m it is
   still put there at once. Proof line every 5 s while anything was done: `real Player kept on their place: N of M
   frames nudged (ground gap max X m), K put there at once (max Y m)`.
+- **Whose body is shown** (row 431, owner rc0130: "puppet poses/animations only sync once I get really close"): the
+  real Player shows no bones of its player (it plays the game's own stand and walk from their move stick, facing its
+  own way), their look donor takes them all, and the donor stood in only for an action or within 2 m of our Link
+  (`Planner::kLiftNearM`, the lift ring). While a player's body poses come (`CoopPose::Comes`) their donor is the
+  body shown at any distance; the real Player stays kept, parked, and is the body shown only while it holds (an
+  object, a bomb, a player) or when no pose comes. A Character Select character is unchanged (its puppet takes no
+  pose).
 - **Per-session fallback** (logged once, `coop: native player:`): a create that never came, a
   missing component, the game taking it for its own player, an actor class without the known
   setter, or 90 frames in a row put back on its player's place -> every copy is the usual puppet
