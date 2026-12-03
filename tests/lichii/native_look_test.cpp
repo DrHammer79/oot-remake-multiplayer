@@ -277,6 +277,7 @@ TEST_CASE("native look: gear pieces by handle, another item or one side only is 
         CHECK(r.gear_mismatch);
         CHECK_FALSE(r.body_mismatch);
         CHECK(r.why.find("gear handle 2") != std::string::npos);
+        CHECK(r.undressed == 1u << 2);   // (design-look-mismatch: only that piece)
         CHECK(g.Bound(sword_t.objects[0][0], 0) == 0xD1000000);   // the sword is still done
     }
     SUBCASE("worn by the puppet only (their shield, none in your save)") {
@@ -285,6 +286,8 @@ TEST_CASE("native look: gear pieces by handle, another item or one side only is 
         const Result r = Copy(game, s, donor.actor, target.actor, 1000);
         CHECK(r.gear_mismatch);
         CHECK(r.why == "gear handle 3: worn by the puppet, not the real Player");
+        CHECK(r.undressed == 1u << 3);
+        CHECK(g.Bound(sword_t.objects[0][0], 0) == 0xD1000000);   // the sword is still done
     }
     SUBCASE("a piece one side kept at a handle their player wears nothing in now is no mismatch (owner rc0130)") {
         // The held slingshot (handle 3) stays put away on the real Player after its player emptied the slot; the
@@ -307,6 +310,59 @@ TEST_CASE("native look: gear pieces by handle, another item or one side only is 
         const Result r = Copy(game, s, donor.actor, target.actor, 1000);
         CHECK(r.gear_mismatch);
         CHECK(r.why == "gear handle 4: worn by the real Player, not the puppet");
+        CHECK(r.undressed == 1u << 4);
+    }
+}
+
+TEST_CASE("native look dresser: a gear difference never refuses the real Player (design-look-mismatch)") {
+    // Owner rc0130 (A 16767): our own held-item change emptied their real Player's held slot (handle 3) while the
+    // donor kept the slingshot; 3 s later the real Player was dropped: no Lifter, no lift of that player.
+    Guest g;
+    const auto game = g.Game();
+    const auto donor = g.Model(kBody, 0xD0000000), target = g.Model(kBody, 0xE0000000);
+    const auto sling_d = g.Model({{3}}, 0xD2000000), sling_t = g.Model({{3}}, 0xE2000000);
+    g.Wear(donor.actor, 3, sling_d.actor, 11);
+    std::vector<std::uint8_t> refused;
+    std::vector<std::string> said;
+    const Dresser::Fail fail = [&](std::uint8_t n, std::uint64_t, const std::string&, bool) { refused.push_back(n); };
+    const Dresser::Say say = [&](const std::string& line) { said.push_back(line); };
+    const auto count = [&](const char* text) {
+        return std::count_if(said.begin(), said.end(),
+                             [&](const std::string& l) { return l.find(text) != std::string::npos; });
+    };
+    Dresser d;
+    const std::vector<Wearer> w = {{.number = 2, .actor = target.actor, .donor = donor.actor, .cell = Guest::kCell,
+                                    .donor_name = "CoopPuppet_Child_Red", .look_key = 5, .idle_handles = 0}};
+    SUBCASE("from the start: dressed after kMismatchMs with that piece left as it is") {
+        std::uint64_t now = 1000;
+        for (; now < 1000 + Dresser::kMismatchMs; now += 100) d.Frame(game, w, now, fail, say);
+        CHECK(d.Dressed(2) == 0);   // (a donor may still be putting its gear on)
+        CHECK(d.Undressed(2) == 0);
+        for (; now < 1000 + 3 * Dresser::kMismatchMs; now += 100) d.Frame(game, w, now, fail, say);
+        CHECK(refused.empty());
+        CHECK(d.Dressed(2) == target.actor);
+        CHECK(d.Undressed(2) == 1u << 3);
+        CHECK(g.Bound(target.objects[2][2], 1) == g.Bound(donor.objects[2][2], 1));   // the body wears their look
+        CHECK(count("gear handle 3: worn by the puppet, not the real Player: that piece is left as it is") == 1);
+    }
+    SUBCASE("after it matched: stays dressed, the handle is told after kMismatchMs, and matches again") {
+        g.Wear(target.actor, 3, sling_t.actor, 12);
+        d.Frame(game, w, 1000, fail, say);
+        REQUIRE(d.Dressed(2) == target.actor);
+        g.Wear(target.actor, 3, 0, 0xFFFFFFFFu);   // the game takes it off (our own item switch)
+        d.Frame(game, w, 1100, fail, say);
+        CHECK(d.Dressed(2) == target.actor);
+        CHECK(d.Undressed(2) == 0);   // (a piece being made again: not yet)
+        std::uint64_t now = 1200;
+        for (; now < 1200 + 2 * Dresser::kMismatchMs; now += 100) d.Frame(game, w, now, fail, say);
+        CHECK(refused.empty());
+        CHECK(d.Dressed(2) == target.actor);
+        CHECK(d.Undressed(2) == 1u << 3);
+        g.Wear(target.actor, 3, sling_t.actor, 12);   // worn again (Director::Undressed)
+        d.Frame(game, w, now, fail, say);
+        CHECK(d.Undressed(2) == 0);
+        CHECK(count("P2 gear matches again") == 1);
+        CHECK(g.Bound(sling_t.objects[0][0], 2) == 0xD2000002);
     }
 }
 

@@ -680,6 +680,12 @@ public:
     void SetNativeDressed(std::uint8_t number, std::uint64_t actor) {
         if (number >= 1 && number <= coop::protocol::kMaxPlayers) native_dressed_[number].store(actor, std::memory_order_relaxed);
     }
+    // design-look-mismatch: the look Dresser's word (CoopNativeLook::Dresser::Undressed): the equipment handles
+    // (bits) where player `number`'s real Player and its donor differ (0: none). Never a reason to drop the real
+    // Player: Equip wears a piece the game took off again (Undressed). Any thread; read by the next calc frame.
+    void SetNativeUndressed(std::uint8_t number, std::uint32_t handles) {
+        if (number >= 1 && number <= coop::protocol::kMaxPlayers) native_undressed_[number].store(handles, std::memory_order_relaxed);
+    }
     // Any thread: bit n set while puppet n's actor is live in this scene and
     // shown or held (not parked for a hide), as of the last calc frame. The
     // fairies follow it, so a Navi never shows without her puppet (issue 145).
@@ -1017,6 +1023,10 @@ private:
         std::uint64_t rewear_ms = 0;        // no new "left behind" check before this
         std::array<std::uint64_t, kGearCount> far_since_ms{};  // first far reading of each piece; 0 near
         std::array<std::uint8_t, kGearCount> rewear_tries{};   // re-wears since the piece was last near
+        // design-look-mismatch (Undressed): re-wears of a piece the game took off since it last matched, and no
+        // new one before this time
+        std::array<std::uint8_t, kGearCount> undressed_tries{};
+        std::array<std::uint64_t, kGearCount> undressed_ms{};
         std::array<std::uint64_t, kGearCount> refused_since_ms{};  // first reading of a copy not made (CopyRefused)
         std::array<std::string, kGearCount> refused_for{};          // the worn copy that reading was for
         // gear-refused-0130: the piece worn again once for this actor because the game's own equip replaced it
@@ -1244,6 +1254,12 @@ private:
                              std::uint64_t now_ms);
     void LeftBehind(Slot& slot, Guest& guest, std::uint64_t now_ms);
     void RefusedCopy(Slot& slot, Guest& guest, std::size_t i, std::uint64_t piece, std::uint64_t now_ms);
+    // design-look-mismatch: a real Player (or its donor) whose look differs from the other at an equipment handle
+    // (native_undressed_) while its player wears a piece there, we believe it worn, and the game's slot is empty:
+    // the game took it off (another player's real Player is a second Player in OUR game and follows OUR save: our
+    // own held-item change emptied its held slot, owner rc0130 A 16767). The piece is worn again by Equip's own
+    // call: at most kRewearTries in a row, kRewearMs apart, counted anew once the handle matched again.
+    void Undressed(Slot& slot, const Target& target, Guest& guest, std::uint64_t now_ms);
     // gear-refused-0130: the worn piece `i`, whose slot holds `made` instead, is worn again once per actor (true)
     // before row 198 / row 320 judge it. A new actor's EquipmentUser setup (main+0x2df6290) wears OUR save's gear
     // (main+0x2df6c80) once it is ready, 0..N frames after it is made: after our first equip, our save's piece
@@ -1410,6 +1426,7 @@ private:
     std::uint64_t frames_ = 0;
     std::atomic<std::uint32_t> live_mask_{0};  // LiveMask(); written by the calc thread
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> native_dressed_{};  // SetNativeDressed
+    std::array<std::atomic<std::uint32_t>, coop::protocol::kMaxPlayers + 1> native_undressed_{};  // SetNativeUndressed
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_actor_{};  // LivePvpActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_parked_{};  // LivePvpParkedActor()
     std::array<std::atomic<std::uint64_t>, coop::protocol::kMaxPlayers + 1> live_pvp_aim_{};  // LivePvpAimActor()
@@ -1877,6 +1894,8 @@ void NativeLookSceneLoaded();
 std::vector<Director::LookView> NativeLooks();
 // The calc thread: TheDirector's SetNativeDressed (nothing while the puppets are off).
 void NativeDressed(std::uint8_t number, std::uint64_t actor);
+// The calc thread: TheDirector's SetNativeUndressed (nothing while the puppets are off).
+void NativeUndressed(std::uint8_t number, std::uint32_t handles);
 // Any thread: TheDirector's LiveMask(), 0 while the puppets are off.
 std::uint32_t LivePuppets();
 // Any thread: whether this game makes copies of the other players at all (the puppets are configured): LivePuppets'
