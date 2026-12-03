@@ -755,7 +755,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         if (slot.phase != Phase::live) {
             CoopLiftPlayer::ForgetThirdCarry(slot.third_hold, slot.third_carried, slot.third_gate_said,
                                              slot.third_last_held, slot.third_going);
-            slot.self_threw = false;
+            slot.self_throw.Reset();
             slot.seat_ride.Reset();  // carry-fable S2 (the cell is ours; the game's Rider sees its seat gone itself)
             slot.seat_said = false;
             slot.seat_velocity_owed = false;
@@ -1479,6 +1479,10 @@ void Director::Finish(Guest& guest, std::uint64_t result, std::uint64_t now_ms) 
         break;
     case Pending::gravity:
     case Pending::carrier_pose:  // (lift-anim-0131: read back next frame by CarrierPoseCall)
+        break;
+    case Pending::throw_kind:  // carry-fable-5: the Lifter's throw kind (ThirdHoldCall's next step uses it)
+        slot.self_throw_kind = 0;
+        if (result != 0) ReadValue(guest, result, slot.self_throw_kind);
         break;
     case Pending::sound:
         CoopPuppetSound::Finish(slot.sound, result, who, [this](const std::string& line) { Say(line); });
@@ -3458,10 +3462,15 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     static std::array<CoopCarriedPose::WalkLayer, CoopCarriedPose::Carriers::kNumbers> s_walk;
     CoopCarriedPose::WalkLayer& walk = s_walk[number];
     const std::string sample = command;
-    const bool holds_object = slot.object_actor != 0 && slot.object_last_held;
+    // carry-fable-5 (owner 7c3cbe93f, his shot of the held game: the carrier stands arms down with the player at its
+    // waist): a player carry's samples are NOT Lift* after the pick-up either (its player's slot 0 plays 'Wait' or
+    // 'Move' under the Lift sub action: B 11329 'carry pose released' 1 s after every take). So a held player counts
+    // as a held thing here: the same lift-up clip, and the same walk layer.
+    const bool holds_object = (slot.object_actor != 0 && slot.object_last_held) ||
+                              (slot.third_carried != 0 && slot.third_last_held);
     const bool legs = holds_object && walk.Shows() && !sample.empty() && !CoopCarriedPose::CarrierCommand(sample);
     if (!legs) command = std::string(
-        CoopCarriedPose::HeldObjectCommand(command, slot.object_actor != 0 && slot.object_last_held));
+        CoopCarriedPose::HeldObjectCommand(command, holds_object));
     // Row 414: an object its Lifter holds for its player is a carry too (arms up, as on its player's screen).
     const bool carrying = ((slot.third_carried != 0 && slot.third_last_held) ||
                            (slot.object_actor != 0 && slot.object_last_held)) &&
@@ -3761,15 +3770,68 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     if (self) g_our_lifter_holds.store(lifter_read && held, std::memory_order_relaxed);
     // Row 419: thrown, while this Lifter still holds our Link: the game's own throw (its arc, its walls), once a carry;
     // if it is still held the frame after, the let-go below drops it (every end path leaves nothing held).
-    if (self && our_carrier && our_carry == OurCarry::thrown && held && lifter_read && !slot.third_hold.Bound() &&
-        !slot.self_threw) {
-        slot.self_threw = true;
-        Say(who + "'s Lifter throws our Link (the game's own throw main+" + Hex(th::kThrow) + ")");
+    // carry-fable-5: the game's throw answers false for our real Link nearly every time (owner 7c3cbe93f B: 'throws'
+    // then 'lets go' in one frame, 25 of 27 throws: a 1 m toss by our drop). Then its own steps are called one by one
+    // (third_hold::SelfThrow): the kind from the Lifter's params, the release set-up as a throw, the note, the reset.
+    if (self && our_carrier && our_carry == OurCarry::thrown && lifter_read && !slot.third_hold.Bound()) {
+        std::uint64_t params = 0;
+        ReadValue(guest, lifter + th::kLifterParams, params);
+        const bool was_refused = slot.self_throw.Refused();
+        using Throw = th::SelfThrow::Do;
+        const Throw td = slot.self_throw.Frame(held, params != 0);
+        if (!was_refused && slot.self_throw.Refused()) {
+            // What the game's can-throw read (main+0x2e51490), for the next log: the Lifter's state, and our Link's
+            // Liftable: valid +0x28, state +0x2c, and the type its params give (+0x20 -> +0x19c when +0x1c6 bit 0).
+            std::uint64_t components = 0, liftable = 0, lp = 0;
+            std::uint32_t lstate = 0, ltype = 0;
+            std::uint8_t lvalid = 0, lown = 0;
+            if (donor_actor != 0 && ReadValue(guest, donor_actor + ba::kActorComponents, components) && components != 0 &&
+                ReadValue(guest, components + 0x2c0, liftable) && liftable != 0) {
+                ReadValue(guest, liftable + 0x28, lvalid);
+                ReadValue(guest, liftable + 0x2c, lstate);
+                if (ReadValue(guest, liftable + 0x20, lp) && lp != 0) {
+                    ReadValue(guest, lp + 0x1c6, lown);
+                    ReadValue(guest, lp + 0x19c, ltype);
+                }
+            }
+            Say(who + "'s Lifter still holds our Link after the game's own throw: it said no (Lifter state " +
+                std::to_string(g.state) + ", params " + (params != 0 ? "set" : "NOT set") + "; our Liftable valid " +
+                std::to_string(lvalid & 1) + " state " + std::to_string(lstate) + ", type " +
+                ((lown & 1) != 0 ? std::to_string(ltype) : std::string("from its parent")) +
+                (params != 0 ? "): the throw's own steps are called one by one" : "): no throw, the game's drop"));
+        }
         Call t;
-        t.function = input_.main_base + th::kThrow;
         t.x[0] = lifter;
-        t.x[1] = input_.main_base + th::kThrowTag;
-        return t;
+        switch (td) {
+        case Throw::nothing:
+            break;
+        case Throw::game_throw:
+            Say(who + "'s Lifter throws our Link (the game's own throw main+" + Hex(th::kThrow) + ")");
+            t.function = input_.main_base + th::kThrow;
+            t.x[1] = input_.main_base + th::kThrowTag;
+            return t;
+        case Throw::kind:
+            t.function = input_.main_base + th::kThrowKind;
+            t.x[0] = params;
+            pending_ = Pending::throw_kind;
+            return t;
+        case Throw::set:
+            Say(who + "'s Lifter throws our Link by the throw's own steps (kind " + std::to_string(slot.self_throw_kind) +
+                ": set-up main+" + Hex(th::kThrowSet) + ", note, reset)");
+            t.function = input_.main_base + th::kThrowSet;
+            t.x[1] = th::kThrowMode;
+            t.x[2] = slot.self_throw_kind;
+            t.x[3] = input_.main_base + th::kThrowTag;
+            t.x[4] = 0;
+            t.s0 = 1.0f;
+            return t;
+        case Throw::note:
+            t.function = input_.main_base + th::kThrowNote;
+            return t;
+        case Throw::reset:
+            t.function = input_.main_base + th::kLifterReset;
+            return t;
+        }
     }
     // carry-hold-rc13 (row 430, owner rc13: "I can pick up the player but it doesn't show on the other screen and then
     // they teleport to where they were standing"): a lift is called only on a carrier that stands on its place and
@@ -3797,7 +3859,7 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     if (!want && !held && !slot.third_hold.Bound()) {
         if (slot.third_carried != 0) Say(who + "'s Lifter: " + whom + (self ? " no longer held" : "'s donor no longer held"));
         if (self) g_our_lifter_holds.store(false, std::memory_order_relaxed);
-        slot.self_threw = false;
+        slot.self_throw.Reset();
         slot.third_carried = 0;
         slot.third_gate_said = false;
         slot.third_last_held = false;

@@ -2898,7 +2898,7 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
     // The glue: the director uses the rule, keeps no remembered command, and a holder takes its player's poses.
     const std::string src = SourceOf("coop_puppet.cpp");
     CHECK(src.find("carrier_command") == std::string::npos);
-    CHECK(src.find("CoopCarriedPose::HeldObjectCommand(command, slot.object_actor != 0 && slot.object_last_held)") !=
+    CHECK(src.find("CoopCarriedPose::HeldObjectCommand(command, holds_object)") !=
           std::string::npos);
     // carry-fable-5, the carry walk layer: 'LiftWait' on the upper slot, then slot 0 follows the sample.
     {
@@ -3041,4 +3041,34 @@ TEST_CASE("rows 435/436: a held copy placed by its owner's places has gravity 0 
     CHECK(fn.find("kSetMatrix") == std::string::npos);
     CHECK(src.find("NoteHeldCopyStilled(actor);") != std::string::npos);
     CHECK(src.find("return HeldGravityCaller(guest, after_call);") != std::string::npos);
+}
+
+// carry-fable-5 (owner 7c3cbe93f: "throwing doesn't work 90 percent of the time"): the steps of one throw of our real
+// Link: the game's own throw first; while the Lifter still holds after it, the throw's own calls one by one.
+TEST_CASE("third_hold::SelfThrow: the game's throw, then its own steps while still held") {
+    using T = CoopLiftPlayer::third_hold::SelfThrow;
+    T t;
+    CHECK(t.Frame(false, true) == T::Do::nothing);  // not held: nothing to throw
+    CHECK(!t.Started());
+    CHECK(t.Frame(true, true) == T::Do::game_throw);
+    CHECK(t.Started());
+    CHECK(!t.Refused());
+    // the game's throw took: no longer held, nothing more
+    CHECK(t.Frame(false, true) == T::Do::nothing);
+    CHECK(!t.Refused());
+    t.Reset();
+    // it said no: still held
+    CHECK(t.Frame(true, true) == T::Do::game_throw);
+    CHECK(t.Frame(true, true) == T::Do::kind);
+    CHECK(t.Refused());
+    CHECK(t.Frame(true, true) == T::Do::set);
+    CHECK(t.Frame(true, true) == T::Do::note);
+    CHECK(t.Frame(true, true) == T::Do::reset);
+    CHECK(t.Frame(true, true) == T::Do::nothing);  // spent: the caller's let-go is next
+    t.Reset();
+    // no params: no kind to read, no steps
+    CHECK(t.Frame(true, false) == T::Do::game_throw);
+    CHECK(t.Frame(true, false) == T::Do::nothing);
+    CHECK(t.Frame(true, true) == T::Do::nothing);
+    CHECK(CoopLiftPlayer::third_hold::kThrowMode == 3);
 }
