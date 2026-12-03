@@ -3761,17 +3761,39 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     static std::array<std::array<std::uint8_t, CoopCarriedPose::kWalkRequestBytes>,
                       CoopCarriedPose::Carriers::kNumbers> s_kept{};
     if (slot.actor == 0) s_handed[number] = false;
+    // carry-leftovers-0131: lines 'after the carry ... written' said this carry (at most kAfterSays; reset when the
+    // mirror turns on).
+    static std::array<std::uint32_t, CoopCarriedPose::Carriers::kNumbers> s_after_says{};
+    constexpr std::uint32_t kAfterSays = 3;
     if (!carrying && !was && !walk.Syncing() && !s_handed[number]) {
         // Review rca-review-fable: after a throw its player's own game still samples the carry values for some
-        // frames, so the mirror is never dropped once a carry began: whenever the sampled values change later (8 =
-        // nothing held) they are written, and it does not stand in the carry pose after the throw.
+        // frames, so the mirror is not dropped at the carry's end: the sampled values are written until they are
+        // 'nothing held', and it does not stand in the carry pose after the throw.
+        // carry-leftovers-0131 (review-carry-fable-s2 'Done for 0.13.0'): it was never dropped at all, so for the
+        // rest of the slot's life every UsingItem of its player (an item drawn, used, put away) was written on its
+        // real Player outside any carry, and every sampled change logged a line. Now it ends once its player's
+        // sampled LiftableType is kLiftableNothing and both values are written (the game's own code owns them
+        // again, as before the first carry); the next carry turns it on again (want_upper below).
         if (!s_vars[number]) return std::nullopt;
         auto c = CarryVars();
+        const std::string p = "P" + std::to_string(PlayerOf(slot.number));
         if (c) {
-            Say("P" + std::to_string(PlayerOf(slot.number)) + " real Player after the carry: its player's " +
-                "LiftableType " + IntOf(1) + " / UsingItem " + IntOf(2) + " written on it");
+            if (++s_after_says[number] <= kAfterSays) {
+                Say(p + " real Player after the carry: its player's LiftableType " + IntOf(1) + " / UsingItem " +
+                    IntOf(2) + " written on it" + (s_after_says[number] == kAfterSays ? " (no more of these lines "
+                                                                                       "this carry)" : ""));
+            }
+            return c;
         }
-        return c;
+        const bool nothing = target != nullptr && target->as_vars && target->as_vars->ints &&
+                             (*target->as_vars->ints)[CoopAsVars::kLiftableTypeVar - CoopAsVars::kIntsAt] ==
+                                 CoopAsVars::kLiftableNothing;
+        if (nothing && slot.as_vars.CarryWritten(*target->as_vars)) {
+            s_vars[number] = false;
+            Say(p + " real Player after the carry: its player holds nothing (LiftableType " + IntOf(1) +
+                ", UsingItem " + IntOf(2) + " written): its carry variables are its own game's again");
+        }
+        return std::nullopt;
     }
     // Review carry-design-a: its own code may write these from its own (not carrying) state, so while it carries
     // they are read back and written again every kCarryVarsEvery frames, not only when the sampled value changes;
@@ -3847,6 +3869,7 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         }
         if (want_upper && !s_vars[number]) {
             s_vars[number] = true;
+            s_after_says[number] = 0;
             Say(who + " carries: its player's LiftableType " + IntOf(1) + ", UsingItem " + IntOf(2) +
                 ", WeaponType " + IntOf(3) + " (the first two are written on its real Player; slot 0 follows '" +
                 sample + "')");
