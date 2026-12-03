@@ -157,11 +157,57 @@ public:
     // Sharing stopped (left, dropped): the 0 to each look we wrote, on an actor still alive; then none kept.
     std::size_t EndAll(CoopPuppet::Guest& guest, const std::function<bool(std::uint64_t)>& alive = {});
     std::size_t Shown() const { return written_.size(); }
+    // design-enemy-sync phase 4 (row 344's proof): one line for the log when Show wrote a look (not 0) on a copy
+    // since the last line, at most one per kSayEveryUs ("stun look 0.80 put on copy 0x..."); nullopt otherwise.
+    static constexpr std::uint64_t kSayEveryUs = 1'000'000;
+    std::optional<std::string> Say(std::uint64_t now_us);
 
 private:
     std::map<std::uint64_t, T> written_;  // copies whose model holds a look we wrote (not 0)
+    std::optional<std::pair<std::uint64_t, T>> put_;  // the newest look (not 0) Show wrote since the last Say line
+    std::size_t puts_ = 0;                            // ... and how many
+    std::optional<std::uint64_t> said_at_;
 };
+// The look as the log names it ("stun look 0.80", "hurt look: flash 1.00, damage 0.50").
+std::string Describe(const Stun& look);
+std::string Describe(const Hurt& look);
 using StunLooks = ModelLooks<Stun>;
 using HurtLooks = ModelLooks<Hurt>;
+
+// design-enemy-sync phase 5, N5: where the frozen (ice arrow), burning (fire arrow, Din's Fire) and shocked looks
+// live is not known (not at model + 0x20, + 0x90 or + 0x94: those are the hurt, damage and stun looks above), so they
+// are synced nowhere yet. This probe finds them from the owner's next game log: when an enemy's AS slot 0 starts a
+// command whose name says one of those looks (Kind: "Freeze" as the design names it, and the burn / shock words),
+// it logs the actor's model words + kFrom to + kTo three times: at the start, kLaterUs in, and when slot 0 leaves
+// that command (the look gone again). The words that differ between the dumps are the look's fields; phase 5 then
+// reads and writes them like StunLooks (wire component 32). Once per actor name and command, at most kMaxDumps
+// lines a session. A log line only: nothing is written into the game.
+class LookProbe {
+public:
+    static constexpr std::uint64_t kFrom = 0x20;
+    static constexpr std::uint64_t kTo = 0x130;
+    static constexpr std::uint64_t kLaterUs = 300'000;
+    static constexpr std::size_t kMaxDumps = 48;
+    // The look a slot-0 command's name says ("freeze", "burn" or "shock"); nullopt for any other command.
+    static std::optional<std::string_view> Kind(std::string_view command);
+    // Each walk, for each shared actor seen (`name`: the game's actor name, `command`: its slot 0's now, "" none).
+    // Returns the lines to log (none mostly).
+    std::vector<std::string> Note(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view name,
+                                  std::string_view command, std::uint64_t now_us);
+    std::size_t Dumps() const { return dumps_; }
+
+private:
+    struct Watch {
+        std::string name;
+        std::string command;
+        std::uint64_t since_us = 0;
+        bool later_done = false;
+    };
+    std::optional<std::string> Dump(CoopPuppet::Guest& guest, std::uint64_t actor, const Watch& w,
+                                    std::string_view when);
+    std::map<std::uint64_t, Watch> watching_;               // actors in a probed command now
+    std::map<std::string, bool, std::less<>> done_;         // "name/command" already probed this session
+    std::size_t dumps_ = 0;
+};
 
 }  // namespace CoopColors
