@@ -1277,6 +1277,16 @@ void Table::MakeLate(Entry& e) {
     e.skipped.clear();
 }
 
+std::vector<std::uint64_t> Table::Actors() const {
+    std::lock_guard lock(mutex_);
+    std::vector<std::uint64_t> out;
+    out.reserve(by_bsa_.size());
+    for (const auto& [bsa, e] : by_bsa_) {
+        if (e.actor != 0) out.push_back(e.actor);
+    }
+    return out;
+}
+
 void Table::SetEvent(bool running) {
     std::lock_guard lock(mutex_);
     if (running == event_) {

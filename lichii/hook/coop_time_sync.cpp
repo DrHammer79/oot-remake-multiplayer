@@ -67,6 +67,7 @@ void Sync::Reset() {
     nudge_tries_ = 0;
     nudges_off_ = false;
     paused_ = false;
+    catch_up_dropped_ = 0;
     pause_from_moving_ = false;
     moving_ = false;
     catch_up_us_ = 0;
@@ -119,6 +120,14 @@ std::optional<std::uint32_t> Sync::Tick(std::optional<std::uint32_t> now, bool h
         jumped = false;
     } else if (read_jump && set_events_) {
         ++unnamed_jumps_;
+    }
+    // pause-run-v2 phase 3: a clock that jumped inside a pause (now also an event of ours under "World runs": one that
+    // sets the time, the Sun's Song's result) is at a new time that every game takes (the jump goes out, or is the
+    // group's): the time it stood before the jump is not made up on top of it.
+    if (paused_ && (read_jump || jumped)) {
+        if (catch_up_us_ != 0 || pause_from_moving_) ++catch_up_dropped_;
+        catch_up_us_ = 0;
+        pause_from_moving_ = false;
     }
     if (jumped && !quiet && after_load) {
         rejoin_ = true;  // a guest's reload: not the group's time; take the host's again

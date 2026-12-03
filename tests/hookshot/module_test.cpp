@@ -1395,6 +1395,13 @@ TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): 
     CHECK(body.find("if (std::exchange(refused, false)) x[0] = 0;") < gate);
     CHECK(body.find("g_api->write") == std::string::npos);
     CHECK(body.find("Write(") == std::string::npos);
+    // Phase 3 (appendix D3): only a refused actor goes in the refused set (after the plan said refuse), and the set
+    // lives for one event (forgotten every frame on the event word's fall, a load's start, out of force).
+    const std::size_t added = body.find("CoopEventRefused::TheSet().Add(x[0]);");
+    REQUIRE(added != std::string::npos);
+    CHECK(body.find("!= Answer::refuse) return 0;") < added);
+    CHECK(run.find("forgetter.Frame(CoopEventShield::EventRunning()") < w);
+    CHECK(run.find("CoopEventRefused::TheSet().Forget();") < w);
     // The shield has one writer: the downed system's key (coop_dbno_body.cpp Step), wanted while lying or shielded.
     const std::string dbno = ReadFile(kRepo / "lichii" / "hook" / "coop_dbno_body.cpp");
     CHECK(dbno.find("Step(guest, shield_, Pending::shield, want_.life, main_base, want_.lying || want_.shielded)") !=

@@ -2109,6 +2109,12 @@ Sync::PartnerWhy Sync::EventPartnerWhy(const Object& o) const {
     if (o.event_member.value_or(false)) {
         return PartnerWhy::member;
     }
+    // design-pause-run-v2 phase 3 (appendix D2.2): the game left it out of the event (the gate refused its pause), so
+    // with the world running its own AI acting says nothing about the event: never guessed in (own_ai, townsperson),
+    // or every acting copy within kEventNpcM would be claimed (handed over) by each event.
+    if (o.refused) {
+        return PartnerWhy::none;
+    }
     const bool near = player_ && Distance(o.position, *player_) <= kEventNpcM;
     // Its own AI acting: only an actor with one (an enemy, a guard, a townsperson), not a
     // world object another game moves (issue 194: those follow at once).
@@ -2726,6 +2732,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         }
         o.rally_held = rally_held;
         o.event_member = s.event_member;  // row 97
+        o.refused = s.refused;            // design-pause-run-v2 phase 3
         o.sensor_in_area = s.sensor_in_area;  // row 138(8)
         if (s.hit_at) {
             // (its life drop may be read a walk later than the hit id: kept kHitPlaceKeepUs for it)
@@ -3138,6 +3145,7 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
         o.guard = IsGuard(s->name);
         o.npc = s->name.starts_with("Npc_");
         o.event_member = s->event_member;  // row 97
+        o.refused = s->refused;            // design-pause-run-v2 phase 3
         o.sensor_in_area = s->sensor_in_area;  // row 138(8)
         o.play_frame = PlaysByFrame(s->name);
         o.first_position = s->position;
