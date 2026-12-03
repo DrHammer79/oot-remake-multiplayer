@@ -698,6 +698,10 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 g.saved_read = false;
             }
         }
+        if (act.menu_wait_over) {
+            LOG_WARNING(Core, "coop: teleport: a game menu has been in front for {} s: the trip's give-up clock runs "
+                        "again (gamebreak-sweep-0130)", Trip::kMenuWaitUs / 1'000'000);
+        }
         if (act.game_cleared) {
             LOG_INFO(Core, "coop: teleport: scene change cleared by the game after its arrival (nothing written)");
         }
