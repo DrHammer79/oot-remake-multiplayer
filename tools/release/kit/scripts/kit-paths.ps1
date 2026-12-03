@@ -204,6 +204,29 @@ function Get-KitMods([string]$User) {
     return $found
 }
 
+# 0.13.2 (row 438, as update.ps1's Merge-KitOptions and the Linux kit's native_on_once): the native player on again,
+# once, at every start (play.ps1 Set-KitOptionVariables, before the options are read), for a coop-options.ini that
+# never went through a 0.13.2 Update.bat (an old file copied into a fresh kit). When the file has no
+# 'options_native_on = 0132' line, a 'LICHII_COOP_NATIVE_PLAYER=0' / '=off' line becomes '=1' and the marker is
+# added, so a 0 written afterwards stays. A file without the line stays without it (the module's default is on).
+# Returns what it changed ('' for nothing). Never throws.
+function Update-KitNativeOnce([string]$Path) {
+    try {
+        if (-not (Test-Path -LiteralPath $Path)) { return '' }
+        $text = [System.IO.File]::ReadAllText($Path)
+        if ($text -match '(?m)^\s*options_native_on\s*=\s*0132\s*$') { return '' }
+        $nl = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $was = ([regex]::Matches($text, '(?m)^[ \t]*LICHII_COOP_NATIVE_PLAYER[ \t]*=[ \t]*(0|off)[ \t]*\r?$')).Count
+        $text = [regex]::Replace($text, '(?m)^[ \t]*LICHII_COOP_NATIVE_PLAYER[ \t]*=[ \t]*(0|off)[ \t]*(?=\r?$)', 'LICHII_COOP_NATIVE_PLAYER=1')
+        if ($text.Length -and -not $text.EndsWith("`n")) { $text += $nl }
+        $text += $nl + '# Which one-time changes the kit made to this file (0132: the native player turned on again once for 0.13.2;' + $nl +
+                 '# a 0 you write afterwards stays). Leave it as it is.' + $nl + 'options_native_on = 0132' + $nl
+        [System.IO.File]::WriteAllText($Path, $text, (New-Object System.Text.UTF8Encoding($false)))
+        if ($was) { return 'coop-options.ini: the other player as the game''s own Link is on again (0.13.2; LICHII_COOP_NATIVE_PLAYER=0 turns it off)' }
+        return ''
+    } catch { return '' }
+}
+
 # Reads coop-options.ini: NAME=value lines for LICHII_COOP_* switches and the emulator's
 # own EDEN_NX2_* switches. Blank lines and lines starting with # or ; are skipped, and so
 # are auto_update and verify_signature (the updater reads them, the emulator does not). 'color = <colour>'
@@ -213,7 +236,7 @@ function Read-KitOptions([string]$Path) {
     if (-not (Test-Path -LiteralPath $Path)) { return $values }
     foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
         $t = $line.Trim()
-        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|pvp|character_select|options_migrated|options_migrated_native|reconnect)\s*=') { continue }
+        if (-not $t -or $t.StartsWith('#') -or $t.StartsWith(';') -or $t -match '^(auto_update|verify_signature|server_allow|server_bind|server_port|server_password|max_players|public_address_lookup|upnp|invite|stun_servers|relay|relay_key|relay_room|approve_joins|pvp|character_select|options_migrated|options_migrated_native|options_native_on|reconnect)\s*=') { continue }
         if ($t -match '^color\s*=\s*(.*?)\s*$') {
             $c = $Matches[1] -replace '\s+[#;].*$', ''  # a comment after it: 'color = blue  # mine'
             if (-not $c) { continue }  # none chosen: the player number's colour
