@@ -977,6 +977,17 @@ void NativeTags(void* ctx) {
         LOG_INFO(Core, "coop: native tags: name tags on the game's balloons ({} shown, screen {:#x})", g_balloons.shown(),
                  g_balloons.screen());
     }
+    // Row 430: each time the game's own balloon (an NPC's speech bubble) touched a part of ours, at most once a second.
+    static std::uint64_t said_renamed = 0, said_moved = 0, said_430_ms = 0;
+    if ((g_balloons.renamed() != said_renamed || g_balloons.moved_parts() != said_moved) &&
+        SteadyMs() - said_430_ms >= 1000) {
+        said_430_ms = SteadyMs();
+        LOG_INFO(Core, "coop: native tags: a tag's text was set by the game's own balloon and named again {} times (+{}); "
+                       "a tag took another part while the game had its part on {} steps (+{})",
+                 g_balloons.renamed(), g_balloons.renamed() - said_renamed, g_balloons.moved_parts(),
+                 g_balloons.moved_parts() - said_moved);
+        said_renamed = g_balloons.renamed(), said_moved = g_balloons.moved_parts();
+    }
 }
 
 void RunCalls(void* ctx) {
