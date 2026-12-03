@@ -90,6 +90,13 @@ inline constexpr std::int32_t kLift = 43;      // sub: carrying
 inline constexpr std::int32_t kThrow = 46;     // main: the throw (ThrowObject)
 inline constexpr std::int32_t kPut = 49;       // main: the set-down (PutObject)
 inline constexpr std::int32_t kFall = 33;      // main: Fall (coop_dbno_body.h verb::kFall; lift-throw-0131-2)
+// throw-fable-2 (owner 12-03: "when he's thrown he can do an attack and it'll do a jump slash"): main: JumpAttack, the
+// game's own air attack (clips CutJumpSt / CutJumpEd / CutJumpLand). The Player's own Fall scheduler has it as a child
+// (romfs Pack/Actor/Player_Base + Player_Child, AI/Player.scheduler.fall.module.ainb: ExecuteBSASetActionVerb children
+// Land 32, Fall 33, Climb 70, Swim 84, JumpAttack 114, ClimbLadder 71, Ride 24, AnimalGlide 82, Clamber 68,
+// CliffHold 25, Rolling 99; the Jump and BackFlip schedulers have it too), so a falling Link whose buttons reach it
+// starts it by the game's own rule. Nothing of ours asks the verb.
+inline constexpr std::int32_t kJumpAttack = 114;
 }  // namespace verb
 inline constexpr std::size_t kMainSlot = 0;
 inline constexpr std::size_t kSubSlot = 1;
@@ -1357,6 +1364,10 @@ public:
         // game's own fall ended (our Link's main verb went Fall, then something else: it landed), or kThrownMaxUs.
         bool flying = false;
         bool released = false;
+        // throw-fable-2: flying and out of the carrier's hands: our Link's BUTTONS reach it again (the game's own
+        // jump attack out of Fall); the sticks stay off with `input_off` (the throw is not steered).
+        bool buttons = false;
+        bool attacking = false;  // flying in the game's own JumpAttack (its landing ends the flight)
     };
 
     // A LIFT_ASK; `lifter_at` is the lifter's Link as presence has it in our place, either era (unset: not known, or
@@ -1451,7 +1462,10 @@ public:
                 return s;
             }
             s.flying = true;
-            if (local.main_verb && *local.main_verb == verb::kFall) {
+            // throw-fable-2: the game's own jump attack out of the fall is still the flight (in the air until its
+            // own landing: Land, Wait, Swim, Slide by the JumpAttack scheduler).
+            s.attacking = local.main_verb && *local.main_verb == verb::kJumpAttack;
+            if (local.main_verb && (*local.main_verb == verb::kFall || s.attacking)) {
                 fell_ = true;
             } else if (fell_ && local.main_verb) {
                 s.released = true;  // landed by the game's own fall
@@ -1465,6 +1479,7 @@ public:
                 return s;
             }
             s.input_off = true;  // as in the hands: the throw is not steered
+            s.buttons = local.lifter_holds.has_value() && !*local.lifter_holds;  // out of the hands (known only)
             return s;
         }
         held_last_ = local.lifter_holds.value_or(true);

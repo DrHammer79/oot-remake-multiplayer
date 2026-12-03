@@ -3327,7 +3327,11 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
             const auto link = ours_off ? CoopObjects::OurLinkActor() : std::nullopt;
             if (link && CoopRuntime::Read(x[19] + a::kComponentActor, &actor, 8) && actor == *link) {
                 if (id == CoopPlayerInput::kPadButtons) {
-                    x[10] = 0, x[9] = 0, x[8] = 0;
+                    // throw-fable-2: thrown and out of the hands, our Link's buttons reach it (the game's own jump
+                    // attack out of Fall); never under a game menu over a running world.
+                    if (CoopPauseWorld::WorldRuns() || !CoopLiftPlayerGame::OurFlightButtons()) {
+                        x[10] = 0, x[9] = 0, x[8] = 0;
+                    }
                 } else {
                     for (const int r : {0, 1, 12, 11}) CoopPlayerInput::SetSReg(v, r, 0.0f);
                 }
