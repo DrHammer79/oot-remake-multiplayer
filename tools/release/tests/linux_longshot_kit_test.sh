@@ -1077,6 +1077,10 @@ check 'update --tidy: a v0.11.3 kit keeps start-oot-coop.sh (its MANIFEST.txt li
     '[ -f "$1/start-oot-coop.sh" ] && grep -qF "$1/start-oot-coop.sh" "$2"' _ "$kit" "$XDG_DATA_HOME/applications/kit-old.desktop"
 printf 'my save\n' >"$D/game/save.bin"
 sed -i 's/^auto_update = ask$/auto_update = yes/' "$D/coop-options.ini"
+# native-off-0130: the player's file as before 0.13.0 (the native player on by hand, no marker); the update turns it off once.
+sed -i -e '/^[[:space:]]*#\{0,1\}[[:space:]]*LICHII_COOP_NATIVE_PLAYER[[:space:]]*=/d' -e '/options_migrated_native/d' "$D/coop-options.ini"
+printf 'LICHII_COOP_NATIVE_PLAYER=1
+' >>"$D/coop-options.ini"
 export OOT_COOP_UPDATE_API=$tmp/rel/releases.json
 check 'update --status: the newer Linux zip is seen' [ "$(bash "$kit/scripts/update.sh" --status)" = 'newer v0.1.0-beta3' ]
 bash "$kit/scripts/update.sh" --launch </dev/null >"$tmp/update.txt" 2>&1
@@ -1084,6 +1088,7 @@ check 'update --launch: done, exit 3 (start the new kit)' [ $? -eq 3 ]
 check 'update: the new module and VERSION.txt are in' bash -c '[ "$(cat "$1/data/longshot/hookshot_coop.so")" = "module v12" ] && grep -q beta3 "$1/VERSION.txt"' _ "$kit"
 check 'update: the built game and saves are kept' [ "$(cat "$D/game/save.bin")" = 'my save' ]
 check "update: the player's settings stay; the new switch is added as a comment" bash -c 'grep -q "^auto_update = yes$" "$1" && grep -q "^# LICHII_COOP_NEW_THING=1$" "$1"' _ "$D/coop-options.ini"
+check 'update: native-off-0130: a native player =1 becomes =0 once, the marker added' bash -c     '[ "$(grep -cE "^[[:space:]]*#?[[:space:]]*LICHII_COOP_NATIVE_PLAYER" "$1")" = 1 ] && grep -qx "LICHII_COOP_NATIVE_PLAYER=0" "$1" && grep -qx "options_migrated_native = 0130" "$1"' _ "$D/coop-options.ini"
 check 'update: the old files are in backup-v0.1.0-beta2/' [ -f "$kit/backup-v0.1.0-beta2/data/longshot/hookshot_coop.so" ]
 check 'update: the start file keeps working after a zip without exec bits' bash -n "$kit/start-squadala.sh"
 check 'update: of the same release under both names, the Squadala- zip is taken' bash -c '! grep -qi "damaged\|does not match" "$1"' _ "$tmp/update.txt"
@@ -1228,7 +1233,7 @@ check 'collect-logs: the last line names the file to send' bash -c '[ "$(tail -n
 check 'collect-logs: it says to attach it to /bugreport on the Discord, no DM' bash -c 'grep -q "type /bugreport" "$1" && grep -q "discord.gg/GwtRKAqng5" "$1" && ! grep -qw "DM" "$1"' _ "$tmp/logs.txt"
 check 'collect-logs: with the game log in, no help about finding it' bash -c '! grep -q "not in this file" "$1"' _ "$tmp/logs.txt"
 # No game log: where to find it and how to add it; one copied into data/logs goes in.
-rm -f "$D/game/longshot_log.txt" "$kit"/coop-logs-*.zip
+rm -f "$D/game/longshot_log.txt" "$kit"/coop-logs-*.zip "$D"/logs/game-output*.log
 bash "$kit/scripts/collect-logs.sh" >"$tmp/logs2.txt" 2>&1
 check 'collect-logs, no game log: says so and how to add it' bash -c 'grep -q "longshot_log.txt) is not in this file" "$1" && grep -q "Copy longshot_log.txt into" "$1"' _ "$tmp/logs2.txt"
 rm -f "$kit"/coop-logs-*.zip
@@ -1237,6 +1242,14 @@ bash "$kit/scripts/collect-logs.sh" >"$tmp/logs3.txt" 2>&1
 out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
 check 'collect-logs: a log copied into data/logs goes in' bash -c 'python3 -c "import sys, zipfile; print(*zipfile.ZipFile(sys.argv[1]).namelist(), sep=chr(10))" "$1" | grep -qx "game/copied/longshot_log.txt" && ! grep -q "not in this file" "$2"' _ "$out" "$tmp/logs3.txt"
 rm -f "$D/logs/longshot_log.txt"
+# Row 433: a game started by start-squadala.sh logs into data/logs/game-output.log (from a terminal too): that is a game log.
+rm -f "$kit"/coop-logs-*.zip
+printf 'coop: save: the multiplayer saves could not be made
+' >"$D/logs/game-output.log"
+bash "$kit/scripts/collect-logs.sh" >"$tmp/logs4.txt" 2>&1
+out=$(ls "$kit"/coop-logs-*.zip 2>/dev/null | head -n1)
+check 'collect-logs: game-output.log goes in and counts as the game log (row 433)' bash -c 'python3 -c "import sys, zipfile; print(*zipfile.ZipFile(sys.argv[1]).namelist(), sep=chr(10))" "$1" | grep -qx "logs/game-output.log" && ! grep -q "not in this file" "$2"' _ "$out" "$tmp/logs4.txt"
+rm -f "$D/logs/game-output.log" "$kit"/coop-logs-*.zip
 
 # --- The real make_kit_linux.sh: its MANIFEST.txt lists only files that are in the kit (Linux only: ELF stand-ins) ---
 if [[ $(uname -s) == Linux ]]; then

@@ -13,6 +13,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -313,5 +314,50 @@ inline std::string EventRingText(const ReadWord& read, std::uint64_t main) {
     }
     return out;
 }
+
+// log-spam-0140 (owner rc0130 game A: 416 "event: member" lines a game; 122 Area actors and 29
+// Land_Kakariko_BuildingParts_A_43 each said with the same state and slot, once per actor): within one event, an actor
+// whose name, state and used slots match one already said is left out of the log, counted, and the count said once at
+// the event's end. Each actor's own change is still tracked by the caller (its last text), only the line is folded.
+class MemberLogFold {
+public:
+    static constexpr std::size_t kMax = 160;  // kinds remembered in one event; past it nothing more is folded
+    // What a line says apart from the actor's own address and record: its state and each used slot.
+    static std::string Shape(const MemberRead& m) {
+        if (m.member == 0) {
+            return "no member";
+        }
+        std::string out = "state " + std::to_string(m.state);
+        for (std::size_t i = 0; i < kMemberSlots; ++i) {
+            if (m.slots[i].pointer != 0) {
+                out += " " + std::to_string(i) + ":" + Hex(m.slots[i].pointer) + "/" + Hex(m.slots[i].flags);
+            }
+        }
+        return out;
+    }
+    // True: one of this name and shape was already said in this event (its line is left out).
+    bool Fold(const std::string& name, const MemberRead& m) {
+        std::string key = name + " " + Shape(m);
+        if (said_.contains(key)) {
+            ++folded_;
+            return true;
+        }
+        if (said_.size() < kMax) {
+            said_.insert(std::move(key));
+        }
+        return false;
+    }
+    // The event is over: how many lines were left out in it; forgets it.
+    std::size_t End() {
+        const std::size_t n = folded_;
+        folded_ = 0;
+        said_.clear();
+        return n;
+    }
+
+private:
+    std::set<std::string> said_;
+    std::size_t folded_ = 0;
+};
 
 } // namespace CoopEventMember

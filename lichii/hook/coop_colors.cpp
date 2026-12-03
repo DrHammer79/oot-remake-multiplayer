@@ -1,6 +1,7 @@
 #include "coop_colors.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -256,7 +257,11 @@ std::size_t ModelLooks<T>::Show(CoopPuppet::Guest& guest, const std::vector<Want
             continue;
         }
         const Applied a = ApplyLook(guest, w.actor, want);
-        if (a == Applied::written) ++writes;
+        if (a == Applied::written) {
+            ++writes;
+            put_ = std::make_pair(w.actor, want);  // design-enemy-sync phase 4: Say
+            ++puts_;
+        }
         if (a != Applied::no_model) kept[w.actor] = want;
     }
     written_ = std::move(kept);
@@ -268,6 +273,34 @@ std::size_t ModelLooks<T>::EndAll(CoopPuppet::Guest& guest, const std::function<
     std::vector<Want> ends;
     for (const auto& [actor, look] : written_) ends.push_back({actor, std::nullopt});
     return Show(guest, ends, alive);
+}
+
+template <class T>
+std::optional<std::string> ModelLooks<T>::Say(std::uint64_t now_us) {
+    if (!put_ || (said_at_ && now_us >= *said_at_ && now_us - *said_at_ < kSayEveryUs)) {
+        return std::nullopt;
+    }
+    char actor[24];
+    std::snprintf(actor, sizeof actor, "%#llx", static_cast<unsigned long long>(put_->first));
+    std::string line = Describe(put_->second) + " put on copy " + actor + " (its owner's, " +
+                       std::to_string(puts_) + (puts_ == 1 ? " write" : " writes") + " since the last line)";
+    put_.reset();
+    puts_ = 0;
+    said_at_ = now_us;
+    return line;
+}
+
+std::string Describe(const Stun& look) {
+    char text[48];
+    std::snprintf(text, sizeof text, "stun look %.2f", static_cast<double>(look.ratio));
+    return text;
+}
+
+std::string Describe(const Hurt& look) {
+    char text[64];
+    std::snprintf(text, sizeof text, "hurt look: flash %.2f, damage %.2f", static_cast<double>(look.colour[3]),
+                  static_cast<double>(look.damage));
+    return text;
 }
 
 template class ModelLooks<Stun>;
@@ -391,6 +424,82 @@ const std::vector<std::string_view>& Tunics() {
         return v;
     }();
     return all;
+}
+
+// design-enemy-sync phase 5 (N5): the look a slot-0 command's name says. "Freeze" is the design's; the words are
+// matched without case except "Ice", which must start a word (Ice...) so "Device" or "Slice" do not count.
+std::optional<std::string_view> LookProbe::Kind(std::string_view command) {
+    std::string lower(command);
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const auto has = [&lower](std::string_view word) { return lower.find(word) != std::string::npos; };
+    if (has("freez") || has("frozen") || command.find("Ice") != std::string_view::npos) return "freeze";
+    if (has("burn") || has("fire") || has("flame")) return "burn";
+    if (has("shock") || has("elec") || has("thunder") || has("spark")) return "shock";
+    return std::nullopt;
+}
+
+std::optional<std::string> LookProbe::Dump(CoopPuppet::Guest& guest, std::uint64_t actor, const Watch& w,
+                                           std::string_view when) {
+    if (dumps_ >= kMaxDumps) return std::nullopt;
+    ++dumps_;
+    const auto kind = Kind(w.command);
+    std::string line = "N5 look probe: " + w.name;
+    char head[96];
+    std::snprintf(head, sizeof head, " %#llx slot 0 '", static_cast<unsigned long long>(actor));
+    line += head;
+    line += w.command;
+    line += "' (";
+    line += kind ? *kind : std::string_view{"?"};
+    line += ") ";
+    line += when;
+    const std::uint64_t model = ModelOf(guest, actor);
+    std::snprintf(head, sizeof head, ": model %#llx", static_cast<unsigned long long>(model));
+    line += head;
+    if (model == 0) return line + " (none)";
+    for (std::uint64_t o = kFrom; o < kTo; o += 4) {
+        std::uint32_t word = 0;
+        if (o % 16 == 0) {
+            std::snprintf(head, sizeof head, " |+%llx", static_cast<unsigned long long>(o));
+            line += head;
+        }
+        if (!guest.Read(model + o, &word, sizeof(word))) {
+            line += " ????????";
+            continue;
+        }
+        std::snprintf(head, sizeof head, " %08x", word);
+        line += head;
+    }
+    return line;
+}
+
+std::vector<std::string> LookProbe::Note(CoopPuppet::Guest& guest, std::uint64_t actor, std::string_view name,
+                                         std::string_view command, std::uint64_t now_us) {
+    std::vector<std::string> lines;
+    if (const auto it = watching_.find(actor); it != watching_.end()) {
+        Watch& w = it->second;
+        if (w.name != name) {
+            watching_.erase(it);  // another actor at that address now: its model is not the one probed
+        } else if (w.command == command) {
+            if (!w.later_done && now_us - w.since_us >= kLaterUs) {
+                w.later_done = true;
+                if (auto l = Dump(guest, actor, w, "0.3 s in")) lines.push_back(std::move(*l));
+            }
+            return lines;
+        } else {
+            const std::string when = "ended (slot 0 now '" + std::string(command) + "')";
+            if (auto l = Dump(guest, actor, w, when)) lines.push_back(std::move(*l));
+            watching_.erase(it);
+        }
+    }
+    if (command.empty() || !Kind(command) || dumps_ >= kMaxDumps) return lines;
+    std::string key(name);
+    key += '/';
+    key += command;
+    if (!done_.emplace(std::move(key), true).second) return lines;
+    Watch w{std::string(name), std::string(command), now_us, false};
+    if (auto l = Dump(guest, actor, w, "started")) lines.push_back(std::move(*l));
+    watching_[actor] = std::move(w);
+    return lines;
 }
 
 }  // namespace CoopColors

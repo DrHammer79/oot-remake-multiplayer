@@ -264,7 +264,7 @@ TEST_CASE("dungeon: Merge adds to the list, makes one when there is none, or doe
 
     const std::size_t all =
         CoopDungeon::Flags().size() + CoopDungeon::LiveFlags().size() + CoopDungeon::AutogenFlags().size() +
-        CoopDungeon::Keys().size() + CoopDungeon::WorldKeys().size();
+        CoopDungeon::LockDoorFlags().size() + CoopDungeon::Keys().size() + CoopDungeon::WorldKeys().size();
     const std::size_t n = CoopDungeon::Merge(none, true);
     REQUIRE(none.has_value());
     CHECK(n == all);
@@ -1061,4 +1061,64 @@ TEST_CASE("dungeon: a player still behind the boss door does not shut it for one
     wb.receive(m);
     wb.frame(b);
     CHECK(b.values[beaten].value == 1);
+}
+
+TEST_CASE("dungeon: every locked door's saved open bool is shared, one per door (row 73 / #237)") {
+    std::optional<host::SharedFlags> list;
+    CoopDungeon::Merge(list, true);
+    REQUIRE(list);
+    std::set<std::uint32_t> other;
+    for (const auto& f : CoopDungeon::Flags()) other.insert(f.hash);
+    for (const auto& f : CoopDungeon::LiveFlags()) other.insert(f.hash);
+    for (const auto& f : CoopDungeon::AutogenFlags()) other.insert(f.hash);
+    // Generated from the romfs (tools/puppet_pack/lock_doors.py): 56 doors = the 56 members of IsChainLockDoorOpen.
+    std::set<std::uint32_t> doors;
+    for (const auto& f : CoopDungeon::LockDoorFlags()) {
+        CHECK(doors.insert(f.hash).second);
+        CHECK_FALSE(other.contains(f.hash));  // in no other list of Merge
+        CHECK(list->contains(host::FlagKey(f.hash, std::uint16_t{0})));
+        CHECK_FALSE(CoopDungeon::HeldIn(f.hash).has_value());  // written at once: the lock reads it at its room's load
+        CHECK(CoopDungeon::LocksOfDoorFlag(f.hash).size() >= 1);
+        CHECK(CoopDungeon::LocksOfDoorFlag(f.hash).size() <= 2);
+    }
+    CHECK(doors.size() == 56);
+    // The design's vectors: murmur3("IsChainLockDoorOpen.<door Hash>") of two Well doors and a Dream World door.
+    for (const std::uint32_t h : {0xdca8147au, 0xa671b161u, 0xddd94d9du}) {
+        CHECK(doors.contains(h));
+    }
+    // 92 locks; each names a door of the table; sorted by door bool so LocksOfDoorFlag is one run.
+    CHECK(CoopDungeon::LockDoors().size() == 92);
+    std::set<std::uint64_t> locks;
+    for (const auto& l : CoopDungeon::LockDoors()) {
+        CHECK(locks.insert(l.lock).second);
+        CHECK(doors.contains(l.flag));
+        REQUIRE(CoopDungeon::LockDoorOf(l.lock) != nullptr);
+        CHECK(CoopDungeon::LockDoorOf(l.lock)->flag == l.flag);
+    }
+    CHECK(std::is_sorted(CoopDungeon::LockDoors().begin(), CoopDungeon::LockDoors().end(),
+                         [](const auto& a, const auto& b) { return a.flag < b.flag; }));
+    // The Well door 15964434394101837654's two locks.
+    const auto* a = CoopDungeon::LockDoorOf(13936830990940936217ull);
+    const auto* b = CoopDungeon::LockDoorOf(6473379215105332547ull);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(a->flag == 0xdca8147au);
+    CHECK(b->flag == 0xdca8147au);
+    CHECK_FALSE(a->boss);
+    CHECK(CoopDungeon::LocksOfDoorFlag(0xdca8147au).size() == 2);
+    CHECK(CoopDungeon::LockDoorOf(0x12345678ull) == nullptr);
+    CHECK(CoopDungeon::LocksOfDoorFlag(0x12345678u).empty());
+    // A boss lock (Obj_DoorChainLock_A_02, Dream World door 10618823405418294250) has the boss bit, as its door.
+    const auto* boss = CoopDungeon::LockDoorOf(2416674380212775721ull);
+    REQUIRE(boss != nullptr);
+    CHECK(boss->boss);
+    CHECK(boss->flag == 0xddd94d9du);
+    for (const auto& f : CoopDungeon::LockDoorFlags()) {
+        if (f.hash == 0xddd94d9du) {
+            CHECK(f.boss);
+        }
+        if (f.hash == 0xdca8147au) {
+            CHECK(f.door == 15964434394101837654ull);
+        }
+    }
 }

@@ -3869,6 +3869,7 @@ std::string rate_limited_text(const Stats& stats, std::size_t most) {
       case MessageType::player_pose: return "PLAYER_POSE";
       case MessageType::player_input: return "PLAYER_INPUT";
       case MessageType::navi_sample: return "NAVI_SAMPLE";
+      case MessageType::navi_state: return "NAVI_STATE";
       case MessageType::player_ride: return "PLAYER_RIDE";
       case MessageType::lift_place: return "LIFT_PLACE";
       case MessageType::form_moves: return "FORM_MOVES";

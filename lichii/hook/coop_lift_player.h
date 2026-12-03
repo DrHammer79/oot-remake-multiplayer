@@ -1404,7 +1404,7 @@ inline constexpr int kOffTries = 4;         // ... this many times; then said on
 // player lift is the row-419 hold again (ThirdHoldCall's self path, the carrier shown by their real Player).
 // LICHII_COOP_CARRY_SEAT=0 or 1 turns it on with that seat, for the probe runs only. Unset or anything else: off.
 inline std::optional<std::int32_t> SeatOfEnv(const char* v) {
-    if (v == nullptr || v[1] != '\0' || (v[0] != '0' && v[0] != '1')) return std::nullopt;
+    if (v == nullptr || (v[0] != '0' && v[0] != '1') || v[1] != '\0') return std::nullopt;
     return v[0] - '0';
 }
 }  // namespace seat

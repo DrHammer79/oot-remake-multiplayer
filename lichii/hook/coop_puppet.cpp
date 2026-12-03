@@ -89,6 +89,11 @@ void NoteShown(const void* director, std::uint8_t slot_number, const Vec3& place
     std::lock_guard lock(g_shown_mutex);
     g_shown[player] = ShownAt{place, std::max<std::uint64_t>(now_ms, 1)};
 }
+// design-navi-target phase 2 (ShownBodyPlace): where each player's _Pvp body drawn at their place (LivePvpAimActor) was
+// when the main director last read it (the real Player twin is drawn by the game, not by DrawAt, so ShownPlace has
+// no place for it).
+std::mutex g_aim_mutex;
+std::array<ShownAt, 32> g_aim_shown{};
 // Row 312 round 4 (SetOurLinkLifts): the steady ms our Link was last said to play its own lift; 0 never.
 std::atomic<std::uint64_t> g_our_lifts_ms{0};
 constexpr std::uint64_t kOurLiftStaleMs = 250;  // the glue says it each frame: older is no lift
@@ -1128,7 +1133,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                                  CoopNativePlayer::Distance(at, *slot.native_park_at) > kNativeFarM;
                             if (!slot.native_parked) {
                                 Say("P" + std::to_string(slot.number) + " real Player parked (" +
-                                    (slot.throw_clear ? std::string("clear of our thrown Link") : t->why) + ")");
+                                    ParkReasonText(slot.throw_clear, t->why, t->park_why) + ")");
                                 slot.native_drift_said = false;
                             } else if (drifted) {
                                 // review-c123-27 nit: moved although parked (the game may have set its own scale
@@ -1347,6 +1352,20 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
     for (std::size_t n = 0; n < pvp_actors.size(); ++n) live_pvp_actor_[n].store(pvp_actors[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_parked.size(); ++n) live_pvp_parked_[n].store(pvp_parked[n], std::memory_order_relaxed);
     for (std::size_t n = 0; n < pvp_aim.size(); ++n) live_pvp_aim_[n].store(pvp_aim[n], std::memory_order_relaxed);
+    if (this == g_main_director.load(std::memory_order_relaxed)) {  // design-navi-target phase 2: ShownBodyPlace
+        std::array<std::optional<Vec3>, 32> aim_at{};
+        for (std::size_t n = 1; n < pvp_aim.size() && n < aim_at.size(); ++n) {
+            Vec3 at{};
+            if (pvp_aim[n] != 0 && guest.Read(pvp_aim[n] + addr::kActorPosition, at.data(), sizeof at) &&
+                std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2])) {
+                aim_at[n] = at;
+            }
+        }
+        std::lock_guard lock(g_aim_mutex);
+        for (std::size_t n = 0; n < aim_at.size(); ++n) {
+            if (aim_at[n]) g_aim_shown[n] = ShownAt{*aim_at[n], std::max<std::uint64_t>(now_ms, 1)};
+        }
+    }
     for (std::size_t n = 0; n < pvp_parked_all.size(); ++n) {
         for (std::size_t i = 0; i < kPvpParkedMax; ++i) {
             live_pvp_parked_all_[n][i].store(pvp_parked_all[n][i], std::memory_order_relaxed);
@@ -3761,17 +3780,39 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
     static std::array<std::array<std::uint8_t, CoopCarriedPose::kWalkRequestBytes>,
                       CoopCarriedPose::Carriers::kNumbers> s_kept{};
     if (slot.actor == 0) s_handed[number] = false;
+    // carry-leftovers-0131: lines 'after the carry ... written' said this carry (at most kAfterSays; reset when the
+    // mirror turns on).
+    static std::array<std::uint32_t, CoopCarriedPose::Carriers::kNumbers> s_after_says{};
+    constexpr std::uint32_t kAfterSays = 3;
     if (!carrying && !was && !walk.Syncing() && !s_handed[number]) {
         // Review rca-review-fable: after a throw its player's own game still samples the carry values for some
-        // frames, so the mirror is never dropped once a carry began: whenever the sampled values change later (8 =
-        // nothing held) they are written, and it does not stand in the carry pose after the throw.
+        // frames, so the mirror is not dropped at the carry's end: the sampled values are written until they are
+        // 'nothing held', and it does not stand in the carry pose after the throw.
+        // carry-leftovers-0131 (review-carry-fable-s2 'Done for 0.13.0'): it was never dropped at all, so for the
+        // rest of the slot's life every UsingItem of its player (an item drawn, used, put away) was written on its
+        // real Player outside any carry, and every sampled change logged a line. Now it ends once its player's
+        // sampled LiftableType is kLiftableNothing and both values are written (the game's own code owns them
+        // again, as before the first carry); the next carry turns it on again (want_upper below).
         if (!s_vars[number]) return std::nullopt;
         auto c = CarryVars();
+        const std::string p = "P" + std::to_string(PlayerOf(slot.number));
         if (c) {
-            Say("P" + std::to_string(PlayerOf(slot.number)) + " real Player after the carry: its player's " +
-                "LiftableType " + IntOf(1) + " / UsingItem " + IntOf(2) + " written on it");
+            if (++s_after_says[number] <= kAfterSays) {
+                Say(p + " real Player after the carry: its player's LiftableType " + IntOf(1) + " / UsingItem " +
+                    IntOf(2) + " written on it" + (s_after_says[number] == kAfterSays ? " (no more of these lines "
+                                                                                       "this carry)" : ""));
+            }
+            return c;
         }
-        return c;
+        const bool nothing = target != nullptr && target->as_vars && target->as_vars->ints &&
+                             (*target->as_vars->ints)[CoopAsVars::kLiftableTypeVar - CoopAsVars::kIntsAt] ==
+                                 CoopAsVars::kLiftableNothing;
+        if (nothing && slot.as_vars.CarryWritten(*target->as_vars)) {
+            s_vars[number] = false;
+            Say(p + " real Player after the carry: its player holds nothing (LiftableType " + IntOf(1) +
+                ", UsingItem " + IntOf(2) + " written): its carry variables are its own game's again");
+        }
+        return std::nullopt;
     }
     // Review carry-design-a: its own code may write these from its own (not carrying) state, so while it carries
     // they are read back and written again every kCarryVarsEvery frames, not only when the sampled value changes;
@@ -3847,6 +3888,7 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         }
         if (want_upper && !s_vars[number]) {
             s_vars[number] = true;
+            s_after_says[number] = 0;
             Say(who + " carries: its player's LiftableType " + IntOf(1) + ", UsingItem " + IntOf(2) +
                 ", WeaponType " + IntOf(3) + " (the first two are written on its real Player; slot 0 follows '" +
                 sample + "')");
@@ -3948,10 +3990,15 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         // 'Wait' under a walk), the request is handed again.
         const bool ours_now = channel && CoopCarriedPose::WalkRequestOurs(*channel, command);
         // carry-arm-fix (owner f2ec4a382: "sometimes carrying puts the player on the arm"): shown IS the component
-        // holding our request, not the slots' names: the mask's slots are 2/3/4 by its own table (the log's 'mask
-        // bits 0-3 are AS slots 0/2/3/4'), so slots 1-3 never all played it, 'shown' was never true and the asks came
-        // about 6 frames apart and stopped at kMaxAsks; in between its own state's request played (arms down, the
-        // held player at the hand, a throw from there over in one frame: B 9007-9010).
+        // holding our request, not the slots' names: slots 2 and 3 read '' while slot 1 plays it (f2ec B 8041
+        // 'CommonUpper'/''), so 'shown' was never true and the asks came about 6 frames apart and stopped at
+        // kMaxAsks; in between its own state's request played (arms down, the held player at the hand, a throw from
+        // there over in one frame: B 9007-9010).
+        // carry-leftovers-0131: the old log's 'mask bits 0-3 are AS slots 0/2/3/4' was a misread, not a mask table:
+        // the component's +0xfdc.. words are AS slot indices looked up BY NAME when it is made (main+0x2e710b8 'Upper'
+        // -> +0xfdc, 0x2e7114c 'Lower' -> +0xfe0, 0x2e71204 'RightArm' -> +0xfe4, 0x2e712b0 'LeftArm' -> +0xfe8,
+        // 0x2e71338 'Face' -> +0xfec), and the log read +0xfe0..+0xfec (Lower/RightArm/LeftArm/Face = 0/2/3/4). Mask
+        // 0xe is Upper/RightArm/LeftArm = AS slots 1/2/3, the slots the end-of-carry syncs give back (WalkLayer).
         if (want_upper && channel) shows = ours_now;
         const bool showed = walk.Shows();
         const Walk wd = walk.Frame(want_upper, upper, shows, frames_);
@@ -3983,7 +4030,8 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
         if (wd == Walk::play_upper && d == Do::nothing) {
             // hold-c: the game's own request (CoopCarriedPose::WalkRequest), handed to the real Player's animation
             // component as the game's lift code does (main+0x26c40a8-0x26c40c4), not a play on each upper slot.
-            constexpr std::uint64_t kPartSlots = 0xfe0;           // component: s32 AS slot of mask bit 0, 1, 2, 3
+            // component: s32 AS slot of 'Upper', 'Lower', 'RightArm', 'LeftArm' (named at main+0x2e710b8-0x2e712b0)
+            constexpr std::uint64_t kPartSlots = 0xfdc;
             const std::uint64_t at = slot.block + block::kWalkRequest;
             std::array<std::int32_t, 4> parts{-1, -1, -1, -1};
             // carry-walk-fable-5: what our channel holds that is not ours is kept for the take-back (its own state's
@@ -4014,9 +4062,9 @@ std::optional<Call> Director::CarrierPoseCall(Slot& slot, const Target* target, 
                     " its real Player's animation component on channel " +
                     std::to_string(CoopCarriedPose::kWalkChannel) + ": '" + std::string(CoopCarriedPose::kWalkCommand) +
                     "' mask 0xe + '" + command + "' mask 1 (ask " + std::to_string(walk.Asks()) + "; " + Proof() +
-                    "; mask bits 0-3 are" +
-                    " AS slots " + std::to_string(parts[0]) + "/" + std::to_string(parts[1]) + "/" +
-                    std::to_string(parts[2]) + "/" + std::to_string(parts[3]) + "; slots " + std::to_string(upper) +
+                    "; its AS slots Upper " + std::to_string(parts[0]) + ", Lower " + std::to_string(parts[1]) +
+                    ", RightArm " + std::to_string(parts[2]) + ", LeftArm " + std::to_string(parts[3]) +
+                    "; slots " + std::to_string(upper) +
                     "-" + std::to_string(upper + CoopCarriedPose::kUpperSlots - 1) + " play " + upper_all +
                     "; slot 0 '" + playing.value_or("?") + "')");
             }
@@ -6188,6 +6236,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         // (NativeKept), never deleted and made again for every short event (the Kakariko gate: ~20 a session).
         const bool native_ok = NativeKept(r);
         bool native = NativeShows(r, show, why);
+        const char* park_why = "";  // why the real Player is parked, when `why` (the show state) says none
+        if (!native) park_why = "the real Player is not the body shown here";
         if (r.number >= 1 && r.number < 32) {
             MovesHold& h = moves_hold_[r.number];
             // Row 312 (lift-child-312): the real Player has no Lift prompt and no LiftableRef (native_copy.py: it is
@@ -6214,7 +6264,10 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // KILL SWITCH (CarrySeat): the seat ride is off by default, and the carrier then stays their REAL Player
             // (row 419: its own Lifter holds our Link, ThirdHoldCall).
             const bool seat_carrier = our_carrier && CarrySeat().has_value();
-            if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) native = false;
+            if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) {
+                native = false;
+                park_why = seat_carrier ? "carrying our Link" : "within lift reach of our Link";
+            }
             // Row 431 (owner rc0130 7c3cbe93f: "puppet poses/animations only sync once I get really close"). Their
             // real Player takes no bones that show (rows 435/436's writes on a holder read 'kept 60' every second
             // of every carry while the owner's shot had its arms down: carry-fable-5, root cause B): it plays the
@@ -6229,6 +6282,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             if (r.character == 0 && !object_holder && !our_carrier && !lifter_bit &&
                 CoopPose::Comes(r.number, now_ms)) {
                 native = false;
+                park_why = "their look donor shows their pose";
             }
             // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
             // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
@@ -6253,6 +6307,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                 h.native = now_ms - h.moving_since_ms >= kNativeBackMs;
             }
             h.seen = true;
+            if (native && !h.native) park_why = "not moving, their look donor stands in";
             native = native && h.native;
         }
         // (g4-charsel-step2-r: a PvP player's character is its real Player only when the pack has that copy's _Pvp twin)
@@ -6292,6 +6347,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         t.show = show;
         t.why = why;
+        t.park_why = native ? "" : park_why;
         t.anim = r.anim;
         t.anim_serial = r.anim_serial;
         t.as_vars = r.as_vars;
@@ -7559,6 +7615,15 @@ std::optional<Vec3> ShownPlace(std::uint8_t player) {
     if (player >= g_shown.size()) return std::nullopt;
     std::lock_guard lock(g_shown_mutex);
     return FreshShown(g_shown[player], SteadyMs());
+}
+
+std::optional<Vec3> ShownBodyPlace(std::uint8_t player) {
+    if (player == 0 || player >= g_aim_shown.size()) return std::nullopt;
+    {
+        std::lock_guard lock(g_aim_mutex);
+        if (const auto at = FreshShown(g_aim_shown[player], SteadyMs())) return at;
+    }
+    return ShownPlace(player);
 }
 
 std::vector<GamePlace> GamePlaces() {

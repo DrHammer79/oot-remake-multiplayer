@@ -45,6 +45,7 @@ KeptLatch g_latch;
 std::atomic<bool> g_kept{false};
 std::string g_current;            // the last taken request's name: the refusals are counted for it
 std::uint64_t g_current_refused = 0;
+std::uint64_t g_current_thorough = 0;   // of them, kind 4 (phase 2: the hide-thoroughly cutscenes)
 std::set<std::string> g_said;     // event names logged this session
 bool g_was_in_force = false;
 std::atomic<std::uint64_t> g_refused_total{0};
@@ -64,10 +65,13 @@ bool KeptNow() {
 void FlushLocked() {
     if (g_current_refused != 0 && g_said.insert(g_current).second) {
         Log("coop: event run: " + (g_current.empty() ? std::string("(an event with no request name)") : g_current) +
-            " type 0: " + std::to_string(g_current_refused) + " non-member pauses refused (actors kept running), link shielded " +
+            " type 0: " + std::to_string(g_current_refused) + " non-member pauses refused" +
+            (g_current_thorough != 0 ? " (" + std::to_string(g_current_thorough) + " of kind 4, hide thoroughly)" : std::string()) +
+            " (actors kept running), link shielded " +
             (CoopEventShield::ShieldOn().load(std::memory_order_relaxed) ? "1" : "0"));
     }
     g_current_refused = 0;
+    g_current_thorough = 0;
 }
 
 }  // namespace
@@ -111,14 +115,14 @@ int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {
     }
     if (!CoopPauseWorldMode::InForce()) return 0;  // solo, co-op idle, option off: the game's pause (one atomic read)
     const auto kind = static_cast<std::uint32_t>(x[1]);
-    if (kind != kEventKind) {
-        // v1's appendix line for the other kinds (system B): once per kind per process, with the asking site.
+    const std::uint64_t site = x[30] - (g_api != nullptr ? g_api->main_base : 0);  // (main+ of the caller's return)
+    if (!RefusedKind(kind, site)) {
+        // v1's appendix line for the other kinds (system B; kinds 0 and 4 are the event run's): once per kind per process, with the asking site.
         const std::uint32_t bit = kind < 32 ? 1u << kind : 0u;
         if (bit != 0 && (g_other_kinds_said.fetch_or(bit, std::memory_order_relaxed) & bit) == 0) {
-            const std::uint64_t base = g_api != nullptr ? g_api->main_base : 0;
-            char site[32];
-            std::snprintf(site, sizeof site, "main+%#llx", static_cast<unsigned long long>(x[30] - base));
-            Log("coop: event run: other pause kind " + std::to_string(kind) + " from " + site +
+            char where[32];
+            std::snprintf(where, sizeof where, "main+%#llx", static_cast<unsigned long long>(site));
+            Log("coop: event run: other pause kind " + std::to_string(kind) + " from " + where +
                 " (the game's pause applies)");
         }
         return 0;
@@ -126,15 +130,18 @@ int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {
     const bool load = CoopNativeUi::SceneLoading();
     const bool kept = KeptNow();
     const bool member = (load || kept) ? true : IsMember(Read, x[0]);
-    if (EventRunPlan(true, kind, member, load, kept) != Answer::refuse) return 0;
+    if (EventRunPlan(true, kind, site, member, load, kept) != Answer::refuse) return 0;
     refused = true;
     CoopEventShield::GateLive().store(true, std::memory_order_relaxed);
     CoopEventRefused::TheSet().Add(x[0]);  // phase 3: this actor is no part of the event (it follows its owner)
     if (g_refused_total.fetch_add(1, std::memory_order_relaxed) == 0) {
-        Log("coop: event run: the first non-member pause refused (type 0): events stop only their own cast while the "
+        Log("coop: event run: the first non-member pause refused (type 0/4): events stop only their own cast while the "
             "host's World runs option is in force");
     }
-    if (std::unique_lock lock(g_mutex, std::try_to_lock); lock.owns_lock()) ++g_current_refused;
+    if (std::unique_lock lock(g_mutex, std::try_to_lock); lock.owns_lock()) {
+        ++g_current_refused;
+        if (kind == kHideThoroughlyKind) ++g_current_thorough;
+    }
     return 1;  // (the game's function is not run; phase 1 answers 0)
 }
 
