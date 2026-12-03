@@ -233,6 +233,9 @@ public:
                              std::optional<Slot> slot = std::nullopt);
     // The game's answer to the last asked move (taken, or busy: asked again next frame), in the frame it was asked.
     void Answer(bool taken, std::uint64_t frame);
+    // The game refused the last asked move outright (any answer but taken or busy): dropped, never asked again;
+    // the next Step follows the pad (a kind whose action root lacks Appear never sticks on it: review-0140-d).
+    void Refused() { asked_.reset(); }
     bool Sunk() const { return sunk_; }
     bool Playing() const { return playing_.has_value(); }
     // The form was just made (design-forms-control-452 P4): the next Step asks the kind's Appear first (Kind::appear),

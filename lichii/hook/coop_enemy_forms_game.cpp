@@ -191,7 +191,11 @@ public:
                 break;
             case Pending::move: {
                 const bool taken = result == bn::addr::kActionTaken;
-                driver_.Answer(taken, frame_no_);
+                if (taken || result == bn::addr::kActionSlotBusy) {
+                    driver_.Answer(taken, frame_no_);  // (busy: asked again next frame)
+                } else {
+                    driver_.Refused();  // (any other answer: dropped, the pad goes on; review-0140-d)
+                }
                 if (taken) {
                     CoopFormCopiesGame::OurMoveTaken(asked_);  // row 342 P3: the others' copies ask it too
                 }

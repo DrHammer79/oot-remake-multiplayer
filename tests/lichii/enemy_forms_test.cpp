@@ -1323,3 +1323,27 @@ TEST_CASE("enemy forms P4: leaving, the Session stops wanting the form in the sa
     CHECK(out.left == Leave::button);
     CHECK_FALSE(out.want);  // the form is deleted the frame Link is given back (the Anchor's Show, Begin(form 0))
 }
+
+TEST_CASE("enemy forms P4: a refused Appear is dropped, the next Step follows the pad") {
+    Driver d(Row("CoopForm_Wolfos"));
+    d.Start();
+    const std::array<float, 3> at{0, 0, 0};
+    Pad p;
+    p.stick_y = 1;
+    auto m = d.Step(p, at, 0, Slot{verb::kWait, false});
+    REQUIRE(m);
+    CHECK(m->verb == verb::kAppear);
+    d.Refused();  // the game refused it (not busy)
+    m = d.Step(p, at, 1, Slot{verb::kWait, false});
+    REQUIRE(m);
+    CHECK(m->verb == verb::kRun);
+    CHECK_FALSE(d.Playing());
+    // A refused attack is not asked again either.
+    Driver e(Row("CoopForm_Wolfos"));
+    Pad q;
+    q.attack = true;
+    REQUIRE(e.Step(q, at, 0, Slot{verb::kWait, false}));
+    e.Refused();
+    q.attack = false;
+    CHECK_FALSE(e.Step(q, at, 1, Slot{verb::kWait, false}));
+}
