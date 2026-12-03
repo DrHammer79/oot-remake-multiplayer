@@ -1009,7 +1009,10 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     if (slot.native_off_all == 0) slot.native_off_first = NativeOffWords(slot, guest, state);
                     ++slot.native_off_all;
                     if (!waking) ++slot.native_off_frames;
-                    off_long = NativeOffLong(state, slot.native_off_frames, slot.native_off_all);
+                    // (rca-review-fable: once their donor stands in it stays so until the game runs it again; a
+                    // change to state 5 with low counts is not 'run again'.)
+                    off_long = slot.native_asleep ||
+                               NativeOffLong(state, slot.native_off_frames, slot.native_off_all);
                 }
                 if (off_long) {
                     if (!slot.native_asleep) {

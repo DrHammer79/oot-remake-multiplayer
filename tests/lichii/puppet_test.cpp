@@ -5733,6 +5733,21 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
               return l.find("P1 real Player is not run by the game (state 6, ") != std::string::npos;
           }) == 1);
+    // (rca-review-fable) Their donor stands in; the state then turns 5 with low counts: still not run, no 'run
+    // again' line and not drawn, until it is 'present'.
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{5});
+    for (int i = 0; i < 3; ++i) {
+        take(FrameBlocks(d, g, now += 33, heaps));
+        CHECK_FALSE(drawn());
+    }
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("P1 real Player is run by the game again") != std::string::npos;
+          }) == 1);
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStatePresent});
+    take(FrameBlocks(d, g, now += 33, heaps));
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("P1 real Player is run by the game again (state 4)") != std::string::npos;
+          }) == 2);
 }
 
 TEST_CASE("row 381: a real Player settles while its own command is not a stand-and-move one") {
