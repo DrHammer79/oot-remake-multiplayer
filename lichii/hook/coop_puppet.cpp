@@ -1840,6 +1840,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                     g_hold_ready.fetch_or(bit, std::memory_order_relaxed);
                 }
             }
+            if (auto c = ThrowSpeedCall(slot, guest, now_ms)) return c;  // throw-up-fable-2 round 2
             if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-hot-model-b step 2
             if (auto c = ObjectHoldCall(slot, guest, t, false)) return c;  // row 414
             if (auto c = CarrierPoseCall(slot, t, guest)) return c;     // lift-anim-0131 order 2
@@ -3907,6 +3908,128 @@ bool Director::ThrowClear(Slot& slot, Guest& guest) {
         Say("P" + std::to_string(a) + "'s real Player is no longer kept clear of our thrown Link (the throw is over)");
     }
     return slot.throw_clear;
+}
+
+// throw-up-fable-2 round 2 (third_hold::ThrowSpeedWanted / ThrowBodyPush, coop_lift_player.h): on the thrown player's
+// game, for the slot of the player that threw our Link. Every director frame our Liftable is in its thrown state the
+// flat part of the game's own throw speed goes through our Link's controller's own SetLinearVelocity (only the proven
+// class: VelocityCallOk), so the controller's wanted speed is the throw's and no longer 0; when the flight ends, 0
+// once (the value it held all flight). The body fallback is the game's own thrown call (main+0x12dbe0).
+std::optional<Call> Director::ThrowSpeedCall(Slot& slot, Guest& guest, std::uint64_t now_ms) {
+    namespace th = CoopLiftPlayer::third_hold;
+    namespace tv = CoopLiftPlayer::thrown_velocity;
+    if ((!slot.throw_clear && slot.throw_speed_given == 0) || slot.block == 0) return std::nullopt;
+    if (slot.throw_speed_frame == frames_ && slot.throw_speed_step >= 2) return std::nullopt;
+    namespace bn = CoopBossNative::addr;
+    const std::uint64_t ours = CoopPose::FindPlayer(guest, input_.main_base);
+    std::uint64_t table = 0, liftable = 0;
+    std::uint32_t state = 0xffffffffu;
+    Vec3 v{}, at{};
+    const bool read = ours != 0 && ReadValue(guest, ours + bn::kActorComponents, table) && table != 0 &&
+                      ReadValue(guest, table + 0x2c0, liftable) && liftable != 0 &&
+                      ReadValue(guest, liftable + 0x2c, state) && ReadValue(guest, liftable + 0x17c, v) &&
+                      ReadValue(guest, ours + addr::kActorPosition, at);
+    const float flat = read ? std::sqrt(v[0] * v[0] + v[2] * v[2]) : 0.0f;
+    const bool flying = read && th::ThrowSpeedWanted(slot.throw_clear, state, flat);
+    if (slot.throw_speed_frame != frames_) {
+        slot.throw_speed_frame = frames_;
+        slot.throw_speed_step = 0;
+        slot.throw_speed_push = false;
+        if (flying && slot.throw_speed_at && now_ms > slot.throw_speed_ms) {
+            const float dt = static_cast<float>(now_ms - slot.throw_speed_ms) / 1000.0f;
+            const float dx = at[0] - (*slot.throw_speed_at)[0], dz = at[2] - (*slot.throw_speed_at)[2];
+            slot.throw_speed_up = (at[1] - (*slot.throw_speed_at)[1]) / dt;
+            slot.throw_speed_push =
+                th::ThrowBodyPush(slot.throw_speed_given, std::sqrt(dx * dx + dz * dz) / dt, flat, slot.throw_speed_up);
+        }
+        if (flying) {
+            slot.throw_speed_at = at;
+            slot.throw_speed_ms = now_ms;
+        } else {
+            slot.throw_speed_at.reset();
+        }
+    }
+    std::uint64_t cct = ours;
+    for (const std::uint64_t offset : CoopLiftPlayer::carried_gravity::kChain) {
+        if (cct == 0 || !ReadValue(guest, cct + offset, cct)) cct = 0;
+    }
+    std::uint64_t vtable = 0, function = 0;
+    if (cct != 0 && ReadValue(guest, cct, vtable) && vtable != 0) {
+        ReadValue(guest, vtable + tv::kSlotSetLinearVelocity, function);
+    }
+    const bool cct_ok = CoopLiftPlayer::VelocityCallOk(input_.main_base, vtable, function);
+    const std::uint64_t cell = slot.block + block::kSeatVelocity;
+    char buf[320];
+    if (!flying) {
+        // The flight is over (landed, blocked, the carry ended, our Link not read): the wanted speed it held, once.
+        const std::uint32_t given = slot.throw_speed_given, pushed = slot.throw_speed_pushed;
+        slot.throw_speed_given = 0;
+        slot.throw_speed_pushed = 0;
+        slot.throw_speed_step = 2;
+        if (given == 0 || !cct_ok) return std::nullopt;
+        std::snprintf(buf, sizeof buf,
+                      "our thrown Link's flight is over (Liftable state %d): its controller's wanted speed 0 again "
+                      "(the throw's flat speed was given %u frames, %u of them also on its rigid body)",
+                      static_cast<int>(state), given, pushed);
+        Say(buf);
+        WriteValue(guest, cell, std::array<float, 4>{});
+        Call c;
+        c.function = function;
+        c.x[0] = cct;
+        c.x[1] = cell;
+        return c;
+    }
+    if (slot.throw_speed_step == 0) {
+        slot.throw_speed_step = 1;
+        if (!cct_ok) {
+            if (slot.throw_speed_given == 0 && slot.throw_trace_number <= 1) {
+                Say("our thrown Link's controller is not the proven class (vtable " + Hex(vtable) +
+                    "): the throw's flat speed is not given");
+            }
+        } else {
+            if (slot.throw_speed_given == 0) {
+                std::snprintf(buf, sizeof buf,
+                              "our thrown Link: the throw's flat speed %.2f m/s (%.2f, %.2f; the game's own, "
+                              "Liftable+0x17c) is given through its controller's own SetLinearVelocity every frame "
+                              "of its thrown state (a Player's controller eases the flat speed to its wanted one)",
+                              static_cast<double>(flat), static_cast<double>(v[0]), static_cast<double>(v[2]));
+                Say(buf);
+            }
+            ++slot.throw_speed_given;
+            WriteValue(guest, cell, std::array<float, 4>{v[0], 0.0f, v[2], 0.0f});
+            Call c;
+            c.function = function;
+            c.x[0] = cct;
+            c.x[1] = cell;
+            return c;
+        }
+    }
+    slot.throw_speed_step = 2;
+    if (!slot.throw_speed_push) return std::nullopt;
+    std::uint64_t body = ours, body_vtable = 0;
+    for (const std::uint64_t offset : CoopLiftPlayer::rigid_body_velocity::kChain) {
+        if (body == 0 || !ReadValue(guest, body + offset, body)) body = 0;
+    }
+    if (body == 0 || !ReadValue(guest, body, body_vtable) ||
+        !CoopLiftPlayer::RigidBodyStillOk(true, input_.main_base, body, body_vtable)) {
+        return std::nullopt;
+    }
+    if (slot.throw_speed_pushed == 0) {
+        std::snprintf(buf, sizeof buf,
+                      "our thrown Link: after %u frames of the controller call its flat step is still under half the "
+                      "throw's: the throw's own body call (main+0x12dbe0) is made too, with the up speed it has "
+                      "(%.2f m/s)",
+                      slot.throw_speed_given, static_cast<double>(slot.throw_speed_up));
+        Say(buf);
+    }
+    ++slot.throw_speed_pushed;
+    WriteValue(guest, cell, std::array<float, 4>{v[0], slot.throw_speed_up, v[2], 0.0f});
+    Call c;
+    c.function = input_.main_base + CoopLiftPlayer::rigid_body_velocity::kSetNextLinearVelocity;
+    c.x[0] = body;
+    c.x[1] = cell;
+    c.x[2] = 0;
+    return c;
 }
 
 // throw-up-fable-2 (reports/throw-up-fable.md section 4), LOG ONLY, plain reads: one line a director frame for
