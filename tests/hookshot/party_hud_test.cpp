@@ -521,7 +521,7 @@ TEST_CASE("party hud: a hit looks as the game's own: GlowState 1, Glow at 0, Glo
     }));
 }
 
-TEST_CASE("party hud: a second hit starts again from the life before it; a big hit shows the old heart; the pinch") {
+TEST_CASE("party hud: a second hit starts again from the life before it, a big hit shows the old heart, the pinch") {
     FakeGame game;
     game.Hud();
     party::Hud hud;
