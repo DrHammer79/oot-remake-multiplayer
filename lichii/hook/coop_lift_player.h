@@ -335,6 +335,42 @@ inline constexpr int kLiftTries = 4;  // a try is three frames (bind, lift, unbi
 inline constexpr std::uint64_t kThrow = 0x2e51540;     // (Lifter*, const void* tag) -> bool
 inline constexpr std::uint64_t kThrowTag = 0x3ee4f90;  // the Player's own x1 for it (rodata)
 inline constexpr std::uint8_t kSelf = 0xff;            // ThirdHoldCall's `carried` for OUR real Link (row 419)
+// carry-fable-5 (owner 7c3cbe93f: "throwing doesn't work 90 percent of the time"; B: every 'throws our Link' is followed
+// by 'lets go' in the same frame = kThrow answered false and the Lifter still carried, so our drop ran: a 1 m toss).
+// kThrow is: can-throw main+0x2e51490 (Lifter state 3, the held actor resolved, its Liftable's type and state 3), then
+//   kind = *main+0x2e52700([Lifter+0x250])           the Lifter's own throw kind (its params)
+//   main+0x2e510a0(Lifter, 3, kind, tag, 0; s0 1.0)  the release set-up: mode 3 (a throw), speeds from its params
+//   main+0x2e515c0(Lifter)                           the throw's note to the held actor
+//   main+0xff1660(Lifter)                            the Lifter's reset: the held thing is released as thrown
+// (the game's drop main+0x2e50db0 is the same two calls with mode 4). When kThrow says no for our real Link, these
+// same calls of the game are made one by one: its own throw without the can-throw answer.
+inline constexpr std::uint64_t kLifterParams = 0x250;      // Lifter+: its params (0: none, no throw)
+inline constexpr std::uint64_t kThrowKind = 0x2e52700;     // (params*) -> const u32* kind
+inline constexpr std::uint64_t kThrowSet = 0x2e510a0;      // (Lifter*, mode, kind, tag, 0; s0)
+inline constexpr std::uint64_t kThrowNote = 0x2e515c0;     // (Lifter*)
+inline constexpr std::uint64_t kLifterReset = 0xff1660;    // (Lifter*)
+inline constexpr std::uint32_t kThrowMode = 3;
+// The steps of one throw of our real Link, one call each (ThirdHoldCall), while the Lifter still holds it.
+class SelfThrow {
+public:
+    enum class Do : std::uint8_t { nothing, game_throw, kind, set, note, reset };
+    // `held`: the Lifter holds our Link now (read fresh); `params`: its params pointer is set.
+    Do Frame(bool held, bool params) {
+        if (!held || step_ >= 5) return Do::nothing;
+        if (step_ >= 1 && !params) {
+            step_ = 5;  // no params: no kind to read; the caller's let-go drops it
+            return Do::nothing;
+        }
+        ++step_;
+        return static_cast<Do>(step_);
+    }
+    bool Started() const { return step_ != 0; }
+    bool Refused() const { return step_ >= 2; }  // the game's own throw said no (a step after it was needed)
+    void Reset() { step_ = 0; }
+
+private:
+    std::uint8_t step_ = 0;
+};
 // carry-hold-rc13 (row 430): frames a real Player is live on its place after an unpark before its Lifter is asked to
 // lift (the unpark's put and its landing first: rc13 B 7210 -> 7214 'was Land', the game's drop at 7219).
 inline constexpr std::uint32_t kCarrierReadyFrames = 12;
