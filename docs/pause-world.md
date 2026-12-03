@@ -142,7 +142,17 @@ nothing is released and nothing changes (solo, co-op idle and today's co-op paus
    and the load check's (`Sequence/LoadCheck`) sequences, which are not menus. Now (`CoopPauseWorld::MenuGate`, `MayGo`,
    `PlanFor`): PreGamePause 0xb584333e and GamePause 0xba597383 go only while a menu kind is in front (+, -, the R item
    choice, forms); PostGamePause 0x90ddf88b (the closing state) also for `kTailUs` = 1 s after one was in front, so the
-   close does not stop the world; otherwise nothing goes and the ocarina and the load check pause as the game does.
+   close does not stop the world; otherwise nothing goes and the load check pauses as the game does.
+   **The ocarina's notes** (design-pause-run-v2 phase 1a, owner 2026-12-03 "nothing pauses in multiplayer"): the notes
+   screen `Ocarina_00` is a fifth menu kind (`MenuKind::kOcarina`): open = one of patch 0018's running screens has the
+   `UIOcarinaScreen` vtable main+0x4bea4f8 (guest 0x84c0a4f8, named by its factory 0x84c0a860: `tools/game_scan/vtables.py`)
+   in state 1 or 2 (+0x1a6), read as the R item choice's `QuickSwitchOpen` (`CoopPauseWorld::OcarinaOpen`). In a session
+   its holds go as a menu's; the picture is the item choice's (`ShortCutBG_00` panes, the layer call); our Link's input is
+   held off while the world runs (the notes are read by `Sequence/Ocarina.module`'s `SeqQueryControllerTrigMaskChecker`,
+   not by Link: not proven in a game). Solo and co-op idle: kIdle, the ocarina stops the world as always. The load check
+   is unchanged: released only while the + menu is in front (its System page), kept once its load starts.
+   A hold that is not the menu's, held 30 screen updates in a session, is logged once per key per session:
+   `coop: pause world: other hold key 0x<k> count <n> held` (design-pause-run appendix).
 4. **Root cause of "the UI words go to 0"**: the words at manager +0x30 are what the notify sub keeps for the holds in
    force, and screens test them (main+0x2cf094..0x2cf0c4) before acting. Before building 3, read that test in main: if it
    only asks "is a pause in force" for screens that are not the menu's own, nothing to do; if the menu's own screens

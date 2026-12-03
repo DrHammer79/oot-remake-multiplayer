@@ -3343,14 +3343,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // controller. Only our Link's check: the reading actor ([[[node+8]+8]+0x1f0], node in x19) is ours.
         // Row 299 the same way: a game menu in front with the world running under it (the host's "World runs in
         // menus", CoopPauseWorld::WorldRuns): the pad works the menu, never our Link (phase 0's run: the stick
-        // walked Link under the open menu).
+        // walked Link under the open menu). Not under the ocarina's notes (CoopPauseWorld::OurInputOff): the notes
+        // are played with our Link's pad.
         thread_local bool lift_held_off = false;
         if (phase == 1 && std::exchange(lift_held_off, false)) {
             x[0] = 1;
             return 0;
         }
         if (phase == 0 && ((CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) ||
-                           CoopPauseWorld::WorldRuns())) {
+                           CoopPauseWorld::OurInputOff())) {
             namespace a = CoopPlayerInput::addr;
             std::uint64_t owner = 0, holder = 0, actor = 0;
             const auto link = CoopObjects::OurLinkActor();
@@ -3372,15 +3373,16 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         if (id == CoopPlayerInput::kPadButtons || id == CoopPlayerInput::kPadSticks) {
             // Rows 317 and 299, the same cause: our Link's own input held off (another player's Link holds ours;
             // a game menu over a world that runs) was wrap 18's, which never runs: our Link gets nothing here.
-            const bool ours_off = (CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) ||
-                                  CoopPauseWorld::WorldRuns();
+            // The ocarina's notes keep our Link's pad (CoopPauseWorld::OurInputOff): the songs are played with it.
+            const bool menu_off = CoopPauseWorld::OurInputOff();
+            const bool ours_off = (CoopLiftPlayerGame::On() && CoopLiftPlayerGame::OurInputOff()) || menu_off;
             std::uint64_t actor = 0;
             const auto link = ours_off ? CoopObjects::OurLinkActor() : std::nullopt;
             if (link && CoopRuntime::Read(x[19] + a::kComponentActor, &actor, 8) && actor == *link) {
                 if (id == CoopPlayerInput::kPadButtons) {
                     // throw-fable-2: thrown and out of the hands, our Link's buttons reach it (the game's own jump
                     // attack out of Fall); never under a game menu over a running world.
-                    if (CoopPauseWorld::WorldRuns() || !CoopLiftPlayerGame::OurFlightButtons()) {
+                    if (menu_off || !CoopLiftPlayerGame::OurFlightButtons()) {
                         x[10] = 0, x[9] = 0, x[8] = 0;
                     }
                 } else {
@@ -4758,10 +4760,15 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
                 // for the R item choice; the item choice is asked first, as its own screen's state says it).
                 const auto menu_state = CoopMapPage::MenuState();
                 const bool quick = menu_state && CoopMapPage::QuickSwitchOpen(*menu_state).value_or(false);
+                // design-pause-run-v2 phase 1a: the ocarina's notes screen (Ocarina_00) is a menu kind too, so in a
+                // session its holds go and the world runs behind the notes (solo: kIdle, the game's pause).
+                const bool ocarina = menu_state && menu_state->screens_known &&
+                                     CoopPauseWorld::OcarinaOpen(menu_state->screens.data(), menu_state->screen_count);
                 const bool menu = (menu_state && menu_state->menu_open) || CoopPauseTab::GameMenuUp();
-                CoopPauseWorld::OnScreen(ctx, quick  ? CoopPauseWorld::MenuKind::kQuick
-                                              : menu ? CoopPauseWorld::MenuKind::kMenu
-                                                     : CoopPauseWorld::MenuKind::kNone);
+                CoopPauseWorld::OnScreen(ctx, quick     ? CoopPauseWorld::MenuKind::kQuick
+                                              : ocarina ? CoopPauseWorld::MenuKind::kOcarina
+                                              : menu    ? CoopPauseWorld::MenuKind::kMenu
+                                                        : CoopPauseWorld::MenuKind::kNone);
             }
             try {
                 // (not while our Multiplayer page is in front: the screen behind it is not the player's, and a mod's
