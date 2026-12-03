@@ -6310,7 +6310,9 @@ void Director::NativeKeep(Slot& slot, Guest& guest, const Vec3& at, const Target
         Say("P" + std::to_string(slot.number) + buf);
     }
     if (air) {
-        Pose(slot, guest, want, nullptr, now_ms);
+        // (their facing too: in the air its own stick turns it little or not at all, and the ground keep's facing
+        // rule never runs here; the put-at-once below writes both the same way)
+        Pose(slot, guest, want, &t.rotation, now_ms);
         slot.body_move = true;
         slot.native_keep_ms = now_ms;
         slot.native_far = 0;
