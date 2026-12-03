@@ -334,5 +334,8 @@ void OnEvent(const coop::net::Event& event);
 // design-navi-target phase 1, any thread: player `number`'s Navi's attention type as their last fresh NAVI_STATE
 // says (coop::protocol::kNaviAttentionNone when none, stale or never heard), for NaviGlowFrame's neutral rule.
 std::uint8_t NaviAttention(std::uint8_t number);
+// Any thread: our own Npc_Navi's attention type as last read for NAVI_STATE while we are in a session; nothing when
+// not in a session (or LICHII_COOP_NAVI_SHARE / LICHII_COOP_NAVI_STATE off), for NaviGlowFrame's own-Navi rule.
+std::optional<std::uint8_t> OwnNaviAttention();
 
 } // namespace CoopFairy

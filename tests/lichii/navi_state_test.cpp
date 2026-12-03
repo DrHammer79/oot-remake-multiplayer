@@ -266,4 +266,10 @@ TEST_CASE("navi state: a fairy's glow steps aside while her player's Navi is on 
     CHECK_FALSE(FairyGlow(0x102030u, proto::kNaviAttentionEnemy).has_value());
     CHECK_FALSE(FairyGlow(0x102030u, proto::kNaviAttentionGimmick).has_value());
     CHECK_FALSE(FairyGlow(std::nullopt, proto::kNaviAttentionNone).has_value());
+    // Our own Navi (OWNER 06:59, Q7): the same rule in a session only; solo the glow is kept whatever she shows.
+    CHECK(OwnGlow(0x102030u, false, proto::kNaviAttentionEnemy) == std::optional<std::uint32_t>{0x102030u});
+    CHECK(OwnGlow(0x102030u, true, proto::kNaviAttentionNone) == std::optional<std::uint32_t>{0x102030u});
+    CHECK_FALSE(OwnGlow(0x102030u, true, proto::kNaviAttentionEnemy).has_value());
+    CHECK_FALSE(OwnGlow(0x102030u, true, proto::kNaviAttentionAsEnemyGimmick).has_value());
+    CHECK_FALSE(OwnGlow(std::nullopt, true, proto::kNaviAttentionNone).has_value());
 }

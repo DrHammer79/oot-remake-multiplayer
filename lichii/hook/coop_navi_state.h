@@ -304,9 +304,14 @@ private:
 
 // NaviGlowFrame's rule for a fairy (coop_hookshot.cpp): while her player's Navi is on a target (type not None),
 // her player's Customize glow steps aside, so the game's own target colour shows untinted (listed as neutral);
-// with no target, the glow as before. Our own Navi is not changed (owner question 7: the glow stays solo).
+// with no target, the glow as before.
 inline std::optional<std::uint32_t> FairyGlow(std::optional<std::uint32_t> glow, std::uint8_t type) {
     return type != coop::protocol::kNaviAttentionNone ? std::nullopt : glow;
+}
+// The same rule for our OWN Navi, but only while we are in a session (OWNER 06:59, question 7): `type` is her
+// attention type as we read it for NAVI_STATE. Solo (no session) her Customize glow is kept, as in 0.13.0.
+inline std::optional<std::uint32_t> OwnGlow(std::optional<std::uint32_t> glow, bool in_session, std::uint8_t type) {
+    return in_session ? FairyGlow(glow, type) : glow;
 }
 
 }  // namespace CoopNaviState
