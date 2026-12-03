@@ -166,7 +166,7 @@ struct PlayWish {
     // stun), and a play put over it at once erased it before any walk saw it (CoversOwnReaction).
     // design-enemy-sync phase 4: a plain enemy's own stun is no longer kept (ai-stuns' `stun_plain` removed): its
     // stun is its owner's (the stunner's game once the server hands it over, else the owner's replay of the hit);
-    // a boss keeps its own until phase 6. Only the plain stun the gate still lets through (`gate`, its N4 fallback)
+    // phase 6: a boss keeps its own until Sync::BossStunPasses's bound. Only the plain stun the gate lets through (N4)
     // is not covered (CoversOwnReaction), so that stun has one writer.
     bool keep_own_death = false;
     bool keep_own_stun = false;
@@ -176,6 +176,9 @@ struct PlayWish {
     // slot play and only the owner's animation is played. Phase 3: a resting owner's copy is gated too (B2's
     // owner_rests is gone); its refused plays are the takeover notes Sync::OwnerRests turns into targeting at once.
     bool gate = false;
+    // enemy-sync phase 6: a boss's or its part's copy. Gated as a plain one (GatesCopy); its own stun plays through
+    // the gate and is not covered (keep_own_stun) until Sync::BossStunPasses's bound, then neither (Pass::none).
+    bool boss = false;
 };
 
 // The frame of an animation `age_us` after it showed `frame` at `rate`
@@ -911,6 +914,16 @@ public:
     // Issue 150: a boss copy that went into a stun of its own sends a DAMAGE
     // of 0 (the server hands the boss to the stunner) at most this often.
     static constexpr std::uint64_t kStunEveryUs = 2'000'000;
+    // enemy-sync phase 6 (design Changes 2026-12-03 00:30): a boss copy's own stun (row 169: a weak-point hit, read
+    // only from that stun's own animation) plays through the gate and is not covered by the owner's animation, its
+    // DAMAGE 0 asks the server for the boss. Bound: kBossStunPassUs after that DAMAGE 0 with the boss still a copy
+    // here (no hand-over: the owner replays the hit record, ReplayStuns), the owner's animation goes over it again
+    // and its own stun is refused, until kStunEveryUs after it (a stun still asked then is said again). Ours: no gate.
+    static constexpr std::uint64_t kBossStunPassUs = 500'000;
+    static constexpr bool BossStunPasses(std::uint64_t stun_at, std::uint64_t now_us) {
+        return stun_at == 0 || now_us < stun_at || now_us - stun_at < kBossStunPassUs ||
+               now_us - stun_at >= kStunEveryUs;
+    }
     static constexpr std::uint64_t kPlaceStaleUs = 2'000'000;   // another player's place
     static constexpr std::uint64_t kFightUs = 12'000'000;
     static constexpr std::uint64_t kBehindUs = 100'000;       // copies show the owner at least this late
@@ -1301,7 +1314,8 @@ public:
     static constexpr std::uint64_t kWakeLatchUs = 1'200'000;
     // Present thread (row 169): the boss copies read in a stun of their own this walk (their own game's stun
     // animation, the owner's last one not a stun: the reading that asks the hand-over, issue 150), every walk while
-    // it plays. The glue gives each to CoopBossNative::Table::NoteOwnStun: the stun is the copy's own time.
+    // it plays. The glue gives each to CoopBossNative::Table::NoteOwnHit (stun): no own time (design-enemy-sync
+    // phase 6), only the hit's step, so the asks its AI made since are made late if the boss becomes ours.
     std::vector<std::uint64_t> TakeOwnStuns() { return std::exchange(own_stuns_, {}); }
     // The owner side flags a woken enemy only this long after it left its
     // rest animation, so an enemy that patrols or flies near its owner's

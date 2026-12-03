@@ -14,6 +14,10 @@
 // sets the count to 0 and asks the writer to wipe the slots at its next frame.
 //
 // Kill switch: LICHII_COOP_COPY_BODY=0 (the Mover then never fills it).
+//
+// enemy-sync phase 6: bosses and their parts are gated too. Each entry says which own stun of the copy still plays
+// (Pass): a plain enemy's own plain stun (the N4 fallback), a boss's own stun (row 169: a weak-point hit, the only
+// sign of it, design Changes 2026-12-03 00:30) until 500 ms after its DAMAGE 0 went out with no hand-over, or none.
 
 #include <array>
 #include <atomic>
@@ -23,16 +27,25 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace CoopCopyGate {
 
+// enemy-sync phase 6: the copy's own stun that still plays through the gate (the wrap's `passes` gets it).
+enum class Pass : std::uint8_t {
+    plain_stun = 0,  // a plain enemy's own plain stun (IsPlainStunAnimation: the design's N4 fallback)
+    boss_stun = 1,   // a boss's own stun (IsStunAnimation), before its bound (CoopObjects::BossStunPasses)
+    none = 2,        // nothing: a boss whose stun was said 500 ms ago and not handed over
+};
+
 // One gated copy, as the Mover hands it in each frame.
 struct GateEntry {
     std::uint64_t controller = 0;  // its AS controller (the slot play's x0)
     std::uint64_t address = 0;     // the copy actor
+    Pass pass = Pass::plain_stun;  // (phase 6) its own stun that plays
 };
 
 // One refused ask: the copy and the animation its own AI asked for.
@@ -80,6 +93,10 @@ public:
             if (e.controller <= kGone || address_.contains(e.controller)) {
                 if (e.controller > kGone) {
                     address_[e.controller] = e.address;  // (the same controller: its actor kept current)
+                    if (const int i = Find(e.controller); i >= 0) {
+                        pass_[static_cast<std::size_t>(i)].store(static_cast<std::uint8_t>(e.pass),
+                                                                 std::memory_order_release);
+                    }
                 }
                 continue;
             }
@@ -89,6 +106,7 @@ public:
                 const std::uint64_t c = s.load(std::memory_order_relaxed);
                 if (c == kEmpty || c == kGone) {
                     address_[e.controller] = e.address;
+                    pass_[(h + p) % kSlots].store(static_cast<std::uint8_t>(e.pass), std::memory_order_release);
                     s.store(e.controller, std::memory_order_release);
                     dirty_ = true;
                     break;
@@ -116,17 +134,15 @@ public:
         if (count_.load(std::memory_order_acquire) == 0 || controller <= kGone) {
             return false;
         }
-        const std::size_t h = Hash(controller);
-        for (std::size_t p = 0; p < kProbes; ++p) {
-            const std::uint64_t c = slots_[(h + p) % kSlots].load(std::memory_order_acquire);
-            if (c == controller) {
-                return true;
-            }
-            if (c == kEmpty) {
-                return false;
-            }
+        return Find(controller) >= 0;
+    }
+    // Any game thread (phase 6): the own stun a gated copy still plays (Pass::none when not gated).
+    Pass PassOf(std::uint64_t controller) const {
+        if (count_.load(std::memory_order_acquire) == 0 || controller <= kGone) {
+            return Pass::none;
         }
-        return false;
+        const int i = Find(controller);
+        return i < 0 ? Pass::none : static_cast<Pass>(pass_[static_cast<std::size_t>(i)].load(std::memory_order_acquire));
     }
 
     // Any game thread, at the slot play: true = answer "played", do not run. `own_call`: the play runs inside one of
@@ -134,9 +150,17 @@ public:
     // `slot` is tested first (most plays are other slots). `passes`: a name the copy's own AI may still play (its
     // own plain stun: the design's N4 fallback, kept by phase 4 with CoversOwnReaction's matching cover until the
     // N4 line is seen in an owner's log), tested only on a hit.
+    // Phase 6: `passes` may take the copy's Pass too (name, Pass): a boss's own stun passes until its bound.
     template <class Passes>
     bool Refuse(std::uint64_t controller, std::int32_t slot, bool own_call, std::string_view name, Passes passes) {
-        if (slot != 0 || own_call || !Gated(controller) || passes(name)) {
+        if (slot != 0 || own_call || !Gated(controller)) {
+            return false;
+        }
+        if constexpr (std::is_invocable_v<Passes, std::string_view, Pass>) {
+            if (passes(name, PassOf(controller))) {
+                return false;
+            }
+        } else if (passes(name)) {
             return false;
         }
         refused_.fetch_add(1, std::memory_order_relaxed);
@@ -194,6 +218,20 @@ private:
     static constexpr std::uint64_t kGone = 1;  // a tombstone: probes go on past it (controllers are never 1)
 
     static std::size_t Hash(std::uint64_t controller) { return static_cast<std::size_t>(controller >> 4) % kSlots; }
+    // The slot holding `controller`, or -1 (loads only: any thread).
+    int Find(std::uint64_t controller) const {
+        const std::size_t h = Hash(controller);
+        for (std::size_t p = 0; p < kProbes; ++p) {
+            const std::uint64_t c = slots_[(h + p) % kSlots].load(std::memory_order_acquire);
+            if (c == controller) {
+                return static_cast<int>((h + p) % kSlots);
+            }
+            if (c == kEmpty) {
+                return -1;
+            }
+        }
+        return -1;
+    }
 
     void Wipe() {
         dirty_ = false;
@@ -223,6 +261,7 @@ private:
     }
 
     std::array<std::atomic<std::uint64_t>, kSlots> slots_{};
+    std::array<std::atomic<std::uint8_t>, kSlots> pass_{};  // (phase 6) each slot's Pass, written before its controller
     std::atomic<std::size_t> count_{0};
     std::atomic<bool> wipe_{false};
     std::atomic<std::uint64_t> refused_{0};

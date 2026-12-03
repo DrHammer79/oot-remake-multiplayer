@@ -351,7 +351,7 @@ TEST_CASE("native boss: every boss and mini-boss body dead here runs its own dea
         t.Receive(kActor, BossBsa{1, 4, std::nullopt, {}});
         FakeGuest g;
         for (std::uint64_t i = 0; i <= Table::kStartSteps; ++i) {
-            (void)t.Step(g, false, 0, kMain);  // (a new mini-boss copy runs its own start first)
+            (void)t.Step(g, false, 0, kMain);  // (the owner's state put in: phase 6, no own start)
         }
         CHECK(t.OnBrainVerb(kBsa, 9, true, false));
         b.own_death = PlainDeath(0, false);  // its life 0 read here
@@ -625,37 +625,79 @@ TEST_CASE("native boss: a copy's own change skipped just before our event is mad
     CHECK(t.Totals().copy_own_late == 1);
 }
 
-TEST_CASE("native boss: our own hit on a copy lets its own reaction run for a while") {
-    Table t;
-    t.SetOn(true, true);
-    t.Publish({Gohma(Role::copy)});
-    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+TEST_CASE("native boss: phase 6: our own hit runs nothing of the copy's own, made ours soon after, its asks since are made late") {
     FakeGuest g;
     const std::int32_t at = 4;
     g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
-    CHECK_FALSE(t.Step(g, false, 0, kMain));
-    // The stun's action was asked in the frame of the hit, before the walk saw the hit: skipped, then made late.
-    CHECK(t.OnActionVerb(kBsa, GameRequest(30, kNode), true, false));
-    t.NoteOwnHit(kActor);
-    auto c = t.Step(g, false, 0, kMain);
-    REQUIRE(c);
-    CHECK(c->function == kMain + addr::kMalloc);
-    c = t.Step(g, true, kBlock, kMain);
-    REQUIRE(c);
-    CHECK(c->function == kMain + addr::kRequestActionVerb);
-    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 30);
-    CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == kNode);
-    CHECK_FALSE(t.Step(g, true, 0, kMain));
-    // What follows in the reaction runs.
-    CHECK_FALSE(t.OnBrainVerb(kBsa, 12, false, false));
-    CHECK(t.Totals().copy_own_run == 1);
-    // A hit on a boss we own, or an unknown actor: nothing changes.
-    t.NoteOwnHit(kActor + 8);
-    // After the reaction time: the owner's state again, own changes skipped.
-    for (std::uint64_t i = 0; i < Table::kReactSteps; ++i) {
-        (void)t.Step(g, false, 0, kMain);
+    const auto copy_hit = [&](Table& t) {
+        t.SetOn(true, true);
+        t.Publish({Gohma(Role::copy)});
+        t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        // The stun's action was asked in the frame of the hit, before the walk saw the hit: skipped.
+        CHECK(t.OnActionVerb(kBsa, GameRequest(30, kNode), true, false));
+        t.NoteOwnHit(kActor);
+        t.NoteOwnHit(kActor + 8);  // an actor it does not know: nothing
+        // No own time: nothing made late, its next asks skipped too, the objects layer keeps gating it.
+        CHECK(t.CopiesRunningOwn().empty());
+        CHECK(t.CopiesLeavingPlace().empty());
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK(t.OnBrainVerb(kBsa, 12, false, false));
+        CHECK(t.Totals().copy_own_run == 0);
+        CHECK(t.Totals().copy_own_late == 0);
+    };
+    SUBCASE("made ours within kHitLateSteps (its stun's DAMAGE 0): its asks since the hit are made, no re-choice") {
+        Table t;
+        copy_hit(t);
+        for (std::uint64_t i = 0; i + 1 < Table::kHitLateSteps; ++i) {
+            CHECK_FALSE(t.Step(g, false, 0, kMain));
+        }
+        t.Publish({Gohma(Role::owner)});
+        CHECK(t.Totals().made_ours_late == 1);
+        auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kMalloc);
+        c = t.Step(g, true, kBlock, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kRequestActionVerb);
+        CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 30);
+        CHECK(g.Get<std::uint64_t>(kBlock + addr::kReqNode) == kNode);
+        c = t.Step(g, true, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[1] == 12);
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
+        CHECK(t.Totals().copy_own_late == 2);
+        CHECK_FALSE(t.Step(g, false, 0, kMain));
+        CHECK(t.Totals().owner_rechosen == 0);  // (row 149's re-choice would cut the reaction)
     }
-    CHECK(t.OnBrainVerb(kBsa, 12, false, false));
+    SUBCASE("made ours later: nothing of then made, its AI chooses again (row 149, as before)") {
+        Table t;
+        copy_hit(t);
+        for (std::uint64_t i = 0; i <= Table::kHitLateSteps; ++i) {
+            CHECK_FALSE(t.Step(g, false, 0, kMain));
+        }
+        t.Publish({Gohma(Role::owner)});
+        CHECK(t.Totals().made_ours_late == 0);
+        auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[1] == 4);  // (the brain verb it is in, set again)
+        CHECK(t.Totals().copy_own_late == 0);
+    }
+    SUBCASE("hits in a row keep it: the asks since the first are made") {
+        Table t;
+        copy_hit(t);
+        for (int k = 0; k < 3; ++k) {
+            for (std::uint64_t i = 0; i + 10 < Table::kHitLateSteps; ++i) {
+                CHECK_FALSE(t.Step(g, false, 0, kMain));
+            }
+            t.NoteOwnHit(kActor);
+        }
+        t.Publish({Gohma(Role::owner)});
+        CHECK(t.Totals().made_ours_late == 1);
+        CHECK(t.Step(g, false, 0, kMain));  // (the stun's action first: its block)
+    }
 }
 
 TEST_CASE("native boss: whether our own hit took life (row 138)") {
@@ -687,13 +729,12 @@ TEST_CASE("native boss: our own hit that took life leaves the reaction to the ow
     CHECK(t.OnActionVerb(kBsa, GameRequest(31, kNode), true, false));
     CHECK(t.Totals().copy_own_run == 0);
     CHECK(t.Totals().copy_own_late == 0);
-    // A hit that took no life (a stun) still runs its own reaction, as before.
+    // design-enemy-sync phase 6: a hit that took no life (a stun) runs none of its own either.
     t.NoteOwnHit(kActor);
-    CHECK(t.CopiesRunningOwn() == std::vector<std::uint64_t>{kActor});
-    // And a hit that took life inside that own time leaves it running (our stun goes on).
+    CHECK(t.CopiesRunningOwn().empty());
     t.NoteOwnDamage(kActor);
     CHECK(t.Totals().copy_hits_to_owner == 2);
-    CHECK(t.CopiesRunningOwn() == std::vector<std::uint64_t>{kActor});
+    CHECK(t.CopiesRunningOwn().empty());
 }
 
 TEST_CASE("native boss: our own hit that took life on a boss we own changes nothing (solo, owner)") {
@@ -707,7 +748,7 @@ TEST_CASE("native boss: our own hit that took life on a boss we own changes noth
     CHECK_FALSE(t.OnBrainVerb(kBsa, 12, false, false));  // an owner's own brain always runs
 }
 
-TEST_CASE("native boss: our shot's end beside a copy (no hit id moved) runs its own stun, issue 150") {
+TEST_CASE("native boss: our shot's end beside a copy (no hit id moved) is kept as our hit, issue 150, phase 6") {
     Table t;
     t.SetOn(true, true);
     t.Publish({Gohma(Role::copy)});
@@ -728,20 +769,14 @@ TEST_CASE("native boss: our shot's end beside a copy (no hit id moved) runs its 
     CHECK(t.OnActionVerb(kBsa, GameRequest(30, kNode), true, false));
     t.NoteOwnShotEnd({19.0f, 62.5f, 68.0f});
     CHECK(t.OwnShotNear(gohma));
-    // The walk's reading: the copy runs its own reaction, the skipped stun made late.
+    // The walk's reading: kept as our hit (phase 6: no own time; her own stun, read from its animation, asks the
+    // hand-over, and made ours the skipped stun is made then).
     t.NoteOwnHit(kActor, true);
     CHECK(t.Totals().copy_shot_hits == 1);
-    CHECK(t.CopiesRunningOwn() == std::vector<std::uint64_t>{kActor});
-    auto c = t.Step(g, false, 0, kMain);
-    REQUIRE(c);
-    CHECK(c->function == kMain + addr::kMalloc);
-    c = t.Step(g, true, kBlock, kMain);
-    REQUIRE(c);
-    CHECK(c->function == kMain + addr::kRequestActionVerb);
-    CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 30);
-    CHECK_FALSE(t.Step(g, true, 0, kMain));
-    // Its reaction runs; a second walk inside it counts no second shot hit.
-    CHECK_FALSE(t.OnBrainVerb(kBsa, 12, false, false));
+    CHECK(t.CopiesRunningOwn().empty());
+    CHECK_FALSE(t.Step(g, false, 0, kMain));
+    CHECK(t.OnBrainVerb(kBsa, 12, false, false));
+    // A second walk soon after counts no second shot hit.
     t.NoteOwnHit(kActor, true);
     CHECK(t.Totals().copy_shot_hits == 1);
     // The end is kept a few frames only.
@@ -846,121 +881,42 @@ TEST_CASE("native boss: the owner's own boss and a forgotten copy are never held
     CHECK_FALSE(t.Watches(kLife));
 }
 
-TEST_CASE("native boss: a new mid-boss copy runs its own start, then takes the owner's state") {
-    // Issue 62 (Dodongo's Cavern): the second Lizalfos's copy took the owner's
-    // verbs at once, skipped its own appear and stayed unseen.
-    CHECK(RunsOwnStart("Enemy_MiddleBoss_Lizalfos"));
-    CHECK_FALSE(RunsOwnStart("Enemy_DungeonBoss_Gohma"));  // its intro is an event
-    Table t;
-    t.SetOn(true, true);
-    t.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_MiddleBoss_Lizalfos", 2}});
-    t.Receive(kActor, BossBsa{3, 62, std::nullopt, {}});
-    FakeGuest g;
-    const std::int32_t at = 60;  // its own start's phase
-    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
-    // Its own appear runs; the owner's verbs wait.
-    CHECK_FALSE(t.OnBrainVerb(kBsa, 61, false, false));
-    CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(5, kNode), true, false));
-    for (std::uint64_t i = 0; i + 1 < Table::kStartSteps; ++i) {
-        CHECK_FALSE(t.Step(g, false, 0, kMain));
-    }
-    // Over: the owner's phase is put in, and its own are skipped again.
-    auto c = t.Step(g, false, 0, kMain);
-    REQUIRE(c);
-    CHECK(c->function == kMain + addr::kSetBrainVerb);
-    CHECK(c->x[1] == 62);
-    CHECK(t.OnBrainVerb(kBsa, 61, false, false));
-    // A hand-over of the same copy (not a new one) starts no own time.
-    t.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_MiddleBoss_Lizalfos", 3}});
-    t.Receive(kActor, BossBsa{1, 62, std::nullopt, {}});
-    CHECK(t.OnBrainVerb(kBsa, 61, false, false));
-}
-
-TEST_CASE("native boss: a mid-boss of ours handed over during its start runs its start on (#238)") {
-    // Revirie's 0.11.0 log: our two Lizalfos were handed to player 1 while their appear still played; the copy
-    // took the owner's verbs at once, stayed at 'Appear' (moved 0.00) and was unseen on our screen.
-    CHECK(PlaysOwnStart("Appear"));
-    CHECK_FALSE(PlaysOwnStart("Wait"));
-    CHECK_FALSE(PlaysOwnStart(""));
+TEST_CASE("native boss: phase 6: a mid-boss copy runs no own start, new or handed over in its appear") {
+    // Issue 62 and #238 gave it kStartSteps (up to kStartMaxSteps) of its own AI, then the owner's state snapped in.
+    // design-enemy-sync phase 6: held from the owner's first state (phase 2); the owner's appear put in as any move.
     auto liz = [](Role role, std::uint8_t owner, std::string anim) {
         return Boss{kActor, kBsa, role, "Enemy_MiddleBoss_Lizalfos", owner, 0, false, false, false, std::move(anim)};
     };
     FakeGuest g;
     const std::int32_t at = 60;
     g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
-    SUBCASE("handed over just after it was made: its start runs on") {
+    SUBCASE("a new copy in its appear: the owner's state at once") {
         Table t;
         t.SetOn(true, true);
-        t.Publish({liz(Role::owner, 3, "Wait")});
-        for (int i = 0; i < 20; ++i) {
-            CHECK_FALSE(t.Step(g, false, 0, kMain));
-        }
-        t.Publish({liz(Role::copy, 1, "Wait")});
+        t.Publish({liz(Role::copy, 1, "Appear")});
         t.Receive(kActor, BossBsa{3, 62, std::nullopt, {}});
-        CHECK_FALSE(t.OnBrainVerb(kBsa, 61, false, false));  // its own appear runs
-        for (std::uint64_t i = 0; i + 1 < Table::kStartSteps; ++i) {
-            CHECK_FALSE(t.Step(g, false, 0, kMain));
-        }
+        CHECK(t.CopiesRunningOwn().empty());
+        CHECK(t.OnBrainVerb(kBsa, 61, false, false));
+        CHECK(t.OnActionVerb(kBsa, GameRequest(5, kNode), true, false));
         auto c = t.Step(g, false, 0, kMain);
         REQUIRE(c);
-        CHECK(c->x[1] == 62);  // then the owner's state
-        const auto notes = t.TakeNotes();
-        CHECK(std::any_of(notes.begin(), notes.end(),
-                          [](const std::string& n) { return n.find("during its own start") != std::string::npos; }));
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[1] == 62);
     }
-    SUBCASE("handed over long after, its appear still playing: its start runs on") {
+    SUBCASE("ours handed over just after it was made, in its appear: the new owner's state at once") {
         Table t;
         t.SetOn(true, true);
-        t.Publish({liz(Role::owner, 3, "Wait")});
-        for (std::uint64_t i = 0; i < Table::kStartSteps + 10; ++i) {
-            CHECK_FALSE(t.Step(g, false, 0, kMain));
+        t.Publish({liz(Role::owner, 3, "Appear")});
+        for (int i = 0; i < 20; ++i) {
+            (void)t.Step(g, false, 0, kMain);
         }
         t.Publish({liz(Role::copy, 1, "Appear")});
         t.Receive(kActor, BossBsa{3, 62, std::nullopt, {}});
-        CHECK_FALSE(t.OnBrainVerb(kBsa, 61, false, false));
-    }
-    SUBCASE("handed over long after, in the fight: the owner's verbs at once (as before)") {
-        Table t;
-        t.SetOn(true, true);
-        t.Publish({liz(Role::owner, 3, "Wait")});
-        for (std::uint64_t i = 0; i < Table::kStartSteps + 10; ++i) {
-            CHECK_FALSE(t.Step(g, false, 0, kMain));
-        }
-        t.Publish({liz(Role::copy, 1, "Walk")});
-        t.Receive(kActor, BossBsa{3, 62, std::nullopt, {}});
+        CHECK(t.CopiesRunningOwn().empty());
         CHECK(t.OnBrainVerb(kBsa, 61, false, false));
-    }
-    SUBCASE("a new copy whose appear outlasts its start time: runs on, up to kStartMaxSteps") {
-        Table t;
-        t.SetOn(true, true);
-        t.Publish({liz(Role::copy, 1, "Appear")});
-        t.Receive(kActor, BossBsa{3, 62, std::nullopt, {}});
-        std::uint64_t own = 0;
-        for (std::uint64_t i = 0; i < Table::kStartMaxSteps + 50; ++i) {
-            t.Publish({liz(Role::copy, 1, "Appear")});
-            if (t.Step(g, false, 0, kMain)) {
-                break;  // the owner's state is put in: its own time is over
-            }
-            ++own;
-        }
-        CHECK(own >= Table::kStartSteps);
-        CHECK(own + 1 >= Table::kStartMaxSteps);
-        CHECK(own < Table::kStartMaxSteps + 2);
-    }
-    SUBCASE("a new copy whose appear ended: the owner's state after kStartSteps (as before)") {
-        Table t;
-        t.SetOn(true, true);
-        t.Publish({liz(Role::copy, 1, "Appear")});
-        t.Receive(kActor, BossBsa{3, 62, std::nullopt, {}});
-        std::uint64_t own = 0;
-        for (std::uint64_t i = 0; i < Table::kStartMaxSteps; ++i) {
-            t.Publish({liz(Role::copy, 1, "Walk")});
-            if (t.Step(g, false, 0, kMain)) {
-                break;
-            }
-            ++own;
-        }
-        CHECK(own + 1 == Table::kStartSteps);
+        const auto notes = t.TakeNotes();
+        CHECK(std::none_of(notes.begin(), notes.end(),
+                           [](const std::string& n) { return n.find("own start") != std::string::npos; }));
     }
 }
 
@@ -1207,68 +1163,6 @@ TEST_CASE("native boss: a copy's own late change whose call was not made is aske
     CHECK_FALSE(t.Step(g, false, 0, kMain));
 }
 
-TEST_CASE("native boss: a plain enemy copy's own wake runs its own brain for a while, a boss's does not") {
-    Table t;
-    t.SetOn(true, true);
-    t.Publish({Baba(Role::copy)});
-    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
-    FakeGuest g;
-    const std::int32_t at = 4;
-    g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
-    CHECK_FALSE(t.Step(g, false, 0, kMain));
-    // Its rise was asked a moment before the Sync saw the wake: skipped, then made late.
-    CHECK(t.OnBrainVerb(kBsa, 9, false, false));
-    t.NoteOwnWake(kActor);
-    const auto c = t.Step(g, false, 0, kMain);
-    REQUIRE(c);
-    CHECK(c->function == kMain + addr::kSetBrainVerb);
-    CHECK(c->x[1] == 9);
-    CHECK_FALSE(t.Step(g, true, 0, kMain));
-    CHECK_FALSE(t.OnBrainVerb(kBsa, 10, false, false));  // what follows in the wake runs
-    CHECK(t.Totals().plain_wakes == 1);
-    CHECK(t.Totals().copy_own_late == 1);
-    for (std::uint64_t i = 0; i < Table::kWakeSteps; ++i) {
-        (void)t.Step(g, false, 0, kMain);
-    }
-    CHECK(t.OnBrainVerb(kBsa, 10, false, false));  // over: the owner's state again
-    // A boss has no own wake.
-    Table b;
-    b.SetOn(true, true);
-    b.Publish({Gohma(Role::copy)});
-    b.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
-    b.NoteOwnWake(kActor);
-    CHECK(b.OnBrainVerb(kBsa, 9, false, false));
-    CHECK(b.Totals().plain_wakes == 0);
-}
-
-TEST_CASE("native boss: only a plain enemy copy with the owner's state wakes by its own brain (rows 109/111)") {
-    Table t;
-    t.SetOn(true, true);
-    t.Publish({Baba(Role::copy)});
-    CHECK_FALSE(t.WakesOwnBrain(kActor));  // no owner's state yet: its own brain runs anyway, the Mover's wake too
-    t.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
-    CHECK(t.WakesOwnBrain(kActor));
-    CHECK_FALSE(t.WakesOwnBrain(kActor + 0x10));  // not in the Table
-    // The owner's own enemy is not a copy.
-    Table o;
-    o.SetOn(true, true);
-    o.Publish({Baba(Role::owner)});
-    o.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
-    CHECK_FALSE(o.WakesOwnBrain(kActor));
-    // A boss copy keeps the Mover's give-back.
-    Table b;
-    b.SetOn(true, true);
-    b.Publish({Gohma(Role::copy)});
-    b.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
-    CHECK_FALSE(b.WakesOwnBrain(kActor));
-    // Brain switch off: nothing is skipped, so the pose-era give-back stays.
-    Table off;
-    off.SetOn(false, true);
-    off.Publish({Baba(Role::copy)});
-    off.Receive(kActor, BossBsa{3, 4, std::nullopt, {}});
-    CHECK_FALSE(off.WakesOwnBrain(kActor));
-}
-
 TEST_CASE("native boss: a plain enemy copy's Life is never held and its death runs its own") {
     constexpr std::uint64_t kLife = 0x7700'0000;
     CHECK(PlainDeath(0, false));
@@ -1366,24 +1260,31 @@ TEST_CASE("native boss: the copies that run their own now are named for the obje
         }
         CHECK(t.CopiesRunningOwn().empty());
     }
-    SUBCASE("our own hit's reaction") {
+    SUBCASE("our own hit: none (phase 6)") {
         t.NoteOwnHit(kActor);
+        t.NoteOwnHit(kActor, true, true);  // (its own stun too)
+        CHECK(t.CopiesRunningOwn().empty());
+    }
+    SUBCASE("a rally ball sent back: its answer, kReactSteps (the listed exception)") {
+        t.NoteOwnRally(kActor);
         CHECK(t.CopiesRunningOwn() == V{kActor});
-        t.NoteOwnHit(kOwned);  // our own boss: never named
+        CHECK(t.CopiesLeavingPlace().empty());  // (its place stays the owner's)
+        t.NoteOwnRally(kOwned);  // our own boss: never named
         for (std::uint64_t i = 0; i < Table::kReactSteps + 1; ++i) {
             (void)t.Step(g, false, 0, kMain);
         }
         CHECK(t.CopiesRunningOwn().empty());
+        CHECK(t.Totals().copy_rallies == 1);
     }
     SUBCASE("its death") {
         t.SetDying({"Enemy_DungeonBoss_Gohma"});
         CHECK(t.CopiesRunningOwn() == V{kActor});
     }
-    SUBCASE("a new mid-boss copy's own start") {
+    SUBCASE("a new mid-boss copy: no own start (phase 6)") {
         Table m;
         m.SetOn(true, true);
         m.Publish({Boss{kActor, kBsa, Role::copy, "Enemy_MiddleBoss_Lizalfos", 2}});
-        CHECK(m.CopiesRunningOwn() == V{kActor});
+        CHECK(m.CopiesRunningOwn().empty());
     }
     SUBCASE("native sync off: none (the owner's motion is the only sync)") {
         t.SetEvent(true);
@@ -1425,8 +1326,8 @@ TEST_CASE("native boss: a copy in our event is named, so our game is not ready t
         (void)t.Step(g, false, 0, kMain);
         CHECK_FALSE(t.CopyInOwnEvent(gohma));
     }
-    SUBCASE("our own hit's reaction is no event: ready (the stunner's hand-over stays)") {
-        t.NoteOwnHit(kActor);
+    SUBCASE("a rally's answer is no event: ready (the stunner's hand-over stays)") {
+        t.NoteOwnRally(kActor);
         CHECK(t.CopiesRunningOwn() == std::vector<std::uint64_t>{kActor});
         CHECK_FALSE(t.CopyInOwnEvent(gohma));
     }
@@ -1826,24 +1727,33 @@ TEST_CASE("native boss: row 149: a copy made ours chooses again unless its own A
     }
 }
 
-TEST_CASE("native boss: row 169: a copy's own stun is its own time, and a hand-over during it keeps the stun") {
+TEST_CASE("native boss: row 169, phase 6: a copy's own stun is no own time, a hand-over during it keeps the stun") {
     FakeGuest g;
     const std::int32_t brain = 12;
     g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
     {
         // King Dodongo swallowed our bomb: his own interrupt laid the copy 'Down' with no hit and no shot read.
-        // The stun's DAMAGE of 0 hands him to us: no re-choose (it cut the stun short: 'Down' for good at life 1).
+        // The stun's DAMAGE of 0 hands him to us: the asks his AI made since are made late, no re-choose (it cut
+        // the stun short: 'Down' for good at life 1).
         Table t;
         t.SetOn(true, true);
         t.Publish({Dodongo(Role::copy, "Down", 1)});
         t.Receive(kActor, BossBsa{3, 12, std::nullopt, {}});
         CHECK_FALSE(t.Step(g, false, 0, kMain));
-        t.NoteOwnStun(kActor);
-        t.NoteOwnStun(kActor);  // (every walk while it lies there: counted once)
+        t.NoteOwnHit(kActor, false, true);
+        t.NoteOwnHit(kActor, false, true);  // (every walk while it lies there: counted once)
         CHECK(t.Totals().copy_own_stuns == 1);
-        // Its own time: its own changes run (the stun's end asks its next move).
-        CHECK_FALSE(t.OnBrainVerb(kBsa, 13, false, false));
+        // No own time: its own changes skipped (its body plays its own stun: the gate lets it through, bounded).
+        CHECK(t.CopiesRunningOwn().empty());
+        CHECK(t.CopiesLeavingPlace().empty());
+        CHECK(t.OnBrainVerb(kBsa, 13, false, false));
         t.Publish({Dodongo(Role::owner, "Down", 1)});
+        CHECK(t.Totals().made_ours_late == 1);
+        auto c = t.Step(g, false, 0, kMain);
+        REQUIRE(c);
+        CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(c->x[1] == 13);  // the stun's end asked its next move: made now, as ours
+        CHECK_FALSE(t.Step(g, true, 0, kMain));
         CHECK_FALSE(t.Step(g, false, 0, kMain));
         CHECK(t.Totals().owner_rechosen == 0);
     }
@@ -1852,11 +1762,11 @@ TEST_CASE("native boss: row 169: a copy's own stun is its own time, and a hand-o
         Table t;
         t.SetOn(true, true);
         t.Publish({Dodongo(Role::owner, "Down", 1)});
-        t.NoteOwnStun(kActor);
+        t.NoteOwnHit(kActor, false, true);
         Table u;
         u.SetOn(true, true);
         u.Publish({Dodongo(Role::copy, "Down", 1)});
-        u.NoteOwnStun(kActor);
+        u.NoteOwnHit(kActor, false, true);
         CHECK(t.Totals().copy_own_stuns == 0);
         CHECK(u.Totals().copy_own_stuns == 0);
     }
@@ -1871,10 +1781,11 @@ TEST_CASE("native boss: row 169: a copy's own stun is its own time, and a hand-o
         auto c = t.Step(g, false, 0, kMain);
         REQUIRE(c);
         CHECK(c->function == kMain + addr::kSetBrainVerb);
+        CHECK(t.Totals().made_ours_late == 0);
     }
 }
 
-TEST_CASE("native boss: row 149: after our hit a copy that ran no move of its own is not asked the owner's again") {
+TEST_CASE("native boss: row 149, phase 6: after our hit a copy runs no move of its own, the owner's stays put in") {
     FakeGuest g;
     const std::int32_t brain = 12;
     g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
@@ -1895,7 +1806,7 @@ TEST_CASE("native boss: row 149: after our hit a copy that ran no move of its ow
         CHECK(t.Totals().action_applied == 1);
     };
     {
-        // A sword hit with no stun: its own time passes with no move of its own: the roll goes on, not over.
+        // A sword hit with no stun: no own time (phase 6): the roll goes on, nothing asked again.
         Table t;
         t.SetOn(true, true);
         start(t);
@@ -1904,23 +1815,20 @@ TEST_CASE("native boss: row 149: after our hit a copy that ran no move of its ow
             CHECK_FALSE(t.Step(g, false, 0, kMain));
         }
         CHECK(t.Totals().action_applied == 1);
-        CHECK(t.Totals().moves_kept == 1);
     }
     {
-        // Its own AI ran a move of its own meanwhile (Inhale): the owner's roll is asked again.
+        // Its own AI asks a move of its own after the hit (Inhale): skipped (before phase 6 it ran, and the owner's
+        // roll was then asked again over it: the slide back the owner saw).
         Table t;
         t.SetOn(true, true);
         start(t);
         t.NoteOwnHit(kActor);
-        CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false));  // its own runs
-        std::optional<CoopPuppet::Call> c;
-        for (std::uint64_t i = 0; !c && i <= Table::kReactSteps + 2; ++i) {
-            c = t.Step(g, false, 0, kMain);
+        CHECK(t.OnActionVerb(kBsa, GameRequest(9, kNode), true, false));
+        for (std::uint64_t i = 0; i <= Table::kReactSteps + 2; ++i) {
+            CHECK_FALSE(t.Step(g, false, 0, kMain));
         }
-        REQUIRE(c);
-        CHECK(c->function == kMain + addr::kRequestActionVerb);
-        CHECK(g.Get<std::int32_t>(kBlock + addr::kReqVerb) == 5);
-        CHECK(t.Totals().moves_kept == 0);
+        CHECK(t.Totals().action_applied == 1);
+        CHECK(t.Totals().copy_own_run == 0);
     }
     {
         // A new owner whose state names another move: asked.
@@ -2201,7 +2109,7 @@ TEST_CASE("native boss: row 178: a hand-over during our hit or back to a copy re
         CHECK_FALSE(t.Step(g, true, 0, kMain));
     };
     {
-        // Our own hit: its own reaction ran its body: left as it is (row 149's rule).
+        // Made ours right after our own hit (phase 6: its asks since made late, none here): no restart.
         Table t;
         t.SetOn(true, true);
         copy_in_rush(t);
@@ -3954,6 +3862,7 @@ TEST_CASE("native boss: Twinrova hand-over, a copy's own start of another move t
 }
 
 TEST_CASE("native boss: Twinrova hand-over, the own asks follow the brain verb the game is in, also in its own time") {
+    // (Phase 6: the own time here is a rally's answer, NoteOwnRally; the Table does not check the maker's name.)
     constexpr std::uint64_t kAttackNode = 0x4000300;  // its own node of the attack, in brain 6
     constexpr std::uint64_t kFlyNode = 0x4000400;
     constexpr std::uint64_t kStunNode = 0x4000500;  // a node of brain 65 that asks the same verb
@@ -3966,8 +3875,8 @@ TEST_CASE("native boss: Twinrova hand-over, the own asks follow the brain verb t
     t.Receive(kActor, BossBsa{1, 6, std::nullopt, {}});
     CHECK(t.OnActionVerb(kBsa, GameRequest(121, kAttackNode), true, false, std::nullopt, nullptr, nullptr, 6));
     PutIns(t, g);
-    // Our own hit: its own AI goes to brain 65 and asks the verb there through another node (run by the game).
-    t.NoteOwnHit(kActor);
+    // Its own time: its own AI goes to brain 65 and asks the verb there through another node (run by the game).
+    t.NoteOwnRally(kActor);
     brain = 65;
     g.Write(kBsa + addr::kBsaBrainVerb, &brain, 4);
     CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(121, kStunNode), true, false, std::nullopt, nullptr, nullptr, 65));
@@ -4057,7 +3966,7 @@ TEST_CASE("native boss: Twinrova hand-over, a held start its AI left is no hold 
     }
 }
 
-TEST_CASE("native boss: our hit's reaction keeps the owner's place, a stun, our event and a death leave it (row 347)") {
+TEST_CASE("native boss: phase 6: a hit, a shot, a stun and a rally keep the owner's place, our event and a death leave it (row 347)") {
     using V = std::vector<std::uint64_t>;
     Table t;
     t.SetOn(true, true);
@@ -4068,18 +3977,20 @@ TEST_CASE("native boss: our hit's reaction keeps the owner's place, a stun, our 
     g.Write(kBsa + addr::kBsaBrainVerb, &at, 4);
     CHECK_FALSE(t.Step(g, false, 0, kMain));
     CHECK(t.CopiesLeavingPlace().empty());
-    // A seed or nut near her, or a hit that took no life: her own reaction runs, her place stays her owner's.
+    // A seed or nut near her, a hit that took no life, her own stun here: no own time, her place her owner's.
     t.NoteOwnHit(kActor, true);
+    t.NoteOwnHit(kActor);
+    t.NoteOwnHit(kActor, false, true);
+    CHECK(t.CopiesRunningOwn().empty());
+    CHECK(t.CopiesLeavingPlace().empty());
+    // A rally's answer: her own runs, her place stays her owner's.
+    t.NoteOwnRally(kActor);
     CHECK(t.CopiesRunningOwn() == V{kActor});
     CHECK(t.CopiesLeavingPlace().empty());
-    // Her stun begins here (its animation read): her place is her own too (she falls from the ceiling here).
-    t.NoteOwnStun(kActor);
-    CHECK(t.CopiesLeavingPlace() == V{kActor});
     for (std::uint64_t i = 0; i <= Table::kReactSteps; ++i) {
         (void)t.Step(g, false, 0, kMain);
     }
     CHECK(t.CopiesRunningOwn().empty());
-    CHECK(t.CopiesLeavingPlace().empty());
     // Our event: both, and for its short time after.
     t.SetEvent(true);
     CHECK(t.CopiesLeavingPlace() == V{kActor});
@@ -4089,12 +4000,18 @@ TEST_CASE("native boss: our hit's reaction keeps the owner's place, a stun, our 
         (void)t.Step(g, false, 0, kMain);
     }
     CHECK(t.CopiesLeavingPlace().empty());
-    // Our own boss is never named; nor anything while the native sync is off.
+    // Its death: both.
+    t.SetDying({"Enemy_DungeonBoss_Gohma"});
+    CHECK(t.CopiesLeavingPlace() == V{kActor});
+    CHECK(t.CopiesRunningOwn() == V{kActor});
+    // Our own boss is never named.
     Table mine;
     mine.SetOn(true, true);
     mine.Publish({Gohma(Role::owner)});
-    mine.NoteOwnStun(kActor);
+    mine.NoteOwnRally(kActor);
+    mine.NoteOwnHit(kActor, false, true);
     CHECK(mine.CopiesLeavingPlace().empty());
+    CHECK(mine.CopiesRunningOwn().empty());
 }
 
 TEST_CASE("native boss: boss-3p G1: the session ends mid-fight: each copy is made ours as a hand-over, not left waiting") {
@@ -4177,14 +4094,14 @@ TEST_CASE("native boss: boss-3p G1: the session ends mid-fight: each copy is mad
         CHECK_FALSE(t.Step(g, false, 0, kMain));
     }
     {
-        // Our hit's own time (its own AI ran its body): left as it is.
+        // Its own time (a rally's answer; phase 6: no more our hit's): its own AI ran its body: left as it is.
         Table t;
         t.SetOn(true, true);
         t.SetTurns(true);
         t.Publish({copy(false)});
         CHECK_FALSE(t.OnActionVerb(kBsa, GameRequest(7, kNode), true, false));
         put_fly(t);
-        t.NoteOwnHit(kActor);
+        t.NoteOwnRally(kActor);
         session_end(t);
         CHECK_FALSE(t.Step(g, false, 0, kMain));
         CHECK(t.Totals().session_end_copies == 0);

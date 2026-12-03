@@ -4860,7 +4860,7 @@ TEST_CASE("objects: enemy-sync phase 3: a resting owner's rest is put on the cop
     CHECK(targeting);
 }
 
-TEST_CASE("objects: enemy-sync phase 1: GatesCopy gates only an acting plain enemy's copy") {
+TEST_CASE("objects: enemy-sync phase 1 + 6: GatesCopy gates an acting enemy's or boss's copy") {
     PlayWish w;
     w.name = "Move";
     CHECK(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, false, false, w));
@@ -4871,7 +4871,9 @@ TEST_CASE("objects: enemy-sync phase 1: GatesCopy gates only an acting plain ene
     CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, false, true, w));    // an event here
     CHECK_FALSE(CoopObjects::GatesCopy("Npc_Hylia_010_Child", true, false, false, false, w));
     CHECK_FALSE(CoopObjects::GatesCopy("Obj_TBox_A_01", true, false, false, false, w));
-    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_DungeonBoss_Goma", true, false, false, false, w));  // a boss
+    CHECK(CoopObjects::GatesCopy("Enemy_DungeonBoss_Goma", true, false, false, false, w));  // phase 6: a boss too
+    CHECK(CoopObjects::GatesCopy("Enemy_MiddleBoss_Lizalfos", true, false, false, false, w));
+    CHECK_FALSE(CoopObjects::GatesCopy("Enemy_DungeonBoss_Goma", true, false, false, true, w));  // (our event)
     CHECK(CoopObjects::GatesCopy("Enemy_Skulltula_Gold", true, false, false, false, w));  // phase 3: a resting
     // owner's copy is gated too (B2's owner_rests is gone)
     PlayWish dies = w;
@@ -4880,6 +4882,33 @@ TEST_CASE("objects: enemy-sync phase 1: GatesCopy gates only an acting plain ene
     PlayWish other = w;
     other.slot = 1;
     CHECK_FALSE(CoopObjects::GatesCopy("Enemy_Stalchild", true, false, false, false, other));
+}
+
+TEST_CASE("objects: enemy-sync phase 6: a gated boss copy's own stun passes until its bound, then nothing does") {
+    using CoopCopyGate::Pass;
+    CoopCopyGate::Table t;
+    // The wrap's rule (coop_hookshot.cpp): the pass names which own stun plays.
+    const auto own_stun = [](std::string_view n, Pass pass) {
+        return pass == Pass::plain_stun ? n == "Stun" : pass == Pass::boss_stun ? n == "Down" : false;
+    };
+    CHECK(t.PassOf(0x2000) == Pass::none);  // not gated
+    CHECK(t.Update({{0x2000, 0x100, Pass::boss_stun}, {0x3010, 0x200}}) == 2);
+    CHECK(t.PassOf(0x2000) == Pass::boss_stun);
+    CHECK(t.PassOf(0x3010) == Pass::plain_stun);  // (the default: a plain enemy)
+    CHECK_FALSE(t.Refuse(0x2000, 0, false, "Down", own_stun));  // the boss's own stun plays (row 169)
+    CHECK(t.Refuse(0x2000, 0, false, "Stun", own_stun));        // not a plain one
+    CHECK(t.Refuse(0x2000, 0, false, "Walk", own_stun));
+    CHECK_FALSE(t.Refuse(0x3010, 0, false, "Stun", own_stun));
+    // 500 ms after its DAMAGE 0, still a copy: its pass changes in place (the same entry), its stun is refused.
+    CHECK(t.Update({{0x2000, 0x100, Pass::none}, {0x3010, 0x200}}) == 2);
+    CHECK(t.PassOf(0x2000) == Pass::none);
+    CHECK(t.Refuse(0x2000, 0, false, "Down", own_stun));
+    // A one-argument rule (phase 1's) still works.
+    CHECK(t.Refuse(0x2000, 0, false, "Down", [](std::string_view) { return false; }));
+    // Made ours: out of the table, its own plays run.
+    CHECK(t.Update({{0x3010, 0x200}}) == 1);
+    CHECK(t.PassOf(0x2000) == Pass::none);
+    CHECK_FALSE(t.Refuse(0x2000, 0, false, "Down", own_stun));
 }
 
 TEST_CASE("objects: enemy-sync phase 1: the gate table refuses only a gated copy's own slot-0 plays") {
@@ -5725,6 +5754,25 @@ TEST_CASE("objects: a boss copy stunned here sends a DAMAGE of 0 and keeps its s
     REQUIRE(plays.size() == 1);
     CHECK(plays[0].keep_own_stun);
     CHECK(CoopObjects::CoversOwnReaction(plays[0], "Stun_St_Attack_Chance"));
+    // design-enemy-sync phase 6: gated as a plain copy (Pass::boss_stun while kept); its own stun passes the gate
+    // and is kept until kBossStunPassUs after its DAMAGE 0 with no hand-over, then the owner's animation goes over
+    // it again (and the owner replays the hit); a stun still asked kStunEveryUs after it is said again.
+    CHECK(plays[0].boss);
+    CHECK(plays[0].gate);
+    plays.clear();
+    copy.Plays(1590 * kMs, plays);  // (its DAMAGE 0 went out at 1100)
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].keep_own_stun);
+    plays.clear();
+    copy.Plays(1600 * kMs, plays);
+    REQUIRE(plays.size() == 1);
+    CHECK(plays[0].boss);
+    CHECK(plays[0].gate);
+    CHECK_FALSE(plays[0].keep_own_stun);
+    CHECK_FALSE(CoopObjects::CoversOwnReaction(plays[0], "Stun_St_Attack_Chance"));
+    CHECK(Sync::BossStunPasses(0, 1600 * kMs));
+    CHECK_FALSE(Sync::BossStunPasses(1100 * kMs, 3099 * kMs));
+    CHECK(Sync::BossStunPasses(1100 * kMs, 3100 * kMs));
     // Still stunned: said once.
     c.animation = proto::Animation{"Stun_Lp", 0.0f, 1.0f};
     CHECK(All<proto::Damage>(Tick(copy, 1200 * kMs, {c}, 2)).empty());
@@ -10141,7 +10189,7 @@ TEST_CASE("objects: phase 4: the owner replays a stun not handed over in 300 ms,
         Tick(owner, 500 * kMs, {e});
         CHECK(StunWrites(Tick(owner, 900 * kMs, {e})).empty());
     }
-    // A boss keeps its own stun rules until design phase 6.
+    // design-enemy-sync phase 6: a boss's too (its copy's own stun is bounded at 500 ms after its DAMAGE 0).
     {
         Sync owner;
         owner.SetHurt(true);
@@ -10151,6 +10199,10 @@ TEST_CASE("objects: phase 4: the owner replays a stun not handed over in 300 ms,
         Own(owner, id, 1, 4);
         owner.Receive(stun(id));
         Tick(owner, 100 * kMs, {boss});
-        CHECK(StunWrites(Tick(owner, 410 * kMs, {boss})).empty());
+        const auto writes = StunWrites(Tick(owner, 410 * kMs, {boss}));
+        REQUIRE(writes.size() == 1);
+        CHECK(writes[0].hurt == 0);
+        REQUIRE(writes[0].record);
+        CHECK(*writes[0].record == rec);
     }
 }

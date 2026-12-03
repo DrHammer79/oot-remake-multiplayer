@@ -1686,7 +1686,11 @@ public:
                 if (controller == 0) {
                     continue;
                 }
-                entries.push_back({controller, p.address});
+                // enemy-sync phase 6: a boss's own stun passes until its bound (keep_own_stun), then nothing does.
+                const CoopCopyGate::Pass pass = !p.boss           ? CoopCopyGate::Pass::plain_stun
+                                                : p.keep_own_stun ? CoopCopyGate::Pass::boss_stun
+                                                                  : CoopCopyGate::Pass::none;
+                entries.push_back({controller, p.address, pass});
                 gated_now_.insert(p.address);
             }
         }
@@ -5907,10 +5911,12 @@ private:
         }
         sync_.SetRallyMakers(RallyMakers(rally_balls));  // row 211: for this walk's Tick (AttackWithRally)
         // Rows 177/211: a boss ball our Link sent back is answered by its maker's own AI here (RallyReturnedTo).
-        // NoteOwnHit lets only a copy run its own (an owner's own AI runs anyway); each walk the ball flies back
-        // again keeps it so, and its knockdown is then its own stun (NoteOwnStun), whose DAMAGE 0 hands him to us.
+        // NoteOwnRally lets only a copy run its own (an owner's own AI runs anyway; design-enemy-sync phase 6: the
+        // one listed exception to "own time = our event and the death", its place stays the owner's); each walk the
+        // ball flies back again keeps it so, and its knockdown is then its own stun (TakeOwnStuns), whose DAMAGE 0
+        // hands him to us.
         for (const u64 boss : RallyReturnedTo(out, RallyMakers(rally_returned))) {
-            CoopBossNative::TheTable().NoteOwnHit(boss, true);
+            CoopBossNative::TheTable().NoteOwnRally(boss);
         }
         for (std::size_t i = 0; i < rally_returned_at.size(); ++i) {
             if (std::find(rally_said_.begin(), rally_said_.end(), rally_returned_at[i]) == rally_said_.end()) {
@@ -7429,7 +7435,9 @@ private:
         // Design enemy-sync phase 3: no own wake on a copy (report 109's give-back and NoteOwnWake are gone): a
         // copy that wakes under a resting owner is handed to us at once (Sync::OwnerRests) and its AI runs here.
         for (const u64 a : sync_.TakeOwnStuns()) {
-            CoopBossNative::TheTable().NoteOwnStun(a);  // row 169: a copy's own stun is its own time
+            // Row 169, design-enemy-sync phase 6: no own time; the stun's step, so the asks its AI made since are made
+            // late if its DAMAGE 0 makes the boss ours (and no re-choice cuts the stun then).
+            CoopBossNative::TheTable().NoteOwnHit(a, false, true);
         }
         std::vector<u64> removes = sync_.Removes();
         for (const u64 a : horde_.Removes()) {
@@ -7474,14 +7482,15 @@ private:
             }
         }
         // Row 130 (two players entering Gohma's room together; only one could beat her): a boss copy that runs
-        // its own changes now (CoopBossNative OwnTime: our event, our hit's reaction, a mid-boss's own start, its
-        // death) gets none of its owner's place, animation or frame meanwhile. Else its own game's event waited
+        // its own changes now (CoopBossNative OwnTime: our event, its death; design-enemy-sync phase 6: no more our
+        // hit's reaction, its own stun or a mid-boss's own start; a rally's answer keeps its place) gets none of its
+        // owner's animation or frame meanwhile (so neither is its slot 0 gated), nor its place unless a rally's. Else its own game's event waited
         // for a boss the owner's motion put back every frame (her appear: C01 at frame 1 over Pre_Battle_*), and
         // our Link stayed in it until the owner's game killed her. Its owner's remove still comes.
         {
             const auto own = CoopBossNative::TheTable().CopiesRunningOwn();
             const auto runs_own = [&own](u64 a) { return std::find(own.begin(), own.end(), a) != own.end(); };
-            // Row 347: the place only for those whose place is their own now (not our hit's reaction alone).
+            // Row 347: the place only for those whose place is their own now (our event, its death; not a rally).
             const auto own_place = CoopBossNative::TheTable().CopiesLeavingPlace();
             const auto leaves_place = [&own_place](u64 a) {
                 return std::find(own_place.begin(), own_place.end(), a) != own_place.end();
@@ -7491,8 +7500,8 @@ private:
             if (own.empty() == boss_own_said_) {
                 boss_own_said_ = !own.empty();
                 LOG_INFO(Core, "coop: objects: {}", boss_own_said_
-                             ? fmt::format("{} boss copy(ies) run their own (our event, our hit, their start or "
-                                           "death): their owner's place and animation wait", own.size())
+                             ? fmt::format("{} boss copy(ies) run their own (our event, their death, a rally "
+                                           "sent back): their owner's animation waits", own.size())
                              : std::string("boss copies take their owner's place and animation again"));
             }
         }
