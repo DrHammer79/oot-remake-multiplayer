@@ -2532,6 +2532,7 @@ struct PvpAsk {
     // life is never written when the game does not take it (docs/native-puppets.md 5.5).
     bool native = false;
     std::optional<CoopHitReplay::Record> record;
+    u32 strength = 0;  // pvp-knockdown: the strike's strength word (CoopHitReplay::Hit::strength; 0: none)
 };
 std::mutex& PvpMutex() {
     static std::mutex mutex;
@@ -6220,6 +6221,9 @@ private:
             for (std::size_t i = 0; i < hit.kind.size(); ++i) {
                 hit.kind[i] = (*rec)[CoopHitReplay::kRecKind + i];
             }
+            // pvp-knockdown: with the record's strength word (the attack's intensity and knock-back), so the victim's
+            // game knocks down for a finisher or a spin as ours does.
+            hit.kind = CoopPvpNative::StrikeKind(hit.kind, (*rec)[CoopHitReplay::kRecStrength]);
             std::memcpy(hit.at.data(), &(*rec)[CoopHitReplay::kRecPlace], 12);
             hit.amount = r.Get<s32>(*life + kLifeHurt).value_or(0);
             // U2/U7 probe (docs 5.8): the whole record, to find the AttackParam row (its AttackType hash) or the
@@ -6373,6 +6377,7 @@ private:
                 hit.from = ask.from;
                 hit.exact = true;
                 hit.record = ask.record;
+                hit.strength = ask.strength;
                 TheMover().AddHit(hit);
                 LOG_INFO(Core, "coop: pvp native: our Link takes a no-life hit at life {}", life);
                 continue;
@@ -6395,6 +6400,7 @@ private:
                 hit.from = ask.from;
                 hit.exact = true;
                 hit.record = ask.record;  // phase 4: the strike's kind (CoopHitReplay::WithHitKind)
+                hit.strength = ask.strength;  // pvp-knockdown: and its strength (a finisher, a spin: knocked down)
                 TheMover().AddHit(hit);
                 h.replayed = true;
             }
@@ -8293,7 +8299,11 @@ void HurtOurLink(std::int32_t quarters, const std::array<float, 3>& at,
     }
     std::lock_guard lock(PvpMutex());
     if (PvpAsks().size() < 16) {
-        PvpAsks().push_back({quarters, at, from});
+        PvpAsk ask;
+        ask.take = quarters;
+        ask.at = at;
+        ask.from = from;
+        PvpAsks().push_back(ask);
     }
 }
 
@@ -8301,10 +8311,13 @@ static_assert(kPvpKindWords == coop::protocol::kPvpKindWords &&
               CoopHitReplay::kRecKind + kPvpKindWords == CoopHitReplay::kRecKindEnd);
 
 namespace {
+// The game's record for a strike's kind: its record words (the last word of a kind is the strength word, never the
+// record's: CoopPvpNative::RecordKind).
 CoopHitReplay::Record KindRecord(const std::array<std::uint32_t, kPvpKindWords>& kind) {
     CoopHitReplay::Record rec = CoopHitReplay::kHitTemplate;
-    for (std::size_t i = 0; i < kind.size(); ++i) {
-        rec[CoopHitReplay::kRecKind + i] = kind[i];
+    const coop::protocol::PvpKind words = CoopPvpNative::RecordKind(kind);
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        rec[CoopHitReplay::kRecKind + i] = words[i];
     }
     return rec;
 }
@@ -8317,9 +8330,13 @@ void HurtOurLinkNative(std::int32_t quarters, const std::array<float, 3>& at, co
     }
     std::lock_guard lock(PvpMutex());
     if (PvpAsks().size() < 16) {
-        PvpAsk ask{quarters, at, from};
+        PvpAsk ask;
+        ask.take = quarters;
+        ask.at = at;
+        ask.from = from;
         ask.native = true;
         ask.record = KindRecord(kind);
+        ask.strength = CoopPvpNative::KindStrength(kind);
         PvpAsks().push_back(ask);
     }
 }
@@ -8361,6 +8378,7 @@ void ReplayOnCopy(std::uint64_t actor, std::int32_t amount, const std::array<flo
     hit.from = at;
     hit.exact = true;
     hit.record = KindRecord(kind);
+    hit.strength = CoopPvpNative::KindStrength(kind);  // pvp-knockdown: every screen shows the same reaction
     TheMover().AddHit(hit);
 }
 
