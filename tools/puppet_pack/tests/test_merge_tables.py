@@ -1959,6 +1959,60 @@ class MergeMembersTest(unittest.TestCase):
         # ... and what this start cannot merge is not left merged from an earlier one: the seed's own archive is back.
         self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", *MALS.split("/"))), seed_own)
 
+    def test_a_seeds_player_packs_get_the_character_mods_and_the_packs_members(self):
+        # ootrr-seed-merge (0.13.0): an OOTRR 0.9.0 seed always ships Player_Child and Player_Adult (the boots-hop
+        # drop in AI/Player.scheduler.bootschange; Player_Base too with its Difficulty page) and wins them; the
+        # Character Select mod's adult members were lost (only Player_Child was merged).
+        sched = "AI/Player.scheduler.bootschange.module.ainb"
+        cloth = "Phive/ClothParam/Player.phive__ClothParam.bgyml"
+        anim = "Component/AnimationParam/Player.engine__component__AnimationParam.bgyml"
+        ap = "Component/ActorParam/Player.engine__actor__ActorParam.bgyml"
+        game = {sched: b"game hop", cloth: b"game cloth", anim: b"game anim", ap: b"game ap"}
+        seeds = {}
+        for age in ("Child", "Adult", "Base"):
+            rel = f"Pack/Actor/Player_{age}.pack.zs"
+            self.put(os.path.join(self.romfs, *rel.split("/")), self.archive(game))
+            seeds[rel] = self.archive(dict(game, **{sched: b"seed no hop"}))
+            self.put(os.path.join(self.mods, self.HAND, "romfs", *rel.split("/")), seeds[rel])
+            if age != "Base":   # (Character Select ships the two player packs, not Player_Base)
+                self.put(os.path.join(self.mod, "romfs", *rel.split("/")), self.archive(
+                    dict(game, **{cloth: b"his cloth", anim: b"his anim", "Phive/ClothReaction/Mant.bgyml": b"his"})))
+        child = "Pack/Actor/Player_Child.pack.zs"
+        self.put(os.path.join(self.pack, "romfs", *child.split("/")), self.archive(
+            dict(game, **{ap: b"ap with LiftableRef"})))
+        # Player_Base: only the seed and the pack ship it (covers a pack + seed pair outside PACK_ARCHIVES)
+        base = "Pack/Actor/Player_Base.pack.zs"
+        self.put(os.path.join(self.pack, "romfs", *base.split("/")), self.archive(dict(game, **{ap: b"pack base ap"})))
+        self.assertEqual(mt.shared_actor_packs(mt.load_order(self.mods)),
+                         ["Pack/Actor/Player_Adult.pack.zs", base, child])
+        failed, fit = self.merge()
+        self.assertEqual(failed, 0)
+
+        def got(rel):
+            raw = read(os.path.join(self.mods, self.HAND, "romfs", *rel.split("/")))
+            return sarc.read(zstandard.ZstdDecompressor().decompressobj().decompress(raw))
+        for rel in ("Pack/Actor/Player_Adult.pack.zs", child):
+            g = got(rel)
+            self.assertEqual(g[sched], b"seed no hop", rel)                  # the seed's own change stays
+            self.assertEqual((g[cloth], g[anim], g["Phive/ClothReaction/Mant.bgyml"]),
+                             (b"his cloth", b"his anim", b"his"), rel)     # Character Select's members are in
+            self.assertEqual(read(os.path.join(self.mods, self.HAND, mt.MEMBERS_KEEP, *rel.split("/"))), seeds[rel])
+        self.assertNotIn("Pack/Actor/Player_Adult.pack", fit)   # (no table entry for it in this fixture: no raise)
+        self.assertEqual(got(child)[ap], b"ap with LiftableRef")              # row 419's pack member too
+        self.assertEqual((got(base)[sched], got(base)[ap]), (b"seed no hop", b"pack base ap"))
+        mt.undo(self.mods, say=lambda line: None)                            # --undo: the seed's own packs back
+        for rel, raw in seeds.items():
+            self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", *rel.split("/"))), raw)
+
+    def test_an_actor_pack_one_mod_ships_is_not_merged(self):
+        rel = "Pack/Actor/Player_Adult.pack.zs"
+        raw = self.archive({"a": b"seed"})
+        self.put(os.path.join(self.mods, self.HAND, "romfs", *rel.split("/")), raw)
+        self.assertEqual(mt.shared_actor_packs(mt.load_order(self.mods)), [])
+        self.assertEqual(mt.shared_actor_packs([("x", os.path.join(self.dir, "missing"))]), [])
+        self.merge()
+        self.assertEqual(read(os.path.join(self.mods, self.HAND, "romfs", *rel.split("/"))), raw)
+
     def write_list(self, text):
         with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
             f.write("coop-mods 1\n" + text)
