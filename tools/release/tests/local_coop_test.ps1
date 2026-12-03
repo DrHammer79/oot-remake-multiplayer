@@ -454,6 +454,20 @@ try {
     $r = Restart-KitLocalHost $sleeperExe $s2.Id 27561 'pw446' 0 $lay -CloseSeconds 10 -Close $kill -Launch { $null }
     Check ($r.State -eq 'lost' -and $r.Why -match 'did not start again') 'row 446: the start again failed (twice): said, not hidden'
     Remove-Item -Path env:HOS_RESTART_OF, env:LICHII_COOP_COLOR -ErrorAction SilentlyContinue
+    # (lost: the player is told on the screen and in the kit's log, and no game is started without its host)
+    $s3 = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 120' -WindowStyle Hidden -PassThru
+    $global:told446 = @()
+    $script:KitLocalNotify = { param($t) $global:told446 += $t }
+    $realRestart = ${function:Restart-KitLocalHost}
+    ${function:Restart-KitLocalHost} = { param($Exe, $HostPid) @{ State = 'lost'; Game = $null; Why = 'Game 1 did not start again: test.' } }
+    $null = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 3 27561 'pw-from-game' $s3.Id $result -Restart -Pause 0 6>$null)
+    ${function:Restart-KitLocalHost} = $realRestart
+    $script:KitLocalNotify = $null
+    try { $s3.Kill() } catch { }
+    $lostSaid = Read-File $result
+    Check ($global:told446.Count -eq 1 -and $global:told446[0] -match 'did not start again' -and $global:told446[0] -match 'Start Squadala') "row 446: lost: the player is told on the screen ($($global:told446 -join ' | '))"
+    Check ((Read-File (Join-Path $kit 'logs\local-coop.log')) -match 'game 1 closed to restart and did not start again') 'row 446: lost: the kit''s logs\local-coop.log says it (collect-logs takes logs\*.log)'
+    Check ($lostSaid -match '(?m)^started=?$' -and $lostSaid -match '(?m)^failed=2,3?$') "row 446: lost: no game started without its host ($lostSaid)"
     $null = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 2 27561 'pw-from-game' $sleeper.Id $result -Restart -Pause 0 6>$null)
     Check ((Read-File $result) -match '(?m)^problem=Game 1 \(process \d+\) was not found') 'row 446: Add-KitLocalCoop -Restart: a restart that did not happen is the page''s problem line; the others still start'
     Check ((Read-File $result) -match '(?m)^failed=2\r?$') 'row 446: Add-KitLocalCoop -Restart: player 2 still tried (this made-up exe does not start)'
