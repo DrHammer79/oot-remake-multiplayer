@@ -749,6 +749,26 @@ function Restart-KitLocalHost([string]$Exe, [int]$HostPid, [int]$Port, [string]$
     return @{ State = 'restarted'; Game = $g; Why = '' }
 }
 
+# Row 446: a problem the player must see when no game is left to show it (game 1 closed for its restart and did not
+# start again): one line in the kit's logs\local-coop.log (collect-logs takes logs\*.log) and a message box on the
+# screen (the launcher has no window of its own). $script:KitLocalNotify: tests (a scriptblock taking the text) in place
+# of the box.
+$script:KitLocalNotify = $null
+function Show-KitLocalProblem([string]$Kit, [string]$Text) {
+    try {
+        $log = Join-Path $Kit 'logs\local-coop.log'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $log) | Out-Null
+        [System.IO.File]::AppendAllText($log, "$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss')) $Text`r`n")
+    } catch { }
+    if ($script:KitLocalNotify) { & $script:KitLocalNotify $Text; return }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [void][System.Windows.Forms.MessageBox]::Show($Text, 'Squadala: local co-op', [System.Windows.Forms.MessageBoxButtons]::OK,
+            [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button1,
+            [System.Windows.Forms.MessageBoxOptions]::DefaultDesktopOnly)   # (in front of the games)
+    } catch { }
+}
+
 # Started from game 1 (its Local co-op page, Start the games / Start missing games: the module runs
 # local-coop-start.ps1): game 1 runs already and hosts the session on $Port with $Password; the games of players 2 to
 # $Players that do not run are started into it, as Start-KitLocalCoop starts them (the same folders, files, controllers,
@@ -794,6 +814,12 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
         if ($r.State -eq 'restarted') {
             $host1 = $r.Game
             if ($want.Count) { Start-Sleep -Seconds $Pause }   # (game 1 first: it hosts; the others keep trying until it is up)
+        } elseif ($r.State -eq 'lost') {
+            # (game 1 closed and did not start again: no host for the others, so none is started; nobody's page is left
+            # to say it, so the player is told on the screen and in the kit's log)
+            $failed += $want; $want = @()
+            $problem = "$($r.Why) No other game was started. Start Squadala.bat again (or Start Squadala Local Co-op.bat) to play."
+            Show-KitLocalProblem $Kit "Local co-op: game 1 closed to restart and did not start again. $problem"
         } elseif ($r.Why) { $problem = $r.Why }
     }
     try {
@@ -807,7 +833,7 @@ function Add-KitLocalCoop([string]$Kit, [string]$Exe, [int]$Players, [int]$Port,
     } finally {
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
-    if (-not $problem) { $problem = if ($note) { $note } else { $slow } }   # (a restart that did not happen is said first)   # (a game that did not start says more than the RAM)
+    if (-not $problem) { $problem = if ($note) { $note } else { $slow } }   # (a restart that did not happen is said first, then a game that did not start, then the RAM)
     $problem = ($problem -replace '[\r\n]+', ' ').Trim()   # (one line of the result file)
     $line = "started=$($started -join ',')`r`nrunning=$(@($running | Where-Object { $_ -le $Players }) -join ',')`r`nfailed=$($failed -join ',')`r`nproblem=$problem`r`n"
     if ($Result) { try { [System.IO.File]::WriteAllText($Result, $line) } catch { } }
