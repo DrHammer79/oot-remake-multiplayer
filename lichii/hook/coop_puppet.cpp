@@ -5488,6 +5488,21 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // (row 419: its own Lifter holds our Link, ThirdHoldCall).
             const bool seat_carrier = our_carrier && CarrySeat().has_value();
             if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) native = false;
+            // Row 431 (owner rc0130 7c3cbe93f: "puppet poses/animations only sync once I get really close"). Their
+            // real Player takes no bones that show (rows 435/436's writes on a holder read 'kept 60' every second
+            // of every carry while the owner's shot had its arms down: carry-fable-5, root cause B): it plays the
+            // game's own stand and walk from their move stick alone, facing its own way (NativeKeep writes the place
+            // only). Their look donor takes every bone and their rotation, but stood in only for an action or inside
+            // the lift ring above (kLiftNearM = 2 m), so only there did their pose match. While their body poses
+            // come (CoopPose::Comes: a connected player of this build) their donor is the body shown at ANY
+            // distance, as it already was for every action; the real Player stays kept, parked (NativeKept), and
+            // is the body shown only where it must be: while it holds (an object, a bomb, a player: below) and for
+            // a player whose poses do not come. Not a Character Select character: its puppet takes no pose either.
+            const bool lifter_bit = (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
+            if (r.character == 0 && !object_holder && !our_carrier && !lifter_bit &&
+                CoopPose::Comes(r.number, now_ms)) {
+                native = false;
+            }
             // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
             // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
             // arms down. Back to the real Player after the carry as after any hold (kNativeBackMs, below).

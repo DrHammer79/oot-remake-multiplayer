@@ -1072,6 +1072,16 @@ bool Drives(std::uint8_t number, std::uint64_t now_ms) {
     return last != 0 && now_ms - std::min(now_ms, last) < kFreshMs;
 }
 
+bool Comes(std::uint8_t number, std::uint64_t now_ms) {
+    State& s = S();
+    std::lock_guard lock(s.mutex);
+    if (number == 0 || number >= s.tracks.size()) return false;
+    std::uint64_t last = 0;
+    for (const auto& [skeleton, track] : s.tracks[number]) last = std::max(last, track.last_ms());
+    // (one that arrived a moment after the asker read its clock still counts; one from another time does not)
+    return last != 0 && last <= now_ms + 50 && now_ms - std::min(now_ms, last) < kFreshMs;
+}
+
 ActorWrites TakeWritesOf(std::uint64_t actor) {
     State& s = S();
     std::lock_guard lock(s.mutex);
