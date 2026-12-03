@@ -833,5 +833,53 @@ class FormNamesTest(unittest.TestCase):
             self.assertTrue(any("EUde not read (damaged zstd frame" in line for line in logs), logs)
 
 
+class _FakeNupReader:
+    """hud.NupReader's read/glob over a dict (a .nup build's game)."""
+
+    def __init__(self, files):
+        self.files = files
+        self.reads = []
+
+    def read(self, rel):
+        self.reads.append(rel)
+        if rel not in self.files:
+            raise KeyError(rel)
+        return self.files[rel]
+
+    def glob(self, pattern):
+        import fnmatch
+        return sorted(r for r in self.files if fnmatch.fnmatchcase(r, pattern))
+
+
+class FormsFromNupTest(unittest.TestCase):
+    """c493b2279: a .nup build extracts only extract_nup's list; the forms' sources are fetched from the game."""
+
+    def test_forms_game_files_names_every_form_and_the_newest_ai_global(self):
+        game = {f"Pack/{enemy_forms.AI_GLOBAL_GLOB.replace('*', n)}": b"" for n in ("100", "110", "99")}
+        rels = build.forms_game_files(_FakeNupReader(game))
+        self.assertEqual(rels[:-1], [f"Pack/Actor/{s}.pack.zs" for s, _n in enemy_forms.FORMS])
+        self.assertEqual(rels[-1], f"Pack/{enemy_forms.AI_GLOBAL_GLOB.replace('*', '110')}")
+
+    def test_fetch_writes_missing_keeps_present_skips_absent(self):
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "Pack", "Actor"))
+            with open(os.path.join(romfs, "Pack", "Actor", "Have.pack.zs"), "wb") as f:
+                f.write(b"mine")
+            reader = _FakeNupReader({"Pack/Actor/Have.pack.zs": b"game", "Pack/Actor/New.pack.zs": b"new"})
+            build.fetch_from_game(romfs, reader, ["Pack/Actor/Have.pack.zs", "Pack/Actor/New.pack.zs",
+                                                  "Pack/Actor/Gone.pack.zs"])
+            with open(os.path.join(romfs, "Pack", "Actor", "Have.pack.zs"), "rb") as f:
+                self.assertEqual(f.read(), b"mine")
+            with open(os.path.join(romfs, "Pack", "Actor", "New.pack.zs"), "rb") as f:
+                self.assertEqual(f.read(), b"new")
+            self.assertFalse(os.path.exists(os.path.join(romfs, "Pack", "Actor", "Gone.pack.zs")))
+            self.assertNotIn("Pack/Actor/Have.pack.zs", reader.reads)
+
+    def test_fetch_without_reader_does_nothing(self):
+        with tempfile.TemporaryDirectory() as romfs:
+            build.fetch_from_game(romfs, None, ["Pack/Actor/New.pack.zs"])
+            self.assertEqual(os.listdir(romfs), [])
+
+
 if __name__ == "__main__":
     unittest.main()
