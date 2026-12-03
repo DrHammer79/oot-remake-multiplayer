@@ -357,7 +357,7 @@ void SetFairyOf(FairyOf of);
 // A puppet's memory block, from the game's malloc, kept for the whole run.
 
 namespace block {
-inline constexpr std::uint64_t kSize = 0xaa0;  // (0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
+inline constexpr std::uint64_t kSize = 0xab0;  // (0xaa0 to 0xab0: kThrowFlyDir; 0xa90 to 0xaa0: kNativeStill) to 0x778: coop_puppet_flame.h's key and handle; then kDress; 0x880 to 0x980: coop_link_sound.h's effect cells (row 310: the Link's, then its held pieces'); then kNativeLook; 0x990 to 0xa10: her Navi's effect cells (row 316); 0xa10 to 0xa60: her Navi's red (CoopLinkSound::block::kNaviRed*); 0xa60 to 0xa80: the third-game hold's link and name (kThirdLink, kThirdName)
 // Character Select's colours on the puppet (coop_char_colours.h: names and arguments of its calls).
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
@@ -371,6 +371,8 @@ inline constexpr std::uint64_t kThirdName = 0xa78;
 inline constexpr std::uint64_t kSeatVelocity = 0xa80;
 // sweep-fix-a A2 (a real Player's slot): the zero velocity (4 x f32) a parked real Player's SetLinearVelocity is given.
 inline constexpr std::uint64_t kNativeStill = 0xa90;
+// throw-c (a real Player's slot, our carrier's): the flat direction (4 x f32) our thrown Link's mover is given.
+inline constexpr std::uint64_t kThrowFlyDir = 0xaa0;
 inline constexpr std::uint64_t kCreateArg = 0x000;  // 0x100 bytes
 inline constexpr std::uint64_t kName = 0x100;       // {char*, u32 capacity}
 inline constexpr std::uint64_t kHandles = 0x110;    // kHandleCount slots of 8 bytes
@@ -1068,15 +1070,15 @@ private:
         std::uint32_t throw_trace = 0;
         std::uint32_t throw_trace_number = 0;
         std::optional<Vec3> throw_trace_at;  // our Link's place on the trace's last frame (its step)
-        // round 2 (ThrowSpeedCall): the throw's flat speed through our Link's controller every frame of the flight.
-        std::uint64_t throw_speed_frame = 0;   // the director frame of its last step
-        std::uint32_t throw_speed_step = 0;    // calls made this frame (controller, then the body fallback)
-        std::uint32_t throw_speed_given = 0;   // frames the controller call was made this flight (0: nothing owed)
-        std::uint32_t throw_speed_pushed = 0;  // frames the body fallback was made this flight
-        std::optional<Vec3> throw_speed_at;    // our Link's place on the last frame
-        std::uint64_t throw_speed_ms = 0;
-        bool throw_speed_push = false;         // this frame's measure asks for the body fallback
-        float throw_speed_up = 0.0f;           // the up speed measured over the last frame, m/s
+        // throw-c (CoopLiftPlayer::thrown_fly): our Link thrown by this real Player flies by its own mover, given
+        // the game's throw velocity's flat part every frame of the game's thrown state (ThrowFlyCall).
+        CoopLiftPlayer::thrown_fly::Phase throw_fly = CoopLiftPlayer::thrown_fly::Phase::idle;
+        bool throw_fly_owed = false;          // this director frame's call is owed (set once a frame: ThrowClear)
+        std::uint32_t throw_fly_waited = 0;   // frames waited for the game's thrown state
+        std::uint32_t throw_fly_frames = 0;   // frames flown (the log)
+        float throw_fly_speed = 0;            // per frame, kept for the throw
+        bool throw_fly_moved = false;         // the move is taken (the block holds its direction)
+        std::uint64_t throw_fly_work = 0;     // our Link's work the mover was last given for
         // carry-fable S2 (a copy only, CoopLiftPlayer::SeatRide): our real Link rides this copy's seat while its
         // player carries us (SeatRideCall); seat_velocity_owed: thrown and off the seat, the velocity call is owed.
         CoopLiftPlayer::SeatRide seat_ride;
@@ -1290,7 +1292,7 @@ private:
     std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
     void ThrowTrace(Slot& slot, Guest& guest);  // throw-up-fable-2: log only
     bool ThrowClear(Slot& slot, Guest& guest);  // throw-up-fable-2: kept out from under our thrown Link
-    std::optional<Call> ThrowSpeedCall(Slot& slot, Guest& guest, std::uint64_t now_ms);  // round 2
+    std::optional<Call> ThrowFlyCall(Slot& slot, Guest& guest);  // throw-c: our thrown Link's mover, once a frame
     // carry-fable S2: our real Link rides the seat on the copy of the player carrying it (CoopLiftPlayer::SeatRide).
     std::optional<Call> SeatRideCall(Slot& slot, Guest& guest, bool ending);
     std::optional<Call> ObjectHoldCall(Slot& slot, Guest& guest, const Target* target, bool ending);  // row 414
