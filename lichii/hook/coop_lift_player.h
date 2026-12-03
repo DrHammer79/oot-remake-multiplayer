@@ -441,6 +441,10 @@ private:
 inline bool ThrownClear(bool was, bool carrier_thrown, bool released_now) {
     return carrier_thrown && (was || released_now);
 }
+// The calls of one throw of our Link (the game's throw, kind, set-up, note, reset, then the setter of the park above):
+// it starts only on a director frame with room for all of them, so the let-go and the park are never a frame apart.
+inline constexpr int kThrowCalls = 6;
+inline bool ThrowFits(int calls_made, int calls_a_frame) { return calls_made + kThrowCalls <= calls_a_frame; }
 // The log-only trace of a throw (reports/throw-up-fable.md section 4): lines said after each release, one a frame.
 inline constexpr std::uint32_t kThrowTraceFrames = 45;
 // carry-hold-rc13 (row 430): frames a real Player is live on its place after an unpark before its Lifter is asked to
