@@ -157,6 +157,11 @@ try {
             $r = New-Object System.IO.StreamReader($z.GetEntry('hookshot/longshot_log.txt').Open())
             Check ($r.ReadToEnd() -match '<lan-1>') 'collect-logs zip: text still masked'
             $r.Dispose()
+            # Row 428: each gpu line says whether a monitor is on that adapter.
+            $r = New-Object System.IO.StreamReader($z.GetEntry('about-this-pc.txt').Open())
+            $gpus = @(($r.ReadToEnd() -split "`r?`n") | Where-Object { $_ -like 'gpu: *' })
+            $r.Dispose()
+            Check (@($gpus | Where-Object { $_ -notmatch ', (monitor on it: \d+x\d+ at \d* Hz|no monitor on it)$' }).Count -eq 0) "collect-logs about-this-pc: each gpu line says if a monitor is on it ($($gpus -join ' | '))"
         } finally { $z.Dispose() }
     }
 } finally { Remove-Item -LiteralPath $zt -Recurse -Force -ErrorAction SilentlyContinue }
