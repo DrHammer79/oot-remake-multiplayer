@@ -282,6 +282,13 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
         CHECK(back->x2 == 8);
         c.Finish(0);
         CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // UsingItem unsent: left alone
+        c.ReassertCarry();  // review carry-design-a: written again though the value did not change
+        const auto re = c.Next(read, write, actor, block, s, ++f, true);
+        REQUIRE(re);
+        CHECK(re->x1 == 22);
+        CHECK(re->x2 == 8);
+        c.Finish(0);
+        CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));
     }
 }
 
