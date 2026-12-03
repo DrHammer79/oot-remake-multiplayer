@@ -4793,10 +4793,10 @@ void Sync::Apply(std::uint8_t self, std::uint64_t now_us, std::vector<proto::Mes
                 // design-enemy-sync phase 4 (step 3): another game's stun on its copy of our enemy. The server hands
                 // the enemy to the stunner when it can (session.cpp ai-stuns), whose game then makes the stun; if
                 // it is still ours kStunReplayUs from now with no hand-over asked, our game replays the hit
-                // (ReplayStuns). A boss keeps its own rules (issue 150) until design phase 6; an older game sends no
-                // record: nothing to replay.
-                if (damage->player_number != self && damage->hit_record && o->reacts && !IsBossOrPart(o->name) &&
-                    o->life) {
+                // (ReplayStuns). design-enemy-sync phase 6: a boss's too (its copy's own stun is bounded at 500 ms,
+                // then ours makes it). An older game, or a weak-point hit that moved no hit id, sends no record:
+                // nothing to replay.
+                if (damage->player_number != self && damage->hit_record && o->reacts && o->life) {
                     o->stun_in_at = std::max<std::uint64_t>(now_us, 1);
                     o->stun_in_record = damage->hit_record;
                     o->stun_in_from = damage->player_number;
@@ -5354,17 +5354,20 @@ bool CoversOwnReaction(const PlayWish& wish, std::string_view slot_name) {
         return true;
     }
     if (wish.keep_own_stun && IsStunAnimation(slot_name) && !IsStunAnimation(wish.name)) {
-        return true;  // a boss copy's own stun (row 169, until design phase 6)
+        return true;  // a boss copy's own stun (row 169; phase 6: until Sync::BossStunPasses's bound)
     }
     // design-enemy-sync phase 4 (review-0121-b): the gate still lets a gated plain copy's own plain stun play (the
     // design's N4 fallback, coop_copy_gate.h `passes` = IsPlainStunAnimation, until the N4 line is seen in an owner's
     // log). That stun is then not covered either, or the Mover would put the owner's animation over it every frame
     // the copy's AI plays it (two writers for the stun's length). Same predicate as the gate's; both go together.
-    return wish.gate && IsPlainStunAnimation(slot_name) && !IsPlainStunAnimation(wish.name);
+    // Phase 6: not for a boss (Pass::boss_stun / none: its own stun is keep_own_stun's above, bounded).
+    return wish.gate && !wish.boss && IsPlainStunAnimation(slot_name) && !IsPlainStunAnimation(wish.name);
 }
 
 bool GatesCopy(std::string_view name, bool reacts, bool npc, bool guard, bool in_event, const PlayWish& wish) {
-    return reacts && !npc && !guard && !in_event && name.starts_with("Enemy_") && !IsBossOrPart(name) &&
+    // enemy-sync phase 6: a boss or its part too (its own time, our event and its death, takes it out of the
+    // Plays before the Mover: CoopBossNative::Table::CopiesRunningOwn).
+    return reacts && !npc && !guard && !in_event && (name.starts_with("Enemy_") || IsBossOrPart(name)) &&
            wish.slot == 0 && !wish.keep_own_death;
 }
 
@@ -5492,7 +5495,9 @@ void Sync::Plays(std::uint64_t now_us, std::vector<PlayWish>& out) const {
         // by the owner's (CoversOwnReaction). design-enemy-sync phase 4: a plain enemy's own stun is covered (its
         // stun is the owner's: the stunner's game once handed over, or the owner's replay of the hit).
         out.back().keep_own_death = DeathReadFromAnimation(o.name, o.reacts, o.life.has_value());
-        out.back().keep_own_stun = IsBossOrPart(o.name);
+        // Phase 6: a boss's own stun only until its bound (BossStunPasses: 500 ms after its DAMAGE 0, still a copy).
+        out.back().boss = IsBossOrPart(o.name);
+        out.back().keep_own_stun = out.back().boss && BossStunPasses(o.stun_at, now_us);
         out.back().gate = GatesCopy(o.name, o.reacts, o.npc, o.guard, in_event_, out.back());
         // Issue 150: a boss's other slots (Gohma's eye guard and eyelids,
         // whose AS events open and close the eye's guard). Without them
