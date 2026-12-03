@@ -194,6 +194,16 @@ std::uint64_t Hud::Name(Game& game, const std::string& text) {
 // it sets: the path lookup (the last part's layout and the pane's name there), its pane table, the pane by that name.
 // 0 when there is none (`why` says why).
 std::uint64_t Hud::TextPane(Game& game, std::uint64_t layout, const std::string& path, std::string& why) {
+    const std::uint64_t pane = PathPane(game, layout, path, why);
+    if (pane == 0) return 0;
+    std::uint32_t flags = 0;
+    if (!ReadValue(game, pane + addr::kPaneFlags, flags) || ((flags >> 22) & 0xfu) != addr::kTextPaneKind) {
+        return why = "not a text pane", 0;
+    }
+    return pane;
+}
+
+std::uint64_t Hud::PathPane(Game& game, std::uint64_t layout, const std::string& path, std::string& why) {
     const std::uint64_t n = Name(game, path);
     const std::uint64_t out = block_ + kOutAt, none = 0;
     if (n == 0 || !game.Write(out, &none, sizeof none)) return why = "path not written", 0;
@@ -204,10 +214,6 @@ std::uint64_t Hud::TextPane(Game& game, std::uint64_t layout, const std::string&
     if (!table || *table == 0) return why = "no pane table", 0;
     const auto pane = game.Call(game.At(addr::kTablePane), {*table, *name, 0, 0, 0});
     if (!pane || *pane == 0) return why = "pane not found", 0;
-    std::uint32_t flags = 0;
-    if (!ReadValue(game, *pane + addr::kPaneFlags, flags) || ((flags >> 22) & 0xfu) != addr::kTextPaneKind) {
-        return why = "not a text pane", 0;
-    }
     return *pane;
 }
 
@@ -248,6 +254,8 @@ std::uint64_t Hud::BarePart(Game& game, std::uint64_t hud_layout, std::string& w
 bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) {
     layout_ = layout;
     native_ = false;
+    primed_ = 0, said_primed_ = false;   // (row 434)
+    born_ = 0;
     hearts_ = {};
     gauges_ = {};
     glows_ = {};
@@ -310,6 +318,10 @@ bool Hud::Find(Game& game, std::uint64_t layout, std::vector<std::string>* log) 
         parent_ = pane("N_ScaleL_00");
     }
     if (parent_ == 0) gauge_part_ = 0;
+    if (gauge_part_ != 0) {   // (row 434 watch: the game's own new-heart effect, read only)
+        std::string why;
+        born_ = PathPane(game, layout, "Pa_HeartGauge_00/Pa_Born_00", why);
+    }
     frame_pane_ = pane("N_ScaleL_00");   // (row 326: the frame our panes are placed in, clones or not)
     const bool could_clone = gauge_part_ != 0;
     if (!clones_) gauge_part_ = parent_ = 0;   // (run-time clones off: AllowRunTimeClones)
@@ -519,7 +531,10 @@ bool Hud::MakeLive(Game& game, int slot, std::vector<std::string>* log) {
             game.Call(game.At(addr::kPaneShow), {born, 0, 0, 0, 0});
         }
     }
-    HideLive(game, v);
+    // (row 434: a fresh clone is visible and never calculated: hidden in the hook that made it, so it is never drawn
+    // as it is; primed at alpha 0 the first time it is lit, Light)
+    game.Call(game.At(addr::kPaneShow), {v.root, 0, 0, 0, 0});
+    v.lit = Lit{0, 0};
     MakeLiveName(game, slot, log);
     if (log) {
         char b[160];
@@ -582,7 +597,7 @@ void Hud::MakeLiveName(Game& game, int slot, std::vector<std::string>* log) {
     const float scale[2] = {kScale, kScale};   // (party_hud.py LABEL_SCALE, as the pack's lines)
     game.Write(root + addr::kPaneScale, scale, sizeof scale);
     l.pane = root;
-    l.shown = 0;
+    l.lit = Lit{0, 0};   // (hidden above; primed when first lit, row 434)
     char b[96];
     std::snprintf(b, sizeof b, "made (clone %#llx, root %#llx, %d text pane(s))", static_cast<unsigned long long>(obj),
                   static_cast<unsigned long long>(root), found);
@@ -591,7 +606,7 @@ void Hud::MakeLiveName(Game& game, int slot, std::vector<std::string>* log) {
 
 void Hud::HideLive(Game& game, Live& v) {
     if (v.root == 0) return;
-    ShowPane(game, v.root, v.shown, v.alpha, false);
+    Light(game, v.root, v.lit, v.alpha, 0.0f);
 }
 
 // A run-time gauge set as the game sets its own: each whole heart (none past the player's), the part heart moved onto
@@ -628,35 +643,35 @@ void Hud::StepLive(Game& game, int slot, const Plan& plan, float top, float alph
             if (a && b) v.part_frame = frame;
         }
     }
-    if (part) Alpha(game, v.part_pane, v.part_alpha, 1.0f);   // (row 379: 0 while it faded out)
-    ShowPane(game, v.part_pane, v.part_shown, v.part_alpha, part);
-    Alpha(game, v.root, v.alpha, alpha);
-    ShowPane(game, v.root, v.shown, v.alpha, true);
+    Light(game, v.part_pane, v.part_lit, v.part_alpha, part ? 1.0f : 0.0f);
+    Light(game, v.root, v.lit, v.alpha, alpha);
 }
 
-void Hud::ShowPane(Game& game, std::uint64_t pane, int& shown, float& alpha, bool want) {
+// Row 434: lit and put out by own alpha alone; never made visible while lit, never hidden (see Lit). An older pack's
+// hidden pane is primed (own alpha 0, then visible) the first time it is to be lit, and lit from the next step: the
+// game calculates it in between, so its first lit frame is in place.
+void Hud::Light(Game& game, std::uint64_t pane, Lit& lit, float& alpha, float want) {
     if (pane == 0) return;   // (0: a slot an older pack does not have)
-    const auto show = [&](bool on) { return game.Call(game.At(addr::kPaneShow), {pane, on ? 1u : 0u, 0, 0, 0}).has_value(); };
-    switch (NextShow(shown, want)) {
-    case ShowStep::kNone: return;
-    case ShowStep::kShow:
-        // (the caller set its alpha first: back from 0 after a fade)
-        if (show(true)) shown = 1;
+    if (lit.vis < 0) {
+        std::uint32_t flags = 0;
+        if (!ReadValue(game, pane + addr::kPaneFlags, flags)) return;
+        lit.vis = (flags & 1u) != 0 ? 1 : 0;
+    }
+    if (lit.vis == 2 && steps_ > lit.primed) lit.vis = 1;
+    if (want > 0.0f && lit.vis == 1) {
+        Alpha(game, pane, alpha, want);
         return;
-    case ShowStep::kFadeOut:
-        Alpha(game, pane, alpha, 0.0f);
-        if (alpha == 0.0f) shown = 2;
-        else if (show(false)) shown = 0;   // (its alpha could not be set: hidden at once, as before)
-        return;
-    case ShowStep::kHide:
-        if (show(false)) shown = 0;
-        return;
+    }
+    Alpha(game, pane, alpha, 0.0f);   // (out, or not calculated yet)
+    if (want > 0.0f && lit.vis == 0 && alpha == 0.0f &&
+        game.Call(game.At(addr::kPaneShow), {pane, 1, 0, 0, 0})) {   // (its own alpha 0 first: drawn as nothing)
+        lit.vis = 2, lit.primed = steps_, ++primed_;
     }
 }
 
-void Hud::Show(Game& game, Pane& p, bool shown) { ShowPane(game, p.pane, p.shown, p.alpha, shown); }
+void Hud::Hide(Game& game, Pane& p) { Light(game, p.pane, p.lit, p.alpha, 0.0f); }
 
-void Hud::Show(Game& game, Label& l, bool shown) { ShowPane(game, l.pane, l.shown, l.alpha, shown); }
+void Hud::Hide(Game& game, Label& l) { Light(game, l.pane, l.lit, l.alpha, 0.0f); }
 
 void Hud::StopAt(Game& game, std::uint64_t anim, float& had, float frame) {
     if (anim == 0 || had == frame) return;
@@ -695,8 +710,7 @@ void Hud::Set(Game& game, Pane& p, int state, float frame, const std::array<floa
     if (p.gauge != 0 && p.frame != frame) {   // as f_833dcb60
         if (game.CallFloat(game.At(addr::kAnimStopAt), p.gauge, frame)) p.frame = frame;
     }
-    Alpha(game, p.pane, p.alpha, alpha);
-    Show(game, p, true);
+    Light(game, p.pane, p.lit, p.alpha, alpha);   // (row 434: placed, set and lit together at the next calc)
 }
 
 void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float y, float alpha,
@@ -770,8 +784,7 @@ void Hud::SetLabel(Game& game, std::size_t index, const std::string& line, float
                            " (box +0x134..+0x140:" + boxes + ")");
         }
     }
-    Alpha(game, l.pane, l.alpha, alpha);
-    Show(game, l, true);
+    Light(game, l.pane, l.lit, l.alpha, alpha);
 }
 
 void Hud::CoverHearts(int hearts) {
@@ -822,7 +835,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         SetLabel(game, kSelf, own, top - kLabelHeight / 2.0f, 1.0f, log);
         top -= kLabelHeight + kBlockGap;
     } else {
-        Show(game, labels_[kSelf], false);
+        Hide(game, labels_[kSelf]);
     }
     std::vector<int> counts;
     for (const Block& b : blocks) counts.push_back(PlanHearts(b.hearts).hearts);
@@ -839,7 +852,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
             // (no run-time gauge: this player and the rest are left out, "+N" counts them below)
             for (int r = s; r < kSlots; ++r) {
                 HideLive(game, live_[static_cast<std::size_t>(r)]);
-                if (r >= slots_) Show(game, labels_[static_cast<std::size_t>(r)], false);
+                if (r >= slots_) Hide(game, labels_[static_cast<std::size_t>(r)]);
             }
             shown_now = static_cast<std::size_t>(s);
             break;
@@ -847,9 +860,9 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
         if (static_cast<std::size_t>(s) >= shown) {   // nobody there (solo: every slot), no room, or not in the pack
             glow = {};
             HideLive(game, live_[static_cast<std::size_t>(s)]);
-            for (Pane& p : hearts) Show(game, p, false);
-            Show(game, gauge, false);
-            Show(game, label, false);
+            for (Pane& p : hearts) Hide(game, p);
+            Hide(game, gauge);
+            Hide(game, label);
             continue;
         }
         const Block& b = blocks[static_cast<std::size_t>(s)];
@@ -882,7 +895,7 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
                 Effects(game, p, glow.heart == i && plan.part_at != i, glow_ms, pinch && state == 2, now_ms,
                         b.double_defence);
             } else {
-                Show(game, p, false);
+                Hide(game, p);
             }
         }
         CoverHearts(plan.hearts);
@@ -890,18 +903,109 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
             Set(game, gauge, 2, GaugeFrame(plan.part_quarters, gauge.gauge_last), HeartAt(top, plan.part_at), alpha);
             Effects(game, gauge, glow.heart == plan.part_at, glow_ms, pinch, now_ms, b.double_defence);
         } else {
-            Show(game, gauge, false);
+            Hide(game, gauge);
         }
         top -= BlockHeight(plan.hearts);
     }
     const std::string more = MoreText(blocks.size() - std::min(shown, shown_now));
-    if (more.empty()) Show(game, labels_[kMore], false);
+    if (more.empty()) Hide(game, labels_[kMore]);
     else SetLabel(game, kMore, more, top - kLabelHeight / 2.0f, 1.0f, log), top -= kLabelHeight;
     if (cover_right_ > 0.0f && top < first_top) {   // (tag-hud-0130: something shown; parent units to the canvas)
         covered_ = Covered{frame_.left, frame_.left + cover_right_ * frame_.scale_x, frame_.top + top * frame_.scale_y,
                            frame_.top + first_top * frame_.scale_y};
     }
+    if (log && primed_ > 0 && !said_primed_) {   // (row 434: an older pack, once per layout)
+        said_primed_ = true;
+        log->push_back(std::string(kSay) + "an older pack stores our parts hidden: each is made visible once at alpha 0 "
+                       "and lit from the next frame (" + std::to_string(primed_) + " so far on this layout)");
+    }
     return true;
+}
+
+// Row 434 watch: "" when the pane is not drawn (hidden, or its alpha with its parents' 0 at the last calc), else what
+// it is drawn as.
+std::string Hud::Drawn(Game& game, std::uint64_t pane, const char* name, float held, int menu_state) {
+    std::uint32_t flags = 0;
+    float own = -1.0f, drawn = 0.0f;
+    if (pane == 0 || !ReadValue(game, pane + addr::kPaneFlags, flags) || (flags & 1u) == 0) return {};
+    if (!ReadValue(game, pane + addr::kPaneDrawnAlpha, drawn) || !(drawn > 0.0f)) return {};
+    ReadValue(game, pane + addr::kPaneOwnAlpha, own);
+    float scale[2] = {};
+    game.Read(pane + addr::kPaneScale, scale, sizeof scale);
+    std::uint32_t parent_flags = 0;
+    float parent_drawn = -1.0f;
+    if (frame_pane_ != 0) {
+        ReadValue(game, frame_pane_ + addr::kPaneFlags, parent_flags);
+        ReadValue(game, frame_pane_ + addr::kPaneDrawnAlpha, parent_drawn);
+    }
+    char b[320];
+    std::snprintf(b, sizeof b, "%s (menu state %d): visible, drawn alpha %.2f, own %.2f (we hold %.2f), scale %.2f x %.2f; "
+                  "N_ScaleL_00 %s, drawn alpha %.2f, at (%.1f, %.1f) scale (%.3f, %.3f)",
+                  name, menu_state, static_cast<double>(drawn), static_cast<double>(own), static_cast<double>(held),
+                  static_cast<double>(scale[0]), static_cast<double>(scale[1]), (parent_flags & 1u) != 0 ? "visible" : "hidden",
+                  static_cast<double>(parent_drawn), static_cast<double>(frame_.left), static_cast<double>(frame_.top),
+                  static_cast<double>(frame_.scale_x), static_cast<double>(frame_.scale_y));
+    return b;
+}
+
+void Hud::Watch(Game& game, int menu_state, std::vector<std::string>* log) {
+    if (layout_ == 0 || !native_) return;
+    std::vector<std::string> ours;   // our drawn parts' names this frame
+    std::size_t at = 0;
+    if (watch_held_.size() != static_cast<std::size_t>(slots_) * (kHearts + 1) + labels_.size()) {
+        watch_held_.assign(static_cast<std::size_t>(slots_) * (kHearts + 1) + labels_.size(), 1.0f);
+    }
+    const auto look = [&](std::uint64_t pane, const std::string& name, float held, const std::string& set) {
+        const float before = watch_held_[at];   // (held out last frame too: its last calc already had alpha 0)
+        watch_held_[at++] = held;
+        const std::string d = Drawn(game, pane, name.c_str(), held, menu_state);
+        if (d.empty()) return;
+        ours.push_back(name);
+        if (held <= 0.0f && before <= 0.0f && log && watch_lines_ < kWatchLines) {   // (lit by someone else)
+            ++watch_lines_;
+            log->push_back(std::string(kSay) + "watch (row 434): drawn while held out: " + d + set);
+        }
+    };
+    for (int s = 0; s < slots_; ++s) {
+        for (int i = 0; i <= kHearts; ++i) {
+            const bool part = i == kHearts;
+            const Pane& p = part ? gauges_[static_cast<std::size_t>(s)] : hearts_[static_cast<std::size_t>(s)][static_cast<std::size_t>(i)];
+            char set[160];
+            std::snprintf(set, sizeof set, "; our last set: state %d, gauge %.0f, GlowState %.0f, Glow %.0f, Pinch %.0f, "
+                          "DefenceBorn %.0f (the running frame is not read)", p.state, static_cast<double>(p.frame),
+                          static_cast<double>(p.glow_state_at), static_cast<double>(p.glow_at),
+                          static_cast<double>(p.pinch_at), static_cast<double>(p.defence_at));
+            look(p.pane, part ? PaneName("Gauge", s) : PaneName("Heart", s, i), p.alpha, set);
+        }
+    }
+    for (std::size_t i = 0; i < labels_.size(); ++i) {
+        if (i >= static_cast<std::size_t>(slots_) && i < static_cast<std::size_t>(kSlots)) {
+            ++at;
+            continue;
+        }
+        look(labels_[i].pane, LabelPart(i), labels_[i].alpha, "");
+    }
+    if (const std::string d = Drawn(game, born_, "Pa_HeartGauge_00/Pa_Born_00 (the game's)", -1.0f, menu_state);
+        !d.empty() && menu_state != 0 && log && watch_lines_ < kWatchLines) {   // (the game's own, at a menu: say it)
+        ++watch_lines_;
+        log->push_back(std::string(kSay) + "watch (row 434): " + d);
+    }
+    // Once per pause close (the strip in state 3, closing): whether any of ours was drawn meanwhile.
+    if (menu_state == 3) {
+        for (const std::string& n : ours) {
+            if (std::find(watch_close_.begin(), watch_close_.end(), n) == watch_close_.end()) watch_close_.push_back(n);
+        }
+    } else if (watch_state_ == 3 && log && watch_closes_ < kWatchCloses) {
+        ++watch_closes_;
+        std::string names;
+        for (std::size_t k = 0; k < watch_close_.size() && k < 4; ++k) names += (k ? ", " : "") + watch_close_[k];
+        log->push_back(std::string(kSay) + "watch (row 434): pause closed: " +
+                       (watch_close_.empty() ? std::string("none of our HUD parts drawn while it closed")
+                                             : std::to_string(watch_close_.size()) + " of our HUD parts drawn while it closed (" +
+                                                   names + (watch_close_.size() > 4 ? ", ..." : "") + ")"));
+    }
+    if (menu_state != 3) watch_close_.clear();
+    watch_state_ = menu_state;
 }
 
 std::string TestOwn() { return "You (talking)"; }

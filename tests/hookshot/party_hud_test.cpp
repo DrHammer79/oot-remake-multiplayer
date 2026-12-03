@@ -43,6 +43,14 @@ struct FakeGame final : party::Game {
     std::map<std::uint64_t, int> shown;                  // pane -> 0/1
     std::map<std::uint64_t, float> frames;               // animation -> the frame it is stopped at
     int hidden_lit = 0;                                  // row 379: panes hidden while lit (shown, alpha not 0)
+    // Row 434: the pack stores our parts visible at own alpha 0 (design-heart-ring-434 phase 2); false: an older pack's,
+    // stored hidden at alpha 1.
+    bool stored_visible = true;
+    int show_while_lit = 0;                              // made visible with its own alpha not 0
+    int pack_shows = 0, pack_hides = 0;                  // the visibility call on the pack's Pa_Coop panes
+    int drawn_uncalculated = 0;                          // drawn (visible) with no calc since it became visible
+    std::map<std::uint64_t, bool> calculated;            // pane -> the last calc reached it
+    std::map<std::uint64_t, int> show_calls;             // pane -> times made visible
     std::map<std::uint64_t, float> alphas;               // pane -> its own alpha (kPaneAlpha)
     std::map<std::string, std::string> texts;            // text pane path -> text (as the game's set-message call)
     std::map<std::uint64_t, std::string> parts, boxes;   // part layout -> its part's name; text pane -> its path
@@ -149,7 +157,14 @@ struct FakeGame final : party::Game {
                 const std::size_t n = std::string(slotted).size();
                 if (name.rfind(slotted, 0) == 0 && std::stoi(name.substr(n)) >= pack_slots) return 0;
             }
-            if (panes.count(name) == 0) panes[name] = kPanes + 0x1000 * panes.size();
+            if (panes.count(name) == 0) {
+                panes[name] = kPanes + 0x1000 * panes.size();
+                if (stored_visible) {   // (visible at alpha 0, calculated from the layout's first frame)
+                    const std::uint32_t flags = 1;
+                    Write(panes[name] + party::addr::kPaneFlags, &flags, sizeof flags);
+                    shown[panes[name]] = 1, alphas[panes[name]] = 0.0f, calculated[panes[name]] = true;
+                }
+            }
             for (const char* line : {"Pa_CoopName_", "Pa_CoopMore_", "Pa_CoopSelf_"}) {   // (PaEnemyLocation_00)
                 if (name.rfind(line, 0) == 0) Put(panes[name] + party::addr::kPartLayout, kLabelSource);
             }
@@ -181,7 +196,16 @@ struct FakeGame final : party::Game {
             if (x[1] == 0 && shown.count(x[0]) && shown[x[0]] == 1 && (a == alphas.end() || a->second != 0.0f)) {
                 ++hidden_lit;
             }
+            if (x[1] != 0 && (a == alphas.end() || a->second != 0.0f)) ++show_while_lit;
+            if (x[1] != 0) ++show_calls[x[0]];
+            for (const auto& [n, p] : panes) {
+                if (p == x[0] && n.rfind("Pa_Coop", 0) == 0) ++(x[1] != 0 ? pack_shows : pack_hides);
+            }
             shown[x[0]] = static_cast<int>(x[1]);
+            std::uint32_t flags = 0;   // (bit 0 of +0xa8: what Hud reads)
+            Read(x[0] + party::addr::kPaneFlags, &flags, sizeof flags);
+            flags = (flags & ~1u) | (x[1] != 0 ? 1u : 0u);
+            Write(x[0] + party::addr::kPaneFlags, &flags, sizeof flags);
             return 0;
         }
         if (f == At(ui::addr::kSetPaneText)) {   // (a pane of the layout itself only: a path matches nothing)
@@ -254,6 +278,14 @@ struct FakeGame final : party::Game {
         }
     }
     float Alpha(const std::string& pane) { return alphas.at(panes.at(pane)); }
+    // Row 434: the game between two of our steps: the draw (from the last calc), then the next frame's calc, which
+    // skips a hidden pane. A visible pane the calc never reached is drawn as nothing it was given (the canvas centre).
+    void Frame() {
+        for (const auto& [p, v] : shown) {
+            if (v == 1 && !calculated[p]) ++drawn_uncalculated;
+        }
+        for (const auto& [p, v] : shown) calculated[p] = v == 1;
+    }
     // Drawn: visible and its own alpha not 0 (row 379: a pane going away is first at alpha 0, hidden a step later).
     bool Shown(const std::string& pane) {
         if (panes.count(pane) == 0 || shown[panes[pane]] != 1) return false;
@@ -422,8 +454,12 @@ TEST_CASE("party hud: shows, sets and hides the copies") {
 
     REQUIRE(hud.Step(game, {}, 0.15, &log));       // alone: nothing of ours on the HUD
     for (const auto& [name, pane] : game.panes) CHECK_FALSE(game.Shown(name));
-    REQUIRE(hud.Step(game, {}, 0.15, &log));       // (row 379: hidden one step after they went to alpha 0)
-    for (const auto& [name, pane] : game.panes) CHECK(game.shown[pane] == 0);
+    REQUIRE(hud.Step(game, {}, 0.15, &log));       // (row 434: out by their own alpha, never hidden: still calculated)
+    for (const auto& [name, pane] : game.panes) {
+        CHECK(game.shown[pane] == 1);
+        CHECK(game.alphas[pane] == 0.0f);
+    }
+    CHECK(game.pack_hides == 0);
     CHECK(game.hidden_lit == 0);
 
     REQUIRE(hud.Step(game, party::TestBlocks(0), std::nullopt, &log));   // four players: three blocks and "+1"
@@ -432,7 +468,7 @@ TEST_CASE("party hud: shows, sets and hides the copies") {
     CHECK(game.Shown(HeartName(0, 19)));
 
     game.Hud(kLayout + 0x1000);                    // the HUD made again: found and set again
-    game.shown.clear();
+    for (const auto& [name, pane] : game.panes) game.alphas[pane] = 0.0f;   // (the new layout's copies: the pack's 0)
     REQUIRE(hud.Step(game, party::TestBlocks(0), std::nullopt, &log));
     CHECK(game.Shown(HeartName(0, 19)));
 }
@@ -858,7 +894,8 @@ TEST_CASE("party hud: no pack: a run-time gauge per player, none in solo, forgot
     CHECK(hud.Step(game, {}, std::nullopt, &log));
     CHECK(game.alphas[kLive + 0x1000] == 0.0f);   // (row 379: alpha 0 first, hidden at the next step)
     CHECK(hud.Step(game, {}, std::nullopt, &log));
-    CHECK(game.shown[kLive + 0x1000] == 0);
+    CHECK(game.shown[kLive + 0x1000] == 1);   // (row 434: out by its own alpha, never hidden once primed)
+    CHECK(game.alphas[kLive + 0x1000] == 0.0f);
     CHECK(game.hidden_lit == 0);
     CHECK(game.made == 2);
     // The HUD made again (scene, title): the old ones are forgotten, new ones made on the new layout.
@@ -894,8 +931,8 @@ TEST_CASE("party hud: the pack's slots first, run-time gauges past them, no +N w
     CHECK(said);
     // Fewer players: the run-time lines hide with their hearts.
     CHECK(hud.Step(game, {five[0], five[1], five[2]}, std::nullopt));
-    CHECK(hud.Step(game, {five[0], five[1], five[2]}, std::nullopt));   // (row 379: hidden a step after alpha 0)
-    CHECK(game.shown[root] == 0);
+    CHECK(hud.Step(game, {five[0], five[1], five[2]}, std::nullopt));
+    CHECK(game.alphas[root] == 0.0f);   // (row 434: out by its own alpha)
     CHECK(game.hidden_lit == 0);
     CHECK(game.made == 4);
 }
@@ -1150,41 +1187,113 @@ TEST_CASE("party hud fit: lines are left-aligned on the picture in the fake game
     CHECK(name1 - own_row < above_row - name1);
 }
 
-TEST_CASE("party hud: row 379, a pane goes to alpha 0 before it is hidden, so it never comes back a frame as it was") {
-    // The table: shown -1 unknown, 0 hidden, 1 shown, 2 fading (visible at alpha 0, hidden at the next step).
-    CHECK(party::NextShow(1, true) == party::ShowStep::kNone);
-    CHECK(party::NextShow(0, true) == party::ShowStep::kShow);
-    CHECK(party::NextShow(2, true) == party::ShowStep::kShow);
-    CHECK(party::NextShow(-1, true) == party::ShowStep::kShow);
-    CHECK(party::NextShow(1, false) == party::ShowStep::kFadeOut);
-    CHECK(party::NextShow(-1, false) == party::ShowStep::kFadeOut);
-    CHECK(party::NextShow(2, false) == party::ShowStep::kHide);
-    CHECK(party::NextShow(0, false) == party::ShowStep::kNone);
-
+TEST_CASE("party hud: row 434, a pack stored visible: never a show of ours, never a never-calculated draw") {
     FakeGame game;
     game.Hud();
     party::Hud hud;
     std::vector<std::string> log;
-    std::vector<party::Block> blocks = {{"Saria", Quarters(10, 12)}, {"Ruto", Quarters(16, 16)}};
-    REQUIRE(hud.Step(game, blocks, 0.15, &log));
-    CHECK(game.Shown("Pa_CoopGauge_0"));
-    // Every way a pane goes: the part heart (healed whole), hearts (fewer), a block (a player leaves), all (solo),
-    // each over two steps; and back: shown again at its alpha.
+    // Every way a part comes and goes: join, the part heart's first quarter, a heart container, a pause (no blocks),
+    // a player leaving, solo, a scene load (new layout), and back; a frame (draw + calc) between every two steps.
     const std::vector<std::vector<party::Block>> steps = {
-        {{"Saria", Quarters(12, 12)}, {"Ruto", Quarters(16, 16)}},
-        {{"Saria", Quarters(12, 12)}, {"Ruto", Quarters(8, 8)}},
+        {},
+        {{"Saria", Quarters(12, 12)}},
+        {{"Saria", Quarters(11, 12)}},
+        {{"Saria", Quarters(11, 16)}, {"Ruto", Quarters(16, 16)}},
+        {},
+        {{"Saria", Quarters(11, 16)}, {"Ruto", Quarters(16, 16)}},
         {{"Ruto", Quarters(8, 8)}},
         {},
-        {{"Saria", Quarters(10, 12)}, {"Ruto", Quarters(16, 16)}},
     };
-    for (const auto& b : steps) {
-        REQUIRE(hud.Step(game, b, 0.15, &log));
-        REQUIRE(hud.Step(game, b, 0.15, &log));
+    for (int round = 0; round < 2; ++round) {
+        for (const auto& b : steps) {
+            REQUIRE(hud.Step(game, b, 0.15, &log));
+            game.Frame();
+        }
+        game.Hud(kLayout + 0x1000);   // (a scene load: the HUD made again, its copies at the pack's alpha 0)
+        for (const auto& [name, pane] : game.panes) game.alphas[pane] = 0.0f, game.calculated[pane] = true;
     }
-    CHECK(game.hidden_lit == 0);   // (before: every one of them hidden while lit)
+    CHECK(game.pack_shows == 0);
+    CHECK(game.pack_hides == 0);
+    CHECK(game.show_while_lit == 0);
+    CHECK(game.drawn_uncalculated == 0);
+    REQUIRE(hud.Step(game, steps[3], 0.15, &log));
     CHECK(game.Shown("Pa_CoopGauge_0"));
-    CHECK(game.Alpha("Pa_CoopGauge_0") == 1.0f);
     CHECK(game.Shown(HeartName(1, 3)));
     CHECK(game.Alpha(HeartName(1, 3)) == 1.0f);
-    CHECK(game.Shown("Pa_CoopName_1"));
+    for (const auto& l : log) CHECK(l.find("older pack stores") == std::string::npos);
+}
+
+TEST_CASE("party hud: row 434, an older pack: primed once at alpha 0, lit from the next step, logged once") {
+    FakeGame game;
+    game.stored_visible = false;
+    game.Hud();
+    party::Hud hud;
+    std::vector<std::string> log;
+    // Solo: nothing made visible, nothing lit.
+    REQUIRE(hud.Step(game, {}, 0.15, &log));
+    game.Frame();
+    CHECK(game.pack_shows == 0);
+    CHECK(game.show_while_lit == 0);
+    const std::vector<party::Block> one = {{"Saria", Quarters(11, 12)}};
+    REQUIRE(hud.Step(game, one, 0.15, &log));   // first wanted: made visible at alpha 0, not lit yet
+    CHECK(game.pack_shows == 5);                 // (3 hearts, the part heart, the name line)
+    CHECK_FALSE(game.Shown(HeartName(0, 0)));
+    CHECK(game.shown[game.panes.at(HeartName(0, 0))] == 1);
+    game.Frame();                                // (drawn once never calculated, at alpha 0; then calculated)
+    REQUIRE(hud.Step(game, one, 0.15, &log));   // lit from the next step, in place
+    CHECK(game.Shown(HeartName(0, 0)));
+    CHECK(game.Shown("Pa_CoopGauge_0"));
+    CHECK(game.Shown("Pa_CoopName_0"));
+    for (int k = 0; k < 6; ++k) {   // pause, back, a player more, fewer: lit and put out by alpha alone
+        REQUIRE(hud.Step(game, k % 2 ? one : std::vector<party::Block>{}, 0.15, &log));
+        game.Frame();
+    }
+    CHECK(game.pack_shows == 5);    // (once per pane per layout)
+    CHECK(game.pack_hides == 0);
+    CHECK(game.show_while_lit == 0);
+    for (const auto& [pane, n] : game.show_calls) CHECK(n == 1);
+    CHECK(game.drawn_uncalculated == 5);   // (the one primed frame each, at alpha 0: an older pack only)
+    int said = 0;
+    for (const auto& l : log) said += l.find("older pack stores our parts hidden") != std::string::npos;
+    CHECK(said == 1);
+}
+
+TEST_CASE("party hud: row 434 watch, a part drawn while held out is named, a pause close is summed up") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<std::string> log;
+    const std::vector<party::Block> one = {{"Saria", Quarters(12, 12)}};
+    REQUIRE(hud.Step(game, one, 0.15, &log));
+    hud.Watch(game, 0, &log);
+    const std::size_t before = log.size();
+    // Nothing drawn by the game's calc (+0x78 0 in the fake): silent.
+    for (int k = 0; k < 3; ++k) {
+        REQUIRE(hud.Step(game, one, 0.15, &log));
+        hud.Watch(game, 0, &log);
+    }
+    CHECK(log.size() == before);
+    // Heart 7 is held out (Saria has 3), yet drawn (someone lit it): one line naming it, at most kWatchLines.
+    const std::uint64_t h7 = game.panes.at(HeartName(0, 7));
+    const float drawn = 1.0f;
+    game.Write(h7 + party::addr::kPaneDrawnAlpha, &drawn, sizeof drawn);
+    for (int k = 0; k < 20; ++k) {
+        REQUIRE(hud.Step(game, one, 0.15, &log));
+        hud.Watch(game, 3, &log);
+    }
+    int named = 0;
+    for (const auto& l : log) named += l.find("drawn while held out: " + HeartName(0, 7)) != std::string::npos;
+    CHECK(named == party::Hud::kWatchLines);
+    // The pause closes (state 3 -> 0): one line, naming what was drawn while it closed.
+    REQUIRE(hud.Step(game, one, 0.15, &log));
+    hud.Watch(game, 0, &log);
+    bool closed = false;
+    for (const auto& l : log) closed = closed || (l.find("pause closed: ") != std::string::npos && l.find(HeartName(0, 7)) != std::string::npos);
+    CHECK(closed);
+    // A lit part is not "held out" (no line), and a clean close says none.
+    const float none = 0.0f;
+    game.Write(h7 + party::addr::kPaneDrawnAlpha, &none, sizeof none);
+    hud.Watch(game, 3, &log);
+    hud.Watch(game, 0, &log);
+    CHECK(log.back().find("none of our HUD parts drawn while it closed") != std::string::npos);
 }
