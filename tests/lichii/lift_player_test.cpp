@@ -3100,6 +3100,46 @@ TEST_CASE("third_hold::ThrowVelocityUsable: the carrier game's measured throw, n
     CHECK(th::kLifterThrowVelocity == 0x258);  // dump main+0x2e51304: str s0, [x0, #0x258]
 }
 
+// throw-dist-fable (owner 3d547c248: "Throwing doesnt have any distance at all"): the Lifter's own throw vector keeps
+// its sizes (the game's throw units); the carrier game's m/s measure only turns its heading, never replaces it.
+TEST_CASE("third_hold::ThrowVector: the game's throw sizes are kept, only the heading follows the carrier's measure") {
+    namespace th = CoopLiftPlayer::third_hold;
+    using CoopLiftPlayer::Vec3;
+    const auto flat = [](const Vec3& v) { return std::sqrt(v[0] * v[0] + v[2] * v[2]); };
+    // The owner's throw 1 (B 16854): the set-up's vector and the measure of the same throw.
+    const Vec3 game{118.78f, 170.00f, -17.08f}, measured{3.37f, 9.00f, -0.48f};
+    const Vec3 thrown = th::ThrowVector(game, measured);
+    CHECK(flat(thrown) == doctest::Approx(flat(game)).epsilon(1e-4));  // 120 forward, not 3.4
+    CHECK(thrown[1] == game[1]);                                       // 170 up, not 9
+    CHECK(th::FlatAngleDeg(thrown, measured) < 0.1f);
+    CHECK(th::FlatAngleDeg(game, measured) < 0.2f);  // (carry-fable c1cc27651: the real Player faces its player's way)
+    // The carrier turned while it threw: the heading is the carrier game's, the sizes still the game's.
+    const Vec3 turned = th::ThrowVector(game, Vec3{0.0f, 9.0f, 3.4f});
+    CHECK(turned[0] == doctest::Approx(0.0f).epsilon(1e-4));
+    CHECK(turned[2] == doctest::Approx(flat(game)).epsilon(1e-4));
+    CHECK(turned[1] == game[1]);
+    // No measure, a measure with no clear flat part (a wall in front of the carrier, a let-fall), a teleport: kept.
+    CHECK(th::ThrowVector(game, Vec3{}) == game);
+    CHECK(th::ThrowVector(game, Vec3{0.3f, 9.0f, 0.2f}) == game);
+    CHECK(th::ThrowVector(game, Vec3{300.0f, 0.0f, 0.0f}) == game);
+    CHECK(th::ThrowVector(game, Vec3{std::nanf(""), 1.0f, 1.0f}) == game);
+    // The set-up wrote no forward part (no body): nothing to turn, never the m/s measure in its place.
+    CHECK(th::ThrowVector(Vec3{}, measured) == Vec3{});
+    CHECK(th::ThrowVector(Vec3{0.0f, 170.0f, 0.0f}, measured) == Vec3{0.0f, 170.0f, 0.0f});
+    const Vec3 bad{std::nanf(""), 170.0f, 0.0f};
+    CHECK(std::isnan(th::ThrowVector(bad, measured)[0]));
+    CHECK(th::FlatAngleDeg(Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, 5.0f, 2.0f}) == doctest::Approx(90.0f));
+    CHECK(th::FlatAngleDeg(Vec3{}, measured) == 0.0f);
+    // The director's throw block gives our Link no speed of its own and never writes the measure as the vector.
+    const std::string src = SourceOf("coop_puppet.cpp");
+    const auto at = src.find("throw-dist-fable: the Lifter's own throw vector");
+    REQUIRE(at != std::string::npos);
+    const std::string block = src.substr(at, src.find("case Throw::reset:", at) - at);
+    CHECK(block.find("kSlotSetLinearVelocity") == std::string::npos);
+    CHECK(block.find("th::kLifterThrowVelocity, measured") == std::string::npos);
+    CHECK(block.find("th::ThrowVector(game, measured)") != std::string::npos);
+}
+
 TEST_CASE("third_hold::SelfThrow: the game's throw, then its own steps while still held") {
     using T = CoopLiftPlayer::third_hold::SelfThrow;
     T t;

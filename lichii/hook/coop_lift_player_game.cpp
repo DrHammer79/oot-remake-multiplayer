@@ -524,9 +524,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                        : g.victim.Carried() && by != 0 ? CoopPuppet::OurCarry::held
                                                                          : CoopPuppet::OurCarry::none;
     CoopPuppet::SetOurCarry(carry);
+    static Vec3 s_thrown_from{};  // throw-dist-fable: the hands of this throw, for the landing line (this thread only)
     if (step.flying != g.flying) {
         g.flying = step.flying;
         if (step.flying && local.our_link) {
+            s_thrown_from = *local.our_link;
             LOG_INFO(Core, "coop: lift: P{} threw our Link from {:.2f} {:.2f} {:.2f}: its Lifter's own throw (the "
                            "game's arc)", by, (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2]);
         }
@@ -537,9 +539,10 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     }
     if (step.released) {
         if (local.our_link) {
+            const float dx = (*local.our_link)[0] - s_thrown_from[0], dz = (*local.our_link)[2] - s_thrown_from[2];
             LOG_INFO(Core, "coop: lift: our thrown Link landed (the game's own fall ended) at {:.2f} {:.2f} {:.2f}, "
-                           "thrown by P{}: its own again",
-                     (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2], by);
+                           "{:.2f} m flat from the hands, thrown by P{}: its own again",
+                     (*local.our_link)[0], (*local.our_link)[1], (*local.our_link)[2], std::sqrt(dx * dx + dz * dz), by);
         }
     }
     const bool was_off = g.input_off_us.exchange(step.input_off ? now_us : 0) != 0;
