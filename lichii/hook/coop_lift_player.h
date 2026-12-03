@@ -375,6 +375,37 @@ inline bool ThrowVelocityUsable(const Vec3& v) {
     const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     return speed >= kThrowMinSpeed && speed <= kThrowMaxSpeed;
 }
+// throw-dist-fable (owner rc0130-cand 3d547c248: "Throwing doesnt have any distance at all"; B: all 4 throws landed
+// 0.2-0.5 m from the hands). The set-up's vector at Lifter+0x258 is in the GAME's throw units, straight from its throw
+// params (dump main+0x2e512fc..0x2e5135c: the owner body's forward column x *main+0x2e52fd0(params), y +
+// *main+0x2e53030(params)): B 16854 `(118.78, 170.00, -17.08)` = 120 forward, 170 up, every throw. The carrier game's
+// measure is metres a second from two places of its copy 30 ms apart: `(3.37, 9.00, -0.48)` for the same throw, 35x
+// less forward and 19x less up. ca4010868 wrote that measure over the set-up's vector, so the game's own release threw
+// our Link at about 1/35 of its throw; and the one SetLinearVelocity after the release never flew a Player (given in
+// all 4 throws, 0.3 m each). Since carry-fable c1cc27651 the Lifter's owner (the carrier's real Player here) is put
+// on its player's place and facing every frame, so the set-up's vector already points the carrier's way (its heading
+// and the measure's agree within 0.1 deg in all 4 throws). So: the game's vector is KEPT, its sizes never changed; only
+// its heading is turned to the carrier game's measured one (the same on both screens when the carrier turns while it
+// throws), and only when that measure is a throw with a clear flat part. Nothing else gives our Link a speed.
+inline constexpr float kThrowHeadingMinSpeed = 1.5f;  // m/s flat: under it the measure names no heading (kept: the game's)
+inline constexpr float kThrowVectorMinFlat = 1.0f;    // game units: under it the set-up wrote no forward part (kept)
+// The vector the Lifter throws our Link with: `game` as the set-up wrote it, `measured` the carrier game's (m/s).
+inline Vec3 ThrowVector(const Vec3& game, const Vec3& measured) {
+    if (!std::isfinite(game[0]) || !std::isfinite(game[1]) || !std::isfinite(game[2])) return game;
+    if (!ThrowVelocityUsable(measured)) return game;
+    const float flat = std::sqrt(game[0] * game[0] + game[2] * game[2]);
+    const float heading = std::sqrt(measured[0] * measured[0] + measured[2] * measured[2]);
+    if (flat < kThrowVectorMinFlat || heading < kThrowHeadingMinSpeed) return game;
+    return Vec3{measured[0] / heading * flat, game[1], measured[2] / heading * flat};
+}
+// The angle (degrees, 0..180) between the flat parts of two vectors; 0 when either has none.
+inline float FlatAngleDeg(const Vec3& a, const Vec3& b) {
+    const float la = std::sqrt(a[0] * a[0] + a[2] * a[2]);
+    const float lb = std::sqrt(b[0] * b[0] + b[2] * b[2]);
+    if (!(la > 1e-4f) || !(lb > 1e-4f)) return 0.0f;
+    const float c = std::clamp((a[0] * b[0] + a[2] * b[2]) / (la * lb), -1.0f, 1.0f);
+    return std::acos(c) * 57.29578f;
+}
 // The steps of one throw of our real Link, one call each (ThirdHoldCall), while the Lifter still holds it.
 class SelfThrow {
 public:
