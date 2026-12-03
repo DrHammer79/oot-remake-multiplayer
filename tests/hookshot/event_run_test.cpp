@@ -7,24 +7,69 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "coop_event_run.h"
 #include "coop_event_shield.h"
 
 using namespace CoopEventRun;
 
-TEST_CASE("event run: the plan refuses only the event kind, for a non-member, in force, no load, no kept event") {
+TEST_CASE("event run: the plan refuses only the event kinds (0, and 4 since phase 2), for a non-member, in force, no load, no kept event") {
     for (const bool in_force : {false, true})
-        for (std::uint32_t kind = 0; kind < 6; ++kind)
+        for (std::uint32_t kind = 0; kind < 8; ++kind)
             for (const bool member : {false, true})
                 for (const bool load : {false, true})
                     for (const bool kept : {false, true}) {
-                        const bool refuse = in_force && kind == 0 && !member && !load && !kept;
+                        const bool refuse = in_force && (kind == 0 || kind == 4) && !member && !load && !kept;
                         CHECK((EventRunPlan(in_force, kind, member, load, kept) == Answer::refuse) == refuse);
                     }
     // Solo / co-op idle / option off: every call is the game's.
     CHECK(EventRunPlan(false, 0, false, false, false) == Answer::apply);
     CHECK(EventRunPlan(true, 0, false, false, false) == Answer::refuse);
+    // The game's other kinds stay the game's: the actor manager's (1), 2, 3, 5.
+    for (const std::uint32_t kind : {1u, 2u, 3u, 5u}) CHECK(EventRunPlan(true, kind, false, false, false) == Answer::apply);
+}
+
+// design-pause-run-v2 phase 2: the cutscenes. Each NonEventMemberPauseType -> the kinds its event asks for -> the plan.
+TEST_CASE("event run: the hide types (ObstacleHide / AllHide / AllHideThoroughly) run too: pause refused, hiding left to the game") {
+    REQUIRE(kSettingKinds.size() == 4);
+    for (std::size_t i = 0; i < kSettingKinds.size(); ++i) CHECK(static_cast<std::size_t>(kSettingKinds[i].setting) == i);
+    const auto row = [](Setting s) { return kSettingKinds[static_cast<std::size_t>(s)]; };
+    // None: the game's own world-runs events ask for nothing; AllPause: the walk only (phase 1).
+    CHECK(!row(Setting::none).walk);
+    CHECK(!row(Setting::none).thoroughly);
+    CHECK(row(Setting::all_pause).walk);
+    CHECK(!row(Setting::all_pause).hides);
+    // The three hide types (AllPauseAndObstacleHide, AllPauseAndAllHide = the same value 2, AllPauseAndAllHideThoroughly).
+    CHECK(row(Setting::obstacle_hide).walk);
+    CHECK(row(Setting::obstacle_hide).hides);
+    CHECK(!row(Setting::obstacle_hide).thoroughly);
+    CHECK(row(Setting::all_hide_thoroughly).walk);
+    CHECK(row(Setting::all_hide_thoroughly).thoroughly);
+    CHECK(row(Setting::all_hide_thoroughly).hides);
+    CHECK(RefusedKind(kEventKind));
+    CHECK(RefusedKind(kHideThoroughlyKind));
+    for (const auto& r : kSettingKinds) {
+        std::vector<std::uint32_t> kinds;
+        if (r.walk) kinds.push_back(kEventKind);
+        if (r.thoroughly) kinds.push_back(kHideThoroughlyKind);
+        for (const std::uint32_t kind : kinds) {
+            CAPTURE(static_cast<std::uint32_t>(r.setting));
+            CAPTURE(kind);
+            // A session with the option in force: every non-member asked for keeps running (hidden or not).
+            CHECK(EventRunPlan(true, kind, false, false, false) == Answer::refuse);
+            // The cast, a scene load, a kept event, solo: the game's pause, as in solo.
+            CHECK(EventRunPlan(true, kind, true, false, false) == Answer::apply);
+            CHECK(EventRunPlan(true, kind, false, true, false) == Answer::apply);
+            CHECK(EventRunPlan(true, kind, false, false, true) == Answer::apply);
+            CHECK(EventRunPlan(false, kind, false, false, false) == Answer::apply);
+        }
+    }
+    // The kept table holds no story cutscene: Dm_Ending_0000 / Dm_Kokiri_0090 / Dm_SageRoom_0027 (the three
+    // AllHideThoroughly rows) and the Dm_* hide-kind cutscenes run; only the title's and the credits' Dm_ are kept.
+    for (const std::string_view name : {"Dm_Ending_0000", "Dm_Kokiri_0090", "Dm_SageRoom_0027", "Dm_SY_Get"})
+        CHECK_FALSE(KeptName(name));
+    CHECK(KeptName("Dm_StaffCredit_0000"));
 }
 
 namespace {
