@@ -900,6 +900,14 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
             glow.eased_at = now_ms;
         }
         if (glow.shown >= 0.0f && glow.shown <= static_cast<float>(life)) glow.shown = -1.0f;   // (reached: at rest)
+        // (rca-review-fable 03:11: one gauge pane a row. When the real life's part heart is in an EARLIER heart than the
+        // shown life's, the game draws it with its second part heart (0x2d792c-0x2d7a14), which ours does not copy: the
+        // hit look would leave that heart drawn empty by its whole-heart pane for the hold and ease. Until the second part
+        // heart is copied, such a drop goes straight to rest.)
+        if (glow.shown >= 0.0f && plan.part_at >= 0 &&
+            std::min(ShownHeart(glow.shown), plan.hearts - 1) != plan.part_at) {
+            glow.shown = -1.0f;
+        }
         const bool hit = glow.shown >= 0.0f;
         const std::uint64_t glow_ms = now_ms - glow.since;
         const std::int32_t glow_last = hearts[0].glow_last;
@@ -926,9 +934,8 @@ bool Hud::Step(Game& game, const std::vector<Block>& blocks, std::optional<doubl
             }
         }
         CoverHearts(plan.hearts);
-        // The part heart: at rest on the real life's part heart; after a drop on the shown life's heart (one gauge pane a
-        // row: the game's second part heart at the real life's heart, 0x2d792c-0x2d7a14, is not copied; the whole hearts
-        // keep their state from the real life).
+        // The part heart: at rest on the real life's part heart; after a drop on the shown life's heart, which is the real
+        // part heart's or the real life has none (above; the whole hearts keep their state from the real life).
         const int part_at = hit ? std::min(ShownHeart(glow.shown), plan.hearts - 1) : plan.part_at;
         if (part_at >= 0) {
             const float frame = hit ? std::round(static_cast<float>(std::max(gauge.gauge_last, 0)) *
