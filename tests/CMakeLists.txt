@@ -74,6 +74,7 @@ add_executable(coop_tests
   lichii/strike_test.cpp
   lichii/bomb_share_test.cpp
   lichii/lift_player_test.cpp
+  lichii/lift_probe_test.cpp
   lichii/native_input_test.cpp
   lichii/native_keep_test.cpp
   lichii/show_delay_test.cpp

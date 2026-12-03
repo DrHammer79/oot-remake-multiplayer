@@ -25,7 +25,8 @@ class Client;
 
 namespace CoopNativePlayerGame {
 
-// The switch (coop_puppet_config.cpp reads it the same way): on unless LICHII_COOP_NATIVE_PLAYER is 0/off.
+// The switch (coop_puppet_config.cpp reads it the same way): off unless LICHII_COOP_NATIVE_PLAYER is 1/on
+// (native-off-0130: with it on, co-op talk and chests fail).
 bool Switch();
 // Hookshot at module start: whether the four input wraps (ids 16-19) are in this game.
 void SetWrapsPresent(bool present);

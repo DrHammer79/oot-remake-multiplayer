@@ -431,8 +431,10 @@ def merge_rows(root, romfs, say=print):
     GameActorInfo, PouchActorInfo, built from the game's table) hides the pack's rows, and the game refuses every
     puppet create. For each RSDB table the pack ships, the copy of the mod that wins (our seeds too: OOTRR builds
     them from the game's tables, not the pack's) gets every row of the pack's copy that it lacks, by __RowId (its
-    own rows stay: the seed's changes win). Its own copy is kept in `<mod>/_coop-rows/` with `<table>.txt`
-    (`coop-rows 1` / `out <the file written>` / `in <the pack's copy>` / `fit <size path> <size>`), so the next start
+    own rows stay: the seed's changes win; a row more than one changed takes the largest heap sizes, HEAPS_NOTE).
+    Its own copy is kept in `<mod>/_coop-rows/` with `<table>.txt`
+    (`coop-rows 1` / `out <the file written>` / `in <the pack's copy>` / `rule <ROWS_RULE>` / `fit <size path>
+    <size>`), so the next start
     merges again only when one of them changed, from the kept copy. `<mod>/coop-rows.txt` tells the module (coop_rando
     RowsMergedByKit) the table it serves holds the pack's rows: `coop-rows 1`, then per table `table <file name>
     <FNV-1a 64 of that table> <FNV-1a 64 of the pack's copy>`.
@@ -498,7 +500,7 @@ def merge_rows(root, romfs, say=print):
 def rows_stamp(root, table_path, pack_table, out_line=None, more=()):
     ins = ([pack_table] if pack_table else []) + list(more)
     return f"{ROWS_HEAD}\nout {out_line or file_line(root, table_path)}\n" + "".join(
-        f"in {file_line(root, t)}\n" for t in ins)
+        f"in {file_line(root, t)}\n" for t in ins) + f"rule {ROWS_RULE}\n"
 
 
 def stamp_holds(old, head):
@@ -520,6 +522,36 @@ def same(a, b):
 # mod under the winner counts: an entry it changed or added, told from the game's own copy, goes into the winner's
 # copy where the winner left that entry as the game has it. An entry both changed stays the winner's and is named.
 SHARED_NOTE = "player report 206"
+
+# Two mods that change one actor's row (HEAPS_NOTE: the Character Select mod and an OOTRR seed both change Player_Adult
+# and Player_Child in ActorInfo). The row both changed stays the nearer mod's, but its heap sizes are what the actor
+# may use: Character Select's characters need about twice Link's InstanceHeapSize (and a larger
+# PreActorRenderInfoHeapSize), the seed adds a little for its own changes. With the seed nearer, its row kept Link's
+# sizes and the characters were short of memory. So each heap size of such a row is the largest of every mod's
+# changed copy of it (the winner's, the pack's, the other mods'). The other fields stay the nearer mod's. The only
+# such sizes in the actor tables are these two (GameActorInfo's MaxLife or PouchActorInfo's counts are not memory).
+HEAPS_NOTE = "two mods that change one actor's row"
+HEAP_FIELDS = ("InstanceHeapSize", "PreActorRenderInfoHeapSize")
+# (in each rows stamp: a table merged before this rule is merged again once, from its kept copy)
+ROWS_RULE = "heaps largest"
+
+
+def larger_heaps(row, copies):
+    """HEAPS_NOTE: `row` with each HEAP_FIELDS field it has the largest of `copies` (every changed copy of that row,
+    the row itself among them). Returns (the row, a new dict when one was raised; [fields raised])."""
+    out, raised = row, []
+    for field in HEAP_FIELDS:
+        have = _whole(row.get(field))
+        if have is None:
+            continue
+        most = max((v for v in (_whole(c.get(field)) for c in copies) if v is not None), default=have)
+        if most > have:
+            if out is row:
+                out = dict(row)
+            old = row[field]
+            out[field] = type(old)(most) if isinstance(old, byml._Num) else most
+            raised.append(field)
+    return out, raised
 
 
 def changed_entries(theirs, games, mine, skip=()):
@@ -602,7 +634,17 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     # The pack's changed rows of the game's own (UIScreen's Title_00 with Common added to its archives): taken where
     # the winner's row is still the game's own, as another mod's changed row is.
     mine = {row_id(r): r for r in rows}
+    # Every mod's changed copy of each row, told from the game's own (HEAPS_NOTE).
+    copies = {}
+
+    def changed_copies(theirs, skip=()):
+        for k, r in theirs.items():
+            if k not in skip and (k not in games or not same(r, games[k])):
+                copies.setdefault(k, []).append(r)
+
     if games:
+        changed_copies(mine)
+        changed_copies({row_id(r): r for r in pack_rows})
         take, b = changed_entries({row_id(r): r for r in pack_rows if row_id(r) in games}, games, mine)
         both += b
         taken.update(take)
@@ -614,14 +656,21 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
             if tags:
                 tag_lists.append(tag_table.tag_list(their_data))
             lengths.append((p, len(their_data)))
-            take, b = changed_entries({row_id(r): r for r in parse(their_data)}, games, mine,
-                                      skip={row_id(r) for r in added})
+            theirs = {row_id(r): r for r in parse(their_data)}
+            take, b = changed_entries(theirs, games, mine, skip={row_id(r) for r in added})
+            changed_copies(theirs, skip={row_id(r) for r in added})
             both += [k for k in b if k not in both]
             for k, r in take.items():
                 taken.setdefault(k, r)
-    if added or taken:
-        by_id = {row_id(r): r for r in rows + added}
-        by_id.update(taken)
+    by_id = {row_id(r): r for r in rows + added}
+    by_id.update(taken)
+    raised = []
+    for k, rs in copies.items():
+        if len(rs) > 1 and k in by_id:
+            by_id[k], fields = larger_heaps(by_id[k], rs)
+            if fields:
+                raised.append(k)
+    if added or taken or raised:
         # (sorted by the key's bytes, as the game's own tables are: __RowId, or Name in UIScreen)
         merged = [by_id[k] for k in sorted(by_id, key=lambda s: s.encode("utf-8"))]
         new_data = tag_table.merge_dumps(merged, tag_lists) if tags else byml.dumps(merged)
@@ -643,7 +692,8 @@ def merge_rows_one(root, codec, fname, win_name, win_path, pack_path, say, other
     write_atomic(table_path, data)
     say(f"Actor tables: the game reads {win_name}'s RSDB/{fname}; merged in {whose} rows ({len(added) + len(taken)} "
         f"added). Its own copy is kept in {win_name}/{ROWS_KEEP} (merge_tables.py --undo puts it back)."
-        + (f" {win_name} changed {', '.join(sorted(both))} too: its own kept." if both else ""))
+        + (f" {win_name} changed {', '.join(sorted(both))} too: its own kept." if both else "")
+        + (f" More than one changed {', '.join(sorted(raised))}: the largest heap sizes of them kept." if raised else ""))
     return (f"table {fname} {fnv64_bytes(data)} {fnv64_bytes(pack_raw)}" if pack_path else None), need
 
 
@@ -697,6 +747,7 @@ def merge_members(root, romfs, say=print):
     `<mod>/_coop-archives/<path>` with `<path>.txt` (`coop-members 3` / `out <the file written>` / `in <the pack's
     copy>` / `fit <size path> <size>`), so the next start merges again only when one of them changed, from the kept
     copy; --undo puts it back. Needs the game's romfs (to tell which member changed); without it nothing is merged.
+    Texture archives two mods ship go to merge_textures_one (TEXTURES_NOTE), kept and stamped in the same place.
 
     Returns (archives not merged, {size path: the size the merged file needs})."""
     order = load_order(root)
@@ -725,10 +776,9 @@ def merge_members(root, romfs, say=print):
                            say, "Menus")
         for rel in files:
             real = [(n, p) for n, p in order if os.path.isfile(os.path.join(p, "romfs", *rel.split("/")))]
-            if real and is_actor_pack(rel) and rel not in PACK_ARCHIVES and pack_path is not None:
-                # (ACTOR_PACKS_NOTE: between the other mods only. The puppet pack's own actor packs stay as they
-                # were: served when it wins one, else the winner's whole; PACK_ARCHIVES (row 419) are merged with
-                # the pack's members as the menu archives)
+            if real and between_mods_only(rel) and pack_path is not None:
+                # (ACTOR_PACKS_NOTE, TEXTURES_NOTE: between the other mods only. The puppet pack's own copies stay as
+                # they were: served when it wins one, else the winner's whole)
                 if real[-1][1] == pack_path:
                     continue
                 real = [(n, p) for n, p in real if p != pack_path]
@@ -760,7 +810,9 @@ def merge_members(root, romfs, say=print):
                 touched.add(os.path.normcase(os.path.abspath(kept)))
                 continue
             try:
-                need = merge_members_one(root, codec, rel, win_name, win_path, pack, game, say, others)
+                need = (merge_textures_one(root, codec, rel, win_name, win_path, game, say, others)
+                        if is_texture_archive(rel) else
+                        merge_members_one(root, codec, rel, win_name, win_path, pack, game, say, others))
             except (OSError, ValueError, KeyError, IndexError, MergeError, sarc.SarcError) as e:
                 if pack is not None:
                     tell(f"{area_of(rel)}: {win_name}'s {rel} could not be merged with the puppet pack's ({e}): the co-op menus' "
@@ -907,6 +959,9 @@ PACK_ARCHIVES = ("Pack/Actor/Player_Child.pack.zs",)
 # archives, the winner's copy gets every file of the pack another mod changed from the game's own where the winner
 # left that file as the game has it; a file both changed stays the winner's and is named. Only between the other
 # mods: the puppet pack's own actor packs are left as before (merge_members), except PACK_ARCHIVES (row 419).
+# ootrr-seed-merge (0.13.0): OOTRR 0.9.0 writes Pack/Actor/Player_Child AND Player_Adult into every seed (quick
+# gear's boots-hop drop is always on: its qol.rs sets gear_cycle = true and stacks patch_boots_hop on both player
+# packs; its Difficulty page also writes Player_Base), so these merges run in every kit with Character Select.
 ACTOR_PACKS = ("Pack", "Actor")
 ACTOR_PACK_TAIL = ".pack.zs"
 ACTOR_PACKS_NOTE = "two mods that change one actor's pack"
@@ -919,12 +974,19 @@ def is_actor_pack(rel):
 
 def area_of(rel):
     """The word a line about archive `rel` starts with."""
-    return "Actor packs" if is_actor_pack(rel) else "Menus"
+    return "Actor packs" if is_actor_pack(rel) else "Textures" if is_texture_archive(rel) else "Menus"
+
+
+def between_mods_only(rel):
+    """Archives merged between the other mods only (ACTOR_PACKS_NOTE, TEXTURES_NOTE): the puppet pack's own copy stays
+    as it was, served when it wins, else the winner's whole file. PACK_ARCHIVES (row 419) are merged with the pack's
+    members, as the menu archives."""
+    return (is_actor_pack(rel) and rel not in PACK_ARCHIVES) or is_texture_archive(rel)
 
 
 def archives_of(path):
-    """A mod's message and layout archives and its actor packs (romfs paths with '/'): the files merge_members merges
-    between mods."""
+    """A mod's message and layout archives, its actor packs and its texture archives (romfs paths with '/'): the files
+    merge_members merges between mods."""
     out = []
     for parts, tails in [(parts, ARCHIVE_TAILS) for parts in ARCHIVE_DIRS] + [(ACTOR_PACKS, (ACTOR_PACK_TAIL,))]:
         d = os.path.join(path, "romfs", *parts)
@@ -933,7 +995,244 @@ def archives_of(path):
                     if f.endswith(tails) and os.path.isfile(os.path.join(d, f))]
         except OSError:
             pass
+    return out + texture_archives_of(path)
+
+
+# Two mods that change one texture archive (TEXTURES_NOTE: a .bntx.zs, the textures of the menus or of a model).
+# Longshot serves the winner's whole file, so the other mod's textures in it were lost. With an OOTRR 0.9 seed over the
+# Character Select mod: UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.bntx.zs, where Character Select adds his
+# picker's 117 portraits (CharacterPortrait_NNN) and the seed changes the title logo's image (Logo_USEU_00, same format
+# and size as the game's): the picker showed no portraits. With Character Select over the seed, the logo was the
+# game's. A texture's image sits in the file's data block at an offset its BRTI record names, so an image of the same
+# format, size and layout can be put in place of another without moving anything. The merged file is the copy of the
+# one mod that adds, takes out or resizes textures (or changes anything else in the file), else the winner's; each
+# texture another mod changed in place goes into it, the mod nearer the winner first, where that copy has the
+# texture in the game's format and size. A texture two changed stays the nearer one's and is named, and so is one
+# the merged copy resized or took out. Two mods that both add, take out or resize textures: the winner's file, as
+# before, and said.
+TEXTURES_NOTE = "two mods that change one texture archive"
+TEXTURE_TAIL = ".bntx.zs"
+TEXTURES_HEAD = "coop-textures 1"
+BRTI_FIELDS = (0x10, 0x60)   # a texture's format, size, layout, mip count and image size (none of its pointers)
+
+
+def is_texture_archive(rel):
+    """A texture archive (romfs path with '/'): TEXTURES_NOTE."""
+    return rel.endswith(TEXTURE_TAIL)
+
+
+def texture_archives_of(path):
+    """A mod's texture archives anywhere in its romfs (romfs paths with '/', sorted)."""
+    root = os.path.join(path, "romfs")
+    out = []
+    for dirpath, dirnames, fnames in os.walk(root):
+        dirnames.sort()
+        rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        out += [(f if rel_dir == "." else f"{rel_dir}/{f}") for f in sorted(fnames) if f.endswith(TEXTURE_TAIL)]
+    return sorted(out)
+
+
+def unpack_large(codec, raw):
+    """codec.unpack, but a zstd frame made without a dictionary that names its size is read in one call: the menus'
+    texture archive is about 250 MB, which decompressobj takes some 40 s to give and one call about 0.1 s (the same
+    bytes). A frame cut short is a MergeError here (decompressobj gives what it got, even nothing)."""
+    if raw[:4] == zs.ZSTD_MAGIC and zs.frame_dict_id(raw) == 0:
+        z = zs._zstd()
+        try:
+            size = z.get_frame_parameters(raw).content_size
+            if size != z.CONTENTSIZE_UNKNOWN:
+                out = z.ZstdDecompressor().decompress(raw)
+                if len(out) != size:
+                    raise MergeError(f"a zstd frame of {size} bytes gave {len(out)}")
+                return out
+        except z.ZstdError as e:
+            raise MergeError(f"a damaged zstd frame ({e})") from e
+    return codec.unpack(raw)
+
+
+def bntx_layout(data):
+    """{texture name: (its BRTI_FIELDS bytes, image offset, image size, its mip offsets from the first)} of a .bntx, in
+    the file's order. MergeError when it is not one, or an image lies outside the file or over another."""
+    def u(fmt, at):
+        if at < 0 or at + struct.calcsize(fmt) > len(data):
+            raise MergeError(f"a texture archive cut short at {at:#x}")
+        return struct.unpack_from(fmt, data, at)
+    if data[:4] != b"BNTX":
+        raise MergeError("not a texture archive (.bntx)")
+    count, table = u("<IQ", 0x24)
+    out, spans = {}, []
+    for i in range(count):
+        p = u("<Q", table + 8 * i)[0]
+        if data[p:p + 4] != b"BRTI":
+            raise MergeError(f"texture {i} has no BRTI record")
+        mips = u("<H", p + 0x16)[0]
+        size = u("<I", p + 0x50)[0]
+        name_at, ptrs = u("<Q", p + 0x60)[0], u("<Q", p + 0x70)[0]
+        n = u("<H", name_at)[0]
+        name = bytes(data[name_at + 2:name_at + 2 + n]).decode("utf-8", "replace")
+        if mips < 1 or name in out:
+            raise MergeError(f"texture {name}: no mip levels, or a name twice")
+        offs = u(f"<{mips}Q", ptrs)
+        at = offs[0]
+        rel = tuple(o - at for o in offs)
+        if at + size > len(data) or any(r < 0 or r >= size for r in rel[1:]):
+            raise MergeError(f"texture {name}: its image lies outside the file")
+        out[name] = (bytes(data[p + BRTI_FIELDS[0]:p + BRTI_FIELDS[1]]), at, size, rel)
+        spans.append((at, at + size))
+    spans.sort()
+    if any(b[0] < a[1] for a, b in zip(spans, spans[1:])):
+        raise MergeError("two textures' images overlap")
     return out
+
+
+def same_frame(layout, data, game_layout, game):
+    """Whether a copy is the game's file but for its images (TEXTURES_NOTE): the same textures in the same order and
+    format, size and place, and every byte outside the images the game's."""
+    if len(data) != len(game) or list(layout) != list(game_layout):
+        return False
+    if any(layout[n] != game_layout[n] for n in layout):
+        return False
+    a, b, at = memoryview(data), memoryview(game), 0
+    for start, end in sorted((e[1], e[1] + e[2]) for e in game_layout.values()):
+        if a[at:start] != b[at:start]:
+            return False
+        at = end
+    return a[at:] == b[at:]
+
+
+def merge_textures(game, copies):
+    """TEXTURES_NOTE. game: the game's .bntx; copies: [(mod name, its .bntx)], the winner first, then the mod nearer
+    it. Returns (the merged bytes, or None when they are the winner's own; the mod whose copy they are made on;
+    [textures put in from another mod]; [textures two changed: the nearer one's kept]; [textures the merged copy
+    resized or took out: another's change missing]; the mods that add, take out or resize textures when more than one
+    does (nothing merged))."""
+    g_layout = bntx_layout(game)
+    layouts = [bntx_layout(d) for _, d in copies]
+    reshaped = [i for i, (lay, (_, d)) in enumerate(zip(layouts, copies)) if not same_frame(lay, d, g_layout, game)]
+    if len(reshaped) > 1:
+        return None, copies[0][0], [], [], [], [copies[i][0] for i in reshaped]
+    b = reshaped[0] if reshaped else 0
+    base, base_layout = copies[b][1], layouts[b]
+
+    def image(d, e):
+        return memoryview(d)[e[1]:e[1] + e[2]]
+
+    def version(i, name):   # (None: as the game has it, or has not; "gone": taken out; else (fields, mips, image))
+        e, g = layouts[i].get(name), g_layout.get(name)
+        if e is None and g is None:
+            return None
+        if (e is not None and g is not None and e[0] == g[0] and e[3] == g[3]
+                and image(copies[i][1], e) == image(game, g)):
+            return None
+        return "gone" if e is None else (e[0], e[3], bytes(image(copies[i][1], e)))
+
+    out, put, both, lost = None, [], [], []
+    for name in list(g_layout) + [n for n in base_layout if n not in g_layout]:
+        versions = [(i, version(i, name)) for i in range(len(copies))]
+        changed = [(i, v) for i, v in versions if v is not None]
+        if not changed:
+            continue
+        w, wanted = changed[0]   # (the nearest mod that changed it)
+        if any(v != wanted for _, v in changed[1:]):
+            both.append(name)
+        if w == b:
+            continue
+        # (w's copy is the game's but for images: the texture is there in the game's format and size)
+        e, g = base_layout.get(name), g_layout[name]
+        if e is None or e[0] != g[0] or e[3] != g[3]:
+            lost.append(name)
+            continue
+        if out is None:
+            out = bytearray(base)
+        out[e[1]:e[1] + e[2]] = wanted[2]
+        put.append(name)
+    if out is not None:
+        return bytes(out), copies[b][0], put, both, lost, []
+    return (None if b == 0 else base), copies[b][0], put, both, lost, []
+
+
+def merge_textures_one(root, codec, rel, win_name, win_path, game, say, others=()):
+    """Merges one texture archive (TEXTURES_NOTE) between the winner and the other mods under it (others [(name,
+    path)] in load order), as merge_members_one does an archive: the winner's own copy kept in `_coop-archives`, a
+    stamp (`coop-textures 1` / `out` / `in` per other mod / `fit`). Returns the size the written file needs, or 0."""
+    path = os.path.join(win_path, "romfs", *rel.split("/"))
+    more = [os.path.join(p, "romfs", *rel.split("/")) for _, p in others]
+    for t in more:
+        if not os.path.isfile(t):
+            raise MergeError(f"{t} is gone")
+    ins = "".join(f"in {in_line(root, t, t)}\n" for t in more)
+    whose = " and ".join(f"{n}'s" for n, _ in others)
+    keep = os.path.join(win_path, MEMBERS_KEEP)
+    orig_path = os.path.join(keep, *rel.split("/"))
+    stamp_path = orig_path + ".txt"
+    old = read_text(stamp_path)
+    live = file_line(root, path)   # (once: the menus' texture archive is some 70 MB to hash)
+    head = f"{TEXTURES_HEAD}\nout {live}\n{ins}"
+    if stamp_holds(old, head):
+        say(f"Textures: {win_name}'s {rel} has {whose} textures already (merged at an earlier start).")
+        return next((int(l.split()[2]) for l in old.split("\n") if l.startswith("fit ") and len(l.split()) == 3), 0)
+    ours = stamp_names(old, live) and os.path.isfile(orig_path)
+    if not ours:  # (the mod's own archive: the first start with it, or a new copy of the mod)
+        os.makedirs(os.path.dirname(orig_path), exist_ok=True)
+        shutil.copyfile(path, orig_path + ".tmp")
+        os.replace(orig_path + ".tmp", orig_path)
+    with open(orig_path, "rb") as f:
+        orig_raw = f.read()
+
+    def own_back():   # (nothing of this merge stays: the winner's own file, no kept copy, no stamp, as undo leaves it)
+        if ours:
+            write_atomic(path, orig_raw)
+        for f in (stamp_path, orig_path):
+            if os.path.isfile(f):
+                os.remove(f)
+
+    try:
+        with open(game, "rb") as f:
+            game_data = unpack_large(codec, f.read())
+        win_data = unpack_large(codec, orig_raw)
+        copies, lengths = [(win_name, win_data)], []
+        for (n, p), t in reversed(list(zip(others, more))):   # (the mod nearer the winner first)
+            with open(t, "rb") as f:
+                their_data = unpack_large(codec, f.read())
+            copies.append((n, their_data))
+            lengths.append((p, len(their_data)))
+        made, on, put, both, lost, reshaped = merge_textures(game_data, copies)
+        del game_data, copies
+        if made is not None:
+            new_length, data = len(made), codec.pack(made, orig_raw)
+        else:
+            new_length, data = len(win_data), orig_raw
+        del made
+    except Exception as e:
+        own_back()   # (an earlier start's merge must not stay)
+        if isinstance(e, MemoryError):
+            raise MergeError("not enough memory to read the copies") from None
+        if isinstance(e, zs._zstd().ZstdError):
+            raise MergeError(f"a damaged zstd frame ({e})") from e
+        raise
+    if reshaped:   # (nothing merged: said at every start, no stamp that would call it merged)
+        own_back()
+        say(f"Textures: {', '.join(reshaped)} each add, take out or resize textures in {rel}; the game reads "
+            f"{win_name}'s (the others' textures are missing).")
+        return 0
+    # The size the game needs for it: each table's entry for the copy it sized, plus what this one is longer.
+    key = rel[:-3] if rel.endswith(".zs") else rel
+    need = size_needed(root, codec, key, new_length, lengths + [(win_path, len(win_data))])
+    rel_out = os.path.relpath(path, root).replace(os.sep, "/")
+    stamp = f"{TEXTURES_HEAD}\nout {rel_out} {len(data)} {fnv64_bytes(data)}\n{ins}"
+    if need:
+        stamp += f"fit {key} {need}\n"
+    stamp += f"prev {live}\n" if ours else ""   # (prev_line: the file there now, hashed above)
+    write_atomic(stamp_path, stamp.encode("utf-8"))   # (the stamp first, as merge_members_one)
+    write_atomic(path, data)
+    say(f"Textures: the game reads {win_name}'s {rel}; "
+        + (f"made on {on}'s copy (it adds, takes out or resizes textures), " if on != win_name else "")
+        + f"merged in {whose} textures ({len(put)}: {', '.join(sorted(put)) or 'none'}). Its own copy is kept in "
+        f"{win_name}/{MEMBERS_KEEP}."
+        + (f" More than one changed {', '.join(sorted(both))}: the nearer mod's kept." if both else "")
+        + (f" {on} resized or took out {', '.join(sorted(lost))}: another mod's change of it is missing."
+           if lost else ""))
+    return need
 
 
 # Row 224 (Character Select's - menu tab read 'msgnotfound', and his page crashed): two ways a mod's messages were lost.
@@ -1859,7 +2158,8 @@ def merge_gamedata(root, romfs, say=print):
 # saved value). So the merged list has every mod's added values and the game's sizes grown by what each mod grew them.
 # Anything else is still refused, as before: two mods adding the same value (alike or differently), a hash one mod
 # adds in one table and another mod in another, a mod that took the game's own values out or shrank the layout, or
-# changed any other MetaData field.
+# changed any other MetaData field. (charsel-swap-0130: the owner's OOTRR 0.9.0 seed adds 1159 values and Character
+# Select 144; the nearest adder to the winner is the base.)
 LAYOUT_SIZES = ("AllDataSaveOffset", "AllDataSaveSize", "SaveDataOffsetPos", "SaveDataSize")
 TWO_ADDERS_NOTE = "two mods that add saved values"
 

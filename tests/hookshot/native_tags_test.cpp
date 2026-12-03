@@ -144,6 +144,52 @@ TEST_CASE("native tags: a scene pixel as the layout's point (3840 x 2160 canvas,
     CHECK(p[1] == doctest::Approx(-540.0f));
 }
 
+TEST_CASE("native tags: minimap-blink-0130, a tag's point on a picture not 16:9 is where Longshot draws a speech bubble") {
+    // Longshot draws the 2D screens with the UI projection's rows times {qx, qy} (host/hos_wide_ui.c hos_wide_ui_tick)
+    // and divides the game's own bubble point by them (nx2/oot_wide.py BUBBLE). 16:9: unchanged.
+    auto q = T::PictureScale(1920, 1080);
+    CHECK(q[0] == doctest::Approx(1.0f));
+    CHECK(q[1] == doctest::Approx(1.0f));
+    // local co-op's half (owner 0.13.0 test, HOS_OUTPUT_RES=1920x2160): k = (8/9) / 1.5, qx = k * (16/9) / (8/9)
+    q = T::PictureScale(1920, 2160);
+    CHECK(q[0] == doctest::Approx(32.0f / 27.0f));
+    CHECK(q[1] == doctest::Approx(16.0f / 27.0f));
+    // 21:9: across only
+    q = T::PictureScale(2560, 1080);
+    CHECK(q[0] == doctest::Approx(0.75f));
+    CHECK(q[1] == doctest::Approx(1.0f));
+    // the picture's top-left corner at 8:9: (-1620, 1822.5), the owner's log's 'frame: N_ScaleL_00 at (-1920.0, 1822.5)'
+    // height (the HUD's corner moved up by 1080 (1/k - 1) = 742.5). The 16:9 mapping gave (-1920, 1080): a tag 0.59 of
+    // the way to the middle up and down (monitor-full4.png: B's tag in the sky, B above the picture)
+    auto p = T::LayoutPoint(0, 0, 1920, 2160);
+    CHECK(p[0] == doctest::Approx(-1620.0f));
+    CHECK(p[1] == doctest::Approx(1822.5f));
+    p = T::LayoutPoint(1440, 540, 1920, 2160);   // a quarter in from the top right
+    CHECK(p[0] == doctest::Approx(810.0f));
+    CHECK(p[1] == doctest::Approx(911.25f));
+    CHECK(T::PictureHalf(1920, 2160)[1] == doctest::Approx(1822.5f));
+    // 21:9: the picture's right edge at 2560
+    CHECK(T::LayoutPoint(2560, 540, 2560, 1080)[0] == doctest::Approx(2560.0f));
+    // a player near the top of the 8:9 picture keeps a tag over them, above the canvas's 1080 (the picture is taller)
+    std::vector<T::Spot> spots{{"B", 960.0f, 100.0f, 1.0f, 0x112233, ""}};
+    auto plan = T::PlanParts(spots, 1920, 2160);
+    REQUIRE(plan.size() == 1);
+    CHECK(plan[0].at[1] == doctest::Approx((1.0f - 200.0f / 2160.0f) * 1822.5f));
+    // one at the far right of a 21:9 picture too (past the canvas's 1920, still on the picture)
+    spots = {{"B", 2500.0f, 540.0f, 1.0f, 0x112233, ""}};
+    plan = T::PlanParts(spots, 2560, 1080);
+    REQUIRE(plan.size() == 1);
+    CHECK(plan[0].at[0] == doctest::Approx(2440.0f));
+    // above the picture: no tag (was drawn in the sky over nobody)
+    spots = {{"B", 960.0f, -50.0f, 1.0f, 0x112233, ""}};
+    CHECK(T::PlanParts(spots, 1920, 2160).empty());
+    // a HUD box near the 8:9 picture's top: the tag moves out of it and may stay above 1080 (on the picture)
+    const T::Box hud{-300.0f, 300.0f, 1500.0f, 1700.0f};
+    const auto moved = T::Avoid("B", {0.0f, 1600.0f}, {hud}, T::PictureHalf(1920, 2160));
+    REQUIRE(moved);
+    CHECK(std::fabs((*moved)[1]) <= 1822.5f);
+}
+
 TEST_CASE("native tags: the nearest get the last parts first, at most 15, the unnamed and faded left out") {
     std::vector<T::Spot> far_to_near;
     for (int i = 0; i < 20; ++i) far_to_near.push_back({"P" + std::to_string(i), 100.0f, 100.0f, 1.0f, 0x112233, ""});

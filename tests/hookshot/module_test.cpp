@@ -32,6 +32,7 @@
 #include "hos_coop_crash.h"
 #include "hos_coop_sound.h"
 #include "hos_coop_pane_body.h"
+#include "hos_coop_minimap_move.h"
 #include "hos_coop_pane_text.h"
 #include "hos_coop_world.h"
 #include "hos_coop_actors.h"
@@ -1070,6 +1071,29 @@ TEST_CASE("hookshot: the pane text wrap (patch 0041) is one row in 0005's table,
     const std::string body = module.substr(at, module.find("return 0;", at) - at);
     CHECK(body.find("phase == 0 && CoopPlaytest::On()") != std::string::npos);
     CHECK(body.find("Write") == std::string::npos);
+}
+
+TEST_CASE("hookshot: minimap-blink-0130, patch 0068 gives the minimap's groups one move up and down, as across") {
+    // Owner, local co-op 0.13.0 (8:9 halves, patch 0047): the minimap's icons drawn at the map, then 440 px of the 2160
+    // picture above it, every other frame: up and down the icons' group took the plan's plany (bounds of the panes the
+    // game places by code), across the one move ui_ex (live_map_anchor). Now one move up and down too: down by ui_ey.
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0068-coop-minimap-move.patch");
+    CHECK(NewFile(patch, "host/hos_coop_minimap_move.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_minimap_move.h"));
+    CHECK(patch.find("-    const float up = pushed_y != 0.0f ? 0.0f : n->plany;\n") != std::string::npos);
+    CHECK(patch.find("+    const float up = hos_coop_minimap_up(pushed_y != 0.0f, live_map_anchor(n), ui_ey, n->plany);\n") !=
+          std::string::npos);
+    CHECK(patch.find("+#include \"hos_coop_minimap_move.h\"") != std::string::npos);
+    const float ey = 1080.0f * (1.0f / (16.0f / 27.0f) - 1.0f);   // 742.5 at 8:9 (k = (8/9) / 1.5)
+    // a minimap group: down by ey, whatever the plan said this present (0 or -ey: the old blink's two places)
+    CHECK(hos_coop_minimap_up(0, 1, ey, 0.0f) == doctest::Approx(-742.5f));
+    CHECK(hos_coop_minimap_up(0, 1, ey, -ey) == doctest::Approx(-742.5f));
+    // made from a parent already moved: moves with it, never twice
+    CHECK(hos_coop_minimap_up(1, 1, ey, 0.0f) == 0.0f);
+    // every other pane: the plan's move, as before
+    CHECK(hos_coop_minimap_up(0, 0, ey, ey) == doctest::Approx(742.5f));
+    CHECK(hos_coop_minimap_up(1, 0, ey, ey) == 0.0f);
+    // 16:9 and wider: ey 0, nothing moves up or down
+    CHECK(hos_coop_minimap_up(0, 1, 0.0f, 0.0f) == 0.0f);
 }
 
 TEST_CASE("hookshot: the pane body wraps (patch 0042) are two rows after 0041's, its header hookshot/src's") {

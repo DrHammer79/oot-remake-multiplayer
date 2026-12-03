@@ -26,15 +26,13 @@ CoopPuppet::PlannerSettings Settings(const EnvFn& env, const std::function<bool(
     if (auto actor = env("LICHII_COOP_PUPPET_ACTOR"); !actor.empty()) {
         settings.actor = std::move(actor);
     }
-    // Row 11: on unless turned off (0/off; owner 11-29: every working feature ships on). Only where the game has the
-    // input wraps (Hookshot) and only for a Link with the game's own look (Planner::NativeShows); every other copy,
-    // and every copy after a failure this session, is the usual puppet. CoopNativePlayerGame::Switch reads it the same way.
-    if (const auto native = env("LICHII_COOP_NATIVE_PLAYER");
-        native == "0" || native == "off" || native == "OFF" || native == "Off") {
-        settings.native_player = false;
-    } else {
-        settings.native_player = true;
-    }
+    // Row 11: OFF unless turned on (1/on). native-off-0130 (0.13.0): with it on, co-op talk and chests fail (the
+    // event never begins while a native copy exists); unset or a '#' line (v0.12.0's Linux update.sh adds new keys
+    // behind '#') is off. Only where the game has the input wraps (Hookshot) and only for a Link with the game's own
+    // look (Planner::NativeShows); every other copy, and every copy after a failure this session, is the usual
+    // puppet. CoopNativePlayerGame::Switch reads it the same way.
+    const auto native = env("LICHII_COOP_NATIVE_PLAYER");
+    settings.native_player = native == "1" || native == "on" || native == "ON" || native == "On";
     bool pack_plain = false;
     if (const auto tunics = env("LICHII_COOP_TUNICS"); tunics == "0" || tunics == "off") {
         settings.tunics = false;

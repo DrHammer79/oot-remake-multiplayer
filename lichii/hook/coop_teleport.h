@@ -244,6 +244,14 @@ struct Local {
     // Sequence_IsLoadingBanc (BeforeChangeBanc sets it while a scene loads).
     std::optional<std::string> reserved_banc;
     bool loading_banc = false;
+    // teleport-load-0130: the game's - or + menu is in front. Main.module's selector runs its MinusMenu / PlusMenu case
+    // then, never its Event case (docs/scenes.md "How the game changes scene"), so a map change event that runs under
+    // the menu (the host's "world runs in menus", row 299) reserves its scene but the load waits for the menu to close.
+    bool menu = false;
+    // teleport-load-0130: Sequence_ControlInEvent is ChangeBancOnEvent: the game's own event has asked the load of the
+    // reserved scene and waits for it (Event.module runs ChangeBancOnEvent.module). Emptying the reservation then
+    // strands that event: black picture, event on, no load, forever (owner's game 2026-12-03).
+    bool load_pending = false;
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet
@@ -316,6 +324,11 @@ public:
     // event, whose arrival event hands Link back.
     static constexpr std::uint64_t kEventAgainUs = 3'000'000;
     static constexpr int kMaxEventAsks = 3;
+    // teleport-load-0130 follow-up (gamebreak-sweep-0130): a game menu in front holds the give-up clock (Local::menu),
+    // but at most this long in one stretch: a menu reading that stuck at true would otherwise keep the trip (and
+    // Underway(), which refuses the other players' events) for ever. Past it the clock runs again: kGiveUpUs later
+    // the trip is given up as any other, and the player can /teleport again.
+    static constexpr std::uint64_t kMenuWaitUs = 300'000'000;
 
     // map_event false: no event of ours, the request waits for the player's
     // own talk or sign (LICHII_COOP_TELEPORT_EVENT=0).
@@ -331,6 +344,7 @@ public:
         bool cancel_scene = false;           // clear our scene change request and its switch (settled, given up)
         bool release = false;                // the game took it: drop only the free-play switch
         bool game_cleared = false;           // the game emptied our request itself (after its arrival): log only
+        bool menu_wait_over = false;         // the menu wait passed kMenuWaitUs: the give-up clock runs again (log only)
         bool start_event = false;            // map_event: ask the map change event to scene/start (no event runs)
         bool no_starter = false;             // with start_event: ArrivalWatch's retry: the arrival starter emptied, kept count
         // With cancel_scene, not arrived (given up, the player left, a new
@@ -370,6 +384,9 @@ private:
     bool map_event_ = false;      // the game's map change event carries the trip (else a talk or sign)
     std::uint64_t event_us_ = 0;  // travelling: the last map change event asked
     int event_asks_ = 0;          // travelling: map change events asked in this trip
+    bool menu_up_ = false;        // travelling: a game menu was in front at the last tick
+    std::uint64_t menu_us_ = 0;   // travelling, menu_up_: since the menu came up
+    bool menu_over_ = false;      // travelling: this stretch's menu wait already passed kMenuWaitUs (said once)
     std::uint64_t settle_us_ = 0; // settling: since the scene was in
     bool taken_ = false;          // travelling: the game took the request
     bool seen_request_ = false;   // travelling: the game's flag showed our request

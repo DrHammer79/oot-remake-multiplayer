@@ -109,14 +109,25 @@ struct Spot {
 // Kokiri tunic as painted on their puppet: CoopLook::PuppetTunic). 0xRRGGBB.
 std::uint32_t TagColour(std::string_view armor, std::uint32_t kokiri, std::uint32_t goron, std::uint32_t zora);
 
-// A scene pixel as a point of the game's layout: centre 0, y up, +-1920 across and +-1080 up (the projection's).
+// How Longshot draws the 2D screens on a picture of width x height (host/hos_wide_ui.c hos_wide_ui_tick, at the
+// default HUD layout, "Screen's edges"): the UI projection's across and up rows times {qx, qy}. 16:9: {1, 1}. Wider
+// (r = width / height over 16:9 * 1.001): {16/9 / r, 1}. Narrower (under 16:9 * 0.999): the HUD drawn at k = r / 1.5
+// (1 from 3:2 up), {k * 16/9 / r, k}; local co-op's 8:9 half (patch 0047): {1.185, 0.593}. Longshot's speech bubble
+// hook divides the game's own bubble point by them (nx2/oot_wide.py BUBBLE), so a balloon lands over its speaker.
+std::array<float, 2> PictureScale(float width, float height);
+
+// A scene pixel as a point of the game's layout: centre 0, y up, as the game's own speech bubbles are placed (the
+// picture's edge at +-1920 / qx across and +-1080 / qy up: PictureScale; +-1920 x +-1080 at 16:9). Owner, local co-op
+// 0.13.0 (8:9): the name tags were not over the players, pulled toward the middle by (0.84, 0.59): the 16:9 mapping.
 std::array<float, 2> LayoutPoint(float x, float y, float width, float height);
+// The picture's half size in the layout's units: {1920 / qx, 1080 / qy} (PictureScale; {1920, 1080} at 16:9).
+std::array<float, 2> PictureHalf(float width, float height);
 
 // The game has 16 balloon parts; one is left for its own NPCs.
 inline constexpr std::size_t kMaxTags = addr::kParts - 1;
 // One part per tag: spots come far to near (as CoopHook::Markers), so the nearest get parts first, from the last
 // part down; at most kMaxTags. Spots with no name, no alpha or no finite point are left out; a point off the
-// canvas too (a tag there would be off screen).
+// picture too (PictureHalf: a tag there would be off screen).
 struct PartTag {
     std::size_t part = 0;  // 1..15
     std::string name;      // cleaned
@@ -145,10 +156,11 @@ inline constexpr float kTagWidthOne = 210.0f, kTagHeight = 126.0f, kTagEm = 45.0
 // The balloon's width for a name (kTagWidthOne for "B", wider by the name's width in the game's font).
 float TagWidth(const std::string& name);
 // Where a tag's point goes so its balloon is clear of every box: unchanged when it already is; else moved out of the
-// box it is in across that box's nearest side that keeps the point on the canvas and out of the other boxes (a few
-// rounds, for boxes next to each other). Nothing (the tag left out) when no such place is found.
+// box it is in across that box's nearest side that keeps the point on the picture (`half`: PictureHalf) and out of
+// the other boxes (a few rounds, for boxes next to each other). Nothing (the tag left out) when no such place is found.
 std::optional<std::array<float, 2>> Avoid(const std::string& name, const std::array<float, 2>& at,
-                                          const std::vector<Box>& keep_out);
+                                          const std::vector<Box>& keep_out,
+                                          std::array<float, 2> half = {addr::kHalfWidth, addr::kHalfHeight});
 
 // A screen the UI manager has, by its vtable (main offset); 0 when none.
 std::uint64_t ScreenByVtable(Game& game, std::uint64_t vtable_offset);

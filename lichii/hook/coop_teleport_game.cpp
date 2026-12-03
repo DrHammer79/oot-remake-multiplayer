@@ -109,6 +109,19 @@ const Request& RequestFlags() {
     return r;
 }
 
+// teleport-load-0130: Sequence_ControlInEvent (docs/scenes.md "How the game changes scene", step 3) holds this while an
+// event's EventReserveBancChange waits for Event.module to load the reserved scene (Local::load_pending).
+const std::uint32_t kControlInEvent = coop::host::flag_hash("Sequence_ControlInEvent");
+const std::uint32_t kChangeBancOnEvent = coop::host::flag_hash("ChangeBancOnEvent");
+
+// SetMenuProbe: one of the game's menus is in front (Local::menu). Set once at the module's start.
+std::mutex g_menu_probe_mutex;
+std::function<bool()> g_menu_probe;
+bool GameMenuUp() {
+    std::lock_guard lock(g_menu_probe_mutex);
+    return g_menu_probe && g_menu_probe();
+}
+
 // Ask: the start point of that scene (docs/scenes.md "The start point"),
 // then the scene: what a loading zone's event reserves before it ends.
 // `saved`: the start name the game had before the trip's first ask, read
@@ -440,6 +453,8 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
         coop::host::GameFlags flags(memory);
         local.reserved_banc = flags.get_string64(RequestFlags().banc);
         local.loading_banc = flags.get_bool(RequestFlags().loading).value_or(false);
+        local.load_pending = flags.get_enum(kControlInEvent) == std::optional<std::uint32_t>(kChangeBancOnEvent);
+        local.menu = GameMenuUp();
     }
     g.grounded.Add(local, now);
     if (g.starter.active() && main_base != 0) {
@@ -578,7 +593,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             CoopHook::EmulatorMemory memory(system.ApplicationMemory(), main_base);
             no_link = coop::host::PlayerReader(memory).find_player_actor().value_or(0) == 0;
         }
-        if (main_base == 0 || local.loading_banc || local.event || LoadReserved(local) || no_link) {
+        if (main_base == 0 || local.loading_banc || local.event || local.menu || LoadReserved(local) || no_link) {
             std::lock_guard lock(g.mutex);
             if (--g.map_frames_left <= 0) {
                 g.want_map.reset();
@@ -588,6 +603,7 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                          main_base == 0         ? "no game"
                          : local.loading_banc   ? "a load runs"
                          : local.event          ? "an event runs"
+                         : local.menu           ? "a game menu is in front"
                          : no_link              ? "our Link's actor is missing"
                                                 : "a scene load is reserved");
             }
@@ -646,7 +662,9 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
             g.entrance_until_us = 0;  // the respawn's map change was taken, or not in time
         }
         const bool entrance = g.entrance_until_us != 0;
-        g.events_open = (g.trip.phase() == Trip::Phase::travelling || entrance) && local.scene && !local.loading_banc;
+        // (teleport-load-0130: nor under a game menu: Local::menu)
+        g.events_open =
+            (g.trip.phase() == Trip::Phase::travelling || entrance) && local.scene && !local.loading_banc && !local.menu;
         g.underway = g.trip.phase() == Trip::Phase::travelling || g.trip.phase() == Trip::Phase::settling ||
                      g.trip.phase() == Trip::Phase::asking_again || entrance;
     }
@@ -659,8 +677,15 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 LOG_INFO(Core, "coop: teleport: scene change taken (the game's map change event)");
             }
             if (act.cancel_scene) {
-                if (!local.loading_banc && !g.event_scene.empty() && local.reserved_banc &&
-                    *local.reserved_banc == g.event_scene) {
+                // teleport-load-0130: never while the game's event still waits to load it (Local::load_pending): that
+                // event ends only by its load, and emptied, the picture stayed black for ever (owner's game
+                // 2026-12-03). Kept, the load runs and the arrival event hands Link back.
+                const bool ours = !local.loading_banc && !g.event_scene.empty() && local.reserved_banc &&
+                                  *local.reserved_banc == g.event_scene;
+                if (ours && local.load_pending) {
+                    LOG_INFO(Core, "coop: teleport: the game's own load of {} is still under way (ChangeBancOnEvent): "
+                             "its reservation is kept, the load hands Link back", g.event_scene);
+                } else if (ours) {
                     ClearScene(system, main_base, true, false, std::nullopt);
                 }
                 g.event_scene.clear();
@@ -672,6 +697,10 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
                 g.saved_start.reset();  // the next trip reads it afresh
                 g.saved_read = false;
             }
+        }
+        if (act.menu_wait_over) {
+            LOG_WARNING(Core, "coop: teleport: a game menu has been in front for {} s: the trip's give-up clock runs "
+                        "again (gamebreak-sweep-0130)", Trip::kMenuWaitUs / 1'000'000);
         }
         if (act.game_cleared) {
             LOG_INFO(Core, "coop: teleport: scene change cleared by the game after its arrival (nothing written)");
@@ -760,6 +789,11 @@ void Frame(Core::System& system, std::uint64_t main_base, const std::optional<co
     if (respawn_moved) {
         g.respawn_moved = respawn_moved;
     }
+}
+
+void SetMenuProbe(std::function<bool()> probe) {
+    std::lock_guard lock(g_menu_probe_mutex);
+    g_menu_probe = std::move(probe);
 }
 
 std::vector<std::string> TakeLines() {
