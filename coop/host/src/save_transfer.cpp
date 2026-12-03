@@ -429,7 +429,8 @@ bool copy_file_bytes(const fs::path& from, const fs::path& to, std::string& why,
   }
   errno = 0;
   std::ofstream out(to, std::ios::binary | std::ios::trunc);
-  if (out) out << in.rdbuf();
+  // (an empty file inserts nothing, which sets failbit: only a file with bytes is inserted)
+  if (out && in.peek() != std::ifstream::traits_type::eof()) out << in.rdbuf();
   if (out) out.flush();
   if (!out || in.bad()) {
     code = std::error_code(errno != 0 ? errno : EIO, std::generic_category());
@@ -452,6 +453,7 @@ bool copy_tree(const fs::path& from, const fs::path& to, std::string& why, std::
     const fs::path dst = to / src.filename();
     std::error_code sec;
     const fs::file_status st = fs::status(src, sec);   // (a link: what it points to)
+    if (fs::is_directory(st) && fs::is_symlink(fs::symlink_status(src, sec))) continue;   // (a folder link could loop)
     if (fs::is_directory(st)) {
       if (!copy_tree(src, dst, why, code)) return false;
     } else if (fs::is_regular_file(st)) {
@@ -483,7 +485,13 @@ bool copy_dir_whole(const fs::path& from, const fs::path& to, std::string* error
   fs::remove_all(part, ec);  // an earlier try's
   if (ec) return fail("could not remove an earlier copy " + part.string() + ": " + ec.message());
   if (!fs::exists(st)) {
-    // A player who never saved solo (row 433): the multiplayer saves start empty, as the solo ones did.
+    // A player who never saved solo (row 433): the multiplayer saves start empty, as the solo ones did. Only inside
+    // a save root that is there: a wrong path (row 433's own kind of bug) must not become an empty set that sticks.
+    std::error_code pec;
+    if (!fs::is_directory(from.parent_path(), pec)) {
+      ec = std::make_error_code(std::errc::no_such_file_or_directory);
+      return fail("no solo saves at " + from.string() + " (its folder " + from.parent_path().string() + " is not there)");
+    }
     fs::create_directories(to, ec);
     if (ec) return fail("could not make " + to.string() + ": " + ec.message());
     return true;

@@ -340,7 +340,8 @@ std::filesystem::path own_dir_of(const std::filesystem::path& coop_dir);
 // The first multiplayer saves (the hook's solo/multiplayer save sets, coop_save ChooseSaveSet): `from` copied whole
 // to `to`. The copy goes to `to` + ".part" and is renamed to `to` only once it is complete, so a failed copy never
 // leaves a half `to` that would be played from ever after (a ".part" left by an earlier try is removed first). `from`
-// is only read. No `from` at all (a player who never saved solo): `to` is made empty. Files are copied as bytes, without
+// is only read. No `from` at all (a player who never saved solo) in a folder that is there: `to` is made empty (`from`'s folder
+// missing too: a wrong path, a failure). Files are copied as bytes, without
 // their permissions (exFAT, NTFS and FUSE drives refuse a copy's mode: row 433); links are copied as what they point
 // to, special files left out. False when `to` already exists (nothing done), when `from` is not a folder, or on a
 // failure (`to` then absent; `error` says why, naming the path, and `code` is the system's error).
