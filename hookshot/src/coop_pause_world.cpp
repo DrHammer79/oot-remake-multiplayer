@@ -100,6 +100,7 @@ const char* MenuName(MenuKind k) {
     case MenuKind::kMenu: return "menu";
     case MenuKind::kQuick: return "quick";
     case MenuKind::kForms: return "forms";
+    case MenuKind::kOcarina: return "ocarina";
     case MenuKind::kNone: break;
     }
     return "none";

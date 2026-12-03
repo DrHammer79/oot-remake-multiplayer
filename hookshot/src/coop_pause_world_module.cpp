@@ -1,12 +1,13 @@
 // Row 299: the module's side of the PauseMgr (coop_pause_world.h). Phase 1: while the host's "World runs in menus" is
 // in force (CoopPauseWorldMode::InForce: a session only), OnScreen lets the menu's own holds go while a menu is in
-// front (MenuGate: the ocarina and the load check take the same holds and keep them). Phase 2 (on by
+// front (MenuGate; since design-pause-run-v2 phase 1a the ocarina's notes are a menu kind and go too, the load check
+// takes the same holds and keeps them outside a menu). Phase 2 (on by
 // default, docs/pause-world.md "Phase 2"): every failure falls back to 0.12.0's menu pause for the rest of the session,
 // logged once (PlanFor); a release never lets a count down without the game's notify; WorldRuns goes false when the
 // screen updates stop. The probe's parts (the play-test bridge's `state` asks StateJson, the test step
 // `menu hold release N` asks TestRelease) stay.
-// design-pause-run phase 1: the picture follows WorldRuns (Follow): while the world runs under the + / - menu or the R
-// item choice, the 3D layer the menu hid is visible again and the backdrop's capture picture panes are hidden; on every
+// design-pause-run phase 1: the picture follows WorldRuns (Follow): while the world runs under the + / - menu, the R
+// item choice or the ocarina's notes, the 3D layer the menu hid is visible again and the backdrop's capture picture panes are hidden; on every
 // path that makes WorldRuns false they are shown again in the same update (Follow is the one place g_world_runs is set).
 #include "coop_pause_world.h"
 
@@ -30,6 +31,7 @@ const HosCoopApi* g_api = nullptr;
 std::atomic<bool> g_listed{false};
 std::atomic<std::int64_t> g_release{-1};   // the hold index a test asked to release, -1 none
 std::atomic<bool> g_world_runs{false};     // WorldRuns
+std::atomic<MenuKind> g_runs_kind{MenuKind::kNone};   // the menu kind Follow last saw (OurInputOff)
 std::atomic<bool> g_menu_up{false};        // OnScreen's menu_up last time (state `menu_up`, for the test)
 std::atomic<std::uint64_t> g_last_us{0};   // the last OnScreen (steady clock): WorldRuns only while it is Fresh
 bool g_let_go = false;                     // a menu hold let go since the menu last came up (the game's thread)
@@ -55,6 +57,15 @@ struct Episode {
 };
 Episode g_episode;
 unsigned g_said_kinds = 0;   // bit per MenuKind: its line said this session
+// design-pause-run appendix (v1 phase 1b = v2 phase 1a): a hold that is not the menu's, held for kOtherUpdates screen
+// updates in a session, logged once per key per session: the pauses a session still has (the game's thread).
+inline constexpr unsigned kOtherUpdates = 30;
+struct OtherHold {
+    std::uint32_t key = 0;
+    unsigned updates = 0;   // consecutive updates seen held
+    bool said = false;
+};
+std::array<OtherHold, 16> g_other{};
 
 std::uint64_t NowUs() {
     return static_cast<std::uint64_t>(
@@ -293,6 +304,37 @@ void SayEpisode(MenuKind kind, bool world_runs) {
         (g_episode.hid.empty() ? std::string("none") : g_episode.hid));
 }
 
+// One update's look at the holds that are not the menu's (kMenuHolds): a key held kOtherUpdates updates in a row is
+// said once a session. A key no longer held starts again from 0 (its said mark stays).
+void SayOtherHolds(const Snapshot& s) {
+    for (OtherHold& o : g_other) {
+        if (o.key == 0) continue;
+        bool held = false;
+        for (const Hold& h : s.held) held = held || h.key == o.key;
+        if (!held) o.updates = 0;
+    }
+    for (const Hold& h : s.held) {
+        if (IsMenuHold(h.key) || h.key == 0) continue;
+        OtherHold* slot = nullptr;
+        for (OtherHold& o : g_other) {
+            if (o.key == h.key) {
+                slot = &o;
+                break;
+            }
+            if (slot == nullptr && o.key == 0) slot = &o;
+        }
+        if (slot == nullptr) continue;   // (more than 16 keys this session: the rest are not counted)
+        if (slot->key == 0) *slot = OtherHold{h.key, 0, false};
+        if (slot->key != h.key) continue;
+        if (++slot->updates >= kOtherUpdates && !slot->said) {
+            slot->said = true;
+            char line[96];
+            std::snprintf(line, sizeof line, "coop: pause world: other hold key 0x%x count %u held", h.key, h.count);
+            Log(line);
+        }
+    }
+}
+
 void LogFallback(const std::string& why) {
     if (std::exchange(g_fallback_logged, true)) return;
     Log("coop: pause world: " + why + ": menus pause the world as in 0.12.0 (fallback; said once a session)");
@@ -302,6 +344,7 @@ void LogFallback(const std::string& why) {
 // cannot be made live falls back to 0.12.0's menu pause for the session, as a failed release does, with the picture
 // restored.
 void Follow(void* ctx, bool runs, MenuKind kind) {
+    g_runs_kind.store(kind);
     g_world_runs.store(runs);
     std::string why;
     if (!Picture(ctx, runs, kind, why)) {
@@ -356,8 +399,9 @@ void OnScreen(void* ctx, MenuKind menu) noexcept {
         g_menu_up.store(menu_up, std::memory_order_relaxed);
         g_last_us.store(now_us, std::memory_order_relaxed);
         if (menu_up) g_last_menu_us = now_us;
-        // (the gate: no menu in front, no hold goes but PostGamePause in its tail; the ocarina and LoadCheck pause)
-        const MenuGate gate{menu_up, !menu_up && InTail(g_last_menu_us, now_us)};
+        // (the gate: no menu kind in front, no hold goes but PostGamePause in its tail: LoadCheck once its load starts
+        // pauses; the ocarina's notes are a menu kind, design-pause-run-v2 phase 1a)
+        const MenuGate gate = GateFor(menu, InTail(g_last_menu_us, now_us));
         const bool in_force = CoopPauseWorldMode::InForce();
         if (menu != g_kind) {
             // (the menu shut or changed: its line, if the world never ran under it; a new menu looks its layer up anew)
@@ -371,10 +415,12 @@ void OnScreen(void* ctx, MenuKind menu) noexcept {
             if (menu_up) g_let_go = false;   // (a hold taken before the menu read as up waits for it: the gate)
         }
         Snapshot s = in_force ? Take(Read, Base()) : Snapshot{};
+        if (in_force && s.ok) SayOtherHolds(s);
         switch (PlanFor(in_force, CanCall(), g_failed, s, gate)) {
         case Plan::kIdle:
             // (the session ended or the host turned it off: the next session tries again and says its fallback again)
             g_let_go = false, g_failed = false, g_fallback_logged = false, g_release_logged = false, g_said_kinds = 0;
+            g_other = {};
             Follow(ctx, false, menu);
             return;
         case Plan::kFallback:
@@ -427,6 +473,22 @@ void OnScreen(void* ctx, MenuKind menu) noexcept {
 
 bool WorldRuns() noexcept {
     return g_world_runs.load(std::memory_order_relaxed) && Fresh(g_last_us.load(std::memory_order_relaxed), NowUs());
+}
+
+bool OurInputOff() noexcept {
+    return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));
+}
+
+bool OcarinaOpen(const std::uint64_t* screens, std::uint32_t count) noexcept {
+    const std::uint64_t main = Base();
+    if (screens == nullptr || main == 0) return false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::uint64_t vtable = 0;
+        std::uint8_t state = 0;
+        if (screens[i] == 0 || !Read(screens[i], &vtable, sizeof vtable) || vtable < main) continue;
+        if (Read(screens[i] + kScreenState, &state, 1) && OcarinaShows(vtable - main, state)) return true;
+    }
+    return false;
 }
 
 }  // namespace CoopPauseWorld

@@ -133,8 +133,9 @@ TEST_CASE("pause world: on by default, so every failure falls back to 0.12.0's p
     CHECK(P::PlanFor(true, true, false, P::Take(m.Reader(), kBase), kUp) == P::Plan::kWait);
 }
 
-// design-pause-run Changes 2026-12-03: the release is gated on a menu. The ocarina (OcarinaPauseOn) and the load check
-// (LoadCheck) take the same three holds with no menu in front: they must pause as the game does.
+// design-pause-run Changes 2026-12-03: the release is gated on a menu. The load check (LoadCheck) takes the same three
+// holds with no menu in front once its load starts: it must pause as the game does. The ocarina (OcarinaPauseOn) takes
+// them too: since design-pause-run-v2 phase 1a its notes screen is a menu kind (the next case).
 TEST_CASE("pause world: the menu gate, Pre/GamePause only with a menu in front, PostGamePause also in its 1 s tail") {
     constexpr P::MenuGate none{false, false}, tail{false, true}, up{true, false};
     struct GateRow {
@@ -144,7 +145,7 @@ TEST_CASE("pause world: the menu gate, Pre/GamePause only with a menu in front, 
     };
     const GateRow rows[] = {
         {0xb584333eu, none, P::Plan::kWait},    {0xba597383u, none, P::Plan::kWait},
-        {0x90ddf88bu, none, P::Plan::kWait},    // (no menu, no tail: the ocarina, a load check)
+        {0x90ddf88bu, none, P::Plan::kWait},    // (no menu, no tail: a load check)
         {0xb584333eu, tail, P::Plan::kWait},    {0xba597383u, tail, P::Plan::kWait},
         {0x90ddf88bu, tail, P::Plan::kRelease},   // (the closing state as the menu goes down)
         {0xb584333eu, up, P::Plan::kRelease},   {0xba597383u, up, P::Plan::kRelease},
@@ -163,7 +164,7 @@ TEST_CASE("pause world: the menu gate, Pre/GamePause only with a menu in front, 
         CHECK(P::MayGo(r.key, r.gate) == (r.plan == P::Plan::kRelease));
         CHECK(P::PlanFor(false, true, false, s, r.gate) == P::Plan::kIdle);   // (solo, idle: nothing either way)
     }
-    // Pre held (the ocarina) and Post held in the tail: only Post goes.
+    // Pre held (a load check) and Post held in the tail: only Post goes.
     Memory m;
     m.Manager({1, 1});
     m.Put32(kArray + P::kHoldKey, 0xb584333eu);
@@ -181,6 +182,78 @@ TEST_CASE("pause world: the menu gate, Pre/GamePause only with a menu in front, 
     CHECK_FALSE(P::InTail(1000, 1001 + P::kTailUs));
     CHECK_FALSE(P::InTail(2000, 1000));
     CHECK(P::kTailUs == 1000000);
+}
+
+// design-pause-run-v2 phase 1a (owner 2026-12-03: nothing pauses in multiplayer): the ocarina's notes are a menu kind.
+// In a session (in force) its holds go like a menu's; no menu kind in front, none of them goes (the tail aside); solo
+// and co-op idle (not in force) keep the game's pause whatever is in front.
+TEST_CASE("pause world: the ocarina's notes, released in a session, kept solo") {
+    using K = P::MenuKind;
+    struct KindRow {
+        K kind;
+        std::uint32_t key;
+        P::Plan plan;   // in a session
+    };
+    const KindRow rows[] = {
+        {K::kOcarina, 0xb584333eu, P::Plan::kRelease}, {K::kOcarina, 0xba597383u, P::Plan::kRelease},
+        {K::kOcarina, 0x90ddf88bu, P::Plan::kRelease}, {K::kOcarina, 0x100u, P::Plan::kWait},   // (not the menu's)
+        {K::kNone, 0xb584333eu, P::Plan::kWait},       {K::kNone, 0xba597383u, P::Plan::kWait},
+        {K::kNone, 0x90ddf88bu, P::Plan::kWait},       {K::kNone, 0x100u, P::Plan::kWait},
+        {K::kMenu, 0xba597383u, P::Plan::kRelease},    {K::kQuick, 0xba597383u, P::Plan::kRelease},
+        {K::kForms, 0xba597383u, P::Plan::kRelease},
+    };
+    for (const KindRow& r : rows) {
+        Memory m;
+        m.Manager({1});
+        m.Put32(kArray + P::kHoldKey, r.key);
+        const P::Snapshot s = P::Take(m.Reader(), kBase);
+        REQUIRE(s.ok);
+        CAPTURE(static_cast<int>(r.kind));
+        CAPTURE(r.key);
+        const P::MenuGate gate = P::GateFor(r.kind, false);
+        CHECK(gate.menu_up == (r.kind != K::kNone));
+        CHECK_FALSE(gate.tail);
+        CHECK(P::PlanFor(true, true, false, s, gate) == r.plan);              // (a session)
+        CHECK(P::PlanFor(false, true, false, s, gate) == P::Plan::kIdle);     // (solo: the game's pause, kept)
+    }
+    // The tail is read only with no menu kind in front.
+    CHECK(P::GateFor(K::kOcarina, true).menu_up);
+    CHECK_FALSE(P::GateFor(K::kOcarina, true).tail);
+    CHECK(P::GateFor(K::kNone, true).tail);
+    CHECK_FALSE(P::GateFor(K::kNone, false).tail);
+    // The open test: UIOcarinaScreen's vtable (main+0x4bea4f8) in state 1 (opening) or 2 (open), nothing else.
+    CHECK(P::kOcarinaVtable == 0x4bea4f8);
+    CHECK(P::kScreenState == 0x1a6);
+    CHECK_FALSE(P::OcarinaShows(P::kOcarinaVtable, 0));
+    CHECK(P::OcarinaShows(P::kOcarinaVtable, 1));
+    CHECK(P::OcarinaShows(P::kOcarinaVtable, 2));
+    CHECK_FALSE(P::OcarinaShows(P::kOcarinaVtable, 3));
+    CHECK_FALSE(P::OcarinaShows(0x4bed430, 2));   // (UIShortCutScreen: the R item choice, its own kind)
+    CHECK(std::string(P::MenuName(K::kOcarina)) == "ocarina");
+}
+
+// carry-rca-rc13 on pause-run-p1c: the notes are played with the Player's pad, so both input-off wraps (kWrapInputOff
+// and the pad read main+0x574ab0) keep our Link's input on under the ocarina's notes, also while the world runs; every
+// other menu kind cuts it while the world runs, and nothing cuts it while the world is held.
+TEST_CASE("pause world: our Link's input stays on under the ocarina's notes") {
+    using K = P::MenuKind;
+    struct InputRow {
+        bool world_runs;
+        K kind;
+        bool off;
+    };
+    const InputRow rows[] = {
+        {true, K::kOcarina, false}, {true, K::kMenu, true},     {true, K::kQuick, true},
+        {true, K::kForms, true},    {true, K::kNone, true},     // (the menu shut this update: WorldRuns goes false next)
+        {false, K::kOcarina, false}, {false, K::kMenu, false},  {false, K::kQuick, false},
+        {false, K::kForms, false},   {false, K::kNone, false},
+    };
+    for (const InputRow& r : rows) {
+        CAPTURE(r.world_runs);
+        CAPTURE(static_cast<int>(r.kind));
+        CHECK(P::InputOff(r.world_runs, r.kind) == r.off);
+    }
+    static_assert(!P::InputOff(true, K::kOcarina), "the songs are played with our Link's pad");
 }
 
 TEST_CASE("pause world: the world runs only while screen updates keep coming") {
@@ -201,13 +274,14 @@ TEST_CASE("pause world: BackdropPlan, the live picture iff the world runs") {
     CHECK(quick == 0x6);   // ShortCutBG_00 P_CaptureBG_00 + P_CaptureClearBG_00
     CHECK(P::PanesOf(K::kForms) == 0);
     CHECK(P::PanesOf(K::kNone) == 0);
-    for (const K kind : {K::kNone, K::kMenu, K::kQuick, K::kForms}) {
+    CHECK(P::PanesOf(K::kOcarina) == quick);   // (design-pause-run-v2 phase 1a: the item choice's picture rule)
+    for (const K kind : {K::kNone, K::kMenu, K::kQuick, K::kForms, K::kOcarina}) {
         for (const bool runs : {false, true}) {
             for (unsigned hidden = 0; hidden <= all; ++hidden) {
                 if ((hidden & ~all) != 0) continue;
                 const auto h = static_cast<P::PaneSet>(hidden);
                 const P::Backdrop b = P::BackdropPlan(runs, kind, h);
-                const bool live = runs && (kind == K::kMenu || kind == K::kQuick);
+                const bool live = runs && (kind == K::kMenu || kind == K::kQuick || kind == K::kOcarina);
                 const P::PaneSet want = live ? P::PanesOf(kind) : P::PaneSet{0};
                 CAPTURE(static_cast<int>(kind));
                 CAPTURE(runs);
