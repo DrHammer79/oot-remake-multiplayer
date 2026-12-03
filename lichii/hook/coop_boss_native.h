@@ -251,6 +251,17 @@ std::optional<OwnAsk> AskFor(const std::map<std::pair<std::int32_t, std::int32_t
                              AskRule* rule = nullptr);
 // The variation of a copy's own ask (OwnVariants): "" plain, the plug's name, "?" a plug not read as a name.
 std::string OwnAskVariant(const Request& r, const std::optional<std::string>& plug_name);
+// B3 (design-b3-skulltula 3.1): the game's AI asks its current move again every frame with "changed" 0; the request
+// function starts another move only for changed 1 (a plug-name mismatch) or kReqStartOver (h: kReqStartOver), so such
+// a repeat is not a change: the owner does not record it, a copy does not put it in. True when `now` is not changed,
+// has no kReqStartOver, and its slot, verb, flags, places, extra and variation equal `last`'s (`last.changed` is not
+// read).
+constexpr bool IsRepeat(const BossAction& last, const std::optional<std::string>& last_variant, const BossAction& now,
+                        const std::optional<std::string>& now_variant) {
+    return !now.changed && (now.flags & addr::kReqStartOver) == 0 && now.slot == last.slot && now.verb == last.verb &&
+           now.flags == last.flags && now.places == last.places && now.extra == last.extra &&
+           now_variant == last_variant;
+}
 
 // Row 222 part 2 (component 24): a boss move's variation is its request's plug name. The game runs the command
 // '<verb's name>:<plug>' (no plug: the plain command; main+0xbe070): Twinrova's ranged attack is plain for Fire and
@@ -504,6 +515,14 @@ struct Counts {
     std::uint64_t made_ours_mid_roll = 0;
     // ... and of those, chosen again at the roll's end (its own AI's last ask was another move).
     std::uint64_t mid_roll_rechosen = 0;
+    // B3 (design-b3-skulltula): our AI's asks of the move it is in (a repeat, IsRepeat): not recorded, not sent; an
+    // owner's repeat a copy left out (an older owner still sends them); the owner's move asked again on a copy after
+    // it was not taken and no change came (the heal), and copies whose heal gave up after kHealTries; early asks.
+    std::uint64_t owner_repeats = 0;
+    std::uint64_t owner_repeat_left = 0;
+    std::uint64_t heal_asks = 0;
+    std::uint64_t heal_given_up = 0;
+    std::uint64_t early_asks_learnt = 0;
 };
 
 class Table {
@@ -511,6 +530,18 @@ public:
     // Row 222: the frames a copy's own ask of the owner's move keeps the owner's repeats of that move out.
     static constexpr std::uint64_t kOwnMoveSteps = 30;
     static constexpr int kBusyAsks = 3;  // row 211: an owner's move answered busy, asked again on this many frames
+    // B3 (design-b3-skulltula 3.3): a copy's put-in of the owner's move that was not taken, with no later change of
+    // the owner's, is asked again every kHealSteps frames, at most kHealTries times per owner's state (wanted seq).
+    static constexpr std::uint64_t kHealSteps = 30;
+    static constexpr int kHealTries = 3;
+    // B3 (3.4): asks of a BSA with no entry yet (a copy's AI asks before "native boss sync on"), kept this many frames
+    // for at most kMaxEarly BSAs (the oldest evicted), learnt when the entry is added as a copy. Every actor's AI asks
+    // (Link, NPCs, all enemies), each its move again every frame: an ask equal to its BSA's newest only refreshes the
+    // step, and kMaxEarly is room for a busy scene's askers (review-design-342 01:11).
+    static constexpr std::uint64_t kEarlySteps = 30;
+    static constexpr std::size_t kMaxEarly = 256;
+    // B3 (3.5): a copy's "the owner's move waits" note, at most once per this many frames.
+    static constexpr std::uint64_t kWaitNoteSteps = 300;
     // Twinrova hand-over: the frames a copy's own start of a move other than the owner's is answered busy, at most.
     static constexpr std::uint64_t kOwnStartHoldSteps = 60;
     // Frames without another ask after which a hold is over (its AI left that start; a later one is a new hold).
@@ -751,6 +782,8 @@ public:
 
     // Lines for the log since the last call (first sightings, first applies).
     std::vector<std::string> TakeNotes();
+    // B3 (3.4): the BSAs whose early asks are kept now (tests).
+    std::size_t EarlyBsas() const;
     // Everything forgotten, the block too (tests; co-op off).
     void Reset();
 
@@ -977,6 +1010,18 @@ private:
         std::optional<bool> seen_attacking;
         bool released = false;
         std::uint64_t released_at = 0;
+        // B3 (design-b3-skulltula 3.2): owner: our own game asked a move since this entry became ours (mine.action
+        // before that is the old owner's state, a move our game never asked: our first ask is always a change).
+        bool mine_asked = false;
+        // B3 (3.3): copy: the game took put_action (its answer); the heal's asks of it for wanted->seq heal_seq, and
+        // the step it may ask next.
+        bool put_taken = false;
+        int heal_tries = 0;
+        std::uint32_t heal_seq = 0;
+        std::uint64_t heal_step = 0;
+        // B3 (3.5): copy: the step its owner's move first waited for a node, and the step of its last wait note.
+        std::uint64_t wait_since = 0;
+        std::uint64_t wait_noted = 0;
     };
     void EndStartHold(Entry& e, const char* why);  // (says the hold's asks again; clears it)
     void Hold(Entry& e, const Boss& b);   // the owner's stall check (Publish)
@@ -1044,6 +1089,20 @@ private:
     bool StepOne(CoopPuppet::Guest& guest, std::uint64_t bsa, Entry& e, std::uint64_t main_base,
                  std::optional<CoopPuppet::Call>& call);
     Counts counts_{};
+    // B3 (design-b3-skulltula 3.4): asks made for a BSA with no entry yet, in order (its brain verb as the wrap passed
+    // it, the request, its plug name), with the step of the newest; fed to the entry added as a copy (Publish).
+    struct EarlyAsk {
+        std::optional<std::int32_t> brain;
+        Request request{};
+        std::optional<std::string> plug_name;
+    };
+    struct EarlyAsks {
+        std::uint64_t step = 0;
+        std::deque<EarlyAsk> asks;
+    };
+    std::map<std::uint64_t, EarlyAsks> early_;
+    void KeepEarly(std::uint64_t bsa, const Request& request, const std::optional<std::string>& plug_name,
+                   std::optional<std::int32_t> brain);
     std::vector<std::string> notes_;
     // The Life components HeldLifeStep reads (Publish writes, any thread
     // reads): a copy's held one, or its owner's died (`kReleased` bit: let die,
