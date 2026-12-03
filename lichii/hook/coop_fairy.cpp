@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -797,6 +798,8 @@ struct NaviShare {
     std::uint64_t state_search_ms = 0;
     std::array<std::optional<std::int32_t>, CoopNaviState::kProps> state_index{};
     std::optional<CoopNaviState::State> logged_state;
+    // OwnNaviAttention: 0x100 | type while in a session and read, 0 otherwise (written by the present thread).
+    std::atomic<std::uint32_t> own_type{0};
 };
 
 // The calc thread (the fairy caller): the cave calls that set each fairy's Navi state (CoopNaviState::Applier),
@@ -1004,6 +1007,7 @@ namespace {
 // (again at most every Wings::kSearchMs while one is missing). No Navi, or one not read: no target (None).
 void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session* session, std::uint64_t now_ms) {
     if (NaviStateOff()) {
+        s.own_type.store(0, std::memory_order_relaxed);
         return;
     }
     namespace na = CoopNaviState::addr;
@@ -1035,6 +1039,7 @@ void ShareNaviState(CoopPuppet::Guest& guest, NaviShare& s, coop::host::Session*
         }
     }
     const CoopNaviState::State now = CoopNaviState::FromValues(values);
+    s.own_type.store(0x100u | now.type, std::memory_order_relaxed);
     const auto m = s.state_sender.Tick(now, now_ms);
     if (!m) {
         return;
@@ -1058,6 +1063,7 @@ void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Sessio
         s.sender.Reset();
         s.state_sender.Reset();
         s.logged_state.reset();
+        s.own_type.store(0, std::memory_order_relaxed);
         s.navi = 0;
         return;
     }
@@ -1118,6 +1124,12 @@ void OnEvent(const coop::net::Event& event) {
 
 std::uint8_t NaviAttention(std::uint8_t number) {
     return TheShare().states.TypeOf(number, SteadyMs());
+}
+
+std::optional<std::uint8_t> OwnNaviAttention() {
+    const std::uint32_t v = TheShare().own_type.load(std::memory_order_relaxed);
+    if ((v & 0x100u) == 0) return std::nullopt;
+    return static_cast<std::uint8_t>(v & 0xffu);
 }
 
 std::uint64_t FairyActor(std::uint8_t number) {
