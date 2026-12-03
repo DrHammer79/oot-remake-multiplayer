@@ -23,6 +23,7 @@ constexpr std::size_t kTextAt = kPlaySize;
 constexpr std::size_t kTextSize = 0x10;
 constexpr std::size_t kBlockSize = kTextAt + kTextSize;
 static_assert(kPose.size() < kTextSize);
+static_assert(kHeld.size() < kTextSize);
 }  // namespace
 
 std::optional<CoopPuppet::Call> Body::Play(CoopPuppet::Guest& guest, std::uint64_t actor, std::uint64_t main_base) {
@@ -30,7 +31,7 @@ std::optional<CoopPuppet::Call> Body::Play(CoopPuppet::Guest& guest, std::uint64
     // name, +0x10 slot 0, +0x14 rate 1, +0x18 DefaultMorphFrame -1 (unset), +0x1c ForceFadeInFrame (the game's
     // default fade at rate 1, CoopPuppet::addr::FadeInFrames), +0x20 skip-if-same 0.
     std::array<char, kTextSize> name{};
-    std::memcpy(name.data(), kPose.data(), kPose.size());
+    std::memcpy(name.data(), kHeld.data(), kHeld.size());  // (carry-fable-6: the stand)
     const std::uint64_t text = block_ + kTextAt;
     std::array<std::uint8_t, kPlaySize> request{};
     const float rate = 1.0f;
@@ -89,7 +90,7 @@ std::optional<CoopPuppet::Call> Body::Next(CoopPuppet::Guest& guest, bool after_
         if (const auto s = CoopDbno::Body::ReadSlot0(guest, actor)) slot0 = s->name;
     }
     const std::uint64_t held_before = rule_.Held();
-    const Rule::Do d = rule_.Frame(carried, actor, other_hold, slot0);
+    const Rule::Do d = rule_.Frame(carried, actor, other_hold, slot0, kHeld);
     const std::uint64_t held = rule_.Held();
     if (held != held_before) {
         // The controller first (SkipSlotPlay compares it), then the actor: a game thread sees both or the old pair.
@@ -100,7 +101,7 @@ std::optional<CoopPuppet::Call> Body::Next(CoopPuppet::Guest& guest, bool after_
             skipped_ = 0;
             skip_said_ = false;
             last_seen_ = slot0.value_or("(not read)");
-            LOG_INFO(Core, "coop: lift: carried pose: our Link held in '{}' on slot 0 (was '{}')", kPose, last_seen_);
+            LOG_INFO(Core, "coop: lift: carried pose: our Link held in '{}' on slot 0 (was '{}')", kHeld, last_seen_);
         }
     } else if (held != 0 && held_controller_.load(std::memory_order_relaxed) == 0) {
         held_controller_.store(CoopDbno::Body::ReadAsController(guest, held), std::memory_order_release);
@@ -114,7 +115,7 @@ std::optional<CoopPuppet::Call> Body::Next(CoopPuppet::Guest& guest, bool after_
         return std::nullopt;
     case Rule::Do::refused:
         LOG_WARNING(Core, "coop: lift: carried pose: slot 0 never showed '{}' (it shows '{}'): left to the game this carry",
-                    kPose, slot0.value_or("?"));
+                    kHeld, slot0.value_or("?"));
         return std::nullopt;
     case Rule::Do::flicker:
         LOG_WARNING(Core,
@@ -139,7 +140,7 @@ bool Body::SkipPlay(std::uint64_t actor, std::int32_t slot, std::string_view com
     ++skipped_;
     if (!std::exchange(skip_said_, true)) {  // (once a carry)
         LOG_INFO(Core, "coop: lift: carried pose: the game's play of '{}' on slot 0 skipped (our Link is held in '{}')",
-                 command, kPose);
+                 command, kHeld);
     }
     return true;
 }
