@@ -137,6 +137,12 @@ nothing is released and nothing changes (solo, co-op idle and today's co-op paus
    from the phase 0 run; the - menu's and the quick-switch menu's keys are read first by the phase 1 test's probe
    step, never guessed) with the game's own release (the probe's Release). Only those keys: an event's or Game Over's
    hold is never touched. The menu's own release at shut finds 0 and stays there (cas, never below 0).
+   **The menu gate** (design-pause-run Changes 2026-12-03): 0.13.0's OnScreen released these keys at every screen update
+   in a session with no menu test, but the same three holds are also taken by the ocarina's (`Sequence/OcarinaPauseOn`)
+   and the load check's (`Sequence/LoadCheck`) sequences, which are not menus. Now (`CoopPauseWorld::MenuGate`, `MayGo`,
+   `PlanFor`): PreGamePause 0xb584333e and GamePause 0xba597383 go only while a menu kind is in front (+, -, the R item
+   choice, forms); PostGamePause 0x90ddf88b (the closing state) also for `kTailUs` = 1 s after one was in front, so the
+   close does not stop the world; otherwise nothing goes and the ocarina and the load check pause as the game does.
 4. **Root cause of "the UI words go to 0"**: the words at manager +0x30 are what the notify sub keeps for the holds in
    force, and screens test them (main+0x2cf094..0x2cf0c4) before acting. Before building 3, read that test in main: if it
    only asks "is a pause in force" for screens that are not the menu's own, nothing to do; if the menu's own screens
@@ -212,7 +218,7 @@ The owner: rows 298 and 299 must be on by default, the host can still turn each 
   full, the rest are quiet.
 - **Stale state:** `WorldRuns` (our Link's input off, PLAYER_STATUS without in_menu) is true only while screen updates
   keep coming (`Fresh`, 250 ms): with no screen update after a menu went, our Link is never left without input.
-- Tests: `tests/hookshot/pause_world_test.cpp` (PlanFor, Fresh), `tests/hookshot/pause_menu_test.cpp` (the rows on by
+- Tests: `tests/hookshot/pause_world_test.cpp` (PlanFor, the menu gate, Fresh), `tests/hookshot/pause_menu_test.cpp` (the rows on by
   default, the ini lines), `tests/lichii/pause_world_mode_test.cpp` (the default choice in force when we host).
 
 ## Phase 0 reading: the live picture under a menu (design-pause-run, 2026-12-03)
@@ -247,7 +253,7 @@ offset. This answers design-pause-run "Not proven" 1 and 4 (`coord-multiplayer/r
 | What | Value | How it was read |
 |---|---|---|
 | The node's class | vtable `0x84bce368` (docs/game-ui.md lists it) | name getter `0x832ee790` in its slot 19 (`0x84bce400`) |
-| Properties (slot 28 = main+0x86a4f0) | `ScreenName` at node `+0x20` (pointer to the string pointer), `IsDirect` at `+0x30` (u8) | slot 28 binds `0x83e11f1d` "ScreenName" and `0x83da97fe` "IsDirect" |
+| Properties (slot 28 = main+0x86a4f0) | `ScreenName` at node `+0x20` (pointer to the string pointer), `IsDirect` at `+0x30` (pointer to the u8: `ldr x8,[x19,#0x30]; ldrb w8,[x8]`) | slot 28 binds `0x83e11f1d` "ScreenName" and `0x83da97fe` "IsDirect" |
 | The run (slot 39) | main+0xb80e60 (`0x80ba0e60`) | disassembly |
 | Lookup | `mgr = **0x84c9e098` (GOT main+0x4c7e098); `h = f_801939e0(name, 0)` (MurmurHash3, seed 0); `index = (*(mgr+0x48))->vtable[10](*(mgr+0x48), h)`; `screen = *(mgr+0x10)[index < u32 *(mgr+8) ? index : 0]` | `0x80ba0e70..0x80ba0eb8`: the same lookup as `SeqOneShotOpenScreen` (docs/game-ui.md "Opening a screen") |
 | Close | only if `screen` != 0, state `+0x1a6` == 0 and request s8 `+0x1a5` >= 1: `screen->vtable[6](screen, IsDirect ? -4 : -1)` | `0x80ba0ebc..0x80ba0f0c` |
@@ -265,3 +271,15 @@ offset. This answers design-pause-run "Not proven" 1 and 4 (`coord-multiplayer/r
 The u32 `0x1b6ce343` itself sits at file offset `0x1ee8` (PlusMinusPauseCapture), `0x1da8` (PlusMinusPauseOff),
 `0xe08` (ShortCutPauseOn) and `0xb10` (ShortCutPauseOff) of each `.module.ainb`, once in each (searched today). Design
 section 2's first offsets are the starts of the records; the value is the record's word at `+0xc`.
+
+### 4. Phase 1: the picture follows WorldRuns (design-pause-run phase 1, `coop_pause_world_module.cpp` Follow)
+
+- While `WorldRuns()`: layer `0x1b6ce343` visible again (bit 0 of `+0x88` set only when it reads hidden, under its
+  mutex) and the backdrop's picture panes hidden (`kBackdropPanes`: `MenuBG_00` `P_Capture_00`; `ShortCutBG_00`
+  `P_CaptureBG_00`, `P_CaptureClearBG_00`), each found by name after the screen lookup above (no slot-0 clamp).
+- Every path that makes `WorldRuns()` false (menu shut, host option off, fallback, failed release, exception) goes
+  through Follow, which shows the panes we hid again in the same update; the layer is left to the game's close.
+- If the menu screen updates stop after a menu shuts with the panes still hidden (nothing calls OnScreen), they stay
+  hidden until the next OnScreen (the next menu's first update, solo too through kIdle) restores them. Nothing shows
+  wrong meanwhile: the game's close sequence closes the backdrop screen (`MenuBG_00` / `ShortCutBG_00`), so the hidden
+  panes are not drawn.

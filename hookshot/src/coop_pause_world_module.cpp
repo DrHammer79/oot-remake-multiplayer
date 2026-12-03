@@ -1,5 +1,6 @@
 // Row 299: the module's side of the PauseMgr (coop_pause_world.h). Phase 1: while the host's "World runs in menus" is
-// in force (CoopPauseWorldMode::InForce: a session only), OnScreen lets the menu's own holds go. Phase 2 (on by
+// in force (CoopPauseWorldMode::InForce: a session only), OnScreen lets the menu's own holds go while a menu is in
+// front (MenuGate: the ocarina and the load check take the same holds and keep them). Phase 2 (on by
 // default, docs/pause-world.md "Phase 2"): every failure falls back to 0.12.0's menu pause for the rest of the session,
 // logged once (PlanFor); a release never lets a count down without the game's notify; WorldRuns goes false when the
 // screen updates stop. The probe's parts (the play-test bridge's `state` asks StateJson, the test step
@@ -33,6 +34,7 @@ std::atomic<bool> g_menu_up{false};        // OnScreen's menu_up last time (stat
 std::atomic<std::uint64_t> g_last_us{0};   // the last OnScreen (steady clock): WorldRuns only while it is Fresh
 bool g_let_go = false;                     // a menu hold let go since the menu last came up (the game's thread)
 bool g_was_up = false;
+std::uint64_t g_last_menu_us = 0;          // the last update with a menu kind in front (PostGamePause's tail, InTail)
 bool g_failed = false;                     // a release failed in this session: menus pause as in 0.12.0
 bool g_fallback_logged = false;            // the fallback's line, once per session
 bool g_release_logged = false;             // the first menu release's line, once per session
@@ -350,8 +352,12 @@ void OnScreen(void* ctx, MenuKind menu) noexcept {
                 Release(ctx, Take(Read, Base()), static_cast<std::uint32_t>(index), "test release", false);
             }
         }
+        const std::uint64_t now_us = NowUs();
         g_menu_up.store(menu_up, std::memory_order_relaxed);
-        g_last_us.store(NowUs(), std::memory_order_relaxed);
+        g_last_us.store(now_us, std::memory_order_relaxed);
+        if (menu_up) g_last_menu_us = now_us;
+        // (the gate: no menu in front, no hold goes but PostGamePause in its tail; the ocarina and LoadCheck pause)
+        const MenuGate gate{menu_up, !menu_up && InTail(g_last_menu_us, now_us)};
         const bool in_force = CoopPauseWorldMode::InForce();
         if (menu != g_kind) {
             // (the menu shut or changed: its line, if the world never ran under it; a new menu looks its layer up anew)
@@ -362,10 +368,10 @@ void OnScreen(void* ctx, MenuKind menu) noexcept {
         }
         if (menu_up != g_was_up) {
             g_was_up = menu_up;
-            if (menu_up) g_let_go = false;   // (a release just before the menu read as up counts: it is this menu's)
+            if (menu_up) g_let_go = false;   // (a hold taken before the menu read as up waits for it: the gate)
         }
         Snapshot s = in_force ? Take(Read, Base()) : Snapshot{};
-        switch (PlanFor(in_force, CanCall(), g_failed, s)) {
+        switch (PlanFor(in_force, CanCall(), g_failed, s, gate)) {
         case Plan::kIdle:
             // (the session ended or the host turned it off: the next session tries again and says its fallback again)
             g_let_go = false, g_failed = false, g_fallback_logged = false, g_release_logged = false, g_said_kinds = 0;
@@ -381,9 +387,9 @@ void OnScreen(void* ctx, MenuKind menu) noexcept {
         case Plan::kWait:
             break;
         case Plan::kRelease: {
-            // Only the menu's own keys (kMenuHolds), one release per screen update as the menu's own: an event's or
-            // Game Over's hold is never touched, and the menu's release at its next state finds 0 and stays there.
-            const Hold* held = MenuHeld(s);
+            // Only the menu's own keys (kMenuHolds) under the gate, one release per screen update as the menu's own:
+            // an event's or Game Over's hold is never touched, and the menu's release at its next state finds 0.
+            const Hold* held = Releasable(s, gate);
             if (menu_up) {
                 char key[16];
                 std::snprintf(key, sizeof key, "0x%x", held->key);
