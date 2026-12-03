@@ -151,5 +151,27 @@ class LookBoxes432(unittest.TestCase):
                 self.assertFalse(r["ok"], (x, name, r["why"]))
 
 
+class KeepTry432(unittest.TestCase):
+    """Each attempt's look shot is kept as -tryN (a FLAKY rerun must not overwrite the shot that failed)."""
+
+    def test_attempts_get_try1_then_try2(self):
+        import tempfile
+        import shutil
+        d = tempfile.mkdtemp()
+        try:
+            shot = os.path.join(d, "kit-in-play-B.png")
+            with open(shot, "wb") as f:
+                f.write(b"first")
+            self.assertEqual(K.keep_try(shot), os.path.join(d, "kit-in-play-B-try1.png"))
+            with open(shot, "wb") as f:
+                f.write(b"second")
+            self.assertEqual(K.keep_try(shot), os.path.join(d, "kit-in-play-B-try2.png"))
+            with open(os.path.join(d, "kit-in-play-B-try1.png"), "rb") as f:
+                self.assertEqual(f.read(), b"first")
+            self.assertIsNone(K.keep_try(os.path.join(d, "missing.png")))
+            self.assertIsNone(K.keep_try(None))
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
 if __name__ == "__main__":
     unittest.main()
