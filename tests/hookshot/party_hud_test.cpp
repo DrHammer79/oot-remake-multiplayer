@@ -1321,7 +1321,7 @@ TEST_CASE("party hud: row 434 watch, a part drawn while held out is named, a pau
     CHECK(log.back().find("none of our HUD parts drawn while it closed") != std::string::npos);
 }
 
-TEST_CASE("party hud: row 434 watch, ours or the game's: a heart drawn at the canvas centre with its pose; never calculated is silent") {
+TEST_CASE("party hud: row 434 watch, ours or the game's: a heart drawn at the canvas centre with its pose, never calculated is silent") {
     FakeGame game;
     game.game_gauge = true;   // (Pa_HeartGauge_00 there: the game's own heart parts are looked for by path)
     game.Hud();
