@@ -50,7 +50,29 @@ std::string Capitalised(std::string s);
 inline constexpr std::uint64_t kA = 1ull << 0, kB = 1ull << 1, kY = 1ull << 3, kZL = 1ull << 8, kZR = 1ull << 9,
                                kMinus = 1ull << 11, kLeft = 1ull << 12, kUp = 1ull << 13, kRight = 1ull << 14,
                                kDown = 1ull << 15, kStickLeft = 1ull << 16, kStickUp = 1ull << 17,
-                               kStickRight = 1ull << 18, kStickDown = 1ull << 19;
+                               kStickRight = 1ull << 18, kStickDown = 1ull << 19, kPlus = 1ull << 10;
+
+// The keys his screen gets at one read of the pad while co-op drives it (coop_pause_tab_module.cpp SnailPad): the
+// moves, B, - and +, held as `in` holds them, less every B or - co-op took for itself. `down`: this read's fresh
+// presses; `his`: what Driver::Pad gave him of them; `mixer`: co-op's mixer open after the press. A B or - pressed and
+// not given him stays co-op's in `kept` (in and out) until it is let go: he reads held keys, and a B still held at the
+// next read would reach him as a fresh press. (Lane run chartab-fix-53d40ab3-2: B out of the mixer also closed his
+// Customize screen; the mask was read after the driver had left the mixer.)
+std::uint64_t GameKeys(std::uint64_t in, std::uint64_t down, std::uint64_t his, bool mixer, std::uint64_t* kept);
+
+// The two key parts the kit puts in his layout (tools/puppet_pack/merge_tables.py SNAIL_KEYS, Y then A) and each one's
+// text panes (the game's PaGuideKey_00: the button letter, then the words), whose labels are "<part>-<pane>" in his
+// message file. chartab-0121: the game does not give a copied part's panes those labels when it makes the layout, so
+// the module sets each pane's text itself (coop_pause_tab_module.cpp SnailKeysLookUp).
+inline constexpr const char* kKeyParts[] = {"Pa_CoopKeyY_00", "Pa_CoopKeyA_00"};
+inline constexpr const char* kKeyPanes[] = {"T_Icon_00", "T_Guide_00"};
+// Whether his screen shows the keys as the game's guide keys (the title then drops its worded hints): only with both
+// parts in his layout AND every one of their panes given its text. chartab-0121 (owner, v0.12.0): the parts were there,
+// their texts were not, so the keys drew nothing and the title had no hints either: neither "page" nor "exact hue"
+// could be seen. Anything less keeps the hints in the title's words.
+constexpr bool KeysShownFrom(bool page_part, bool mix_part, bool texts_set) {
+    return page_part && mix_part && texts_set;
+}
 
 class Driver {
 public:
@@ -76,6 +98,7 @@ public:
     };
     Keys KeysNow() const;
     void SetKeysShown(bool on) { keys_shown_ = on; }
+    bool KeysShown() const { return keys_shown_; }
     int Focus() const { return focus_; }
     bool Editing() const { return page_.editing(); }
     // The page of six shown (1 first) and how many there are (0: none to show, a character with no options).

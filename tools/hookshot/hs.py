@@ -843,6 +843,145 @@ def main_root(repo=REPO):
         return repo
 
 
+def udp_port_holder(port, host="127.0.0.1", run=subprocess.run):
+    """Who already listens on UDP host:port, as 'pid P (name: command line)'; '' when the port is free. A test server
+    that cannot bind exits at once ('coop_server: cannot listen on port N') and the games join whatever holds the port:
+    exefs-xplay-182cd53b-2 (11-28) found an orphan coop_server of gate-host170-182cd53b holding lane 1's 27520 for 6 h,
+    so every lane-1 session in between ran on it. Free = a bind of host:port works now (exclusive on Windows)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        if WINDOWS and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind((host, port))
+        return ""
+    except OSError:
+        pass
+    finally:
+        s.close()
+    pid = None
+    try:
+        out = run(["netstat", "-ano", "-p", "UDP"], capture_output=True, text=True, timeout=20).stdout or ""
+        for line in out.splitlines():
+            f = line.split()
+            if len(f) >= 4 and f[0].upper() == "UDP" and f[1].endswith(":%d" % port) and f[-1].isdigit():
+                pid = int(f[-1])
+                break
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if pid is None:
+        return "an unknown process (netstat names no pid)"
+    what = ""
+    if WINDOWS:
+        try:
+            what = run(["powershell", "-NoProfile", "-Command",
+                        "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=%d'; if ($p) { $p.Name + ': ' + $p.CommandLine }"
+                        % pid], capture_output=True, text=True, timeout=30).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return "pid %d (%s)" % (pid, what or "name not read")
+
+
+class KillOnCloseJob:
+    """A Windows job object that kills every process put in it when its last handle closes: when the process that made
+    it ends in ANY way, also killed outright (TerminateProcess, a tree kill), where no finally/close() runs. live.py's
+    watchdog puts its session's games and server in one: gate-host170-182cd53b's watchdog was tree-killed (B #164 owner
+    pause 01:40 11-28) and its coop_server, whose parent (the boot's hookshot.py run) had already exited, lived on.
+    Elsewhere (POSIX, or the API refused) it is a no-op whose add() returns False."""
+
+    def __init__(self):
+        self.h = None
+        self.added = set()
+        self.skipped = {}
+        if not WINDOWS:
+            return
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+        k.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        k.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        k.CloseHandle.argtypes = (wintypes.HANDLE,)
+        self.k = k
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+
+        class IO(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in ("r", "w", "o", "rb", "wb", "ob")]
+
+        class EXT(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", BASIC), ("IoInfo", IO), ("ProcessMemoryLimit", ctypes.c_size_t),
+                        ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                        ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        h = k.CreateJobObjectW(None, None)
+        if not h:
+            return
+        info = EXT()
+        info.BasicLimitInformation.LimitFlags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k.SetInformationJobObject(h, 9, ctypes.byref(info), ctypes.sizeof(info)):   # Extended limit info
+            k.CloseHandle(h)
+            return
+        self.h = h
+
+    def identity(self, p):
+        """(image path, creation time as Unix seconds) of an open process handle; None for what cannot be read."""
+        import ctypes
+        from ctypes import wintypes
+        k = self.k
+        k.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                 ctypes.POINTER(wintypes.DWORD))
+        k.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(ctypes.c_uint64),) * 4
+        buf = ctypes.create_unicode_buffer(32768)
+        n = wintypes.DWORD(len(buf))
+        image = buf.value if k.QueryFullProcessImageNameW(p, 0, buf, ctypes.byref(n)) else None
+        t = [ctypes.c_uint64() for _ in range(4)]
+        made = None
+        if k.GetProcessTimes(p, *[ctypes.byref(x) for x in t]):
+            made = t[0].value / 1e7 - 11644473600.0   # FILETIME (100 ns since 1601) -> Unix seconds
+        return image, made
+
+    def add(self, pid, image, not_after):
+        """Puts pid in the job (once) only when it is still the process that was named: its image is `image` (path,
+        case-insensitive) and it was created no later than `not_after` (Unix s: the pids.json write that named it).
+        Windows reuses pids fast and pids.json can keep a dead game's pid, so without this an unrelated process (the
+        owner's game, the other lane's) could be put in and killed at the watchdog's end (review-tests-153-7).
+        Returns True when it is in; else False and why in self.skipped[pid]."""
+        if not self.h or not pid:
+            return False
+        if pid in self.added:
+            return True
+        # PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION
+        p = self.k.OpenProcess(0x0100 | 0x0001 | 0x1000, False, int(pid))
+        if not p:
+            self.skipped[pid] = "not opened (gone?)"
+            return False
+        try:
+            got, made = self.identity(p)
+            if not got or not image or os.path.normcase(os.path.abspath(got)) != os.path.normcase(os.path.abspath(image)):
+                self.skipped[pid] = "image %s, not %s" % (got, image)
+                return False
+            if made is None or not_after is None or made > not_after + 2.0:   # (2 s: file time vs process time)
+                self.skipped[pid] = "created %s, after its pids.json write %s" % (made, not_after)
+                return False
+            ok = bool(self.k.AssignProcessToJobObject(self.h, p))
+        finally:
+            self.k.CloseHandle(p)
+        if ok:
+            self.added.add(pid)
+            self.skipped.pop(pid, None)
+        else:
+            self.skipped[pid] = "AssignProcessToJobObject refused"
+        return ok
+
+
 def _win_pid_probe(pid):
     """'alive', 'gone' or 'unknown' for a pid, from the process itself (OpenProcess and a zero wait on its handle).
     Gone only when Windows says so: no such process (ERROR_INVALID_PARAMETER) or its handle is signalled (exited).
@@ -863,6 +1002,47 @@ def _win_pid_probe(pid):
         return "gone" if w == 0 else ("alive" if w == 0x102 else "unknown")   # WAIT_OBJECT_0: exited; WAIT_TIMEOUT
     finally:
         k.CloseHandle(h)
+
+
+def _win_pid_started(pid):
+    """The process's creation time (FILETIME, 100 ns units) or None when it cannot be read."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
+    k.GetProcessTimes.argtypes = (ctypes.c_void_p,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    k.CloseHandle.argtypes = (ctypes.c_void_p,)
+    h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        t = [wintypes.FILETIME() for _ in range(4)]
+        if not k.GetProcessTimes(h, *(ctypes.byref(x) for x in t)):
+            return None
+        return (t[0].dwHighDateTime << 32) | t[0].dwLowDateTime
+    finally:
+        k.CloseHandle(h)
+
+
+def _posix_pid_started(pid):
+    """The process's start time (/proc/<pid>/stat field 22, clock ticks after boot) or None."""
+    with open("/proc/%d/stat" % pid, encoding="ascii", errors="replace") as f:
+        return int(f.read().rsplit(")", 1)[1].split()[19])
+
+
+def pid_started(pid, probe=None):
+    """A token for when the process now named pid started (None: cannot be read). A lock keeps its owner's, so a pid
+    that Windows gave to another process since reads as a different token (puppet-split-423-2: lane1-A.lock of a
+    watchdog killed at 16:43, pid 28840; at 18:12 that pid was alive again, another process, and the lock blocked
+    the fallback-plus prep)."""
+    if not pid or pid <= 0:
+        return None
+    probe = probe or (_win_pid_started if WINDOWS else _posix_pid_started)
+    try:
+        return probe(pid)
+    except Exception:
+        return None
 
 
 def _posix_pid_probe(pid):
@@ -905,16 +1085,31 @@ def lock_info(folder):
         return {}
 
 
-def lock_stale(folder, max_age_h=4.0, now=None, alive=pid_alive):
+def owner_gone(info, alive=pid_alive, started=pid_started):
+    """Why a lock's owner process (owner.txt `pid` on this host) is gone, '' when it is there or cannot be told
+    (another host, no pid). Gone: the pid is not running, or (owner.txt `started`) it now names a process that started
+    at another time: the pid was reused (Windows reuses pids within minutes on a busy PC)."""
+    if info.get("host") not in (host_id(), socket.gethostname()) or not info.get("pid"):
+        return ""
+    pid = int(info["pid"])
+    if not alive(pid):
+        return "owner pid %s is gone" % pid
+    was = info.get("started")
+    if was is not None:
+        now = started(pid)
+        if now is not None and now != was:
+            return "owner pid %s is gone (the pid now names another process)" % pid
+    return ""
+
+
+def lock_stale(folder, max_age_h=4.0, now=None, alive=pid_alive, started=pid_started):
     """Why a lock is stale ('' when it is live). Age from owner.txt's time, else the folder's mtime."""
     now = now if now is not None else time.time()
     info = lock_info(folder)
     t = info.get("time") or os.path.getmtime(folder)
     if now - t > max_age_h * 3600:
         return "older than %g h" % max_age_h
-    if info.get("host") in (host_id(), socket.gethostname()) and info.get("pid") and not alive(int(info["pid"])):
-        return "owner pid %s is gone" % info["pid"]
-    return ""
+    return owner_gone(info, alive, started)
 
 
 def lock_status(root, max_age_h=4.0, alive=pid_alive):
@@ -951,7 +1146,8 @@ def lock_acquire(root, which, owner, wait=0.0, max_age_h=4.0, alive=pid_alive, s
             try:
                 os.mkdir(path)
                 with open(os.path.join(path, "owner.txt"), "w", encoding="utf-8") as f:
-                    json.dump({"owner": owner, "pid": pid or None, "host": host_id(), "time": clock()}, f)
+                    json.dump({"owner": owner, "pid": pid or None, "started": pid_started(pid) if pid else None,
+                               "host": host_id(), "time": clock()}, f)
                 say("lock: %s taken by %s" % (name, owner))
                 return True
             except FileExistsError:

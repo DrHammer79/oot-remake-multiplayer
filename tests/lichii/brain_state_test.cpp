@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -240,8 +241,8 @@ std::vector<CoopPuppet::Call> Frame(Table& t, FakeGuest& g, std::uint64_t base =
     return calls;
 }
 
-Member Ours(std::uint64_t actor = kDodongo, const char* name = kKing) { return {actor, Role::owner, 1, name}; }
-Member Theirs(std::uint64_t actor = kDodongo, const char* name = kKing) { return {actor, Role::copy, 2, name}; }
+Member Ours(std::uint64_t actor = kDodongo, const char* name = kKing) { return {actor, Role::owner, 1, name, false}; }
+Member Theirs(std::uint64_t actor = kDodongo, const char* name = kKing) { return {actor, Role::copy, 2, name, false}; }
 
 void Publish(Table& t, Member m) { t.Publish(std::vector<Member>{std::move(m)}); }
 
@@ -264,7 +265,7 @@ TEST_CASE("row 149: keys are named on the wire by the hash of their name, and Ki
         }
     }
     const std::vector<Key> king = KeysOf(kKing);
-    REQUIRE(king.size() == 4);  // (his three and every actor's CCT move state, row 287)
+    REQUIRE(king.size() == 7);  // (his three, his roll's target place (row 361) and every actor's CCT move state, row 287)
     const auto kind_of = [&king](std::string_view name) -> std::optional<Kind> {
         for (const Key& k : king) {
             if (k.name == name) return k.kind;
@@ -274,6 +275,9 @@ TEST_CASE("row 149: keys are named on the wire by the hash of their name, and Ki
     CHECK(kind_of(kCorner) == Kind::s32);
     CHECK(kind_of(kReverse) == Kind::boolean);
     CHECK(kind_of(kSpawn) == Kind::boolean);
+    CHECK(kind_of("Coop_RollTargetPosX") == Kind::target_x);
+    CHECK(kind_of("Coop_RollTargetPosY") == Kind::target_y);
+    CHECK(kind_of("Coop_RollTargetPosZ") == Kind::target_z);
     // Every boss whose AI keeps move state in its blackboard (Twinrova's is carried as orders, row 222).
     for (const char* boss : {"Enemy_DungeonBoss_Volvagia", "Enemy_DungeonBoss_Gohma", "Enemy_DungeonBoss_PhantomGanon",
                              "Enemy_DungeonBoss_Ganondorf", "Enemy_DungeonBoss_Morpha",
@@ -398,6 +402,101 @@ TEST_CASE("row 149: King Dodongo made ours rolls on from his old owner's corner,
     CHECK(Frame(t, g).empty());
     CHECK(g.S32(kBoard, 2) == 3);
     CHECK(t.GetCounts().handed == 1);
+}
+
+namespace {
+// Row 361: King Dodongo's Target slot 1 (his roll's place) as the game lays it out: [[actor + 0x270] + 0x418], slots of
+// 0x130 from +0x28, the place at +0xe0, the flags at +0x120 (bit 1: a place).
+constexpr std::uint64_t kTarget = 0x4000000;
+std::uint64_t RollTargetAt() { return kTarget + addr::kTargetSlots + kRollTargetSlot * addr::kTargetSlotSize; }
+void RollTarget(FakeGuest& g, float x, float y, float z, bool has_pos = true) {
+    g.Put<std::uint64_t>(g.Get<std::uint64_t>(kDodongo + addr::kActorComponents) + addr::kComponentTarget, kTarget);
+    g.Put<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags, has_pos ? addr::kTargetHasPos | 1 : 1);
+    g.Put<float>(RollTargetAt() + addr::kTargetSlotPos, x);
+    g.Put<float>(RollTargetAt() + addr::kTargetSlotPos + 4, y);
+    g.Put<float>(RollTargetAt() + addr::kTargetSlotPos + 8, z);
+}
+std::int32_t Bits(float f) { return std::bit_cast<std::int32_t>(f); }
+std::vector<BrainValue> Place(float x, float y, float z) {
+    return {{KeyId("Coop_RollTargetPosX"), Bits(x)}, {KeyId("Coop_RollTargetPosY"), Bits(y)},
+            {KeyId("Coop_RollTargetPosZ"), Bits(z)}};
+}
+BrainState With(std::vector<BrainValue> values, const std::vector<BrainValue>& more) {
+    values.insert(values.end(), more.begin(), more.end());
+    return State(std::move(values));
+}
+}  // namespace
+
+TEST_CASE("row 361: King Dodongo's roll target place goes with him: a game made his owner mid-roll rolls on to it") {
+    Table t;
+    FakeGuest g;
+    // Our copy's own roll leg aimed at our stale corner (9.2, 73.4, -77.6); the owner's at (38, 73.4, -48.2).
+    King(g, 2, true);
+    RollTarget(g, 9.2f, 73.4f, -77.6f);
+    // The owner's game sends its place in its samples, with his corner.
+    {
+        Table owner;
+        FakeGuest og;
+        King(og, 3, true);
+        RollTarget(og, 38.0f, 73.4f, -48.2f);
+        Publish(owner, Ours());
+        (void)Frame(owner, og);
+        CHECK(owner.OwnerBoard(kDodongo) == With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        // No place in its slot (bit 1 off): none sent.
+        RollTarget(og, 1.0f, 2.0f, 3.0f, false);
+        (void)Frame(owner, og);
+        CHECK(owner.OwnerBoard(kDodongo) == State({C(3), R(1), S(0)}));
+    }
+    Publish(t, Theirs());
+    t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+    CHECK(Frame(t, g).size() == 1);  // (the block; a copy writes nothing of its own game)
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 9.2f);
+    // Made ours (its old owner loaded, left or was handed past mid-roll): the place is in our slot in the frame of
+    // the hand-over, before any call (the corner goes in through the setter as before).
+    Publish(t, Ours());
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kMain + addr::kSetS32);
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 38.0f);
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos + 4) == 73.4f);
+    CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos + 8) == -48.2f);
+    CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == (addr::kTargetHasPos | 1));  // (untouched)
+    CHECK(g.S32(kBoard, 2) == 3);
+    const Counts c = t.GetCounts();
+    CHECK(c.targets == 2);  // (x and z differed; y the same)
+    CHECK(c.put == 3);
+    // Ours from here: read each frame, nothing put in again.
+    CHECK(Frame(t, g).empty());
+    CHECK(t.OwnerBoard(kDodongo) == With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+    CHECK(t.TakeChanged() == std::vector<std::uint64_t>{kDodongo});  // (the corner changed; the place alone would not)
+}
+
+TEST_CASE("row 361: a slot with no place of ours is never turned on, and the place alone names no changed move") {
+    Table t;
+    FakeGuest g;
+    King(g, 3, true);
+    SUBCASE("our slot holds no place: nothing written") {
+        RollTarget(g, 0.0f, 0.0f, 0.0f, false);
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        Publish(t, Ours());
+        CHECK(Frame(t, g).empty());
+        CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 0.0f);
+        CHECK(g.Get<std::uint32_t>(RollTargetAt() + addr::kTargetSlotFlags) == 1u);
+        CHECK(t.GetCounts().targets == 0);
+    }
+    SUBCASE("only the place differs: written, no re-choice asked (TakeChanged empty)") {
+        RollTarget(g, 9.2f, 73.4f, -77.6f);
+        Publish(t, Theirs());
+        t.Receive(kDodongo, With({C(3), R(1), S(0)}, Place(38.0f, 73.4f, -48.2f)));
+        (void)Frame(t, g);
+        Publish(t, Ours());
+        CHECK(Frame(t, g).empty());
+        CHECK(g.Get<float>(RollTargetAt() + addr::kTargetSlotPos) == 38.0f);
+        CHECK(t.GetCounts().targets == 2);
+        CHECK(t.TakeChanged().empty());
+    }
 }
 
 TEST_CASE("row 149: a hand-over that changed a value names its boss once (its resumed move chooses again)") {
@@ -649,6 +748,137 @@ TEST_CASE("row 287: a copy made ours takes its old owner's CCT move state throug
     CHECK(g.moves.size() == 1);
 }
 
+TEST_CASE("row 287: our Phantom Ganon put back by the fall guard is put in his battle move state through the game's change") {
+    constexpr const char* kPg = "Enemy_DungeonBoss_PhantomGanon";
+    CHECK(CoopMoveState::BattleState(kPg) == std::optional<std::uint32_t>{2});
+    CHECK_FALSE(CoopMoveState::BattleState(kKing).has_value());  // (no battle state read for him: nothing asked)
+    Table t;
+    FakeGuest g;
+    g.Cct(kPhantom, kCct, 1);  // left in his knock-down's state: put back, he would fall again
+    Publish(t, Ours(kPhantom, kPg));
+    (void)Frame(t, g);  // (the block)
+    (void)Frame(t, g);
+    CHECK(g.moves.empty());  // (ours from the start: nothing asked)
+    CHECK_FALSE(t.PutBack(kDodongo));  // (not listed)
+    REQUIRE(t.PutBack(kPhantom));
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].function == kMain + CoopMoveState::kChangeExecute);
+    CHECK(g.MoveState(kCct) == 2);
+    CHECK(t.GetCounts().moves == 1);
+    bool asked = false;
+    bool said = false;
+    for (const std::string& note : t.TakeNotes()) {
+        asked = asked || note.find("CCT move state 2 asked of the game: in") != std::string::npos;
+        said = said || note.find("put back: 1 move state put in") != std::string::npos;
+    }
+    CHECK(asked);
+    CHECK(said);
+    CHECK(t.TakeChanged().empty());  // (its body's state alone: no re-choice from here; the guard asks its own)
+    CHECK(Frame(t, g).empty());  // once
+    // A copy is never put back here (its owner's game guards it).
+    Table c;
+    FakeGuest gc;
+    gc.Cct(kPhantom, kCct, 1);
+    Publish(c, Theirs(kPhantom, kPg));
+    (void)Frame(c, gc);
+    CHECK_FALSE(c.PutBack(kPhantom));
+    // A boss with no battle state known: nothing.
+    Table k;
+    FakeGuest gk;
+    gk.Cct(kPhantom, kCct, 1);
+    Publish(k, Ours(kPhantom, kKoume));
+    (void)Frame(k, gk);
+    CHECK_FALSE(k.PutBack(kPhantom));
+}
+
+TEST_CASE("row 287: a put-back stays last when the old owner's state comes late, and a role change drops it") {
+    constexpr const char* kPg = "Enemy_DungeonBoss_PhantomGanon";
+    {
+        // Made ours before its old owner's state came, put back, then the late state (his knock-down's 1) comes:
+        // the battle state still goes in after it.
+        Table t;
+        FakeGuest g;
+        g.Cct(kPhantom, kCct, 1);
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);  // (the block)
+        Publish(t, Ours(kPhantom, kPg));
+        CHECK(Frame(t, g).empty());
+        REQUIRE(t.PutBack(kPhantom));
+        t.Receive(kPhantom, State({M(1)}));
+        (void)Frame(t, g);
+        CHECK(g.MoveState(kCct) == 2);
+        CHECK(Frame(t, g).empty());  // once
+        // A later board, the put-in over: nothing more.
+        t.Receive(kPhantom, State({M(3)}));
+        (void)Frame(t, g);
+        CHECK(g.MoveState(kCct) == 2);  // (put back while ours: the battle state stays the last one)
+    }
+    {
+        // The put-back already in, then the late state: 1 would go in last; 2 goes in after it.
+        Table t;
+        FakeGuest g;
+        g.Cct(kPhantom, kCct, 1);
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);
+        Publish(t, Ours(kPhantom, kPg));
+        (void)Frame(t, g);
+        REQUIRE(t.PutBack(kPhantom));
+        CHECK(Frame(t, g).size() == 1);
+        CHECK(g.MoveState(kCct) == 2);
+        t.Receive(kPhantom, State({M(1)}));  // (the plan alone would put 1 in: ours is in 2 now)
+        CHECK(Frame(t, g).size() == 1);
+        CHECK(g.MoveState(kCct) == 2);
+        CHECK(Frame(t, g).empty());
+    }
+    {
+        // Put back while ours, made a copy before it went in, then ours again from an old owner in 1: the old
+        // put-back is not asked again, nor named in the note.
+        Table t;
+        FakeGuest g;
+        g.Cct(kPhantom, kCct, 1);
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);
+        t.Receive(kPhantom, State({M(1)}));
+        Publish(t, Ours(kPhantom, kPg));
+        REQUIRE(t.PutBack(kPhantom));  // (the hand-over's plan not made yet: kept for after it)
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);
+        Publish(t, Ours(kPhantom, kPg));
+        (void)t.TakeNotes();
+        (void)Frame(t, g);
+        CHECK(g.moves.empty());
+        CHECK(g.MoveState(kCct) == 1);
+        bool put_back_said = false;
+        for (const std::string& note : t.TakeNotes()) {
+            put_back_said = put_back_said || note.find("put back: ") != std::string::npos;
+        }
+        CHECK_FALSE(put_back_said);
+    }
+    {
+        // Put back with nothing due (ours from the start), made a copy before the frame, then ours again: no stale
+        // put-back note or state.
+        Table t;
+        FakeGuest g;
+        g.Cct(kPhantom, kCct, 1);
+        Publish(t, Ours(kPhantom, kPg));
+        (void)Frame(t, g);
+        REQUIRE(t.PutBack(kPhantom));
+        Publish(t, Theirs(kPhantom, kPg));
+        (void)Frame(t, g);
+        t.Receive(kPhantom, State({M(1)}));
+        Publish(t, Ours(kPhantom, kPg));
+        (void)t.TakeNotes();
+        (void)Frame(t, g);
+        CHECK(g.moves.empty());
+        bool put_back_said = false;
+        for (const std::string& note : t.TakeNotes()) {
+            put_back_said = put_back_said || note.find("put back: ") != std::string::npos;
+        }
+        CHECK_FALSE(put_back_said);
+    }
+}
+
 TEST_CASE("row 287: the same state, a state with no slot, a change the game did not make, the state after the news") {
     {
         Table t;
@@ -725,4 +955,151 @@ TEST_CASE("row 287: the same state, a state with no slot, a change the game did 
 TEST_CASE("row 149: the hand-over goes before the boss table's caller") {
     CHECK(CoopCallerOrders::kBrainState < CoopCallerOrders::kBossTable);
     CHECK(Table::kCallerOrder == CoopCallerOrders::kBrainState);
+}
+
+// boss-copy-hot (rows 222, 286, 287; hot-ideas-study item 4): a copy never runs ahead of its owner's move state.
+TEST_CASE("boss-copy-hot: the copy plan puts back only s32 and bool keys that differed kCopyBackFrames frames") {
+    const std::vector<Key> keys = KeysOf(kKing);
+    std::map<std::uint32_t, std::uint64_t> differ;
+    const BrainState theirs = State({C(2), R(1), S(0), {kCctMoveKey.id, 3}, {KeyId("Coop_RollTargetPosX"), 9}});
+    const BrainState ours = State({C(0), R(5), S(0), {kCctMoveKey.id, 1}, {KeyId("Coop_RollTargetPosX"), 4}});
+    // First seen differing at frame 10: nothing yet (the owner's next samples may still bring the same change).
+    CHECK(CopyPlan(keys, theirs, ours, differ, 10).empty());
+    CHECK(differ.size() == 1);  // (the corner only: a bool 5 is 1, the CCT state and the target place never)
+    CHECK(CopyPlan(keys, theirs, ours, differ, 10 + kCopyBackFrames - 1).empty());
+    const auto due = CopyPlan(keys, theirs, ours, differ, 10 + kCopyBackFrames);
+    CHECK(due == std::vector<BrainValue>{C(2)});
+    // A key that agrees again is forgotten: a new difference waits its own frames.
+    CHECK(CopyPlan(keys, theirs, State({C(2), R(1), S(0)}), differ, 20).empty());
+    CHECK(differ.empty());
+    CHECK(CopyPlan(keys, theirs, State({C(1), R(1), S(0)}), differ, 21).empty());
+    CHECK(CopyPlan(keys, theirs, State({C(1), R(1), S(0)}), differ, 21 + kCopyBackFrames) ==
+          std::vector<BrainValue>{C(2)});
+    // A key the owner did not send, or we did not read: never.
+    differ.clear();
+    CHECK(CopyPlan(keys, State({R(0)}), State({C(1), S(1)}), differ, 1).empty());
+    CHECK(differ.empty());
+}
+
+TEST_CASE("boss-copy-hot: a copy's own blackboard write is put back to its owner's value through the game's setters") {
+    Table t;
+    FakeGuest g;
+    // The copy's own AI counted to corner 0, the other way round; the owner's is at corner 2, reversed.
+    King(g, 0, false);
+    Publish(t, Theirs());
+    t.Receive(kDodongo, State({C(2), R(1), S(0)}));
+    CHECK(Frame(t, g).size() == 1);  // (the value block)
+    for (std::uint64_t i = 1; i < kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    const auto calls = Frame(t, g);
+    REQUIRE(calls.size() == 2);
+    for (const CoopPuppet::Call& c : calls) {
+        CHECK(c.x[0] == kBoard);
+        CHECK(c.x[2] == kBlock);
+        CHECK((c.function == kMain + addr::kSetS32 || c.function == kMain + addr::kSetBool));
+    }
+    CHECK(g.S32(kBoard, 2) == 2);
+    CHECK(g.Bool(kBoard, 3));
+    CHECK(g.S32(kBoard, 1) == 7);  // (no other key)
+    Counts c = t.GetCounts();
+    CHECK(c.copy_back == 2);
+    CHECK(c.put == 0);     // (no hand-over)
+    CHECK(c.handed == 0);
+    CHECK_FALSE(t.OwnerBoard(kDodongo));  // (a copy still sends nothing)
+    const auto notes = t.TakeNotes();
+    CHECK(std::count_if(notes.begin(), notes.end(), [](const std::string& n) {
+              return n.find("put back to its owner's value") != std::string::npos;
+          }) == 1);
+    // Its own AI moves the corner on by itself: put back again after the frames.
+    g.SetS32(kBoard, 2, 3);
+    for (std::uint64_t i = 0; i < kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(Frame(t, g).size() == 1);
+    CHECK(g.S32(kBoard, 2) == 2);
+    // The owner's own change comes: the copy's value that is already the owner's new one is left alone.
+    g.SetS32(kBoard, 2, 3);
+    t.Receive(kDodongo, State({C(3), R(1), S(0)}));
+    for (std::uint64_t i = 0; i < 2 * kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(t.GetCounts().copy_back == 3);
+}
+
+TEST_CASE("boss-copy-hot: no put-back while the copy runs its own changes, before the owner's values, or a locked key") {
+    Table t;
+    FakeGuest g;
+    King(g, 0, false);
+    // No value of the owner's yet: its own stays.
+    Publish(t, Theirs());
+    for (std::uint64_t i = 0; i <= 2 * kCopyBackFrames; ++i) {
+        (void)Frame(t, g);
+    }
+    CHECK(g.sets.empty());
+    // Running its own (our event, its reaction to our hit, its death): its writes are its own meanwhile.
+    Member own = Theirs();
+    own.runs_own = true;
+    Publish(t, own);
+    t.Receive(kDodongo, State({C(2), R(0), S(0)}));
+    for (std::uint64_t i = 0; i <= 2 * kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(g.S32(kBoard, 2) == 0);
+    // Its own time over: the frames start then, and the value goes back.
+    Publish(t, Theirs());
+    for (std::uint64_t i = 0; i < kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(Frame(t, g).size() == 1);
+    CHECK(g.S32(kBoard, 2) == 2);
+    // A key the game holds locked: asked once, then left to the game until the owner's values change.
+    g.locked.insert(kCorner);
+    g.SetS32(kBoard, 2, 1);
+    for (std::uint64_t i = 0; i < kCopyBackFrames; ++i) {
+        (void)Frame(t, g);
+    }
+    CHECK(Frame(t, g).size() == 1);
+    CHECK(t.GetCounts().copy_refused == 1);
+    for (std::uint64_t i = 0; i <= 2 * kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    // review-b213-1: the owner's board changing elsewhere (its CCT move state, its roll target place, another key)
+    // does not ask the locked key again; only a new value of that key does.
+    const std::uint64_t refused = t.GetCounts().copy_refused;
+    for (std::int32_t m = 0; m < 4; ++m) {
+        t.Receive(kDodongo, State({C(2), R(0), S(0), {kCctMoveKey.id, m}, {KeyId("Coop_RollTargetPosX"), 10 + m}}));
+        for (std::uint64_t i = 0; i <= kCopyBackFrames; ++i) {
+            (void)Frame(t, g);
+        }
+    }
+    CHECK(t.GetCounts().copy_refused == refused);
+    CHECK(g.sets.size() == 2);  // (the corner put back once, refused once: none more)
+    // review-b213-2: the lock was only for a while: the game's own write of the key ends it, while the owner's value
+    // never changes. The key is asked again and goes back to the owner's.
+    g.locked.clear();
+    g.SetS32(kBoard, 2, 5);
+    for (std::uint64_t i = 0; i <= kCopyBackFrames; ++i) {
+        (void)Frame(t, g);
+    }
+    CHECK(g.S32(kBoard, 2) == 2);
+    CHECK(g.sets.size() == 3);
+    CHECK(t.GetCounts().copy_refused == refused);
+    g.locked.clear();
+    t.Receive(kDodongo, State({C(4), R(0), S(1)}));  // (the owner's next corner: asked again)
+    for (std::uint64_t i = 0; i <= kCopyBackFrames; ++i) {
+        (void)Frame(t, g);
+    }
+    CHECK(g.S32(kBoard, 2) == 4);
+    CHECK(g.Bool(kBoard, 1));
+    // Made ours: the hand-over's own plan (nothing differs), then our own game's values: never put back.
+    const std::uint64_t back = t.GetCounts().copy_back;
+    Publish(t, Ours());
+    (void)Frame(t, g);
+    g.SetS32(kBoard, 2, 3);
+    for (std::uint64_t i = 0; i <= 2 * kCopyBackFrames; ++i) {
+        CHECK(Frame(t, g).empty());
+    }
+    CHECK(g.S32(kBoard, 2) == 3);
+    CHECK(t.GetCounts().copy_back == back);
 }

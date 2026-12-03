@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <map>
@@ -38,8 +39,10 @@ struct FakeGame final : party::Game {
     }
     std::map<std::uint64_t, std::uint8_t> mem;
     std::map<std::string, std::uint64_t> panes, anims;   // made as asked, when `pack` has them
+    std::vector<std::string> asked_missing;   // anims asked that the layouts do not have (row 396)
     std::map<std::uint64_t, int> shown;                  // pane -> 0/1
     std::map<std::uint64_t, float> frames;               // animation -> the frame it is stopped at
+    int hidden_lit = 0;                                  // row 379: panes hidden while lit (shown, alpha not 0)
     std::map<std::uint64_t, float> alphas;               // pane -> its own alpha (kPaneAlpha)
     std::map<std::string, std::string> texts;            // text pane path -> text (as the game's set-message call)
     std::map<std::uint64_t, std::string> parts, boxes;   // part layout -> its part's name; text pane -> its path
@@ -154,7 +157,13 @@ struct FakeGame final : party::Game {
         }
         if (f == At(party::addr::kAnimFind)) {
             const std::string name = Str(x[1]);
-            if (!pack || name.find("IsDoubleDefense") != std::string::npos) return 0;
+            // (as the game's layouts, the owner's rc4 log: no IsDoubleDefense; a whole heart has no gauge anims)
+            const bool whole = name.rfind("Pa_CoopHeart_", 0) == 0;
+            if (!pack || name.find("IsDoubleDefense") != std::string::npos ||
+                (whole && (name.find("/HeartGauge") != std::string::npos || name.find("/GlowGauge") != std::string::npos))) {
+                asked_missing.push_back(name);
+                return 0;
+            }
             if (anims.count(name) == 0) {
                 const std::uint64_t at = kAnims + 0x100 * anims.size();
                 anims[name] = at;
@@ -166,6 +175,12 @@ struct FakeGame final : party::Game {
             return static_cast<std::uint64_t>(static_cast<std::uint32_t>(gauge_last));
         }
         if (f == At(party::addr::kPaneShow)) {
+            // Row 379: the game's calc skips a hidden pane, so what it last calculated is drawn for one frame when it
+            // is shown again: a pane hidden while lit (shown, its own alpha not 0) comes back one frame as it was.
+            const auto a = alphas.find(x[0]);
+            if (x[1] == 0 && shown.count(x[0]) && shown[x[0]] == 1 && (a == alphas.end() || a->second != 0.0f)) {
+                ++hidden_lit;
+            }
             shown[x[0]] = static_cast<int>(x[1]);
             return 0;
         }
@@ -239,7 +254,12 @@ struct FakeGame final : party::Game {
         }
     }
     float Alpha(const std::string& pane) { return alphas.at(panes.at(pane)); }
-    bool Shown(const std::string& pane) { return panes.count(pane) != 0 && shown[panes[pane]] == 1; }
+    // Drawn: visible and its own alpha not 0 (row 379: a pane going away is first at alpha 0, hidden a step later).
+    bool Shown(const std::string& pane) {
+        if (panes.count(pane) == 0 || shown[panes[pane]] != 1) return false;
+        const auto a = alphas.find(panes[pane]);
+        return a == alphas.end() || a->second != 0.0f;
+    }
     float Frame(const std::string& anim) { return frames.at(anims.at(anim)); }
     std::array<float, 2> Where(const std::string& pane) {
         std::array<float, 2> at{};
@@ -281,13 +301,14 @@ TEST_CASE("party hud: a player's hearts as the game sets its own") {
     CHECK(party::PlanHearts({}) == party::Plan{});
 }
 
-TEST_CASE("party hud: the part heart's frame on a long and on a short animation") {
-    CHECK(party::GaugeFrame(1, 100) == 25.0f);
-    CHECK(party::GaugeFrame(3, 100) == 75.0f);
-    CHECK(party::GaugeFrame(1, 3) == 0.0f);    // the game's damage path: up to 1/4 -> 0 ... more than 3/4 -> 3
-    CHECK(party::GaugeFrame(3, 3) == 2.0f);
-    CHECK(party::GaugeFrame(4, 3) == 3.0f);
+TEST_CASE("party hud: the part heart's frame runs from full to empty") {
+    // The game's HeartGauge runs from full (frame 0) to empty (its last frame): main+0x33bc8f0.
+    CHECK(party::GaugeFrame(1, 100) == 75.0f);
+    CHECK(party::GaugeFrame(2, 100) == 50.0f);
+    CHECK(party::GaugeFrame(3, 100) == 25.0f);
+    CHECK(party::GaugeFrame(4, 100) == 0.0f);
     CHECK(party::GaugeFrame(2, -1) == 0.0f);
+    CHECK(party::GaugeFrame(2, 0) == 0.0f);
 }
 
 TEST_CASE("party hud: the blocks stay on the picture") {
@@ -377,12 +398,16 @@ TEST_CASE("party hud: shows, sets and hides the copies") {
     }
     CHECK(game.Shown("Pa_CoopGauge_0"));                                   // the part heart on the third heart
     CHECK(game.Where("Pa_CoopGauge_0") == party::HeartAt(top, 2));
-    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 75.0f);
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 25.0f);   // (3 of 4 quarters: a quarter from full)
+    CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) {
+        return l.find("Saria's part heart: heart 3, 3 of 4 quarters (life 11): HeartGauge frame 25 of 100") != std::string::npos;
+    }));
     CHECK_FALSE(game.Shown("Pa_CoopGauge_1"));
     CHECK(game.Shown(HeartName(1, 11)));
     CHECK(game.Where(HeartName(1, 0)) == party::HeartAt(top - party::BlockHeight(5), 0));   // under the first block
     CHECK_FALSE(game.Shown(HeartName(2, 0)));
 
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));   // (row 379: the panes that faded out last step are hidden now)
     const int calls = game.calls;
     REQUIRE(hud.Step(game, blocks, 0.15, &log));   // nothing changed: nothing set again
     CHECK(game.calls == calls);
@@ -400,7 +425,10 @@ TEST_CASE("party hud: shows, sets and hides the copies") {
     CHECK_FALSE(game.Shown("Pa_CoopName_1"));
 
     REQUIRE(hud.Step(game, {}, 0.15, &log));       // alone: nothing of ours on the HUD
+    for (const auto& [name, pane] : game.panes) CHECK_FALSE(game.Shown(name));
+    REQUIRE(hud.Step(game, {}, 0.15, &log));       // (row 379: hidden one step after they went to alpha 0)
     for (const auto& [name, pane] : game.panes) CHECK(game.shown[pane] == 0);
+    CHECK(game.hidden_lit == 0);
 
     REQUIRE(hud.Step(game, party::TestBlocks(0), std::nullopt, &log));   // four players: three blocks and "+1"
     CHECK(game.texts["Pa_CoopMore_0/T_Text_00"] == "+1");
@@ -435,26 +463,138 @@ TEST_CASE("party hud: low life, the glowing heart, played frames") {
     CHECK(party::PlayedFrame(1000, 0, true) == 0.0f);
 }
 
-TEST_CASE("party hud: a hit glows on the heart that lost, the pinch plays at low life") {
+TEST_CASE("party hud: the shown life after a hit: old life held, then eased to the real one") {
+    // main+0x17e1f0-0x17e298: t = 1 - 0.85^frames, minus 0.001 a frame, never below the real life
+    CHECK(party::EaseShown(12.0f, 11, 0.0f) == 12.0f);
+    CHECK(party::EaseShown(12.0f, 11, 1.0f) == doctest::Approx(12.0f - 0.15f - 0.001f));
+    CHECK(party::EaseShown(12.0f, 11, 200.0f) == 11.0f);
+    CHECK(party::EaseShown(10.0f, 11, 1.0f) == 11.0f);
+    float shown = 12.0f;
+    int frames = 0;
+    while (shown > 11.0f && frames < 100) shown = party::EaseShown(shown, 11, 1.0f), ++frames;
+    CHECK(frames < 40);   // (about a second, as the game's)
+    CHECK(party::ShownHeart(12.0f) == 2);
+    CHECK(party::ShownHeart(11.5f) == 2);
+    CHECK(party::ShownHeart(8.0f) == 1);
+    CHECK(party::ShownHeart(0.5f) == 0);
+    CHECK(party::FillOf(11.0f, 2) == 0.75f);
+    CHECK(party::FillOf(4.0f, 2) == 0.0f);
+    CHECK(party::FillOf(12.0f, 2) == 1.0f);
+    CHECK(party::GlowGaugeFrame(3, 100) == 75.0f);
+    CHECK(party::GlowGaugeFrame(3, 0) == 0.0f);
+}
+
+TEST_CASE("party hud: a hit looks as the game's own: GlowState 1, Glow at 0, GlowGauge the real life, old fill held") {
     FakeGame game;
     game.Hud();
     party::Hud hud;
-    hud.AllowRunTimeClones(true);   // (the clone path's tests: off in the module)
     std::vector<party::Block> blocks = {{"Saria", Quarters(12, 20)}};
+    const float top = party::TopFrom(0.15);
     REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 1000));
-    CHECK(game.Frame(HeartName(0, 2) + "/GlowState") == 0.0f);   // first sight: no glow
-    blocks[0].hearts = Quarters(4, 20);                          // hit to 1 heart: low
+    blocks[0].hearts = Quarters(11, 20);                         // hit: a quarter off the third heart
     REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 2000));
-    CHECK(game.Frame(HeartName(0, 1) + "/GlowState") == party::kGlowState);   // the heart that lost (now empty)
-    CHECK(game.Frame(HeartName(0, 2) + "/GlowState") == 0.0f);
-    CHECK(game.Frame(HeartName(0, 0) + "/Pinch") == party::PlayedFrame(2000, game.gauge_last, true));   // its own clock
-    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 2500));
-    CHECK(game.Frame(HeartName(0, 1) + "/Glow") == 15.0f);
-    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 2000 + 60000));   // long after: the glow over
-    CHECK(game.Frame(HeartName(0, 1) + "/GlowState") == 0.0f);
+    CHECK(game.Shown("Pa_CoopGauge_0"));
+    CHECK(game.Where("Pa_CoopGauge_0") == party::HeartAt(top, 2));
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 0.0f);      // the old life (a full heart) held
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowGauge") == 75.0f);      // the real life: 3 of 4
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == party::kHitGlowState);
+    CHECK(game.Frame("Pa_CoopGauge_0/Glow") == 0.0f);            // held at 0, never played on a hit
+    CHECK(game.Frame(HeartName(0, 2) + "/GlowState") == 0.0f);   // no whole heart glows on a hit
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 2900));        // still in the 30 frames' hold
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 0.0f);
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == party::kHitGlowState);
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 3000));
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 3200));        // easing down: between the old and the new fill
+    const float easing = game.Frame("Pa_CoopGauge_0/HeartGauge");
+    CHECK(easing > 0.0f);
+    CHECK(easing < 25.0f);
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowGauge") == 75.0f);
+    std::vector<std::string> log;
+    REQUIRE(hud.Step(game, blocks, 0.15, &log, 6000));           // reached: at rest
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 25.0f);
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowGauge") == 75.0f);      // set at rest too (0x1011760)
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == 0.0f);
+    CHECK(game.Frame("Pa_CoopGauge_0/Glow") == 0.0f);
+    CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) {
+        return l.find("Saria's part heart: heart 3, 3 of 4 quarters (life 11): HeartGauge frame 25 of 100, GlowGauge 75 of 100, "
+                      "GlowState 0") != std::string::npos;
+    }));
+}
+
+TEST_CASE("party hud: a second hit starts again from the life before it, a big hit shows the old heart, the pinch") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<party::Block> blocks = {{"Saria", Quarters(12, 20)}};
+    const float top = party::TopFrom(0.15);
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 1000));
+    blocks[0].hearts = Quarters(11, 20);
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 2000));
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 3200));        // easing from 12 to 11
+    blocks[0].hearts = Quarters(10, 20);                         // hit again: shown := 11 (0x17e38c, the OLD life)
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 3300));
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 25.0f);     // 3 of 4 held
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowGauge") == 50.0f);      // the real life: 2 of 4
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 4200));        // its own hold
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 25.0f);
+
+    blocks[0].hearts = Quarters(20, 20);
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 10000));
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 20000));
+    blocks[0].hearts = Quarters(4, 20);                          // hit from 5 hearts to 1: low
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 21000));
+    CHECK(game.Shown("Pa_CoopGauge_0"));
+    CHECK(game.Where("Pa_CoopGauge_0") == party::HeartAt(top, 4));   // on the old life's heart
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 0.0f);
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowGauge") == 0.0f);       // the real life is in an earlier heart
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == party::kHitGlowState);
+    for (int i = 0; i < 5; ++i) CHECK(game.Frame(HeartName(0, i) + "/GlowState") == 0.0f);
+    CHECK(game.Frame(HeartName(0, 0) + "/Pinch") == party::PlayedFrame(21000, game.gauge_last, true));   // its own clock
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 30000));       // reached: 1 whole heart, no part heart
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == party::kHitGlowState);   // (left as it was: the pane goes)
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 30100));
+    CHECK_FALSE(game.Shown("Pa_CoopGauge_0"));
     blocks[0].hearts = Quarters(20, 20);                         // healed: no pinch
     REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 70000));
     CHECK(game.Frame(HeartName(0, 0) + "/Pinch") == 0.0f);
+}
+
+TEST_CASE("party hud: a hit over a heart's edge with a part heart left goes straight to rest (no second part heart)") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<party::Block> blocks = {{"Saria", Quarters(9, 20)}};
+    const float top = party::TopFrom(0.15);
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 1000));
+    blocks[0].hearts = Quarters(7, 20);                          // 9 -> 7: the part heart now on the second heart, 3/4
+    for (const std::uint64_t t : {2000u, 2500u, 3100u, 3500u, 6000u}) {
+        REQUIRE(hud.Step(game, blocks, 0.15, nullptr, t));
+        CHECK(game.Where("Pa_CoopGauge_0") == party::HeartAt(top, 1));   // never the third heart's
+        CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 25.0f);          // never emptier than 3/4
+        CHECK(game.Frame("Pa_CoopGauge_0/GlowGauge") == 75.0f);
+        CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == 0.0f);
+    }
+    for (int i = 0; i < 5; ++i) CHECK(game.Frame(HeartName(0, i) + "/GlowState") == 0.0f);
+}
+
+TEST_CASE("party hud: a rise glows as before (GlowState 3, Glow played), GlowGauge set by the rest rule") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<party::Block> blocks = {{"Saria", Quarters(8, 20)}};
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 1000));
+    blocks[0].hearts = Quarters(9, 20);                          // healed a quarter: the third heart
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 2000));
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == party::kGlowState);
+    CHECK(game.Frame("Pa_CoopGauge_0/HeartGauge") == 75.0f);
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowGauge") == 25.0f);
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 2500));
+    CHECK(game.Frame("Pa_CoopGauge_0/Glow") == 15.0f);
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 2000 + 60000));   // long after: the glow over
+    CHECK(game.Frame("Pa_CoopGauge_0/GlowState") == 0.0f);
+    blocks[0].hearts = Quarters(12, 20);                         // healed to a whole heart: it glows on the whole heart
+    REQUIRE(hud.Step(game, blocks, 0.15, nullptr, 70000));
+    CHECK(game.Frame(HeartName(0, 2) + "/GlowState") == party::kGlowState);
 }
 
 TEST_CASE("party hud: double defence on every heart, and off") {
@@ -501,6 +641,138 @@ TEST_CASE("party hud: the test players go through every fill") {
     CHECK(party::TestBlocks(party::kTestStepMs * 13)[2].hearts == std::vector<int>{4, 4, 4});
 }
 
+namespace {
+// Row 326: N_ScaleL_00 as Longshot's hos_wide_ui_tick places it on a picture narrower than 16:9 (ratio r, the HUD's
+// size k: the canvas drawn k smaller, the corner panes moved up by 1080 (1/k - 1) and in by 1920 (r / (k 16/9) - 1)).
+std::array<float, 12> NarrowMatrix(float r, float k) {
+    const float ey = 1080.0f * (1.0f / k - 1.0f), ex = 1920.0f * (r / (k * 16.0f / 9.0f) - 1.0f);
+    return {1, 0, 0, 0, 1, 0, 0, 0, 1, -1920.0f - ex, 1080.0f + ey, 0};
+}
+// GameHudBottom of a HUD whose lowest point is `below` units under N_ScaleL_00's top (coop_hud_layout.h HudBottom:
+// a fraction of 2160 down from the canvas's 16:9 top, +1080)
+double BottomOf(const std::array<float, 12>& m, float below) {
+    return (1080.0 - (m[10] - below)) / 2160.0;
+}
+}  // namespace
+
+TEST_CASE("party hud: row 326, the blocks go under the game's hearts on a narrower picture (split screen halves)") {
+    // the 16:9 frame: everything as before row 326
+    const std::array<float, 12> wide{1, 0, 0, 0, 1, 0, 0, 0, 1, -1920.0f, 1080.0f, 0};
+    const party::ParentFrame w = party::FrameFrom(wide.data());
+    CHECK(w.left == -1920.0f);
+    CHECK(w.top == 1080.0f);
+    CHECK(party::PictureHeight(w) == 2160.0f);
+    CHECK(party::PictureWidth(w) == 3840.0f);
+    CHECK(party::LabelRoom(w) == doctest::Approx(party::kLabelRoom));
+    for (const double f : {0.05, 0.2, 0.3, 0.62, 0.9}) {
+        CHECK(party::TopFrom(f, false, w) == party::TopFrom(f));
+        CHECK(party::TopFrom(f, true, w) == party::TopFrom(f, true));
+    }
+    CHECK(party::TopFrom(-0.1, false, w) == party::kDefaultTop);   // (not on the picture: as before)
+    CHECK(party::TopFrom(1.1, false, w) == party::kDefaultTop);
+    // a matrix that is not believable: the 16:9 frame
+    const std::array<float, 12> zero{};
+    CHECK(party::FrameFrom(zero.data()).top == 1080.0f);
+    std::array<float, 12> bad = wide;
+    bad[10] = std::nanf("");
+    CHECK(party::FrameFrom(bad.data()).top == 1080.0f);
+
+    // 8:9 halves (HOS_ASPECT=1920:2160, split-fill-301-2 05:31) at a few HUD sizes: the first block's top is kBlockGap
+    // under the HUD's bottom in N_ScaleL_00's frame, wherever Longshot moved it. Before row 326 it was higher by the
+    // move up (the owner's shot: the party name bar over the own hearts' second row).
+    for (const float k : {0.5f, 0.6f, 0.75f, 1.0f}) {
+        const auto m = NarrowMatrix(8.0f / 9.0f, k);
+        const party::ParentFrame f = party::FrameFrom(m.data());
+        CHECK(f.top == doctest::Approx(1080.0f / k));
+        const float below = 0.2f * 2160.0f;   // (two rows of hearts and the magic bar)
+        const double bottom = BottomOf(m, below);
+        CHECK(party::TopFrom(bottom, false, f) == doctest::Approx(-below - party::kBlockGap));
+        if (k < 1.0f) {
+            CHECK(party::TopFrom(bottom) > -below);   // (the old reading: over the game's own hearts)
+        }
+        // the picture is taller in the parent's units: as many blocks fit as on a 16:9 picture, or more
+        CHECK(party::PictureHeight(f) == doctest::Approx(2160.0f / k));
+        const float top = party::TopFrom(bottom, false, f);
+        CHECK(party::BlocksThatFit(top, std::vector<int>(party::kSlots, party::kHearts), party::kSlots, f) >=
+              party::BlocksThatFit(party::TopFrom(0.2), std::vector<int>(party::kSlots, party::kHearts), party::kSlots));
+        // a line is at most 30% of this picture's width
+        CHECK(party::LabelRoom(f) == doctest::Approx(0.3f * 3840.0f * (8.0f / 9.0f) / (k * 16.0f / 9.0f)));
+    }
+}
+
+TEST_CASE("party hud: tag-hud-0130, covered() is what the lines and hearts take on the canvas, none when hidden") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<std::string> log;
+    const std::vector<party::Block> blocks = {{"Saria  Graveyard", Quarters(16, 16)}};
+    REQUIRE(hud.Step(game, blocks, 0.15, &log, 0, "You (mic on)"));
+    const auto c = hud.covered();
+    REQUIRE(c);
+    // the 16:9 frame: the parent's origin is the canvas's top left (-1920, 1080), scale 1
+    const float top = party::TopFrom(0.15, true);
+    CHECK(c->left == doctest::Approx(-1920.0f));
+    CHECK(c->top == doctest::Approx(1080.0f + top));
+    // down past our line and the one block (its line and one row of hearts)
+    CHECK(c->bottom == doctest::Approx(1080.0f + top - (party::kLabelHeight + party::kBlockGap) - party::BlockHeight(4)));
+    // as wide as the widest line (the hearts' row of 4 is narrower than "Saria  Graveyard")
+    const float line = party::kLabelLeft + static_cast<float>(CoopNativeUi::Width("Saria  Graveyard")) * party::kLabelEm / 100.0f;
+    CHECK(c->right == doctest::Approx(-1920.0f + line));
+    CHECK(c->right > -1920.0f + party::HeartAt(0.0f, 3)[0]);
+    // nobody else: nothing shown, nothing covered
+    REQUIRE(hud.Step(game, {}, 0.15, &log, 0, "You"));
+    CHECK_FALSE(hud.covered());
+}
+
+TEST_CASE("party hud: tag-hud-0130, covered() follows N_ScaleL_00's frame (row 326 narrower picture)") {
+    FakeGame game;
+    game.Hud();
+    game.game_gauge = true;
+    party::Hud hud;
+    std::vector<std::string> log;
+    const std::vector<party::Block> blocks = {{"Saria", Quarters(80, 80)}};
+    REQUIRE(hud.Step(game, blocks, 0.15, &log, 0));
+    REQUIRE(game.panes.count("N_ScaleL_00"));
+    const auto m = NarrowMatrix(8.0f / 9.0f, 0.6f);
+    game.Write(game.panes["N_ScaleL_00"] + party::addr::kPaneMatrix, m.data(), sizeof m);
+    const double bottom = BottomOf(m, 0.2f * 2160.0f);
+    REQUIRE(hud.Step(game, blocks, bottom, &log, 0));
+    const party::ParentFrame f = party::FrameFrom(m.data());
+    const auto c = hud.covered();
+    REQUIRE(c);
+    const float top = party::TopFrom(bottom, false, f);
+    CHECK(c->left == doctest::Approx(f.left));
+    CHECK(c->top == doctest::Approx(f.top + top * f.scale_y));
+    CHECK(c->bottom == doctest::Approx(f.top + (top - party::BlockHeight(20)) * f.scale_y));
+    // ten hearts a row: the row's right edge (wider than "Saria")
+    CHECK(c->right == doctest::Approx(f.left + (party::HeartAt(0.0f, 9)[0] + party::kStepX / 2.0f) * f.scale_x));
+}
+
+TEST_CASE("party hud: row 326, Step places the blocks in N_ScaleL_00's frame as it is now") {
+    FakeGame game;
+    game.Hud();
+    game.game_gauge = true;   // (N_ScaleL_00 found)
+    party::Hud hud;
+    std::vector<std::string> log;
+    const std::vector<party::Block> blocks = {{"Saria", Quarters(11, 20)}};
+    REQUIRE(hud.Step(game, blocks, 0.15, &log, 0));
+    CHECK(game.Where(HeartName(0, 0)) == party::HeartAt(party::TopFrom(0.15), 0));   // (no matrix yet: 16:9)
+    REQUIRE(game.panes.count("N_ScaleL_00"));
+    const auto m = NarrowMatrix(8.0f / 9.0f, 0.6f);
+    game.Write(game.panes["N_ScaleL_00"] + party::addr::kPaneMatrix, m.data(), sizeof m);
+    const double bottom = BottomOf(m, 0.2f * 2160.0f);
+    log.clear();
+    REQUIRE(hud.Step(game, blocks, bottom, &log, 0));
+    const party::ParentFrame f = party::FrameFrom(m.data());
+    const auto want = party::HeartAt(-0.2f * 2160.0f - party::kBlockGap, 0);
+    CHECK(game.Where(HeartName(0, 0))[0] == doctest::Approx(want[0]));
+    CHECK(game.Where(HeartName(0, 0))[1] == doctest::Approx(want[1]));
+    CHECK(game.Where(HeartName(0, 0)) == party::HeartAt(party::TopFrom(bottom, false, f), 0));
+    bool said = false;
+    for (const auto& l : log) said = said || l.find("frame: N_ScaleL_00 at (") != std::string::npos;
+    CHECK(said);
+}
+
 TEST_CASE("party hud: our own voice line goes first on the game's text part, the blocks one line lower") {
     FakeGame game;
     game.Hud();
@@ -538,6 +810,21 @@ bool Said(const std::vector<std::string>& log, const std::string& what) {
 }
 }  // namespace
 
+TEST_CASE("party hud: only anims the heart layouts have are asked, none logged as not found (row 396)") {
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    hud.AllowRunTimeClones(true);   // (the clone path's tests: off in the module)
+    std::vector<std::string> log;
+    REQUIRE(hud.Step(game, party::TestBlocks(0), std::nullopt, &log, 0, party::TestOwn()));
+    CHECK(game.asked_missing.empty());
+    for (const std::string& l : log) {
+        CHECK_FALSE((l.find("anim ") != std::string::npos && l.find(": not found") != std::string::npos));
+    }
+    CHECK(Said(log, "anim Pa_CoopHeart_0_00/DefenceBorn: last frame"));
+    CHECK(Said(log, "anim Pa_CoopGauge_0/HeartGauge: last frame"));
+}
+
 TEST_CASE("party hud: every line's text panes are found by path and the log says so (row 291)") {
     FakeGame game;
     game.Hud();
@@ -561,11 +848,17 @@ TEST_CASE("party hud: every line's text panes are found by path and the log says
     // The width the game drew it, logged once: here the game draws Pa_CoopName_0's T_Text_00 200 wide.
     std::uint64_t box = 0;
     for (const auto& [b, path] : game.boxes) box = path == "Pa_CoopName_0/T_Text_00" ? b : box;
-    const float drawn = 200.0f;
+    const float drawn = 200.0f, left = -12.5f;
     game.Write(box + party::addr::kPaneTextWidth, &drawn, sizeof drawn);
+    game.Write(box + party::addr::kPaneTextBox, &left, sizeof left);
     hud.Step(game, party::TestBlocks(0), std::nullopt, &log, 0, party::TestOwn());
     hud.Step(game, party::TestBlocks(0), std::nullopt, &log, 0, party::TestOwn());
-    CHECK(Said(log, "text Pa_CoopName_0 drawn 200 wide"));
+    CHECK(Said(log, "text Pa_CoopName_0 drawn 200 wide (box +0x134..+0x140: T_Text_00 kept -12.5 0.0 200.0 0.0; T_Text_01 kept"));
+    // Row 429: a pane whose +0x13c the game leaves 0 (left-aligned text, drawn all the same) is said once after a
+    // second as "no width kept", never "not drawn".
+    for (int i = 0; i < 60; ++i) hud.Step(game, party::TestBlocks(0), std::nullopt, &log, 0, party::TestOwn());
+    CHECK(Said(log, "text Pa_CoopSelf_0 has no width kept by the game (+0x13c 0: left-aligned text?)"));
+    for (const std::string& line : log) CHECK(line.find("(not drawn)") == std::string::npos);
 
     // A new text on a line: set again on both panes, the pointer the text box keeps holds the new words.
     REQUIRE(hud.Step(game, party::TestBlocks(party::kTestStepMs), std::nullopt, &log, 0, "You (muted)"));
@@ -668,9 +961,21 @@ TEST_CASE("party hud: no pack: a run-time gauge per player, none in solo, forgot
     }
     CHECK(said);
     CHECK(no_names);
+    // Row 379: each copy's new-heart effect (Pa_Born_00) hidden when it is made: never drawn at its first frame.
+    int born = 0;
+    for (const auto& [pane, name] : game.clone_panes) {
+        if (name != "Pa_Born_00") continue;
+        ++born;
+        CHECK(game.shown.count(pane) == 1);
+        CHECK(game.shown[pane] == 0);
+    }
+    CHECK(born == 2);
     // Back to solo: hidden, nothing new made.
     CHECK(hud.Step(game, {}, std::nullopt, &log));
+    CHECK(game.alphas[kLive + 0x1000] == 0.0f);   // (row 379: alpha 0 first, hidden at the next step)
+    CHECK(hud.Step(game, {}, std::nullopt, &log));
     CHECK(game.shown[kLive + 0x1000] == 0);
+    CHECK(game.hidden_lit == 0);
     CHECK(game.made == 2);
     // The HUD made again (scene, title): the old ones are forgotten, new ones made on the new layout.
     game.Hud(kLayout + 0x100000);
@@ -705,7 +1010,9 @@ TEST_CASE("party hud: the pack's slots first, run-time gauges past them, no +N w
     CHECK(said);
     // Fewer players: the run-time lines hide with their hearts.
     CHECK(hud.Step(game, {five[0], five[1], five[2]}, std::nullopt));
+    CHECK(hud.Step(game, {five[0], five[1], five[2]}, std::nullopt));   // (row 379: hidden a step after alpha 0)
     CHECK(game.shown[root] == 0);
+    CHECK(game.hidden_lit == 0);
     CHECK(game.made == 4);
 }
 
@@ -957,4 +1264,43 @@ TEST_CASE("party hud fit: lines are left-aligned on the picture in the fake game
     const float own_row = game.Where(HeartName(1, 0))[1];
     const float above_row = game.Where(HeartName(0, 10))[1];   // (Twenty: 20 hearts, two rows)
     CHECK(name1 - own_row < above_row - name1);
+}
+
+TEST_CASE("party hud: row 379, a pane goes to alpha 0 before it is hidden, so it never comes back a frame as it was") {
+    // The table: shown -1 unknown, 0 hidden, 1 shown, 2 fading (visible at alpha 0, hidden at the next step).
+    CHECK(party::NextShow(1, true) == party::ShowStep::kNone);
+    CHECK(party::NextShow(0, true) == party::ShowStep::kShow);
+    CHECK(party::NextShow(2, true) == party::ShowStep::kShow);
+    CHECK(party::NextShow(-1, true) == party::ShowStep::kShow);
+    CHECK(party::NextShow(1, false) == party::ShowStep::kFadeOut);
+    CHECK(party::NextShow(-1, false) == party::ShowStep::kFadeOut);
+    CHECK(party::NextShow(2, false) == party::ShowStep::kHide);
+    CHECK(party::NextShow(0, false) == party::ShowStep::kNone);
+
+    FakeGame game;
+    game.Hud();
+    party::Hud hud;
+    std::vector<std::string> log;
+    std::vector<party::Block> blocks = {{"Saria", Quarters(10, 12)}, {"Ruto", Quarters(16, 16)}};
+    REQUIRE(hud.Step(game, blocks, 0.15, &log));
+    CHECK(game.Shown("Pa_CoopGauge_0"));
+    // Every way a pane goes: the part heart (healed whole), hearts (fewer), a block (a player leaves), all (solo),
+    // each over two steps; and back: shown again at its alpha.
+    const std::vector<std::vector<party::Block>> steps = {
+        {{"Saria", Quarters(12, 12)}, {"Ruto", Quarters(16, 16)}},
+        {{"Saria", Quarters(12, 12)}, {"Ruto", Quarters(8, 8)}},
+        {{"Ruto", Quarters(8, 8)}},
+        {},
+        {{"Saria", Quarters(10, 12)}, {"Ruto", Quarters(16, 16)}},
+    };
+    for (const auto& b : steps) {
+        REQUIRE(hud.Step(game, b, 0.15, &log));
+        REQUIRE(hud.Step(game, b, 0.15, &log));
+    }
+    CHECK(game.hidden_lit == 0);   // (before: every one of them hidden while lit)
+    CHECK(game.Shown("Pa_CoopGauge_0"));
+    CHECK(game.Alpha("Pa_CoopGauge_0") == 1.0f);
+    CHECK(game.Shown(HeartName(1, 3)));
+    CHECK(game.Alpha(HeartName(1, 3)) == 1.0f);
+    CHECK(game.Shown("Pa_CoopName_1"));
 }

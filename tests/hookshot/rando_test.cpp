@@ -63,6 +63,7 @@ struct World {
     std::set<std::string> stopped_presets;  // presets whose run is stopped (a timeout, the game closing)
     bool probe = false;                 // Hooks::probe_presets (off: the tests count every run)
     bool spoiler = true;                // generate writes the --spoiler file (false: an OOTRR that writes none)
+    bool silver = false;                // generate places Silver Rupees (a Settings string with shuffle_silver_rupees)
     std::vector<std::string> staged;  // the size tables the last build saw beside it (their text, sorted)
     World() {
         std::error_code ec;
@@ -100,7 +101,11 @@ struct World {
             if (args.size() >= 4 && args[0] == "generate") {
                 const std::string s = args[1].rfind("OOTRR", 0) == 0 ? args[1] : "OOTRR1-P" + args[1];
                 Put(CoopMods::FromUtf8(args[3]), "{\n  \"format\": \"ootrr-seed\",\n  \"seed\": \"" + args[2] +
-                                                     "\",\n  \"settings\": \"" + s + "\",\n  \"placements\": {}\n}\n");
+                                                     "\",\n  \"settings\": \"" + s + "\",\n  \"placements\": {" +
+                                                     (silver ? "\"Ice Cavern Push Block Silver Rupee Center\": "
+                                                               "\"Silver Rupee (Ice Cavern Push Block)\""
+                                                             : "") +
+                                                     "}\n}\n");
                 if (args.size() >= 6 && args[4] == "--spoiler" && spoiler) {
                     Put(CoopMods::FromUtf8(args[5]), "Randomized chests\n  KF Kokiri Sword Chest: " + args[2] + "\n");
                 }
@@ -229,8 +234,8 @@ TEST_CASE("rando: seed words and folders as OOTRR names them") {
 }
 
 TEST_CASE("rando: what to do for the settings, the seeds built and the switches") {
-    const std::vector<Built> built{{"randomizer-AB12", "AB12", "default", ""},
-                                   {"randomizer-ZZ-easy", "ZZ", "easy", ""}};
+    const std::vector<Built> built{{"randomizer-AB12", "AB12", "default", "", true, ""},
+                                   {"randomizer-ZZ-easy", "ZZ", "easy", "", true, ""}};
     {
         const Plan p = Decide({true, "NEW1", "default"}, built, {});
         CHECK(p.what == Plan::Do::build);
@@ -491,7 +496,7 @@ TEST_CASE("rando: row 145 - a seed put in by hand is never switched off behind t
 }
 
 TEST_CASE("rando: row 145 - Decide switches a seed off only when asked, and a host's world gives it back") {
-    const std::vector<Built> built{{"randomizer-AB12", "AB12", "default", ""}, {"randomizer-hand", "HAND", "", ""}};
+    const std::vector<Built> built{{"randomizer-AB12", "AB12", "default", "", true, ""}, {"randomizer-hand", "HAND", "", "", true, ""}};
     const std::vector<CoopMods::Row> both_on{RowNamed("randomizer-AB12", true), RowNamed("randomizer-hand", true)};
     {   // our switch off, not just turned off: only our kit's seed
         const Plan p = Decide({false, "AB12", ""}, built, both_on);
@@ -650,6 +655,103 @@ TEST_CASE("rando: a guest of a host without the randomizer plays without it") {
     CHECK(On(loader, "randomizer-MINE1"));
 }
 
+// Row 359 (rc11 hand shots): a preset taken back in a run that plays the default seed left "Randomizer seed ... is
+// ready" as a restart reason, on the host and on the guest.
+TEST_CASE("rando: row 359 - a preset taken back leaves no restart, alone and as a guest") {
+    for (const bool guest : {false, true}) {
+        CAPTURE(guest);
+        World w;
+        std::string seed;
+        {   // Run 1: switched on, the default seed built.
+            CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+            loader.Start();
+            Rando rando(loader, w.Hooks());
+            rando.Start();
+            w.Settings(loader);
+            REQUIRE(loader.Set(kFolder, "on", "1"));
+            rando.Wait();
+            seed = loader.Value(kId, "seed");
+        }
+        const std::string folder = FolderFor(seed, "default");
+        REQUIRE(fs::exists(w.mods / folder));
+        {   // Run 2: the game started with it (Hookshot indexed it).
+            char line[400];
+            hos_coop_mods_applied_head(line, sizeof line, 2);
+            std::string text = line;
+            hos_coop_mods_applied_row(line, sizeof line, folder.c_str(), 1);
+            text += line;
+            Put(w.mods / HOS_COOP_MODS_APPLIED_FILE, text);
+        }
+        CoopMods::Loader loader(w.mods, {nullptr, 2, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        rando.TakeLines();
+        CHECK_FALSE(loader.RestartNeeded().needed);
+        const std::size_t runs = w.runs.size();
+        const auto set_preset = [&](const std::string& p) {
+            if (guest) {
+                loader.SetHostValues(std::vector<CoopMods::SharedValue>{
+                    {kId, "on", "1"}, {kId, "seed", seed}, {kId, "preset", p}});
+                rando.Recheck();
+            } else {
+                REQUIRE(loader.Set(kFolder, "preset", p));
+            }
+            rando.Wait();
+        };
+        set_preset("keysanity");
+        const std::string tried = FolderFor(seed, "keysanity");
+        CHECK(w.runs.size() == runs + 2);  // built (a real confirm still builds)
+        CHECK(On(loader, tried));
+        CHECK(loader.RestartNeeded().needed);
+        set_preset("default");
+        CHECK(w.runs.size() == runs + 2);  // nothing built again
+        CHECK(On(loader, folder));
+        // (a confirmed preset's seed keeps its honest Off row: switching back costs no rebuild)
+        CHECK(fs::exists(w.mods / tried));
+        CHECK_FALSE(On(loader, tried));
+        const auto why = loader.RestartNeeded().why;
+        for (const std::string& l : why) CHECK(l.find("is ready") == std::string::npos);
+        CHECK_FALSE(loader.RestartNeeded().needed);
+        // (the restart line is not said again)
+        rando.TakeLines();
+        rando.Recheck();
+        rando.Wait();
+        for (const std::string& l : rando.TakeLines()) CHECK(l.find("RESTART") == std::string::npos);
+    }
+}
+
+// Row 359 review (review-c123-30): a seed built in this run for the host's world stays on disk when the session ends
+// before the restart (alone, the guest's own switch on or off): a rejoin plays it without a rebuild.
+TEST_CASE("rando: row 359 - the host's seed built in this run stays when the guest leaves before the restart") {
+    for (const bool own_on : {false, true}) {
+        CAPTURE(own_on);
+        World w;
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        if (own_on) {
+            REQUIRE(loader.Set(kFolder, "on", "1"));
+            rando.Wait();
+        }
+        loader.SetHostValues(std::vector<CoopMods::SharedValue>{{kId, "on", "1"}, {kId, "seed", "HOST7"}});
+        rando.Recheck();
+        rando.Wait();
+        const std::string host = FolderFor("HOST7", "default");
+        REQUIRE(On(loader, host));
+        loader.SetHostValues(std::nullopt);  // the session ends, no restart
+        rando.Recheck();
+        rando.Wait();
+        CHECK(fs::exists(w.mods / host));
+        bool row = false;
+        for (const auto& r : loader.Rows()) row = row || r.name == host;
+        CHECK(row);
+    }
+}
+
 TEST_CASE("rando: a guest restarted on the host's seed is not told to restart again") {
     World w;
     {   // Run 1: joins a host with the randomizer on; the seed is built and the guest is told to restart.
@@ -758,6 +860,8 @@ TEST_CASE("rando: game files of another version than 1.1.1 say what to do") {
     CHECK(BuildFailureHint("error: the game folder has no Pack/Actor/X.pack.zs").find("not version 1.1.1") !=
           std::string::npos);
     CHECK(BuildFailureHint("something else").empty());
+    // OOTRR 0.8.2 (owner 11-29): a seed with Silver Rupee shuffle is made, but its build fails.
+    CHECK(BuildFailureHint("error: chest 'IC Push Block' Silver Rupee not found in the scenes") == kSilverRupeesLine);
     World w;
     w.fail_at = 1;
     w.fail_output = "error: the game folder has no System/Resource/ResourceSizeTable.Product.112.rsizetable.zs\n";
@@ -769,6 +873,33 @@ TEST_CASE("rando: game files of another version than 1.1.1 say what to do") {
     REQUIRE(loader.Set(kFolder, "on", "1"));
     rando.Wait();
     CHECK(rando.Status().find("not version 1.1.1") != std::string::npos);
+}
+
+TEST_CASE("rando: a Settings string with Silver Rupee shuffle is refused before the build (owner 11-29)") {
+    CHECK(SeedSilverRupees("{\"placements\": {\"BotW Basement Silver Rupee Ladders Top\": \"Silver Rupee (Bottom of the Well "
+                           "Basement)\"}}"));
+    // The chests named after silver rupees are in every seed: not the shuffle.
+    CHECK_FALSE(SeedSilverRupees("{\"placements\": {\"Shadow Temple Early Silver Rupee Chest\": \"Bombs (5)\", "
+                                 "\"Gerudo Training Ground Underwater Silver Rupee Chest\": \"Rupee (1)\"}}"));
+    CHECK_FALSE(SeedSilverRupees(""));
+    World w;
+    w.silver = true;
+    CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+    loader.Start();
+    Rando rando(loader, w.Hooks());
+    rando.Start();
+    w.Settings(loader);
+    REQUIRE(loader.Set(kFolder, "settings", "OOTRR1-SILVERON"));
+    REQUIRE(loader.Set(kFolder, "seed", "SILV1"));
+    REQUIRE(loader.Set(kFolder, "on", "1"));
+    rando.Wait();
+    REQUIRE(w.runs.size() == 1);  // generate only: no build that cannot work
+    CHECK(w.runs[0].find(L"generate") != std::wstring::npos);
+    CHECK(rando.Status().find("Silver Rupee shuffle (shuffle_silver_rupees) is on") != std::string::npos);
+    CHECK(rando.Status().find("turn Silver Rupee shuffle off") != std::string::npos);
+    for (fs::directory_iterator d(w.mods), e; d != e; ++d) {
+        CHECK(d->path().filename().string().rfind("randomizer-SILV1", 0) != 0);
+    }
 }
 
 TEST_CASE("rando: the line a guest sends fits a chat line") {
@@ -1046,7 +1177,7 @@ TEST_CASE("rando: only the presets this OOTRR can make are offered, a bad one go
 }
 
 TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to generate (rows 250/255)") {
-    for (const char* p : {"open", "open_fast"}) {
+    for (const char* p : {"open", "open_fast", "full_open"}) {
         const std::string s = OwnPresetString(p);
         CHECK(IsSettingsString(s));
         const auto args = GenerateArgs(p, "abc", "seed.ootrr", "");
@@ -1067,6 +1198,9 @@ TEST_CASE("rando: the kit's own open presets are OOTRR1- strings given to genera
     CHECK(std::string(OwnPresetString("easy")).empty());
     CHECK(GenerateArgs("easy", "abc", "seed.ootrr", "")[1] == "easy");
     CHECK(ManifestText().find("\"value\": \"open\"") != std::string::npos);
+    // full_open (owner 11-29): offered as "Full shuffle (all open)", with no zh name of its own (we add none).
+    CHECK(FolderFor("abc", "full_open") != FolderFor("abc", "open"));
+    CHECK(ManifestText().find("{\"value\": \"full_open\", \"name\": \"Full shuffle (all open)\"}") != std::string::npos);
 }
 
 TEST_CASE("rando: a kit preset's seed built before 0.12.0 is made again under its string's folder (row 53)") {
@@ -1074,13 +1208,13 @@ TEST_CASE("rando: a kit preset's seed built before 0.12.0 is made again under it
     // 0.12.0), so it is never taken; the seed is built under the new name and the old folder is only switched off.
     const std::string now = FolderFor("AB12", "open_fast");
     {
-        const std::vector<Built> built{{"randomizer-AB12-open_fast", "AB12", "open_fast", ""}};
+        const std::vector<Built> built{{"randomizer-AB12-open_fast", "AB12", "open_fast", "", true, ""}};
         const Plan p = Decide({true, "AB12", "open_fast"}, built, {RowNamed("randomizer-AB12-open_fast", true)});
         CHECK(p.what == Plan::Do::build);
         CHECK(p.folder == now);
     }
     {   // built again: the new one on, the old one off (it stays on disk)
-        const std::vector<Built> built{{"randomizer-AB12-open_fast", "AB12", "open_fast", ""}, {now, "AB12", "open_fast", ""}};
+        const std::vector<Built> built{{"randomizer-AB12-open_fast", "AB12", "open_fast", "", true, ""}, {now, "AB12", "open_fast", "", true, ""}};
         const Plan p = Decide({true, "AB12", "open_fast"}, built,
                               {RowNamed("randomizer-AB12-open_fast", true), RowNamed(now, false)});
         CHECK(p.what == Plan::Do::use);
@@ -1198,15 +1332,15 @@ TEST_CASE("rando: a built seed is made again when the other mods' size tables ar
     Plan p;
     const Want want{true, "S1", "default"};
     const std::vector<CoopMods::Row> rows{RowNamed("randomizer-S1", true)};
-    const std::vector<Built> built{{"randomizer-S1", "S1", "default", "coop-tables 1\nx 1 0\n"}};
+    const std::vector<Built> built{{"randomizer-S1", "S1", "default", "coop-tables 1\nx 1 0\n", true, ""}};
     p = Decide(want, built, rows, std::string("coop-tables 1\nx 1 0\n"));
     CHECK(p.what == Plan::Do::nothing);
     p = Decide(want, built, rows, std::string("coop-tables 1\nx 2 5\n"));
     CHECK(p.what == Plan::Do::refresh);
     CHECK(p.folder == "randomizer-S1");
-    p = Decide(want, {{"randomizer-S1", "S1", "default", ""}}, rows, std::string("coop-tables 1\n"));
+    p = Decide(want, {{"randomizer-S1", "S1", "default", "", true, ""}}, rows, std::string("coop-tables 1\n"));
     CHECK(p.what == Plan::Do::refresh);  // built before the stamp: once more
-    p = Decide(want, {{"randomizer-S1", "S1", "default", ""}}, rows);
+    p = Decide(want, {{"randomizer-S1", "S1", "default", "", true, ""}}, rows);
     CHECK(p.what == Plan::Do::nothing);  // (not compared)
 }
 
@@ -1713,6 +1847,31 @@ TEST_CASE("rando: a seed file that places shop items (coop_shop_sale.h)") {
     CHECK_FALSE(SeedShops(""));
 }
 
+TEST_CASE("rando: a seed file that places Gold Skulltula tokens off the Skulltulas (row 331)") {
+    CHECK(SeedTokensOffSkulltulas("{\"placements\": {\"KF GS Know It All House\": \"Bow\", "
+                                  "\"KF Midos Top Left Chest\": \"Gold Skulltula Token\"}}"));
+    CHECK(SeedTokensOffSkulltulas("{\"placements\" :\r\n\t{ \"Kak 10 Gold Skulltula Reward\" :\n \"Gold Skulltula Token\" }}"));
+    // Tokens only on Skulltula spots (shuffled among them), none, or no placements: tokens come only from Skulltulas.
+    CHECK_FALSE(SeedTokensOffSkulltulas("{\"placements\": {\"Deku Tree GS Basement Back Room\": \"Gold Skulltula Token\", "
+                                        "\"SFM GS\": \"Gold Skulltula Token\", \"KF Midos Top Left Chest\": \"Bow\"}}"));
+    CHECK_FALSE(SeedTokensOffSkulltulas("{\"placements\": {\"KF Midos Top Left Chest\": \"Bow\"}}"));
+    CHECK_FALSE(SeedTokensOffSkulltulas("{\"hint\": \"Gold Skulltula Token\"}"));
+    CHECK_FALSE(SeedTokensOffSkulltulas(""));
+}
+
+TEST_CASE("rando: a seed file that shuffles the adult trade items (OOTRR 0.9.0 adult_trade_shuffle)") {
+    // From a full_open seed made by OOTRR 0.9.0: the trade spots and their items are in "placements".
+    CHECK(SeedTradeShuffle("{\"placements\": {\"DMT Trade Broken Sword\": \"Odd Mushroom\", "
+                           "\"KF Midos Top Left Chest\": \"Bow\"}}"));
+    CHECK(SeedTradeShuffle("{\"placements\" :\r\n\t{ \"Ganons Castle Water Trial Right Chest\" :\n \"Claim Check\" }}"));
+    // A default seed: only the child trade items are placed (the adult chain is the game's).
+    CHECK_FALSE(SeedTradeShuffle("{\"placements\": {\"Wasteland Chest\": \"Weird Egg\", "
+                                 "\"Dodongos Cavern Bomb Flower Platform Chest\": \"Zeldas Letter\"}}"));
+    CHECK_FALSE(SeedTradeShuffle("{\"placements\": {\"Claim Check\": \"Bow\"}}"));  // a key, not an item
+    CHECK_FALSE(SeedTradeShuffle("{\"hint\": \"Claim Check\"}"));
+    CHECK_FALSE(SeedTradeShuffle(""));
+}
+
 TEST_CASE("rando: the item a seed file places at a location (row 237, coop_story.h GiftShuffled)") {
     // OOTRR settings/seed.rs: "placements" is an object, location name -> item name.
     const std::string seed = "{\n  \"format\": \"ootrr-seed\",\n  \"settings\": \"OOTRR1-AB\",\n  \"placements\": {\n"
@@ -1746,7 +1905,7 @@ TEST_CASE("rando: the settings string of a seed file") {
 TEST_CASE("rando: a seed built before spoiler.txt and settings.txt is made again once for them") {
     const Want want{true, "S1", "default"};
     const std::vector<CoopMods::Row> rows{RowNamed("randomizer-S1", true)};
-    Built b{"randomizer-S1", "S1", "default", "coop-tables 1\n"};
+    Built b{"randomizer-S1", "S1", "default", "coop-tables 1\n", true, ""};
     CHECK(Decide(want, {b}, rows, std::string("coop-tables 1\n")).what == Plan::Do::nothing);
     b.shared_files = false;
     const Plan p = Decide(want, {b}, rows, std::string("coop-tables 1\n"));
@@ -1993,6 +2152,94 @@ TEST_CASE("rando: a kept archive counts only while its stamp names the archive n
                                fs::path("_coop-archives") / "Mals" / (f + ".txt"), "coop-members 1");
 }
 
+TEST_CASE("rando: a seed made again keeps the kit's merged size table's raised entries (seed-table-fit-0121)") {
+    // rc12 lane1-A 2026-12-02: the seed made again in the game (Plan::Do::refresh, 05:09 AKST) replaced its table, which
+    // merge_tables.py had raised (Character Select's archive merged with the pack's members: 'fit
+    // Pack/Actor/Player_Child.pack 1768176'), with OOTRR's from the other mods' own tables (1,471,864 there): a start
+    // without the merge then loaded the 1,474,696-byte pack. The merge's own output is staged too (OOTRR keeps every
+    // staged table's larger entry), and only while its stamp names the live table.
+    World w;
+    const fs::path live = fs::path("System") / "Resource" / "T.rsizetable.zs";
+    Put(w.mods / "contents" / "0400486024DEC000" / "coop-puppet" / kTable, "puppet");
+    const fs::path seed = w.mods / "randomizer-S1";
+    Put(seed / kTable, "seed merged with fit");
+    Put(seed / kSizeTableKeep / "T.rsizetable.zs", "seed own");
+    PutKeptStamp(seed, fs::path(kSizeTableKeep) / kSizeTableStamp, "coop-merged 1", live);
+    const fs::path other = w.mods / "randomizer-S2";  // (OOTRR's own table: no merge stamp)
+    Put(other / kTable, "seed2 own");
+    const std::vector<CoopMods::Row> rows{RowNamed("randomizer-S1", true), RowNamed("randomizer-S2", true)};
+
+    const auto merged = MergedSeedTables(w.mods, rows);
+    REQUIRE(merged.size() == 1);
+    CHECK(merged[0] == seed / kTable);
+    // Staged after the other mods' tables, with the merged one's bytes.
+    const fs::path stage = w.base / "stage";
+    CHECK(StageSizeTables(w.mods, rows, stage) == 2);
+    CHECK(Get(stage / "0" / kTable) == "puppet");
+    CHECK(Get(stage / "1" / kTable) == "seed merged with fit");
+    // Not in the stamp a seed is refreshed by: the next merge rewrites it (no refresh at every start).
+    const std::string stamp = TablesStamp(w.mods, OtherSizeTables(w.mods, rows));
+    Put(seed / kTable, "seed merged again");
+    PutKeptStamp(seed, fs::path(kSizeTableKeep) / kSizeTableStamp, "coop-merged 1", live);
+    CHECK(TablesStamp(w.mods, OtherSizeTables(w.mods, rows)) == stamp);
+    CHECK(MergedSeedTables(w.mods, rows).size() == 1);
+    // The stamp names an earlier table (OOTRR's new one is live): not the merge's output, not staged.
+    Put(seed / kTable, "ootrr new");
+    CHECK(MergedSeedTables(w.mods, rows).empty());
+    // A stopped re-write: `out` names a file never written, `prev` the live one: still the merge's output.
+    Put(seed / fs::path(kSizeTableKeep) / kSizeTableStamp,
+        "coop-merged 1\nout x 3 0000000000000000\nprev " + KeptStampLine(seed, live) + "\n");
+    CHECK(MergedSeedTables(w.mods, rows).size() == 1);
+    // A seed switched off in the Mods tab: left out. No kept copy: left out.
+    CHECK(MergedSeedTables(w.mods, {RowNamed("randomizer-S1", false)}).empty());
+    fs::remove(seed / kSizeTableKeep / "T.rsizetable.zs");
+    CHECK(MergedSeedTables(w.mods, rows).empty());
+    fs::remove_all(stage);
+}
+
+TEST_CASE("rando: the seed made again in the game keeps what the kit's merge raised in its table (rc12 05:09)") {
+    World w;
+    const fs::path seed = w.mods / "randomizer-FIT1";
+    const fs::path live = fs::path("System") / "Resource" / "T.rsizetable.zs";
+    {   // Run 1: the seed is built while there is no pack yet.
+        CoopMods::Loader loader(w.mods, {nullptr, 1, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        w.Settings(loader);
+        REQUIRE(loader.Set(kFolder, "seed", "FIT1"));
+        REQUIRE(loader.Set(kFolder, "on", "1"));
+        rando.Wait();
+        REQUIRE(Get(seed / kTable) == "game");
+    }
+    // The kit makes the pack, and its merge raises entries in the seed's table (merge_tables.py merge_one: the seed's
+    // own kept, a stamp naming the merged table).
+    Put(w.mods / "contents" / "0400486024DEC000" / "coop-puppet" / kTable, "puppet");
+    Put(seed / kSizeTableKeep / "T.rsizetable.zs", "game");
+    Put(seed / kTable, "game|fit Player_Child.pack");
+    PutKeptStamp(seed, fs::path(kSizeTableKeep) / kSizeTableStamp, "coop-merged 1", live);
+    PlaysSeed(w, "randomizer-FIT1", 2);
+    {   // Run 2: made again for the pack's table, in the game: the merge's raise stays in the new table.
+        CoopMods::Loader loader(w.mods, {nullptr, 2, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        CHECK(Count(rando.TakeLines(), RefreshLine("FIT1")) == 1);
+        CHECK(w.staged == std::vector<std::string>{"game|fit Player_Child.pack", "puppet"});
+        CHECK(Get(seed / kTable) == "game+game|fit Player_Child.pack+puppet");
+    }
+    {   // Run 3: the new table is the seed's (no merge since): nothing to do, nothing made again.
+        PlaysSeed(w, "randomizer-FIT1", 3);
+        CoopMods::Loader loader(w.mods, {nullptr, 3, nullptr, nullptr});
+        loader.Start();
+        Rando rando(loader, w.Hooks());
+        rando.Start();
+        rando.Wait();
+        CHECK(Count(rando.TakeLines(), RefreshLine("FIT1")) == 0);
+    }
+}
+
 TEST_CASE("rando: a seed the kit merged other mods' saved values and archives into (report 206)") {
     World w;
     const fs::path seed = w.mods / "randomizer-S2";
@@ -2033,6 +2280,91 @@ TEST_CASE("rando: a refreshed seed gets its own actor tables back and loses the 
     CHECK_FALSE(fs::exists(seed / "_coop-rows"));
     CHECK(PutBackKeptRows(seed) == 0);  // (nothing kept: nothing to do)
     CHECK(Get(seed / kActors) == "the seed own");
+}
+
+TEST_CASE("rando: seed-rows-fit: a refresh built with the seed's merged table keeps the merged rows, else puts them back") {
+    const fs::path seed = fs::path("mods") / "randomizer-S1";
+    const fs::path res = seed / "romfs" / "System" / "Resource";
+    const std::vector<fs::path> merged = {res / "ResourceSizeTable.Product.110.rsizetable.zs"};
+    const std::vector<fs::path> one = {"ResourceSizeTable.Product.110.rsizetable.zs"};
+    CHECK(RefreshKeepsMerged(merged, seed, one));                        // (its merged table was staged: kept)
+    CHECK_FALSE(RefreshKeepsMerged({}, seed, one));                      // (no kit merge: rows back, as before)
+    CHECK_FALSE(RefreshKeepsMerged(merged, seed, {}));                   // (nothing replaced: nothing to judge)
+    CHECK_FALSE(RefreshKeepsMerged(merged, fs::path("mods") / "randomizer-S2", one));   // (another seed's merge)
+    CHECK_FALSE(RefreshKeepsMerged(merged, seed, {one[0], fs::path("Other.rsizetable.zs")}));   // (one not merged)
+}
+
+TEST_CASE("rando: seed-rows-fit: a seed the kit merged the other mods' tables into is current, no refresh") {
+    const Want want{true, "S1", "default"};
+    const std::vector<CoopMods::Row> rows{RowNamed("randomizer-S1", true)};
+    const std::string built_beside = "coop-tables 1\nx 1 0\n";    // (its coop-tables.txt: an older pack)
+    const std::string now = "coop-tables 1\nx 2 5\n";             // (the pack made again since)
+    const std::string inputs = "coop-tables 1\nx 2 4\n";          // (the same tables as they shipped)
+    Built merged{"randomizer-S1", "S1", "default", built_beside, true, inputs};
+    CHECK(Decide(want, {merged}, rows, now, inputs).what == Plan::Do::nothing);   // (merged-current: no refresh)
+    CHECK(BuiltCurrent(merged, now, inputs));
+    CHECK(Decide(want, {merged}, rows, now, std::string("coop-tables 1\nx 3 6\n")).what == Plan::Do::refresh);  // stale
+    CHECK(Decide(want, {merged}, rows, now).what == Plan::Do::refresh);           // (no inputs given: as before)
+    Built unmerged{"randomizer-S1", "S1", "default", built_beside, true, ""};
+    CHECK(Decide(want, {unmerged}, rows, now, inputs).what == Plan::Do::refresh);  // (no kit merge: as before)
+    CHECK_FALSE(BuiltCurrent(unmerged, now, std::string()));   // (an empty merge never matches)
+    CHECK(BuiltCurrent(unmerged, built_beside, std::nullopt));   // (built beside them: current, as before)
+}
+
+TEST_CASE("rando: seed-rows-fit: the kit's `in` lines and the other mods' tables now compare as merge_tables writes them") {
+    World w;
+    const fs::path res = fs::path("romfs") / "System" / "Resource";
+    const std::string table = "ResourceSizeTable.Product.110.rsizetable.zs";
+    const fs::path seed = w.mods / "randomizer-S1";
+    const fs::path pack = w.mods / "contents" / "0100F2C0115B6000" / "coop-puppet";
+    const fs::path buddy = w.mods / "bestbuddy";
+    Put(seed / res / table, "the seed merged");
+    Put(seed / kSizeTableKeep / table, "the seed own");
+    Put(pack / res / table, "the pack raised by an earlier start");   // (the pack won once: its own kept)
+    Put(pack / kSizeTableKeep / table, "the pack as shipped");
+    const auto line_of = [&](const fs::path& live, const std::string& bytes) {
+        return CoopMods::ToUtf8(live.lexically_relative(w.mods)) + " " + std::to_string(bytes.size()) + " " +
+               Fnv64Hex(bytes);
+    };
+    const std::string pack_live = Get(pack / res / table);
+    Put(pack / kSizeTableKeep / kSizeTableStamp, "coop-merged 1\nout " + line_of(pack / res / table, pack_live) + "\n");
+    Put(buddy / res / table, "buddy's own");
+    const auto stamp_seed = [&](const std::string& pack_bytes) {
+        Put(seed / kSizeTableKeep / kSizeTableStamp,
+            "coop-merged 1\nout " + line_of(seed / res / table, Get(seed / res / table)) + "\nin " +
+                line_of(pack / res / table, pack_bytes) + "\nin " + line_of(buddy / res / table, "buddy's own") +
+                "\nfit RSDB/ActorInfo.Product.110.rstbl.byml 5040\n");
+    };
+    stamp_seed("the pack as shipped");   // (merge_tables in_line: the pack's table read as it shipped)
+    const std::vector<fs::path> others = OtherSizeTables(w.mods, {});
+    CHECK(others.size() == 2);   // (the seed's own is never an input)
+    const std::string in = SeedMergedIn(w.mods, seed);
+    CHECK(in.rfind("coop-tables 1\n", 0) == 0);
+    CHECK(in == MergeInputs(w.mods, others));
+    CHECK(in != TablesStamp(w.mods, others));   // (the pack's live table is its earlier raise, not what was merged)
+    // A new pack put in (its stamp no longer names it): the merge is stale until the kit merges again.
+    Put(pack / res / table, "a new pack");
+    CHECK(SeedMergedIn(w.mods, seed) != MergeInputs(w.mods, OtherSizeTables(w.mods, {})));
+    stamp_seed("a new pack");   // (the next start's merge)
+    CHECK(SeedMergedIn(w.mods, seed) == MergeInputs(w.mods, OtherSizeTables(w.mods, {})));
+    // Another mod switched on (or off) since the merge: not the same inputs.
+    Put(w.mods / "zz-more" / res / table, "more");
+    CHECK(SeedMergedIn(w.mods, seed) != MergeInputs(w.mods, OtherSizeTables(w.mods, {})));
+    fs::remove_all(w.mods / "zz-more");
+    // The seed built again (its table no longer the one the stamp names): no merge counts.
+    Put(seed / res / table, "a new seed");
+    CHECK(SeedMergedIn(w.mods, seed).empty());
+    // A stamp with no `in` lines (fit_in_place: only raised) is no merge either.
+    Put(seed / kSizeTableKeep / kSizeTableStamp,
+        "coop-merged 1\nout " + line_of(seed / res / table, "a new seed") + "\nfit RSDB/ActorInfo.Product.110.rstbl.byml 5\n");
+    CHECK(SeedMergedIn(w.mods, seed).empty());
+    // Scan carries it.
+    stamp_seed("a new pack");
+    Put(seed / kSeedFile, "S1");
+    Put(seed / kPresetFile, "default");
+    const std::vector<Built> built = Scan(w.mods);
+    REQUIRE(built.size() == 1);
+    CHECK(built[0].merged_in == MergeInputs(w.mods, OtherSizeTables(w.mods, {})));
 }
 
 // ---- a seed put in by hand that every player has (Nax 2026-11-20: OOTRR built from source, the folder sent by hand) ----
@@ -2077,7 +2409,7 @@ TEST_CASE("rando: a guest keeps the host's hand-put seed only when it has the sa
     want = Want{true, "HOST8", "default"};
     want.guest = true;
     want.host_hand = want.keep = "randomizer-hand";
-    const std::vector<Built> built = {{"randomizer-HOST8", "HOST8", "default", "", true}};
+    const std::vector<Built> built{{"randomizer-HOST8", "HOST8", "default", "", true, ""}};
     rows.push_back(RowNamed("randomizer-HOST8", true));
     p = Decide(want, built, rows);
     CHECK(std::find(p.off.begin(), p.off.end(), "randomizer-hand") != p.off.end());
@@ -2173,8 +2505,8 @@ TEST_CASE("rando: the seed this run plays is a hand-put one only when not ours")
     hand.on_now = true;
     CoopMods::Row mine = RowNamed("randomizer-MINE1", true);
     mine.on_now = true;
-    const std::vector<Built> built = {{"randomizer-MINE1", "MINE1", "default", "", true},
-                                      {"randomizer-hand", "HAND", "", "", true}};
+    const std::vector<Built> built{{"randomizer-MINE1", "MINE1", "default", "", true, ""},
+                                   {"randomizer-hand", "HAND", "", "", true, ""}};
     CHECK(HandPlaying(built, {RowNamed("hd", true), hand}) == "randomizer-hand");
     CHECK(HandPlaying({}, {hand}) == "randomizer-hand");  // (no coop-seed.txt: from OOTRR's page, still a seed folder)
     CHECK(HandPlaying(built, {mine, hand}).empty());       // our seed wins: the host's Mods-tab seed is sent instead

@@ -59,12 +59,16 @@ NOT_HOSTING = r"coop: multiplayer tab: test host: .*not hosting"   # coop_pause.
                    # ("... came with the game's start and is in a game: not hosting")
 START_ENDED = r"coop: multiplayer tab: co-op that came with the game's start ended"   # coop_pause.cpp:213
 ANNOUNCED = r"coop: lan: this game is announced on the local network"             # coop_lan_net.cpp:115
+HOST_BOUND = r"coop: host: listening on port %d \("   # server/host_service.cpp:215 (say: the port the host's server BOUND)
 WELCOMED = r"coop: welcomed as player \d+ on "                                    # lichii/hook/coop_hook.cpp:2779
 NO_CRASH = r"CRASH: exception|unhandled exception|fault at"                      # test_lan251 NO_CRASH
-VCORES = re.compile(r"vcores: .*waited (\d+) ms for a core")                     # the player's stall line (playerbug-292.md)
+VCORES = re.compile(r"vcores: .*waited (\d+(?:\.\d+)?) ms for a core")          # the player's stall line (playerbug-292.md)
 
 WINDOWS = 13          # full 5 s windows of A judged: 65 s, two of the 30 s network reads (kNetworksEveryMs)
 MAX_SPIKY = 1         # windows of A with an over-40 present allowed (the player's signature: >= 2 of 13)
+SETTLE = 2            # windows dropped after `resume`: the partial one, and the first full one, which carries the
+                      # bridge hold's end (an 8-9 s held frame: its GPU catch-up presents over 40 ms in every run,
+                      # gate-hostmenu-309d7180 and tb-gate-hostmenu-f9f3b9c2-2; a player's game is never held)
 
 
 def session_runner(pair):
@@ -72,13 +76,28 @@ def session_runner(pair):
         return json.load(f).get("runner") or {}
 
 
+def prove_hosting(pair, row):
+    """Set-up proof of the host-in-game boot: A hosts by its menu on the session's port, announces, B is welcomed there."""
+    port = int(session_runner(pair).get("port") or 0)
+    if not port:
+        raise SetupFail("%s: no port in the session's runner" % row)
+    # (HOST_BOUND, review-rows-c130-12 fps-spike-182cd53b SUSPECT: an orphan coop_server held the session port, A's host
+    # bound the next one (:27521) and B joined the orphan on :27520 alone; TEST_HOST_ON and B's WELCOMED both named
+    # :27520, so the old proof passed with the games in no one session)
+    for x, rx in (("A", TEST_HOST_ON % port), ("A", LISTENING), ("A", HOST_BOUND % port), ("A", ANNOUNCED),
+                  ("B", WELCOMED + re.escape("127.0.0.1:%d" % port))):
+        if not any(re.search(rx, ln) for ln in pair.log[x].since(0)):
+            raise SetupFail("%s: the host-in-game boot gave no %s log /%s/" % (row, x, rx))
+    return port
+
+
 def judge_spikes(win, vcore_lines=()):
     """(bad, note) for A's full windows `win` ([(fps, s, buckets)], buckets[5] = presents over 40 ms)."""
     spiky = [i for i, (_, _, b) in enumerate(win) if b[5] > 0]
     mean = sum(f for f, _, _ in win) / max(1, len(win))
-    waits = [int(m.group(1)) for m in map(VCORES.search, vcore_lines) if m]
+    waits = [float(m.group(1)) for m in map(VCORES.search, vcore_lines) if m]   # ("waited 96.4 ms": tenths)
     note = "A hosting: %d windows, fps mean %.1f, windows with an over-40 present %s, vcores waits max %s ms" % (
-        len(win), mean, spiky or "none", max(waits) if waits else "none")
+        len(win), mean, spiky or "none", "%.1f" % max(waits) if waits else "none")
     bad = []
     if len(spiky) > MAX_SPIKY:
         bad.append("%s: more than %d spiky windows (the player's 30 s signature)" % (note, MAX_SPIKY))
@@ -93,20 +112,14 @@ def judge_spikes(win, vcore_lines=()):
 def test_host_menu_no_spikes(pair):
     with pair.setup():
         need_child_in_play(pair)
-        port = int(session_runner(pair).get("port") or 0)
-        if not port:
-            raise SetupFail("292: no port in the session's runner")
-        for x, rx in (("A", TEST_HOST_ON % port), ("A", LISTENING), ("A", ANNOUNCED),
-                      ("B", WELCOMED + re.escape("127.0.0.1:%d" % port))):
-            if not any(re.search(rx, ln) for ln in pair.log[x].since(0)):
-                raise SetupFail("292: the host-in-game boot gave no %s log /%s/" % (x, rx))
+        prove_hosting(pair, "292")
         mark = pair.log["A"].mark()
     for x in ("A", "B"):
         pair.call(x, "resume")
     got = []
     try:
         while True:
-            got = windows(pair.log["A"].since(mark))[1:]       # [1:]: the partial first one
+            got = windows(pair.log["A"].since(mark))[SETTLE:]  # (the partial first one and the hold's end)
             if len(got) >= WINDOWS:
                 break
             pair.deadline.check("%d full vi windows of A (have %d)" % (WINDOWS, len(got)))
@@ -139,7 +152,7 @@ def run_170(pair, dead, host, password, boot_a=BOOT_A, boot_b=BOOT_B):
     """The step itself, after the set-up (the selftests drive it with a fake live.py)."""
     pair.rejoin("B", boot=boot_b, env=["LICHII_COOP_SERVER=127.0.0.1:%d" % dead,
                                        "LICHII_COOP_TEST_HOST=%d:%s" % (host, password)])
-    pair.until("170: B in play on its dead server line", lambda: pair.in_play(pair.state("B")), max_frames=1800)
+    pair.until("170: B in play on its dead server line", lambda: pair.ready("B"), max_frames=1800)
     pair.never_log("B", WELCOMED)                     # (no server runs on that port)
     pair.act("B", "menu host")
     pair.expect_log("B", TEST_HOST_ON % host, max_frames=600)
@@ -163,7 +176,7 @@ def run_170(pair, dead, host, password, boot_a=BOOT_A, boot_b=BOOT_B):
     pair.rejoin("A", boot=boot_a)
     for x in ("A", "B"):
         pair.expect_log(x, WELCOMED, max_frames=900)
-    pair.until("back: both in play", lambda: all(pair.in_play(pair.state(x)) for x in ("A", "B")), max_frames=1800)
+    pair.until("back: both in play", lambda: all(pair.ready(x) for x in ("A", "B")), max_frames=1800)
     pair.notes.append("170: B's dead line 127.0.0.1:%d, B hosted on %d, A welcomed there; session back" % (dead, host))
 
 

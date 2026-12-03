@@ -237,6 +237,51 @@ class Locks(Base):
         self.assertTrue(hs.wait_free(os.path.join(self.root, "lane1.lock"), 30, say=q))
 
 
+class StaleLaneLock(Base):
+    """puppet-split-423-2 (18:12 fallback-plus prep SETUP-FAIL 'lane 1 is not free'): lane1-A.lock of a watchdog
+    killed outright at 16:43 (pid 28840). A lock whose owner pid is dead, or now names another process (Windows reuses
+    pids), is stale: the next job logs it and takes the lane."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = os.path.join(self.tmp, "root")
+        os.makedirs(self.root)
+        self.said = []
+
+    def left(self, name, pid, started):
+        p = os.path.join(self.root, hs.LOCK_NAMES[name])
+        os.makedirs(p)
+        write(os.path.join(p, "owner.txt"), json.dumps({"owner": "live.py session old", "pid": pid,
+                                                        "started": started, "host": hs.host_id(),
+                                                        "time": time.time()}))
+
+    def test_a_lock_of_a_dead_owner_is_logged_and_taken(self):
+        self.left("lane1-A", 999999, None)   # (no such pid)
+        self.assertTrue(lanes.lock_acquire(1, "fallback prep", root=self.root, say=self.said.append))
+        self.assertTrue(any("stale" in m and "live.py session old" in m for m in self.said), self.said)
+        self.assertTrue(any("lane1.lock taken by fallback prep" in m for m in self.said), self.said)
+
+    def test_a_reused_pid_does_not_keep_the_lock(self):
+        # the owner's pid is this test's own process (alive), but the lock says it started at another time
+        self.left("lane1", os.getpid(), 1)
+        self.assertEqual(lanes.live_lock(self.root, "lane1"), "")
+        self.assertIn("another process", hs.lock_stale(os.path.join(self.root, "lane1.lock")))
+        self.assertTrue(lanes.lock_acquire(1, "next job", root=self.root, say=self.said.append))
+        self.assertTrue(any("stale" in m for m in self.said), self.said)
+
+    def test_the_same_live_owner_keeps_its_lock(self):
+        self.left("lane1", os.getpid(), hs.pid_started(os.getpid()))
+        self.assertEqual(lanes.live_lock(self.root, "lane1"), "live.py session old")
+        self.assertEqual(hs.lock_stale(os.path.join(self.root, "lane1.lock")), "")
+        self.assertFalse(lanes.lock_acquire(1, "next job", root=self.root, say=self.said.append))
+
+    def test_a_new_lock_records_its_owner_start(self):
+        self.assertTrue(lanes.lock_acquire(2, "run", root=self.root, say=self.said.append, pid=os.getpid()))
+        info = hs.lock_info(os.path.join(self.root, "lane2.lock"))
+        self.assertEqual(info["started"], hs.pid_started(os.getpid()))
+        self.assertIsNotNone(info["started"])
+
+
 class PidAlive(unittest.TestCase):
     def test_a_probe_that_cannot_tell_counts_as_alive(self):
         # A busy PC once made one tasklist call come back empty: the watchdog read "game B ended" and quit both games.

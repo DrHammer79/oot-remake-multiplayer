@@ -986,6 +986,7 @@ TEST_CASE("flag watcher, host: the host's save load resets the group to its save
   store.set(kDoor, 1);
   store.set(kKey0, 1);
   w.frame(store);
+  w.reset();  // row 360: a new connection, so this is the host's first save load of it (mid-session: kept)
   // The host goes to the title screen and loads an older save: the door is
   // shut and the key unused in it.
   w.set_loading(true);
@@ -1579,6 +1580,7 @@ TEST_CASE("flag watcher: the host's save load through the title with a scene rea
   game_store.set(kDekuMap, 1);
   game_store.set(kDekuCompass, 1);
   w.frame(store);  // in play: the old save's map and compass
+  w.reset();       // row 360: a new connection: this load is its first and decides (mid-session it is kept)
   // The title menu: a scene is still read there, so only the title sign says it is a save load.
   w.set_loading(true);
   w.set_title(true);
@@ -1611,6 +1613,7 @@ TEST_CASE("flag watcher: the game's own load nodes make the save load, Link read
   w.frame(store);
   game_store.set(kDekuMap, 1);
   w.frame(store);  // in play: the old save's map
+  w.reset();       // row 360: a new connection: this load is its first and decides (mid-session it is kept)
   w.note_save_load_start();
   w.set_loading(false);  // Link still read
   game_store.set(kDekuMap, 0);  // the new save has no map
@@ -2051,11 +2054,12 @@ TEST_CASE("flag watcher: a one-way room flag the game resets is no save load and
   }
   CHECK(w.stats().host_resets == 0);
 
-  // A real save load (two saved flags back) leaves the one-way flag out.
+  // A real save load (two saved flags back) leaves the one-way flag out (row 360: the first of a new connection).
   store.set(kDoor, 1);
   store.set(kKey0, 1);
   store.set(kChest, 1);
   w.frame(store);
+  w.reset();
   w.set_loading(true);
   w.set_scene(false);  // the title screen and file select: no scene loaded
   for (int i = 0; i < FlagWatcher::kTitleFrames; ++i) w.frame(store);
@@ -2244,6 +2248,7 @@ TEST_CASE("flag watcher, host: flags back early in the title, the title long eno
   store.set(kDoor, 1);
   store.set(kKey0, 1);
   w.frame(store);
+  w.reset();  // row 360: the first load of a new connection decides (mid-session a save behind the group is kept)
   w.set_loading(true);
   w.set_scene(false);
   w.frame(store);
@@ -2413,6 +2418,103 @@ TEST_CASE("token guard: a token another player took, counted again here, is put 
   store.set(kSkull2, 1);
   store.tokens(7);
   CHECK(has(entries(w.frame(store)), token_delta(1)));
+}
+
+// Row 331 (local co-op randomizer: a Gold Skulltula token did not raise the count): a seed puts tokens in
+// chests and pots, so a token comes with no Skulltula key, and the guard put it back for 5 minutes after
+// another player's Skulltula.
+TEST_CASE("token guard: a randomizer token from a chest after another player's Skulltula counts") {
+  TokenStore store = token_game();
+  const FlagKey chest = FlagKey::key64_flag(0x11223344aabbccddull);
+  store.set(chest, 0);
+  FlagWatcher w(token_shared(), FlagRole::player);
+  guard(w);
+  w.set_tokens_anywhere(true);  // the seed places tokens off the Skulltulas
+  CHECK(w.share_pickup(chest));
+  w.frame(store);
+  w.receive(state({entry(kSkull, 1), token_total(6)}));  // another player's Skulltula
+  w.frame(store);
+  CHECK(store.tokens() == 6);
+  // Our Link opens a chest; the token comes out a few seconds later.
+  store.set(chest, 1);
+  CHECK(has(entries(w.frame(store)), entry(chest, 1)));
+  for (int f = 0; f < 4 * 60; ++f) w.frame(store);
+  store.tokens(7);
+  const auto sent = run_hold(w, store);
+  CHECK(sent == std::vector{token_delta(1)});
+  CHECK(store.tokens() == 7);
+  CHECK(w.stats().counts_guarded == 0);
+}
+
+TEST_CASE("token guard: tokens only on Skulltulas: the copy taken again after a chest is still put back") {
+  // Review of 5496c12d5: with no seed (or the Skulltulas vanilla) a token comes only from a Skulltula, so a
+  // pickup of ours just before does not pay a gain while another player's take is pending.
+  TokenStore store = token_game();
+  const FlagKey chest = FlagKey::key64_flag(0x11223344aabbccddull);
+  store.set(chest, 0);
+  FlagWatcher w(token_shared(), FlagRole::player);
+  guard(w);
+  CHECK(w.share_pickup(chest));
+  w.frame(store);
+  w.receive(state({entry(kSkull, 1), token_total(6)}));  // another player's Skulltula
+  w.frame(store);
+  store.set(chest, 1);  // our chest (rupees)
+  w.frame(store);
+  for (int f = 0; f < 2 * 60; ++f) w.frame(store);
+  store.tokens(7);  // the token copy that stayed here, taken again
+  const auto sent = run_hold(w, store);
+  CHECK_FALSE(has(sent, token_delta(1)));
+  CHECK(store.tokens() == 6);
+  CHECK(w.stats().counts_guarded == 1);
+  // Two gains after one take and a chest: one put back, the other paid by the chest.
+  store.set(kSkull2, 0);
+  w.receive(state({entry(kSkull2, 1), token_total(6)}));
+  w.frame(store);
+  const FlagKey pot = FlagKey::key64_flag(0x5566778899aabbccull);
+  store.set(pot, 0);
+  CHECK(w.share_pickup(pot));
+  w.frame(store);
+  store.set(pot, 1);
+  w.frame(store);
+  store.tokens(8);
+  CHECK(run_hold(w, store) == std::vector{token_delta(1)});
+  CHECK(store.tokens() == 7);
+  CHECK(w.stats().counts_guarded == 2);
+}
+
+TEST_CASE("token guard: one take elsewhere puts back one gain only") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::player);
+  guard(w);
+  w.frame(store);
+  w.receive(state({entry(kSkull, 1), token_total(6)}));
+  w.frame(store);
+  // The copy of that token stayed here and our Link takes it: put back.
+  store.tokens(7);
+  CHECK(run_hold(w, store).empty());
+  CHECK(store.tokens() == 6);
+  CHECK(w.stats().counts_guarded == 1);
+  // A minute later a token with no key we know of (a randomizer's reward): that take is used up, it counts.
+  for (int f = 0; f < 60 * 60; ++f) w.frame(store);
+  store.tokens(7);
+  CHECK(run_hold(w, store) == std::vector{token_delta(1)});
+  CHECK(store.tokens() == 7);
+  CHECK(w.stats().counts_guarded == 1);
+}
+
+TEST_CASE("token guard: two gains at once after one take: one is put back, one counts") {
+  TokenStore store = token_game();
+  FlagWatcher w(token_shared(), FlagRole::player);
+  guard(w);
+  w.frame(store);
+  w.receive(state({entry(kSkull, 1), token_total(6)}));
+  w.frame(store);
+  store.tokens(8);
+  CHECK(run_hold(w, store) == std::vector{token_delta(1)});
+  CHECK(store.tokens() == 7);
+  const auto told = w.take_counts_guarded();
+  REQUIRE(told.size() == 1);
+  CHECK(told[0].amount == 1);
 }
 
 TEST_CASE("token guard: a give-back while the gain is held cancels it") {
@@ -3309,7 +3411,9 @@ TEST_CASE("dungeon items: the host's save load gives every game that save's keys
     t.run();
     REQUIRE(t.keys(t.guest_game) == 3);
     REQUIRE(t.guest_game.get(r.compass) == 1);
-    // The host loads another file: one key, the map only.
+    // The host loads another file: one key, the map only (row 360: the first load of a new connection, so the
+    // host's file decides; mid-session a save behind the group keeps the group's progress).
+    t.host.reset();
     t.host.note_save_load_start();
     t.keys(t.host_game, 1);
     t.host_game.set(r.boss_key, 0);
@@ -4554,4 +4658,257 @@ TEST_CASE("keep local: two Not shared racers each reach 10 tokens: each claims i
   CHECK(b.get(kWalletM) == 0);
   CHECK(wa->stats().rewards_guarded == 0);
   CHECK(wb->take_rewards_guarded().empty());
+}
+
+// Row 360 (meeshmouse, host, 3 players): the host loaded an older save mid-session with the guests still in; hours
+// later Sheik's Minuet played again in Sacred Forest Meadow in a game that had the Bow, the Boss Key and half the
+// Forest Temple. The host's load sent its older save as FLAG_RESET: every shared value it lowered (story scenes,
+// dungeon state, quests) went back for the whole group, items came back later. A save behind the group loaded
+// mid-session now keeps the group's progress: it goes back into the host's game, nothing is reset.
+namespace {
+
+constexpr FlagKey kR360Hookshot{0x8573d2cdu, 0};  // PouchData.Item_Hookshot.StockNum (item, max)
+constexpr FlagKey kR360Song{0xdc0a0b54u, 0};      // IsGet.Item_Melody_ForestMinuet (item, any)
+constexpr FlagKey kR360Scene{0x5a4adf3fu, 0};     // HavePlayedEvent.Dm_MelodyGet_Forest (story scene)
+constexpr FlagKey kR360Room{0x7a5e0001u, 0};      // a dungeon's shared state (plain shared Bool)
+constexpr FlagKey kR360Blocker{0x3b320c55u, 0};   // KokiriForest_Npc_Kokiri_Mido_Adult_Blocker (down-only)
+constexpr FlagKey kR360Other{0x7a5e0002u, 0};     // a plain shared Bool the old save has and the group not
+
+struct R360 {
+  FakeStore game;
+  FakeStore& store = game;
+  FlagWatcher w{SharedFlags({kR360Hookshot, kR360Song, kR360Scene, kR360Room, kR360Blocker, kR360Other}),
+                FlagRole::host};
+  R360() {
+    game.values[kR360Hookshot] = entry(kR360Hookshot, 1, proto::FlagKind::int32);
+    game.set(kR360Song, 1);
+    game.set(kR360Scene, 1);
+    game.set(kR360Room, 1);
+    game.set(kR360Blocker, 0);  // Mido stepped aside
+    game.set(kR360Other, 0);
+    w.share_down_only(kR360Blocker);
+  }
+  // The host plays, then goes to the title and loads a save: `older` is what that save has.
+  std::vector<proto::Message> load(const std::vector<std::pair<FlagKey, proto::FlagEntry>>& older,
+                                   std::optional<FlagWatcher::SaveLoadSeen>* seen = nullptr) {
+    for (int i = 0; i < 3; ++i) w.frame(store);  // play as host
+    w.set_loading(true);
+    w.set_scene(false);
+    for (int i = 0; i < FlagWatcher::kTitleFrames; ++i) CHECK(w.frame(store).empty());
+    for (const auto& [k, v] : older) game.values[k] = v;
+    std::vector<proto::Message> all;
+    for (auto& m : decode(w.frame(store))) all.push_back(std::move(m));
+    if (seen) *seen = w.take_save_load();
+    w.set_scene(true);
+    w.set_loading(false);
+    for (int i = 0; i <= FlagWatcher::kSettleFrames + 1; ++i) {
+      for (auto& m : decode(w.frame(store))) all.push_back(std::move(m));
+    }
+    return all;
+  }
+};
+
+const std::vector<std::pair<FlagKey, proto::FlagEntry>> kR360Older{
+    {kR360Hookshot, entry(kR360Hookshot, 0, proto::FlagKind::int32)},
+    {kR360Song, entry(kR360Song, 0)},
+    {kR360Scene, entry(kR360Scene, 0)},
+    {kR360Room, entry(kR360Room, 0)},
+    {kR360Blocker, entry(kR360Blocker, 1)},
+};
+
+}  // namespace
+
+TEST_CASE("flag watcher, host: an older save loaded mid-session keeps the group's progress (row 360)") {
+  R360 t;
+  std::optional<FlagWatcher::SaveLoadSeen> seen;
+  const auto all = t.load(kR360Older, &seen);
+  for (const auto& m : all) CHECK_FALSE(std::holds_alternative<proto::FlagReset>(m));
+  // The group's progress is back in the host's game: Sheik's Minuet scene stays played, the song and the
+  // Hookshot stay got, the dungeon's state stays, Mido stays out of the way.
+  CHECK(t.game.get(kR360Scene) == 1);
+  CHECK(t.game.get(kR360Song) == 1);
+  CHECK(t.game.get(kR360Hookshot) == 1);
+  CHECK(t.game.get(kR360Room) == 1);
+  CHECK(t.game.get(kR360Blocker) == 0);
+  CHECK(t.w.stats().kept_loads == 1);
+  CHECK(t.w.stats().other_play_loads == 0);
+  CHECK(t.w.stats().host_resets == 0);
+  CHECK_FALSE(t.w.take_reset());  // the hook keeps its session-wide state (bosses, kept breaks, the save planner)
+  REQUIRE(seen.has_value());
+  CHECK(seen->kept);
+  CHECK_FALSE(seen->retry);
+  // Nothing goes out for the put-back values: the group never had them lower.
+  for (const auto& m : all) {
+    if (const auto* s = std::get_if<proto::FlagState>(&m)) CHECK(s->flags.empty());
+  }
+}
+
+TEST_CASE("flag watcher, host: a kept load still sends what the save is ahead in (row 360)") {
+  R360 t;
+  auto older = kR360Older;
+  older.emplace_back(kR360Other, entry(kR360Other, 1));  // a plain shared Bool the group lacks
+  const auto all = t.load(older);
+  std::vector<proto::FlagEntry> sent;
+  for (const auto& m : all) {
+    CHECK_FALSE(std::holds_alternative<proto::FlagReset>(m));
+    if (const auto* s = std::get_if<proto::FlagState>(&m)) sent.insert(sent.end(), s->flags.begin(), s->flags.end());
+  }
+  CHECK(sent == std::vector{entry(kR360Other, 1)});
+  CHECK(t.game.get(kR360Other) == 1);
+  CHECK(t.game.get(kR360Scene) == 1);
+  CHECK(t.w.stats().kept_loads == 1);
+}
+
+TEST_CASE("flag watcher, host: a save ahead of the group in an item still decides (another file, row 360)") {
+  R360 t;
+  t.game.values[kR360Hookshot] = entry(kR360Hookshot, 0, proto::FlagKind::int32);  // the group has no Hookshot
+  auto older = kR360Older;
+  older.erase(older.begin());
+  older.emplace_back(kR360Hookshot, entry(kR360Hookshot, 1, proto::FlagKind::int32));  // this file has it
+  std::optional<FlagWatcher::SaveLoadSeen> seen;
+  const auto all = t.load(older, &seen);
+  std::vector<proto::FlagEntry> reset;
+  for (const auto& m : all) {
+    if (const auto* r = std::get_if<proto::FlagReset>(&m)) reset.insert(reset.end(), r->flags.begin(), r->flags.end());
+  }
+  CHECK_FALSE(reset.empty());
+  CHECK(std::ranges::find(reset, entry(kR360Scene, 0)) != reset.end());
+  CHECK(t.game.get(kR360Scene) == 0);  // the host's save is the truth, as before
+  CHECK(t.w.stats().other_play_loads == 1);
+  CHECK(t.w.stats().kept_loads == 0);
+  CHECK(t.w.take_reset());
+  REQUIRE(seen.has_value());
+  CHECK_FALSE(seen->kept);
+}
+
+TEST_CASE("flag watcher, host: the first save load of a session still decides (row 360)") {
+  // Hosting from the title: no play as host before the load, so the group starts from the host's save.
+  R360 t;
+  t.w.set_loading(true);
+  t.w.set_scene(false);
+  for (int i = 0; i < FlagWatcher::kTitleFrames; ++i) CHECK(t.w.frame(t.store).empty());
+  for (const auto& [k, v] : kR360Older) t.game.values[k] = v;
+  t.w.frame(t.store);  // the save is in, still on the title
+  t.w.set_scene(true);
+  t.w.set_loading(false);
+  std::vector<proto::FlagEntry> reset;
+  for (int i = 0; i <= FlagWatcher::kSettleFrames + 1; ++i) {
+    for (const auto& m : decode(t.w.frame(t.store))) {
+      if (const auto* r = std::get_if<proto::FlagReset>(&m)) reset.insert(reset.end(), r->flags.begin(), r->flags.end());
+    }
+  }
+  CHECK_FALSE(reset.empty());
+  CHECK(t.game.get(kR360Scene) == 0);
+  CHECK(t.w.stats().kept_loads == 0);
+}
+
+TEST_CASE("flag watcher, host: after a new connection the first load decides again (row 360)") {
+  R360 t;
+  for (int i = 0; i < 3; ++i) t.w.frame(t.store);  // played in the old session
+  t.w.reset();                                     // another session
+  t.w.set_loading(true);
+  t.w.set_scene(false);
+  for (int i = 0; i < FlagWatcher::kTitleFrames; ++i) t.w.frame(t.store);
+  for (const auto& [k, v] : kR360Older) t.game.values[k] = v;
+  t.w.frame(t.store);  // the save is in, still on the title
+  t.w.set_scene(true);
+  t.w.set_loading(false);
+  bool reset = false;
+  for (int i = 0; i <= FlagWatcher::kSettleFrames + 1; ++i) {
+    for (const auto& m : decode(t.w.frame(t.store))) reset = reset || std::holds_alternative<proto::FlagReset>(m);
+  }
+  CHECK(reset);
+  CHECK(t.w.stats().kept_loads == 0);
+}
+
+TEST_CASE("flag watcher, player: a guest's older save mid-session takes the group's progress back (row 360)") {
+  FakeStore game;
+  FakeStore& store = game;
+  game.set(kR360Scene, 1);
+  game.set(kR360Room, 1);
+  FlagWatcher w(SharedFlags({kR360Scene, kR360Room}), FlagRole::player);
+  CHECK(w.receive(proto::FlagSnapshot{0, 1, {entry(kR360Scene, 1), entry(kR360Room, 1)}}));
+  for (int i = 0; i < 3; ++i) w.frame(store);
+  w.set_loading(true);
+  w.set_scene(false);
+  for (int i = 0; i < FlagWatcher::kTitleFrames; ++i) w.frame(store);
+  game.set(kR360Scene, 0);
+  game.set(kR360Room, 0);
+  std::vector<proto::Message> all;
+  for (auto& m : decode(w.frame(store))) all.push_back(std::move(m));
+  w.set_scene(true);
+  w.set_loading(false);
+  for (int i = 0; i <= FlagWatcher::kSettleFrames + 1; ++i) {
+    for (auto& m : decode(w.frame(store))) all.push_back(std::move(m));
+  }
+  CHECK(game.get(kR360Scene) == 1);
+  CHECK(game.get(kR360Room) == 1);
+  for (const auto& m : all) {
+    if (const auto* s = std::get_if<proto::FlagSet>(&m)) CHECK(s->flags.empty());
+  }
+}
+
+TEST_CASE("flag watcher, host: the game's own load nodes: an older save mid-session is kept, a New Game decides (row 360)") {
+  for (const bool new_game : {false, true}) {
+    CAPTURE(new_game);
+    R360 t;
+    t.w.set_native_loads(true);
+    for (int i = 0; i < 3; ++i) t.w.frame(t.store);  // play as host
+    if (!new_game) t.w.note_save_load_start();       // the System menu's Load (a New Game has no load start)
+    for (const auto& [k, v] : kR360Older) t.game.values[k] = v;
+    t.w.note_save_loaded();
+    bool reset = false;
+    for (int i = 0; i <= FlagWatcher::kSettleFrames + 4; ++i) {
+      for (const auto& m : decode(t.w.frame(t.store))) reset = reset || std::holds_alternative<proto::FlagReset>(m);
+    }
+    CHECK(reset == new_game);
+    CHECK(t.game.get(kR360Scene) == (new_game ? 0u : 1u));
+    CHECK(t.w.stats().kept_loads == (new_game ? 0u : 1u));
+  }
+}
+
+TEST_CASE("flag watcher, host: the loaded slot's playthrough decides over the group check (row 360, review-a105-2)") {
+  struct Case {
+    const char* what;
+    std::optional<bool> same_play;
+    bool ahead;  // the save has the Hookshot the group lacks
+    bool kept;
+  };
+  const std::vector<Case> cases{
+      {"another file behind the group: it decides, not merged", false, false, false},
+      {"our play's save with something new: kept, the new value sent", true, true, true},
+      {"our play's save behind the group: kept", true, false, true},
+      {"not known, behind the group: the group check keeps it", std::nullopt, false, true},
+      {"not known, ahead in an item: the group check lets it decide", std::nullopt, true, false},
+  };
+  for (const Case& c : cases) {
+    CAPTURE(c.what);
+    R360 t;
+    t.w.set_native_loads(true);
+    if (c.ahead) t.game.values[kR360Hookshot] = entry(kR360Hookshot, 0, proto::FlagKind::int32);
+    for (int i = 0; i < 3; ++i) t.w.frame(t.store);  // play as host
+    t.w.note_save_load_start();
+    auto older = kR360Older;
+    if (c.ahead) {
+      older.erase(older.begin());
+      older.emplace_back(kR360Hookshot, entry(kR360Hookshot, 1, proto::FlagKind::int32));
+      older.emplace_back(kR360Other, entry(kR360Other, 1));  // and a plain shared Bool the group lacks
+    }
+    for (const auto& [k, v] : older) t.game.values[k] = v;
+    t.w.note_save_loaded(false, c.same_play);
+    bool reset = false;
+    std::vector<proto::FlagEntry> sent;
+    for (int i = 0; i <= FlagWatcher::kSettleFrames + 4; ++i) {
+      for (const auto& m : decode(t.w.frame(t.store))) {
+        reset = reset || std::holds_alternative<proto::FlagReset>(m);
+        if (const auto* s = std::get_if<proto::FlagState>(&m)) sent.insert(sent.end(), s->flags.begin(), s->flags.end());
+      }
+    }
+    CHECK(reset == !c.kept);
+    CHECK(t.w.stats().kept_loads == (c.kept ? 1u : 0u));
+    CHECK(t.game.get(kR360Scene) == (c.kept ? 1u : 0u));
+    if (c.kept && c.ahead) {
+      CHECK(std::ranges::find(sent, entry(kR360Other, 1)) != sent.end());
+    }
+  }
 }

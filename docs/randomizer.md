@@ -1,6 +1,6 @@
 # The randomizer in co-op: step by step
 
-For 0.11.2 and later. OOTRR comes with the kit: 0.6.0 in 0.11.2, 0.6.1 in 0.11.3, 0.6.2 in 0.11.4, 0.7.3 in 0.11.5 to 0.11.7, 0.8.0 in 0.11.8, 0.8.1 in 0.11.9, 0.8.2 in 0.11.11. The full reference is [mods.md](mods.md#the-randomizer); this page is only the steps.
+For 0.11.2 and later. OOTRR comes with the kit: 0.6.0 in 0.11.2, 0.6.1 in 0.11.3, 0.6.2 in 0.11.4, 0.7.3 in 0.11.5 to 0.11.7, 0.8.0 in 0.11.8, 0.8.1 in 0.11.9, 0.8.2 in 0.11.11, 0.9.0 in 0.13.0. The full reference is [mods.md](mods.md#the-randomizer); this page is only the steps.
 
 The randomizer is **off** until the host turns it on. Each game builds the seed by itself in the background, so every player (the host too) needs **one restart** after their build. Nobody has to download or install anything: do not put OOTRR into `mods` by hand.
 
@@ -20,20 +20,22 @@ The randomizer is **off** until the host turns it on. Each game builds the seed 
      - **Keysanity**: every dungeon key (small keys, boss keys, Ganon's boss key) can be anywhere in the world; you start with the maps and compasses.
      - **Open areas** (`open`, from 0.11.12): Kokiri Forest, the Kakariko gate, Zora's Fountain, the Door of Time and Gerudo Fortress are open from the start, Ganon's trials are skipped and boss keys are removed. Small keys stay in their dungeons. Zelda's escape is not required (OOTRR's `door_of_time_escape` "moat"): the Ocarina of Time lies in the castle moat in Hyrule Field from the start, so the two ocarina checks (**HF Ocarina of Time Item** and **Song from Ocarina of Time**) need no Spiritual Stones, only a child with an ocarina.
      - **Open areas, fast fortress** (`open_fast`, from 0.11.12): the same, but Gerudo Fortress is "fast" (one carpenter to free) instead of open. Until 0.12.0 its Door of Time was closed (OOTRR's "vanilla": Dodongo's Cavern and Jabu-Jabu's Belly cleared); from 0.12.0 it is open as in Open areas.
-     - OOTRR's own **easy**, **open_world** and **full_shuffle** presets are not offered: OOTRR 0.8.x cannot build them yet (they ask for settings its build cannot apply). The two Open presets are made only of the opening settings it does build.
+     - **Full shuffle (all open)** (`full_open`, from 0.13.0): every shuffle the kit's OOTRR builds (chests, pots, crates, grass, rocks, freestanding items, songs, dungeon rewards, Gold Skulltula tokens, shops, cows, beehives, merchants, frogs, ocarinas, the Kokiri Sword; small keys anywhere), with every area open as in Open areas. Silver Rupee shuffle stays off (see Settings string below). From 0.13.0 (OOTRR 0.9.0) the ten adult trade items are shuffled too, from the Pocket Cucco to the Claim Check: trade them in any order; one is out at a time (press A on the trade slot in the menu to switch).
+     - OOTRR's own **easy**, **open_world** and **full_shuffle** presets were not offered up to 0.12.x: OOTRR 0.8.x could not build them (they ask for settings its build could not apply). OOTRR 0.9.0 (0.13.0) makes every one of its presets again, so the row offers **Easy**, **Open world**, **Full shuffle** and OOTRR's new **Races (pre-release ruleset)** when the game's one try per OOTRR makes them. A race seed with no spoiler log (OOTRR's "Generate a race seed") is not made by the kit: Races is only that preset's settings, and every player still gets the spoiler log.
    - Or **Settings string**: copy a string from OOTRR's page (it starts with `OOTRR1-`), select the **Settings string** row, and press **Left** or **Right** on a pad (the hint at the bottom says **Paste**) or click the sides of the row. The row takes the whole clipboard at once (line breaks and spaces at the ends are dropped; a string longer than the row takes is refused, never cut). On a keyboard you can also press Enter on the row and **Ctrl+V** (or Shift+Insert) while typing. A long string shows its start and its end (`OOTRR1-EYAQ...HIHE`); while typing it shows the end and a line under it counts the characters, so you can check it. It replaces Settings.
+     - **Silver Rupee shuffle** (`shuffle_silver_rupees`) must be **off** in the string: the kit's OOTRR (0.8.2, and 0.9.0 in 0.13.0, which has the same check) makes such a seed but cannot build it ("Silver Rupee not found in the scenes"). From 0.13.0 the game stops before the build and says so in the Mods tab and the chat: turn Silver Rupee shuffle off on OOTRR's page and paste the new string, or pick a preset.
 4. The chat says "Randomizer on: keep the game open until this chat says the seed is ready ...". **Keep the game open** for about a minute.
-5. The chat says "Randomizer seed X is ready: RESTART the game now and start a NEW save". Close the game and start it again.
+5. The chat says "Randomizer seed X is ready: RESTART the game now and start a NEW save". Close the game and start it again with Start Squadala, or use the Restart button in the Insert menu's Mods tab (from 0.13.0 that restart keeps the co-op menus: on 0.12.0 it came up without the title's co-op rows, the Characters tab and the co-op pause tabs, player report 345; Start Squadala brings them back).
 6. Host the session (Multiplayer tab), then start a **New Game**. An old save plays on, but its chests are not this seed's.
 
 ## Each guest
 
-1. Start the game fresh and **join from the title screen**. Do not load a save yet.
-2. The host's switch and seed reach your game by themselves; there is nothing to set. The chat says "Randomizer on: keep the game open ...". Stay on the title for about a minute while your game builds the seed.
-3. The chat says "Randomizer seed X is ready: RESTART the game now ...". Close the game and start it again.
-4. Join again from the title. Wait for "Success, load any save.", then load any save: you play the host's file.
+1. Start the game fresh and **join from the title screen** (or the Multiplayer or Lobby tab). Do not load a save yet.
+2. A game on another seed than the host's is not let in (protocol 19, [seed-gate.md](seed-gate.md)). The Join page says so instead: "HOST is playing a randomizer. You'll need to build the seed to join. ... Is this okay?". Choose **Yes**: your game takes the host's seed and settings as its own and builds the seed (about a minute; stay on the page). Your other seeds are switched off; they stay in `mods`.
+3. The page says "The randomizer seed has been built. Squadala will now close." Choose **Okay**: the game closes.
+4. Start it again with **Start Squadala** and choose **Join HOST again** on the Join page. Wait for "Success, load any save.", then load any save: you play the host's file.
 
-Guests can join one after another. Each one waits for its own build and restarts once. A seed is built once and kept, so a guest who built it before skips the wait.
+A guest already on the host's seed (built before, the same kit) gets in at once. Guests can join one after another, each building once. A host on the base game turns a guest's randomizer off the same way ("You'll need to turn yours off to join").
 
 ## Sharing the seed: spoiler log and settings string
 
@@ -53,7 +55,7 @@ From 0.11.8, a seed made outside the kit (OOTRR built from source, or OOTRR's ow
 3. The host leaves the **Randomizer** switch off and hosts. Everyone starts the game from the kit (its start fits the seed for the co-op puppets).
 4. Guests join from the title as usual, then everyone starts a new save.
 
-Each guest's chat says "Randomizer: the host plays the seed randomizer-X, and yours is the same: it stays on". A guest without the folder, or with a different copy, plays the base game's chests in the host's world; its chat says what to copy, and the host's chat names that player. Delete your copy, copy the host's whole folder in again (unchanged) and restart. Details: `docs/mods.md`, "Sharing a seed you built yourself".
+A guest with the same folder (the same files) gets in. A guest without it, or with a different copy, is not let in (protocol 19): its Join page says "HOST is playing a hand-made seed. Ask the host for its seed folder, put it in your mods folder, then restart." Delete your copy, copy the host's whole folder in again (unchanged) and restart. Details: `docs/mods.md`, "Sharing a seed you built yourself".
 
 ## What the chat lines mean
 

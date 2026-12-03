@@ -61,6 +61,23 @@ const std::vector<GearTexture>& Gear() {
         // System/Gfx/UnifyTex gives it this one), painted whole by Character Select's hair rule (HairRecolour), not
         // by tones. Last, so every other texture keeps its place in gear.bin.
         {"Mt_Hairs_Player_Adult_Alb", Format::bc7, {{Part::hair, 0}}},
+        // Row 316: your Navi, after the hair (every texture above keeps its place in gear.bin). Painted whole (tones 0:
+        // NaviPainted), each texture by one part. Formats read from the romfs' BNTX headers (BRTI +0x1C: 0x1a BC1,
+        // 0x20 BC7, 0x38/0x3a ASTC). Your own Navi's model (Npc_Navi.Npc_Navi) names the body .00/.01 (the .01 only
+        // her colour animation, Npc_Navi.anim FMAA Npc_Navi_Color) and Mt_Body_Npc_Navi2_Alb; the cutscene Navi's
+        // (Npc_Navi.Dm_Npc_Navi, also the puppets' fairy) names Mt_Hair_Dm_Npc_Navi_Alb as her body; both name the same
+        // wing textures. The puppets' fairies wear copies (look_items Dm_Npc_Navi), so these are yours alone.
+        {"Npc_Navi_Body_Alb.00", Format::bc1, {{Part::navi_body, 0}}},
+        {"Npc_Navi_Body_Alb.01", Format::bc1, {{Part::navi_body, 0}}},
+        {"Mt_Body_Npc_Navi2_Alb", Format::astc, {{Part::navi_body, 0}}},
+        {"Mt_Hair_Dm_Npc_Navi_Alb", Format::bc7, {{Part::navi_body, 0}}},
+        // Row 354: the wings' emission is the wings' (D2: navi_wings = Wings_Alb/Emc/Gn0); painted in the glow it made the
+        // Dark preset's wings pink on your own Navi only (the fairy's copy shows no emission). The glow is her halo.
+        {"Npc_Navi_Wings_Emc.00", Format::astc, {{Part::navi_wings, 0}}},
+        {"Npc_Navi_Wings_Emc.01", Format::astc, {{Part::navi_wings, 0}}},
+        {"Npc_Navi_Wings_Alb.00", Format::bc1, {{Part::navi_wings, 0}}},
+        {"Npc_Navi_Wings_Gn0.00", Format::astc, {{Part::navi_wings, 0}}},
+        {"Npc_Navi_Wings_Gn0.01", Format::astc, {{Part::navi_wings, 0}}},
     };
     return kGear;
 }
@@ -72,6 +89,7 @@ namespace {
 bool IsGear(Part p) {
     return p != Part::tunic && p != Part::cap_trim && p != Part::cap_trim_hoods && p != Part::eyes &&
            p != Part::hair && p != Part::link_gear && p != Part::link_vest && !CoopLook::IsCharacterPart(p);
+    // (row 316: Navi's parts are gear-painted, on texture rows of their own; Name says them last, only when set)
     // (look-link-cs: Link's leather is a gear-painted part; its textures are in the owner table (Owners). vest-link:
     // the vest is the TUNIC wardrobe's, as the Cap trim (its textures are tunic textures, green.bin: TunicPainted),
     // so no gear painting is made for it. hair-link: the hair stays out of the pieces and is named last, only when
@@ -101,7 +119,7 @@ std::string Name(const CoopLook::Look& look) {
     }
     std::string name = kBase;
     for (const CoopLook::PartInfo& info : CoopLook::Parts()) {
-        if (!IsGear(info.part) || info.part == Part::link_leather) {
+        if (!IsGear(info.part) || info.part == Part::link_leather || CoopLook::IsNaviPart(info.part)) {
             continue;   // (leather-link: the leather last, only when set, so every other look keeps its 0.11.12 name)
         }
         char piece[8] = "-";
@@ -127,6 +145,21 @@ std::string Name(const CoopLook::Look& look) {
         char piece[16];
         std::snprintf(piece, sizeof piece, ".hair-%06X", static_cast<unsigned>(*hair & 0xFFFFFFu));
         name += piece;
+    }
+    // Row 316: Navi last of all, only when one of her parts is set (".navi-<body>.<glow>.<wings>", '-' unset), so
+    // every older look keeps its name.
+    if (look[Part::navi_body] || look[Part::navi_glow] || look[Part::navi_wings]) {
+        char sep = '-';
+        name += ".navi";
+        for (const Part p : {Part::navi_body, Part::navi_glow, Part::navi_wings}) {
+            char piece[8] = "-";
+            if (const auto& c = look[p]) {
+                std::snprintf(piece, sizeof piece, "%06X", static_cast<unsigned>(*c & 0xFFFFFFu));
+            }
+            name += sep;
+            name += piece;
+            sep = '.';
+        }
     }
     return name;
 }
@@ -286,6 +319,30 @@ std::size_t PaintMetal(const Metal& metal, const std::string& name, std::vector<
     return set;
 }
 
+bool IsNaviSelfLit(std::string_view texture) {
+    return texture.rfind("Npc_Navi_Body_Alb", 0) == 0 || texture == "Mt_Body_Npc_Navi2_Alb";
+}
+
+std::uint32_t NaviSelfLit(std::uint32_t colour) {
+    const auto channel = [](std::uint32_t c, int shift) {
+        const double v = static_cast<double>(c >> shift & 0xFFu) / 255.0;
+        double lin = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+        lin *= static_cast<double>(kNaviSelfLitScale);
+        const double s = lin <= 0.0031308 ? lin * 12.92 : 1.055 * std::pow(lin, 1.0 / 2.4) - 0.055;
+        const long n = std::lround(std::clamp(s, 0.0, 1.0) * 255.0);
+        return static_cast<std::uint32_t>(n) << shift;
+    };
+    return channel(colour, 16) | channel(colour, 8) | channel(colour, 0);
+}
+
+std::size_t NaviPainted(Format f, std::span<const std::uint8_t> texels, std::span<std::uint8_t> out,
+                        std::uint32_t colour) {
+    if (f == Format::bc7) {
+        return CoopLookPaint::HairRecolour(f, texels, out, colour);
+    }
+    return CoopLookPaint::Recolour(f, texels, out, {CoopLookPaint::Rule(0, colour, CoopLookPaint::Takes::all)});
+}
+
 CoopLookTunic::Texels Painted(const CoopLookTunic::Texels& gear, const CoopLook::Look& look) {
     CoopLookTunic::Texels out = gear;
     const std::shared_ptr<const Metal> metal = CurrentMetal();
@@ -298,6 +355,16 @@ CoopLookTunic::Texels Painted(const CoopLookTunic::Texels& gear, const CoopLook:
         }
         const GearTexture* entry = GearOf(t.name);
         if (entry == nullptr) {
+            continue;
+        }
+        // Row 316: a Navi texture, whole, in its part's colour (every end, shaded as it was against the texture's
+        // average: Takes::all as the tunic's tile; BC7, the cutscene Navi's body, by the hair rule); unset: the game's.
+        if (entry->rules.size() == 1 && CoopLook::IsNaviPart(entry->rules[0].part)) {
+            if (const auto& c = look[entry->rules[0].part]) {
+                // Row 358: your own Navi's self-lit body in a dimmed colour, so its glow keeps the hue (header).
+                const std::uint32_t colour = IsNaviSelfLit(t.name) ? NaviSelfLit(*c & 0xFFFFFFu) : (*c & 0xFFFFFFu);
+                NaviPainted(entry->format, gear[i].texels, t.texels, colour);
+            }
             continue;
         }
         if (OwnerOf(t.name) == Part::hair) {
@@ -626,12 +693,24 @@ CoopLookTunic::Texels TunicPainted(const CoopLookTunic::Texels& green, const Tun
     return out;
 }
 
+char CopyChar(std::size_t copy) {
+    return copy >= 1 && copy <= kCopyChars.size() ? kCopyChars[copy - 1] : '\0';
+}
+
 std::string SlotName(const std::string& name, std::size_t slot) {
-    if (slot < 1 || slot > 9 || name.size() < 4 || name.compare(0, 3, "Mt_") != 0 ||
-        name.find_first_of("/\\:") != std::string::npos || name.find("..") != std::string::npos) {
+    const char k = CopyChar(slot);
+    if (k == '\0' || name.size() < 4 || name.find_first_of("/\\:") != std::string::npos ||
+        name.find("..") != std::string::npos) {
         return {};
     }
-    return "C" + std::to_string(slot) + "_" + name.substr(3);
+    if (name.compare(0, 3, "Mt_") == 0) {
+        return std::string{'C', k, '_'} + name.substr(3);
+    }
+    // Row 316: Navi's own textures (Npc_Navi_...): Npc_ -> C<k>n_, as long (look_items.tex_name).
+    if (name.compare(0, 4, "Npc_") == 0) {
+        return std::string{'C', k, 'n', '_'} + name.substr(4);
+    }
+    return {};
 }
 
 namespace {

@@ -23,6 +23,7 @@ AUTOTEST = os.path.dirname(HERE)
 sys.path.insert(0, AUTOTEST)
 sys.path.insert(0, HERE)
 import playtest_client as pc   # noqa: E402
+import playtest_helpers as ph   # noqa: E402 (turn_to's constants)
 
 CHUNK = 10            # frames per step while waiting for a condition (a log line, a state)
 SETUP_LIMIT_S = 30.0  # owner rule (worker-rules TEST SYSTEM): a test's set-up proves itself in under 30 s
@@ -40,6 +41,34 @@ WARP_PAIR_MEASURED_S = 31.0
 RECOVER_WARP_S = WARP_PAIR_MEASURED_S   # one game's warp in a recovery: the worst TWO-game warp = 2x one game's (margin)
 RECOVER_BASE_S = SETUP_LIMIT_S          # a recovery's other part: out of a load, an event's end, in play (stepped)
 BOOT_READY_S = 240.0  # the boot proof's own deadline (out of a load, a warp of a game left elsewhere, an event's end)
+# A boot whose scene starts a long event on arrival (a boss stage's intro): the boot proof's in-play wait goes on past
+# BOOT_FRAMES while a game is IN AN EVENT, up to BOOT_EVENT_FRAMES (a load or a stale sample keeps BOOT_FRAMES).
+# row215-309d7180 SETUP-FAIL (live-twinrova-room, boss rush TwinrovaStage, child save): both games still in Twinrova's
+# intro at the 2400-frame ceiling. Longshot's present counter in game-out-A.txt ('texture frame N'): the same boot
+# free-running ended the intro by itself between +3994 and +5048 after the arrival (proof01112-hs-twinrova-orders2
+# 20261123-001227 :5041 began at +0 (play at 8229), :7127 12223, :7431 'ended after 76.1 s', :8046 13277); stepped,
+# Kotake's last cut came at the same frame (AS-C07: +3960 vs +3993), the proof stopped at about +4210. Those two runs
+# INDICATE a stepped intro cut off by the ceiling (not one stuck); NOT proven in one run: test_probe_boss_intro.py
+# measures the stepped end. 6000 = the free run's +5048 and ~20% (read off the free run, until the probe's N).
+BOOT_EVENT_FRAMES = 6000
+# The boot proof's stepping rate (both games, CHUNK at a time, a state read each per chunk): row215-309d7180 lane 1 ran
+# its 2400 frames in ~201.6 s (game-out-A.txt digest t= 286.0 s at the bridge's connect :9353, 487.7 s at the quit).
+# A boot that waits an event past BOOT_FRAMES gets the rest of BOOT_EVENT_FRAMES at this rate on its deadline, once.
+BOOT_STEP_FPS = 11.9    # (budgets only now; the event rule's deadline is EVENT_SLACK_S below, not a rate)
+# The event rule (Pair.until event_frames): while a game is IN AN EVENT the deadline is kept this far ahead, so a slow
+# lane keeps stepping the intro up to its frame cap. 30 s = 20 chunks at the slowest lane measured (6.6 fps,
+# row286-wake-182cd53b-3: 1580 frames in 240 s), and SETUP_LIMIT_S.
+EVENT_SLACK_S = 30.0
+# The event rule's wall-clock cap on a boot with no enclosing deadline (the lane's first boot proof, bt_plugin lane_pair:
+# a fixture, outside pytest-timeout; review-tests-153-8): a game that keeps stepping but never leaves its event (a stuck
+# cutscene) is bounded by this past the boot deadline, not only by BOOT_EVENT_FRAMES (at a lower fps: no bound).
+# (BOOT_EVENT_FRAMES - BOOT_FRAMES) / 6.6 fps = 545 s: the event frames past the load ceiling at the slowest lane
+# measured (row286-wake-182cd53b-3, 1580 frames in 240 s); Pair.recover keeps its own cap (_boot_grow_cap).
+BOOT_EVENT_CAP_S = 545.0
+EVENT_BEGAN = r"coop: event: our Link's event began: .*"      # coop event lines (game-out-X.txt, both runs above)
+EVENT_ENDED = r"coop: event: our Link's event ended"
+EVENT_STILL = r"coop: event: our Link is still in its event after ([0-9]+) s"
+EVENT_CUT = r"coop: objects: anim \S+ \S+ '([^']+)'"         # a boss cut's animation ('AS-C07-...', the intro's cuts)
 # A recovery whose stepped part failed relaunches each game not in play at the boot's place ONCE (Pair.recover,
 # crawl-337-11): a game left waiting for input (a pause page, tb-gate-ui-f9f3b9c2 test_pause; the ocarina UI,
 # tb-pilot-f9f3b9c2 test_ocarina_notes) never comes back by stepping. Its bound: each game's live.py quit + relaunch
@@ -72,6 +101,11 @@ SCENE_LOADED = r"coop: native ui: scene load ended"     # (seen: songs-frogs-733
 # once the game that warped shows its play UI up again (Pair._until_play_ui).
 PLAY_UI = r"coop: native ui: the game's play UI is (up|down)"
 PLAY_UI_FRAMES = 600  # frames: 2 x the 300-frame wait that let B's + through after its arrival (pause-warp-826f66cb)
+# The BOOT path too (pause-press-0121): gate-pause-309d7180 (S 309d7180c) test_pause FAIL, the first test after the boot:
+# A's boot load took its play UI down (game-out-A.txt :4323), a soldier event ran :4841-:4915, free play :4917, the
+# bridge said in play, and A's 'play UI is up' came only at :5052, after the test's +: A never paused, B (up since
+# :4596) did. So 'in play' for a set-up (Pair.ready: until_in_play, so boot_ready, need_boot_place, recover and every
+# test's set-up) also needs each game's last PLAY_UI line not 'down' (no line at all: nothing is waited for).
 OCARINA_FRAMES = 600  # 20 s of game: the mend's 30 frames + an arrival event's end (the frogs' boot event: 0.7 s)
 # D-pad Left's two module lines (probe-ocarina-2f14b333, 11-26, both games, cited by its game-out-X.txt line): the press
 # ALWAYS starts the game's free-Ocarina event (OCARINA_FREE: B :4810, A :5814; also both frogs SETUP-FAIL runs, 733c4d8f
@@ -91,6 +125,53 @@ OCARINA_PROBE = "LICHII_COOP_OCARINA_PROBE=1"
 OCARINA_PLAYS_FRAMES = 240
 
 
+# The game's own frame-rate line, every ~5 s (Longshot vi: 'vi: 3501 frames presented (1.6 fps over the last 11.1 s,
+# interval 1)', game-out-B.txt of downed-move-53d40ab3-2). STARVED_*: a game is slow when at least STARVED_MIN_SLOW of
+# its samples in the last STARVED_WINDOW_S of its log are under STARVED_FPS. Measured (downed-move-0121-4, same lane, same
+# sha): downed-move-53d40ab3-2 with the WSL CI VM building (12 cpu) A 3.4/0.2, B 0.4/0.1/0.2/4.3 in the last 90 s, both
+# games at once; tunic-look-53d40ab3-2 just before (no CI): A once 1.8/1.3 (alone), B never, so never both at once.
+VI_FPS = re.compile(r"vi: \d+ frames presented \(([0-9.]+) fps over the last ([0-9.]+) s")
+STARVED_FPS = 5.0
+STARVED_WINDOW_S = 90.0
+STARVED_MIN_SLOW = 2
+
+
+def slow_samples(lines, window_s=STARVED_WINDOW_S, fps_under=STARVED_FPS):
+    """(slow fps values, samples read) of one game's log lines: its vi samples covering the last `window_s` seconds of
+    the log, newest last; the slow ones are those under `fps_under`."""
+    got, span = [], 0.0
+    for ln in reversed(lines):
+        m = VI_FPS.search(ln)
+        if not m:
+            continue
+        got.append(float(m.group(1)))
+        span += float(m.group(2))
+        if span >= window_s:
+            break
+    got.reverse()
+    return [f for f in got if f < fps_under], len(got)
+
+
+def starved_note(logs):
+    """What the games' own frame rates say about a frame timeout: `logs` = {game: log lines}. Both (all) games slow at
+    the same time = 'host starved' (a load outside the test: another job, a CI VM; downed-move-53d40ab3-2: the WSL
+    runners); one game slow alone = that game stalled. None when no game is slow or no game logged vi lines."""
+    slow = {}
+    for x in sorted(logs):
+        s, n = slow_samples(logs[x])
+        if n and len(s) >= STARVED_MIN_SLOW:
+            slow[x] = s
+    if not slow:
+        return None
+    fps = ", ".join("%s %s fps" % (x, "/".join("%g" % f for f in slow[x])) for x in sorted(slow))
+    if len(slow) == len(logs) and len(logs) > 1:
+        return ("host starved: every game's frame rate fell under %g fps in its last %.0f s at once (%s): a load "
+                "outside the test (another job, a CI VM) most likely, not the test (fps evidence only: a held game "
+                "dips too)" % (STARVED_FPS, STARVED_WINDOW_S, fps))
+    return ("%s alone slow (%s in its last %.0f s): most likely that game stalled, not the host"
+            % (" and ".join(sorted(slow)), fps, STARVED_WINDOW_S))
+
+
 class SetupFail(Exception):
     """The test could not be set up (the lane, a warp, a give, the set-up took more than 30 s): SETUP-FAIL, not FAIL."""
 
@@ -108,6 +189,36 @@ class NoRef(Exception):
 
 class TestTimeout(AssertionError):
     """The test ran past its own deadline: FAIL 'timeout' (never retried as a pass)."""
+
+
+class StaleState(AssertionError):
+    """A Link member of a state read while the state says it does not know it (`not_ready` set, the member null:
+    docs/playtest.md, the state's Link snapshot). gate-epona-182cd53b 05:03: test_epona.face_rider read
+    pair.state("B")["pos"] right after a place and got None -> "TypeError: 'NoneType' object is not subscriptable".
+    Inside `with pair.setup()` it is a SETUP-FAIL naming the game, the member and the reason; outside a FAIL."""
+
+
+# The state's members from Longshot's Link snapshot: null while `not_ready` says why (docs/playtest.md 'state').
+LINK_MEMBERS = ("pos", "facing", "camera", "life", "max_life", "rupees", "age", "event", "loading", "prompt")
+
+
+class State(dict):
+    """Pair.state's reply: a dict, except that indexing a Link member the game does not know now (null while
+    `not_ready` is set) raises StaleState with the reason, instead of handing None on to a subscript or a sum.
+    .get() is unchanged (None = do not know), so code that checks for None keeps doing so."""
+
+    def __init__(self, x, d):
+        super().__init__(d)
+        self.x = x
+
+    def __getitem__(self, k):
+        v = dict.__getitem__(self, k)
+        if v is None and k in LINK_MEMBERS and dict.get(self, "not_ready") is not None:
+            raise StaleState("%s: state[%r] is null: no fresh Link snapshot (not_ready %r, scene %r, loading %r); "
+                             "read it with pair.pos(%r) or after pair.until_in_play" % (
+                                 self.x, k, dict.get(self, "not_ready"), dict.get(self, "scene"),
+                                 dict.get(self, "loading"), self.x))
+        return v
 
 
 class Deadline:
@@ -160,6 +271,25 @@ class Log:
 
 
 NOCS = "-nocs"                       # lane<N>-B-nocs: lane B's game without Character Select (lanes.py nocs)
+KEPT_DIFFICULTY = "coop-difficulty.ini"  # a player's kept next-lobby difficulty, in the game folder (ConfigDir)
+
+
+def kept_difficulty(folder):
+    """SetupFail when the game folder holds a coop-difficulty.ini: a difficulty KEPT by an earlier run (the Host page's
+    Keep(), lichii/hook/coop_difficulty_game.cpp). The module reads it ONCE at game start (Kept(), g.kept_read), shows
+    it on the idle Host page (coop_pause_menu.cpp DifficultyShown -> NextLobby) and offers it to every automatic
+    session (OffersKept, :271), so every later run on the lane plays at that difficulty. A lane's default is no file
+    (lane-game-for.ps1 installs none). 2026-11-26: lane1-A (11-22) and lane2-A (11-16) held 'preset = custom,
+    hp = 300' from an old host-difficulty run; lane logs said 'Custom: life 300%' (port-g6-rest 14:58, B #148)."""
+    f = os.path.join(folder, KEPT_DIFFICULTY)
+    if os.path.isfile(f):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                what = " ".join(ln.strip() for ln in fh if ln.strip() and not ln.lstrip().startswith(("#", ";")))
+        except OSError as e:
+            what = "unreadable: %s" % e
+        raise SetupFail("%s holds a kept difficulty from an earlier run (%s): move it aside, the game reads it once at "
+                        "start" % (f, what[:80]))
 CS_MOD = "OoT Character Select"
 
 
@@ -197,8 +327,11 @@ def lane_check(kit_ls, lane, nocs=False):
         if have_p != want_p:
             raise SetupFail("lane%d-%s game patches line %s is not lane-server.txt's %s (the game was rebuilt after the "
                             "lane's install)" % (lane, x, have_p[:8] or "(none)", want_p[:8]))
+        # (a kept difficulty and the other co-op files a run leaves are put back by the boot itself, with the save:
+        # lane_files.py, hookshot.py restore_lane_files; here only named. kept_difficulty checks it again after the boot)
+        import lane_files
         got[x] = {"server": srv, "commit": commit, "dll_sha256": want, "patches": want_p, "folder": d,
-                  "nocs_of": field("nocs_of")}
+                  "nocs_of": field("nocs_of"), "lane_files": lane_files.leftovers(d)}
     if nocs:
         nocs_check(got["B"], got["B" + NOCS], lane)
         got["B"] = got["B" + NOCS]
@@ -211,7 +344,8 @@ def lane_check(kit_ls, lane, nocs=False):
         raise SetupFail("lane%d A and B name different servers (%s / %s)" % (lane, a["server"], b["server"]))
     if not os.path.exists(a["server"]):
         raise SetupFail("no server %s (lane%d lane-server.txt)" % (a["server"], lane))
-    return dict({k: v for k, v in a.items() if k not in ("folder", "nocs_of")}, game_b=b["folder"],
+    return dict({k: v for k, v in a.items() if k not in ("folder", "nocs_of", "lane_files")}, game_b=b["folder"],
+                lane_files={"A": a["lane_files"], "B": b["lane_files"]},
                 game_b_exefs=_exefs_line(os.path.join(b["folder"], "coop-built-from.txt")))
 
 
@@ -350,10 +484,24 @@ class Pair:
         self.shots = []        # [{"game", "name", "path", "ref", "score", "ok"}] of the running test
         self.boot_scene = None # the boot's scene (bt_plugin._boot_proof): where every default-boot test starts
         self.notes = []
+        self._ui = {}          # {x: [log path, bytes read, last PLAY_UI word or None]} (Pair.play_ui)
         self.window_shooter = None   # (x, path) -> path: window shots (windowshot.Shooter; the fake lane's own)
         # 'NAME=V' / 'A:NAME=V' -> bool: does the boot give that switch (its '#! switches' + --env; bt_plugin lane_pair
         # sets it). None: not known (a Pair made outside the plugin), nothing is checked.
         self.has_switch = None
+
+    def starved(self, why, slow=False):
+        """`why` (a set-up or boot failure's text) with the games' frame-rate reading added when it is a frame timeout
+        (the bridge's 'did not run in time' / a reply TimeoutError), or `slow` (a set-up over its time), and the logs show
+        slow games (starved_note)."""
+        logs = getattr(self, "log", None)
+        if not isinstance(logs, dict) or not logs or not slow and not re.search(r"did not run in time|TimeoutError|timed out", why):
+            return why
+        try:
+            note = starved_note({x: lg.since(0) for x, lg in logs.items()})
+        except Exception:      # (a reading that fails never hides the failure itself)
+            note = None
+        return "%s; %s" % (why, note) if note else why
 
     # -- per test ---------------------------------------------------------------------------------------------
     def begin(self, seconds):
@@ -374,11 +522,14 @@ class Pair:
         _wait) stops at the limit: a hung set-up is a SETUP-FAIL after `limit` s, not a FAIL at the test's budget.
         Each warp in it (warp_one, so warp_both counts two) adds SETUP_WARP_S to that limit (never past the test's
         deadline): a warp's wall time is the game's load, measured, not a set-up that hangs (kokiri-band-c124-6
-        20:58: a two-game warp in a set-up cannot fit 30 s; 12+ tests warp in their set-up)."""
+        20:58: a two-game warp in a set-up cannot fit 30 s; 12+ tests warp in their set-up).
+        The event rule's growth in it (until event_frames, _grow_for_event) is added the same way, to the limit AND to
+        the test's deadline: an event's end is the game's time, not a set-up that hangs (smoke-pause-wait-0121, rc8
+        smoke: B's soldier event at test_pause's set-up)."""
         outer = self.deadline
         clock = outer.clock
         self.deadline = Deadline(max(0.0, min(limit, outer.left())), clock=clock)
-        was, ctx = getattr(self, "_setup_ctx", None), {"outer": outer, "warps": 0}
+        was, ctx = getattr(self, "_setup_ctx", None), {"outer": outer, "warps": 0, "event_s": 0.0}
         self._setup_ctx = ctx
         t0 = clock()
         try:
@@ -386,15 +537,17 @@ class Pair:
         except SetupFail:
             raise
         except Exception as e:
-            raise SetupFail("set-up: %s: %s" % (type(e).__name__, e)) from e
+            raise SetupFail(self.starved("set-up: %s: %s" % (type(e).__name__, e))) from e
         finally:
             self.deadline = outer
             self._setup_ctx = was
         took = clock() - t0
-        bound = limit + ctx["warps"] * SETUP_WARP_S
+        bound = limit + ctx["warps"] * SETUP_WARP_S + ctx["event_s"]
         warps = " incl %d warp(s)" % ctx["warps"] if ctx["warps"] else ""
+        if ctx["event_s"]:
+            warps += " incl %.0f s grown for an event" % ctx["event_s"]
         if took > bound:
-            raise SetupFail("set-up took %.1f s%s (limit %.0f s)" % (took, warps, bound))
+            raise SetupFail(self.starved("set-up took %.1f s%s (limit %.0f s)" % (took, warps, bound), slow=True))
         self.notes.append("set-up %.1f s%s" % (took, warps))
 
     def _setup_warp(self):
@@ -447,11 +600,11 @@ class Pair:
         except Exception as e:                 # noqa: BLE001
             self.notes.append("%s: NOT held again after %s: %s: %s" % (x, why, type(e).__name__, e))
 
-    def step_both(self, frames=1):
-        """Both games run `frames` frames, A first then B, in chunks (no game is ever more than CHUNK ahead)."""
+    def step_both(self, frames=1, chunk=CHUNK):
+        """Both games run `frames` frames, A first then B, in chunks (no game is ever more than `chunk` ahead; CHUNK)."""
         left = int(frames)
         while left > 0:
-            n = min(CHUNK, left)
+            n = min(int(chunk), left)
             for x in ("A", "B"):
                 if x in self.c:
                     self.call(x, "step", frames=n)
@@ -471,20 +624,104 @@ class Pair:
         return r
 
     def state(self, x):
-        return self.call(x, "state")
+        r = self.call(x, "state")
+        return State(x, r) if isinstance(r, dict) else r
 
-    def until(self, what, pred, max_frames=600):
-        """Steps both games CHUNK frames at a time until pred() is true (checked before the first step too).
-        Returns its value; AssertionError naming `what` after max_frames frames."""
+    def pos(self, x, max_frames=READY_FRAMES):
+        """Game x's Link position now, a fresh one: a state whose `pos` is null (not_ready: a place, a warp or a held
+        game's old snapshot) is stepped CHUNK frames at a time until it is known; StaleState naming the reason after
+        max_frames (gate-epona-182cd53b 05:03). For a read right after a place/face before a turn or a shot; a test
+        that measures a move from one read to the next keeps its own reads (a step here would move the game)."""
+        last = [None]
+
+        def fresh():
+            st = self.state(x)
+            last[0] = st
+            return st.get("pos")
+        try:
+            return self.until("%s: a fresh Link position" % x, fresh, max_frames=max_frames)
+        except (StaleState, TestTimeout):   # (the test's own deadline stays a TestTimeout: review-tests-153-6 SHOULD)
+            raise
+        except AssertionError as e:
+            st = last[0] or {}
+            raise StaleState("%s; %s: pos still null (not_ready %r, scene %r, loading %r)" % (
+                e, x, st.get("not_ready"), st.get("scene"), st.get("loading"))) from None
+
+    def until(self, what, pred, max_frames=600, event_frames=None, games=None, cap=None, chunk=None):
+        """Steps both games CHUNK frames (or `chunk`: a wait for a module step gated on wall time, test_smoke
+        CREATE_CHUNK) at a time until pred() is true (checked before the first step too).
+        Returns its value; AssertionError naming `what` after max_frames frames.
+        event_frames (the event rule, a boss stage's intro: Pair._until_boot_play, test_boss_respawn's arrival): a
+        game of `games` IN AN EVENT (state 'event') may run the wait on past max_frames, up to event_frames in all
+        (once past it with an event, to event_frames even if the event ends then: its end's few frames to in play);
+        and WHILE such a game is in its event, at any frame count, the deadline is kept EVENT_SLACK_S ahead (never past
+        `cap`, an enclosing deadline's end). So the event's own frame cap bounds the wait, not the lane's speed:
+        row286-wake-182cd53b-3's boot hit BOOT_READY_S 240 s at ~1580 stepped frames (6.6 fps), before the old growth
+        (once, at max_frames 2400, by frames / BOOT_STEP_FPS) could come; Twinrova's stepped intro is 2700 / 2880
+        frames (probe-intro-182cd53b). The states are read for it only near the deadline or past max_frames.
+        What it did is in self.event_growth: {'games': [...] in an event, 'past': max_frames once the wait ran past it,
+        's': seconds grown, 'capped': bool} (empty: neither)."""
         ran = 0
+        self.event_growth = {}
+        event_phase = False
+        # Only the event rule reads the games (and self.c, self.deadline): a plain wait needs nothing but pred and
+        # step_both, as before the rule (selftest stubs without games, test_stale_state.StubPair; batch 3c4b53c22).
+        if event_frames is not None:
+            games = tuple(self.c) if games is None else tuple(games)
         while True:
             v = pred()
             if v:
                 return v
-            if ran >= max_frames:
-                raise AssertionError("%s: not after %d frames (~%d s of game)" % (what, ran, ran // FPS))
-            self.step_both(CHUNK)
-            ran += CHUNK
+            if event_frames is None:
+                if ran >= max_frames:
+                    raise AssertionError("%s: not after %d frames (~%d s of game)" % (what, ran, ran // FPS))
+            else:
+                over = ran >= max_frames
+                if event_phase and ran >= event_frames:
+                    raise AssertionError("%s (a game in an event at %d frames: the event ceiling): not after %d frames "
+                                         "(~%d s of game)" % (what, max_frames, ran - max_frames,
+                                                              (ran - max_frames) // FPS))
+                if (over and not event_phase) or self.deadline.left() < EVENT_SLACK_S:
+                    in_event = [x for x in games if self.state(x).get("event")]
+                    if over and not event_phase:
+                        if not in_event or event_frames <= max_frames:
+                            raise AssertionError("%s: not after %d frames (~%d s of game)" % (what, ran, ran // FPS))
+                        event_phase = True
+                        self.event_growth["past"] = max_frames
+                        self.event_growth["games"] = sorted(set(self.event_growth.get("games", [])) | set(in_event))
+                    if in_event:
+                        self._grow_for_event(in_event, cap)
+            if chunk is None:
+                self.step_both(CHUNK)   # (as before: selftest stubs' step_both(frames) take no chunk)
+                ran += CHUNK
+            else:
+                self.step_both(chunk, chunk=chunk)
+                ran += chunk
+
+    def _grow_for_event(self, in_event, cap):
+        """The event rule's deadline: EVENT_SLACK_S left again, never past cap (until's event_frames)."""
+        add = EVENT_SLACK_S - self.deadline.left()
+        capped = False
+        if cap is not None and self.deadline.end + add > cap:
+            add, capped = max(0.0, cap - self.deadline.end), True
+        if add <= 0:
+            if capped:
+                self.event_growth["capped"] = True
+            return
+        self.deadline.end += add
+        self.deadline.seconds += add
+        ctx = getattr(self, "_setup_ctx", None)
+        if ctx:     # (in a set-up: its time bound and the test's deadline grow by the same, Pair.setup)
+            ctx["event_s"] += add
+            o = ctx["outer"]
+            if o.end < self.deadline.end:
+                grow = self.deadline.end - o.end
+                o.end += grow
+                o.seconds += grow
+        g = self.event_growth
+        g["games"] = sorted(set(g.get("games", [])) | set(in_event))
+        g["s"] = g.get("s", 0.0) + add
+        g["capped"] = g.get("capped", False) or capped
 
     def ocarina_ready(self, x):
         """True once game x's module log has OCARINA_EQUIPPED after its last SCENE_LOADED (the boot's or a warp's)."""
@@ -542,11 +779,44 @@ class Pair:
     def in_play(self, st):
         return bool(st.get("scene")) and not st.get("loading") and not st.get("event") and st.get("not_ready") is None
 
+    def play_ui(self, x):
+        """Game x's play UI from its module log: the last PLAY_UI line's word, 'up' or 'down'; None while the log has
+        none (a build without the line, a fake that does not say it). Read on from where the last call stopped (whole
+        lines only), from the log's start: a boot's 'down' came before the bridge connected (gate-pause-309d7180 A
+        :4323). A new log (Pair.rejoin) or a shorter file starts again from 0."""
+        log = self.log.get(x) if isinstance(getattr(self, "log", None), dict) else None
+        if log is None:
+            return None
+        ui = getattr(self, "_ui", None)
+        if ui is None:
+            ui = self._ui = {}
+        have = ui.get(x)
+        if have is None or have[0] is not log or log.size() < have[1]:
+            have = ui[x] = [log, 0, None]
+        try:
+            with open(log.path, "rb") as f:
+                f.seek(have[1])
+                data = f.read()
+        except OSError:
+            return have[2]
+        end = data.rfind(b"\n") + 1
+        if end:
+            for m in re.finditer(PLAY_UI, data[:end].decode("utf-8", "replace")):
+                have[2] = m.group(1)
+            have[1] += end
+        return have[2]
+
+    def ready(self, x, st=None):
+        """Game x ready for a test's presses: in play (in_play) AND its play UI not down (play_ui): until it is up the
+        game refuses + (crawl-337-12 after a warp, gate-pause-309d7180 after the boot)."""
+        st = self.state(x) if st is None else st
+        return self.in_play(st) and self.play_ui(x) != "down"
+
     def why_not(self, x, st=None):
         """Game x's state in one line: what in_play looks at (for a FAIL / SETUP-FAIL that names each game)."""
         st = self.state(x) if st is None else st
-        return "%s: scene=%s loading=%s event=%s not_ready=%s" % (x, st.get("scene"), st.get("loading"), st.get("event"),
-                                                               st.get("not_ready"))
+        return "%s: scene=%s loading=%s event=%s not_ready=%s play_ui=%s" % (
+            x, st.get("scene"), st.get("loading"), st.get("event"), st.get("not_ready"), self.play_ui(x))
 
     def why_now(self, x, seconds=AWAY_CHECK_S):
         """why_not(x) for a failure's text, read on its OWN short deadline (as away_from_boot): the test's is often
@@ -573,10 +843,12 @@ class Pair:
             self.deadline = outer
         return self.in_play(st) and (not scene or (st.get("scene") or "").lower() == scene.lower())
 
-    def until_in_play(self, what, games=None, max_frames=600):
+    def until_in_play(self, what, games=None, max_frames=600, event_frames=None, cap=None):
         """Steps both games until every one of `games` is in play (a fresh Link sample, a scene, no load, no event).
         `games` defaults to the pair's OWN games (self.c): a --solo pair has game A only, and a fixed ('A', 'B')
         read state('B') -> KeyError instead of a SETUP-FAIL (review-rows-c130-3 16:38, need_boot_place).
+        In play = Pair.ready: also the game's play UI not down (play_ui; the game refuses + until it is up, gate-pause-
+        309d7180 A after the boot); such a wait is noted ('in play with its play UI down: waited N frames ...').
         A stale sample ('Link sample older than the frame'), a load or an event is a game not ready YET: it is stepped,
         never judged from one read (pilot test-bridge-pilot-fa63e90f: test_boot / test_pause read once, failed on a
         stale sample). After max_frames: AssertionError naming each game's state. On the deadline (TestTimeout, an
@@ -584,10 +856,27 @@ class Pair:
         (why_now), so the timeout keeps its text and gains the games' states (was why_not on the spent deadline: its
         'state not sent' replaced both, crawl-337-11)."""
         games = tuple(self.c) if games is None else tuple(games)
-        try:
-            return self.until(what, lambda: all(self.in_play(self.state(x)) for x in games), max_frames)
+        held = {}     # {x: frames game x was in play with its play UI still down} (said in the notes once it is up)
+        ran = [0]
+
+        def all_ready():
+            ok = True
+            for x in games:
+                st = self.state(x)
+                if not self.ready(x, st):
+                    ok = False
+                    if self.in_play(st):
+                        held.setdefault(x, ran[0])
+            ran[0] += CHUNK
+            return ok
+        try:     # (event_frames / cap: until's event rule, the boot proof's _until_boot_play)
+            v = self.until(what, all_ready, max_frames, event_frames=event_frames, games=games, cap=cap)
         except AssertionError as e:
             raise type(e)("%s; %s" % (e, "; ".join(self.why_now(x) for x in games))) from None
+        for x, since in sorted(held.items()):
+            self.notes.append("%s: in play with its play UI down: waited %d frames for '%s'"
+                              % (x, ran[0] - CHUNK - since, "the game's play UI is up"))
+        return v
 
     def boot_ready(self, scene=None, max_frames=BOOT_FRAMES):
         """The lane's boot proof (bt_plugin.lane_pair, NO REPEAT VOIDS after test-bridge-pilot-fa63e90f r1: B was left
@@ -597,9 +886,8 @@ class Pair:
         play, no event, in `scene`. Anything else raises SetupFail('boot: ...') naming each game, so every test of
         the lane is SETUP-FAIL boot and nothing runs on a pair that is not where the tests assume."""
         try:
-            self.until("both games out of the boot's load",
-                       lambda: all(_loaded(self.state(x)) for x in self.c),
-                       max_frames)
+            self._boot_load(max_frames)
+            self._boot_save_order()
             for x in self.c:
                 have = (self.state(x).get("scene") or "")
                 if scene and have.lower() != scene.lower():
@@ -607,16 +895,165 @@ class Pair:
                     # (arrive_in_event=None: a boss stage boot, live-twinrova-room / live-phantom-ganon, starts its intro
                     # on arrival, so the bridge answers 'timeout' with Link there; the event's end is stepped below)
                     self.warp_one(x, scene, arrive_in_event=None)
-            self.until_in_play("both games in play after the boot", tuple(self.c), max_frames)
+            self._until_boot_play(max_frames)
         except SetupFail:
             raise
         except (AssertionError, pc.BridgeError, OSError, TimeoutError) as e:
-            raise SetupFail("boot: %s: %s" % (type(e).__name__, e)) from e
+            raise SetupFail(self.starved("boot: %s: %s" % (type(e).__name__, e))) from e
         wrong = [self.why_not(x) for x in self.c
                  if scene and (self.state(x).get("scene") or "").lower() != scene.lower()]
         if wrong:
             raise SetupFail("boot: not in the boot's scene %s: %s" % (scene, "; ".join(wrong)))
         return {x: self.state(x) for x in self.c}
+
+    # smoke-pause-b-0130: the guest's own boot load must come before the host's save reaches it. rc17s 4ae70a92e smoke
+    # (rc0121-4ae70a92e-smoke): B's frame-timed boot ran 10 s late, A's save and flag reset came in on B's title
+    # (game-out-B.txt:1656 'the host's save is in') and B's own presses then loaded slot_03 (:1912) where A played
+    # slot_00: B showed slot_03's rupees / ammo and test_pause FAILED on smoke-pause-B (SSIM 0.778), a false game FAIL.
+    # The boot scripts hold the host until the guest loaded (live-kakariko-child.A.txt '#! after title B'); this check
+    # makes any boot that still races a SETUP-FAIL naming it, never a FAIL of a later test. Lines: lichii/hook/
+    # coop_save.cpp (the host's save is in; our game plays slot_NN, patch 0025's opens).
+    HOST_SAVE_IN = re.compile(r"coop: save: the host's save is in ")
+    PLAYS_SLOT = re.compile(r"coop: save: our game plays (slot_\d+)")
+
+    def _boot_save_order(self):
+        """SetupFail when the guest (B) played another slot than the host (A) at its first load AND the host's save had
+        come in on B before that load (the race above). Nothing to check on a log without those lines (a fake game, an
+        exe without patch 0025) or a pair without A and B."""
+        if not {"A", "B"} <= set(self.c) or not isinstance(getattr(self, "log", None), dict):
+            return
+        first, host_in = {}, None
+        for x in ("A", "B"):
+            lines = self.log[x].since(0) if x in self.log else []
+            first[x] = next(((i, m.group(1)) for i, m in ((i, self.PLAYS_SLOT.search(ln)) for i, ln in enumerate(lines))
+                             if m), None)
+            if x == "B":
+                host_in = next((i for i, ln in enumerate(lines) if self.HOST_SAVE_IN.search(ln)), None)
+        if first["A"] is None or first["B"] is None or first["A"][1] == first["B"][1]:
+            return
+        if host_in is not None and host_in < first["B"][0]:
+            raise SetupFail("boot: B played %s, A %s: the host's save came in on B (its log line %d) before B's own "
+                            "load (line %d), so B's title presses loaded another save (the boot's save order: "
+                            "scenarios '#! after title B'; smoke-pause-b-0130)" % (
+                                first["B"][1], first["A"][1], host_in + 1, first["B"][0] + 1))
+
+    # A game the boot script left at the title or its file select (no scene, no load running, the title's line in its
+    # log): smoke-load-0130. The boot scripts (scenarios/live-*.B.txt) press A four times on fixed frame counts, open
+    # loop; on rc13 d08907ee1 and rc14 7ed4fd5e3 B's last A (the Load confirm's Load) did not land, B sat on that
+    # confirm (end-B.png) and the boot proof stepped it for 240 s: SETUP-FAIL boot. The runner's own load (to_play,
+    # hookshot.py: A every 2 s until play) is off for these boots (--no-load), so the proof finishes the load itself.
+    BOOT_TITLE = r"coop: live events: the title: "
+    # puppet-split-423-2 (rc12c d98cb3364 smoke2): a game IN PLAY whose bridge has no map (Longshot's per-player hook
+    # did not see our Link, so map stayed None) also has no scene and no load: it was taken for one at the title and
+    # got A every 2 s in play (A's presses lifted the other player). A save loaded after the last title line
+    # (lichii/hook/coop_save.cpp: 'the game loaded a save (its own load nodes)') is a game in play, never pressed.
+    BOOT_LOADED = re.compile(r"coop: save: the game loaded a save ")
+
+    def _boot_loaded_since_title(self, x):
+        """True when game x's log has a loaded save after its last title line (no title line: False)."""
+        title = re.compile(self.BOOT_TITLE)
+        last_title = last_load = None
+        for i, ln in enumerate(self.log[x].since(0)):
+            if title.search(ln):
+                last_title = i
+            elif self.BOOT_LOADED.search(ln):
+                last_load = i
+        return last_title is not None and last_load is not None and last_load > last_title
+
+    def _boot_at_title(self, x, st):
+        return (not st.get("scene") and not st.get("loading") and self.log[x].find(self.BOOT_TITLE, pos=0) is not None
+                and not self._boot_loaded_since_title(x))
+
+    def _boot_load(self, max_frames):
+        """Until both games are out of the boot's load (scene, no load). A game at the title / file select gets A for 8
+        frames, then 52 frames run (load_both's cadence, the runner's to_play in frames); a game loading is only
+        stepped. AssertionError after max_frames, as until's."""
+        ran, pressed = 0, set()
+        while True:
+            st = {x: self.state(x) for x in self.c}
+            if all(_loaded(st[x]) for x in self.c):
+                for x in sorted(pressed):
+                    self.notes.append("boot: %s was left at the title / file select by its boot script: A pressed until "
+                                      "its save loaded (smoke-load-0130)" % x)
+                return st
+            if ran >= max_frames:
+                # (puppet-split-423-2) a game that loaded its save but has no scene: in play with the bridge's map None
+                no_map = [x for x in self.c if not st[x].get("scene") and self._boot_loaded_since_title(x)]
+                raise AssertionError("both games out of the boot's load: not after %d frames (~%d s of game)%s%s" % (
+                    ran, ran // FPS, "; A pressed at the title on %s" % ",".join(sorted(pressed)) if pressed else "",
+                    "; %s loaded a save but the bridge has no map (Longshot's per-player hook sees no Link: no warp, "
+                    "no map; hookshot/patches 0065)" % ",".join(no_map) if no_map else ""))
+            press = [x for x in self.c if self._boot_at_title(x, st[x])]
+            if not press:
+                self.step_both(CHUNK)
+                ran += CHUNK
+                continue
+            for x in press:
+                self.call(x, "input", buttons=["A"], frames=8)
+                pressed.add(x)
+            for x in self.c:
+                if x not in press:
+                    self.call(x, "step", frames=8)
+            self.step_both(52)
+            ran += 60
+
+    def _until_boot_play(self, max_frames, event_frames=None):
+        """The boot proof's in-play wait: until_in_play (its rule of 'in play', stepping and messages) with until's
+        event rule: up to max_frames, and past it while a game is IN AN EVENT up to event_frames in all
+        (BOOT_EVENT_FRAMES: a boss stage's intro, row215-309d7180); while a game is in its event the deadline is kept
+        EVENT_SLACK_S ahead at ANY frame count, so a slow lane is bounded by the event's frames, not by BOOT_READY_S
+        (row286-wake-182cd53b-3: 240 s at ~1580 frames, 6.6 fps). A load or a stale sample at max_frames fails as
+        before. A miss names, for each game in its event, which event and for how long (event_note)."""
+        event_frames = max(max_frames, BOOT_EVENT_FRAMES if event_frames is None else event_frames)
+        games = tuple(self.c)
+        what = "both games in play after the boot"
+        cap = getattr(self, "_boot_grow_cap", None)    # (Pair.recover: the enclosing deadline's end, never passed)
+        cap_name = "the enclosing deadline"
+        if cap is None:      # (the lane's first boot: no enclosing deadline; BOOT_EVENT_CAP_S past its own)
+            cap, cap_name = self.deadline.end + BOOT_EVENT_CAP_S, "the boot's event cap (%.0f s)" % BOOT_EVENT_CAP_S
+        try:
+            return self.until_in_play(what, games, max_frames, event_frames=event_frames, cap=cap)
+        except AssertionError as e:            # (TestTimeout too: its own type kept)
+            raise type(e)("%s%s" % (e, self._event_notes(games, event_frames))) from None
+        finally:
+            note = self.event_note_line(event_frames, cap_name)
+            if note:
+                self.notes.append("boot: " + note)
+
+    def event_note_line(self, event_frames, cap_name):
+        """The note of until's event rule after a wait (self.event_growth), or '': which games were in an event, past
+        which frame count the wait went on up to event_frames, and the deadline it grew (EVENT_SLACK_S kept ahead)."""
+        g = getattr(self, "event_growth", None) or {}
+        if not (g.get("past") is not None or g.get("s") or g.get("capped")):
+            return ""
+        where = ("after %d frames: waited on up to %d" % (g["past"], event_frames) if g.get("past") is not None
+                 else "before the frame ceiling (up to %d)" % event_frames)
+        return "%s in an event %s (deadline +%.0f s, kept %.0f s ahead while in it%s)" % (
+            "+".join(g.get("games", [])) or "a game", where, g.get("s", 0.0), EVENT_SLACK_S,
+            ", capped by " + cap_name if g.get("capped") else "")
+
+    def _event_notes(self, games, ran):
+        """'; X (in its event ...)' for each game whose log shows an event that has not ended (event_note), or ''."""
+        return "".join("; %s%s" % (x, n) for x, n in ((x, self.event_note(x, ran)) for x in games) if n)
+
+    def event_note(self, x, ran=None):
+        """'' unless game x's module log has an 'our Link's event began' line with no 'ended' after it; then
+        ' (in its event since <that line>, last "still in its event after N s", last cut <anim>, N frames stepped
+        here)': which event a miss waited on and how far it got (row215-309d7180: its SETUP-FAIL said only
+        event=True; the cause took the log's 11000 lines to find)."""
+        lines = self.log[x].since(0) if x in getattr(self, "log", {}) else []
+        began = [i for i, ln in enumerate(lines) if re.search(EVENT_BEGAN, ln)]
+        if not began:
+            return ""
+        tail = lines[began[-1]:]
+        if any(re.search(EVENT_ENDED, ln) for ln in tail[1:]):
+            return ""
+        what = re.search(EVENT_BEGAN, tail[0]).group(0)[len("coop: event: "):]
+        still = [m.group(1) for m in (re.search(EVENT_STILL, ln) for ln in tail) if m]
+        cuts = [m.group(1) for m in (re.search(EVENT_CUT, ln) for ln in tail) if m]
+        return " (in its event since '%s'%s%s%s)" % (
+            what[:120], ", 'still in its event after %s s'" % still[-1] if still else "",
+            ", last cut '%s'" % cuts[-1] if cuts else "", ", %d frames stepped here" % ran if ran is not None else "")
 
     def module_started(self, seconds=MODULE_WAIT_S, clock=time.monotonic, sleep=time.sleep):
         """Each game's log has the module's 'coop: playtest: listening on 127.0.0.1:<its port>' line
@@ -688,14 +1125,21 @@ class Pair:
         clock = outer.clock
         t0 = clock()
         box = {"limit": RECOVER_BASE_S, "away": []}
+        was_cap, self._boot_grow_cap = getattr(self, "_boot_grow_cap", None), outer.end
+        # (the boot proof's event growth, _until_boot_play, stays inside the recovery's own deadline: the fixture's
+        # recovery runs outside pytest-timeout, review-rows-c130-8 S2)
         try:
             st = self._recover_stepped(scene, max_frames, outer, t0, box)
         except Exception as e:
             fail = e if isinstance(e, SetupFail) else SetupFail("recovery: %s: %s" % (type(e).__name__, e))
             self.deadline = outer
-            return self._relaunch_stuck(scene, fail, outer, t0)
+            try:
+                return self._relaunch_stuck(scene, fail, outer, t0)
+            finally:
+                self._boot_grow_cap = was_cap
         finally:
             self.deadline = outer
+            self._boot_grow_cap = was_cap
         away = box["away"]
         self.notes.append("recovery %.1f s (bound %.0f s, %d warp%s)" % (clock() - t0, box["limit"], len(away),
                                                                         "" if len(away) == 1 else "s"))
@@ -815,9 +1259,11 @@ class Pair:
             self.warp_one(x, scene, entrance, arrive_in_event)
         return {x: self.state(x) for x in self.c}
 
-    def warp_one(self, x, scene, entrance=None, arrive_in_event=False):
+    def warp_one(self, x, scene, entrance=None, arrive_in_event=False, ui_wait=True):
         """Game x alone to `scene`, by warp_both's rules (entrance, arrive_in_event, waits inside the deadline); the
         other game is stepped to the same frame count after it (row-286-wake-3). Returns x's state.
+        ui_wait=False: no wait for the play UI after the arrival (_until_play_ui); ONLY for a test that forces the
+        'in play with its play UI down' case on purpose (test_pause_ui_down.py), every other caller keeps the wait.
         arrive_in_event=None (boot_ready: a boot's scene may or may not start an event on arrival): the bridge's own
         60 s wait, and a 'timeout' is judged on state like arrive_in_event=True (in the scene, not loading, the event
         running), anything else raises."""
@@ -868,10 +1314,16 @@ class Pair:
         for y in self.c:
             if y != x and ran:
                 self.step_other(y, ran)
-        if r.get("ok"):
-            # (arrived in free play: the warp ends only when x's play UI is up again; an arrival answered 'timeout' in
-            # its event (arrive_in_event) is left in the event, as the test asked)
+        if r.get("ok") and ui_wait and arrive_in_event is not True:
+            # (arrived in free play: the warp ends only when x's play UI is up again. arrive_in_event=True asked for a
+            # stage whose arrival starts an event (a boss intro): that event holds the play UI down, so x is left in it,
+            # as the test asked, whether the bridge answered 'timeout' in the event or ok in the gap before it
+            # (row-215-confirm-4: probe-intro-53d40ab3-2 A, 'Dm_SY_BancChangeArrive' ended, then 'SageOfSpirit_BossStart'
+            # took the event: 600 frames with the UI down, SETUP-FAIL before the probe ran))
             self._until_play_ui(x, scene, log_at)
+        elif r.get("ok") and ui_wait:
+            self.notes.append("%s: warp %s: arrive_in_event, no play UI wait (the arrival's event holds it down)"
+                              % (x, scene))
         return self.state(x)
 
     def _until_play_ui(self, x, scene, pos):
@@ -912,10 +1364,57 @@ class Pair:
     def act(self, x, line):
         return self.call(x, "act", lines=line)
 
+    def trigger(self, x, name, text="bt\n"):
+        """A module test trigger file (e.g. to-title.now, hookshot/src/coop_pause.cpp) in game x's folder, written whole:
+        a temp file then os.replace, so the module's per-frame check never sees it empty or half written. ONE writer
+        for every trigger file."""
+        path = os.path.join(self.games[x]["folder"], name)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+        return path
+
+    def turn_to(self, x, tx, tz, tol=ph.TURN_TOL, rounds=ph.TURN_ROUNDS):
+        """Turn game x's Link toward the world point (tx, tz) the way a player does: light pushes of the stick that
+        way (`move`, TURN_FRAMES each; playtest_helpers.turn_to's rule, on a Pair) until the state's `facing` is within
+        `tol` degrees. The test line `act face X Z` is NOT used: it runs and writes the yaw, but state.facing never
+        followed it (row 53 probe row53face-182cd53b: 'test face ... turned to yaw 90.0' and facing -180.0 at +1, +30,
+        +120 frames). The other game runs the same frames. Returns (turned, facing, off)."""
+        facing, off = None, None
+        for r in range(rounds + 1):
+            st = self.state(x)
+            pos, facing = st.get("pos"), st.get("facing")
+            assert pos and facing is not None, "%s: no place or facing in the state to turn from" % x
+            want = pc.yaw_to(pos, tx, tz) % 360
+            off = (want - float(facing) + 180.0) % 360.0 - 180.0
+            if abs(off) <= tol:
+                return True, float(facing), off
+            if r == rounds:
+                break
+            self.call(x, "move", yaw=float(want), strength=ph.TURN_STRENGTH, frames=ph.TURN_FRAMES)
+            for y in self.c:
+                if y != x:
+                    self.step_other(y, ph.TURN_FRAMES)
+        return False, float(facing), off
+
     def give(self, x, item):
         return self._kept(x, "give", item=item)
 
     def flag(self, x, name, value=1):
+        """A set-up write of flag `name` on game x. A name the game has no flag for (flag_read kind 'unknown') is
+        SETUP-FAIL before the write: the bridge's write of it is a no-op the module only logs ('coop: test setenum
+        Get_Epona Complete: unknown (was -)', probe0121e-16ac9701 2026-11-28 05:07: test_epona's GET_EPONA was not the
+        quest's Enum name, so every 'won' set-up never won). A 0xHASH name with a number is SETUP-FAIL too: that write
+        is the module's setflag, which hashes the name's TEXT (SetFlag/FlagInt use flag_hash, not NameHash as
+        flag_read does), so it wrote nothing (test_rejoin's '0xa77921d7', flag_names.py, B #168)."""
+        if re.match(r"0[xX][0-9a-fA-F]{1,8}$", str(name)) and re.match(r"-?\d+$", str(value)):
+            raise SetupFail("%s: flag %r = %s: a 0x name is no name for a number write (setflag hashes its text): "
+                            "use the flag's name" % (x, name, value))
+        k = (self.flag_read(x, name) or {}).get("kind")
+        if k == "unknown":
+            raise SetupFail("%s: flag %r is unknown to the game (flag_read kind 'unknown'): a wrong name, nothing "
+                            "written" % (x, name))
         return self._kept(x, "flag", name=name, value=value)
 
     def _kept(self, x, cmd, **args):
@@ -1038,15 +1537,17 @@ class Pair:
         return lg
 
     # -- looks ------------------------------------------------------------------------------------------------
-    def check_shot(self, x, name, tolerance=0.90):
+    def check_shot(self, x, name, tolerance=0.90, box=None):
         """A bridge shot of game x (the game's framebuffer, no overlay), compared to refs/<name>-<x>.png by SSIM.
         No reference yet: the shot is kept as <out>/new/<name>-<x>.png, the test goes on, and its result is NO-REF (an
-        owner-approved reference is copied into refs/ by hand; never made a pass by the test itself)."""
+        owner-approved reference is copied into refs/ by hand; never made a pass by the test itself).
+        box (left, top, right, bottom fractions): only that part is compared (imagecheck.ssim); the whole shot and
+        reference are still kept."""
         import imagecheck   # (Pillow + scikit-image: only tests with a look check need them)
         r = self.call(x, "shot", name="%s-%s" % (name, x))
         path = r.get("path")
         ref = os.path.join(self.refs_dir or os.path.join(HERE, "refs"), "%s-%s.png" % (name, x))
-        res = imagecheck.compare(path, ref, tolerance, keep_dir=self.out_dir)
+        res = imagecheck.compare(path, ref, tolerance, keep_dir=self.out_dir, box=box)
         self.shots.append(dict(res, game=x, name=name))
         if res["why"].startswith("NO-REF"):
             return res        # (the test goes on; bt_plugin labels it NO-REF at its end, never PASS)

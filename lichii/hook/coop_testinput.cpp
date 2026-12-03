@@ -528,7 +528,12 @@ std::optional<Script> Parse(std::string_view text, std::string& error) {
             };
             const std::string page = w.size() >= 2 ? low(w[1]) : std::string{};
             const std::string arg = w.size() == 3 ? low(w[2]) : std::string{};
-            if (page == "look" && arg.find('=') != std::string::npos) {
+            if (page == "hold" && w.size() == 4 && low(w[2]) == "release") {
+                // row 299 probe (hookshot/src/coop_pause_world.h): menu hold release N, the game's own release of the
+                // PauseMgr's hold N at the next menu screen update. Test only.
+                step.kind = Kind::menu;
+                step.mark = "hold release " + std::string(w[3]);
+            } else if (page == "look" && arg.find('=') != std::string::npos) {
                 step.kind = Kind::menu;
                 step.mark = "look " + arg;
             } else if (page == "open") {
@@ -735,6 +740,13 @@ std::optional<Script> Parse(std::string_view text, std::string& error) {
             // verb the runner reads is one of this parser's).
             if (w.size() < 3 || !RunnerTicks(w[1])) {
                 return fail("want: await TICKS REGEX (the runner's own step)");
+            }
+            continue;
+        } else if (cmd == "LOADSAVE") {
+            // tools/autotest/hookshot.py's own step too (smoke-b-in-load): "loadsave TICKS", A until this game's log
+            // says its save load, else the runner's SETUP-FAIL. Its shape only: it makes no module step.
+            if (w.size() != 2 || !RunnerTicks(w[1])) {
+                return fail("want: loadsave TICKS (the runner's own step)");
             }
             continue;
         } else if (cmd == "SKIPTO") {
@@ -1027,7 +1039,8 @@ namespace CoopTestInput {
 const std::vector<Kind>& ActKinds() {
     static const std::vector<Kind> kinds = {Kind::kill, Kind::hit,  Kind::hurt,    Kind::place, Kind::face,
                                             Kind::aim,  Kind::wear, Kind::dress,   Kind::assign, Kind::chat,
-                                            Kind::menu, Kind::setflag, Kind::setenum, Kind::verb};
+                                            Kind::menu, Kind::setflag, Kind::setenum, Kind::verb,
+                                            Kind::event};   // a boss stage's boot event after a warp (boss-hit-react-138)
     return kinds;
 }
 
@@ -1269,7 +1282,13 @@ std::optional<Runner::Camera> CameraXZ() {
 // name is written first, so it is there when the scene is read.
 // Nothing is written for a scene the game does not have (WarpProblem), whoever asked: false then. `log`: the
 // request's own line; a re-ask (every 0.5 s) writes the same and says nothing.
-bool Warp(Core::System& system, const std::string& scene, const std::string& start, bool log) {
+// No start given: the scene's first start point (CoopTeleport::DefaultStart, as CoopTeleport::MapChange does). Before,
+// nothing was written there, so the start name of the scene Link was in stayed: the new scene has no such start, Link
+// was put at the scene's origin and fell out of the world, and every respawn did the same (rc17f smoke
+// rc0121-c5e293a23, game B: 'test warp to KakarikoVillage_Child (start -)' from the bridge's warp during an event,
+// then Link at (0, -9.6, 0) and a void-out loop: no pause menu could open). A scene the list has no start for: as before.
+bool Warp(Core::System& system, const std::string& scene, const std::string& asked_start, bool log) {
+    const std::string start = asked_start.empty() ? CoopTeleport::DefaultStart(scene).value_or(std::string()) : asked_start;
     if (const auto problem = WarpProblem(scene, start); !problem.empty()) {
         LOG_ERROR(Core, "coop: test warp to {} refused, nothing written: {}", scene, problem);
         return false;
@@ -1303,7 +1322,7 @@ bool Warp(Core::System& system, const std::string& scene, const std::string& sta
     LOG_INFO(Core,
              "coop: test warp to {} (start {}): scene {} (type {}), start {} (type {}), "
              "position type {}, childhood {} {} (type {})",
-             scene, start.empty() ? "-" : start, banc_ok ? "set" : "NOT set",
+             scene, start.empty() ? "-" : asked_start.empty() ? start + " (its first)" : start, banc_ok ? "set" : "NOT set",
              flags.find_type(banc).value_or(-1), start_ok ? "set" : "NOT set",
              start_type.value_or(-1), flags.find_type(position).value_or(-1),
              !child ? "-" : *child ? "child" : "adult", era_ok ? "set" : "NOT set",
@@ -1653,7 +1672,9 @@ void Begin(Core::System& system, Script script) {
                 std::ofstream(mine) << "here\n";
             }
             std::uint32_t seen = 0;
-            for (const auto& e : std::filesystem::directory_iterator(folder, ec)) {
+            // ++ with an error_code: a folder gone or denied mid-scan ends the scan instead of throwing.
+            for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+                const auto& e = *it;
                 if (e.path().filename().string().starts_with(name + ".")) ++seen;
             }
             return seen >= games;

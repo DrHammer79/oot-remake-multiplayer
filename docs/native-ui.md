@@ -83,11 +83,20 @@ own layout (`W_Bg_00`, shown), no option, and the game shows its own short notic
   "T_Text_00")` and is used only when it is a text pane (kind 2) whose text box holds colours; the game's own colours
   are read first and put back for a notice, the held line, and as soon as the banner is not ours.
 - **A held line** (`CoopNativeUi::HoldBanner(text)` / `EndBanner()`, from any thread): the banner is opened when it is
-  free, its text set only when it changes (the fixed slot, written in place, so a clock that changes each second never
-  walks round the ring), and it is closed (slot 6) when let go, only while the banner is ours. Chat and the typed line
+  free, its text set only when it changes (eight fixed slots after the ring, used in turn: the new text goes into one
+  the text box has not shown for at least 150 ms (`TextRing::kFixedReuseMs`), so neither the game nor a picture drawn
+  1 to 3 frames later reads a text we are rewriting, and a clock that changes each second never walks round the ring;
+  banner-steady-0121. With two slots the revive's share, a new text each frame, went back into the slot shown one frame
+  before and the line blinked while a player was helped up: give-revive-0130), and it is closed (slot 6) when let go, only while the banner is ours. When the game closes the held line while it is up (a close asked that is not ours, its `close` playing, or shut), it is put straight back with the game's own `open_Direct` (slot 5 mode 3), its text and `Type` as they are; before, it was opened again only once shut, with the `Type` reset and the `open` played after the game's `close`, and the line blinked out and back while a player was helped up (row 381, revive-bar-0131; the log line "the game closed the held line", bridge `banner.put_back`). Why the game closed it (revive-bar-0131-2, read in main 1.1.1): the game's banner queue (the one the menu manager's `+0x520` points to; game code posts its lines with `f_804d4180`, and `f_833ce070` shows them each frame) keeps an idle clock at `+0x2c8` while the banner is open and nothing is posted, and past 180 (about 3 s) it closes the banner, whoever's it is (the owner's rc1 log: every page of ours shut 2-4 s after it opened, none by us). While a line of ours is up (the held line: the downed line, "Hold B to revive", "Reviving NN%", the downed clock, spectating; a page, the typed line) co-op sets that clock back to 0 each frame, as the game does when it posts its own line again; never while the game's own banner is up. A line the game posts wins: the queue closes ours with request -4 (or holds a line while the banner is shut), and then ours is neither put back nor opened (it would be closed again): the held line waits and comes back with the ordinary `open` once the game's line is gone, a page goes. `open_Direct` stays only for any other close not ours, now also for a page in its time (the typed line came back with its `open` played again). Chat and the typed line
   wait meanwhile.
 - **Typing**: while the chat box is open the typed line is on the banner, set again on each change (no opening
   again); chat that comes meanwhile waits; closing the box closes the line at once.
+- **Never opened again while it shows** (typing-blink-0121): the game's open (slot 5) with mode 2 plays the banner's
+  `open` animation from its start whatever its state (its update `f_802f1380` calls slot 70 `f_80795d20` ->
+  `f_802f62e0`: `open`, state back to 1; mode 3 is `open_Direct`). So co-op calls open only on a banner that is shut,
+  closing (state 3) or has our close pending (request below 0); on one that is up (state 1 or 2) or asked open
+  already, a page, the typed line or the held line only sets its text (`Banner::Raise`). The bridge state's `banner`
+  ([playtest.md](playtest.md)) counts the opens, the asks kept, and a banner of ours the game shut or took.
 
 ## Switches and fallbacks
 
@@ -101,6 +110,8 @@ own layout (`W_Bg_00`, shown), no option, and the game shows its own short notic
 - `coop: native ui: first chat line|notice shown on the game's banner`
 - `coop: native ui: the game's banner is not free now; the line waits`
 - `coop: native ui: typing on the game's banner`
+- `coop: native ui: banner: ours -> shut (state 0, request 0, page)` and the like: each change of whose the banner is,
+  `... open asked while up (...): kept up, not opened again` (the first 300 a run, then every 100th)
 - `coop: native ui: banner lines measured with the game's font (N bytes)` (or `... measured by safe guesses`)
 - `coop: native ui: the game gave no memory for its texts; chat drawn as before`
 

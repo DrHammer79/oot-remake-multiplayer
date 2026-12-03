@@ -516,7 +516,7 @@ constexpr Entry kzh_Hans[] = {
     {"You are down", "你倒下了"},
     {"is reviving you", "正在救你"},
     {"Reviving", "正在救"},
-    {"Hold A to revive", "按住 A 施救"},
+    {"Hold B to revive", "按住 B 施救"},
     {"Watching", "正在观看"},
     {"A: next player", "A：下一位玩家"},
     {"(out of sight)", "（不在视野内）"},
@@ -1953,7 +1953,7 @@ constexpr Entry kzh_Hant[] = {
     {"You are down", "你倒下了"},
     {"is reviving you", "正在救你"},
     {"Reviving", "正在救"},
-    {"Hold A to revive", "按住 A 施救"},
+    {"Hold B to revive", "按住 B 施救"},
     {"Watching", "正在觀看"},
     {"A: next player", "A：下一位玩家"},
     {"(out of sight)", "（不在視野內）"},
@@ -3234,6 +3234,11 @@ void ForceLanguage(const char* code) {
     g_forced_on = true;
 }
 
+const std::string& GameLanguage() {
+    static const std::string code = ReadLanguage();   // (read once: the game picks its language at its start)
+    return code;
+}
+
 const Lang* Current() {
     if (g_forced_on) {
         return g_forced;
@@ -3241,7 +3246,7 @@ const Lang* Current() {
     // Longshot's Menu language row picks the table, but our tabs are the game's own panes now (0.11.9 on), drawn with
     // the font set the game loaded for ITS language, not Longshot's ImGui fonts: a table that set has no letters for
     // shows English (row 139, ui-fit-139-2: menu_language 13 on an English game drew boxes).
-    static const std::string game_code = ReadLanguage();   // (read once: the game picks its font set at its start)
+    const std::string& game_code = GameLanguage();   // (read once: the game picks its font set at its start)
     if (const char* menu = MenuLanguageCode(MenuLanguageNow())) {
         return Shown(ForCode(menu), game_code);
     }

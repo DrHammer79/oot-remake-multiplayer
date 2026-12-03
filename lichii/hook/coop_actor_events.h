@@ -33,7 +33,6 @@ enum class Kind : std::uint32_t {
 inline constexpr std::uint32_t kOwn = 1;      // asked inside one of the module's own game calls (a copy, a remove)
 inline constexpr std::uint32_t kStopped = 2;  // Create: the module had the game refuse it (a copy enemy's own shot)
 inline constexpr std::uint32_t kWithdrawn = 4;  // Refused: our replay was still waiting, withdrawn (present cleared)
-inline constexpr std::uint32_t kIdUnread = 8;   // Refused: the last hit id could not be read (taken as not reached)
 
 // Whether a create or delete the game asks for is the module's own (kOwn: a copy, a remove; never stopped): asked
 // inside one of the module's game calls, unless that call runs a copy's own game code (CoopPuppet::Call::copy_game:
@@ -159,15 +158,19 @@ constexpr std::int32_t Amount(std::uint64_t b) {
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(b));
 }
 
-// No hit id (a Life component's last hit id before its first hit, and "no replay of ours").
+// No hit id ("no replay of ours", "none taken yet": CoopHitReplay::kNoId).
 inline constexpr std::uint32_t kNoHitId = 0xffffffffu;
-// In the Life component (coop_hit_replay.h names the same: kLastHitId, kHitRecord + 8 and + 0xc; checked there):
-inline constexpr std::uint64_t kLifeLastHitId = 0x1b18;     // u32, the last hit its damage step took
-inline constexpr std::uint64_t kLifeRecordId = 0x248;       // u32, the waiting hit record's id
-inline constexpr std::uint64_t kLifeRecordPresent = 0x24c;  // u32, != 0 while that record waits
+// In the Life component (coop_hit_replay.h names the same: kLifeAttackerId, kLifeLastRecordId, kHitRecord + 0x84 and
+// + 0xc; checked there). replay-handle-0122 (B #214): +0x1b18 is the attacker's link id, never a hit id (doc only).
+inline constexpr std::uint64_t kLifeAttackerId = 0x1b18;     // u32, the attacker's link id (~0: none)
+inline constexpr std::uint64_t kLifeLastRecordId = 0x1b94;   // u32, +0x2c4 of the record its step took last
+inline constexpr std::uint64_t kLifeRecordId = 0x2c4;        // u32, the waiting hit record's own attack id (the game's;
+                                                             // never ours: the Replayer keeps its own ids)
+inline constexpr std::uint64_t kLifeRecordPresent = 0x24c;   // u32, != 0 while that record waits
 
-// Has a Life component whose last hit id (Life + 0x1b18) is `last` taken the hit `ours` we replayed into it?
-// Hit ids only grow (compared as a wrapping difference). No id read, or no replay of ours: no.
+// Has a Life component whose taken replay id is `last` (the Replayer's own TakenId, set by its StepRan from the
+// LIFE_STEP hook) taken the hit `ours` we replayed into it? Our ids only grow (compared as a wrapping difference).
+// None taken, or no replay of ours: no.
 constexpr bool HitIdReached(std::uint32_t last, std::uint32_t ours) {
     return last != kNoHitId && ours != kNoHitId && static_cast<std::int32_t>(last - ours) >= 0;
 }
@@ -278,7 +281,8 @@ public:
     }
     // What the step adds this frame (0 for a component never given any).
     // judged (when given): whether any of it was a judged give.
-    // `last_id`: the component's last hit id now (kNoHitId: not read): a tied give whose replay it reached is dropped.
+    // `last_id`: our replay id the component has taken (TakenId; kNoHitId: none): a tied give whose replay it reached
+    // is dropped.
     // `withdraw` (when given): the replay's hit id when a tied give was taken (its replay to withdraw), else kNoHitId.
     std::int32_t Take(std::uint64_t component, bool* judged = nullptr, std::uint32_t last_id = kNoHitId,
                       std::uint32_t* withdraw = nullptr) noexcept {
@@ -481,7 +485,8 @@ inline bool SkipRevive(KeptDeaths& kept, std::uint64_t component, bool passed) n
 // One Life step through the module: the damage the game dealt this frame
 // (pushed as a Damage event when not 0) and the sum the step then takes.
 // judged: whether the given part was a judged give (LifeTable::Give).
-// last_id: the component's last hit id (Life + 0x1b18) as the step runs, after this frame's damage step; withdraw:
+// last_id: our replay id the component's step has taken (the Replayer's TakenId, after its StepRan for this step,
+// so "this frame or before"); withdraw:
 // the hit id of our replay to withdraw (a tied give was taken in its place), else kNoHitId (LifeTable::Take).
 inline std::int32_t Step(Ring& ring, LifeTable& table, std::uint64_t component, std::int32_t sum,
                          bool* judged = nullptr, std::uint32_t last_id = kNoHitId,
@@ -497,11 +502,16 @@ inline std::int32_t Step(Ring& ring, LifeTable& table, std::uint64_t component, 
 }
 
 // enemy-late-kill: a give tied to our replay was taken in the replay's place (Step's `withdraw`). The replay still
-// waiting in the component (its record's hit id is the replay's and its present word is set) is withdrawn, so a
-// damage step that takes it later cannot deal the same fall again. `record_id`/`present`: the record's hit id
-// (Life + 0x248) and present word (Life + 0x24c) as read now. True: clear the present word.
-constexpr bool WithdrawReplay(std::uint32_t withdraw, std::uint32_t record_id, std::uint32_t present) {
-    return withdraw != kNoHitId && record_id == withdraw && present != 0;
+// waiting in the component is withdrawn, so a damage step that takes it later cannot deal the same fall again.
+// replay-handle-0122 (review-b213-1): no game word holds an id of ours, so "still waiting" is the Replayer's own
+// table: `replayed` (ReplayedId) is that replay (no later write of ours), `taken` (TakenId) has not reached it, and
+// the game's record waits (`present`, Life + 0x24c, set) and is the one we wrote: `waiting_print`, the Fingerprint
+// of its words +0x250.. (CoopHitReplay::ReadWaitingCopy), equal to `our_print` (the Replayer's Print; an attack id
+// alone would not do: contact damage reuses its id, review-b213-1). True: clear the present word.
+constexpr bool WithdrawReplay(std::uint32_t withdraw, std::uint32_t replayed, std::uint32_t taken,
+                              std::uint32_t present, std::uint64_t waiting_print, std::uint64_t our_print) {
+    return withdraw != kNoHitId && replayed == withdraw && !HitIdReached(taken, withdraw) && present != 0 &&
+           waiting_print == our_print;
 }
 
 // Review-boss-0114 risk 2 (Gohma's copy held at life 1): the game's Life step
@@ -518,6 +528,31 @@ constexpr bool WithdrawReplay(std::uint32_t withdraw, std::uint32_t record_id, s
 // another player's hit on it) keeps every stop.
 constexpr bool PassStops(std::int32_t sum, std::int32_t life, bool judged, bool finishing) noexcept {
     return life > 0 && sum >= life && (judged || finishing);
+}
+
+// review-b212-2 (pvp-feel): a raise never goes through the game's Life step as a negative sum. Right after our
+// hook (main+0x49dcb0) the step clamps the sum to 0 or more (`bic w9, w9, w9, asr #31`, main+0x49dcbc) before it
+// takes it off the life, so every negative sum we gave was dropped: a _Pvp copy stuck at life 1 (CopyLifeStep), a
+// revive (CoopDbno Raised) and a heal given to the step (RouteLife's heal) only came true by their fallback
+// writes, if they had one. The one heal path: the hook writes the raised life itself before the step reads it,
+// and passes the game 0. `life`: the life read now; `sum`: the frame's sum after every change of ours.
+// The game's own sum as our hook gets it, clamped as the step would clamp it (0 or more): a negative sum of the
+// game's own (whatever it means there) never reaches HealInStep, so only a raise of ours is ever written as life
+// (review-b212-2 round 2).
+constexpr std::int32_t EntrySum(std::int32_t game_sum) noexcept { return game_sum < 0 ? 0 : game_sum; }
+struct StepHeal {
+    std::int32_t sum = 0;   // what the game's step gets
+    std::int32_t life = 0;  // the life to write first (only when `write`)
+    bool write = false;
+};
+constexpr StepHeal HealInStep(std::int32_t life, std::int32_t sum) noexcept {
+    if (sum >= 0) return {sum, life, false};
+    const std::int64_t raised = static_cast<std::int64_t>(life) - sum;
+    return {0, raised > 0x7fffffff ? 0x7fffffff : static_cast<std::int32_t>(raised), true};
+}
+// What the game's step leaves of `life` for the sum our hook gave it (the clamp, then the subtraction).
+constexpr std::int32_t GameStepLife(std::int32_t life, std::int32_t sum) noexcept {
+    return life - (sum < 0 ? 0 : sum);
 }
 
 } // namespace CoopActorEvents

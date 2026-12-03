@@ -26,6 +26,7 @@
 #include "coop_difficulty.h"
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
+#include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
 #include "coop_hook.h"
 #include "coop_hookshot.h"
@@ -37,15 +38,21 @@
 #include "coop_lobby_game.h"
 #include "coop_lobby_tab.h"
 #include "coop_local_start.h"
+#include "coop_longshot_settings.h"
 #include "coop_menu_handoff.h"
 #include "coop_menu_tabs_rule.h"
 #include "coop_look.h"
 #include "coop_look_view.h"
 #include "coop_mods_tab.h"
+#include "coop_mod_share.h"
+#include "coop_mods_runtime.h"
+#include "coop_seed_gate.h"
 #include "coop_original.h"
 #include "coop_pause_files.h"
 #include "coop_pause_tab.h"
+#include "coop_pause_world.h"
 #include "coop_pvp_game.h"
+#include "coop_party_wait_game.h"
 #include "coop_room_list.h"
 #include "coop_runtime.h"
 #include "coop_char_ages.h"
@@ -94,6 +101,8 @@ constexpr const char* kClipboardUnread =
     "The clipboard could not be read: no clipboard tool. Press Ctrl+V while typing, install wl-clipboard (Wayland) "
     "or xclip (X11), or type the code.";
 #endif
+// Copy LAN / Copy VPN before this PC's networks were first read (CoopFiles::KeptLocalCards, off the frame).
+constexpr const char* kNetworksReading = "Reading this PC's networks: press this again in a moment.";
 using CoopPauseMenu::Input;
 using CoopPauseMenu::Request;
 using State = CoopPauseMenu::Session::State;
@@ -115,9 +124,12 @@ bool g_native = false;       // the title's own rows show its pages instead (Ope
 std::string g_doing;         // what the tab started: "hosting", "joined", "" none
 bool g_hosted_public = false;  // the game hosting now was started as a public game (the Host page's Game row)
 // Auto-rejoin (coop_auto_rejoin.h): the planner, and what the player did since its last update (its own Host or Join,
-// a Leave), which stop what it planned; g_auto_join: the join being made is the planner's, not the player's.
+// a Leave), which stop what it planned; g_auto_join: the Join() being called now is the planner's, not the player's.
+// Row 385: a join is in only updates later, so what it is stays with it: g_join_planned (g_auto_join's word) and
+// g_join_keeps (made again after a drop: the game being played goes on).
 CoopAutoRejoin::Planner g_rejoin;
 bool g_player_acted = false, g_player_left = false, g_auto_join = false;
+bool g_join_planned = false, g_join_keeps = false;
 std::uint64_t g_last_game_ms = 0;   // when coop.ini's last_invite and the setting were last read
 bool g_last_game = false;           // a last game is kept (coop.ini last_invite)
 // Row 281: a restart to play the host's seed is due (RejoinAfterRestart, any thread; coop.ini rejoin_once follows it at
@@ -128,6 +140,7 @@ bool g_rejoin_once_read = false, g_rejoin_once = false;
 // The setting as the files have it (ReadOptions, with last_invite): g_menu's own settings are read only when co-op's
 // menu opens, so at the game's start they are the defaults (a run: the switch saved them over coop.ini's name).
 bool g_auto_rejoin_on = false;
+bool g_reconnect_on = true;   // coop-options.ini reconnect (on unless off: a drop is tried again, defaults-0130)
 bool g_copied = false;       // this session's invite code was put on the clipboard
 bool g_answer_copied = false;   // this join's answer code (WAIT_HOST) was put on the clipboard
 // Linux: the automatic copy is tried once per code (CopyThen, off the game's thread). A desktop where the tool
@@ -341,18 +354,28 @@ void Joined() {
     coop = CoopTitleMenu::IniSet(coop, "last_invite", g_join_text, true);
     coop = CoopTitleMenu::IniSet(coop, "last_host", host, true);
     WriteText(CoopIni(), coop);
-    if (CoopTitle::StartSaveWait(host)) {
-        g_wanted = HOS_COOP_MENU_WANT_CLOSE;
+    // Row 378b: race mode (this session's setting, told with the welcome: what the folder choice reads): its own save,
+    // so no save to load at the title, and no way back to the title for one. The title says it (SaveWait's own saves).
+    const bool title = CoopTitle::StartSaveWait(host);
+    if (title) g_wanted = HOS_COOP_MENU_WANT_CLOSE;
+    switch (CoopAutoRejoin::AfterJoined(CoopRaceMode::InForce(), title, g_join_keeps)) {
+    case CoopAutoRejoin::AfterJoin::own_save:
+        LOG_INFO(Core, "coop: multiplayer tab: joined in race mode: this game plays its own save");
+        break;
+    case CoopAutoRejoin::AfterJoin::title_load:
         CoopTitle::LoadHostSaveOnTitle();   // (the host's save, once in, loads by itself: Continue pressed for them)
         LOG_INFO(Core, "coop: multiplayer tab: joined at the title: the host's save loads once it is in");
-    } else if (!g_auto_join) {
+        break;
+    case CoopAutoRejoin::AfterJoin::to_title:
         // (the player's own join with a file loaded: back to the title by itself, where the host's save loads. An
-        // auto-rejoin after a drop keeps the game being played)
+        // auto-rejoin after a drop keeps the game being played: `stay`)
         LOG_INFO(Core, "coop: multiplayer tab: joined in the game: back to the title for the host's save");
         CoopPauseTab::ToTitle();
         CoopTitle::LoadHostSaveOnTitle();
-    } else {
+        break;
+    case CoopAutoRejoin::AfterJoin::stay:
         LOG_INFO(Core, "coop: multiplayer tab: joined in the game: the host's save is used from the title on");
+        break;
     }
 }
 
@@ -392,9 +415,11 @@ CoopPauseMenu::Session SessionNow() {
         const CoopDbno::Rules rules = CoopDbno::Current();
         s.rules = true;
         s.pvp = CoopPvp::On();
+        s.party_wait = CoopPartyWait::On();
         s.gold_own = CoopGoldMode::NotShared();
         s.race = CoopRaceMode::InForce();
         s.floor_switches = CoopSwitchStandMode::InForce();
+        s.pause_world = CoopPauseWorldMode::InForce();
         s.dbno = rules.on;
         s.dbno_bleed_s = rules.bleed_s;
         s.dbno_revive_tenths = rules.revive_tenths;
@@ -497,7 +522,7 @@ void Delivered() {
 }
 
 bool Busy();
-bool Join(const std::string& text);
+bool Join(const std::string& text, bool keeps_game = false);
 // A join the host turned away because the name is in use there (two PCs' Nucleus players both "Player1", a friend of
 // the same name): joined again as "<name> (2)", (3)... for this session only, the saved name kept. g_mutex.
 std::string g_name_suffix;
@@ -526,6 +551,10 @@ void SayOnPage(const char* otherwise);   // (below)
 
 void Follow(const HosCoopStatus& st) {
     const bool host = g_doing == "hosting";
+    if (st.state == HOS_COOP_HOSTING) {
+        // fps-spike-0121: this PC's network cards read once, off the frame, for the Copy LAN / Copy VPN rows
+        (void)CoopFiles::KeptLocalCards(NowMs(), true);
+    }
     const std::uint64_t session = g_session;
     // (the relay's room or code first, which needs no router: it is asked at once with the built-in relay, and the
     // invite code is only taken alone when the relay has not answered in kRelayWaitMs or said why not)
@@ -577,7 +606,9 @@ void Follow(const HosCoopStatus& st) {
             g_doing.clear();
             g_menu.SetNote({"No game answered at a PC called " + bare.value_or("that") + ": trying the room " +
                             bare.value_or("") + " on your relay."});
-            Join(line);
+            g_auto_join = g_join_planned;   // (the same join, its other address: the planner's stays the planner's)
+            Join(line, g_join_keeps);
+            g_auto_join = false;
             return;
         }
     }
@@ -637,6 +668,7 @@ void Follow(const HosCoopStatus& st) {
         const auto code = CoopTitleMenu::IniGet(*g_outside->ini, "last_invite");
         g_last_game = code && !code->empty();
         g_auto_rejoin_on = g_outside->options->auto_rejoin;
+        g_reconnect_on = g_outside->options->reconnect;
     }
     // (once, from what Gather read, with last_invite; cleared at once, as Joined writes: a later start does not join
     // again by itself)
@@ -651,6 +683,7 @@ void Follow(const HosCoopStatus& st) {
     }
     CoopAutoRejoin::Facts f;
     f.enabled = g_auto_rejoin_on;
+    f.reconnect = g_reconnect_on;
     f.once = g_rejoin_once;
     f.code = g_last_game;
     f.launcher = g_coop_on;
@@ -679,17 +712,24 @@ void Follow(const HosCoopStatus& st) {
                            "(this session only)",
                      g_name_suffix);
             const std::string again = g_join_text;
+            const bool keeps = g_join_keeps || g_join_saved;   // (it was in: this is the way back after a drop)
             CoopHookshot::HostMenu().Leave();   // (the refused client stopped; quietly: no "Co-op stopped" note)
             Fresh();
             g_doing.clear();
             g_name_retry = true;
             g_auto_join = true;   // (not the player's own join: auto-rejoin's plans stay)
-            const bool joined = Join(again);
+            const bool joined = Join(again, keeps);
             g_auto_join = false;
             if (joined) {
                 g_menu.SetNote({"Your name is in use in that game: joined with" + g_name_suffix + " after it."});
             }
             g_name_retry = false;
+        } else if (f.turned_away && g_doing == "joined" && !seen.connected && !g_coop_on && seen.host_ended) {
+            // (defaults-0130: the host's own stop is no refusal: said plainly, and auto-rejoin makes no tries)
+            LOG_INFO(Core, "coop: multiplayer tab: the host ended the session: co-op stopped, no rejoin tries");
+            Leave();
+            g_menu.SetNote({CoopPauseTab::kHostEndedSays});
+            if (!g_native || !CoopTitle::Up()) SayOnPage(CoopPauseTab::kHostEndedSays);
         } else if (f.turned_away && g_doing == "joined" && !seen.connected && !g_coop_on) {
             const std::string why = CoopTitleMenu::RefusedLine(seen.refused);
             LOG_INFO(Core, "coop: multiplayer tab: the join was turned away ({}): co-op stopped, the Join rows again",
@@ -716,7 +756,9 @@ void Follow(const HosCoopStatus& st) {
         if (code && !code->empty()) {
             g_menu.Show(ReadOptions());   // (the files' settings: the name, the relay; not the menu's defaults)
             g_auto_join = true;
-            Join(*code);   // (refused or failed: the next try, if any, comes on its own)
+            // (refused or failed: the next try, if any, comes on its own. A drop's try keeps the game being played;
+            // the start's join is a first one: the host's save)
+            Join(*code, g_rejoin.Retrying());
             g_auto_join = false;
         }
     } else if (!g_rejoin.Why().empty()) {
@@ -757,14 +799,16 @@ bool Host(const CoopTitleMenu::Options& o, bool test) {
     CoopGoldMode::SetChoice(o.gold_own ? CoopGoldMode::Mode::own : CoopGoldMode::Mode::shared);   // (row 63)
     CoopRaceMode::SetChoice(o.race);
     CoopSwitchStandMode::SetChoice(o.floor_switches);
+    CoopPauseWorldMode::SetChoice(o.pause_world);
     HosCoopHostOptions h{};
     h.size = sizeof h;
     h.name = o.name.c_str();
     h.password = o.password.empty() ? nullptr : o.password.c_str();
     h.port = o.host_port;
-    h.upnp = test ? 0 : 1;             // the router forward (nothing to set up)
+    h.upnp = o.HostAsksRouter(test) ? 1 : 0;   // the router forward (nothing to set up; upnp = no: not asked)
     h.invite = test ? 0 : 1;
     h.pvp = o.pvp ? 1 : 0;
+    h.party_wait = o.party_wait ? 1 : 0;
     // The lobby's difficulty, picked on the Host page (or Host settings) as it is made: the server starts with it, and
     // the game lists show it (CoopDifficulty::NextLobby: automatic when none was picked).
     const CoopDifficulty::Choice lobby = CoopDifficulty::NextLobby();
@@ -822,7 +866,7 @@ bool PcFound(const std::string& name) {
     return found;
 }
 
-bool Join(const std::string& text_in) {
+bool Join(const std::string& text_in, bool keeps_game) {
     Fresh();
     if (!g_auto_join) g_player_acted = true;
     // (the player's own Join; auto-rejoin never ends co-op that came with the game's start: it may be connecting)
@@ -886,6 +930,8 @@ bool Join(const std::string& text_in) {
     j.password = password.empty() ? nullptr : password.c_str();
     g_doing = "joined";
     g_join_text = text;
+    g_join_planned = g_auto_join;
+    g_join_keeps = keeps_game;
     g_room_fallback = fallback;
     g_room_fallback_ms = NowMs();
     g_join_saved = false;
@@ -904,6 +950,7 @@ bool Join(const std::string& text_in) {
 void Leave() {
     Fresh();
     g_player_left = true;
+    g_join_planned = g_join_keeps = false;
     g_room_fallback.clear();
     LOG_INFO(Core, "coop: multiplayer tab: {}", g_doing == "hosting" ? "stop hosting" : "leave the friend's game");
     CoopHookshot::HostMenu().Leave();
@@ -956,6 +1003,7 @@ void Save() {
     CoopHookshot::SetChatKey(g_menu.options().chat_key);   // the chat key too
     CoopHookshot::SetMapOptions(g_menu.options().map_players, g_menu.options().map_names);   // at once too
     g_auto_rejoin_on = g_menu.options().auto_rejoin;   // (the Auto-rejoin row: counts at once, as the files have it now)
+    g_reconnect_on = g_menu.options().reconnect;
     {   // Original game (coop_original.h): the mods list follows the switch now; the rest counts from the next start
         std::string why;
         if (!CoopOriginal::ApplyMods(CoopRuntime::GameDir() / "mods", g_menu.options().original_game, why)) {
@@ -1019,7 +1067,12 @@ void CopyLan(bool vpn) {
         g_menu.SetNote({"The server is not running yet."});
         return;
     }
-    const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(CoopFiles::LocalCards());
+    const auto cards = CoopFiles::KeptLocalCards(NowMs());   // (fps-spike-0121: read off the frame)
+    if (!cards) {
+        g_menu.SetNote({kNetworksReading});
+        return;
+    }
+    const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(*cards);
     const auto& addresses = vpn ? split.vpn : split.home;
     const std::uint64_t session = g_session;
     const bool open = st.same_network_open != 0;   // (this network's players need no password: none on the line)
@@ -1130,6 +1183,124 @@ void OpenRows(const Opening& o) {
     g_menu.SetMicrophones(o.options.voice ? o.microphones : std::nullopt);
 }
 
+// Seed gate (docs/seed-gate.md): a join the host refused for the randomizer seed, its offer on the Join page, and what
+// a Yes does: the host's seed made this game's own (built in the background) or the randomizer off, the refused game
+// kept for Join <host> again, then the game closes (Start Squadala starts it again, so the kit fits the seed for the
+// co-op players). g_mutex.
+std::optional<CoopSeedGate::Offer> g_seed;
+std::string g_seed_join;            // the refused join's code (coop.ini last_invite on a Yes)
+std::uint64_t g_seed_since_ms = 0;  // the Yes
+std::atomic<bool> g_seed_close{false};   // Tick closes the game, out of g_mutex (its exit stops co-op, which locks it)
+bool g_seed_repaint = false;   // (g_mutex) SeedGateWork changed the page: MenuStep publishes it
+bool g_seed_came = false;      // (g_mutex) a new offer: MenuStep brings Longshot's menu to the Multiplayer tab
+constexpr std::uint64_t kSeedGraceMs = 2000;   // (the randomizer's check starts its build at once; asked after this)
+
+// The page for the offer at `state`: its lines (coop_seed_gate.h, each fits a title button), Yes on the question,
+// `why` (a failure's) in the help line under the rows.
+CoopPauseMenu::SeedOffer SeedOfferOf(const CoopSeedGate::Offer& o, CoopPauseMenu::SeedOffer::State state,
+                                     std::string why = {}) {
+    using S = CoopPauseMenu::SeedOffer::State;
+    CoopPauseMenu::SeedOffer v;
+    v.state = state;
+    v.lines = state == S::kAsk       ? o.lines
+              : state == S::kWorking ? CoopSeedGate::WorkingLines(o)
+              : state == S::kDone    ? CoopSeedGate::DoneLines(o.action)
+                                     : CoopSeedGate::FailedLines(o.action);
+    if (state == S::kAsk) v.yes = o.yes;
+    v.help = state == S::kWorking ? std::string(CoopSeedGate::kBuildingHelp) : std::move(why);
+    // (Longshot's menu: the Yes and Okay rows' values and the page's help; the title keeps its plain rows)
+    if (state == S::kAsk) v.value = CoopSeedGate::YesValue(o.action), v.menu_help = CoopSeedGate::AskHelp(o.action);
+    if (state == S::kDone) v.value = CoopSeedGate::kOkayValue, v.menu_help = CoopSeedGate::DoneHelp(o);
+    return v;
+}
+
+// A Yes, g_mutex held: the refused game kept for Join <host> again, and the answer queued for Tick, which carries it
+// out without g_mutex (the randomizer's settings call the mods' own setting callbacks, and its folder scan is slow).
+std::optional<CoopSeedGate::Offer> g_seed_run;   // (g_mutex) the Yes waiting for Tick
+
+void SeedYes() {
+    if (!g_seed) return;
+    const CoopSeedGate::Offer& o = *g_seed;
+    // Join <host> again: the game that was refused, as a join that connected keeps it (Joined).
+    if (!g_seed_join.empty()) {
+        std::string coop = ReadText(CoopIni());
+        coop = CoopTitleMenu::IniSet(coop, "last_invite", g_seed_join, true);
+        coop = CoopTitleMenu::IniSet(coop, "last_host", o.host_name, true);
+        WriteText(CoopIni(), coop);
+        g_menu.SetRejoin(o.host_name, g_seed_join);
+    }
+    g_seed_run = o;
+    g_seed_since_ms = NowMs();
+    // (turning off is done at once: no page of its own while it runs)
+    if (o.action == CoopSeedGate::Action::kBuild) {
+        g_menu.SetSeedOffer(SeedOfferOf(o, CoopPauseMenu::SeedOffer::State::kWorking));
+    }
+}
+
+// Each frame, g_mutex held: a refusal that came becomes an offer. True when the page changed.
+bool SeedGateStep() {
+    std::optional<coop::protocol::JoinWorld> world = CoopModShare::TakeRefusal();
+    if (!world) return false;
+    const std::vector<coop::protocol::ModEntry> mine =
+        CoopModShare::HelloSeeds().value_or(std::vector<coop::protocol::ModEntry>{});
+    g_seed = CoopSeedGate::Plan(*world, mine, CoopHook::OwnRelease());
+    g_seed_join = g_join_text;
+    g_seed_run.reset();
+    g_seed_since_ms = 0;
+    LOG_INFO(Core, "coop: seed gate: the host's game refused this one for the randomizer seed: {}", g_seed->title);
+    g_menu.SetSeedOffer(SeedOfferOf(*g_seed, CoopPauseMenu::SeedOffer::State::kAsk));
+    g_seed_came = true;
+    return true;
+}
+
+// Each frame from Tick, without g_mutex: a queued Yes carried out, its build followed, the close timed.
+void SeedGateWork() {
+    std::optional<CoopSeedGate::Offer> run, working;
+    bool poll = false;
+    {
+        MenuLock lock(__func__);
+        run = std::exchange(g_seed_run, std::nullopt);
+        const auto& shown = g_menu.seed_offer();
+        poll = !run && g_seed && shown && shown->state == CoopPauseMenu::SeedOffer::State::kWorking &&
+               g_seed->action == CoopSeedGate::Action::kBuild && NowMs() >= g_seed_since_ms + kSeedGraceMs;
+        if (poll) working = g_seed;
+    }
+    if (run) {
+        std::string problem;
+        const bool ok = run->action == CoopSeedGate::Action::kBuild
+                            ? CoopModsRuntime::AdoptSeed(run->seed, run->preset, run->settings, &problem)
+                            : CoopModsRuntime::SeedsOff(&problem);
+        LOG_INFO(Core, "coop: seed gate: yes: {}{}",
+                 run->action == CoopSeedGate::Action::kBuild ? "the host's seed " + run->folder
+                                                             : std::string("randomizer off"),
+                 ok ? "" : ": " + problem);
+        MenuLock lock(__func__);
+        if (!g_seed) return;   // (dropped meanwhile)
+        if (!ok) {
+            g_menu.SetSeedOffer(SeedOfferOf(*run, CoopPauseMenu::SeedOffer::State::kFailed, problem));
+        } else if (run->action == CoopSeedGate::Action::kTurnOff) {
+            g_menu.SetSeedOffer(SeedOfferOf(*run, CoopPauseMenu::SeedOffer::State::kDone));
+        }
+        g_seed_since_ms = NowMs();
+        g_seed_repaint = true;
+        return;
+    }
+    if (!poll) return;
+    const CoopModsRuntime::Adoption a = CoopModsRuntime::Adopting(working->folder);
+    if (!a.ready && a.building) return;
+    MenuLock lock(__func__);
+    if (!g_seed) return;
+    if (a.ready) {
+        LOG_INFO(Core, "coop: seed gate: the host's seed {} is ready: the game closes on Okay", working->folder);
+        g_menu.SetSeedOffer(SeedOfferOf(*working, CoopPauseMenu::SeedOffer::State::kDone));
+    } else {
+        LOG_WARNING(Core, "coop: seed gate: the host's seed {} was not built: {}", working->folder, a.status);
+        g_menu.SetSeedOffer(SeedOfferOf(*working, CoopPauseMenu::SeedOffer::State::kFailed,
+                                        a.status.empty() ? std::string("the randomizer did not build it") : a.status));
+    }
+    g_seed_repaint = true;
+}
+
 void Act(const Request& r) {
     switch (r.kind) {
     case Request::Kind::kHost: Host(); break;
@@ -1237,6 +1408,18 @@ void Act(const Request& r) {
         FeedCharacterAges();
         break;
     }
+    case Request::Kind::kSeedYes:   // (seed gate: build the host's seed, or the randomizer off, then close)
+        SeedYes();
+        break;
+    case Request::Kind::kSeedOk:   // (the done page's Okay: Tick closes the game, out of g_mutex)
+        LOG_INFO(Core, "coop: seed gate: okay: the game closes");
+        g_seed_close = true;
+        break;
+    case Request::Kind::kSeedNo:
+        LOG_INFO(Core, "coop: seed gate: no: the offer is dropped");
+        g_seed.reset();
+        g_seed_run.reset();
+        break;
     case Request::Kind::kLocalStart:   // (the Local co-op page's Start: this PC's other games, into this game's session)
         LocalAsked(std::atoi(r.text.c_str()));
         break;
@@ -1583,6 +1766,14 @@ void LocalAct(const LocalOrder& order) {
     if (note.empty()) {
         LOG_INFO(Core, "coop: multiplayer tab: local co-op: the launcher starts the games of players 2 to {} that do "
                        "not run (port {})", order.games, order.session.port);
+        // Row 325: this game, player 1, takes local co-op's Field of view as the games the launcher starts do (they get
+        // HOS_FOV_DEFAULT), for this run only and where its player kept the row's own 100% (patch 0048 fov_default; the
+        // game reads it at each camera update, no restart).
+        int code = 0;
+        const bool set =
+            CoopLongshotSettings::Set(CoopLocalStart::kFovDefaultKey, CoopLocalStart::kLocalFov, &code).has_value();
+        LOG_INFO(Core, "coop: multiplayer tab: local co-op: Field of view {}% for this run: {}", CoopLocalStart::kLocalFov,
+                 set ? "set" : code == -2 ? "the player's own kept" : "not set (no such setting in this game)");
         return;
     }
     MenuLock lock(__func__);
@@ -1725,7 +1916,8 @@ static void FollowStep() {
         CoopLanNet::Announce(*announce, now);
     }
     // (a test's trigger, LICHII_COOP_TEST_TO_TITLE=1 only: a file "to-title.now" in the game's folder starts the way
-    // back to the title a join with a file loaded takes, with no host to join)
+    // back to the title a join with a file loaded takes, with no host to join; the file's text "stay" leaves the game on
+    // the title: no LoadHostSaveOnTitle auto-Continue, for a test that drives the title's own menu)
     static const bool test_to_title = [] {
         const char* v = std::getenv("LICHII_COOP_TEST_TO_TITLE");
         const bool on = v != nullptr && v[0] == '1';
@@ -1734,11 +1926,25 @@ static void FollowStep() {
         return on;
     }();
     if (test_to_title) {
+        const std::filesystem::path ask = CoopRuntime::GameDir() / "to-title.now";
         std::error_code ec;
-        if (std::filesystem::remove(CoopRuntime::GameDir() / "to-title.now", ec)) {
-            LOG_INFO(Core, "coop: multiplayer tab: test: back to the title asked (to-title.now)");
-            CoopPauseTab::ToTitle();
-            CoopTitle::LoadHostSaveOnTitle(true);
+        if (std::filesystem::exists(ask, ec)) {
+            std::string text;
+            if (std::FILE* f = std::fopen(ask.string().c_str(), "rb")) {
+                char buf[16] = {};
+                text.assign(buf, std::fread(buf, 1, sizeof(buf) - 1, f));
+                std::fclose(f);
+            }
+            const bool stay = text.rfind("stay", 0) == 0;
+            if (std::filesystem::remove(ask, ec)) {
+                LOG_INFO(Core, "coop: multiplayer tab: test: back to the title asked (to-title.now)");
+                CoopPauseTab::ToTitle();
+                if (stay) {
+                    LOG_INFO(Core, "coop: multiplayer tab: test: to-title.now 'stay': no Continue on the title");
+                } else {
+                    CoopTitle::LoadHostSaveOnTitle(true);
+                }
+            }
         }
     }
 }
@@ -1880,17 +2086,26 @@ static void MenuStep() {
             if (e.event == HOS_COOP_MENU_SHOW && !opening) opening = GatherOpening();
         }
         MenuLock lock(__func__);
+        const bool seed_changed = SeedGateStep() || std::exchange(g_seed_repaint, false);   // (seed gate)
+        // (seed gate: a join refused from another tab, the Lobby's Public games: Longshot's menu goes to the Multiplayer
+        // tab, whose Join page shows the offer, as a private game picked there goes to it (OpenJoinRoom). Only while
+        // Longshot's menu shows one of co-op's tabs, and never over the title's own pages, which show it already)
+        if (std::exchange(g_seed_came, false) && !g_native &&
+            (g_shown || g_tab_shown[kLobbyTab] || g_tab_shown[kModsTab])) {
+            g_wanted = kMultiplayerTab;
+            LOG_INFO(Core, "coop: seed gate: Longshot's menu goes to the Multiplayer tab, where the offer is");
+        }
         g_outside = outside ? &*outside : nullptr;
         g_opening = opening ? &*opening : nullptr;
         for (const CoopMenuHandoff::Event& e : events) {
             MultiplayerPress(e);   // (a Host, Join or Leave reads live from there on: Fresh)
         }
         g_opening = nullptr;
-        if (outside && (g_shown || g_native || !events.empty())) {
+        if ((outside || seed_changed) && (g_shown || g_native || !events.empty() || seed_changed)) {
             RefreshSession(true);   // (also what NativeView reads: the title's rows and the - menu's page)
         }
         g_outside = nullptr;
-        if (g_shown || !events.empty()) {
+        if (g_shown || !events.empty() || seed_changed) {
             CoopMenuHandoff::Page page = InLanguage(g_menu.view(), g_menu.BackTaken(), true);
             page.picture = g_menu.Picture();
             g_handoff[kMultiplayerTab].Publish(std::move(page));
@@ -1933,6 +2148,17 @@ static void MenuStep() {
 void Tick() {
     FollowStep();
     MenuStep();
+    SeedGateWork();   // (seed gate: a Yes carried out, without g_mutex)
+    if (g_seed_close.exchange(false)) {
+        // Seed gate: the host's seed is this game's for the next start (or the randomizer off); the game closes as its
+        // own Quit does, out of every co-op lock (the exit stops co-op).
+        LOG_INFO(Core, "coop: seed gate: closing the game: start it again with Start Squadala, then Join again");
+        // Co-op stopped as the game's own exit stops it (its threads joined: the mods' hasher, the network, our server),
+        // then the process ends without static destructors, which would run while the game's threads still run.
+        CoopHookshot::Stop();
+        std::fflush(nullptr);
+        std::_Exit(0);
+    }
 }
 
 // The present's thread (hos_coop_menu.h): the page last published, with no co-op lock (coop_menu_handoff.h).
@@ -2510,7 +2736,12 @@ void PageCopyNow(PageCopy what) {
             return;
         }
         // (as the menu's Same network / VPN rows: the first address of that kind, the port and the password)
-        const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(CoopFiles::LocalCards());
+        const auto cards = CoopFiles::KeptLocalCards(NowMs());   // (fps-spike-0121: read off the frame)
+        if (!cards) {
+            SetPageNote(kNetworksReading);
+            return;
+        }
+        const CoopTitleMenu::LanSplit split = CoopTitleMenu::SplitLan(*cards);
         const auto& addresses = vpn ? split.vpn : split.home;
         if (addresses.empty()) {
             SetPageNote(vpn ? "No VPN address found" : "No network address found");
@@ -2624,10 +2855,24 @@ static void OpenAsPlayer(CoopPauseMenu::Page page) {
                  CoopPauseMenu::PageWord(page));
         return;
     }
+    // (why not the - menu, for the test's log: gate-ui-epona-0121 had only 'opened on a page' to go by)
+    LOG_INFO(Core, "coop: test menu: {}: Longshot's menu on co-op's tab (our - tabs {}, the - menu can open now {}, "
+                   "a co-op tab shows {})",
+             CoopPauseMenu::PageWord(page), now.minus_tabs ? "yes" : "no", now.minus_now ? "yes" : "no",
+             now.tab_shown ? "yes" : "no");
     Open(page);
 }
 
 bool TestMenu(const std::string& page) {
+    if (page.rfind("hold release ", 0) == 0) {   // (row 299 probe: the game's own release of PauseMgr hold N)
+        return CoopPauseWorld::TestRelease(page.substr(13));
+    }
+    if (page == "world on" || page == "world off") {   // (row 299 phase 1: the host's "World runs in menus" now)
+        CoopPauseWorldMode::TestSet(page == "world on");
+        LOG_INFO(Core, "coop: test menu: world runs in menus {} (in force: {})", page == "world on" ? "on" : "off",
+                 CoopPauseWorldMode::InForce() ? "on" : "off");
+        return true;
+    }
     if (page == "host") {
         return TestHost();
     }

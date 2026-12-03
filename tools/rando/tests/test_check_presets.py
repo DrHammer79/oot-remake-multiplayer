@@ -17,7 +17,7 @@ def preset(**kw):
 class CheckPresets(unittest.TestCase):
     def test_header_strings_are_found(self):
         found = cp.own_presets(cp.HEADER.read_text(encoding="utf-8"))
-        self.assertEqual(sorted(found), ["open", "open_fast"])
+        self.assertEqual(sorted(found), ["full_open", "open", "open_fast"])
         for s in found.values():
             self.assertTrue(s.startswith("OOTRR1-"))
 
@@ -45,6 +45,12 @@ class CheckPresets(unittest.TestCase):
         bad = cp.check({"open": preset(), "open_fast": preset(gerudo_fortress="fast", door_of_time_condition="vanilla")})
         self.assertEqual(len(bad), 1)
         self.assertIn("door_of_time_condition", bad[0])
+
+    def test_silver_rupees_fail(self):
+        bad = cp.check({"full_open": preset(shuffle_silver_rupees=True)})
+        self.assertEqual(len(bad), 1)
+        self.assertIn("shuffle_silver_rupees", bad[0])
+        self.assertEqual(cp.check({"full_open": preset(shuffle_silver_rupees=False)}), [])
 
     def test_warnings_fail(self):
         p = preset()

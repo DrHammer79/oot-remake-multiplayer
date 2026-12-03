@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_pause_files.h"
 #include "coop_title.h"
+#include "coop_off_frame.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -14,6 +15,7 @@
 
 #include "coop_gold_mode.h"
 #include "coop_race_mode.h"
+#include "coop_pause_world_mode.h"
 #include "coop_switch_stand_mode.h"
 #include "coop_name_privacy.h"
 #include "coop_runtime.h"
@@ -242,6 +244,7 @@ CoopTitleMenu::Options ReadOptions() {
     CoopGoldMode::SetChoice(o.gold_own ? CoopGoldMode::Mode::own : CoopGoldMode::Mode::shared);
     CoopRaceMode::SetChoice(o.race);   // (race mode, the same way)
     CoopSwitchStandMode::SetChoice(o.floor_switches);   // (shared floor switches too)
+    CoopPauseWorldMode::SetChoice(o.pause_world);       // (and the world runs in menus, row 299)
     if (o.name.empty() && !g_fallback_name.empty()) {
         o.name = g_fallback_name;
     }
@@ -443,6 +446,23 @@ std::vector<CoopTitleMenu::LocalCard> LocalCards() {
     }
 #endif
     return out;
+}
+
+std::optional<std::vector<CoopTitleMenu::LocalCard>> KeptLocalCards(std::uint64_t now_ms, bool prime) {
+    static std::mutex mutex;
+    static std::optional<std::vector<CoopTitleMenu::LocalCard>> kept;
+    static std::uint64_t asked_ms = 0;
+    static CoopOffFrame::Slot slot;   // (after the others: its end waits for a read still running, which uses them)
+    std::lock_guard lock(mutex);
+    const bool due = asked_ms == 0 || (!prime && now_ms - asked_ms >= kLocalCardsEveryMs);
+    if (due && slot.Start([] {
+            std::vector<CoopTitleMenu::LocalCard> got = LocalCards();
+            std::lock_guard done(mutex);
+            kept = std::move(got);
+        })) {
+        asked_ms = now_ms == 0 ? 1 : now_ms;
+    }
+    return kept;
 }
 
 }  // namespace CoopFiles

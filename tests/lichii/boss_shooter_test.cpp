@@ -57,11 +57,53 @@ TEST_CASE("boss shooter: a tail longer than the shot's is cut, a shorter one lea
     CHECK(s.recent[3].tail[0] == 0);
 }
 
-TEST_CASE("boss shooter: a copy's first sample makes nothing old") {
-    const Planned p = Plan(Owner(4), 0, false);
-    CHECK(p.make.empty());
-    CHECK(p.delivered == 4);
+TEST_CASE("boss shooter: a copy's first sample makes nothing old but the owner's open prepares") {
+    Shots owner = Owner(4);  // records 0, 1, 2, 0
+    owner.recent.erase(owner.recent.begin());  // seq 1 is older than the list (before we came)
+    Add(owner, Kind::shoot, kLightBall, 1, 1, nullptr, 0);  // record 1 shot: a moment, not made late
+    const Planned p = Plan(owner, 0, false);
+    REQUIRE(p.make.size() == 2);  // twinrova-286: records 2 and 0 are bullets the owner holds awake
+    CHECK(p.make[0].seq == 3);
+    CHECK(p.make[1].seq == 4);
+    CHECK(p.open == 2);
+    CHECK(p.delivered == 5);
     CHECK(p.restarted);
+}
+
+TEST_CASE("twinrova-286: a new owner's list from its first shot on is made whole") {
+    Shots owner;
+    Add(owner, Kind::prepare, kLightBall, -1, 7, nullptr, 0);  // a kept record's prepare, then its shoot
+    Add(owner, Kind::shoot, kLightBall, 7, 7, nullptr, 0);
+    for (const bool started : {false, true}) {
+        const Planned p = Plan(owner, started ? 9 : 0, started);  // first sample, or a count behind ours
+        REQUIRE(p.make.size() == 2);
+        CHECK(p.make[0].kind == Kind::prepare);
+        CHECK(p.make[1].kind == Kind::shoot);
+        CHECK(p.open == 0);
+        CHECK(p.restarted);
+        CHECK(p.delivered == 2);
+    }
+}
+
+TEST_CASE("twinrova-286: open prepares: a shoot or sleep ends its record, < 0 the key's lowest") {
+    Shots owner;
+    Add(owner, Kind::prepare, kLightBall, -1, 4, nullptr, 0);
+    Add(owner, Kind::prepare, kLightBall, -1, 2, nullptr, 0);
+    Add(owner, Kind::prepare, kLightBall, -1, 6, nullptr, 0);
+    Add(owner, Kind::prepare, 0x99, -1, 2, nullptr, 0);   // another key, same record number
+    Add(owner, Kind::shoot, kLightBall, -1, -1, nullptr, 0);  // "the first prepared one": record 2 of that key
+    Add(owner, Kind::sleep, kLightBall, 6, 6, nullptr, 0);
+    const std::vector<Shot> open = OpenPrepares(owner.recent);
+    REQUIRE(open.size() == 2);
+    CHECK(open[0].key == kLightBall);
+    CHECK(open[0].index == 4);
+    CHECK(open[1].key == 0x99);
+    CHECK(open[1].index == 2);
+    // Only the newest whole run counts: before a hole, nothing is known.
+    Shots holed = owner;
+    holed.recent.erase(holed.recent.begin() + 4);
+    const std::vector<Shot> after = OpenPrepares(holed.recent);
+    CHECK(after.empty());  // the run after the hole is the sleep alone
 }
 
 TEST_CASE("boss shooter: an owner with no shot yet starts the copy at 0, then its first shot is made") {
@@ -88,10 +130,13 @@ TEST_CASE("boss shooter: every newer shot is made once, in order") {
     CHECK_FALSE(p.restarted);
 }
 
-TEST_CASE("boss shooter: a gap the list no longer covers makes nothing and goes on from the newest") {
-    const Shots owner = Owner(static_cast<std::uint32_t>(kMaxShots) + 6);
+TEST_CASE("boss shooter: a gap the list no longer covers makes only open prepares and goes on from the newest") {
+    const Shots owner = Owner(static_cast<std::uint32_t>(kMaxShots) + 6);  // seq 7 to 14 kept: records 0, 1, 2 ...
     const Planned p = Plan(owner, 2, true);
-    CHECK(p.make.empty());
+    REQUIRE(p.make.size() == 3);  // the newest prepare of each record (12: 2, 13: 0, 14: 1)
+    CHECK(p.make[0].seq == 12);
+    CHECK(p.make[2].seq == 14);
+    CHECK(p.open == 3);
     CHECK(p.restarted);
     CHECK(p.delivered == owner.seq);
 }
@@ -100,15 +145,19 @@ TEST_CASE("boss shooter: a list with a hole is not trusted") {
     Shots owner = Owner(5);
     owner.recent.erase(owner.recent.begin() + 3);  // seq 4 lost
     const Planned p = Plan(owner, 2, true);
-    CHECK(p.make.empty());
+    REQUIRE(p.make.size() == 1);  // only the run after the hole is trusted: seq 5's open prepare
+    CHECK(p.make[0].seq == 5);
     CHECK(p.restarted);
 }
 
 TEST_CASE("boss shooter: a new owner (its count behind ours) starts the copy again") {
-    const Planned p = Plan(Owner(2), 9, true);
-    CHECK(p.make.empty());
+    Shots owner = Owner(3);
+    owner.recent.erase(owner.recent.begin());  // its first shot no longer in the list
+    const Planned p = Plan(owner, 9, true);
+    REQUIRE(p.make.size() == 2);  // its open prepares only
+    CHECK(p.open == 2);
     CHECK(p.restarted);
-    CHECK(p.delivered == 2);
+    CHECK(p.delivered == 3);
 }
 
 TEST_CASE("boss shooter: only a copy's own AI calls are answered for the game") {

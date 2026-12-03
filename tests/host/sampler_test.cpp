@@ -390,6 +390,34 @@ TEST_CASE("host sampler: no reading, no sample, the status loading") {
   CHECK(s.frame(std::nullopt, kStart + kFrameUs).empty());  // no change, nothing
 }
 
+TEST_CASE("host sampler: typing (row 341) is a status bit of its own, sent on change only") {
+  namespace st = proto::status;
+  CHECK((st::away & st::typing) == 0);  // typing never makes a player away (PvP, enemies, the server's waits)
+  Sampler s;
+  auto d = decode(s.frame(at(1.0f), kStart));
+  REQUIRE(d.statuses.size() == 1);
+  CHECK((d.statuses[0].flags & st::typing) == 0);
+  s.set_typing(true);
+  d = decode(s.frame(at(1.0f), kStart + kFrameUs));
+  REQUIRE(d.statuses.size() == 1);
+  CHECK(d.statuses[0].flags == st::typing);
+  CHECK(decode(s.frame(at(1.0f), kStart + 2 * kFrameUs)).statuses.empty());  // no change, no status
+  s.set_typing(false);
+  d = decode(s.frame(at(1.0f), kStart + 3 * kFrameUs));
+  REQUIRE(d.statuses.size() == 1);
+  CHECK(d.statuses[0].flags == 0);
+  SUBCASE("kept through a load and a reconnect") {
+    s.set_typing(true);
+    d = decode(s.frame(std::nullopt, kStart + 4 * kFrameUs));
+    REQUIRE(d.statuses.size() == 1);
+    CHECK(d.statuses[0].flags == (st::loading | st::typing));
+    s.reset();
+    d = decode(s.frame(at(1.0f), kStart + 5 * kFrameUs));
+    REQUIRE(d.statuses.size() == 1);
+    CHECK(d.statuses[0].flags == st::typing);
+  }
+}
+
 TEST_CASE("host sampler: status_bits, every away bit (issue 150, away-status)") {
   namespace st = proto::status;
   PlayerReading r = at(1.0f, false);
@@ -412,6 +440,14 @@ TEST_CASE("host sampler: status_bits, every away bit (issue 150, away-status)") 
     CHECK(status_bits(0, r, false) == (st::in_menu | st::paused));
     r.in_menu = false;
     CHECK(status_bits(st::in_menu | st::paused, r, false) == 0);
+  }
+  SUBCASE("row 299: a game menu in front while the world runs under it: neither in_menu nor paused") {
+    r.in_menu = true;
+    r.menu_world_runs = true;
+    CHECK(status_bits(0, r, false) == 0);
+    CHECK(status_bits(st::in_menu | st::paused, r, false) == 0);   // (the hold let go after the menu came up)
+    r.menu_world_runs = false;
+    CHECK(status_bits(0, r, false) == (st::in_menu | st::paused));   // (the option off: as before)
   }
   SUBCASE("a menu inside our event (a talk's choices): in_menu, not paused") {
     r.in_menu = true;
@@ -572,6 +608,56 @@ TEST_CASE("host sampler: each away bit goes out once on its change and back") {
   REQUIRE(title.size() == 1);
   CHECK(title[0].flags == st::loading);
   CHECK(s.last_sample().has_value());
+}
+
+TEST_CASE("host sampler: issue #341, the title stay sends no samples until a live Link with the menu down") {
+  namespace st = proto::status;
+  Sampler s;
+  std::uint64_t now = kStart;
+  auto step = [&](const std::optional<PlayerReading>& r, bool title) { return decode(s.frame(r, now += kFrameUs, title)); };
+  PlayerReading r = at(1.0f, false);
+  CHECK(step(r, false).samples.size() == 1);
+
+  // Quit Game: the title's menu comes up; the GameUI copy still gives Link's last pose with no actor behind it.
+  PlayerReading copy = r;
+  copy.link_actor = false;
+  copy.rotation.reset();
+  auto up = step(copy, true);
+  CHECK(up.samples.empty());
+  REQUIRE(up.statuses.size() == 1);
+  CHECK(up.statuses[0].flags == st::loading);
+  CHECK(s.title_stay());
+  // A minute on the title: no sample, no keep-alive (the others' presence fades the pose out and drops the puppet).
+  for (int i = 0; i < 60 * 60; ++i) {
+    const auto d = step(copy, true);
+    REQUIRE(d.samples.empty());
+    REQUIRE(d.statuses.empty());
+  }
+  CHECK_FALSE(s.hold(now + 10'000'000).has_value());  // nor from a bridge hold
+
+  // Continue: the menu goes down while the save loads; the copy is still the old spot: the stay holds.
+  CHECK(step(copy, false).samples.empty());
+  CHECK(step(std::nullopt, false).samples.empty());
+  CHECK(step(copy, false).samples.empty());
+  CHECK(s.status_flags() == st::loading);
+  CHECK(s.title_stay());
+
+  // A live Link with the menu down ends it: samples and play again.
+  PlayerReading back = at(9.0f, false);
+  auto live = step(back, false);
+  CHECK_FALSE(s.title_stay());
+  REQUIRE(live.samples.size() == 1);
+  CHECK(live.samples[0].position == Vec3{9.0f, 0.0f, 0.0f});
+  REQUIRE(live.statuses.size() == 1);
+  CHECK(live.statuses[0].flags == 0);
+
+  // A live Link while the menu is still up (the title's own demo Link) does not end it.
+  CHECK(step(back, true).samples.empty());
+  CHECK(s.title_stay());
+  s.reset();  // a reconnect keeps it: it is the game's state, not the connection's
+  CHECK(s.title_stay());
+  CHECK(step(back, true).samples.empty());
+  CHECK(step(back, false).samples.size() == 1);
 }
 
 TEST_CASE("host sampler: status on every change") {
@@ -845,5 +931,173 @@ TEST_CASE("host sampler: a 10 fps game read at 60 presents a second") {
     CHECK(sent[i].time.server_time_us - sent[i - 1].time.server_time_us == kGameUs);
     REQUIRE(sent[i].velocity.has_value());
     CHECK((*sent[i].velocity)[0] == doctest::Approx(6.0f).epsilon(0.01));
+  }
+}
+
+TEST_CASE("host sampler: row 307's AS variables ride on the sample, and a change of them alone is sent") {
+  Sampler s;
+  auto r = at(1.0f);
+  r.as_vars = proto::AsVars{1.0f, 6.25f, 6.5f, proto::kAsVarDash, std::nullopt, std::nullopt};
+  auto d = decode(s.frame(r, kStart));
+  REQUIRE(d.samples.size() == 1);
+  CHECK(d.samples[0].as_vars == r.as_vars);
+  // Standing still with the same values: nothing new (after the first still frame).
+  std::uint64_t t = kStart;
+  for (int i = 0; i < 30; ++i) {
+    t += kFrameUs;
+    (void)s.frame(r, t);
+  }
+  t += kFrameUs;
+  CHECK(decode(s.frame(r, t)).samples.empty());
+  // A tiny wobble is not a change; the dash bit is.
+  r.as_vars->left_stick_length = 1.01f;
+  t += kFrameUs;
+  CHECK(decode(s.frame(r, t)).samples.empty());
+  r.as_vars->bits = 0;
+  t += kFrameUs;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  CHECK(d.samples[0].as_vars->bits == 0);
+}
+
+TEST_CASE("host sampler: a change of row 324's WaitServiceType alone is sent") {
+  Sampler s;
+  auto r = at(1.0f);
+  r.as_vars = proto::AsVars{0.0f, 0.0f, 0.0f, 0, std::nullopt, std::nullopt};
+  r.as_vars->ints = std::array<std::int32_t, proto::kAsVarIntNames.size()>{0};
+  auto d = decode(s.frame(r, kStart));
+  REQUIRE(d.samples.size() == 1);
+  std::uint64_t t = kStart;
+  for (int i = 0; i < 30; ++i) {
+    t += kFrameUs;
+    (void)s.frame(r, t);
+  }
+  t += kFrameUs;
+  CHECK(decode(s.frame(r, t)).samples.empty());
+  r.as_vars->ints = std::array<std::int32_t, proto::kAsVarIntNames.size()>{4};
+  t += kFrameUs;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  REQUIRE(d.samples[0].as_vars->ints);
+  CHECK((*d.samples[0].as_vars->ints)[0] == 4);
+}
+
+TEST_CASE("host sampler: a change of row 380's Move variables alone is sent (the full-stick run's rate, a turn)") {
+  Sampler s;
+  auto r = at(1.0f);
+  r.as_vars = proto::AsVars{1.0f, 0.0f, 0.0f, 0, std::nullopt, proto::AsMove{}};
+  auto d = decode(s.frame(r, kStart));
+  REQUIRE(d.samples.size() == 1);
+  CHECK(d.samples[0].as_vars == r.as_vars);
+  std::uint64_t t = kStart;
+  for (int i = 0; i < 30; ++i) {
+    t += kFrameUs;
+    (void)s.frame(r, t);
+  }
+  t += kFrameUs;
+  CHECK(decode(s.frame(r, t)).samples.empty());
+  r.as_vars->move->f[0] = 0.01f;  // a wobble: not a change
+  t += kFrameUs;
+  CHECK(decode(s.frame(r, t)).samples.empty());
+  r.as_vars->move->f[0] = 1.0f;  // LeftStickLengthClampMin at full stick
+  t += kFrameUs;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  REQUIRE(d.samples[0].as_vars->move);
+  CHECK(d.samples[0].as_vars->move->f[0] == 1.0f);
+  t += kFrameUs * 4;
+  (void)s.frame(r, t);
+  r.as_vars->move->bits = 1u << 6;  // onto ice
+  t += kFrameUs * 4;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  CHECK(d.samples[0].as_vars->move->bits == (1u << 6));
+  r.as_vars->move.reset();  // a read that failed: that is a change too
+  t += kFrameUs * 4;
+  d = decode(s.frame(r, t));
+  REQUIRE(d.samples.size() == 1);
+  CHECK_FALSE(d.samples[0].as_vars->move);
+}
+
+// Row 391 (puppets jump): a game frame that stays the newest past twice the mean frame time is a
+// stall. The present's reading goes out once as a still sample stamped at the present, so the
+// others interpolate to a stop instead of carrying the puppet on and pulling it back.
+TEST_CASE("host sampler: a stalled game frame goes out as a still sample at the present's time (row 391)") {
+  Sampler s;
+  constexpr std::uint64_t kGame = 33'333;  // a 30 fps game frame
+  std::uint64_t frame = kStart;
+  for (int i = 0; i < 20; ++i) {  // running: one sample per game frame, stamped with the frame
+    frame = kStart + static_cast<std::uint64_t>(i) * kGame;
+    const auto d = decode(s.frame(at(0.2f * static_cast<float>(i)), frame, false, frame + 5'000));
+    REQUIRE(d.samples.size() == 1);
+    CHECK(d.samples[0].time.server_time_us == frame);
+  }
+  CHECK(s.stall_after_us() == doctest::Approx(2 * kGame).epsilon(0.05));
+  const float last_x = 0.2f * 19.0f;
+  // Presents go on, the game frame does not: inside the line nothing goes out (same frame).
+  CHECK(decode(s.frame(at(last_x), frame, false, frame + 40'000)).samples.empty());
+  // Past the line (and kStillStallUs, puppet-smooth-405-2): one still sample at the present's time, at the frame's place.
+  const std::uint64_t present = frame + kStillStallUs + 10'000;
+  const auto still = decode(s.frame(at(last_x), frame, false, present));
+  REQUIRE(still.samples.size() == 1);
+  CHECK(still.samples[0].time.server_time_us == present);
+  CHECK((*still.samples[0].position)[0] == doctest::Approx(last_x));
+  REQUIRE(still.samples[0].velocity);
+  CHECK((*still.samples[0].velocity)[0] == 0.0f);
+  // Still stalled: nothing more (nothing changed).
+  CHECK(decode(s.frame(at(last_x), frame, false, present + 16'000)).samples.empty());
+  // The game goes on: the next frame (after the last stalled present) goes out after it, moving again.
+  const auto next = decode(s.frame(at(last_x + 0.2f), present + 18'000, false, present + 20'000));
+  REQUIRE(next.samples.size() == 1);
+  CHECK(next.samples[0].time.server_time_us > present);
+  REQUIRE(next.samples[0].velocity);
+  CHECK((*next.samples[0].velocity)[0] > 0.0f);
+}
+
+// puppet-smooth-405-2 (owner rc7 field run: a near-zero drawn step next to a normal one about every 5 s on the
+// watcher, uneven worst 20): a stall past the stall line but within kStillStallUs (the others' 100 ms show delay
+// floor) sends no still sample: the next frame is joined to the last one, moving, so no stop is put into a run.
+TEST_CASE("host sampler: a short stall mid-run is joined, not stopped, and the stalls are counted (puppet-smooth-405-2)") {
+  Sampler s;
+  constexpr std::uint64_t kGame = 33'333;
+  std::uint64_t frame = kStart;
+  for (int i = 0; i < 20; ++i) {
+    frame = kStart + static_cast<std::uint64_t>(i) * kGame;
+    REQUIRE(decode(s.frame(at(0.2f * static_cast<float>(i)), frame, false, frame + 5'000)).samples.size() == 1);
+  }
+  REQUIRE(s.stall_after_us() < kStillStallUs);
+  const float last_x = 0.2f * 19.0f;
+  // 75 ms: past the stall line (~67 ms), within kStillStallUs: nothing goes out (no velocity 0 point).
+  for (std::uint64_t age = 40'000; age <= 85'000; age += 15'000) {
+    CHECK(decode(s.frame(at(last_x), frame, false, frame + age)).samples.empty());
+  }
+  // The game goes on: the next frame at its own time, moving, joined to the frame before the stall.
+  const std::uint64_t next_frame = frame + 90'000;
+  const auto next = decode(s.frame(at(last_x + 0.2f), next_frame, false, next_frame + 3'000));
+  REQUIRE(next.samples.size() == 1);
+  CHECK(next.samples[0].time.server_time_us == next_frame);
+  REQUIRE(next.samples[0].velocity);
+  CHECK((*next.samples[0].velocity)[0] > 0.0f);
+  auto counts = s.take_stall_counts();
+  CHECK(counts.joined == 1);
+  CHECK(counts.stopped == 0);
+  CHECK(counts.longest_us == 85'000);
+  CHECK(s.take_stall_counts().joined == 0);  // taken
+  // A long stall (a standstill): still stopped as row 391 wants, and counted so.
+  CHECK(decode(s.frame(at(last_x + 0.2f), next_frame, false, next_frame + kStillStallUs + 20'000)).samples.size() == 1);
+  (void)s.frame(at(last_x + 0.4f), next_frame + kStillStallUs + 30'000, false, next_frame + kStillStallUs + 31'000);
+  counts = s.take_stall_counts();
+  CHECK(counts.joined == 0);
+  CHECK(counts.stopped == 1);
+}
+
+TEST_CASE("host sampler: no present time, no stall line (row 391)") {
+  Sampler s;
+  CHECK(s.stall_after_us() == kStallMinUs);
+  // Readings stamped with the present itself (the emulator without frame stamps): as before.
+  for (int i = 0; i < 5; ++i) {
+    const auto d = decode(s.frame(at(0.1f * static_cast<float>(i)), kStart + i * kFrameUs));
+    REQUIRE(d.samples.size() == 1);
+    CHECK(d.samples[0].time.server_time_us == kStart + i * kFrameUs);
   }
 }

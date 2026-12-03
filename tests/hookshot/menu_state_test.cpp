@@ -60,7 +60,7 @@ TEST_CASE("menu state: a character's Customize screen gives its model's own rows
     const auto s = FromDriver(d, true, true);
     const auto j = Json(Tab{}, s);
     CHECK(Has(j, "\"customize_screen\":{\"open\":true,\"driven\":true,"));
-    CHECK(Has(j, "\"page_no\":1,\"pages\":1"));
+    CHECK(Has(j, "\"page_no\":1,\"pages\":2"));   // (row 316: and Navi's page)
     CHECK(Has(j, "{\"option\":0,\"label\":\"Hair Colour\","));
     CHECK(Has(j, "{\"option\":1,\"label\":\"Eye Colour\","));
     CHECK(Has(j, "\"focused\":0,\"focused_label\":\"Hair Colour\""));
@@ -81,19 +81,19 @@ TEST_CASE("menu state: Link's pages count as the title does, and Y turns them") 
     Driver d;
     auto s = OpenFor(d, 0);
     CHECK(s.page_no == 1);
-    CHECK(s.pages == 5);   // (look-link-cs: Hair and clothes)
-    CHECK(Has(s.texts.title, "(page 1 of 5)"));
+    CHECK(s.pages == 6);   // (look-link-cs: Hair and clothes; row 316: Navi)
+    CHECK(Has(s.texts.title, "(page 1 of 6)"));
     CHECK(Has(Json(Tab{}, s), "{\"option\":0,\"label\":\"Eye Colour\","));
-    for (int page = 2; page <= 5; ++page) {
+    for (int page = 2; page <= 6; ++page) {
         d.Pad(CoopSnailCustom::kY);
         s = FromDriver(d, true, true);
         CHECK(s.page_no == page);
-        CHECK(Has(s.texts.title, "(page " + std::to_string(page) + " of 5)"));
+        CHECK(Has(s.texts.title, "(page " + std::to_string(page) + " of 6)"));
     }
     d.Pad(CoopSnailCustom::kY);   // (past the last: back to the first)
     s = FromDriver(d, true, true);
     CHECK(s.page_no == 1);
-    CHECK(Has(Json(Tab{}, s), "\"page_no\":1,\"pages\":5"));
+    CHECK(Has(Json(Tab{}, s), "\"page_no\":1,\"pages\":6"));
 }
 
 TEST_CASE("menu state: the mixer is said, and a screen co-op does not drive gives no rows") {
@@ -115,7 +115,7 @@ TEST_CASE("menu state: the - menu's tabs, closed and on the session's page of th
     m.open = true, m.tab = "multiplayer", m.view = "main", m.details_page = 0, m.details_pages = 2;
     m.key_items = {{"Songs", "3 of 12"}};   // (filled by mistake: page 0 never shows them)
     CHECK(MinusJson(m) == "{\"open\":true,\"tab\":\"multiplayer\",\"view\":\"main\",\"details_page\":0,"
-                          "\"details_pages\":2,\"key_items\":null}");
+                          "\"details_pages\":2,\"keys\":false,\"typed_chars\":-1,\"row\":-1,\"list\":false,\"key_items\":null}");
 }
 
 TEST_CASE("menu state: the key items page gives each line's name and value") {
@@ -123,6 +123,34 @@ TEST_CASE("menu state: the key items page gives each line's name and value") {
     m.open = true, m.tab = "multiplayer", m.view = "session", m.details_page = 1, m.details_pages = 2;
     m.key_items = {{"Songs", "3 of 12"}, {"Medallions", "0 of 6"}};
     CHECK(MinusJson(m) == "{\"open\":true,\"tab\":\"multiplayer\",\"view\":\"session\",\"details_page\":1,"
-                          "\"details_pages\":2,\"key_items\":[{\"name\":\"Songs\",\"value\":\"3 of 12\"},"
+                          "\"details_pages\":2,\"keys\":false,\"typed_chars\":-1,\"row\":-1,\"list\":false,\"key_items\":[{\"name\":\"Songs\",\"value\":\"3 of 12\"},"
                           "{\"name\":\"Medallions\",\"value\":\"0 of 6\"}]}");
+}
+
+TEST_CASE("menu state (row 295): the Map page's content goes last, as its screen's last update left it") {
+    MapPage map;
+    CHECK(MapPageJson(map) == "{\"up\":false,\"panes\":0,\"shown\":0}");
+    map.up = true, map.panes = 6, map.shown = 6;
+    const auto j = Json(Tab{}, Screen{}, Minus{}, map);
+    CHECK(Has(j, ",\"minus\":{\"open\":false},\"map_page\":{\"up\":true,\"panes\":6,\"shown\":6}}"));
+    CHECK(j.rfind("{\"coop\":", 0) == 0);
+}
+
+TEST_CASE("menu state (chartab-0121): the Customize screen says whether its keys are the game's guide keys and which show") {
+    Driver d;
+    OpenFor(d, 0);
+    auto j = Json(Tab{}, FromDriver(d, true, true));
+    CHECK(Has(j, "\"keys\":{\"guide\":false,\"page\":true,\"mix\":true}"));   // (words in the title)
+    d.SetKeysShown(true);
+    j = Json(Tab{}, FromDriver(d, true, true));
+    CHECK(Has(j, "\"keys\":{\"guide\":true,\"page\":true,\"mix\":true}"));
+    CHECK(Has(Json(Tab{}, FromDriver(d, false, false)), "\"customize_screen\":{\"open\":false}"));
+}
+
+TEST_CASE("menu state: the - menu says when its list is the typing keys (row 297)") {
+    Minus m;
+    m.open = true, m.tab = "multiplayer", m.view = "menu", m.keys = true, m.typed_chars = 5, m.row = 1, m.list = true;
+    CHECK(MinusJson(m) == "{\"open\":true,\"tab\":\"multiplayer\",\"view\":\"menu\",\"details_page\":0,"
+                          "\"details_pages\":0,\"keys\":true,\"typed_chars\":5,\"row\":1,\"list\":true,"
+                          "\"key_items\":null}");
 }

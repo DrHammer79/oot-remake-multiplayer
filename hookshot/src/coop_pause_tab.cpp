@@ -5,6 +5,7 @@
 #include "coop_browse.h"
 #include "coop_i18n.h"
 #include "coop_chat_history.h"
+#include "coop_fresh.h"
 #include "coop_list_pages.h"
 #include "coop_mods_tab.h"
 #include "coop_native_ui.h"
@@ -206,14 +207,17 @@ void Page::SetMinusLines(std::uint32_t pickable, bool raw) {
         return;
     }
     if (minus_line_ < 0 || (pickable & (1u << minus_line_)) == 0) {   // (its line gone: the nearest after, else before)
-        const int was = minus_line_;
-        minus_line_ = -1;
-        for (int k = std::max(was, 0); k < 32 && minus_line_ < 0; ++k) {
-            if ((pickable & (1u << k)) != 0) minus_line_ = k;
+        // (in the order the lines stand on screen: line 0 at the list's foot, row 365, FootOrder)
+        const std::uint32_t shown = FootOrderMask(pickable);
+        const int was = minus_line_ < 0 ? -1 : FootOrder(minus_line_);
+        int at = -1;
+        for (int k = std::max(was, 0); k < 32 && at < 0; ++k) {
+            if ((shown & (1u << k)) != 0) at = k;
         }
-        for (int k = std::min(was, 31); k >= 0 && minus_line_ < 0; --k) {
-            if ((pickable & (1u << k)) != 0) minus_line_ = k;
+        for (int k = std::min(was, 31); k >= 0 && at < 0; --k) {
+            if ((shown & (1u << k)) != 0) at = k;
         }
+        minus_line_ = at < 0 ? -1 : FootLine(at);
     }
 }
 
@@ -229,7 +233,9 @@ void Page::MinusEnterList() {
 }
 
 void Page::MinusLineStep(int dir) {
-    minus_line_ = CoopMenuNav::StepMask(minus_lines_, minus_line_, dir);   // (no wrap, as the rows)
+    // (no wrap, as the rows; in the order the lines stand on screen: line 0, the Refresh line, at the foot, row 365)
+    const int at = CoopMenuNav::StepMask(FootOrderMask(minus_lines_), minus_line_ < 0 ? -1 : FootOrder(minus_line_), dir);
+    minus_line_ = at < 0 ? -1 : FootLine(at);
 }
 
 void Page::MinusTabMoved() {
@@ -746,12 +752,73 @@ bool MenuUpFrom(int strip_state, std::uint64_t seen_ms, std::uint64_t now_ms) {
     return (strip_state == 1 || strip_state == 2) && seen_ms != 0 && now_ms >= seen_ms && now_ms - seen_ms < kMenuUpMs;
 }
 
+bool MenuUpFrom(int strip_state, std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t seen_present,
+                std::uint64_t now_present) {
+    return (strip_state == 1 || strip_state == 2) && seen_ms != 0 && now_ms >= seen_ms &&
+           !CoopFresh::Stale(now_ms - seen_ms, kMenuUpMs, seen_present, now_present);
+}
+
+bool PagesUpFrom(std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t seen_present, std::uint64_t now_present) {
+    return seen_ms != 0 && now_ms >= seen_ms &&
+           !CoopFresh::Stale(now_ms - seen_ms, kPagesUpMs, seen_present, now_present);
+}
+
+bool FreePlayFresh(bool free_play, std::uint64_t made_ms, std::uint64_t now_ms, std::uint64_t made_present,
+                   std::uint64_t now_present) {
+    return free_play && made_ms != 0 && now_ms >= made_ms &&
+           !CoopFresh::Stale(now_ms - made_ms, kFreePlayFreshMs, made_present, now_present);
+}
+
 bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t open_ms, std::uint64_t seen_ms,
                     std::uint64_t now_ms) {
     if (!hide || !up || sliding) return false;
     if (!native) return true;
     return open_ms != 0 && now_ms >= open_ms && now_ms - open_ms >= kMapUnderAfterMs && seen_ms != 0 &&
            now_ms >= seen_ms && now_ms - seen_ms < kMenuUpMs;
+}
+
+bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t open_ms, std::uint64_t seen_ms,
+                    std::uint64_t now_ms, std::uint64_t seen_present, std::uint64_t now_present) {
+    if (!hide || !up || sliding) return false;
+    if (!native) return true;
+    return open_ms != 0 && now_ms >= open_ms && now_ms - open_ms >= kMapUnderAfterMs && seen_ms != 0 &&
+           now_ms >= seen_ms && !CoopFresh::Stale(now_ms - seen_ms, kMenuUpMs, seen_present, now_present);
+}
+
+bool CoopMenuNewOpening(bool known, bool same, std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t seen_present,
+                        std::uint64_t now_present) {
+    if (!known || !same || seen_ms == 0 || now_ms < seen_ms) return true;   // (a clock that went back: a gap)
+    return CoopFresh::Stale(now_ms - seen_ms, kCoopMenuGapMs, seen_present, now_present);
+}
+
+bool CoopMenuGivenUp(std::uint64_t ours_ms, std::uint64_t ours_present, std::uint64_t seen_ms, std::uint64_t seen_present,
+                     std::uint64_t now_ms, std::uint64_t now_present) {
+    if (ours_ms == 0 || now_ms < ours_ms || now_ms - ours_ms < kCoopMenuWaitMs) return false;
+    if (now_present < ours_present || now_present - ours_present < kCoopMenuWaitPresents) return false;
+    if (seen_ms == 0 || now_ms < seen_ms) return true;
+    return CoopFresh::Stale(now_ms - seen_ms, kCoopMenuWaitMs, seen_present, now_present);
+}
+
+MapPaneBack MapPaneOnLookAgain(std::uint64_t was_pane, std::uint64_t pane, bool hidden, bool was_shown, bool sliding) {
+    MapPaneBack b;
+    if (pane == 0 || pane != was_pane) return b;
+    b.show = hidden && was_shown;
+    b.place = sliding;
+    return b;
+}
+
+bool MapPaneGiveBack(bool was_shown, bool map_type_keyed, bool menu_mode) {
+    return was_shown && (!map_type_keyed || menu_mode);
+}
+
+bool MapOldPanesTouched(std::uint64_t known_layout, std::uint64_t layout, bool reopened) {
+    // (a layout change: never; the same layout: only by the reopened look-up's own pane-by-pane rule)
+    return known_layout != 0 && layout == known_layout && reopened;
+}
+
+bool LayoutOwnShown(int* seen, bool shown_now) {
+    if (*seen < 0) *seen = shown_now ? 1 : 0;
+    return *seen != 0;
 }
 
 namespace {
@@ -815,8 +882,15 @@ std::vector<float> TabRowX(float first, float step, int game, const std::vector<
         any = true;
     }
     gap = std::clamp(gap, step / 10.0f, step);
+    // (row 357: the lit tab's backing box is one step wide, centred on its tab: a neighbour's word never runs under it,
+    // whichever of the two is lit. rc11: "Threads of Time" ran under the lit Map tab's box, 128 px from it, the box's
+    // half 77 and the word's 75)
+    const float clear = step / 40.0f;
     for (int i = 1; i < n; ++i) {
-        const float apart = any && known(i - 1) && known(i) ? (w(i - 1) + w(i)) / 2.0f + gap : step;
+        float apart = step;
+        if (any && known(i - 1) && known(i)) {
+            apart = std::max((w(i - 1) + w(i)) / 2.0f + gap, step / 2.0f + std::max(w(i - 1), w(i)) / 2.0f + clear);
+        }
         x[static_cast<std::size_t>(i)] = x[static_cast<std::size_t>(i - 1)] + apart;
     }
     // (centred where the game's shown tabs were)
@@ -884,7 +958,8 @@ SnailEdge SnailEdgeFrom(bool open, std::uint64_t edge_ms, int strip_state, std::
     return up && strip_seen_ms > edge_ms ? SnailEdge::kOpen : SnailEdge::kWait;
 }
 
-SnailPadState SnailPadFrom(std::uint64_t seen_ms, std::uint64_t now_ms) {
+SnailPadState SnailPadFrom(std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t reads) {
+    if (reads <= kSnailStaleReads) return SnailPadState::kDrive;   // (the game held still, not his screen gone)
     const std::uint64_t since = now_ms >= seen_ms ? now_ms - seen_ms : 0;   // (a clock that went back: just seen)
     if (since > kSnailGoneMs) return SnailPadState::kGone;
     return since > kSnailPauseMs ? SnailPadState::kPause : SnailPadState::kDrive;
@@ -909,6 +984,9 @@ int CellPages(int listed) {
 int CellIndex(const Session& s, int cell) {
     const int listed = BrowseListed(s), pages = CellPages(listed);
     if (cell < 0 || cell >= kCells) return -1;
+    // (in a session no game is listed, ListLines: games heard before it are no cells, so nothing on the list is picked,
+    // counted, clicked or joined from inside the session; review-c123-33 on lobby-find-0130)
+    if (s.in_one || s.by_launcher) return -1;
     const int i = ((s.cell_page % pages + pages) % pages) * kCells + cell;
     return i < listed ? i : -1;
 }
@@ -961,11 +1039,28 @@ int RowAt(const RowBoxes& boxes, float x, float y) {
     return -1;
 }
 
+bool MouseOverRowsGap(const RowBoxes& boxes, float x, float y) {
+    float x0 = 1e30f, x1 = -1e30f;
+    for (const RowBox& b : boxes) {
+        if (b.shown) x0 = std::min(x0, b.x0), x1 = std::max(x1, b.x1);
+    }
+    return x >= x0 && x <= x1 && RowAt(boxes, x, y) < 0;
+}
+
+bool MouseHold::Step(bool inside, float x, float y, std::uint64_t now_ms, const RowBoxes& boxes, bool over_other) {
+    if (!inside) return false;
+    if (!seen_ || std::abs(x - x_) > 2 || std::abs(y - y_) > 2) seen_ = true, x_ = x, y_ = y, moved_ms_ = now_ms;
+    return over_other || MouseOverRowsGap(boxes, x, y) || now_ms - moved_ms_ < kSettleMs;
+}
+
 std::uint64_t MouseRows::Step(const In& in) {
     const int hover = in.inside ? RowAt(in.boxes, in.x, in.y) : -1;
     const bool moved = in.inside && (!seen_ || std::abs(in.x - x_) > 2 || std::abs(in.y - y_) > 2);
     if (in.inside) seen_ = true, x_ = in.x, y_ = in.y;
     if (in.pad) target_ = -1;   // (the player's own steps: the mouse's stop)
+    // (over a gap of the column: Longshot's mouse has the cursor on the hidden button there, and a step toward the row
+    // the mouse was on before was undone at its next move, back and forth: no target then, MouseHold, report 296)
+    if (in.inside && MouseOverRowsGap(in.boxes, in.x, in.y)) target_ = -1, step_from_ = -1;
     if (moved && hover >= 0 && hover != target_ && hover != in.focused) target_ = hover, since_ = in.now_ms, step_from_ = -1;
     // A click is its press: Longshot's mouse presses A 50 ms after the left button goes down on a button (oot_menu.c,
     // mouse_tick_locked: "0.05:A/80"), mostly before it is let go, so the row is taken where the button went down.
@@ -1070,6 +1165,7 @@ const char* ViewWord(View view) {
     case View::kPassword: return "password";
     case View::kMenu: return "menu";
     case View::kHost: return "host";
+    case View::kChat: return "chat";
     }
     return "unknown";
 }
@@ -1080,21 +1176,34 @@ View BackOf(View view) {
     case View::kPlayer: return View::kPlayers;
     case View::kLanGame: return View::kLan;
     case View::kPassword: return View::kSession;
+    case View::kChat: return View::kPlayers;
     default: return View::kMain;
     }
 }
 
-int PlayerPages(int listed) {
-    return listed <= kRows - 1 ? 1 : (listed + kRows - 3) / (kRows - 2);
+int PlayerPages(int listed, int slots) {
+    slots = std::clamp(slots, 2, kRows - 1);
+    return listed <= slots ? 1 : (listed + slots - 2) / (slots - 1);
 }
 
-int PlayerIndex(int listed, int page, int row) {
-    if (row < 0 || row >= kRows - 1 || listed <= 0) return -1;
-    if (listed <= kRows - 1) return row < listed ? row : -1;
-    if (row == kRows - 2) return -1;   // (the page's turn)
-    const int pages = PlayerPages(listed);
-    const int i = ((page % pages + pages) % pages) * (kRows - 2) + row;
+int PlayerIndex(int listed, int page, int row, int slots) {
+    slots = std::clamp(slots, 2, kRows - 1);
+    if (row < 0 || row >= slots || listed <= 0) return -1;
+    if (listed <= slots) return row < listed ? row : -1;
+    if (row == slots - 1) return -1;   // (the page's turn)
+    const int pages = PlayerPages(listed, slots);
+    const int i = ((page % pages + pages) % pages) * (slots - 1) + row;
     return i < listed ? i : -1;
+}
+
+int PlayerSlots(const Session& s) {
+    return s.in_one ? kPlayersRowChat : kRows - 1;   // (in a session row 3 is Chat: three players, or two and the turn)
+}
+
+const char* QuickChat(int row) {
+    // (row 340: short, friendly, what players say most while playing together; T types anything else)
+    static constexpr const char* kSaid[kQuickChats] = {"Hi!", "Follow me!", "Wait for me!", "Thanks!"};
+    return row >= 0 && row < kQuickChats ? kSaid[row] : nullptr;
 }
 
 RowAction ActionFor(View view, int row, const Session& s) {
@@ -1103,10 +1212,15 @@ RowAction ActionFor(View view, int row, const Session& s) {
     if (row == kRows - 1) return RowAction::kBack;
     switch (view) {
     case View::kMain: break;
-    case View::kPlayers:
-        if (s.listed > kRows - 1 && row == kRows - 2) return RowAction::kMorePlayers;
-        if (const int i = PlayerIndex(s.listed, s.page, row); i >= 0 && i != s.self) return RowAction::kViewPlayer;
+    case View::kPlayers: {
+        const int slots = PlayerSlots(s);
+        if (s.in_one && row == kPlayersRowChat) return RowAction::kViewChat;   // (row 340)
+        if (s.listed > slots && row == slots - 1) return RowAction::kMorePlayers;
+        if (const int i = PlayerIndex(s.listed, s.page, row, slots); i >= 0 && i != s.self) return RowAction::kViewPlayer;
         return RowAction::kNone;   // (our own row: nothing to do to ourselves)
+    }
+    case View::kChat:
+        return s.in_one && QuickChat(row) ? RowAction::kQuickChat : RowAction::kNone;
     case View::kPlayer:
         if (s.player != 2) return RowAction::kNone;   // (us, or they left: nothing to do to them)
         if (row == 0) return RowAction::kTeleport;
@@ -1258,6 +1372,13 @@ std::vector<std::string> RowTexts(MinusPage page, const SessionView& v) {
             rows[3] = main[kRowHost];   // ("Your game", "Your game: Saria asks")
         } else if (v.s.in_one || v.s.by_launcher) {
             rows[3] = main[kRowJoin];   // ("Your game", "Turned away", "Copy answer code")
+        } else {
+            // Row 338 (0.12.0 regression): not in a session, Host and Join right here too, as the Lobby tab has them.
+            // F1 in free play lands on this tab (coop_menu_tabs_rule.h) and Longshot's menu has no co-op tab there
+            // since menu-polish-01113, so with these rows only on Lobby a player could not find them mid-game (only
+            // the title's): no hosting while playing, no friend let in mid-match. The same views as the Lobby's.
+            rows[3] = main[kRowHost];   // ("Host a game", "Co-op failed: why")
+            rows[4] = main[kRowJoin];   // ("Join a game", "Connecting...", "Copy answer code")
         }
         break;
     case MinusPage::kMods: break;
@@ -1278,6 +1399,9 @@ RowAction ActionFor(MinusPage page, int row, const Session& s) {
         if (row == 2) return RowAction::kViewLocal;
         if (row == 3 && s.hosting) return ActionFor(kRowHost, s);
         if (row == 3 && (s.in_one || s.by_launcher)) return ActionFor(kRowJoin, s);
+        if (s.hosting || s.in_one || s.by_launcher) return RowAction::kNone;
+        if (row == 3) return ActionFor(kRowHost, s);   // (row 338: not in a session, Host and Join as on the Lobby tab)
+        if (row == 4) return ActionFor(kRowJoin, s);
         return RowAction::kNone;
     case MinusPage::kMods: return RowAction::kNone;
     }
@@ -1341,21 +1465,32 @@ std::vector<std::string> RowTexts(View view, const SessionView& v) {
     case View::kMain: break;
     case View::kPlayers: {
         const int listed = static_cast<int>(v.names.size());
+        const int slots = PlayerSlots(v.s);
         if (listed == 0) rows[0] = v.s.in_one ? "Players: coming..." : "Not in a session";
-        for (int r = 0; r < kRows - 1; ++r) {
-            const int i = PlayerIndex(listed, v.s.page, r);
+        for (int r = 0; r < slots; ++r) {
+            const int i = PlayerIndex(listed, v.s.page, r, slots);
             if (i >= 0) {
                 rows[static_cast<std::size_t>(r)] = v.names[static_cast<std::size_t>(i)];
                 how[static_cast<std::size_t>(r)] = 1;
             }
         }
-        if (listed > kRows - 1) {
-            const int pages = PlayerPages(listed);
-            rows[kRows - 2] = "More players (" + std::to_string((v.s.page % pages + pages) % pages + 1) + "/" +
-                              std::to_string(pages) + ")";
+        if (listed > slots) {
+            const int pages = PlayerPages(listed, slots);
+            rows[static_cast<std::size_t>(slots - 1)] = "More players (" +
+                                                        std::to_string((v.s.page % pages + pages) % pages + 1) + "/" +
+                                                        std::to_string(pages) + ")";
         }
+        if (v.s.in_one) rows[kPlayersRowChat] = "Chat";   // (row 340: the Chat view, quick messages)
         break;
     }
+    case View::kChat:
+        // (row 340: a quick message a row, A says it in the chat; the chat itself on the list on the right)
+        if (!v.s.in_one) {
+            rows[0] = "Not in a session";
+            break;
+        }
+        for (int r = 0; r < kQuickChats; ++r) rows[static_cast<std::size_t>(r)] = QuickChat(r);
+        break;
     case View::kLan: {
         if (v.s.in_one || v.s.by_launcher) {
             rows[0] = v.s.by_launcher ? "Co-op is on" : "In a session already";
@@ -1504,7 +1639,7 @@ std::vector<std::string> RowTexts(View view, const SessionView& v) {
         // (what can be done; the session's details, co-op's problem or hint and the release are on the list on the
         // right, DetailLines)
         if (!v.says.empty()) {   // (a Host or Join of the page's that did not start: why, on the list)
-            rows[0] = "Could not start";
+            rows[0] = v.says == kHostEndedSays ? kHostEndedHeader : "Could not start";
             break;
         }
         if (v.s.hosting) {
@@ -1601,6 +1736,8 @@ const char* RowHelp(RowAction a) {
     case RowAction::kBrowseOnline: return "Lists the public rooms online.";
     case RowAction::kBrowsePage: return "The next page of games.";
     case RowAction::kChatPage: return "Older chat lines (ZL and ZR turn the pages).";
+    case RowAction::kViewChat: return "The chat: say a quick message, and read what everyone said.";
+    case RowAction::kQuickChat: return "Says this in the chat. Press T to type your own.";
     case RowAction::kBrowseRefresh: return "Looks for games again.";
     case RowAction::kListRoom: return "When on, your game's room is listed online while you host, so anyone can find it.";
     case RowAction::kBrowseList: return "Switches between the public rooms online and the games on your network.";
@@ -1635,8 +1772,31 @@ std::string MinusHelp(const HelpAt& at, const Session& s) {
         return at.game ? kGameHelp : RowHelp(at.line);
     }
     if (at.row < 0) return {};
+    // (Find a game in a session: its first row says so and does nothing; its help says how to find another game, as
+    // every other row of the page has one. rc17 tour, shot 365-lobby-find: the left panel had no help)
+    if (at.view == View::kLan && at.row == 0 && (s.in_one || s.by_launcher))
+        return s.by_launcher ? kFindLauncherHelp : kFindInSessionHelp;
     const RowAction a = at.view == View::kMain ? ActionFor(at.tab, at.row, s) : ActionFor(at.view, at.row, s);
+    if (at.copied && (a == RowAction::kCopyCode || a == RowAction::kCopyLan || a == RowAction::kCopyVpn))
+        return kCopiedHelp;
     return a == RowAction::kMenuTab ? MenuTabHelp(at.row) : RowHelp(a);
+}
+
+std::array<bool, kHeartRows> PlayerHearts(View view, const SessionView& v) {
+    static_assert(kHeartRows == kRows - 1, "a heart beside each row but Back");
+    std::array<bool, kHeartRows> on{};
+    if (view != View::kPlayers) return on;
+    const int listed = static_cast<int>(v.names.size());
+    const int slots = PlayerSlots(v.s);   // (RowTexts' own: in a session row 3 is Chat, row 340)
+    for (int r = 0; r < kHeartRows; ++r) {
+        on[static_cast<std::size_t>(r)] = PlayerIndex(listed, v.s.page, r, slots) >= 0;
+    }
+    return on;
+}
+
+std::string LetInTitle(View view, const SessionView& v) {
+    if (view != View::kLetIn || v.asking.empty() || v.asking.front().empty()) return {};
+    return "Let in " + CoopTextFit::Fit(v.asking.front(), kTitleNameChars);
 }
 
 namespace {
@@ -1798,6 +1958,8 @@ const char* ActionWords(RowAction a) {
     case RowAction::kBrowseOnline: return "the browser lists the relay's public rooms";
     case RowAction::kBrowsePage: return "the browser's next page of games";
     case RowAction::kChatPage: return "the chat list's page of older lines";
+    case RowAction::kViewChat: return "the Chat view";
+    case RowAction::kQuickChat: return "a quick message said in the chat";
     case RowAction::kBrowseRefresh: return "the browser's list asked again";
     case RowAction::kListRoom: return "this game's room listed online when it hosts, on or off (saved)";
     case RowAction::kTypePassword: return "the join password typed on its row";
@@ -2007,7 +2169,14 @@ static void MarkShown(std::vector<ListLine>* lines) {
 
 std::vector<ListLine> ListLines(const SessionView& v) {
     std::vector<ListLine> lines(kListRows);
-    if (v.s.in_one || v.s.by_launcher) return lines;
+    if (v.s.in_one || v.s.by_launcher) {
+        // (rc17 tour, shot 365-lobby-find: in a session the list had no line at all, so its card (ListCardShown) and
+        // everything on it were gone: an empty, broken-looking page. One line of text on the card says why no games
+        // are listed and how to find one; not the message box (`note`), which shows without the card)
+        lines[1].name = FitTo(CoopI18n::Tr(v.s.by_launcher ? kFindLauncherLine : kFindInSessionLine), kListLineChars);
+        MarkShown(&lines);
+        return lines;
+    }
     // (a heading of text: "Game | Players" with its value box read as a button that did nothing, a tester)
     // (the heading: the list and its page, "< 1 of 3 >" when there are more (a click on its left half goes back a
     // page, on its right half on); its box asks the list again (a click, or Y))
@@ -2028,9 +2197,11 @@ std::vector<ListLine> ListLines(const SessionView& v) {
                               : v.s.online     ? (v.online_state.empty() ? CoopI18n::Tr("Asking the relay...") : v.online_state)
                                                : CoopI18n::Tr("Looking for games..."),
                               kListLineChars);
+        lines[1].note = true;   // (row 339b: in the game's message box over the list)
         if (v.s.online && !v.relay_set) {   // (no relay: typed here, saved as Co-op Settings' Relay row)
             lines[1].name = CoopI18n::Tr("No relay set: A to type one");
             lines[1].act = RowAction::kTypeRelay;
+            lines[1].note = false;   // (a line A acts on: stays a line the cursor can pick)
         }
         MarkShown(&lines);
         return lines;
@@ -2047,6 +2218,55 @@ std::vector<ListLine> ListLines(const SessionView& v) {
     }
     MarkShown(&lines);
     return lines;
+}
+
+ListLine BottomHeading(const ListLine& head, bool field) {
+    if (head.name.empty()) return ListLine{};
+    if (head.act == RowAction::kBrowseRefresh) return head;   // (its name and its Refresh box: a row, picked)
+    if (field) {   // (the field's name and what is typed: its box shown while nothing is typed yet)
+        ListLine out = head;
+        out.act = RowAction::kNone;
+        if (out.value.empty()) out.value = " ";
+        return out;
+    }
+    const auto cut_tail = [&](std::string words) {   // (the name without its page line)
+        if (!head.name_tail.empty() && words.size() >= head.name_tail.size() &&
+            words.compare(words.size() - head.name_tail.size(), head.name_tail.size(), head.name_tail) == 0) {
+            words.erase(words.size() - head.name_tail.size());
+        }
+        return words;
+    };
+    if (!head.state) {
+        // (a list's pages: its name and its page as a row, "Chat" | "Page 3/3" between the ZL / ZR keys, co-op's
+        // menu's "Motion" | "< 2 of 5 >", the Mods tab's "Mods" | "< 1 of 2 >"; a plain heading is the banner: not
+        // shown, row 370)
+        std::string page = head.name_tail;
+        page.erase(0, page.find_first_not_of(' '));
+        if ((!head.paged && !head.counted) || page.empty()) return ListLine{};
+        ListLine out = head;
+        out.act = RowAction::kNone;
+        out.name = cut_tail(head.name), out.name_tail.clear();
+        out.value = page;
+        return out;
+    }
+    ListLine out = head;
+    out.act = RowAction::kNone;
+    if (!out.value.empty()) return out;   // ("Hosting" | "Online": already a name and its value)
+    // (the state's word as the value of a "Co-op" row; the details' page kept after the name)
+    const std::string word = !head.state_word.empty() ? head.state_word : cut_tail(head.name);
+    out.name = head.name_tail.empty() ? CoopI18n::Tr("Co-op") : CoopI18n::Tr("Co-op") + head.name_tail;
+    out.value = FitTo(word, kStateValueChars);
+    return out;
+}
+
+int NoteLine(const std::vector<ListLine>& lines) {
+    int note = -1;
+    for (std::size_t k = 1; k < lines.size(); ++k) {
+        if (lines[k].name.empty()) continue;
+        if (!lines[k].note || lines[k].act != RowAction::kNone || note >= 0) return -1;
+        note = static_cast<int>(k);
+    }
+    return note;
 }
 
 bool RoomMatches(const std::string& room, const std::string& host, const std::string& search) {
@@ -2091,9 +2311,13 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
     std::vector<ListLine> lines(kListRows);
     // (menu-parity-0119, a lane shot: co-op that came with the game's start left the Lobby's Host and Join views with
     // one row and an empty right half: they say there why nothing starts or stops here)
-    const bool launcher_view = v.s.by_launcher && (view == View::kHost || view == View::kJoin);
-    if (view == View::kPlayers) return ChatHistoryLines(v);
-    if (view != View::kMain && view != View::kSession && view != View::kPassword && !launcher_view) return lines;
+    // (row 339b, plan 2b: the Host and Join views always show the status card, as the five rows' view does: what
+    // co-op does now, its room and players when hosting, why the last Host or Join failed; their right half was
+    // empty unless co-op came with the game's start)
+    if (view == View::kPlayers || view == View::kChat) return ChatHistoryLines(v);
+    if (view != View::kMain && view != View::kSession && view != View::kPassword && view != View::kHost &&
+        view != View::kJoin)
+        return lines;
     std::size_t at = 1;
     // Row 223: the details list's pages (ZL / ZR), on the Main and Session views only: page 1 is the session's lines
     // below, page 2 the key items the game holds, "Songs  8 of 13" (a list of ours, English keys through Tr; only
@@ -2101,36 +2325,13 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
     const DetailPaging paging = DetailPages(view, v);
     const int detail_pages = paging.pages > 0 ? paging.pages : 1;
     const int detail_page = paging.page;
-    if (detail_page == 1) {
-        using coop::host::TallyGroup;
-        lines[0] = ListLine{CoopListPages::Heading(CoopI18n::Tr("Key items"), CoopListPages::Line(1, 2), kListNameChars),
-                            "", RowAction::kNone};
-        lines[0].paged = true;
-        lines[0].name_tail = CoopListPages::Tail(CoopListPages::Line(1, 2));   // (kept whole by the width fit)
-        for (const TallyGroup g : {TallyGroup::songs, TallyGroup::medallions, TallyGroup::stones, TallyGroup::dungeon_items}) {
-            const auto& n = v.tally.at(g);
-            if (at < lines.size())
-                lines[at++] = ListLine{FitTo(CoopI18n::Tr(std::string(coop::host::tally_group_label(g))), kListNameChars),
-                                       FitTo(std::to_string(n.owned) + CoopI18n::Tr(" of ") + std::to_string(n.total),
-                                             kListValueChars)};
-        }
-        MarkShown(&lines);
-        return lines;
-    }
-    // (each line in the player's language before the cut: the names and the short values are
-    // the table's words, a room's own name comes back as it is)
-    // (`own`: the value is a room's, a host's or a password: shown as it is, never looked up)
-    const auto add = [&](const std::string& name, const std::string& value, bool own = false) {
-        if (at < lines.size())
-            lines[at++] = ListLine{FitTo(CoopI18n::Tr(name), kListNameChars),
-                                   FitTo(own ? value : CoopI18n::Tr(value), kListValueChars)};
-    };
+    // (co-op's state: the details' heading on both pages, row 370)
     // (the release a short value: "Squadala! v0.11.6" is "v0.11.6")
     std::string release = v.version;
     if (const std::string brand = "Squadala! "; release.rfind(brand, 0) == 0) release.erase(0, brand.size());
     std::string header, why = v.why;
     if (!v.says.empty()) {
-        header = "Could not start", why = v.says;
+        header = v.says == kHostEndedSays ? kHostEndedHeader : "Could not start", why = v.says;
     } else if (v.s.failed && !v.s.in_one) {
         header = "Co-op failed";
     } else if (!v.turned_away.empty()) {
@@ -2160,7 +2361,35 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
             reach = "Starting...";
         }
     }
+    if (detail_page == 1) {
+        using coop::host::TallyGroup;
+        // (row 370: co-op's state on this page too, its page after it: the - page shows it as a row at the list's
+        // foot, BottomHeading; the key items' lines say what the page is)
+        lines[0] = ListLine{CoopListPages::Heading(CoopI18n::Tr(header), CoopListPages::Line(1, 2), kListNameChars),
+                            FitTo(CoopI18n::Tr(reach), kListValueChars), RowAction::kNone};
+        lines[0].paged = true, lines[0].state = true, lines[0].state_word = CoopI18n::Tr(header);
+        lines[0].name_tail = CoopListPages::Tail(CoopListPages::Line(1, 2));   // (kept whole by the width fit)
+        for (const TallyGroup g : {TallyGroup::songs, TallyGroup::medallions, TallyGroup::stones, TallyGroup::dungeon_items}) {
+            const auto& n = v.tally.at(g);
+            if (at < lines.size())
+                lines[at++] = ListLine{FitTo(CoopI18n::Tr(std::string(coop::host::tally_group_label(g))), kListNameChars),
+                                       FitTo(std::to_string(n.owned) + CoopI18n::Tr(" of ") + std::to_string(n.total),
+                                             kListValueChars)};
+        }
+        MarkShown(&lines);
+        return lines;
+    }
+    // (each line in the player's language before the cut: the names and the short values are
+    // the table's words, a room's own name comes back as it is)
+    // (`own`: the value is a room's, a host's or a password: shown as it is, never looked up)
+    const auto add = [&](const std::string& name, const std::string& value, bool own = false) {
+        if (at < lines.size())
+            lines[at++] = ListLine{FitTo(CoopI18n::Tr(name), kListNameChars),
+                                   FitTo(own ? value : CoopI18n::Tr(value), kListValueChars)};
+    };
     lines[0] = ListLine{FitTo(CoopI18n::Tr(header), kListNameChars), FitTo(CoopI18n::Tr(reach), kListValueChars)};
+    lines[0].state = true;   // (row 365: co-op's state, kept at the list's foot: BottomHeading)
+    lines[0].state_word = CoopI18n::Tr(header);   // (row 370: whole, the value of the foot's "Co-op" row)
     // The host's known problems and hints in words of ours, one line each (the Router line above says the port's
     // state): the server's message ("the router did not open the port (UPnP, PCP and NAT-PMP are off on it, or it said
     // no)") cut over three lines read as pieces of a sentence (a tester's screenshot, 2026-11-19). Other messages as
@@ -2223,19 +2452,27 @@ std::vector<ListLine> DetailLines(View view, const SessionView& v) {
         if (v.players > 0) add("Players", std::to_string(v.players));
     } else if (!v.s.in_one && !v.s.by_launcher && !v.s.failed && v.says.empty() && v.turned_away.empty()) {
         // (the room this game hosts under, and whether the relay lists it: set here as on the title's Co-op Settings,
-        // a tester asked why it could not be set in the game)
-        if (v.room_name.empty()) {
-            add("Room name", "None");
+        // a tester asked why it could not be set in the game; row 339b: the Join view's card has the join settings
+        // instead, the Host view's the host's)
+        if (view != View::kJoin) {
+            if (v.room_name.empty()) {
+                add("Room name", "None");
+            } else {
+                add("Room name", v.room_name, true);
+            }
+            lines[at - 1].act = RowAction::kTypeRoomName;
+            add("List my room", v.s.list_room ? "On" : "Off");
+            lines[at - 1].act = RowAction::kListRoom;
         } else {
-            add("Room name", v.room_name, true);
+            // (a room name joins through the kit's relay: none set, the Type room row cannot join one)
+            add("Relay", v.relay_set ? "On" : "None");
         }
-        lines[at - 1].act = RowAction::kTypeRoomName;
-        add("List my room", v.s.list_room ? "On" : "Off");
-        lines[at - 1].act = RowAction::kListRoom;
-        add("Auto-rejoin", !v.s.auto_rejoin ? "Off" : v.s.rejoining ? "Trying..." : "On");
-        // (it looks like a setting of the game's Options, so an A on it turns it on or off, as the row of the same
-        // name: a tester pressed it there and nothing happened)
-        lines[at - 1].act = RowAction::kAutoRejoin;
+        if (view != View::kHost) {
+            add("Auto-rejoin", v.s.rejoining ? "Trying..." : !v.s.auto_rejoin ? "Off" : "On");
+            // (it looks like a setting of the game's Options, so an A on it turns it on or off, as the row of the same
+            // name: a tester pressed it there and nothing happened)
+            lines[at - 1].act = RowAction::kAutoRejoin;
+        }
     }
     // (co-op's problem or hint as lines of text on the lines left, the release on the last when it is free: the hint
     // takes it when it needs it)
@@ -2280,7 +2517,7 @@ std::string MenuValue(const CoopPauseMenu::Row& r, bool typing) {
         const std::string bare = said(r.value);
         std::string v = std::string(r.left ? "< " : "") + bare + (r.right ? " >" : "");
         // (with its arrows it would be cut: "< 按玩家编..."; the value alone when that fits)
-        return v.size() > kListValueChars && bare.size() <= kListValueChars ? bare : v;
+        return v.size() > kMenuValueChars && bare.size() <= kMenuValueChars ? bare : v;
     }
     case RowKind::kHeading:
     case RowKind::kNote: return "";
@@ -2296,6 +2533,18 @@ std::string MenuHeadingOf(const CoopPauseMenu::View& menu, int row) {
         }
     }
     return "";
+}
+
+bool ArrowsFit(const CoopPauseMenu::Row& r, bool typing) {
+    if (typing || r.kind != CoopPauseMenu::RowKind::kChoice || !r.left || !r.right) return false;
+    const std::string bare = r.own_value ? r.value : CoopI18n::Tr(r.value);
+    return !bare.empty() && bare.size() <= kArrowValueChars;
+}
+
+void TypedArrows(ListLine* line) {
+    if (!line->arrows) return;
+    line->arrows = false;
+    if (std::string typed = "< " + line->value + " >"; typed.size() <= kMenuValueChars) line->value = std::move(typed);
 }
 
 MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list, int per_page) {
@@ -2317,14 +2566,21 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
     }
     out.top = top;
     std::string head = tab >= 0 && tab < kMenuTabs ? kMenuTabNames[static_cast<std::size_t>(tab)] : "";
+    const std::string word = head;
+    bool count = false;   // (row 370: the count, the value of the foot's row, BottomHeading)
     if (n > cells) {
         const int pages = (n + cells - 1) / cells;
         const int page = top + cells >= n ? pages : std::min(pages, (top + cells / 2) / cells + 1);
         head += "  < " + std::to_string(page) + " of " + std::to_string(pages) + " >";
+        count = true;
     }
     // (the header in the player's language after it is built: the module's split shape reads
     // "name  < 1 of 3 >" whole, the name is the table's word, before the cut)
     out.lines[0] = ListLine{FitTo(CoopI18n::Tr(head), kListLineChars), ""};
+    out.lines[0].counted = n > cells;   // (row 365: its count stays, at the list's foot: BottomHeading)
+    // (row 370: the count as the line translated it, "  < 2 of 5 >" / zh "  < 2/5 >": what follows the page's own word,
+    // as the Longshot Settings heading's tail; the foot's row shows it as its value, BottomHeading)
+    if (count) out.lines[0].name_tail = WordTail(out.lines[0].name, CoopI18n::Tr(word));
     for (int c = 0; c < cells; ++c) {
         const int i = top + c;
         if (i >= n) break;
@@ -2339,9 +2595,15 @@ MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list,
         if (tr.kind == RowKind::kNote && name.empty()) {   // (a note's words, whichever holds them)
             name = tr.own_value ? tr.value : CoopI18n::Tr(tr.value);
         }
-        const std::string value = tr.kind == RowKind::kNote ? std::string() : MenuValue(tr, typing);
+        std::string value = tr.kind == RowKind::kNote ? std::string() : MenuValue(tr, typing);
+        // (row 339b, plan 2e: a choice that goes both ways shows its value between the Options row's own arrows
+        // (N_Content_00's Pa_ArrowL_00 / Pa_ArrowR_00, where a click already turns it), not typed "< >"; a value too
+        // wide for the space between them, or a choice at an end, keeps the typed form: never less than before)
+        const bool arrows = ArrowsFit(tr, typing);
+        if (arrows) value = tr.own_value ? tr.value : CoopI18n::Tr(tr.value);
         out.lines[k] = ListLine{FitTo(name.empty() ? std::string(" ") : name, value.empty() ? kListLineChars : kListNameChars),
-                                FitTo(value, kListValueChars)};
+                                FitTo(value, kMenuValueChars)};   // (row 357: a menu value's own budget)
+        out.lines[k].arrows = arrows;
         out.rows[k] = i;
         out.selectable[k] = tr.kind != RowKind::kHeading && tr.kind != RowKind::kNote;
         if (list && i == sel) out.picked = c;

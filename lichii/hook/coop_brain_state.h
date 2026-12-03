@@ -91,12 +91,25 @@ inline constexpr std::size_t kNodeAt = kValueBytes;
 inline constexpr std::size_t kBlockSize = kValueBytes + CoopMoveState::kBlockBytes;
 // A group with more names than this is not read (a wrong pointer).
 inline constexpr std::int32_t kMaxNames = 1024;
+// Row 361: an actor's Target component, [[actor + 0x270] + 0x418]: 16 slots of 0x130 bytes from +0x28; a slot's
+// position at +0xe0 (3 floats), its flags at +0x120 (bit 1: it has a position). Read from the game's own slot set,
+// OneShotTargetSetFromPosAndRot main+0x891a00 (reports/native-bosses.md, the native bosses' component map).
+inline constexpr std::uint64_t kComponentTarget = 0x418;
+inline constexpr std::uint64_t kTargetSlots = 0x28;
+inline constexpr std::uint64_t kTargetSlotSize = 0x130;
+inline constexpr std::uint64_t kTargetSlotPos = 0xe0;
+inline constexpr std::uint64_t kTargetSlotFlags = 0x120;
+inline constexpr std::uint32_t kTargetHasPos = 0x2;
+inline constexpr std::uint32_t kTargetSlotCount = 16;
 }  // namespace addr
 
 // The kinds carried now (all go as the wire's s32). cct_move (row 287) is no blackboard key: the index of the move
 // state the actor's physics character controller is in (coop_move_probe.h's chain), put in through the game's own
 // change (coop_move_state.h).
-enum class Kind : std::uint8_t { s32, boolean, cct_move };
+// Row 361: target_x/_y/_z are no blackboard key either: one axis of the place in the actor's Target slot
+// (RollTargetSlot) its own move set at its start, as float bits.
+enum class Kind : std::uint8_t { s32, boolean, cct_move, target_x, target_y, target_z };
+constexpr bool IsTarget(Kind k) { return k == Kind::target_x || k == Kind::target_y || k == Kind::target_z; }
 
 // A key's number on the wire (a keyed value's name): Murmur3 (x86_32, seed 0) of its name.
 constexpr std::uint32_t KeyId(std::string_view name) {
@@ -160,6 +173,13 @@ constexpr Key MakeKey(std::string_view actor, std::string_view name, Kind kind) 
 // blackboard key's; an older build passes the value over (Plan: no key of its own has that number).
 inline constexpr Key kCctMoveKey = MakeKey("", "Coop_PhysicsCctMoveState", Kind::cct_move);
 
+// Row 361: King Dodongo's roll (AI/DungeonBossDodongo.action.spinattack.module.ainb) rolls straight to the place its
+// OneShotTargetSetFromPosAndRot node puts in Target slot 1 (its TargetSlot input; TargetPos = the corner's place,
+// QueryDungeonBossDodongoGetCornerPosFromNumber of CurrentTargetCornerNum) at a leg's start, and ends where his body
+// hits a wall. That place is the old owner's game's alone: carried (its three axes), a game made his owner mid-roll
+// has it put into its own slot, so his roll goes on to where it was heading (CoopBossNative MadeOurs::roll_on).
+inline constexpr std::uint32_t kRollTargetSlot = 1;
+
 // What a boss chooses its next move from: counters, indexes, the way round, a phase, a forced next move. Not the
 // one-frame triggers its actions raise from its own contacts, not what follows from its place or animation (those
 // are the copy's own, from the owner's place and verbs), no actor or perception ids (each game's own).
@@ -168,6 +188,10 @@ inline constexpr std::array kKeys{
     MakeKey("Enemy_DungeonBoss_Dodongo", "DungeonBossDodongo_CurrentTargetCornerNum", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Dodongo", "DungeonBossDodongo_IsReverse", Kind::boolean),
     MakeKey("Enemy_DungeonBoss_Dodongo", "DungeonBossDodongo_IsAfterRollingSpawn", Kind::boolean),
+    // Row 361: the place his roll goes to (RollTargetSlot), so a game made his owner mid-roll rolls on to it.
+    MakeKey("Enemy_DungeonBoss_Dodongo", "Coop_RollTargetPosX", Kind::target_x),
+    MakeKey("Enemy_DungeonBoss_Dodongo", "Coop_RollTargetPosY", Kind::target_y),
+    MakeKey("Enemy_DungeonBoss_Dodongo", "Coop_RollTargetPosZ", Kind::target_z),
     // Volvagia: the battle state, the hole it holds, its ground moves in a row, the forced sky attack, the turn.
     MakeKey("Enemy_DungeonBoss_Volvagia", "DungeonBossVolvagia_BattleState", Kind::s32),
     MakeKey("Enemy_DungeonBoss_Volvagia", "DungeonBossVolvagia_ContinuousGroundActionNum", Kind::s32),
@@ -276,6 +300,9 @@ struct Member {
     Role role = Role::owner;
     std::uint8_t owner = 0;
     std::string name;
+    // A copy running its own changes now (CoopBossNative::Table::CopiesRunningOwn: our event, its reaction to our
+    // own hit, a new mid-boss's start, its death): its own blackboard writes are its own then, none is put back.
+    bool runs_own = false;
 };
 
 struct Counts {
@@ -285,7 +312,21 @@ struct Counts {
     std::uint64_t refused = 0;   // values the game's setter left alone (a locked key)
     std::uint64_t unread = 0;    // a boss whose blackboard or keys were not found
     std::uint64_t moves = 0;     // row 287: CCT move states put in through the game's change (counted in `put` too)
+    std::uint64_t targets = 0;   // row 361: target place axes written into our Target slot (counted in `put` too)
+    std::uint64_t copy_back = 0;     // boss-copy-hot: a copy's own value put back to its owner's (not in `put`)
+    std::uint64_t copy_refused = 0;  // boss-copy-hot: ... that the game's setter left alone (a locked key)
 };
+
+// boss-copy-hot (rows 222, 286, 287): what a COPY puts back. Its own AI runs the owner's moves (the boss table puts
+// them in) but reads and writes its own blackboard: a value of a carried s32 or bool key that differs from the
+// owner's newest is the copy's own write, and is put back to the owner's once it has differed kCopyBackFrames frames
+// (the owner's next samples, 50 ms apart, may still bring the same change: no tug of war with them). Not the CCT move
+// state and not the target place (the copy's body and roll follow the owner's motion, coop_objects), not a key either
+// side did not read. `differ`: the frame each key was first seen differing (updated: keys that agree are dropped);
+// `frame` now. The values due, in key order; a bool as 0 or 1.
+inline constexpr std::uint64_t kCopyBackFrames = 6;
+std::vector<BrainValue> CopyPlan(std::span<const Key> keys, const BrainState& theirs, const BrainState& ours,
+                                 std::map<std::uint32_t, std::uint64_t>& differ, std::uint64_t frame);
 
 class Table {
 public:
@@ -296,14 +337,21 @@ public:
     void Publish(std::span<const Member> members);
 
     // The owner's values from its samples or the hand-over state (coop_objects_sync.cpp BrainStateIn). For a copy
-    // they are kept; for one of ours (a hand-over state that came after the news) they are put in as well.
+    // they are kept, and its own writes are put back to them (CopyPlan); for one of ours (a hand-over state that came
+    // after the news) they are put in as well.
     void Receive(std::uint64_t actor, const BrainState& board);
 
     // Ours: its values for its samples. While the old owner's are still to put in: those. Nothing: no key of it is
     // carried, or none was read yet.
     std::optional<BrainState> OwnerBoard(std::uint64_t actor) const;
 
-    // The caller (coop_callers.h contract): reads our bosses' values; puts the old owner's into a boss made ours.
+    // Row 287 (fall guard, CoopBossNative::Table::Fall): our boss put back at its fight start is put in its battle
+    // move state too (CoopMoveState::BattleState), through the game's own change. False: not ours, no CCT, or no
+    // battle state known for it. A hand-over's put-in still running goes first.
+    bool PutBack(std::uint64_t actor);
+
+    // The caller (coop_callers.h contract): reads our bosses' values; puts the old owner's into a boss made ours;
+    // puts a copy's own writes back to its owner's values (CopyPlan).
     std::optional<CoopPuppet::Call> Step(CoopPuppet::Guest& guest, bool after_call, std::uint64_t result,
                                          std::uint64_t main_base);
 
@@ -335,6 +383,18 @@ private:
         std::uint32_t put = 0;           // this hand-over's counts, for its note
         std::uint32_t same = 0;
         bool board_put = false;          // a blackboard value was put in (TakeChanged; not the CCT move state)
+        std::optional<std::uint32_t> back;  // row 287: the battle move state to put in after this hand-over's plan
+        bool put_back = false;           // row 287: the put-in is a fall guard's (its note)
+        bool back_asked = false;         // row 287: put back while ours (until a role change; Receive)
+        // boss-copy-hot: a copy's put-back. `todo` then holds it (copy_todo true); `differ` as CopyPlan's; `left`:
+        // values the game's setter refused (a locked key), not asked again until the owner's values change.
+        bool copy_todo = false;
+        std::map<std::uint32_t, std::uint64_t> differ;
+        std::vector<BrainValue> left;
+        // review-b213-2: our own value of each refused key when the game refused it. A change of it (the game's own
+        // write: the lock may be over) drops the refused entry, so a lock held only for a while is not kept for good.
+        std::map<std::uint32_t, std::int32_t> left_own;
+        bool copy_said = false;          // its first put-back's note
     };
     void Note(std::string text);
     void DropGame();  // (mutex_ held)
@@ -344,6 +404,8 @@ private:
     // The index of the move state the actor's CCT is in (nothing: no CCT, or a link of its chain is not there).
     static std::optional<std::int32_t> MoveOf(CoopPuppet::Guest& guest, std::uint64_t actor);
     static std::optional<BrainState> ReadValues(CoopPuppet::Guest& guest, const Entry& e);
+    // Row 361: where the actor's Target slot kRollTargetSlot holds its place (0: no component, or no place in it).
+    static std::uint64_t TargetPosAt(CoopPuppet::Guest& guest, std::uint64_t actor);
 
     mutable std::mutex mutex_;
     std::map<std::uint64_t, Entry> entries_;  // by actor
@@ -356,6 +418,11 @@ private:
     bool malloc_failed_ = false;
     enum class Pending : std::uint8_t { none, malloc, set } pending_ = Pending::none;
     std::uint64_t pending_actor_ = 0;
+    std::uint64_t frame_ = 0;  // Step's frames (a call of Step with after_call false), for CopyPlan
+    // boss-copy-hot: the game's setter call for one s32 or bool value (the block written first). Nothing: no slot of
+    // it in this blackboard (dropped from `todo`), or the block was not written.
+    std::optional<CoopPuppet::Call> SetCall(CoopPuppet::Guest& guest, std::uint64_t actor, Entry& e,
+                                            std::uint64_t main_base);
 };
 
 Table& TheTable();

@@ -481,15 +481,32 @@ Blasts& TheShotHits() {
 }
 
 void OwnShots::Note(std::uint64_t address, std::uint64_t now_us) {
+    Note(address, now_us, Shot{});
+}
+
+void OwnShots::Note(std::uint64_t address, std::uint64_t now_us, const Shot& what) {
     if (address == 0) {
         return;
     }
     std::lock_guard lock(mutex_);
-    std::erase_if(seen_, [address](const auto& e) { return e.first == address; });
-    seen_.emplace_back(address, now_us);
+    std::erase_if(seen_, [address](const Seen& e) { return e.address == address; });
+    seen_.push_back(Seen{address, now_us, what});
     while (seen_.size() > kKeep) {
         seen_.pop_front();
     }
+}
+
+std::optional<OwnShots::Shot> OwnShots::Find(std::uint64_t address, std::uint64_t now_us) const {
+    if (address == 0) {
+        return std::nullopt;
+    }
+    std::lock_guard lock(mutex_);
+    for (const Seen& e : seen_) {
+        if (e.address == address && now_us >= e.last_us && now_us - e.last_us <= kKeepUs) {
+            return e.what;
+        }
+    }
+    return std::nullopt;
 }
 
 bool OwnShots::Was(std::uint64_t address, std::uint64_t now_us) const {
@@ -497,8 +514,8 @@ bool OwnShots::Was(std::uint64_t address, std::uint64_t now_us) const {
         return false;
     }
     std::lock_guard lock(mutex_);
-    return std::any_of(seen_.begin(), seen_.end(), [&](const auto& e) {
-        return e.first == address && now_us >= e.second && now_us - e.second <= kKeepUs;
+    return std::any_of(seen_.begin(), seen_.end(), [&](const Seen& e) {
+        return e.address == address && !e.what.cast && now_us >= e.last_us && now_us - e.last_us <= kKeepUs;
     });
 }
 
@@ -512,11 +529,12 @@ OwnShots& TheOwnShots() {
     return shots;
 }
 
-bool HitIsOurs(std::uint64_t attacker, std::uint64_t our_link, const OwnShots& shots, std::uint64_t now_us) {
+bool HitIsOurs(std::uint64_t attacker, std::uint64_t our_link, const OwnShots& shots, std::uint64_t now_us,
+               std::uint64_t our_sword) {
     if (attacker == 0) {
         return false;
     }
-    return attacker == our_link || shots.Was(attacker, now_us);
+    return attacker == our_link || (our_sword != 0 && attacker == our_sword) || shots.Was(attacker, now_us);
 }
 
 bool IsLure(std::string_view actor) {

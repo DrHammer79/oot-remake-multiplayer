@@ -765,16 +765,17 @@ TEST_CASE("pause tab: Commands lists the chat key and every chat command, each w
     CHECK(v.help.find("LICHII_") == std::string::npos);
 }
 
-TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off unless turned on)") {
+TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off by default)") {
     Menu m;
     CoopTitleMenu::Options o;
+    CHECK_FALSE(o.voice);   // off by default (row 401): no Voice mode row
     o.name = "Saria";
     m.Show(o);
     m.Open(Page::kSettings);
     CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Players when you host",
                                                "Port when you host", "Relay", "Room name", "List my room", "Auto-rejoin",
-                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "PvP",
-                                               "Down but not out", "Difficulty",
+                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "World runs in menus", "PvP",
+                                               "Wait for the party", "Down but not out", "Difficulty",
                                                "Proximity voice chat", "Chat key", "Show players on map", "Names on map", "New Game+",
                                                "Saves", "Original game"});   // (no patch 0015: no input rows)
     View v = m.view();
@@ -791,10 +792,12 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off u
     CHECK(v.rows[11].value == "Shared");   // (Gold Skulltulas: shared unless chosen)
     CHECK_FALSE(v.rows[12].on);   // (Race mode: off unless chosen)
     CHECK(v.rows[13].on);         // (Shared floor switches: on unless turned off)
-    CHECK_FALSE(v.rows[14].on);   // (PvP too)
-    CHECK(v.rows[15].fixed);      // (Down but not out: the session's, so not in one it waits, dimmed)
-    CHECK(v.rows[17].kind == RowKind::kToggle);
-    CHECK_FALSE(v.rows[17].on);   // the default
+    CHECK(v.rows[14].on);         // (World runs in menus: on unless turned off, row 299, owner 2026-11-29)
+    CHECK(v.rows[15].on);         // (PvP: on unless turned off, row 309)
+    CHECK(v.rows[16].on);         // (Wait for the party: on unless turned off, row 298, owner 2026-11-29)
+    CHECK(v.rows[17].fixed);      // (Down but not out: the session's, so not in one it waits, dimmed)
+    CHECK(v.rows[19].kind == RowKind::kToggle);
+    CHECK_FALSE(v.rows[19].on);   // turned off above
     // the name, typed
     m.Press(Input::kDecide);
     CHECK(m.typing());
@@ -863,13 +866,15 @@ TEST_CASE("pause tab: Settings: voice on shows Voice mode, open mic first, push 
 
 TEST_CASE("pause tab: Settings: players on the map and their names, on unless turned off, each saved") {
     Menu m;
-    m.Show(CoopTitleMenu::Options{});
+    CoopTitleMenu::Options o;
+    o.voice = false;   // (no Voice mode row: the row numbers below)
+    m.Show(o);
     m.Open(Page::kSettings);
     View v = m.view();
-    REQUIRE(v.rows.size() == 24);   // (the port, relay, room, network password, host rows and chat key rows before them, New Game+, Saves and Original game after)
-    CHECK(v.rows[19].kind == RowKind::kToggle);
-    CHECK(v.rows[19].on);
-    CHECK(v.rows[20].on);
+    REQUIRE(v.rows.size() == 26);   // (the port, relay, room, network password, host rows and chat key rows before them, New Game+, Saves and Original game after)
+    CHECK(v.rows[21].kind == RowKind::kToggle);
+    CHECK(v.rows[21].on);
+    CHECK(v.rows[22].on);
     SelectRow(m, "Show players on map");
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().map_players);
@@ -944,11 +949,11 @@ TEST_CASE("pause tab: the mouse selects a row and clicks a value's halves") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     m.Open(Page::kSettings);
-    m.Select(17);
+    m.Select(19);
     CHECK(Selected(m) == "Proximity voice chat");
-    m.Click(17, 1);   // the On half
+    m.Click(19, 1);   // the On half
     CHECK(m.options().voice);
-    m.Click(17, -1);
+    m.Click(19, -1);
     CHECK_FALSE(m.options().voice);
     m.Click(14, 0);   // the name: selected only
     CHECK_FALSE(m.options().voice);
@@ -1031,15 +1036,17 @@ TEST_CASE("pause tab: Settings: the chat key goes round the keys, Off among them
 
 TEST_CASE("pause tab: Settings: Controller and Keyboard rows when this Hookshot can choose (patch 0015)") {
     Menu m;
-    m.Show(CoopTitleMenu::Options{});
+    CoopTitleMenu::Options o;
+    o.voice = false;   // (no Voice mode row: the row list below)
+    m.Show(o);
     m.Open(Page::kSettings);
     SelectRow(m, "Chat key");
     m.SetInputRows("Controller: all", "Keyboard + mouse: window in front");
     CHECK(Selected(m) == "Chat key");   // (the rows came under it: the same row stays chosen)
     CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Players when you host",
                                                "Port when you host", "Relay", "Room name", "List my room", "Auto-rejoin",
-                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "PvP",
-                                               "Down but not out", "Difficulty",
+                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "World runs in menus", "PvP",
+                                               "Wait for the party", "Down but not out", "Difficulty",
                                                "Proximity voice chat", "Chat key", "Controller",
                                                "Keyboard and mouse", "Show players on map", "Names on map",
                                                "New Game+", "Saves", "Original game"});
@@ -1067,7 +1074,7 @@ TEST_CASE("pause tab: Settings: Controller and Keyboard rows when this Hookshot 
     CHECK(r->kind == Request::Kind::kKeyboard);
     // gone again (the module found no patch 0015): the selection stays on a row there is
     m.SetInputRows({}, {});
-    CHECK(Names(m).size() == 24);   // (with the port, the relay and room rows, the network password, the host rows, two map rows, New Game+, Saves and Original game)
+    CHECK(Names(m).size() == 26);   // (with the port, the relay and room rows, the network password, the host rows, two map rows, New Game+, Saves and Original game)
     CHECK_FALSE(Selected(m).empty());
 }
 
@@ -2546,6 +2553,68 @@ TEST_CASE("pause tab: Settings: Shared floor switches, on unless turned off, kep
     CHECK(CoopTitleMenu::Options::Read(coop, options).floor_switches);
 }
 
+TEST_CASE("pause tab: Settings: World runs in menus, on unless turned off, kept in coop-options.ini") {
+    CHECK(CoopTitleMenu::Options::Read("", "").pause_world);   // (no line: on, owner 2026-11-29)
+    CHECK(CoopTitleMenu::Options::Read("", "pause_world = on\n").pause_world);   // (a 0.13.0 rc's line: still on)
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    CHECK(m.options().pause_world);
+    m.Open(Page::kSettings);
+    SelectRow(m, "World runs in menus");
+    CHECK(m.view().help.rfind("On: in a game you host, the world keeps going", 0) == 0);
+    CHECK(m.view().help.size() <= 160);   // (the caption's room)
+    m.Press(Input::kLeft);
+    CHECK_FALSE(m.options().pause_world);
+    CHECK(m.view().help.rfind("Off: the pause menu stops your world", 0) == 0);
+    std::string coop, options;
+    m.options().Write(coop, options);
+    CHECK(options.find("pause_world = off") != std::string::npos);
+    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, options).pause_world);
+    m.Press(Input::kRight);
+    CHECK(m.options().pause_world);
+    coop.clear();
+    options.clear();
+    m.options().Write(coop, options);
+    CHECK(options.find("pause_world") == std::string::npos);  // on: no line
+    CHECK(CoopTitleMenu::Options::Read(coop, options).pause_world);
+    m.Press(Input::kRight);   // (the next Host's choice stays on for the session part below)
+    // A host live in a session whose next Host differs: the session keeps its setting until the next Host.
+    Session s = Hosting(2);
+    s.rules = true;
+    s.pause_world = false;
+    m.SetSession(s);
+    SelectRow(m, "World runs in menus");
+    REQUIRE(m.options().pause_world);
+    CHECK(m.view().help.rfind("Applies at your next Host: stop hosting", 0) == 0);
+    CHECK(m.view().help.find("This game: Off.") != std::string::npos);
+    // A guest reads the session's state.
+    Session g = Joined();
+    g.rules = true;
+    g.pause_world = true;
+    m.SetSession(g);
+    SelectRow(m, "World runs in menus");
+    CHECK(m.view().help.find("This game: On.") != std::string::npos);
+}
+
+TEST_CASE("pause tab: Settings: Wait for the party, on unless turned off, kept in coop-options.ini") {
+    CHECK(CoopTitleMenu::Options::Read("", "").party_wait);   // (no line: on, owner 2026-11-29)
+    CHECK(CoopTitleMenu::Options::Read("", "party_wait = on\n").party_wait);   // (a 0.13.0 rc's line: still on)
+    CHECK_FALSE(CoopTitleMenu::Options::Read("", "party_wait = off\n").party_wait);
+    CoopTitleMenu::Options o;
+    CHECK(o.party_wait);
+    std::string coop, options;
+    o.Write(coop, options);
+    CHECK(options.find("party_wait") == std::string::npos);   // on: no line
+    o.party_wait = false;
+    o.Write(coop, options);
+    CHECK(options.find("party_wait = off") != std::string::npos);
+    CHECK_FALSE(CoopTitleMenu::Options::Read(coop, options).party_wait);
+    o.party_wait = true;
+    o.Write(coop, options);
+    CHECK(options.find("# party_wait = off") != std::string::npos);   // (on again: the host's off line commented out)
+    CHECK(CoopTitleMenu::Options::Read(coop, options).party_wait);
+}
+
 TEST_CASE("pause tab: Settings: Shared floor switches says race mode shares none, chosen or in the session") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
@@ -2678,4 +2747,136 @@ TEST_CASE("pause tab: Settings: row 229, the Voice rows say when the microphone 
     CHECK(m.view().rows[static_cast<std::size_t>(at - names.begin())].value == "Default (Off in Longshot)");
     m.SetVoiceStatus("", "");
     CHECK(m.view().help == plain);
+}
+
+// defaults-0130: coop-options.ini reconnect (on unless off; Write never adds a line) and upnp = no in the in-game Host.
+TEST_CASE("co-op settings: reconnect on unless turned off, the in-game Host's router forward follows upnp") {
+    using CoopTitleMenu::Options;
+    CHECK(Options::Read("", "").reconnect);
+    CHECK(Options::Read("", "reconnect = on").reconnect);
+    CHECK_FALSE(Options::Read("", "reconnect = off").reconnect);
+    CHECK_FALSE(Options::Read("", "reconnect = 0").reconnect);
+    std::string coop_ini, options_ini;
+    Options::Read("", "").Write(coop_ini, options_ini);
+    CHECK(options_ini.find("reconnect") == std::string::npos);
+    std::string kept = "reconnect = off", coop2;
+    Options::Read("", kept).Write(coop2, kept);
+    CHECK(kept.find("reconnect = off") != std::string::npos);   // (the player's line stays)
+    CHECK(Options::Read("", "").HostAsksRouter(false));
+    CHECK_FALSE(Options::Read("", "").HostAsksRouter(true));        // (the autotest's host: never)
+    CHECK_FALSE(Options::Read("", "upnp = no").HostAsksRouter(false));
+}
+
+// Seed gate (docs/seed-gate.md): a join refused for the randomizer seed, its offer on the Join page.
+TEST_CASE("pause tab: seed gate: the question's lines are notes, Yes the one row, Back is No") {
+    Menu m;
+    m.Show({});
+    SeedOffer o;
+    o.lines = {"Saria is playing a randomizer seed.", "Is this okay?", ""};
+    o.yes = "Yes";
+    m.SetSeedOffer(o);
+    CHECK(m.page() == Page::kJoin);
+    CHECK(Names(m) == std::vector<std::string>{"Saria is playing a randomizer seed.", "Is this okay?", "", "Yes"});
+    CHECK(Selected(m) == "Yes");   // (one press says Yes)
+    View v = m.view();
+    CHECK(v.rows[0].kind == RowKind::kNote);
+    CHECK(v.rows[2].kind == RowKind::kNote);
+    CHECK(v.rows[0].own_name);   // (the module's words: never looked up)
+    CHECK(v.help.empty());       // (nothing in the help line: nothing pages)
+    CHECK_FALSE(m.BackLeaves());
+    m.Press(Input::kDown);
+    CHECK(Selected(m) == "Yes");   // (the notes are never selected)
+    m.Press(Input::kDecide);
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedYes);
+
+    // Building: notes only, nothing to press; Back does nothing then.
+    SeedOffer working;
+    working.state = SeedOffer::State::kWorking;
+    working.lines = {"Seed: ABC", "Settings: default", "Building the randomizer seed.", "Please wait..."};
+    m.SetSeedOffer(working);
+    CHECK(Names(m) == working.lines);
+    CHECK(m.view().selected == -1);
+    m.Press(Input::kBack);
+    CHECK_FALSE(m.TakeRequest());
+    CHECK(m.seed_offer().has_value());
+
+    // Done: Okay the one row, chosen; it asks to close the game, and so does Back.
+    SeedOffer done;
+    done.state = SeedOffer::State::kDone;
+    done.lines = {"The randomizer seed has been built,", "and Squadala will now close.", ""};
+    m.SetSeedOffer(done);
+    CHECK(Names(m) == std::vector<std::string>{"The randomizer seed has been built,", "and Squadala will now close.", "",
+                                               "Okay"});
+    CHECK(Selected(m) == "Okay");
+    m.Press(Input::kDecide);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedOk);
+    m.Press(Input::kBack);   // (Back closes the game too, as Okay)
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedOk);
+}
+
+TEST_CASE("pause tab: seed gate: a failure says why in the help line, and Back drops it, no Yes: Back only") {
+    Menu m;
+    m.Show({});
+    SeedOffer failed;
+    failed.state = SeedOffer::State::kFailed;
+    failed.lines = {"The seed could not be built.", ""};
+    failed.help = "OOTRR is missing";
+    m.SetSeedOffer(failed);
+    CHECK(Names(m) == failed.lines);
+    CHECK(m.view().help == "OOTRR is missing");
+    m.Press(Input::kBack);
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedNo);
+    CHECK_FALSE(m.seed_offer().has_value());
+    CHECK(m.page() == Page::kJoin);
+
+    SeedOffer hand;
+    hand.lines = {"Saria is playing a hand-made seed.", ""};
+    m.SetSeedOffer(hand);
+    CHECK(Names(m) == hand.lines);
+    m.Press(Input::kBack);
+    r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kSeedNo);
+}
+
+TEST_CASE("pause tab: seed gate: off the title the rows' values and the longer help, on the title the plain rows") {
+    Menu m;
+    m.Show({});
+    SeedOffer o;
+    o.lines = {"Saria is playing a randomizer.", ""};
+    o.yes = "Yes";
+    o.value = "Build the Seed";
+    o.menu_help = "This will begin the seed building process. Please stay on this screen for a minute or two.";
+    m.SetSeedOffer(o);
+    View v = m.view();
+    REQUIRE(v.rows.size() == 3);
+    CHECK(v.rows[2].name == "Yes");
+    CHECK(v.rows[2].value == "Build the Seed");
+    CHECK(v.rows[2].own_value);
+    CHECK(v.help == o.menu_help);
+
+    SeedOffer done;
+    done.state = SeedOffer::State::kDone;
+    done.lines = {"Squadala will now close.", ""};
+    done.value = "Close Squadala";
+    done.menu_help = "The seed ABC has been built, and will be active the next time you launch Squadala.";
+    m.SetSeedOffer(done);
+    CHECK(m.view().rows[2].value == "Close Squadala");
+    CHECK(m.view().help == done.menu_help);
+
+    Menu title;   // (the title's own pages: SetTitle, as every page's title rows)
+    title.SetTitle(true);
+    title.Show({});
+    title.SetSeedOffer(o);
+    v = title.view();
+    CHECK(v.rows[2].value.empty());
+    CHECK(v.help.empty());
 }

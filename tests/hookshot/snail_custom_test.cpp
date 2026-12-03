@@ -32,7 +32,7 @@ TEST_CASE("snail customize: his six options show co-op's parts, ZL / ZR step the
     d.Open(start, 0);
     REQUIRE(d.Active());
     auto t = d.Shown();
-    CHECK(t.title == "Link (page 1 of 5)  Y: page  A: Fine-tune");
+    CHECK(t.title == "Link (page 1 of 6)  Y: page  A: Fine-tune");
     CHECK(t.labels[0] == "Eye Colour");
     CHECK(t.labels[1] == "Kokiri Tunic");
     CHECK(t.labels[2] == "Cap Trim");
@@ -55,14 +55,14 @@ TEST_CASE("snail customize: his six options show co-op's parts, ZL / ZR step the
     // Y: Link's page of Character Select's options (look-link-cs), then the Shields page, the same six places.
     CHECK(d.Pad(kY) == 0);
     t = d.Shown();
-    CHECK(t.title == "Hair and clothes (page 2 of 5)  Y: page  A: Fine-tune");
+    CHECK(t.title == "Hair and clothes (page 2 of 6)  Y: page  A: Fine-tune");
     CHECK(t.labels[0] == "Hair Colour");
     CHECK(t.labels[1] == "Vest Colour");
     CHECK(t.labels[2] == "Leather and Boots Colour");
     CHECK(t.labels[3] == "Equipment");
     CHECK(d.Pad(kY) == 0);
     t = d.Shown();
-    CHECK(t.title == "Shields (page 3 of 5)  Y: page  A: Fine-tune");
+    CHECK(t.title == "Shields (page 3 of 6)  Y: page  A: Fine-tune");
     CHECK(t.labels[0] == "Hylian Shield Frame");
     CHECK(t.labels[5] == "Deku Shield");
     // B and -: his (back to his picker).
@@ -96,6 +96,46 @@ TEST_CASE("snail customize: A opens co-op's any-colour mixer in his six places, 
     CHECK_FALSE(d.Editing());
 }
 
+TEST_CASE("snail customize: B out of the mixer never reaches his screen, at its press or while held") {
+    // (lane run chartab-fix-53d40ab3-2: B out of the mixer also closed his Customize screen)
+    Driver d;
+    d.Open(Look{}, 0);
+    std::uint64_t kept = 0;
+    std::uint64_t his = d.Pad(kA);
+    REQUIRE(d.Editing());
+    CHECK(GameKeys(kA, kA, his, d.Editing(), &kept) == 0);
+    CHECK(GameKeys(0, 0, 0, d.Editing(), &kept) == 0);
+    his = d.Pad(kB);   // (pressed: the mixer closes at this very read)
+    CHECK(his == 0);
+    CHECK_FALSE(d.Editing());
+    CHECK(GameKeys(kB, kB, his, d.Editing(), &kept) == 0);
+    CHECK(GameKeys(kB, 0, 0, d.Editing(), &kept) == 0);   // (still held: still co-op's)
+    CHECK(GameKeys(kB | kDown, kDown, kDown, d.Editing(), &kept) == kDown);
+    CHECK(GameKeys(0, 0, 0, d.Editing(), &kept) == 0);   // (let go)
+    CHECK(kept == 0);
+    his = d.Pad(kB);   // (a new B on the parts: his, back to his picker, and held as held)
+    CHECK(his == kB);
+    CHECK(GameKeys(kB, kB, his, d.Editing(), &kept) == kB);
+    CHECK(GameKeys(kB, 0, 0, d.Editing(), &kept) == kB);
+    CHECK(GameKeys(kPlus | kA | kY, 0, 0, d.Editing(), &kept) == kPlus);   // (A, Y: co-op's; +: his)
+}
+
+TEST_CASE("snail customize: - in the mixer is held back from his screen until let go") {
+    Driver d;
+    d.Open(Look{}, 0);
+    std::uint64_t kept = 0;
+    d.Pad(kA);
+    REQUIRE(d.Editing());
+    std::uint64_t his = d.Pad(kMinus);
+    CHECK(GameKeys(kMinus, kMinus, his, d.Editing(), &kept) == 0);
+    d.Pad(kB);
+    REQUIRE_FALSE(d.Editing());
+    CHECK(GameKeys(kMinus | kB, kB, 0, d.Editing(), &kept) == 0);   // (- still held from the mixer, B taken)
+    CHECK(GameKeys(0, 0, 0, d.Editing(), &kept) == 0);
+    his = d.Pad(kMinus);
+    CHECK(GameKeys(kMinus, kMinus, his, d.Editing(), &kept) == kMinus);
+}
+
 TEST_CASE("snail customize (npc-customize): a character's screen shows its model's own rows, and they change its parts") {
     Driver d;
     d.Open(Look{}, 9);
@@ -105,7 +145,7 @@ TEST_CASE("snail customize (npc-customize): a character's screen shows its model
     CHECK(t.values[0] == "Shown");
     CHECK(t.labels[1].empty());   // (the rest empty: the screen's write gives them a space, PaneText)
     CHECK(PaneText(t.labels[1]) == " ");
-    CHECK(t.title.find("Y:") == std::string::npos);   // (one page)
+    CHECK(t.title.find("Y:") != std::string::npos);   // (row 316: two pages, its own and Navi's)
     d.Pad(kZR);
     const auto change = d.TakeChange();
     REQUIRE(change);
@@ -175,7 +215,7 @@ TEST_CASE("snail customize: his screen's texts in the game's language, as co-op'
     CHECK(t.values[3] == CoopI18n::Tr(hans, "Off"));   // (C4-4's switch: its value in the table)
     CHECK(t.values[4] == d.Shown(nullptr).values[4]);   // (#123456 stays)
     // English (no table): the same texts as before.
-    CHECK(d.Shown(nullptr).title == "Link (page 1 of 5)  Y: page  A: Fine-tune");
+    CHECK(d.Shown(nullptr).title == "Link (page 1 of 6)  Y: page  A: Fine-tune");
     CHECK(d.Shown(nullptr).values[5] == "Red");
 }
 
@@ -225,11 +265,37 @@ TEST_CASE("snail customize: Y and A as the game's guide keys (menu-customize-011
     CHECK(d.KeysNow() == Driver::Keys{});
     CHECK(d.Pad(kB) == 0);
     CHECK(d.KeysNow() == Driver::Keys{true, true});
-    // A character with one page (the equipment only): no page key, the mix key stays.
+    // A character (the equipment only): its page and Navi's (row 316), so the page key, and the mix key.
     Driver c;
     c.Open(Look{}, 9);
     c.SetRows(32 | 0x80);
-    CHECK(c.KeysNow() == Driver::Keys{false, true});
+    CHECK(c.KeysNow() == Driver::Keys{true, true});
     c.Close();
     CHECK(c.KeysNow() == Driver::Keys{});
+}
+
+TEST_CASE("snail customize (chartab-0121): the keys count as shown only with both parts AND their texts set, else the title keeps its hints") {
+    // Owner, v0.12.0: "no more indicator to pick the exact hue or change page". The kit's key parts were in his layout,
+    // so the title dropped its hints, but the game had not given their panes any text: nothing showed at all.
+    CHECK(KeysShownFrom(true, true, true));
+    CHECK_FALSE(KeysShownFrom(true, true, false));   // (the parts are there, their texts are not: the 0.12.0 case)
+    CHECK_FALSE(KeysShownFrom(true, false, true));
+    CHECK_FALSE(KeysShownFrom(false, true, true));
+    CHECK_FALSE(KeysShownFrom(false, false, false));
+    // The module sets these panes: the kit's parts (Y, then A) and PaGuideKey_00's two text panes.
+    CHECK(std::string(kKeyParts[0]) == "Pa_CoopKeyY_00");
+    CHECK(std::string(kKeyParts[1]) == "Pa_CoopKeyA_00");
+    CHECK(std::string(kKeyPanes[0]) == "T_Icon_00");
+    CHECK(std::string(kKeyPanes[1]) == "T_Guide_00");
+    // Not shown (texts not set): every page with more than one page and parts says both in words, as 0.11.12 did.
+    Driver d;
+    d.Open(Look{}, 0);
+    d.SetKeysShown(KeysShownFrom(true, true, false));
+    CHECK_FALSE(d.KeysShown());
+    const auto t = d.Shown();
+    CHECK(t.title.find("Y:") != std::string::npos);
+    CHECK(t.title.find("A:") != std::string::npos);
+    d.SetKeysShown(KeysShownFrom(true, true, true));
+    CHECK(d.KeysShown());
+    CHECK(d.Shown().title.find("Y:") == std::string::npos);
 }

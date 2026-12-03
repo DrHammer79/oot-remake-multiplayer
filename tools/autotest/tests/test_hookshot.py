@@ -176,7 +176,10 @@ class FakeGame:
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 reply = self.answer(json.loads(line), sock)
-                sock.sendall((json.dumps(reply) + "\n").encode())
+                try:
+                    sock.sendall((json.dumps(reply) + "\n").encode())
+                except OSError:   # (close() shut this end while a reply was due: CI 46084613753's Errno 9 traceback)
+                    return
 
     def connect(self):
         a, b = socket.socketpair()
@@ -469,7 +472,15 @@ class PipeTest(unittest.TestCase):
                                     1, 65536, 65536, 0, _winapi.NULL)
 
         def game():
-            _winapi.ConnectNamedPipe(h, False)
+            # ERROR_PIPE_CONNECTED (535) = the client opened the pipe before this call: it IS connected (Windows'
+            # ConnectNamedPipe contract). CI 46091979839 windows 3.10: Bridge.connect won that race, this thread died on
+            # the 535, nothing answered: 'wait/status: no reply in 5 s' (scratchpad probe: client first -> 535, the
+            # pipe then reads fine). The test now connects first, so this order runs every time.
+            try:
+                _winapi.ConnectNamedPipe(h, False)
+            except OSError as e:
+                if e.winerror != 535:
+                    raise
             buf, reqs = b"", []
             while len(reqs) < 2:
                 data, _ = _winapi.ReadFile(h, 65536)
@@ -479,9 +490,9 @@ class PipeTest(unittest.TestCase):
                     reqs.append(json.loads(line))
             for r in reversed(reqs):   # the second first: the first was held back until the second came
                 _winapi.WriteFile(h, (json.dumps({"id": r["id"], "ok": True, "cmd": r["cmd"]}) + "\n").encode())
+        bridge = hs.Bridge.connect(name, timeout=5)   # (before the server's ConnectNamedPipe: the order that raced)
         t = threading.Thread(target=game, daemon=True)
         t.start()
-        bridge = hs.Bridge.connect(name, timeout=5)
         got = {}
         w = threading.Thread(target=lambda: got.__setitem__("wait", bridge.request("wait", reply_timeout=5)))
         w.start()
@@ -654,9 +665,13 @@ class PlayerTest(unittest.TestCase):
         self.assertIn("coop: test warp done (map KakarikoVillage_Child)", log.lines)
 
     def test_warp_gives_up_when_the_map_never_comes(self):
-        game, log, _, _, _ = play("warp KakarikoVillage_Child\nwait 6", FakeGame(drop_teleports=99))
+        """puppet-split-423-2 (rc12c d98cb3364: 36 teleports asked, none taken): a warp that never lands is a FAILED
+        warp (live.py start / the lane's boot proof stop on it), with the bridge's map in its line."""
+        game, log, _, p, _ = play("warp KakarikoVillage_Child\nwait 6", FakeGame(drop_teleports=99))
         self.assertTrue(any("gave up" in line for line in log.lines))
         self.assertFalse(any(line.startswith("coop: test warp done") for line in log.lines))
+        self.assertEqual(len(p.warp_failed), 1, p.warp_failed)
+        self.assertTrue(p.warp_failed[0].startswith("KakarikoVillage_Child -> never taken ("), p.warp_failed)
 
     def test_warp_to_a_map_the_bridge_lacks_goes_to_the_module(self):
         """big-run-0115: `warp BarinadeStage BarinadeStage` (the boss rush) is not in the bridge's list (not_found):
@@ -685,8 +700,9 @@ class PlayerTest(unittest.TestCase):
             self.assertFalse(any("gave up after" in line for line in log.lines))
 
     def test_warp_to_a_map_the_bridge_lacks_without_the_module(self):
-        game, log, _, _, _ = play("warp GohmaStage GohmaStage\nwait 6", FakeGame(maps={"InsideTheDekuTree"}))
+        game, log, _, p, _ = play("warp GohmaStage GohmaStage\nwait 6", FakeGame(maps={"InsideTheDekuTree"}))
         self.assertEqual(len(game.cmds("teleport")), 1)
+        self.assertEqual(p.warp_failed, ["GohmaStage -> never taken (no such map, no module commands file)"])
         self.assertTrue(any("gave up: the bridge has no such map" in line for line in log.lines))
 
     def test_warp_to_a_bridge_map_still_uses_the_bridge(self):
@@ -755,6 +771,45 @@ class PlayerTest(unittest.TestCase):
             with open(path) as f:
                 self.assertIn("give bombs", f.read())
             self.assertEqual(log.lines[-1], "coop: test script done")
+
+    def late_mark(self, take_after, late_for):
+        """A mark whose commands file the module empties only `take_after` s (fake clock) after it was written."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "commands-A.txt")
+            game = FakeGame()
+            log, b = hs.Log(), game.connect()
+            written = []
+            clock = game.clock
+
+            def sleep(s):
+                clock.sleep(s)
+                try:
+                    if os.path.getsize(path) and not written:
+                        written.append(clock())
+                    if written and clock() - written[0] >= take_after:
+                        open(path, "w").close()
+                except OSError:
+                    pass
+            p = hs.Player(b, log, clock=clock, sleep=sleep, commands=path, take_for=5.0, late_for=late_for)
+            p.play(hs.parse("mark start\nwait 6"))
+            game.close()
+            return p, log
+
+    def test_a_mark_taken_late_is_not_a_failure(self):
+        """gate-mark-0121 (gate-hud-309d7180): A took its first mark after 5 s, just after a 460 s shader start-up;
+        the module had it (its log's 'coop: test mark start'), yet the boot FAILED as 'NOT taken'."""
+        p, log = self.late_mark(take_after=8.0, late_for=60.0)
+        self.assertEqual(p.not_taken, [])
+        self.assertEqual(len(p.late), 1)
+        self.assertTrue(p.late[0].startswith("mark start "), p.late)
+        self.assertTrue(any("coop: test mark start taken late after" in line for line in log.lines), log.lines)
+
+    def test_a_mark_never_taken_still_fails(self):
+        p, log = self.late_mark(take_after=1e9, late_for=2.0)
+        self.assertEqual(p.not_taken, ["mark start"])
+        self.assertEqual(p.late, [])
+        self.assertTrue(any("coop: test mark start NOT taken" in line for line in log.lines), log.lines)
 
     def test_module_lines_read_back_the_same(self):
         """The module gets each step's line as written: read alone, it is the same step."""
@@ -943,7 +998,26 @@ class RunTest(unittest.TestCase):
         start answered ok. Now the run FAILs, naming them."""
         self.two_games(module=False)
 
-    def two_games(self, module):
+    def test_scripts_wait_for_the_modules_commands_reader(self):
+        """gate-mark-0121 (gate-hud / gate-title / gate-host170-309d7180): the first mark was written the second the
+        renderer was ready, before the module's commands reader ran (its 'coop: test commands file' line), and counted
+        NOT taken. Now each script waits for that line: a reader 5 s late still passes, and the steps say the wait."""
+        steps = self.two_games(module=True, reader_after=5.0, mark_late=15.0)
+        # (B's fake starts last, so its reader is still late after the load: the script waited for it)
+        self.assertRegex(steps, r"B: module reads its commands file \(waited [1-9]\.\d s after the save load\)")
+        self.assertRegex(steps, r"A: module reads its commands file \(waited \d+\.\d s after the save load\)")
+        self.assertNotIn("NOT taken", steps)
+        self.assertNotIn("taken late", steps)   # (the wait came first: the marks themselves on time)
+
+    def test_commands_file_line_looked_for_even_past_the_deadline(self):
+        """Build 46126678828 (windows 3.12): A 'no coop: test commands file line in 0 s' though the line was in its
+        log: the wait checked its deadline before its first look, and a runner stall past --mark-late 0.5 meant no
+        look at all. --mark-late 0 is that stall every time: the log is still read once, at the deadline."""
+        steps = self.two_games(module=True, mark_late=0.0)
+        self.assertRegex(steps, r"A: module reads its commands file \(waited \d+\.\d s after the save load\)")
+        self.assertRegex(steps, r"B: module reads its commands file \(waited \d+\.\d s after the save load\)")
+
+    def two_games(self, module, reader_after=0.0, mark_late=0.5):
         import tempfile
         import threading
         done = threading.Event()
@@ -954,13 +1028,32 @@ class RunTest(unittest.TestCase):
             def __init__(self, args, **kw):
                 self.env = kw["env"]
                 if "stdout" in kw:   # the game's log: its renderer is ready (run waits for this line)
+                    # (flushed: a real game writes to the fd itself. Unflushed, these bytes sat in run's 'wb' handle
+                    # and its close wrote them at offset 0, over a file line read() had appended first: CI
+                    # 46084613753 'A: no coop: test commands file line in 0 s', a slow runner's thread order)
                     kw["stdout"].write(RendererWaitTest.READY.encode())
+                    kw["stdout"].flush()
                 started.append(self)
                 if module:   # (the module reads its commands file: empties it, as coop_test_commands does)
                     import threading
                     path = self.env["LICHII_COOP_TEST_COMMANDS"]
+                    out = getattr(kw.get("stdout"), "name", None)   # (the game's log by path: run closes its handle)
+
+                    def file_line():
+                        if isinstance(out, str):
+                            with open(out, "ab") as f:
+                                f.write(("[hos Presentation Thread] coop: test commands file %s\n" % path).encode())
+                    if not reader_after:
+                        # (a reader on time says its line before Popen returns, so before run closes its handle:
+                        # the order a slow runner gave by chance, every time now)
+                        file_line()
 
                     def read():
+                        # (its first test frame: the file line, then the reads; reader_after s late, as gate-hud's A)
+                        if reader_after:
+                            if done.wait(reader_after):
+                                return
+                            file_line()
                         while not done.is_set():
                             try:
                                 if os.path.getsize(path):
@@ -997,7 +1090,7 @@ class RunTest(unittest.TestCase):
                                 "--out", os.path.join(tmp, "out"), "--name", "t", "--script-a",
                                 os.path.join(tmp, "a.txt"), "--script-b", os.path.join(tmp, "b.txt"),
                                 "--every", "0", "--env", "B:ONLY_B=1", "--env", "BOTH=1",
-                                "--display", "DISPLAY7", "--playtest-ports", "5010"])
+                                "--display", "DISPLAY7", "--playtest-ports", "5010", "--mark-late", str(mark_late)])
             finally:
                 done.set()
                 hs.subprocess.Popen, hs.Bridge.connect = popen, connect
@@ -1011,7 +1104,9 @@ class RunTest(unittest.TestCase):
                     g.close()
                 return
             with open(os.path.join(out, "steps.txt")) as f:
-                self.assertEqual(code, 0, f.read())
+                steps = f.read()
+            self.assertEqual(code, 0, steps)
+            self.assertIn("A: module reads its commands file (", steps)
             self.assertTrue(os.path.isdir(os.path.join(tmp, "A", "user", "save", "u")))   # baseline put back
             self.assertEqual([p.env["HOS_CONTROL_MEM"] for p in started], ["ro", "ro"])
             if hs.WINDOWS:   # each game's window is placed on the chosen monitor: A in the first place, B in the second
@@ -1034,6 +1129,7 @@ class RunTest(unittest.TestCase):
                 self.assertEqual(len(g.cmds("quit")), 1)
                 g.close()
             self.assertEqual(ga.cmds("stick")[0]["y"], 1)
+            return steps
             self.assertEqual([r["buttons"] for r in gb.cmds("press")][-1], ["A"])
             with open(os.path.join(out, "player-A.txt")) as f:
                 a_log = f.read()
@@ -1217,6 +1313,190 @@ class AwaitTest(unittest.TestCase):
         _, log, shots, _, _ = play("await 120 foo\nmark after\n")
         self.assertTrue(any(ln.startswith("coop: test await skipped") for ln in log.lines), log.lines)
         self.assertEqual(shots, ["after"])
+
+
+class LoadSaveTest(unittest.TestCase):
+    """smoke-b-in-load: `loadsave TICKS`, A every 2 s until this game's own save load line, else SETUP-FAIL (the rc17e
+    and rc17f smokes' B: 4 fixed presses left it on the Load confirm and 'mark b-in' said in)."""
+
+    # The module's own lines (rc0121-01f02fcc0-smoke game-out-B.txt:2785 and :2788, lichii/hook/coop_hook.cpp).
+    START = "[hos ModuleSystemWorker1] coop: save: the game starts loading a save (its own load node)"
+    LOADED = "[hos ModuleSystemWorker1] coop: save: the game loaded a save (its own load nodes)"
+
+    @staticmethod
+    def a_presses(game):
+        return [t for t, r in game.got if r.get("cmd") == "press" and r.get("buttons") == ["A"]]
+
+    def test_parses(self):
+        steps = hs.parse("loadsave 5400\n")
+        self.assertEqual((steps[0].kind, steps[0].ticks), ("loadsave", 5400))
+        self.assertNotIn("loadsave", hs.MODULE_ONLY)   # the runner's own step
+        for bad in ("loadsave\n", "loadsave x\n", "loadsave -1\n", "loadsave 60 70\n"):
+            with self.assertRaises(hs.ScriptError):
+                hs.parse(bad)
+
+    def test_the_module_lines_match(self):
+        self.assertTrue(hs.SAVE_LOAD_LINE.search(self.START))
+        self.assertTrue(hs.SAVE_LOAD_LINE.search(self.LOADED))
+        self.assertFalse(hs.SAVE_LOAD_LINE.search("coop: save: the host's save is in (172231 bytes)"))
+        self.assertFalse(hs.SAVE_LOAD_LINE.search("coop: notice: Host save loading, don't load a save."))
+
+    def test_a_save_already_loading_presses_nothing(self):
+        game = FakeGame()
+        _, log, shots, _, _ = play("loadsave 5400\nmark b-in\n", game, read_log=lambda: "coop: hi\n" + self.START,
+                                   name="B")
+        self.assertEqual(self.a_presses(game), [])
+        self.assertTrue(any(ln.startswith("coop: test save load seen") for ln in log.lines), log.lines)
+        self.assertEqual(shots, ["b-in"])
+
+    def test_presses_a_until_the_load_line(self):
+        game = FakeGame()
+        text = ["coop: title"]
+
+        def read_log():
+            if len(self.a_presses(game)) >= 2 and len(text) == 1:
+                text.append(self.START)       # (the second A on the Load confirm started it)
+            return "\n".join(text)
+
+        _, log, shots, _, end = play("loadsave 5400\nmark b-in\n", game, read_log=read_log, name="B")
+        presses = self.a_presses(game)
+        self.assertEqual(len(presses), 2, log.lines)
+        self.assertGreaterEqual(presses[1] - presses[0], hs.LOADSAVE_PRESS_S - 0.01)   # one A every 2 s
+        self.assertTrue(any("(2 A pressed)" in ln for ln in log.lines), log.lines)
+        self.assertEqual(shots, ["b-in"])
+
+    def test_no_load_is_a_setup_fail_and_nothing_after_it_plays(self):
+        game = FakeGame()
+        shots = []
+        p = hs.Player(game.connect(), hs.Log(), shot=shots.append, connect=game.connect, clock=game.clock,
+                      sleep=game.clock.sleep, read_log=lambda: "coop: title", name="B")
+        with self.assertRaises(RuntimeError) as e:
+            p.play(hs.parse("loadsave 600\nmark b-in\n"))
+        game.close()
+        self.assertTrue(str(e.exception).startswith("SETUP-FAIL B save not loaded"), e.exception)
+        self.assertGreaterEqual(len(self.a_presses(game)), 4)   # 10 s: an A every 2 s
+        self.assertEqual(shots, [])                             # 'mark b-in' never played
+
+    def test_without_a_game_log_it_cannot_tell(self):
+        with self.assertRaises(RuntimeError) as e:
+            play("loadsave 600\nmark b-in\n", name="A")
+        self.assertTrue(str(e.exception).startswith("SETUP-FAIL A save not loaded"), e.exception)
+
+    def test_the_lane_boot_checks_its_load(self):
+        # The default boot (ingame/bt_plugin.py DEFAULT_BOOT): each game's script checks its load before its in-mark;
+        # A's warp stays on line 7 (tests cite scenarios/live-kakariko-child.A.txt:7).
+        here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scenarios")
+        for x, mark in (("A", "a-in"), ("B", "b-in")):
+            with open(os.path.join(here, "live-kakariko-child.%s.txt" % x), encoding="utf-8") as f:
+                text = f.read()
+            kinds = [(s.kind, s.name) for s in hs.parse(text)]
+            load = kinds.index(("loadsave", ""))
+            self.assertLess(load, kinds.index(("mark", mark)), x)
+            self.assertGreater(load, kinds.index(("mark", "title")), x)
+        with open(os.path.join(here, "live-kakariko-child.A.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read().split("\n")[6], "warp KakarikoVillage_Child Kakariko_WellSide")
+
+
+class AfterHeaderTest(unittest.TestCase):
+    """smoke-pause-b-0130: `#! after MARK GAME TICKS REGEX`, a script held after its mark until the OTHER game's log
+    has the line (rc17s smoke: A's save reached B on its title, B's own presses loaded slot_03, smoke-pause-B FAIL)."""
+
+    B_LOAD = "[hos Presentation Thread] coop: save: the game starts loading a save (its own load node)"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def header(self, *lines):
+        path = os.path.join(self.tmp, "x.A.txt")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\nmark title\npress A\n")
+        return path
+
+    @staticmethod
+    def a_presses(game):
+        return [t for t, r in game.got if r.get("cmd") == "press" and r.get("buttons") == ["A"]]
+
+    def test_parses(self):
+        got = hs.header_after(self.header("#! after title B 7200 coop: save: the game (starts loading|loaded) a save"))
+        self.assertEqual(got, {"title": ("B", 7200, "coop: save: the game (starts loading|loaded) a save")})
+        self.assertEqual(hs.header_after(self.header("# after title B 60 x", "#! timeout 900")), {})
+        for bad in ("#! after title C 60 x", "#! after title B x60 x", "#! after title B 60", "#! after title B 60 (",
+                    "#! after title"):
+            with self.assertRaises(hs.ScriptError, msg=bad):
+                hs.header_after(self.header(bad))
+        with self.assertRaises(hs.ScriptError):
+            hs.header_after(self.header("#! after title B 60 x", "#! after title B 60 y"))
+
+    def test_the_module_never_sees_it(self):
+        # (the module's parser and hookshot.parse share one grammar: a '#' line is a comment to both)
+        steps = hs.parse("#! after title B 60 coop: x\nmark title\npress A\n")
+        self.assertEqual([s.kind for s in steps], [s.kind for s in hs.parse("mark title\npress A\n")])
+
+    def test_holds_until_the_other_games_line(self):
+        game = FakeGame()
+        t0 = game.clock()
+        b_log = ["coop: title"]
+
+        def read_b():
+            if game.clock() >= t0 + 5.0 and len(b_log) == 1:
+                b_log.append(self.B_LOAD)   # (B's own load starts 5 s in)
+            return "\n".join(b_log)
+
+        _, log, shots, _, _ = play("mark title\npress A\n", game, after={"title": ("B", 7200, hs.SAVE_LOAD_LINE.pattern)},
+                                   other_logs={"B": read_b})
+        presses = self.a_presses(game)
+        self.assertEqual(len(presses), 1, log.lines)
+        self.assertGreaterEqual(presses[0] - t0, 5.0)       # never on the title before B loaded
+        self.assertTrue(any(ln.startswith("coop: test after title: B seen after") for ln in log.lines), log.lines)
+        self.assertEqual(shots, ["title"])
+
+    def test_a_line_already_there_holds_nothing(self):
+        game = FakeGame()
+        t0 = game.clock()
+        _, log, _, _, _ = play("mark title\npress A\n", game, after={"title": ("B", 7200, hs.SAVE_LOAD_LINE.pattern)},
+                               other_logs={"B": lambda: "coop: hi\n" + self.B_LOAD})
+        self.assertLess(self.a_presses(game)[0] - t0, 1.0)
+
+    def test_timeout_goes_on_and_says_so(self):
+        game = FakeGame()
+        t0 = game.clock()
+        _, log, _, _, _ = play("mark title\npress A\n", game, after={"title": ("B", 600, hs.SAVE_LOAD_LINE.pattern)},
+                               other_logs={"B": lambda: "coop: title"})
+        presses = self.a_presses(game)
+        self.assertEqual(len(presses), 1)
+        self.assertGreaterEqual(presses[0] - t0, 10.0)      # 600 ticks
+        self.assertTrue(any("coop: test after title: B timed out" in ln for ln in log.lines), log.lines)
+
+    def test_other_game_not_in_the_run_is_skipped(self):
+        game = FakeGame()
+        t0 = game.clock()
+        _, log, _, _, _ = play("mark title\npress A\n", game, after={"title": ("B", 600, "x")})
+        self.assertLess(self.a_presses(game)[0] - t0, 1.0)
+        self.assertTrue(any("coop: test after title skipped (game B is not in this run)" in ln for ln in log.lines))
+
+    def test_the_lane_boot_holds_the_host_for_the_guests_load(self):
+        here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scenarios")
+        got = hs.header_after(os.path.join(here, "live-kakariko-child.A.txt"))
+        self.assertEqual(list(got), ["title"])
+        game, ticks, pattern = got["title"]
+        self.assertEqual((game, pattern), ("B", hs.SAVE_LOAD_LINE.pattern))
+        self.assertGreaterEqual(ticks, 5400 + 840)          # B's loadsave 5400 + its 4 presses' 840 ticks
+        self.assertEqual(hs.header_after(os.path.join(here, "live-kakariko-child.B.txt")), {})
+
+    def test_every_live_boot_with_a_guest_load_holds_the_host(self):
+        # (every live-*.A.txt whose B checks its own load presses the title open loop the same way: the same race)
+        here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scenarios")
+        seen = 0
+        for a in sorted(glob.glob(os.path.join(here, "live-*.A.txt"))):
+            b = a[:-len(".A.txt")] + ".B.txt"
+            if not os.path.isfile(b) or "loadsave" not in [s.kind for s in hs.parse(hs.read_script(b))]:
+                continue
+            seen += 1
+            self.assertEqual(hs.header_after(a), {"title": ("B", 7200, hs.SAVE_LOAD_LINE.pattern)}, a)
+        self.assertGreaterEqual(seen, 15)
 
 
 class BurstTest(unittest.TestCase):
@@ -1638,6 +1918,131 @@ class WaitWarpsTest(unittest.TestCase):
             src = f.read()
         body = src[src.index("        ts = [threading.Thread(target=play, args=(x,), daemon=True)"):]
         self.assertLess(body.index("wait_warps(players)"), body.index('say("scenario played")'))
+
+
+class LaneFilesTest(unittest.TestCase):
+    """lane_files.py (B #149, tunic-look-0121): every boot puts a lane game's co-op files back to a known set, as the
+    save (gate-tunic-309d7180: lane1-A's coop-options.ini kept look_cap_trim = blue + 10 look parts, the test waited
+    for 'tunic-3070FF now' and A said 'tunic-3070FF-cap-3070FF'; 9aef275d7: a kept coop-difficulty.ini)."""
+    KIT = "# Co-op switches\nauto_update = ask\n# color = green\npvp = off\nLICHII_COOP_PUPPET=1\n"
+
+    def setUp(self):
+        import lane_files
+        self.lf = lane_files
+        self.tmp = tempfile.mkdtemp()
+        self.game = os.path.join(self.tmp, "lane1-A")
+        os.makedirs(self.game)
+        self.kit = os.path.join(self.tmp, "kit-options.ini")
+        self.write(self.kit, self.KIT)
+        self.kept = os.path.join(self.tmp, "out", "lane-kept-A")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+
+    def read(self, path):
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+
+    def restore(self):
+        return self.lf.restore(self.game, self.kept, kit_options=self.kit)
+
+    def test_lane1_look_leftovers_go(self):
+        """The lane1-A file of gate-tunic-309d7180 (its active lines): the kit's file in its place, the old one kept."""
+        lane = self.KIT + ("color = white\nmax_players = 4\nlook_goron_tunic = black\npublic_game = on\n"
+                           "relay_room = harbor-5865\nlook_cap_trim = blue\nlook_boots = yellow\n")
+        opt = os.path.join(self.game, "coop-options.ini")
+        self.write(opt, lane)
+        self.assertEqual(self.lf.leftovers(self.game, kit_options=self.kit)[0][:30], "coop-options.ini +7 line(s): c")
+        line = self.restore()
+        self.assertIn("coop-options.ini = the kit's (was +7 line(s): color = white, max_players = 4,", line)
+        self.assertIn("look_cap_trim = blue", line)
+        self.assertEqual(self.read(opt), self.KIT)
+        self.assertEqual(self.read(os.path.join(self.kept, "coop-options.ini")), lane)
+        self.assertEqual(self.restore(), "lane files: the known set (nothing changed)")
+        self.assertEqual(self.lf.leftovers(self.game, kit_options=self.kit), [])
+
+    def test_missing_options_file_is_made(self):
+        self.assertIn("coop-options.ini missing", self.lf.leftovers(self.game, kit_options=self.kit))
+        self.assertIn("coop-options.ini = the kit's (was missing)", self.restore())
+        self.assertEqual(self.read(os.path.join(self.game, "coop-options.ini")), self.KIT)
+
+    def test_comments_only_differ(self):
+        """An older kit's file (other comments, the same key lines: lane 2 on 11-27): replaced, said so, no leftover."""
+        self.write(os.path.join(self.game, "coop-options.ini"), self.KIT.replace("# Co-op switches", "# old"))
+        self.assertEqual(self.lf.leftovers(self.game, kit_options=self.kit), [])
+        self.assertIn("(comments only)", self.restore())
+
+    def test_coop_ini_keeps_name_and_client_id(self):
+        ini = os.path.join(self.game, "coop.ini")
+        self.write(ini, "# mine\nname = Gerudo-2058\nlast_invite = x@1.2.3.4:27530 room:pw\nlast_host = Someone\n"
+                        "client_id = 42\nserver = 1.2.3.4\nrejoin_once = 1\n")
+        self.write(os.path.join(self.game, "coop-options.ini"), self.KIT)
+        self.assertEqual(self.lf.leftovers(self.game, kit_options=self.kit),
+                         ["coop.ini keys last_invite, last_host, server, rejoin_once"])
+        self.assertIn("coop.ini without last_invite, last_host, server, rejoin_once", self.restore())
+        self.assertEqual(self.read(ini), "# mine\nname = Gerudo-2058\nclient_id = 42\n")
+        self.assertIn("last_host = Someone", self.read(os.path.join(self.kept, "coop.ini")))
+
+    def test_kept_choices_moved_aside(self):
+        self.write(os.path.join(self.game, "coop-options.ini"), self.KIT)
+        for n in ("coop-difficulty.ini", "coop-ngplus.ini", "coop-saves.ini", "coop-character.txt",
+                  "coop-character-ages.txt", "coop-bans.txt", "coop-player.ini", "coop-kit.txt", "coop-test-state.txt"):
+            self.write(os.path.join(self.game, n), n)
+        self.write(os.path.join(self.game, "gold-race", "playthroughs.txt"), "1")
+        self.write(os.path.join(self.game, "player-key.txt"), "key")     # (identity: stays)
+        line = self.restore()
+        for n in self.lf.NONE:
+            self.assertIn("%s moved aside" % n, line)
+            self.assertFalse(os.path.exists(os.path.join(self.game, n)), n)
+            self.assertTrue(os.path.exists(os.path.join(self.kept, n)), n)
+        self.assertTrue(os.path.isfile(os.path.join(self.game, "player-key.txt")))
+        self.write(os.path.join(self.game, "coop-difficulty.ini"), "again")   # (a second boot: the newer one kept)
+        self.restore()
+        self.assertEqual(self.read(os.path.join(self.kept, "coop-difficulty.ini")), "again")
+
+    def test_hard_link_is_never_written_into(self):
+        """A lane file may be a hard link (testpack.py): the other name keeps the old text."""
+        opt = os.path.join(self.game, "coop-options.ini")
+        self.write(opt, self.KIT + "color = pink\n")
+        other = os.path.join(self.tmp, "other.ini")
+        try:
+            os.link(opt, other)
+        except (OSError, AttributeError):
+            self.skipTest("no hard links here")
+        self.restore()
+        self.assertEqual(self.read(other), self.KIT + "color = pink\n")
+        self.assertEqual(self.read(opt), self.KIT)
+
+    def test_no_kit_file_stops_the_boot(self):
+        with self.assertRaises(OSError):
+            self.lf.restore(self.game, self.kept, kit_options=os.path.join(self.tmp, "none.ini"))
+
+    def test_the_repo_kit_file_has_no_look(self):
+        """The known set is the kit's shipped file: its key lines (tools/release/kit/coop-options.ini) name no look,
+        colour, host or relay choice, and keep the switches lane runs got from the lanes' files."""
+        with open(self.lf.KIT_OPTIONS, "rb") as f:
+            active = self.lf._active(f.read())
+        keys = [ln.split("=")[0].strip() for ln in active]
+        self.assertEqual(sorted(keys), sorted(["auto_update", "pvp", "options_migrated", "options_migrated_native", "LICHII_COOP_PUPPET", "LICHII_COOP_OBJECTS",
+                                               "LICHII_COOP_SPAWN", "LICHII_COOP_BOMB_SHARE", "LICHII_COOP_NATIVE_PLAYER"]))
+
+    def test_run_says_it_per_game(self):
+        self.write(os.path.join(self.game, "coop-options.ini"), self.KIT)
+        import lane_files
+        old = lane_files.KIT_OPTIONS
+        lane_files.KIT_OPTIONS = self.kit
+        try:
+            restore = lane_files.restore
+            lane_files.restore = lambda g, k, kit_options=self.kit: restore(g, k, kit_options)
+            line = hs.restore_lane_files(self.game, os.path.join(self.tmp, "out"), "A")
+        finally:
+            lane_files.KIT_OPTIONS, lane_files.restore = old, restore
+        self.assertEqual(line, "A: lane files: the known set (nothing changed)")
 
 
 if __name__ == "__main__":

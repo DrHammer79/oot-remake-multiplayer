@@ -1333,7 +1333,7 @@ TEST_CASE("shots: a held bomb's path is read between two samples, never carried 
     CHECK(path.At(900'000)[0] == doctest::Approx(0.0f));
     CHECK(path.At(1'050'000)[0] == doctest::Approx(0.5f));
     CHECK(path.At(1'500'000)[0] == doctest::Approx(1.0f));
-    for (std::uint64_t t = 2'000'000; t < 2'000'000 + 20 * 33'000; t += 33'000) {
+    for (std::uint64_t t = 2'000'000; t < 2'000'000 + (shots::HeldPath::kKeep + 4) * 33'000; t += 33'000) {
         path.Add({t, {float(t) / 1e6f, 1.0f, 0.0f}, {}});
     }
     CHECK(path.At(0)[0] > 2.0f);  // only the newest kKeep are kept
@@ -1393,6 +1393,37 @@ TEST_CASE("shots: issue 133, a hit counts as ours from our Link or our own proje
     CHECK_FALSE(own.Was(0x7000, 6'000'000));  // the oldest went first
     own.Reset();
     CHECK_FALSE(own.Was(0x9001 + 1, 6'000'000));
+}
+
+TEST_CASE("shots: PvP gap 8, our shot's address names its made object, a blast, or our cast") {
+    shots::OwnShots own;
+    const proto::ObjectId arrow{proto::ObjectKind::made, 1, 41};
+    own.Note(0x7000, 1'000'000, shots::OwnShots::Shot{arrow, false, false, 2});
+    own.Note(0x7100, 1'000'000, shots::OwnShots::Shot{proto::ObjectId{proto::ObjectKind::made, 1, 42}, true, false, 7});
+    own.Note(0x7200, 1'000'000, shots::OwnShots::Shot{std::nullopt, false, true, 0});  // Din's Fire's dome
+    const auto a = own.Find(0x7000, 1'500'000);
+    REQUIRE(a);
+    CHECK(a->made == arrow);
+    CHECK_FALSE(a->blast);
+    CHECK(a->cause == static_cast<std::uint8_t>(proto::DamageCause::arrow));
+    const auto b = own.Find(0x7100, 1'500'000);
+    REQUIRE(b);
+    CHECK(b->blast);
+    const auto c = own.Find(0x7200, 1'500'000);
+    REQUIRE(c);
+    CHECK(c->cast);
+    CHECK_FALSE(c->made);
+    // A cast is no projectile: issue 133's whose-hit for enemies is as before.
+    CHECK_FALSE(own.Was(0x7200, 1'500'000));
+    CHECK(own.Was(0x7000, 1'500'000));
+    CHECK_FALSE(own.Find(0x7000, 1'000'001 + shots::OwnShots::kKeepUs));
+    CHECK_FALSE(own.Find(0x7300, 1'500'000));
+    CHECK_FALSE(own.Find(0, 1'500'000));
+    own.Note(0x7400, 2'000'000);  // the old call: a projectile with no id
+    const auto d = own.Find(0x7400, 2'000'000);
+    REQUIRE(d);
+    CHECK_FALSE(d->made);
+    CHECK_FALSE(d->cast);
 }
 
 TEST_CASE("objects: issue 133, a lifeless enemy's death here is a kill only when it is ours") {
@@ -1649,4 +1680,16 @@ TEST_CASE("objects: row 175, the Mover's report of a painting's own death marks 
     own.Tick(kScene, 1, 40 * kMs, {painting("Pct_Die")}, send, writes);
     CHECK(Of<proto::Damage>(send).empty());
     own.NoteOwnDeath(0x999, 50 * kMs, "Pct_Die");  // not in the walk: ignored
+}
+
+TEST_CASE("shots: pvp-attacker-handle, a hit whose attacker is our Link's sword piece is ours") {
+    // The game's attacker of a sword hit (CoopHitReplay::ResolveAttacker) may be the sword actor, not its wielder.
+    shots::OwnShots own;
+    const std::uint64_t link = 0x5000;
+    const std::uint64_t sword = 0x5800;
+    CHECK(shots::HitIsOurs(sword, link, own, 0, sword));
+    CHECK(shots::HitIsOurs(link, link, own, 0, sword));
+    CHECK_FALSE(shots::HitIsOurs(sword, link, own, 0));         // no sword known: not ours
+    CHECK_FALSE(shots::HitIsOurs(0x7100, link, own, 0, sword));  // a copy's sword
+    CHECK_FALSE(shots::HitIsOurs(0, link, own, 0, 0));           // no attacker, no sword: never ours
 }

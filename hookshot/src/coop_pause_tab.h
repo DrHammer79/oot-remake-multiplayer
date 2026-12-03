@@ -25,7 +25,9 @@
 // makes the game's calls and logs.
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -41,6 +43,12 @@
 #include "hos_coop_api.h"
 
 namespace CoopPauseTab {
+
+// What the Session view says when the host ended the session on purpose (RefuseReason::host_ended, defaults-0130):
+// its row and header read "Session ended", not "Could not start" (nothing failed to start; lane 2 shot 01:0x 11-30).
+inline constexpr const char* kHostEndedSays = "The host ended the session.";
+inline constexpr const char* kHostEndedHeader = "Session ended";
+
 
 // The game's screens, by their class's vtable (offsets in main, build e0f3ccfaf50065ae; docs/game-ui.md).
 inline constexpr std::uint64_t kPagesVtable = 0x4bebaa8;   // main+: UIPlusMenuScreen (PlusMenu_00, the four pages)
@@ -106,7 +114,8 @@ inline constexpr float kFollowMost = 200.0f;   // the most our tab is moved from
 inline constexpr std::uint64_t kPaneMoved = 0x152af50;
 inline constexpr std::uint64_t kTabOpen = 0x208350;    // (tab, 0): the tab's part opened and shown, as the game's fill
                                                        //  ends for each of its tabs (else no text shows)
-// (screen, const char* name) -> bit 0: started. A screen's own menu sound by name, as the game's screens start theirs:
+// (screen, const char* name), nothing back (row 424: it is void; CoopModScreens::PlaySound asks the user's search
+// first). A screen's own menu sound by name, as the game's screens start theirs:
 // xlink2's searchAndEmit (main+0x43e400, "searchAndEmit(%s)") on the screen's xlink user ([screen+0x198]+8). Seen in
 // a run, 2026-11-19: the strip starts "mc_TabToRight" / "mc_TabToLeft" when L and R change its tab, the pages
 // "button_on" at a cursor step and "button_decide" at a choice.
@@ -469,7 +478,8 @@ private:
 // co-op's menu (Hookshot's menu, over the game's pause menu) on its main page, whose note or help says why.
 // The game has no text entry or keyboard of its own (docs/game-ui.md, "Frames for a text field"), so a code is pasted.
 enum class View { kMain, kPlayers, kLetIn, kJoin, kSession, kPlayer, kPlayerHost, kLan, kLanGame, kPassword, kMenu,
-                  kHost };   // (kHost: the Host a game view, 0.11.9; appended: a view is kept as its number)
+                  kHost,     // (kHost: the Host a game view, 0.11.9; appended: a view is kept as its number)
+                  kChat };   // (row 340: the Chat view, from the Players view's Chat row: quick messages, the chat list)
 // Where B (or Back) goes from a view: a player's host controls to that player, a player to the Players view, a game on
 // this network to the list of them, else the five rows.
 View BackOf(View view);
@@ -548,7 +558,13 @@ enum class RowAction {
                          // Approve joins, PvP, Down but not out), the list holding the pad
     kChatPage,       // the Players view's chat list (row 282): its heading's A or click, the page of older lines (round;
                      // ZL and ZR turn it either way, coop_chat_history.h)
+    kViewChat,       // the Chat view (View::kChat, row 340): the Players view's Chat row, in a session
+    kQuickChat,      // the Chat view's row: its quick message said in the chat (CoopHook::SendChat, as typed with T)
 };
+// The Chat view's quick messages (row 340), one a row above Back: the English words (said in the player's language,
+// CoopI18n::Tr); nullptr for a row without one. The Players view's Chat row (kPlayersRowChat) opens it in a session.
+inline constexpr int kQuickChats = 4, kPlayersRowChat = 3;
+const char* QuickChat(int row);
 // Settings and look's pages by their row (kMenuTabNames): the Co-op settings row and Host settings open kTabSettings
 // (Customize Link is System's own button, kTabCustomize); Local co-op's row shows only when its page is open (its home
 // is the Multiplayer tab's row: one home).
@@ -570,7 +586,7 @@ struct Session {
     bool rejoin = false;    // a last game's code is kept (coop.ini last_invite): the Join view's "Join <host> again"
     bool room_ready = false;    // the Join view's room name is long enough to join (TextField::Ready)
     bool auto_rejoin = false;   // auto-rejoin is on
-    bool rejoining = false;     // auto-rejoin tries a dropped connection again now
+    bool rejoining = false;     // a dropped connection is tried again now (auto-rejoin, or reconnect alone)
     int lan_listed = 0;         // the games on this network the view lists
     int lan_page = 0;           // its page (PlayerIndex)
     std::uint32_t lan_joinable = 0;   // bit i: the list's game i can be joined (same version, room for one)
@@ -590,10 +606,12 @@ struct Session {
     int chat_page = -1;     // the Players view's chat list: its page from the oldest, -1 the newest (coop_chat_history.h)
     int player = 0;         // a player's view: 0 that player left, 1 it is us, 2 another player
 };
-// The Players view: which player (an index of the list) a row shows on a page, or -1. Up to four fit; more: three a
-// page and the fourth row turns the page ("More players").
-int PlayerIndex(int listed, int page, int row);
-int PlayerPages(int listed);
+// The Players view: which player (an index of the list) a row shows on a page, or -1. Up to `slots` fit (rows
+// 0..slots-1); more: slots-1 a page and row slots-1 turns the page ("More players"). The game browser keeps four slots;
+// the Players view in a session three (PlayerSlots: its row 3 is Chat, row 340).
+int PlayerIndex(int listed, int page, int row, int slots = kRows - 1);
+int PlayerPages(int listed, int slots = kRows - 1);
+int PlayerSlots(const Session& s);
 RowAction ActionFor(int row, const Session& s);
 // The row of ours a focused button of the pages screen lies under: System's Pa_Button_00..04 (by the name the focus
 // manager's walk gives, CoopModScreens::ButtonName), and the Longshot Settings button (Pa_Button_05: 5); -1 for any
@@ -604,6 +622,14 @@ RowAction ActionFor(View view, int row, const Session& s);
 // A second A (Leave, Kick, Ban) is still waited for: our page shows and the game's cursor is on that row still.
 inline bool KeepConfirm(bool shown, int focused_row, int confirm_row) {
     return shown && focused_row >= 0 && focused_row == confirm_row;
+}
+// The same wait while our + page does not show: kept only while a tab of ours shows on the - menu (minus_tab >= 0, the
+// views' one home since 0.11.9) with its rows' cursor on that row (not in its list), or, a click's, until its time
+// (SecondA). Row 365: the wait was dropped at every update the + page did not show, so on the - menu no Leave, Stop
+// hosting, Kick or Ban ever took its second A.
+inline bool KeepConfirmMinus(int minus_tab, int minus_row, bool minus_in_list, int confirm_row, bool by_mouse) {
+    if (minus_tab < 0) return false;
+    return by_mouse ? confirm_row >= 0 : !minus_in_list && KeepConfirm(true, minus_row, confirm_row);
 }
 
 // --- The mouse over our rows ---
@@ -628,6 +654,29 @@ std::pair<float, float> LayoutPoint(int px, int py, int w, int h);
 // The row whose box holds (x, y), -1 for none. Boxes one above the other meet halfway across a gap under 240 units, and
 // the column's ends grow by as much (no dead line between two rows, as Longshot's mouse takes the game's lists).
 int RowAt(const RowBoxes& boxes, float x, float y);
+// The mouse over the rows' column (between the shown rows' left and right edges) but on no shown row: a gap, such as
+// the hidden rows between an option up on the left and one below it.
+bool MouseOverRowsGap(const RowBoxes& boxes, float x, float y);
+
+// Whether Longshot's mouse has the game's cursor now, so that no step of ours may move it (player report 296). Longshot's
+// mouse puts the game's cursor on the game's button under it at each move, hidden ones too (the rows with nothing on
+// them in a gap of the column, the Settings list's Options rows). A step of ours off that button (RowSkip, the mouse's
+// own steps toward a row, the Settings page's Left back to the categories and its step to the kept category) was undone
+// at the next move, and the hover went back and forth between the rows on either side of the gap without end. Geno's
+// fix (fb1861824) held RowSkip alone, on the Multiplayer page; this is the one guard every page's steps go through.
+// Held while the mouse is over a gap of the column, over another button of the game's the page names (`over_other`),
+// or moved in the last kSettleMs (its next move would take the cursor again).
+class MouseHold {
+public:
+    static constexpr std::uint64_t kSettleMs = 300;
+    bool Step(bool inside, float x, float y, std::uint64_t now_ms, const RowBoxes& boxes, bool over_other = false);
+    void Reset() { *this = MouseHold{}; }
+
+private:
+    bool seen_ = false;
+    float x_ = 0, y_ = 0;
+    std::uint64_t moved_ms_ = 0;
+};
 
 class MouseRows {
 public:
@@ -729,7 +778,97 @@ struct ListLine {
     // fit (FitPut) cuts the words before it, never it; "" or not the name's end: the plain cut. `name_brief`, when not
     // "", a shorter tag that says the same and takes its place when name and tag are wider than the pane (" *").
     std::string name_tail = {}, name_brief = {};   // (initialized: the partial ListLine{...} lists stay clean under -Wmissing-field-initializers)
+    // Row 339b: an empty list's note ("Looking for games...", the game browser's): on co-op's own screen the module shows it
+    // in the game's own empty-page message box (CoopMenu_00's Pa_Message_00, PaMenuMessage_00, as Key Items' page not
+    // open yet) over the list in place of this line; where there is no box (an older pack, the strip's page) the line.
+    bool note = false;
+    // A heading whose list scrolls through more rows than it holds (co-op's menu's "Motion  < 2 of 5 >", MenuLines):
+    // it says a page without ZL / ZR keys (the cursor scrolls that list); a row "Motion" | "< 2 of 5 >" (row 370).
+    bool counted = false;
+    // Co-op's state as the details' heading ("Connecting...", "Hosting  Online", "Turned away", "Not in a session",
+    // DetailLines): the player's only view of it, so BottomHeading keeps it as a row, its value too (row 365 review).
+    // `state_word`: the state's words whole, in the player's language (the name may hold a page and be cut), row 370.
+    bool state = false;
+    std::string state_word = {};
 };
+
+// Row 339b: the line of `lines` that is an empty list's note (ListLine::note) when it is the only line shown besides
+// the heading (line 0), else -1: the module shows it in the game's message box (a list with lines never does).
+int NoteLine(const std::vector<ListLine>& lines);
+
+// Row 365 (owner, rc13 shots: "Remove that banner thing. It blocks the top row"): the list's heading (line 0) is no
+// longer drawn above the list. The module moves the list's lines up one place (line 1 on the top row) and puts line 0's
+// pane in the bottom place the move freed (LookMinusPage).
+// Row 370 (owner, rc15: "the banner was not gone from the native tabs"): 365 still drew a heading there, a line of words
+// with no value box ("In a session  Page 1/2" between the ZL / ZR keys): the same banner, at the foot. Now line 0 shows
+// only as a normal row of the list, a name and its value box, and only for what the player needs from it:
+// - the game browser's Refresh ("This network" / "Public games" | "Refresh", its page in the name): a line that is
+//   picked (A or a click asks the list again, as Y does), last in the pad's order (FootOrder) (B #196: no loss);
+// - co-op's state (`state`, DetailLines, on both of the details' pages): "Hosting" | "Online" (the reach), else
+//   "Co-op" | the state ("In a session", "Not in a session", "Connecting...", "Turned away", "Could not start", ...),
+//   the details' page kept after the name ("Co-op  Page 1/2");
+// - a typing field's line (`field`): its name and what is typed so far, the only place that shows them (its box shown
+//   while nothing is typed yet);
+// - another list's pages (`paged` or `counted`, its page line in `name_tail`): "Chat" | "Page 3/3", co-op's menu's
+//   "Motion" | "< 2 of 5 >" (B #197: no count lost).
+// Anything else (a plain title the page's title already says: "Mods" with one page) is not shown: an empty line, its
+// pane hidden. The ZL / ZR keys show while the list pages, whatever this keeps (the module
+// reads `paged` before this). Other lines kept are never picked (their act cleared).
+// (pause_menu.py's heading ornament, Pa_CoopDeco_00, sat between the heading and line 1: never shown since.)
+ListLine BottomHeading(const ListLine& head, bool field);
+// Row 370 (review-c123-31): a heading's page or count as the line was translated ("  < 2 of 5 >", zh "  < 2/5 >"): what
+// follows `word` (the heading's own word, translated) in `name` (the whole line, translated); "" when it does not start
+// with it. MenuLines puts it in name_tail, so the foot's row shows the count in the player's language.
+inline std::string WordTail(const std::string& name, const std::string& word) {
+    if (name.size() <= word.size() || name.compare(0, word.size(), word) != 0) return std::string();
+    return name.substr(word.size());
+}
+// Row 370: a state's words as a value ("Started with the game", 21 letters): the row's value box is 682 units to the
+// name's 908 for 30 letters (kListNameChars), about 22; the module's width fit (FitPut) cuts what still does not fit.
+inline constexpr std::size_t kStateValueChars = 22;
+
+// Row 365: the - page's list in the order its lines stand on screen, line 0 (the foot) after all the others: the pad's
+// Up and Down and the first line picked on entering the list follow it. FootOrder: a line's place in that order,
+// FootLine: back; FootOrderMask: a mask of lines (bit k line k) as places.
+inline int FootOrder(int line) { return line == 0 ? 31 : line - 1; }
+inline int FootLine(int place) { return place == 31 ? 0 : place + 1; }
+inline std::uint32_t FootOrderMask(std::uint32_t lines) { return (lines >> 1) | ((lines & 1u) << 31); }
+
+// Row 339b: the list's panel, the System page's own card behind its controller picture (PaSystemController_00's paper
+// window P_BG_00 through its capture C_Base_00 / P_Base_00; our page's copy of that picture sits where the list is)
+// shows while any line of the list shows, as the System page's card does behind its picture; not on the Players view's
+// chat page (the chat box's look) nor while the list's note is in the game's message box (an empty list: the box alone).
+inline bool ListCardShown(const std::vector<ListLine>& lines, bool chat_page, bool note_boxed) {
+    if (chat_page || note_boxed) return false;
+    for (const ListLine& l : lines) {
+        if (!l.name.empty()) return true;
+    }
+    return false;
+}
+
+// Row 339b: the footer's "A Select" key (the pack's Pa_CoopGuide_00) shows while one of our - tabs is lit on the open
+// - menu (its page has the pad: A is ours there, B the game's own "Back" beside it); never on the Map or the game's
+// other pages, nor while the strip is the + menu's.
+inline bool MinusGuideKeyShown(bool minus_shown, int minus_lit) { return minus_shown && minus_lit >= 0; }
+
+// Row 339b safety (review-c123-24 03:24): that the footer's alignment pane lays our out-of-order key out beside the
+// game's "Back" is not proven, so once it has been shown a few strip updates (kGuideCheckFrames: the game lays the
+// footer out on its own steps, as map-icons CheckDrawn judges the copies placed on the steps before) the module reads
+// both keys' global matrices (pane+0x28: scales at [0] / [4], place at [9] / [10]) and our key's own size (pane+0x58 /
+// +0x5c, docs/game-ui.md) and hides ours for this strip when a shown key of the game's sits within our key's width
+// (and height) of it. A matrix or size it cannot trust (not finite, no scale, no size) counts as a clash: hidden is
+// 0.12.0's footer, never one on top of "Back".
+inline constexpr int kGuideCheckFrames = 3;
+inline bool FooterKeysClash(const float ours[12], float ours_w, float ours_h, const float game[12]) {
+    for (const int i : {0, 4, 9, 10}) {
+        if (!std::isfinite(ours[i]) || !std::isfinite(game[i])) return true;
+    }
+    const float w = ours_w * std::fabs(ours[0]), h = ours_h * std::fabs(ours[4]);
+    if (!std::isfinite(w) || !std::isfinite(h) || !(w > 1.0f) || !(h > 1.0f) || !(std::fabs(game[0]) > 1e-3f) ||
+        !(std::fabs(game[4]) > 1e-3f))
+        return true;
+    return std::fabs(ours[9] - game[9]) < w && std::fabs(ours[10] - game[10]) < h;
+}
 
 // --- Typing with a pad: the list's rows are the keys ---
 // The game has no text entry and no keyboard of its own (docs/game-ui.md, "Frames for a text field"; a grid of its
@@ -794,7 +933,8 @@ struct SessionView {
     bool banned = false;                  // (by the host's ban: joining again cannot work)
     std::string host_password;            // the host's Session view: the join password, once A asked for it
     std::string says;                     // the Session view: why the page's last Host or Join did not start
-                                          // (CoopPause::PageSays), while that view shows after it; "" none
+                                          // (CoopPause::PageSays), while that view shows after it; "" none.
+                                          // kHostEndedSays: the host ended the session (no start failed)
     int typing = -1;                  // the field typed into (0 the room, 1 the password), -1 none
     // While any field is typed into (the Join view's, a game's view's, the host's new password): the list's rows as its
     // keys (TypingLines) and the key picked; empty and -1 otherwise.
@@ -813,11 +953,51 @@ std::vector<std::string> RowTexts(const SessionView& v);
 // The - menu's tabs' own pages (0.11.9; the owner: Lobby = the online Find / Host / Join, Local co-op folded into
 // Multiplayer). Each row always opens something; a row with nothing to open is not shown (""). Which screen draws them
 // is the R1 probe's answer (the module's part); these are their rows.
-// - Multiplayer: 0 Players, 1 Co-op settings, 2 Local co-op, 3 your game or session (its details, Stop or Leave there),
-//   shown only in one.
+// - Multiplayer: 0 Players, 1 Co-op settings, 2 Local co-op, 3 your game or session (its details, Stop or Leave there)
+//   in one; not in one, 3 Host a game and 4 Join a game, the Lobby's own (row 338: F1 lands here, so mid-game hosting
+//   and joining are one press away, as 0.11.12's F1 menu had them).
 // - Lobby: 0 Find a game, 1 Host a game (or Your game), 2 Join a game (or Your game, Copy answer code).
 // - Mods: the Mods tab's own page (coop_mods_tab.h), not rows of these.
 enum class MinusPage { kMultiplayer = 0, kLobby = 1, kMods = 2 };
+// Row 339b: the page's title (pause_menu.py's Pa_CoopTitle_00, the game's item-name heading top-left of our - pages):
+// the tab's name (kMinusTabNames) on its main view and on the Mods tab (which has no views), the tab's name and the
+// view's in a view. English words the module translates one by one (CoopI18n::Tr): each a key its table has, but
+// "Session" (English in every language). `tab` out of range: nothing (tab nullptr).
+struct PageTitleWords {
+    const char* tab = nullptr;
+    const char* view = nullptr;   // (nullptr: the tab's name alone)
+};
+inline PageTitleWords PageTitle(int tab, View view) {
+    PageTitleWords t;
+    if (tab < 0 || tab >= kMinusTabs) return t;
+    t.tab = kMinusTabNames[tab];
+    if (tab == static_cast<int>(MinusPage::kMods)) return t;
+    switch (view) {
+    case View::kMain: break;
+    case View::kPlayers:
+    case View::kPlayer:
+    case View::kPlayerHost:
+    case View::kLetIn: t.view = "Players"; break;
+    case View::kJoin: t.view = "Join"; break;
+    case View::kSession: t.view = "Session"; break;
+    case View::kLan:
+    case View::kLanGame: t.view = "Find a game"; break;
+    case View::kPassword: t.view = "Password"; break;
+    case View::kMenu: t.view = "Co-op settings"; break;
+    case View::kHost: t.view = "Host a game"; break;
+    case View::kChat: t.view = "Chat"; break;
+    }
+    return t;
+}
+// Row 297 (0.12.0): co-op's menu (its Host, Join and Settings pages: Room name, Your name, Port, Relay...) is typed
+// into with the on-screen keys wherever it shows on our page: System's page of ours (`page_shown`) or the - menu's
+// Multiplayer or Lobby tab (`minus_tab`, MinusPage; the Mods tab types through CoopModsTab), while no field of the page
+// itself is typed into (`page_typing` < 0) and the view is co-op's menu. It took System's page alone, so on the - menu
+// (co-op's home in free play since 0.12.0) an A on Room name began typing with no keys, and the row was not drawn again.
+inline bool MenuKeysOn(bool page_shown, int minus_tab, int page_typing, bool view_menu, bool menu_typing) {
+    const bool on_minus = minus_tab >= 0 && minus_tab != static_cast<int>(MinusPage::kMods);
+    return (page_shown || on_minus) && page_typing < 0 && view_menu && menu_typing;
+}
 std::vector<std::string> RowTexts(MinusPage page, const SessionView& v);
 RowAction ActionFor(MinusPage page, int row, const Session& s);
 // A view's rows (kMain: RowTexts). A row with nothing on it is "": the module does not show it (but while the game's
@@ -881,6 +1061,33 @@ CoopPauseMenu::Page MenuTabPage(int tab);
 // Its list: seven rows under the header with a pack whose page has the eighth list row (Pa_List_07, as Longshot
 // Settings' seven a page), else six.
 inline constexpr int kMenuMost = kCells + 1;
+
+// Row 365: where the list's line panes go so the heading's pane (0) is at the foot. `ys`: each pane's own y now
+// (the pack's rows go down from the top: a larger y is higher), `have`: bit i set for each pane found. The places are
+// the found panes' y, top first; pane i (1 on) goes to place i - 1, pane 0 to the last, `head_drop` (negative) how
+// far that is below the top place. Not ok (nothing moves): panes missing between found ones, fewer than two, or two
+// at one y. The places are the same whichever pane holds which, so a second call on moved panes gives the same.
+struct ListPlaces {
+    bool ok = false;
+    std::array<float, kMenuMost + 1> y{};
+    float head_drop = 0.0f;
+};
+inline ListPlaces FootHeadingPlaces(const std::array<float, kMenuMost + 1>& ys, std::uint32_t have) {
+    ListPlaces out;
+    int n = 0;
+    while (n < kMenuMost + 1 && ((have >> n) & 1u) != 0) ++n;
+    if (n < 2 || (have >> n) != 0) return out;   // (a gap: not the pack's list)
+    std::array<float, kMenuMost + 1> places = ys;
+    std::sort(places.begin(), places.begin() + n, [](float a, float b) { return a > b; });
+    for (int i = 1; i < n; ++i) {
+        if (!(places[static_cast<std::size_t>(i - 1)] > places[static_cast<std::size_t>(i)])) return out;
+    }
+    for (int i = 1; i < n; ++i) out.y[static_cast<std::size_t>(i)] = places[static_cast<std::size_t>(i - 1)];
+    out.y[0] = places[static_cast<std::size_t>(n - 1)];
+    out.head_drop = places[static_cast<std::size_t>(n - 1)] - places[0];
+    out.ok = true;
+    return out;
+}
 // The list for co-op's menu's page: its header (the page, "< 2 of 5 >" with more rows than the list holds), then
 // `per_page` of its rows from `top` (kept so the selected row shows while the list has the pad). `lines` always
 // kMenuMost + 1 (those past per_page empty). `rows`: the menu's row on each line (-1 none, the header's too);
@@ -894,6 +1101,21 @@ struct MenuList {
     int picked = -1;
 };
 MenuList MenuLines(const CoopPauseMenu::View& menu, int tab, int top, bool list, int per_page = kCells);
+// Row 339b (plan 2e): a choice row's value is shown between the Options row's own arrows (ListLine::arrows) instead of
+// typed "< >" when it can go both ways, is not being typed, and its words (bytes, in the player's language) fit the
+// space between the arrows: kArrowValueChars (PaOptionBtnLevel_00: the arrows at 140 and 860, 102 wide, leave 618 of
+// the value's 682 units). Else MenuValue's typed form, as before.
+// Row 357 (rc11 hand shots 09: "< Full shuffl...", "Open areas,..."): 13 here and 16 for a menu value were about half of
+// what the game's font draws in those widths (the shot: about 7 px a letter at 1280, the box 268 px, the space between
+// the arrows 237 px). A menu list's value (co-op's menu, the Mods tab) now takes kMenuValueChars, the arrows'
+// space kArrowValueChars; the module's width fit (FitPut: the width the game drew, cut with "..." at the next pass)
+// still holds anything wider than its pane.
+inline constexpr std::size_t kArrowValueChars = 26;
+inline constexpr std::size_t kMenuValueChars = 30;
+bool ArrowsFit(const CoopPauseMenu::Row& r, bool typing);
+// The line's arrows typed back into its value ("< Red >", as before 339b) when the row has no arrows to show
+// (N_Content_00 not found: an older or changed pack), so no choice loses its arrows; a line without arrows as it is.
+void TypedArrows(ListLine* line);
 // --- The selected row's help (0.11.10, help-lines; the owner: co-op's rows show their help as the game's own pages do) ---
 // The - page shows the help of what is selected in the game's own description text (the Items page's caption, the
 // pack's Pa_CoopHelp_00 under the rows): a row's, a line's of the list on the right, co-op's menu's or the Mods tab's.
@@ -908,6 +1130,14 @@ const char* MenuTabHelp(int tab);
 inline constexpr const char* kGameHelp = "A game you can join: A opens it, with a row for its join password if it has one.";
 inline constexpr const char* kTypingHelp =
     "Left and Right pick a letter, A types it. Delete, OK and Cancel are below. A keyboard types too.";
+// Find a game (View::kLan) in a session: the list's one line (on its card, ListLines) and the first row's help
+// (MinusHelp). Co-op that came with the game's start cannot be left from the menu: the game is started again.
+inline constexpr const char* kFindInSessionLine = "In a co-op game: leave it to find another.";
+inline constexpr const char* kFindLauncherLine = "Co-op is on: restart the game to find one.";
+inline constexpr const char* kFindInSessionHelp =
+    "You are in a co-op game. To find another, leave it first on Your game (a host: Stop hosting there).";
+inline constexpr const char* kFindLauncherHelp =
+    "Co-op came with the game's start. To find another game, start the game again without it.";
 // Where the - page's cursor is, for its help.
 struct HelpAt {
     View view = View::kMain;
@@ -918,16 +1148,43 @@ struct HelpAt {
     bool game = false;                     // ... the line picked is a game of the browser's
     bool typing = false;                   // the typing keys are on the list
     std::string menu;                      // co-op's menu's or the Mods tab's help for their row picked (the list's)
+    bool copied = false;                   // the page's last copy put its text on the clipboard (NoteSaysCopied)
 };
 // The English help the - page shows there, "" none (the help hidden).
 std::string MinusHelp(const HelpAt& at, const Session& s);
+// Row 339b (2b): a copy row's help says it worked while the row shows what the copy did (CoopPause::PageNote, 4 s):
+// the Host and Session views' room / code / network line rows, the confirm in the caption the title's Host page gives
+// (coop_title_menu.cpp, the same line both Chinese tables have). A failed copy ("No clipboard here") keeps the help.
+inline constexpr const char* kCopiedHelp = "It is copied: paste it into your chat with them (Ctrl+V).";
+inline bool NoteSaysCopied(const std::string& note) { return note.rfind("Copied the ", 0) == 0; }
+// Row 339b (2b): the Let in view's title names who asks, in the heading's big letters: "Let in Saria" (the "Let in {}"
+// line both Chinese tables have; the name as typed, cut to kTitleNameChars), in place of the tab's and view's words.
+// "" when nobody asks or on another view (PageTitle's words then).
+inline constexpr std::size_t kTitleNameChars = 16;
+std::string LetInTitle(View view, const SessionView& v);
+// Row 339b (2b): the Players view's hearts (pause_menu.py's Pa_CoopHeart_00..03, the game's file-select heart left of
+// the page's buttons): one beside each row that names a player (RowTexts' names: PlayerIndex on the page shown), none
+// beside "More players" or Back, none on another view or with nobody listed.
+inline constexpr int kHeartRows = 4;   // (kRows - 1: the rows a player can be on)
+std::array<bool, kHeartRows> PlayerHearts(View view, const SessionView& v);
 // The help as the game's own captions are (a few short lines): broken at spaces (Chinese anywhere) into lines of at most
 // `width_max` (CoopNativeUi::Width, hundredths of an em in the game's font), at most `lines` of them, the last cut with
 // "..." when the help is longer. The caption's pane (PaActorCaption_00's T_Caption_00) is 1120 wide and its words are 60
 // an em (proof shots of native-ui-help-bb852f626: 5 lines at 19.8 to 20.4 px an em of a 1280 wide shot of the 3840 layout), so
-// a line holds 18.6 em. It was 40 letters whatever their width: "When you host with a room name, the room" is 19.7 em
+// a line held 18.6 em. It was 40 letters whatever their width: "When you host with a room name, the room" is 19.7 em
 // and ran off the screen's left edge.
-inline constexpr std::size_t kHelpWidth = 1860, kHelpLines = 4;
+// Row 373 (owner: "text and a line going over the banner"): 18.6 em (1116) was wider than the left banner panel the
+// caption stands on (P_CoopColumn_00, the game's P_SystemBg_00, kHelpPanel wide; drawn about 954 of it), so the lines ran
+// past both its edges. Now a line is no wider than the page title's words box over it (pause_menu.py TITLE_SCALE: the
+// title scaled kHelpPanel / kHelpInfoBox, the game's Items page heading's share of its info box, P_InfoDeco_00), its
+// words' box PaActorName_00's T_Name_00 (kHelpNameBox wide at its scale kHelpNameScale): 824.6 of the panel's 1080,
+// so title and help are one text column inside the banner. Longer helps page (HelpPager), as before.
+inline constexpr double kHelpPanel = 1080.0, kHelpInfoBox = 1600.0, kHelpNameBox = 2036.0, kHelpNameScale = 0.6,
+                        kHelpEm = 60.0;   // (the caption's words: layout units an em)
+inline constexpr std::size_t kHelpWidth =
+    static_cast<std::size_t>(kHelpPanel / kHelpInfoBox * kHelpNameBox * kHelpNameScale / kHelpEm * 100.0);   // 1374
+inline constexpr std::size_t kHelpLines = 4;
+static_assert(kHelpWidth == 1374, "row 373: the help's lines as wide as the title's words box");
 std::string HelpText(const std::string& utf8, std::size_t width_max = kHelpWidth, std::size_t lines = kHelpLines);
 // A help longer than the caption, shown whole a page at a time instead of cut with "...": the pages the Mods tab's
 // About text uses (CoopModsTab::HelpPages: each fits kHelpWidth x kHelpLines, ending at a stop or a space), the next
@@ -1001,12 +1258,86 @@ void SettingMove(int count, int dy, int* page, int* row, int per_page = kSetting
 // Row 199: the strip's last update says the menu is up: open or opening (state 1, 2) and seen within kMenuUpMs.
 inline constexpr std::uint64_t kMenuUpMs = 200;
 bool MenuUpFrom(int strip_state, std::uint64_t seen_ms, std::uint64_t now_ms);
+// The same for readers on other threads (GameMenuUp: F1's rule, the bridge's `menu open`, markers under the menu), with
+// the present counts (lichii/hook/coop_fresh.h) when the strip was seen and now: stale only when kMenuUpMs old by the
+// wall clock AND presents went on without a strip update (gate-ui-epona-0121). By the wall clock alone a game stepped by
+// the play-test bridge, or one in a hitch over kMenuUpMs, read its open menu as shut between two frames.
+bool MenuUpFrom(int strip_state, std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t seen_present,
+                std::uint64_t now_present);
+// Whether the pause menu's pages still update (their last update `seen_ms`, at present `seen_present`): under
+// kPagesUpMs old by the wall clock, OR no presents went by without one (CoopFresh::Stale). A on System's Longshot
+// Settings button is read only then (pages closed, System's layout keeps its last focus: four testers 2026-11-20).
+// chartab-0121-5 (B #178): by the wall clock alone a game held still (a hitch, a play-test bridge step) read its open
+// menu's pages as gone at its first frame after, and the A on the button was not taken as one on it.
+inline constexpr std::uint64_t kPagesUpMs = 500;
+bool PagesUpFrom(std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t seen_present, std::uint64_t now_present);
+// Free play as SetFreePlay last stamped it (each present, coop_hookshot.cpp DrawScene) still counts when it is under
+// kFreePlayFreshMs old by the wall clock OR no two presents went by since (coop_fresh.h): a load or the title stamps
+// "no" at once, a stepped or hitching game keeps its last "yes". gate-ui-epona-0121 (S 309d7180c gate-ui, B's
+// game-out 6068 'free play: yes' then 6207/6866 'opened on a page'): by the wall clock alone the bridge's `menu open`,
+// run on the first frame after the bridge held the game, found the stamp stale, took Longshot's tab (0 co-op tabs in
+// free play) and no page came; Longshot's tab count flipped 3/0 in hitches while free play stayed yes.
+inline constexpr std::uint64_t kFreePlayFreshMs = 500;
+bool FreePlayFresh(bool free_play, std::uint64_t made_ms, std::uint64_t now_ms, std::uint64_t made_present,
+                   std::uint64_t now_present);
 // The Map page's content under our - page hidden (FollowMapUnder): while ours shows (`hide`) and the menu is up, not
 // while the Map and ours slide. Native (CoopMenu_00): only once that screen has been open kMapUnderAfterMs (the Map
 // sequence's own out animation plays first) and its updates still come (seen within kMenuUpMs).
 inline constexpr std::uint64_t kMapUnderAfterMs = 450;
 bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t open_ms, std::uint64_t seen_ms,
                     std::uint64_t now_ms);
+// The same with the present counts when CoopMenu_00 was seen and now (menu-tab-0121): its updates still come unless
+// kMenuUpMs old by the wall clock AND presents went on without one (CoopFresh::Stale), so a held or hitching game keeps
+// the Map's content hidden under ours.
+bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t open_ms, std::uint64_t seen_ms,
+                    std::uint64_t now_ms, std::uint64_t seen_present, std::uint64_t now_present);
+// CoopMenu_00 (co-op's own - menu screen, native tabs): menu-tab-0121 (rc3 tour, lane 2 A's game-out 9297-12506). Its
+// page was looked up again at every update more than kCoopMenuGapMs after the one before, and the strip gave our tab up
+// for the Map (MinusToMap) when that screen's update had not come for kCoopMenuWaitMs after R, both by the wall clock
+// alone. A game the play-test bridge holds between steps, or one in a long hitch (a slow PC, the first opening's
+// texture loads), runs no update in that time although the screen is open: the page was forgotten and looked up again
+// 210 times, and the strip went back to the Map with CoopMenu_00 still drawn, a blank page with no tab lit. Now each
+// counts only when that much wall time AND game presents went by:
+//  - a new opening: none known, another screen/layout/strip opening, or its last update stale (CoopFresh::Stale);
+//  - given up (the Map again): ours lit for kCoopMenuWaitMs and kCoopMenuWaitPresents presents, and CoopMenu_00's
+//    last update (0: none) stale by kCoopMenuWaitMs.
+inline constexpr std::uint64_t kCoopMenuGapMs = 200, kCoopMenuWaitMs = 1000, kCoopMenuWaitPresents = 30;
+bool CoopMenuNewOpening(bool known, bool same, std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t seen_present,
+                        std::uint64_t now_present);
+bool CoopMenuGivenUp(std::uint64_t ours_ms, std::uint64_t ours_present, std::uint64_t seen_ms, std::uint64_t seen_present,
+                     std::uint64_t now_ms, std::uint64_t now_present);
+// Row 295: what the Map page's content pane i gets back when its panes are looked up again (FollowMapUnder: the Map
+// screen opening again at the same addresses). L from co-op's page with the tabs native closes CoopMenu_00 and the
+// Map sequence opens the SAME Map screen again (state 1): its panes, hidden or moved by us, are the same ones. Found at
+// the address it had (`was_pane` == `pane`): shown again if we hid it and it was shown before (`hidden`, `was_shown`),
+// put back at its own x if a slide had moved it (`sliding`). Another address: a new pane, never ours to touch.
+struct MapPaneBack {
+    bool show = false;
+    bool place = false;
+};
+MapPaneBack MapPaneOnLookAgain(std::uint64_t was_pane, std::uint64_t pane, bool hidden, bool was_shown, bool sliding);
+// Row 355 (b): MapMenu_00 is also the HUD's minimap in play: its MapType animation shows N_LocalMap_00, BG_00 and the
+// other panes it keys for the pause Map and hides them for the minimap. A content pane we hid under ours is shown again
+// only if it was shown (`was_shown`), and one MapType keys (`map_type_keyed`) only while the Map is still the menu's
+// (`menu_mode`: its BG_00 shown). Closing the - menu from our tab with B switched the Map to the minimap before our
+// give-back; showing N_LocalMap_00 then left a blank parchment over play (rc8 hand shot 12) until MINUS.
+bool MapPaneGiveBack(bool was_shown, bool map_type_keyed, bool menu_mode);
+// Row 364: the Map screen's update found another layout than the one its panes were looked up in (`known_layout`; 0
+// none yet): the HUD screen was made again (a scene load: Join, Resync, Teleport from our tab while ours hid the Map
+// page). The old layout's panes are gone with their screen (one HUD screen at a time), so nothing of ours is given
+// back to them: a write there lands in freed memory or in another object's. The same layout at the same screen opening
+// again (`reopened`, row 295) is not a layout change: its panes are looked at one by one (MapPaneOnLookAgain).
+bool MapOldPanesTouched(std::uint64_t known_layout, std::uint64_t layout, bool reopened);
+// Row 355 (a)/(c): a pane's own shown bit "as the layout has it", read once per (list, line, pane) slot: the first
+// reading is kept (`*seen` -1: none yet), as our page's panes live on across openings with the shown bits we set
+// (a value box we hid on the Mods tab read as "the layout hides it" at the next opening: no value on Join's lines).
+bool LayoutOwnShown(int* seen, bool shown_now);
+template <std::size_t N>
+std::array<std::array<int, 2>, N> NoneSeen() {   // (LayoutOwnShown's slots, none read yet)
+    std::array<std::array<int, 2>, N> a{};
+    for (auto& r : a) r.fill(-1);
+    return a;
+}
 
 // The - strip's game tabs shown (3, or 4 with slot 3). The game's own code fills three - tabs; a fourth (Character
 // Select's Characters, in slot 0, his others after it) is filled only by his code patch, built into the game
@@ -1015,7 +1346,26 @@ bool MapUnderHidden(bool hide, bool up, bool sliding, bool native, std::uint64_t
 // and our tabs. The width its word drew (tab-gap-0119) did not tell it: the owner's 0.11.9 kit still had the gap.
 // So slot 3 counts when it is visible and the game holds his code (SnailCodeBuiltIn: another mod's code fills no tab;
 // review-0119-b) (charsel-tab-0119).
-inline constexpr std::uint64_t kPaneTextWidth = 0x13c;   // f32: a text pane's drawn width (docs/game-ui.md, checked)
+// A text pane's kept box of its words (docs/game-ui.md, checked on the strip's words; CoopTextFit::CentredBoxReads
+// checks each read): four f32 from +0x134, the left (-width/2 for centred words), +0x138, the drawn width, the height.
+// The game keeps them only for centred words (row 429).
+inline constexpr std::uint64_t kPaneTextBox = 0x134;
+inline constexpr std::uint64_t kPaneTextLeft = kPaneTextBox;            // f32
+inline constexpr std::uint64_t kPaneTextWidth = kPaneTextBox + 2 * 4;   // f32: the drawn width (0x13c)
+inline constexpr std::uint64_t kPaneTextHeight = kPaneTextBox + 3 * 4;  // f32
+static_assert(kPaneTextWidth == 0x13c && kPaneTextHeight == 0x140);
+// Row 429: the - menu lists' rows (PaOptionBtnLevel_00): the name (left-aligned, no width kept) is measured by the
+// font's scale learned on the value of the same rows (centred, its width kept; the same font and size: test_coop_menu).
+inline constexpr std::string_view kRowNamePane = "/T_Option_00", kRowValuePane = "/T_Text_00", kRowPart = "/Pa_List_";
+inline bool PathEndsWith(std::string_view s, std::string_view end) {
+    return s.size() >= end.size() && s.substr(s.size() - end.size()) == end;
+}
+inline bool RowNamePane(std::string_view path) {   // measured (FitPut)
+    return path.find(kRowPart) != std::string_view::npos && PathEndsWith(path, kRowNamePane);
+}
+inline bool RowValuePane(std::string_view path) {  // the scale learned on it (FitPut)
+    return path.find(kRowPart) != std::string_view::npos && PathEndsWith(path, kRowValuePane);
+}
 inline constexpr std::uint64_t kPaneBoxWidth = 0x58;     // f32: a pane's own size, its width (f_8154b220 sets it; docs/game-ui.md)
 inline int GameTabsShown(bool slot3_visible, bool snail_code_built_in) {
     return slot3_visible && snail_code_built_in ? 4 : 3;
@@ -1067,9 +1417,14 @@ SnailEdge SnailEdgeFrom(bool open, std::uint64_t edge_ms, int strip_state, std::
 // every key, co-op's page, focus and changes kept, and the next update drives it again; kGone, not updated for
 // kSnailGoneMs: closed (the look chosen worn and sent). Lane gc198-l5b: a 300 ms close here reopened the screen on page
 // 1 after each stall.
-inline constexpr std::uint64_t kSnailPauseMs = 300, kSnailGoneMs = 5000;
+// `reads`: the pad reads since that update, this one counted. Not updated means the game ran on without it: more than
+// kSnailStaleReads reads too, not the time alone. chartab-0121-5 (lane chartab-fix-1346ef34, 'Y left the page at 1'):
+// a game held still (a hitch, a play-test bridge's step) reads its pad first when it runs again, before his screen's
+// update, so the time alone made that read a pause: the driver never saw it and its fresh press (Y's page turn) was
+// lost, and a B pressed in the mixer then went to his screen and closed it.
+inline constexpr std::uint64_t kSnailPauseMs = 300, kSnailGoneMs = 5000, kSnailStaleReads = 3;
 enum class SnailPadState { kDrive, kPause, kGone };
-SnailPadState SnailPadFrom(std::uint64_t seen_ms, std::uint64_t now_ms);
+SnailPadState SnailPadFrom(std::uint64_t seen_ms, std::uint64_t now_ms, std::uint64_t reads);
 // The hop to Character Select's Characters tab (#322): with his code in the game the colours are on his Customize
 // screen, so A on co-op's Customize Link row, in the - menu, taps L for the player. The game's graph (Sequence/
 // MinusMenu) reads the pad, and its category setters (f_8342b7a0, f_8342b720, SeqOneShotSetCurrentMinusMenuCategory)
@@ -1124,7 +1479,7 @@ float Ahead(float prev, float now, float limit);
 
 int BrowseListed(const Session& s);
 int CellPages(int listed);
-// The list's index of a cell on the browser's page, -1 none.
+// The list's index of a cell on the browser's page, -1 none (always in a session: nothing to join from inside one).
 int CellIndex(const Session& s, int cell);
 // A cell moved by (dx, dy) (columns, rows) among `shown` cells: the cell it reaches, kRowsCell when Left leaves the left
 // column (back to the rows), or the same cell at an edge.
@@ -1261,6 +1616,8 @@ CoopMenuState::Screen CustomizeScreen();
 // Co-op's - menu tabs as MinusWords last drew them (row 223: the details list's page and its key items), for the same
 // state; closed while none of ours shows. Any thread.
 CoopMenuState::Minus MinusNow();
+// The game's Map page's content as FollowMapUnder last saw it (row 295), for the same state. Any thread.
+CoopMenuState::MapPage MapPageNow();
 // The mouse in the game's window (its client area, 0..1 each way) and the left button, when the window is in front:
 // the title's mouse reads it too (coop_title.cpp).
 bool ClientCursor(float* fx, float* fy, bool* left) noexcept;

@@ -345,6 +345,14 @@ records, and how new parts go after the string pool so nothing moves).
   full-screen `BG_00` (outside its In / Out animations) is inferred to draw over it. The game itself never has two
   pages open (each tab change closes the other's screen first, as Snail's page does). `CoopMenu_00` is at 5001.
   (LANE1 2026-11-22; the fix is to be checked in a run)
+- The - menu pages' own backgrounds (checked in the 1.1.1 layouts): the Map's `BG_00` is an untextured black picture
+  (3840 x 2160). Key Items (`ImportantMenu_01`), Threads of Time (`ChallengeMenu_01`) and the Map each have
+  `P_NotOpen_00`, a full-screen picture of the texture `MenuOpenBg_00` (a brown glow), in Key Items under
+  `N_IsOpen_01` (stored hidden; the `IsOpen` animation shows it on a page not open yet, with the message
+  `Pa_Message_00`). Their content is drawn over that or over the 3D menu scene (Key Items' stones, the tapestry,
+  Characters' Link and his backdrop model). `CoopMenu_00` stores `N_IsOpen_01` and `P_NotOpen_00` shown and
+  `Pa_Message_00` hidden (row 339: 0.12.0's page was the Map's black `BG_00` alone). The + menu's pages draw
+  `MenuBgA_00` (`P_MenuBg_00`) and the System page `SystemMenuBg_00` (`P_SystemBg_00`), all in the Common textures.
 - Still open: what sets `fm+0x22`, and how the game picks the screen that reads the pad. A run would settle it: log
   `fm+0x22`, `mgr+0x20[0..count]` and each open screen's `+0x1a4..+0x1a8` while walking, in the pause menu pressing L
   and R, on the System page's Save (a system window), and in a message dialog.
@@ -726,6 +734,12 @@ keyboard of its own. These layouts of `Common` can frame one (pane names, kind 1
   `f_807906c0`, each with `T_Text_00` and `N_Position_00`. Its step `f_8022b900` places each over its actor with
   `f_80235ec0(out xy, &world xyz, &depth)` (true when on screen), the game's camera being `*(*0x84ea1cf0+0x28)`.
   (notes)
+- Each part is a layout with its own open state (`part+0x3a`: 0 closed, 2 open, 3 closing; its in and out
+  animations at `part+0x8` / `+0x10`). The step opens a closed part with `f_80020d00(part, 0, 0, 1, part+0x30 != 0)`
+  and closes one with `f_80220320(part, 0, 0, 1)`; it shows or hides the part's root pane itself only when the part
+  has no animations. A part whose root pane is only shown stays closed and is not seen (row 300, 0.12.0). The step
+  also shows the screen's own root pane (`f_80229650(layout+0x40)`, layout at `screen+0x28`) only while one of its
+  NPC balloons is in front of the camera, and leaves it as it was with none. (checked: disassembly of `f_8022b900`)
 - Still to find: the part's own fields (entries `0x88` apart from `+0xc60` / `+0xe60`, an actor handle at `+0x10` /
   `+0x18`), or the request path of the AI node `OneShotRequestBalloonMessage` (`0x84a45f98`, checked). (notes)
 

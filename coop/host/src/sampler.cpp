@@ -35,6 +35,25 @@ bool animation_changed(const std::optional<protocol::Animation>& a,
   return a->name != b->name || a->rate != b->rate;
 }
 
+// Row 307: a change the walk/run blend shows (a bit, or a value moved by more than kAsVarsStep).
+constexpr float kAsVarsStep = 0.05f;
+bool as_vars_changed(const std::optional<protocol::AsVars>& a, const std::optional<protocol::AsVars>& b) {
+  if (a.has_value() != b.has_value()) return true;
+  if (!a) return false;
+  if (a->bits != b->bits || a->ints != b->ints || std::fabs(a->left_stick_length - b->left_stick_length) > kAsVarsStep ||
+      std::fabs(a->linear_vel_xz - b->linear_vel_xz) > kAsVarsStep || std::fabs(a->xz_speed - b->xz_speed) > kAsVarsStep) {
+    return true;
+  }
+  // Row 380: the rest of Move's variables (the full-stick run's rate, a turn, a slope, the ground).
+  if (a->move.has_value() != b->move.has_value()) return true;
+  if (!a->move) return false;
+  if (a->move->bits != b->move->bits) return true;
+  for (std::size_t i = 0; i < a->move->f.size(); ++i) {
+    if (std::fabs(a->move->f[i] - b->move->f[i]) > kAsVarsStep) return true;
+  }
+  return false;
+}
+
 void push(std::vector<Outgoing>& out, const protocol::Message& message) {
   if (auto bytes = protocol::encode(message)) {
     out.push_back({protocol::channel_of(message), std::move(*bytes)});
@@ -57,7 +76,7 @@ std::uint8_t status_bits(std::uint8_t previous, const std::optional<PlayerReadin
     // in the other games.
     set(st::in_cutscene, our_link_in_event(*reading->event_running, reading->event_whose));
   }
-  const bool menu = play && reading->in_menu.value_or(false);
+  const bool menu = play && reading->in_menu.value_or(false) && !reading->menu_world_runs;
   set(st::in_menu, menu);
   // Row 164 follow-up: a world standing still with no menu named (the quick-switch menu) is paused too, not in_menu
   // (no menu is known to be in front).
@@ -136,11 +155,45 @@ bool Sampler::should_send(const PlayerReading& reading, std::uint64_t now) const
   // A new AS command or rate, not a new frame: receivers run the frame on
   // from the rate, and the keep-alive corrects it.
   if (animation_changed(reading.animation, last_sent_->animation)) return true;
+  // Row 307: the walk/run blend's variables (a stick eased off while standing still, a dash started).
+  if (as_vars_changed(reading.as_vars, last_sent_->as_vars)) return true;
   return false;
 }
 
+std::uint64_t Sampler::stall_after_us() const {
+  const double twice = 2.0 * frame_period_us_;
+  if (!(twice > static_cast<double>(kStallMinUs))) return kStallMinUs;
+  if (twice >= static_cast<double>(kFrameAgeMaxUs)) return kFrameAgeMaxUs;
+  return static_cast<std::uint64_t>(twice);
+}
+
 std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading,
-                                     std::uint64_t frame_us, bool title_up) {
+                                     std::uint64_t frame_us, bool title_up, std::uint64_t present_us) {
+  // Row 391: the mean game frame time, from the frames' own stamps (only when they are frame stamps:
+  // the present's time is given). A long frame counts as at most kStallMinUs, so a stall does not
+  // raise the stall line for the next one.
+  bool stalled = false;
+  if (present_us != 0) {
+    if (frame_us > last_frame_us_ && last_frame_us_ != 0 && frame_us - last_frame_us_ <= kFrameAgeMaxUs) {
+      const double dt = static_cast<double>((std::min)(frame_us - last_frame_us_, kStallMinUs));
+      frame_period_us_ = frame_period_us_ == 0.0 ? dt : frame_period_us_ + (dt - frame_period_us_) * 0.1;
+    }
+    if (frame_us != last_frame_us_) last_frame_us_ = frame_us;
+    const std::uint64_t age = present_us > frame_us ? present_us - frame_us : 0;
+    // puppet-smooth-405-2: a stall shorter than kStillStallUs is joined, not stopped (see kStillStallUs).
+    stalled = age > (std::max)(stall_after_us(), kStillStallUs);
+    // Counted once a stall is over (a newer frame), by how old its frame got.
+    if (stall_frame_us_ != 0 && stall_frame_us_ != frame_us) {
+      ++(stall_age_us_ > kStillStallUs ? stall_counts_.stopped : stall_counts_.joined);
+      stall_counts_.longest_us = (std::max)(stall_counts_.longest_us, stall_age_us_);
+      stall_frame_us_ = 0;
+      stall_age_us_ = 0;
+    }
+    if (age > stall_after_us()) {
+      stall_frame_us_ = frame_us;
+      stall_age_us_ = (std::max)(stall_age_us_, age);
+    }
+  }
   // Just after a hold the frame's time can be older than the last held
   // sample's: stamp after it (hold), each frame a little later, until the
   // frames pass it.
@@ -153,15 +206,30 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
       hold_floor_us_ = 0;
     }
   }
+  // Row 391: the game frame read is a stall's: the player has stood at its place since; say so as of now (a
+  // still sample, see frame() in sampler.hpp). Later frames are stamped after it (the hold floor).
+  if (stalled && present_us > server_now_us) {
+    server_now_us = present_us;
+    hold_floor_us_ = present_us;
+  }
   std::vector<Outgoing> out;
-  const std::uint8_t flags = status_bits(flags_, reading, title_up);
+  // Issue #341: the title stay. It starts with the title's menu and ends only on a live Link with the menu down: the
+  // GameUI copy's pose (PlayerReader::read_position) is read on through the title and the next save's load.
+  if (title_up) {
+    title_stay_ = true;
+  } else if (reading && reading->link_actor) {
+    title_stay_ = false;
+  }
+  std::uint8_t flags = status_bits(flags_, reading, title_stay_);
+  flags = static_cast<std::uint8_t>(typing_ ? (flags | protocol::status::typing)
+                                            : (flags & ~protocol::status::typing));
   if (!status_sent_ || flags != flags_) {
     flags_ = flags;
     status_sent_ = true;
     push(out, protocol::PlayerStatus{protocol::kPlayerSelf, flags_});
   }
-  if (!reading) {
-    previous_.reset();  // no velocity across a gap in the readings
+  if (!reading || title_stay_) {
+    previous_.reset();  // no velocity across a gap in the readings; hold() sends nothing either
     return out;
   }
 
@@ -191,6 +259,7 @@ std::vector<Outgoing> Sampler::frame(const std::optional<PlayerReading>& reading
     sample.scene = reading->scene;
     sample.age = reading->age;
     sample.animation = reading->animation;
+    sample.as_vars = reading->as_vars;
     ++sequence_;
     push(out, sample);
     last_sent_ = std::move(sample);

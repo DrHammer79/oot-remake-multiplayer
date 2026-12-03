@@ -14,6 +14,7 @@
 #include "coop/host/game_items.hpp"
 #include "coop/protocol/codec.hpp"
 #include "coop/protocol/messages.hpp"
+#include "coop/presence/show_delay.hpp"
 
 namespace CoopWorld {
 
@@ -731,6 +732,23 @@ void WorldSync::Drain(std::uint64_t now_us) {
                     r.samples.pop_front();
                 }
             }
+            // Row 305 (a lifted rock stayed at the lift spot in the other game while its carrier walked): the carrier
+            // held it still, so its rest place came, then it walked on with it. A move sent after that place is the
+            // newer pose; the old place would win in PoseAt whenever the moves are a little apart and pull our copy
+            // back to it. A late move from before the place (moves are unreliable, places reliable) is stamped at
+            // least kRestUs before the place was sent, so it leaves the place alone.
+            // Part 2: a carrier who takes it again over a slow link (its move reaches us > kPlaceStaleUs after the
+            // place) is caught in its own clock by place_after_us; the arrival test stays for a placer we had no
+            // move from (and for a slowly drifting object, whose moves may run up to its place).
+            if (r.place && ((r.place_after_us && v->time_us > *r.place_after_us) ||
+                            v->time_us + kPlaceStaleUs > r.place->time_us)) {
+                r.place.reset();
+                r.place_after_us.reset();
+            }
+            if (r.newest_move_us == 0 || r.newest_mover != v->player_number || v->time_us > r.newest_move_us) {
+                r.newest_move_us = v->time_us;
+                r.newest_mover = v->player_number;
+            }
         } else if (const auto* h = std::get_if<proto::WorldHit>(&m)) {
             auto& waiting = hits_[h->hash];
             if (waiting.size() < proto::kMaxWorldHitsPerObject) {
@@ -744,6 +762,10 @@ void WorldSync::Drain(std::uint64_t now_us) {
             Remote& r = remote_[p->hash];
             r.place = Sample{now_us, p->position, p->rotation};
             ++r.place_serial;
+            r.place_after_us.reset();
+            if (r.newest_move_us != 0 && r.newest_mover == p->player_number) {
+                r.place_after_us = r.newest_move_us + kPlaceAfterUs;
+            }
             if (r.samples.empty()) {
                 r.player = p->player_number;
             }
@@ -1103,7 +1125,17 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
     }
 }
 
-std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_t now_us) const {
+// Row 392 (review): moves come at most every kMoveEveryUs and are shown up to ShowDelay::kMaxUs late; the kept
+// ones must reach back past that (a few to spare), or the copy sits on its oldest move on a slow link.
+static_assert((WorldSync::kKeepSamples - 1) * WorldSync::kMoveEveryUs >=
+                  coop::presence::ShowDelay::kMaxUs + 4 * WorldSync::kMoveEveryUs,
+              "kKeepSamples must cover the longest show delay");
+
+std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_t now_us,
+                                                   coop::protocol::Vec3* velocity) const {
+    if (velocity != nullptr) {
+        *velocity = {};  // held at a sample or its rest place: still
+    }
     // #239: as late as the mover's puppet (its player's show delay; 100 ms on a LAN, as before).
     const std::uint64_t behind = std::max(kBehindUs, CoopShowDelay::Us(r.player));
     const std::uint64_t t = now_us > behind ? now_us - behind : 0;
@@ -1123,6 +1155,15 @@ std::optional<WorldSync::Sample> WorldSync::PoseAt(const Remote& r, std::uint64_
             continue;
         }
         const float f = static_cast<float>(t - a.time_us) / static_cast<float>(b.time_us - a.time_us);
+        if (velocity != nullptr) {
+            // Row 392: the speed between the two moves it is shown between (CoopObjects::Place follows it each game
+            // frame with it, as jitter-b's townspeople: written where the present worked it out, a pot or crate
+            // carried, thrown or pushed by another player stepped unevenly on our screen).
+            const float dt = static_cast<float>(b.time_us - a.time_us) / 1e6f;
+            for (std::size_t k = 0; k < 3; ++k) {
+                (*velocity)[k] = (b.position[k] - a.position[k]) / dt;
+            }
+        }
         Sample s;
         s.time_us = t;
         float dot = 0.0f;
@@ -1209,11 +1250,17 @@ void WorldSync::Poses(std::uint64_t now_us, std::vector<CoopObjects::PoseWrite>&
         if (r == remote_.end()) {
             continue;
         }
-        if (const auto s = PoseAt(r->second, now_us)) {
+        coop::protocol::Vec3 velocity{};
+        if (const auto s = PoseAt(r->second, now_us, &velocity)) {
             CoopObjects::PoseWrite w;
             w.address = address;
             w.position = s->position;
+            w.velocity = velocity;  // row 392: followed each game frame (0: settles where it is held)
             w.rotation = CoopObjects::MatOf(s->rotation);
+            w.still = true;  // row 385: placed from another game's moves each frame (carried, thrown, pushed)
+            // Row 414: its mover may hold it (a pot or rock carried): its real Player's Lifter holds our copy while
+            // that player's sample shows the carry (object_hold::Wanted), else it follows these places.
+            w.held_by = r->second.player;
             out.push_back(w);
         }
     }

@@ -57,6 +57,43 @@ def results(s):
     return {r["test"].split("::")[-1]: r["result"] for r in s["tests"]}
 
 
+class FakeIsolation(unittest.TestCase):
+    """B #149 (banner-steady-0121 b5abb38eb, chartab-0121): fake modules (ingame/fakes) act only while their own row
+    runs. Two fakes broke other rows only in a whole-suite run (dbno_banner's st['banner'] overwrote chat_typing's;
+    its `text` answer hid regress_ui's SystemWindow_00 text; f1_event's st['menu'] wiped chartab's). Here: (1) no
+    'fake-guard:' line (fakegame.py: a state key replaced by a second module) in a whole fake suite, (2) every test
+    file's results alone == its results in that whole suite (any other way one fake steps on another row)."""
+
+    def test_each_file_alone_as_in_the_suite(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        refs = os.path.join(tmp, "refs")
+        os.makedirs(refs)
+        env = {"BT_FAKE_REFS": refs}
+        whole = os.path.join(tmp, "whole")
+        p = pytest_run([".", "--fake", "--out", whole, "-q", "-p", "no:cacheprovider"], env=env)
+        guards = []
+        for root, _, files in os.walk(whole):
+            if "fake-guard.txt" in files:
+                with open(os.path.join(root, "fake-guard.txt"), encoding="utf-8") as f:
+                    guards += f.read().splitlines()
+        self.assertEqual(guards, [], "fake modules step on each other's state (fakegame.py guard 1)")
+        in_suite = {r["test"]: r["result"] for r in summary(whole)["tests"]}
+        self.assertTrue(in_suite, p.stdout[-2000:])
+        by_file = {}
+        for t, res in in_suite.items():
+            by_file.setdefault(t.split("::")[0], {})[t] = res
+        diffs = {}
+        for name in sorted(by_file):
+            out = os.path.join(tmp, "alone-" + name[:-3])
+            q = pytest_run([name, "--fake", "--out", out, "-q", "-p", "no:cacheprovider"], env=env)
+            alone = {r["test"]: r["result"] for r in summary(out)["tests"]} if os.path.exists(
+                os.path.join(out, "summary.json")) else {"(no summary)": q.stdout[-500:]}
+            if alone != by_file[name]:
+                diffs[name] = {"suite": by_file[name], "alone": alone}
+        self.assertEqual(diffs, {}, "a test's result depends on the other rows' fakes")
+
+
 class Suite(unittest.TestCase):
     """The real suite (smoke + pilot rows) against two fake games."""
 
@@ -129,7 +166,10 @@ class Suite(unittest.TestCase):
         r = results(s)
         self.assertEqual(r.get("test_gear_hidden_solo"), "NO-REF", p.stdout[-2000:])
         self.assertEqual(s["counts"]["SETUP-FAIL"], 0, p.stdout[-2000:])
-        self.assertTrue(all(d.get("needs_pair") for d in s["deselected"]), s["deselected"])
+        # (every pair test is needs_pair; a solo test is left out only for a switch this run's --env lacks, e.g.
+        # test_arms_cs_314's test_arms_adult_solo needs LICHII_COOP_DEBUG_POSE=1: bt_plugin._deselect_needs_env)
+        self.assertTrue(all(d.get("needs_pair") or (set(d) == {"test", "needs_env"} and d["needs_env"])
+                            for d in s["deselected"]), s["deselected"])
         self.assertGreaterEqual(len(s["deselected"]), suite_size())   # (every test a default run runs is a pair test)
 
     def test_repeat_keeps_one_boot_and_orders_by_round(self):
@@ -467,6 +507,9 @@ def fake_live(args, timeout):
     if MODE == 'played':
         return {'ok': False, 'boot': 'FAILED (see steps.txt): the session is closed'}
     if MODE in ('notready', 'nomodule'):          # (started; the boot proof finds B elsewhere, or B has no module)
+        with open(os.path.join(sess, 'steps.txt'), 'w') as f:   # (as hookshot.py run: the lane files put back)
+            f.write('18:00:20 A: lane files: the known set (nothing changed)\\n'
+                    '18:00:33 B: lane files: the known set (nothing changed)\\n')
         return {'ok': True}
     return {'ok': False, 'lock': 'not taken', 'error': 'refused before the session'}
 
@@ -1540,11 +1583,191 @@ class WarpPlayUi(unittest.TestCase):
             pair.warp_both("KakarikoVillage_Child")
         self.assertEqual(len(self.up_lines(pair, "A")), 1)
 
+    def test_arrive_in_event_has_no_play_ui_wait(self):
+        # (row-215-confirm-4, probe-intro-53d40ab3-2: a boss stage's intro holds the play UI down after the bridge's ok;
+        # arrive_in_event=True leaves the game in its event, never a SETUP-FAIL on the UI)
+        pair = self.lane(BT_FAKE_UI_NEVER="A")
+        pair.warp_one("A", "KakarikoVillage_Child", arrive_in_event=True)
+        self.assertIn("A: warp KakarikoVillage_Child: arrive_in_event, no play UI wait (the arrival's event holds it "
+                      "down)", pair.notes)
+        with self.assertRaisesRegex(P.SetupFail, r"^A: warp KakarikoVillage_Child: the game's play UI not up"):
+            pair.warp_one("A", "KakarikoVillage_Child")      # (free play: the wait stays)
+
     def test_no_play_ui_line_is_no_wait(self):
         pair = self.lane()
         before = pair.c["A"].last_frame
         pair._until_play_ui("A", "Nowhere", pair.log["A"].size())
         self.assertEqual(pair.c["A"].last_frame, before)
+
+
+
+class BootPlayUi(unittest.TestCase):
+    """'In play' for a set-up also needs each game's play UI not down (Pair.ready; pause-press-0121): gate-pause-309d7180,
+    S 309d7180c, A's boot left its play UI down (game-out-A.txt :4323 down, :5052 up) after the bridge said in play;
+    test_pause's + came in between, A never paused. BT_FAKE_BOOT_UI_DOWN=A: the fake's A the same, + refused until up."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def lane(self, **env):
+        import fakegame
+        from unittest import mock
+        with mock.patch.dict(os.environ, env):
+            lane = fakegame.FakeLane(self.tmp)
+        self.addCleanup(lane.close)
+        pair = P.Pair(lane.games(), out_dir=self.tmp)
+        self.addCleanup(pair.close)
+        pair.begin(120)
+        return pair
+
+    def test_until_in_play_waits_for_the_play_ui_and_says_so(self):
+        pair = self.lane(BT_FAKE_BOOT_UI_DOWN="A", BT_FAKE_BOOT_UI_FRAMES="150")
+        self.assertEqual(pair.play_ui("A"), "down")
+        self.assertTrue(pair.in_play(pair.state("A")))      # (the bridge's state alone: in play, the gate's A)
+        self.assertFalse(pair.ready("A"))
+        pair.until_in_play("both", max_frames=P.READY_FRAMES)
+        self.assertEqual(pair.play_ui("A"), "up")
+        self.assertIsNone(pair.play_ui("B"))                # (no line: nothing waited for)
+        said = [n for n in pair.notes if n.startswith("A: in play with its play UI down: waited ")]
+        self.assertEqual(len(said), 1, pair.notes)
+        self.assertFalse(any(n.startswith("B: in play with its play UI down") for n in pair.notes), pair.notes)
+
+    def test_boot_ready_waits_for_the_play_ui(self):
+        pair = self.lane(BT_FAKE_BOOT_UI_DOWN="A", BT_FAKE_BOOT_UI_FRAMES="150")
+        pair.boot_ready()
+        self.assertEqual(pair.play_ui("A"), "up")
+        pair.press("A", ["PLUS"], frames=4)
+        pair.step_both(10)
+        self.assertIsNotNone(pair.state("A").get("not_ready"))     # (paused: + taken once the UI was up)
+
+    def test_play_ui_never_up_names_it_in_the_fail(self):
+        pair = self.lane(BT_FAKE_BOOT_UI_DOWN="A", BT_FAKE_BOOT_UI_FRAMES="100000")
+        with self.assertRaisesRegex(AssertionError, r"A: scene=\S+ loading=\S+ event=\S+ not_ready=None play_ui=down"):
+            pair.until_in_play("both", max_frames=60)
+
+    def test_play_ui_reads_on_and_starts_again_on_a_new_log(self):
+        pair = self.lane()
+        self.assertIsNone(pair.play_ui("A"))
+        game_log = pair.log["A"].path
+        with open(game_log, "a", encoding="utf-8") as f:
+            f.write("[hos x] coop: native ui: the game's play UI is down (a scene load or the title): no screen\n")
+            f.write("[hos x] coop: native ui: the game's play UI is u")      # (half a line: not read yet)
+        self.assertEqual(pair.play_ui("A"), "down")
+        with open(game_log, "a", encoding="utf-8") as f:
+            f.write("p (patch 0018's HUD screen ran since the load)\n")
+        self.assertEqual(pair.play_ui("A"), "up")
+        pair.log["A"] = P.Log(game_log)                     # (Pair.rejoin's new Log: read again from 0)
+        self.assertEqual(pair.play_ui("A"), "up")
+
+    def test_suite_test_pause_passes_with_a_s_play_ui_down_after_the_boot(self):
+        """The fake suite's test_pause with A's boot play UI down (refusing +): PASS or NO-REF, and the boot proof's
+        or the set-up's note says the wait. Before the fix: FAIL 'both games paused (no fresh Link sample)', the gate's."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "o")
+        p = pytest_run([".", "--fake", "--out", out, "-q", "-k", "test_pause", "--no-smoke-gate", "--no-rerun"],
+                       env={"BT_FAKE_BOOT_UI_DOWN": "A", "BT_FAKE_BOOT_UI_FRAMES": "1200"})
+        rows = [r for r in summary(out)["tests"] if r["test"].split("::")[-1] == "test_pause"]
+        self.assertEqual(len(rows), 1, p.stdout[-3000:])
+        self.assertIn(rows[0]["result"], ("PASS", "NO-REF"), (rows[0], p.stdout[-3000:]))
+        proof = (summary(out).get("boot_proof") or {}).get("lane1") or ""
+        self.assertIn("A: in play with its play UI down: waited ", proof)    # (the boot proof's wait, said)
+        self.assertNotIn("B: in play with its play UI down", proof)
+
+    def test_suite_test_pause_presses_again_after_a_plus_that_went_into_an_event(self):
+        """pause-close-0121 (rc4 smoke: B's + landed as the Kakariko soldier's talk event began, the game ignored it,
+        test_pause FAILed twice): the fake's B ignores its first + and runs a 90-frame event (BT_FAKE_PAUSE_EVENT=B).
+        test_pause waits for B in play again, presses again: PASS or NO-REF, the note names the second try. Before the
+        fix: FAIL 'both games in the pause menu' (one + per game, never checked)."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "o")
+        p = pytest_run([".", "--fake", "--out", out, "-q", "-k", "test_pause", "--no-smoke-gate", "--no-rerun"],
+                       env={"BT_FAKE_PAUSE_EVENT": "B"})
+        rows = [r for r in summary(out)["tests"] if r["test"].split("::")[-1] == "test_pause"]
+        self.assertEqual(len(rows), 1, p.stdout[-3000:])
+        self.assertIn(rows[0]["result"], ("PASS", "NO-REF"), (rows[0], p.stdout[-3000:]))
+        notes = rows[0]["notes"]
+        self.assertTrue(any(n.startswith("B: try 1's + went into an event or a load") for n in notes), notes)
+        self.assertIn("B: the menu came up on try 2", notes)
+        self.assertFalse(any(n.startswith("A: try") for n in notes), notes)   # (A's first + opened its menu)
+
+    def test_suite_test_pause_waits_out_an_event_past_ready_frames(self):
+        """smoke-pause-wait-0121 (rc8 smoke: B's soldier event outlasted the 300-frame in-play wait, FAIL 'B in play
+        before its + (try 2): not after 300 frames'): the fake's B event runs 600 frames (BT_FAKE_PAUSE_EVENT_FRAMES).
+        test_pause waits on by the event rule and presses again: PASS or NO-REF, the wait is noted. Before the fix:
+        FAIL at 300 frames."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "o")
+        p = pytest_run([".", "--fake", "--out", out, "-q", "-k", "test_pause", "--no-smoke-gate", "--no-rerun"],
+                       env={"BT_FAKE_PAUSE_EVENT": "B", "BT_FAKE_PAUSE_EVENT_FRAMES": "600"})
+        rows = [r for r in summary(out)["tests"] if r["test"].split("::")[-1] == "test_pause"]
+        self.assertEqual(len(rows), 1, p.stdout[-3000:])
+        self.assertIn(rows[0]["result"], ("PASS", "NO-REF"), (rows[0], p.stdout[-3000:]))
+        notes = rows[0]["notes"]
+        self.assertTrue(any(n.startswith("B: in an event past 300 frames before its + (try 2)") for n in notes), notes)
+        self.assertIn("B: the menu came up on try 2", notes)
+        self.assertFalse(any(n.startswith("A: ") and "event" in n for n in notes), notes)
+
+    def test_an_event_wait_in_a_set_up_grows_its_limit_and_the_test_deadline(self):
+        """smoke-pause-wait-0121 (B #192, related case: test_pause's set-up wait): the event rule inside Pair.setup.
+        B's event runs 600 frames, one wall second per 10-frame step (60 s: past SETUP_LIMIT_S 30). The set-up ends
+        normally, its note names the growth, the test's deadline grew too. Before: SetupFail 'set-up took 60.0 s'."""
+        from unittest import mock
+        env = {"BT_FAKE_PAUSE_EVENT": "B", "BT_FAKE_PAUSE_EVENT_FRAMES": "600"}
+        patch = mock.patch.dict(os.environ, env)      # (the fake reads these at the press, not at its start)
+        patch.start()
+        self.addCleanup(patch.stop)
+        clock = SetupLimit.Clock()
+        pair = self.lane(**env)
+        pair.until_in_play("both", max_frames=P.READY_FRAMES)
+        pair.press("B", ["PLUS"], frames=4)                       # (the fake's B: an event begins, + ignored)
+        self.assertTrue(pair.state("B").get("event"))
+        step = pair.step_both
+
+        def timed(n):
+            clock.t += n / 10.0
+            return step(n)
+        pair.step_both = timed
+        pair.deadline = P.Deadline(50, clock=clock)            # (50 s: the 60 s event must grow it too)
+        end0 = pair.deadline.end
+        with pair.setup():
+            pair.until_in_play("both before", max_frames=P.READY_FRAMES, event_frames=1800, cap=end0 + 240)
+        self.assertEqual(pair.event_growth.get("games"), ["B"])
+        self.assertTrue(any(n.startswith("set-up 6") and "grown for an event" in n for n in pair.notes), pair.notes)
+        self.assertGreater(pair.deadline.end, end0)
+        self.assertLessEqual(pair.deadline.end, end0 + 240 + 1e-6)
+
+    def test_warp_without_the_ui_wait_leaves_the_case_and_until_in_play_waits(self):
+        """pause-press-0121-3 (B #158: force the case, do not wait for luck): warp_one(ui_wait=False) returns with A in
+        play and its play UI down (the fake's warp: down, up BT_FAKE_UI_LATE frames later); until_in_play then waits
+        and says so. The default warp_one still waits for the play UI (crawl-337-12)."""
+        pair = self.lane(BT_FAKE_UI_LATE="60")
+        pair.until_in_play("both", max_frames=P.READY_FRAMES)
+        pair.warp_one("A", "KakarikoVillage_Child", "Kakariko_WellSide", ui_wait=False)
+        self.assertEqual(pair.play_ui("A"), "down")
+        self.assertTrue(pair.in_play(pair.state("A")))
+        pair.until_in_play("both", max_frames=P.READY_FRAMES)
+        self.assertEqual(pair.play_ui("A"), "up")
+        self.assertTrue(any(n.startswith("A: in play with its play UI down: waited ") for n in pair.notes), pair.notes)
+        pair.warp_one("A", "KakarikoVillage_Child", "Kakariko_WellSide")
+        self.assertEqual(pair.play_ui("A"), "up")
+
+    def test_suite_forced_case_test_passes(self):
+        """The fake suite's test_pause_after_play_ui_down: PASS, its set-up note names the hit, the wait is noted."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        out = os.path.join(tmp, "o")
+        p = pytest_run([".", "--fake", "--out", out, "-q", "-k", "test_pause_after_play_ui_down", "--no-smoke-gate",
+                        "--no-rerun"], env={"BT_FAKE_UI_LATE": "60"})
+        rows = [r for r in summary(out)["tests"] if r["test"].split("::")[-1] == "test_pause_after_play_ui_down"]
+        self.assertEqual(len(rows), 1, p.stdout[-3000:])
+        self.assertEqual(rows[0]["result"], "PASS", (rows[0], p.stdout[-3000:]))
+        notes = " | ".join(rows[0].get("notes") or [])
+        self.assertIn("forced case hit: A in play at frame ", notes)
+        self.assertIn("A: in play with its play UI down: waited ", notes)
 
 
 class SetupLimit(unittest.TestCase):
@@ -1993,6 +2216,25 @@ class LaneCheck(unittest.TestCase):
         with self.assertRaisesRegex(P.SetupFail, "no server"):
             P.lane_check(self.tmp, 1)
 
+    def test_kept_difficulty_left_by_an_earlier_run(self):
+        """A game folder with a coop-difficulty.ini (a kept difficulty, read once at game start, offered to every
+        automatic session; lane1-A/lane2-A 2026-11-26 kept Custom hp=300, B #148): lane_check names it (the boot puts
+        it aside: lane_files.py, B #149 tunic-look-0121), and kept_difficulty, the check after the boot
+        (bt_plugin._lane_files_proof), still SETUP-FAILs on it."""
+        for x in "AB":
+            self.make(self.tmp, x, server=self.server)
+        f = os.path.join(self.tmp, "lane1-A", "coop-difficulty.ini")
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write("# kept\nauto = 0\npreset = custom\nhp = 300\n")
+        info = P.lane_check(self.tmp, 1)
+        self.assertIn("coop-difficulty.ini present", info["lane_files"]["A"])
+        self.assertNotIn("coop-difficulty.ini present", info["lane_files"]["B"])
+        with self.assertRaisesRegex(P.SetupFail, r"lane1-A.coop-difficulty\.ini holds a kept difficulty from an "
+                                                 r"earlier run \(auto = 0 preset = custom hp = 300\)"):
+            P.kept_difficulty(os.path.dirname(f))
+        os.remove(f)
+        self.assertEqual(P.lane_check(self.tmp, 1)["commit"], "ae97cc772")
+
     def test_not_installed(self):
         with self.assertRaisesRegex(P.SetupFail, "not installed by lane-game-for"):
             P.lane_check(self.tmp, 1)
@@ -2085,6 +2327,36 @@ class ImageCompare(unittest.TestCase):
             _I.merge("RGB", (b_, r_, g_)).save(os.path.join(self.tmp, "hue.png"))   # (channels rotated: a hue shift)
         self.assertFalse(imagecheck.compare(os.path.join(self.tmp, "hue.png"), green, 0.80)["ok"])
 
+    def test_box_compares_only_its_part(self):
+        """pause-press-0121-3: the pause page's right half shows the live world behind it (it moves); test_pause compares
+        only the page's own part (check_shot box). A change outside the box is not seen, one inside it still fails."""
+        from PIL import Image, ImageDraw
+        def pic(name, left, right):
+            im = Image.new("RGB", (640, 360), (30, 80, 30))
+            d = ImageDraw.Draw(im)
+            d.rectangle(left, fill=(220, 30, 30))
+            d.rectangle(right, fill=(40, 40, 200))
+            path = os.path.join(self.tmp, name + ".png")
+            im.save(path)
+            return path
+        box = (0.0, 0.0, 0.56, 1.0)
+        ref = pic("ref", (40, 40, 120, 100), (420, 40, 600, 300))
+        world = pic("world", (40, 40, 120, 100), (380, 200, 630, 350))     # (only the "world" right of the box moved)
+        page = pic("page", (40, 200, 120, 260), (420, 40, 600, 300))       # (the page itself changed)
+        self.assertFalse(imagecheck.compare(world, ref, 0.90)["ok"])        # (whole picture: the world fails it)
+        r = imagecheck.compare(world, ref, 0.90, box=box)
+        self.assertTrue(r["ok"], r)
+        self.assertIn("(box [0.0, 0.0, 0.56, 1.0])", r["why"])
+        self.assertEqual(r["box"], list(box))
+        self.assertFalse(imagecheck.compare(page, ref, 0.90, box=box)["ok"])
+        # (several boxes: the lowest one counts; a change in the second box fails though the first matches)
+        bar = pic("bar", (40, 40, 120, 100), (420, 0, 600, 30))
+        two = [box, (0.0, 0.0, 1.0, 0.10)]
+        self.assertTrue(imagecheck.compare(world, ref, 0.90, box=two)["ok"])
+        r = imagecheck.compare(bar, ref, 0.90, box=two)
+        self.assertFalse(r["ok"], r)
+        self.assertEqual(r["box"], [list(box), [0.0, 0.0, 1.0, 0.10]])
+
     def test_no_reference_is_never_ok(self):
         keep = os.path.join(self.tmp, "keep")
         r = imagecheck.compare(self.paths["a"], os.path.join(self.tmp, "refs", "x-A.png"), 0.5, keep_dir=keep)
@@ -2145,6 +2417,29 @@ class BootProof(unittest.TestCase):
             self.assertEqual(st[x]["scene"], "KakarikoVillage_Child")
         self.assertTrue(any("B in Graveyard_Child" in n for n in pair.notes), pair.notes)
 
+    def test_a_game_left_at_the_title_by_its_boot_script_is_loaded(self):
+        """smoke-load-0130: rc13 d08907ee1 / rc14 7ed4fd5e3 smoke, B's boot script's last A (Load) did not land and B
+        sat on the Load confirm until the boot proof's 240 s ran out. The proof presses A on that game until it loads;
+        a game in play (A here) is never pressed."""
+        pair = self.lane(BT_FAKE_BOOT_AT_TITLE="B")
+        self.assertIsNone(pair.state("B")["scene"])
+        st = pair.boot_ready("KakarikoVillage_Child")
+        for x in ("A", "B"):
+            self.assertTrue(pair.in_play(st[x]), st[x])
+        self.assertTrue(any("B was left at the title" in n for n in pair.notes), pair.notes)
+        self.assertFalse(any("A was left" in n for n in pair.notes), pair.notes)
+        self.assertIsNone(pair.log["A"].find("fake: A pressed in play"), "A was pressed in play")
+
+    def test_a_game_in_play_with_no_map_is_never_pressed_and_is_named(self):
+        """puppet-split-423-2 (rc12c d98cb3364 smoke2): A loaded its save and played, but the bridge had no map
+        (Longshot's per-player hook did not see our Link), so the state's scene was None and the boot proof took A for
+        a game at the title: A every 2 s in play. Now A is never pressed and the SETUP-FAIL names the missing map."""
+        pair = self.lane(BT_FAKE_BOOT_NO_MAP="A")
+        self.assertIsNone(pair.state("A")["scene"])
+        with self.assertRaisesRegex(P.SetupFail, r"^boot: .*A loaded a save but the bridge has no map"):
+            pair.boot_ready("KakarikoVillage_Child", max_frames=120)
+        self.assertIsNone(pair.log["A"].find("fake: A pressed in play with no map", pos=0), "A was pressed in play")
+
     def test_a_game_that_stays_in_its_event_is_setup_fail_boot(self):
         pair = self.lane(BT_FAKE_BOOT_STUCK="B")
         with self.assertRaisesRegex(P.SetupFail, r"^boot: .*B"):
@@ -2189,6 +2484,138 @@ class BootProof(unittest.TestCase):
         pair = self.intro_pair(self.INTRO_FAKE.replace("game.frame + 300", "0"))
         with self.assertRaisesRegex(P.SetupFail, r"^boot: BridgeError: timeout"):
             pair.boot_ready("BossStage", max_frames=100)
+
+    def test_an_intro_longer_than_the_load_ceiling_is_waited_out(self):
+        """row215-309d7180: Twinrova's intro ran on at the boot proof's 2400 frames, which bound a load, and was
+        SETUP-FAIL boot. A game IN AN EVENT gets BOOT_EVENT_FRAMES (the 300-frame intro here, past max_frames 100),
+        and the deadline grows once for those frames (BOOT_STEP_FPS)."""
+        pair = self.intro_pair(self.INTRO_FAKE)
+        before = pair.deadline.seconds
+        st = pair.boot_ready("BossStage", max_frames=100)
+        for x in ("A", "B"):
+            self.assertTrue(pair.in_play(st[x]), st[x])
+        self.assertTrue(any(n.startswith("boot: ") and "in an event after 100 frames: waited on up to %d"
+                            % P.BOOT_EVENT_FRAMES in n for n in pair.notes), pair.notes)
+        # (a fast lane: the deadline never ran low, so nothing grew; the growth is by time left, not a frame count)
+        self.assertEqual(pair.deadline.seconds - before, 0)
+
+    def slow(self, pair, seconds, s_per_frame=0.15):
+        """A slow lane: pair's deadline on a fake clock that each step moves s_per_frame per frame (0.15 = 6.6 fps,
+        row286-wake-182cd53b-3's lane 1: 1580 frames in BOOT_READY_S 240 s)."""
+        now = [0.0]
+        pair.deadline = P.Deadline(seconds, clock=lambda: now[0])
+        real = pair.step_both
+
+        def step_both(frames=1):
+            real(frames)
+            now[0] += frames * s_per_frame
+        pair.step_both = step_both
+        return now
+
+    def test_a_slow_lane_steps_an_intro_past_the_boot_deadline(self):
+        """row286-wake-182cd53b-3: on a 6.6 fps lane the boot proof hit BOOT_READY_S 240 s at ~1580 frames, before
+        the old once-at-2400 growth; Twinrova's stepped intro is 2700 / 2880 frames (probe-intro-182cd53b). Now the
+        deadline is kept EVENT_SLACK_S ahead while a game is in its event: a 3000-frame intro boots (2400 = 360 s
+        here), and the growth stays bounded by the event's frames."""
+        pair = self.intro_pair(self.INTRO_FAKE.replace("game.frame + 300", "game.frame + 3000"))
+        now = self.slow(pair, P.BOOT_READY_S)
+        st = pair.boot_ready("BossStage")
+        for x in ("A", "B"):
+            self.assertTrue(pair.in_play(st[x]), st[x])
+        self.assertGreater(now[0], P.BOOT_READY_S)            # (it really ran past the old 240 s)
+        grown = pair.deadline.seconds - P.BOOT_READY_S
+        self.assertGreater(grown, 0)
+        self.assertLessEqual(grown, now[0] - P.BOOT_READY_S + P.EVENT_SLACK_S + 1e-6)
+        self.assertTrue(any(n.startswith("boot: A+B in an event before the frame ceiling") or
+                            n.startswith("boot: A+B in an event after") for n in pair.notes), pair.notes)
+
+    def test_a_slow_lane_event_that_never_ends_is_setup_fail_by_the_boot_cap(self):
+        """review-tests-153-8: the lane's first boot has no enclosing deadline; a game stepping on in an event that
+        never ends (frame ceiling out of reach: BOOT_EVENT_FRAMES raised) is SETUP-FAIL boot by BOOT_EVENT_CAP_S
+        past the boot deadline, the event named, never an unbounded wait."""
+        from unittest import mock
+        pair = self.intro_pair(self.INTRO_FAKE.replace("game.frame + 300", "10 ** 9"))
+        now = self.slow(pair, P.BOOT_READY_S)
+        with mock.patch.object(P, "BOOT_EVENT_FRAMES", 10 ** 7):
+            with self.assertRaisesRegex(P.SetupFail, r"^boot: TestTimeout: timeout after"):
+                pair.boot_ready("BossStage")
+        self.assertLessEqual(now[0], P.BOOT_READY_S + P.BOOT_EVENT_CAP_S + 5)
+        self.assertGreater(now[0], P.BOOT_READY_S + P.BOOT_EVENT_CAP_S - P.EVENT_SLACK_S)
+        self.assertTrue(any("capped by the boot's event cap" in n for n in pair.notes), pair.notes)
+
+    def test_a_slow_lane_with_no_event_keeps_the_boot_deadline(self):
+        """Only an event grows it: a slow lane whose games are loading (stale samples, no event) still times out at
+        BOOT_READY_S, SETUP-FAIL boot, the deadline not grown."""
+        pair = self.lane(BT_FAKE_STALE_FRAMES=100000)
+        self.slow(pair, P.BOOT_READY_S)
+        with self.assertRaisesRegex(P.SetupFail, r"^boot: TestTimeout: timeout after 240 s"):
+            pair.boot_ready("KakarikoVillage_Child")
+        self.assertEqual(pair.deadline.seconds, P.BOOT_READY_S)
+
+    def test_the_event_growth_never_passes_an_enclosing_deadline(self):
+        """review-rows-c130-8 S2: inside Pair.recover the growth is capped at the recovery's own deadline end."""
+        pair = self.intro_pair(self.INTRO_FAKE)
+        self.slow(pair, 20.0)                       # (20 s left < EVENT_SLACK_S: the rule wants to grow at once)
+        cap = pair.deadline.end + 5.0
+        pair._boot_grow_cap = cap
+        with self.assertRaisesRegex(P.SetupFail, r"^boot: TestTimeout"):   # (the 300-frame intro needs 45 s here)
+            pair.boot_ready("BossStage", max_frames=100)
+        self.assertLessEqual(pair.deadline.end, cap + 1e-6)
+        self.assertTrue(any("capped by the enclosing deadline" in n for n in pair.notes), pair.notes)
+
+    def test_recover_sets_the_cap_to_its_outer_deadline_and_resets_it(self):
+        pair = self.intro_pair(self.INTRO_FAKE)
+        seen = {}
+
+        def stepped(scene, max_frames, outer, t0, box):
+            seen["cap"], seen["end"] = pair._boot_grow_cap, outer.end
+            return {}
+        pair._recover_stepped = stepped
+        pair.recover("BossStage")
+        self.assertEqual(seen["cap"], seen["end"])
+        self.assertIsNone(pair._boot_grow_cap)
+
+    def test_a_load_keeps_the_load_ceiling(self):
+        """Only an event gets the longer wait: a stale sample past max_frames is SETUP-FAIL at max_frames."""
+        pair = self.lane(BT_FAKE_STALE_FRAMES=5000)
+        with self.assertRaisesRegex(P.SetupFail, r"^boot: AssertionError: both games in play after the boot: not "
+                                                 r"after 100 frames \(~3 s of game\); A: scene=.*not_ready="):
+            pair.boot_ready("KakarikoVillage_Child", max_frames=100)
+
+    def test_an_event_past_its_ceiling_names_the_event_and_its_last_cut(self):
+        """The catching check: the SETUP-FAIL's first line says which event each game waited on, how long the module
+        saw it run and its last cut (row215-309d7180 said only 'event=True')."""
+        fake = self.INTRO_FAKE.replace("game.frame + 300", "10 ** 9").replace(
+            "    return {'ok': False",
+            "    game.say(\"coop: event: our Link's event began: 0x106d8c0100 kind 0 (2 in the session); names seen: "
+            "none\")\n    game.say(\"coop: event: our Link is still in its event after 211 s (0 actors claimed)\")\n"
+            "    game.say(\"coop: objects: anim Enemy_DungeonBoss_Kotake 0x1 'AS-C07-Enemy_DungeonBoss_Kotake-0' "
+            "(ours)\")\n    return {'ok': False")
+        pair = self.intro_pair(fake)
+        from unittest import mock
+        with mock.patch.object(P, "BOOT_EVENT_FRAMES", 200):
+            with self.assertRaises(P.SetupFail) as cm:
+                pair.boot_ready("BossStage", max_frames=100)
+        msg = str(cm.exception)
+        self.assertRegex(msg, r"^boot: AssertionError: both games in play after the boot \(a game in an event at 100 "
+                              r"frames: the event ceiling\): not after 100 frames \(~3 s of game\); A: scene=BossStage "
+                              r".*event=True")
+        for x in ("A", "B"):
+            self.assertRegex(msg, r"; %s \(in its event since 'our Link's event began: 0x106d8c0100 "
+                                  r"kind 0 \(2 in the session\); names seen: none', 'still in its event after 211 s', last cut "
+                                  r"'AS-C07-Enemy_DungeonBoss_Kotake-0', 200 frames stepped here\)" % x)
+
+    def test_an_event_that_ended_in_the_log_is_not_named(self):
+        pair = self.intro_pair(self.INTRO_FAKE)
+        pair.log["A"].mark()
+        with open(pair.log["A"].path, "a", encoding="utf-8") as f:
+            f.write("coop: event: our Link's event began: 0x1 kind 0 (1 in the session); names seen: none\n"
+                    "coop: event: our Link's event ended after 0.6 s\n")
+        self.assertEqual(pair.event_note("A", 10), "")
+        with open(pair.log["A"].path, "a", encoding="utf-8") as f:
+            f.write("coop: event: our Link's event began: 0x2 kind 0 (2 in the session); names seen: none\n")
+        self.assertEqual(pair.event_note("A"), " (in its event since 'our Link's event began: 0x2 kind 0 (2 in the "
+                                               "session); names seen: none')")
 
     def test_a_stale_sample_is_stepped_not_judged(self):
         pair = self.lane(BT_FAKE_STALE_FRAMES=50)
@@ -2297,6 +2724,160 @@ class CommitSampler(unittest.TestCase):
             self.assertGreater(b, 1 << 20)
         else:
             self.assertIsNone(b)
+
+
+class NoCs(unittest.TestCase):
+    """no_cs.has_character_select reads the boot's mod list in the game's log, not the pick Int (hair-link-7,
+    leather-nocs-309d7180: co-op's own Characters tab puts CharacterMenu_SelectedCharacter in the pack, so B without the
+    mod still had it and every no-CS test SETUP-FAILed). Lines as that run's game-out-A/B.txt wrote them."""
+    A_BOOT = ["[hos host] mods: contents/0400486024DEC000/coop-puppet: 41275 RomFS files (23 replace the game's)",
+              "[hos host] mods: OoT Character Select: ExeFS E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips: built into the game",
+              "[hos host] mods: OoT Character Select: 6903 RomFS files (20 replace the game's, 6883 added), ExeFS patches",
+              "[hos host] mods: 2 mods from %USERPROFILE%\lane1-A\mods: 48190 RomFS entries"]
+    B_BOOT = ["[hos host] mods: %USERPROFILE%\lane1-B-nocs\mods\coop-mods.list: 1 rows",
+              "[hos host] mods: 1 mods from %USERPROFILE%\lane1-B-nocs\mods: 1789 RomFS entries",
+              "[hos sead::MainThread] mods: Sequence/CharacterMenu.module.ainb <- ...\coop-puppet\romfs\Sequence\..."]
+
+    def pair_with(self, logs):
+        import no_cs
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+
+        class _P:
+            log = {}
+        for x, lines in logs.items():
+            path = os.path.join(d, "game-out-%s.txt" % x)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+            _P.log[x] = P.Log(path)
+        return no_cs, _P
+
+    def test_mod_list_not_pick_int(self):
+        no_cs, p = self.pair_with({"A": self.A_BOOT, "B": self.B_BOOT})
+        self.assertTrue(no_cs.has_character_select(p, "A"))
+        self.assertFalse(no_cs.has_character_select(p, "B"))
+        no_cs.prove(p)   # (the leather-nocs-309d7180 games: B without the mod, A with it)
+
+    def test_b_with_the_mod_fails(self):
+        no_cs, p = self.pair_with({"A": self.A_BOOT, "B": self.A_BOOT})
+        with self.assertRaisesRegex(AssertionError, "B still has Character Select"):
+            no_cs.prove(p)
+
+    def test_a_without_the_mod_fails(self):
+        no_cs, p = self.pair_with({"A": self.B_BOOT, "B": self.B_BOOT})
+        with self.assertRaisesRegex(AssertionError, "A has no Character Select"):
+            no_cs.prove(p)
+
+    def test_last_boot_counts(self):
+        # (a relaunch in the same log: only the last boot's block is read, both ways)
+        no_cs, p = self.pair_with({"A": self.B_BOOT + self.A_BOOT, "B": self.A_BOOT + self.B_BOOT})
+        self.assertTrue(no_cs.has_character_select(p, "A"))
+        self.assertFalse(no_cs.has_character_select(p, "B"))
+
+    def test_no_mod_list_is_not_a_guess(self):
+        no_cs, p = self.pair_with({"A": ["[hos host] boot: image 96 MB"], "B": self.B_BOOT})
+        with self.assertRaisesRegex(AssertionError, "its mod list is not known"):
+            no_cs.has_character_select(p, "A")
+
+
+class LaneFilesProof(unittest.TestCase):
+    """bt_plugin._lane_files_proof (B #149, tunic-look-0121): the boot's steps.txt says each game's co-op files were put
+    back (hookshot.py restore_lane_files) and no kept difficulty is left after it (pair.kept_difficulty, 9aef275d7)."""
+
+    def setUp(self):
+        import bt_plugin as B
+        self.B = B
+        self.tmp = tempfile.mkdtemp()
+        self.folders = [os.path.join(self.tmp, "lane1-%s" % x) for x in "AB"]
+        for d in self.folders:
+            os.makedirs(d)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def steps(self, *lines):
+        with open(os.path.join(self.tmp, "steps.txt"), "w", encoding="utf-8") as f:
+            f.write("".join("18:00:20 %s\n" % ln for ln in lines))
+
+    def test_both_said(self):
+        self.steps("A: save baseline restored", "A: lane files: put back: coop-options.ini = the kit's (x)",
+                   "B: save baseline restored", "B: lane files: the known set (nothing changed)")
+        got = self.B._lane_files_proof(self.tmp, self.folders, 1)
+        self.assertEqual(got["B"], "B: lane files: the known set (nothing changed)")
+        self.assertTrue(got["A"].startswith("A: lane files: put back"))
+
+    def test_a_game_not_said_is_setup_fail(self):
+        """An older harness, or a boot with --no-restore: no line, SETUP-FAIL (never a run on the lane's leftovers)."""
+        self.steps("A: save baseline restored", "A: lane files: the known set (nothing changed)",
+                   "B: save baseline restored")
+        with self.assertRaisesRegex(P.SetupFail, r"lane1 boot: B's co-op files were not put back"):
+            self.B._lane_files_proof(self.tmp, self.folders, 1)
+
+    def test_kept_by_switch_is_setup_fail(self):
+        """--keep-lane-files (an old row's run script) is never a bridge run's boot."""
+        self.steps("A: lane files: KEPT as they are (--keep-lane-files)", "B: lane files: the known set (nothing changed)")
+        with self.assertRaisesRegex(P.SetupFail, r"lane1 boot: A's co-op files were not put back"):
+            self.B._lane_files_proof(self.tmp, self.folders, 1)
+
+    def test_solo_needs_a_only(self):
+        self.steps("A: lane files: the known set (nothing changed)")
+        self.assertEqual(list(self.B._lane_files_proof(self.tmp, self.folders[:1], 1)), ["A"])
+
+    def test_kept_difficulty_after_the_boot_is_setup_fail(self):
+        self.steps("A: lane files: the known set (nothing changed)", "B: lane files: the known set (nothing changed)")
+        with open(os.path.join(self.folders[1], "coop-difficulty.ini"), "w", encoding="utf-8") as f:
+            f.write("preset = hard\n")
+        with self.assertRaisesRegex(P.SetupFail, r"lane1 boot: .*lane1-B.coop-difficulty\.ini holds a kept difficulty"):
+            self.B._lane_files_proof(self.tmp, self.folders, 1)
+
+
+class BootSaveOrderTest(unittest.TestCase):
+    """smoke-pause-b-0130: Pair.boot_ready's save-order proof. rc17s 4ae70a92e smoke: the host's save came in on B
+    (game-out-B.txt:1656) before B's own load (:1912 slot_03; A slot_00), so smoke-pause-B FAILED on B's other save's
+    rupees and ammo. Such a boot is a SETUP-FAIL naming the race, never a later test's FAIL."""
+
+    IN = "[hos host] coop: save: the host's save is in (172231 bytes, the host loaded a save, transfer 3128234533)"
+
+    @staticmethod
+    def plays(slot):
+        return "[hos Presentation Thread] coop: save: our game plays %s (the game loaded it)" % slot
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def pair(self, a_lines, b_lines):
+        pair = P.Pair.__new__(P.Pair)
+        pair.c, pair.log = {"A": None, "B": None}, {}
+        for x, lines in (("A", a_lines), ("B", b_lines)):
+            path = os.path.join(self.tmp, "game-out-%s.txt" % x)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+            pair.log[x] = P.Log(path)       # (from the end: the proof reads since 0, the whole boot)
+        return pair
+
+    def test_the_rc17s_race_is_a_setup_fail(self):
+        pair = self.pair(["coop: title", self.plays("slot_00")], ["coop: title", self.IN, "x", self.plays("slot_03")])
+        with self.assertRaisesRegex(P.SetupFail, r"boot: B played slot_03, A slot_00: the host's save came in on B "
+                                                 r"\(its log line 2\) before B's own load \(line 4\)"):
+            pair._boot_save_order()
+
+    def test_the_passing_order_is_fine(self):
+        # (rc17q f5c11a38c: B loaded slot_00 at :2780, the host's save came in at :2905)
+        self.pair([self.plays("slot_00")], [self.plays("slot_00"), self.IN])._boot_save_order()
+
+    def test_same_slot_or_no_lines_is_fine(self):
+        self.pair([self.plays("slot_00")], [self.IN, self.plays("slot_00")])._boot_save_order()
+        self.pair(["coop: title"], [self.IN, self.plays("slot_03")])._boot_save_order()   # (no patch 0025 line)
+        # (another slot by the test's own choice, with no host's save before it: not this race)
+        self.pair([self.plays("slot_00")], [self.plays("slot_03"), self.IN])._boot_save_order()
+
+    def test_one_game_only_is_fine(self):
+        pair = self.pair([self.plays("slot_00")], [self.IN, self.plays("slot_03")])
+        pair.c = {"A": None}
+        pair._boot_save_order()
 
 
 if __name__ == "__main__":

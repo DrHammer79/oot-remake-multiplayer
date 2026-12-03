@@ -2,6 +2,7 @@
 #include "coop_mods_runtime.h"
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -10,11 +11,15 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
+
 #include <vector>
 
 #include <monocypher.h>
 
+#include "coop/protocol/mod_world.hpp"
+#include "coop_exit_thread.h"
 #include "coop_hook.h"
 #include "coop_mod_plugins.h"
 #include "coop_mod_screens.h"
@@ -43,6 +48,27 @@
 
 namespace CoopModsRuntime {
 
+CoopModScreens::Sound ScreenSound(const HosCoopApi* api, void* ctx, std::uint64_t screen, const char* name) {
+    if (api == nullptr || api->call == nullptr || ctx == nullptr || screen == 0 ||
+        api->size < offsetof(HosCoopApi, scratch) + sizeof(api->scratch) || api->scratch == nullptr) {
+        return CoopModScreens::Sound::kNoCall;
+    }
+    const CoopModScreens::Reader read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+    const CoopModScreens::ScratchCall call = [api, ctx](std::uint64_t offset, std::uint64_t x0,
+                                                        const std::vector<std::uint8_t>& block, std::uint64_t x1_at,
+                                                        std::optional<std::uint64_t> x2_at) -> std::optional<std::uint64_t> {
+        const std::uint64_t at = api->scratch(ctx, block.data(), block.size());
+        if (at == 0) return std::nullopt;
+        HosCoopCall k{};
+        k.function = CoopRuntime::MainBase() + offset;
+        k.x[0] = x0, k.x[1] = at + x1_at, k.x[2] = x2_at ? at + *x2_at : 0;
+        std::uint64_t r = 0;
+        if (api->call(ctx, &k, &r) == 0) return std::nullopt;
+        return r;
+    };
+    return CoopModScreens::PlaySound(read, call, CoopRuntime::MainBase(), screen, name);
+}
+
 namespace {
 
 std::unique_ptr<CoopMods::Loader> g_loader;
@@ -55,7 +81,7 @@ std::atomic<std::uint64_t> g_hooks{0};
 std::mutex g_mine_mutex;
 std::optional<coop::protocol::ModList> g_mine;   // (the mods with zero hashes until g_hashed)
 bool g_hashed = false;                           // (g_mine_mutex)
-std::thread g_hasher;
+CoopExitThread::Thread g_hasher;   // (crash-age-0130: coop_exit_thread.h)
 std::atomic<bool> g_stop_hashing{false};
 // (mod API v2) The module's table and co-op's own busy answer (SetGame).
 const HosCoopApi* g_api = nullptr;
@@ -117,24 +143,11 @@ bool ChooseFocused(void* ctx, std::uint64_t screen) {
     return true;
 }
 
-// (mod API v2) play_sound: the screen's own menu sound by name, on its update (CoopModScreens::kScreenSound): the name
-// into the call's scratch memory, then the game's searchAndEmit on the screen's xlink user. False when the screen has no
-// such sound.
+// (mod API v2) play_sound: the screen's own menu sound by name, on its update (ScreenSound). False when the screen has no
+// sound user, its user does not know the name, or a call could not be made (row 424: the screen sound call itself
+// returns nothing to test).
 bool PlaySound(void* ctx, std::uint64_t screen, const std::string& name) {
-    if (g_api == nullptr || g_api->call == nullptr || ctx == nullptr || screen == 0 ||
-        g_api->size < offsetof(HosCoopApi, scratch) + sizeof(g_api->scratch) || g_api->scratch == nullptr) {
-        return false;
-    }
-    const std::uint64_t at = g_api->scratch(ctx, name.c_str(), name.size() + 1);
-    if (at == 0) {
-        return false;
-    }
-    HosCoopCall k{};
-    k.function = CoopRuntime::MainBase() + CoopModScreens::kScreenSound;
-    k.x[0] = screen;
-    k.x[1] = at;
-    std::uint64_t x0 = 0;
-    return g_api->call(ctx, &k, &x0) != 0 && (x0 & 1) != 0;
+    return CoopModsRuntime::ScreenSound(g_api, ctx, screen, name.c_str()) == CoopModScreens::Sound::kStarted;
 }
 
 std::string Env(const char* name) {
@@ -358,6 +371,17 @@ void Start() {
     g_rando = std::make_unique<CoopRando::Rando>(*g_loader, std::move(rando));
     g_rando->Start();  // before the list for co-op is made: it may switch seeds
     CoopShopSale::SetSeedHasShops(g_rando->SeedHasShops());  // docs/items.md "One-time sales": read at Host/Join
+    CoopShopSale::SetSeedTradeShuffle(g_rando->SeedShufflesTrade());  // OOTRR 0.9.0: the trade step is OOTRR's own
+    {
+        // Row 331 (docs/items.md, "Randomizer tokens"): a seed that places a token off a Skulltula (or one whose
+        // placements are not read: a hand-put folder) lets another one-time pickup pay for a token gain first.
+        const bool tokens = g_rando->PlaysSeed() && (!g_rando->SeedRead() || g_rando->SeedTokensElsewhere());
+        CoopShopSale::SetSeedTokensElsewhere(tokens);
+        if (tokens) {
+            CoopRuntime::Log("coop: randomizer: the seed places Gold Skulltula tokens off the Skulltulas: a token "
+                             "from a chest, pot or reward counts as that pickup's");
+        }
+    }
     {
         // Row 237 (coop_story.h GiftShuffled): a story gift whose spot this run's seed gives another item is neither
         // held nor mended; a seed whose placements are not read (a hand-put folder) counts as shuffled everywhere.
@@ -553,6 +577,76 @@ std::uint64_t HeldButtons() {
 
 bool FileSelectRuns() {
     return g_running && g_host->FileSelectRuns();
+}
+
+namespace {
+// Seed gate: a row the server counts as a randomizer seed (its mod id randomizer-..., coop/protocol/mod_world.hpp
+// is_seed_id), or one whose folder is named so in any case: switched off, unless it is `keep`.
+bool SeedRowsOff(const std::string& keep, std::string* problem) {
+    bool ok = true;
+    for (const CoopMods::Row& r : g_loader->Rows()) {
+        std::string low = r.name;
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool seed = coop::protocol::is_seed_id(r.id) || low.rfind(CoopRando::kSeedPrefix, 0) == 0;
+        if (seed && r.on && (keep.empty() || !CoopMods::NameSame(r.name, keep))) {
+            ok = g_loader->SetOn(r.name, false, problem) && ok;
+        }
+    }
+    return ok;
+}
+}  // namespace
+
+bool AdoptSeed(const std::string& seed, const std::string& preset, const std::string& settings, std::string* problem) {
+    if (!g_loader || !g_rando) {
+        if (problem != nullptr) *problem = "the mod loader is not running";
+        return false;
+    }
+    // Off first, then the values, then on: one build, of the host's seed (each Set runs the randomizer's check).
+    const char* folder = CoopRando::kFolder;
+    const bool ok = g_loader->Set(folder, "on", "0", problem) && g_loader->Set(folder, "seed", seed, problem) &&
+                    g_loader->Set(folder, "preset", preset.empty() ? "default" : preset, problem) &&
+                    g_loader->Set(folder, "settings", settings, problem) && g_loader->Set(folder, "on", "1", problem) &&
+                    SeedRowsOff(CoopRando::FolderFor(seed, CoopRando::SettingsString(settings).empty()
+                                                               ? (preset.empty() ? std::string("default") : preset)
+                                                               : CoopRando::SettingsString(settings)),
+                                problem);   // (a seed folder of another case or id the randomizer's own check passes over)
+    CoopRuntime::Log(std::string("coop: seed gate: the host's randomizer seed ") + seed + " (" +
+                     CoopRando::SettingsName(CoopRando::SettingsString(settings).empty() ? preset : settings) +
+                     ") becomes this game's own" + (ok ? "" : ": a setting could not be written"));
+    return ok;
+}
+
+bool SeedsOff(std::string* problem) {
+    if (!g_loader) {
+        if (problem != nullptr) *problem = "the mod loader is not running";
+        return false;
+    }
+    bool ok = g_loader->Set(CoopRando::kFolder, "on", "0", problem);
+    ok = SeedRowsOff({}, problem) && ok;   // (also a seed folder put in by hand: the host plays none)
+    CoopRuntime::Log(std::string("coop: seed gate: the randomizer and every seed folder off (the host plays the base "
+                                 "game)") + (ok ? "" : ": a switch could not be written"));
+    return ok;
+}
+
+Adoption Adopting(const std::string& folder) {
+    Adoption a;
+    if (!g_loader || !g_rando) {
+        a.status = "the mod loader is not running";
+        return a;
+    }
+    a.status = g_rando->Status();
+    if (g_rando->Building()) {
+        a.building = true;
+        return a;
+    }
+    g_loader->Refresh();   // (a seed built just now: its folder in the rows)
+    for (const CoopMods::Row& r : g_loader->Rows()) {
+        if (CoopMods::NameSame(r.name, folder) && r.on) {
+            a.ready = true;
+            break;
+        }
+    }
+    return a;
 }
 
 }  // namespace CoopModsRuntime

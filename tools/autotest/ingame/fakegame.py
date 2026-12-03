@@ -19,13 +19,20 @@ file) with any of these hooks, each called for every fake game (A and B), in fil
     move_step(game, pos) -> pos|None each frame of a `move`, Link's next [x, y, z]: return a changed one (a wall)
     state(game, st)                  change the state dict in place
 A hook reacts only where its row is (its scene, its switch, its BT_FAKE_* selftest variable), so ports never collide.
+B #149 (banner-steady-0121, chartab-0121): a hook never answers every call nor writes a shared state key for other
+rows. Two guards: (1) a state key (st['menu'], st['banner'], ...) set by one module's hook and then replaced by another
+module's in the same state is a 'fake-guard:' line (module log + <fake>/fake-guard.txt, tests/test_ingame.py fails on
+it); (2) tests/test_ingame.py FakeIsolation: each test file's result alone == its result in the whole fake suite.
 """
 import importlib.util
 import json
 import math
 import os
+import re
 import socket
 import threading
+
+import game_names   # (the ONE item name table: the state's equips are the game's own value names)
 
 FAKES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fakes")
 
@@ -57,6 +64,21 @@ LINK_LIFE = ("PlayerStatus.Life", "PlayerStatus.MaxLife")
 STICK_FRAMES = 2
 
 
+def most_max_life():
+    """The game's most hearts in quarters, read from the module's one value (coop/host/include/coop/host/
+    game_items.hpp kMostMaxLife; never a copy): our Link's component keeps no more (volvagia-rocks-309d7180)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "coop", "host", "include",
+                        "coop", "host", "game_items.hpp")
+    with open(path, encoding="utf-8") as f:
+        m = re.search(r"kMostMaxLife\s*=\s*(\d+)\s*\*\s*(\d+)\s*;", f.read())
+    if not m:
+        raise RuntimeError("fakegame: no 'kMostMaxLife = A * B;' in %s" % path)
+    return int(m.group(1)) * int(m.group(2))
+
+
+MOST_MAX_LIFE = most_max_life()
+
+
 class FakeGame:
     def __init__(self, tag, folder, lane, env=(), fakes=(), solo_log=None, boot=""):
         self.tag, self.folder, self.lane, self.boot = tag, folder, lane, boot
@@ -64,6 +86,7 @@ class FakeGame:
         os.makedirs(os.path.join(folder, "playtest", "dumps"), exist_ok=True)
         os.makedirs(os.path.join(folder, "playtest", "shots"), exist_ok=True)
         self.log_path = os.path.join(folder, "game-out-%s.txt" % tag)
+        self.folder_path, self.guarded = os.path.abspath(folder), set()
         self.lock = threading.RLock()
         self.frame, self.paused, self.scene = 100, False, "KokiriForest_Child"
         self.pos, self.facing = [0.0 if tag == "A" else 4.0, 0.0, 0.0], 0.0
@@ -78,6 +101,12 @@ class FakeGame:
         # (the play UI up again BT_FAKE_UI_LATE frames after a warp, default 20; a tag in BT_FAKE_UI_NEVER: never)
         self.ui_late = int(os.environ.get("BT_FAKE_UI_LATE", "20") or 20)
         self.ui_never = tag in os.environ.get("BT_FAKE_UI_NEVER", "")
+        # (the play UI down: + is refused, as the real game does, crawl-337-12 / gate-pause-309d7180. BT_FAKE_BOOT_UI_DOWN=A:
+        # A's boot leaves its play UI down for BT_FAKE_BOOT_UI_FRAMES frames (default 120) after the bridge is up,
+        # gate-pause-309d7180's A: its boot load's 'down' :4323, a soldier event, 'up' only at :5052 after the test's +.
+        # That A was already in the default boot's scene (its script's own teleport), so the boot proof warped nothing:
+        # the fake's A starts there too, else boot_ready's warp (and its own play UI wait) would hide the case)
+        self.ui_down = False
         # (the game's first-use "Ocarina Audio Input" box on the boot's first D-pad Left, Pair.ocarina_out: the free-Ocarina
         # event line at once, 'plays the ocarina' only after B closes it; probe-ocarina-2f14b333)
         self.box, self.box_seen = False, False
@@ -90,6 +119,21 @@ class FakeGame:
             self.scene, self.event = "Graveyard_Child", True
         self.stale_until = self.frame + int(os.environ.get("BT_FAKE_STALE_FRAMES", "0") or 0)
         open(self.log_path, "w").close()
+        # (BT_FAKE_BOOT_AT_TITLE=B: the boot script's last A did not land, B is left on the file select's Load confirm,
+        # rc13/rc14 smoke end-B.png; smoke-load-0130. Only the boot proof's selftest sets it)
+        if tag in os.environ.get("BT_FAKE_BOOT_AT_TITLE", ""):
+            self.at_title = True
+            self.say("coop: live events: the title: the game's earlier event requests are forgotten")
+        # (BT_FAKE_BOOT_NO_MAP=A: the save is loaded and Link plays, but the bridge has no map, so the state's scene is
+        # None: rc12c d98cb3364, Longshot's per-player hook did not see our Link; puppet-split-423-2. Boot proof selftest)
+        self.no_map = tag in os.environ.get("BT_FAKE_BOOT_NO_MAP", "")
+        if self.no_map:
+            self.say("coop: live events: the title: the game's earlier event requests are forgotten")
+            self.say("coop: save: the game loaded a save (its own load nodes)")
+        if tag in os.environ.get("BT_FAKE_BOOT_UI_DOWN", ""):
+            self.scene, self.ui_down = "KakarikoVillage_Child", True
+            self.say("coop: native ui: the game's play UI is down (a scene load or the title): no screen is live")
+            self.later(int(os.environ.get("BT_FAKE_BOOT_UI_FRAMES", "120") or 120), self.ui_up)
         me, them = (1, 2) if tag == "A" else (2, 1)
         self.say("coop: multiplayer tab: test: to-title.now in %s starts the way back to the title" % folder)
         if solo_log:     # (bt_plugin --solo: game A alone, what the module logs with no server: solo.IDLE)
@@ -99,6 +143,13 @@ class FakeGame:
             self.say("coop: puppet: P%d CoopPuppet_Child_Green spawned after 120 ms" % them)
         if tag == "A":
             self.say("coop: drawing over Hookshot's picture")
+        # (the host's boot mod list, as a real game-out: no_cs.has_character_select reads it; the no-CS switch drops
+        # the mod on that game only, lanes.py nocs)
+        cs = not self.env_on("COOP_TEST_NO_CHARACTER_SELECT=1")
+        self.say("mods: contents/0400486024DEC000/coop-puppet: 41275 RomFS files")
+        if cs:
+            self.say("mods: OoT Character Select: 6903 RomFS files (20 replace the game's, 6883 added), ExeFS patches")
+        self.say("mods: %d mods from %s: 48190 RomFS entries" % (2 if cs else 1, os.path.join(folder, "mods")))
         for h in hooks(self.fakes, "setup"):
             h(self)
         self.equip_later()
@@ -124,6 +175,11 @@ class FakeGame:
         else:
             done()
 
+    def ui_up(self):
+        self.ui_down = False
+        self.say("coop: native ui: the game's play UI is up (patch 0018's HUD screen ran since the load): its screens are "
+                 "live")
+
     def say(self, line):
         with open(self.log_path, "a", encoding="utf-8") as f:
             f.write("[hos fake] %s\n" % line)
@@ -140,8 +196,12 @@ class FakeGame:
             for _, fn in due:
                 fn()
             if os.path.exists(os.path.join(self.folder, "to-title.now")):
+                with open(os.path.join(self.folder, "to-title.now"), "rb") as f:
+                    stay = f.read(15).startswith(b"stay")
                 os.remove(os.path.join(self.folder, "to-title.now"))
                 self.say("coop: multiplayer tab: test: back to the title asked (to-title.now)")
+                if stay:                                      # (coop_pause.cpp: the text 'stay', no Continue on the title)
+                    self.say("coop: multiplayer tab: test: to-title.now 'stay': no Continue on the title")
                 self.title_asked = True
                 if self.tag in os.environ.get("BT_FAKE_TO_TITLE_GIVES_UP", ""):   # (the pilot's way back, both games)
                     self.later(60, lambda: self.say("coop: pause tab: back to the title: given up (the menu did not "
@@ -163,9 +223,27 @@ class FakeGame:
         st = self.base_state()
         for h in hooks(self.fakes, "actors"):
             st["world"]["actors"].extend(h(self) or [])
+        owner = {}
         for h in hooks(self.fakes, "state"):
+            before = {k: id(v) for k, v in st.items()}
             h(self, st)
+            for k, v in st.items():
+                if before.get(k) == id(v):
+                    continue
+                if owner.get(k, h.__module__) != h.__module__:
+                    self.guard("state key %r set by %s, then replaced by %s" % (k, owner[k], h.__module__))
+                owner[k] = h.__module__
         return st
+
+    def guard(self, what):
+        """B #149: a fake module stepped on another's state (see the docstring's guards)."""
+        line = "fake-guard: %s: %s" % (self.tag, what)
+        if line in self.guarded:
+            return
+        self.guarded.add(line)
+        self.say(line)
+        with open(os.path.join(os.path.dirname(self.folder_path), "fake-guard.txt"), "a", encoding="utf-8") as f:
+            f.write(line + "\n")
 
     def age(self):
         """Link's age, from the game's own flag as the real game keeps it (Sequence_IsChildhood: 1 child, 0 adult;
@@ -176,11 +254,11 @@ class FakeGame:
 
     def base_state(self):
         live = self.in_play()
-        return {"frame": self.frame, "paused": self.paused, "scene": self.scene if not self.at_title else None,
+        return {"frame": self.frame, "paused": self.paused, "scene": self.scene if not self.at_title and not self.no_map else None,
                 "pos": list(self.pos) if live else None, "facing": self.facing if live else None,
                 "age": self.age() if live else None, "loading": False if live else None, "event": self.event if live else None,
                 "not_ready": None if live else "no fresh Link sample", "control": True,
-                "equips": {"weapon": "KokiriSword", "shield": None, "head": self.head, "armor": "Kokiri", "boots": "Normal"},
+                "equips": {"weapon": game_names.KOKIRI_SWORD, "shield": None, "head": self.head, "armor": None, "boots": None},
                 "coop": {"players": [{"number": 1, "name": "A", "state": "connected"},
                                      {"number": 2, "name": "B", "state": "connected"}]},
                 "world": {"actors": [{"id": 1, "name": "CoopPuppet_Child_Green", "kind": "player",
@@ -203,8 +281,14 @@ class FakeGame:
     def write_link_life(self, name, value):
         """A give or flag of a Life flag: into Link's component (the fixed module), or, with BT_FAKE_LIFE_FLAG_ONLY=1,
         the flag alone, which the next frame puts back: then the bridge's did_not_stick reply (else None)."""
+        was = self.link_life[name]
+        if name == "PlayerStatus.MaxLife" and value > MOST_MAX_LIFE and value > was:
+            # (the game keeps no more than its most: the frames put it back, the bridge's read-back says so)
+            self.run(STICK_FRAMES)
+            return {"ok": False, "error": "did_not_stick",
+                    "message": "did not stick: %s written %d, the game put back %d within %d frames"
+                               % (name, value, was, STICK_FRAMES)}
         if os.environ.get("BT_FAKE_LIFE_FLAG_ONLY") == "1":
-            was = self.link_life[name]
             self.run(STICK_FRAMES)
             return {"ok": False, "error": "did_not_stick",
                     "message": "did not stick: %s written %d, the game put back %d within %d frames"
@@ -223,6 +307,10 @@ class FakeGame:
             self.paused = False
         elif cmd == "state":
             r.update(self.state())
+        elif cmd == "key" and m.get("key") is not None:
+            # (a key no row's fake takes: co-op leaves it, Longshot's, never played: docs/playtest.md `key`. Here, not in
+            # fakes/f1_event.py, which answered every key for every row: B #149)
+            r.update(key=m.get("key"), vk=0, taken=False, longshot="none")
         elif cmd in ("step", "input"):
             r["from"] = self.frame
             if cmd == "input":
@@ -244,13 +332,12 @@ class FakeGame:
             # (the real module's lines, hookshot/src/coop_hookshot.cpp Frame: the load takes the play UI down, the HUD
             # screen's run after the arrival puts it up; BT_FAKE_UI_LATE=N frames later, default 20; a tag in
             # BT_FAKE_UI_NEVER: never up again, Pair._until_play_ui's SETUP-FAIL)
+            self.ui_down = True
             self.say("coop: native ui: the game's play UI is down (a scene load or the title): no screen is live")
             self.say("coop: native ui: scene load ended (Sequence_IsLoadingBanc): screens handed out once the game's "
                      "HUD screen has run")
             if not self.ui_never:
-                self.later(self.ui_late,
-                           lambda: self.say("coop: native ui: the game's play UI is up (patch 0018's HUD screen ran "
-                                            "since the load): its screens are live"))
+                self.later(self.ui_late, self.ui_up)
             self.equip_later()
             r.update(arrived=True, via="teleport", map=m["scene"], state=self.state())
         elif cmd == "move":
@@ -275,10 +362,15 @@ class FakeGame:
             if m.get("item") in LINK_LIFE:
                 name = m["item"]
                 was = self.link_life[name]
-                lost = self.write_link_life(name, was + 4 if name == "PlayerStatus.MaxLife" else max(was, 1))
-                if lost:
-                    return dict(lost, frame=self.frame, paused=self.paused)
-                r["result"] = "%s %d -> %d" % (name, was, self.link_life[name])
+                # (the module's give: max life +4 up to the game's most, coop_cheat_give.cpp Wanted)
+                want = min(was + 4, max(was, MOST_MAX_LIFE)) if name == "PlayerStatus.MaxLife" else max(was, 1)
+                if want == was:
+                    r["result"] = "no change: %s already %d" % (name, was)
+                else:
+                    lost = self.write_link_life(name, want)
+                    if lost:
+                        return dict(lost, frame=self.frame, paused=self.paused)
+                    r["result"] = "%s %d -> %d" % (name, was, self.link_life[name])
             else:
                 r["result"] = "given"
             self.run(STICK_FRAMES)     # (the bridge's read-back)
@@ -324,13 +416,25 @@ class FakeGame:
         if any(taken):
             return
         o, me = self.other, 1 if self.tag == "A" else 2
-        if "PLUS" in buttons:
+        if "PLUS" in buttons and self.ui_down:
+            self.say("fake: + refused: the play UI is down")    # (the real game's refusal, crawl-337-12)
+        elif "PLUS" in buttons and not self.menu_pause and self.tag in os.environ.get("BT_FAKE_PAUSE_EVENT", "") and \
+                not getattr(self, "pause_event_done", False):
+            # (BT_FAKE_PAUSE_EVENT=B: B's first + lands as a game event begins, the game ignores it and the event runs
+            # 90 frames: the soldier's talk at the Kakariko warp spot, rc4 smoke rc0121-48acee02 B :6353 / :7692;
+            # BT_FAKE_PAUSE_EVENT_FRAMES=N: N frames instead, rc8's events ran past READY_FRAMES)
+            self.pause_event_done, self.event = True, True
+            self.say("fake: + ignored: an event began")
+            self.later(int(os.environ.get("BT_FAKE_PAUSE_EVENT_FRAMES") or 90), lambda: setattr(self, "event", False))
+        elif "PLUS" in buttons:
             # (BT_FAKE_PAUSE_STUCK=B: B's pause page opens and never closes again, the game a test left on a pause page,
             # tb-gate-ui-f9f3b9c2 test_pause FAIL; only a relaunch brings it back: Pair.recover, crawl-337-11)
             if not (self.menu_pause and self.tag in os.environ.get("BT_FAKE_PAUSE_STUCK", "")):
                 self.menu_pause = not self.menu_pause
         if "A" in buttons and getattr(self, "title_asked", False) and not self.at_title:
             self.say("fake: A pressed in play after the way back was asked")   # (load_both must never: pilot A :7015)
+        if self.no_map and "A" in buttons:
+            self.say("fake: A pressed in play with no map")
         if self.at_title and "A" in buttons:
             self.later(30, lambda: (setattr(self, "at_title", False), setattr(self, "title_asked", False)))
             return
@@ -362,6 +466,8 @@ class FakeGame:
     def walk(self, yaw, strength, frames):
         """`move` (docs/playtest.md): 0.1 m a frame toward world yaw (0 = +z, 90 = +x); a fakes/ module's move_step
         may change each step (a wall). From row-53-ocarina-5's b829adf93, made generic by the file's owner."""
+        if frames > 0 and strength > 0:
+            self.facing = yaw % 360          # a stick push turns Link toward it (the real game: state.facing follows)
         for _ in range(frames):
             pos = [self.pos[0] + 0.1 * strength * math.sin(math.radians(yaw)), self.pos[1],
                    self.pos[2] + 0.1 * strength * math.cos(math.radians(yaw))]
@@ -384,6 +490,8 @@ class FakeGame:
         elif w[0] == "face":
             dx, dz = float(w[1]) - self.pos[0], float(w[2]) - self.pos[2]
             self.facing = math.degrees(math.atan2(dx, dz)) % 360
+            self.say("coop: test face %.2f %.2f: Link at %.2f %.2f turned to yaw %.1f deg" % (
+                float(w[1]), float(w[2]), self.pos[0], self.pos[2], math.degrees(math.atan2(dx, dz))))
         elif w[0] == "wear" and w[1] == "head":
             self.head = None if w[2] == "none" else w[2]
         elif w[0] == "dress":

@@ -95,7 +95,9 @@ public:
     // under kBehindUs), so over a slow line the copy stays in its samples like the puppet that shot it (at a
     // fixed 100 ms it ran past the newest sample at 150-350 ms ping: carried on, held, then jumped).
     static constexpr std::uint64_t kBehindUs = 100'000;
-    static constexpr std::size_t kKeep = 16;
+    // Row 392 (review): sampled up to every 33 ms and shown up to 600 ms late (ShowDelay::kMaxUs): 16 points were
+    // 528 ms, so on a slow link the copy sat on its oldest point. 24: 759 ms (static_assert in coop_spawn.cpp).
+    static constexpr std::size_t kKeep = 24;
     Vec3 Shown(std::uint64_t now_us, bool ballistic, std::uint64_t behind_us = kBehindUs) const;
     // Held still at `at` (the owner's remove): no more carrying on. A shown
     // copy goes on to `at` (taken as kStopAfterUs after the last sample, a
@@ -173,7 +175,7 @@ inline constexpr std::uint64_t kHeldBehindUs = 100'000;
 // be shown kHeldBehindUs late, between two of them.
 class HeldPath {
 public:
-    static constexpr std::size_t kKeep = 16;
+    static constexpr std::size_t kKeep = 24;  // row 392: as Track::kKeep
     // Older or equal times, and points that are not finite, are dropped.
     void Add(const Point& p);
     void Clear() { points_.clear(); }
@@ -270,21 +272,40 @@ public:
     static constexpr std::uint64_t kKeepUs = 1'500'000;
     static constexpr std::size_t kKeep = 64;
 
+    // What one of our actors is (PvP gap 8: a hit on a player's _Pvp copy names it): a shot's or blast's made
+    // object id (the spawn sync's own), or our Link's cast field (Din's Fire's dome, CoopSpawn::CastFieldKey).
+    struct Shot {
+        std::optional<coop::protocol::ObjectId> made;
+        bool blast = false;  // a bomb or a bombchu (CoopProjectiles::Info::blasts)
+        bool cast = false;   // a cast field, not a projectile: Was() does not name it
+        std::uint8_t cause = 0;  // a shot's or blast's DamageCause (CauseOf its kind), the 242 ledger's item kind
+    };
+
     void Note(std::uint64_t address, std::uint64_t now_us);
+    void Note(std::uint64_t address, std::uint64_t now_us, const Shot& what);
     bool Was(std::uint64_t address, std::uint64_t now_us) const;
+    // The shot, blast or cast at `address`, kept as Was keeps it; nothing when it is none of ours.
+    std::optional<Shot> Find(std::uint64_t address, std::uint64_t now_us) const;
     void Reset();
 
 private:
+    struct Seen {
+        std::uint64_t address = 0;
+        std::uint64_t last_us = 0;
+        Shot what;
+    };
     mutable std::mutex mutex_;
-    std::deque<std::pair<std::uint64_t, std::uint64_t>> seen_;  // address, last seen
+    std::deque<Seen> seen_;
 };
 
 OwnShots& TheOwnShots();
 
-// Whose hit an enemy's newest hit record names (its attacker actor): ours when our Link (a sword, a stick, the
-// hammer, a shield bash) or one of our own projectiles made it. Anything else (a projectile copy's blast, an
-// explosion actor, another enemy) is not known to be ours.
-bool HitIsOurs(std::uint64_t attacker, std::uint64_t our_link, const OwnShots& shots, std::uint64_t now_us);
+// Whose hit an enemy's newest hit record names (its attacker actor, CoopHitReplay::ResolveAttacker): ours when our
+// Link (a sword, a stick, the hammer, a shield bash), the piece in our Link's sword slot (`our_sword`, 0: none) or one
+// of our own projectiles made it. Anything else (a projectile copy's blast, an explosion actor, another enemy) is not
+// known to be ours.
+bool HitIsOurs(std::uint64_t attacker, std::uint64_t our_link, const OwnShots& shots, std::uint64_t now_us,
+               std::uint64_t our_sword = 0);
 
 // Issue 151 (fishing-2). A cast lure: Weapon_Lure or Weapon_SinkingLure. The
 // spawn sync shares ours (copies are model-only stand-ins, so another

@@ -192,7 +192,7 @@ def setup(n, from_a, from_b, dry=False, say=print, kit=None, busy=running_in):
 # writes (fill), copies of the rest. Its own lane-server.txt (written LAST: a half-made folder never passes
 # pair.lane_check) names lane B's module, commit and server, plus nocs_of=lane<N>-B.
 SERVER_TXT = "lane-server.txt"
-PACK_TOOL_ARGS = ("--title-rows", "--pause-tab")   # (kit-paths.ps1 Get-KitPackArgs: the kit's pack command)
+PACK_TOOL_ARGS = ("--title-rows", "--pause-tab", "--puppet-body=auto", "--puppet-liftable=auto", "--puppet-pvp=auto", "--puppet-carry")   # (kit-paths.ps1 Get-KitPackArgs: the kit's pack command)
 
 
 def read_fields(path):
@@ -556,7 +556,7 @@ def live_lock(root, name, alive=hs.pid_alive, now=None):
     if not os.path.isdir(p):
         return ""
     info = hs.lock_info(p)
-    if info.get("pid") and info.get("host") in (hs.host_id(), hs.socket.gethostname()) and alive(int(info["pid"])):
+    if info.get("pid") and info.get("host") in (hs.host_id(), hs.socket.gethostname()) and not hs.owner_gone(info, alive):
         return info.get("owner", "?")
     if not hs.lock_stale(p, now=now, alive=alive):
         return info.get("owner", "?")
@@ -640,14 +640,23 @@ def lock_name(n, game=None):
     return "lane%d" % n if not game else "lane%d-%s" % (n, game)
 
 
-def overlaps(root, n, game=None, alive=hs.pid_alive):
+def overlaps(root, n, game=None, alive=hs.pid_alive, say=None):
     """The live locks that share a game with lock_name(n, game): a pair and its games exclude each other, A and B
-    do not."""
+    do not. With `say` (lock_acquire, which holds lock_name(n, game) at that moment), a stale one is said and broken
+    (puppet-split-423-2: lane1-A.lock of a watchdog killed outright stayed in the folder, and every later look had to
+    judge its owner again; at 18:12 that pid named another process and the lane was refused)."""
     out = []
     for name in ([lock_name(n)] if game else [lock_name(n, x) for x in "AB"]):
         p = os.path.join(root, hs.LOCK_NAMES[name])
-        if os.path.isdir(p) and not hs.lock_stale(p, alive=alive):
+        if not os.path.isdir(p):
+            continue
+        why = hs.lock_stale(p, alive=alive)
+        if not why:
             out.append("%s (%s)" % (hs.LOCK_NAMES[name], hs.lock_info(p).get("owner", "?")))
+        elif say is not None:
+            say("lock: %s held by %s is stale (%s): breaking it" % (hs.LOCK_NAMES[name],
+                                                                   hs.lock_info(p).get("owner", "?"), why))
+            shutil.rmtree(p, ignore_errors=True)
     return out
 
 
@@ -657,12 +666,14 @@ def lock_acquire(n, owner, wait=0.0, root=None, say=print, sleep=time.sleep, clo
     game; blocked: lets it go again and retries. A game build takes build-game.lock first, then looks for lane locks
     (hs.build), so of the two one always sees the other; the same holds for a pair and one of its games."""
     root = root or hs.main_root(REPO)
-    check = check or (lambda r: blockers(r) + overlaps(r, n, game))
+    check = check or (lambda r: blockers(r) + overlaps(r, n, game, say=say))
     name = lock_name(n, game)
     end = clock() + wait
     while True:
         b = []
-        if hs.lock_acquire(root, name, owner, wait=0, say=lambda *_: None, pid=pid):
+        # (puppet-split-423-2) a lock whose owner is gone (dead pid, or a pid reused by another process) is broken by
+        # hs.lock_acquire: that one line is said, so the job's log shows whose lock was taken over
+        if hs.lock_acquire(root, name, owner, wait=0, say=lambda m: say(m) if "stale" in m else None, pid=pid):
             b = check(root)
             if not b:
                 say("lock: %s.lock taken by %s" % (name, owner))

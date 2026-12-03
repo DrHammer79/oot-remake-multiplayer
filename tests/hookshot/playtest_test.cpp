@@ -126,9 +126,16 @@ TEST_CASE("playtest: the hold is told it ended on a step, a stop and the idle ti
         Gate gate(0.05);  // the idle time runs out
         watch(gate);
         FakeGame game(gate);
-        REQUIRE(gate.Pause(2s));
-        std::this_thread::sleep_for(300ms);
-        CHECK_FALSE(gate.Held());
+        // Not Pause's answer: under load the 0.05 s idle time can end the hold before this thread wakes to see it
+        // (Pause then says false, a flake). The hold's own start and end callbacks are waited for instead.
+        (void)gate.Pause(2s);
+        const auto until = std::chrono::steady_clock::now() + 5s;
+        while ((starts.load() == 0 || starts.load() != ends.load() || gate.Held()) &&
+               std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(5ms);
+        }
+        CHECK(starts.load() >= 1);  // it was held
+        CHECK_FALSE(gate.Held());   // and the idle time ended it
         CHECK(starts.load() == ends.load());
     }
 }
@@ -433,6 +440,12 @@ TEST_CASE("playtest: every command parses, ids come back as given") {
     CHECK(Parse(R"({"cmd":"key","key":"F12"})")->vk == 0x7Bu);
     CHECK(Parse(R"({"cmd":"key","key":"T"})")->vk == static_cast<std::uint32_t>('T'));
     CHECK(Parse(R"({"cmd":"key","key":"7"})")->vk == static_cast<std::uint32_t>('7'));
+    // typing-blink-0121: the chat box's own keys, and typed characters
+    CHECK(Parse(R"({"cmd":"key","key":"Esc"})")->vk == 0x1Bu);
+    CHECK(Parse(R"({"cmd":"key","key":"Enter"})")->vk == 0x0Du);
+    CHECK(Parse(R"({"cmd":"key","key":"Backspace"})")->vk == 0x08u);
+    CHECK(Parse(R"({"cmd":"key","text":"hello there"})")->chars == "hello there");
+    CHECK(Parse(R"({"cmd":"key","text":"hello there"})")->vk == 0u);
 }
 
 TEST_CASE("playtest: bad requests are refused with a reason, never acted on") {
@@ -476,8 +489,13 @@ TEST_CASE("playtest: bad requests are refused with a reason, never acted on") {
     // key: F1 to F12, A to Z, 0 to 9 only (the pad is `input`, text is `act chat`)
     CHECK(ParseError(R"({"cmd":"key"})").find("key") != std::string::npos);
     for (const char* bad : {"f1", "F0", "F01", "F13", "TAB", "t", "", "F1 "}) {
-        CHECK(ParseError(std::string(R"({"cmd":"key","key":")") + bad + "\"}").find("F1 to F12") != std::string::npos);
+        CHECK(ParseError(std::string("{\"cmd\":\"key\",\"key\":\"") + bad + "\"}").find("F1 to F12") != std::string::npos);
     }
+    CHECK(ParseError(R"({"cmd":"key","text":""})").find("printable") != std::string::npos);
+    CHECK(ParseError(R"({"cmd":"key","text":"tab\there"})").find("printable") != std::string::npos);
+    CHECK(ParseError(std::string("{\"cmd\":\"key\",\"text\":\"") + std::string(65, 'a') + "\"}").find("64") !=
+          std::string::npos);
+    CHECK(ParseError(R"({"cmd":"key","key":"T","text":"x"})").find("not both") != std::string::npos);
     CHECK_FALSE(ValidTag(std::string(65, 'a')));
     CHECK(ParseError(std::string(kMaxLine + 1, ' ')).find("64 KB") != std::string::npos);
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <string_view>
 // Row 287 (Phantom Ganon falls through the floor after a hand-over): the game's own change of a boss's CCT move
 // state, called by the module for a boss that was a copy and is made ours. No emulator code: tested in
 // tests/lichii/move_state_test.cpp. Not wired into the boss sync yet (reports: shooter-287-222).
@@ -45,5 +46,12 @@ bool Done(std::uint32_t result);
 // owned it until now. Both known and different: the owner's. A state the game has no slot for (3 and above) is
 // never asked.
 std::optional<std::uint32_t> AtMadeOurs(std::optional<std::uint32_t> ours_now, std::optional<std::uint32_t> owners);
+// Row 287 (fall guard): the move state a boss fights in, which the game's own return to its battle place sets
+// (ExecuteDungeonBossGanondorfReturnToBattleBasePosition, the only NextMoveState 2 of Phantom Ganon's pack:
+// reports/phantom-ganon-287.md 3; his CCT stood in 2 the whole fight on both games, offline/phantom-ganon-287-4
+// run-182cd53b move probe). Put back at its fight start, the boss is put in this state too: the put-back moves its
+// body only, and a body left in the knock-down's state 1 fell again (tester-01111 log: fell, fell, "again: left").
+// Nothing for a boss whose battle state is not read (no guess).
+std::optional<std::uint32_t> BattleState(std::string_view boss);
 
 }  // namespace CoopMoveState

@@ -33,10 +33,16 @@
 
 namespace coop::host {
 
+// The game's most hearts: PlayerStatus.MaxLife in quarter hearts (20 hearts). Our Link's Life component never keeps
+// more: a write of 84 came back as 80 within 2 frames with no co-op line (volvagia-rocks-309d7180 B, 2026-11-27
+// 03:47). The one value the give, the hearts-to-Link walk and NG+ use.
+inline constexpr std::int32_t kMostMaxLife = 20 * 4;
+
 enum class ItemRule : std::uint8_t {
   max,         // shared: everyone takes the highest value (owned items, upgrade tiers)
   any,         // shared: true for everyone once true for anyone (IsGet, songs, map, ...)
-  mirror,      // shared: the last change is copied (trade items: handing one over takes it)
+  mirror,      // shared: the last change is copied (trade items: handing one over takes it); a held value on both
+               // sides stays each game's own (OOTRR 0.9.0's parked -1: merge_item)
   count,       // shared: each change (+1 got, -1 used) is added to everyone's value
   per_player,  // never sent (rupees, ammo, life, bottle contents, equipped gear)
   bits,        // shared: a bit set for anyone is set for everyone (a dungeon's floors on its map)
@@ -363,7 +369,7 @@ constexpr std::array<Hold, 11> kHolds{{
 }  // namespace trade
 
 // The step to raise our SubEvent_GetSwordBigGoron to, or nothing: the step of
-// the furthest trade item held (StockNum > 0), when it is above ours. Only
+// the furthest trade item held (StockNum not 0: OOTRR 0.9.0 parks one at -1), when it is above ours. Only
 // forward; never from NotReady (the quest manager readies it; a child or a
 // game before it is left alone), never to Complete; our step unread or not in
 // the list leaves it alone, and so does an unread item.
@@ -527,6 +533,13 @@ class LoadMend {
   bool pending(std::uint32_t item) const {
     return std::find(pending_.begin(), pending_.end(), item) != pending_.end();
   }
+  // The game starts loading a save (its own load node): the items noted before it were judged against a game with
+  // no save in it (the title: every item reads 0, so every one looked new). The save decides now. An item it lacks
+  // is written back by the load's reverts (no Link yet) and noted again; one it holds keeps the save's own ammo and
+  // gets its capacity only. Before, a guest who got the group's flags at the title had every ammo of the items it
+  // held filled to the bag (rc17e smoke rc0121-c679113ee, game B: seeds 43 -> 50, nuts 10 -> 20, 'items: 2
+  // capacities mended after a load').
+  void save_load_started() { pending_.clear(); }
 
  private:
   bool link_ = false;

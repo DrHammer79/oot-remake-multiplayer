@@ -13,6 +13,7 @@
 #include "coop_colors.h"
 #include "coop_hook.h"
 #include "coop_hookshot.h"
+#include "coop_talk_marks.h"
 #include "coop_hud.h"
 #include "coop_i18n.h"
 #include "coop_lobby_game.h"
@@ -22,6 +23,7 @@
 #include "coop_pause.h"
 #include "coop_pause_files.h"
 #include "coop_pause_tab.h"
+#include "coop_race_mode.h"
 #include "coop_room_list.h"
 #include "coop_save.h"
 #include "coop_title_menu.h"
@@ -97,6 +99,7 @@ Lobby Read(int max_players) {
     }
     l.hosting = seen.host != 0 && seen.host == seen.self;
     l.can_resync = !l.hosting && CoopSave::CanResync();   // (the guest's row; never solo or for the host)
+    l.race = CoopRaceMode::InForce();   // row 415: the session's mode, as the welcome or our Host set it
     l.max_players = l.hosting ? max_players : 0;
     if (l.hosting) {
         HosCoopStatus st{};
@@ -116,7 +119,10 @@ Lobby Read(int max_players) {
         p.colour = ColourWords(s.color);
         p.host_mutes = s.host_mutes;
         p.own_mutes = s.own_mutes;
-        p.talking = s.self ? CoopVoice::Talking() : CoopVoice::Speaking(s.number);
+        // Row 341: the same held marks as the name tag and the HUD (CoopHookshot::TalkMarks); the summary keeps its words.
+        const std::uint8_t marks = CoopHookshot::TalkMarks(s.number, s.self, s.status, s.host_mutes, s.own_mutes);
+        p.talking = (marks & CoopTalkMarks::kTalking) != 0;
+        p.mark = CoopHookshot::TalkSuffix(marks);   // (letters only: the summary has the words)
         if (s.dbno == proto::DbnoState::downed || s.dbno == proto::DbnoState::spectating) {  // spectating: still down
             p.life = Player::Life::downed;
         } else if (s.dbno == proto::DbnoState::out) {

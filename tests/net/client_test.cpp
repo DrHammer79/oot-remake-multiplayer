@@ -1015,7 +1015,11 @@ TEST_CASE("client: every refusal reason the protocol has is named") {
   CHECK(refuse_reason_text(proto::RefuseReason::banned).starts_with("the host banned you"));
   CHECK(refuse_reason_text(proto::RefuseReason::not_let_in).starts_with("the host did not let you in"));
   CHECK(refuse_reason_text(proto::RefuseReason::wrong_coop_version).starts_with("another co-op version"));
-  CHECK(refuse_reason_text(static_cast<proto::RefuseReason>(11)) == "unknown reason");
+  CHECK(refuse_reason_text(proto::RefuseReason::host_ended) == "the host ended the session");
+  CHECK(refuse_reason_text(proto::RefuseReason::wrong_world).find("randomizer seed") != std::string_view::npos);
+  CHECK(refuse_reason_text(proto::RefuseReason::world_not_ready).find("checking its randomizer seed") !=
+        std::string_view::npos);
+  CHECK(refuse_reason_text(static_cast<proto::RefuseReason>(13)) == "unknown reason");
 }
 
 TEST_CASE("client: send_chat sends CHAT and refuses empty, long or bad text") {
@@ -2772,90 +2776,59 @@ TEST_CASE("client: dropped by the server for a backlog, the reason is backlog, a
   REQUIRE(wait_event(client, server, events, EventKind::reconnected));
 }
 
-TEST_CASE("client world hold (row 281): held, no world message is sent, what comes is taken, chat goes on") {
+// Seed gate (docs/seed-gate.md): HELLO names the game's seeds, and waits for them; REFUSED wrong_world carries the
+// host's world to the game.
+TEST_CASE("client seed gate: no connection until the seeds are known, then HELLO names them") {
   FakeServer server;
-  Client client(config_for(server));
-  Events events;
-  REQUIRE(client.start());
-  welcome_as(client, server, events, 2, {{1, "Saria"}});
-  CHECK_FALSE(client.world_held());
-  client.set_world_held(true);
-  server.send(proto::FlagState{1, {bool_flag(7, true)}}, proto::kChannelProgress);
-  REQUIRE(wait_event(client, server, events, EventKind::flag_state));  // the host's world still comes in
-  const std::size_t from = server.received.size();
-  CHECK(client.set_flags(std::vector<proto::FlagEntry>{bool_flag(10, true)}));
-  CHECK(client.send_chat("hi"));
-  REQUIRE(pump(client, server, [&] { return server.find<proto::Chat>(from).has_value(); }));
-  CHECK_FALSE(server.find<proto::FlagSet>(from).has_value());
-  CHECK(client.held_dropped() == 1);
-  client.set_world_held(false);
-  const std::size_t later = server.received.size();
-  CHECK(client.set_flags(std::vector<proto::FlagEntry>{bool_flag(11, true)}));
-  REQUIRE(pump(client, server, [&] { return server.find<proto::FlagSet>(later).has_value(); }));
-}
-
-TEST_CASE("client world hold (row 281): the flags set while held go out when it ends, once") {
-  const auto delta = [](std::uint32_t hash, std::int32_t change) {
-    return proto::FlagEntry{hash, 0, proto::FlagKind::count_delta, static_cast<std::uint32_t>(change)};
+  ClientConfig config = config_for(server);
+  std::optional<std::vector<proto::ModEntry>> seeds;
+  int asked = 0;
+  config.seeds = [&] {
+    ++asked;
+    return seeds;
   };
-  FakeServer server;
-  Client client(config_for(server));
+  Client client(std::move(config));
   Events events;
   REQUIRE(client.start());
-  welcome_as(client, server, events, 2, {{1, "Saria"}, {3, "Zelda"}});
-  CHECK(client.set_flag(bool_flag(1, true)));  // before: sent, not answered yet
-  wait_received<proto::FlagSet>(client, server, 0);
-  client.set_world_held(true);
-  CHECK(client.set_flags(std::vector{bool_flag(10, true), bool_flag(11, true), delta(7, 2)}));
-  CHECK(client.set_flags(std::vector{bool_flag(11, false), delta(7, 3)}));
-  // The host's own word on 10 meanwhile settles it; its total of 7 has none of our changes.
-  server.send(proto::FlagState{1, {bool_flag(10, true), s32_flag(7, 50)}}, proto::kChannelProgress);
-  REQUIRE(wait_event(client, server, events, EventKind::flag_state));
-  std::size_t from = server.received.size();
-  client.set_world_held(false);
-  std::size_t at = wait_received<proto::FlagSet>(client, server, from);
-  CHECK(std::get<proto::FlagSet>(server.received[at].message).flags ==
-        std::vector<proto::FlagEntry>{delta(7, 5), bool_flag(11, false)});
-  CHECK(client.pending_flags().size() == 3);  // (1, 7 and 11: unanswered)
-  client.set_world_held(false);
-  CHECK(client.send_chat("hi"));
-  REQUIRE(pump(client, server, [&] { return server.find<proto::Chat>(from).has_value(); }));
-  CHECK(count_received<proto::FlagSet>(server, from) == 1);
+  pump(client, server, [&] {
+    events.drain(client);
+    return false;
+  }, 300);
+  CHECK(server.connects == 0);
+  CHECK(asked > 1);  // asked again while it waits
+  CHECK(events.count(EventKind::connect_failed) == 0);  // (not a failed attempt)
+  CHECK(events.count(EventKind::checking_seeds) == 1);  // said once
 
-  // Held while the host changes: the new host gets everything unanswered once it ends.
-  client.set_world_held(true);
-  from = server.received.size();
-  server.send(proto::Host{3}, proto::kChannelProgress);
-  REQUIRE(wait_event(client, server, events, EventKind::host_changed));
-  CHECK(client.world_held());
-  CHECK(count_received<proto::FlagSet>(server, from) == 0);
-  client.set_world_held(false);
-  at = wait_received<proto::FlagSet>(client, server, from);
-  CHECK(std::get<proto::FlagSet>(server.received[at].message).flags.size() == 3);
+  proto::ModEntry seed{"randomizer-abc", "", {}};
+  seed.hash[0] = 5;
+  seeds = std::vector<proto::ModEntry>{seed};
+  REQUIRE(pump(client, server, [&] { return server.find<proto::Hello>().has_value(); }));
+  const auto& hello = std::get<proto::Hello>(server.received[*server.find<proto::Hello>()].message);
+  CHECK(hello.seeds == std::vector<proto::ModEntry>{seed});
 }
 
-TEST_CASE("client world hold (row 281): a held guest that becomes the host is not held, and its world goes out") {
+TEST_CASE("client seed gate: REFUSED wrong_world is reported with the host's world, and not retried") {
   FakeServer server;
   Client client(config_for(server));
   Events events;
   REQUIRE(client.start());
-  welcome_as(client, server, events, 2, {{1, "Saria"}});
-  client.set_world_held(true);
-  CHECK(client.set_flag(bool_flag(10, true)));
-  const std::size_t from = server.received.size();
-  server.send(proto::PlayerLeft{1, proto::LeaveReason::left}, proto::kChannelSession);
-  server.send(proto::Host{2}, proto::kChannelProgress);
-  REQUIRE(wait_event(client, server, events, EventKind::host_changed));
-  CHECK_FALSE(client.world_held());
-  std::size_t at = wait_received<proto::FlagState>(client, server, from);  // (sent by the host change itself)
-  CHECK(std::get<proto::FlagState>(server.received[at].message).flags ==
-        std::vector<proto::FlagEntry>{bool_flag(10, true)});
-  CHECK(client.pending_flags().empty());
-  client.set_world_held(true);  // (the game's word from just before the change: the host is never held)
-  CHECK_FALSE(client.world_held());
-  const std::size_t later = server.received.size();
-  CHECK(client.send_flag_snapshot(std::vector<proto::FlagEntry>{bool_flag(10, true)}));
-  wait_received<proto::FlagSnapshot>(client, server, later);
+  REQUIRE(pump(client, server, [&] { return server.find<proto::Hello>().has_value(); }));
+  proto::JoinWorld world;
+  world.mismatch = proto::WorldMismatch::missing;
+  world.host_name = "Saria";
+  world.host_seeds = {proto::ModEntry{"randomizer-abc", "", {}}};
+  world.host_seeds[0].hash[0] = 5;
+  world.rando = {{"oot-remake-randomizer", "seed", "abc"}, {"oot-remake-randomizer", "settings", std::string(390, 'A')}};
+  server.send(proto::Refused{proto::RefuseReason::wrong_world, world}, proto::kChannelSession);
+  REQUIRE(wait_event(client, server, events, EventKind::refused));
+  const Event& refused = events.all[*events.find(EventKind::refused)];
+  CHECK(refused.refuse_reason == proto::RefuseReason::wrong_world);
+  REQUIRE(refused.world.has_value());
+  CHECK(*refused.world == world);
+  CHECK(refuse_reason_text(refused.refuse_reason).find("randomizer seed") != std::string_view::npos);
+  CHECK(client.state() == State::refused);
+  pump(client, server, [] { return false; }, 400);
+  CHECK(server.connects == 1);
 }
 
 TEST_CASE("client race mode: the host's setting stops world messages both ways, chat goes on") {
@@ -2882,4 +2855,25 @@ TEST_CASE("client race mode: the host's setting stops world messages both ways, 
   REQUIRE(pump(client, server, [&] { return server.find<proto::Chat>(from).has_value(); }));
   CHECK_FALSE(server.find<proto::FlagSet>(from).has_value());
   CHECK(client.race_dropped() == 2);
+}
+
+// defaults-0130: the server's kDisconnectHostEnded (HostService::stop, the host's own Leave) ends the client for good,
+// as a refusal of its own: "the host ended the session", no retry. A plain drop still comes back (test above).
+TEST_CASE("client: the host ended the session (kDisconnectHostEnded): it stops, says so, and does not join again") {
+  FakeServer server;
+  Client client(config_for(server));
+  Events events;
+  REQUIRE(client.start());
+  welcome_client(client, server);
+  REQUIRE(wait_event(client, server, events, EventKind::welcomed));
+  server.drop(coop::net::kDisconnectHostEnded);
+  REQUIRE(wait_event(client, server, events, EventKind::refused));
+  const Event& ended = events.all[*events.find(EventKind::refused)];
+  CHECK(ended.refuse_reason == proto::RefuseReason::host_ended);
+  CHECK(refuse_text(ended) == "the host ended the session");
+  CHECK(client.state() == State::refused);
+  CHECK(client.players().empty());
+  pump(client, server, [] { return false; }, 400);   // (well past the first retry delay)
+  CHECK(server.connects == 1);
+  CHECK(events.count(EventKind::disconnected) == 0);
 }

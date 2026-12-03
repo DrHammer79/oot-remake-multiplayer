@@ -41,12 +41,20 @@ from test_gear import AGE_FLAG, GATE, SCENE_CHILD, shots   # noqa: E402  (the sa
 from test_rows import need_child_in_play                   # noqa: E402
 
 FIELD = "HyruleField_Adult"                       # hs-epona-sync.A/B.txt 'warp HyruleField_Adult ...'
+# ... HyruleField_FrontOfMarket: the rows' own entrance (hs-epona-sync.A/B.txt:11/24). gate-ui-epona-0121: the port
+# warped with no entrance, so B landed at HyruleField_FrontOfLostWoodBridge (S 309d7180c gate-epona game-out-B 4806
+# 'teleport adult to HyruleField_Adult at HyruleField_FrontOfLostWoodBridge'), far from her spot: none in its list.
+FIELD_ENTRANCE = "HyruleField_FrontOfMarket"
+SPOT_WAIT = 240                                   # at most: hs-epona-sync.B.txt:27-28 'place ... # beside Epona' + 'wait 240'
 EPONA = "Animal_Epona_Adult"                      # the horse actor's name (every ride line below)
 EPONA_FIELD = (-100.47, 150.60, 264.55)           # hs-epona.B.txt header: the field Epona of a save that has not won her
 BESIDE = 1.5                                      # hs-epona.B.txt 'place -99.0 151.0 264.5 # beside Epona (1.5 m east)'
 WATCH = 10.0                                      # hs-epona-sync.A.txt 'place -100.5 151.0 254.5 # 10 m south'
-GET_EPONA = "Get_Epona"                           # 0x92431c55 (docs/flags.md; hs-epona-sync.B.txt setenum)
-COMPLETE, COMPLETE_HASH = "Complete", "0x4c0a63f4"   # epona-seen-run.ps1 header (the game's own quest line)
+# The quest's Enum by its GameData name (test_epona_294.QUEST, hash 0x92431c55, docs/flags.md). Was "Get_Epona": the
+# bridge knows no flag of that name ('coop: test setenum Get_Epona Complete: unknown (was -)', probe0121e-16ac9701
+# 2026-11-28 05:07, and flag_read value None), so its reads were None and its 'won' writes did nothing.
+GET_EPONA = "Step_Get_Epona"
+COMPLETE, COMPLETE_HASH = "Complete", "0x4c0a63f4"   # flag_read's enum value is the hash (test_epona_294.COMPLETE)
 SONG_ITEM = "Item_Melody_EponaSong"              # IsGet.Item_Melody_EponaSong (epona-seen-run.ps1 header, docs/items.md)
 # the rows' '#! switches' (hs-epona-sync.A/B.txt, hs-epona-seen.A/B.txt); LICHII_COOP_CHEATS=1 is the default boot's
 # own (scenarios/live-kakariko-child.A.txt), as test_gear.test_adult_gear_shown says.
@@ -85,7 +93,7 @@ def horse_pos(pair, x="B"):
 
 def face_rider(pair):
     """A faces B, camera behind A (hs-epona-*.A.txt 'face' + 'press ZL'), so A's shot holds B and the horse."""
-    b = pair.state("B")["pos"]
+    b = pair.pos("B")   # (fresh: right after a place the snapshot may be old; gate-epona-182cd53b 05:03)
     pair.act("A", "face %.2f %.2f" % (b[0], b[2]))
     pair.press("A", ["ZL"], frames=8)
 
@@ -118,7 +126,7 @@ def to_field(pair):
     for x in ("A", "B"):
         pair.flag(x, AGE_FLAG, 0)
     pair.step_both(60)
-    pair.warp_both(FIELD)
+    pair.warp_both(FIELD, entrance=FIELD_ENTRANCE)
     for x in ("A", "B"):
         s = pair.state(x)
         assert pair.in_play(s) and s.get("age") == "adult", "%s not an adult in play in %s (%s, %s)" % (
@@ -126,7 +134,9 @@ def to_field(pair):
 
 
 def quest(pair, x):
-    return pair.flag_read(x, GET_EPONA).get("value")
+    r = pair.flag_read(x, GET_EPONA)
+    assert r.get("kind") == "enum", "%s: %s reads as %s (not the quest's Enum)" % (x, GET_EPONA, r.get("kind"))
+    return r.get("value")
 
 
 B_ON = r"coop: ride: (?:we ride Animal_Epona_Adult|our Epona has us on her again)"   # coop_ride.cpp:493, 500-503
@@ -221,9 +231,13 @@ def test_epona_sync(pair):
     try:
         with pair.setup():
             to_field(pair)
-            h = horse_pos(pair)
-            assert h and math.dist(h[::2], EPONA_FIELD[::2]) < 5, "no %s standing at the field spot in B's world list (%s)" % (
-                EPONA, h)
+            # B beside her spot first, then the list (hs-epona-sync.B.txt:27-28): the rows never looked from the entrance
+            pair.act("B", "place %.2f %.2f %.2f" % (EPONA_FIELD[0] + BESIDE, EPONA_FIELD[1], EPONA_FIELD[2]))
+            pair.act("B", "face %.2f %.2f" % (EPONA_FIELD[0], EPONA_FIELD[2]))
+            def at_spot():   # (ends as soon as she is listed: the set-up's own 30 s)
+                h = horse_pos(pair)
+                return h if h and math.dist(h[::2], EPONA_FIELD[::2]) < 5 else None
+            h = pair.until("a %s standing at the field spot in B's world list" % EPONA, at_spot, max_frames=SPOT_WAIT)
             watch_from_south(pair, h)
         start = pair.log["A"].mark()
         if not mount(pair, B_RIDES):

@@ -203,7 +203,7 @@ TEST_CASE("game items: Alex's rule, item by item") {
            Want{kPocketEgg, ItemRule::mirror, true},    // trade item
            // Issue 171: Zelda's Letter on the max rule: showing it takes it
            // from the shower only (a max-rule drop is kept, never sent).
-           Want{0x6be5c3b0, ItemRule::max, true},
+           Want{0x6be5c3b0, ItemRule::any, true},
            Want{kRupees, ItemRule::per_player, true},   // rupees stay with the player
            Want{0xdb1bcd4f, ItemRule::per_player, true},  // bombs (ammo)
            Want{0xbd3ca2c6, ItemRule::max, true},       // the bomb bag tier is shared
@@ -252,6 +252,13 @@ TEST_CASE("game items: merge rules") {
   CHECK(merge_item(ItemRule::mirror, K::int32, 1, 0) == 0);  // the egg was handed over
   CHECK(merge_item(ItemRule::max, K::int32, 1, 0) == 1);     // the letter shown elsewhere: ours stays
   CHECK(merge_item(ItemRule::mirror, K::int32, 0, 1) == 1);
+  // OOTRR 0.9.0 parks a held trade item at -1: which held one is out stays each game's own; 0 and new still cross.
+  CHECK(merge_item(ItemRule::mirror, K::int32, 1, bits(-1)) == 1);         // a child parked it: ours stays out
+  CHECK(merge_item(ItemRule::mirror, K::int32, bits(-1), 1) == bits(-1));  // the other has it out: ours stays parked
+  CHECK(merge_item(ItemRule::mirror, K::int32, bits(-1), 0) == 0);         // handed over elsewhere
+  CHECK(merge_item(ItemRule::mirror, K::int32, 0, bits(-1)) == bits(-1));  // a new item, parked as it was got
+  CHECK(merge_item(ItemRule::any, K::int32, bits(-1), 1) == bits(-1));     // Zelda's Letter parked here: kept
+  CHECK(merge_item(ItemRule::any, K::int32, 0, 1) == 1);
   CHECK(merge_item(ItemRule::per_player, K::int32, 50, 99) == 50);
   // Count: the sender went from 2 to 3 keys (+1) while this game spent one (2 -> 1).
   CHECK(merge_item(ItemRule::count, K::int32, 1, 3, 2u) == 2);
@@ -1029,6 +1036,60 @@ TEST_CASE("item grants: a pending item's grant leaves a bigger bag and more ammo
   CHECK(game.value(kArrows) == 45);
 }
 
+TEST_CASE("item grants: a save loaded after the title keeps its own ammo (rc17e smoke, game B 43 -> 50 seeds)") {
+  // The group's flags came while this game sat at the title (every item read 0 there, so each looked new); then
+  // the player's own save loaded, holding the Slingshot with a big bag and 43 seeds. Its ammo stays.
+  MapStore game = game_with_grant_flags();
+  coop::host::LoadMend load;
+  CHECK_FALSE(load.frame(false));
+  {
+    ItemFlagStore store(game, &load);
+    CHECK(store.write(owned(kSlingshot)));
+  }
+  CHECK(load.pending(kSlingshot));
+  load.save_load_started();
+  CHECK_FALSE(load.pending(kSlingshot));
+  game.hold(kSeedCap, K::int32, 50);  // the save's own values
+  game.hold(kSeeds, K::int32, 43);
+  CHECK_FALSE(load.frame(false));
+  CHECK(load.frame(true));
+  {
+    ItemFlagStore store(game, &load);
+    store.mend();
+  }
+  CHECK(game.value(kSeedCap) == 50);
+  CHECK(game.value(kSeeds) == 43);
+}
+
+TEST_CASE("item grants: an item the loaded save lacks still gets its whole grant (issue 138 kept)") {
+  // As above, but the save has no Slingshot: the load's revert writes the group's back with no Link yet, which
+  // notes it again, and the mend gives it its bag and 30 seeds.
+  MapStore game = game_with_grant_flags();
+  coop::host::LoadMend load;
+  CHECK_FALSE(load.frame(false));
+  {
+    ItemFlagStore store(game, &load);
+    CHECK(store.write(owned(kSlingshot)));
+  }
+  load.save_load_started();
+  game.hold(kSlingshot, K::int32, 0);  // the save's own values: no Slingshot
+  game.hold(kSeedCap, K::int32, 0);
+  game.hold(kSeeds, K::int32, 0);
+  CHECK_FALSE(load.frame(false));
+  {
+    ItemFlagStore store(game, &load);
+    CHECK(store.write(owned(kSlingshot)));  // the load's revert
+  }
+  CHECK(load.pending(kSlingshot));
+  CHECK(load.frame(true));
+  {
+    ItemFlagStore store(game, &load);
+    store.mend();
+  }
+  CHECK(game.value(kSeedCap) == 30);
+  CHECK(game.value(kSeeds) == 30);
+}
+
 TEST_CASE("item grants: a mend leaves a bigger bag and items not held alone") {
   MapStore game = game_with_grant_flags();
   game.hold(kSlingshot, K::int32, 1);
@@ -1459,6 +1520,7 @@ TEST_CASE("items: Zelda's Letter is spent for everyone once the Kakariko gate's 
   CHECK_FALSE(zelda_letter_spent(1, false));
   CHECK_FALSE(zelda_letter_spent(1, std::nullopt));  // unread: kept
   CHECK_FALSE(zelda_letter_spent(0, true));           // nothing to take
+  CHECK(zelda_letter_spent(-1, true));                 // parked by OOTRR 0.9.0: still held
   CHECK(coop::host::flag_hash("PouchData.Item_ZeldaLetter.StockNum") == coop::host::letters::kZelda);
   CHECK(coop::host::flag_hash("Npc_Hylia_Soldier_003_GateOpen") == coop::host::letters::kGateOpen);
 }
@@ -1797,6 +1859,10 @@ TEST_CASE("items: the trade step only goes forward, from Ready, never to Complet
   two.hold("Item_PoacherSaw");
   two.hold("Item_BrokenSword");
   CHECK(two.raise("Ready") == step_hash("Step07"));
+  // OOTRR 0.9.0 parks a held trade item at -1 (held is any count but 0): it still counts.
+  TradeGame parked;
+  parked.hold("Item_PoacherSaw", -1);
+  CHECK(parked.raise("Ready") == step_hash("Step06"));
 }
 
 TEST_CASE("items: the egg and its hatch follow the item too (row 117)") {

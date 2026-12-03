@@ -167,11 +167,18 @@ TEST_CASE("actor events: a fall given in place of a replay its damage step never
     CHECK(withdraw == 0x1000);
     CHECK(CoopActorEvents::Step(ring, table, 0x900, 0, &judged, kNoHitId, &withdraw) == 0);  // (once)
     CHECK(withdraw == kNoHitId);
-    // The replay still waiting in the record (its id, present set) is withdrawn; another, or one taken, is not.
-    CHECK(WithdrawReplay(0x1000, 0x1000, 1));
-    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, 0));
-    CHECK_FALSE(WithdrawReplay(0x1000, 0x1002, 1));
-    CHECK_FALSE(WithdrawReplay(kNoHitId, kNoHitId, 1));
+    // The replay still waiting is withdrawn: by the Replayer's own table (it is our last write and not taken,
+    // replay-handle-0122: no id of ours in the record), with the game's record present and the whole record the
+    // one we wrote (its Fingerprint, Replayer::Print; review-b213-1: an attack id alone repeats). A later write of
+    // ours, one taken, no record waiting, or another record (a game hit, even with the same attack id): not.
+    constexpr std::uint64_t kRec = 0x9e3779b97f4a7c15ull;
+    CHECK(WithdrawReplay(0x1000, 0x1000, kNoHitId, 1, kRec, kRec));
+    CHECK(WithdrawReplay(0x1000, 0x1000, 0x0ffe, 1, kRec, kRec));       // (an older replay taken)
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1002, kNoHitId, 1, kRec, kRec));  // a later write of ours waits
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, 0x1000, 1, kRec, kRec));    // taken
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, kNoHitId, 0, kRec, kRec));  // nothing waits
+    CHECK_FALSE(WithdrawReplay(0x1000, 0x1000, kNoHitId, 1, kRec ^ 1, kRec));  // the game's own record waits
+    CHECK_FALSE(WithdrawReplay(kNoHitId, kNoHitId, kNoHitId, 1, kRec, kRec));
     // The replay landed after all (the damage step took it this frame: the id reached it, its hit dealt the fall):
     // the tied give is dropped, a plain give with it is still taken.
     CHECK(table.Give(0x900, 2, true, 0x1002));
@@ -329,4 +336,33 @@ TEST_CASE("actor events: a give waits through walks that miss its component, and
     table.Sweep(nothing);
     CHECK(table.Pending(0x900) == 4);
     table.Clear();
+}
+
+TEST_CASE("actor events: review-b212-2: a raise is written as life by the hook, the game's step gets 0") {
+    using CoopActorEvents::GameStepLife;
+    using CoopActorEvents::HealInStep;
+    // A hurt or nothing: passed on as it is, nothing written.
+    CHECK_FALSE(HealInStep(12, 3).write);
+    CHECK(HealInStep(12, 3).sum == 3);
+    CHECK(HealInStep(12, 0).sum == 0);
+    // A raise (a revive 1 -> 12, CoopDbno Raised's -11; a boss heal given to the step, RouteLife's old - life):
+    // written first, the step gets 0, so the life the step leaves is the raised one.
+    const auto revive = HealInStep(1, -11);
+    CHECK(revive.write);
+    CHECK(revive.life == 12);
+    CHECK(revive.sum == 0);
+    CHECK(GameStepLife(revive.life, revive.sum) == 12);
+    // The game clamps a negative sum to 0 (main+0x49dcbc): without the write the raise was lost.
+    CHECK(GameStepLife(1, -11) == 1);
+    CHECK(GameStepLife(12, 5) == 7);
+    // review-b212-2 round 2: the game's own negative sum is clamped at the hook's entry, as the step clamps it, so it
+    // is never written as a heal; only a raise of ours (made after the entry) is.
+    using CoopActorEvents::EntrySum;
+    CHECK(EntrySum(-5) == 0);
+    CHECK(EntrySum(0) == 0);
+    CHECK(EntrySum(7) == 7);
+    CHECK_FALSE(HealInStep(12, EntrySum(-5)).write);
+    CHECK(GameStepLife(12, EntrySum(-5)) == GameStepLife(12, -5));  // the same life as the game's own step leaves
+    // No overflow on an absurd raise.
+    CHECK(HealInStep(0x7ffffff0, -0x100).life == 0x7fffffff);
 }

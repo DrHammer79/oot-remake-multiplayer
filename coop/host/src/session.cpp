@@ -79,7 +79,8 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
       sampler_.set_player_number(number);
       const std::uint64_t sample_us =
           frame_aligned_us(report.server_now_us, game_frame_age_us_ ? game_frame_age_us_() : 0);
-      sampled = sampler_.frame(reading, sample_us, title_up_);
+      // Row 391: with frame stamps, the present's own time too, so a stalled game frame goes out as a still sample.
+      sampled = sampler_.frame(reading, sample_us, title_up_, game_frame_age_us_ ? report.server_now_us : 0);
     }
     for (const Outgoing& m : sampled) {
       protocol::Message message;
@@ -113,6 +114,7 @@ FrameReport Session::frame(const std::optional<PlayerReading>& reading, FlagStor
       report.save_load_frames = seen->frames;
       report.save_load_native = seen->native;
       report.save_load_retry = seen->retry;
+      report.save_load_kept = seen->kept;
     }
     if (race_) {  // no snapshot comes in race mode: the game is never held for one
       report.holding = false;

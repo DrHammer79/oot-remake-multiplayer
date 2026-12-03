@@ -458,7 +458,9 @@ void FlagWatcher::note_for_others(FlagStore& store, const FlagEntry& entry) {
   // Another player took it, live (a join snapshot is no take now): our game
   // counting its pickup again soon after is a second count (guard_count).
   if (source != guard_source_.end() && received_kind_ == ReceivedKind::live) {
-    guards_[source->second].others_at = frames_ + 1;  // never 0
+    Guard& g = guards_[source->second];
+    g.others.push_back(frames_ + 1);  // row 331: one put-back at most for this take
+    while (g.others.size() > kMaxWrittenForOthers) g.others.pop_front();
   }
   if (written_for_others_.size() < kMaxWrittenForOthers) written_for_others_.push_back(key);
 }
@@ -485,6 +487,7 @@ bool FlagWatcher::takes(const FlagEntry& entry) {
 
 void FlagWatcher::set_role(FlagRole role) {
   role_ = role;
+  host_played_ = false;  // row 360: mid-session starts with play as this role
   holding_ = false;
   snapshot_.clear();
   held_states_.clear();
@@ -541,13 +544,15 @@ void FlagWatcher::reset() {
   // session. A held gain stays held, so it is still sent or put back.
   for (auto& [key, g] : guards_) {
     g.credit = 0;
-    g.others_at = 0;
+    g.others.clear();
+    g.other_credit = 0;
     g.put_back = 0;
   }
   for (RewardGuard& g : reward_guards_) {  // row 272: a reward given now belongs to the old session
     g.events.clear();
   }
   raced_.clear();
+  host_played_ = false;  // row 360: another session; its first save load is the host's to decide
   resend_pending_ = role_ == FlagRole::player && !pending_.empty();
   check_offline_ = true;  // the title seen meanwhile (set_title) is looked at by the next frame()
 }
@@ -642,6 +647,10 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
     window_since_ = frames_;
     old_counted_ = false;
     window_retry_ = false;
+    window_keep_ = false;
+    keep_decided_ = false;
+    window_new_game_ = false;
+    window_same_play_.reset();
     moved_ = false;
     window_title_ = false;
     back_keys_.clear();
@@ -662,7 +671,10 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
     end_window(store, resets);
   }
   // Out of every load window with Link: what last_ holds from here is a save's (world-fails-0115).
-  if (!window_ && !settling()) played_ = true;
+  if (!window_ && !settling()) {
+    played_ = true;
+    if (role_ == FlagRole::host) host_played_ = true;
+  }
   if (window_ && loading_ && !scene_readable_) no_scene_frames_ += static_cast<int>(step);
   if (window_) stats_.window_frames += step;
   if (window_ && title_seen_) window_title_ = true;
@@ -671,6 +683,8 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
     // The save is in: the save load, said by the game itself (the window is open: set_loading above).
     native_loading_ = false;
     ++stats_.native_loads;
+    window_new_game_ = std::exchange(native_fresh_, false);
+    window_same_play_ = std::exchange(native_same_play_, std::nullopt);
     if (std::exchange(native_retry_, false)) {
       window_retry_ = true;
       ++stats_.retry_loads;
@@ -682,6 +696,7 @@ std::vector<Outgoing> FlagWatcher::frame(FlagStore& store) {
       seen_frames_ = no_scene_frames_;
     }
   }
+  if (window_ && moved_) decide_keep(store);  // the save is in: before diff() puts anything back
   title_seen_ = title_up_;  // taken: what comes before the next frame() counts again
 
   Table changes;
@@ -974,7 +989,9 @@ void FlagWatcher::see_save_load() {
 
 void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
   if (!moved_) return;  // a door: the next diff sends what changed, as always
-  if (role_ == FlagRole::host && !window_retry_ && snapshot_requested_) {
+  // Row 360: a kept load (window_keep_) changes nothing of the group: a table asked for meanwhile goes as
+  // FLAG_SNAPSHOT from frame(), after the group's values are back in our game.
+  if (role_ == FlagRole::host && !window_retry_ && !window_keep_ && snapshot_requested_) {
     send_table_reset(store, out);
     return;
   }
@@ -985,6 +1002,7 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
   const bool own_save = role_ == FlagRole::player && !played_ && !group_known_;
   int kept = 0;
   Table changed;
+  Table raised;  // row 360: a kept load's values ahead of the group: sent as play is (FLAG_STATE)
   for (const FlagKey key : shared_.keys()) {
     std::optional<FlagEntry> now = store.read(key);
     if (!now) continue;
@@ -999,6 +1017,26 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
       // before the load) go back into our game, as a guest's load does; nothing goes out.
       if (keeps_own(store, it->second)) continue;
       if (store.write_exact(it->second)) {
+        ++stats_.load_reverts;
+        ++stats_.applied;
+      }
+    } else if (role_ == FlagRole::host && window_keep_) {
+      // Row 360: the host loaded a save behind the group mid-session. Nothing of the group's progress is lost:
+      // it goes back into our game as a guest's load does (floors ORed: write_load_back); only what the save is
+      // ahead in goes out, as our play would. Before, every value it lowered went to everyone as FLAG_RESET:
+      // story scenes, dungeon state and quests went back for the whole group while items came back later, and
+      // Sheik's Minuet played again in a game that had the Bow and the Forest Temple's Boss Key.
+      if (keeps_own(store, it->second)) continue;  // our down-only 0 / up-only 1: the next diff sends it
+      if (progress_raise(store, key, it->second, *now)) {
+        FlagEntry ahead = *now;
+        if (ahead.kind == protocol::FlagKind::uint32) {
+          ahead.value |= it->second.value;  // a bits value keeps the group's bits too
+          if (ahead != *now) store.write_load_back(ahead);
+        }
+        raised[key] = ahead;
+        last_[key] = ahead;
+        if (!store.is_count(key)) note_group(ahead, nullptr);
+      } else if (store.write_load_back(it->second)) {
         ++stats_.load_reverts;
         ++stats_.applied;
       }
@@ -1032,6 +1070,7 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
     }
   }
   window_lowered_.clear();
+  if (!raised.empty()) push_list<protocol::FlagState>(out, raised, stats_.entries_unsent);
   if (role_ == FlagRole::host && !changed.empty()) {
     ++stats_.host_resets;
     reset_seen_ = true;
@@ -1043,6 +1082,74 @@ void FlagWatcher::end_window(FlagStore& store, std::vector<Outgoing>& out) {
     map_drop_log().note("our save load before the group's values came: our save's own values kept, " +
                         std::to_string(kept) + " flags");
   }
+}
+
+bool FlagWatcher::progress_raise(FlagStore& store, FlagKey key, const FlagEntry& before, const FlagEntry& now) const {
+  if (before.kind != now.kind) return false;
+  switch (now.kind) {
+    case protocol::FlagKind::boolean:
+      return down_only_.contains(key) ? before.value != 0 && now.value == 0 : before.value == 0 && now.value != 0;
+    case protocol::FlagKind::int32:
+      return store.is_max(key) && as_int(now.value) > as_int(before.value);
+    case protocol::FlagKind::uint32:
+      return store.is_one_way(key) && (now.value & ~before.value) != 0;
+    default:
+      return false;
+  }
+}
+
+void FlagWatcher::decide_keep(FlagStore& store) {
+  if (keep_decided_) return;
+  keep_decided_ = true;
+  window_keep_ = false;
+  // Row 360. Only the host's own pick (not Game Over's Try Again: the group's values go back anyway), and only
+  // mid-session: the host's first load of a session (on the title, or before any play as host) still decides.
+  // A new file (the title's New Game) is the host's to start: it decides too.
+  if (role_ != FlagRole::host || window_retry_ || window_new_game_ || !host_played_) return;
+  // The hook knows the slot's playthrough (CoopGoldMode::Playthroughs: an id per slot that follows the game's saves,
+  // a fresh one for a New Game): a save of another play decides, one of this play is kept. A file merely behind the
+  // group is no proof of the same play (review-a105-2: another file behind it would take the group's progress).
+  if (window_same_play_.has_value()) {
+    if (!*window_same_play_) {
+      ++stats_.other_play_loads;
+      map_drop_log().note("our save load mid-session: a save of another playthrough: it decides (FLAG_RESET)");
+      return;
+    }
+    window_keep_ = true;
+    ++stats_.kept_loads;
+    map_drop_log().note("our save load mid-session: a save of our playthrough: the group's progress kept (row 360)");
+    return;
+  }
+  // Not known (the slot not read in the load, the emulator): a save of this play from before now is behind the group
+  // in every value that only goes up for the group: an item (the any and max rules) and an up-only story gate. One
+  // ahead in any of them is another save (another file, or one made in another session): the host's save decides, as
+  // before (FLAG_RESET).
+  for (const FlagKey key : shared_.keys()) {
+    if (one_way_.contains(key)) continue;
+    bool monotone = up_only_.contains(key);
+    if (!monotone && key.kind == FlagKeyKind::named) {
+      if (const ItemFlag* item = find_item(key.hash)) {
+        monotone = item->on && (item->rule == ItemRule::any || item->rule == ItemRule::max);
+      }
+    }
+    if (!monotone) continue;
+    const auto group = last_.find(key);
+    if (group == last_.end()) continue;
+    std::optional<FlagEntry> now = store.read(key);
+    if (!now || now->kind != group->second.kind) continue;
+    now->key = key;
+    const bool ahead = now->kind == protocol::FlagKind::boolean
+                           ? group->second.value == 0 && now->value != 0
+                           : now->kind == protocol::FlagKind::int32 && as_int(now->value) > as_int(group->second.value);
+    if (ahead) {
+      ++stats_.other_play_loads;
+      map_drop_log().note("our save load mid-session: the save is ahead of the group: it decides (FLAG_RESET)");
+      return;
+    }
+  }
+  window_keep_ = true;
+  ++stats_.kept_loads;
+  map_drop_log().note("our save load mid-session: the save is behind the group: the group's progress kept (row 360)");
 }
 
 void FlagWatcher::send_table_reset(FlagStore& store, std::vector<Outgoing>& out) {
@@ -1436,6 +1543,7 @@ void FlagWatcher::diff(FlagStore& store, Table& changes) {
       // Distinct flags: one held at 0 for many frames counts once.
       back_keys_.insert(key);
       see_save_load();
+      if (moved_) decide_keep(store);  // the old signs: the save is in (kSaveLoadMin flags back)
     }
     if (window_ && moved_) {
       if (role_ == FlagRole::player && !store.is_count(key) && !one_way_.contains(key)) {
@@ -1459,16 +1567,19 @@ void FlagWatcher::diff(FlagStore& store, Table& changes) {
           }
         }
       }
-      if (role_ == FlagRole::host && window_retry_ && !store.is_count(key) && !one_way_.contains(key) &&
-          it->second != *now && !keeps_own(store, it->second)) {
+      if (role_ == FlagRole::host && (window_retry_ || window_keep_) && !store.is_count(key) &&
+          !one_way_.contains(key) && it->second != *now &&
+          !(window_keep_ && progress_raise(store, key, it->second, *now)) && !keeps_own(store, it->second)) {
         // The host's Game Over Try Again: the group's value (last_, not moved in this window) back at once, as a
-        // guest's load does above, so the room the host respawns in has it. Counts: end_window.
+        // guest's load does above, so the room the host respawns in has it. Counts: end_window. Row 360: the
+        // same for the host's own load of a save behind the group (window_keep_), but what the save is ahead in
+        // stays (end_window sends it).
         if (store.holds(key)) {
           unwritten_[key] = it->second;
           it->second = *now;  // (the game's value seen: else the retry takes our game's own as newer and drops it)
           continue;
         }
-        if (store.write_exact(it->second)) {
+        if (window_keep_ ? store.write_load_back(it->second) : store.write_exact(it->second)) {
           ++stats_.load_reverts;
           ++stats_.applied;
           continue;
@@ -1713,6 +1824,12 @@ void FlagWatcher::diff(FlagStore& store, Table& changes) {
       Guard& guard = guards_[s->second];
       if (guard.credit == 0) guard.credit_since = frames_;
       ++guard.credit;  // taken in our own game: a gain of its count is real
+    } else if (!guards_.empty() && before.value == 0 && now->value != 0 && pickups_.contains(key)) {
+      // Row 331: another one-time pickup of ours (a randomizer's chest, pot or freestanding spot may hold a token).
+      for (auto& [count, g] : guards_) {
+        g.other_credit = std::min(g.other_credit + 1, 64);
+        g.other_credit_since = frames_;
+      }
     }
     if (role_ == FlagRole::player && containers_.contains(key) && !restate_.contains(key) &&
         !max_caps_.contains(key) && doubled_ == 0 && before.kind == protocol::FlagKind::int32 &&
@@ -1893,15 +2010,31 @@ void FlagWatcher::settle_guards(FlagStore& store, Table& changes) {
     g.held -= matched;
     g.credit -= matched;
     send += matched;
+    // Row 331: our own other one-time pickup just before (or within the hold) pays for a gain too: any gain when
+    // the seed places tokens elsewhere, else only the gains beyond the takes still pending (those are put back).
+    if (g.other_credit > 0 && frames_ - g.other_credit_since > kOtherPickupFrames + kGuardHoldFrames) g.other_credit = 0;
+    while (!g.others.empty() && frames_ + 1 - g.others.front() > kGuardRecentFrames) g.others.pop_front();
+    const std::int32_t payable =
+        tokens_anywhere_ ? g.held
+                         : std::max<std::int32_t>(0, g.held - static_cast<std::int32_t>(g.others.size()));
+    if (payable > 0 && g.other_credit > 0 && g.held_since + kOtherPickupFrames >= g.other_credit_since) {
+      const std::int32_t paid = std::min(payable, g.other_credit);
+      g.held -= paid;
+      g.other_credit -= paid;
+      send += paid;
+    }
     if (g.held > 0 && frames_ - g.held_since >= kGuardHoldFrames) {
-      const bool taken_elsewhere = g.others_at != 0 && frames_ + 1 - g.others_at <= kGuardRecentFrames;
+      // Row 331: one put-back per take written here for another player (the one copy of that token that stayed).
       const std::int32_t gain = g.held;
+      const std::int32_t back = std::min<std::int32_t>(gain, static_cast<std::int32_t>(g.others.size()));
       g.held = 0;  // before shift(): the write is ours, not a held gain
-      if (taken_elsewhere && shift(-gain)) {
+      if (back > 0 && shift(-back)) {
+        for (std::int32_t i = 0; i < back; ++i) g.others.pop_front();
         ++stats_.counts_guarded;
-        counts_guarded_.push_back(CountGuarded{key, gain});
-        g.put_back = gain;
+        counts_guarded_.push_back(CountGuarded{key, back});
+        g.put_back = back;
         g.put_back_at = frames_;
+        send += gain - back;  // more gains than takes: the rest are real
       } else {
         send += gain;  // no take we know of: as any count
       }

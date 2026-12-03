@@ -41,6 +41,7 @@ One line per page: what it answers and when to read it. Read this page, then onl
 | [scenes.md](scenes.md) | Same-scene filter, cutscene state, join-partner warp | Who is shown in which scene, or a cutscene hides puppets |
 | [time.md](time.md) | Time of day the same in every game (the host's) | A clock or night/day difference |
 | [randomizer.md](randomizer.md) | The randomizer in co-op, step by step for players | A randomizer question (reference: [mods.md](mods.md#the-randomizer)) |
+| [seed-gate.md](seed-gate.md) | The seed gate: only games on the host's randomizer seed join; the offer to build it, its pages and limits | You change joining, the seed check, or the seed offer's pages |
 
 ## Players, puppets, characters
 
@@ -48,6 +49,7 @@ One line per page: what it answers and when to read it. Read this page, then onl
 |---|---|---|
 | [puppet.md](puppet.md) | The puppet Link: where the game makes actors, pose and animation, the puppet pack | A remote Link looks or moves wrong |
 | [native-puppets.md](native-puppets.md) | Other players as real game bodies: phases, test switches, PvP | You work on real-body puppets, bombs changing hands, lifting, PvP |
+| [enemy-forms.md](enemy-forms.md) | Playing as the enemies you beat (row 342): the plan, phases, the form actor | You work on enemy forms |
 | [native-player.md](native-player.md) | The other Link as a real second Player (research, first test switch) | You need the first native-body findings |
 | [local-coop.md](local-coop.md) | Split screen: layout, controllers, each local player online (in work) | You work on local players |
 

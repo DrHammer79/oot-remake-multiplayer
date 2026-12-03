@@ -23,7 +23,7 @@ typedef struct HosCoopHostOptions {
     const char *name;       /* this player's nickname, 1 to 16 characters; NULL: coop.ini's */
     const char *password;   /* the join password; NULL or "": a new random one (shown in the status, in the invite) */
     uint16_t port;          /* the game port; 0: 27510. A few after it are tried when it is taken. */
-    uint8_t upnp;           /* 1: ask the router to open the port (UPnP); the title menu's Host always asks */
+    uint8_t upnp;           /* 1: ask the router to open the port (UPnP); the in-game Host asks unless coop-options.ini upnp = no */
     uint8_t invite;         /* 1: ask a public STUN server for this PC's address and make an invite code */
     uint8_t pvp;            /* 1: players can hurt each other */
     const char *relay_via;  /* a relay "host[:port]"; NULL or "": none */
@@ -49,7 +49,9 @@ typedef struct HosCoopHostOptions {
                                "Difficulty"; the host can change it in the session): 0 automatic (more as more
                                players join; every older caller), 1 easy, 2 normal, 3 hard, 4 custom (the three
                                values below) */
-    uint8_t reserved2;
+    uint8_t party_wait;     /* 1: wait for the party (docs/party-wait.md): a player is told on the banner to wait for the
+                               others before a boss door, a locked room or a big chest; 0, every older caller's
+                               reserved byte: off */
     uint16_t difficulty_life;     /* custom: enemy life, percent (25 to 500, steps of 25) */
     uint16_t difficulty_damage;   /* custom: the damage enemies deal, percent (25 to 400) */
     uint16_t difficulty_enemies;  /* custom: how many enemies, percent (100 to 300) */

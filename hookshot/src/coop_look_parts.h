@@ -62,6 +62,22 @@ std::optional<std::uint32_t> HoodTrim(const CoopLook::Look& look);
 // HoodTrim, a texture's cap blocks (UseCap: the Goron and Zora tunics' hood
 // trims) are painted in it after its parts, from the game's own texels.
 CoopLookTunic::Texels Painted(const CoopLookTunic::Texels& gear, const CoopLook::Look& look);
+// Row 316: one Navi texture in `colour` (0xRRGGBB), whole: every end colour, each as bright against the texture's
+// average as it was (Takes::all, as the tunic's tile); a BC7 texture (the cutscene Navi's body) by the hair rule
+// (HairRecolour). Returns how many blocks changed.
+std::size_t NaviPainted(CoopLookPaint::Format f, std::span<const std::uint8_t> texels, std::span<std::uint8_t> out,
+                        std::uint32_t colour);
+// Row 358: your own Navi's body (Npc_Navi.Npc_Navi Mt_Body / Mt_Body_AlphaMask: Npc_Navi_Body_Alb.00/.01,
+// Mt_Body_Npc_Navi2_Alb, all sRGB) is painted at kNaviSelfLitScale of the chosen colour in linear light (sRGB decoded,
+// scaled, encoded again). Round 2 thought the white body came from this texture; the rc14 hand shots showed it did
+// not: the white is her materials' ns_param_color1 (the file's cream), which round 3 sets to the chosen colour
+// (CoopCharColours::NaviBody, proven on lane 1). This dim paint stays: the lane-1 proof shots were taken with it
+// (body dim violet, never white). The puppets' fairy body (BC7 Mt_Hair_Dm_Npc_Navi_Alb on Mt_Body_Dm/Mt_Hair_Dm) is
+// painted as chosen; her materials' ns_param_color1 holds the same cream, set per fairy too (row 358 round 4,
+// CoopCharColours::kFairyBodyMaterials).
+inline constexpr float kNaviSelfLitScale = 0.1f;
+bool IsNaviSelfLit(std::string_view texture);
+std::uint32_t NaviSelfLit(std::uint32_t colour);
 
 // The metal parts (#202). The swords, the Hylian and Mirror Shields and the
 // gauntlets have a metalness texture (`Mt_..._Mtl`, BC4) beside their colour
@@ -111,8 +127,11 @@ std::vector<std::int8_t> RegionRules(const Region& region, const std::string& na
 // Longshot's texture overrides as your own gear is (nothing of the game is
 // written; the game loads and draws the copies itself).
 //
-// A gear texture's name in copy `copy` (1 to 9); "" for a name that is not
-// a gear texture's ("Mt_..." is), or that could name another folder.
+// A gear texture's name in copy `copy` (1 to 16: the pool's 15 and the neutral one); "" for a name that is not
+// a gear texture's ("Mt_..." is: "C<k>_..."; row 316: Navi's "Npc_..." is: "C<k>n_...", as long), or that could
+// name another folder. <k> is one character, so nothing in a model file moves: kCopyChars (look_items.COPY_CHARS).
+inline constexpr std::string_view kCopyChars = "123456789abcdefg";
+char CopyChar(std::size_t copy);   // '\0' outside 1..16
 std::string SlotName(const std::string& name, std::size_t copy);
 // The gear textures under copy `copy`'s names, painted in `look` (the game's
 // own colours when none) and marked (Mark): what that copy's pieces are drawn
@@ -305,6 +324,8 @@ struct Wearer {
 };
 Wearers Assign(const Wearer& own, const std::vector<Wearer>& others);
 // hair-link: the same for the hair (the first of a letter has it, with or without a hair colour).
+// (A letter is the player's tunic COPY, FollowBoots: with the pack's copies each other player has one of his own,
+// even two in the same tunic colour, so each keeps his own hair; only beyond nine others is a copy shared. Row 293.)
 HairWearers AssignHair(const Wearer& own, const std::vector<Wearer>& others);
 // The boots wardrobe's base (every colour's copies in the game's colour) and
 // the name of a painting: kBootsBase when no colour has boots set.
