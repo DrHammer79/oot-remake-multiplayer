@@ -1128,7 +1128,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                                  CoopNativePlayer::Distance(at, *slot.native_park_at) > kNativeFarM;
                             if (!slot.native_parked) {
                                 Say("P" + std::to_string(slot.number) + " real Player parked (" +
-                                    (slot.throw_clear ? std::string("clear of our thrown Link") : t->why) + ")");
+                                    ParkReasonText(slot.throw_clear, t->why, t->park_why) + ")");
                                 slot.native_drift_said = false;
                             } else if (drifted) {
                                 // review-c123-27 nit: moved although parked (the game may have set its own scale
@@ -6188,6 +6188,8 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         // (NativeKept), never deleted and made again for every short event (the Kakariko gate: ~20 a session).
         const bool native_ok = NativeKept(r);
         bool native = NativeShows(r, show, why);
+        const char* park_why = "";  // why the real Player is parked, when `why` (the show state) says none
+        if (!native) park_why = "the real Player is not the body shown here";
         if (r.number >= 1 && r.number < 32) {
             MovesHold& h = moves_hold_[r.number];
             // Row 312 (lift-child-312): the real Player has no Lift prompt and no LiftableRef (native_copy.py: it is
@@ -6214,7 +6216,10 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // KILL SWITCH (CarrySeat): the seat ride is off by default, and the carrier then stays their REAL Player
             // (row 419: its own Lifter holds our Link, ThirdHoldCall).
             const bool seat_carrier = our_carrier && CarrySeat().has_value();
-            if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) native = false;
+            if ((h.lift_near && !object_holder && !our_carrier) || seat_carrier) {
+                native = false;
+                park_why = seat_carrier ? "carrying our Link" : "within lift reach of our Link";
+            }
             // Row 431 (owner rc0130 7c3cbe93f: "puppet poses/animations only sync once I get really close"). Their
             // real Player takes no bones that show (rows 435/436's writes on a holder read 'kept 60' every second
             // of every carry while the owner's shot had its arms down: carry-fable-5, root cause B): it plays the
@@ -6229,6 +6234,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             if (r.character == 0 && !object_holder && !our_carrier && !lifter_bit &&
                 CoopPose::Comes(r.number, now_ms)) {
                 native = false;
+                park_why = "their look donor shows their pose";
             }
             // lift-anim-0131: the player carrying our Link is shown by their look donor for the whole carry: it takes
             // their bones (the game's own Ruto carry on their screen); their real Player copy takes none and walked
@@ -6253,6 +6259,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
                 h.native = now_ms - h.moving_since_ms >= kNativeBackMs;
             }
             h.seen = true;
+            if (native && !h.native) park_why = "not moving, their look donor stands in";
             native = native && h.native;
         }
         // (g4-charsel-step2-r: a PvP player's character is its real Player only when the pack has that copy's _Pvp twin)
@@ -6292,6 +6299,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
         }
         t.show = show;
         t.why = why;
+        t.park_why = native ? "" : park_why;
         t.anim = r.anim;
         t.anim_serial = r.anim_serial;
         t.as_vars = r.as_vars;
