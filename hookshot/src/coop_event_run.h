@@ -36,6 +36,11 @@ inline constexpr std::uint64_t kComponents = 0x270;
 inline constexpr std::uint64_t kEventComponent = 0x88;
 inline constexpr std::uint64_t kEventTable = 0x18;
 inline constexpr std::uint64_t kEventSlots[4] = {0x10, 0x48, 0x80, 0xb8};
+// main+: the return address of the hide-thoroughly pause (f_80badf90's bl 0x83ad17d0 at 0x80bae064; the thunk ends in
+// `b 0x800c6740`, so the wrap's x30 is 0x80bae068). Kind 4 is refused ONLY from here: seven callers pass a kind read
+// from data (0x80b29c7c, 0x82ebcae0, 0x81149838, 0x802e8a20, 0x82dda294, 0x83af3d80, the AI OneShotRequestPauseOwn
+// 0x8293e9a8; reports/review-pause-run-v2-p2.md note 1) and are not proven never to pass 4.
+inline constexpr std::uint64_t kHideThoroughlySite = 0x80bae068 - 0x80020000;  // 0xb8e068
 }  // namespace addr
 
 // The pause kinds (bit kind + 10 of actor +0x30). Refused (for non-members, in force): 0 the event's non-member walk
@@ -48,7 +53,10 @@ inline constexpr std::uint64_t kEventSlots[4] = {0x10, 0x48, 0x80, 0xb8};
 inline constexpr std::uint32_t kEventKind = 0;
 inline constexpr std::uint32_t kHideThoroughlyKind = 4;
 
-constexpr bool RefusedKind(std::uint32_t kind) { return kind == kEventKind || kind == kHideThoroughlyKind; }
+// site = the caller's return address as main+ (x30 - main base).
+constexpr bool RefusedKind(std::uint32_t kind, std::uint64_t site) {
+    return kind == kEventKind || (kind == kHideThoroughlyKind && site == addr::kHideThoroughlySite);
+}
 
 // design-pause-run-v2 phase 2 (cutscenes): what each NonEventMemberPauseType (setting +0x48, read by the event start
 // f_80bacd20 at 0x80bacfe8-0x80bad00c) asks the pause function for. The hiding (0x80bad6f8 / 0x80bad6ec, the event's
@@ -73,9 +81,9 @@ enum class Answer : std::uint8_t { apply, refuse };
 // The one decision, in the design's order: not in force -> the game's pause; a kind the event run does not refuse ->
 // the game's; a scene load in progress or a kept event -> the game's; a member of the event -> the game's; else
 // refused ("not paused").
-constexpr Answer EventRunPlan(bool in_force, std::uint32_t kind, bool actor_is_member, bool load_in_progress,
-                              bool kept) {
-    if (!in_force || !RefusedKind(kind) || load_in_progress || kept || actor_is_member) return Answer::apply;
+constexpr Answer EventRunPlan(bool in_force, std::uint32_t kind, std::uint64_t site, bool actor_is_member,
+                              bool load_in_progress, bool kept) {
+    if (!in_force || !RefusedKind(kind, site) || load_in_progress || kept || actor_is_member) return Answer::apply;
     return Answer::refuse;
 }
 

@@ -1421,10 +1421,13 @@ TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): 
     CHECK(body.find("g_api->write") == std::string::npos);
     CHECK(body.find("Write(") == std::string::npos);
     // Phase 2 (cutscenes): the kind test is the plan's own table (0 and the hide-thoroughly 4), before any read.
-    CHECK(body.find("if (!RefusedKind(kind)) {") != std::string::npos);
+    // Kind 4 only from f_80badf90's site: the site is the caller's return (x30) as main+ (review of 4e7701004).
+    CHECK(body.find("const std::uint64_t site = x[30] - (g_api != nullptr ? g_api->main_base : 0);") != std::string::npos);
+    CHECK(body.find("if (!RefusedKind(kind, site)) {") != std::string::npos);
+    CHECK(body.find("EventRunPlan(true, kind, site, member, load, kept)") != std::string::npos);
     CHECK(body.find("kind != kEventKind") == std::string::npos);
-    CHECK(gate < body.find("if (!RefusedKind(kind)) {"));
-    CHECK(body.find("if (!RefusedKind(kind)) {") < body.find("IsMember("));
+    CHECK(gate < body.find("if (!RefusedKind(kind, site)) {"));
+    CHECK(body.find("if (!RefusedKind(kind, site)) {") < body.find("IsMember("));
     // The shield has one writer: the downed system's key (coop_dbno_body.cpp Step), wanted while lying or shielded.
     const std::string dbno = ReadFile(kRepo / "lichii" / "hook" / "coop_dbno_body.cpp");
     CHECK(dbno.find("Step(guest, shield_, Pending::shield, want_.life, main_base, want_.lying || want_.shielded)") !=
