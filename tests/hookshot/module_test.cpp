@@ -2286,7 +2286,7 @@ TEST_CASE("hookshot: the mods start before co-op at the game's start (start-orde
     REQUIRE(mods != std::string::npos);
     REQUIRE(coop != std::string::npos);
     CHECK(mods < coop);
-    CHECK(module.find("CoopModsRuntime::Start();", mods + 1) == std::string::npos);   // (once)
+    CHECK(module.find("CoopModsRuntime::Start();", mods + 5) == std::string::npos);   // (once; mods is the line's 4-space indent)
     const std::string runtime = ReadFile(kRepo / "hookshot" / "src" / "coop_mods_runtime.cpp");
     const auto shops = runtime.find("CoopShopSale::SetSeedHasShops(");
     const auto share = runtime.find("    StartSharing();\n");
