@@ -2971,6 +2971,53 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
             CHECK_FALSE(CoopCarriedPose::WalkRequest(at, 0x7100, ""));
             CHECK_FALSE(CoopCarriedPose::WalkRequest(at, 0x7100, std::string(0x20, 'a')));
             CHECK(CoopCarriedPose::WalkRequest(at, 0x7100, std::string(0x1f, 'a')));
+            // carry-walk-fable-5: ours is known by entry 0 (and its legs by entry 1); the take-back's request.
+            CHECK(CoopCarriedPose::WalkRequestOurs(*r));
+            CHECK(CoopCarriedPose::WalkRequestOurs(*r, "Move"));
+            CHECK_FALSE(CoopCarriedPose::WalkRequestOurs(*r, "Wait"));  // its legs' command changed: handed again
+            std::array<std::uint8_t, CoopCarriedPose::kWalkRequestBytes> own{};  // its own state's: 'Wait', every bit
+            std::memcpy(own.data() + 0x14, "Wait", 4);
+            own[0xc8] = 0x1f;
+            own[0xcc] = 0x00;
+            own[0xcd] = 0x01;  // (flags 0x100: the component's step saw it)
+            CHECK_FALSE(CoopCarriedPose::WalkRequestOurs(own));
+            CHECK_FALSE(CoopCarriedPose::WalkRequestOurs({}));
+            auto arms_elsewhere = *r;
+            arms_elsewhere[0xc8] = 0x1f;
+            CHECK_FALSE(CoopCarriedPose::WalkRequestOurs(arms_elsewhere));
+            const auto back = CoopCarriedPose::WalkRequestAt(own, 0x9000, 0x7100);
+            std::uint64_t v = 0;
+            std::memcpy(&v, back.data(), 8);
+            CHECK(v == 0x7100);
+            for (std::size_t i = 0; i < 4; ++i) {
+                std::uint32_t cap = 0;
+                std::memcpy(&v, back.data() + 0x08 + 0x30 * i, 8);
+                std::memcpy(&cap, back.data() + 0x10 + 0x30 * i, 4);
+                CHECK(v == 0x9000 + 0x14 + 0x30 * i);
+                CHECK(cap == 0x20);
+            }
+            CHECK(CoopCarriedPose::WalkRequestText(back, 0) == "Wait");
+            CHECK(CoopCarriedPose::WalkRequestText(back, 1).empty());
+            CHECK((back[0xc8] == 0x1f && back[0xcd] == 0x01));  // masks and flags as they were
+            const auto empty = CoopCarriedPose::WalkRequestAt({}, 0x9000, 0x7100);  // none kept: the cleared channel
+            CHECK((CoopCarriedPose::WalkRequestText(empty, 0).empty() && empty[0xc8] == 0 && empty[0xc9] == 0));
+            std::array<std::uint8_t, CoopCarriedPose::kWalkRequestBytes> unended{};
+            std::memset(unended.data() + 0x14, 'a', 0x20);
+            CHECK(CoopCarriedPose::WalkRequestText(CoopCarriedPose::WalkRequestAt(unended, 0, 0), 0).size() == 0x1f);
+        }
+        {
+            // carry-walk-fable-5: the asks start again once the request showed (kMaxAsks is for one that never shows).
+            WalkLayer a;
+            std::uint64_t f = 1;
+            for (int round = 0; round < 3 * WalkLayer::kMaxAsks; ++round) {
+                CHECK(a.Frame(true, 1, false, f) == Do::play_upper);  // (its own state handed another request)
+                f += WalkLayer::kAskGapFrames;
+                CHECK(a.Frame(true, 1, true, f++) == Do::nothing);
+                CHECK(a.Frame(true, 1, true, f++) == Do::nothing);
+                f += WalkLayer::kAskGapFrames;
+            }
+            CHECK(a.Asks() == 1);
+            CHECK(a.Frame(false, 1, false, f) == Do::sync_upper);  // the carry over: the slots are still synced back
         }
         CHECK(CoopCarriedPose::UpperCommand("CommonUpper"));
         CHECK(CoopCarriedPose::UpperCommand("ItemEmptyUpper"));

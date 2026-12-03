@@ -278,6 +278,39 @@ inline std::optional<std::array<std::uint8_t, kWalkRequestBytes>> WalkRequest(st
     r[0xc9] = kWalkLegsMask;
     return r;
 }
+// carry-walk-fable-5 (review of 62f8366c7): the request STAYS in the component's channel 0 until the next one handed
+// to that channel (main+0x49ae20, 0x933270 and 0x290d530 are the only writers), and the component's own step
+// (main+0xa2b180, called once an update from 0x4aaee8) reads it every frame: for each mask bit the first entry of
+// channels 0, 1, 2 that has the bit (0xa2b298-0xa2b2e0), a bit with none copies the bit below (0xa2b5b0-0xa2b710),
+// and plays it on that bit's slot. So ours must be taken back when the carry ends, or the arms stay in 'CommonUpper'
+// and slot 0 is asked its old legs name every frame. The component's channel is the same 0xd8 layout; an image here
+// is a request with every text inline (as WalkRequest builds it), whatever its pointers were.
+inline constexpr std::uint64_t kWalkChannel0 = 0x230;  // component + this: channel 0 (0x49ae40)
+inline std::string_view WalkRequestText(const std::array<std::uint8_t, kWalkRequestBytes>& r, std::size_t entry) {
+    const char* t = reinterpret_cast<const char*>(r.data()) + 0x14 + 0x30 * (entry < 4 ? entry : 0);
+    std::size_t n = 0;
+    while (n < kWalkRequestNameCapacity - 1 && t[n] != 0) ++n;
+    return std::string_view(t, n);
+}
+// Ours: entry 0 is the arms' command on the arms' mask. `legs`, when given: entry 1 is also that command on mask 1.
+inline bool WalkRequestOurs(const std::array<std::uint8_t, kWalkRequestBytes>& r, std::string_view legs = {}) {
+    if (r[0xc8] != kWalkUpperMask || WalkRequestText(r, 0) != kWalkCommand) return false;
+    return legs.empty() || (r[0xc9] == kWalkLegsMask && WalkRequestText(r, 1) == legs);
+}
+// An image made a request at guest address `at`: the vtable, each entry's char* to its own text and its capacity;
+// texts, masks and flags as they are (every text ends inside its entry).
+inline std::array<std::uint8_t, kWalkRequestBytes> WalkRequestAt(std::array<std::uint8_t, kWalkRequestBytes> r,
+                                                                 std::uint64_t at, std::uint64_t vtable) {
+    std::memcpy(r.data(), &vtable, 8);
+    for (std::size_t i = 0; i < 4; ++i) {
+        const std::uint64_t text = at + 0x14 + 0x30 * i;
+        const std::uint32_t capacity = kWalkRequestNameCapacity;
+        std::memcpy(r.data() + 0x08 + 0x30 * i, &text, 8);
+        std::memcpy(r.data() + 0x10 + 0x30 * i, &capacity, 4);
+        r[0x14 + 0x30 * i + kWalkRequestNameCapacity - 1] = 0;
+    }
+    return r;
+}
 // carry-walk-fable-2 (owner rc0130 3d547c248: "Walking around while carrying still glides"): U was looked for only on
 // our own Link, as the slot playing 'LiftWait' or an '...Upper' command. The held player's Link never carries, so on
 // the held game U stayed 0 for the whole session (B 16248, the one walk-layer line: slots 0 'Wait', 1 '', 4 'Wait',
@@ -315,6 +348,10 @@ public:
             return Do::sync_upper;
         }
         upper_ = upper;
+        // carry-walk-fable-5: kMaxAsks is for a request that never shows. Once it showed, the asks start again (the
+        // frame after, so the frame it shows still tells how many it took): a later ask is a new need (its own state
+        // handed the component another request, or its legs' command changed), however long the carry.
+        if (shows && shows_ && asks_ > 1) asks_ = 1;
         shows_ = shows;
         if (shows) return Do::nothing;
         if (asks_ >= kMaxAsks) return Do::nothing;
