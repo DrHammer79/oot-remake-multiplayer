@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -32,8 +33,8 @@ TEST_CASE("event run: the plan refuses only the event kinds (0, and 4 since phas
 
 // design-pause-run-v2 phase 2: the cutscenes. Each NonEventMemberPauseType -> the kinds its event asks for -> the plan.
 TEST_CASE("event run: the hide types (ObstacleHide / AllHide / AllHideThoroughly) run too: pause refused, hiding left to the game") {
-    REQUIRE(kSettingKinds.size() == 4);
-    for (std::size_t i = 0; i < kSettingKinds.size(); ++i) CHECK(static_cast<std::size_t>(kSettingKinds[i].setting) == i);
+    REQUIRE(std::size(kSettingKinds) == 4);
+    for (std::size_t i = 0; i < std::size(kSettingKinds); ++i) CHECK(static_cast<std::size_t>(kSettingKinds[i].setting) == i);
     const auto row = [](Setting s) { return kSettingKinds[static_cast<std::size_t>(s)]; };
     // None: the game's own world-runs events ask for nothing; AllPause: the walk only (phase 1).
     CHECK(!row(Setting::none).walk);
