@@ -1857,9 +1857,9 @@ def merge_gamedata(root, romfs, say=print):
 # sorted, and a tool that adds values appends them), and each mod grows the layout's sizes (MetaData: the save's size
 # and the offsets after its values) by the room its own values need, as OOTRR's ap/saved.rs grow_meta does (8 bytes a
 # saved value). So the merged list has every mod's added values and the game's sizes grown by what each mod grew them.
-# Anything else is still refused, as before: two mods adding the same value differently, a hash one mod adds in one
-# table and another mod in another, a mod that took the game's own values out or shrank the layout, or changed any
-# other MetaData field.
+# Anything else is still refused, as before: two mods adding the same value (alike or differently), a hash one mod
+# adds in one table and another mod in another, a mod that took the game's own values out or shrank the layout, or
+# changed any other MetaData field.
 LAYOUT_SIZES = ("AllDataSaveOffset", "AllDataSaveSize", "SaveDataOffsetPos", "SaveDataSize")
 TWO_ADDERS_NOTE = "two mods that add saved values"
 
@@ -1932,7 +1932,11 @@ def add_saved_values(base, more, game_root, games):
             if k in saved:
                 if not same(saved[k], e):
                     raise MergeError(f"{base[0]} and {m[0]} both add the {kind} value {_num(e['Hash'])}, each its own")
-                continue
+                # (alike: each grew its layout for it, so the summed growth would give it room twice and the save's
+                # sizes and offsets would not be the game's for the merged list; how much room it took in each
+                # cannot be told from the layouts alone)
+                raise MergeError(f"{base[0]} and {m[0]} both add the {kind} value {_num(e['Hash'])}: the save layout "
+                                 "would get its room twice")
             number = _num(e["Hash"])
             if kind != KEY_TABLE and whose.get(number, kind) != kind:
                 raise MergeError(f"{m[0]} adds the {kind} value {number}, a hash {whose[number]} has already")

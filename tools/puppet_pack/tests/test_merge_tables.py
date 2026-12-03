@@ -1560,12 +1560,12 @@ class MergeGameDataTest(unittest.TestCase):
         self.assertEqual(meta["SaveDataSize"], [byml.UInt(62), byml.UInt(9)])
         self.assertEqual(meta["SaveDirectory"], ["slot_%02d/progress.sav", "option.sav"])
 
-    def test_one_value_both_add_alike_is_put_in_once(self):
+    def test_one_value_both_add_alike_is_refused(self):
+        # Each grew its layout for it (Character Select +8, the seed +16 for 900 and 901): summed, the list would get
+        # 124 where its values need 116, so the save's sizes and offsets would not match it.
         self.seed_adding(("Int", {"Hash": byml.UInt(900), "DefaultValue": 0}),
                          ("Int", {"Hash": byml.UInt(901), "DefaultValue": 1}))
-        self.merge()
-        data = mt.Codec(self.romfs).unpack(read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD)))
-        self.assertEqual([int(e["Hash"].v) for e in byml.loads(data)["Data"]["Int"]].count(900), 1)
+        self.assert_refused("both add the Int value 900: the save layout would get its room twice")
 
     def assert_refused(self, why):
         raw = read(os.path.join(self.mods, self.HAND, "romfs", "GameData", GD))
@@ -1898,6 +1898,23 @@ class MergeMembersTest(unittest.TestCase):
             f.write(f"coop-mods 1\non {mod_name}\noff {seed_name}\n")
         self.merge()
         self.assertEqual(read(os.path.join(self.mod, "romfs", *self.ACTOR.split("/"))), self.mod_pack)
+
+    def test_the_winners_player_pack_gets_the_packs_and_a_seeds_files(self):
+        # Row 419 and ACTOR_PACKS_NOTE together: Character Select wins Player_Child over the pack (liftable ActorParam)
+        # and a seed (walk AI, PlayerGameParam); his copy gets all of them, his cloth stays.
+        game = self.actor_packs()
+        ap = "Component/ActorParam/Player_Child.engine__actor__ActorParam.bgyml"
+        self.put(os.path.join(self.romfs, *self.ACTOR.split("/")), self.archive(dict(game, **{ap: b"game ap"})))
+        self.put(os.path.join(self.pack, "romfs", *self.ACTOR.split("/")), self.archive(
+            dict(game, **{ap: b"ap with LiftableRef"})))
+        failed, _ = self.merge()
+        self.assertEqual(failed, 0)
+        got = self.served_pack()
+        self.assertEqual(got[ap], b"ap with LiftableRef")
+        self.assertEqual(got["AI/Player.action.walk.module.ainb"], b"seed walk")
+        self.assertEqual(got["Player/PlayerGameParam.bgyml"], b"seed param")
+        self.assertEqual(got["Phive/Cloth.bgyml"], b"his cloth")
+        self.assertEqual(got["Phive/His.bgyml"], b"his own")
 
     def test_the_puppet_packs_own_actor_packs_are_left_as_before(self):
         self.ACTOR = "Pack/Actor/Player_Adult.pack.zs"   # (not a PACK_ARCHIVES pack: row 419 merges Player_Child's)
