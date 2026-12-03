@@ -1547,6 +1547,10 @@ inline constexpr std::size_t kCopyRecHandleId = 2;       // +0x248: the attacker
 inline constexpr std::size_t kCopyRecKind = 4;           // +0x250, +0x254: the attack kind's first two words
 inline constexpr std::size_t kCopyRecAttackId = 33;      // +0x2c4: the attack's own id (one per swing)
 inline constexpr std::uint32_t kNoHandleIdWord = 0xffffffffu;
+// Life+0x228: s32, the damage the game counted for this frame's hit (what the walk read before, "+0x228" in the U2
+// lines). The step's sum (main+0x49dcb0) is this word plus Life+0x1350 and a stop's share (c_026.cpp L_710049dc80
+// on), so the word itself is read: the same number as before.
+inline constexpr std::uint64_t kCopyLifeHurt = 0x228;
 
 // False for the emptied slot (no attacker, no attack kind): the step after a hit, never a hit.
 inline bool RecordHasAttack(const CopyRecord& rec) {
@@ -1557,7 +1561,7 @@ inline bool RecordHasAttack(const CopyRecord& rec) {
 struct CopyStepHit {
     std::uint64_t life = 0;      // the copy's Life component
     CopyRecord record{};         // the incoming record, whole (attack kind, places, strength word)
-    std::int32_t sum = 0;        // the frame's damage sum as the game made it (before CopyLives holds the death)
+    std::int32_t sum = 0;        // the game's count for the hit (Life+0x228, kCopyLifeHurt), read in the step
     std::uint64_t attacker = 0;  // the actor the record's handle names (CoopHitReplay::ResolveAttacker), 0: none
 };
 
