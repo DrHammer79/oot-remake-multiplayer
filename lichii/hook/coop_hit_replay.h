@@ -150,12 +150,16 @@ inline bool Distinguish(Record& rec, const std::optional<TakenCopy>& step_copy) 
     return true;
 }
 
-// kHitTemplate with another game's hit kind in it (words kRecKind up to kRecKindEnd), nothing else of it.
+// kHitTemplate with another game's hit kind in it (words kRecKind up to kRecKindEnd) and its strength word
+// (kRecStrength, through ReplayStrength: enum bytes only), nothing else of it. pvp-knockdown: protocol 14's record is
+// the other game's whole record, so an enemy's copy takes a finisher or a spin as strongly as the owner's enemy did;
+// before, every replay on a copy was a plain slash.
 inline Record WithHitKind(const Record& other) {
     Record rec = kHitTemplate;
     for (std::size_t i = kRecKind; i < kRecKindEnd; ++i) {
         rec[i] = other[i];
     }
+    rec[kRecStrength] = ReplayStrength(other[kRecStrength]);
     return rec;
 }
 
@@ -257,8 +261,8 @@ struct Hit {
     // (weapon, element: WithHitKind) goes into this game's damage step; the rest is kHitTemplate's and ours.
     std::optional<Record> record;
     // pvp-knockdown: the other game's strength word of this hit (the record's +0x2d0: kRecStrength), written through
-    // ReplayStrength; 0: none, the template's (a plain slash). Set for a PvP strike's replay (our Link, a copy of the
-    // victim), so a finisher or a spin knocks down as in the attacker's game.
+    // ReplayStrength; 0: none, the record's own (WithHitKind) or the template's (a plain slash). Set for a PvP
+    // strike's replay (our Link, a copy of the victim), so a finisher or a spin knocks down as in the attacker's game.
     std::uint32_t strength = 0;
 };
 
@@ -401,7 +405,9 @@ private:
         }
         const bool real = h.record.has_value();
         Record rec = real ? WithHitKind(*h.record) : kHitTemplate;
-        rec[kRecStrength] = ReplayStrength(h.strength);  // (0: the template's own word)
+        if (h.strength != 0) {
+            rec[kRecStrength] = ReplayStrength(h.strength);  // a PvP strike's; else the record's own (WithHitKind)
+        }
         // The attacker word is the game's handle (+0x240) with its id (+0x248), never an actor. The record's own
         // attack id (+0x2c4, kRecIdAgain; the step keeps it at Life+0x1b94 and +0x1324) stays the record's, and the
         // header names that same id (review-b213-1: no id of ours in any game word).
