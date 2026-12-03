@@ -144,6 +144,32 @@ TEST_CASE("mod data store: the others' values, their changes, and forgetting the
     CHECK(s.number() == 0);
 }
 
+TEST_CASE("mod data store: co-op's double defence key: set, cleared, gone when the player leaves") {
+    // Game A says it; game B, on the other side of the server, keeps it per player.
+    Store a;
+    a.Welcomed(1);
+    const Bytes on{1};
+    CHECK(a.Set(kCoopModId, kDefenceKey, on) == SetResult::done);
+    auto next = a.Next(10'000);
+    REQUIRE(next);
+    CHECK(*next == proto::ModData{proto::kPlayerSelf, "coop", "defence", on});
+    Store b;
+    b.Welcomed(2);
+    b.Received(proto::ModData{1, next->mod_id, next->key, next->value});  // the server stamps A's number
+    CHECK(b.Get(1, kCoopModId, kDefenceKey) == on);
+    CHECK_FALSE(b.Get(2, kCoopModId, kDefenceKey));  // B's own: not said
+    a.MarkSent(*next, 10'000, a.connection());
+    CHECK(a.Set(kCoopModId, kDefenceKey, {}) == SetResult::done);  // another save without it
+    next = a.Next(10'000 + proto::kModDataSendGapMs);
+    REQUIRE(next);
+    CHECK(next->value.empty());
+    b.Received(proto::ModData{1, next->mod_id, next->key, next->value});
+    CHECK_FALSE(b.Get(1, kCoopModId, kDefenceKey));
+    b.Received(proto::ModData{1, "coop", "defence", on});
+    b.PlayerLeft(1);
+    CHECK_FALSE(b.Get(1, kCoopModId, kDefenceKey));
+}
+
 TEST_CASE("mod data store: changes nobody takes are capped, the oldest dropped") {
     Store s;
     s.Welcomed(1);

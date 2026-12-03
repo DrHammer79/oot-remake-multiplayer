@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 
+#include "coop_hud_hearts.h"
 #include "coop_native_ui.h"
 #include "coop_show_step.h"
 #include "coop_text_slots.h"
@@ -156,13 +157,13 @@ struct Block {
     std::string text;            // the line over the hearts (name, place, voice)
     std::vector<int> hearts;     // quarters filled in each (CoopHudHearts::Quarters)
     bool dim = false;            // not connected (CoopHudDim): hearts and line at kDimAlpha
-    bool double_defence = false; // the Great Fairy's double defence (PlayerStatus.IsDefenseUP; see kDefenceUpHash)
+    bool double_defence = false; // the Great Fairy's double defence shown on these hearts (see kDefenceUpHash)
 };
 
-// PlayerStatus.IsDefenseUP (docs/items.md): shared by every player (game_items.cpp, R::any), so our own value is
-// everyone's. Not in race mode (coop_race_mode.h: no flag is shared, and no message carries another player's): then
-// nobody's hearts show it but our own game's.
-inline constexpr std::uint32_t kDefenceUpHash = 0x56bbe07cu;
+// PlayerStatus.IsDefenseUP (docs/items.md). Each player's game says its own as MOD_DATA coop/defence
+// (CoopHud::SetOwnDefence); a block shows the rim when that player said it, or in co-op (the flag is shared, R::any)
+// when our own flag is on: CoopHudHearts::ShowsDefence. In race mode only what each player said counts.
+inline constexpr std::uint32_t kDefenceUpHash = CoopHudHearts::kDefenceUpHash;
 
 // A player's hearts as the game sets its own: each whole heart's state (0 none, 1 empty, 2 full), and the part heart.
 struct Plan {
