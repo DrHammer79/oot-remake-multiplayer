@@ -35,6 +35,7 @@ struct FakeGame final : T::Game {
     std::uint64_t next_malloc = 0x90000000;
     bool malloc_ok = true;
     std::uint64_t text_pane = 0;   // what kPaneByName returns
+    std::uint64_t text_box = 0;    // row 430: kSetPaneText stores the ref's text pointer at text_box + kTextBoxText
     std::uint64_t ms = 0;          // Game::NowMs (row 411; 0: no clock)
     std::uint64_t NowMs() override { return ms; }
     // Row 379: panes hidden while still lit (shown, own alpha not 0): the game draws such a pane, shown again, one
@@ -60,6 +61,9 @@ struct FakeGame final : T::Game {
         if (f == kBase + T::addr::kMalloc) return malloc_ok ? next_malloc : 0;
         if (f == kBase + T::addr::kPartRootPane) return x[0] - 0x40 + 0x1000;   // a part's root pane: part + 0x1000
         if (f == kBase + T::addr::kPaneByName) return text_pane;
+        if (f == kBase + T::addr::kSetPaneText && text_box != 0) {
+            Put<std::uint64_t>(text_box + T::addr::kTextBoxText, Get<std::uint64_t>(x[2]));
+        }
         if (f == kBase + T::addr::kPaneShow) {   // as f_8022aea0: bit 0 of the pane's flags
             const auto flags = Get<std::uint32_t>(x[0] + T::addr::kPaneFlags);
             hidden_lit += x[1] == 0 && (flags & 1u) != 0 && Get<float>(x[0] + T::addr::kPaneOwnAlpha) != 0.0f;
@@ -758,6 +762,58 @@ std::vector<std::uint64_t> SetSlots(const FakeGame& g) {
 }
 
 }  // namespace
+
+TEST_CASE("native tags: row 430, a part the game's own balloon wrote or holds is named again or left to it") {
+    // Owner rc0130: a tag turned into random letters when an NPC had a speech bubble. The game's balloon step sets
+    // its own text on a closed part and frees that text later; we believed our name was still set.
+    FakeGame g;
+    SetUp(g);
+    const std::uint64_t pane = 0xc0000000, inner = 0xc0001000, box = 0xc0002000;
+    g.text_pane = pane, g.text_box = box;
+    g.Put<std::uint32_t>(pane + T::addr::kPaneFlags, 2u << 22);
+    g.Put<std::uint64_t>(pane + 8, inner);
+    g.Put<std::uint64_t>(inner + 8, box);
+    const std::uint64_t record15 = kScreen + T::addr::kPartTable + 15 * T::addr::kPartStride;
+    const std::uint64_t record14 = kScreen + T::addr::kPartTable + 14 * T::addr::kPartStride;
+    T::Balloons b;
+    const std::vector<T::Spot> one = {{"B", 960.0f, 540.0f, 1.0f, 0xFFFFFF, ""}};
+    g.ms = 1000;
+    REQUIRE(b.Step(g, one, 1920.0f, 1080.0f));
+    CHECK(g.Count(T::addr::kSetPaneText) == 1);
+    CHECK(g.Get<std::uint8_t>(record15 + T::addr::kPartTaken) == 1);   // the game's record says the part is taken
+    const std::uint64_t ours = g.Get<std::uint64_t>(box + T::addr::kTextBoxText);
+    CHECK(g.Str(ours) == "B");
+    // The same name, the box untouched: nothing set again.
+    g.ms += 16, g.calls.clear();
+    REQUIRE(b.Step(g, one, 1920.0f, 1080.0f));
+    CHECK(g.Count(T::addr::kSetPaneText) == 0);
+    CHECK(b.renamed() == 0);
+    // The game's balloon set its own text on the box: our name is set again, in another slot, at once.
+    g.Put<std::uint64_t>(box + T::addr::kTextBoxText, 0x7000000);
+    g.ms += 16, g.calls.clear();
+    REQUIRE(b.Step(g, one, 1920.0f, 1080.0f));
+    CHECK(g.Count(T::addr::kSetPaneText) == 1);
+    CHECK(b.renamed() == 1);
+    const std::uint64_t again = g.Get<std::uint64_t>(box + T::addr::kTextBoxText);
+    CHECK(again != ours);
+    CHECK(g.Str(again) == "B");
+    // No tag: the part goes back to the game.
+    g.ms += 16;
+    b.Step(g, {}, 1920.0f, 1080.0f);
+    CHECK(g.Get<std::uint8_t>(record15 + T::addr::kPartTaken) == 0);
+    // The game's own balloon has part 15: the tag goes on part 14, part 15 is never opened, moved or named by us.
+    g.Put<std::uint8_t>(record15 + T::addr::kPartTaken, 1);
+    g.ms += 1000, g.calls.clear();
+    REQUIRE(b.Step(g, one, 1920.0f, 1080.0f));
+    CHECK(b.shown() == 1);
+    CHECK(b.moved_parts() == 1);
+    CHECK(g.Get<std::uint8_t>(record14 + T::addr::kPartTaken) == 1);
+    for (const auto& c : g.calls) CHECK(c.x[0] != PartObj(15));
+    // Tags off: ours given back, the game's mark left alone.
+    b.HideAll(g);
+    CHECK(g.Get<std::uint8_t>(record14 + T::addr::kPartTaken) == 0);
+    CHECK(g.Get<std::uint8_t>(record15 + T::addr::kPartTaken) == 1);
+}
 
 TEST_CASE("native tags: row 411, a name slot is written again only kReuseMs after its box left it, however fast the steps") {
     // rc9 (owner: a tag "glitched out into a bunch of random stuff"): a slot was reusable 4 steps after the box left
