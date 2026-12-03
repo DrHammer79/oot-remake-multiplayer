@@ -459,19 +459,21 @@ void Menu::HostRuleLines(std::vector<Line>& out, bool guest) const {
                                     "Applies at your next Host."
                                   : "Off: a floor switch is held only by your own Link or a block. Applies at your "
                                     "next Host.")});
-    // World runs in menus (row 299, coop_pause_world_mode.h), the same way: on by default (owner 2026-11-29); race mode does not
-    // change it (each world goes on alone either way).
+    // World never pauses (row 299 + design-pause-run-v2, coop_pause_world_mode.h; was "World runs in menus", renamed by owner
+    // question 4 of that design), the same way: on by default (owner 2026-11-29); race mode does not change it (each world
+    // goes on alone either way).
     const std::string pause_world_now =
         !live ? std::string() : std::string(session_.pause_world ? "This game: On." : "This game: Off.");
-    out.push_back({Toggle("World runs in menus", options_.pause_world), Act::kPauseWorld,
+    out.push_back({Toggle("World never pauses", options_.pause_world), Act::kPauseWorld,
                    guest ? std::string(kYourNextHost) + " " + pause_world_now
                    : live && options_.pause_world != session_.pause_world
                        ? "Applies at your next Host: stop hosting, then start again. " + pause_world_now
                        : std::string(options_.pause_world
-                                         ? "On: in a game you host, the world keeps going while a player is in the "
-                                           "pause menu (enemies can still hit them). Applies at your next Host."
-                                         : "Off: the pause menu stops your world, as in the original game. Applies "
-                                           "at your next Host.")});
+                                         ? "On: in a game you host, the world keeps going in menus, talks and "
+                                           "cutscenes (enemies can hit you in menus, not while you read). Applies at "
+                                           "your next Host."
+                                         : "Off: menus, talks and cutscenes stop your world, as in the original game. "
+                                           "Applies at your next Host.")});
     Row pvp = Toggle("PvP", live ? session_.pvp : options_.pvp);
     pvp.fixed = guest;
     out.push_back({pvp, Act::kPvp,
