@@ -3987,6 +3987,14 @@ std::optional<Call> Director::ThirdHoldCall(Slot& slot, Guest& guest, bool endin
     if (self && our_carrier && our_carry == OurCarry::thrown && lifter_read && !slot.third_hold.Bound()) {
         std::uint64_t params = 0;
         ReadValue(guest, lifter + th::kLifterParams, params);
+        // throw-up-fable-2: a throw is up to 6 calls (the game's throw, its 4 own steps, then the setter that takes
+        // this real Player out from under our Link), and all of them must fit in ONE director frame: a throw cut by
+        // the frame's call budget would let go on one frame and park on the next, with our Link on its head between.
+        // So it starts only on a frame with that room left (the slots take turns: at most a few frames later).
+        if (held && !slot.self_throw.Started() &&
+            !CoopLiftPlayer::third_hold::ThrowFits(calls_, kMaxCallsPerFrame)) {
+            return std::nullopt;
+        }
         const bool was_refused = slot.self_throw.Refused();
         using Throw = th::SelfThrow::Do;
         const Throw td = slot.self_throw.Frame(held, params != 0);
