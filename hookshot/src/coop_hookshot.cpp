@@ -3306,6 +3306,48 @@ bool KeyItemTallyNow(coop::host::KeyItemTally& out) {
 // The wrapped game functions (patch 0005, nx2/coop_world_wraps.py). The game's function always runs (0 at phase 0).
 void LocalSetUp(std::uint64_t desc, void* ctx);   // (below)
 
+// carry-chest-0130 (log only): after a lift, the lifted player's game starts no event until a load; the event
+// manager's request main+0xd7a820 refuses a starter with actor +0x30 bit 16 or +0x4ac & 3 (carry-rca-rc13). When it
+// refuses a request whose starter link (arg + 0x1950 or + 0x1968: unit +0x8, id +0x10, CoopNativeGuard) is our
+// Link, one line per distinct (name, +0x30, +0x4ac) with the fields that say which and why. Reads only.
+void SayOurRefusedRequest(std::uint64_t arg, const char* name) {
+    const auto link = CoopObjects::OurLinkActor();
+    if (!link || *link == 0) return;
+    const auto rd = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+    std::uint64_t unit = 0;
+    std::uint32_t id = 0;
+    if (!rd(*link + CoopNativeGuard::kActorUnit, &unit, 8) || !rd(*link + CoopNativeGuard::kActorId, &id, 4)) return;
+    bool ours = false;
+    for (const std::uint64_t l : {arg + CoopNativeGuard::kArgStarter, arg + CoopNativeGuard::kArgStarter2}) {
+        std::uint64_t u = 0;
+        std::uint32_t i = 0;
+        ours = ours || (rd(l + CoopNativeGuard::kLinkUnit, &u, 8) && rd(l + CoopNativeGuard::kLinkId, &i, 4) &&
+                        u == unit && i == id);
+    }
+    if (!ours) return;
+    std::uint32_t w30 = 0, w4ac = 0;
+    std::uint64_t table = 0, c10 = 0, cb0 = 0, b8 = 0;
+    std::uint8_t b0 = 0, b5 = 0;
+    rd(*link + 0x30, &w30, 4);
+    rd(*link + 0x4ac, &w4ac, 4);
+    if (rd(*link + 0x270, &table, 8) && table != 0) {
+        if (rd(table + 0x10, &c10, 8) && c10 != 0) rd(c10 + 0xb0, &b0, 1);
+        if (rd(table + 0xb0, &cb0, 8) && cb0 != 0) rd(cb0 + 0xb5, &b5, 1), rd(cb0 + 0xb8, &b8, 8);
+    }
+    static std::mutex mutex;
+    static std::vector<std::string> said;
+    std::string key = std::string(name) + "|" + std::to_string(w30) + "|" + std::to_string(w4ac);
+    {
+        std::lock_guard lock(mutex);
+        if (said.size() >= 64 || std::find(said.begin(), said.end(), key) != said.end()) return;
+        said.push_back(std::move(key));
+    }
+    LOG_INFO(Core,
+             "coop: lift probe: the manager refused our Link's request '{}': actor {:#x} +30 {:#x} (bit 16 {}) +4ac "
+             "{:#x} (&3 {}) c10 {:#x} +b0 {:#x} cb0 {:#x} +b5 {:#x} +b8 {:#x}",
+             name, *link, w30, (w30 >> 16) & 1, w4ac, w4ac & 3, c10, b0, cb0, b5, b8);
+}
+
 int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
     if (!g_on || x == nullptr) {
         return 0;
@@ -3471,7 +3513,9 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         // it after the game's function (phase 1: x0). Both on the same game thread, one after the other.
         thread_local char name[sizeof(CoopLiveEvents::GameRequest::name)];
         thread_local bool named = false;
+        thread_local std::uint64_t request_arg = 0;
         if (phase == 0) {
+            request_arg = 0;
             std::uint64_t text = 0;
             named = x[1] != 0 && CoopRuntime::Read(x[1] + CoopLiveEvents::addr::kArgName, &text, sizeof text) &&
                     text != 0 && CoopRuntime::Read(text, name, sizeof name - 1);
@@ -3499,9 +3543,15 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
                 x[0] = 0;
                 return 1;
             }
-        } else if (named) {
-            named = false;
-            CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
+            request_arg = x[1];   // (carry-chest-0130 probe: the game's own answer is read at phase 1)
+        } else if (phase == 1) {
+            // carry-chest-0130 log-only probe: the manager (main+0xd7a820) refused a request our Link starts.
+            if (x[0] == 0 && request_arg != 0) SayOurRefusedRequest(request_arg, named ? name : "");
+            request_arg = 0;
+            if (named) {
+                named = false;
+                CoopLiveEvents::TheGameRequests().Push(name, x[0] != 0);
+            }
         }
         return 0;
     }
