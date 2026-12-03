@@ -447,6 +447,10 @@ constexpr u64 kComponentBsa = 0xb0;
 constexpr u64 kBsaFlags = 0xc4;
 constexpr u64 kComponentLife = 0x2b8;
 static_assert(sizeof(CoopHitReplay::Record) == sizeof(coop::protocol::HitRecord));
+static_assert(std::is_same_v<CoopPvpNative::CopyRecord, CoopHitReplay::Record> &&
+              CoopPvpNative::kCopyRecHandleId == CoopHitReplay::kRecHandleId &&
+              CoopPvpNative::kCopyRecKind == CoopHitReplay::kRecKind &&
+              CoopPvpNative::kCopyRecAttackId == CoopHitReplay::kRecIdAgain);
 static_assert(kComponentLife == CoopHitReplay::kComponentLife && kActorComponents == CoopHitReplay::kActorComponents &&
               kHitRecord == CoopHitReplay::kHitRecord && kHitHeader == CoopHitReplay::kHitHeader &&
               kHitAmount == CoopHitReplay::kHitAmount && kLastRecordId == CoopHitReplay::kLifeLastRecordId);
@@ -4342,7 +4346,6 @@ public:
     std::vector<CoopPvp::PendingGive> pvp_;
     s32 pvp_life_ = -1;  // our Link's life at the last GivePvp (after its write); -1: none (a new scene)
     CoopPvp::LinkLifeWatch pvp_watch_;  // pairs a fall with its hit id across one read (GivePvp)
-    CoopPvpNative::CopyHitWatch pvp_copy_watch_;  // phase 4: the _Pvp copies' last hit ids (ReadPvpCopies)
     std::uint32_t pvp_unnamed_ = 0;  // row 388: copy hits whose handle named nothing of ours (logged at powers of 2)
     bool pvp_replay_ = true;  // LICHII_COOP_PVP_REPLAY=0: write the life only
     Core::Memory::Memory* memory_ = nullptr;  // set by Share for Collect
@@ -6138,7 +6141,7 @@ private:
     // player: its record goes to the glue, which sends the strike when it is ours (our Link, or a shot we made).
     void ReadPvpCopies(Reader& r, u64 link) {
         if (!CoopPvpNativeGame::On() || CoopPuppet::PvpCopies() == 0) {
-            pvp_copy_watch_.Reset();
+            CoopPvpNative::TheCopySteps().Reset();
             return;
         }
         static const bool shield_caller = [] {
@@ -6157,27 +6160,33 @@ private:
             return true;
         }();
         (void)blade_caller;
-        for (std::uint8_t n = 1; n <= coop::protocol::kMaxPlayers; ++n) {
-            const u64 actor = CoopPuppet::TheDirector().LivePvpActor(n);
-            if (actor == 0) {
-                pvp_copy_watch_.Forget(n);
-                continue;
+        // pvp-knockdown-2: the hits each copy's own Life step took since the last walk, whole, as the step had them
+        // (CoopPvpNative::CopySteps: the record holds an attack for one frame and this walk runs every two, so
+        // reading the Life here found the emptied slot for half of the hits).
+        const auto step_hits = CoopPvpNative::TheCopySteps().Take();
+        std::array<u64, coop::protocol::kMaxPlayers + 1> shown_life{};  // each player's shown copy's Life component
+        for (std::uint8_t m = 1; !step_hits.empty() && m <= coop::protocol::kMaxPlayers; ++m) {
+            const u64 actor = CoopPuppet::TheDirector().LivePvpActor(m);
+            const auto table = actor != 0 ? r.Ptr(actor + kActorComponents) : std::nullopt;
+            shown_life[m] = (table ? r.Ptr(*table + kComponentLife) : std::nullopt).value_or(0);
+        }
+        for (const CoopPvpNative::CopyStepHit& step : step_hits) {
+            std::uint8_t n = 0;
+            for (std::uint8_t m = 1; m <= coop::protocol::kMaxPlayers; ++m) {
+                if (shown_life[m] != 0 && shown_life[m] == step.life) {
+                    n = m;
+                }
             }
-            const auto table = r.Ptr(actor + kActorComponents);
-            const auto life = table ? r.Ptr(*table + kComponentLife) : std::nullopt;
-            const auto id = life ? TakenPrint(r, *life) : std::nullopt;
-            if (!id || !pvp_copy_watch_.Moved(n, actor, CoopHitReplay::StepLook{*id, TheMover().TakenId(*life)},
-                                              TheMover().ReplayPrint(*life))) {
-                continue;
+            if (n == 0) {
+                continue;  // (the parked body's, or a copy gone since: as before, only the shown body's hits count)
             }
-            const auto rec = r.Get<coop::protocol::HitRecord>(*life + kHitRecord);
-            if (!rec) {
-                continue;
-            }
+            const auto* rec = &step.record;
             CoopPvpNative::CopyHit hit;
             hit.victim = n;
-            // The actor the game takes as the attacker (HitAttacker): our Link or its sword is our Link's hit.
-            const u64 attacker = HitAttacker(r, *life);
+            hit.attack = (*rec)[CoopHitReplay::kRecIdAgain];
+            // The actor the game takes as the attacker (the record's handle, resolved in the step): our Link or its
+            // sword is our Link's hit.
+            const u64 attacker = step.attacker;
             ReaderGuest guest(r);
             // Row 388: any piece our Link holds (not only slot 0's sword) is our Link's hit.
             hit.from.our_link = IsOrHolds(guest, link, attacker);
@@ -6225,7 +6234,7 @@ private:
             // game knocks down for a finisher or a spin as ours does.
             hit.kind = CoopPvpNative::StrikeKind(hit.kind, (*rec)[CoopHitReplay::kRecStrength]);
             std::memcpy(hit.at.data(), &(*rec)[CoopHitReplay::kRecPlace], 12);
-            hit.amount = r.Get<s32>(*life + kLifeHurt).value_or(0);
+            hit.amount = step.sum;
             // U2/U7 probe (docs 5.8): the whole record, to find the AttackParam row (its AttackType hash) or the
             // kind words' meaning per attack. Our own hits only (an enemy's is not logged).
             if (hit.from.our_link || hit.own_shot) {
@@ -6233,8 +6242,8 @@ private:
                 for (const u32 w : *rec) {
                     words += fmt::format("{:08x} ", w);
                 }
-                LOG_INFO(Core, "coop: pvp native: U2 record of our hit on P{}'s copy (id {:#x}, +0x228 {}): {}", n, *id,
-                         hit.amount, words);
+                LOG_INFO(Core, "coop: pvp native: U2 record of our hit on P{}'s copy (id {:#x}, +0x228 {}): {}", n,
+                         hit.attack, hit.amount, words);
             }
             CoopPvpNativeGame::NoteCopyHit(hit);
         }
