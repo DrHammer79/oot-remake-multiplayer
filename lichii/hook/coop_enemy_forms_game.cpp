@@ -160,8 +160,6 @@ struct Shared {
     std::array<float, 3> link_at{};     // (place_mutex)
     std::atomic<bool> form_live{false};
     std::atomic<std::uint64_t> form_bsa{0};  // the wrap's fast check (0 none)
-    // The frame to the gameplay view hook (row 458: CameraEvent).
-    std::atomic<bool> event{false};
 
 };
 
@@ -169,6 +167,9 @@ Shared& TheShared() {
     static Shared s;
     return s;
 }
+
+// The frame to the gameplay view hook (row 458: CameraEvent): an event or cutscene runs.
+std::atomic<bool> g_event{false};
 
 // The caller: the calc thread's side, one game call at a time.
 class Caller {
@@ -674,7 +675,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     Shared& s = TheShared();
     FrameSide& f = TheFrameSide();
     s.main_base.store(main_base, std::memory_order_release);
-    s.event.store(event, std::memory_order_release);  // (row 458: the form camera is the game's at once in events)
+    g_event.store(event, std::memory_order_release);  // (row 458: the form camera is the game's at once in events)
     if (!f.pack) {
         f.pack = InstalledForms();
         {
@@ -879,7 +880,7 @@ std::string_view CameraKind() noexcept {
 }
 
 bool CameraEvent() noexcept {
-    return TheShared().event.load(std::memory_order_acquire);
+    return g_event.load(std::memory_order_acquire);
 }
 
 }  // namespace CoopEnemyFormsGame

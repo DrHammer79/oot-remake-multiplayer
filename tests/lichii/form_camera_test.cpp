@@ -13,13 +13,13 @@ using namespace CoopFormCamera;
 namespace {
 
 // The game's view: target at Link's place, eye `distance` metres behind and above it (direction (0, 0.6, 0.8)).
-struct View {
+struct CamView {
     double eye[3];
     double target[3];
 };
 
-View GameView(double distance) {
-    return View{{10.0, 2.0 + 0.6 * distance, -5.0 + 0.8 * distance}, {10.0, 2.0, -5.0}};
+CamView GameView(double distance) {
+    return CamView{{10.0, 2.0 + 0.6 * distance, -5.0 + 0.8 * distance}, {10.0, 2.0, -5.0}};
 }
 
 }  // namespace
@@ -30,8 +30,8 @@ TEST_CASE("form camera: Link-sized kinds and smaller keep the game's camera exac
         CHECK(f.k == 1.0f);
         CHECK(f.h == 0.0f);
         CHECK(f.AtRest());
-        View v = GameView(5.0);
-        const View before = v;
+        CamView v = GameView(5.0);
+        const CamView before = v;
         CHECK_FALSE(Apply(v.eye, v.target, f));
         for (int i = 0; i < 3; ++i) {
             CHECK(v.eye[i] == before.eye[i]);       // (bit for bit)
@@ -61,8 +61,8 @@ TEST_CASE("form camera: the big kinds' factors from their size") {
 }
 
 TEST_CASE("form camera: the stretch keeps the game's direction, moves the target only up") {
-    View v = GameView(5.0);  // (in the open: past kWallNearM + kWallSpanM, the whole factor)
-    const View before = v;
+    CamView v = GameView(5.0);  // (in the open: past kWallNearM + kWallSpanM, the whole factor)
+    const CamView before = v;
     Used used;
     REQUIRE(Apply(v.eye, v.target, FromRadius(3.8f), &used));
     CHECK(used.game_distance_m == doctest::Approx(5.0));
@@ -81,8 +81,8 @@ TEST_CASE("form camera: the stretch keeps the game's direction, moves the target
 TEST_CASE("form camera: the wall rule (the game's own eye pulled in near a wall gets little or nothing more)") {
     const Factors f = FromRadius(3.8f);
     {
-        View v = GameView(kWallNearM);
-        const View before = v;
+        CamView v = GameView(kWallNearM);
+        const CamView before = v;
         Used used;
         CHECK_FALSE(Apply(v.eye, v.target, f, &used));  // 1.5 m: untouched
         CHECK(used.k == doctest::Approx(1.0));
@@ -90,14 +90,14 @@ TEST_CASE("form camera: the wall rule (the game's own eye pulled in near a wall 
         CHECK(v.target[1] == before.target[1]);
     }
     {
-        View v = GameView(kWallNearM + kWallSpanM / 2);  // 2.5 m: half
+        CamView v = GameView(kWallNearM + kWallSpanM / 2);  // 2.5 m: half
         Used used;
         REQUIRE(Apply(v.eye, v.target, f, &used));
         CHECK(used.k == doctest::Approx(1.45));
         CHECK(used.h == doctest::Approx(0.315));
     }
     {
-        View v = GameView(kWallNearM + kWallSpanM);  // 3.5 m: all of it
+        CamView v = GameView(kWallNearM + kWallSpanM);  // 3.5 m: all of it
         Used used;
         REQUIRE(Apply(v.eye, v.target, f, &used));
         CHECK(used.k == doctest::Approx(1.9));
@@ -109,19 +109,19 @@ TEST_CASE("form camera: the wall rule (the game's own eye pulled in near a wall 
 
 TEST_CASE("form camera: bad input leaves the game's view") {
     const Factors f = FromRadius(3.8f);
-    View v = GameView(5.0);
+    CamView v = GameView(5.0);
     v.eye[0] = std::numeric_limits<double>::quiet_NaN();
     CHECK_FALSE(Apply(v.eye, v.target, f));
-    View w = GameView(5.0);
+    CamView w = GameView(5.0);
     w.target[2] = std::numeric_limits<double>::infinity();
     CHECK_FALSE(Apply(w.eye, w.target, f));
-    View z = GameView(0.05);  // (the eye on the target)
-    const View before = z;
+    CamView z = GameView(0.05);  // (the eye on the target)
+    const CamView before = z;
     CHECK_FALSE(Apply(z.eye, z.target, f));
     CHECK(z.eye[1] == before.eye[1]);
     Factors bad;
     bad.k = std::numeric_limits<float>::quiet_NaN();
-    View b = GameView(5.0);
+    CamView b = GameView(5.0);
     CHECK_FALSE(Apply(b.eye, b.target, bad));
     CHECK_FALSE(Apply(nullptr, b.target, f));
 }
@@ -148,7 +148,7 @@ TEST_CASE("form camera: the glide in, out and form to form") {
     f = g.Step(std::nullopt, false, 10000 + kGlideMs);
     CHECK(f.k == 1.0f);
     CHECK(f.h == 0.0f);
-    View v = GameView(5.0);
+    CamView v = GameView(5.0);
     CHECK_FALSE(Apply(v.eye, v.target, f));
     // Form -> form: the new glide starts from the current value (no return to Link's in between).
     g.Step(3.8f, false, 20000);
