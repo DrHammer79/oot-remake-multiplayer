@@ -103,6 +103,7 @@
 #include "coop_link_sound.h"
 #include "coop_map_page.h"
 #include "coop_map_refresh.h"
+#include "coop_teleport_game.h"
 #include "coop_testinput.h"
 #include "coop_maps.h"
 #include "coop_ngplus.h"
@@ -2681,6 +2682,7 @@ bool Start(const HosCoopApi* api) {
     CoopLongshotSettings::Init(api);   // Longshot's own settings for the Settings tab (patch 0032; none from an older Hookshot)
     CoopPause::Init(server);
     CoopTestInput::SetMenuOpener(CoopPause::TestMenu);   // (the autotest's menu step; only a commands file asks it)
+    CoopTeleport::SetMenuProbe(GameMenuCovers);   // teleport-load-0130: no map change event under a game menu
     CoopPlaytest::Start(g_system, CoopRuntime::GameDir());   // the play-test bridge: off unless LICHII_COOP_PLAYTEST_PORT
     CoopLook::StartModule();  // the look chosen in the pause menu (coop_look.h)
     return true;

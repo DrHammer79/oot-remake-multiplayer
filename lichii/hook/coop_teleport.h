@@ -244,6 +244,14 @@ struct Local {
     // Sequence_IsLoadingBanc (BeforeChangeBanc sets it while a scene loads).
     std::optional<std::string> reserved_banc;
     bool loading_banc = false;
+    // teleport-load-0130: the game's - or + menu is in front. Main.module's selector runs its MinusMenu / PlusMenu case
+    // then, never its Event case (docs/scenes.md "How the game changes scene"), so a map change event that runs under
+    // the menu (the host's "world runs in menus", row 299) reserves its scene but the load waits for the menu to close.
+    bool menu = false;
+    // teleport-load-0130: Sequence_ControlInEvent is ChangeBancOnEvent: the game's own event has asked the load of the
+    // reserved scene and waits for it (Event.module runs ChangeBancOnEvent.module). Emptying the reservation then
+    // strands that event: black picture, event on, no load, forever (owner's game 2026-12-03).
+    bool load_pending = false;
 };
 
 // Row 329: the game has reserved a scene load that has not begun yet
