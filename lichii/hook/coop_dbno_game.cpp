@@ -31,7 +31,9 @@
 #include "coop_objects.h"
 #include "coop_puppet.h"
 #include "coop_fairy.h"
+#include "coop_event_shield.h"
 #include "coop_lift_player_game.h"
+#include "coop_pause_world_mode.h"
 #include "coop_pvp_game.h"
 #include "coop_rooms.h"
 #include "coop_save.h"
@@ -448,6 +450,21 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     // Row 317: carried by another player, the carry drives our Link as an event does: no crawl, no CrawlAnchor, no
     // lying pose; landed (not carried), the crawl and its anchor come back.
     body.event = body.event || carried;
+    // design-pause-run-v2 phase 1 (coop_event_shield.h): held by an event of ours while the event run lets the world
+    // run on (the host's option in force, the gate live): shielded, + 0.5 s after the event lets go. The event word
+    // goes to the module's kept latch too.
+    {
+        static CoopEventShield::Tail tail;
+        const bool running = reading && reading->event_running.value_or(false);
+        CoopEventShield::NoteEventRunning(running);
+        const bool held = reading && coop::host::our_link_in_event(running, reading->event_whose);
+        const std::uint64_t now_ms = now_us / 1000;
+        body.shielded = tail.Frame(CoopEventShield::LinkShielded(CoopPauseWorldMode::InForce(),
+                                                                  CoopEventShield::GateLive().load(std::memory_order_relaxed),
+                                                                  held),
+                                   now_ms);
+        CoopEventShield::ShieldOn().store(body.shielded, std::memory_order_relaxed);
+    }
     body.emitter = g.emitter.load(std::memory_order_acquire);
     body.bsa = g.bsa.load(std::memory_order_acquire);
     body.adult = g.adult.load(std::memory_order_acquire);
