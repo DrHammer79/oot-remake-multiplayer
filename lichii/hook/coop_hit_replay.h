@@ -74,6 +74,32 @@ inline constexpr std::size_t kRecIdAgain = 0x2c4 / 4 - kHitRecord / 4;
 // hit's place (+0x27c): attack kind and its parameters, plain values. Every other word (pointers, list
 // links, ids of the other process) stays kHitTemplate's; attacker, id, present and places are ours.
 inline constexpr std::size_t kRecKindEnd = kRecPlace;
+// pvp-knockdown (owner rc0130 f2ec4a382: "before some attacks would ragdoll the opponent but now it doesn't happen"):
+// the record's STRENGTH word, +0x2d0: four enum bytes the game fills from the attack's AttackParam row. In the owner's
+// game (offline/owner-rc0130-f2ec-snap-0410, "U2 record of our hit" lines, 27 counted records) the word was
+// 0x03010102 for every plain slash (CutS1/2/4/5: DamageIntensity Weak, KnockbackIntensity Normal), 0x03010302 for the
+// combo's finisher (CutS3: the row with DamageIntensity Strong and the GuardBreak attribute) and 0x03020302 for the
+// spin (ChargeAttack: DamageIntensity Strong, KnockbackIntensity Strong), exactly as
+// GameBalance/AttackParam/Player_Child names them: byte +0x2d1 is the intensity (1 Weak, 3 Strong), +0x2d2 the
+// knock-back (1 Normal, 2 Strong), +0x2d0 the weapon's kind (2 a blade, 3 a seed). The Life step keeps the word with
+// the record it takes (c_026.cpp L_710049db18: +0x2cc.. to Life+0x1b9c..) and the game reads +0x2d1 off the Life
+// (c_027.cpp f_71004bf180). It lies past the kind words, so a replay always had kHitTemplate's 0x03010102: every
+// replayed hit was a plain slash, and no finisher or spin ever knocked a player down.
+inline constexpr std::size_t kRecStrength = 0x2d0 / 4 - kHitRecord / 4;
+// The strength word a replay writes for another game's word `theirs`: each of its bytes that is an enum value (1 to
+// kStrengthByteEnd - 1; the game's own were 0 to 3) is taken, any other keeps kHitTemplate's (a plain slash's). So
+// 0 (none came: an older sender, the stand-in hit) is the template's word, and a record the game made with no attack
+// in it (0x03010000 / 0x03020000: no intensity, only the knock-back) is a plain hit with that knock-back.
+inline constexpr std::uint32_t kStrengthByteEnd = 16;  // (a guard on a foreign word, not a game value)
+inline std::uint32_t ReplayStrength(std::uint32_t theirs) {
+    std::uint32_t out = 0;
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        const std::uint32_t b = (theirs >> shift) & 0xffu;
+        const std::uint32_t ours = (kHitTemplate[kRecStrength] >> shift) & 0xffu;
+        out |= (b != 0 && b < kStrengthByteEnd ? b : ours) << shift;
+    }
+    return out;
+}
 
 static_assert(kRecKind + kTakenWords == std::tuple_size_v<Record>, "the step copies the record from +0x250 to its end");
 static_assert(kLifeTakenCopy + 4 * (kRecIdAgain - kRecKind) == kLifeLastRecordId);
@@ -230,6 +256,10 @@ struct Hit {
     // Protocol 14 (every hit shows on every screen): the hit that happened in the other game. Only its hit kind
     // (weapon, element: WithHitKind) goes into this game's damage step; the rest is kHitTemplate's and ours.
     std::optional<Record> record;
+    // pvp-knockdown: the other game's strength word of this hit (the record's +0x2d0: kRecStrength), written through
+    // ReplayStrength; 0: none, the template's (a plain slash). Set for a PvP strike's replay (our Link, a copy of the
+    // victim), so a finisher or a spin knocks down as in the attacker's game.
+    std::uint32_t strength = 0;
 };
 
 // Row 177 (every boss, every enemy): the actor a replayed hit names as its attacker (the record's +0x240). The
@@ -371,6 +401,7 @@ private:
         }
         const bool real = h.record.has_value();
         Record rec = real ? WithHitKind(*h.record) : kHitTemplate;
+        rec[kRecStrength] = ReplayStrength(h.strength);  // (0: the template's own word)
         // The attacker word is the game's handle (+0x240) with its id (+0x248), never an actor. The record's own
         // attack id (+0x2c4, kRecIdAgain; the step keeps it at Life+0x1b94 and +0x1324) stays the record's, and the
         // header names that same id (review-b213-1: no id of ours in any game word).

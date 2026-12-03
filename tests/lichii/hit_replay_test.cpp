@@ -495,3 +495,56 @@ TEST_CASE("hit replay: a hit reusing its attack id (contact damage) is a new tak
     CHECK(m.own);
     CHECK_FALSE(m.replay);
 }
+
+TEST_CASE("hit replay (pvp-knockdown): a replay carries the attack's strength, a finisher or a spin is not a plain slash") {
+    using CoopHitReplay::ReplayStrength;
+    const std::uint32_t plain = CoopHitReplay::kHitTemplate[CoopHitReplay::kRecStrength];
+    CHECK(plain == 0x03010102u);                        // the game's own word for CutS1 (owner f2ec4a382 U2 lines)
+    CHECK(ReplayStrength(0) == plain);                  // none came (an older sender, the stand-in hit)
+    CHECK(ReplayStrength(0x03010102u) == 0x03010102u);  // a plain slash
+    CHECK(ReplayStrength(0x03010302u) == 0x03010302u);  // CutS3, the finisher: DamageIntensity Strong
+    CHECK(ReplayStrength(0x03020302u) == 0x03020302u);  // the spin: Strong, KnockbackIntensity Strong
+    CHECK(ReplayStrength(0x03010103u) == 0x03010103u);  // a seed
+    // A record the game made with no attack in it: a plain hit with its own knock-back.
+    CHECK(ReplayStrength(0x03010000u) == 0x03010102u);
+    CHECK(ReplayStrength(0x03020000u) == 0x03020102u);
+    // A byte that is no enum value keeps the plain slash's (a guard on a foreign word).
+    CHECK(ReplayStrength(0x71234560u) == 0x03010102u);
+    CHECK(ReplayStrength(0xff02ff10u) == 0x03020102u);
+
+    // Written at the record's +0x2d0, with or without the other game's record; nothing else moves.
+    for (const bool with_record : {false, true}) {
+        CoopHitReplay::Replayer r;
+        FakeGuest g = WithCopy();
+        CoopHitReplay::Hit h;
+        h.actor = kActor;
+        h.amount = 1;
+        h.at = {1.0f, 2.0f, 3.0f};
+        h.from = {4.0f, 5.0f, 6.0f};
+        if (with_record) {
+            CoopHitReplay::Record rec{};
+            rec[CoopHitReplay::kRecKind] = 0x80060010;  // the spin's kind words
+            rec[CoopHitReplay::kRecKind + 1] = 0x40000111;
+            rec[CoopHitReplay::kRecStrength] = 0x71234560;  // the other record's own word there is never taken
+            h.record = rec;
+        }
+        h.strength = 0x03020302;
+        r.Add(h, 1000);
+        REQUIRE(r.Run(g, 1010, [](std::uint64_t) { return true; }).size() == 1);
+        CHECK(g.Get<std::uint32_t>(kLife + 0x2d0) == 0x03020302u);
+        const std::uint64_t at = kLife + CoopHitReplay::kHitRecord;
+        for (std::size_t i = CoopHitReplay::kRecFrom + 3; i < CoopHitReplay::kHitTemplate.size(); ++i) {
+            if (i == CoopHitReplay::kRecStrength) continue;
+            CHECK(g.Get<std::uint32_t>(at + 4 * i) == CoopHitReplay::kHitTemplate[i]);
+        }
+    }
+    // No strength: the template's word, as before.
+    CoopHitReplay::Replayer r;
+    FakeGuest g = WithCopy();
+    CoopHitReplay::Hit h;
+    h.actor = kActor;
+    h.amount = 1;
+    r.Add(h, 1000);
+    REQUIRE(r.Run(g, 1010, [](std::uint64_t) { return true; }).size() == 1);
+    CHECK(g.Get<std::uint32_t>(kLife + 0x2d0) == plain);
+}

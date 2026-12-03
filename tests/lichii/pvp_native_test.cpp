@@ -1514,3 +1514,24 @@ TEST_CASE("pvp native: rc14 A1: the game's echo record of a counted swing is not
     e.Forget(2);
     CHECK_FALSE(e.Echo(echo, 3'010'000));
 }
+
+TEST_CASE("pvp native (pvp-knockdown): a strike's kind carries the record's strength word to the victim and every screen") {
+    // Owner rc0130 f2ec4a382 ("before some attacks would ragdoll the opponent but now it doesn't happen"): the
+    // attack's intensity and knock-back sit at the record's +0x2d0, past the kind words, so no replay had them.
+    proto::PvpKind record{0x00060014, 0x40040000, 0x14, 0, 0x00220000, 0, 0xa, 0, 0x200, 0, 0};  // CutS3's words
+    const proto::PvpKind kind = StrikeKind(record, 0x03010302);
+    CHECK(KindStrength(kind) == 0x03010302u);
+    CHECK(RecordKind(kind) == record);            // the record's own words, its last one 0 as the game has it
+    CHECK(KindKey(kind) == KindKey(record));      // the counts' key (KnownCounts, the tables) is the same
+    CHECK(KindStrength(record) == 0u);            // a kind from an older game: none (a plain slash, as before)
+
+    // The strike sends it, and the victim's result hands the same kind to every other screen.
+    CopyHit hit;
+    hit.victim = 2;
+    hit.from.our_link = true;
+    hit.kind = kind;
+    hit.amount = 1;
+    const auto s = MakeStrike(hit, 1, 1, 5'000'000, Vec3{0, 0, 0});
+    REQUIRE(s);
+    CHECK(s->kind == kind);
+}

@@ -23,6 +23,7 @@
 #include "coop/net/client.hpp"
 #include "coop/presence/presence.hpp"
 #include "coop_dbno_game.h"
+#include "coop_hit_replay.h"
 #include "coop_objects.h"
 #include "coop_projectiles.h"
 #include "coop_puppet.h"
@@ -756,7 +757,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 local.life = d->result.life;
             }
             LOG_INFO(Core, "coop: pvp native: P{}'s strike {}: outcome {}, take {} ({}; attacker's game counted {}), "
-                           "life {}", a, s.seq, static_cast<int>(d->result.outcome), d->take,
+                           "life {}; strength {:#010x}", a, s.seq, static_cast<int>(d->result.outcome), d->take,
                      d->from == CoopPvpNative::CountFrom::native   ? "settled: our game dealt it already"
                      : d->from == CoopPvpNative::CountFrom::table  ? "our tables"
                      : d->from == CoopPvpNative::CountFrom::game   ? "the game's count"
@@ -766,7 +767,7 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                      : d->from == CoopPvpNative::CountFrom::weapon
                          ? "the game counted 0: the weapon's own BaseAttack (no count of this kind yet)"
                          : "today's sword amount: the game counted 0, a weapon our tables do not name",
-                     s.amount, d->result.life);
+                     s.amount, d->result.life, CoopHitReplay::ReplayStrength(CoopPvpNative::KindStrength(s.kind)));
             send.emplace_back(d->result);
             if (d->replay && d->take > 0) {
                 // The chat line (PVP_HURT 243, docs 5.7).

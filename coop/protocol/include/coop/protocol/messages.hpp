@@ -2513,7 +2513,10 @@ struct LiftShare {
 //
 // The words of a hit's kind as the game keeps them in its incoming hit record
 // (Life +0x250 up to +0x27c, CoopHitReplay::kRecKind..kRecKindEnd): plain
-// values, never pointers.
+// values, never pointers. In PVP_STRIKE and PVP_RESULT the last word (the
+// record's +0x278, 0 in the game's own records) carries the record's strength
+// word (+0x2d0: the attack's intensity and knock-back; CoopPvpNative::
+// kKindStrength), 0 when the sender had none.
 inline constexpr std::size_t kPvpKindWords = 11;
 using PvpKind = std::array<std::uint32_t, kPvpKindWords>;
 static_assert(kStrikeKindWords == kPvpKindWords);  // the same words of a hit (row 230's ObjectStrike)
