@@ -298,6 +298,13 @@ inline constexpr std::size_t kMoveBoolsAt = kMoveFloatsAt + kMoveFloatVars;
 inline constexpr std::size_t kVars = kMoveBoolsAt + kMoveBoolVars;
 inline constexpr bool IsInt(std::size_t i) { return i >= kIntsAt && i < kMoveFloatsAt; }
 inline constexpr bool IsMove(std::size_t i) { return i >= kMoveFloatsAt; }
+// carry-walk-fable-4: LiftableType and UsingItem, the two variables written on a real Player that holds a thing for
+// its player (Writer::Next carry_only), always as SAMPLED on its player's own game, never a value of ours: every
+// 'Wait' path to a carry pose passes a UsingItem switch and a LiftableType switch (coord reports/asb-walk/lt.out.txt).
+// WeaponType is sent to be logged only: never written there.
+inline constexpr std::size_t kLiftableTypeVar = kIntsAt + 1;
+inline constexpr std::size_t kUsingItemVar = kIntsAt + 2;
+inline constexpr bool IsCarryVar(std::size_t i) { return i == kLiftableTypeVar || i == kUsingItemVar; }
 inline constexpr bool IsBool(std::size_t i) {
     return (i >= kFloatVars && i < kIntsAt) || (i >= kMoveBoolsAt && i < kVars);
 }
@@ -308,6 +315,7 @@ inline constexpr std::string_view NameOf(std::size_t i) {
            : IsBool(i)          ? coop::protocol::kAsVarBools[i - kFloatVars].name
                                 : coop::protocol::kAsVarFloatNames[i];
 }
+static_assert(NameOf(kLiftableTypeVar) == "LiftableType" && NameOf(kUsingItemVar) == "UsingItem");
 inline constexpr std::uint64_t HandleSlot(std::size_t i) {
     return IsInt(i) ? kVtS32Handle : IsBool(i) ? kVtBoolHandle : kVtF32Handle;
 }
@@ -356,7 +364,8 @@ public:
     // The next call for this puppet, or nothing. `wanted`: the newest received values (nothing: an older sender).
     // `frame`: the game frame's number (or time); at most kPerFrame calls are given in one.
     std::optional<Ask> Next(const Read& read, const Write& write, std::uint64_t actor, std::uint64_t block_at,
-                            const std::optional<coop::protocol::AsVars>& wanted, std::uint64_t frame) {
+                            const std::optional<coop::protocol::AsVars>& wanted, std::uint64_t frame,
+                            bool carry_only = false) {
         asking_ = -1;
         setting_ = -1;
         if (frame != frame_) {
@@ -373,7 +382,7 @@ public:
             written_.fill(false);
         }
         for (std::size_t i = 0; i < kVars; ++i) {
-            if (handle_[i] != kUnknown) continue;
+            if (handle_[i] != kUnknown || (carry_only && !IsCarryVar(i))) continue;
             std::uint64_t fn = 0;
             if (!read(vt + HandleSlot(i), &fn, sizeof fn) || fn == 0) return std::nullopt;
             std::array<char, block::kNameTextCapacity> text{};
@@ -392,6 +401,7 @@ public:
         for (std::size_t k = 0; k < kVars; ++k) {
             const std::size_t i = (next_ + k) % kVars;
             if (handle_[i] < 0 || !Has(*wanted, i)) continue;  // row 324: an older sender sends no s32 ones
+            if (carry_only && !IsCarryVar(i)) continue;
             const float v = Value(*wanted, i);
             if (written_[i] && value_[i] == v) continue;
             std::uint64_t fn = 0;
@@ -438,7 +448,8 @@ public:
 
     // Row 324: the s32 ones only when the sender sent them; row 380: Move's others the same.
     static bool Has(const coop::protocol::AsVars& v, std::size_t i) {
-        return IsMove(i) ? v.move.has_value() : !IsInt(i) || v.ints.has_value();
+        if (IsInt(i)) return v.ints.has_value() && (*v.ints)[i - kIntsAt] != coop::protocol::kAsVarIntUnsent;
+        return !IsMove(i) || v.move.has_value();
     }
 
     static float Value(const coop::protocol::AsVars& v, std::size_t i) {

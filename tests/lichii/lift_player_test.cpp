@@ -2946,7 +2946,8 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
     {
         using CoopCarriedPose::WalkLayer;
         using Do = WalkLayer::Do;
-        CHECK(CoopCarriedPose::UpperCommand("LiftWait"));
+        CHECK(CoopCarriedPose::kWalkCommand == "CommonUpper");  // carry-walk-fable-4: the game's own (main+0x26b5068)
+        CHECK(CoopCarriedPose::UpperCommand("CommonUpper"));
         CHECK(CoopCarriedPose::UpperCommand("ItemEmptyUpper"));
         CHECK(!CoopCarriedPose::UpperCommand("Wait"));
         WalkLayer w;
@@ -2957,12 +2958,23 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
         CHECK(w.Frame(true, 3, false, 11) == Do::nothing);  // a play shows from the next frames on: no ask a frame
         CHECK(w.Frame(true, 3, true, 12) == Do::nothing);
         CHECK(w.Shows());                                   // slot 0 may follow the sample now
-        CHECK(w.Frame(true, 3, false, 13) == Do::nothing);  // its own AI put its command back: asked again, spaced
+        CHECK(w.AskSlot() == 3);                            // the first ask: the upper slot itself
+        CHECK(w.Frame(true, 3, false, 13) == Do::play_upper);  // not all three show: the next slot is asked
         CHECK(!w.Shows());
-        CHECK(w.Frame(true, 3, false, 10 + WalkLayer::kAskGapFrames) == Do::play_upper);
-        CHECK(w.Frame(false, 3, false, 40) == Do::sync_upper);  // over (a throw, a put, let go): slot 3 follows slot 0
-        CHECK(w.Upper() == 3);
-        CHECK(w.Frame(false, 3, false, 41) == Do::nothing);     // once
+        CHECK(w.AskSlot() == 4);
+        CHECK(w.Frame(true, 3, false, 13 + WalkLayer::kAskGapFrames) == Do::play_upper);
+        CHECK(w.AskSlot() == 5);
+        CHECK(w.Frame(true, 3, false, 13 + 2 * WalkLayer::kAskGapFrames) == Do::play_upper);
+        CHECK(w.AskSlot() == 3);                            // in turn
+        CHECK(w.Frame(false, 3, false, 40) == Do::sync_upper);  // over (a throw, a put, let go): the three slots
+        CHECK(w.SyncSlot() == 3);                               // follow slot 0 again, one a frame
+        CHECK(w.Syncing());
+        CHECK(w.Frame(false, 3, false, 41) == Do::sync_upper);
+        CHECK(w.SyncSlot() == 4);
+        CHECK(w.Frame(false, 3, false, 42) == Do::sync_upper);
+        CHECK(w.SyncSlot() == 5);
+        CHECK(!w.Syncing());
+        CHECK(w.Frame(false, 3, false, 43) == Do::nothing);     // once each
         WalkLayer n;  // never shows: kMaxAsks asks, said once, then left
         int asks = 0;
         for (std::uint64_t f = 0; f < 2000; ++f) asks += n.Frame(true, 2, false, f) == Do::play_upper ? 1 : 0;
@@ -2977,7 +2989,12 @@ TEST_CASE("rows 435/436: a real Player whose Lifter holds an object shows the li
         CHECK(!c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 110));
         c.SetUpper(4, 3);
         CHECK(c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 110));
-        CHECK(!c.SkipPlay(0x1000, 3, "LiftWait", 110));
+        CHECK(!c.SkipPlay(0x1000, 3, "CommonUpper", 110));
+        CHECK(c.SkipPlay(0x1000, 3, "LiftWait", 110));        // (only the big rock's, never ours)
+        CHECK(c.SkipPlay(0x1000, 4, "ItemEmptyUpper", 110));  // the three slots of the game's mask
+        CHECK(c.SkipPlay(0x1000, 5, "ItemEmptyUpper", 110));
+        CHECK(!c.SkipPlay(0x1000, 5, "CommonUpper", 110));
+        CHECK(!c.SkipPlay(0x1000, 6, "ItemEmptyUpper", 110));
         CHECK(!c.SkipPlay(0x1000, 2, "ItemEmptyUpper", 110));
         CHECK(!c.SkipPlay(0x1000, 3, "ItemEmptyUpper", 100 + CoopCarriedPose::Carriers::kStaleMs));  // stale
         c.SetUpper(4, -1);
