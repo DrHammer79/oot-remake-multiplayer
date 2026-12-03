@@ -4703,10 +4703,15 @@ COOP_HOOKSHOT_EXPORT void hos_coop_game_screen(void* ctx, uint64_t screen) noexc
                 // for the R item choice; the item choice is asked first, as its own screen's state says it).
                 const auto menu_state = CoopMapPage::MenuState();
                 const bool quick = menu_state && CoopMapPage::QuickSwitchOpen(*menu_state).value_or(false);
+                // design-pause-run-v2 phase 1a: the ocarina's notes screen (Ocarina_00) is a menu kind too, so in a
+                // session its holds go and the world runs behind the notes (solo: kIdle, the game's pause).
+                const bool ocarina = menu_state && menu_state->screens_known &&
+                                     CoopPauseWorld::OcarinaOpen(menu_state->screens.data(), menu_state->screen_count);
                 const bool menu = (menu_state && menu_state->menu_open) || CoopPauseTab::GameMenuUp();
-                CoopPauseWorld::OnScreen(ctx, quick  ? CoopPauseWorld::MenuKind::kQuick
-                                              : menu ? CoopPauseWorld::MenuKind::kMenu
-                                                     : CoopPauseWorld::MenuKind::kNone);
+                CoopPauseWorld::OnScreen(ctx, quick     ? CoopPauseWorld::MenuKind::kQuick
+                                              : ocarina ? CoopPauseWorld::MenuKind::kOcarina
+                                              : menu    ? CoopPauseWorld::MenuKind::kMenu
+                                                        : CoopPauseWorld::MenuKind::kNone);
             }
             try {
                 // (not while our Multiplayer page is in front: the screen behind it is not the player's, and a mod's
