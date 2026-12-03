@@ -1773,6 +1773,7 @@ void PartyStep(NativeGame& game, void* ctx, std::uint64_t now) {
     hud.IgnorePack(no_pack);
     std::vector<std::string> log;
     const bool on = hud.Step(party, blocks, bottom, &log, now, own);
+    if (on) hud.Watch(party, CoopPauseTab::StripState(), &log);   // (row 434: log only, at most a few lines a session)
     g_party_box.reset();   // (tag-hud-0130: the name tags keep out of what the HUD shows now)
     if (const auto c = hud.covered(); on && c) g_party_box = CoopNativeTags::Box{c->left, c->right, c->bottom, c->top};
     g_party_box_ms = now;
