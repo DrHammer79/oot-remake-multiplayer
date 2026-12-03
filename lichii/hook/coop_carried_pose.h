@@ -235,6 +235,17 @@ inline UnderPoseCopy UnderPose(std::string_view told, std::string_view now, bool
 // whose name holds 'Upper': 'LiftWait' and 'ItemEmptyUpper' are the same command class in the AS file). No U: the
 // pinned clip as before.
 inline constexpr std::string_view kWalkCommand = "LiftWait";
+// carry-walk-fable-2 (owner rc0130 3d547c248: "Walking around while carrying still glides"): U was looked for only on
+// our own Link, as the slot playing 'LiftWait' or an '...Upper' command. The held player's Link never carries, so on
+// the held game U stayed 0 for the whole session (B 16248, the one walk-layer line: slots 0 'Wait', 1 '', 4 'Wait',
+// 6 voice), the layer never ran and the carrier's legs stayed on the pinned 'LiftUp' while its player's stick and
+// places moved it (B: 'copy moves by their stick' 240, 519, 813 during the carries). The slot is the AS file's own:
+// Player_Child.root.asb's slot table (header +0x24 = 9 slots, +0x28 = the table, 0x10 an entry; the adult file has
+// the same layout) lists 0 Lower, 1 Upper, 2 RightArm, 3 LeftArm, 4 Face, 5 Finger, 6 Mouth, 7 MaskChange,
+// 8 MaskEquip, and the game's name-to-slot lookup (main+0xacd6d0) returns the position in that list. So 'Upper' is
+// slot 1 on every Player (slot 4, which follows slot 0 on our Link, is the face). A slot of our Link seen playing
+// 'LiftWait' still overrides it (Director::UpperSlot).
+inline constexpr std::int32_t kUpperSlot = 1;
 inline bool UpperCommand(std::string_view command) {
     return command == kWalkCommand || command.find("Upper") != std::string_view::npos;
 }
