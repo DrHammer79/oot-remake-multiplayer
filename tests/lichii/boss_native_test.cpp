@@ -4732,7 +4732,7 @@ TEST_CASE("native boss: B3: after its own time a copy is put in the owner's move
     t.SetOn(true, true);
     FakeGuest g;
     PutIn(t, g, 40, addr::kActionTaken);
-    t.NoteOwnHit(kActor);
+    t.NoteOwnRally(kActor);  // (phase 6: a rally's answer is own time; a hit is not)
     CHECK_FALSE(t.OnActionVerb(kBsa, PlainAsk(9, kNode), true, false));  // its own move runs (own time)
     const BossAction r = PlainAction(40, false);
     t.Receive(kActor, BossBsa{3, 2, r, {BossChange{3, r}}});
