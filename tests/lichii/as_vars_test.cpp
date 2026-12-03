@@ -219,13 +219,13 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
         m.Write(at, in, size);
         return true;
     };
-    static_assert(CoopAsVars::kIntVars == 1);
+    static_assert(CoopAsVars::kIntVars == 4);
     static_assert(CoopAsVars::NameOf(CoopAsVars::kIntsAt) == "WaitServiceType");
     static_assert(CoopAsVars::IsInt(CoopAsVars::kIntsAt));
     static_assert(!CoopAsVars::IsBool(CoopAsVars::kIntsAt));
     CoopAsVars::Writer w;
     coop::protocol::AsVars v{};
-    v.ints = std::array<std::int32_t, 1>{3};
+    v.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{3};
     std::uint64_t frame = 10;
     // Every name looked up; only WaitServiceType is in this AS (handle 16).
     for (std::size_t i = 0; i < CoopAsVars::kVars; ++i) {
@@ -245,10 +245,44 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
     coop::protocol::AsVars old_sender{};
     CHECK_FALSE(w.Next(read, write, actor, block, old_sender, ++frame));
     // Another fidget, then none (-1 is a valid s32).
-    v.ints = std::array<std::int32_t, 1>{-1};
+    v.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{-1};
     const auto again = w.Next(read, write, actor, block, v, ++frame);
     REQUIRE(again);
     CHECK(again->x2 == 0xffffffffu);
+    // carry-walk-fable-4: a real Player that holds gets LiftableType and UsingItem only (carry_only), as sampled;
+    // a value an older sender did not send (kAsVarIntUnsent) is never written.
+    {
+        CoopAsVars::Writer c;
+        coop::protocol::AsVars s{};
+        s.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{2, 5, 3, 1};
+        std::uint64_t f = 100;
+        for (int k = 0; k < 2; ++k) {  // two lookups only: LiftableType, UsingItem
+            const auto a = c.Next(read, write, actor, block, s, ++f, true);
+            REQUIRE(a);
+            c.Finish(k == 0 ? 22u : 30u);
+        }
+        CHECK(c.Handle(CoopAsVars::kLiftableTypeVar) == 22);
+        CHECK(c.Handle(CoopAsVars::kUsingItemVar) == 30);
+        CHECK(c.Handle(CoopAsVars::kIntsAt) == CoopAsVars::Writer::kUnknown);  // WaitServiceType: not asked
+        const auto l = c.Next(read, write, actor, block, s, ++f, true);
+        REQUIRE(l);
+        CHECK(l->x1 == 22);
+        CHECK(l->x2 == 5);
+        c.Finish(0);
+        const auto u = c.Next(read, write, actor, block, s, ++f, true);
+        REQUIRE(u);
+        CHECK(u->x1 == 30);
+        CHECK(u->x2 == 3);
+        c.Finish(0);
+        CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // both written: nothing more
+        s.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{2, 8, coop::protocol::kAsVarIntUnsent, 1};
+        const auto back = c.Next(read, write, actor, block, s, ++f, true);  // the carry over: 8 = nothing held
+        REQUIRE(back);
+        CHECK(back->x1 == 22);
+        CHECK(back->x2 == 8);
+        c.Finish(0);
+        CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // UsingItem unsent: left alone
+    }
 }
 
 TEST_CASE("as-vars writer: Move's other variables (the full-stick run's rate, row 380) are written when sent") {
