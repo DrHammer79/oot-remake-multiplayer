@@ -225,4 +225,16 @@ TEST_CASE("mod share: the host's settings fit one MOD_SETTINGS, a long settings 
     REQUIRE(t.size() == 2);
     CHECK(t[0].key == "seed");
     CHECK(t[1].value == longest);
+    // More than kMaxModSettingEntries: the randomizer's entries past the 32nd are kept, the last other ones go.
+    std::vector<ModSetting> many;
+    for (std::size_t i = 0; i < kMaxModSettingEntries + 5; ++i) many.push_back({"other", "k" + std::to_string(i), "1"});
+    many.push_back({"oot-remake-randomizer", "seed", "abcd1234"});
+    many.push_back({"oot-remake-randomizer", "settings", longest});
+    CoopModShare::FitSettings(many);
+    REQUIRE(many.size() == kMaxModSettingEntries);
+    CHECK(many[0].key == "k0");
+    CHECK(many[kMaxModSettingEntries - 3].key == "k29");   // k0..k29 kept, k30.. left out
+    CHECK(many[kMaxModSettingEntries - 2].key == "seed");
+    CHECK(many[kMaxModSettingEntries - 1].value == longest);
+    CHECK(encode(Message{ModSettings{kPlayerSelf, many}}).has_value());
 }
