@@ -58,6 +58,10 @@ void NoteLegacyTaken(std::uint8_t number, std::uint8_t cause, std::int32_t amoun
 // Any thread: false once victim `number` answered one of our strikes of `cause`'s item kind (PVP_RESULT) in this
 // connection: its game judges those hits natively, so our 242 of it is not sent any more. True before that.
 bool SendsLegacy(std::uint8_t number, std::uint8_t cause);
+// sweep-fix-b1 (any thread): the life native attacker `number`'s old melee PVP_HIT of `cause` takes here, its
+// weapon's own count (CoopPvpNative::LegacyMeleeAmount); nothing: not a native attacker's melee 242 (the 242's own
+// amount stays).
+std::optional<std::int32_t> MeleeAmount(std::uint8_t number, std::uint8_t cause);
 // The object walk (coop_objects.cpp ReadPvpCopies): our game's own new hit on a _Pvp copy, for the next Frame.
 void NoteCopyHit(const CoopPvpNative::CopyHit& hit);
 

@@ -621,12 +621,62 @@ inline std::optional<std::int32_t> PathBAmount(const Tables& t, std::uint32_t we
 
 // Where a path B take came from (logged with each strike).
 // `native`: no take at all; the strike settled a hit our own game already dealt (NativeLedger).
-enum class CountFrom : std::uint8_t { table, game, fallback, capped, native };
+// `known`: a melee strike the game counted 0 for took the count the attacker's game last made for the same weapon
+// and kind (KnownCounts); `weapon`: none was seen yet, it took the weapon's own BaseAttack (sweep-fix-b1).
+// Kept after `native` so the older values keep their numbers.
+enum class CountFrom : std::uint8_t { table, game, fallback, capped, native, known, weapon };
 
 struct PathBCount {
     std::int32_t amount = 0;
     CountFrom from = CountFrom::game;
 };
+
+// sweep-fix-b1 (owner rc0130 game B, row B1: the same Kokiri Sword slash took 1 or 2 quarter hearts by turns).
+// Root cause: on the attacker's game its copy of us is still in the game's own invincible frames after the last
+// hit (the copy's Life keeps them: CopyLives holds only its death), so the game still makes a hit record of the
+// same kind but with no attack in it (game-out-A U2 lines: word 2 0xffffffff, words 4-5 0, Life +0x228 0) and
+// sends 0. Row 388 takes every landed swing on the victim (no invincible frames in PvP), so the 0 strike took the
+// 242 table's sword amount (2) while the game's own count for that weapon and kind is 1.
+// KnownCounts keeps, per attacker, the last count its game made (non-zero, under our ceiling) for each weapon and
+// kind (KindKey: the record's attack kind words, the same in both records), and a 0 strike of that weapon and kind
+// takes it: every slash takes the game's own amount, the spin and jump keep theirs, each sword its own.
+class KnownCounts {
+public:
+    static constexpr std::size_t kPerPlayer = 32;  // weapons x kinds a player uses: a few; a bound, not a value
+    void Note(std::uint8_t number, std::uint32_t weapon, const proto::PvpKind& kind, std::int32_t count) {
+        if (number < 1 || number > proto::kMaxPlayers || count <= 0) return;
+        auto& m = counts_[number];
+        const Key k{weapon, KindKey(kind)};
+        if (m.size() >= kPerPlayer && m.find(k) == m.end()) m.erase(m.begin());
+        m[k] = count;
+    }
+    std::optional<std::int32_t> Count(std::uint8_t number, std::uint32_t weapon, const proto::PvpKind& kind) const {
+        if (number < 1 || number > proto::kMaxPlayers) return std::nullopt;
+        const auto& m = counts_[number];
+        const auto it = m.find(Key{weapon, KindKey(kind)});
+        if (it == m.end()) return std::nullopt;
+        return it->second;
+    }
+    void Forget(std::uint8_t number) {
+        if (number >= 1 && number <= proto::kMaxPlayers) counts_[number].clear();
+    }
+    void Reset() {
+        for (auto& m : counts_) m.clear();
+    }
+
+private:
+    using Key = std::pair<std::uint32_t, std::uint64_t>;
+    std::array<std::map<Key, std::int32_t>, proto::kMaxPlayers + 1> counts_{};
+};
+
+// The life a plain hit of `weapon` takes, the game's own number: its WeaponParam BaseAttack (our tables) times the
+// game's life units per attack point (every DamageMultiplier of a plain slash 1.0, DamageRate 1.0: the Kokiri
+// Sword's 1 is the count the attacker's game made, game-out-A U2 '+0x228 1'). Nothing: the tables do not name it.
+inline std::optional<std::int32_t> WeaponCount(const Tables& t, std::uint32_t weapon) {
+    const auto w = t.base_attack.find(weapon);
+    if (w == t.base_attack.end() || w->second <= 0) return std::nullopt;
+    return std::clamp<std::int32_t>(w->second * t.life_per_attack, 0, proto::kMaxPvpLife);
+}
 
 // The amount a strike takes (row 309, pvp-finish-309): our own tables' count where they name the attacker's weapon
 // and the kind (PathBAmount; the attacker's number is then only compared), else the count the attacker's GAME made
@@ -635,8 +685,11 @@ struct PathBCount {
 // a Strong spin or jump more than a slash, the Master Sword more than the Kokiri Sword, a nut's or the boomerang's
 // stun 0). The probe that would key the tables by the game's kind words (U2/U7) is not run (B #176), so the
 // game's own count is what path B uses until it is. A sword or body strike the game counted 0 for (the copy's
-// Life may count nothing: U1, while it was invincible) takes today's sword amount (CoopPvp::AmountOf, the 242 path's), never 0,
-// so a slash between two native games never hurts less than before. A shot or blast keeps its 0: a stun.
+// Life counts nothing while it is in its invincible frames: U1, sweep-fix-b1) takes, never 0: the count the
+// attacker's game last made for the same weapon and kind (`known`, KnownCounts), else the weapon's own BaseAttack
+// count (WeaponCount: a plain slash), else (no weapon our tables name) today's sword amount (CoopPvp::AmountOf,
+// the 242 path's). Before sweep-fix-b1 every such 0 took AmountOf (2), double the Kokiri Sword's 1.
+// A shot or blast keeps its 0: a stun.
 // The attacker's number is a modified game's to choose, so it is held under OUR ceiling (not a game value, an
 // anti-cheat bound set wide so no honest hit reaches it): kCountPerAttack quarter hearts per point of the
 // weapon's BaseAttack as our tables have it (Kokiri Sword 2 hearts, Biggoron's 8), kCountNoWeapon for a strike
@@ -648,15 +701,19 @@ inline std::int32_t CountCeiling(const Tables& t, std::uint32_t weapon) {
     const std::int32_t c = w != t.base_attack.end() && w->second > 0 ? w->second * kCountPerAttack : kCountNoWeapon;
     return std::clamp<std::int32_t>(c, 0, proto::kMaxPvpLife);
 }
-inline PathBCount CountPathB(const Tables& t, std::uint32_t weapon, const proto::PvpStrike& s) {
+// `known`: KnownCounts::Count for this attacker, weapon and kind (nothing: none seen).
+inline PathBCount CountPathB(const Tables& t, std::uint32_t weapon, const proto::PvpStrike& s,
+                             std::optional<std::int32_t> known = std::nullopt) {
     if (const auto own = PathBAmount(t, weapon, s.kind)) {
         return {*own, CountFrom::table};
     }
     const std::int32_t game = std::clamp<std::int32_t>(s.amount, 0, proto::kMaxPvpLife);
+    const std::int32_t ceiling = CountCeiling(t, weapon);
     if (game == 0 && s.source == proto::PvpSource::sword) {
+        if (known && *known > 0) return {std::min(*known, ceiling), CountFrom::known};
+        if (const auto plain = WeaponCount(t, weapon); plain && *plain > 0) return {*plain, CountFrom::weapon};
         return {CoopPvp::AmountOf(proto::DamageCause::sword), CountFrom::fallback};
     }
-    const std::int32_t ceiling = CountCeiling(t, weapon);
     if (game > ceiling) {
         return {ceiling, CountFrom::capped};
     }
@@ -932,7 +989,8 @@ struct PathBDecision {
 inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool pvp_on, const StrikeView& v,
                                                 const PathBInput& in, const Tables& t, SeqGate& seq,
                                                 Mercy& mercy, std::uint64_t now_us, NativeLedger* ledger = nullptr,
-                                                std::optional<std::int32_t> legacy_paid = std::nullopt) {
+                                                std::optional<std::int32_t> legacy_paid = std::nullopt,
+                                                KnownCounts* known = nullptr) {
     const std::uint8_t self = v.local.self;
     if (!pvp_on || self == 0 || s.victim != self || s.player_number == self || s.player_number < 1 ||
         s.player_number > proto::kMaxPlayers || !seq.Take(s.player_number, s.seq)) {
@@ -980,7 +1038,14 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     }
     // Row 388: no mercy refusal (no invincible frames in PvP). The mercy is still noted below: it only closes the
     // native gate (GateInput::mercy) so the copy's sword on our Link and this strike never take one swing twice.
-    const PathBCount count = CountPathB(t, in.weapon, s);
+    // sweep-fix-b1: a melee strike the game counted 0 for takes the count its game last made for this weapon and
+    // kind; a counted one is remembered for the next.
+    const PathBCount count =
+        CountPathB(t, in.weapon, s,
+                   known != nullptr && sword ? known->Count(s.player_number, in.weapon, s.kind) : std::nullopt);
+    if (known != nullptr && sword && (count.from == CountFrom::game || count.from == CountFrom::capped)) {
+        known->Note(s.player_number, in.weapon, s.kind, count.amount);
+    }
     d.from = count.from;
     d.take = std::min(count.amount, life);
     d.replay = true;
@@ -1030,6 +1095,22 @@ inline Tables FirstTables() {
     t.base_attack = {{kWeaponKokiri, 1}, {kWeaponMaster, 2}, {kWeaponBiggoron, 4},
                      {kWeaponGiant, 4},  {kWeaponHammer, 3}, {kWeaponStick, 2}};
     return t;
+}
+
+// sweep-fix-b1 (row B1's first strike: the old PVP_HIT 242 of a native attacker took 2 for a Kokiri Sword slash):
+// the life a native attacker's old melee 242 takes on the victim, the weapon's own count (WeaponCount) as path B's
+// strikes take it, instead of the 242 table's fixed amount (CoopPvp::AmountOf: sword 2, hammer 4). Only a sword
+// 242 with a blade or stick in hand, or a hammer 242 with the hammer: the 242 says only its cause. Nothing: the
+// table's amount stays (a weapon our tables do not name, an item cause).
+inline std::optional<std::int32_t> LegacyMeleeAmount(const Tables& t, std::uint32_t weapon, std::uint8_t cause) {
+    const bool hammer = weapon == kWeaponHammer;
+    if (cause == static_cast<std::uint8_t>(proto::DamageCause::sword) && hammer) return std::nullopt;
+    if (cause == static_cast<std::uint8_t>(proto::DamageCause::hammer) && !hammer) return std::nullopt;
+    if (cause != static_cast<std::uint8_t>(proto::DamageCause::sword) &&
+        cause != static_cast<std::uint8_t>(proto::DamageCause::hammer)) {
+        return std::nullopt;
+    }
+    return WeaponCount(t, weapon);
 }
 
 // Path B takes life once its tables have the weapons (CountPathB: the game's own count where no kind row is
