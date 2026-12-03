@@ -25,7 +25,7 @@ namespace {
 
 // One slot as it sits in the shared block: plain aligned 32/64-bit fields (x64 reads and writes them whole); the pid is
 // claimed by InterlockedCompareExchange. Never reordered or grown: every game of the PC reads the same layout ("-v1").
-struct alignas(8) Slot {
+struct Slot {   // (8-aligned by its LONG64)
     volatile LONG pid;
     volatile LONG fps_x10;
     volatile LONG own_cap;
