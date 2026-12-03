@@ -5628,6 +5628,34 @@ TEST_CASE("native moves: the real Player is kept and parked while their puppet s
     take(FrameBlocks(d, g, now += 33, heaps));
     CHECK(drawn());
     CHECK(d.LiveMask() == (1u << 1));
+
+    // ---- pickup-invis-fable (owner rc0130-cand 3d547c248: "Player goes invisible for a second when they pick something
+    // up on others screens"): the game stops running the real Player (its state is no longer 'present', not a delete's)
+    // while their target wants it shown (a pick-up). Their donor stands in from the next frame on, the real Player is
+    // not drawn, and nothing is created or deleted; once the game runs it again it settles, then is drawn.
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{6});
+    take(FrameBlocks(d, g, now += 33, heaps));
+    CHECK_FALSE(drawn());
+    for (int i = 0; i < 30; ++i, now += 33) {   // (a whole pick-up: their donor, every frame)
+        take(FrameBlocks(d, g, now, heaps));
+        CHECK_FALSE(drawn());
+        CHECK(d.LiveMask() == (1u << 1));
+        CHECK(player().phase == Phase::live);
+    }
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("P1 real Player is not run by the game (state 6, shown)") != std::string::npos;
+          }) == 1);
+    g.guest.Set(kActor + addr::kActorState, std::uint32_t{addr::kStatePresent});
+    take(FrameBlocks(d, g, now += 33, heaps));
+    CHECK_FALSE(drawn());                    // (their donor drew this frame)
+    CHECK(d.LiveMask() == (1u << 1));
+    for (std::uint32_t i = 0; i < Director::kNativeSettleFrames; ++i, now += 33) take(FrameBlocks(d, g, now, heaps));
+    take(FrameBlocks(d, g, now += 33, heaps));
+    CHECK(drawn());
+    CHECK(d.LiveMask() == (1u << 1));
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("P1 real Player is run by the game again") != std::string::npos;
+          }) == 1);
 }
 
 TEST_CASE("row 381: a real Player settles while its own command is not a stand-and-move one") {
