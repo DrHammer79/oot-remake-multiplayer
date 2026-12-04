@@ -102,7 +102,7 @@ StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed, 
 }
 
 // design-form-move P1 (3), gate KA1: row 0's Run is gone (R1: Stalchild run = 0), so the clause pinning it went.
-static_assert(kKinds[0].attack == Ask{verb::kBasicAttack} && kKinds[0].sink == verb::kDisappear &&
+static_assert(kKinds[0].attack == Ask{.verb = verb::kBasicAttack} && kKinds[0].sink == verb::kDisappear &&
               kKinds[0].rise == verb::kAppear && kKinds[0].walk == verb::kWalk);
 
 Dir DirFor(float x, float y) {
