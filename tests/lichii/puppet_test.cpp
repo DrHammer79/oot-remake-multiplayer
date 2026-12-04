@@ -5532,6 +5532,7 @@ TEST_CASE("forms pvp hit P1: a formed native player's twin, then its _Pvp donor,
     CHECK(bits(donor) == 0u);
     CHECK((d.LiveMask() & (1u << 1)) == 0u);
     CHECK(d.LivePvpParkedActor(1) == twin);
+    CHECK(d.LivePvpAimActor(1) == donor);  // P2: the stand-in is the lock-on target (the twin only while shown)
 
     // The form ends: the twin drawn again (after its settle), a shown copy again.
     d.SetInput(Wants({t}));
@@ -5542,8 +5543,8 @@ TEST_CASE("forms pvp hit P1: a formed native player's twin, then its _Pvp donor,
 }
 
 // design-forms-pvp-hit P1 (C1/C2): a formed player whose copy is a plain _Pvp puppet (not native): that puppet is
-// their hurt body, placed and posed as shown (slot.shown), but seen as hidden (slot.seen), not drawn, no live bit and
-// (phase 1) no lock-on target; the form ending draws it again.
+// their hurt body, placed and posed as shown (slot.shown), but seen as hidden (slot.seen), not drawn, no live bit;
+// P2: a lock-on target (LivePvpAimActor); the form ending draws it again.
 TEST_CASE("forms pvp hit P1: a formed player's plain _Pvp puppet stays their hurt body: not drawn, no live bit") {
     NativeReset reset;
     Game g;
@@ -5583,7 +5584,7 @@ TEST_CASE("forms pvp hit P1: a formed player's plain _Pvp puppet stays their hur
     d.SetInput(in);
     for (int i = 0; i < 2; ++i, now += 33) FrameBlocks(d, g, now, heaps);
     CHECK(d.LivePvpActor(1) == kActor);       // RED before: hidden, parked under the floor, in the parked list
-    CHECK(d.LivePvpAimActor(1) == 0u);        // phase 1: no lock-on target yet
+    CHECK(d.LivePvpAimActor(1) == kActor);    // P2: ZL takes them (RED in P1: unseen = no target)
     CHECK(bits() == 0u);                      // not drawn
     CHECK((d.LiveMask() & (1u << 1)) == 0u);  // no shown copy (no Navi, name tag)
     CHECK(d.LiveSeenActor(1) == 0u);

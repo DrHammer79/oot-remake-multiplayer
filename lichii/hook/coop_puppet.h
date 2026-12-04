@@ -526,7 +526,7 @@ struct Target {
     bool unseen = false;
 };
 // design-forms-pvp-hit C2: THE rule for "is this target drawn": an unseen hurt body counts as shown only for its
-// placement, pose and LivePvpActor (and LivePvpAimActor, phase 2); every other reader goes through these.
+// placement, pose, LivePvpActor and LivePvpAimActor (phase 2: the lock-on); every other reader goes through these.
 inline bool TargetDrawn(const Target& t) { return t.show != Show::hide && !t.unseen; }
 inline Show SeenShow(const Target& t) { return t.unseen ? Show::hide : t.show; }
 // Row 11 looks: the number of player n's parked look donor is kDonorBase + n (no player's: never a bit of a mask,
