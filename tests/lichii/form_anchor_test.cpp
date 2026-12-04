@@ -473,6 +473,99 @@ TEST_CASE("form anchor: the lock-on target for the form's aim is the live lock o
     CHECK_FALSE(a.LockTarget());  // (and the one given before a no-form frame is not carried over)
 }
 
+// design-fix-493-2 10.4 + 11.4: the row 493 phase 2 gate log (read only).
+namespace {
+constexpr std::uint64_t kRecv = 0x20000, kAll = 0x21000, kLocks = 0x22000;
+// Our Link's receiver ([[link+0x270]+0x158]): category 1 at [1, 2) of 3 targets, two lock nodes (one valid record).
+void LayRecv(Mem& g) {
+    g.Put<std::uint64_t>(0x2000 + 0x158, kRecv);
+    g.Put<std::uint16_t>(kRecv + 0x1bc, 0x1);
+    g.Put<float>(kRecv + 0x180, 0.0f);
+    g.Put<std::int32_t>(kRecv + 0x28, 3);
+    g.Put<std::uint64_t>(kRecv + 0x30, kAll);
+    const std::int32_t starts[11] = {0, 1, 2, -1, -1, -1, -1, -1, -1, -1, -1};
+    for (int i = 0; i < 11; ++i) g.Put<std::int32_t>(kRecv + 0x38 + 4 * i, starts[i]);
+    g.Put<std::uint32_t>(kRecv + 0x78, 2);
+    g.Put<std::uint64_t>(kRecv + 0x80, kLocks);
+    g.Put<std::uint32_t>(kRecv + 0xc8, 3);
+    g.Put<std::uint32_t>(kRecv + 0xcc, 1);
+    g.Put<std::uint64_t>(kLocks, 0x23000);  // node 0 -> record 0x24000 (valid, state 2)
+    g.Put<std::uint64_t>(0x23000, 0x24000);
+    g.Put<std::uint16_t>(0x24000 + 0x20, 0x1);
+    g.Put<std::uint32_t>(0x24000 + 0x40, 2);
+    g.Put<std::uint64_t>(kLocks + 8, 0x23100);  // node 1 -> record 0x24100 (not valid)
+    g.Put<std::uint64_t>(0x23100, 0x24100);
+    g.Put<std::uint64_t>(kAll + 8, 0x25000);  // all-list entry 1 (category 1) -> record 0x26000 (valid, leaving)
+    g.Put<std::uint64_t>(0x25000, 0x26000);
+    g.Put<std::uint16_t>(0x26000 + 0x20, 0x1);
+    g.Put<std::uint32_t>(0x26000 + 0x40, 4);
+}
+int Count(const std::vector<std::string>& said, const std::string& what) {
+    return static_cast<int>(
+        std::count_if(said.begin(), said.end(), [&](const std::string& s) { return s.find(what) != s.npos; }));
+}
+}  // namespace
+
+TEST_CASE("form anchor: the gate log line reads the receiver's gates, lists and first record") {
+    Mem g;
+    Lay(g);
+    LayRecv(g);
+    g.Put<std::uint32_t>(kLink + 0x464, 0x40);
+    const std::string l = AttnLine(g, kLink, 3, 2, 4, true);
+    CAPTURE(l);
+    CHECK(l.rfind("anchor attn: f 3 req464 0x40 flags1bc 0x1 t180 0 all 3 cat1 1 starts 0 1 2 -1 -1 -1 -1 -1 -1 -1 -1 "
+                  "lock 2 valid 1 rec0 0x1 st 2 cmd 3 res 1 state 2 nohit 4 placed 1",
+                  0) == 0);
+    // No lock: rec0 is the first category-1 entry of the all list.
+    g.Put<std::uint32_t>(kRecv + 0x78, 0);
+    const std::string l2 = AttnLine(g, kLink, -1, std::nullopt, 0, false);
+    CAPTURE(l2);
+    CHECK(l2.find("lock 0 valid 0 rec0 0x1 st 4 ") != std::string::npos);
+    CHECK(l2.find("state - nohit 0 placed 0") != std::string::npos);
+    // Category 1 empty (its end = its start): no record.
+    g.Put<std::int32_t>(kRecv + 0x38 + 8, 1);
+    CHECK(AttnLine(g, kLink, 0, 0, 0, false).find("rec0 - st -") != std::string::npos);
+    // No receiver.
+    g.Put<std::uint64_t>(0x2000 + 0x158, 0);
+    CHECK(AttnLine(g, kLink, 0, 0, 0, false).find(" recv none state 0") != std::string::npos);
+}
+
+TEST_CASE("form anchor: the gate log runs f -1..5 then every 60th frame, first 3 spells, request list once on G1") {
+    Mem g;
+    Lay(g);
+    LayRecv(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    const auto spell = [&](int frames) {
+        Frame(g, a, 0, {});
+        Frame(g, a, 0, {});
+        for (int i = 0; i < frames; ++i) Frame(g, a, kForm, {});
+    };
+    spell(130);
+    CHECK(Count(said, "anchor attn: f -1 ") == 1);
+    for (const int f : {0, 1, 2, 3, 4, 5, 60, 120}) {
+        CAPTURE(f);
+        CHECK(Count(said, "anchor attn: f " + std::to_string(f) + " ") == 1);
+    }
+    CHECK(Count(said, "anchor attn: f ") == 9);
+    CHECK(Count(said, "Link's requests") == 0);  // req464 0: no G1
+    // At most 10 every-60 lines a spell; a G1 request mask lists his requests once.
+    g.Put<std::uint32_t>(kLink + 0x464, 0x80);
+    g.Put<std::uint64_t>(kLink + 0x468, 0x27000);
+    g.Put<std::uint32_t>(0x27000 + 0x18, 0x1234);
+    g.Put<std::uint32_t>(0x27000 + 0x1c, 0x80);
+    said.clear();
+    spell(60 * 12 + 1);
+    CHECK(Count(said, "anchor attn: f ") == 1 + 6 + 10);
+    CHECK(Count(said, "Link's requests 00001234:00000080") == 1);
+    said.clear();
+    spell(10);
+    CHECK(Count(said, "anchor attn: f ") == 7);
+    said.clear();
+    spell(10);  // a fourth spell: nothing
+    CHECK(Count(said, "anchor attn") == 0);
+}
+
 TEST_CASE("form anchor: Link takes the form's rotation rows with its place (P3 facing), never non-finite ones") {
     Mem g;
     Lay(g);
