@@ -164,6 +164,13 @@ inline constexpr std::uint64_t kLandHoldUs = 300'000;
 // Row 460: our thrown Link's Liftable state, as the director reads it each frame (CoopPuppet::OurLinkThrownState):
 // unseen (not read yet this throw), on (6, thrown), over (6 seen, then another: the game's throw is over).
 enum class ThrownState : std::uint8_t { unseen = 0, on = 1, over = 2 };
+// Row 460 (review A1): the next ThrownState from one director read of the Liftable state. A failed read (read_ok false)
+// changes nothing, so it never counts as 'over'; `thrown` is the game's thrown state value (thrown_fly::kStateThrown).
+inline ThrownState NextThrownState(ThrownState now, bool read_ok, std::uint32_t state, std::uint32_t thrown) {
+    if (!read_ok) return now;
+    if (state == thrown) return ThrownState::on;
+    return now == ThrownState::on ? ThrownState::over : now;
+}
 inline constexpr float kStruggleFull = 10.0f;              // break free: this many presses/pushes ...
 inline constexpr float kStruggleDrainPerS = 2.0f;          // ... less this much a second of the hold
 inline constexpr std::uint64_t kFreeGraceUs = 2'000'000;   // struggled free: no new lift this long

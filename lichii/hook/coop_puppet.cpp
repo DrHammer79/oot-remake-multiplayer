@@ -4185,24 +4185,24 @@ std::optional<Call> Director::ThrowFlyCall(Slot& slot, Guest& guest) {
     const std::uint64_t ours = CoopPose::FindPlayer(guest, input_.main_base);
     std::uint64_t table = 0, work = 0, liftable = 0;
     std::uint32_t state = 0xffffffffu;
+    bool state_read = false;  // row 460 (review A1): the Liftable state was read this frame
     Vec3 velocity{};
     if (ours != 0 && ReadValue(guest, ours + CoopBossNative::addr::kActorComponents, table) && table != 0) {
         ReadValue(guest, table + tf::kWork, work);
         if (ReadValue(guest, table + tf::kLiftable, liftable) && liftable != 0) {
-            ReadValue(guest, liftable + tf::kLiftableState, state);
+            state_read = ReadValue(guest, liftable + tf::kLiftableState, state);
             ReadValue(guest, liftable + tf::kThrownVelocity, velocity);
         }
     }
     const bool thrown_state = dir_at != 0 && work != 0 && state == tf::kStateThrown;
     // Row 460 (design-fix-460-461): the game's own word that the throw is over, for the Victim's landing: our carrier's
-    // throw, the Liftable state read: 6 -> on; another after on -> over. A failed read changes nothing.
-    if (slot.throw_clear && liftable != 0 && state != 0xffffffffu) {
+    // throw, the Liftable state read: 6 -> on; another after on -> over. A failed read changes nothing (review A1).
+    if (slot.throw_clear) {
         using TS = CoopLiftPlayer::ThrownState;
-        if (state == tf::kStateThrown) {
-            g_our_thrown_state.store(static_cast<std::uint8_t>(TS::on), std::memory_order_relaxed);
-        } else if (g_our_thrown_state.load(std::memory_order_relaxed) == static_cast<std::uint8_t>(TS::on)) {
-            g_our_thrown_state.store(static_cast<std::uint8_t>(TS::over), std::memory_order_relaxed);
-        }
+        const auto now_state = static_cast<TS>(g_our_thrown_state.load(std::memory_order_relaxed));
+        g_our_thrown_state.store(static_cast<std::uint8_t>(CoopLiftPlayer::NextThrownState(
+                                     now_state, state_read, state, tf::kStateThrown)),
+                                 std::memory_order_relaxed);
     }
     // (taken once a throw, before its flight: never again after its landing's stop)
     const bool before = slot.throw_fly == tf::Phase::idle || slot.throw_fly == tf::Phase::waiting;

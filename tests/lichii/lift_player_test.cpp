@@ -1792,6 +1792,16 @@ TEST_CASE("row 460: a thrown Link's landing is the game's thrown state over, not
         l.main_verb = verb::kFall - 1;
         CHECK(v.Frame(l, now += kFrame).released);
     }
+    SUBCASE("review A1: a failed read of the Liftable state never counts as over") {
+        constexpr std::uint32_t k6 = thrown_fly::kStateThrown;
+        CHECK(NextThrownState(ThrownState::unseen, true, k6, k6) == ThrownState::on);
+        CHECK(NextThrownState(ThrownState::on, false, 0xffffffffu, k6) == ThrownState::on);
+        CHECK(NextThrownState(ThrownState::on, false, 0, k6) == ThrownState::on);
+        CHECK(NextThrownState(ThrownState::unseen, false, 0, k6) == ThrownState::unseen);
+        CHECK(NextThrownState(ThrownState::on, true, 0, k6) == ThrownState::over);
+        CHECK(NextThrownState(ThrownState::unseen, true, 0, k6) == ThrownState::unseen);  // never 6: not over
+        CHECK(NextThrownState(ThrownState::over, true, k6, k6) == ThrownState::on);
+    }
     SUBCASE("the state is cleared when not thrown (a new lift starts unseen)") {
         Victim v;
         v.SetThrownState(ThrownState::over);  // not lifted: kept unseen
