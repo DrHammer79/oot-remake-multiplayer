@@ -284,15 +284,19 @@ std::optional<std::vector<std::uint32_t>> SensorLayers(CoopPuppet::Guest& guest,
 
 std::string SensorLayersLine(const std::vector<std::uint32_t>& layers) {
     std::string line = "follow: the form's sensor layers:";
-    std::size_t attack = 0, enemy_attack = 0;
+    std::size_t attack = 0, enemy_attack = 0, target = 0, enemy = 0;
     for (const std::uint32_t l : layers) {
         line += " " + std::to_string(l);
         attack += l == addr::kLayerPlayerAttack ? 1 : 0;
         enemy_attack += l == addr::kLayerEnemyAttack ? 1 : 0;
+        target += l == addr::kLayerPlayer ? 1 : 0;
+        enemy += l == addr::kLayerEnemy ? 1 : 0;
     }
-    line += " (" + std::to_string(attack) + " attack sensors on PlayerAttack";
-    if (enemy_attack != 0) {
-        line += ", " + std::to_string(enemy_attack) + " still on EnemyAttack: the pack's edit did not reach them";
+    line += " (" + std::to_string(attack) + " attack sensors on PlayerAttack, " + std::to_string(target) +
+            " target sensors on Player";
+    if (enemy_attack != 0 || enemy != 0) {
+        line += "; still on EnemyAttack " + std::to_string(enemy_attack) + ", on Enemy " + std::to_string(enemy) +
+                ": the pack's edit did not reach them";
     }
     return line + ")";
 }
