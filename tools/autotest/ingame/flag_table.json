@@ -786,6 +786,11 @@
    "source": "Snail's Character Select (the coop-puppet pack's GameDataList: no_cs.py:27-28, lane1-B-nocs; lichii/hook/coop_char_ages.h:4)",
    "type": "Int"
   },
+  "DefeatedEnemyNum.Enemy_Moblin": {
+   "hash": "0xdef6e001",
+   "source": "GameData/GameDataList.Product.110.byml.zs",
+   "type": "Int"
+  },
   "DodongoCavern_BossGroundChange": {
    "hash": "0x8046b089",
    "source": "GameData/GameDataList.Product.110.byml.zs",
