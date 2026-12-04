@@ -81,6 +81,7 @@
 #include "coop_pvp_stun.h"  // kPvpHitWaitMs (shared with the boomerang's stun, design-pvp-nut-stun phase 4)
 #include "coop_pvp_stun_game.h"
 #include "coop_navi_override.h"
+#include "coop_navi_pos.h"
 #include "coop_navi_state.h"
 #include "coop_camera.h"
 #include "coop_dbno_body.h"
@@ -2319,6 +2320,7 @@ private:
         }();
         const bool on = !off && main_base != 0 && CoopPvpNativeGame::On();
         const std::uint8_t player = on ? CoopFairy::NaviTargetNow(guest, main_base) : 0;
+        NaviPosBodies(guest, on);
         const auto read = [&guest](std::uint64_t a, void* o, std::size_t n) { return guest.Read(a, o, n); };
         const std::uint64_t field_at = CoopNaviOverride::FieldAt(read, main_base);
         if (on && field_at == 0 && !navi_manager_missing_said_) {
@@ -2335,6 +2337,23 @@ private:
             navi_override_write_said_ = true;
             LOG_INFO(Core, "coop: navi override: the store of {} at {:#x} was refused", *out.store, field_at);
         }
+    }
+
+    // design-fix-494 option C (coop_navi_pos.h): the other players' body ids (CoopFairy::PlayerBodies: their live _Pvp
+    // bodies, parked ones and native twins) for the wrap of Navi's fly-to point (patch 0075), which reads them on any
+    // thread; never our own Link's id. Off (PvP off, no session, LICHII_COOP_NAVI_STATE=0): empty, the wrap does nothing.
+    static void NaviPosBodies(CoopPuppet::Guest& guest, bool on) {
+        if (!on) {
+            CoopNaviPos::TheBodies().Clear();
+            return;
+        }
+        std::vector<std::uint32_t> ids;
+        for (const CoopNaviState::Body& b : CoopFairy::PlayerBodies(guest)) ids.push_back(b.id);
+        std::uint32_t own = CoopNaviPos::kNoId;
+        if (const auto link = OurLinkActor(); link && *link != 0) {
+            guest.Read(*link + CoopPvpNative::kActorId, &own, sizeof own);
+        }
+        CoopNaviPos::TheBodies().Publish(ids, own);
     }
 
     // Gap 7: every live _Pvp body's Life component (both bodies of a player, so each stays held over every
