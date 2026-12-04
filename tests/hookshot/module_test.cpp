@@ -2763,7 +2763,7 @@ TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns f
     CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));") != std::string::npos);
 }
 
-TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is one world event at three sites, the module hands in the form's pair") {
+TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is two world events at three sites, the module hands in the form's pair") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0074-coop-gauge-intake.patch");
     CHECK(NewFile(patch, "host/hos_coop_gauge_intake.h") ==
           ReadFile(kRepo / "hookshot" / "src" / "hos_coop_gauge_intake.h"));
@@ -2799,7 +2799,7 @@ TEST_CASE("hookshot: the heart gauge intake (patch 0074, design-fix-496 G1) is o
     // The module: the event answered from FormGauge::Intake (which also turns the run-time switch on); PublishGauge
     // publishes a form pair only once the hook called (no constant stop-gap left).
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
-    const auto at = module.find("case HOS_COOP_WORLD_GAUGE_INTAKE: {");
+    const auto at = module.find("case HOS_COOP_WORLD_GAUGE_INTAKE:   ");
     REQUIRE(at != std::string::npos);
     const std::string body = module.substr(at, module.find("return 1;", at) - at);
     CHECK(body.find("CoopLifeGauge::TheFormGauge().Intake(life, max)") != std::string::npos);
