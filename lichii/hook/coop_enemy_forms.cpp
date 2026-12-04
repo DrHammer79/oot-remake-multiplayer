@@ -59,6 +59,9 @@ bool StickArmed(const ArmWorld& w) {
     if (!w.switch_on || !w.form_in_pack || !w.killed || !w.in_play || w.event || w.menu) {
         return false;
     }
+    if (w.downed) {
+        return false;  // design-fix-496 F1: a downed Link starts no form (the swap menu cannot open)
+    }
     if (w.link_known) {
         return (w.child || w.adult_ok) && w.link_life && *w.link_life > 0;
     }
@@ -746,7 +749,7 @@ std::string_view LeaveName(Leave l) {
     case Leave::not_made: return "the form actor was not made";
     case Leave::no_driver: return "the form's AI named no node to ask moves with";
     case Leave::button: return "the form button";
-    case Leave::link_dead: return "Link's life ran out";
+    case Leave::link_dead: return "Link's life ran out, or he is downed";
     case Leave::form_gone: return "the form's actor went";
     case Leave::do_action: return "a door, ladder, crawlspace or talk";
     case Leave::event: return "an event";
@@ -770,6 +773,9 @@ Leave LeaveFor(const World& w) {
         // design-form-damage D1: the form's own death runs to its end; nothing of the player's ends it before.
         const bool over = w.form_die_done || !w.form_live || w.void_out || w.scene_changed || w.event;
         return over ? Leave::form_dead : Leave::none;
+    }
+    if (w.link_downed) {
+        return Leave::link_dead;  // design-fix-496 F4: Link shown at the form's place, the game's downed state runs
     }
     if (w.void_out) {
         return Leave::void_out;
@@ -802,8 +808,11 @@ NoStart CanStart(const StartWorld& w) {
     if (!w.killed) {
         return NoStart::not_killed;
     }
-    if (!w.link_life || *w.link_life <= 0) {
+    if (!w.link_life || *w.link_life <= 0 || w.dying) {
         return NoStart::dead;
+    }
+    if (w.downed) {
+        return NoStart::downed;  // design-fix-496 F1 (row 497)
     }
     if (w.carried) {
         return NoStart::carried;
@@ -847,6 +856,7 @@ std::string_view NoStartName(NoStart n) {
     case NoStart::carried: return "being carried";
     case NoStart::held: return "held by an enemy (riding its grab)";
     case NoStart::stunned: return "stunned (a PvP stun holds our Link)";
+    case NoStart::downed: return "downed";
     }
     return "?";
 }
@@ -931,6 +941,7 @@ Session::Out Session::Step(const In& in, std::uint64_t now_ms) {
     w.switch_on = in.start.switch_on;
     w.form_died = state_ == State::live && in.form_died;
     w.form_die_done = in.form_die_done;
+    w.link_downed = in.start.downed;
     Leave left = LeaveFor(w);
     if (left == Leave::none && state_ == State::making) {
         if (in.form_live && in.node) {
