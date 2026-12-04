@@ -128,6 +128,27 @@ inline std::optional<std::uint32_t> LiveLock(std::optional<std::int32_t> locking
     return navi_id;
 }
 
+// design-fix-493-2 10.4 + 11.4 (row 493 phase 2 GATE LOG, read only, nothing changes in play): our Link's attention
+// receiver recv = [[link+0x270]+0x158] as one line, to name which gate empties his lock-on list while formed:
+// `anchor attn: f <n> req464 <actor+0x464> flags1bc <recv+0x1bc> t180 <recv+0x180> all <+0x28> cat1 <+0x3c>
+//  starts <11 s32 +0x38..+0x60> lock <+0x78> valid <k> rec0 <record+0x20> st <record+0x40> cmd <+0xc8> res <+0xcc>
+//  state <m+0x58> nohit <n> placed <0|1>`; `recv none` when the receiver is unread. `state` nullopt prints `-`.
+// rec0/st: the first lock node's record when lock >= 1, else the first category-1 entry's, else `-`.
+std::string AttnLine(CoopPuppet::Guest& guest, std::uint64_t link, int frame, std::optional<std::int32_t> state,
+                     std::size_t nohit, bool placed);
+// G1 (actor+0x464 & 0xC4): the actor's request tree (+0x468; key:mask, at most 12, coop_puppet.cpp's walker) as text.
+std::string RequestList(CoopPuppet::Guest& guest, std::uint64_t actor);
+// The line's throttle: frames -1 (the last frame as Link, stashed) to 5 of a spell, then every 60th frame (at most
+// 10 of those a spell), first kSpells spells of a session (an Anchor's life; a new game does not reset it).
+struct AttnLog {
+    static constexpr int kSpells = 3, kEarly = 5, kEvery = 60, kLate = 10;
+    int spells = 0;
+    int frame = -1;  // this spell's frame (-1: not in a logged spell)
+    int late = 0;    // every-60 lines this spell
+    bool reqs_said = false;
+    std::string before;  // the last frame as Link, for f -1
+};
+
 // Link's entity bodies off the Character layer (mask & ~kCharacterBit) and back: f876719d1's reviewed BodyOff rules,
 // on the entity list only. design-forms-0433 F4: the bit is a constructor value (kCharacterBit for Link; kPlayerBit
 // for our form's own entity bodies).
@@ -275,6 +296,7 @@ private:
     std::uint32_t failed_ = 0;  // kFail* bits already logged this spell
     std::optional<std::uint32_t> lock_;  // LockTarget
     std::optional<std::uint32_t> live_lock_;  // SetLiveLock, for the next Begin
+    AttnLog attn_;  // design-fix-493-2 11.4 gate log (AttnLine)
     CoopEnemyForms::BodyHide body_;
     CoopEnemyForms::NoHit no_hit_;
     EntityOff entities_;
