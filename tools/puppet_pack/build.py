@@ -2987,7 +2987,7 @@ def write_enemy_forms(romfs, out_romfs, dicts, table, ai_rows, new_ai, new_gai, 
         out.append({"actor": name, "from": source, "pack": dst_rel, "pack_bytes": len(pack),
                     "members": sorted(files)})
         log(f"{name}: from {source}, {len(files)} files, {len(pack)} bytes -> {dst_rel} ({kept_ai} AI files of its action layer kept;"
-            f" {enemy_forms.check_form_attack(files, name, actor_param_path, ref_to_member)} attack sensors on"
+            f" {enemy_forms.check_form_attack(files, name, actor_param_path, ref_to_member, shared)} attack sensors on"
             f" {enemy_forms.FORM_ATTACK_LAYER}, collection {enemy_forms.FORM_ATTACK_COLLECTION.split('/')[-1].split('.')[0]})")
         if enemy_forms.COPY_VARIANT:
             # Row 342 P3: the other games' copy of this form (enemy_forms.make_copy_variant: no hits given or taken).

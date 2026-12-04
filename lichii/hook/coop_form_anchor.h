@@ -58,12 +58,13 @@ inline constexpr std::uint64_t kBodyPendingBit = 1ull << 14;
 // A body's layer as the game's per-body layer setter main+0x8d53c0(body, layer) reads it before it writes (dump
 // generated/main/c_051.cpp f_71008d53c0): a change pending ([body+0x60] set and its +0x100 bit 12) -> the u32 at
 // [body+0x60]+0x90, else [[body+0x150]+8] & 0x3f. Layer numbers: PhiveConfig LayerSensorCollection ([7] PlayerAttack,
-// [8] EnemyAttack; design-form-attack A4). Read only, for the log (design-form-attack A1 step 4).
+// [8] EnemyAttack, [2] Player, [3] Enemy; design-form-attack A4 / 3c, read in the romfs' Bootup pack 12-04). Read only,
+// for the log (design-form-attack A1 steps 4 and 4c).
 inline constexpr std::uint64_t kBodyLayerInfo = 0x150, kBodyLayerInfoLayer = 8;
 inline constexpr std::uint32_t kBodyLayerBits = 0x3f;
 inline constexpr std::uint64_t kBodyPendingLayer = 0x90;
 inline constexpr std::uint64_t kBodyPendingLayerBit = 1ull << 12;
-inline constexpr std::uint32_t kLayerPlayerAttack = 7, kLayerEnemyAttack = 8;
+inline constexpr std::uint32_t kLayerPlayerAttack = 7, kLayerEnemyAttack = 8, kLayerPlayer = 2, kLayerEnemy = 3;
 
 // The game's no-hit setter main+0x158d40(body, flag) (ef::NoHit has the citations).
 inline constexpr std::uint64_t kNoHitSetter = 0x158d40;
@@ -97,8 +98,8 @@ struct FormBodies {
 std::vector<std::uint64_t> SensorBodiesOf(CoopPuppet::Guest& guest, std::uint64_t actor);
 // - each body's live layer as the game's layer setter reads it (addr::kBodyLayerInfo); none when any read fails;
 std::optional<std::vector<std::uint32_t>> SensorLayers(CoopPuppet::Guest& guest, const std::vector<std::uint64_t>& bodies);
-// - the line, e.g. "follow: the form's sensor layers: 3 3 7 7 7 (3 attack sensors on PlayerAttack)"; any still on
-//   EnemyAttack are named (the pack edit did not reach the body);
+// - the line, e.g. "follow: the form's sensor layers: 2 2 7 7 7 (3 attack sensors on PlayerAttack, 2 target sensors
+//   on Player)"; any still on EnemyAttack or Enemy are named (the pack edit did not reach the body);
 std::string SensorLayersLine(const std::vector<std::uint32_t>& layers);
 // - all three for `form`: the line once its sensor bodies are there and read, else none (try again next frame).
 std::optional<std::string> FormSensorLayersNote(CoopPuppet::Guest& guest, std::uint64_t form);

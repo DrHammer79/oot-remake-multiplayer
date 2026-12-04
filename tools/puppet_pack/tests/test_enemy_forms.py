@@ -45,6 +45,10 @@ CCOL = "Phive/ContactCollectionSensorParam/"
 ENEMY_ATK_RECEIPT = CCOL + "EnemyAttackReceipt.phive__ContactCollectionSensorParam.bgyml"
 ENEMY_HIT_ALL = CCOL + "EnemyHitAll.phive__ContactCollectionSensorParam.bgyml"
 SENSOR_HIT = "Component/SensorHitParam/EnemyCommonNotAlwaysEntityAt.game__component__SensorHitParam.bgyml"
+ENEMY_RECEIPT = CCOL + "EnemyReceipt.phive__ContactCollectionSensorParam.bgyml"  # (ResidentCommon, as the romfs)
+CTL = "Phive/RigidBodyControllerSensorParam/"
+CTL_TGT = CTL + "Enemy_Stalchild_Tgt.phive__RigidBodyControllerSensorParam.bgyml"
+CTL_ATK = CTL + "Enemy_Stalchild_Atk.phive__RigidBodyControllerSensorParam.bgyml"
 
 
 def w(path):
@@ -59,6 +63,7 @@ def shared_members():
                                                         "SortTypePoint": "DistanceFromSelfLastPosition"}),
         SENSOR_HIT: byml.dumps({"AtHitInfoBufferSize": 8, "IsThroughSameAffiliation": True,
                                 "TgHitInfoBufferSize": 8}),
+        ENEMY_RECEIPT: byml.dumps({"LayerHitMask": "EnemyReceipt"}),
     }
 
 
@@ -69,7 +74,10 @@ def attack_members():
                              "CColSensorNamePathAry": [{"FilePath": w(ENEMY_HIT_ALL), "Name": "Tgt"}]}),
         CS: byml.dumps({"$parent": w(CS_BASE),
                         "CColSensorNamePathAry": [{"FilePath": w(ENEMY_HIT_ALL), "Name": "Tgt"},
-                                                  {"FilePath": w(ENEMY_ATK_RECEIPT), "Name": "Atk"}],
+                                                  {"FilePath": w(ENEMY_ATK_RECEIPT), "Name": "Atk"},
+                                                  {"FilePath": w(ENEMY_RECEIPT), "Name": "TgtArm"}],
+                        "ControllerSensorNamePathAry": [{"FilePath": w(CTL_TGT), "Name": "Tgt"},
+                                                        {"FilePath": w(CTL_ATK), "Name": "Atk"}],
                         "RigidBodySensorNamePathAry": [{"FilePath": w(TGT_0), "Name": "TgtBody"},
                                                        {"FilePath": w(ATK_0), "Name": "Punch_R"},
                                                        {"FilePath": w(ATK_0), "Name": "Punch_L"},
@@ -86,6 +94,11 @@ def attack_members():
         ENEMY_ATK_RECEIPT: byml.dumps({"LayerHitMask": "EnemyAttackReceipt",
                                        "SortTypePoint": "DistanceFromSelfLastPosition"}),
         ENEMY_HIT_ALL: byml.dumps({"LayerHitMask": "HitAll"}),
+        CTL_TGT: byml.dumps({"RigidBodyControllerUnitAry": [{"ContactCollectionName": "Tgt", "Name": "TgtBody"}]}),
+        CTL_ATK: byml.dumps({"RigidBodyControllerUnitAry": [{"ContactCollectionName": "Atk", "Name": "Punch_R"},
+                                                            {"ContactCollectionName": "Atk", "Name": "Punch_L"},
+                                                            {"ContactCollectionName": "Atk", "Name": "Arm_00"},
+                                                            {"ContactCollectionName": "TgtArm", "Name": "Arm_00"}]}),
     }
 
 
@@ -138,6 +151,8 @@ def player():
         PLAYER_AFF: byml.dumps({"BlackboardTableRef": "Work/" + PLAYER_BB[:-6] + ".gyml", "DefaultAffiliation": byml.UInt(1)}),
         PLAYER_BB: byml.dumps({}),
         PLAYER_BRAIN: player_brain(),
+        enemy_forms.FORM_TARGET_COLLECTION: byml.dumps({"LayerHitMask": "PlayerReceipt",
+                                                        "SortTypePoint": "DistanceFromOtherLastPosition"}),
     }
     return members, {"AffiliationRef": "?" + PLAYER_AFF}
 
@@ -685,7 +700,8 @@ class FormSizeTableTest(unittest.TestCase):
 
     # (the game's entries of the dump romfs: Enemy_Stalchild's BSAParam 6656, SchedulerParam 6984)
     GAME = {AP: 6000, BASE: 5600, BSA: 6656, SCHED: 6984}
-    GAME_ATTACK = {PHYS: 5000, CS: 34000, CS_BASE: 3000, ATK_0: 3100, ATK_1: 3200, ATK_BASE: 3300, SENSOR_HIT: 4400}
+    GAME_ATTACK = {PHYS: 5000, CS: 34000, CS_BASE: 3000, ATK_0: 3100, ATK_1: 3200, ATK_BASE: 3300, SENSOR_HIT: 4400,
+                   TGT_0: 3400, TGT_BASE: 3500}
 
     def write(self):
         from puppet_pack import sarc
@@ -724,7 +740,7 @@ class FormSizeTableTest(unittest.TestCase):
                                             build.ref_to_member, shared_members())
         self.assertEqual(attack[enemy_forms.CONTROLLER_SET_DIR + "CoopForm_Stalchild"
                                 + enemy_forms.CONTROLLER_SET_SUFFIX], [CS, CS_BASE])
-        self.assertEqual(len(attack), 5)  # physics, ControllerSet, SensorHitParam, Atk_0, Atk_1 (Tgt_0 untouched)
+        self.assertEqual(len(attack), 6)  # physics, ControllerSet, SensorHitParam, Atk_0, Atk_1, Tgt_0
         for path, chain in attack.items():
             with self.subTest(path=path):
                 self.assertGreaterEqual(table.get(path), sum(self.GAME_ATTACK.get(p, 0) for p in chain))
@@ -782,6 +798,7 @@ class FormAttackTest(unittest.TestCase):
     OWN_HIT = "Component/SensorHitParam/CoopForm_Stalchild.game__component__SensorHitParam.bgyml"
     OWN_ATK_0 = SENSOR + "CoopForm_Stalchild_Enemy_Stalchild_Atk_0.phive__RigidBodySensorParam.bgyml"
     OWN_ATK_1 = SENSOR + "CoopForm_Stalchild_Enemy_Stalchild_Atk_1.phive__RigidBodySensorParam.bgyml"
+    OWN_TGT_0 = SENSOR + "CoopForm_Stalchild_Enemy_Stalchild_Tgt_0.phive__RigidBodySensorParam.bgyml"
 
     def test_the_attack_sensors_are_the_players(self):
         m = enemy_members()
@@ -796,15 +813,22 @@ class FormAttackTest(unittest.TestCase):
         self.assertNotIn("$parent", cs)  # merged with Enemy_Common
         self.assertEqual(cs["ClothReactionDefault"], "x")
         self.assertEqual([(e["Name"], e["FilePath"]) for e in cs["RigidBodySensorNamePathAry"]],
-                         [("TgtBody", w(TGT_0)), ("Punch_R", w(self.OWN_ATK_0)), ("Punch_L", w(self.OWN_ATK_0)),
+                         [("TgtBody", w(self.OWN_TGT_0)), ("Punch_R", w(self.OWN_ATK_0)), ("Punch_L", w(self.OWN_ATK_0)),
                           ("Arm_00", w(self.OWN_ATK_1))])
+        # (Tgt: a target sensor's -> the Player's PlayerReceipt; TgtArm is EnemyReceipt but only the Arm_00 attack
+        # sensor uses it: kept)
         self.assertEqual([(e["Name"], e["FilePath"]) for e in cs["CColSensorNamePathAry"]],
-                         [("Tgt", w(ENEMY_HIT_ALL)), ("Atk", w(enemy_forms.FORM_ATTACK_COLLECTION))])
+                         [("Tgt", w(enemy_forms.FORM_TARGET_COLLECTION)), ("Atk", w(enemy_forms.FORM_ATTACK_COLLECTION)),
+                          ("TgtArm", w(ENEMY_RECEIPT))])
+        self.assertEqual(files[enemy_forms.FORM_TARGET_COLLECTION], player()[0][enemy_forms.FORM_TARGET_COLLECTION])
         self.assertEqual(cs["ShapeNamePathAry"], byml.loads(m[CS])["ShapeNamePathAry"])
         atk0 = byml.loads(files[self.OWN_ATK_0])
         self.assertEqual(atk0, {**byml.loads(m[ATK_0]), "LayerSensor": "PlayerAttack"})
         atk1 = byml.loads(files[self.OWN_ATK_1])  # merged with its parent, its own mask dropped (step 3b)
         self.assertEqual(atk1, {"LayerSensor": "PlayerAttack", "ShapeName": "Atk_AtkArm"})
+        # step 3c: its target sensor as the Player's own (Player_Tgt_Body), merged with its parent, no own mask
+        self.assertEqual(byml.loads(files[self.OWN_TGT_0]),
+                         {"LayerSensor": "Player", "EnableSubLayerHitMask": "PlayerTgt", "ShapeName": "Tgt_Body"})
         self.assertEqual(files[enemy_forms.FORM_ATTACK_COLLECTION],
                          shared_members()[enemy_forms.FORM_ATTACK_COLLECTION])  # verbatim: LayerHitMask Default
         hit = byml.loads(files[self.OWN_HIT])
@@ -823,7 +847,23 @@ class FormAttackTest(unittest.TestCase):
             if k in files and k != AP:
                 self.assertEqual(files[k], v, k)
         self.assertEqual(files[ATK_0], m[ATK_0])
+        self.assertEqual(files[TGT_0], m[TGT_0])
+        self.assertEqual(files[TGT_BASE], m[TGT_BASE])
         self.assertEqual(files[ENEMY_ATK_RECEIPT], m[ENEMY_ATK_RECEIPT])
+
+    def test_a_target_collection_shared_with_an_attack_sensor_is_the_players_too(self):
+        # (Enemy_MiddleBoss_BigOcto: its Tgt collection also holds its Lip, an attack sensor)
+        m = enemy_members()
+        m[CTL_TGT] = byml.dumps({"RigidBodyControllerUnitAry": [{"ContactCollectionName": "Tgt", "Name": "TgtBody"},
+                                                                {"ContactCollectionName": "Tgt", "Name": "Arm_00"}]})
+        cs = byml.loads(form(m)[self.OWN_CS])
+        self.assertEqual(cs["CColSensorNamePathAry"][0]["FilePath"], w(enemy_forms.FORM_TARGET_COLLECTION))
+
+    def test_no_player_target_collection_leaves_the_kind_out(self):
+        pm, pc = player()
+        del pm[enemy_forms.FORM_TARGET_COLLECTION]
+        with self.assertRaisesRegex(enemy_forms.FormError, "PlayerReceipt"):
+            form(player_parts=(pm, pc))
 
     def test_the_copy_is_never_liftable(self):
         # K2: an enemy with its own LiftableRef: the form keeps it, the others' copy has none
@@ -880,6 +920,20 @@ class FormAttackTest(unittest.TestCase):
         bad = dict(files)
         bad[self.OWN_ATK_1] = byml.dumps({"LayerSensor": "PlayerAttack", "EnableLayerHitMask": "HitToPlayer"})
         with self.assertRaisesRegex(enemy_forms.FormError, "keeps its own EnableLayerHitMask"):
+            enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
+        for doc in ({"LayerSensor": "Enemy"}, {"LayerSensor": "Player"},
+                    {"LayerSensor": "Player", "EnableSubLayerHitMask": "PlayerTgt", "EnableLayerHitMask": "EnemyReceipt"}):
+            with self.subTest(target=doc):  # step 3c: a target left on Enemy, or not authored as the Player's
+                bad = dict(files)
+                bad[self.OWN_TGT_0] = byml.dumps(doc)
+                with self.assertRaises(enemy_forms.FormError):
+                    enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path,
+                                                  build.ref_to_member)
+        bad = dict(files)
+        cs = byml.loads(files[self.OWN_CS])
+        cs["CColSensorNamePathAry"][0]["FilePath"] = w(ENEMY_HIT_ALL)
+        bad[self.OWN_CS] = byml.dumps(cs)
+        with self.assertRaisesRegex(enemy_forms.FormError, "target collection Tgt is still an enemy's"):
             enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
         bad = dict(files)
         bad[self.OWN_HIT] = byml.dumps({"IsThroughSameAffiliation": True})
