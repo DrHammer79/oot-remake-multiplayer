@@ -1229,6 +1229,12 @@ private:
         std::uint64_t object_actor = 0;
         bool object_gate_said = false;
         bool object_last_held = false;  // its Lifter held object_actor when last read
+        // Row 501 F1 (CoopLiftPlayer::object_hold::ArmsReady): wanted and not yet held: the arms are asked first.
+        bool object_arming = false;
+        int object_arming_frames = 0;       // director frames of this arming
+        bool object_arms_said = false;      // the arming's outcome said (once a carry)
+        bool carry_arms_shown = false;      // CarrierPoseCall, last frame: its walk layer shows the carry arms
+        bool carry_vars_kept = false;       // CarrierPoseCall, last frame: every carry variable read back as wanted
         bool let_go_owed = false;
         bool let_go_event_said = false;  // row 448: 'the game's event keeps the carry' logged for this hold
         std::uint64_t let_go_frame = 0;  // the director frame LetGoFirst last judged (once a frame) ...
@@ -2025,9 +2031,12 @@ void SetObjectHolders(const std::array<std::uint64_t, 32>& held);
 std::array<std::uint64_t, 32> NativelyHeldObjects();
 // Row 414 step 2 (bombs): `held[n]`: our bomb copy (the game's own Item_Bomb) in player n's hands (0 none), set each
 // spawn director frame; an object of SetObjectHolders comes first. Any thread.
-void SetBombHolders(const std::array<std::uint64_t, 32>& held);
+// Row 501 F3a: `in_hands` (by player): a held bomb copy of theirs is live in their hands, the stand-in too.
+void SetBombHolders(const std::array<std::uint64_t, 32>& held, const std::array<std::uint64_t, 32>& in_hands);
 // Row 414 step 2: player n's real Player is live here and not parked, so its Lifter can hold for it. Any thread.
 bool ObjectHoldReady(std::uint8_t player);
+// Row 501 F3a: player's real Player is kept shown for their bomb hold (object_hold::BombHolderReal).
+bool HoldsBombAsRealPlayer(std::uint8_t player);
 std::vector<GamePlace> GamePlaces();
 // Native puppets phase 4 (coop_pvp_native.h, docs/native-puppets.md 5.0): bit n set = player n's copy is the
 // `_Pvp` actor (CoopPvpNative::PvpActor). Set each frame by coop_pvp_native_game.cpp; 0 (the default, and with

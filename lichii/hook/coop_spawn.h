@@ -209,6 +209,8 @@ public:
     // word, read on the game's thread). One of our bombs whose own id it holds is held (Hands); nothing: not
     // known, the box and the animation decide as before.
     void SetOurHeld(std::optional<CoopLiftPlayer::GameHeld> held) { our_held_ = held; }
+    // Row 501 F3a, present thread, before Tick: the copies live as their held stand-in (Director::HeldStandInsLive).
+    void SetHeldStandIns(std::set<std::uint64_t> keys) { held_stand_ins_ = std::move(keys); }
     // Our taken bombs whose fuse ran out this Tick: the director sets their
     // life to 0 (the game's own explosion) if the actor still has `vtable`.
     const std::vector<Doomed>& BlowOwn() const { return blow_own_; }
@@ -540,6 +542,7 @@ private:
     CoopBombShare::PouchWatch pouch_;
     std::set<std::uint64_t> lifted_by_us_;  // SetLiftedByUs
     std::optional<CoopLiftPlayer::GameHeld> our_held_;  // SetOurHeld (row 390)
+    std::set<std::uint64_t> held_stand_ins_;  // SetHeldStandIns (row 501 F3a)
     CoopBombShare::Announce announce_;
     std::vector<Doomed> blow_own_;
     std::vector<std::string> bomb_notes_;
@@ -678,6 +681,8 @@ public:
     // bomb-putaway-0131: the bomb copies (Copy::key) our Link's Lifter holds this frame (its held id is the copy
     // actor's own id, CoopLiftPlayer::HeldOf): the take's trigger, and the director leaves them to the game's lift.
     std::set<std::uint64_t> LiftedByUs() const;
+    // Row 501 F3a (design-fix-501 F3 a2): the copies (Copy::key) live as their held stand-in this frame.
+    std::set<std::uint64_t> HeldStandInsLive() const;
     // Row 390: what our Link's Lifter held at the director's last step (its state and held actor id); nothing
     // when it could not be read (no Link yet).
     std::optional<CoopLiftPlayer::GameHeld> OurHeld() const;
@@ -796,6 +801,9 @@ private:
     std::vector<Doomed> blow_own_;                   // guarded
     std::vector<std::uint64_t> reflected_;           // guarded (row 177)
     std::set<std::uint64_t> lifted_by_us_;           // guarded (bomb-putaway-0131, LiftedByUs)
+    std::set<std::uint64_t> held_stand_ins_;         // guarded (row 501 F3a, HeldStandInsLive)
+    // Row 501 F3b: each holder's bomb candidate last frame (object_hold::KeepCandidate), the director's own.
+    std::array<std::uint64_t, CoopLiftPlayer::object_hold::kPlayers> bomb_candidate_{};
     std::optional<CoopLiftPlayer::GameHeld> our_held_;  // guarded (row 390, OurHeld)
     std::set<std::uint64_t> lifted_said_;            // the director's own: logged once a hold
     bool OurLifterHolds(CoopPuppet::Guest& guest, const std::optional<CoopLiftPlayer::GameHeld>& held,

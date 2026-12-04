@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <set>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -135,7 +137,9 @@ TEST_CASE("as-vars writer: a character's AS gets each name's handle once, then t
     handles[4] = 4;  // IsDash
     handles[5] = 5;  // ServiceWait
     std::uint64_t frame = 10;
-    for (std::size_t i = 0; i < CoopAsVars::kVars; ++i) {
+    // (row 501: EquipShield, the last, is a carry-only variable: a character's puppet never looks it up)
+    static_assert(CoopAsVars::IsCarryOnlyVar(CoopAsVars::kVars - 1));
+    for (std::size_t i = 0; i + 1 < CoopAsVars::kVars; ++i) {
         if (i % 2 == 0) ++frame;  // two calls a frame
         const auto a = w.Next(read, write, actor, block, v, frame);
         REQUIRE(a);
@@ -228,8 +232,8 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
     coop::protocol::AsVars v{};
     v.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{3};
     std::uint64_t frame = 10;
-    // Every name looked up; only WaitServiceType is in this AS (handle 16).
-    for (std::size_t i = 0; i < CoopAsVars::kVars; ++i) {
+    // Every name looked up (but EquipShield, row 501); only WaitServiceType is in this AS (handle 16).
+    for (std::size_t i = 0; i + 1 < CoopAsVars::kVars; ++i) {
         const auto a = w.Next(read, write, actor, block, v, ++frame);
         REQUIRE(a);
         w.Finish(i == CoopAsVars::kIntsAt ? 16u : 0xffffffffu);
@@ -250,21 +254,26 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
     const auto again = w.Next(read, write, actor, block, v, ++frame);
     REQUIRE(again);
     CHECK(again->x2 == 0xffffffffu);
-    // carry-walk-fable-4: a real Player that holds gets LiftableType and UsingItem only (carry_only), as sampled;
-    // a value an older sender did not send (kAsVarIntUnsent) is never written.
+    // carry-walk-fable-4: a real Player that holds gets the carry variables only (carry_only), as sampled;
+    // a value an older sender did not send (kAsVarIntUnsent) is never written. Row 501 (design-fix-501 F4): WeaponType
+    // and EquipShield are carry variables too (EquipShield needs as_move: none sent here).
     {
         CoopAsVars::Writer c;
         coop::protocol::AsVars s{};
         s.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{2, 5, 3, 1};
         std::uint64_t f = 100;
         CHECK_FALSE(c.CarryWritten(s));  // carry-leftovers-0131: names not looked up yet
-        for (int k = 0; k < 2; ++k) {  // two lookups only: LiftableType, UsingItem
+        constexpr std::array<std::uint32_t, 4> kCarryHandles{22, 30, 31, 41};
+        for (int k = 0; k < 4; ++k) {  // four lookups only: LiftableType, UsingItem, WeaponType, EquipShield
             const auto a = c.Next(read, write, actor, block, s, ++f, true);
             REQUIRE(a);
-            c.Finish(k == 0 ? 22u : 30u);
+            CHECK(a->function == (k == 3 ? 0xb00400u : 0x532400u));
+            c.Finish(kCarryHandles[static_cast<std::size_t>(k)]);
         }
         CHECK(c.Handle(CoopAsVars::kLiftableTypeVar) == 22);
         CHECK(c.Handle(CoopAsVars::kUsingItemVar) == 30);
+        CHECK(c.Handle(CoopAsVars::kWeaponTypeVar) == 31);
+        CHECK(c.Handle(CoopAsVars::kEquipShieldVar) == 41);
         CHECK(c.Handle(CoopAsVars::kIntsAt) == CoopAsVars::Writer::kUnknown);  // WaitServiceType: not asked
         const auto l = c.Next(read, write, actor, block, s, ++f, true);
         REQUIRE(l);
@@ -275,10 +284,15 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
         REQUIRE(u);
         CHECK(u->x1 == 30);
         CHECK(u->x2 == 3);
-        CHECK_FALSE(c.CarryWritten(s));  // UsingItem's set asked, not finished
+        c.Finish(0);
+        const auto wt = c.Next(read, write, actor, block, s, ++f, true);  // row 501 F4a: WeaponType as sampled
+        REQUIRE(wt);
+        CHECK(wt->x1 == 31);
+        CHECK(wt->x2 == 1);
+        CHECK_FALSE(c.CarryWritten(s));  // WeaponType's set asked, not finished
         c.Finish(0);
         CHECK(c.CarryWritten(s));
-        CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // both written: nothing more
+        CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // all written: nothing more
         s.ints = std::array<std::int32_t, CoopAsVars::kIntVars>{2, 8, coop::protocol::kAsVarIntUnsent, 1};
         CHECK_FALSE(c.CarryWritten(s));  // the sampled 8 is not on it yet: the mirror stays on
         const auto back = c.Next(read, write, actor, block, s, ++f, true);  // the carry over: 8 = nothing held
@@ -289,12 +303,36 @@ TEST_CASE("as-vars writer: WaitServiceType (the idle fidget's pick) is written b
         CHECK(c.CarryWritten(s));  // UsingItem unsent counts as nothing to write: the mirror may end
         CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // UsingItem unsent: left alone
         c.ReassertCarry();  // review carry-design-a: written again though the value did not change
-        const auto re = c.Next(read, write, actor, block, s, ++f, true);
-        REQUIRE(re);
-        CHECK(re->x1 == 22);
-        CHECK(re->x2 == 8);
-        c.Finish(0);
+        // (both sent carry variables again, LiftableType 8 and WeaponType 1, in the writer's round order)
+        std::set<std::pair<std::uint64_t, std::uint64_t>> again_written;
+        for (int k = 0; k < 2; ++k) {
+            const auto re = c.Next(read, write, actor, block, s, ++f, true);
+            REQUIRE(re);
+            again_written.insert({re->x1, re->x2});
+            c.Finish(0);
+        }
+        CHECK(again_written == std::set<std::pair<std::uint64_t, std::uint64_t>>{{22, 8}, {31, 1}});
         CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));
+        // Row 501 R1: EquipShield (as_move bit 7) is written in a carry only (in_carry), never after it, and the
+        // after-the-carry end (CarryWritten) does not wait for it.
+        coop::protocol::AsMove mv;
+        mv.bits = 0;  // EquipShield false (also what an older sender's missing bit reads as)
+        s.move = mv;
+        CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));  // after the carry: nothing for it
+        CHECK(c.CarryWritten(s));
+        const auto sh = c.Next(read, write, actor, block, s, ++f, true, true);  // in the carry
+        REQUIRE(sh);
+        CHECK(sh->function == 0xb00500u);
+        CHECK(sh->x1 == 41);
+        CHECK(sh->x2 == 0);
+        c.Finish(0);
+        CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true, true));
+        s.move->bits = 1u << 7;  // its player's EquipShield true: written again in the carry only
+        CHECK_FALSE(c.Next(read, write, actor, block, s, ++f, true));
+        const auto sh2 = c.Next(read, write, actor, block, s, ++f, true, true);
+        REQUIRE(sh2);
+        CHECK(sh2->x2 == 1);
+        c.Finish(0);
     }
 }
 
@@ -329,7 +367,13 @@ TEST_CASE("as-vars writer: Move's other variables (the full-stick run's rate, ro
     static_assert(CoopAsVars::NameOf(ice) == "IsIce");
     static_assert(CoopAsVars::IsMove(ice) && CoopAsVars::IsBool(ice));
     static_assert(CoopAsVars::SetSlot(ice) == CoopAsVars::kVtBoolSet);
-    static_assert(ice == CoopAsVars::kVars - 1);
+    static_assert(ice == CoopAsVars::kVars - 2);
+    // Row 501 (design-fix-501 F4b): EquipShield the last, a carry-only carry variable.
+    static_assert(CoopAsVars::NameOf(CoopAsVars::kVars - 1) == "EquipShield");
+    static_assert(CoopAsVars::kEquipShieldVar == CoopAsVars::kVars - 1 && CoopAsVars::IsBool(CoopAsVars::kEquipShieldVar));
+    static_assert(CoopAsVars::IsCarryVar(CoopAsVars::kEquipShieldVar) && CoopAsVars::IsCarryOnlyVar(CoopAsVars::kEquipShieldVar));
+    static_assert(CoopAsVars::IsCarryVar(CoopAsVars::kWeaponTypeVar) && !CoopAsVars::IsCarryOnlyVar(CoopAsVars::kWeaponTypeVar));
+    static_assert(!CoopAsVars::IsCarryVar(CoopAsVars::kIntsAt) && !CoopAsVars::IsCarryVar(ice));
     static_assert(!CoopAsVars::IsMove(CoopAsVars::kIntsAt));
     CoopAsVars::Writer w;
     coop::protocol::AsVars v{};
@@ -339,8 +383,8 @@ TEST_CASE("as-vars writer: Move's other variables (the full-stick run's rate, ro
     move.bits = 1u << 6;  // IsIce
     v.move = move;
     std::uint64_t frame = 10;
-    // Every name looked up; this AS has only the two (handles 21 and 40).
-    for (std::size_t i = 0; i < CoopAsVars::kVars; ++i) {
+    // Every name looked up (but EquipShield, row 501); this AS has only the two (handles 21 and 40).
+    for (std::size_t i = 0; i + 1 < CoopAsVars::kVars; ++i) {
         const auto a = w.Next(read, write, actor, block, v, ++frame);
         REQUIRE(a);
         CHECK(a->function == (CoopAsVars::IsInt(i) ? 0x532400u : CoopAsVars::IsBool(i) ? 0xb00400u : 0xf32400u));
