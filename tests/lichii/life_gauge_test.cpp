@@ -267,16 +267,20 @@ TEST_CASE("life gauge: form damage D1: the form's pair handed over, the refresh 
     CHECK_FALSE(g.Pair());
 }
 
-// design-fix-496 G1/G2 (row 496): patch 0074's intake hook takes the form's pair from FormGauge::Intake; the first call
-// turns the run-time switch on (no hook: Hooked() false, so no pair is ever published and Link's hearts stay).
+// design-fix-496 G1/G2 (row 496): patch 0074's intake hooks take the form's pair from FormGauge::Intake; only site 1's
+// first call (the per-frame update, SeeUpdate) turns the run-time switch on, never a refresh site's (no hook: Hooked()
+// false, so no pair is ever published and Link's hearts stay).
 TEST_CASE("life gauge: fix-496: the intake hook gets the form's pair while one is on, Link's untouched otherwise") {
     CoopLifeGauge::FormGauge g;
     CHECK_FALSE(g.Hooked());  // the Lichii emulator / an older Hookshot: never called
     std::int32_t life = 12, max = 16;
-    CHECK_FALSE(g.Intake(&life, &max));  // no form: Link's pair goes in untouched
+    CHECK_FALSE(g.Intake(&life, &max));  // a refresh site (18), no form: Link's pair goes in untouched
     CHECK(life == 12);
     CHECK(max == 16);
-    CHECK(g.Hooked());  // the hook exists: the forms caller may publish a pair now
+    CHECK_FALSE(g.Hooked());  // a refresh call never turns it on
+    CHECK(g.SeeUpdate());     // site 1 (17): on, logged once
+    CHECK_FALSE(g.SeeUpdate());
+    CHECK(g.Hooked());  // the forms caller may publish a pair now
     g.Set(CoopLifeGauge::FormPair{9, 9});  // a Wolfos: 2 and a quarter hearts
     CHECK(g.Intake(&life, &max));          // the first substituted call of the form (one log line)
     CHECK(life == 9);

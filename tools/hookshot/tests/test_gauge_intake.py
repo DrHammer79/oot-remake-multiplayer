@@ -49,8 +49,10 @@ class InstallTest(unittest.TestCase):
         lifter = Lifter()
         self.assertEqual(self.g.install(lifter, t60.image_of(self.g), self.g.BUILD_ID), 3)
         self.assertEqual(set(lifter.after), self.sites)
-        for text in lifter.after.values():
-            self.assertIn("hos_coop_world_event(17u,", text)
+        for site, text in lifter.after.items():
+            # site 1 (the update) sends 17 (it alone turns the module's form gauge on); the refresh sites send 18
+            want = 17 if site == self.g.MAIN + self.g.UPDATE else 18
+            self.assertIn("hos_coop_world_event(%du," % want, text)
             self.assertNotIn("goto", text)
 
     def test_other_build_left_out(self):
@@ -124,10 +126,11 @@ typedef struct { uint64_t x[32]; } Ctx;
 static uint8_t mem[0x1000];
 static uint32_t rd32(uint64_t a) { return *(uint32_t *)(mem + (uint32_t)a); }
 static void wr32(uint64_t a, uint32_t v) { *(uint32_t *)(mem + (uint32_t)a) = v; }
-static int form = 0, calls = 0;
+static int form = 0, calls = 0, last = 0;
 void hos_coop_world_event(uint32_t event, uint64_t a, uint64_t b) {
     calls++;
-    if (event != 17u || !form) return;
+    last = (int)event;
+    if ((event != 17u && event != 18u) || !form) return;
     *(int32_t *)(uintptr_t)a = 9;
     *(int32_t *)(uintptr_t)b = 9;
 }
@@ -140,11 +143,11 @@ int main(void) {
     if (c.x[8] != 12 || c.x[9] != 16 || c.x[10] != 0x1234) { printf("link changed\n"); return 1; }
     form = 1;
     update(&c);
-    if (c.x[8] != 9 || c.x[9] != 9 || c.x[10] != 0x1234) { printf("form not in regs\n"); return 1; }
+    if (c.x[8] != 9 || c.x[9] != 9 || c.x[10] != 0x1234 || last != 17) { printf("form not in regs\n"); return 1; }
     c.x[29] = 0x100; c.x[0] = 1;
     wr32(0x100 + 28, 12); wr32(0x100 + 24, 16); wr32(0x100 + 20, 77); wr32(0x100 + 32, 88);
     refresh(&c);
-    if (rd32(0x100 + 28) != 9 || rd32(0x100 + 24) != 9) { printf("form not on stack\n"); return 1; }
+    if (rd32(0x100 + 28) != 9 || rd32(0x100 + 24) != 9 || last != 18) { printf("form not on stack\n"); return 1; }
     if (rd32(0x100 + 20) != 77 || rd32(0x100 + 32) != 88 || c.x[0] != 1) { printf("neighbours changed\n"); return 1; }
     printf("ok %%d\n", calls);
     return 0;

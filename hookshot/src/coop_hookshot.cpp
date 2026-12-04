@@ -3106,8 +3106,12 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
         }
         return 1;
     }
-    case HOS_COOP_WORLD_GAUGE_INTAKE: {  // (patch 0074, hos_coop_gauge_intake.h; design-fix-496 G1: a, b = our C's int32
-                                         // life and max, in hookshot.exe's memory, just read by the heart gauge)
+    case HOS_COOP_WORLD_GAUGE_INTAKE:            // (patch 0074, hos_coop_gauge_intake.h; design-fix-496 G1: a, b = our
+    case HOS_COOP_WORLD_GAUGE_REFRESH_INTAKE: {  // C's int32 life and max, in hookshot.exe's memory, just read by the
+                                                 // heart gauge: 17 its per-frame update, 18 its refresh)
+        if (event == HOS_COOP_WORLD_GAUGE_INTAKE && CoopLifeGauge::TheFormGauge().SeeUpdate()) {
+            LOG_INFO(Core, "coop: enemy form: form gauge: intake hook seen (site 1)");
+        }
         auto* life = reinterpret_cast<std::int32_t*>(static_cast<std::uintptr_t>(a));
         auto* max = reinterpret_cast<std::int32_t*>(static_cast<std::uintptr_t>(b));
         const std::int32_t link_life = life ? *life : -1, link_max = max ? *max : -1;
