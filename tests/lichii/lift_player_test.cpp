@@ -2740,6 +2740,50 @@ TEST_CASE("row 414 step 2: another player's held bomb is the game's own bomb in 
     CHECK_FALSE(oh::DeleteWaits(false, 0));
 }
 
+TEST_CASE("row 501: another player's held bomb: arms first, kept carry variables, one hold per carry") {
+    namespace oh = CoopLiftPlayer::object_hold;
+    // F1: the Lifter's take waits for the carry arms and the kept variables, or kArmsFirstFrames.
+    CHECK(oh::ArmsReady(true, true, 1));
+    CHECK_FALSE(oh::ArmsReady(true, false, 1));
+    CHECK_FALSE(oh::ArmsReady(false, true, oh::kArmsFirstFrames - 1));
+    CHECK(oh::ArmsReady(false, false, oh::kArmsFirstFrames));  // timed out: lifted anyway (said once)
+    {  // the wait is ThirdHold's busy wait: no bind, no lift try spent; then bind, lift as before
+        CoopLiftPlayer::ThirdHold h;
+        for (int k = 0; k < 30; ++k) CHECK(h.Frame(true, false, false, true) == CoopLiftPlayer::ThirdHold::Do::nothing);
+        CHECK_FALSE(h.Bound());
+        CHECK(h.Frame(true, false, false, false) == CoopLiftPlayer::ThirdHold::Do::bind);
+        CHECK(h.Frame(true, false, false, false) == CoopLiftPlayer::ThirdHold::Do::lift);
+    }
+    // F3b: a second held bomb of the same holder never replaces the one it has; freed once that one is gone.
+    CHECK(oh::KeepCandidate(0xa0, true, 0xb0) == 0xa0);
+    CHECK(oh::KeepCandidate(0xa0, false, 0xb0) == 0xb0);
+    CHECK(oh::KeepCandidate(0, false, 0xb0) == 0xb0);
+    CHECK(oh::KeepCandidate(0xa0, false, 0) == 0);
+    // F3a: a bomb in their hands keeps a character, or a player whose poses do not come, their real Player.
+    CHECK(oh::BombHolderReal(true, true, true));
+    CHECK(oh::BombHolderReal(true, false, false));
+    CHECK_FALSE(oh::BombHolderReal(true, false, true));  // a pose-driven Link: its donor, as today
+    CHECK_FALSE(oh::BombHolderReal(false, true, false));
+    // F3 a2: a held stand-in is made again as the game's bomb once its holder is ready; never otherwise.
+    CHECK(oh::RemakeAsGameBomb(true, true, true, false));
+    CHECK_FALSE(oh::RemakeAsGameBomb(true, true, false, false));
+    CHECK_FALSE(oh::RemakeAsGameBomb(true, false, true, false));  // already the game's bomb
+    CHECK_FALSE(oh::RemakeAsGameBomb(true, true, true, true));    // removed, exploding or being taken
+    CHECK_FALSE(oh::RemakeAsGameBomb(false, true, true, false));  // thrown
+    // The wiring (coop_puppet.cpp, coop_spawn.cpp).
+    const std::string src = SourceOf("coop_puppet.cpp");
+    CHECK(src.find("slot.object_hold.Frame(want, held, other, arms_wait)") != std::string::npos);
+    CHECK(src.find("const bool holds_object = (slot.object_actor != 0 && slot.object_last_held) || arming ||") !=
+          std::string::npos);
+    CHECK(src.find("kCarryVarsEvery") == std::string::npos);  // F2: read back every frame
+    CHECK(src.find("if (any && !all) slot.as_vars.ReassertCarry();") != std::string::npos);
+    CHECK(src.find("!CoopNativePlayer::IsNativeCharacter(slot.actor_name) &&  // row 501 tidy") != std::string::npos);
+    CHECK(src.find("g_bomb_held[r.number].load(std::memory_order_relaxed) != 0 || bomb_real;") != std::string::npos);
+    const std::string spawn = SourceOf("coop_spawn.cpp");
+    CHECK(spawn.find("CoopPuppet::SetBombHolders(bomb_holders, bombs_in_hands);") != std::string::npos);
+    CHECK(spawn.find("Rekey(r, true);") != std::string::npos);
+}
+
 TEST_CASE("carry-edge-0121: held, the carrier copy's Lifter never takes or loses our Link: freed after kNoHoldUs") {
     const Vec3 close_by{10.5f, 0.0f, 10.0f};
     const auto lifted = [&](Victim& v, std::uint64_t now) {

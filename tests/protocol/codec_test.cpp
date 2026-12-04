@@ -3969,6 +3969,16 @@ TEST_CASE("player sample: row 380's Move variables ride in their own component, 
   only_move.as_vars->move->f[0] = 1.0f;
   REQUIRE(decode(encoded_sample(only_move), back) == Error::none);
   CHECK(std::get<PlayerSample>(back) == only_move);
+  // Row 501 (design-fix-501 F4b): EquipShield is bit 7, in the same u32 (no length or number change); with and
+  // without it the sample round trips, and an older sender's sample simply has the bit 0.
+  static_assert(kAsVarMoveBools.size() == 8 && kAsVarMoveBools[7] == "EquipShield");
+  for (const std::uint32_t bits : {0u, 1u << 7, (1u << 7) | (1u << 6)}) {
+    PlayerSample shield = s;
+    shield.as_vars->move->bits = bits;
+    REQUIRE(decode(encoded_sample(shield), back) == Error::none);
+    CHECK(std::get<PlayerSample>(back) == shield);
+    CHECK(encoded_sample(shield).size() == raw.size());
+  }
 }
 
 TEST_CASE("player form + form moves: types 570/571, session and samples channels, both ways (row 342 P3)") {
