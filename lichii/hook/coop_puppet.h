@@ -362,7 +362,7 @@ inline constexpr std::uint64_t kSize = 0xb88;  // (0xab0 to 0xb88: kWalkRequest;
 inline constexpr std::uint64_t kDress = 0x780;      // CoopCharColours::kCellBytes
 // Row 11 looks: a real Player's texture copier's argument (CoopNativeLook::kCellBytes).
 inline constexpr std::uint64_t kNativeLook = 0x980;
-// lift-hot-model-b step 2: a carrier's real Player's actor link to the donor it holds (CoopLiftPlayer::third_hold,
+// lift-model-b step 2: a carrier's real Player's actor link to the donor it holds (CoopLiftPlayer::third_hold,
 // 0x18 bytes), and the const char* name its lift call is given a pointer to.
 inline constexpr std::uint64_t kThirdLink = 0xa60;  // rc17r merge: after her Navi's red cells (0x990 to 0xa60, coop_link_sound.h), where it collided
 inline constexpr std::uint64_t kThirdName = 0xa78;
@@ -1084,10 +1084,10 @@ private:
         // carry-smooth-0121 (a): our Link threw this copy: left to the game's own throw until it lands and its samples
         // catch up (CoopLiftPlayer::ThrowLeft), not put back into the hands by the late samples.
         CoopLiftPlayer::ThrowLeft throw_left;
-        // lift-hot-model (CoopLiftPlayer::LetGo): our Link's Lifter holds this copy while we would place, park or
+        // lift-model (CoopLiftPlayer::LetGo): our Link's Lifter holds this copy while we would place, park or
         // delete it: the game's own let-go call is owed first (LetGoFirst, LetGoCall).
         CoopLiftPlayer::LetGo let_go;
-        // lift-hot-model-b step 2 (a real Player only): its Lifter holds the donor of the player it carries on a third
+        // lift-model-b step 2 (a real Player only): its Lifter holds the donor of the player it carries on a third
         // game (ThirdHoldCall); `third_carried`: that player's number while the hold is kept or let go (0 none).
         CoopLiftPlayer::ThirdHold third_hold;
         std::uint8_t third_carried = 0;
@@ -1331,10 +1331,10 @@ private:
     // Row 312 round 5: our own Link's lift from its BSA action verbs (CoopLiftPlayer::LiftOfVerbs), read once a
     // frame; nothing when its BSA could not be read. Published for the lift glue (OurLinkLift).
     std::optional<CoopLiftPlayer::OurLift> OwnLift(Guest& guest);
-    // lift-hot-model: true when our Link's Lifter holds this copy and the lift does not keep it (`kept`): the game's
+    // lift-model: true when our Link's Lifter holds this copy and the lift does not keep it (`kept`): the game's
     // own let-go is owed (LetGoCall) and the caller leaves the copy where the game has it this frame.
     bool LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what);
-    // lift-hot-model-b step 2: the carrier's real Player's Lifter holds the carried player's donor (third games).
+    // lift-model-b step 2: the carrier's real Player's Lifter holds the carried player's donor (third games).
     std::optional<Call> ThirdHoldCall(Slot& slot, Guest& guest, bool ending);
     void ThrowTrace(Slot& slot, Guest& guest);  // throw-up-fable-2: log only
     bool ThrowClear(Slot& slot, Guest& guest);  // throw-up-fable-2: kept out from under our thrown Link
@@ -1395,7 +1395,7 @@ private:
     std::optional<CoopLiftPlayer::OurLift> own_lift_;
     std::optional<CoopLiftPlayer::OurLift> own_lift_before_;  // round 6: the reading of the director frame before
     std::optional<CoopLiftPlayer::GameHeld> own_held_;  // round 7: what our Link's Lifter holds (nothing: not read)
-    std::uint64_t own_lifter_ = 0;  // lift-hot-model: our Link's Lifter as OwnLift read it on own_lift_frame_ (0 none)
+    std::uint64_t own_lifter_ = 0;  // lift-model: our Link's Lifter as OwnLift read it on own_lift_frame_ (0 none)
     bool own_held_read_said_ = false;
     std::optional<CoopLiftPlayer::OurLift> own_lift_said_;  // the last one logged
     bool own_lift_read_said_ = false;                       // 'verbs not read' logged
@@ -1845,7 +1845,7 @@ std::optional<std::int32_t> OurLinkMainVerb();
 // its last frame (not read or stale: no). Any thread.
 bool OurLinkThrows();
 std::uint8_t GameHolds();
-// lift-hot-model-b (third games, CoopLiftPlayer::Watcher): bit n of `lifters` = player n carries another player in our
+// lift-model-b (third games, CoopLiftPlayer::Watcher): bit n of `lifters` = player n carries another player in our
 // scene, bit n of `lifted` = player n is carried there (set each frame by the lift glue; 0, 0: none). The planner keeps
 // a carried player on their liftable look donor (their real Player parked, as for our own lift) and a carrying one on
 // their real Player, for the whole carry. Any thread.
@@ -1877,7 +1877,7 @@ void SetCarrySeat(std::optional<std::int32_t> seat);
 // Any thread.
 bool OurLinkLifterHeld();
 std::uint32_t ThirdLifted();
-// lift-hot-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
+// lift-model-b step 2: `held_by[n]`: the number + 1 of the player carrying player n in our scene while that carry
 // is held (not thrown), 0 none (set each frame by the lift glue). Any thread.
 void SetThirdHolders(const std::array<std::uint8_t, 32>& held_by);
 // Row 449 (owner: "Player two has player one's name tag above their character"): a name tag sits just over its

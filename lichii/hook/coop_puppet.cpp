@@ -54,8 +54,8 @@ namespace {
 // Native puppets phase 3 (coop_lift_player.h, WatchGamePlaces): off unless the lift switch is on.
 std::atomic<bool> g_watch_places{false};
 std::atomic<std::uint8_t> g_game_holds{0};
-std::atomic<std::uint32_t> g_third_lifters{0};  // lift-hot-model-b: SetThirdCarries
-std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-hot-model-b step 2: SetThirdHolders
+std::atomic<std::uint32_t> g_third_lifters{0};  // lift-model-b: SetThirdCarries
+std::array<std::atomic<std::uint8_t>, 32> g_third_held_by{};  // lift-model-b step 2: SetThirdHolders
 std::array<std::atomic<std::uint64_t>, 32> g_object_held{};    // row 414: SetObjectHolders (by player)
 std::array<std::atomic<std::uint64_t>, 32> g_object_native{};  // row 414: NativelyHeldObjects (by player)
 std::array<std::atomic<std::uint64_t>, 32> g_bomb_held{};      // row 414 step 2: SetBombHolders (by player)
@@ -1303,9 +1303,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                                       g_game_holds.load(std::memory_order_relaxed) == PlayerOf(slot.number) ||
                                           slot.lift_yield.Yielding(),
                                       "hidden")) {
-                    // lift-hot-model: our Link's Lifter holds it: parked only once the game let go (its own drop).
+                    // lift-model: our Link's Lifter holds it: parked only once the game let go (its own drop).
                 } else if (t->show == Show::hide && ThirdLetGoFirst(slot, "hidden")) {
-                    // lift-hot-model-b step 2: a carrier's Lifter holds it: parked once it let go (ThirdHoldCall).
+                    // lift-model-b step 2: a carrier's Lifter holds it: parked once it let go (ThirdHoldCall).
                 } else if (t->show == Show::hide) {
                     slot.smooth.Set(t->position);  // out of sight: comes back where they are
                     slot.follow.Reset();
@@ -1830,14 +1830,14 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // Row 445: a PvP mode change (downed / up again) keeps this actor drawn while its spare is made (FreshCopies).
         if (!PvpHold(slot, t, input_.scene) && !KindSwapping(slot) && (t == nullptr || t->actor != slot.actor_name ||
                                                  input_.scene != slot.scene || slot.remake)) {
-            // lift-hot-model: a copy our Link's Lifter holds is let go by the game before it is deleted.
+            // lift-model: a copy our Link's Lifter holds is let go by the game before it is deleted.
             if (LetGoFirst(slot, guest, false, "deleted")) {
                 return LetGoCall(slot);  // (the delete is asked again on a later frame)
             }
             if (ThirdLetGoFirst(slot, "deleted")) {
                 return std::nullopt;  // a carrier's Lifter lets go first (ThirdHoldCall); the delete is asked again
             }
-            // lift-hot-model-b step 2: a carrier's real Player lets go of the donor (and its link) before it goes.
+            // lift-model-b step 2: a carrier's real Player lets go of the donor (and its link) before it goes.
             if (slot.native && (slot.third_carried != 0 || slot.third_hold.Bound())) {
                 // Row 448: not inside our own event (its let-go is the call that crashed in a scene exit): the delete
                 // is asked again after it.
@@ -1881,7 +1881,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
                     g_hold_ready.fetch_or(bit, std::memory_order_relaxed);
                 }
             }
-            if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-hot-model-b step 2
+            if (auto c = ThirdHoldCall(slot, guest, false)) return c;  // lift-model-b step 2
             if (auto c = ThrowFlyCall(slot, guest)) return c;  // throw-c: our thrown Link's mover, once a frame
             if (auto c = ObjectHoldCall(slot, guest, t, false)) return c;  // row 414
             if (auto c = CarrierPoseCall(slot, t, guest)) return c;     // lift-anim-0131 order 2
@@ -1890,7 +1890,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
             if (slot.body_move) return Move(slot, guest);
             return RemoteNative(slot) ? Equip(slot, *t, guest, now_ms) : std::nullopt;
         }
-        // lift-hot-model: the game's own let-go of a copy our Link's Lifter still holds goes first (LetGoFirst).
+        // lift-model: the game's own let-go of a copy our Link's Lifter still holds goes first (LetGoFirst).
         if (auto c = LetGoCall(slot)) {
             return c;
         }
@@ -3627,7 +3627,7 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
         ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterState, g.state) &&
         ReadValue(guest, lifter + CoopLiftPlayer::held::kLifterHeldId, g.id)) {
         own_held_ = g;
-        own_lifter_ = lifter;  // lift-hot-model: the let-go call's x0 (LetGoCall)
+        own_lifter_ = lifter;  // lift-model: the let-go call's x0 (LetGoCall)
     }
     if (own_held_.has_value() != own_held_read_said_) {
         own_held_read_said_ = own_held_.has_value();
@@ -3671,7 +3671,7 @@ std::optional<CoopLiftPlayer::OurLift> Director::OwnLift(Guest& guest) {
     return own_lift_;
 }
 
-// lift-hot-model (CoopLiftPlayer::LetGo, release::kLetGo): every way a held copy leaves our Link's hands that is not
+// lift-model (CoopLiftPlayer::LetGo, release::kLetGo): every way a held copy leaves our Link's hands that is not
 // the game's own (a refused or freed lift placed again, LiftYield's cap, a hide that parks it, its player gone or a
 // re-make that deletes it) first asks the game to let go by its own drop, while the copy still lives.
 bool Director::LetGoFirst(Slot& slot, Guest& guest, bool kept, const char* what) {
@@ -4339,7 +4339,7 @@ void Director::ThrowTrace(Slot& slot, Guest& guest) {
     Say(buf);
 }
 
-// lift-hot-model-b step 2 (CoopLiftPlayer::ThirdHold, namespace third_hold for each address): on a third game, the
+// lift-model-b step 2 (CoopLiftPlayer::ThirdHold, namespace third_hold for each address): on a third game, the
 // carrier's real Player (this slot) holds the carried player's liftable donor with its own Lifter for as long as the
 // carry is held (SetThirdHolders), by the game's own way into a carry; every end (set down, thrown, freed, a refusal,
 // no place, either player gone or elsewhere, our scene changed, disconnect: the glue's Watcher and Reset clear the
@@ -5631,7 +5631,7 @@ void Director::DrawAt(Slot& slot, Guest& guest, const Target& target, std::uint6
                     ")");
             }
         }
-        // lift-hot-model: not kept by the lift, but our Link's Lifter still holds it (a refused or freed lift,
+        // lift-model: not kept by the lift, but our Link's Lifter still holds it (a refused or freed lift,
         // LiftYield's cap): the game lets go by its own drop first; the copy is placed once it did.
         const bool letting_go = LetGoFirst(slot, guest, holds || yields, "placed again");
         // carry-smooth-0121 (a): a copy our Link threw stays the game's (its own throw) until handed back.
@@ -6375,7 +6375,7 @@ Input Planner::Plan(std::uint64_t main_base, const std::optional<std::string>& s
             // Row 419 (owner: "the player should literally be lifted and thrown"): no longer. The player carrying our
             // Link stays their REAL Player for the whole carry, as a third game's carrier: its own Lifter lifts, holds
             // and throws our real Link (ThirdHoldCall, OurCarry), with the game's Ruto carry set (CarrierPoseCall).
-            // lift-hot-model-b: a player carrying another in our scene stays their real Player for the whole carry
+            // lift-model-b: a player carrying another in our scene stays their real Player for the whole carry
             // (its Lifter is the one that can hold the carried player's liftable donor), whatever their animation.
             const bool third_lifter = (!seat_carrier && (our_carrier || object_holder)) ||
                                       (g_third_lifters.load(std::memory_order_relaxed) & (1u << r.number)) != 0;
@@ -6977,7 +6977,7 @@ bool Planner::NativeShows(const Remote& r, Show show, const char* why) {
     if (g_watch_places.load(std::memory_order_relaxed) &&
         (g_game_holds.load(std::memory_order_relaxed) == r.number ||
          (r.number < 32 && (g_third_lifted.load(std::memory_order_relaxed) & (1u << r.number)) != 0))) {
-        // lift-hot-model-b: or another player carries them in our scene (SetThirdCarries): their liftable donor too.
+        // lift-model-b: or another player carries them in our scene (SetThirdCarries): their liftable donor too.
         // Our Link holds that copy (phase 3): parked, their look donor (the lifted puppet) stands in. Row 312: only
         // parked, kept (NativeKept): before, a held player lost the real Player, so the director deleted the
         // donor our Link was carrying and re-made slot n as a puppet: the carry dropped the frame it began.
