@@ -156,7 +156,7 @@ TEST_CASE("navi state: design-form-attack B1: NaviTarget reads Navi's own manage
     m.Put<std::uint64_t>(array + 0x110, manager);
     CHECK(NaviTargetPlayer(read, main, bodies) == 0);  // the manager, but its target id unreadable
     m.Put<std::uint32_t>(manager + 0xa78, 0x101);
-    Target t = NaviTarget(read, main, bodies);
+    NaviLock t = NaviTarget(read, main, bodies);
     CHECK(t.manager);
     CHECK(t.navi_id == 0x101);
     CHECK(t.player == 2);
@@ -173,19 +173,19 @@ TEST_CASE("navi state: design-form-attack B1: NaviTarget reads Navi's own manage
 
 TEST_CASE("navi state: design-form-attack B1: the target line names both ids, once per change, never solo") {
     TargetLog log;
-    Target t{true, 0x1a2, 2};
+    NaviLock t{true, 0x1a2, 2};
     auto line = log.Line(t, 3, 0xbe);
     REQUIRE(line.has_value());
     CHECK(*line == "coop: navi target: Navi's target id 0x1a2 = P2's body; cursor link id 0xbe");
     CHECK_FALSE(log.Line(t, 3, 0xbe).has_value());  // no change
     CHECK_FALSE(log.Line(t, 4, 0xbe).has_value());  // the body count alone is no change
-    line = log.Line(Target{true, 0x77, 0}, 3, kNoLock);
+    line = log.Line(NaviLock{true, 0x77, 0}, 3, kNoLock);
     REQUIRE(line.has_value());
     CHECK(*line == "coop: navi target: Navi's target id 0x77 = no player body (3 bodies); cursor link id none");
-    line = log.Line(Target{true, 0x77, 0}, 3, 0x1a2);  // the cursor id changed
+    line = log.Line(NaviLock{true, 0x77, 0}, 3, 0x1a2);  // the cursor id changed
     CHECK(line.has_value());
     CHECK_FALSE(log.Line(t, 0, 0xbe).has_value());  // no bodies: nothing
-    CHECK_FALSE(log.Line(Target{}, 3, 0xbe).has_value());  // manager unread: nothing
+    CHECK_FALSE(log.Line(NaviLock{}, 3, 0xbe).has_value());  // manager unread: nothing
     CHECK(log.Line(t, 3, 0xbe).has_value());  // and said again after
 }
 

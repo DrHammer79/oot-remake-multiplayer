@@ -184,14 +184,14 @@ inline std::uint8_t PlayerOfLock(std::uint32_t lock_id, const std::vector<Body>&
 // design-form-attack B1 (B5-B8): the lock source is Navi's OWN manager, not the cursor link: the u32 actor id at
 // manager + kTargetId (her target, from which her update takes her type and the LockOnCursorAsEnemy tag), named
 // against the live player bodies. One function for the sender (coop_fairy.cpp) and the override (coop_objects.cpp).
-struct Target {
+struct NaviLock {
     bool manager = false;           // the Navi manager and its target id were read
     std::uint32_t navi_id = kNoLock;  // her target's actor id (kNoLock: none or unread)
     std::uint8_t player = 0;        // the player whose body it is (0: none, or not a player's body)
 };
 template <class Read>
-Target NaviTarget(Read&& read, std::uint64_t main_base, const std::vector<Body>& bodies) {
-    Target t;
+NaviLock NaviTarget(Read&& read, std::uint64_t main_base, const std::vector<Body>& bodies) {
+    NaviLock t;
     const std::uint64_t manager = CoopNaviOverride::ManagerAt(read, main_base);
     std::uint32_t id = kNoLock;
     if (manager == 0 || !read(manager + CoopNaviOverride::addr::kTargetId, &id, sizeof id)) return t;
@@ -208,7 +208,7 @@ std::uint8_t NaviTargetPlayer(Read&& read, std::uint64_t main_base, const std::v
 // off) or the manager is unread; a line when her target id, its player or the cursor link id changes.
 class TargetLog {
 public:
-    std::optional<std::string> Line(const Target& t, std::size_t bodies, std::uint32_t cursor_id) {
+    std::optional<std::string> Line(const NaviLock& t, std::size_t bodies, std::uint32_t cursor_id) {
         if (bodies == 0 || !t.manager) {
             said_ = false;
             return std::nullopt;

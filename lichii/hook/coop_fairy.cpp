@@ -1048,7 +1048,7 @@ std::uint8_t NaviTargetNow(CoopPuppet::Guest& guest, std::uint64_t main_base) {
     if (main_base == 0) return 0;
     const auto bodies = PlayerBodies(guest);
     const auto read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
-    const CoopNaviState::Target t = CoopNaviState::NaviTarget(read, main_base, bodies);
+    const CoopNaviState::NaviLock t = CoopNaviState::NaviTarget(read, main_base, bodies);
     // The cursor link id only for the log line (NB2a: both ids side by side); it decides nothing here.
     std::uint32_t cursor_id = pn::kNoLockId;
     if (std::uint64_t cursor = 0; !bodies.empty() &&
