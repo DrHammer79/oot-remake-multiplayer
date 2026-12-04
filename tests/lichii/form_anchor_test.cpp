@@ -294,7 +294,7 @@ TEST_CASE("form anchor: a new game drops the old game's node block (never writte
     CHECK(malloc_first);
 }
 
-TEST_CASE("form anchor: our lock-on on our own form is seen and logged (case B), never written") {
+TEST_CASE("form anchor: a live lock on our own form or our own hidden Link is dropped and logged, never written") {
     CHECK(SelfLock(0x42, 0x42));
     CHECK_FALSE(SelfLock(0x42, 0x43));
     CHECK_FALSE(SelfLock(addr::kNoLock, addr::kNoLock));  // no lock and an unread form id: never a self lock
@@ -302,27 +302,31 @@ TEST_CASE("form anchor: our lock-on on our own form is seen and logged (case B),
     Lay(g);
     std::vector<std::string> said;
     Anchor a([&](const std::string& s) { said.push_back(s); });
-    constexpr std::uint64_t kManager = 0xd000;
-    g.Put<std::uint64_t>(kMain + addr::kLockManagerSlot, kManager);
     g.Put<std::uint32_t>(kForm + addr::kActorId, 0x42);
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x77);  // a lock on someone else
-    const auto calls = Frame(g, a, kForm, {});
-    auto locked = [&] {
+    g.Put<std::uint32_t>(kLink + addr::kActorId, 0xbe);
+    auto own = [&](const char* what) {
         return std::count_if(said.begin(), said.end(),
-                             [](const std::string& s) { return s.find("lock-on is on our own form") != s.npos; });
+                             [&](const std::string& s) { return s.find(std::string("lock-on is on our own ") + what) != s.npos; });
     };
-    CHECK(locked() == 0);
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x42);
+    a.SetLiveLock(0x77u);  // a lock on someone else
+    const auto calls = Frame(g, a, kForm, {});
+    CHECK(own("form") == 0);
+    CHECK(a.LockTarget() == 0x77u);
+    a.SetLiveLock(0x42u);
     const auto with_lock = Frame(g, a, kForm, {});
-    CHECK(locked() == 1);
+    CHECK(own("form") == 1);
+    CHECK_FALSE(a.LockTarget());
+    a.SetLiveLock(0x42u);
     Frame(g, a, kForm, {});
-    CHECK(locked() == 1);  // logged once, not every frame
-    // Read only: the same calls as without a lock, and the lock left as the game set it.
+    CHECK(own("form") == 1);  // logged once, not every frame
+    CHECK_FALSE(a.LockTarget());
+    a.SetLiveLock(0xbeu);  // our own hidden Link (game1 7735/9702: what the cursor link named every spell)
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());
+    // Read only: the same calls as without a lock, nothing set on any link.
     for (const auto& c : with_lock) {
         CHECK(c.function != kMain + 0x2bc440);
     }
-    CHECK(g.Get<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId) == 0x42u);
-    (void)calls;
 }
 
 // design-forms-control-452 P1: the forms caller drives the Anchor through FirstAnchor, as Caller::Next does: every
@@ -406,25 +410,49 @@ TEST_CASE("form anchor: a failed read is named once a spell") {
     CHECK(named("move state") == 1);
 }
 
-TEST_CASE("form anchor: the lock-on target for the form's aim, never our own form") {
+// design-fix-493-2 phase 1: the live lock = Navi LockingOn 1 AND her manager's target id; the cursor link is never
+// read (it names our own Link by default: every form was aimed at itself).
+TEST_CASE("form anchor: LiveLock needs LockingOn 1 and a Navi target id, nothing else") {
+    CHECK_FALSE(LiveLock(std::nullopt, addr::kNoLock));  // LockingOn unread (no Navi, a load)
+    CHECK_FALSE(LiveLock(std::nullopt, 0x77));           // ... even with a target id
+    CHECK_FALSE(LiveLock(0, addr::kNoLock));
+    CHECK_FALSE(LiveLock(0, 0x77));  // Navi still names an old target, but no lock-on now (stale lock)
+    CHECK_FALSE(LiveLock(1, addr::kNoLock));
+    CHECK(LiveLock(1, 0x77) == 0x77u);
+    CHECK(LiveLock(5, 0x77) == 0x77u);  // (a bool property: any non-zero is on)
+}
+
+TEST_CASE("form anchor: the lock-on target for the form's aim is the live lock only, never a cursor link id") {
     Mem g;
     Lay(g);
     Anchor a([](const std::string&) {});
-    constexpr std::uint64_t kManager = 0xd000;
-    g.Put<std::uint64_t>(kMain + addr::kLockManagerSlot, kManager);
     g.Put<std::uint32_t>(kForm + addr::kActorId, 0x42);
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, addr::kNoLock);
+    g.Put<std::uint32_t>(kLink + addr::kActorId, 0xbe);
+    // The old cursor link place, holding someone: never read any more.
+    constexpr std::uint64_t kCursorManager = 0xd000;
+    g.Put<std::uint64_t>(kMain + 0x4e24b28, kCursorManager);
+    g.Put<std::uint32_t>(kCursorManager + 0xb38 + 0x10, 0x99);
     Frame(g, a, kForm, {});
-    CHECK_FALSE(a.LockTarget());  // no lock
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x77);
+    CHECK_FALSE(a.LockTarget());  // no live lock given: no lock (moves go ahead)
+    a.SetLiveLock(LiveLock(0, 0x77));
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());  // Navi target but LockingOn 0: no lock
+    a.SetLiveLock(LiveLock(1, 0x77));
     Frame(g, a, kForm, {});
     CHECK(a.LockTarget() == 0x77u);
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x42);
     Frame(g, a, kForm, {});
-    CHECK_FALSE(a.LockTarget());  // our own form: ignored
-    g.Put<std::uint32_t>(kManager + addr::kLockLink + addr::kLockLinkId, 0x77);
+    CHECK_FALSE(a.LockTarget());  // a live lock is one Begin's only: never kept as an old target
+    a.SetLiveLock(LiveLock(1, 0x42));
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());  // our own form
+    a.SetLiveLock(LiveLock(1, 0xbe));
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());  // our own hidden Link
+    a.SetLiveLock(LiveLock(1, 0x77));
     Frame(g, a, 0, {});
-    CHECK_FALSE(a.LockTarget());  // no form: not read
+    CHECK_FALSE(a.LockTarget());  // no form: none
+    Frame(g, a, kForm, {});
+    CHECK_FALSE(a.LockTarget());  // (and the one given before a no-form frame is not carried over)
 }
 
 TEST_CASE("form anchor: Link takes the form's rotation rows with its place (P3 facing), never non-finite ones") {
