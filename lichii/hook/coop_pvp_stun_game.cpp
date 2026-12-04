@@ -99,10 +99,10 @@ void LogEnded(State& s) {
                      c.reasks, c.skipped, c.passed);
         } else {
             LOG_INFO(Core, "coop: pvp stun: ended after {} ms ({}; {} round; P{}'s strike {}; asked {}, taken {}, "
-                           "busy {}, refused {}, again {}, skipped {}, passed {}, form gone {})",
+                           "busy {}, refused {}, again {}, skipped {}, passed {}, form gone {}, free flinch {})",
                      e->after_ms, CoopPvpStun::EndName(e->why),
                      e->mode == CoopPvpStun::Mode::form ? "form" : "Link", e->attacker, e->seq, c.asked, c.taken,
-                     c.busy, c.refused, c.reasks, c.skipped, c.passed, c.form_gone);
+                     c.busy, c.refused, c.reasks, c.skipped, c.passed, c.form_gone, c.free_reactions);
         }
     }
 }
@@ -174,11 +174,11 @@ std::optional<CoopPuppet::Call> Ask(State& s, CoopPuppet::Guest& guest, std::uin
 
 }  // namespace
 
-bool Start(std::uint8_t attacker, std::uint32_t seq, bool form) {
+bool Start(std::uint8_t attacker, std::uint32_t seq, bool form, bool after_hit) {
     State& s = S();
     std::lock_guard lock(s.mutex);
     const std::uint64_t now = SteadyMs();
-    if (!s.round.Start(now, attacker, seq, form ? CoopPvpStun::Mode::form : CoopPvpStun::Mode::link)) {
+    if (!s.round.Start(now, attacker, seq, form ? CoopPvpStun::Mode::form : CoopPvpStun::Mode::link, after_hit)) {
         return false;
     }
     Sync(s);
