@@ -436,3 +436,55 @@ TEST_CASE("form anchor: Link takes the form's rotation rows with its place (P3 f
     }
     CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorRotation + 16) == 0.5f);
 }
+
+// design-form-move P1 (1): the Anchor writes Link only: the form's place, rows and bodies are never written.
+TEST_CASE("form move P1: the Anchor puts Link on the form's place and rows and writes nothing to the form") {
+    Mem g;
+    Lay(g);
+    Anchor a([](const std::string&) {});
+    const std::array<float, 9> rows{0, 0, 1, 0, 1, 0, -1, 0, 0};
+    std::map<std::uint64_t, std::uint8_t> form_before;
+    for (std::uint64_t i = 0; i < 0x400; ++i) {
+        g.bytes[kForm + i] = static_cast<std::uint8_t>(i * 7);
+    }
+    form_before = g.bytes;
+    for (int frame = 0; frame < 3; ++frame) {
+        a.Begin(g, kMain, kLink, kForm, {7.0f, 1.0f, -2.0f}, rows);
+        for (int i = 0; i < 32; ++i) {
+            const auto c = a.Next(g);
+            if (!c) {
+                break;
+            }
+            CHECK(c->x[0] != kForm);  // (no call on the form either)
+            a.Answer(c->function == kMain + CoopBossNative::addr::kMalloc ? kBlock : 0);
+        }
+    }
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition) == 7.0f);
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorPosition + 8) == -2.0f);
+    CHECK(g.Get<float>(kLink + CoopPuppet::addr::kActorRotation + 8) == 1.0f);
+    for (std::uint64_t i = 0; i < 0x400; ++i) {
+        CAPTURE(i);
+        CHECK(g.bytes[kForm + i] == form_before[kForm + i]);
+    }
+}
+
+// design-form-move P1 (7), N3: "anchor: Link off the body before the set" at the form's end.
+TEST_CASE("form move P1: the Anchor logs how far Link was off the body before each set, at the form's end") {
+    Mem g;
+    Lay(g);
+    std::vector<std::string> said;
+    Anchor a([&](const std::string& s) { said.push_back(s); });
+    Frame(g, a, kForm, {0.0f, 0.0f, 0.0f});  // set Link on (0, 0, 0)
+    CHECK(a.GapNow().frames == 0);            // (no set before the first frame)
+    Frame(g, a, kForm, {0.3f, 0.0f, 0.4f});   // the body walked 0.5 m: Link was 0.5 m off before this set
+    CHECK(a.GapNow().frames == 1);
+    CHECK(a.GapNow().max_m == doctest::Approx(0.5f));
+    Frame(g, a, 0, {});
+    bool line = false;
+    for (const auto& s : said) {
+        line = line || s.find("anchor: Link off the body before the set: mean 0.50 m, max 0.50 m over 1 frames") !=
+                           std::string::npos;
+    }
+    CHECK(line);
+    CHECK(a.GapNow().frames == 0);
+}
