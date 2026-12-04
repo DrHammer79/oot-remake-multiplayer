@@ -78,6 +78,7 @@
 #include "coop_pvp_game.h"
 #include "coop_pvp_native.h"
 #include "coop_pvp_native_game.h"
+#include "coop_pvp_stun_game.h"
 #include "coop_navi_override.h"
 #include "coop_navi_state.h"
 #include "coop_camera.h"
@@ -250,6 +251,7 @@ constexpr int kSwitchShareCallerOrder = CoopCallerOrders::kSwitchShare;  // room
 constexpr int kKeptShieldCallerOrder = CoopCallerOrders::kKeptShield;  // row 160 (b): kept kills' copies
 constexpr int kPvpShieldCallerOrder = CoopCallerOrders::kPvpShield;  // phase 4: the _Pvp copies' Life held alive
 constexpr int kPvpBladeCallerOrder = CoopCallerOrders::kPvpBlade;  // gap 4: the _Pvp copies' swords' attack layer
+constexpr int kPvpStunCallerOrder = CoopCallerOrders::kPvpStun;  // design-pvp-nut-stun (coop_pvp_stun_game.h)
 constexpr int kDbnoBodyCallerOrder = CoopCallerOrders::kDbnoBody;  // down but not out: our downed Link's crawl, shield, unseen (coop_dbno_body.h)
 
 std::string EnvText(const char* name);  // below EnvOn  // after the live events (60) and the teleport's (61)
@@ -4524,6 +4526,7 @@ public:
     CoopPvp::LinkLifeWatch pvp_watch_;  // pairs a fall with its hit id across one read (GivePvp)
     std::uint32_t pvp_unnamed_ = 0;  // row 388: copy hits whose handle named nothing of ours (logged at powers of 2)
     std::uint32_t pvp_form_hits_ = 0;  // design-forms-native-463 P1 (c): copy hits by our enemy form
+    std::uint32_t pvp_nut_flashes_ = 0;  // design-pvp-nut-stun: our nut flashes on copies
     bool pvp_replay_ = true;  // LICHII_COOP_PVP_REPLAY=0: write the life only
     Core::Memory::Memory* memory_ = nullptr;  // set by Share for Collect
     bool cheat_ = false;
@@ -6467,6 +6470,27 @@ private:
             hit.kind = CoopPvpNative::StrikeKind(hit.kind, (*rec)[CoopHitReplay::kRecStrength]);
             std::memcpy(hit.at.data(), &(*rec)[CoopHitReplay::kRecPlace], 12);
             hit.amount = step.sum;
+            // design-pvp-nut-stun: our nut's flash (its kind words, counted 0; the game names our Link as the attacker,
+            // fact 7) is sent as a shot naming our newest nut (fact 16): the victim's stun, never a sword strike.
+            if (hit.from.our_link && !hit.from.made && CoopPvpNative::IsNutFlash(hit.kind[0], hit.kind[1], hit.amount)) {
+                hit.from.stun = true;
+                const auto nut = CoopProjectiles::TheOwnShots().NewestOf(
+                    static_cast<std::uint8_t>(coop::protocol::DamageCause::nut), CoopEvery::NowUs());
+                if (nut && nut->made) {
+                    hit.from.made = nut->made;
+                    hit.cause = nut->cause;
+                }
+                const auto n_nut = ++pvp_nut_flashes_;
+                if (n_nut <= 32 || (n_nut & (n_nut - 1)) == 0) {
+                    if (hit.from.made) {
+                        LOG_INFO(Core, "coop: pvp native: nut flash on P{}'s copy: sent as a stun (our nut {}; {} so "
+                                       "far)", n, hit.from.made->value, n_nut);
+                    } else {
+                        LOG_INFO(Core, "coop: pvp native: nut flash on P{}'s copy: no nut of ours known in the last "
+                                       "1.5 s: not sent ({} so far)", n, n_nut);
+                    }
+                }
+            }
             // U2/U7 probe (docs 5.8): the whole record, to find the AttackParam row (its AttackType hash) or the
             // kind words' meaning per attack. Our own hits only (an enemy's is not logged).
             if (hit.from.our_link || hit.from.our_form || hit.own_shot) {
@@ -6518,6 +6542,11 @@ private:
             CoopSvc::AddCaller(kDbnoBodyCallerOrder, [](CoopPuppet::Guest& guest, bool after_call,
                                                         std::uint64_t result, std::uint64_t now_ms) {
                 return CoopDbno::Body::TheCrawl().Next(guest, after_call, result, now_ms, TheBossMain().load());
+            });
+            // design-pvp-nut-stun: a nut's stun of our Link (Paralyze, held, then Wait); asks nothing without a stun.
+            CoopSvc::AddCaller(kPvpStunCallerOrder, [](CoopPuppet::Guest& guest, bool after_call,
+                                                       std::uint64_t result, std::uint64_t now_ms) {
+                return CoopPvpStunGame::Next(guest, after_call, result, now_ms, TheBossMain().load());
             });
             return true;
         }();
