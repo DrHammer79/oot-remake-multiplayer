@@ -2648,6 +2648,24 @@ try {
             $sha = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLowerInvariant()
             Check ($sha -eq $bigSha -and ($ranges -join '|') -match "/good bytes=$part-") "download: stall mode ($m): the next try asks only for the rest and the file is whole [$($ranges -join '|')]"
         }
+        # (review-0140-o) a .part as long as the file but wrong: the server answers 416. The web fetch throws the .part
+        # away itself; curl.exe -C - takes the 416 for "whole already" (exit 0), so Get-KitDownload sees the SHA-256
+        # differ after a resumed try and starts again from 0. Both through Get-KitDownload (curl.exe forced in a scope).
+        $wrong = New-Object byte[] ($rnd.Length)
+        $out = "$dl\wrong-web.bin.part"; [IO.File]::WriteAllBytes($out, $wrong); $threw = ''
+        try { Invoke-KitFetch "http://localhost:$port/good" $out 'web' } catch { $threw = $_.Exception.Message }
+        Check ((-not (Test-Path -LiteralPath $out)) -and $threw -match '416') "download: stall mode (web): a whole but wrong .part (416) is thrown away [$threw]"
+        $realFetch = ${function:Invoke-KitFetch}
+        foreach ($m in 'web', 'curl') {
+            $script:KitBadHosts = @{}
+            [IO.File]::WriteAllBytes("$dl\wrong-$m.bin.part", $wrong)
+            $r = & {
+                if ($m -eq 'curl') { function Invoke-KitFetch([string]$Url, [string]$Out, [string]$Method) { & $realFetch $Url $Out 'curl' } }
+                Get-KitDownload @("http://localhost:$port/good") "$dl\wrong-$m.bin" $bigSha @() 4 0
+            }
+            $ok = (Test-Path -LiteralPath "$dl\wrong-$m.bin") -and (Get-FileHash -LiteralPath "$dl\wrong-$m.bin" -Algorithm SHA256).Hash.ToLowerInvariant() -eq $bigSha
+            Check ($r -eq '' -and $ok) "download: stall mode ($m): Get-KitDownload gets past a whole but wrong .part [$r]"
+        }
     } finally {
         $script:KitFetchStallSec = 0
         $lis.Stop(); $lis.Close()
