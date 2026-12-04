@@ -116,14 +116,15 @@ TEST_CASE("kill gate: the table: copies and credited marks, a mark before the wa
     CHECK_FALSE(t.Look(0x10).credited);  // (empty: solo, nothing is a copy or credited)
     t.MarkCredited(0x20);  // CreditKill ran before the walk listed it
     CHECK(t.Look(0x20).credited);
-    const std::array<Table::Member, 3> walk{{{0x10, true, false}, {0x20, false, false}, {0, true, true}}};
+    const std::array<Table::Member, 3> walk{Table::Member{0x10, true, false}, Table::Member{0x20, false, false},
+                                            Table::Member{0, true, true}};
     t.Publish(walk);
     CHECK(t.Size() == 2);  // (actor 0 left out)
     CHECK(t.Look(0x10).copy);
     CHECK_FALSE(t.Look(0x10).credited);
     CHECK(t.Look(0x20).credited);  // (kept across the walk)
     CHECK_FALSE(t.Look(0x20).copy);
-    const std::array<Table::Member, 1> later{{{0x10, true, false}}};
+    const std::array<Table::Member, 1> later{Table::Member{0x10, true, false}};
     t.Publish(later);
     CHECK_FALSE(t.Look(0x20).credited);  // (gone from the walk: dropped; a new actor at that address starts clean)
     t.MarkCredited(0);
