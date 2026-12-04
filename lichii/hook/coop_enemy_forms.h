@@ -360,7 +360,10 @@ public:
     void Answer(bool taken, std::uint64_t frame);
     // Any other answer (design-forms-native-463 review: the game's refusal): the move is dropped, nothing asked again
     // for it; a refused locomotion verb counts as asked (Wait is not asked again every frame).
-    void Refused();
+    // `lasting` false (review-0140-g on design-form-actions-all P1): the answer is a momentary one (kActionNoSlot: the
+    // slot has no record this frame; a missing command answers taken, coop_boss_native.h kActionTaken's note): the ask
+    // is dropped but its button stays live (not remembered as refused, the pose list not moved on).
+    void Refused(bool lasting = true);
     bool Sunk() const { return sunk_; }
     bool Posed() const { return posed_.has_value(); }
     std::size_t PoseIndex() const { return pose_; }
