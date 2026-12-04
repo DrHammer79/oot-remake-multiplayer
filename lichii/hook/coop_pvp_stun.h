@@ -29,6 +29,9 @@
 //   (Paralyze asked), so a swap is no way out of the stun.
 // - A verb of the Interrupt list that a player's own BUTTON asks (Guard 142: the shield) is skipped, not passed: a
 //   stunned player's shield press does not end the stun (review-design-pvp-nut-stun builder point).
+// - Phase 4: the boomerang stuns AFTER its hit (after_hit): the hit's own flinch comes first, so one reaction verb
+//   passing within kPvpHitWaitMs of the start does not end the round (Paralyze is asked again once the game asks its
+//   Walk / Wait); any later one ends it as for the nut.
 // - StunMercy (our rule against a stun lock, not a game value): no new stun while one runs and for kStunMs after it
 //   ended; such a strike is answered `invincible`.
 #pragma once
@@ -44,6 +47,9 @@
 namespace CoopPvpStun {
 
 inline constexpr std::uint64_t kStunMs = 2000;  // the owner's choice (design 7 Q1, 2026-12-04 01:49 UTC)
+// The game's own hit is given this long before the life is written (coop_objects.cpp's PvP hit wait, which uses this
+// constant): phase 4's free reaction pass for a boomerang's stun lasts as long.
+inline constexpr std::uint64_t kPvpHitWaitMs = 400;
 // The Player's Paralyze action verb (Player.scheduler.reactionparalyze's ExecuteBSASetActionVerb immediate; the
 // game's ActionVerb enum InterruptParalyze, coop_enemy_forms_game.h kInterruptVerbs, reports/down-crawl-b.md:76).
 inline constexpr std::int32_t kParalyze = 149;
@@ -143,15 +149,20 @@ public:
         std::uint64_t input_skipped = 0;  // a button's verb (Guard) skipped
         std::uint64_t waits = 0;    // the Wait asks at the end
         std::uint64_t form_gone = 0;  // a form round turned into a Link round (phase 2)
+        std::uint64_t free_reactions = 0;  // the boomerang hit's flinch passed without ending it (phase 4)
     };
 
     // A nut's stun for our Link (or, `mode` form, our enemy form) from now. False: refused (one runs, or StunMercy).
-    bool Start(std::uint64_t now_ms, std::uint8_t attacker, std::uint32_t seq, Mode mode = Mode::link) {
+    // `after_hit` (phase 4, the boomerang): the hit's own flinch passes once within kPvpHitWaitMs.
+    bool Start(std::uint64_t now_ms, std::uint8_t attacker, std::uint32_t seq, Mode mode = Mode::link,
+               bool after_hit = false) {
         if (Refuses(now_ms)) {
             return false;
         }
         on_ = true;
         mode_ = mode;
+        after_hit_ = after_hit;
+        free_used_ = false;
         start_ms_ = now_ms;
         attacker_ = attacker;
         seq_ = seq;
@@ -211,6 +222,15 @@ public:
         }
         if (StunEnds(verb)) {
             slot_taken_ = true;
+            if (after_hit_ && !free_used_ && now_ms < start_ms_ + kPvpHitWaitMs) {
+                // phase 4: the boomerang hit's own flinch: it runs, then Paralyze is asked again on the ground
+                free_used_ = true;
+                airborne_ = true;
+                held_ = false;
+                ++counts_.passed;
+                ++counts_.free_reactions;
+                return Gate::pass;
+            }
             Finish(End::verb, now_ms, false, verb);
             return Gate::pass;
         }
@@ -326,6 +346,8 @@ private:
 
     bool on_ = false;
     Mode mode_ = Mode::link;
+    bool after_hit_ = false;  // phase 4: a boomerang's stun (one free reaction pass)
+    bool free_used_ = false;
     std::uint64_t start_ms_ = 0;
     std::uint8_t attacker_ = 0;
     std::uint32_t seq_ = 0;

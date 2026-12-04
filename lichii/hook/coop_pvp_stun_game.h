@@ -19,7 +19,8 @@ namespace CoopPvpStunGame {
 // Path B (the PvP glue, any thread): a nut's stun of our Link from P`attacker`'s strike `seq`; `form`: our enemy form
 // is on (phase 2: the form's input door is shut instead, nothing asked of the hidden Link). False: refused (one runs,
 // or the stun mercy): the strike is answered `invincible`.
-bool Start(std::uint8_t attacker, std::uint32_t seq, bool form = false);
+// `after_hit` (phase 4): a boomerang's stun after its hit (its flinch passes once within kPvpHitWaitMs).
+bool Start(std::uint8_t attacker, std::uint32_t seq, bool form = false, bool after_hit = false);
 // Whether a new stun would be refused now (one runs, or the stun mercy).
 bool Refuses();
 bool On();

@@ -1775,21 +1775,21 @@ TEST_CASE("pvp nut stun P1: the victim takes a nut's strike as a stun: no life, 
     CHECK_FALSE(mercy.Refuses(kNow + 1));               // the sword mercy is untouched
     // One runs or just ended (the stun mercy, CoopPvpStunGame::Refuses): invincible, nothing applied.
     d = DecidePathB(NutStrike(2), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
-                    StunGate{true, false});
+                    StunGate{true, false, 0});
     REQUIRE(d);
     CHECK_FALSE(d->stun);
     CHECK(d->result.outcome == proto::PvpOutcome::invincible);
     CHECK(ApplyPathB(*d, false) == PathBApply::none);
     // Gate S1: our Link carried by another player: kept off, no stun (the carry holds him already).
     d = DecidePathB(NutStrike(9), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
-                    StunGate{false, true});
+                    StunGate{false, true, 0});
     REQUIRE(d);
     CHECK_FALSE(d->stun);
     CHECK(d->result.outcome == proto::PvpOutcome::kept_off);
     CHECK(ApplyPathB(*d, false) == PathBApply::none);
     // A carried player's slash is unchanged (S1 is the stun's rule only).
     d = DecidePathB(Strike(10), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
-                    StunGate{false, true});
+                    StunGate{false, true, 0});
     REQUIRE(d);
     CHECK(d->result.outcome == proto::PvpOutcome::taken);
     // Guarded stays guarded (no stun), as for any strike.
@@ -1851,8 +1851,8 @@ TEST_CASE("pvp nut stun phase 3: a result about another player starts or ends th
     guarded.outcome = proto::PvpOutcome::guarded;
     CHECK(CopyStunOf(guarded, 3) == CopyStunLook::none);
     proto::PvpResult other0 = r;  // another kind taking 0 (a seed in invincible frames): no look
-    other0.kind[0] = 0x00000001;
-    other0.kind[1] = 0x00000100;
+    other0.kind[0] = 0x00840001;  // a sword record (P 11930)
+    other0.kind[1] = 0x40000000;
     CHECK(CopyStunOf(other0, 3) == CopyStunLook::none);
     proto::PvpResult hit = other0;  // a damaging hit landed: their game ends the stun on its flinch
     hit.amount = 1;
@@ -1862,4 +1862,132 @@ TEST_CASE("pvp nut stun phase 3: a result about another player starts or ends th
     CHECK(CopyStunOf(hit, 3) == CopyStunLook::end);
     hit.outcome = proto::PvpOutcome::guarded;
     CHECK(CopyStunOf(hit, 3) == CopyStunLook::none);
+}
+
+// --- design-pvp-nut-stun phase 4: the boomerang and the hookshot ---
+
+TEST_CASE("pvp nut stun phase 4: the stun table by kind words, and the thrower's hook rule (A)/(B)") {
+    CHECK(StunKindOf(0x00000009, 0x40000001) == StunKind::nut);
+    CHECK(StunKindOf(0x00000001, 0x00000100) == StunKind::boomerang);  // P 11643
+    // every other logged record (review-0140-f section 3): none
+    CHECK(StunKindOf(0, 0) == StunKind::none);
+    CHECK(StunKindOf(0x00840001, 0x40000000) == StunKind::none);
+    CHECK(StunKindOf(0x80060010, 0x40000111) == StunKind::none);
+    CHECK(StunKindOf(0x00060000, 0x40000100) == StunKind::none);
+    CHECK(StunKindOf(0x00000001, 0x40000101) == StunKind::none);
+    CHECK(StunKindOf(0x00060001, 0x40040000) == StunKind::none);
+    // (A) the attacker is our hook
+    HookHit a;
+    a.attacker_our_hook = true;
+    a.hook_made = true;
+    CHECK(HookRuleOf(a) == HookRule::stun);
+    a.counted = 1;
+    CHECK(HookRuleOf(a) == HookRule::today);
+    a.counted = 0;
+    a.hook_made = false;
+    CHECK(HookRuleOf(a) == HookRule::today);
+    // (B) our Link counted 0, not the nut's words, our hook out (noted within kHookOutUs)
+    HookHit b;
+    b.our_link = true;
+    b.hook_out = true;
+    b.hook_made = true;
+    CHECK(HookRuleOf(b) == HookRule::stun);
+    HookHit b1 = b;
+    b1.counted = 1;  // a count above 0: as today
+    CHECK(HookRuleOf(b1) == HookRule::today);
+    HookHit bn = b;
+    bn.nut_kind = true;  // the nut's row, not the hook's
+    CHECK(HookRuleOf(bn) == HookRule::today);
+    HookHit bnm = b;
+    bnm.hook_made = false;
+    CHECK(HookRuleOf(bnm) == HookRule::today);
+    HookHit none = b;
+    none.hook_out = false;  // no hook out (noted 300 ms ago: NewestOf's kHookOutUs window says no)
+    CHECK(HookRuleOf(none) == HookRule::not_hook);
+    CHECK(HookRuleOf(HookHit{}) == HookRule::not_hook);
+    CHECK(kHookOutUs == 100'000);
+    // (B) is then sent as the nut's is: a shot naming the hook
+    RecordFrom from;
+    from.our_link = true;
+    from.stun = true;
+    from.made = proto::ObjectId{proto::ObjectKind::made, 1, 77};
+    CHECK(StrikeSource(from, 1) == proto::PvpSource::shot);
+}
+
+TEST_CASE("pvp nut stun phase 4: the victim stuns on a hook's shot / 0 only when its object is the thrower's hook") {
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    auto hook = NutStrike(1);
+    hook.kind[0] = 0x00000005;  // (no hook words are known: any)
+    hook.kind[1] = 0x40000002;
+    const auto hook_cause = static_cast<std::uint8_t>(proto::DamageCause::hookshot);
+    CHECK(IsStunStrike(hook, 0, hook_cause));
+    CHECK_FALSE(IsStunStrike(hook, 0));  // object not known: a no-life hit, as before
+    CHECK_FALSE(IsStunStrike(hook, 0, static_cast<std::uint8_t>(proto::DamageCause::arrow)));
+    CHECK_FALSE(IsStunStrike(hook, 1, hook_cause));
+    auto d = DecidePathB(hook, true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
+                         StunGate{false, false, hook_cause});
+    REQUIRE(d);
+    CHECK(d->stun);
+    CHECK(d->take == 0);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(ApplyPathB(*d, false) == PathBApply::stun);
+    d = DecidePathB(NutStrike(2), true, sc.view, PathBInput{11}, t, seq, mercy, kNow, nullptr, std::nullopt, nullptr,
+                    StunGate{false, false, 0});
+    REQUIRE(d);
+    CHECK(d->stun);  // the nut needs no object cause (its words)
+    auto unknown = hook;
+    unknown.seq = 3;
+    d = DecidePathB(unknown, true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 6'000'000);
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->take == 0);
+}
+
+TEST_CASE("pvp nut stun phase 4: a boomerang keeps its damage and also stuns; the mercy refuses only the stun (s1)") {
+    const Tables t = KokiriTables();
+    Scene sc;
+    SeqGate seq;
+    Mercy mercy;
+    auto boom = Strike(1);
+    boom.kind[0] = kBoomerangKind0;
+    boom.kind[1] = kBoomerangKind1;
+    boom.amount = 1;
+    auto d = DecidePathB(boom, true, sc.view, PathBInput{11}, t, seq, mercy, kNow);
+    REQUIRE(d);
+    CHECK_FALSE(d->stun);
+    CHECK(d->take == 1);  // unchanged: a sword-filed strike, the game's count
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(ApplyPathB(*d, false) == PathBApply::link_native);
+    CHECK(StunAfterHit(boom, *d, false));
+    CHECK_FALSE(StunAfterHit(boom, *d, true));  // carried (S1): damage only
+    // in the stun mercy (one runs or just ended): the damage stays taken, never invincible
+    boom.seq = 2;
+    d = DecidePathB(boom, true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 5'000'000, nullptr, std::nullopt, nullptr,
+                    StunGate{true, false, 0});
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::taken);
+    CHECK(d->take == 1);
+    // guarded: no stun
+    boom.seq = 3;
+    d = DecidePathB(boom, true, sc.view, PathBInput{11, true, false}, t, seq, mercy, kNow + 10'000'000);
+    REQUIRE(d);
+    CHECK(d->result.outcome == proto::PvpOutcome::guarded);
+    CHECK_FALSE(StunAfterHit(boom, *d, false));
+    // a slash is no boomerang
+    d = DecidePathB(Strike(4), true, sc.view, PathBInput{11}, t, seq, mercy, kNow + 15'000'000);
+    REQUIRE(d);
+    CHECK_FALSE(StunAfterHit(Strike(4), *d, false));
+    // others' screens: the boomerang's taken result starts the look on the copy
+    proto::PvpResult r;
+    r.player_number = 2;
+    r.attacker = 1;
+    r.outcome = proto::PvpOutcome::taken;
+    r.amount = 1;
+    r.kind[0] = kBoomerangKind0;
+    r.kind[1] = kBoomerangKind1;
+    CHECK(CopyStunOf(r, 3) == CopyStunLook::start);
+    CHECK(CopyStunOf(r, 1) == CopyStunLook::start);
 }
