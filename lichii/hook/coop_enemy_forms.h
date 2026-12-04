@@ -174,6 +174,9 @@ struct ArmWorld {
     bool child = false;
     bool adult_ok = false;  // the chosen kind takes adult Link too (AgeFits)
     std::optional<std::int32_t> link_life;
+    // design-fix-496 F1 (row 497): our Link is downed (CoopDbno::OurState() not up: down but not out holds his life at
+    // 1, so the life alone reads him alive). No form is on: not armed, the stick press is the game's.
+    bool downed = false;
     // Before the caller knows Link (link_known false): the player reading's age and life, when the module has them.
     std::optional<bool> reading_adult;
     std::optional<std::int32_t> reading_life;
@@ -638,6 +641,9 @@ struct World {
     // change or an event mid-death end it as form_dead too: the death cannot finish there).
     bool form_died = false;
     bool form_die_done = false;
+    // design-fix-496 F4 (row 497): our Link was downed while the form is on (his own death reached him: the DBNO
+    // guard holds his life at 1, so `link_life` never reads 0). Ends it as link_dead, but not during form_died.
+    bool link_downed = false;
 };
 Leave LeaveFor(const World& w);
 
@@ -667,12 +673,28 @@ struct StartWorld {
     // design-pvp-nut-stun gate S2: our Link is held by a PvP stun (a Deku Nut, the boomerang, the hookshot:
     // CoopPvpStunGame::On()): the forms button (holding the left stick in) starts no form, so a swap is no way out.
     bool stunned = false;
+    // design-fix-496 F1 (row 497): our Link is downed (CoopDbno::OurState() not up; up solo and with DBNO off).
+    bool downed = false;
+    // design-fix-496 F3 (row 497): Link's lethal loss is owed (a form left with form_dead and LethalLoss has not given
+    // it yet): a form now would hide Link and the loss would land whenever that form ends. Refused as `dead`.
+    bool dying = false;
 };
 enum class NoStart : std::uint8_t {
-    none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried, held, stunned
+    none, switch_off, not_in_pack, not_killed, event, menu, in_air, adult, dead, carrying, carried, held, stunned,
+    downed
 };
 NoStart CanStart(const StartWorld& w);
 std::string_view NoStartName(NoStart n);
+
+// design-fix-496 F3 (row 497): the swap strip's pick is dropped (no toggle, no restart, no switch) while the form that
+// is on is dying (its life 0, the Die playing: World::form_died) or while Link's lethal loss is owed (StartWorld::dying).
+inline bool PickDropped(bool form_on, bool form_died, bool loss_owed) {
+    return (form_on && form_died) || loss_owed;
+}
+// A death (the form's or Link's) ends a pending form-to-form restart and the switch: nothing picked before it starts.
+inline bool DeathEndsRestart(Leave l) {
+    return l == Leave::form_dead || l == Leave::link_dead;
+}
 
 // design-form-damage D1 (owner 12-03 06:09 "Their hp uses their native hp"; 12-04 02:18 "when you die as a form you
 // become link and get in the down but not out state"): the form's life is the enemy's own. Its Life component keeps the

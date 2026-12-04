@@ -435,7 +435,8 @@ TEST_CASE("the strip shrinking while open keeps the cursor on a slot, a bad curr
     t.Step(Hold(), 0, true, 2, true, 9);
     o = t.Step(Hold(), Strip::kOpenMs, true, 2, true, 9);
     CHECK(o.cursor == 0);
-    CHECK(t.Step(Hold(), 0, true, 0, false, 0).open);  // (a count of 0 is Link alone: still open, cursor 0)
+    // (a count of 0 is Link alone: still open, cursor 0; still in the form: a form end closes it, design-fix-496 F2)
+    CHECK(t.Step(Hold(), 0, true, 0, true, 0).open);
 }
 
 TEST_CASE("a form that is not listed (its unlock went away): the strip opens on Link and letting go there is a pick") {
@@ -845,4 +846,60 @@ TEST_CASE("quick swap: as Link a hold and let go takes the slot it opened on, in
     s.Step({}, 4600, true, 2, false, 0, 1);
     s.Step(Hold(), 5000, true, 2, false, 0, 1);
     CHECK_FALSE(s.Step({}, 5100, true, 2, false, 0, 1).pick);
+}
+
+// design-fix-496 F2 (row 497): the owner held the strip open in the Wolfos, the cursor on the Wolfos's own slot (no
+// change); the form died under it and his let go read that slot as a pick of a NEW Wolfos on his downed Link.
+TEST_CASE("fix-497 F2: the strip open over the form's end closes with no pick, the let go after picks nothing") {
+    Strip s;
+    s.Step(Hold(), 0, true, 3, true, 2);
+    auto o = s.Step(Hold(), Strip::kOpenMs, true, 3, true, 2);
+    REQUIRE(o.open);
+    REQUIRE(o.cursor == 0);  // (in a form on Link)
+    StripPad right = Hold();
+    right.right = true;
+    s.Step(right, Strip::kOpenMs + 16, true, 3, true, 2);
+    s.Step(Hold(), Strip::kOpenMs + 32, true, 3, true, 2);
+    o = s.Step(right, Strip::kOpenMs + 48, true, 3, true, 2);
+    REQUIRE(o.cursor == 2);  // the form's own slot: a let go here is no change
+    // The form dies (in_form false, Link's current slot 0), the stick still held in.
+    o = s.Step(Hold(), Strip::kOpenMs + 64, true, 3, false, 0);
+    CHECK(o.closed);
+    CHECK_FALSE(o.open);
+    CHECK_FALSE(o.pick);
+    CHECK(std::string(o.closed_by) == "the form ended");
+    CHECK(o.cursor == 2);
+    CHECK_FALSE(StickToGame(o));  // (the hold stays the strip's until let go)
+    // Still held: it does not open again (the hold is spent); the let go picks nothing.
+    o = s.Step(Hold(), Strip::kOpenMs * 3, true, 3, false, 0);
+    CHECK_FALSE(o.open);
+    o = s.Step({}, Strip::kOpenMs * 3 + 16, true, 3, false, 0);
+    CHECK_FALSE(o.closed);
+    CHECK_FALSE(o.pick);
+    // A new hold after works as before.
+    s.Step(Hold(), 10000, true, 3, false, 0, 1);
+    o = s.Step(Hold(), 10000 + Strip::kOpenMs, true, 3, false, 0, 1);
+    CHECK(o.open);
+}
+
+TEST_CASE("fix-497 F2: the form ending on the very read of the let go picks nothing either") {
+    Strip s;
+    s.Step(Hold(), 0, true, 3, true, 2);
+    REQUIRE(s.Step(Hold(), Strip::kOpenMs, true, 3, true, 2).open);
+    StripPad right = Hold();
+    right.right = true;
+    s.Step(right, Strip::kOpenMs + 16, true, 3, true, 2);
+    s.Step(Hold(), Strip::kOpenMs + 32, true, 3, true, 2);
+    REQUIRE(s.Step(right, Strip::kOpenMs + 48, true, 3, true, 2).cursor == 2);
+    const auto o = s.Step({}, Strip::kOpenMs + 64, true, 3, false, 0);
+    CHECK(o.closed);
+    CHECK_FALSE(o.pick);
+    // Plain Link opening it and a form starting under it (not by its pick): closed, no pick, too.
+    Strip t;
+    t.Step(Hold(), 0, true, 3, false, 0, 1);
+    REQUIRE(t.Step(Hold(), Strip::kOpenMs, true, 3, false, 0, 1).open);
+    const auto p = t.Step(Hold(), Strip::kOpenMs + 16, true, 3, true, 1);
+    CHECK(p.closed);
+    CHECK_FALSE(p.pick);
+    CHECK(std::string(p.closed_by) == "a form started");
 }
