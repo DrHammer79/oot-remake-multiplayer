@@ -847,6 +847,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         }
         for (auto& a : live_seen_actor_) a.store(0, std::memory_order_relaxed);
         for (auto& a : dressed_actor_) a.store(0, std::memory_order_relaxed);
+        equip_guard_.Forget();   // row 499: no game: nothing remembered
+        equip_coop_link_ = 0;
+        equip_slot_ours_.store(-1, std::memory_order_relaxed);
         return;
     }
     for (auto& slot : slots_) {
@@ -1423,6 +1426,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
         }
     }
     for (; dressed < dressed_actor_.size(); ++dressed) dressed_actor_[dressed].store(0, std::memory_order_relaxed);
+    KeepOurEquipRegistered(guest, now_ms);   // row 499: after DressedByUs is this frame's
     Status(guest, now_ms);
 }
 
@@ -2934,6 +2938,66 @@ void Director::Undressed(Slot& slot, const Target& target, Guest& guest, std::ui
         Say("P" + std::to_string(slot.number) + " " + kGearNames[i] + " '" + slot.worn[i] +
             "': its slot is empty (taken off by the game: a real Player follows our own gear changes): worn again");
         slot.worn[i].clear();   // Equip asks for it again
+    }
+}
+
+void Director::KeepOurEquipRegistered(Guest& guest, std::uint64_t now_ms) {
+    // Row 499 (reports/design-fix-499.md section 3, review-0140-n C1). Runs on the calc thread (NewFrame); the game's
+    // setup / unregister run on the game's threads: each side is one plain 8-byte store to M+0x470, and
+    // WriteEquipSlot re-reads the slot right before its store (written only while it still holds what was read).
+    const std::uint64_t link = CoopPose::FindPlayer(guest, input_.main_base);
+    const auto dressed = [this](std::uint64_t actor) { return DressedByUs(actor); };
+    const std::optional<EquipSlotView> view =
+        link != 0 && !DressedByUs(link) ? ReadEquipSlot(guest, input_.main_base, link) : std::nullopt;
+    if (!view) {
+        equip_guard_.Forget();
+        equip_slot_ours_.store(-1, std::memory_order_relaxed);
+        return;
+    }
+    equip_slot_ours_.store(view->cur == view->eu ? 1 : 0, std::memory_order_relaxed);
+    if (view->cur != equip_slot_seen_) {
+        equip_slot_seen_ = view->cur;
+        Say("equip slot: M+0x470 = " + Hex(view->cur) + " (ours: " + (view->cur == view->eu ? "yes" : "no") +
+            ", our Link " + Hex(link) + " eu " + Hex(view->eu) + ")");
+    }
+    if (equip_coop_link_ != link) {
+        // Solo / co-op idle: the slot is the game's alone. Only once another player's actor was dressed during this
+        // Link's life (a copy, a donor, a real Player of theirs: the ones whose teardown clears the slot).
+        bool any = false;
+        for (const auto& a : dressed_actor_) any = any || a.load(std::memory_order_relaxed) != 0;
+        if (!any) {
+            equip_guard_.Forget();
+            return;
+        }
+        equip_coop_link_ = link;
+    }
+    const EquipRegistration need = EquipSlotNeed(*view, dressed);
+    if (!equip_guard_.Step(link, view->eu, input_.scene, input_.local_event, need != EquipRegistration::none) ||
+        !WriteEquipSlot(guest, *view, need)) {
+        return;
+    }
+    equip_guard_.frames = 0;   // written: the next need counts anew
+    if (need != EquipRegistration::aux_only) {
+        equip_slot_ours_.store(1, std::memory_order_relaxed);
+        equip_slot_seen_ = view->eu;
+    }
+    ++equip_fixes_;
+    if (now_ms >= equip_said_ms_ + 10000 || equip_said_ms_ == 0) {
+        std::string was = need == EquipRegistration::was_empty ? "empty" : need == EquipRegistration::aux_only
+                                                                              ? "ours, its pair empty"
+                                                                              : "another player's copy";
+        if (need == EquipRegistration::was_dressed) {
+            for (const auto& slot : slots_) {
+                if (slot.actor != 0 && slot.actor == view->cur_actor) {
+                    was = "P" + std::to_string(PlayerOf(slot.number)) + "'s";
+                    break;
+                }
+            }
+        }
+        Say("the game's equip slot was " + was + ": our Link's EquipmentUser registered again (row 499; " +
+            std::to_string(equip_fixes_) + " since the last line)");
+        equip_said_ms_ = now_ms == 0 ? 1 : now_ms;
+        equip_fixes_ = 0;
     }
 }
 
