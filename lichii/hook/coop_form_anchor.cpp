@@ -95,6 +95,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     pending_ = Pending::none;
     calls_.clear();
     lock_.reset();
+    const std::optional<std::uint32_t> live_lock = std::exchange(live_lock_, std::nullopt);  // (this Begin's only)
     const bool placed_last = std::exchange(placed_, false);
     malloc_tried_ = state_done_ = false;
     if (main != main_) {
@@ -129,7 +130,7 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     }
     if (form_ != 0) {
         Hide(guest);
-        CheckSelfLock(guest);
+        CheckSelfLock(guest, live_lock);
         std::array<float, 3> link_at{};
         if (placed_last && guest.Read(link_ + kActorPosition, link_at.data(), sizeof link_at)) {
             const float dx = link_at[0] - form_at_[0], dz = link_at[2] - form_at_[2];
@@ -148,21 +149,25 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     }
 }
 
-void Anchor::CheckSelfLock(CoopPuppet::Guest& guest) {
-    std::uint64_t manager = 0;
-    std::uint32_t lock_id = addr::kNoLock, form_id = addr::kNoLock;
-    if (!guest.Read(main_ + addr::kLockManagerSlot, &manager, sizeof manager) || manager == 0 ||
-        !guest.Read(manager + addr::kLockLink + addr::kLockLinkId, &lock_id, sizeof lock_id) ||
-        lock_id == addr::kNoLock || !guest.Read(form_ + addr::kActorId, &form_id, sizeof form_id)) {
+void Anchor::CheckSelfLock(CoopPuppet::Guest& guest, std::optional<std::uint32_t> live_id) {
+    // design-fix-493-2 phase 1: only the live lock (Navi LockingOn 1 + her manager's target id, from the caller); the
+    // cursor link is never read (it names our own Link by default). No live lock: no target (moves go ahead).
+    if (!live_id) {
         return;
     }
-    if (!SelfLock(lock_id, form_id)) {
-        lock_ = lock_id;
+    std::uint32_t form_id = addr::kNoLock, link_id = addr::kNoLock;
+    if (!guest.Read(form_ + addr::kActorId, &form_id, sizeof form_id)) {
+        return;  // (the form's id unread: no lock rather than one that may be the form itself)
+    }
+    guest.Read(link_ + addr::kActorId, &link_id, sizeof link_id);
+    const bool on_form = SelfLock(*live_id, form_id), on_link = SelfLock(*live_id, link_id);
+    if (!on_form && !on_link) {
+        lock_ = live_id;
         return;
     }
     if (self_locks_++ % 600 == 0) {
-        say_("our lock-on is on our own form (id " + Hex(form_id) + ", " + std::to_string(self_locks_) +
-             " frames this spell): the form still has a lock-on sender (P-AI drops AttentionSenderRef)");
+        say_("our lock-on is on our own " + std::string(on_form ? "form" : "hidden Link") + " (id " + Hex(*live_id) +
+             ", " + std::to_string(self_locks_) + " frames this spell): no target, moves go ahead");
     }
 }
 

@@ -347,7 +347,8 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
 // Row 316, CoopHook::OnFrame after Publish: our own Npc_Navi read and sent as
 // NAVI_SAMPLE (NaviSender) while we are in a session. `link_position` and
 // `link_rotation`: our Link's, as the PLAYER sample has them. Runs with the
-// fairies off too (the others may have them on).
+// fairies off too (the others may have them on). In every game (no session
+// too) it finds our Npc_Navi and reads her LockingOn for OwnLockingOn.
 void ShareNavi(Core::System& system, std::uint64_t main_base, coop::host::Session* session,
                const std::optional<Vec3>& link_position, const std::optional<CoopPuppet::Quat>& link_rotation);
 // The network thread: NAVI_SAMPLE and NAVI_STATE kept, a player who left forgotten.
@@ -359,6 +360,10 @@ std::uint8_t NaviAttention(std::uint8_t number);
 // Any thread: our own Npc_Navi's attention type as last read for NAVI_STATE while we are in a session; nothing when
 // not in a session (or LICHII_COOP_NAVI_SHARE / LICHII_COOP_NAVI_STATE off), for NaviGlowFrame's own-Navi rule.
 std::optional<std::uint8_t> OwnNaviAttention();
+// design-fix-493-2 phase 1, any thread: our own Npc_Navi's "locking on" XLink property (CoopNaviState::kLockingOn,
+// 0 or 1) as ShareNavi last read it, in EVERY game (solo, NAVI_SHARE / NAVI_STATE off too); nothing when no Navi or
+// unread. For the forms' live lock (CoopFormAnchor::LiveLock).
+std::optional<std::int32_t> OwnLockingOn();
 
 // design-form-attack B1: every live body of the other players as our game has them (the shown and aim `_Pvp` bodies,
 // parked twins / donors, lift spares; ids at actor + 0x18). Empty solo and with PvP off.
