@@ -29,6 +29,7 @@
 #include "coop_char_colours.h"
 #include "coop_brain_state.h"  // design-form-actions-all P3: the Target slot layout (row 361)
 #include "coop_dbno_body.h"
+#include "coop_dbno_game.h"  // design-fix-496 F1: our DBNO state (OurState)
 #include "coop_enemy_forms.h"
 #include "coop_enemy_forms_ui.h"
 #include "coop_enemy_forms_unlock.h"
@@ -223,6 +224,9 @@ struct Shared {
     std::atomic<bool> form_die_done{false};
     // The frame to the caller: the form left with Leave::form_dead, Link's lethal loss is due (ef::LethalLoss).
     std::atomic<bool> dead_loss{false};
+    // design-fix-496 F3 (the caller to the frame): Link's lethal loss is owed (LethalLoss::Wanted). Set before
+    // dead_loss is cleared and the frame reads dead_loss first (both seq_cst), so no frame sees neither.
+    std::atomic<bool> loss_owed{false};
 
 };
 
@@ -607,12 +611,15 @@ private:
             ReadLife(guest, form, now_ms);
         }
         PublishGauge(now_ms);
-        if (s.dead_loss.exchange(false, std::memory_order_acq_rel)) {
+        if (s.dead_loss.load()) {
             lethal_.Dead();
+            s.loss_owed.store(true);   // (design-fix-496 F3: before dead_loss is cleared)
+            s.dead_loss.store(false);
         }
         if (lethal_.Due(link_ != 0 && key_ == 0 && !anchor_.Hidden())) {
             GiveLethalLoss(guest, now_ms);
         }
+        s.loss_owed.store(lethal_.Wanted());
         if (form != 0) {
             NoteBrain(guest);
             if (const auto id = anchor_.LockTarget()) {
@@ -1605,9 +1612,13 @@ void SayStrip(const ui::Strip::Out& o) {
             " (while the left stick is held in; right stick or D-pad Left/Right move it, let go takes, B closes)");
     }
     if (o.closed) {
+        // (design-fix-496 F2: a close by a form change names the slot the cursor was on, review-0140-n note 1)
+        const std::string_view by = o.closed_by;
+        const bool form_change = by == "the form ended" || by == "a form started";
         Say(std::string("swap menu: closed by ") + o.closed_by +
             (o.pick ? ", takes slot " + std::to_string(*o.pick)
-                    : std::string(o.refused ? ", no change (that form is not unlocked yet)" : ", no change")));
+                    : std::string(o.refused ? ", no change (that form is not unlocked yet)" : ", no change") +
+                          (form_change ? " (cursor on slot " + std::to_string(o.cursor) + ")" : std::string())));
     } else if (o.refused) {
         Say("swap menu: A on slot " + std::to_string(o.cursor) + ": not unlocked yet, nothing taken");
     }
@@ -1772,7 +1783,14 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
             std::lock_guard lock(s.pad_mutex);
             pick.swap(s.pick);
         }
-        if (pick) {
+        // design-fix-496 F3 (row 497): no pick while the form is dying (life 0, its death playing) or while Link's
+        // lethal loss is owed (dead_loss read before loss_owed: Shared::loss_owed).
+        const bool loss_owed = s.dead_loss.load() || s.loss_owed.load();
+        if (pick && ef::PickDropped(f.session.On(), s.form_died.load(std::memory_order_acquire), loss_owed)) {
+            f.restart = false;
+            f.switching = false;
+            Say("strip: pick dropped: the form is dying (" + ui::ShownName(*pick) + ")");
+        } else if (pick) {
             f.restart = false;  // (a Link pick in a switch's end-to-start frames cancels the restart: review-a105-4 a)
             f.switching = false;
             if (pick->IsLink()) {
@@ -1831,6 +1849,11 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
     in.start.held_riding = s.link_held_riding.load(std::memory_order_acquire);
     // design-pvp-nut-stun gate S2: no form while a PvP stun holds our Link (left-stick hold refused, logged).
     in.start.stunned = CoopPvpStunGame::On();
+    // design-fix-496 F1 / F4 (row 497): our Link downed (any DBNO state but up; up solo and with DBNO off): no form
+    // starts, the stick is not armed, and a form that is on ends (World::link_downed).
+    in.start.downed = CoopDbno::OurState() != CoopDbno::State::up;
+    // design-fix-496 F3: Link's lethal loss is owed: no start until it was given (dead_loss read first).
+    in.start.dying = s.dead_loss.load() || s.loss_owed.load();
     in.scene = scene;
     in.link_known = s.link_known.load(std::memory_order_acquire);
     {
@@ -1914,6 +1937,7 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         a.child = in.start.child;
         a.adult_ok = in.start.adult_ok;
         a.link_life = in.start.link_life;
+        a.downed = in.start.downed;  // design-fix-496 F1
         a.reading_adult = adult;
         a.reading_life = CoopObjects::OurLinkLife();
         if (s.can_show.load(std::memory_order_acquire)) {
@@ -1961,7 +1985,13 @@ void Frame(std::uint64_t main_base, const std::optional<std::string>& scene, boo
         Say("back to Link: " + std::string(ef::LeaveName(out.left)));
     }
     if (out.left == ef::Leave::form_dead) {
-        s.dead_loss.store(true, std::memory_order_release);  // design-form-damage D1: the caller's lethal loss
+        s.dead_loss.store(true);  // design-form-damage D1: the caller's lethal loss (seq_cst: Shared::loss_owed)
+    }
+    if (ef::DeathEndsRestart(out.left)) {
+        // design-fix-496 F3 (row 497): a death ends any switch or restart (a pick made before it starts nothing after).
+        f.restart = false;
+        f.switching = false;
+        s.switching.store(false, std::memory_order_release);
     }
     // Row 342 P3: our form for the others (coop_form_copies_game.h), on only once the form is live and driven.
     if (f.switching) {
