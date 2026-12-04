@@ -1104,6 +1104,21 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
     return d;
 }
 
+// design-forms-pvp-hit P1: how the victim applies a path B decision. With our own enemy form on, our Link's sensors
+// carry the no-hit bit (coop_form_anchor.h), so the game's own hit (HurtOurLinkNative, which never writes the life)
+// would take nothing: the strike goes through the form's own damage door instead (CoopObjects::HurtOurLink, as a hit
+// on the form does), with the amount path B decided from our tables. A guarded strike (take 0) applies nothing then.
+enum class PathBApply : std::uint8_t {
+    none,         // nothing to replay (a settled, refused or dropped strike)
+    link_native,  // the game's own hit on our Link (HurtOurLinkNative), as before
+    form_hurt,    // our form is on: HurtOurLink(take), never HurtOurLinkNative
+};
+inline PathBApply ApplyPathB(const PathBDecision& d, bool our_form_on) {
+    if (!d.replay) return PathBApply::none;
+    if (our_form_on) return d.take > 0 ? PathBApply::form_hurt : PathBApply::none;
+    return PathBApply::link_native;
+}
+
 // --- Glue part 2: the pieces the hook's glue runs each frame ---
 
 // The weapon ids path B's tables use, from the weapon PLAYER_EQUIP names (the puppet's gear "weapon" slot, its

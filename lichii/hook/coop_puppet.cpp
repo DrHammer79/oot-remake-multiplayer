@@ -259,7 +259,8 @@ void Director::Say(const std::string& text) const {
 std::vector<Director::SlotView> Director::Slots() const {
     std::vector<SlotView> out;
     for (const auto& s : slots_) {
-        out.push_back({s.number, s.phase, s.block, s.actor, s.actor_name, s.anim_name, s.strays.size(), s.native_parked, {}});
+        out.push_back({s.number, s.phase, s.block, s.actor, s.actor_name, s.anim_name, s.strays.size(), s.native_parked, {},
+                       s.shown, s.seen});
         for (const auto& stray : s.strays) {
             if (stray.actor != 0 && CoopNativePlayer::IsPlayerActor(stray.name)) out.back().stray_players.push_back(stray.actor);
         }
@@ -910,6 +911,7 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 slot.phase = Phase::live;
                 slot.since_ms = now_ms;
                 slot.shown = Show::show;  // a new actor stands where it was made
+                slot.seen = Show::show;
                 if (slot.native && RemoteNative(slot)) native_timeouts_[slot.number] = 0;  // (in a row only)
                 slot.model_checked = !IsTunicActor(slot.actor_name);
             } else if (now_ms - slot.since_ms > kCreateTimeoutMs &&
@@ -1069,7 +1071,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                     // rc4 tour: a shown, dressed real Player IS their shown copy (LiveMask: the fairy, the name
                     // tag, the boxes), as a drawn puppet or donor is below; parked, their donor sets it instead.
                     // (LiveSeenActor stays the perception puppet's only: SeenPuppetActor is never a real Player.)
+                    // design-forms-pvp-hit C2: an unseen hurt body (their enemy form is them here) is no shown copy.
                     const auto native_live = [&] {
+                        if (const Target* w = Wanted(slot.number); w != nullptr && w->unseen) return;
                         if (input_.scene == slot.scene && slot.number < 32) live |= 1u << slot.number;
                     };
                     // Row 11 G1 (coop_native_guard.h): a remote copy's component table, so the game's contact
@@ -1193,7 +1197,11 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         }
                         // Row 381: drawn as this frame's donor was decided at the frame's start (NativeShown: settling
                         // or not), so the swap has no frame with both or neither; then its settle for the next frame.
-                        if (slot.native_settling) {
+                        // design-forms-pvp-hit P1 (C1): their PvP hurt body while their enemy form is them here:
+                        // on their place with their input, the twin LivePvpActor names, but not drawn.
+                        if (t->unseen) {
+                            UnseenHide(slot, guest, slot.native_settling ? "real Player twin, settling" : "real Player twin");
+                        } else if (slot.native_settling) {
                             NativeHide(slot, guest);
                         } else if (slot.native_hidden) {
                             NativeUnhide(slot, guest);  // row 353: drawn again (only what we hid)
@@ -1237,22 +1245,32 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                 // following them until the spare is swapped in. Only the mode it no longer has is not given out:
                 // a downed player's old _Pvp copy is no target or hitter for those frames.
                 const bool kind_left = t->actor != slot.actor_name && !CoopPvpNative::IsPvpActor(t->actor);
-                if (t->show != slot.shown) {
-                    if (slot.shown == Show::hide) {
+                // design-forms-pvp-hit C2: the line, meter_skip and throw_left see an unseen hurt body as hidden
+                // (SeenShow); its pose (slot.shown, PoseNumberOf) as shown.
+                if (const Show seen = SeenShow(*t); seen != slot.seen) {
+                    if (slot.seen == Show::hide) {
                         slot.meter_skip = true;  // issue 194: it was parked, not drawn
                     }
-                    if (t->show == Show::hide) slot.throw_left.Reset();  // carry-smooth-0121: parked: no throw left
-                    Say("P" + std::to_string(slot.number) + " " + ShowText(slot.shown) + " -> " +
-                        ShowText(t->show) + (*t->why ? std::string(" (") + t->why + ")" : std::string()));
-                    slot.shown = t->show;
+                    if (seen == Show::hide) slot.throw_left.Reset();  // carry-smooth-0121: parked: no throw left
+                    Say("P" + std::to_string(slot.number) + " " + ShowText(slot.seen) + " -> " + ShowText(seen) +
+                        (*t->why ? std::string(" (") + t->why + ")" : std::string()));
+                    slot.seen = seen;
                 }
-                ClothRun(slot, guest);  // row 375: every live copy, parked donors too (shown on their next move)
+                slot.shown = t->show;
                 // Row 11 animations: a drawn stand-in (a donor) is its player's shown copy.
                 const std::uint8_t owner = PlayerOf(slot.number);
-                if (t->show != Show::hide && owner < 32) {
+                // design-forms-pvp-hit P1: their PvP hurt body (a plain _Pvp puppet, or the _Pvp donor standing in
+                // for their twin) stays at their place, not drawn; drawn again when the form ends.
+                if (t->unseen) {
+                    UnseenHide(slot, guest, owner != slot.number ? "_Pvp donor" : "_Pvp puppet");
+                } else if (slot.native_hidden) {
+                    NativeUnhide(slot, guest);
+                }
+                ClothRun(slot, guest);  // row 375: every live copy, parked donors too (shown on their next move)
+                if (TargetDrawn(*t) && owner < 32) {
                     live |= 1u << owner;
                 }
-                if (t->show != Show::hide && owner < seen_actors.size() &&
+                if (TargetDrawn(*t) && owner < seen_actors.size() &&
                     SeenPuppetActor(slot.actor_name, perceived_.load())) {
                     seen_actors[owner] = slot.actor;  // row 177: LiveSeenActor
                 }
@@ -1281,6 +1299,9 @@ void Director::NewFrame(Guest& guest, std::uint64_t now_ms) {
                         // Row 312 (lift-drop-0131): never switch it off while a Lifter holds it. The game's pick-up
                         // keeps the copy through this attention sender: switched off at the lift start (0ffdccead,
                         // reverted) the pick-up fell from main 42/sub 43 to 40/0 a few frames in (owner-final3 B 72055-72071).
+                        // design-forms-pvp-hit P2 (C2): an unseen hurt body (a formed player's _Pvp donor or plain
+                        // _Pvp puppet) IS a lock-on target: ZL takes the player in their enemy form, the marker on the
+                        // hidden body (the enemy's middle). (The twin branch above already publishes it while shown.)
                         if (t->show != Show::hide) pvp_aim[pvp_owner] = slot.actor;
                     }
                 }
@@ -2009,7 +2030,7 @@ std::optional<Call> Director::Next(Slot& slot, Guest& guest, std::uint64_t now_m
         // (a picture only; coop_puppet_flame.h). Only for a player who sent lit bits.
         if (t->lit || slot.flame.on || slot.flame.next != CoopPuppetFlame::State::Step::none) {
             if (auto c = CoopPuppetFlame::Next(slot.flame, t->lit.value_or(0), t->drawn.value_or(0),
-                                               t->show != Show::hide, guest, input_.main_base, slot.actor,
+                                               TargetDrawn(*t), guest, input_.main_base, slot.actor,
                                                slot.block, "P" + std::to_string(slot.number),
                                                [this](const std::string& line) { Say(line); })) {
                 pending_ = Pending::flame;
@@ -3082,6 +3103,7 @@ void Director::NativeHide(Slot& slot, Guest& guest) {
 
 void Director::NativeUnhide(Slot& slot, Guest& guest) {
     slot.native_hid_said = false;
+    slot.unseen_said = false;  // design-forms-pvp-hit: the next unseen is said again
     slot.native_hidden = false;
     if (slot.actor == 0) {
         slot.native_hid_bits = 0;
@@ -3107,6 +3129,24 @@ void Director::NativeUnhide(Slot& slot, Guest& guest) {
     game.read = [&guest](std::uint64_t a, void* out, std::size_t n) { return guest.Read(a, out, n); };
     game.write = [&guest](std::uint64_t a, const void* in, std::size_t n) { return guest.Write(a, in, n); };
     CoopCharColours::ShowOurGear(game, slot.actor, slot.native_hid_gear);
+}
+
+void Director::UnseenHide(Slot& slot, Guest& guest, const char* which) {
+    if (slot.actor == 0) return;
+    std::uint32_t before = 0;
+    const bool before_read = ReadValue(guest, slot.actor + CoopCharColours::kActorFlags, before);
+    slot.native_hid_said = true;  // (the form's line below, not the park's "parked real Player not drawn")
+    NativeHide(slot, guest);
+    if (std::exchange(slot.unseen_said, true)) return;
+    std::uint32_t after = 0;
+    const bool after_read = ReadValue(guest, slot.actor + CoopCharColours::kActorFlags, after);
+    Say("form copy: player " + std::to_string(PlayerOf(slot.number)) + " hurt body " + Hex(slot.actor) + " (" + which +
+        ") not drawn (bits " + (before_read ? Hex(before & kNativeHideBits) : std::string("not read")) + " -> " +
+        (after_read ? Hex(after & kNativeHideBits) : std::string("not read")) + ", " +
+        std::to_string(slot.native_hid_gear.size()) + " gear pieces, " +
+        (slot.native_shadow ? "shadow alpha " + std::to_string(*slot.native_shadow) + " -> 0"
+                            : std::string("no shadow alpha read")) +
+        "): their PvP hurt body (design-forms-pvp-hit)");
 }
 
 std::optional<Call> Director::NativeGravity(Slot& slot, Guest& guest) {
@@ -7918,15 +7958,21 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
             std::lock_guard lock(g_formed_mutex);
             if (session != nullptr) formed = g_formed;
         }
-        const std::set<std::uint8_t> hidden = HideFormed(input, formed);
+        const std::set<std::uint8_t> hidden = HideFormed(input, formed, true);
         for (const std::uint8_t n : hidden) {
             if (g_formed_said.insert(n).second) {
                 std::string slots = std::to_string(n) + ", donor " + std::to_string(kDonorBase + n);
                 for (const auto& t : input.targets) {
                     if (PlayerOf(t.number) == n && t.number != n) slots += ", " + std::to_string(t.number);
                 }
+                const auto kept = std::find_if(input.targets.begin(), input.targets.end(),
+                                               [n](const Target& t) { return t.number == n && t.unseen; });
                 g_director->Note("form copy: player " + std::to_string(n) + " hidden (slots " + slots +
-                                 ", their fresh / _Pvp spares follow the hidden target)");
+                                 ", their fresh / _Pvp spares follow the hidden target" +
+                                 (kept != input.targets.end()
+                                      ? "; slot " + std::to_string(n) + " " + kept->actor +
+                                            " kept at their place not drawn: their PvP hurt body, design-forms-pvp-hit)"
+                                      : ")"));
             }
         }
         std::erase_if(g_formed_said, [&](std::uint8_t n) {
@@ -7940,12 +7986,20 @@ void Publish(std::uint64_t main_base, const std::optional<std::string>& scene,
     g_director->SetInput(std::move(input));
 }
 
-std::set<std::uint8_t> HideFormed(Input& input, const std::set<std::uint8_t>& formed) {
+std::set<std::uint8_t> HideFormed(Input& input, const std::set<std::uint8_t>& formed, bool keep_hurt_body) {
     std::set<std::uint8_t> hidden;
     if (formed.empty()) return hidden;
     for (Target& t : input.targets) {
         const std::uint8_t player = PlayerOf(t.number);
         if (!formed.contains(player)) continue;
+        hidden.insert(player);
+        if (keep_hurt_body && t.number == player && CoopPvpNative::IsPvpActor(t.actor)) {
+            // design-forms-pvp-hit P1 (C1): their PvP hurt body (LivePvpActor): kept at their place, not drawn. A real
+            // Player twin is NOT parked here (NativeShown stays possible); its donor copies `unseen` when it stands in.
+            t.unseen = true;
+            t.why = kFormHiddenWhy;
+            continue;
+        }
         t.show = Show::hide;
         t.why = kFormHiddenWhy;
         if (!t.donor.empty()) {
@@ -7954,7 +8008,6 @@ std::set<std::uint8_t> HideFormed(Input& input, const std::set<std::uint8_t>& fo
             t.native_parked = true;
             t.park_why = kFormHiddenWhy;
         }
-        hidden.insert(player);
     }
     return hidden;
 }
