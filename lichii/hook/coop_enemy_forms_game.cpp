@@ -1117,6 +1117,10 @@ bool OurFormOn() noexcept {
     return TheShared().form_live.load(std::memory_order_acquire);
 }
 
+bool OurFormStarted() noexcept {
+    return TheShared().on.load(std::memory_order_acquire);
+}
+
 void AskReaction() noexcept {
     Shared& s = TheShared();
     if (s.form_live.load(std::memory_order_acquire)) s.hit.store(true, std::memory_order_release);

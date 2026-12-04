@@ -451,7 +451,9 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
     local.lifting = g.lifter.Held() != 0 || g.lifter.LiftGoesOn();
     local.lifter_holds = CoopPuppet::OurLinkLifterHeld();  // carry-edge-0121: the carrier copy's Lifter holds us
     local.young = reading && reading->age == proto::Age::child;
-    local.formed = CoopEnemyFormsGame::OurFormOn();  // carry-form: a formed player is not lifted (Victim::Ask busy)
+    // carry-form: a formed player is not lifted (Victim::Ask busy), from the form's start (s.on), not only once its
+    // copy is live (form_live, up to 4 s later).
+    local.formed = CoopEnemyFormsGame::OurFormStarted();
     local.main_verb = CoopPuppet::OurLinkMainVerb();  // row 419: the game's own landing ends a throw (Victim)
     // Row 438: a carrier is held here only by its real Player copy or by the seat ride (Local::can_hold).
     local.can_hold = CoopNativePlayerGame::On() || CoopPuppet::CarrySeat().has_value();

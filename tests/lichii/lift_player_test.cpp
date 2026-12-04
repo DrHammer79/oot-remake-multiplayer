@@ -2160,6 +2160,26 @@ std::string SourceOf(const char* file) {
 }
 }  // namespace
 
+TEST_CASE("carry-form: a form is not lifted from its start, not only once its copy is live") {
+    // Coordinator #257 (designer gap on 7cfc5a1fa): OurFormOn is form_live, false for up to 4 s after the start; the
+    // lifted game must say busy from the Session's start (s.on).
+    const std::string glue = SourceOf("coop_lift_player_game.cpp");
+    CHECK(glue.find("local.formed = CoopEnemyFormsGame::OurFormStarted();") != std::string::npos);
+    CHECK(glue.find("local.formed = CoopEnemyFormsGame::OurFormOn()") == std::string::npos);
+    const std::string forms = SourceOf("coop_enemy_forms_game.cpp");
+    const auto at = forms.find("bool OurFormStarted() noexcept {");
+    REQUIRE(at != std::string::npos);
+    const auto body = forms.substr(at, forms.find('}', at) - at);
+    CHECK(body.find("TheShared().on.load(") != std::string::npos);
+    // In that window the Victim refuses as for any form.
+    const proto::LiftAsk ask{1, 2};
+    Victim v;
+    Local l = Here();
+    l.formed = true;
+    CHECK(v.Ask(ask, l, Vec3{10.5f, 0.0f, 10.0f}, 0).refusal == proto::LiftRefusal::busy);
+    CHECK(v.By() == 0);
+}
+
 TEST_CASE("row 419: no put, speed or gravity on our held Link: only the Liftable gate step is left") {
     const std::string src = SourceOf("coop_objects.cpp");
     CHECK(src.find("HeldStillStep(") == std::string::npos);
