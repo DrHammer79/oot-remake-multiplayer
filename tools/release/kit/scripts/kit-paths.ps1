@@ -3552,7 +3552,13 @@ function Invoke-KitFetch([string]$Url, [string]$Out, [string]$Method) {
         # (stall mode: give up after StallSec without data and go on from what $Out has; Get-KitDownload does the retries)
         $more = if ($script:KitFetchStallSec -gt 0) { @('--speed-limit', '1', '--speed-time', "$($script:KitFetchStallSec)", '-C', '-') } else { @('--retry', '2') }
         $err = & $curl -fsSLg --ssl-no-revoke --connect-timeout 30 @more -o $Out $Url 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "curl.exe: $(("$err" -replace '\s+', ' ').Trim()) (exit $LASTEXITCODE)" }
+        if ($LASTEXITCODE -ne 0) {
+            $why = "curl.exe: $(("$err" -replace '\s+', ' ').Trim()) (exit $LASTEXITCODE)"
+            # (stall mode: 416 = the .part is as long as the file already, but it was not the right file (Get-KitDownload
+            # takes a right one without a try): start it again, or every try asks for the same range past the end)
+            if ($script:KitFetchStallSec -gt 0 -and $why -match '\b416\b') { Remove-Item -LiteralPath $Out -Force -ErrorAction SilentlyContinue; $why += ' (the .part was whole but wrong: the next try starts again)' }
+            throw $why
+        }
     } elseif ($script:KitFetchStallSec -gt 0 -and $Url -match '^https?://') {
         Invoke-KitStreamFetch $Url $Out $script:KitFetchStallSec
     } else {
@@ -3580,7 +3586,17 @@ function Invoke-KitStreamFetch([string]$Url, [string]$Out, [int]$StallSec) {
     $req.Timeout = $StallSec * 1000; $req.ReadWriteTimeout = $StallSec * 1000
     $req.UserAgent = 'oot-coop-kit'
     if ($have -gt 0) { $req.AddRange($have) }
-    $resp = $req.GetResponse()
+    try { $resp = $req.GetResponse() }
+    catch [Net.WebException] {
+        # (416: the .part is as long as the file already, but it was not the right file (Get-KitDownload takes a right
+        # one without a try): start it again, or every try asks for the same range past the end)
+        $r = $_.Exception.Response
+        if ($have -gt 0 -and $r -and [int]$r.StatusCode -eq 416) {
+            Remove-Item -LiteralPath $Out -Force -ErrorAction SilentlyContinue
+            throw "HTTP 416: the .part was whole but wrong: the next try starts again"
+        }
+        throw
+    }
     try {
         $append = $have -gt 0 -and [int]$resp.StatusCode -eq 206
         if (-not $append) { $have = 0 }
@@ -3646,7 +3662,16 @@ function Get-KitDownload([string[]]$Urls, [string]$To, [string]$Sha256, [string[
                 # answers a Range past the end with 416)
                 if ((Test-Path -LiteralPath $part) -and (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant() -eq $Sha256) { $got = $true; break }
             } else { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
-            try { Invoke-KitFetch $url $part $methods[$i]; $got = $true }
+            $resumed = ($script:KitFetchStallSec -gt 0) -and (Test-Path -LiteralPath $part)
+            try {
+                Invoke-KitFetch $url $part $methods[$i]; $got = $true
+                # (stall mode: a try that went on from a .part and ends with another SHA-256 had a wrong start (curl.exe
+                # -C - even takes a 416 for "whole already"): throw the .part away and try again from 0)
+                if ($resumed -and (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant() -ne $Sha256) {
+                    $got = $false; Remove-Item -LiteralPath $part -Force
+                    throw 'the file it went on from was not the pinned one: starting it again'
+                }
+            }
             catch {
                 $why = $_.Exception.Message
                 # (the server answered "not there": no use asking it again, and the host itself works)
