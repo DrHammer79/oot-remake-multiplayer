@@ -1675,9 +1675,9 @@ TEST_CASE("row 419: a thrown flight ends on the game's own landing (Fall, then a
         CHECK(s.flying);
         CHECK_FALSE(s.released);
     }
-    // Landed by the game's own fall (row 460: down from the flight's peak): released, input back, the lift over.
+    // Landed by the game's own fall (row 460: its thrown state over): released, input back, the lift over.
     l.main_verb = verb::kFall + 1;
-    l.our_link = Vec3{1, 1, 3};
+    v.SetThrownState(ThrownState::over);
     const auto s = v.Frame(l, now += kFrame);
     CHECK(s.released);
     CHECK_FALSE(s.input_off);
@@ -1713,9 +1713,9 @@ TEST_CASE("throw-fable-2: a thrown Link's buttons reach it once out of the hands
         CHECK(s.input_off);
         CHECK_FALSE(s.released);
     }
-    // Its own landing (any other verb, down from the peak: row 460) ends the flight: everything back.
+    // Its own landing (any other verb, the game's thrown state over: row 460) ends the flight: everything back.
     l.main_verb = verb::kFall - 1;  // Land
-    l.our_link = Vec3{1, 1, 3};
+    v.SetThrownState(ThrownState::over);
     s = v.Frame(l, now += kFrame);
     CHECK(s.released);
     CHECK_FALSE(s.buttons);
@@ -1724,66 +1724,85 @@ TEST_CASE("throw-fable-2: a thrown Link's buttons reach it once out of the hands
     // A jump attack with no Fall read before it (started the frame of the release) is in the air as well.
     Victim w = ThrownVictim(now);
     l.main_verb = verb::kJumpAttack;
-    l.our_link = Vec3{1, 2, 3};
     CHECK(w.Frame(l, now += kFrame).attacking);
     l.main_verb = verb::kFall - 1;
-    l.our_link = Vec3{1, 1, 3};
+    w.SetThrownState(ThrownState::over);
     CHECK(w.Frame(l, now += kFrame).released);
 }
 
-TEST_CASE("row 460: the throw's first-frame Land blip while still rising is not the landing") {
-    // P2 log owner-0140b 11504-11547: f0-f4 Fall 33 rising, f5 Land 32 still rising +0.110 m: the throw ended there and
-    // the Link went straight up (its forward speed stopped). Now the flight goes on until it comes down.
-    std::uint64_t now = 0;
-    Victim v = ThrownVictim(now);
-    Local l = At(Vec3{-0.79f, 101.32f, 34.09f});
-    float y = 101.32f;
-    l.main_verb = verb::kFall;
-    for (int i = 0; i < 5; ++i) {
-        y += 0.13f;
-        l.our_link = Vec3{-0.8f, y, 34.0f};
-        CHECK_FALSE(v.Frame(l, now += kFrame).released);
-    }
-    l.main_verb = verb::kFall - 1;  // Land 32, the blip, two frames, still rising
-    for (int i = 0; i < 2; ++i) {
-        y += 0.11f;
-        l.our_link = Vec3{-0.8f, y, 34.0f};
-        const auto s = v.Frame(l, now += kFrame);
-        CHECK(s.flying);
-        CHECK_FALSE(s.released);
+TEST_CASE("row 460: a thrown Link's landing is the game's thrown state over, not the throw's first-frame Land blip") {
+    // P2 log owner-0140b 11522-11547: f0-f4 Fall 33 rising, f5 Land 32 still rising (Liftable state 6): the throw ended
+    // there and the Link went straight up. design-fix-460-461 section 2, shapes (a)-(d).
+    SUBCASE("(a) Fall x4, Land x2 with the state on, Fall again: still flying") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        v.SetThrownState(ThrownState::on);
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 4; ++i) CHECK_FALSE(v.Frame(l, now += kFrame).released);
+        l.main_verb = verb::kFall - 1;
+        for (int i = 0; i < 2; ++i) {
+            const auto s = v.Frame(l, now += kFrame);
+            CHECK(s.flying);
+            CHECK_FALSE(s.released);
+        }
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 30; ++i) CHECK(v.Frame(l, now += kFrame).flying);
         CHECK(v.Thrown());
     }
-    // Fall again over the apex and down: still flying.
-    l.main_verb = verb::kFall;
-    for (int i = 0; i < 30; ++i) {
-        y += 0.10f - 0.012f * static_cast<float>(i);
-        l.our_link = Vec3{-0.8f, y, 34.0f};
-        CHECK(v.Frame(l, now += kFrame).flying);
+    SUBCASE("(b) Fall, then Land with the state over: released that frame") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        v.SetThrownState(ThrownState::on);
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 30; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        v.SetThrownState(ThrownState::over);
+        l.main_verb = verb::kFall - 1;
+        CHECK(v.Frame(l, now += kFrame).released);
+        CHECK(v.By() == 0);
     }
-    // The real landing, well under the peak: released that frame.
-    l.main_verb = verb::kFall - 1;
-    l.our_link = Vec3{-0.8f, 100.09f, 30.0f};
-    CHECK(v.Frame(l, now += kFrame).released);
-    CHECK(v.By() == 0);
-}
-
-TEST_CASE("row 460: a landing on something higher than the hands (never under the peak) still ends after kLandHoldUs") {
-    std::uint64_t now = 0;
-    Victim v = ThrownVictim(now);
-    Local l = At(Vec3{1, 2, 3});
-    l.main_verb = verb::kFall;
-    for (int i = 0; i < 10; ++i) {
-        l.our_link = Vec3{1, 2.0f + 0.1f * static_cast<float>(i), 3};
-        CHECK(v.Frame(l, now += kFrame).flying);
+    for (const ThrownState st : {ThrownState::on, ThrownState::unseen}) {
+        CAPTURE(static_cast<int>(st));
+        // (c) Fall, then Land held with the state on (still 6 after a real landing) or never seen: released after
+        // kLandHoldUs, not before.
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        v.SetThrownState(st);
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 10; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        l.main_verb = verb::kFall - 1;
+        const std::uint64_t off = now + kFrame;
+        bool released = false;
+        while (!released && now < off + kLandHoldUs + 2 * kFrame) released = v.Frame(l, now += kFrame).released;
+        CHECK(released);
+        CHECK(now >= off + kLandHoldUs);
     }
-    l.main_verb = verb::kFall + 7;  // Wait on the ledge, at its peak
-    const std::uint64_t off = now + kFrame;
-    bool released = false;
-    while (!released && now < off + kLandHoldUs + 2 * kFrame) {
-        released = v.Frame(l, now += kFrame).released;
+    SUBCASE("(d) Land f0-f5, then Fall (the 14-throw shape): flying until the landing, as before") {
+        std::uint64_t now = 0;
+        Victim v = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        v.SetThrownState(ThrownState::on);
+        l.main_verb = verb::kFall - 1;
+        for (int i = 0; i < 6; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        l.main_verb = verb::kFall;
+        for (int i = 0; i < 30; ++i) CHECK(v.Frame(l, now += kFrame).flying);
+        v.SetThrownState(ThrownState::over);
+        l.main_verb = verb::kFall - 1;
+        CHECK(v.Frame(l, now += kFrame).released);
     }
-    CHECK(released);
-    CHECK(now >= off + kLandHoldUs);
+    SUBCASE("the state is cleared when not thrown (a new lift starts unseen)") {
+        Victim v;
+        v.SetThrownState(ThrownState::over);  // not lifted: kept unseen
+        std::uint64_t now = 0;
+        Victim w = ThrownVictim(now);
+        Local l = At(Vec3{1, 2, 3});
+        l.main_verb = verb::kFall;
+        CHECK(w.Frame(l, now += kFrame).flying);
+        l.main_verb = verb::kFall - 1;
+        CHECK_FALSE(w.Frame(l, now += kFrame).released);  // unseen and not held: still flying
+    }
 }
 
 TEST_CASE("lift-throw-0131-2: only the proven SetLinearVelocity of the Player controller is called") {
@@ -3553,7 +3572,7 @@ TEST_CASE("carry-walk-fable: thrown, out of the hands and never in Fall: its own
         l.main_verb = verb::kFall;
         for (int i = 0; i < 120; ++i) REQUIRE(v.Frame(l, now += kFrame).flying);  // 2 s in the air
         l.main_verb = 1;
-        l.our_link = Vec3{(*l.our_link)[0], (*l.our_link)[1] - 1.0f, (*l.our_link)[2]};  // row 460: down from the peak
+        v.SetThrownState(ThrownState::over);  // row 460: the game's thrown state over
         CHECK(v.Frame(l, now += kFrame).released);
     }
     SUBCASE("the hold not known, or the verb not read: the guard as before") {
