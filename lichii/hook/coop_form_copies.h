@@ -105,6 +105,21 @@ void WritePendingTransform(const WriteFn& write, std::uint64_t actor, const Plac
 // For the log: the facing yaw in degrees of rows (their forward, column z, on the ground plane).
 float YawDegrees(const Rows& rows);
 
+// design-form-move round 5 P2 (2): the lead of a repeated walk, the same 4 m as the form's own ask (P1 kLeadM: over
+// every kind's DistanceSuccess 0..2 m, fact 19, so the move never arrives while the verb is held).
+inline constexpr float kRepeatLeadM = 4.0f;
+// A kind's locomotion verbs (CoopEnemyForms::Kind walk / run) and whether its move is a hop (Tektites, fact 19).
+struct Loco {
+    std::int32_t walk = 0;
+    std::int32_t run = 0;
+    bool hop = false;
+};
+// The received verb is repeated every frame: the kind's walk or run, and not a hop kind.
+bool RepeatsEachFrame(std::int32_t verb, const Loco& kind);
+// `m` metres ahead of `at` along the facing of `rows` (its forward's flat yaw atan2(rows[2], rows[8]), as the form's
+// caller reads Link's facing); rows unusable or with no flat forward: `at`.
+Place LeadPlace(const Place& at, const std::optional<Rows>& rows, float m);
+
 // KILL_CREDIT received: the counter to credit when it is for us (`self`, our player number; 0 not known: none) and
 // `counter_of` names one for the dead enemy (CoopEnemyFormsUnlock::CounterFor: a variant folds to the kind it counts).
 std::optional<std::uint32_t> CreditFor(const proto::KillCredit& m, std::uint8_t self,
@@ -190,6 +205,15 @@ public:
         bool changed = false;
     };
     static std::optional<Ask> AskNow(bool live, const std::vector<proto::FormMove>& moves, std::uint32_t done);
+    // design-form-move round 5 P2 (2): the copy repeats the verb as the game's own AI asks (fact 1-2). A received
+    // locomotion verb (the kind's walk or run; not a hop kind's, whose move is one whole hop, fact 19) is asked once by
+    // AskNow, then again EVERY frame until the next FORM_MOVES verb, with changed 0, no start-over flag and the place
+    // kRepeatLeadM ahead of the copy along its player's sampled facing (LeadPlace): only the place is updated, the
+    // copy's own module moves and animates it. Wait and abilities are asked once (no repeat). Nothing while the copy's
+    // slot holds a world verb (WorldVerb), nor while it is not live.
+    static std::optional<Ask> RepeatNow(bool live, const std::optional<proto::FormMove>& repeat,
+                                        std::optional<std::int32_t> slot, const Place& at,
+                                        const std::optional<Rows>& rows);
 
 private:
     struct Player {
