@@ -2,17 +2,19 @@
 //
 // Enemy forms (row 342, docs/enemy-forms.md), the game's side. The rules are in coop_enemy_forms.h; this file hands
 // them the game, solo as in a session (nothing here needs Host or Join):
-// - the pad hook (the game's input thread) watches D-pad Down (DownButton) and, while a form is on, keeps B/Y, A, R
-//   and the item buttons from Link (he keeps both sticks, ZL and the pause buttons: he moves by his own controller,
-//   design-forms-native-463 P2) and gives B/Y, A and R to the driver;
+// - the pad hook (the game's input thread) watches the left stick press (StickButton / the strip) and, while a form
+//   is on, keeps the left stick, B/Y, A, R and the item buttons from Link (he keeps the camera stick, ZL and the
+//   pause buttons) and gives the stick (length and direction) and B/Y, A and R to the driver (design-form-move P1:
+//   the enemy walks itself);
 // - the module frame (present thread) runs the Session: the form copy is asked from the copy director
 //   (CoopSpawn::Director::SetForms, the game's own create of the chosen kind's CoopForm_<Enemy> at Link's place) and
 //   dropped (the director's delete) when the player is back to Link;
-// - the caller (calc thread, CoopCallerOrders::kEnemyForms) finds our Link, reads his life, do action, speed and
-//   facing, hides him (CoopFormAnchor::Follow: the actor's shown bit, his gear pieces, his sensors no-hit), clears the
-//   form's entity bodies and puts the FORM on Link's transform each frame with the game's physics-aware setter
-//   (CoopPuppet::addr::kSetMatrix; Link himself is never moved), and asks the driver's moves (picked from Link's speed
-//   and the buttons) through the game's request action verb (CoopBossNative::addr::kRequestActionVerb), node 0;
+// - the caller (calc thread, CoopCallerOrders::kEnemyForms) finds our Link, reads his life, do action, place and
+//   facing, has the Anchor carry him (CoopFormAnchor::Anchor: hidden, his sensors no-hit, his entity bodies off the
+//   Character layer, the Free move state, put on the FORM's whole transform each frame with the game's physics-aware
+//   setter CoopPuppet::addr::kSetMatrix; nothing is written to the form), and asks the driver's moves (the kind's own
+//   Walk / Run every frame the stick is held, changed 0; abilities, ended by the form's own animation) through the
+//   game's request action verb (CoopBossNative::addr::kRequestActionVerb), node 0;
 // - the action verb wrap (hookshot, any game thread) learns the form's own AI node and, once the form is driven,
 //   answers its own AI's other asks as taken (the world's falls, landings, hit reactions and death still run).
 // Any part missing (no form actor in the pack, the create refused, no node, no camera, the cave off) leaves plain Link.
@@ -22,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "coop_boss_native.h"
 #include "coop_enemy_forms.h"
@@ -83,18 +86,22 @@ inline constexpr std::uint64_t r = 1ull << 7;      // (hookshot/src/coop_pause_t
 inline constexpr std::uint64_t zl = 1ull << 8;
 inline constexpr std::uint64_t plus = 1ull << 10;
 inline constexpr std::uint64_t minus = 1ull << 11;
-inline constexpr std::uint64_t down = 1ull << 15;  // D-pad Down
+inline constexpr std::uint64_t down = 1ull << 15;  // D-pad Down (in a form: never Link's or OOTRR's, R2)
+inline constexpr std::uint64_t stick_l = 1ull << 4;  // the left stick pressed in: the forms button (ui::pad::stick_l)
+inline constexpr std::uint64_t stick_r = 1ull << 5;  // the right stick pressed in (ui::pad::stick_r)
 inline constexpr std::uint64_t stick_l_dirs = 0xFull << 16;
 inline constexpr std::uint64_t stick_r_dirs = 0xFull << 20;
 inline constexpr float kStickMax = 32767.0f;       // (the play-test bridge's MoveHold::Apply scale)
 // While a form is on Link gets only these: the pause buttons, the camera stick and ZL (design-forms-control-452 P3,
-// row 456: he keeps locking on; the camera, Navi and the form's aim follow his lock-on), and the left stick
-// (design-forms-native-463 P2 (1): he walks, runs, turns and stops by his own controller; the body follows him).
+// row 456: he keeps locking on; the camera, Navi and the form's aim follow his lock-on). Not the left stick
+// (design-form-move P1 (2): it steers the enemy, which walks itself; OnPad also gives Link stick 0) and not its click
+// (L3: the forms button's, branch forms-l3-button), which this whitelist never passes either.
 constexpr std::uint64_t LinkInForm(std::uint64_t buttons) {
-    return buttons & (plus | minus | stick_l_dirs | stick_r_dirs | zl);
+    return buttons & (plus | minus | stick_r_dirs | zl);
 }
 // design-pvp-nut-stun phase 2: a stunned form gets no input: of LinkInForm only the camera stick, ZL and the pause
-// buttons stay (the left stick, which moves Link and so the form, is zeroed by OnPad too).
+// buttons stay (the left stick, which steers the form (design-form-move P1), is zeroed by OnPad too, its Driver copy
+// included).
 constexpr std::uint64_t StunnedInForm(std::uint64_t buttons) {
     return buttons & (plus | minus | stick_r_dirs | zl);
 }
@@ -108,7 +115,7 @@ bool SwitchOn() noexcept;
 bool AllUnlocked() noexcept;
 
 // The swap strip (coop_enemy_forms_ui.h) on the game's banner. StripCanShow (present thread, every frame): the
-// game's banner works (CoopNativeUi up); while it does not, hold D-pad Down toggles the chosen kind as in P1 and no
+// game's banner works (CoopNativeUi up); while it does not, holding the left stick in toggles the chosen kind as in P1 and no
 // strip opens (never a strip nobody sees). StripLine: the open strip's banner line (none: closed), each slot's word
 // through `word` (the module's i18n, CoopI18n::Tr: a word with a row in the menu's language shows translated, English
 // otherwise; nullptr: English). A kind's slot shows the game's own name of it in `game_code` (the game's language,
@@ -126,6 +133,14 @@ std::optional<std::string> StripLine(StripWordFn word = nullptr, std::string_vie
 // cannot show.
 std::optional<CoopEnemyFormsUi::SwapView> StripView(StripWordFn word = nullptr,
                                                     std::string_view game_code = {}) noexcept;
+
+// design-form-unlock-banner (any thread): the game's own name of `enemy`'s form as the swap strip names its slot
+// (CoopEnemyFormsUi::SlotName, `word` and `game_code` as StripLine's); none while the installed pack has no form actor
+// for it (no notice for a form that cannot be taken) or the pack is not read yet.
+std::optional<std::string> KindName(std::string_view enemy, StripWordFn word = nullptr,
+                                    std::string_view game_code = {}) noexcept;
+// Whether the swap strip is open now (any thread): the unlock notice waits (the strip holds the banner).
+bool StripOpen() noexcept;
 
 // The pad hook (the game's input thread), after down but not out: what the game gets.
 std::uint64_t OnPad(std::uint64_t buttons, std::int32_t stick[4], std::uint64_t now_ms) noexcept;
@@ -146,6 +161,11 @@ bool IsForm(std::uint64_t bsa) noexcept;
 // design-forms-pvp-hit P1 (any thread): our own enemy form is live (the caller's form_live: made, found, on Link's
 // place). A PvP strike on us then goes through HurtOurLink (CoopPvpNative::ApplyPathB).
 bool OurFormOn() noexcept;
+// design-form-attack A1 step 4b (any thread, the Life-step hook): the live form's Life component, 0 while none.
+std::uint64_t OurFormLife() noexcept;
+// carry-form (any thread): the frame's Session is on (s.on: from the form's start, also the up-to-4 s before its copy
+// is live and OurFormOn turns true). Our player is then never lifted (CoopLiftPlayer::Local::formed).
+bool OurFormStarted() noexcept;
 // design-forms-pvp-hit P2 (any thread): a PvP strike was applied to our form (CoopPvpNative::PathBApply::form_hurt):
 // the body's small-hit reaction is asked at the caller's next move (ef::Pad::hit), streamed to the others' copies
 // by FORM_MOVES once taken. Nothing while no form is live.
@@ -162,5 +182,8 @@ bool OnRequest(std::uint64_t bsa, const CoopBossNative::Request& request, bool o
 std::optional<float> CameraRadius() noexcept;
 std::string_view CameraKind() noexcept;
 bool CameraEvent() noexcept;
+// design-form-move P1 (6): the live form's actor and our Link's while a form is live (the view hook reads both places
+// and moves the game's view onto the body, CoopFormCamera::ShiftOnto); none: no form.
+std::optional<std::pair<std::uint64_t, std::uint64_t>> ViewActors() noexcept;
 
 }  // namespace CoopEnemyFormsGame

@@ -84,6 +84,7 @@
 #include "coop_pvp_native.h"
 #include "coop_pvp_stun_game.h"
 #include "coop_enemy_forms_game.h"
+#include "coop_form_unlock_notice.h"
 #include "coop_form_camera.h"
 #include "coop_form_swap_screen.h"
 #include "coop_form_copies_game.h"
@@ -2143,6 +2144,20 @@ void NativeStep(void* ctx) {
     }
     if (held) return;
     if (g_native.feed.Busy(now) || now < g_native.failed_ms + 1000) return;
+    // design-form-unlock-banner: a form unlocked just now (coop_form_unlock_notice.h; waited for free play), only with
+    // no held line and no page up: "<the game's name> form unlocked! Hold the left stick down to swap." as an ordinary notice.
+    if (const auto r = CoopFormUnlockNotice::Take()) {
+        const auto name = CoopEnemyFormsGame::KindName(
+            r->enemy, +[](std::string_view w) { return CoopI18n::Tr(w); }, CoopI18n::GameLanguage());
+        if (!name) {
+            LOG_INFO(Core, "coop: native ui: form unlock notice: {} not in the pack, no notice", r->enemy);
+        } else {
+            const std::string text = CoopI18n::TrAround(
+                "", *name, r->fits_age ? CoopFormUnlockNotice::kTail : CoopFormUnlockNotice::kTailChild);
+            g_native.feed.Update({{text, true, 0, 0}}, now);
+            LOG_INFO(Core, "coop: native ui: form unlock notice: {}", text);
+        }
+    }
     std::optional<CoopNativeUi::Shown> line = g_native.feed.Next(now);
     if (!line) return;
     if (g_native.banner.Show(game, g_native.ring, *line, now)) {
@@ -3169,6 +3184,51 @@ int World(std::uint32_t event, std::uint64_t a, std::uint64_t b) {
                 CoopObjects::NoteOurLinkStepHit(id, rec, *sum);
             }
         }
+        // design-form-attack A1 step 4b: the hits our own form's Life takes, read here where its step has them (the
+        // form's Life step is a Life step as any: TakeHits on the present thread only sees the life fall). A new record
+        // (its Fingerprint moved, not our replay): the attacker the game takes is logged; our own form's own swing
+        // (step 3c makes it impossible: PlayerAttack never pairs with Player) is refused with sum 0, as OnOurLinkStep
+        // refuses, so it never reaches Link's hearts (fable-gate F1's fence; its line seen = 3c failed).
+        if (taken_copy && a != 0 && a == CoopEnemyFormsGame::OurFormLife()) {
+            static std::atomic<std::uint64_t> form_last_life{0};
+            static std::atomic<std::uint64_t> form_last_print{CoopHitReplay::kNoPrint};
+            static std::atomic<std::uint32_t> form_hits_said{0};
+            static std::atomic<std::uint32_t> form_self_said{0};
+            const std::uint64_t id = CoopHitReplay::Fingerprint(*taken_copy);
+            const bool same_life = form_last_life.exchange(a, std::memory_order_relaxed) == a;
+            const std::uint64_t before = form_last_print.exchange(id, std::memory_order_relaxed);
+            CoopPvpNative::CopyRecord rec{};
+            if (same_life && before != id && replay_taken == CoopHitReplay::kNoId &&
+                CoopRuntime::Read(a + CoopHitReplay::kHitRecord, rec.data(), sizeof rec) &&
+                CoopPvpNative::RecordHasAttack(rec)) {
+                const std::uint64_t attacker = CoopHitReplay::ResolveLifeAttacker(a, CoopRuntimeRead);
+                std::uint64_t table = 0, bsa = 0;
+                const bool own = attacker != 0 &&
+                                 CoopRuntime::Read(attacker + CoopBossNative::addr::kActorComponents, &table,
+                                                   sizeof table) &&
+                                 table != 0 &&
+                                 CoopRuntime::Read(table + CoopBossNative::addr::kComponentBsa, &bsa, sizeof bsa) &&
+                                 CoopEnemyFormsGame::IsForm(bsa);
+                if (own) {
+                    *sum = 0;
+                    if (const auto n = ++form_self_said; n <= 8 || (n & (n - 1)) == 0) {
+                        LOG_WARNING(Core, "coop: form: own swing on itself dropped (3c: must never happen; {} so far)", n);
+                    }
+                } else if (const auto n = ++form_hits_said; n <= 64 || (n & (n - 1)) == 0) {
+                    std::uint8_t player = 0;
+                    for (std::uint8_t m = 1; attacker != 0 && m <= coop::protocol::kMaxPlayers; ++m) {
+                        if (CoopPuppet::TheDirector().LivePvpActor(m) == attacker) {
+                            player = m;
+                        }
+                    }
+                    if (player != 0) {
+                        LOG_INFO(Core, "coop: form: hit from P{}'s copy (sum {}; {} hits so far)", player, *sum, n);
+                    } else {
+                        LOG_INFO(Core, "coop: form: hit from actor {:#x} (sum {}; {} hits so far)", attacker, *sum, n);
+                    }
+                }
+            }
+        }
         // pvp-knockdown-2 (coop_pvp_native.h CopySteps): a _Pvp copy's hits, read here too, where its step has them.
         // The record holds an attack for this one frame (the next step takes the emptied slot) and the walk runs
         // every two, so the walk read half of the hits with no count, no kind and no strength. The count is the
@@ -3554,11 +3614,17 @@ int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {
         return 0;
     }
     if (id == HOS_COOP_WRAP_SOUND_EMIT) {
-        // A sound the game starts (patch 0014): kept when it is on our own Link (coop_link_sound.h). Reads only.
+        // A sound the game starts (patch 0014): kept when it is on our own Link (coop_link_sound.h). While our Link
+        // is inside an enemy form, his own emits are answered here instead (design-form-sound: x0 = 0, the game's
+        // function not run, nothing caught or sent; the form body's own action makes the enemy's sounds).
         if (phase == 0) {
-            CoopLinkSound::OnEmit(x[0], x[1], [](std::uint64_t a, void* out, std::size_t n) {
-                return CoopRuntime::Read(a, out, n);
-            });
+            const auto read = [](std::uint64_t a, void* out, std::size_t n) { return CoopRuntime::Read(a, out, n); };
+            if (CoopEnemyFormsGame::OurFormOn() && CoopLinkSound::AnswerFormEmit(x[0], x[1], read)) {
+                x[0] = 0;
+                return 1;
+            }
+            CoopLinkSound::OnFormEmit(x[0], x[1], read);  // counts our form body's / the copies' emits only
+            CoopLinkSound::OnEmit(x[0], x[1], read);
         }
         return 0;
     }
@@ -5073,6 +5139,25 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
             }
             framed = 1;
         } else {
+            // design-form-move P1 (6): while a form is live (no event), the game's view moved onto the body by
+            // d = body place - Link place, both read here (Link is carried on the body a frame at a time).
+            std::uint64_t shift_form = 0;
+            std::optional<double> shifted;
+            if (const auto on = CoopEnemyFormsGame::ViewActors()) {
+                shift_form = on->first;
+                BridgeGuest guest;
+                std::array<float, 3> body{}, link{};
+                double moved = 0;
+                if (guest.Read(on->first + CoopPuppet::addr::kActorPosition, body.data(), sizeof body) &&
+                    guest.Read(on->second + CoopPuppet::addr::kActorPosition, link.data(), sizeof link) &&
+                    CoopFormCamera::ShiftOnto(eye, target, body, link, CoopEnemyFormsGame::CameraEvent(), &moved)) {
+                    shifted = moved;
+                    framed = 1;
+                }
+            }
+            if (const auto line = CoopFormCamera::TheShiftLog().Step(shift_form, shifted)) {
+                LOG_INFO(Core, "coop: enemy form: {}", *line);
+            }
             // Row 458 (coop_form_camera.h): a big form's camera, the game's own view stretched back and up, gliding on
             // swap in / out; at rest (no form, a Link-sized one) the game's view untouched. An event: the game's at once.
             const std::uint64_t now = SteadyMs();
@@ -5090,6 +5175,7 @@ COOP_HOOKSHOT_EXPORT int hos_coop_view(double eye[3], double target[3]) {
                          used.game_distance_m, used.k, used.h);
             }
         }
+        CoopFormCamera::PublishViewYaw(CoopFormCamera::ViewYaw(eye, target));  // (design-form-move P1 (3))
         CoopCamera::NoteView(eye, target);
         return framed;
     });
@@ -5142,8 +5228,8 @@ COOP_HOOKSHOT_EXPORT uint64_t hos_coop_pad(uint64_t buttons, int32_t stick[4]) n
                 for (int i = 0; i < 4; ++i) {
                     s[i] = pad.stick[i];
                 }
-                // Row 342: holding D-pad Down turns into the enemy form and back; while it is on the pad is the
-                // form's (coop_enemy_forms_game.h).
+                // Row 342: holding the left stick in opens the forms menu (design-ootrr-buttons); while a form is
+                // on the pad is the form's (coop_enemy_forms_game.h).
                 return CoopEnemyFormsGame::OnPad(pad.buttons, s, SteadyMs());
             });
         // (a test's view, LICHII_COOP_TEST_STATE: the last pad that came with buttons, and what the game got of it)

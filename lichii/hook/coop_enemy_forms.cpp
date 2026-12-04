@@ -52,7 +52,7 @@ bool HoldToggle::Step(bool held, std::uint64_t now_ms) {
     return false;
 }
 
-bool DownArmed(const ArmWorld& w) {
+bool StickArmed(const ArmWorld& w) {
     if (w.form_on) {
         return true;
     }
@@ -65,44 +65,103 @@ bool DownArmed(const ArmWorld& w) {
     return (w.adult_ok || !w.reading_adult.value_or(false)) && w.reading_life.value_or(1) > 0;
 }
 
-DownButton::Out DownButton::Step(bool held, std::uint64_t now_ms, bool armed) {
+StickButton::Out StickButton::Step(bool held, std::uint64_t now_ms, bool armed, bool stick_r) {
     Out out;
-    if (!armed) {
-        // The game's as it comes; a hold under way is dropped, so arming again starts afresh.
-        hold_.Reset();
-        fired_ = held;  // (still held when armed again: that hold is the game's, not a toggle)
-        out.down = held;
-        return out;
-    }
-    if (fired_ && held && !hold_.Started()) {
-        out.down = true;  // (a hold that began unarmed stays the game's until let go)
-        return out;
-    }
-    out.toggle = hold_.Step(held, now_ms);
-    if (out.toggle) {
-        fired_ = true;
-    }
-    // Every press is the game's at once (a short tap the same read it comes); only the rest of a hold that toggled
-    // (the form change itself) is not, so leaving the form never hands Link a held D-pad Down.
-    out.down = held && !fired_;
     if (!held) {
-        fired_ = false;
+        hold_.Reset();
+        fired_ = ours_ = game_ = false;
+        return out;
+    }
+    if (!armed) {
+        // A hold under way is dropped, so arming again starts afresh; an armed one stays kept until let go.
+        hold_.Reset();
+        fired_ = true;  // (still held when armed again: never a toggle)
+        if (!ours_) {
+            game_ = true;
+        }
+        out.to_game = !ours_;
+        return out;
+    }
+    if (!game_ && !fired_ && stick_r) {
+        // R3: both sticks in is OOTRR's Spawn enemies chord; the hold is the game's (as the strip's, ui::Strip).
+        hold_.Reset();
+        fired_ = true;
+        ours_ = false;
+        game_ = true;
+    }
+    if (game_) {
+        out.to_game = true;  // (a hold that began unarmed, or R3, stays the game's until let go)
+        return out;
+    }
+    ours_ = true;
+    if (!fired_) {
+        out.toggle = hold_.Step(true, now_ms);
+        fired_ = out.toggle;
     }
     return out;
 }
 
+// design-form-move P1 (3), gate KA1: row 0's Run is gone (R1: Stalchild run = 0), so the clause pinning it went.
 static_assert(kKinds[0].attack == verb::kBasicAttack && kKinds[0].a_verb == verb::kDisappear &&
-              kKinds[0].a_back == verb::kAppear && kKinds[0].walk == verb::kWalk && kKinds[0].run == verb::kRun);
+              kKinds[0].a_back == verb::kAppear && kKinds[0].walk == verb::kWalk);
 
-std::int32_t Driver::WantFor(float speed, float top) const {
+std::int32_t Driver::WantFor(float stick, std::int32_t now) const {
     const Kind& k = *kind_;
-    if (!(speed >= kStandOfTop * top)) {
-        return verb::kWait;  // (also a speed that is not a number)
+    if (!(stick > kStickDeadZone)) {
+        return verb::kWait;  // (also a length that is not a number)
     }
-    if (k.run != 0 && speed >= kRunOfTop * top) {
+    // Gate KA3: Run from kRunStick; a held Run is left only under kWalkStick.
+    if (k.run != 0 && (stick >= kRunStick || (now == k.run && stick >= kWalkStick))) {
         return k.run;
     }
     return k.walk;
+}
+
+float StickLength(std::int32_t x, std::int32_t y, float full) {
+    if (!(full > 0.0f)) {
+        return 0.0f;
+    }
+    const double l = std::hypot(static_cast<double>(x), static_cast<double>(y)) / static_cast<double>(full);
+    return std::isfinite(l) ? static_cast<float>(std::min(l, 1.0)) : 0.0f;
+}
+
+std::optional<Driver::EndBy> Driver::AnimEnd(Play& now, const Pad& pad, std::uint64_t frames) {
+    if (now.hit) {
+        return frames >= now.frames ? std::optional<EndBy>(EndBy::count) : std::nullopt;
+    }
+    if (pad.anim_command || pad.anim_frame) {
+        now.read = true;
+    }
+    if (frames >= kAnimNoteFrames && !now.command && pad.anim_command) {
+        now.command = pad.anim_command;  // (the clip the ask started, once it settled)
+    } else if (now.command && pad.anim_command && *pad.anim_command != *now.command && !now.seen_end) {
+        now.seen_end = EndBy::command;
+    }
+    if (pad.anim_frame) {
+        const float f = *pad.anim_frame;
+        if (now.last_frame && f < *now.last_frame && frames > kAnimNoteFrames && !now.seen_end) {
+            now.seen_end = EndBy::frame_back;  // (the clip ended and looped, or another began)
+        }
+        now.held = now.last_frame && f == *now.last_frame ? now.held + 1 : 0;
+        now.last_frame = f;
+    } else {
+        now.held = 0;
+    }
+    if (!now.read) {
+        // design-form-move P1 (5): only when the read gives nothing for the kind, its old count (the caller logs
+        // "form anim: UNREAD kind K": a row to fix, not a silent cut). No other count ends an ability.
+        return frames >= now.frames ? std::optional<EndBy>(EndBy::count) : std::nullopt;
+    }
+    if (frames < kAnimMinFrames) {
+        return std::nullopt;
+    }
+    if (now.seen_end) {
+        return now.seen_end;
+    }
+    if (now.held >= kAnimHeldCalls) {
+        return EndBy::frame_held;
+    }
+    return std::nullopt;
 }
 
 std::array<float, 3> Driver::Ahead(const Pad& pad, float m) const {
@@ -111,6 +170,16 @@ std::array<float, 3> Driver::Ahead(const Pad& pad, float m) const {
     }
     const float y = *pad.facing_yaw;
     return {pad.link_at[0] + m * std::sin(y), pad.link_at[1], pad.link_at[2] + m * std::cos(y)};
+}
+
+std::optional<std::array<float, 3>> Driver::Lead(const Pad& pad) {
+    if (!pad.body_at || !pad.stick_yaw || !std::isfinite(*pad.stick_yaw)) {
+        return std::nullopt;
+    }
+    const auto& b = *pad.body_at;
+    const float y = *pad.stick_yaw;
+    // (yaw as atan2(x, z): x = sin, z = cos, as Ahead and the crawl's SteerFor; the height stays the body's)
+    return std::array<float, 3>{b[0] + kLeadM * std::sin(y), b[1], b[2] + kLeadM * std::cos(y)};
 }
 
 std::optional<Move> Driver::Ability(std::int32_t v, std::uint64_t frames, const Pad& pad) {
@@ -158,15 +227,28 @@ std::optional<Move> Driver::PressFor(Button b, const Pad& pad) {
     return std::nullopt;
 }
 
-std::optional<Move> Driver::Locomotion(std::int32_t want, const Pad& pad) {
+std::optional<Move> Driver::Locomotion(std::int32_t want, std::optional<std::array<float, 3>> place) {
     Move m;
     m.verb = want;
-    if (want != verb::kWait) {
-        m.place = Ahead(pad, kAheadM);  // (far ahead: the carried body never arrives and stops)
-    }
+    m.place = place;
+    m.changed = false;  // (fact 2: a repeat only stores the place; another verb starts by itself, fact 4)
     asked_ = m;
     asked_frames_ = 0;
     return asked_;
+}
+
+std::optional<Move> Driver::Rest(const std::optional<Slot>& slot) {
+    const Kind& k = *kind_;
+    // M3: the slot may hold our walk / run only in a frame we asked it.
+    const bool ours = slot && (slot->verb == k.walk || (k.run != 0 && slot->verb == k.run));
+    if (ours && !wait_refused_) {
+        return Locomotion(verb::kWait, std::nullopt);
+    }
+    // The first frame at rest: Wait, unless the slot holds it already (or it was the last locomotion asked).
+    if (loco_ != verb::kWait && !(slot && slot->verb == verb::kWait)) {
+        return Locomotion(verb::kWait, std::nullopt);
+    }
+    return std::nullopt;
 }
 
 std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optional<Slot> slot) {
@@ -177,23 +259,15 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
         return asked_;
     }
     const Kind& k = *kind_;
-    // Link's locomotion want, held kHoldFrames before it counts.
-    const std::int32_t raw = WantFor(pad.speed, TopFor(pad.top));
+    // The player's want (design-form-move P1 (3)), worked out every frame, during an ability too, so the frame it ends
+    // the real want is asked. Wait at once; a move from Wait at once; Walk <-> Run only after kHoldFrames.
+    const std::int32_t raw = WantFor(pad.no_input ? 0.0f : pad.stick, want_);
     if (raw != raw_) {
         raw_ = raw;
         raw_from_ = frame;
     }
-    if (frame - raw_from_ + 1 >= kHoldFrames) {
+    if (raw_ == verb::kWait || want_ == verb::kWait || frame - raw_from_ + 1 >= kHoldFrames) {
         want_ = raw_;
-    }
-    // N2: the taken locomotion verb seen in the slot, then gone from it while still wanted.
-    if (loco_ != 0 && slot && !playing_) {
-        if (slot->verb == loco_) {
-            loco_seen_ = true;
-        } else if (loco_seen_ && want_ == loco_) {
-            left_ = Left{loco_, frame - loco_at_, slot->verb};
-            loco_seen_ = false;
-        }
     }
     if (appear_due_) {
         appear_due_ = false;  // (a busy answer asks it again through retry_)
@@ -207,7 +281,8 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     // with no place, for kHitFrames; not under the ground (sunk) and never again once the game refused it.
     if (pad.hit && !sunk_ && !hit_refused_) {
         if (playing_) {
-            ended_ = Ended{playing_->verb, frame - playing_->from, playing_->seen};
+            ended_ = Ended{playing_->verb, frame - playing_->from, playing_->seen, EndBy::hit, playing_->command,
+                           !playing_->read};
             playing_.reset();
         }
         kept_.reset();
@@ -230,24 +305,26 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     } else if (pad.second && k.r_verb != 0 && !sunk_) {
         press = Button::second;
     }
-    // An ability plays its frames: nothing asked meanwhile (no locomotion cutting it); a press is kept for its end.
+    // An ability (or a hop) plays to its animation's end (design-form-move P1 (5)): nothing asked meanwhile, no Wait
+    // either (M3 does not apply while one plays); a press is kept for its end.
     if (playing_) {
         Play& now = *playing_;
         if (slot && slot->verb == now.verb) {
             now.seen = true;
         }
         const std::uint64_t frames = frame - now.from;
-        if (frames < now.frames) {
+        const auto by = AnimEnd(now, pad, frames);
+        if (!by) {
             if (press) {
                 kept_ = Kept{*press, frame};
             }
             return std::nullopt;
         }
-        ended_ = Ended{now.verb, frames, now.seen};
+        ended_ = Ended{now.verb, frames, now.seen, *by, now.command, !now.read};
         playing_.reset();
-        loco_ = 0;  // (the locomotion want is asked again now, whatever was asked before the ability)
+        loco_ = 0;  // (the want is asked again now, whatever was asked before the ability)
     }
-    // A reaction the game plays on the form (a hit, Fall, Land) plays whole: nothing asked until it leaves.
+    // A move the game plays on the form (a hit, Fall, Land) plays whole: nothing asked (no Wait either) until it leaves.
     if (slot && slot->world) {
         if (press) {
             kept_ = Kept{*press, frame};
@@ -266,13 +343,22 @@ std::optional<Move> Driver::Step(const Pad& pad, std::uint64_t frame, std::optio
     if (sunk_) {
         return std::nullopt;  // under the ground: only A brings it up (the game's Stalchild walks only above)
     }
-    if (want_ != loco_) {
-        return Locomotion(want_, pad);
+    if (want_ != verb::kWait) {
+        if (const auto place = Lead(pad)) {
+            if (k.hop) {
+                // C3: one whole hop, asked as an ability with the lead place; the runner ends it.
+                Move m;
+                m.verb = k.walk;
+                m.place = place;
+                m.start_over = last_ability_ == m.verb;
+                asked_ = m;
+                asked_frames_ = std::max<std::uint64_t>(k.attack_frames, 1);
+                return asked_;
+            }
+            return Locomotion(want_, place);  // every frame, changed 0
+        }
     }
-    if (slot && slot->verb != want_ && frame - loco_at_ >= kReaskFrames) {
-        return Locomotion(want_, pad);  // (N2: the slot left the want; asked again at most every kReaskFrames)
-    }
-    return std::nullopt;
+    return Rest(slot);
 }
 
 void Driver::Answer(bool taken, std::uint64_t frame) {
@@ -280,22 +366,30 @@ void Driver::Answer(bool taken, std::uint64_t frame) {
         return;
     }
     if (!taken) {
-        retry_ = std::exchange(asked_, std::nullopt);
-        retry_frames_ = asked_frames_;
+        if (asked_frames_ != 0) {
+            retry_ = std::exchange(asked_, std::nullopt);
+            retry_frames_ = asked_frames_;
+        } else {
+            asked_.reset();  // (a busy locomotion ask: the next frame asks the want anyway)
+        }
         return;
     }
     const Kind& k = *kind_;
     const std::int32_t v = asked_->verb;
     if (asked_frames_ == 0) {
         loco_ = v;
-        loco_at_ = frame;
-        loco_seen_ = false;
+        wait_refused_ = false;
     } else {
         last_ability_ = v;
         if (k.a_press == APress::hide && k.a_verb != 0 && (v == k.a_verb || v == k.a_back)) {
             sunk_ = v == k.a_verb;
         }
-        playing_ = Play{v, frame, asked_frames_, false};
+        Play play;
+        play.verb = v;
+        play.from = frame;
+        play.frames = asked_frames_;
+        play.hit = v == verb::kInterruptSmallHit;  // (kHitFrames by its count)
+        playing_ = play;
     }
     asked_.reset();
 }
@@ -305,9 +399,8 @@ void Driver::Refused() {
         hit_refused_ = true;  // design-forms-pvp-hit P2: the kind's action root lacks it
     }
     if (asked_ && asked_frames_ == 0) {
-        loco_ = asked_->verb;  // (asked again only by the re-ask rule, never every frame)
-        loco_at_ = step_frame_;
-        loco_seen_ = false;
+        loco_ = asked_->verb;  // (a refused Wait is not asked again every frame)
+        wait_refused_ = wait_refused_ || asked_->verb == verb::kWait;
     }
     asked_.reset();
 }
@@ -342,6 +435,26 @@ std::optional<Stick> StickOnGround(const std::array<float, 16>& m, float stick_x
     const double dx = stick_x * rx + stick_y * fx, dz = stick_x * rz + stick_y * fz;
     s.yaw = static_cast<float>(std::hypot(dx, dz) > 1e-9 ? std::atan2(dx, dz) : std::atan2(fx, fz));
     return s;
+}
+
+std::optional<float> MoveYaw(std::optional<float> view_yaw, const std::optional<std::array<float, 16>>& clip_from_world,
+                             float stick_x, float stick_y) {
+    if (!clip_from_world) {
+        return std::nullopt;
+    }
+    const auto stick = StickOnGround(*clip_from_world, stick_x, stick_y);
+    if (!stick) {
+        return std::nullopt;
+    }
+    if (!view_yaw || !std::isfinite(*view_yaw)) {
+        return stick->yaw;
+    }
+    const auto up = StickOnGround(*clip_from_world, 0.0f, 1.0f);
+    if (!up) {
+        return stick->yaw;
+    }
+    const double turned = static_cast<double>(*view_yaw) + static_cast<double>(stick->yaw) - static_cast<double>(up->yaw);
+    return static_cast<float>(std::remainder(turned, 2.0 * 3.14159265358979323846));
 }
 
 std::string_view LeaveName(Leave l) {
@@ -403,6 +516,12 @@ NoStart CanStart(const StartWorld& w) {
     if (!w.link_life || *w.link_life <= 0) {
         return NoStart::dead;
     }
+    if (w.carried) {
+        return NoStart::carried;
+    }
+    if (w.lifting) {
+        return NoStart::carrying;
+    }
     if (w.event) {
         return NoStart::event;
     }
@@ -423,12 +542,14 @@ std::string_view NoStartName(NoStart n) {
     case NoStart::none: return "none";
     case NoStart::switch_off: return "forms are off";
     case NoStart::not_in_pack: return "the puppet pack has no form actor (made before forms, or with them off)";
-    case NoStart::not_killed: return "no enemy of this kind killed on this save yet";
+    case NoStart::not_killed: return "not enough kills of this kind on this save yet";
     case NoStart::event: return "an event";
     case NoStart::menu: return "a menu";
     case NoStart::in_air: return "not on the ground";
     case NoStart::adult: return "adult Link (this form is the child's: the Stalchild)";
     case NoStart::dead: return "no life";
+    case NoStart::carrying: return "holding something";
+    case NoStart::carried: return "being carried";
     }
     return "?";
 }
