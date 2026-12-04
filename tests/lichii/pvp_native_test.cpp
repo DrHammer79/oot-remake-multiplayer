@@ -1831,3 +1831,35 @@ TEST_CASE("pvp nut stun P1: the victim takes a nut's strike as a stun: no life, 
     CHECK(d->take == 0);
     CHECK(ApplyPathB(*d, false) == PathBApply::link_native);
 }
+
+TEST_CASE("pvp nut stun phase 3: a result about another player starts or ends the stun look on our copy of them") {
+    proto::PvpResult r;
+    r.player_number = 2;  // the victim
+    r.attacker = 1;
+    r.outcome = proto::PvpOutcome::taken;
+    r.amount = 0;
+    r.kind[0] = kNutFlashKind0;
+    r.kind[1] = kNutFlashKind1;
+    CHECK(CopyStunOf(r, 1) == CopyStunLook::start);  // the thrower's game
+    CHECK(CopyStunOf(r, 3) == CopyStunLook::start);  // a third game
+    CHECK(CopyStunOf(r, 2) == CopyStunLook::none);   // the victim: its own round
+    CHECK(CopyStunOf(r, 0) == CopyStunLook::none);
+    proto::PvpResult refused = r;
+    refused.outcome = proto::PvpOutcome::invincible;  // the stun mercy (or one runs)
+    CHECK(CopyStunOf(refused, 3) == CopyStunLook::none);
+    proto::PvpResult guarded = r;
+    guarded.outcome = proto::PvpOutcome::guarded;
+    CHECK(CopyStunOf(guarded, 3) == CopyStunLook::none);
+    proto::PvpResult other0 = r;  // another kind taking 0 (a seed in invincible frames): no look
+    other0.kind[0] = 0x00000001;
+    other0.kind[1] = 0x00000100;
+    CHECK(CopyStunOf(other0, 3) == CopyStunLook::none);
+    proto::PvpResult hit = other0;  // a damaging hit landed: their game ends the stun on its flinch
+    hit.amount = 1;
+    CHECK(CopyStunOf(hit, 3) == CopyStunLook::end);
+    CHECK(CopyStunOf(hit, 1) == CopyStunLook::end);
+    hit.outcome = proto::PvpOutcome::guard_broken;
+    CHECK(CopyStunOf(hit, 3) == CopyStunLook::end);
+    hit.outcome = proto::PvpOutcome::guarded;
+    CHECK(CopyStunOf(hit, 3) == CopyStunLook::none);
+}

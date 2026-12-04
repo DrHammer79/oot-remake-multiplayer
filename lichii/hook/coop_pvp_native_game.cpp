@@ -877,6 +877,19 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                "kind for it is not sent from now on", r.player_number, static_cast<int>(*key));
             }
         }
+        // design-pvp-nut-stun phase 3: the stun look on our copy of the victim (attacker's and third games)
+        switch (CoopPvpNative::CopyStunOf(r, self)) {
+        case CoopPvpNative::CopyStunLook::start:
+            CoopPvpStunGame::CopyLook(r.player_number, true);
+            LOG_INFO(Core, "coop: pvp stun: P{} was stunned by P{}'s nut (strike {}): stun look on our copy {} ms",
+                     r.player_number, r.attacker, r.seq, CoopPvpStun::kStunMs);
+            break;
+        case CoopPvpNative::CopyStunLook::end:
+            CoopPvpStunGame::CopyLook(r.player_number, false);
+            break;
+        case CoopPvpNative::CopyStunLook::none:
+            break;
+        }
         switch (CoopPvpNative::PlayResult(r, self)) {
         case CoopPvpNative::ResultPlay::replay_on_copy:
             if (const std::uint64_t actor = CoopPuppet::TheDirector().LivePvpActor(r.player_number)) {
