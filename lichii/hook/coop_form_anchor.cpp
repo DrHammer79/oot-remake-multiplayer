@@ -29,7 +29,123 @@ void Put64(std::array<std::uint8_t, FakeNode::kSize>& out, std::size_t at, std::
     std::memcpy(out.data() + at, &v, sizeof v);
 }
 
+// design-fix-493-2 10.3 / 11.1 (c_033.cpp main+0x5e8d00, c_004.cpp:8577-8771): our Link's attention receiver.
+namespace attn {
+constexpr std::uint64_t kReceiver = 0x158;     // [actor+0x270]+0x158 (coop_dbno_body.h attn::kComponentReceiver)
+constexpr std::uint64_t kRequestMask = 0x464;  // actor u32: OR of the request masks (G1: bits 0xC4 skip the update)
+constexpr std::uint32_t kGateRequestBits = 0xC4;
+constexpr std::uint64_t kRequestTree = 0x468;  // the request tree (coop_puppet.cpp: nodes left +0, right +8, key +0x18, mask +0x1c)
+constexpr std::uint64_t kAllCount = 0x28, kAllList = 0x30;  // s32 count, entry pointers (entry+0 -> record)
+constexpr std::uint64_t kStarts = 0x38;                     // s32 x 11 (+0x38..+0x60): category starts, -1 none
+constexpr std::size_t kStartSlots = 11;
+constexpr std::uint64_t kLockCount = 0x78, kLockList = 0x80;  // u32 count, node pointers (node+0 -> record)
+constexpr std::uint64_t kTimer = 0x180;                       // f32 (G2: > 1.19e-7 = the other path)
+constexpr std::uint64_t kFlags = 0x1bc;                       // u16 (G2: bit 0 clear = the other path)
+constexpr std::uint64_t kCommand = 0xc8, kResult = 0xcc;      // u32 command (1/2/3) and result flag
+constexpr std::uint64_t kRecordFlags = 0x20, kRecordState = 0x40;  // u16 (bit 0 valid), u32 (4 = leaving)
+constexpr std::uint32_t kMaxValid = 8;  // entries checked for `valid`
+}  // namespace attn
+
 }  // namespace
+
+std::string AttnLine(CoopPuppet::Guest& guest, std::uint64_t link, int frame, std::optional<std::int32_t> state,
+                     std::size_t nohit, bool placed) {
+    std::string out = "anchor attn: f " + std::to_string(frame);
+    std::uint32_t req = 0;
+    out += " req464 " + (guest.Read(link + attn::kRequestMask, &req, sizeof req) ? Hex(req) : std::string("-"));
+    const std::string tail = " state " + (state ? std::to_string(*state) : std::string("-")) + " nohit " +
+                             std::to_string(nohit) + " placed " + (placed ? "1" : "0");
+    std::uint64_t parts = 0, recv = 0;
+    if (link == 0 || !guest.Read(link + kActorComponents, &parts, sizeof parts) || parts == 0 ||
+        !guest.Read(parts + attn::kReceiver, &recv, sizeof recv) || recv == 0) {
+        return out + " recv none" + tail;
+    }
+    std::uint16_t flags = 0;
+    float timer = 0;
+    std::int32_t all = 0;
+    std::array<std::int32_t, attn::kStartSlots> starts{};
+    std::uint32_t lock = 0, cmd = 0, res = 0;
+    std::uint64_t all_list = 0, lock_list = 0;
+    if (!guest.Read(recv + attn::kFlags, &flags, sizeof flags) || !guest.Read(recv + attn::kTimer, &timer, sizeof timer) ||
+        !guest.Read(recv + attn::kAllCount, &all, sizeof all) ||
+        !guest.Read(recv + attn::kStarts, starts.data(), sizeof starts) ||
+        !guest.Read(recv + attn::kLockCount, &lock, sizeof lock) || !guest.Read(recv + attn::kCommand, &cmd, sizeof cmd) ||
+        !guest.Read(recv + attn::kResult, &res, sizeof res)) {
+        return out + " recv " + Hex(recv) + " unread" + tail;
+    }
+    guest.Read(recv + attn::kAllList, &all_list, sizeof all_list);
+    guest.Read(recv + attn::kLockList, &lock_list, sizeof lock_list);
+    // A list's entry i -> its record (0: unread / none).
+    const auto record = [&guest](std::uint64_t list, std::uint64_t i) {
+        std::uint64_t entry = 0, rec = 0;
+        if (list == 0 || !guest.Read(list + 8 * i, &entry, sizeof entry) || entry == 0 ||
+            !guest.Read(entry, &rec, sizeof rec)) {
+            return std::uint64_t{0};
+        }
+        return rec;
+    };
+    std::uint32_t valid = 0;
+    for (std::uint32_t i = 0; i < std::min(lock, attn::kMaxValid); ++i) {
+        std::uint16_t f = 0;
+        const std::uint64_t rec = record(lock_list, i);
+        if (rec != 0 && guest.Read(rec + attn::kRecordFlags, &f, sizeof f) && (f & 1) != 0) ++valid;
+    }
+    // rec0: the first lock node's record, else the first category-1 entry (start +0x3c, its end the first of
+    // +0x40..+0x60 not -1, else the count: c_033.cpp:39115-39142).
+    std::uint64_t rec0 = 0;
+    if (lock >= 1) {
+        rec0 = record(lock_list, 0);
+    } else if (const std::int32_t start = starts[1]; start >= 0) {
+        std::int32_t end = all;
+        for (std::size_t i = 2; i < attn::kStartSlots; ++i) {
+            if (starts[i] != -1) {
+                end = starts[i];
+                break;
+            }
+        }
+        if (end > start) rec0 = record(all_list, static_cast<std::uint64_t>(start));
+    }
+    char num[32];
+    std::snprintf(num, sizeof num, "%g", static_cast<double>(timer));
+    out += " flags1bc " + Hex(flags) + " t180 " + num + " all " + std::to_string(all) + " cat1 " +
+           std::to_string(starts[1]) + " starts";
+    for (const std::int32_t v : starts) out += " " + std::to_string(v);
+    out += " lock " + std::to_string(lock) + " valid " + std::to_string(valid);
+    std::uint16_t rf = 0;
+    std::uint32_t rs = 0;
+    if (rec0 != 0 && guest.Read(rec0 + attn::kRecordFlags, &rf, sizeof rf) &&
+        guest.Read(rec0 + attn::kRecordState, &rs, sizeof rs)) {
+        out += " rec0 " + Hex(rf) + " st " + std::to_string(rs);
+    } else {
+        out += " rec0 - st -";
+    }
+    return out + " cmd " + std::to_string(cmd) + " res " + std::to_string(res) + tail;
+}
+
+std::string RequestList(CoopPuppet::Guest& guest, std::uint64_t actor) {
+    std::string out;
+    std::uint64_t root = 0;
+    std::vector<std::uint64_t> todo;
+    if (guest.Read(actor + attn::kRequestTree, &root, sizeof root) && root != 0) todo.push_back(root);
+    int listed = 0;
+    while (!todo.empty() && listed < 12) {
+        const std::uint64_t node = todo.back();
+        todo.pop_back();
+        std::uint64_t left = 0, right = 0;
+        std::uint32_t key = 0, mask = 0;
+        if (!guest.Read(node, &left, sizeof left) || !guest.Read(node + 8, &right, sizeof right) ||
+            !guest.Read(node + 0x18, &key, sizeof key) || !guest.Read(node + 0x1c, &mask, sizeof mask)) {
+            break;
+        }
+        char req[40];
+        std::snprintf(req, sizeof req, " %08x:%08x", key, mask);
+        out += req;
+        ++listed;
+        if (right != 0) todo.push_back(right);
+        if (left != 0) todo.push_back(left);
+    }
+    return out.empty() ? std::string(" none") : out;
+}
 
 std::vector<EntityOff::Set> EntityOff::Off(const std::vector<Body>& now) {
     std::vector<Set> calls;
@@ -146,6 +262,44 @@ void Anchor::Begin(CoopPuppet::Guest& guest, std::uint64_t main, std::uint64_t l
     } else {
         self_locks_ = 0;
         Show(guest);
+    }
+    // design-fix-493-2 10.4 + 11.4: the phase 2 gate log (read only).
+    if (attn_.spells < AttnLog::kSpells || attn_.frame >= 0) {
+        const auto line = [&](int f) {
+            return AttnLine(guest, link_, f, StateNow(guest), no_hit_.Count(), placed_last);
+        };
+        if (form_ == 0) {
+            attn_.frame = -1;
+            if (!keep_hidden || !hidden_) attn_.before = line(-1);  // (form to form: the gap is no Link frame)
+        } else {
+            if (form_ != was && attn_.spells < AttnLog::kSpells) {
+                ++attn_.spells;
+                attn_.frame = 0;
+                attn_.late = 0;
+                attn_.reqs_said = false;
+                if (!attn_.before.empty()) say_(std::exchange(attn_.before, std::string()));
+            } else if (form_ != was) {
+                attn_.frame = -1;  // (a fourth spell: nothing)
+            }
+            if (attn_.frame >= 0) {
+                const int f = attn_.frame++;
+                bool due = f <= AttnLog::kEarly;
+                if (!due && f % AttnLog::kEvery == 0 && attn_.late < AttnLog::kLate) {
+                    ++attn_.late;
+                    due = true;
+                }
+                if (due) {
+                    say_(line(f));
+                    std::uint32_t req = 0;
+                    if (!attn_.reqs_said && guest.Read(link_ + attn::kRequestMask, &req, sizeof req) &&
+                        (req & attn::kGateRequestBits) != 0) {
+                        attn_.reqs_said = true;
+                        say_("anchor attn: req464 " + Hex(req) + " has bits 0xc4 (G1): Link's requests" +
+                             RequestList(guest, link_));
+                    }
+                }
+            }
+        }
     }
 }
 
