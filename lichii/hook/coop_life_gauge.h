@@ -229,7 +229,7 @@ private:
 // at-once path L_71033bc204 writes them: flags +1920 = (flags & ~0x30) | 0x21, life +1876, shown life +1872 =
 // (float)life, max +1884, shown max +1880 = (float)max; so no drain, refill or container animation plays for a swap.
 // Any other write (FormGaugeSteps::kSelfHeal) means another intake took Link's pair in (STILL FOUGHT, the proof line for
-// sites 3-4 of the design). Without patch 0074 (the Lichii emulator, an older Hookshot) Intake is never called,
+// sites 3-4 of the design). Without patch 0074 (the Lichii emulator, an older Hookshot) site 1 never calls,
 // Hooked() stays false and no form pair is published: the gauge keeps Link's hearts (row 475's stop-gap, no loop).
 // PlayerStatus and Link's Life are never written.
 struct FormPair {
@@ -288,18 +288,19 @@ public:
         std::lock_guard lock(mutex_);
         return pair_;
     }
-    // Patch 0074's answer (HOS_COOP_WORLD_GAUGE_INTAKE): the gauge just read Link's pair into *life / *max; with a form
-    // on they become the form's. Returns true for the first substituted call of a form (one log line).
+    // Patch 0074's answer (HOS_COOP_WORLD_GAUGE_INTAKE / _REFRESH_INTAKE): the gauge just read Link's pair into *life /
+    // *max; with a form on they become the form's. Returns true for the first substituted call of a form (one log line).
     bool Intake(std::int32_t* life, std::int32_t* max) {
-        hooked_.store(true, std::memory_order_relaxed);
         std::lock_guard lock(mutex_);
         if (!pair_ || life == nullptr || max == nullptr) return false;
         *life = pair_->life;
         *max = pair_->max;
         return !std::exchange(intakes_said_, true);
     }
-    // The run-time switch: true once patch 0074's hook has called Intake (this Hookshot has it). Until then no form
-    // pair is published and the gauge keeps Link's hearts.
+    // The run-time switch (design-fix-496 answer to G2): on at the first call from site 1, the gauge's per-frame update
+    // (HOS_COOP_WORLD_GAUGE_INTAKE), never from the refresh sites (hooked alone they would bring row 475's loop back).
+    // Returns true the first time (one log line). Until then no form pair is published: the gauge keeps Link's hearts.
+    bool SeeUpdate() { return !hooked_.exchange(true, std::memory_order_relaxed); }
     bool Hooked() const { return hooked_.load(std::memory_order_relaxed); }
     // The life gauge caller: a form ended and its at-once write of Link's pair is still owed.
     bool EndPending() {
