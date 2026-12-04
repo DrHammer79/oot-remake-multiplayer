@@ -154,6 +154,53 @@ inline bool IsNutFlash(std::uint32_t kind0, std::uint32_t kind1, std::int32_t am
     return IsNutFlashWords(kind0, kind1) && amount == 0;
 }
 
+// design-pvp-nut-stun phase 4 (sweep item 19): the other stun sources. The boomerang's record on a `_Pvp` copy has
+// the kind words 00000001 00000100 and the game counts 1 for it (Item_Boomerang AttackParam BaseAttackPower 1):
+// P 11643 ("U2 record .. +0x228 1): .. 00000001 00000001 00000100 00000014"), the only one of the 22 records of that
+// play with these words (review-0140-f section 3; N6: one record, every table hit is logged by name). It keeps its
+// damage exactly as today (a sword-filed strike) and the victim ALSO starts the stun round from the taken strike's
+// words (StunAfterHit). The hookshot's tip has no words in any log: it is recognised from the code path (HookRuleOf),
+// never from a word pair.
+inline constexpr std::uint32_t kBoomerangKind0 = 0x00000001;
+inline constexpr std::uint32_t kBoomerangKind1 = 0x00000100;
+enum class StunKind : std::uint8_t { none, nut, boomerang };
+inline StunKind StunKindOf(std::uint32_t kind0, std::uint32_t kind1) {
+    if (IsNutFlashWords(kind0, kind1)) return StunKind::nut;
+    if (kind0 == kBoomerangKind0 && kind1 == kBoomerangKind1) return StunKind::boomerang;
+    return StunKind::none;
+}
+inline const char* StunKindName(StunKind k) {
+    switch (k) {
+    case StunKind::none: return "none";
+    case StunKind::nut: return "nut";
+    case StunKind::boomerang: return "boomerang";
+    }
+    return "?";
+}
+
+// Phase 4, the thrower's hook rule (design 4.4, fact 22). (A) the record's attacker is our own hook actor (an own
+// shot of cause hookshot): the existing shot path sends it naming the hook; counted 0 it is a stun. (B) the attacker
+// is our Link, the game counted 0, the kind is not the nut's and our own hook is OUT (an own shot of cause hookshot
+// noted within kHookOutUs: Link cannot swing a sword while the tip flies): sent as shot / 0 naming that hook. Anything
+// else (a count above 0, no made id) is sent exactly as today; not a hook at all: not_hook (no log line).
+inline constexpr std::uint64_t kHookOutUs = 100'000;  // our rule: three frames at 30 fps (own shots noted every 33 ms)
+struct HookHit {
+    bool attacker_our_hook = false;  // (A)
+    bool our_link = false;           // the record names our Link (not already the nut's stun)
+    std::int32_t counted = 0;        // the game's count (+0x228)
+    bool nut_kind = false;           // the nut flash's words
+    bool hook_out = false;           // (B) an own hook noted within kHookOutUs
+    bool hook_made = false;          // that hook (A: the attacker, B: the one out) names a made object
+};
+enum class HookRule : std::uint8_t { not_hook, stun, today };
+inline HookRule HookRuleOf(const HookHit& h) {
+    if (h.attacker_our_hook) return h.counted == 0 && h.hook_made ? HookRule::stun : HookRule::today;
+    if (h.our_link && h.hook_out) {
+        return h.counted == 0 && !h.nut_kind && h.hook_made ? HookRule::stun : HookRule::today;
+    }
+    return HookRule::not_hook;
+}
+
 // The strike's source, or nothing when the record is not ours (an enemy's,
 // another player's shot, an object of no one). Every item that can hit a
 // player is one of these (gap 8, reports/pvp-study.md): the sword, the
@@ -1061,9 +1108,22 @@ struct PathBDecision {
 struct StunGate {
     bool refused = false;
     bool carried = false;
+    // Phase 4: the strike object's DamageCause (MadePaths::Cause, from the thrower's OBJECT_SPAWN; 0 not known).
+    std::uint8_t object_cause = 0;
 };
-inline bool IsStunStrike(const proto::PvpStrike& s, std::int32_t take) {
-    return s.source == proto::PvpSource::shot && take == 0 && IsNutFlash(s.kind[0], s.kind[1], s.amount);
+// Phase 4: or a shot / 0 whose object is the thrower's hookshot tip (its kind words are in no log: the hook is known
+// by its object, review-0140-f s3). A hook whose object the spawn sync never told us is a no-life hit (as before).
+inline bool IsStunStrike(const proto::PvpStrike& s, std::int32_t take, std::uint8_t object_cause = 0) {
+    if (s.source != proto::PvpSource::shot || take != 0 || s.amount != 0) return false;
+    return IsNutFlashWords(s.kind[0], s.kind[1]) ||
+           object_cause == static_cast<std::uint8_t>(proto::DamageCause::hookshot);
+}
+// Phase 4: a taken damaging strike that ALSO stuns (the boomerang, by its kind words): the victim starts the round
+// after the hit (CoopPvpStunGame::Start, after_hit: the hit's own flinch passes first). Its damage is never touched:
+// the stun mercy refuses only the round (review-0140-f s1); a carried Link is never stunned (gate S1).
+inline bool StunAfterHit(const proto::PvpStrike& s, const PathBDecision& d, bool carried) {
+    return !carried && !d.stun && d.result.outcome == proto::PvpOutcome::taken && d.take > 0 &&
+           StunKindOf(s.kind[0], s.kind[1]) == StunKind::boomerang;
 }
 
 // Path B: the checks, the guard, the mercy, the amount. Nothing when the
@@ -1130,7 +1190,7 @@ inline std::optional<PathBDecision> DecidePathB(const proto::PvpStrike& s, bool 
         known->Note(s.player_number, in.weapon, s.kind, count.amount);
     }
     d.from = count.from;
-    if (IsStunStrike(s, count.amount)) {
+    if (IsStunStrike(s, count.amount, stun_gate.object_cause)) {
         // design-pvp-nut-stun: no life, no replay of the nut's record (the Player ignores it, fact 10): the stun is
         // our Link's own Paralyze (PathBApply::stun). Carried by another player (gate S1): kept off, as a downed
         // Link. One runs or just ended (the stun mercy): answered invincible. Nothing happens either way.
@@ -1944,6 +2004,11 @@ enum class CopyStunLook : std::uint8_t { none, start, end };
 inline CopyStunLook CopyStunOf(const proto::PvpResult& r, std::uint8_t self) {
     if (self == 0 || r.player_number == self || r.player_number == 0) return CopyStunLook::none;
     if (r.outcome == proto::PvpOutcome::taken && r.amount == 0 && IsNutFlashWords(r.kind[0], r.kind[1])) {
+        return CopyStunLook::start;
+    }
+    // Phase 4: the boomerang's taken hit stuns too (StunAfterHit). (A hook's stun has no words: not seen here.)
+    if (r.outcome == proto::PvpOutcome::taken && r.amount > 0 &&
+        StunKindOf(r.kind[0], r.kind[1]) == StunKind::boomerang) {
         return CopyStunLook::start;
     }
     const bool landed = r.outcome == proto::PvpOutcome::taken || r.outcome == proto::PvpOutcome::guard_broken;
