@@ -366,9 +366,32 @@ try {
     $ew = [int]([math]::Floor($c4[0] / 8) * 8); $eh = [int]([math]::Floor($c4[1] / 8) * 8)
     Check ($sh.HOS_ASPECT -eq "$($c4[0]):$($c4[1])" -and $sh.HOS_OUTPUT_RES -eq "${ew}x${eh}" -and $sh.HOS_WINDOW_SIZE -eq "$([int][math]::Round($c4[0] * 96 / 144))x$([int][math]::Round($c4[1] * 96 / 144))") "row 301: game switches for that half: shape, size (8-pixel steps), the window at 96 dpi ($($sh.HOS_ASPECT) $($sh.HOS_OUTPUT_RES) $($sh.HOS_WINDOW_SIZE))"
     Check ($c4[0] / $c4[1] -lt 1.0 -and $c4[0] / $c4[1] -gt 0.85) "row 301: a 4K half is about 8:9, narrower than 5:4 (Hookshot patch 0047 takes it: $([math]::Round($c4[0] / $c4[1], 4)))"
-    $own = Get-KitLocalShapeEnv $c4 144 1080
-    $ow, $oh = $own.HOS_OUTPUT_RES -split 'x'
-    Check ($own.HOS_ASPECT -eq $sh.HOS_ASPECT -and [int]$oh -eq 1080 -and [math]::Abs([int]$ow / 1080 - $c4[0] / $c4[1]) -lt 0.01) "row 301: a player's own lower output_res (1080) keeps its height, at the window's shape ($($own.HOS_OUTPUT_RES))"
+    # Row 451 (the owner's 4K at 150 %, output_res 1920x1080): the picture in physical pixels, never the own HEIGHT kept
+    # (it was 1008x1080 in a 1898 x 2032 half, stretched 1.9x); the owner's own half: 1896x2032.
+    $own = Get-KitLocalShapeEnv @(1898, 2032) 144 @(1920, 1080)
+    Check ($own.HOS_OUTPUT_RES -eq '1896x2032' -and $own.HOS_ASPECT -eq '1898:2032' -and $own.HOS_WINDOW_SIZE -eq '1265x1355') "row 451: 4K at 150 %, output_res 1920x1080: the half's own physical pixels ($($own.HOS_OUTPUT_RES) $($own.HOS_WINDOW_SIZE))"
+    $own = Get-KitLocalShapeEnv $c4 144 @(1920, 1080)
+    Check ($own.HOS_OUTPUT_RES -eq $sh.HOS_OUTPUT_RES) "row 451: 4K half, output_res 1920x1080 as no output_res: full size ($($own.HOS_OUTPUT_RES))"
+    $own = Get-KitLocalShapeEnv $c4 144 @(3840, 2160)
+    Check ($own.HOS_OUTPUT_RES -eq $sh.HOS_OUTPUT_RES) "row 451: 4K half, output_res 3840x2160: full size, never above the window ($($own.HOS_OUTPUT_RES))"
+    # (1080p screen at 100 %: a 952 x 1009 half; 1440p at 100 %: 1272 x 1369; output_res at the screen: full size)
+    $p1 = Get-KitLocalShapeEnv @(952, 1009) 96 @(1920, 1080)
+    Check ($p1.HOS_OUTPUT_RES -eq '952x1008' -and $p1.HOS_WINDOW_SIZE -eq '952x1009') "row 451: 1080p half at output_res 1920x1080: its own pixels ($($p1.HOS_OUTPUT_RES))"
+    $p2 = Get-KitLocalShapeEnv @(1272, 1369) 96 @(2560, 1440)
+    Check ($p2.HOS_OUTPUT_RES -eq '1272x1368') "row 451: 1440p half at output_res 2560x1440: its own pixels ($($p2.HOS_OUTPUT_RES))"
+    # (a player who lowered output_res keeps that density: 1280x720 in a 1440p half whose 16:9 band was 1272 wide: full;
+    # 1280x720 in the 4K half (band 1898 wide): 1280/1898 each way; 640x360 in a 1080p half: 640/952 each way)
+    $l1 = Get-KitLocalShapeEnv @(1272, 1369) 96 @(1280, 720)
+    Check ($l1.HOS_OUTPUT_RES -eq '1272x1368') "row 451: 1440p half, output_res 1280x720 (band 1272): full ($($l1.HOS_OUTPUT_RES))"
+    $l2 = Get-KitLocalShapeEnv @(1898, 2032) 144 @(1280, 720)
+    $lw, $lh = $l2.HOS_OUTPUT_RES -split 'x'
+    Check ([int]$lw -eq 1280 -and [math]::Abs([int]$lh - 2032 * 1280 / 1898) -le 8) "row 451: 4K half, output_res 1280x720: the density it had (1280 of a 1898 band, $($l2.HOS_OUTPUT_RES))"
+    $l3 = Get-KitLocalShapeEnv @(952, 1009) 96 @(640, 360)
+    $lw, $lh = $l3.HOS_OUTPUT_RES -split 'x'
+    Check ([int]$lw -eq 640 -and [math]::Abs([int]$lh - 1009 * 640 / 952) -le 8) "row 451: 1080p half, output_res 640x360: lowered as before ($($l3.HOS_OUTPUT_RES))"
+    # (a quarter of a 1080p screen, wider than 16:9 is not: 952 x 480: the band is its height's 16:9, 853; 1280x720 >= it: full)
+    $l4 = Get-KitLocalShapeEnv @(952, 480) 96 @(1280, 720)
+    Check ($l4.HOS_OUTPUT_RES -eq '952x480') "row 451: a wide quarter: full ($($l4.HOS_OUTPUT_RES))"
     $big = Get-KitLocalShapeEnv @(3824, 4200) 96
     $bw, $bh = $big.HOS_OUTPUT_RES -split 'x'
     Check ([int]$bw * [int]$bh -le 5120 * 2880 -and [math]::Abs([int]$bw / [int]$bh - 3824 / 4200) -lt 0.01) "row 301: a half of an 8K screen: at most 5120 x 2880's pixels, its shape kept ($($big.HOS_OUTPUT_RES))"
@@ -377,10 +400,10 @@ try {
     $q = Get-KitLocalShapeEnv $qc 144
     Check ($qc[0] -eq 1920 - $fw -and $qc[1] -eq 1050 - $fh -and $q.HOS_ASPECT -eq "$($qc[0]):$($qc[1])") "row 301: 4K, a quarter: its own shape ($($q.HOS_ASPECT))"
     Write-File (Join-Path $root 'opts\longshot_options.ini') "output_res=1920x1080`r`nfullscreen=0`r`n"
-    Check ((Get-KitLocalOutputHeight (Join-Path $root 'opts')) -eq 1080) 'row 301: the player''s own output_res height is read'
+    Check ((Get-KitLocalOutputHeight (Join-Path $root 'opts')) -eq 1080 -and ((Get-KitLocalOutputSize (Join-Path $root 'opts')) -join 'x') -eq '1920x1080') 'row 301/451: the player''s own output_res is read'
     Write-File (Join-Path $root 'opts\longshot_options.ini') "output_res=2`r`n"
-    Check ((Get-KitLocalOutputHeight (Join-Path $root 'opts')) -eq 2160) 'row 301: an output_res number saved before (2: 3840 x 2160)'
-    Check ((Get-KitLocalOutputHeight (Join-Path $root 'none')) -eq 0) 'row 301: no options file: the game''s own'
+    Check ((Get-KitLocalOutputHeight (Join-Path $root 'opts')) -eq 2160 -and ((Get-KitLocalOutputSize (Join-Path $root 'opts')) -join 'x') -eq '3840x2160') 'row 301/451: an output_res number saved before (2: 3840 x 2160)'
+    Check ((Get-KitLocalOutputHeight (Join-Path $root 'none')) -eq 0 -and ((Get-KitLocalOutputSize (Join-Path $root 'none')) -join 'x') -eq '0x0') 'row 301/451: no options file: the game''s own'
     Initialize-KitLocalWin32
     $dpi = [KitLocalWin32]::Dpi(); $fr = [KitLocalWin32]::Frame($dpi); $wa = [KitLocalWin32]::WorkArea()
     Check ($dpi -ge 96 -and $fr[0] -lt 0 -and $fr[1] -lt $fr[0] -and $fr[2] -gt 0) "row 301: this PC's DPI ($dpi) and the window frame there ($($fr -join ','))"
@@ -425,6 +448,53 @@ try {
     Check (-not [KitLocalWin32]::FillsScreen([IntPtr]::Zero)) 'from the game: no window is not a full-screen one (game 1''s window is placed only when not full screen)'
     Check ((Read-File (Join-Path $scripts 'collect-logs.ps1')).Contains("local-players")) 'collect-logs takes the local players'' logs'
     Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -match '(?m)^#\s*local_fps') 'coop-options.ini explains local_fps'
+    # Row 446: Start from a game 1 started alone restarts it with its part's shape (Restart-KitLocalHost), into the same
+    # session; it is never lost: a close not taken or a game not found keeps it running as it is.
+    $sleeper = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 120' -WindowStyle Hidden -PassThru
+    $sleeperExe = (Get-Command powershell.exe).Source
+    $lay = Get-KitLocalLayout 2 @(0, 0, 1920, 1040)
+    $kill = { param($p) $p.Kill(); $true }
+    $env:HOS_RESTART_OF = '4242'; $env:LICHII_COOP_COLOR = 'blue'; Remove-Item -Path env:OOT_COOP_LOCAL_HOST -ErrorAction SilentlyContinue
+    $global:r446 = $null
+    $r = Restart-KitLocalHost $sleeperExe $sleeper.Id 27561 'pw446' 0 $lay -CloseSeconds 10 -Close { param($p) $false } -Launch { $global:r446 = 'called'; [pscustomobject]@{ HasExited = $true; Id = 0 } }
+    Check ($r.State -eq 'kept' -and -not $sleeper.HasExited -and $null -eq $global:r446) "row 446: the close not taken: game 1 keeps running, nothing started ($($r.Why))"
+    $r = Restart-KitLocalHost 'C:\not\this.exe' $sleeper.Id 27561 'pw446' 0 $lay -Close $kill -Launch { [pscustomobject]@{ HasExited = $true; Id = 0 } }
+    Check ($r.State -eq 'kept' -and -not $sleeper.HasExited) 'row 446: another exe under that process number: never closed'
+    $r = Restart-KitLocalHost $sleeperExe $sleeper.Id 27561 'pw446' 0 $lay -CloseSeconds 10 -Close $kill -Launch {
+        $global:r446 = @{ Aspect = "$env:HOS_ASPECT"; Out = "$env:HOS_OUTPUT_RES"; Local = "$env:OOT_COOP_LOCAL_HOST"; Pad = "$env:LICHII_COOP_PAD"
+            Kb = "$env:LICHII_COOP_KEYBOARD"; Full = "$env:HOS_FULLSCREEN"; Again = "$env:HOS_RESTART_OF"; Color = "$env:LICHII_COOP_COLOR"; Fov = "$env:HOS_FOV_DEFAULT" }
+        [pscustomobject]@{ HasExited = $true; Id = 0 } }
+    $c1 = $lay.Clients[0]
+    Check ($r.State -eq 'restarted' -and $sleeper.HasExited -and $r.Game) 'row 446: game 1 closed and started again'
+    Check ($global:r446.Aspect -eq "$($c1[0]):$($c1[1])" -and $global:r446.Out -match '^\d+x\d+$') "row 446: game 1 starts again with its half's shape ($($global:r446.Aspect), $($global:r446.Out))"
+    Check ($global:r446.Local -eq '27561:pw446') 'row 446: game 1 hosts the same session again (same port and password: the others join it)'
+    Check ($global:r446.Pad -eq '1' -and $global:r446.Kb -eq 'focus' -and $global:r446.Full -eq '0' -and $global:r446.Fov -eq "$script:KitLocalFov") 'row 446: game 1 as Start Squadala starts it (controller 1, keyboard, a window, local FOV)'
+    Check ($global:r446.Again -eq '' -and $global:r446.Color -eq 'blue') 'row 446: no HOS_RESTART_OF of the old game; its kit colour kept'
+    Check ("$env:HOS_RESTART_OF" -eq '4242' -and -not $env:OOT_COOP_LOCAL_HOST -and -not $env:HOS_ASPECT) 'row 446: the launcher''s own variables are put back'
+    $r = Restart-KitLocalHost $sleeperExe $sleeper.Id 27561 'pw446' 0 $lay -Close $kill -Launch { [pscustomobject]@{ HasExited = $true; Id = 0 } }
+    Check ($r.State -eq 'kept' -and $r.Why -match 'not found') 'row 446: game 1 already gone: nothing closed or started'
+    $s2 = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 120' -WindowStyle Hidden -PassThru
+    $r = Restart-KitLocalHost $sleeperExe $s2.Id 27561 'pw446' 0 $lay -CloseSeconds 10 -Close $kill -Launch { $null }
+    Check ($r.State -eq 'lost' -and $r.Why -match 'did not start again') 'row 446: the start again failed (twice): said, not hidden'
+    Remove-Item -Path env:HOS_RESTART_OF, env:LICHII_COOP_COLOR -ErrorAction SilentlyContinue
+    # (lost: the player is told on the screen and in the kit's log, and no game is started without its host)
+    $s3 = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-Command', 'Start-Sleep 120' -WindowStyle Hidden -PassThru
+    $global:told446 = @()
+    $script:KitLocalNotify = { param($t) $global:told446 += $t }
+    $realRestart = ${function:Restart-KitLocalHost}
+    ${function:Restart-KitLocalHost} = { param($Exe, $HostPid) @{ State = 'lost'; Game = $null; Why = 'Game 1 did not start again: test.' } }
+    $null = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 3 27561 'pw-from-game' $s3.Id $result -Restart -Pause 0 6>$null)
+    ${function:Restart-KitLocalHost} = $realRestart
+    $script:KitLocalNotify = $null
+    try { $s3.Kill() } catch { }
+    $lostSaid = Read-File $result
+    Check ($global:told446.Count -eq 1 -and $global:told446[0] -match 'did not start again' -and $global:told446[0] -match 'Start Squadala') "row 446: lost: the player is told on the screen ($($global:told446 -join ' | '))"
+    Check ((Read-File (Join-Path $kit 'logs\local-coop.log')) -match 'game 1 closed to restart and did not start again') 'row 446: lost: the kit''s logs\local-coop.log says it (collect-logs takes logs\*.log)'
+    Check ($lostSaid -match '(?m)^started=?$' -and $lostSaid -match '(?m)^failed=2,3?$') "row 446: lost: no game started without its host ($lostSaid)"
+    $null = @(Add-KitLocalCoop $kit (Join-Path $game 'longshot.exe') 2 27561 'pw-from-game' $sleeper.Id $result -Restart -Pause 0 6>$null)
+    Check ((Read-File $result) -match '(?m)^problem=Game 1 \(process \d+\) was not found') 'row 446: Add-KitLocalCoop -Restart: a restart that did not happen is the page''s problem line; the others still start'
+    Check ((Read-File $result) -match '(?m)^failed=2\r?$') 'row 446: Add-KitLocalCoop -Restart: player 2 still tried (this made-up exe does not start)'
+    Check ($start.Contains('-Restart:$Restart') -and $start.Contains('[switch]$Restart')) 'row 446: local-coop-start.ps1 passes -Restart on'
     # Split screen: one game for every player (Start-KitLocalSplit), else one window each.
     $exe1 = Join-Path $game 'longshot.exe'
     $answerFile = Join-Path $game 'coop-local-split.txt'
@@ -451,9 +521,15 @@ try {
     $global:splitLaunches = 0
     Check ($null -eq (Start-KitLocalSplit $kit $exe1 2 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: off with coop-options.ini local_split = off'
     Check ($global:splitLaunches -eq 0) 'split screen off: the game is not started for it'
-    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`n"   # (no line: on by default, DONE MEANS ON)
-    Check (Get-KitLocalSplitWanted $kit) 'split screen: on by default (no local_split line)'
-    Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -notmatch '(?m)^local_split') 'the shipped coop-options.ini does not turn split screen off'
+    # Row 439: off by default (a local co-op start opens a window per player; the one-game split was never seen working in a
+    # player's game, and players who pressed 2 said nothing happened). Only local_split = on tries it.
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`n"
+    Check (-not (Get-KitLocalSplitWanted $kit)) 'row 439: split screen off by default (no local_split line): a window per player'
+    $global:splitLaunches = 0
+    Check ($null -eq (Start-KitLocalSplit $kit $exe1 2 -Launch (& $launchWith "on 2`n") -Close $close) -and $global:splitLaunches -eq 0) 'row 439: no local_split line: no split game is started'
+    Check ((Read-File (Join-Path $release 'kit\coop-options.ini')) -notmatch '(?m)^\s*local_split\s*=\s*on') 'row 439: the shipped coop-options.ini does not turn split screen on'
+    Write-File (Join-Path $kit 'coop-options.ini') "color = red`r`nlocal_split = on`r`n"   # (the tests below: split screen asked for)
+    Check (Get-KitLocalSplitWanted $kit) 'split screen: on with coop-options.ini local_split = on'
     Check ($null -eq (Start-KitLocalSplit $kit $exe1 1 -Launch (& $launchWith "on 2`n") -Close $close)) 'split screen: never for one player'
     Write-File $answerFile "failed: an old answer`n"
     $env:LICHII_COOP_PAD = 'kept'
@@ -477,6 +553,39 @@ try {
     Check ($null -eq $fallback -and $global:goneGame.Closed -eq 0) 'split screen: the game closed by itself: one window each, nothing to close'
     Check ((Read-KitLocalSplitAnswer $answerFile).State -eq 'none') 'split screen: no file is no answer'
     Check ((Read-File (Join-Path $scripts 'local-coop.ps1')) -match 'Start-KitLocalSplit \$Kit \$Exe \$Players') 'Start-KitLocalCoop tries split screen first'
+
+    # The next local game starts once the one before is past its button prompts (design-crash-0433: the games share
+    # cache\prompts\; a second game rewrote the font the first one read, owner crash 04:33 UTC 12-04).
+    $wg = Join-Path $root 'waitgame'
+    $wlog = Join-Path $wg 'logs\longshot_log.txt'
+    $alive = [pscustomobject]@{ HasExited = $false }
+    $line = "[19:33:14.6] prompts: xbox icons, 18 buttons on these pad's controls`r`n"
+    $since = Get-Date
+    Write-File $wlog "start`r`n$line"
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $why = Wait-KitLocalPastPrompts $alive $wg $since 1 5 50
+    Check ($why -eq 'prompts' -and $t.Elapsed.TotalSeconds -ge 0.9 -and $t.Elapsed.TotalSeconds -lt 4) "row crash-0433: past its prompts: the next game after the pause, not the cap ($why, $([int]$t.Elapsed.TotalMilliseconds) ms)"
+    $since = Get-Date
+    Write-File $wlog "start`r`nmods: merged`r`n"
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    $why = Wait-KitLocalPastPrompts $alive $wg $since 0 2 50
+    Check ($why -eq 'cap' -and $t.Elapsed.TotalSeconds -ge 1.9) "row crash-0433: no prompts line: the next game at the cap ($why, $([int]$t.Elapsed.TotalMilliseconds) ms)"
+    Write-File $wlog "start`r`n$line"
+    (Get-Item -LiteralPath $wlog).LastWriteTime = (Get-Date).AddMinutes(-5)   # (the run before's log, not yet moved aside)
+    $why = Wait-KitLocalPastPrompts $alive $wg (Get-Date) 0 1 50
+    Check ($why -eq 'cap') "row crash-0433: the run before's log (written before the start) does not count ($why)"
+    Remove-Item -LiteralPath $wlog -Force
+    $why = Wait-KitLocalPastPrompts ([pscustomobject]@{ HasExited = $true }) $wg (Get-Date) 0 30 50
+    Check ($why -eq 'exited') "row crash-0433: a game that closed: the next one at once ($why)"
+    $since = Get-Date
+    $w = New-Object System.IO.FileStream($wlog, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes("start`r`n$line"); $w.Write($bytes, 0, $bytes.Length); $w.Flush()
+        Check (Test-KitLocalPastPrompts $wg $since) 'row crash-0433: the log is read while the game still writes it'
+    } finally { $w.Dispose() }
+    $lc = Read-File (Join-Path $scripts 'local-coop.ps1')
+    Check ($lc -notmatch 'Start-Sleep -Seconds \$Pause') 'row crash-0433: no fixed pause between two games is left'
+    Check (([regex]::Matches($lc, 'Wait-KitLocalPastPrompts \$')).Count -ge 3) 'row crash-0433: Start-KitLocalCoop, the restarted game 1 and each further player of Add-KitLocalCoop wait for the prompts'
 } finally {
     if (Test-Path -LiteralPath $root) {
         # (the junctions first: removing a junction leaves what it names)

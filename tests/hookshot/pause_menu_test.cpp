@@ -660,6 +660,54 @@ TEST_CASE("pause tab: Local co-op from the game: pick how many games, Start host
     for (const auto& row : m.view().rows) CHECK(row.name.size() + row.value.size() <= 46);
 }
 
+TEST_CASE("pause tab: Local co-op: row 446: a game started alone asks a second press, as it restarts to fill its part") {
+    Menu m;
+    m.Show(CoopTitleMenu::Options{});
+    LocalGames l;
+    l.offered = true;
+    l.running = 1;
+    l.restart = true;
+    m.SetLocal(l);
+    m.Open(Page::kLocal);
+    SelectRow(m, "Start the games");
+    CHECK(SelectedValue(m).empty());
+    CHECK(m.view().help.find("Save first") != std::string::npos);
+    m.Press(Input::kDecide);   // (the first press only asks)
+    CHECK_FALSE(m.TakeRequest());
+    CHECK(SelectedValue(m) == "Press again");
+    m.Press(Input::kDown);     // (moving away forgets it)
+    m.Press(Input::kUp);
+    SelectRow(m, "Start the games");
+    CHECK(SelectedValue(m).empty());
+    m.Press(Input::kDecide);
+    CHECK_FALSE(m.TakeRequest());
+    m.Press(Input::kDecide);   // (the second press starts)
+    auto r = m.TakeRequest();
+    REQUIRE(r);
+    CHECK(r->kind == Request::Kind::kLocalStart);
+    CHECK(r->text == "2");
+    for (const auto& row : m.view().rows) CHECK(row.name.size() + row.value.size() <= 46);
+    // a game the kit started (no restart): one press, as before; and a local session's Start missing games: one press
+    Menu k;
+    k.Show(CoopTitleMenu::Options{});
+    LocalGames n;
+    n.offered = true;
+    n.running = 1;
+    k.SetLocal(n);
+    k.Open(Page::kLocal);
+    SelectRow(k, "Start the games");
+    CHECK(k.view().help.find("Save first") == std::string::npos);
+    k.Press(Input::kDecide);
+    CHECK(k.TakeRequest());
+    l.asked = 3;
+    l.running = 2;
+    l.joined = 2;
+    m.SetLocal(l);
+    SelectRow(m, "Start missing games");
+    m.Press(Input::kDecide);
+    CHECK(m.TakeRequest());
+}
+
 TEST_CASE("pause tab: Local co-op: the launcher's count, another game's session, and an extra game's page") {
     Menu m;
     m.Show(CoopTitleMenu::Options{});
@@ -774,7 +822,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     m.Open(Page::kSettings);
     CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Players when you host",
                                                "Port when you host", "Relay", "Room name", "List my room", "Auto-rejoin",
-                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "World runs in menus", "PvP",
+                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "World never pauses", "PvP",
                                                "Wait for the party", "Down but not out", "Difficulty",
                                                "Proximity voice chat", "Chat key", "Show players on map", "Names on map", "New Game+",
                                                "Saves", "Original game"});   // (no patch 0015: no input rows)
@@ -792,7 +840,7 @@ TEST_CASE("pause tab: Settings: name, Link's look, players and voice chat (off b
     CHECK(v.rows[11].value == "Shared");   // (Gold Skulltulas: shared unless chosen)
     CHECK_FALSE(v.rows[12].on);   // (Race mode: off unless chosen)
     CHECK(v.rows[13].on);         // (Shared floor switches: on unless turned off)
-    CHECK(v.rows[14].on);         // (World runs in menus: on unless turned off, row 299, owner 2026-11-29)
+    CHECK(v.rows[14].on);         // (World never pauses: on unless turned off, row 299, owner 2026-11-29)
     CHECK(v.rows[15].on);         // (PvP: on unless turned off, row 309)
     CHECK(v.rows[16].on);         // (Wait for the party: on unless turned off, row 298, owner 2026-11-29)
     CHECK(v.rows[17].fixed);      // (Down but not out: the session's, so not in one it waits, dimmed)
@@ -1045,7 +1093,7 @@ TEST_CASE("pause tab: Settings: Controller and Keyboard rows when this Hookshot 
     CHECK(Selected(m) == "Chat key");   // (the rows came under it: the same row stays chosen)
     CHECK(Names(m) == std::vector<std::string>{"Your name", "Link's look", "Players when you host",
                                                "Port when you host", "Relay", "Room name", "List my room", "Auto-rejoin",
-                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "World runs in menus", "PvP",
+                                               "Password on this network", "Game", "Approve joins", "Gold Skulltulas", "Race mode", "Shared floor switches", "World never pauses", "PvP",
                                                "Wait for the party", "Down but not out", "Difficulty",
                                                "Proximity voice chat", "Chat key", "Controller",
                                                "Keyboard and mouse", "Show players on map", "Names on map",
@@ -2553,19 +2601,21 @@ TEST_CASE("pause tab: Settings: Shared floor switches, on unless turned off, kep
     CHECK(CoopTitleMenu::Options::Read(coop, options).floor_switches);
 }
 
-TEST_CASE("pause tab: Settings: World runs in menus, on unless turned off, kept in coop-options.ini") {
+TEST_CASE("pause tab: Settings: World never pauses, on unless turned off, kept in coop-options.ini") {
     CHECK(CoopTitleMenu::Options::Read("", "").pause_world);   // (no line: on, owner 2026-11-29)
     CHECK(CoopTitleMenu::Options::Read("", "pause_world = on\n").pause_world);   // (a 0.13.0 rc's line: still on)
     Menu m;
     m.Show(CoopTitleMenu::Options{});
     CHECK(m.options().pause_world);
     m.Open(Page::kSettings);
-    SelectRow(m, "World runs in menus");
-    CHECK(m.view().help.rfind("On: in a game you host, the world keeps going", 0) == 0);
+    SelectRow(m, "World never pauses");
+    CHECK(m.view().help.rfind("On: in a game you host, the world keeps going in menus, talks and cutscenes", 0) == 0);
+    CHECK(m.view().help.find("not while you read") != std::string::npos);   // (design-pause-run-v2 owner question 1)
     CHECK(m.view().help.size() <= 160);   // (the caption's room)
     m.Press(Input::kLeft);
     CHECK_FALSE(m.options().pause_world);
-    CHECK(m.view().help.rfind("Off: the pause menu stops your world", 0) == 0);
+    CHECK(m.view().help.rfind("Off: menus, talks and cutscenes stop your world", 0) == 0);
+    CHECK(m.view().help.size() <= 160);
     std::string coop, options;
     m.options().Write(coop, options);
     CHECK(options.find("pause_world = off") != std::string::npos);
@@ -2583,7 +2633,7 @@ TEST_CASE("pause tab: Settings: World runs in menus, on unless turned off, kept 
     s.rules = true;
     s.pause_world = false;
     m.SetSession(s);
-    SelectRow(m, "World runs in menus");
+    SelectRow(m, "World never pauses");
     REQUIRE(m.options().pause_world);
     CHECK(m.view().help.rfind("Applies at your next Host: stop hosting", 0) == 0);
     CHECK(m.view().help.find("This game: Off.") != std::string::npos);
@@ -2592,7 +2642,7 @@ TEST_CASE("pause tab: Settings: World runs in menus, on unless turned off, kept 
     g.rules = true;
     g.pause_world = true;
     m.SetSession(g);
-    SelectRow(m, "World runs in menus");
+    SelectRow(m, "World never pauses");
     CHECK(m.view().help.find("This game: On.") != std::string::npos);
 }
 

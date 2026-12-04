@@ -397,6 +397,8 @@ public:
     struct Wanted {
         bool lying = false;          // downed (or spectating): crawl, shielded, unseen
         bool event = false;          // our Link in an event: the event drives it
+        bool shielded = false;       // design-pause-run-v2 rule 1: held by an event while the world runs (+ tail):
+                                     // the same shield key as lying (one writer), nothing else of the body
         bool adult = false;          // our Link is Player_Adult (the same Crawl, laid down by kLyingPose)
         bool spectating = false;     // bled out, the camera watches a player still up (lying stays on): no Crawl view
         std::uint64_t actor = 0;     // our Link (the AS pose; 0: none)

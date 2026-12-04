@@ -247,6 +247,34 @@ class MergeTablesTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(self.path("randomizer-NAX1", mt.MARK)))
         self.assertIn("randomizer-NAX1", self.lines[0])
 
+    def test_a_seed_the_kit_kept_is_merged_like_a_hand_put_one(self):
+        # Row 474: a host's tab seed copied by hand onto another PC (coop-rando.txt, but no seed file here) is kept by
+        # the kit with coop-seed-kept.txt: not built beside these tables, so it is merged when it wins and its entries
+        # are taken when the pack wins, never left alone as one of ours.
+        self.put_table(PACK, {1: 100, 3: 9})
+        kept = self.put_table("randomizer-N8B", {1: 120, 2: 5})
+        own = read(kept)
+        self.mark_ours("randomizer-N8B")
+        open(self.path("randomizer-N8B", mt.KEPT_MARK), "w").close()
+        self.assertFalse(mt.is_ours("randomizer-N8B", self.path("randomizer-N8B")))
+        self.assertEqual(self.run_merge(), 0)
+        self.assertEqual(self.table("randomizer-N8B").by_crc, {1: 120, 2: 5, 3: 9})
+        self.assertEqual(read(self.path("randomizer-N8B", mt.KEEP_DIR, NAME)), own)
+        self.assertIn("randomizer-N8B", self.lines[0])
+        # Under a winning pack: its entries go into the pack's table (an "ours" seed's would not).
+        self.put_table("randomizer-N8B", {4: 4})
+        self.put_table(PACK, {1: 100})
+        with open(os.path.join(self.mods, mt.LIST_FILE), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"coop-mods 1\non {PACK}\non randomizer-N8B\n")
+        shutil.rmtree(self.path("randomizer-N8B", mt.KEEP_DIR))
+        os.remove(self.path("randomizer-N8B", mt.MARK))
+        self.assertEqual([n for n, _ in mt.load_order(self.mods)], ["randomizer-N8B", PACK])
+        self.assertEqual(self.run_merge(), 0)
+        self.assertEqual(self.table(PACK).by_crc, {1: 100, 4: 4})
+        # Without the note it is ours again.
+        os.remove(self.path("randomizer-N8B", mt.KEPT_MARK))
+        self.assertTrue(mt.is_ours("randomizer-N8B", self.path("randomizer-N8B")))
+
     def test_a_hand_put_seed_under_a_winning_pack_is_merged_into_it(self):
         self.put_table(PACK, {1: 100})
         self.put_table("randomizer-NAX1", {4: 4})
@@ -1822,7 +1850,7 @@ class OneTimeKeysTest(unittest.TestCase):
 
     def listed(self):
         text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
-        self.assertEqual(text[0], "coop-one-time-keys 1")
+        self.assertEqual(text[0], "coop-one-time-keys 2")
         return (text[2], [int(l[7:], 16) for l in text if l.startswith("pickup ")],
                 [int(l[7:], 16) for l in text if l.startswith("holder ")])
 
@@ -1850,6 +1878,53 @@ class OneTimeKeysTest(unittest.TestCase):
         self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17], []))
         mt.undo(self.mods, say=self.lines.append)
         self.assertFalse(os.path.exists(os.path.join(self.mods, mt.ONE_TIME_FILE)))
+
+    def twin_lines(self):
+        text = read(os.path.join(self.mods, mt.ONE_TIME_FILE)).decode("utf-8").split("\n")
+        return ([int(l[5:], 16) for l in text if l.startswith("twin ")],
+                [int(l[5:], 16) for l in text if l.startswith("flag ")])
+
+    def test_the_gold_twin_formulas_of_ootrr(self):
+        # Murmur3 x86 32 as OOTRR game/src/murmur.rs known_vectors; the flag name of h = 255 is
+        # "RandoBrk.00000000000000ff" (twin.rs:238). The pick hash itself was matched against a real OOTRR 0.9.0
+        # full_open seed (587 of its new saved-once rows; reports/fix-471.md), pinned here.
+        self.assertEqual(mt.autogen_flags.murmur3(b"test", 0), 0xBA6BD213)
+        self.assertEqual(mt.autogen_flags.murmur3(b"", 1), 0x514E28B7)
+        self.assertEqual(mt.twin_flag_hash(255), mt.autogen_flags.murmur3("RandoBrk.00000000000000ff", 0))
+        self.assertEqual(mt.twin_pick_hash(255), 0xB2D67103252C6C96)
+
+    def test_an_ootrr_090_seeds_gold_twins_give_once(self):
+        """Row 471: OOTRR 0.9.0 makes a shuffled pot a gold twin: its pickup on a new Hash saved once and the spot's
+        RandoBrk.* Bool, both only in the seed's list. The child (0x13) and adult (0x20) copies share the flag
+        named after the smallest Hash."""
+        actors = [{"Gyaml": g, "Hash": byml.UInt64(h)} for h, (g, _) in list(self.GAME.items())[:5]]
+        actors.append({"Gyaml": "Obj_Pot_A_02", "Hash": byml.UInt64(0x20)})
+        self.put(os.path.join(self.romfs, "Banc", "HyruleField", "HyruleField_Static.bcett.byml.zs"),
+                 {"Actors": actors})
+        p13, p20 = mt.twin_pick_hash(0x13), mt.twin_pick_hash(0x20)
+        served = self.rows(set())
+        served["Data"]["Bool64bitKey"] += [{"Hash": byml.UInt64(h), "ResetTypeValue": 24} for h in (p13, p20, 0x99)]
+        f13 = mt.twin_flag_hash(0x13)
+        served["Data"]["Bool"] += [{"Hash": byml.UInt(f13), "DefaultValue": False},
+                                   {"Hash": byml.UInt(mt.twin_flag_hash(0x99)), "DefaultValue": False}]
+        seed = os.path.join(self.mods, self.SEED, "romfs")
+        # An older kit's list of the same game and seed (head 1): written again with the twin lines.
+        raw = self.put(os.path.join(seed, "GameData", GD), served)
+        game_raw = read(os.path.join(self.romfs, "GameData", GD))
+        with open(os.path.join(self.mods, mt.ONE_TIME_FILE), "w", encoding="utf-8") as f:
+            f.write(f"coop-one-time-keys 1\ngame {mt.fnv64_bytes(game_raw)}\n"
+                    f"served {self.SEED}/romfs/GameData/{GD} {mt.fnv64_bytes(raw)}\n")
+        self.assertEqual(self.run_it(), 0)
+        self.assertNotIn("listed already", self.lines[0])
+        self.assertEqual(self.twin_lines(), (sorted([p13, p20]), [f13]))
+        self.assertEqual(self.listed()[1:], ([0x10, 0x16, 0x17], []))   # (no pick is a pickup or a holder)
+        self.assertIn("2 gold-twin pickups, 1 gold-twin flags", self.lines[0])
+        self.assertIn("1 new saved-once rows", self.lines[0])   # 0x99: neither a pick nor a placement
+        # The game's own list: no twin lines.
+        mt.undo(self.mods, say=self.lines.append)
+        os.remove(os.path.join(seed, "GameData", GD))
+        self.run_it()
+        self.assertEqual(self.twin_lines(), ([], []))
 
     def test_a_seed_that_is_off_is_not_served(self):
         self.put(os.path.join(self.mods, self.SEED, "romfs", "GameData", GD), self.rows({0x13}))

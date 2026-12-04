@@ -514,6 +514,21 @@ CoopRooms::Table Dungeon() {
 
 }  // namespace
 
+TEST_CASE("fairy (row 469): a player whose copy will not come here keeps her out at their place") {
+    Follower f(Still());
+    Input in = Puppets(1, {10, 0, 5});
+    // coop_fairy.cpp passes LivePuppets() | NoCopyPuppets(): the live bit clear, the no-copy bit set.
+    const std::uint32_t live = 0u;
+    const std::uint32_t no_copy = 1u << 1;
+    auto out = f.Follow(in, 1000, live | no_copy);
+    REQUIRE(out.targets.size() == 1);
+    CHECK(out.targets[0].show == CoopPuppet::Show::show);
+    CHECK(out.targets[0].position[0] == doctest::Approx(10 + Still().offset[0]));
+    // Without it (a create still coming): parked, as issue 145 (a Follower that never saw her out).
+    Follower g(Still());
+    CHECK(g.Follow(in, 1000, live).targets[0].show == CoopPuppet::Show::hide);
+}
+
 TEST_CASE("fairy: only in our room of a dungeon (issue 145)") {
     std::vector<std::string> lines;
     Follower f(Still(), Dungeon(), [&](const std::string& l) { lines.push_back(l); });
@@ -714,6 +729,62 @@ TEST_CASE("navi sample: a call still flies her up over their head") {
                 .targets[0].position[1];
     }
     CHECK(y == doctest::Approx(s.call_offset[1]).epsilon(0.02));
+}
+
+// design-navi-target phase 2: a Navi locked on a player sits over that player's body as shown here.
+TEST_CASE("navi state: a fairy over the player her Navi is locked on, back to her sample place when let go") {
+    std::vector<std::string> lines;
+    Follower f(Still(), {}, [&](const std::string& l) { lines.push_back(l); });
+    const std::map<std::uint8_t, proto::NaviSample> navis{{2, Sampled(2, {0.5f, 1.2f, -0.4f})}};
+    // P2's puppet at (10, 0, 5); their Navi is on a player whose body is at (30, 0, 5): she sits 1.8 m over it.
+    Follower::OnPlayer over{{2, {3, CoopPuppet::Vec3{30.0f, 1.8f, 5.0f}}}};
+    auto out = f.Follow(Puppets(2, {10, 0, 5}), 1000, ~0u, std::nullopt, navis, over);
+    REQUIRE(out.targets.size() == 1);
+    // 20 m from her sampled place: past `snap`, so she is there at once (no fairy dragged across the field).
+    CHECK(out.targets[0].position[0] == doctest::Approx(30.0f));
+    CHECK(out.targets[0].position[1] == doctest::Approx(1.8f));
+    CHECK(out.targets[0].show == CoopPuppet::Show::show);
+    REQUIRE_FALSE(lines.empty());
+    CHECK(lines.back().find("P2's Navi over P3's head") != std::string::npos);
+    // The target runs on 1 m: she closes on the new place at follow_rate, not a jump.
+    over[2].second = CoopPuppet::Vec3{31.0f, 1.8f, 5.0f};
+    out = f.Follow(Puppets(2, {10, 0, 5}), 1100, ~0u, std::nullopt, navis, over);
+    CHECK(out.targets[0].position[0] > 30.0f);
+    CHECK(out.targets[0].position[0] < 31.0f);
+    for (std::uint64_t ms = 1200; ms <= 3000; ms += 100) {
+        out = f.Follow(Puppets(2, {10, 0, 5}), ms, ~0u, std::nullopt, navis, over);
+    }
+    CHECK(out.targets[0].position[0] == doctest::Approx(31.0f).epsilon(0.01));
+    // Her player's own puppet moving does not move her while she is on the other player.
+    out = f.Follow(Puppets(2, {12, 0, 5}), 3100, ~0u, std::nullopt, navis, over);
+    CHECK(out.targets[0].position[0] == doctest::Approx(31.0f).epsilon(0.01));
+    // That body has no place here (another scene): her NAVI_SAMPLE place, logged.
+    const std::size_t before = lines.size();
+    out = f.Follow(Puppets(2, {12, 0, 5}), 3200, ~0u, std::nullopt, navis, {{2, {3, std::nullopt}}});
+    CHECK(out.targets[0].position[0] == doctest::Approx(12.5f));
+    REQUIRE(lines.size() == before + 1);
+    CHECK(lines.back().find("no place here: placed from NAVI_SAMPLE") != std::string::npos);
+    // Let go: her sample place again, logged once.
+    out = f.Follow(Puppets(2, {12, 0, 5}), 3300, ~0u, std::nullopt, navis, over);
+    out = f.Follow(Puppets(2, {12, 0, 5}), 3400, ~0u, std::nullopt, navis);
+    CHECK(out.targets[0].position[0] == doctest::Approx(12.5f));
+    CHECK(lines.back().find("let go of the player") != std::string::npos);
+    f.Follow(Puppets(2, {12, 0, 5}), 3500, ~0u, std::nullopt, navis);
+    CHECK(lines.back().find("let go of the player") != std::string::npos);
+}
+
+TEST_CASE("navi state: her player's Navi not out still parks the fairy on a player, and a call comes first") {
+    Follower f(Still());
+    const std::map<std::uint8_t, proto::NaviSample> hidden{{2, proto::NaviSample{2, 0, {}, {0, 0, 0, 1}}}};
+    const Follower::OnPlayer over{{2, {3, CoopPuppet::Vec3{30.0f, 1.8f, 5.0f}}}};
+    auto out = f.Follow(Puppets(2, {10, 0, 5}), 1000, ~0u, std::nullopt, hidden, over);
+    CHECK(out.targets[0].show == CoopPuppet::Show::hide);
+    Settings s = Still();
+    s.call_bob = 0.0f;
+    Follower g(s);
+    g.Call(2, 1000);
+    out = g.Follow(Puppets(2, {0, 0, 0}), 1000, ~0u, std::nullopt, {{2, Sampled(2, {0.4f, 0.9f, 0})}}, over);
+    CHECK(out.targets[0].position[0] < 5.0f);  // over her own player, not 30 m off
 }
 
 TEST_CASE("navi samples: kept per player, stale after kStaleMs, forgotten when the player leaves") {
@@ -984,4 +1055,66 @@ TEST_CASE("fairy: our Navi's pose goes in what a still Link leaves, even at 16 p
                            << run.link_bones.size() << " sends");
         CHECK(run.navi_sends * 10 >= run.link_bones.size() * 9);
     }
+}
+
+TEST_CASE("fairy: row 482, a held player's Navi by the shoulder of the copy as shown, eased, then her sample again") {
+    std::vector<std::string> lines;
+    Follower f(Still(), {}, [&](const std::string& l) { lines.push_back(l); });
+    bool held = true;
+    std::optional<CoopPuppet::Vec3> in_hands = CoopPuppet::Vec3{10.0f, 1.0f, 5.0f};
+    f.SetHeld([&](std::uint8_t n) { return n == 2 && held; });
+    f.SetHeldPlace([&](std::uint8_t n) { return n == 2 ? in_hands : std::nullopt; });
+    // Their game's Navi chases their Link moved in network steps: 18 m off; and their game auto-targets the carrier.
+    const std::map<std::uint8_t, proto::NaviSample> navis{{2, Sampled(2, {18.0f, 1.2f, 0.0f})}};
+    const Follower::OnPlayer over{{2, {1, CoopPuppet::Vec3{40.0f, 2.4f, 5.0f}}}};
+    // The planner's place of their Link: far away (their own game's place, not where the copy is drawn).
+    const CoopPuppet::Vec3 planner{60.0f, 0.0f, 5.0f};
+    const auto near = [](const CoopPuppet::Vec3& a, const CoopPuppet::Vec3& b) {
+        return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) +
+                         (a[2] - b[2]) * (a[2] - b[2]));
+    };
+    auto out = f.Follow(Puppets(2, planner), 1000, ~0u, std::nullopt, navis, over);
+    REQUIRE(out.targets.size() == 1);
+    Target at_hands = Puppets(2, *in_hands).targets[0];
+    // Our own shoulder offset beside the held copy: neither 18 m off nor over the carrier.
+    CHECK(near(out.targets[0].position, f.Goal(at_hands, 1.0f, 2)) < 0.01f);
+    CHECK(near(out.targets[0].position, *in_hands) < 1.5f);
+    CHECK(std::any_of(lines.begin(), lines.end(),
+                      [](const std::string& l) { return l.find("P2 is held") != std::string::npos; }));
+    // The held copy moves 0.1 m in a frame: she follows eased, less than 0.1 m.
+    CoopPuppet::Vec3 was = out.targets[0].position;
+    in_hands = CoopPuppet::Vec3{10.1f, 1.0f, 5.0f};
+    out = f.Follow(Puppets(2, planner), 1016, ~0u, std::nullopt, navis, over);
+    CHECK(near(out.targets[0].position, was) > 0.0f);
+    CHECK(near(out.targets[0].position, was) < 0.1f);
+    // F3: the held place lost for a moment (GamePlaces older than 250 ms) while still held: the last one kept.
+    in_hands.reset();
+    was = out.targets[0].position;
+    out = f.Follow(Puppets(2, planner), 1300, ~0u, std::nullopt, navis, over);
+    CHECK(near(out.targets[0].position, was) < 0.2f);
+    // Past kHeldKeepMs with no held place: beside the planner's place (still held: no sample, not over anyone).
+    out = f.Follow(Puppets(2, planner), 1600, ~0u, std::nullopt, navis, over);
+    CHECK(near(out.targets[0].position, f.Goal(Puppets(2, planner).targets[0], 1.6f, 2)) < 0.01f);
+    // F4: let go. For kAfterHeldMs still the shoulder place, eased; then her sample again, logged.
+    held = false;
+    out = f.Follow(Puppets(2, planner), 1700, ~0u, std::nullopt, navis);
+    CHECK(near(out.targets[0].position, f.Goal(Puppets(2, planner).targets[0], 1.7f, 2)) < 0.01f);
+    out = f.Follow(Puppets(2, planner), 2000, ~0u, std::nullopt, navis);
+    CHECK(out.targets[0].position[0] < 61.0f);
+    out = f.Follow(Puppets(2, planner), 2200, ~0u, std::nullopt, navis);
+    CHECK(out.targets[0].position[0] == doctest::Approx(78.0f));
+    CHECK(std::any_of(lines.begin(), lines.end(),
+                      [](const std::string& l) { return l.find("P2 no longer held") != std::string::npos; }));
+}
+
+TEST_CASE("fairy: row 482, nobody held: nothing changes (solo, co-op idle)") {
+    Follower f(Still());
+    f.SetHeld([](std::uint8_t) { return false; });
+    f.SetHeldPlace([](std::uint8_t) { return std::optional<CoopPuppet::Vec3>{}; });
+    const std::map<std::uint8_t, proto::NaviSample> navis{{2, Sampled(2, {0.5f, 1.2f, -0.4f})}};
+    auto out = f.Follow(Puppets(2, {10, 0, 5}), 1000, ~0u, std::nullopt, navis);
+    REQUIRE(out.targets.size() == 1);
+    CHECK(out.targets[0].position[0] == doctest::Approx(10.5f));
+    CHECK(out.targets[0].position[2] == doctest::Approx(4.6f));
+    CHECK(f.Follow(Input{}, 1100).targets.empty());
 }

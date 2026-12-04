@@ -142,6 +142,7 @@ struct Glue {
     std::uint64_t test_drift_delay_us = 60'000'000;
     bool nudges_off_logged = false;
     std::uint64_t catch_ups_logged = 0;
+    std::uint64_t catch_ups_dropped_logged = 0;
     Sync sync;
     Setter setter;
 
@@ -258,6 +259,7 @@ struct Glue {
         if (step == CoopSessionGate::Step::forget) {
             sync.Reset();
             nudges_off_logged = false;
+            catch_ups_dropped_logged = 0;
         }
         if (step == CoopSessionGate::Step::forget || step == CoopSessionGate::Step::idle) {
             if (main != 0 && debug && every.Due(CoopEvery::NowUs())) {
@@ -312,6 +314,11 @@ struct Glue {
             catch_ups_logged = sync.CatchUps();
             LOG_INFO(Core, "coop: time: back from our pause as host: our clock made up the time it stood (row 164 "
                            "follow-up; {} so far)", catch_ups_logged);
+        }
+        if (sync.CatchUpsDropped() != catch_ups_dropped_logged) {
+            catch_ups_dropped_logged = sync.CatchUpsDropped();
+            LOG_INFO(Core, "coop: time: our clock jumped inside a pause or an event: the time it stood before is not "
+                           "made up on the new time (pause-run-v2 phase 3; {} so far)", catch_ups_dropped_logged);
         }
         if (sync.NudgesOff() && !nudges_off_logged) {
             nudges_off_logged = true;

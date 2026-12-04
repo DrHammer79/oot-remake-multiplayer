@@ -624,6 +624,32 @@ button layout was known):
   `{Shop_SelectItemPrice}` in `text`; two equal lines in a row are two boxes. A box's `speaker` can be the name of the
   box before when the name pane is set late: check the first box after a speaker change.
 
+### Check by hand (the world never pauses, 0.13.2)
+
+Two games in a session, the host's Settings row "World never pauses" on (the default). The design and the log lines
+are in [pause-world.md](pause-world.md), "Events stop only their own cast". Game A does each step, game B watches:
+
+- **Settings row.** The host's Settings tab shows "World never pauses", on; its help says the world keeps going in
+  menus, talks and cutscenes, and that enemies can hit you in menus, not while you read.
+- **A sign or a talk with enemies near.** A reads a sign or talks to someone next to enemies: on A's screen the enemies
+  keep moving and cannot hurt A while the text is up, nor for half a second after. B fights them: on A's screen they
+  move in step with B's, and one B kills dies on A's screen at once, not when A's text closes.
+- **Navi, a shop, a chest, an item get.** The same: B's world and A's enemies keep moving; A's own part plays as in
+  solo (camera, text, Link's moves).
+- **A cutscene.** A watches a story cutscene while B fights: B's fight never stops; on A's screen what the scene hides
+  stays hidden.
+- **Lifts and the day.** A talks while B rides a lift: the lift goes on. A host in a long talk: after it, the guests'
+  sky does not run backwards.
+- **Issue 144.** Both players beat the Deku Tree's lone scrub (room B); B finishes the talk while A's text is still up:
+  A's talk ends normally and the scrub is gone in both games.
+- **Still stopped.** Game Over, a warp, Farore's Wind, a scene load, the title and the credits stop only that player's
+  game, as before.
+- **Solo and row off.** Solo, and a session hosted with the row off: every talk, sign and cutscene stops the world as
+  in the original game.
+- **The log.** `coop: event run: <event> type 0: <n> non-member pauses refused (actors kept running), link shielded 1`
+  for each event that ran with the world moving. An event that went wrong with the world moving: send its name (it
+  goes in the kept table).
+
 ### Set a test up (start a boss or a dungeon in one call)
 
 Do not walk to a boss or give things one by one. Four tools do it (all need the verb gate, `LICHII_COOP_PLAYTEST_VERBS=1` and `LICHII_COOP_CHEATS=1`):

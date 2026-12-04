@@ -1,11 +1,14 @@
-# The world keeps running in the pause menu (row 299)
+# The world keeps running in menus and events (row 299)
 
 Player report 299 (a suggestion, 0.12.0): in co-op, opening the pause menu should not stop the world, as in an MMO;
 the reporter also thinks pausing causes desync. The owner wants it (2026-11-27). Design first, a probe before any
 build; then a **host option**, solo never changed.
 
 Status: phase 0 (probe) run in a game: PASS (2026-11-27). Phase 1 (the host option) built. **Phase 2: on by default**
-(owner 2026-11-29), with every failure falling back to 0.12.0's menu pause; see "Phase 2" at the end.
+(owner 2026-11-29), with every failure falling back to 0.12.0's menu pause; see "Phase 2" below. **0.13.2: events
+stop only their own cast** (owner 2026-12-03: "Nothing should" pause in multiplayer): talks, signs, shops, Navi, item
+gets and cutscenes no longer stop the world in a session; see "Events stop only their own cast" at the end. The host
+row is now called "World never pauses".
 
 ## How the pause works today
 
@@ -74,7 +77,8 @@ run while the menu draws; does the pad reach Link through the menu.
 - **Status**: with the option on, a menu player sends `in_menu` but not `paused`, so counters, switches and boss
   ownership keep following them (no hand-over: the desync this row is about).
 - **Timers and events**: the world's timers run (a heat or water timer, a minigame). An event (cutscene) keeps its own
-  pause: only the menu's hold is let go, never another's.
+  pause: only the menu's hold is let go, never another's. (0.13.2: events run too, through another way; see "Events
+  stop only their own cast".)
 - **Solo and co-op idle**: unchanged (no session, or the option off: nothing is released).
 
 ## Verdict
@@ -130,13 +134,31 @@ nothing is released and nothing changes (solo, co-op idle and today's co-op paus
 2. **The row** on the Host settings page (`coop_pause_menu.cpp` HostRuleLines, after Shared floor switches, the same
    `Toggle` + `ruled_help`; `Act::kPauseWorld`, Change as kFloorSwitches): "World runs in menus", help: "On: in a game you
    host, the world keeps going while a player is in the pause menu (enemies can still hit them). Used at your next
-   Host." The game's own panes and font (the existing Toggle row), no new pane.
+   Host." The game's own panes and font (the existing Toggle row), no new pane. (0.13.2: the row is "World never
+   pauses", help "On: in a game you host, the world keeps going in menus, talks and cutscenes (enemies can hit you in
+   menus, not while you read). Applies at your next Host."; see the last section.)
 3. **The release** (`coop_pause_world_module.cpp` OnScreen, the game's thread): while the setting is in force, in a
    session, and a game menu is up (`CoopMapPage::MenuState()->menu_open || CoopPauseTab::GameMenuUp()`, as row 199),
    release each held hold whose key is in **one table** of menu holds (`coop_pause_world.h kMenuHolds`; +: 0xba597383
    from the phase 0 run; the - menu's and the quick-switch menu's keys are read first by the phase 1 test's probe
    step, never guessed) with the game's own release (the probe's Release). Only those keys: an event's or Game Over's
    hold is never touched. The menu's own release at shut finds 0 and stays there (cas, never below 0).
+   **The menu gate** (design-pause-run Changes 2026-12-03): 0.13.0's OnScreen released these keys at every screen update
+   in a session with no menu test, but the same three holds are also taken by the ocarina's (`Sequence/OcarinaPauseOn`)
+   and the load check's (`Sequence/LoadCheck`) sequences, which are not menus. Now (`CoopPauseWorld::MenuGate`, `MayGo`,
+   `PlanFor`): PreGamePause 0xb584333e and GamePause 0xba597383 go only while a menu kind is in front (+, -, the R item
+   choice, forms); PostGamePause 0x90ddf88b (the closing state) also for `kTailUs` = 1 s after one was in front, so the
+   close does not stop the world; otherwise nothing goes and the load check pauses as the game does.
+   **The ocarina's notes** (design-pause-run-v2 phase 1a, owner 2026-12-03 "nothing pauses in multiplayer"): the notes
+   screen `Ocarina_00` is a fifth menu kind (`MenuKind::kOcarina`): open = one of patch 0018's running screens has the
+   `UIOcarinaScreen` vtable main+0x4bea4f8 (guest 0x84c0a4f8, named by its factory 0x84c0a860: `tools/game_scan/vtables.py`)
+   in state 1 or 2 (+0x1a6), read as the R item choice's `QuickSwitchOpen` (`CoopPauseWorld::OcarinaOpen`). In a session
+   its holds go as a menu's; the picture is the item choice's (`ShortCutBG_00` panes, the layer call); our Link's input is
+   held off while the world runs (the notes are read by `Sequence/Ocarina.module`'s `SeqQueryControllerTrigMaskChecker`,
+   not by Link: not proven in a game). Solo and co-op idle: kIdle, the ocarina stops the world as always. The load check
+   is unchanged: released only while the + menu is in front (its System page), kept once its load starts.
+   A hold that is not the menu's, held 30 screen updates in a session, is logged once per key per session:
+   `coop: pause world: other hold key 0x<k> count <n> held` (design-pause-run appendix).
 4. **Root cause of "the UI words go to 0"**: the words at manager +0x30 are what the notify sub keeps for the holds in
    force, and screens test them (main+0x2cf094..0x2cf0c4) before acting. Before building 3, read that test in main: if it
    only asks "is a pause in force" for screens that are not the menu's own, nothing to do; if the menu's own screens
@@ -195,8 +217,9 @@ The owner: rows 298 and 299 must be on by default, the host can still turn each 
   hos_coop_game_screen), the same test PLAYER_STATUS's in_menu uses; (3) the host's clock was told "paused" in a menu
   even with the world running (`coop_hook.cpp` CoopTime::Frame): harmless (the catch-up only counts reads where the
   clock stood) but wrong, now not while the world runs.
-- **What still pauses, by design:** an event (cutscene), Game Over, an item get or text box: their holds are not the
-  menu's and are never touched. The quick-switch menu, if it takes a hold that is not in `kMenuHolds`: read from main
+- **What still pauses, by design (0.13.0):** an event (cutscene), Game Over, an item get or text box: their holds are not the
+  menu's and are never touched. (0.13.2: events no longer pause a session's world, see "Events stop only their own
+  cast"; Game Over still does.) The quick-switch menu, if it takes a hold that is not in `kMenuHolds`: read from main
   (build of `dump/main.plain`, 2026-11-29): the PauseMgr Request (there main+0xafba80, key in w0) has only four
   callers: the menu's three states (0x2d6994 0xba597383, 0x33eb548 0xb584333e, 0x33eca7c 0x90ddf88b) and one
   config-gated handler (0xb731d8, key 0x95dfb2f7, no Release caller: not a menu). So no other screen asks this
@@ -212,5 +235,203 @@ The owner: rows 298 and 299 must be on by default, the host can still turn each 
   full, the rest are quiet.
 - **Stale state:** `WorldRuns` (our Link's input off, PLAYER_STATUS without in_menu) is true only while screen updates
   keep coming (`Fresh`, 250 ms): with no screen update after a menu went, our Link is never left without input.
-- Tests: `tests/hookshot/pause_world_test.cpp` (PlanFor, Fresh), `tests/hookshot/pause_menu_test.cpp` (the rows on by
+- Tests: `tests/hookshot/pause_world_test.cpp` (PlanFor, the menu gate, Fresh), `tests/hookshot/pause_menu_test.cpp` (the rows on by
   default, the ini lines), `tests/lichii/pause_world_mode_test.cpp` (the default choice in force when we host).
+
+## Phase 0 reading: the live picture under a menu (design-pause-run, 2026-12-03)
+
+Read from `dump/main.plain` (build `e0f3ccfaf50065ae`, the build of the tables above: `SeqOneShotRequestPause`'s slot 39
+there is still main+0xd9aec0) with capstone; `main+X` = game address `0x80020000 + X`. A vtable slot holds a main
+offset. This answers design-pause-run "Not proven" 1 and 4 (`coord-multiplayer/reports/design-pause-run.md`).
+
+### 1. `SeqOneShotSetLayerVisible` (the layer the menus hide)
+
+| What | Value | How it was read |
+|---|---|---|
+| The node's class | vtable `0x84bdd210` (main+0x4bbd210) | name string `0x83d7aa42`; its only code ref is the name getter `0x83305460`, which sits in slot 19 of this vtable (`0x84bdd2a8`), as `SeqOneShotRequestPause`'s getter sits in slot 19 of `0x84bd6e08` |
+| Properties (slot 28 = main+0xa2eb10) | `LayerTag` at node `+0x20`, `IsVisible` at node `+0x28`: each a pointer (low 2 bits masked) to the value, u32 and u8 | slot 28 binds name `0x83d5c367` "LayerTag" to `x0+0x20` and `0x83d9070b` "IsVisible" to `x0+0x28` |
+| The run (slot 39) | main+0x32e4ea0 (`0x83304ea0`). It calls NO game function for the flag: it writes the flag itself | disassembly below |
+| Tag to look up | the u32 at `*(node+0x20)`: `0xb9f65e9a`, `0xabb747f4`, `0x450f9d67` pass through, anything else becomes `0x1b6ce343` (the menus' tag) | `csel` on the three constants -> index into the u32 table at `0x83f05220` = `{0x1b6ce343, 0xb9f65e9a, 0xabb747f4, 0x450f9d67}`; that table is main data at file offset `0x3ee44f0`, the first of design section 2's five "tag in main's data" places |
+| Tag -> layer index | `R = *(*(0x84eb50a8) + 0x38)` (global in bss, main+0x4e950a8; phase 1 re-read: `ldr x9,[x9]; ldr x21,[x9,#0x38]`, one load deeper than first written). Under `nn::os::LockMutex(R+0x120)`: for each bit i (0..31) set in u32 `R+0x108`, group `g = *(R+8+8*i)` (skip 0); `g+0x10` count (skipped unless count-1 < u32 `g+0`), `g+8` a sorted u32 array; binary search for the tag; on the first hit, index = s32 `g+0x38`. Then `UnlockMutex` | the run, `0x83304efc..0x83304fd4`; the lock pair are PLT `0x83c62460` / `0x83c62470`, imports `_ZN2nn2os9LockMutexEPNS0_9MutexTypeE` / `_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE` (MOD0 .rela.plt, GOT main+0x4cbf3f8 / +0x400) |
+| Index -> layer | `T = *(0x84ea1cf0)` (bss, main+0x4e81cf0): count u32 `T+0x20`, array = the pointer `*(T+0x28)` (phase 1 re-read: `ldr x8,[x8,#0x28]; ldr x20,[x8,w9,uxtw #3]`); layer = `array[index < count ? index : 0]`; a negative index or a 0 layer = nothing done | `0x83304fd8..0x83304ffc` |
+| **The flag** | **layer `+0x88` (u16) bit 0 = visible.** Written only when it differs from `IsVisible`: `nn::os::LockMutex(*(layer+0x20) + 0x4c0)`, `flag = (flag & 0xfffe) \| IsVisible`, `UnlockMutex` | `0x83305000..0x8330503c` (`ldrh w8,[x20,#0x88]; and w8,w8,#1; cmp w8,w21; b.eq` skip) |
+| Done | node `+0x18` gets bit 31 (the one-shot's done mark) | `0x83305040..0x83305050` |
+
+- So phase 1's "the game's own layer-visible call" is this write, done the way the run does it: look the layer up with
+  tag `0x1b6ce343`, read `+0x88` bit 0 (the "never call when the flag already reads visible" rule is the run's own
+  `b.eq`), and set it under the same mutex with the two imports. No game function to call; nothing to patch.
+- The close sequence uses the same node class (one class per node name), so its "visible 1" is the same write; the
+  phase table's fallback (the close sequence's caller of the same tag) is not needed.
+- Not read here: what else reads `+0x88` bit 0 (the table global `0x84ea1cf0` has 36 code refs). That the world is
+  drawn with the bit set under a menu stays design "Not proven" 2 (phase 1's owner check).
+
+### 2. `SeqOneShotCloseScreen` and the screen lookup (`MenuBG_00`)
+
+| What | Value | How it was read |
+|---|---|---|
+| The node's class | vtable `0x84bce368` (docs/game-ui.md lists it) | name getter `0x832ee790` in its slot 19 (`0x84bce400`) |
+| Properties (slot 28 = main+0x86a4f0) | `ScreenName` at node `+0x20` (pointer to the string pointer), `IsDirect` at `+0x30` (pointer to the u8: `ldr x8,[x19,#0x30]; ldrb w8,[x8]`) | slot 28 binds `0x83e11f1d` "ScreenName" and `0x83da97fe` "IsDirect" |
+| The run (slot 39) | main+0xb80e60 (`0x80ba0e60`) | disassembly |
+| Lookup | `mgr = **0x84c9e098` (GOT main+0x4c7e098); `h = f_801939e0(name, 0)` (MurmurHash3, seed 0); `index = (*(mgr+0x48))->vtable[10](*(mgr+0x48), h)`; `screen = *(mgr+0x10)[index < u32 *(mgr+8) ? index : 0]` | `0x80ba0e70..0x80ba0eb8`: the same lookup as `SeqOneShotOpenScreen` (docs/game-ui.md "Opening a screen") |
+| Close | only if `screen` != 0, state `+0x1a6` == 0 and request s8 `+0x1a5` >= 1: `screen->vtable[6](screen, IsDirect ? -4 : -1)` | `0x80ba0ebc..0x80ba0f0c` |
+| `MenuBG_00` | hash `0xf5b7168b` (docs/game-ui.md); `PlusMinusPauseOff.module.ainb` has `SeqOneShotCloseScreen` with `ScreenName` strings `MenuBG_00` and `MenuOverlay_00` | ainb strings |
+
+- So `MenuBG_00`, though its UIScreen row has no Class, is a screen object in the UI manager's array: the game's own
+  close sequence finds it by this lookup with its name hash. Its layout is `*(screen+0x28)` (docs/game-ui.md:97,
+  `coop_pause_tab.h` kScreenLayout), and its panes are found as the tab strip finds its parts (`kFindPane`). The same
+  lookup with `0xc5a49707` gives `ShortCutBG_00`.
+- A miss is not a 0: the lookup clamps a bad index to slot 0. Phase 1 must check the screen it gets (its layout's
+  `P_Capture_00` pane found by name; else `g_failed` and the 0.12.0 pause), never trust the index alone.
+
+### 3. The LayerTag word in the Sequence files (design review nit 1)
+
+The u32 `0x1b6ce343` itself sits at file offset `0x1ee8` (PlusMinusPauseCapture), `0x1da8` (PlusMinusPauseOff),
+`0xe08` (ShortCutPauseOn) and `0xb10` (ShortCutPauseOff) of each `.module.ainb`, once in each (searched today). Design
+section 2's first offsets are the starts of the records; the value is the record's word at `+0xc`.
+
+### 4. Phase 1: the picture follows WorldRuns (design-pause-run phase 1, `coop_pause_world_module.cpp` Follow)
+
+- While `WorldRuns()`: layer `0x1b6ce343` visible again (bit 0 of `+0x88` set only when it reads hidden, under its
+  mutex) and the backdrop's picture panes hidden (`kBackdropPanes`: `MenuBG_00` `P_Capture_00`; `ShortCutBG_00`
+  `P_CaptureBG_00`, `P_CaptureClearBG_00`), each found by name after the screen lookup above (no slot-0 clamp).
+- Every path that makes `WorldRuns()` false (menu shut, host option off, fallback, failed release, exception) goes
+  through Follow, which shows the panes we hid again in the same update; the layer is left to the game's close.
+- If the menu screen updates stop after a menu shuts with the panes still hidden (nothing calls OnScreen), they stay
+  hidden until the next OnScreen (the next menu's first update, solo too through kIdle) restores them. Nothing shows
+  wrong meanwhile: the game's close sequence closes the backdrop screen (`MenuBG_00` / `ShortCutBG_00`), so the hidden
+  panes are not drawn.
+
+## Events stop only their own cast (design-pause-run-v2, 0.13.2)
+
+The owner (2026-12-03): "I actually want the game to not pause at all in multiplayer", and "Navi hint should not pause
+the game either. Nothing should." So in a session with the host's row on, when a player talks to someone, reads a
+sign, shops, gets an item, hears Navi or watches a cutscene, that player's part plays as the game stages it (camera,
+text, Link's scripted moves, the skip button), and everything else (enemies, other players, platforms, timers, the
+day) keeps moving on every screen. Solo, co-op idle and a host with the row off: events pause as in the original game.
+Design: `reports/design-pause-run-v2.md` and its appendix in the coordination folder; the reading behind it:
+`reports/pause-v2-p0.md`.
+
+### Two stop systems
+
+The game stops its world in two ways (read from main build `e0f3ccfaf50065ae`, romfs 1.1.1):
+
+- **(A) The pause manager's named holds** (the table at the top). Menus, the ocarina, Game Over, warps and scene loads
+  ask for them through their Sequence graphs. Phase 1 and 2 above let the menus' holds go.
+- **(B) An event's "non-member pause".** No event graph asks for a hold (`Event`, `BeforeEvent`, `AfterEvent`,
+  `NaviHintEvent`, `MenuToEvent` have no `SeqOneShotRequestPause`). Instead each event row (RSDB `EventSetting`, 2380
+  rows) names a setting list whose `NonEventMemberPauseType` says what happens to every actor that is not in the event:
+  `None` (479 rows: the game's own "world runs" events, such as townspeople talking near you), `AllPause` (1643 rows:
+  talks, signs, chests, shops, Navi, item gets, boss deaths, minigames), `AllPauseAndObstacleHide` (the story cutscenes,
+  which also hide what is in the way) and `AllPauseAndAllHideThoroughly` (3 rows: `Dm_Ending_0000`, `Dm_Kokiri_0090`,
+  `Dm_SageRoom_0027`).
+
+System (B) pauses one actor at a time with f_800c6740 `(actor, kind)` (and its quick form f_800c66a0): it sets bit
+`kind + 10` of actor +0x30, and the actor stops running (state 5). Six kinds exist. Two of them are the event's:
+
+- **Kind 0**: the event manager's walk over the actors, f_80f66e20, calls it at 0x80f67184 for every actor with no event
+  in its event component and no opt-out. Every `AllPause` and hide type uses it.
+- **Kind 4**: only the "hide thoroughly" type. An event begin callback (f_80badf90) pauses its component's actor list
+  through a thunk that ends in `b 0x800c6740`; the call returns to 0x80bae068.
+
+At the event's end the game un-pauses with f_80412e10 `(actor, mask)`, which returns at once when the bit is clear. No
+kind 0 or kind 4 caller reads the pause function's answer.
+
+### The gate
+
+Patch 0067 (`hookshot/patches/0067-coop-event-pause.patch`) wraps both functions: wrap 43 = main+0xa6740 (f_800c6740),
+wrap 44 = main+0xa66a0 (f_800c66a0). The wrap body is `hookshot/src/coop_event_run_module.cpp`; the decision is the pure
+`CoopEventRun::EventRunPlan` (`coop_event_run.h`). Each pause request is checked in this order, and the first test that
+matches lets the game's pause happen:
+
+1. The host's row is not in force (one atomic read of `CoopPauseWorldMode::InForce`: solo, co-op idle, row off). This is
+   the only cost solo pays.
+2. The kind is not one the event run refuses: anything but kind 0, and kind 4 from any place but the hide-thoroughly
+   callback (seven other callers pass a kind read from data). Kinds 1, 2, 3 and 5 are always the game's.
+3. A scene load is in progress (`CoopNativeUi::SceneLoading`).
+4. A kept event is running (the table below).
+5. The actor is a member of the event (the walk's own test: `[actor + 0x270] + 0x88`, its table at +0x18, any of the
+   four event slots +0x10 / +0x48 / +0x80 / +0xb8 set). A read that fails counts as a member: we never refuse on a
+   wrong read.
+
+Otherwise the pause is refused: the game's function is not run, nothing is written, and the actor keeps running. Its
+release at the event's end is then a no-op (the bit is clear). Everything else of the event is the game's: its members
+stay in their event state, and the hiding of the hide types is not a pause kind, so what the scene hides stays hidden
+(it keeps moving, unseen).
+
+**The refused set** (`lichii/hook/coop_event_refused.h`, header only, used by the module and the hook). Each refused
+actor's address is remembered for the event's length (a locked set, at most 4096; when full nothing is added and
+those actors are treated as before). The set is cleared when our Link's event ends, when a scene load begins and when
+the row leaves force. It is the one source for "this actor is not in our event": see [objects.md](objects.md),
+"Waiting for our event". The release side never uses it.
+
+### Kept events
+
+Some events must keep the world stopped because a scene is being swapped or there is no session world. They are
+matched EXACTLY (never by prefix) on the name of the event request the game took (Hookshot's request wrap 3,
+`CoopEventRun::NoteRequest`), 24 names in `CoopEventRun::KeptNames`: Game Over (`DmF_SY_GameOver`,
+`DreamWorld_GameOver` and the minigames' Game Over rows), Farore's Wind (`FaroreWind`, `FaroreWindArrive`), the
+opening's load (`Opening_LoadingKokiriForest`), the title (`TitleEventBase`, `Title_Background`, `Dm_Title_00x5`) and
+the credits (`Dm_StaffCredit_0000`, `_0005`). `Delayed_GameOver` is not in the table: its type is already `None`.
+
+A kept event keeps the game's pause for its own length (`CoopEventRun::KeptLatch`): from the frame its request is taken
+until another request is taken, or until the event it started has run and ended outside a load (the credits' and the
+title's own scene changes do not end it). If no run is ever seen, the latch ends at the next load's end or after
+30 s, and the log says so once. While a kept event is latched every pause request passes through, members and
+non-members, and the game runs that event exactly as in solo.
+
+If an event breaks when the world runs (a script that needs a frozen world), its name goes in the kept table: one line,
+same mechanism.
+
+### What still stops a player's world in a session
+
+Scene loads, warps (their stop is the load: `WarpPause`), room resets, Game Over, Farore's Wind, the title and the
+credits. These stop only that player's game; the others never stop. Pause kinds 1, 2, 3 and 5 are not the events' and
+are left to the game.
+
+### Our Link while an event holds him
+
+- **He cannot be hurt or pushed** (the owner's question 1, recommended answer built: "I am safe until it ends"). One
+  writer for Link's invincibility: the downed system's. `lichii/hook/coop_event_shield.h` gives
+  `LinkShielded(in_force, gate_live, our_link_in_event)` with a 0.5 s tail (`kTailMs`) after the event lets him go, so
+  a hit already flying does not land on the first free frame. `coop_dbno_game.cpp` Frame sets the want and
+  `coop_dbno_body.cpp` (Crawl::Next) holds the same no-reaction key as a downed Link (`lying || shielded`). Solo or row
+  off: the bool is false.
+- **What the others see.** `PLAYER_STATUS` still carries `in_cutscene`; the bits sent did not change. With the row in
+  force, a 0.13.2 game reads `in_cutscene` as "cannot be hit" only, not "his world stands still"
+  (`coop/host/sampler.hpp` `world_stopped_bits(mask, in_force)`). `paused`, `loading`, `in_menu` and `dead` keep their
+  meaning. So a player in an event keeps leading and following lifts (`coop_objects.cpp` kCounterAway, the one rule
+  that read `in_cutscene` as a world stop). Unchanged on purpose: he is not a PvP, lift or form-hit target, a downed
+  player in an event is not revived (`coop_dbno_body.cpp` UnseenWhy), his puppet stands as his Link does, and shared
+  story starts in our own game still wait for our own event to end (the game runs one event at a time). The server's
+  boss hand-over from an owner in a cutscene needs the boss to stand still for 3 s, which a running world does not do.
+  A 0.13.0 game in the same session still treats `in_cutscene` as away, as before.
+- **Shared actors near him.** An actor the gate refused follows its owner at once (kills, hurts, places, animations),
+  is never claimed by our event, and a boss whose every actor of ours was refused keeps its fight on its owner's
+  changes (`coop_boss_game.cpp`). See [objects.md](objects.md), "Waiting for our event".
+- **The day runs on.** See [time.md](time.md), "Events in a session".
+
+### Log lines
+
+- `coop: event run: the first non-member pause refused (type 0/4): events stop only their own cast while the host's
+  World runs option is in force` (once a session).
+- `coop: event run: <event> type 0: <n> non-member pauses refused (actors kept running), link shielded <0/1>`, with
+  `(<k> of kind 4, hide thoroughly)` when any (once per event name per session).
+- `coop: event run: other pause kind <k> from main+<where> (the game's pause applies)` (once per kind).
+- `coop: event run: kept <name>: end not seen, latch by load/30 s`.
+- `coop: objects: our Link is in an event: <n> actors the game left out of it follow their owners`.
+
+### Tests
+
+`tests/hookshot/event_run_test.cpp` (the plan for every input, the member test with failed reads, the 24 kept names
+and non-prefix misses, the latch, the shield and its tail, the hide types), `tests/hookshot/module_test.cpp` (patch
+0067: the wrap rows, the in-force test before any read, no write, one shield writer), `tests/lichii/event_refused_test.cpp`,
+`tests/lichii/guard_test.cpp`, `tests/lichii/time_test.cpp`, the sampler and objects tests, and
+`tests/hookshot/pause_menu_test.cpp` (the row's name and help).
+
+### Not proven (found by play)
+
+- An event whose script expects a frozen world (a chest dropping where an enemy now walks, a boss death with its adds
+  alive, a minigame). The per-event log line names every event that ran with actors kept running; one that breaks goes
+  in the kept table.
+- That the walk never pauses an actor an event waits on (the Deku Scrub talk of issue 144 is the check; see
+  [objects.md](objects.md)).

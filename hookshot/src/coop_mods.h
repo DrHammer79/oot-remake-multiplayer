@@ -65,9 +65,11 @@ public:
     struct Hooks {
         // One line for the game's log (the caller adds its "coop: mods: " prefix).
         std::function<void(const std::string&)> log;
-        // This process: coop-mods.applied of another process is a file from an earlier run.
+        // This process: coop-mods.applied of another process that does not run now is a file from an earlier run.
         unsigned long pid = 0;
-        // Whether that process runs now (a coop-mods.starting of a game that still starts is not a crash). Unset: no.
+        // Whether that process runs now: a coop-mods.starting of a game that still starts is not a crash, and a
+        // coop-mods.applied of a running game sharing this mods folder (local co-op, Nucleus) is this run's (row 486).
+        // Unset: no.
         std::function<bool(unsigned long)> running;
         // The game's build list, <game>/exefs_patches.txt ("" when the build wrote none), read once at Start: a mod with
         // code patches is used as the game was built for it until Start Squadala builds again (hos_coop_mods_as_built,
@@ -86,7 +88,8 @@ public:
     void Refresh();
 
     std::filesystem::path Root() const;
-    // Whether this hookshot.exe reads the list (patch 0011). Without it the mods load in Hookshot's own order and the
+    // Whether this hookshot.exe reads the list (patch 0011): coop-mods.applied was written by this process or by
+    // another game that runs now from the same mods folder. Without it the mods load in Hookshot's own order and the
     // tab cannot switch or move them; code mods and settings work all the same.
     bool ExeReadsList() const;
     // What this run's game indexed, in its order (the last one wins a file), the pack included: coop-mods.applied's
@@ -95,6 +98,10 @@ public:
 
     std::vector<Row> Rows() const;
     bool SetOn(std::string_view name, bool on, std::string* problem = nullptr);
+    // A mod whose row is always on (the randomizer's control mod: its own On setting is the switch, row 470). Switched
+    // on now when its row was off (saved), then SetOn(off) is refused and its row cannot be switched. True when its row
+    // was off. No manifest field: a mod cannot pin itself.
+    bool PinOn(std::string_view name);
     // Moves a row up (by < 0) or down (by > 0) that many places, as far as it goes.
     bool Move(std::string_view name, int by, std::string* problem = nullptr);
 
@@ -137,6 +144,7 @@ public:
 
 private:
     const Mod* Find(std::string_view name) const;  // locked
+    bool Pinned(std::string_view name) const;      // locked
     std::string Effective(const Mod& m, const Setting& s) const;  // locked: the host's value or the player's
     bool HostSets(const Mod& m, const Setting& s) const;          // locked
     bool SaveLocked(std::string* problem);
@@ -164,6 +172,7 @@ private:
     std::map<std::string, std::string> changed_;         // name -> reason (NoteChanged)
     std::map<std::string, std::string> skipped_;         // name -> why: its code crashed or hung the last start
     std::vector<SettingFn> on_setting_;
+    std::vector<std::string> pinned_;                    // PinOn
     std::optional<std::map<std::string, std::string>> host_values_;  // id + newline + key -> the host's value
 };
 

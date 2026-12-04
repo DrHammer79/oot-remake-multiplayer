@@ -31,8 +31,16 @@
 
 namespace CoopWorld {
 
-// True for the breakable world objects (by actor name).
+// True for the breakable world objects (by actor name). False for a gold twin.
 bool IsBreakable(std::string_view name);
+
+// A randomizer gold twin (OOTRR `<breakable>_Gold`, pot_slice/twin.rs KINDS +
+// SUFFIX): the shuffled pot, crate, beehive, lift rock or grass tuft that
+// always respawns and makes its check's pickup when broken (row 484). Each
+// game's own: never shared, remembered, broken or deleted by co-op; whether
+// its check is taken goes by the seed's flag + pick key (row 471).
+// Obj_Token_Gold and Enemy_Skulltula_Gold are not twins.
+bool IsGoldTwin(std::string_view name);
 
 // True for the objects a player moves without breaking them: push and pull
 // blocks of every dungeon (the MovableBox family, the Armos statue that is
@@ -674,14 +682,15 @@ public:
     // Present thread, before Tick: our own game lowered this count (the
     // SmallKeyNum flag's hash; FlagWatcher::take_own_count_drops).
     void OwnCountDrop(std::uint32_t key_flag, std::uint64_t now_us);
-    // door-unlock: whether a lock another player opened is deleted here (the
-    // locked-doors design). Off by default: the door set's graph
-    // (Logic/DungeonDoorSingleWithChainLockSet*) unlocks the door only on a
-    // pulse of a lock's ReceiveDoAttention, a key used on it, so a lock we
-    // delete leaves the door shut for good (player report #75). With it off
-    // the lock stays, and our player opens it with a lent key (Lend).
-    // LICHII_COOP_LOCK_DELETE=1 deletes, and then no key is ever lent.
-    void SetDeleteLocks(bool on) { delete_locks_ = on; }
+    // Row 73 phase 2 (reports/design-locked-door.md): the door Bool of this lock placement
+    // (CoopDungeon::LockDoorOf) came true from another game (the flag sync's received list: live,
+    // the join snapshot or a host save load). The lock AI reads that Bool only when its room loads,
+    // so a lock already in our walk stays shut: it is made here as another game's WORLD_BREAK with
+    // `kept` makes it (a kept break record), only when there is none yet, the lock is in our walk and
+    // the open is not ours. Our Link at it then gets a key lent (Lend), the game's own way to open it
+    // (the door set unlocks only on the lock's ReceiveDoAttention pulse, player report #75). Present
+    // thread, before Tick and after ForgetKept.
+    void DoorOpenedElsewhere(std::uint64_t lock, std::uint8_t from, std::uint64_t now_us);
     // Row 98(2) trigger guards (coop_event_result.h, Trigger::follow): the placement hashes whose following waits
     // (CoopEventResult::FollowKeepers: a world object that would raise our own asker's trigger, for an event our game
     // has not played). Another game's moves, rest place and break (a hammer switch's press, a pillar's fall) of a
@@ -915,7 +924,7 @@ private:
     std::vector<std::string> refund_notes_;
     std::vector<std::pair<std::uint32_t, std::uint64_t>> own_drops_;  // (key flag, when)
     bool no_key_logged_ = false;
-    bool delete_locks_ = false;           // SetDeleteLocks
+    bool twins_said_ = false;  // row 484: the scene's gold twins logged once
     std::uint64_t lent_hash_ = 0;         // the lock a lent key is out for (0: none)
     std::uint32_t lent_key_ = 0;            // its count's flag, to take it back
     std::vector<std::uint32_t> lend_back_;  // lent keys to take back, for this Tick's Out::lend_returns

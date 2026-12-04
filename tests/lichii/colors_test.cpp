@@ -7,6 +7,7 @@
 #include <cstring>
 #include <map>
 #include <ostream>
+#include <string>
 #include <vector>
 
 #include "coop/protocol/messages.hpp"
@@ -517,4 +518,226 @@ TEST_CASE("colors (row 387): the colour each puppet's tunic is drawn in, for the
     shown = TunicsShown({{2, 0xFF3838}, {3, 0x30D040}}, {}, false, kPlain);
     CHECK(shown[2] == 0xFF3030u);
     CHECK(shown[3] == kPlain);
+}
+
+TEST_CASE("park reason text is never empty (rc0130 log sweep B: 'parked ()')") {
+    CHECK(CoopPuppet::ParkReasonText(true, "their cutscene", "x") == "clear of our thrown Link");
+    CHECK(CoopPuppet::ParkReasonText(false, "their cutscene", "x") == "their cutscene");
+    CHECK(CoopPuppet::ParkReasonText(false, "", "carrying our Link") == "carrying our Link");
+    CHECK(CoopPuppet::ParkReasonText(false, nullptr, nullptr) == "waiting to wear their look");
+    CHECK_FALSE(CoopPuppet::ParkReasonText(false, "", "").empty());
+}
+
+TEST_CASE("design-enemy-sync phase 4: a look written on a copy says one log line, at most one a second") {
+    constexpr std::uint64_t kActor = 0x1000, kParts = 0x2000, kModel = 0x3000;
+    Memory m;
+    m.Put(kActor + addr::kActorParts, kParts);
+    m.Put(kParts + addr::kPartsModel, kModel);
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    m.Put(kModel + addr::kModelStunShown, 0.0f);
+    m.Put(kModel + addr::kModelDirty, std::uint32_t{0});
+    CoopColors::StunLooks looks;
+    CHECK_FALSE(looks.Say(0));  // nothing written: nothing said
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{}}}) == 0);
+    CHECK_FALSE(looks.Say(10));
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.8f, 0.8f}}}) == 1);
+    const auto line = looks.Say(1'000'000);
+    REQUIRE(line);
+    CHECK(*line == "stun look 0.80 put on copy 0x1000 (its owner's, 1 write since the last line)");
+    CHECK_FALSE(looks.Say(1'100'000));  // said already, nothing new
+    m.Put(kModel + addr::kModelStun, 0.0f);  // its own AI put its look back
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.6f, 0.6f}}}) == 1);
+    CHECK_FALSE(looks.Say(1'500'000));  // within a second of the last line
+    m.Put(kModel + addr::kModelStun, 0.0f);
+    CHECK(looks.Show(m, {{kActor, CoopColors::Stun{0.4f, 0.4f}}}) == 1);
+    const auto next = looks.Say(2'000'000);
+    REQUIRE(next);
+    CHECK(*next == "stun look 0.40 put on copy 0x1000 (its owner's, 2 writes since the last line)");
+    // The 0 that ends it is no look put on a copy.
+    CHECK(looks.Show(m, {{kActor, std::nullopt}}) == 1);
+    CHECK_FALSE(looks.Say(4'000'000));
+    CHECK(CoopColors::Describe(CoopColors::Hurt{{1.0f, 0.0f, 0.0f, 1.0f}, 0.5f, 0.5f}) ==
+          "hurt look: flash 1.00, damage 0.50");
+}
+
+TEST_CASE("design-enemy-sync phase 5 (N5): the look probe names the frozen, burning and shocked commands") {
+    using P = CoopColors::LookProbe;
+    CHECK(P::Kind("Freeze") == "freeze");
+    CHECK(P::Kind("Damage_Freeze_Start") == "freeze");
+    CHECK(P::Kind("IceDamage") == "freeze");
+    CHECK(P::Kind("Frozen") == "freeze");
+    CHECK(P::Kind("Burn") == "burn");
+    CHECK(P::Kind("FireDamage") == "burn");
+    CHECK(P::Kind("ElecDamage") == "shock");
+    CHECK(P::Kind("Shock_Loop") == "shock");
+    CHECK_FALSE(P::Kind("Wait"));
+    CHECK_FALSE(P::Kind("Device"));  // "ice" only as a word start
+    CHECK_FALSE(P::Kind("Slice"));
+    CHECK_FALSE(P::Kind(""));
+}
+
+TEST_CASE("design-enemy-sync phase 5 (N5): the look probe dumps the model at a look's start, 0.3 s in and its end") {
+    using P = CoopColors::LookProbe;
+    Memory m = ActorWithModel();
+    m.Map(kModel + P::kFrom, P::kTo - P::kFrom);
+    m.Put<float>(kModel + 0x40, 1.0f);  // 3f800000
+    P probe;
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Wait", 0).empty());
+    auto lines = probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'000'000);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("N5 look probe: Enemy_Octarock 0x80001000 slot 0 'Freeze' (freeze) started: model 0x80003000") ==
+          0);
+    CHECK(lines[0].find(" |+20 00000000") != std::string::npos);
+    CHECK(lines[0].find(" |+40 3f800000") != std::string::npos);
+    CHECK(lines[0].find(" |+120 00000100") != std::string::npos);  // the dirty bits
+    CHECK(lines[0].find("????????") == std::string::npos);
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'100'000).empty());
+    m.Put<float>(kModel + 0xa0, 0.5f);  // a look's field set later: seen in the second dump
+    lines = probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 1'300'000);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("'Freeze' (freeze) 0.3 s in: model") != std::string::npos);
+    CHECK(lines[0].find(" |+a0 3f000000") != std::string::npos);
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 2'000'000).empty());  // 0.3 s in: once
+    lines = probe.Note(m, kActor, "Enemy_Octarock", "Wait", 3'000'000);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("'Freeze' (freeze) ended (slot 0 now 'Wait'): model") != std::string::npos);
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Freeze", 4'000'000).empty());  // once per name and command
+    CHECK(probe.Note(m, kActor, "Enemy_Octarock", "Wait", 4'500'000).empty());
+    // Another enemy kind with the same command, and the same kind with another look: probed.
+    CHECK(probe.Note(m, kActor, "Enemy_Keese", "Freeze", 5'000'000).size() == 1);
+    CHECK(probe.Note(m, kActor, "Enemy_Keese", "ElecDamage", 5'100'000).size() == 2);  // Freeze ended + Elec started
+    // Another actor at the address (the watched one gone): no end dump of a model that is not it.
+    CHECK(probe.Note(m, kActor, "Enemy_Bari", "Wait", 5'200'000).empty());
+    CHECK(probe.Dumps() == 6);
+    // No model: said so; unreadable words: ????????.
+    Memory bare;
+    lines = P{}.Note(bare, kActor, "Enemy_Bari", "Shock", 0);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find("(shock) started: model 0 (none)") != std::string::npos);
+    Memory part = ActorWithModel();  // only + 0x20 and + 0x120 mapped
+    lines = P{}.Note(part, kActor, "Enemy_Bari", "Shock", 0);
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0].find(" |+30 ???????? ????????") != std::string::npos);
+}
+
+TEST_CASE("design-enemy-sync phase 5 (N5): the look probe says at most kMaxDumps lines a session") {
+    using P = CoopColors::LookProbe;
+    Memory m = ActorWithModel();
+    P probe;
+    std::size_t lines = 0;
+    for (std::size_t i = 0; i < 2 * P::kMaxDumps; ++i) {
+        const std::string name = "Enemy_" + std::to_string(i);
+        lines += probe.Note(m, kActor + 0x1000 * (i + 1), name, "Freeze", i).size();
+    }
+    CHECK(lines == P::kMaxDumps);
+    CHECK(probe.Dumps() == P::kMaxDumps);
+}
+
+// design-pvp-nut-stun phase 3: the stun look on players (CoopColors::PlayerStuns).
+TEST_CASE("player stuns: ratio 1 on the stunned body for the stun time, the 0 once after") {
+    using CoopColors::PlayerStuns;
+    PlayerStuns p;
+    std::map<std::uint8_t, std::uint64_t> bodies{{0, 0x100}, {2, 0x200}, {3, 0x300}};
+    const auto body_of = [&](std::uint8_t k) -> std::uint64_t {
+        const auto it = bodies.find(k);
+        return it == bodies.end() ? 0 : it->second;
+    };
+    CHECK_FALSE(p.Any());
+    CHECK(p.Wants(0, body_of).empty());
+    p.Start(2, 1000, 2000);
+    CHECK(p.On(2, 1000));
+    for (std::uint64_t t = 1000; t < 3000; t += 250) {
+        const auto w = p.Wants(t, body_of);
+        REQUIRE(w.size() == 1);
+        CHECK(w[0].actor == 0x200);
+        REQUIRE(w[0].look);
+        CHECK(w[0].look->ratio == 1.0f);
+        CHECK(w[0].look->shown == 1.0f);
+    }
+    auto w = p.Wants(3000, body_of);  // its time is over: the 0
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].actor == 0x200);
+    CHECK_FALSE(w[0].look);
+    CHECK_FALSE(p.On(2, 3000));
+    CHECK(p.Wants(3016, body_of).empty());  // once
+    CHECK_FALSE(p.Any());
+}
+
+TEST_CASE("player stuns: our own Link kept until ended, an early end, a body swap and a body gone") {
+    using CoopColors::PlayerStuns;
+    PlayerStuns p;
+    std::map<std::uint8_t, std::uint64_t> bodies{{0, 0x100}, {2, 0x200}};
+    const auto body_of = [&](std::uint8_t k) -> std::uint64_t {
+        const auto it = bodies.find(k);
+        return it == bodies.end() ? 0 : it->second;
+    };
+    p.Keep(0);
+    CHECK(p.Wants(1'000'000'000, body_of).size() == 1);
+    p.End(0);
+    auto w = p.Wants(1'000'000'016, body_of);
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].actor == 0x100);
+    CHECK_FALSE(w[0].look);
+    // a copy's shown body changes (twin <-> donor): the look moves, the old body gets its 0
+    p.Start(2, 0, 2000);
+    CHECK(p.Wants(10, body_of).size() == 1);
+    bodies[2] = 0x222;
+    w = p.Wants(20, body_of);
+    REQUIRE(w.size() == 2);
+    CHECK(w[0].actor == 0x222);
+    CHECK(w[0].look);
+    CHECK(w[1].actor == 0x200);
+    CHECK_FALSE(w[1].look);
+    // no body now (a load, left): nothing for it, the last one gets its 0
+    bodies.erase(2);
+    w = p.Wants(30, body_of);
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].actor == 0x222);
+    CHECK_FALSE(w[0].look);
+    // a damaging hit ends it early; EndAll (PvP off) ends every one
+    bodies[2] = 0x200;
+    p.Wants(40, body_of);
+    p.End(2);
+    w = p.Wants(50, body_of);
+    REQUIRE(w.size() == 1);
+    CHECK_FALSE(w[0].look);
+    p.Start(2, 60, 2000);
+    p.Keep(0);
+    CHECK(p.Wants(70, body_of).size() == 2);
+    p.EndAll();
+    w = p.Wants(80, body_of);
+    CHECK(w.size() == 2);
+    CHECK(std::none_of(w.begin(), w.end(), [](const auto& x) { return x.look.has_value(); }));
+    CHECK_FALSE(p.Any());
+}
+
+TEST_CASE("player stuns F1: a boomerang's look shows only on the paralysis pose, and ends once the pose leaves it") {
+    using CoopColors::PlayerStuns;
+    CHECK(CoopColors::IsParalysisPose("Paralysis_St"));
+    CHECK_FALSE(CoopColors::IsParalysisPose("Wait"));
+    PlayerStuns p;
+    const auto body_of = [](std::uint8_t k) -> std::uint64_t { return k == 2 ? 0x200 : 0; };
+    bool frozen = false;
+    const auto pose_ok = [&](std::uint8_t) { return frozen; };
+    p.Start(2, 0, 2000, true);
+    CHECK(p.Wants(10, body_of, pose_ok).empty());  // the flinch first (or the round was refused): no look
+    CHECK(p.Wants(200, body_of, pose_ok).empty());
+    frozen = true;
+    auto w = p.Wants(300, body_of, pose_ok);
+    REQUIRE(w.size() == 1);
+    CHECK(w[0].look);
+    frozen = false;  // free again: the 0, then nothing
+    w = p.Wants(1200, body_of, pose_ok);
+    REQUIRE(w.size() == 1);
+    CHECK_FALSE(w[0].look);
+    CHECK(p.Wants(1300, body_of, pose_ok).empty());
+    CHECK_FALSE(p.Any());
+    // refused round: the pose never comes, the time ends, nothing was ever written
+    p.Start(2, 5000, 2000, true);
+    CHECK(p.Wants(5100, body_of, pose_ok).empty());
+    CHECK(p.Wants(7100, body_of, pose_ok).empty());
+    CHECK_FALSE(p.Any());
+    // a nut's look needs no pose
+    p.Start(2, 8000, 2000);
+    CHECK(p.Wants(8100, body_of, pose_ok).size() == 1);
 }

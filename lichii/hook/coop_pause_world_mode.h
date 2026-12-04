@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// World runs in menus, a host setting (row 299, docs/pause-world.md "Phase 1"). Off (the default): a player's pause
-// menu stops their world as in solo, and co-op hands their things over as today. On: in a session, the menu's own
-// holds are let go while it shows (CoopPauseWorld), so enemies, counters and switches keep going for that player.
+// World never pauses (was "World runs in menus"), a host setting (row 299, docs/pause-world.md "Phase 1", "Phase 2" and
+// "Events stop only their own cast"). On (the default, owner 2026-11-29): in a session, the menu's own holds are let go
+// while it shows (CoopPauseWorld) and an event pauses only its own cast (CoopEventRun), so enemies, counters and
+// switches keep going for that player. Off: a player's menus and events stop their world as in solo, and co-op hands
+// their things over as in 0.12.0.
 //
 // As shared floor switches (coop_switch_stand_mode.h): the host's choice is saved in coop-options.ini
-// (`pause_world = on`; no line: off) and read when this game starts hosting, so a change in a session takes effect at
+// (`pause_world = off`; no line: on) and read when this game starts hosting, so a change in a session takes effect at
 // the next Host. It goes to the guests in the host's MOD_SETTINGS (491) as mod id "coop", key "pause_world", value
 // "on" or "off"; the server keeps it for late joiners, and a host after a migration sends the setting in force. No
 // entry (an older host): off. Outside a session it is never in force (solo and co-op idle stay as they are).

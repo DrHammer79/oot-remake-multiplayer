@@ -14,7 +14,7 @@ from puppet_pack.boss_beaten import murmur3  # noqa: E402
 
 LAND = 860217336     # Enemy_Stalchild_LandBattle's brain verb (romfs SchedulerParam)
 EVENT = 1811304898   # EnemyBase_EventAIAndHidden's
-OTHER = 12345        # a brain verb of another container (kept: the scheduler is kept whole)
+OTHER = 12345        # a brain verb of another container (P-AI: no brain verb is kept)
 
 AP = "Actor/Enemy_Stalchild.engine__actor__ActorParam.bgyml"
 BASE = "Actor/EnemyBase.engine__actor__ActorParam.bgyml"
@@ -27,12 +27,95 @@ NO_BGM = PRES_DIR + "EnemyNoBattleBgm" + PRES_SUFFIX
 MID_BOSS = PRES_DIR + "Enemy_IronKnuckle_Pair" + PRES_SUFFIX
 PLAYER_AFF = "Component/AffiliationParam/Player.game__component__AffiliationParam.bgyml"
 PLAYER_BB = "Component/Blackboard/BlackboardParamTable/ComponentAffiliation.engine__component__BlackboardParamTable.bgyml"
+PLAYER_BRAIN = "AI/Player.brain.root.ainb"  # the player's own brain root (enemy_forms.FORM_BRAIN_ROOT)
+ISP = "BSA/InterruptSeqParam/Enemy_Stalchild.game__bsa__InterruptSeqParam.bgyml"
+MCS = "BSA/MovementControlSequnceParameters/Enemy_Stalchild.game__bsa__MovementControlSequnceParameters.bgyml"
+# design-form-attack A1: the enemy's attack as the romfs authors it (Enemy_Stalfos / Enemy_ReDead, read 12-04).
+PHYS = "Component/Physics/Enemy_Stalchild.engine__component__PhysicsParam.bgyml"
+PROJECT_BASE = "Work/Component/Physics/ProjectBase.engine__component__PhysicsParam.gyml"  # resident: in no pack
+CS = "Phive/ControllerSetParam/Enemy_Stalchild.phive__ControllerSetParam.bgyml"
+CS_BASE = "Phive/ControllerSetParam/Enemy_Common.phive__ControllerSetParam.bgyml"
+SENSOR = "Phive/RigidBodySensorParam/"
+ATK_0 = SENSOR + "Enemy_Stalchild_Atk_0.phive__RigidBodySensorParam.bgyml"
+ATK_1 = SENSOR + "Enemy_Stalchild_Atk_1.phive__RigidBodySensorParam.bgyml"
+ATK_BASE = SENSOR + "Enemy_Atk_Base.phive__RigidBodySensorParam.bgyml"
+TGT_0 = SENSOR + "Enemy_Stalchild_Tgt_0.phive__RigidBodySensorParam.bgyml"
+TGT_BASE = SENSOR + "Enemy_Tgt_Base.phive__RigidBodySensorParam.bgyml"
+CCOL = "Phive/ContactCollectionSensorParam/"
+ENEMY_ATK_RECEIPT = CCOL + "EnemyAttackReceipt.phive__ContactCollectionSensorParam.bgyml"
+ENEMY_HIT_ALL = CCOL + "EnemyHitAll.phive__ContactCollectionSensorParam.bgyml"
+SENSOR_HIT = "Component/SensorHitParam/EnemyCommonNotAlwaysEntityAt.game__component__SensorHitParam.bgyml"
+ENEMY_RECEIPT = CCOL + "EnemyReceipt.phive__ContactCollectionSensorParam.bgyml"  # (ResidentCommon, as the romfs)
+CTL = "Phive/RigidBodyControllerSensorParam/"
+CTL_TGT = CTL + "Enemy_Stalchild_Tgt.phive__RigidBodyControllerSensorParam.bgyml"
+CTL_ATK = CTL + "Enemy_Stalchild_Atk.phive__RigidBodyControllerSensorParam.bgyml"
+# design-form-damage D2: the enemy's kill count and life as the romfs authors them (Enemy_Stalchild, read 12-04).
+GPT = "GameParameter/GameParameterTable/Enemy_Stalchild.engine__actor__GameParameterTable.bgyml"
+GPT_COMMON = "Work/GameParameter/GameParameterTable/Enemy_Common.engine__actor__GameParameterTable.gyml"  # (other pack)
+ECP = "GameParameter/EnemyCommonParam/Enemy_Stalchild.game__enemy__EnemyCommonParam.bgyml"
+LIFE = "Component/LifeParam/Enemy_Stalchild.game__component__LifeParam.bgyml"
+LIFE_DEFAULT = "Work/Component/LifeParam/Default.game__component__LifeParam.gyml"  # (other pack)
+LIFE_DMG = "Work/Life/DamageParameters/Enemy_Stalchild.game__life__DamageParameters.gyml"
+LIFE_LP = "Life/LifeParameters/Enemy_Stalchild.game__life__LifeParameters.bgyml"
+
+
+def w(path):
+    return "Work/" + path[:-6] + ".gyml"
+
+
+def shared_members():
+    """The other game packs' files a form's attack is made from: Link's sword's collection (Weapon_Sword_Kokiri)
+    and the enemies' SensorHitParam (ResidentCommon), as the romfs has them."""
+    return {
+        enemy_forms.FORM_ATTACK_COLLECTION: byml.dumps({"LayerHitMask": "Default",
+                                                        "SortTypePoint": "DistanceFromSelfLastPosition"}),
+        SENSOR_HIT: byml.dumps({"AtHitInfoBufferSize": 8, "IsThroughSameAffiliation": True,
+                                "TgHitInfoBufferSize": 8}),
+        ENEMY_RECEIPT: byml.dumps({"LayerHitMask": "EnemyReceipt"}),
+    }
+
+
+def attack_members():
+    return {
+        PHYS: byml.dumps({"$parent": PROJECT_BASE, "ControllerSetPath": w(CS)}),
+        CS_BASE: byml.dumps({"ClothReactionDefault": "x",
+                             "CColSensorNamePathAry": [{"FilePath": w(ENEMY_HIT_ALL), "Name": "Tgt"}]}),
+        CS: byml.dumps({"$parent": w(CS_BASE),
+                        "CColSensorNamePathAry": [{"FilePath": w(ENEMY_HIT_ALL), "Name": "Tgt"},
+                                                  {"FilePath": w(ENEMY_ATK_RECEIPT), "Name": "Atk"},
+                                                  {"FilePath": w(ENEMY_RECEIPT), "Name": "TgtArm"}],
+                        "ControllerSensorNamePathAry": [{"FilePath": w(CTL_TGT), "Name": "Tgt"},
+                                                        {"FilePath": w(CTL_ATK), "Name": "Atk"}],
+                        "RigidBodySensorNamePathAry": [{"FilePath": w(TGT_0), "Name": "TgtBody"},
+                                                       {"FilePath": w(ATK_0), "Name": "Punch_R"},
+                                                       {"FilePath": w(ATK_0), "Name": "Punch_L"},
+                                                       {"FilePath": w(ATK_1), "Name": "Arm_00"}],
+                        "ShapeNamePathAry": [{"FilePath": "Work/Phive/ShapeParam/X.phive__ShapeParam.gyml",
+                                              "Name": "Atk_AtkWeapon"}]}),
+        ATK_0: byml.dumps({"LayerSensor": "EnemyAttack", "MotionType": byml.UInt(4269567940),
+                           "ShapeName": "Atk_AtkWeapon"}),
+        # (Enemy_ReDead's arms: their own EnableLayerHitMask EnemyAttackReceipt; here from a parent)
+        ATK_BASE: byml.dumps({"LayerSensor": "EnemyAttack", "EnableLayerHitMask": "EnemyAttackReceipt"}),
+        ATK_1: byml.dumps({"$parent": w(ATK_BASE), "ShapeName": "Atk_AtkArm"}),
+        TGT_BASE: byml.dumps({"LayerSensor": "Enemy", "EnableLayerHitMask": "EnemyReceipt"}),
+        TGT_0: byml.dumps({"$parent": w(TGT_BASE), "ShapeName": "Tgt_Body"}),
+        ENEMY_ATK_RECEIPT: byml.dumps({"LayerHitMask": "EnemyAttackReceipt",
+                                       "SortTypePoint": "DistanceFromSelfLastPosition"}),
+        ENEMY_HIT_ALL: byml.dumps({"LayerHitMask": "HitAll"}),
+        CTL_TGT: byml.dumps({"RigidBodyControllerUnitAry": [{"ContactCollectionName": "Tgt", "Name": "TgtBody"}]}),
+        CTL_ATK: byml.dumps({"RigidBodyControllerUnitAry": [{"ContactCollectionName": "Atk", "Name": "Punch_R"},
+                                                            {"ContactCollectionName": "Atk", "Name": "Punch_L"},
+                                                            {"ContactCollectionName": "Atk", "Name": "Arm_00"},
+                                                            {"ContactCollectionName": "TgtArm", "Name": "Arm_00"}]}),
+    }
 
 
 def enemy_members():
     return {
         BASE: byml.dumps({"Components": {
             "AffiliationRef": "?Component/AffiliationParam/EnemyCommon.game__component__AffiliationParam.bgyml",
+            "SensorHitRef": "?" + SENSOR_HIT, "PhysicsRef": "?" + PHYS,
+            "GameParameterTableRef": "?" + GPT, "LifeRef": "?" + LIFE,
             "DropRef": "?Component/DropParam/Drop_LowLevelEnemy_00.game__component__DropParam.bgyml"}}),
         AP: byml.dumps({"$parent": "Work/Actor/EnemyBase.engine__actor__ActorParam.gyml", "Components": {
             "BSARef": "?" + BSA,
@@ -53,39 +136,73 @@ def enemy_members():
              "BrainVerb": byml.UInt(EVENT), "EnterProcs": [], "LeaveProcs": []},
             {"ActionSeqContainer": "Work/Game/BSA/ActionSeqContainer/EnemyBase_Wander.game__bsa__ActionSeqContainer.gyml",
              "BrainVerb": byml.UInt(OTHER), "EnterProcs": [], "LeaveProcs": []}],
-            "UseCustomScheduler": False}),
+            "UseCustomScheduler": False, "CustomSchedulerAin": "",
+            "InterruptSeqParam": "Work/" + ISP[:-6] + ".gyml",
+            "MovementControlSeqParam": "Work/" + MCS[:-6] + ".gyml"}),
+        ISP: byml.dumps({"InterruptSeqAinPath": "Work/AI/Root/EnemyCommon.interruptseq.root.ain",
+                         "InterruptSeqParam": {"DrownWaterDepth": 1.3}}),
+        MCS: byml.dumps({"MoveControlSeqAinPath": "Work/AI/Root/EnemyBasePathFindingUser.movectrlseq.root.ain",
+                         "RotateStartAngle": 90.0}),
         AI: b"AIB fake",
         "Component/ModelInfo/Enemy_Stalchild.engine__component__ModelInfo.bgyml": byml.dumps({"FmdbName": "x"}),
+        GPT: byml.dumps({"$parent": GPT_COMMON, "Components": {"EnemyCommonParam": "?" + ECP, "Other": "?x"}}),
+        ECP: byml.dumps({"DefeatedNumGameDataHash": byml.UInt(123), "DefeatedNumGameDataName":
+                         "?DefeatedEnemyNum.Enemy_Stalchild", "IsIncrementDefeatedNumOnDeath": True, "LookAngle": 60.0}),
+        LIFE: byml.dumps({"$parent": LIFE_DEFAULT, "DamageParameters": LIFE_DMG, "LifeParameters": w(LIFE_LP)}),
+        LIFE_LP: byml.dumps({"LifeGameDataSyncParam": "", "MaxLife": 2, "MaxLifeAlternateSettings": {}}),
+        **attack_members(),
     }
+
+
+def player_brain(nodes=("ExecuteGenericSetResultSuccess",)):
+    """The player's brain root as the game ships it (Player_Child / Player_Adult: one command `Root`, one node
+    ExecuteGenericSetResultSuccess)."""
+    return fake_ainb(commands=["Root"], nodes=nodes)
 
 
 def player():
     members = {
         PLAYER_AFF: byml.dumps({"BlackboardTableRef": "Work/" + PLAYER_BB[:-6] + ".gyml", "DefaultAffiliation": byml.UInt(1)}),
         PLAYER_BB: byml.dumps({}),
+        PLAYER_BRAIN: player_brain(),
+        enemy_forms.FORM_TARGET_COLLECTION: byml.dumps({"LayerHitMask": "PlayerReceipt",
+                                                        "SortTypePoint": "DistanceFromOtherLastPosition"}),
     }
     return members, {"AffiliationRef": "?" + PLAYER_AFF}
 
 
-def form(members=None, player_parts=None):
+def form(members=None, player_parts=None, gai=None, shared=None):
     pm, pc = player_parts or player()
     return enemy_forms.build_form(members or enemy_members(), "Enemy_Stalchild", "CoopForm_Stalchild", pm, pc,
                                   build.flatten_actor_param, build.collect_members, build.ref_to_member,
-                                  build.actor_param_path)
+                                  build.actor_param_path, gai, shared_members() if shared is None else shared)
 
 
 def hook_kinds():
-    """The rows of lichii/hook/coop_enemy_forms_kinds.h kKinds: (enemy, actor, {nonzero verbs})."""
+    """The rows of lichii/hook/coop_enemy_forms_kinds.h kKinds: (enemy, actor, {(verb, variation)}, {root-only
+    (verb, variation)}): its walk, run and hide pair (plain numbers) and every Ask (`{.verb = V, .variant = "N",
+    .root_only = true}`, design-form-actions-all P1) of its buttons and poses."""
     import re
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     with open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_kinds.h"), encoding="utf-8") as f:
         text = f.read()
     table = text[text.index("kKinds{{"):text.index("}};", text.index("kKinds{{"))]
+    starts = list(re.finditer(r'\{\.enemy = "(\w+)", \.actor = "(\w+)",', table))
     rows = []
-    for m in re.finditer(r'\{\.enemy = "(\w+)", \.actor = "(\w+)",(.*?)\}', table, re.S):
-        fields = dict(re.findall(r"\.(\w+) = (-?\d+)\b(?![.f])", m.group(3)))
-        verbs = {int(fields[k]) for k in ("walk", "run", "attack", "a_verb", "a_back", "r_verb") if int(fields[k])}
-        rows.append((m.group(1), m.group(2), verbs))
+    for i, m in enumerate(starts):
+        body = table[m.end():starts[i + 1].start() if i + 1 < len(starts) else len(table)]
+        moves, root_only = set(), set()
+        for key in ("walk", "run", "sink", "rise"):
+            f = re.search(r"\." + key + r" = (\d+)\b", body)
+            if f and int(f.group(1)):
+                moves.add((int(f.group(1)), ""))
+        for a in re.finditer(r'\{\.verb = (\d+)((?:, \.\w+ = (?:"\w+"|true|false))*)\}', body):
+            variant = re.search(r'\.variant = "(\w+)"', a.group(2))
+            move = (int(a.group(1)), variant.group(1) if variant else "")
+            moves.add(move)
+            if ".root_only = true" in a.group(2):
+                root_only.add(move)
+        rows.append((m.group(1), m.group(2), moves, root_only))
     return rows
 
 
@@ -196,43 +313,81 @@ def check(members, gai, name="CoopForm_Stalchild"):
                                   build.ref_to_member)
 
 
+class CheckFormVariationTest(unittest.TestCase):
+    """design-form-actions-all P1: a row's command is checked by its full name (`Verb:Variation`), and a root_only row
+    by the action root only."""
+
+    def with_moves(self, extra):
+        from unittest import mock
+        moves = tuple(enemy_forms.MOVES["CoopForm_Stalchild"]) + tuple(extra)
+        return mock.patch.dict(enemy_forms.MOVES, {"CoopForm_Stalchild": moves})
+
+    def test_a_variation_command_must_be_in_the_root(self):
+        with self.with_moves((("Walk:Paralysis", 1, False),)):
+            m, gai = checked_members(commands=STALCHILD_MOVES + ["Walk:Paralysis"])
+            self.assertEqual(check(m, gai), 1)
+            m, gai = checked_members()  # (no Walk:Paralysis in its root: the plain Walk is not it)
+            with self.assertRaisesRegex(enemy_forms.FormError, "no Walk:Paralysis command"):
+                check(m, gai)
+
+    def test_a_variation_needs_its_plain_verb_asked_unless_root_only(self):
+        with self.with_moves((("Jump:Chance", 13, False),)):
+            m, gai = checked_members(commands=STALCHILD_MOVES + ["Jump:Chance"])
+            with self.assertRaisesRegex(enemy_forms.FormError, "asks Jump:Chance"):
+                check(m, gai)
+        with self.with_moves((("Jump:Chance", 13, True),)):
+            m, gai = checked_members(commands=STALCHILD_MOVES + ["Jump:Chance"])
+            self.assertEqual(check(m, gai), 1)
+
+    def test_root_only_still_needs_the_command(self):
+        with self.with_moves((("LargeAttack", 113, True),)):
+            m, gai = checked_members()
+            with self.assertRaisesRegex(enemy_forms.FormError, "no LargeAttack command"):
+                check(m, gai)
+
+
 class CheckFormTest(unittest.TestCase):
     """A kind is made only when the game can drive it (forms-kinds-342): its fight AI names an ask node and its
     action root plays every move the hook asks."""
 
     def test_a_drivable_kind_passes(self):
         m, gai = checked_members()
-        self.assertEqual(check(m, gai), 1)
+        self.assertEqual(check(m, gai), 1)  # (it keeps one AI file: its action root)
 
-    def test_a_fight_ai_without_an_ask_node_is_left_out(self):
-        # (0.13.0 rc2's 7 s drop back: a container whose AI asks no move names no node)
+    def test_no_ask_node_is_needed(self):
+        # P-AI (forms-ai-off-342-3: the pad asks with no node, as the game does at main+0xc3290): a fight AI with no
+        # ask node no longer leaves a kind out; the form keeps none of it.
         m, gai = checked_members(fight_nodes=())
-        with self.assertRaisesRegex(enemy_forms.FormError, "names no node"):
-            check(m, gai)
+        self.assertEqual(check(m, gai), 1)
 
     def test_a_fight_ai_in_ai_global_counts_only_with_it(self):
         m, gai = checked_members(fight_in_pack=False)
         self.assertEqual(check(m, gai), 1)
-        with self.assertRaises(enemy_forms.FormError):
-            check(m, {BRAIN: gai[BRAIN]})
+        with self.assertRaisesRegex(enemy_forms.FormError, "asks Walk"):
+            check(m, {BRAIN: gai[BRAIN]})  # (its asks are read from it)
 
     def test_a_move_the_action_root_lacks_is_left_out(self):
         m, gai = checked_members(commands=["Walk", "Run", "BasicAttack", "Disappear", "Appear:Fast", "Wait"])
         with self.assertRaisesRegex(enemy_forms.FormError, "no Appear command"):
             check(m, gai)  # (a variation is not the plain command the hook asks)
 
-    def test_no_fight_container_or_unknown_kind(self):
+    def test_no_fight_verb_needed_or_unknown_kind(self):
         m, gai = checked_members()
         sched = byml.loads(m[SCHED])
         sched["BrainVerbs"] = [v for v in sched["BrainVerbs"] if enemy_forms._num(v["BrainVerb"]) != LAND]
         m[SCHED] = byml.dumps(sched)
-        with self.assertRaisesRegex(enemy_forms.FormError, "no LandBattle"):
-            check(m, gai)
+        self.assertEqual(check(m, gai), 1)  # (P-AI: no brain verb is held)
         with self.assertRaisesRegex(enemy_forms.FormError, "not a kind"):
             check(*checked_members(), name="CoopForm_Nothing")
         m, gai = checked_members()
         del m[CONT]
-        with self.assertRaises(enemy_forms.FormError):
+        with self.assertRaisesRegex(enemy_forms.FormError, "asks Appear"):
+            check(m, gai)  # (its Simple container's verb was the only ask of Appear)
+        m, gai = checked_members()
+        sched = byml.loads(m[SCHED])
+        sched["UseCustomScheduler"] = True
+        m[SCHED] = byml.dumps(sched)
+        with self.assertRaisesRegex(enemy_forms.FormError, "custom scheduler"):
             check(m, gai)
 
     def test_every_move_must_be_one_its_own_ai_asks(self):
@@ -249,53 +404,65 @@ class CheckFormTest(unittest.TestCase):
         self.assertEqual(enemy_forms.asked_verbs(m, gai, byml.loads(m[BSA]), build.ref_to_member, {"Appear": 95}),
                          {1, 40, 95, 96, 112})
 
-    def test_a_kind_whose_ai_starts_an_event_or_writes_gamedata_is_left_out(self):
+    def test_a_kind_whose_kept_ai_starts_an_event_or_writes_gamedata_is_left_out(self):
         # P7 (review-a105-6): Nabooru's Iron Knuckle and the Gerudo Thief start their fight event from the brain root
         # (BossCommon.StartEvent.module); the Thief's InterruptDie writes its GameData (a save write). A form must not.
+        # P-AI: the brain root and the fight AI are not the form's (dropped), so only its action layer counts.
         self.assertEqual(enemy_forms.FORM_REFUSED_NODES, ("StartEvent", "SetNonStructGameData", "SetGameData"))
         for node in ("BossCommon.StartEvent.module", "OneShotSetNonStructGameDataBool"):
             with self.subTest(node=node):
                 m, gai = checked_members()
                 m[BRAIN] = fake_brain_root(extra=(node,))
-                with self.assertRaisesRegex(enemy_forms.FormError, "starts an event or writes GameData"):
-                    check(m, gai)
-                # ... also in a file only AI.Global holds (a container's fight AI)
+                self.assertEqual(check(m, gai), 1)  # (the brain root is dropped with it)
                 m, gai = checked_members(fight_in_pack=False,
                                          fight_nodes=("ExecuteBSAInvokeActionVerbWithArgs", node))
-                with self.assertRaisesRegex(enemy_forms.FormError, FIGHT_AI):
+                self.assertEqual(check(m, gai), 1)  # (the fight AI too)
+                # ... but in the action root, or in a module of it (pack or AI.Global), it is the form's
+                m, gai = checked_members()
+                m[AI] = fake_ainb(commands=STALCHILD_MOVES, nodes=("ExecuteGenericDummyAction", node))
+                with self.assertRaisesRegex(enemy_forms.FormError, "kept AI starts an event or writes GameData"):
                     check(m, gai)
         m, gai = checked_members()
-        self.assertEqual(enemy_forms.refused_nodes(m, gai, byml.loads(m[BSA])), [])
-        self.assertEqual(check(m, gai), 1)  # a plain query or dummy node is fine
+        bsa = byml.loads(m[BSA])
+        sched = byml.loads(m[SCHED])
+        self.assertEqual(enemy_forms.refused_nodes(m, gai, bsa, sched, build.ref_to_member), [])
 
     def test_the_refused_nodes_are_looked_for_in_every_kept_ai_file(self):
-        # review-a105-6 (dbe8b3668): every BSAParam root (ActionSlotSubAin, PostSensorUtilityAinPath ... in AI.Global)
-        # and every module a node runs (`<X>.module`, followed recursively: pack first, then AI.Global).
+        # review-a105-6 (dbe8b3668): every root the form keeps (each action slot: ActionSlotSubAin, ActionSlotSPAin ...
+        # in AI.Global; the hit reactions' interrupt root) and every module a node runs (`<X>.module`, followed
+        # recursively: pack first, then AI.Global). The roots P-AI drops (utility, post-sensor, no-calc-skip) do not.
         bad = "OneShotSetNonStructGameDataBool"
-        for key in ("ActionSlotSubAin", "PostSensorUtilityAinPath", "NoCalcSkipUtilityAin", "ActionSlotSPAin"):
+        for key, kept in (("ActionSlotSubAin", True), ("ActionSlotSPAin", True), ("PostSensorUtilityAinPath", False),
+                          ("NoCalcSkipUtilityAin", False), ("UtilityAinPath", False)):
             with self.subTest(root=key):
                 m, gai = checked_members()
                 bsa = byml.loads(m[BSA])
                 bsa[key] = "Work/AI/Root/Enemy/Enemy_Other.sub.action.root.ain"
                 m[BSA] = byml.dumps(bsa)
                 gai["AI/Enemy_Other.sub.action.root.ainb"] = fake_ainb(nodes=(bad,))
-                with self.assertRaisesRegex(enemy_forms.FormError, "Enemy_Other.sub.action.root.ainb " + bad):
-                    check(m, gai)
-        # A module in AI.Global, run from the pack's brain root, which runs another module that writes GameData.
+                if kept:
+                    with self.assertRaisesRegex(enemy_forms.FormError, "Enemy_Other.sub.action.root.ainb " + bad):
+                        check(m, gai)
+                else:
+                    self.assertEqual(check(m, gai), 1)
+        # The interrupt root (kept: the hit reactions), in AI.Global, runs a module that runs one that writes GameData.
         m, gai = checked_members()
-        m[BRAIN] = fake_brain_root(extra=("EnemyCommon.Die.module",))
+        gai["AI/EnemyCommon.interruptseq.root.ainb"] = fake_ainb(nodes=("EnemyCommon.Die.module",))
         gai["AI/EnemyCommon.Die.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction", "Inner.Record.module"))
         gai["AI/Inner.Record.module.ainb"] = fake_ainb(nodes=(bad,))
         with self.assertRaisesRegex(enemy_forms.FormError, "Inner.Record.module.ainb " + bad):
             check(m, gai)
-        kept = enemy_forms.kept_ai_files(m, gai, byml.loads(m[BSA]))
+        kept = enemy_forms.kept_ai_files(m, gai, byml.loads(m[BSA]), byml.loads(m[SCHED]), build.ref_to_member)
+        self.assertIn("AI/EnemyCommon.interruptseq.root.ainb", kept)
         self.assertIn("AI/EnemyCommon.Die.module.ainb", kept)
         self.assertIn("AI/Inner.Record.module.ainb", kept)
+        self.assertNotIn(BRAIN, kept)
+        self.assertNotIn(FIGHT_AI, kept)
         # The pack's own copy of a module is the one read (pack first); a module in neither is skipped.
         m["AI/Inner.Record.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction",))
-        self.assertEqual(check(m, gai), 1)
+        self.assertEqual(check(m, gai), 4)
         m, gai = checked_members()
-        m[BRAIN] = fake_brain_root(extra=("Missing.Thing.module",))
+        m[AI] = fake_ainb(commands=STALCHILD_MOVES, nodes=("Missing.Thing.module",))
         self.assertEqual(check(m, gai), 1)
         # Only P2-P6's files count for asked moves: a verb a shared module asks is not the enemy's own ask.
         m, gai = checked_members(asks=(40, 96, 112))
@@ -304,40 +471,30 @@ class CheckFormTest(unittest.TestCase):
         with self.assertRaisesRegex(enemy_forms.FormError, "asks Walk"):
             check(m, gai)
 
-    def test_only_p1s_stalchild_run_is_kept_unasked(self):
-        # Row 0 stays as P1 shipped it (A #105 21:57): its Run is not asked by its AI but is kept; no other kind's.
-        self.assertEqual(enemy_forms.P1_KEPT, {"CoopForm_Stalchild": ("Run",)})
-        self.assertIn(("Run", 4), enemy_forms.MOVES["CoopForm_Stalchild"])
+    def test_no_move_is_kept_unasked(self):
+        # design-form-move P1 (3) R1: the Stalchild's Run left its row (its AS has no Run clip), so P1's one unasked
+        # move is gone: no kind keeps a move its own AI does not ask, and no Run is checked for row 0.
+        self.assertEqual(enemy_forms.P1_KEPT, {})
+        self.assertNotIn(("Run", 4, False), enemy_forms.MOVES["CoopForm_Stalchild"])
         m, gai = checked_members()  # (STALCHILD_ASKS has no Run 4)
         self.assertEqual(check(m, gai), 1)
         m, gai = checked_members(commands=["Walk", "BasicAttack", "Disappear", "Appear", "Wait"])
-        with self.assertRaisesRegex(enemy_forms.FormError, "no Run command"):
-            check(m, gai)  # (still checked against the action root)
+        self.assertEqual(check(m, gai), 1)  # (no Run command needed any more)
 
-    def test_a_brain_root_without_the_fight_verb_is_left_out(self):
-        # rc17f/rc17j (every form crashed): a brain verb outside the brain root's selector cases takes its
-        # __CHILD_ENUM_OTHER Alert child, a node a release game never builds. Each kind's own brain root must handle
-        # LandBattle (the enum number, 12), in every selector it has.
-        self.assertEqual(check(*checked_members(brain=fake_brain_root(((1, 18, 12, 16, 44, 62, 56),)))), 1)  # Wolfos'
-        m, gai = checked_members(brain=fake_brain_root(((1, 18, 16, 44, 62, 56),)))
-        with self.assertRaisesRegex(enemy_forms.FormError, "does not handle LandBattle"):
-            check(m, gai)
-        m, gai = checked_members(brain=fake_brain_root(((12, 44), (1, 62))))
-        with self.assertRaisesRegex(enemy_forms.FormError, "selector node 1"):
-            check(m, gai)
-        m, gai = checked_members(brain=fake_brain_root(((enemy_forms.FIGHT_BRAIN_VERB,),)))
-        with self.assertRaisesRegex(enemy_forms.FormError, "does not handle LandBattle"):
-            check(m, gai)  # (the murmur3 is the bgyml's number, never a case: the crash's verb)
-        m, gai = checked_members(brain=fake_brain_root(()))
-        with self.assertRaisesRegex(enemy_forms.FormError, "no brain verb selector"):
-            check(m, gai)
-        m, gai = checked_members()
-        del gai[BRAIN]
-        with self.assertRaisesRegex(enemy_forms.FormError, "brain root is in neither"):
-            check(m, gai)
-        m, gai = checked_members(brain=b"AIB fake")
+    def test_the_form_brain_root_sets_no_brain_verb(self):
+        # P-AI: the form's brain root is the player's one-node root; it must set and select no brain verb (so the
+        # form stays in verb 0 and the copies' caller, which waits for a verb the brain chose, never sets one).
+        enemy_forms.check_form_brain(player_brain())
+        for nodes in (("OneShotBSABrainVerbSetter", "ExecuteGenericSetResultNone"), ("SelectorBSABrainVerbUpdater",)):
+            with self.subTest(nodes=nodes):
+                with self.assertRaisesRegex(enemy_forms.FormError, "sets or selects a brain verb"):
+                    enemy_forms.check_form_brain(player_brain(nodes))
+        with self.assertRaisesRegex(enemy_forms.FormError, "no node"):
+            enemy_forms.check_form_brain(player_brain(()))
         with self.assertRaisesRegex(enemy_forms.FormError, "brain root"):
-            check(m, gai)
+            enemy_forms.check_form_brain(b"AIB fake")
+        with self.assertRaisesRegex(enemy_forms.FormError, "brain root"):
+            enemy_forms.check_form_brain(fake_brain_root())  # (an enemy's: a brain verb selector)
 
     def test_brain_verb_cases_reads_the_selectors(self):
         from puppet_pack import ainb
@@ -371,25 +528,66 @@ class CheckFormTest(unittest.TestCase):
 
 
 class EnemyFormTest(unittest.TestCase):
-    def test_the_form_keeps_its_fight_and_event_containers(self):
-        files = form()
+    def test_the_form_keeps_only_its_action_layer(self):
+        # Row 342 P-AI (forms-design-342 section 3): no brain, perception, utility or fight AI of the enemy's own.
+        m, gai = checked_members()
+        gai["AI/Enemy_Stalchild.utility.root.ainb"] = fake_ainb(nodes=("Stalchild.utility.Color.module",))
+        m["AI/Stalchild.utility.Color.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction",))
+        m["AI/Stalchild.action.Walk.module.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction",))
+        m[AI] = fake_ainb(commands=STALCHILD_MOVES, nodes=("Stalchild.action.Walk.module",))
+        m["AI/Unnamed.event.root.ainb"] = fake_ainb(nodes=("ExecuteGenericDummyAction",))  # (named by no root)
+        bsa = byml.loads(m[BSA])
+        bsa.update({"UtilityAinPath": "Work/AI/Root/Enemy_Stalchild.utility.root.ain",
+                    "PostSensorUtilityAinPath": "Work/AI/Root/Enemy_Stalchild.utility.postsensor.root.ain",
+                    "NoCalcSkipUtilityAin": "", "ActionSlotSubAin": ""})
+        m[BSA] = byml.dumps(bsa)
+        base = byml.loads(m[BASE])
+        base["Components"].update({
+            "PerceptionReceiverRef": "?Component/PerceptionReceiverParam/Enemy.game__component__PerceptionReceiverParam.bgyml",
+            "PerceptionEmitterRef": "?Component/PerceptionEmitterParam/Enemy.game__component__PerceptionEmitterParam.bgyml",
+            "AttentionSenderRef": "?Component/AttentionSenderParam/EnemyCommon_LockOn.game__component__AttentionSenderParam.bgyml"})
+        m[BASE] = byml.dumps(base)
+        files = form(m, gai=gai)
         comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
-        # Flat (no $parent), the enemy's own components, the player's affiliation, no save and no drops.
+        # Flat (no $parent), the enemy's own components, the player's affiliation, no save and no drops, no sight
+        # and no lock-on (the player's own ActorParam has neither), its perception emitter kept (enemies see it).
         self.assertEqual(comps["ModelInfoRef"], "?Component/ModelInfo/Enemy_Stalchild.engine__component__ModelInfo.bgyml")
         self.assertEqual(comps["AffiliationRef"], "?" + PLAYER_AFF)
-        self.assertNotIn("ActorGameDataSetting", comps)
-        self.assertNotIn("DropRef", comps)
+        for k in ("ActorGameDataSetting", "DropRef", "PerceptionReceiverRef", "AttentionSenderRef"):
+            self.assertNotIn(k, comps)
+        self.assertIn("PerceptionEmitterRef", comps)
         own_bsa = "Component/BSAParam/CoopForm_Stalchild.game__component__BSAParam.bgyml"
         self.assertEqual(comps["BSARef"], "?" + own_bsa)
         bsa = byml.loads(files[own_bsa])
         self.assertEqual(bsa["SchedulerParamPath"],
                          "Work/BSA/SchedulerParam/CoopForm_Stalchild.game__bsa__SchedulerParam.gyml")
         self.assertEqual(bsa["ActionSlotMainAin"], "Work/AI/Root/Enemy_Stalchild.action.root.ain")  # its own moves
+        self.assertEqual(bsa["ActionSlotSubAin"], "")
+        self.assertEqual(bsa["BrainAinPath"], "Work/AI/Root/Player.brain.root.ain")
+        self.assertEqual(bsa["BrainAinPath"], enemy_forms.FORM_BRAIN_ROOT)
+        for key in ("UtilityAinPath", "PostSensorUtilityAinPath", "NoCalcSkipUtilityAin"):
+            self.assertEqual(bsa[key], "", key)
+        self.assertEqual(files[PLAYER_BRAIN], player_brain())  # the player's own file, verbatim
         sched = byml.loads(files["BSA/SchedulerParam/CoopForm_Stalchild.game__bsa__SchedulerParam.bgyml"])
-        # The whole scheduler (row 342 rc17f): every verb keeps the enemy's own container, none left without one.
-        self.assertEqual(sched, byml.loads(enemy_members()[SCHED]))
-        self.assertEqual([enemy_forms._num(v["BrainVerb"]) for v in sched["BrainVerbs"]], [LAND, EVENT, OTHER])
+        enemy = byml.loads(enemy_members()[SCHED])
+        self.assertEqual(sched["BrainVerbs"], [])  # no container: no fight, wander or event AI
+        self.assertEqual(sched["MovementControlSeqParam"], "")  # no pathfinding movement control
+        self.assertEqual(sched["InterruptSeqParam"], enemy["InterruptSeqParam"])  # its own hit reactions
         self.assertIs(sched["UseCustomScheduler"], False)
+        # Its AI files: the action root and its modules; the fight AI, the utility root's module and the containers
+        # are gone; a root no param names stays (nothing proves it is the enemy's AI).
+        self.assertIn(AI, files)
+        self.assertIn("AI/Stalchild.action.Walk.module.ainb", files)
+        self.assertIn("AI/Unnamed.event.root.ainb", files)
+        for gone in (FIGHT_AI, "AI/Stalchild.utility.Color.module.ainb", CONT, AP):
+            self.assertNotIn(gone, files)
+        self.assertFalse([k for k in files if enemy_forms._is_container(k)])
+        self.assertEqual(enemy_forms.dropped_ai_files(m, gai, byml.loads(m[BSA]), byml.loads(m[SCHED]),
+                                                      build.ref_to_member),
+                         [FIGHT_AI, "AI/Stalchild.utility.Color.module.ainb"])
+        # A module the action layer runs as well is kept, though a dropped root runs it too.
+        m["AI/Enemy_Stalchild_LandBattle.actionseq.root.ainb"] = fake_ainb(nodes=("Stalchild.action.Walk.module",))
+        self.assertIn("AI/Stalchild.action.Walk.module.ainb", form(m, gai=gai))
 
     def test_every_form_gets_the_no_battle_presentation(self):
         # review-a105-6 13: a mid-boss enemy's presentation (its BGM, its battle group) is never the form's.
@@ -416,9 +614,9 @@ class EnemyFormTest(unittest.TestCase):
         with self.assertRaises(enemy_forms.FormError):
             form(m)
 
-    def test_every_enemy_file_is_kept_but_its_actor_param(self):
+    def test_every_other_enemy_file_is_kept(self):
         files = form()
-        for k in (BASE, BSA, SCHED, AI):  # the AI roots load from the actor's own pack
+        for k in (BASE, BSA, SCHED, AI, ISP, MCS):  # the AI roots load from the actor's own pack
             self.assertIn(k, files)
         self.assertNotIn(AP, files)
         self.assertEqual(files[AI], b"AIB fake")
@@ -439,8 +637,13 @@ class EnemyFormTest(unittest.TestCase):
             form(player_parts=({}, {}))
         with self.assertRaises(enemy_forms.FormError):
             enemy_forms.form_scheduler({"UseCustomScheduler": False})
-        with self.assertRaisesRegex(enemy_forms.FormError, "no LandBattle"):  # the verb the hook holds the form in
-            enemy_forms.form_scheduler({"BrainVerbs": [{"BrainVerb": byml.UInt(EVENT)}]})
+        with self.assertRaisesRegex(enemy_forms.FormError, "custom scheduler"):  # (an AI root: the player's kind)
+            enemy_forms.form_scheduler({"BrainVerbs": [], "UseCustomScheduler": True,
+                                        "CustomSchedulerAin": "Work/AI/Root/Player.scheduler.root.ain"})
+        pm, pc = player()
+        del pm[PLAYER_BRAIN]
+        with self.assertRaisesRegex(enemy_forms.FormError, "player's pack has no AI/Player.brain.root.ainb"):
+            form(player_parts=(pm, pc))
 
     def test_row(self):
         row = enemy_forms.form_row({"__RowId": "Enemy_Stalchild", "ELinkUserName": "Enemy_Stalchild",
@@ -453,44 +656,96 @@ class EnemyFormTest(unittest.TestCase):
     def test_the_hook_makes_the_same_forms(self):
         # The hook's rows (coop_enemy_forms_kinds.h kKinds): the same actors in the same order (row 0 the Stalchild,
         # the default), and the same verbs as the moves the pack checks (one source: each verb's command name here).
+        # design-form-actions-all P1: the same moves by verb AND variation (the command's full name here), and the
+        # same root-only marks.
         rows = hook_kinds()
-        self.assertEqual([(e, a) for e, a, _ in rows], list(enemy_forms.FORMS))
+        self.assertEqual([(e, a) for e, a, _, _ in rows], list(enemy_forms.FORMS))
         self.assertEqual(enemy_forms.FORMS[0], ("Enemy_Stalchild", "CoopForm_Stalchild"))
-        for enemy, actor, verbs in rows:
+
+        def split(c):
+            return c.split(":")[1] if ":" in c else ""
+
+        for enemy, actor, moves, root_only in rows:
             with self.subTest(actor=actor):
                 self.assertEqual(actor, "CoopForm_" + enemy[len("Enemy_"):])
-                self.assertEqual(verbs, {v for _, v in enemy_forms.MOVES[actor]})
+                self.assertEqual(moves, {(v, split(c)) for c, v, _ in enemy_forms.MOVES[actor]})
+                self.assertEqual(root_only, {(v, split(c)) for c, v, r in enemy_forms.MOVES[actor] if r})
+        self.assertGreater(sum(len(r[2]) for r in rows), 100)  # (the parser read the asks)
 
-    def test_every_kind_is_held_in_the_fight_verb_the_pack_keeps(self):
-        self.assertEqual(enemy_forms.FIGHT_BRAIN_VERB, LAND)
-        sched = {"BrainVerbs": [{"BrainVerb": byml.UInt(LAND)}, {"BrainVerb": byml.UInt(OTHER)}]}
-        self.assertEqual(enemy_forms.form_scheduler(sched), sched)  # kept whole, the fight verb in it
+    def test_the_scheduler_keeps_no_brain_verb(self):
+        sched = {"BrainVerbs": [{"BrainVerb": byml.UInt(LAND)}, {"BrainVerb": byml.UInt(OTHER)}],
+                 "InterruptSeqParam": "Work/BSA/InterruptSeqParam/X.game__bsa__InterruptSeqParam.gyml",
+                 "MovementControlSeqParam": "Work/BSA/MovementControlSequnceParameters/X.gyml",
+                 "UseCustomScheduler": False, "CustomSchedulerAin": ""}
+        out = enemy_forms.form_scheduler(sched)
+        self.assertEqual(out, dict(sched, BrainVerbs=[], MovementControlSeqParam=""))
+        self.assertEqual(len(sched["BrainVerbs"]), 2)  # (the enemy's own is not changed)
+        self.assertEqual(enemy_forms.form_scheduler({"BrainVerbs": []}), {"BrainVerbs": []})
 
-    def test_the_hook_holds_the_form_in_a_kept_brain_verb(self):
-        # 0.13.0 rc2's "back to Link after ~7 s": the hook set a brain verb whose container asks no move (no node).
-        # The verb the hook holds the form in must be one the pack keeps, and the fight's (its AI asks moves).
-        # It is the fight's as the game runs it: the BrainVerb enum number (12) that check_form proves each brain
-        # root handles. rc17f/rc17j: the hook set the bgyml's murmur3 (860217336), which no brain root handles, and
-        # every form crashed.
+    def test_the_hook_lets_every_interrupt_verb_run(self):
+        # review-forms-342-2: the kept interrupt root asks the body's reactions (guard, repelled, huge hit, frozen ...),
+        # not only SmallHit/Die; the hook (OnRequest's WorldVerb) must let each run. One table, both sides.
+        import re
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_game.h"), encoding="utf-8") as f:
+            game = f.read()
+        body = game[game.index("kInterruptVerbs[] = {"):]
+        body = body[:body.index("};")]
+        hook = [int(n) for n in re.findall(r"\b(\d+)\b", body.split("{", 1)[1])]
+        self.assertEqual(hook, sorted(enemy_forms.INTERRUPT_VERBS.values()))
+        self.assertEqual(len(hook), len(set(hook)))
+        self.assertTrue(all(n.startswith("Interrupt") for n in enemy_forms.INTERRUPT_VERBS))
+        for name, number in (("InterruptSmallHit", 134), ("InterruptMediumHit", 135), ("InterruptHugeHit", 136),
+                             ("InterruptDie", 141), ("InterruptGuard", 142), ("InterruptRepelled", 146),
+                             ("InterruptFrozen", 148), ("InterruptDown", 165)):
+            self.assertEqual(enemy_forms.INTERRUPT_VERBS[name], number)
+        self.assertTrue(all(0 < n < 282 for n in hook))  # (CoopBossNative::addr::kActionVerbCount)
+        for v in (1, 4, 40, 112):  # Walk, Run, Wait, BasicAttack: never the world's
+            self.assertNotIn(v, hook)
+        self.assertIn("WorldVerb(a->verb)", open(os.path.join(root, "lichii", "hook", "coop_enemy_forms_game.cpp"),
+                                                 encoding="utf-8").read())
+
+    def test_a_reaction_the_hook_does_not_know_is_left_out(self):
+        m, gai = checked_members(commands=STALCHILD_MOVES + ["InterruptSmallHit", "InterruptGuard:Front"])
+        self.assertEqual(check(m, gai), 1)
+        m, gai = checked_members(commands=STALCHILD_MOVES + ["InterruptMadeUp"])
+        with self.assertRaisesRegex(enemy_forms.FormError, "reaction the hook does not know: InterruptMadeUp"):
+            check(m, gai)
+
+    def test_the_copies_never_set_a_brain_verb_on_a_form_with_none(self):
+        # The form keeps no brain verb (P-AI) and its brain root sets none (check_form_brain). The copies' caller
+        # (coop_form_copies_game.cpp, P-SYNC's file) still sets the fight verb, but only once the copy's own brain
+        # chose a first verb (SetDrivenBrainVerbNow: `now` != 0), which a form's brain never does.
         import re
         root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
         hook = os.path.join(root, "lichii", "hook")
-        with open(os.path.join(hook, "coop_enemy_forms_game.h"), encoding="utf-8") as f:
-            game = f.read()
         with open(os.path.join(hook, "coop_enemy_forms.h"), encoding="utf-8") as f:
             rules = f.read()
-        self.assertRegex(game, r"kDrivenBrainVerb = CoopEnemyForms::kFightBrainVerb;")
-        m = re.search(r"kFightBrainVerb = (\d+);", rules)
-        self.assertIsNotNone(m)
-        self.assertEqual(int(m.group(1)), enemy_forms.FIGHT_BRAIN_VERB_ENUM)
-        self.assertEqual(enemy_forms.FIGHT_BRAIN_VERB_ENUM, 12)
-        self.assertEqual(enemy_forms.FIGHT_BRAIN_VERB, LAND)  # (the scheduler's number, kept: form_scheduler)
+        self.assertRegex(rules, r"inline bool SetDrivenBrainVerbNow\(std::int32_t now\) \{\s*return now != 0 &&")
+        with open(os.path.join(hook, "coop_form_copies_game.cpp"), encoding="utf-8") as f:
+            copies = f.read()
+        for m in re.finditer(r"bn::addr::kSetBrainVerb", copies):
+            self.assertIn("CoopEnemyForms::SetDrivenBrainVerbNow(brain_now)", copies[max(0, m.start() - 900):m.start()])
 
     def test_write_leaves_out_a_missing_enemy(self):
         with tempfile.TemporaryDirectory() as romfs:
             os.makedirs(os.path.join(romfs, "Pack", "Actor"))
             with self.assertRaises(build.BuildError):  # no player pack: the build says so
                 build.write_enemy_forms(romfs, romfs, None, rstb.Rstb(), {}, [], [], log=lambda *_: None)
+
+
+def write_shared_packs(romfs):
+    """Weapon_Sword_Kokiri's and ResidentCommon's packs (stored as they are) with shared_members()' files."""
+    from puppet_pack import sarc
+    sh = shared_members()
+    sword = {enemy_forms.FORM_ATTACK_COLLECTION: sh[enemy_forms.FORM_ATTACK_COLLECTION]}
+    resident = {k: v for k, v in sh.items() if k not in sword}
+    for rel_pack, members in ((enemy_forms.FORM_ATTACK_COLLECTION_PACK, sword),
+                              (enemy_forms.FORM_SENSOR_HIT_PACK, resident)):
+        path = os.path.join(romfs, *rel_pack.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(sarc.write(members))
 
 
 class _NoZs:
@@ -512,7 +767,9 @@ class FormSizeTableTest(unittest.TestCase):
     every create dropped. Each must get at least the game's entry of the file it is made from."""
 
     # (the game's entries of the dump romfs: Enemy_Stalchild's BSAParam 6656, SchedulerParam 6984)
-    GAME = {AP: 6000, BASE: 5600, BSA: 6656, SCHED: 6984}
+    GAME = {AP: 6000, BASE: 5600, BSA: 6656, SCHED: 6984, GPT: 2400, ECP: 4100}
+    GAME_ATTACK = {PHYS: 5000, CS: 34000, CS_BASE: 3000, ATK_0: 3100, ATK_1: 3200, ATK_BASE: 3300, SENSOR_HIT: 4400,
+                   TGT_0: 3400, TGT_BASE: 3500}
 
     def write(self):
         from puppet_pack import sarc
@@ -523,13 +780,14 @@ class FormSizeTableTest(unittest.TestCase):
         pm["Actor/Player_Child.engine__actor__ActorParam.bgyml"] = byml.dumps(
             {"Components": {"AffiliationRef": "?" + PLAYER_AFF}})
         table = rstb.Rstb()
-        for path, size in self.GAME.items():
+        for path, size in {**self.GAME, **self.GAME_ATTACK}.items():
             table.add_new(path, size)
         with tempfile.TemporaryDirectory() as romfs:
             os.makedirs(os.path.join(romfs, "Pack", "Actor"))
             for actor, members in (("Player_Child", pm), ("Enemy_Stalchild", m)):
                 with open(os.path.join(romfs, "Pack", "Actor", f"{actor}.pack.zs"), "wb") as f:
                     f.write(sarc.write(members))
+            write_shared_packs(romfs)
             out = build.write_enemy_forms(romfs, os.path.join(romfs, "out"), _NoZs(), table,
                                           {"Enemy_Stalchild": {"__RowId": "Enemy_Stalchild"}}, [], [],
                                           log=lambda *_: None)
@@ -540,10 +798,21 @@ class FormSizeTableTest(unittest.TestCase):
         self.assertIn("CoopForm_Stalchild", [f["actor"] for f in out])
         sources = enemy_forms.param_sources(m, "Enemy_Stalchild", "CoopForm_Stalchild", build.flatten_actor_param,
                                             build.ref_to_member)
-        self.assertEqual(sorted(sources.values()), sorted([BSA, SCHED]))
+        self.assertEqual(sorted(sources.values()), sorted([BSA, SCHED, GPT, ECP]))  # (+ D2 step 1: no kill)
         for path, src in sources.items():
             with self.subTest(path=path):
                 self.assertGreaterEqual(table.get(path), self.GAME[src])
+        # design-form-attack A1: its own physics, ControllerSet (merged with Enemy_Common), attack sensors and
+        # SensorHitParam each have the room of every game file merged into it
+        attack = enemy_forms.attack_sources(m, "Enemy_Stalchild", "CoopForm_Stalchild", build.flatten_actor_param,
+                                            build.ref_to_member, shared_members())
+        self.assertEqual(attack[enemy_forms.CONTROLLER_SET_DIR + "CoopForm_Stalchild"
+                                + enemy_forms.CONTROLLER_SET_SUFFIX], [CS, CS_BASE])
+        self.assertEqual(len(attack), 6)  # physics, ControllerSet, SensorHitParam, Atk_0, Atk_1, Tgt_0
+        for path, chain in attack.items():
+            with self.subTest(path=path):
+                self.assertGreaterEqual(table.get(path), sum(self.GAME_ATTACK.get(p, 0) for p in chain))
+                self.assertGreater(table.get(path), 0)
         for actor in ("CoopForm_Stalchild", "CoopFormCopy_Stalchild"):
             with self.subTest(actor=actor):
                 # its ActorParam is the enemy's merged with its $parent: the room of both
@@ -562,14 +831,16 @@ class FormSizeTableTest(unittest.TestCase):
         pm = dict(pm)
         pm["Actor/Player_Child.engine__actor__ActorParam.bgyml"] = byml.dumps(
             {"Components": {"AffiliationRef": "?" + PLAYER_AFF}})
-        game = {"Player_Child": pm, "Enemy_Stalchild": m}
+        game = {"Player_Child": pm, "Enemy_Stalchild": m, "Shared": shared_members()}
         table = game_like(game)
         game_table = game_like(game)
+        del game["Shared"]
         with tempfile.TemporaryDirectory() as romfs:
             os.makedirs(os.path.join(romfs, "Pack", "Actor"))
             for actor, members in game.items():
                 with open(os.path.join(romfs, "Pack", "Actor", f"{actor}.pack.zs"), "wb") as f:
                     f.write(sarc.write(members))
+            write_shared_packs(romfs)
             out = build.write_enemy_forms(romfs, os.path.join(romfs, "out"), _NoZs(), table,
                                           {"Enemy_Stalchild": {"__RowId": "Enemy_Stalchild"}}, [], [],
                                           log=lambda *_: None)
@@ -577,22 +848,360 @@ class FormSizeTableTest(unittest.TestCase):
             for f in out:
                 with open(os.path.join(romfs, "out", f["pack"]), "rb") as fh:
                     new[f["actor"]] = sarc.read(fh.read())
-        self.assertEqual(sorted(new), ["CoopFormCopy_Stalchild", "CoopForm_Stalchild"])
+        self.assertEqual(sorted(new), ["CoopFormCopy_Stalchild", "CoopFormFoe_Stalchild", "CoopForm_Stalchild"])
         # (the form's own files: named after it, as its BSAParam and SchedulerParam and ActorParam)
         own = [p for p in new["CoopForm_Stalchild"] if "/CoopForm_Stalchild." in p]
         self.assertGreaterEqual(len(own), 3, own)
         self.assertGreaterEqual(assert_guarded(self, game, game_table, new, table, want=own), 3)
 
 
+class FormAttackTest(unittest.TestCase):
+    """design-form-attack A1 (owner 12-04: "attacks dont do anything"): the form's attack sensors are authored as
+    the player's (PlayerAttack, Link's sword's AttackAllReceipt, its own SensorHitParam passing no hit through its
+    affiliation); the enemy's own files are never changed."""
+
+    FORM_AP = "Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"
+    OWN_PHYS = "Component/Physics/CoopForm_Stalchild.engine__component__PhysicsParam.bgyml"
+    OWN_CS = "Phive/ControllerSetParam/CoopForm_Stalchild.phive__ControllerSetParam.bgyml"
+    OWN_HIT = "Component/SensorHitParam/CoopForm_Stalchild.game__component__SensorHitParam.bgyml"
+    OWN_ATK_0 = SENSOR + "CoopForm_Stalchild_Enemy_Stalchild_Atk_0.phive__RigidBodySensorParam.bgyml"
+    OWN_ATK_1 = SENSOR + "CoopForm_Stalchild_Enemy_Stalchild_Atk_1.phive__RigidBodySensorParam.bgyml"
+    OWN_TGT_0 = SENSOR + "CoopForm_Stalchild_Enemy_Stalchild_Tgt_0.phive__RigidBodySensorParam.bgyml"
+
+    def test_the_attack_sensors_are_the_players(self):
+        m = enemy_members()
+        files = form(m)
+        comps = byml.loads(files[self.FORM_AP])["Components"]
+        self.assertEqual(comps["PhysicsRef"], "?" + self.OWN_PHYS)
+        self.assertEqual(comps["SensorHitRef"], "?" + self.OWN_HIT)
+        phys = byml.loads(files[self.OWN_PHYS])
+        self.assertEqual(phys["ControllerSetPath"], w(self.OWN_CS))
+        self.assertEqual(phys["$parent"], PROJECT_BASE)  # (the resident parent: the game finds it by its ref)
+        cs = byml.loads(files[self.OWN_CS])
+        self.assertNotIn("$parent", cs)  # merged with Enemy_Common
+        self.assertEqual(cs["ClothReactionDefault"], "x")
+        self.assertEqual([(e["Name"], e["FilePath"]) for e in cs["RigidBodySensorNamePathAry"]],
+                         [("TgtBody", w(self.OWN_TGT_0)), ("Punch_R", w(self.OWN_ATK_0)), ("Punch_L", w(self.OWN_ATK_0)),
+                          ("Arm_00", w(self.OWN_ATK_1))])
+        # (Tgt: a target sensor's -> the Player's PlayerReceipt; TgtArm is EnemyReceipt but only the Arm_00 attack
+        # sensor uses it: kept)
+        self.assertEqual([(e["Name"], e["FilePath"]) for e in cs["CColSensorNamePathAry"]],
+                         [("Tgt", w(enemy_forms.FORM_TARGET_COLLECTION)), ("Atk", w(enemy_forms.FORM_ATTACK_COLLECTION)),
+                          ("TgtArm", w(ENEMY_RECEIPT))])
+        self.assertEqual(files[enemy_forms.FORM_TARGET_COLLECTION], player()[0][enemy_forms.FORM_TARGET_COLLECTION])
+        self.assertEqual(cs["ShapeNamePathAry"], byml.loads(m[CS])["ShapeNamePathAry"])
+        atk0 = byml.loads(files[self.OWN_ATK_0])
+        self.assertEqual(atk0, {**byml.loads(m[ATK_0]), "LayerSensor": "PlayerAttack"})
+        atk1 = byml.loads(files[self.OWN_ATK_1])  # merged with its parent, its own mask dropped (step 3b)
+        self.assertEqual(atk1, {"LayerSensor": "PlayerAttack", "ShapeName": "Atk_AtkArm"})
+        # step 3c: its target sensor as the Player's own (Player_Tgt_Body), merged with its parent, no own mask
+        self.assertEqual(byml.loads(files[self.OWN_TGT_0]),
+                         {"LayerSensor": "Player", "EnableSubLayerHitMask": "PlayerTgt", "ShapeName": "Tgt_Body"})
+        self.assertEqual(files[enemy_forms.FORM_ATTACK_COLLECTION],
+                         shared_members()[enemy_forms.FORM_ATTACK_COLLECTION])  # verbatim: LayerHitMask Default
+        hit = byml.loads(files[self.OWN_HIT])
+        self.assertIs(hit["IsThroughSameAffiliation"], False)
+        self.assertEqual({k: v for k, v in hit.items() if k != "IsThroughSameAffiliation"},
+                         {"AtHitInfoBufferSize": 8, "TgHitInfoBufferSize": 8})
+        self.assertEqual(enemy_forms.check_form_attack(files, "CoopForm_Stalchild", build.actor_param_path,
+                                                       build.ref_to_member), 3)  # (bodies: Punch_R, Punch_L share a file)
+
+    def test_the_enemys_own_files_are_unchanged(self):
+        m = enemy_members()
+        before = dict(m)
+        files = form(m)
+        self.assertEqual(m, before)
+        for k, v in m.items():  # every enemy file the form keeps is byte-identical (the game shares it by path)
+            if k in files and k != AP:
+                self.assertEqual(files[k], v, k)
+        self.assertEqual(files[ATK_0], m[ATK_0])
+        self.assertEqual(files[TGT_0], m[TGT_0])
+        self.assertEqual(files[TGT_BASE], m[TGT_BASE])
+        self.assertEqual(files[ENEMY_ATK_RECEIPT], m[ENEMY_ATK_RECEIPT])
+
+    def test_a_target_collection_shared_with_an_attack_sensor_is_the_players_too(self):
+        # (Enemy_MiddleBoss_BigOcto: its Tgt collection also holds its Lip, an attack sensor)
+        m = enemy_members()
+        m[CTL_TGT] = byml.dumps({"RigidBodyControllerUnitAry": [{"ContactCollectionName": "Tgt", "Name": "TgtBody"},
+                                                                {"ContactCollectionName": "Tgt", "Name": "Arm_00"}]})
+        cs = byml.loads(form(m)[self.OWN_CS])
+        self.assertEqual(cs["CColSensorNamePathAry"][0]["FilePath"], w(enemy_forms.FORM_TARGET_COLLECTION))
+
+    def test_no_player_target_collection_leaves_the_kind_out(self):
+        pm, pc = player()
+        del pm[enemy_forms.FORM_TARGET_COLLECTION]
+        with self.assertRaisesRegex(enemy_forms.FormError, "PlayerReceipt"):
+            form(player_parts=(pm, pc))
+
+    def test_the_copy_is_never_liftable(self):
+        # K2: an enemy with its own LiftableRef: the form keeps it, the others' copy has none
+        m = enemy_members()
+        base = byml.loads(m[BASE])
+        base["Components"]["LiftableRef"] = "?Component/Liftable/X.game__component__LiftableParam.bgyml"
+        m[BASE] = byml.dumps(base)
+        files = form(m)
+        self.assertIn("LiftableRef", byml.loads(files[self.FORM_AP])["Components"])
+        name, copy = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        self.assertNotIn("LiftableRef", byml.loads(copy[build.actor_param_path(name)])["Components"])
+
+    def test_the_copy_has_no_sensor_hit_ref_still(self):
+        files = form()
+        name, copy = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        comps = byml.loads(copy[build.actor_param_path(name)])["Components"]
+        self.assertNotIn("SensorHitRef", comps)
+        self.assertEqual(comps["PhysicsRef"], "?" + self.OWN_PHYS)
+
+    def test_a_kind_with_no_enemy_attack_sensor_is_reported(self):
+        m = enemy_members()
+        m[ATK_0] = byml.dumps({"LayerSensor": "Enemy"})
+        m[ATK_BASE] = byml.dumps({"LayerSensor": "Enemy"})
+        with self.assertRaisesRegex(enemy_forms.FormError, "no EnemyAttack sensor"):
+            enemy_forms.attack_plan(m, "Enemy_Stalchild", "CoopForm_Stalchild", build.flatten_actor_param,
+                                    build.ref_to_member)
+        with self.assertRaisesRegex(enemy_forms.FormError, "no EnemyAttack sensor"):
+            form(m)
+        mc, gai = checked_members()
+        mc[ATK_0] = m[ATK_0]
+        mc[ATK_BASE] = m[ATK_BASE]
+        with self.assertRaisesRegex(enemy_forms.FormError, "no EnemyAttack sensor"):
+            check(mc, gai)
+
+    def test_missing_sword_collection_or_sensor_hit_leaves_the_kind_out(self):
+        for drop in (enemy_forms.FORM_ATTACK_COLLECTION, SENSOR_HIT):
+            with self.subTest(drop=drop):
+                sh = shared_members()
+                del sh[drop]
+                with self.assertRaises(enemy_forms.FormError):
+                    form(shared=sh)
+        m = enemy_members()
+        m[enemy_forms.FORM_ATTACK_COLLECTION] = shared_members()[enemy_forms.FORM_ATTACK_COLLECTION]
+        sh = shared_members()
+        del sh[enemy_forms.FORM_ATTACK_COLLECTION]
+        self.assertIn(enemy_forms.FORM_ATTACK_COLLECTION, form(m, shared=sh))  # (Like Like's own pack has it)
+
+    def test_the_pack_check_catches_a_sensor_left_on_enemy_attack(self):
+        files = form()
+        bad = dict(files)
+        bad[self.OWN_ATK_0] = byml.dumps({"LayerSensor": "EnemyAttack"})
+        with self.assertRaisesRegex(enemy_forms.FormError, "still on EnemyAttack"):
+            enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
+        bad = dict(files)
+        bad[self.OWN_ATK_1] = byml.dumps({"LayerSensor": "PlayerAttack", "EnableLayerHitMask": "HitToPlayer"})
+        with self.assertRaisesRegex(enemy_forms.FormError, "keeps its own EnableLayerHitMask"):
+            enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
+        for doc in ({"LayerSensor": "Enemy"}, {"LayerSensor": "Player"},
+                    {"LayerSensor": "Player", "EnableSubLayerHitMask": "PlayerTgt", "EnableLayerHitMask": "EnemyReceipt"}):
+            with self.subTest(target=doc):  # step 3c: a target left on Enemy, or not authored as the Player's
+                bad = dict(files)
+                bad[self.OWN_TGT_0] = byml.dumps(doc)
+                with self.assertRaises(enemy_forms.FormError):
+                    enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path,
+                                                  build.ref_to_member)
+        bad = dict(files)
+        cs = byml.loads(files[self.OWN_CS])
+        cs["CColSensorNamePathAry"][0]["FilePath"] = w(ENEMY_HIT_ALL)
+        bad[self.OWN_CS] = byml.dumps(cs)
+        with self.assertRaisesRegex(enemy_forms.FormError, "target collection Tgt is still an enemy's"):
+            enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
+        bad = dict(files)
+        bad[self.OWN_HIT] = byml.dumps({"IsThroughSameAffiliation": True})
+        with self.assertRaisesRegex(enemy_forms.FormError, "passes through"):
+            enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
+        bad = dict(files)
+        cs = byml.loads(files[self.OWN_CS])
+        cs["CColSensorNamePathAry"][1]["FilePath"] = w(ENEMY_ATK_RECEIPT)
+        bad[self.OWN_CS] = byml.dumps(cs)
+        with self.assertRaisesRegex(enemy_forms.FormError, "still EnemyAttackReceipt"):
+            enemy_forms.check_form_attack(bad, "CoopForm_Stalchild", build.actor_param_path, build.ref_to_member)
+
+
+class FoeTest(unittest.TestCase):
+    """design-form-attack A3p: `CoopFormFoe_<X>`, the copy a victim's game shows while PvP is on: the enemy's own attack
+    (sensors, SensorHitRef, affiliation) with a Player-only collection; design-form-damage D2: the enemy's own hurt sensors
+    and defence, its own life of 1000, no kill on its death."""
+
+    FOE_AP = "Actor/CoopFormFoe_Stalchild.engine__actor__ActorParam.bgyml"
+    FOE_PHYS = "Component/Physics/CoopFormFoe_Stalchild.engine__component__PhysicsParam.bgyml"
+    FOE_CS = "Phive/ControllerSetParam/CoopFormFoe_Stalchild.phive__ControllerSetParam.bgyml"
+    FOE_LIFE = "Component/LifeParam/CoopFormFoe_Stalchild.game__component__LifeParam.bgyml"
+    FOE_LP = "Life/LifeParameters/CoopFormFoe_Stalchild.game__life__LifeParameters.bgyml"
+    FOE_ATK_0 = SENSOR + "CoopFormFoe_Stalchild_Enemy_Stalchild_Atk_0.phive__RigidBodySensorParam.bgyml"
+    FOE_ATK_COLL = CCOL + "CoopFormFoe_Stalchild_EnemyAttackReceipt.phive__ContactCollectionSensorParam.bgyml"
+    FOE_ATK_1 = SENSOR + "CoopFormFoe_Stalchild_Enemy_Stalchild_Atk_1.phive__RigidBodySensorParam.bgyml"
+
+    def foe(self, m=None):
+        m = m or enemy_members()
+        base = byml.loads(m[BASE])
+        base["Components"]["AttentionSenderRef"] = "?Component/AttentionSender/E.game__component__AttentionSenderParam.bgyml"
+        m[BASE] = byml.dumps(base)
+        files = form(m)
+        before = dict(files)
+        name, foe = enemy_forms.make_foe_variant(files, "CoopForm_Stalchild", m, "Enemy_Stalchild",
+                                                 build.flatten_actor_param, build.ref_to_member, build.actor_param_path,
+                                                 shared_members())
+        self.assertEqual(files, before)  # the form is unchanged
+        return m, files, name, foe
+
+    def test_the_foe_swings_the_enemys_own_attack(self):
+        m, files, name, foe = self.foe()
+        self.assertEqual(name, "CoopFormFoe_Stalchild")
+        comps = byml.loads(foe[self.FOE_AP])["Components"]
+        enemy = build.flatten_actor_param(m, "Enemy_Stalchild")
+        for key in ("SensorHitRef", "AffiliationRef", "AttentionSenderRef"):
+            self.assertEqual(comps[key], enemy[key], key)
+        self.assertEqual(comps["PhysicsRef"], "?" + self.FOE_PHYS)
+        for key in ("DropRef", "ActorGameDataSetting", "PerceptionReceiverRef"):
+            self.assertNotIn(key, comps)
+        cs = byml.loads(foe[byml.loads(foe[self.FOE_PHYS])["ControllerSetPath"][5:-5] + ".bgyml"])
+        self.assertEqual(byml.loads(foe[self.FOE_PHYS])["ControllerSetPath"], w(self.FOE_CS))
+        self.assertEqual([(e["Name"], e["FilePath"]) for e in cs["RigidBodySensorNamePathAry"]],
+                         [("TgtBody", w(TGT_0)), ("Punch_R", w(ATK_0)), ("Punch_L", w(ATK_0)),
+                          ("Arm_00", w(self.FOE_ATK_1))])  # the enemy's own hurt + attack sensor files; Arm_00: 1a-2
+        # 1a-2: Arm_00 (its parent's own mask EnemyAttackReceipt, as Enemy_ReDead's arms) -> only that key HitToPlayer
+        self.assertEqual(byml.loads(foe[self.FOE_ATK_1]), {"LayerSensor": "EnemyAttack",
+                                                           "EnableLayerHitMask": "HitToPlayer", "ShapeName": "Atk_AtkArm"})
+        # n2: the form's own collections (the sword's, the Player's) are not the Foe's
+        self.assertNotIn(enemy_forms.FORM_ATTACK_COLLECTION, foe)
+        self.assertNotIn(enemy_forms.FORM_TARGET_COLLECTION, foe)
+        self.assertEqual([(e["Name"], e["FilePath"]) for e in cs["CColSensorNamePathAry"]],
+                         [("Tgt", w(ENEMY_HIT_ALL)), ("Atk", w(self.FOE_ATK_COLL)), ("TgtArm", w(ENEMY_RECEIPT))])
+        self.assertEqual(byml.loads(foe[self.FOE_ATK_COLL]),
+                         {**byml.loads(m[ENEMY_ATK_RECEIPT]), "LayerHitMask": "HitToPlayer"})
+        for k in (ATK_0, ATK_1, ATK_BASE, ENEMY_ATK_RECEIPT, TGT_0, TGT_BASE):
+            self.assertEqual(foe[k], m[k], k)  # the enemy's own, byte-identical
+        for own in enemy_forms.attack_sources(m, "Enemy_Stalchild", "CoopForm_Stalchild", build.flatten_actor_param,
+                                              build.ref_to_member, shared_members()):
+            self.assertNotIn(own, foe)  # (the form's A1 files are not the Foe's)
+        for own in enemy_forms.foe_sources(m, "Enemy_Stalchild", "CoopForm_Stalchild", build.flatten_actor_param,
+                                           build.ref_to_member, shared_members()):
+            self.assertIn(own, foe)
+
+    def test_d2_the_foe_takes_hits_with_the_enemys_defence_and_a_life_of_1000(self):
+        m, files, name, foe = self.foe()
+        comps = byml.loads(foe[self.FOE_AP])["Components"]
+        self.assertEqual(comps["LifeRef"], "?" + self.FOE_LIFE)
+        # the enemy's own LifeParam file ($parent and DamageParameters: its defence), only LifeParameters its own
+        self.assertEqual(byml.loads(foe[self.FOE_LIFE]), {**byml.loads(m[LIFE]), "LifeParameters": w(self.FOE_LP)})
+        self.assertEqual(byml.loads(foe[self.FOE_LP]), {**byml.loads(m[LIFE_LP]), "MaxLife": 1000})
+        self.assertEqual(foe[LIFE_LP], m[LIFE_LP])  # (the enemy's own file is never edited in place)
+        # hurt sensors on the enemy's layer: none NoHit, none the form's 3c Player authoring
+        cs = byml.loads(foe[self.FOE_CS])
+        tgt = [e for e in cs["RigidBodySensorNamePathAry"] if e["Name"] == "TgtBody"][0]
+        self.assertEqual(build.ref_to_member(tgt["FilePath"]), TGT_0)
+        self.assertEqual(enemy_forms._merged(TGT_0, build.ref_to_member, foe)["LayerSensor"], "Enemy")
+        # its target collections are the enemy's (EnemyHitAll, EnemyReceipt), not the Player's PlayerReceipt
+        self.assertEqual({e["Name"]: e["FilePath"] for e in cs["CColSensorNamePathAry"]}["TgtArm"], w(ENEMY_RECEIPT))
+        enemy_forms.check_defeat(foe, name, build.actor_param_path, build.ref_to_member)
+        self.assertNotIn(self.FOE_LIFE, files)  # (the form's life is the enemy's own: D1)
+        self.assertEqual(byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+                         ["LifeRef"], "?" + LIFE)
+
+    def test_d2_no_kill_on_the_death_of_a_form_its_copy_or_its_foe(self):
+        m, files, name, foe = self.foe()
+        own_gpt = "GameParameter/GameParameterTable/CoopForm_Stalchild.engine__actor__GameParameterTable.bgyml"
+        own_ecp = "GameParameter/EnemyCommonParam/CoopForm_Stalchild.game__enemy__EnemyCommonParam.bgyml"
+        form_comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        self.assertEqual(form_comps["GameParameterTableRef"], "?" + own_gpt)
+        # the enemy's table ($parent and its other params kept), only EnemyCommonParam its own
+        self.assertEqual(byml.loads(files[own_gpt]), {"$parent": GPT_COMMON, "Components": {
+            "EnemyCommonParam": "?" + own_ecp, "Other": "?x"}})
+        self.assertEqual(byml.loads(files[own_ecp]), {**byml.loads(m[ECP]), "IsIncrementDefeatedNumOnDeath": False})
+        self.assertEqual(files[ECP], m[ECP])  # (the enemy's own, unchanged: a real Stalchild still counts)
+        copy, copy_files = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        for actor, pack in (("CoopForm_Stalchild", files), (copy, copy_files), (name, foe)):
+            with self.subTest(actor=actor):
+                enemy_forms.check_defeat(pack, actor, build.actor_param_path, build.ref_to_member)
+        # an enemy whose table is not in its pack: the form is left out (it would count a kill)
+        m2 = enemy_members()
+        del m2[GPT]
+        with self.assertRaisesRegex(enemy_forms.FormError, "would count a kill"):
+            form(m2)
+
+    def test_d2_like_like_has_a_foe_that_swings_no_attack(self):
+        from unittest import mock
+        self.assertIn("NC4", enemy_forms.foe_attack_off("Enemy_LikeLike"))
+        self.assertIsNone(enemy_forms.foe_attack_off("Enemy_Stalfos"))
+        self.assertIn("Enemy_LikeLike", [k for k, *_ in enemy_forms.KINDS])
+        with mock.patch.object(enemy_forms, "FOE_ATTACK_OFF", (("Enemy_Stalchild", "test"),)):
+            m, files, name, foe = self.foe()
+            self.assertEqual(enemy_forms.check_foe(foe, name, build.actor_param_path, build.ref_to_member,
+                                                   shared_members(), attack_off=True), 0)
+        cs = byml.loads(foe[self.FOE_CS])
+        self.assertEqual([(e["Name"], e["FilePath"]) for e in cs["RigidBodySensorNamePathAry"]],
+                         [("TgtBody", w(TGT_0)), ("Punch_R", w(self.FOE_ATK_0)), ("Punch_L", w(self.FOE_ATK_0)),
+                          ("Arm_00", w(self.FOE_ATK_1))])
+        self.assertEqual(byml.loads(foe[self.FOE_ATK_0])["LayerSensor"], "NoHit")
+        self.assertEqual(byml.loads(foe[self.FOE_ATK_1])["LayerSensor"], "NoHit")
+        self.assertIn("LifeRef", byml.loads(foe[self.FOE_AP])["Components"])
+        with self.assertRaisesRegex(enemy_forms.FormError, "has no EnemyAttack"):
+            enemy_forms.check_foe(foe, name, build.actor_param_path, build.ref_to_member, shared_members())
+
+    def test_the_form_and_the_plain_copy_do_not_change(self):
+        m, files, _, _ = self.foe()
+        self.assertEqual(files, form(m))
+        comps = byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        self.assertNotIn("AttentionSenderRef", comps)  # (the form and the plain copy never: FORM_DROP_COMPONENTS)
+        _, copy = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        self.assertNotIn("AttentionSenderRef",
+                         byml.loads(copy["Actor/CoopFormCopy_Stalchild.engine__actor__ActorParam.bgyml"])["Components"])
+
+    def test_a_sensor_already_player_only_is_the_enemys_own(self):
+        # (Enemy_BabyDodongo's _Atk: own mask HitToPlayer already -> untouched)
+        m = enemy_members()
+        m[ATK_BASE] = byml.dumps({"LayerSensor": "EnemyAttack", "EnableLayerHitMask": "HitToPlayer"})
+        _, _, _, foe = self.foe(m)
+        self.assertNotIn(self.FOE_ATK_1, foe)
+
+    def test_the_foe_is_never_liftable(self):
+        # K2b: an enemy with its own LiftableRef: the form keeps it, the Foe (as the plain copy) has none
+        m = enemy_members()
+        base = byml.loads(m[BASE])
+        base["Components"]["LiftableRef"] = "?Component/Liftable/X.game__component__LiftableParam.bgyml"
+        m[BASE] = byml.dumps(base)
+        _, files, _, foe = self.foe(m)
+        self.assertIn("LiftableRef", byml.loads(files["Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"])["Components"])
+        self.assertNotIn("LiftableRef", byml.loads(foe[self.FOE_AP])["Components"])
+
+    def test_the_foe_check_catches_each_left_over(self):
+        _, _, name, foe = self.foe()
+        ok = enemy_forms.check_foe(foe, name, build.actor_param_path, build.ref_to_member, shared_members())
+        self.assertEqual(ok, 3)
+        cases = [(self.FOE_ATK_1, {"LayerSensor": "EnemyAttack", "EnableLayerHitMask": "EnemyAttackReceipt"}, "own mask"),
+                 (TGT_0, {"LayerSensor": "Player", "EnableSubLayerHitMask": "PlayerTgt"}, "authored as the Player"),
+                 (TGT_0, {"LayerSensor": "NoHit"}, "takes no hit"),
+                 (self.FOE_LP, {"MaxLife": 2}, "MaxLife is not 1000"),
+                 ("GameParameter/EnemyCommonParam/CoopForm_Stalchild.game__enemy__EnemyCommonParam.bgyml",
+                  {"IsIncrementDefeatedNumOnDeath": True}, "count a kill"),
+                 (self.FOE_ATK_COLL, {"LayerHitMask": "EnemyAttackReceipt"}, "not HitToPlayer"),
+                 (self.FOE_AP, {"Components": {**byml.loads(foe[self.FOE_AP])["Components"], "LiftableRef": "?x"}},
+                  "LiftableRef")]
+        for path, doc, why in cases:
+            with self.subTest(why=why):
+                bad = dict(foe)
+                bad[path] = byml.dumps(doc)
+                with self.assertRaisesRegex(enemy_forms.FormError, why):
+                    enemy_forms.check_foe(bad, name, build.actor_param_path, build.ref_to_member, shared_members())
+
+    def test_foe_name(self):
+        self.assertEqual(enemy_forms.foe_name("CoopForm_Stalfos"), "CoopFormFoe_Stalfos")
+        with self.assertRaises(enemy_forms.FormError):
+            enemy_forms.foe_name("Enemy_Stalfos")
+
+    def test_rows_keep_the_enemys_effect_and_sound_users(self):
+        src = {"__RowId": "Enemy_Stalchild", "ELinkUserName": "Enemy_Stalchild", "SLinkUserName": "Enemy_Stalchild"}
+        rows = [enemy_forms.form_row(src, n, build.INFO_OVERRIDES)
+                for n in ("CoopForm_Stalchild", "CoopFormCopy_Stalchild", "CoopFormFoe_Stalchild")]
+        self.assertEqual(enemy_forms.check_rows_effects(src, rows), 2)
+        rows[2]["SLinkUserName"] = "Player"
+        with self.assertRaisesRegex(enemy_forms.FormError, "CoopFormFoe_Stalchild's SLinkUserName"):
+            enemy_forms.check_rows_effects(src, rows)
+
+
 class FormCopyTest(unittest.TestCase):
     """Row 342 P3: the other games' copy of a form (enemy_forms.make_copy_variant)."""
 
     def with_sensor(self):
-        m = enemy_members()
-        base = byml.loads(m[BASE])
-        base["Components"]["SensorHitRef"] = "?Component/SensorHitParam/Enemy.game__component__SensorHitParam.bgyml"
-        m[BASE] = byml.dumps(base)
-        return m
+        return enemy_members()  # (its EnemyBase names the SensorHitParam, as the romfs' enemies)
 
     def test_the_copy_gives_and_takes_no_hit_but_is_the_form_otherwise(self):
         files = form(self.with_sensor())
@@ -602,11 +1211,27 @@ class FormCopyTest(unittest.TestCase):
         self.assertEqual(name, "CoopFormCopy_Stalchild")
         comps = byml.loads(copy["Actor/CoopFormCopy_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
         self.assertNotIn("SensorHitRef", comps)
-        self.assertEqual({k: v for k, v in form_comps.items() if k != "SensorHitRef"}, comps)
+        self.assertEqual({k: v for k, v in form_comps.items() if k not in enemy_forms.COPY_DROP_COMPONENTS}, comps)
         self.assertNotIn("Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml", copy)
         for k, v in files.items():  # every other file is the form's own (its BSA, scheduler, AI, model)
             if k != "Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml":
                 self.assertEqual(copy[k], v)
+        self.assertEqual(set(copy) - {"Actor/CoopFormCopy_Stalchild.engine__actor__ActorParam.bgyml"},
+                         set(files) - {"Actor/CoopForm_Stalchild.engine__actor__ActorParam.bgyml"})
+
+    def test_the_copy_keeps_only_the_action_layer_too(self):
+        # P-AI: the copy is made from the form's files, so it has the form's brain root, scheduler and AI files.
+        m, gai = checked_members()
+        files = form(m, gai=gai)
+        _, copy = enemy_forms.make_copy_variant(files, "CoopForm_Stalchild", build.actor_param_path)
+        comps = byml.loads(copy["Actor/CoopFormCopy_Stalchild.engine__actor__ActorParam.bgyml"])["Components"]
+        bsa = byml.loads(copy[build.ref_to_member(comps["BSARef"])])
+        self.assertEqual(bsa["BrainAinPath"], enemy_forms.FORM_BRAIN_ROOT)
+        self.assertEqual(byml.loads(copy[build.ref_to_member(bsa["SchedulerParamPath"])])["BrainVerbs"], [])
+        self.assertNotIn(FIGHT_AI, copy)
+        self.assertNotIn(CONT, copy)
+        for k in ("PerceptionReceiverRef", "AttentionSenderRef"):
+            self.assertNotIn(k, comps)
 
     def test_copy_name_errors(self):
         with self.assertRaises(enemy_forms.FormError):
@@ -716,6 +1341,55 @@ class FormNamesTest(unittest.TestCase):
             with open(os.path.join(mod, enemy_forms.NAMES_FILE), encoding="utf-8") as f:
                 self.assertEqual(f.read(), "CoopForm_Stalchild\tUSen\tBone Kid\n")
             self.assertTrue(any("EUde not read (damaged zstd frame" in line for line in logs), logs)
+
+
+class _FakeNupReader:
+    """hud.NupReader's read/glob over a dict (a .nup build's game)."""
+
+    def __init__(self, files):
+        self.files = files
+        self.reads = []
+
+    def read(self, rel):
+        self.reads.append(rel)
+        if rel not in self.files:
+            raise KeyError(rel)
+        return self.files[rel]
+
+    def glob(self, pattern):
+        import fnmatch
+        return sorted(r for r in self.files if fnmatch.fnmatchcase(r, pattern))
+
+
+class FormsFromNupTest(unittest.TestCase):
+    """c493b2279: a .nup build extracts only extract_nup's list; the forms' sources are fetched from the game."""
+
+    def test_forms_game_files_names_every_form_and_the_newest_ai_global(self):
+        game = {f"Pack/{enemy_forms.AI_GLOBAL_GLOB.replace('*', n)}": b"" for n in ("100", "110", "99")}
+        rels = build.forms_game_files(_FakeNupReader(game))
+        self.assertEqual(rels[:-1], [f"Pack/Actor/{s}.pack.zs" for s, _n in enemy_forms.FORMS]
+                         + ["Pack/Actor/Weapon_Sword_Kokiri.pack.zs", "Pack/ResidentCommon.pack.zs"])
+        self.assertEqual(rels[-1], f"Pack/{enemy_forms.AI_GLOBAL_GLOB.replace('*', '110')}")
+
+    def test_fetch_writes_missing_keeps_present_skips_absent(self):
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "Pack", "Actor"))
+            with open(os.path.join(romfs, "Pack", "Actor", "Have.pack.zs"), "wb") as f:
+                f.write(b"mine")
+            reader = _FakeNupReader({"Pack/Actor/Have.pack.zs": b"game", "Pack/Actor/New.pack.zs": b"new"})
+            build.fetch_from_game(romfs, reader, ["Pack/Actor/Have.pack.zs", "Pack/Actor/New.pack.zs",
+                                                  "Pack/Actor/Gone.pack.zs"])
+            with open(os.path.join(romfs, "Pack", "Actor", "Have.pack.zs"), "rb") as f:
+                self.assertEqual(f.read(), b"mine")
+            with open(os.path.join(romfs, "Pack", "Actor", "New.pack.zs"), "rb") as f:
+                self.assertEqual(f.read(), b"new")
+            self.assertFalse(os.path.exists(os.path.join(romfs, "Pack", "Actor", "Gone.pack.zs")))
+            self.assertNotIn("Pack/Actor/Have.pack.zs", reader.reads)
+
+    def test_fetch_without_reader_does_nothing(self):
+        with tempfile.TemporaryDirectory() as romfs:
+            build.fetch_from_game(romfs, None, ["Pack/Actor/New.pack.zs"])
+            self.assertEqual(os.listdir(romfs), [])
 
 
 if __name__ == "__main__":

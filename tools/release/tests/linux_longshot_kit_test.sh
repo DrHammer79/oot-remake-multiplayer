@@ -224,6 +224,7 @@ check 'build: the module is put beside the game' [ "$(cat "$D/game/hookshot_coop
 check 'build: coop.ini beside the game, empty server and name left as comments, port 27510' \
     bash -c 'grep -q "^# server =$" "$1" && grep -q "^# name =$" "$1" && grep -q "^port = 27510$" "$1"' _ "$D/game/coop.ini"
 check 'build: the puppet pack goes in data/game/mods/contents/<title>/coop-puppet, with the title rows and the pause tab (--title-rows --pause-tab)' bash -c '[ -f "$1/game/mods/contents/0400486024DEC000/coop-puppet/coop_puppet.json" ] && grep -q "puppet_pack --romfs .*nup --mod-dir " "$2" && grep -q -- "--mod-dir .* --title-rows --pause-tab" "$2"' _ "$D" "$log"
+check 'build (row 490): the pack is made with --voice-cache data/voice-cache (outside every MANIFEST: an update keeps the voices)' bash -c 'grep -q -- "^puppet_pack .* --voice-cache .*/data/voice-cache\( \|$\)" "$1"' _ "$log"
 csn="$D/game/mods/contents/0400486024DEC000/coop-puppet/exefs/E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips"
 check "build: co-op's own Characters tab's code patch goes into the pack's exefs before the game's build (no Character Select)" \
     bash -c 'cmp -s "$1" "$2" && grep -q "coop-puppet/exefs/E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips:" "$3"' _ \
@@ -769,10 +770,17 @@ echo EF >"$D/game/mods/randomizer-EF/coop-seed.txt" && echo default >"$D/game/mo
 echo IJ >"$D/game/mods/randomizer-IJ/coop-seed.txt"
 echo '{}' >"$D/game/mods/oot-remake-randomizer/randomizer-EF.ootrr"
 echo chests >"$D/game/mods/oot-remake-randomizer/randomizer-EF.spoiler.txt"
+# (row 474: a tab seed copied from another PC, coop-rando.txt but no seed file here: kept untouched and marked)
+mkdir -p "$D/game/mods/randomizer-CP-full_open-1234" && echo CP >"$D/game/mods/randomizer-CP-full_open-1234/coop-seed.txt"
+echo full_open >"$D/game/mods/randomizer-CP-full_open-1234/coop-rando.txt" && echo 'cp chests' >"$D/game/mods/randomizer-CP-full_open-1234/spoiler.txt"
 printf 'release=v0.6.0\nurl=https://example.invalid/ootrr\nlinux=OOTRR-test-linux.tar.gz\nlinux_sha256=%s\n' "$o_sha" >"$kit/data/longshot/OOTRR.txt"
 OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-o6.txt" 2>&1; export CODE=$?
 check 'build: another OOTRR release removes the built seeds (the game makes them again), keeps the rest' \
     bash -c '[ $CODE -eq 0 ] && grep -q "seed randomizer-EF removed for OOTRR v0.6.0" "$1" && [ ! -e "$2/game/mods/randomizer-EF" ] && [ ! -e "$2/game/mods/oot-remake-randomizer/randomizer-EF.ootrr" ] && [ ! -e "$2/game/mods/oot-remake-randomizer/randomizer-EF.spoiler.txt" ] && [ -d "$2/game/mods/randomizer-half" ] && [ -d "$2/game/mods/hd/romfs" ] && [ -f "$2/game/mods/randomizer-IJ/coop-seed.txt" ]' _ "$tmp/build-o6.txt" "$D"
+check 'build (row 474): another OOTRR release keeps a copied seed without its seed file here, untouched, marked, said' \
+    bash -c 'c=$2/game/mods/randomizer-CP-full_open-1234; grep -q "seed randomizer-CP-full_open-1234 kept (made with OOTRR v0.5.0, and this PC has no seed file to make it again with v0.6.0).*type its seed CP in Mods > Randomizer" "$1" &&
+        ! grep -q "randomizer-CP.*removed" "$1" && [ "$(cat "$c/spoiler.txt")" = "cp chests" ] && [ "$(cat "$c/coop-rando.txt")" = full_open ] && [ -f "$c/coop-seed-kept.txt" ] && [ ! -s "$c/coop-seed-kept.txt" ]' _ "$tmp/build-o6.txt" "$D"
+rm -rf "$D/game/mods/randomizer-CP-full_open-1234"
 rm -rf "$D/game/mods/randomizer-IJ"
 mkdir -p "$D/game/mods/randomizer-GH" && echo GH >"$D/game/mods/randomizer-GH/coop-seed.txt"
 OOT_COOP_OFFLINE=1 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-o7.txt" 2>&1
@@ -809,6 +817,15 @@ mkdir -p "$G/tools/ootrr" "$G/romfs/System" "$G/mods/oot-remake-randomizer" "$G/
     "$G/mods/_off/$R" "$G/mods/contents/0400486024DEC000/coop-puppet/$R"
 cat >"$G/tools/ootrr/ootrr" <<'EOF'
 #!/bin/sh
+# generate <settings> <word> <seed file> --spoiler <spoiler>: "settings" = the one asked (or FAKE_GEN_SETTINGS), the
+# spoiler FAKE_GEN_SPOILER (else chests); FAKE_GEN_FAIL=1: exit 1. Each call's args into gen-args.txt beside the seed file.
+if [ "$1" = generate ]; then
+    echo "$*" >>"$(dirname "$(dirname "$4")")/gen-args.txt"
+    [ "${FAKE_GEN_FAIL:-}" = 1 ] && exit 1
+    printf '{"format": "ootrr-seed", "settings": "%s", "placements": {}}' "${FAKE_GEN_SETTINGS:-$2}" >"$4"
+    echo "${FAKE_GEN_SPOILER:-chests}" >"$6"
+    exit 0
+fi
 # build <seed file> <romfs> <load dir> <name> --host hookshot: the tables beside it, then the seed as OOTRR writes it
 ls "$4"/*/romfs/System/Resource/ | grep rsizetable >"$4/../staged.txt"
 cat "$4"/*/romfs/System/Resource/*.rsizetable.zs >>"$4/../staged.txt"
@@ -830,13 +847,63 @@ check 'build: a seed older than the puppet pack is built again beside the pack'"
         grep -qx pack "$2/mods/oot-remake-randomizer/staged.txt" && ! grep -q off "$2/mods/oot-remake-randomizer/staged.txt" &&
         [ -f "$2/mods/randomizer-AB/coop-rando.txt" ] &&
         [ "$(cat "$2/mods/randomizer-AB/spoiler.txt")" = chests ] && [ "$(cat "$2/mods/randomizer-AB/settings.txt")" = OOTRR1-XZLA ] && [ ! -e "$2/mods/oot-remake-randomizer/_seed-build" ]' _ "$tmp/build-r1.txt" "$G"
-check 'build: a seed older than the pack that cannot be built again (no seed file kept) is removed, said once' \
-    bash -c 'grep -q "seed randomizer-CD removed" "$1" && [ ! -e "$2/mods/randomizer-CD" ]' _ "$tmp/build-r1.txt" "$G"
+check 'build (row 474): a seed older than the pack that cannot be built again (no seed file, no settings string) is kept, marked, said once' \
+    bash -c '[ "$(grep -c "seed randomizer-CD kept as it is (it could not be built again here for the new puppet pack: no settings string in it). To play it alone: Mods > Randomizer on, type its seed CD with the same Settings" "$1")" = 1 ] &&
+        ! grep -q "randomizer-CD removed" "$1" && [ "$(cat "$2/mods/randomizer-CD/romfs/System/Resource/T.rsizetable.zs")" = old ] && [ -f "$2/mods/randomizer-CD/coop-seed-kept.txt" ] && [ ! -s "$2/mods/randomizer-CD/coop-seed-kept.txt" ] &&
+        [ ! -e "$2/mods/oot-remake-randomizer/gen-args.txt" ]' _ "$tmp/build-r1.txt" "$G"
 check 'build: a hand-put seed older than the pack stays as it is' \
     bash -c '[ "$(cat "$2/mods/randomizer-KL/romfs/System/Resource/T.rsizetable.zs")" = hand ] && ! grep -q "randomizer-KL" "$1"' _ "$tmp/build-r1.txt" "$G"
 rm -rf "$G/mods/randomizer-KL"
 bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-r2.txt" 2>&1
-check 'build: the next start leaves the rebuilt seed alone' bash -c '! grep -q "randomizer: seed" "$1"' _ "$tmp/build-r2.txt"
+check 'build: the next start leaves the rebuilt seed (and a kept one with an empty note) alone' bash -c '! grep -q "randomizer: seed" "$1"' _ "$tmp/build-r2.txt"
+# (row 474) start.sh's merge fills the empty kept note (lib.sh fill_kept_seed_notes); filled, the seed stays alone
+KIT=$kit bash -c '. "$KIT/scripts/lib.sh"; fill_kept_seed_notes'
+check 'build (row 474): the merge fills an empty kept note with the tables it is kept beside' \
+    grep -q '^contents/0400486024DEC000/coop-puppet/romfs/System/Resource/T.rsizetable.zs [0-9a-f]\{64\}$' "$G/mods/randomizer-CD/coop-seed-kept.txt"
+echo 'tables of another PC' >"$G/mods/randomizer-CD/coop-seed-tables.txt"
+bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-r2b.txt" 2>&1
+check 'build (row 474): a filled kept note equal to the tables -> not tried again (it wins over a copied coop-seed-tables.txt)' bash -c '! grep -q "randomizer: seed" "$1"' _ "$tmp/build-r2b.txt"
+rm -rf "$G/mods/randomizer-CD"
+# Row 474: a host's tab seed copied by hand (coop-rando.txt, settings.txt, spoiler.txt, no seed file here): made from
+# its settings string + word into the stage, used only when proven the same world, else kept byte-identical.
+N=randomizer-N8B-full_open-e0f7
+put_copy() {
+    rm -rf "${G:?}/mods/$N" "$G/mods/oot-remake-randomizer/$N.ootrr" "$G/mods/oot-remake-randomizer/$N.spoiler.txt" "$G/mods/oot-remake-randomizer/gen-args.txt"
+    mkdir -p "$G/mods/$N/$R" && echo old >"$G/mods/$N/$R/T.rsizetable.zs" && echo N8BDPA24 >"$G/mods/$N/coop-seed.txt"
+    echo full_open >"$G/mods/$N/coop-rando.txt" && echo chests >"$G/mods/$N/spoiler.txt" && echo OOTRR1-FULLOPEN >"$G/mods/$N/settings.txt"
+    echo "tables of the host's PC" >"$G/mods/$N/coop-seed-tables.txt"
+    touch -d '1 hour ago' "$G/mods/$N/$R/T.rsizetable.zs"
+}
+copy_state() { (cd "$G/mods/$N" && find . -type f ! -name coop-seed-kept.txt -exec sha256sum {} + | LC_ALL=C sort); }
+put_copy
+bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-c1.txt" 2>&1; export CODE=$?
+check 'build (row 474): a copied seed without its seed file is made from settings.txt + word, proven, built' \
+    bash -c 'c=$2/mods/$3; k=$2/mods/oot-remake-randomizer; [ $CODE -eq 0 ] && grep -q "seed $3 built again" "$1" && [ "$(cat "$c/romfs/System/Resource/T.rsizetable.zs")" = new ] &&
+        [ "$(cat "$k/gen-args.txt")" = "generate OOTRR1-FULLOPEN N8BDPA24 $k/_seed-build/$3.ootrr --spoiler $k/_seed-build/$3.spoiler.txt" ] &&
+        [ -f "$k/$3.ootrr" ] && [ "$(cat "$k/$3.spoiler.txt")" = chests ] && [ "$(cat "$c/spoiler.txt")" = chests ] && [ "$(cat "$c/settings.txt")" = OOTRR1-FULLOPEN ] &&
+        [ "$(cat "$c/coop-rando.txt")" = full_open ] && [ ! -e "$c/coop-seed-kept.txt" ] && [ ! -e "$k/_seed-old" ] && [ ! -e "$k/_seed-build" ] &&
+        grep -q "^contents/0400486024DEC000/coop-puppet/romfs/System/Resource/T.rsizetable.zs [0-9a-f]\{64\}$" "$c/coop-seed-tables.txt"' _ "$tmp/build-c1.txt" "$G" "$N"
+bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-c1b.txt" 2>&1
+check 'build (row 474): the next start leaves the seed built from the copy alone' bash -c '! grep -q "randomizer: seed" "$1"' _ "$tmp/build-c1b.txt"
+kept_case() {  # kept_case "what" "why" [VAR=value] [-nosettings|-nospoiler]
+    local what=$1 why=$2 before; shift 2
+    put_copy
+    for a in "$@"; do case $a in -nosettings) rm -f "$G/mods/$N/settings.txt" ;; -nospoiler) rm -f "$G/mods/$N/spoiler.txt" ;; esac; done
+    before=$(copy_state)
+    env "${@/#-*/X474=}" bash "$kit/scripts/build.sh" </dev/null >"$tmp/build-k.txt" 2>&1
+    export BEFORE=$before AFTER=$(copy_state)
+    check "build (row 474): $what -> kept byte-identical, marked, no seed file left" \
+        bash -c '[ "$BEFORE" = "$AFTER" ] && [ -f "$2/mods/$3/coop-seed-kept.txt" ] && [ ! -s "$2/mods/$3/coop-seed-kept.txt" ] &&
+            [ "$(grep -c "seed $3 kept as it is (it could not be built again here for the new puppet pack: $4). To play it alone: Mods > Randomizer on, type its seed N8BDPA24 with the same Settings" "$1")" = 1 ] &&
+            ! grep -q removed "$1" && [ ! -e "$2/mods/oot-remake-randomizer/$3.ootrr" ]' _ "$tmp/build-k.txt" "$G" "$N" "$why"
+}
+kept_case 'the generate gives another spoiler log' 'not the same seed here' FAKE_GEN_SPOILER=other
+kept_case 'the generate gives another settings string' 'not the same seed here' FAKE_GEN_SETTINGS=OOTRR1-OTHER
+kept_case 'the generate fails' 'OOTRR could not make it' FAKE_GEN_FAIL=1
+kept_case 'no settings.txt' 'no settings string in it' -nosettings
+check 'build (row 474): no settings string -> no generate by name' bash -c '[ ! -e "$1/mods/oot-remake-randomizer/gen-args.txt" ]' _ "$G"
+kept_case 'no spoiler.txt' 'no spoiler log in it' -nospoiler
+rm -rf "${G:?}/mods/$N"
 # (player report 210: by content, not by date) the seed keeps what it was built beside; the pack's table written again
 # with the same bytes (newer date) builds nothing, the table changed with an older date (a pack put back) builds it again.
 check 'build: a seed built again keeps its tables by content (coop-seed-tables.txt)' \
@@ -1025,6 +1092,54 @@ EOF
          [ -n "$m3" ] && [ -n "$m4" ] && [ -n "$g" ] && [ "$m3" -lt "$t" ] && [ "$t" -lt "$m4" ] && [ "$m4" -lt "$g" ]' _ "$log" "$tmp/start265.txt"
     rm -rf "$D/game/mods/contents/0400486024DEC000/coop-puppet/_coop-menus"
     rm -f "$D/tools/puppet_pack/self_tunic.py" "$D/tools/puppet_pack/merge_tables.py"
+    # Rows 472 + 473 (design-restart-472 phase 2): the game's menu Restart exits with code 75 (hos_coop_restart.h) and
+    # start.sh starts itself again, as a start does: without the one-time arguments, the start lock taken again although
+    # the after-game problem report (a stand-in that leaves a child running past the restart) is still there, and the
+    # game never holding the lock's file. The stand-in game exits 75 once, then 0.
+    check 'restart: start.sh'"'"'s restart code is hos_coop_restart.h'"'"'s' bash -c \
+        'grep -q "^#define HOS_COOP_RESTART_EXIT_CODE 75 " "$1" && grep -q "^restart_code=75 " "$2"' _ \
+        "$repo/hookshot/src/hos_coop_restart.h" "$src/scripts/start.sh"
+    mv "$D/game/longshot" "$tmp/longshot-before-restart"
+    cat >"$D/game/longshot" <<'EOF'
+#!/bin/sh
+held=no; [ -e /proc/self/fd/9 ] && held=yes
+echo "restart-game loop=${OOT_COOP_RESTART_LOOP-} start=${OOT_COOP_KIT_START-} fd9=$held" >>"$FAKE_LOG"
+[ -e "$FAKE_RESTART_MARK" ] && exit 0
+: >"$FAKE_RESTART_MARK"
+exit 75
+EOF
+    chmod +x "$D/game/longshot"
+    cp "$kit/scripts/problem_report.py" "$tmp/problem_report-before-restart.py"
+    cat >"$kit/scripts/problem_report.py" <<'EOF'
+import os, subprocess, sys
+if "after-game-bg" in sys.argv:
+    held = os.path.exists("/proc/self/fd/9")
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write("restart-report fd9=%s\n" % ("yes" if held else "no"))
+    # (a report still sending when the start runs again: a child that keeps every file this one was given)
+    subprocess.Popen(["sleep", "8"], close_fds=False, pass_fds=(9,) if held else ())
+EOF
+    [ -f "$D/logs/problem-send.json" ] && cp "$D/logs/problem-send.json" "$tmp/problem-send-before-restart.json"
+    printf '{"send": "on"}\n' >"$D/logs/problem-send.json"
+    : >"$log"; rm -f "$tmp/restart-mark"
+    FAKE_RESTART_MARK=$tmp/restart-mark OOT_COOP_NO_UPDATE=1 https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 \
+        bash "$kit/start-squadala.sh" --no-update --jobs 2 </dev/null >"$tmp/start-restart.txt" 2>&1; export CODE=$?
+    check 'restart: exit code 75 -> start.sh runs again and the game starts a second time (exit 0 at the end)' bash -c \
+        '[ $CODE -eq 0 ] && [ "$(grep -c "^restart-game " "$1")" = 2 ] && grep -q "asked for a restart" "$2"' _ "$log" "$tmp/start-restart.txt"
+    check 'restart: the game knows start.sh loops (OOT_COOP_RESTART_LOOP=1) and is a kit start' bash -c \
+        '[ "$(grep -c "^restart-game loop=1 start=1 " "$1")" = 2 ]' _ "$log"
+    check 'restart: the game and the after-game report never hold the start lock'"'"'s file (fd 9)' bash -c \
+        '! grep -q "fd9=yes" "$1" && grep -q "^restart-report fd9=no" "$1"' _ "$log"
+    check 'restart: the second start took the lock although the report'"'"'s child still runs (no "starting already")' bash -c \
+        '! grep -q "starting already" "$1"' _ "$tmp/start-restart.txt"
+    check 'restart: the one-time arguments dropped (--no-update: a restart looks for updates), the others kept (--jobs 2)' bash -c \
+        'grep -q "starts again (--jobs 2)\.$" "$1"' _ "$tmp/start-restart.txt"
+    check 'restart: --game, --exefs, --problem-reports (with their values), --rebuild, --pack, --logs, --check-only are one-time' bash -c \
+        'grep -qF -- "--game | --exefs | --problem-reports) skip_next=1 ;;" "$1" && grep -qF -- "--rebuild | --pack | --logs | --check-only | --no-update) ;;" "$1"' _ "$src/scripts/start.sh"
+    rm -f "$D/logs/problem-send.json"
+    [ -f "$tmp/problem-send-before-restart.json" ] && mv -f "$tmp/problem-send-before-restart.json" "$D/logs/problem-send.json"
+    mv -f "$tmp/problem_report-before-restart.py" "$kit/scripts/problem_report.py"
+    mv -f "$tmp/longshot-before-restart" "$D/game/longshot"
     chmod -w "$D"
     if [[ ! -w $D ]]; then
         bash "$kit/start-squadala.sh" --no-update </dev/null >"$tmp/start4.txt" 2>&1
@@ -1077,9 +1192,11 @@ check 'update --tidy: a v0.11.3 kit keeps start-oot-coop.sh (its MANIFEST.txt li
     '[ -f "$1/start-oot-coop.sh" ] && grep -qF "$1/start-oot-coop.sh" "$2"' _ "$kit" "$XDG_DATA_HOME/applications/kit-old.desktop"
 printf 'my save\n' >"$D/game/save.bin"
 sed -i 's/^auto_update = ask$/auto_update = yes/' "$D/coop-options.ini"
-# native-off-0130: the player's file as before 0.13.0 (the native player on by hand, no marker); the update turns it off once.
-sed -i -e '/^[[:space:]]*#\{0,1\}[[:space:]]*LICHII_COOP_NATIVE_PLAYER[[:space:]]*=/d' -e '/options_migrated_native/d' "$D/coop-options.ini"
-printf 'LICHII_COOP_NATIVE_PLAYER=1
+# 0.13.2 native on: the player's file as 0.13.0/0.13.1 left it (the native player forced off, the 0130 marker, no 0132
+# marker); the update turns it on once.
+sed -i -e '/^[[:space:]]*#\{0,1\}[[:space:]]*LICHII_COOP_NATIVE_PLAYER[[:space:]]*=/d' -e '/options_native_on/d' -e '/options_migrated_native/d' "$D/coop-options.ini"
+printf 'LICHII_COOP_NATIVE_PLAYER=0
+options_migrated_native = 0130
 ' >>"$D/coop-options.ini"
 export OOT_COOP_UPDATE_API=$tmp/rel/releases.json
 check 'update --status: the newer Linux zip is seen' [ "$(bash "$kit/scripts/update.sh" --status)" = 'newer v0.1.0-beta3' ]
@@ -1088,7 +1205,10 @@ check 'update --launch: done, exit 3 (start the new kit)' [ $? -eq 3 ]
 check 'update: the new module and VERSION.txt are in' bash -c '[ "$(cat "$1/data/longshot/hookshot_coop.so")" = "module v12" ] && grep -q beta3 "$1/VERSION.txt"' _ "$kit"
 check 'update: the built game and saves are kept' [ "$(cat "$D/game/save.bin")" = 'my save' ]
 check "update: the player's settings stay; the new switch is added as a comment" bash -c 'grep -q "^auto_update = yes$" "$1" && grep -q "^# LICHII_COOP_NEW_THING=1$" "$1"' _ "$D/coop-options.ini"
-check 'update: native-off-0130: a native player =1 becomes =0 once, the marker added' bash -c     '[ "$(grep -cE "^[[:space:]]*#?[[:space:]]*LICHII_COOP_NATIVE_PLAYER" "$1")" = 1 ] && grep -qx "LICHII_COOP_NATIVE_PLAYER=0" "$1" && grep -qx "options_migrated_native = 0130" "$1"' _ "$D/coop-options.ini"
+check 'update: 0.13.2 native on: a forced =0 becomes =1 once, the 0132 marker added' bash -c     '[ "$(grep -cE "^[[:space:]]*#?[[:space:]]*LICHII_COOP_NATIVE_PLAYER" "$1")" = 1 ] && grep -qx "LICHII_COOP_NATIVE_PLAYER=1" "$1" && grep -qx "options_native_on = 0132" "$1"' _ "$D/coop-options.ini"
+sed -i 's/^LICHII_COOP_NATIVE_PLAYER=1$/LICHII_COOP_NATIVE_PLAYER=0/' "$D/coop-options.ini"
+bash "$kit/scripts/update.sh" --tidy >/dev/null 2>&1
+check 'update --tidy: 0.13.2 native on is once only (a later 0 stays 0)' grep -qx 'LICHII_COOP_NATIVE_PLAYER=0' "$D/coop-options.ini"
 check 'update: the old files are in backup-v0.1.0-beta2/' [ -f "$kit/backup-v0.1.0-beta2/data/longshot/hookshot_coop.so" ]
 check 'update: the start file keeps working after a zip without exec bits' bash -n "$kit/start-squadala.sh"
 check 'update: of the same release under both names, the Squadala- zip is taken' bash -c '! grep -qi "damaged\|does not match" "$1"' _ "$tmp/update.txt"
@@ -1266,6 +1386,9 @@ if [[ $(uname -s) == Linux ]]; then
     check 'make_kit_linux.sh: MANIFEST.txt names no MANIFEST.txt.tmp' bash -c '! grep -q "MANIFEST.txt.tmp" "$1/MANIFEST.txt"' _ "$mkit"
     check 'make_kit_linux.sh: MANIFEST.txt lists MANIFEST.txt once and every file it names is in the kit' bash -c         '[ "$(grep -cx MANIFEST.txt "$1/MANIFEST.txt")" = 1 ] && ! grep -v "^#" "$1/MANIFEST.txt" | while IFS= read -r f; do [ -f "$1/$f" ] || echo "$f"; done | grep -q .' _ "$mkit"
     check 'make_kit_linux.sh: no temp file left in the kit' bash -c '[ -z "$(find "$1" -name "*.tmp")" ]' _ "$mkit"
+    # row 489: every kit 0.12.0-0.13.1 had voices.py but not the voice table it reads (Character Select made no voices)
+    check 'make_kit_linux.sh: voice_table.json is in the kit beside voices.py, byte for byte, and in MANIFEST.txt' bash -c \
+        'cmp -s "$2/tools/puppet_pack/voice_table.json" "$1/data/tools/puppet_pack/voice_table.json" && [ -f "$1/data/tools/puppet_pack/voices.py" ] && grep -qx "data/tools/puppet_pack/voice_table.json" "$1/MANIFEST.txt"' _ "$mkit" "$repo"
 else
     echo "skip make_kit_linux.sh cases (not Linux)"
 fi

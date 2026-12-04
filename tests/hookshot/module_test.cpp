@@ -44,8 +44,12 @@
 #include "hos_coop_pose_play.h"
 #include "hos_coop_pose_play2.h"
 #include "hos_coop_equip_skip.h"
+#include "hos_coop_item_step.h"
 #include "hos_coop_pose_slot.h"
 #include "hos_coop_crawl_camera.h"
+#include "hos_coop_event_pause.h"
+#include "hos_coop_event_veto.h"
+#include "hos_coop_kill_count.h"
 #include "hos_coop_attention_pick.h"
 #include "hos_coop_crawl_turn.h"
 #include "hos_coop_steer_move.h"
@@ -158,12 +162,16 @@ std::string Applied(const std::string& text, const std::string& patch, const std
 }  // namespace
 
 TEST_CASE("hookshot: the API header in our patches is hookshot/src's") {
-    // 0001 makes it, 0004 (the title menu) and 0032 (the Settings tab) add to it.
+    // 0001 makes it, 0004 (the title menu), 0032 (the Settings tab) and 0071 (the local pace's frame_cap) add to it.
     const std::string first = NewFile(Patch(), "host/hos_coop_api.h");
     const std::string title = ReadFile(kRepo / "hookshot" / "patches" / "0004-coop-title-menu.patch");
     const std::string settings = ReadFile(kRepo / "hookshot" / "patches" / "0032-coop-settings.patch");
-    CHECK(Applied(Applied(first, title, "host/hos_coop_api.h"), settings, "host/hos_coop_api.h") ==
-          ReadFile(kRepo / "hookshot" / "src" / "hos_coop_api.h"));
+    const std::string frame_cap = ReadFile(kRepo / "hookshot" / "patches" / "0071-coop-frame-cap.patch");
+    const std::string made = Applied(Applied(Applied(first, title, "host/hos_coop_api.h"), settings,
+                                             "host/hos_coop_api.h"),
+                                     frame_cap, "host/hos_coop_api.h");
+    CHECK_FALSE(made.empty());  // every hunk applied
+    CHECK(made == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_api.h"));
 }
 
 TEST_CASE("hookshot: patch 0032 hands the module the Insert menu's settings, the control bridge's own two") {
@@ -189,6 +197,7 @@ TEST_CASE("hookshot: patch 0032 hands the module the Insert menu's settings, the
     // The module's table reads them only when the exe's table is that long (an older Hookshot goes without).
     static_assert(offsetof(HosCoopApi, setting) > offsetof(HosCoopApi, scratch));
     static_assert(offsetof(HosCoopApi, setting_set) > offsetof(HosCoopApi, setting));
+    static_assert(offsetof(HosCoopApi, frame_cap) > offsetof(HosCoopApi, setting_set));   // patch 0071: the last field
     static_assert(sizeof(HosCoopSetting) == 32 + 48 + 64 + 16 + 6 * sizeof(int));
 }
 
@@ -286,6 +295,22 @@ TEST_CASE("hookshot: no Link puppet where the null page could not be armed (play
     CHECK_FALSE(CoopHookshot::RefuseUnarmed("Weapon_Range_SlingShot", false, ""));
 }
 
+TEST_CASE("hookshot: the enemy forms arm the null page too (row 480)") {
+    using CoopHookshot::NeedsNullPage;
+    CHECK(NeedsNullPage("CoopPuppet_Child_Green"));
+    CHECK(NeedsNullPage("CoopForm_Dinolfos"));
+    CHECK(NeedsNullPage("CoopFormCopy_MiddleBoss_Lizalfos"));
+    CHECK(NeedsNullPage("CoopFormFoe_Dinolfos"));
+    // The game's own complete Player and the plain game actors: never.
+    CHECK_FALSE(NeedsNullPage("CoopNative_Child_Pvp"));
+    CHECK_FALSE(NeedsNullPage("Dm_Npc_Navi"));
+    // Not armable: the form is refused, unless HOS_COOP_NULL_READS=0 asks for the faults.
+    CHECK(CoopHookshot::RefuseUnarmed("CoopForm_Dinolfos", false, ""));
+    CHECK_FALSE(CoopHookshot::RefuseUnarmed("CoopForm_Dinolfos", false, "0"));
+    CHECK_FALSE(CoopHookshot::RefuseUnarmed("CoopForm_Dinolfos", true, ""));
+    CHECK_FALSE(CoopHookshot::RefuseUnarmed("CoopNative_Child_Pvp", false, ""));
+}
+
 TEST_CASE("hookshot: the module's null page covers the guest's first MB only (issue 150)") {
     using CoopNullPage::GuestOffset;
     CHECK(GuestOffset(0x1000000007d8ULL) == std::optional<std::uint64_t>(0x7d8));  // the perception crash's read
@@ -307,7 +332,7 @@ TEST_CASE("hookshot: perceived puppets only where null reads can give 0 (issue 1
 
 TEST_CASE("hookshot: the null page is armed before the first puppet create reaches the game (issue 150)") {
     const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
-    const auto arm = src.find("return !ArmNullPage(actor);");
+    const auto arm = src.find("if (ArmNullPage(actor)) return false;");  // (row 469: a refusal then holds the bodies)
     const auto call = src.find("g_api->call(ctx, &k, &x0)");
     REQUIRE(arm != std::string::npos);
     REQUIRE(call != std::string::npos);
@@ -1378,6 +1403,68 @@ TEST_CASE("hookshot: the game's equip from the save (patch 0058, gear-refused-01
     CHECK(module.find("WrapIn(HOS_COOP_WRAP_EQUIP_SKIP)") != std::string::npos);  // the hello's log line
 }
 
+TEST_CASE("hookshot: the event pause (patch 0067, design-pause-run-v2 phase 1): two rows after 0059's, first in the wrap, passes through when not in force") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0067-coop-event-pause.patch");
+    CHECK(NewFile(patch, "host/hos_coop_event_pause.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_event_pause.h"));
+    // main+0xa6740 / main+0xa66a0's first words, from dump/main.plain (reports/pause-run-v2-p1.md): pacibsp; stp x29,
+    // x30, [sp, #-0x40]!; stp x24, x23; stp x22, x21; stp x20, x19; mov x29, sp / ldr w8, [x0, #0x30]; mov w9, #1;
+    // lsl w9, w9, w1; and w8, w9, w8, lsr #10; tst w8, #0x3f; b.ne.
+    CHECK(patch.find("+    (43, 0xa6740, (0xd503237f, 0xa9bc7bfd, 0xa9015ff8, 0xa90257f6, 0xa9034ff4, 0x910003fd)),") !=
+          std::string::npos);
+    CHECK(patch.find("+    (44, 0xa66a0, (0xb9403008, 0x52800029, 0x1ac12129, 0x0a482928, 0x7200151f, 0x54000401)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (40, 0x2028f0,") != std::string::npos);  // (context: after 0059's row, before 0064's)
+    CHECK(HOS_COOP_WRAP_EVENT_PAUSE == 43);        // after 0066's 42; in the hello's 64 bits
+    CHECK(HOS_COOP_WRAP_EVENT_PAUSE_QUICK == 44);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    // The module's wrap: not in force -> the game's (before any read); refused -> 1 at phase 0, x0 0 at phase 1; no write.
+    const std::string run = ReadFile(kRepo / "hookshot" / "src" / "coop_event_run_module.cpp");
+    const std::size_t wrap = module.find("int Wrap(std::uint32_t id, int phase, std::uint64_t* x, void* ctx) {");
+    REQUIRE(wrap != std::string::npos);
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_EVENT_PAUSE || id == HOS_COOP_WRAP_EVENT_PAUSE_QUICK) {", wrap);
+    REQUIRE(from != std::string::npos);
+    CHECK(module.find("if (id == ", wrap) == from);  // the first branch (hot: every pause of every actor)
+    CHECK(module.find("return CoopEventRun::Wrap(id, phase, x);", from) < NextWrapBranch(module, from));
+    CHECK(module.find("CoopEventRun::NoteRequest(name, x[0] != 0);") != std::string::npos);
+    // The kept latch is sampled every frame right after the load flag (appendix B's load-end fallback; review nit of
+    // 9c7545a79: sampled only in the wrap, and never during a load, the fallback could end only by 30 s).
+    CHECK(module.find("CoopNativeUi::SetSceneLoading(loading);\n            CoopEventRun::Frame();") != std::string::npos);
+    CHECK(run.find("void Frame() {") != std::string::npos);
+    CHECK(run.find("const bool kept = !load") == std::string::npos);
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_EVENT_PAUSE) && WrapIn(HOS_COOP_WRAP_EVENT_PAUSE_QUICK)") != std::string::npos);
+    const std::size_t w = run.find("int Wrap(std::uint32_t /*id*/, int phase, std::uint64_t* x) {");
+    REQUIRE(w != std::string::npos);
+    const std::string body = run.substr(w);
+    const std::size_t gate = body.find("if (!CoopPauseWorldMode::InForce()) return 0;");
+    REQUIRE(gate != std::string::npos);
+    CHECK(gate < body.find("IsMember("));
+    CHECK(gate < body.find("KeptNow()"));
+    CHECK(gate < body.find("SceneLoading()"));
+    CHECK(body.find("if (std::exchange(refused, false)) x[0] = 0;") < gate);
+    CHECK(body.find("g_api->write") == std::string::npos);
+    CHECK(body.find("Write(") == std::string::npos);
+    // Phase 2 (cutscenes): the kind test is the plan's own table (0 and the hide-thoroughly 4), before any read.
+    // Kind 4 only from f_80badf90's site: the site is the caller's return (x30) as main+ (review of 4e7701004).
+    CHECK(body.find("const std::uint64_t site = x[30] - (g_api != nullptr ? g_api->main_base : 0);") != std::string::npos);
+    CHECK(body.find("if (!RefusedKind(kind, site)) {") != std::string::npos);
+    CHECK(body.find("EventRunPlan(true, kind, site, member, load, kept)") != std::string::npos);
+    CHECK(body.find("kind != kEventKind") == std::string::npos);
+    CHECK(gate < body.find("if (!RefusedKind(kind, site)) {"));
+    CHECK(body.find("if (!RefusedKind(kind, site)) {") < body.find("IsMember("));
+    // Phase 3 (appendix D3): only a refused actor goes in the refused set (after the plan said refuse), and the set
+    // lives for one event (forgotten every frame on the event word's fall, a load's start, out of force).
+    const std::size_t added = body.find("CoopEventRefused::TheSet().Add(x[0]);");
+    REQUIRE(added != std::string::npos);
+    CHECK(body.find("!= Answer::refuse) return 0;") < added);
+    CHECK(run.find("forgetter.Frame(CoopEventShield::EventRunning()") < w);
+    CHECK(run.find("CoopEventRefused::TheSet().Forget();") < w);
+    // The shield has one writer: the downed system's key (coop_dbno_body.cpp Step), wanted while lying or shielded.
+    const std::string dbno = ReadFile(kRepo / "lichii" / "hook" / "coop_dbno_body.cpp");
+    CHECK(dbno.find("Step(guest, shield_, Pending::shield, want_.life, main_base, want_.lying || want_.shielded)") !=
+          std::string::npos);
+    CHECK(dbno.find("Step(guest, unseen_, Pending::unseen, want_.emitter, main_base, want_.lying)") != std::string::npos);
+}
+
 TEST_CASE("hookshot: the camera switcher (patch 0064, cam-shake-0131) is one row after 0059's, the Crawl bit is set there, on the game's thread") {
     const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0064-coop-crawl-camera.patch");
     CHECK(NewFile(patch, "host/hos_coop_crawl_camera.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_crawl_camera.h"));
@@ -1405,6 +1492,88 @@ TEST_CASE("hookshot: the camera switcher (patch 0064, cam-shake-0131) is one row
     const std::string crawl_camera = body.substr(a, b - a);
     CHECK(crawl_camera.find("Fetch32(") == std::string::npos);
     CHECK(crawl_camera.find("Write(") == std::string::npos);
+}
+
+TEST_CASE("hookshot: the game's selected-item step (patch 0066, design-carry-slot) is one row after 0064's, skipped only for the actors we dress") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0066-coop-item-step.patch");
+    CHECK(NewFile(patch, "host/hos_coop_item_step.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_item_step.h"));
+    // The row, with the function's first words (main+0x30150a0 in reports/main.flat: pacibsp; sub sp, sp, #0xe0;
+    // stp x29, x30, [sp, #0x90]; stp x26, x25, [sp, #0xa0]; stp x24, x23, [sp, #0xb0]; stp x22, x21, [sp, #0xc0]),
+    // right after 0064's row. Hookshot announces the hello's bit only when these words match (0005's check), so a game
+    // build with other words leaves it unwrapped and the module's branch never runs.
+    CHECK(patch.find("+    (42, 0x30150a0, (0xd503237f, 0xd10383ff, 0xa9097bfd, 0xa90a67fa, 0xa90b5ff8, 0xa90c57f6)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (41, 0x27bf960,") != std::string::npos);
+    CHECK(HOS_COOP_WRAP_ITEM_STEP == 42);  // the next id after 0064's 41; in the hello's 64 bits
+    // The patch says plainly that the skip also skips the step's two entry checks.
+    CHECK(patch.find("main+0x573ee0") != std::string::npos);
+    CHECK(patch.find("main+0x5741f0") != std::string::npos);
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_ITEM_STEP && phase == 0) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // One read (the item object's actor, +0x110) and the Director's published actors; no write to the game.
+    CHECK(branch.find("x[0] + 0x110") != std::string::npos);
+    CHECK(branch.find("TheDirector().DressedByUs(actor)") != std::string::npos);
+    CHECK(branch.find("return 0;") < branch.find("return 1;"));  // (everything else runs the game's step)
+    CHECK(branch.find("Write(") == std::string::npos);
+    CHECK(branch.find("item step skipped") != std::string::npos);  // the once-per-actor line (Not proven 5)
+    CHECK(module.find("id == HOS_COOP_WRAP_ITEM_STEP", to) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_ITEM_STEP)") != std::string::npos);  // the hello's log line
+}
+
+TEST_CASE("hookshot: the Player's event veto slot (patch 0069, native-veto) is one row after the event request's, a copy's vote is dropped there") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0069-coop-event-veto.patch");
+    CHECK(NewFile(patch, "host/hos_coop_event_veto.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_event_veto.h"));
+    // main+0xe559b0's first words, from dump/main.plain (text at file offset 0x100): pacibsp; sub sp, sp, #0x30;
+    // stp x29, x30, [sp, #0x10]; stp x20, x19, [sp, #0x20]; add x29, sp, #0x10; mov x20, x0 (x0 the Player component).
+    CHECK(patch.find("+    (45, 0xe559b0, (0xd503237f, 0xd100c3ff, 0xa9017bfd, 0xa9024ff4, 0x910043fd, 0xaa0003f4)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (3, 0xd7a820,") != std::string::npos);  // after 0005's row 3 (0066/0067 add after 40/41)
+    CHECK(HOS_COOP_WRAP_EVENT_VETO == 45);  // 42 (0066), 43/44 (0067) taken; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_EVENT_VETO) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Only a listed copy's vote is dropped (answered 0, the game's function not run); our Link's table is passed so
+    // its vote is never dropped; every other Player runs the game's own answer.
+    CHECK(branch.find("CoopNativeGuard::DropVetoVote(read, x[0], local_table)") != std::string::npos);
+    CHECK(branch.find("x[0] = 0;") != std::string::npos);
+    CHECK(branch.find("return 1;") != std::string::npos);
+    CHECK(branch.find("CoopObjects::OurLinkActor()") != std::string::npos);
+    // Counted in the 'calls per wrap id' line (ids up to 63).
+    CHECK(module.find("std::array<std::atomic<std::uint64_t>, 64> g_wrap_entry_calls{};") != std::string::npos);
+}
+
+TEST_CASE("hookshot: the game's kill count add (patch 0070, form-unlock-counts 2a) is one row after 0069's, the count gate answers there") {
+    const std::string patch = ReadFile(kRepo / "hookshot" / "patches" / "0070-coop-kill-count.patch");
+    CHECK(NewFile(patch, "host/hos_coop_kill_count.h") == ReadFile(kRepo / "hookshot" / "src" / "hos_coop_kill_count.h"));
+    // main+0x94ba80's first words, from dump/main.plain (text at file offset 0x100): ldrh w8, [x0, #0x2c]; tbz w8, #0xb;
+    // pacibsp; sub sp, sp, #0x40; stp x29, x30, [sp, #0x20]; str x19, [sp, #0x30] (not a prologue first, as row 3).
+    CHECK(patch.find("+    (46, 0x94ba80, (0x79405808, 0x36581248, 0xd503237f, 0xd10103ff, 0xa9027bfd, 0xf9001bf3)),") !=
+          std::string::npos);
+    CHECK(patch.find("     (45, 0xe559b0,") != std::string::npos);  // after 0069's row 45
+    CHECK(HOS_COOP_WRAP_KILL_COUNT == 46);  // 45 (0069) taken; in the hello's 64 bits
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const std::size_t from = module.find("if (id == HOS_COOP_WRAP_KILL_COUNT) {");
+    REQUIRE(from != std::string::npos);
+    const std::size_t to = NextWrapBranch(module, from);
+    REQUIRE(to != std::string::npos);
+    const std::string branch = module.substr(from, to - from);
+    // Bit 0x800 of [x0+0x2c] clear: nothing. The gate decides; "no" clears the bit as the game would and skips it.
+    CHECK(branch.find("(bits & kCountBit) == 0") != std::string::npos);
+    CHECK(branch.find("CoopKillGate::Decide(") != std::string::npos);
+    CHECK(branch.find("CoopKillGate::IsHall(scene)") != std::string::npos);
+    CHECK(branch.find("CoopEnemyFormsGame::SwitchOn()") != std::string::npos);
+    CHECK(branch.find("bits & ~kCountBit") != std::string::npos);
+    CHECK(branch.find("CoopRuntime::Write(x[0] + kCountBits") < branch.find("return 1;"));
+    CHECK(branch.find("CoopKillGate::Line(") != std::string::npos);
+    CHECK(module.find("id == HOS_COOP_WRAP_KILL_COUNT", to) == std::string::npos);  // (no second branch)
+    CHECK(module.find("WrapIn(HOS_COOP_WRAP_KILL_COUNT)") != std::string::npos);  // the hello's log line
 }
 
 TEST_CASE("hookshot: the per-player hook finds Link by his components, not slot 100's fixed offset (patch 0065, puppet-split-423-2)") {
@@ -2301,6 +2470,25 @@ TEST_CASE("hookshot: SDL's audio is started once for the microphones, not at eve
     }
 }
 
+TEST_CASE("hookshot: the mods start before co-op at the game's start (start-order-audit)") {
+    // Coop::Begin reads the seed's shops and tokens (CoopShopSale) and HELLO its seeds (CoopModShare's provider):
+    // CoopModsRuntime::Start sets all three, so it comes first, as on a menu Host or Join.
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    const auto mods = module.find("    CoopModsRuntime::Start();\n");
+    const auto coop = module.find("    CoopHook::Start();\n    g_on = true;");
+    REQUIRE(mods != std::string::npos);
+    REQUIRE(coop != std::string::npos);
+    CHECK(mods < coop);
+    CHECK(module.find("CoopModsRuntime::Start();", mods + 5) == std::string::npos);   // (once; mods is the line's 4-space indent)
+    const std::string runtime = ReadFile(kRepo / "hookshot" / "src" / "coop_mods_runtime.cpp");
+    const auto shops = runtime.find("CoopShopSale::SetSeedHasShops(");
+    const auto share = runtime.find("    StartSharing();\n");
+    REQUIRE(shops != std::string::npos);
+    REQUIRE(share != std::string::npos);
+    CHECK(shops < share);
+    CHECK(runtime.find("CoopShopSale::SetSeedTokensElsewhere(") < share);
+}
+
 TEST_CASE("hookshot: F1 in free play opens co-op's - menu, elsewhere Longshot's F1 menu with co-op's tabs") {
     // (menu-polish-01113, A #100: co-op's home is the game's - menu; the F1 tabs are Longshot's ImGui menu, not the game's)
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
@@ -2390,9 +2578,9 @@ TEST_CASE("hookshot: party-hud-crash-c126: the map page and the pause tab call i
     const std::size_t early = body.find("CoopNativeUi::ScreenLive(g_pages_screen) &&");
     REQUIRE(early != std::string::npos);
     CHECK(early < body.find("ApplyPages(ctx, pages, page_only);"));
-    const std::size_t live = body.find("LiveDue(g_pages_gen) && CoopNativeUi::ScreenLive(g_pages_screen)) {");
+    const std::size_t live = body.find("LiveDue(early_gen) && CoopNativeUi::ScreenLive(early_screen)) {");
     REQUIRE(live != std::string::npos);
-    CHECK(live < body.find("LiveRows(ctx, g_pages_layout, g_pages_gen, ViewNow(ViewShown()));"));
+    CHECK(live < body.find("LiveRows(ctx, early_layout, early_gen, ViewNow(ViewShown()));"));
 }
 
 TEST_CASE("hookshot: chartab-0121: Character Select's Customize keys get their texts from the module before they count as shown") {
@@ -2511,4 +2699,65 @@ TEST_CASE("hookshot: the native guard (patch 0053, row 11 G1) guards the five Pl
     const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
     CHECK(module.find("COOP_HOOKSHOT_EXPORT const uint64_t* hos_coop_native_copies(void) {") != std::string::npos);
     CHECK(module.find("return CoopNativeGuard::Words();") != std::string::npos);
+}
+
+TEST_CASE("hookshot: design-pause-run phase 1: every path that makes WorldRuns false shows the backdrop's picture again") {
+    const std::string src = ReadFile(kRepo / "hookshot" / "src" / "coop_pause_world_module.cpp");
+    const std::size_t follow = src.find("void Follow(void* ctx, bool runs, MenuKind kind) {");
+    REQUIRE(follow != std::string::npos);
+    const std::size_t follow_end = src.find("\n}\n", follow);
+    REQUIRE(follow_end != std::string::npos);
+    const std::string body = src.substr(follow, follow_end - follow);
+    // Follow sets WorldRuns and makes the picture follow it in the same update, also on its own fallback.
+    CHECK(body.find("g_world_runs.store(runs);") != std::string::npos);
+    CHECK(body.find("Picture(ctx, runs, kind, why)") != std::string::npos);
+    CHECK(body.find("g_world_runs.store(false);\n        std::string ignored;\n        Picture(ctx, false, kind, ignored);") !=
+          std::string::npos);
+    // Outside Follow, g_world_runs is stored only in OnScreen's last-resort catch, after Follow(ctx, false, ...) threw.
+    std::size_t outside = 0;
+    for (std::size_t at = src.find("g_world_runs.store("); at != std::string::npos;
+         at = src.find("g_world_runs.store(", at + 1)) {
+        if (at > follow && at < follow_end) continue;
+        ++outside;
+        const std::size_t tried = src.rfind("Follow(ctx, false, menu);", at);
+        CHECK(tried != std::string::npos);
+        CHECK(src.substr(tried, at - tried).find("} catch (...) {") != std::string::npos);
+    }
+    CHECK(outside == 1);
+    // OnScreen: kIdle, kFallback, a failed release and the catch each Follow(false); the normal end Follows WorldRuns.
+    const std::size_t on = src.find("void OnScreen(void* ctx, MenuKind (*kind_now)()) noexcept {");
+    REQUIRE(on != std::string::npos);
+    const std::string on_body = src.substr(on, src.find("\nbool WorldRuns() noexcept", on) - on);
+    std::size_t drops = 0;
+    for (std::size_t at = on_body.find("Follow(ctx, false, menu);"); at != std::string::npos;
+         at = on_body.find("Follow(ctx, false, menu);", at + 1)) {
+        ++drops;
+    }
+    CHECK(drops == 4);
+    CHECK(on_body.find("Follow(ctx, menu_up && g_let_go && WorldFree(s), menu);") != std::string::npos);
+    // The gate (design-pause-run Changes 2026-12-03): the plan and the release both take it; the tail follows menu_up.
+    CHECK(on_body.find("const MenuGate gate = GateFor(menu, InTail(g_last_menu_us, now_us));") != std::string::npos);
+    CHECK(on_body.find("PlanFor(in_force, CanCall(), g_failed, s, gate)") != std::string::npos);
+    CHECK(on_body.find("const Hold* held = Releasable(s, gate);") != std::string::npos);
+    CHECK(on_body.find("MenuHeld(") == std::string::npos);
+    // The picture: the layer only when it reads hidden, under its own mutex; panes only as found.
+    CHECK(src.find("if (before == 1) return true;") != std::string::npos);
+    CHECK(src.find("return false;   // (never hide a pane we did not find)") != std::string::npos);
+    // The call site passes which menu is in front.
+    const std::string module = ReadFile(kRepo / "hookshot" / "src" / "coop_hookshot.cpp");
+    CHECK(module.find("CoopPauseWorld::OnScreen(ctx, +[]() -> CoopPauseWorld::MenuKind {") != std::string::npos);
+    // design-pause-run-v2 phase 1a: the ocarina's notes screen is a menu kind at the same call site.
+    CHECK(module.find(": ocarina ? CoopPauseWorld::MenuKind::kOcarina") != std::string::npos);
+    CHECK(module.find("CoopPauseWorld::OcarinaOpen(menu_state->screens.data(), menu_state->screen_count)") !=
+          std::string::npos);
+    // carry-rca-rc13 on p1c: both input-off wraps (kWrapInputOff, the pad read) read OurInputOff, which keeps our
+    // Link's input on under the ocarina's notes; none reads WorldRuns directly.
+    CHECK(module.find("CoopPauseWorld::WorldRuns()") == std::string::npos);
+    std::size_t input_reads = 0;
+    for (std::size_t at = module.find("CoopPauseWorld::OurInputOff()"); at != std::string::npos;
+         at = module.find("CoopPauseWorld::OurInputOff()", at + 1)) {
+        ++input_reads;
+    }
+    CHECK(input_reads == 2);
+    CHECK(src.find("return InputOff(WorldRuns(), g_runs_kind.load(std::memory_order_relaxed));") != std::string::npos);
 }

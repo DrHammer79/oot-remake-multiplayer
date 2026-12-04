@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "coop_world.h"
+#include "coop_dungeon.h"
 #include "coop_gold_mode.h"
 #include "coop_pickups.h"
 #include "coop_show_delay.h"
@@ -66,7 +67,28 @@ std::uint32_t SmallKeyFlag(std::string_view scene) {
     return count ? coop::protocol::flag_hash(*count) : 0;
 }
 
+namespace {
+// The breakable test without the twin rule (IsGoldTwin needs it on the base name).
+bool IsBreakableName(std::string_view name);
+}  // namespace
+
+bool IsGoldTwin(std::string_view name) {
+    constexpr std::string_view kSuffix = "_Gold";  // OOTRR twin.rs SUFFIX
+    if (!name.ends_with(kSuffix) || name.size() == kSuffix.size()) {
+        return false;
+    }
+    return IsBreakableName(name.substr(0, name.size() - kSuffix.size()));
+}
+
 bool IsBreakable(std::string_view name) {
+    // Row 484: a gold twin is each game's own (IsGoldTwin), so every user of
+    // this test (WorldSync's walk, IsWorldObject, the objects sync's IsShared)
+    // leaves it alone; else the server's break memory deleted it on re-entry.
+    return !IsGoldTwin(name) && IsBreakableName(name);
+}
+
+namespace {
+bool IsBreakableName(std::string_view name) {
     if (IsLock(name)) {
         return true;
     }
@@ -90,6 +112,7 @@ bool IsBreakable(std::string_view name) {
     }
     return false;
 }
+}  // namespace
 
 bool IsMovable(std::string_view name) {
     if (!name.starts_with("Obj_") || name.find("BasePosAnchor") != std::string_view::npos) {
@@ -372,6 +395,9 @@ std::string GiveBack(coop::host::FlagStore& game, std::string_view count) {
 }
 
 bool IsGrassActor(std::string_view name) {
+    if (IsGoldTwin(name)) {
+        return false;  // Obj_Plant_Grass_A_01_Gold: each game's own (row 484)
+    }
     if (name.starts_with("Obj_Plant_Grass_")) {
         return true;
     }
@@ -852,6 +878,11 @@ void WorldSync::OwnCountDrop(std::uint32_t key_flag, std::uint64_t now_us) {
 }
 
 void WorldSync::Lend(Object& o, Break& b, std::uint64_t now_us, Out& out) {
+    // A boss door's lock opens on the boss key and spends no small key (BossDoorChainLock.root): a small
+    // key lent there was only taken back again (row 73 phase 2). The boss key is shared already.
+    if (const CoopDungeon::LockDoor* door = CoopDungeon::LockDoorOf(o.hash); door != nullptr && door->boss) {
+        return;
+    }
     const std::uint32_t key = SmallKeyFlag(scene_);
     if (key == 0 || b.lent || b.refunded || b.lends >= kMaxLends || lent_hash_ != 0 ||
         now_us < lend_quiet_until_ || now_us - o.held_us < kLendWaitUs) {
@@ -899,6 +930,26 @@ void WorldSync::ForgetKept() {
             o.life_written_us = 0;
         }
     }
+}
+
+void WorldSync::DoorOpenedElsewhere(std::uint64_t lock, std::uint8_t from, std::uint64_t now_us) {
+    if (lock == 0 || (from != 0 && from == self_) || broken_.contains(lock)) {
+        return;  // ours, or the record is there (their WORLD_BREAK, our own open)
+    }
+    const auto o = std::find_if(objects_.begin(), objects_.end(),
+                                [lock](const auto& e) { return e.second.hash == lock && e.second.kept; });
+    if (o == objects_.end() || o->second.sent_break || o->second.remove) {
+        return;  // not in our walk: it reads the Bool when its room loads and removes itself
+    }
+    Break k;
+    k.got_us = now_us;
+    k.kept = true;
+    broken_.emplace(lock, k);
+    char who[48];
+    std::snprintf(who, sizeof who, " (player %u)", static_cast<unsigned>(from));
+    refund_notes_.push_back(Line("world: %016llx %s: its door's open Bool came from another game%s: shut here, "
+                                 "opened as their break",
+                                 lock, o->second.name, who));
 }
 
 void WorldSync::OweToken(std::uint64_t placement, const proto::Vec3& at, std::uint64_t now_us) {
@@ -1043,9 +1094,7 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
             if (o.held_us == 0) {
                 o.held_us = now_us;
             }
-            if (!delete_locks_) {
-                Lend(o, b, now_us, out);  // only while locks are kept: with delete on, as before door-unlock
-            }
+            Lend(o, b, now_us, out);
             return;
         }
         o.held_us = 0;
@@ -1056,8 +1105,8 @@ void WorldSync::MakeBreak(Object& o, Break& b, std::uint64_t now_us, Out& out) {
             TakeBack(b, o.hash, now_us, "our Link left the lock");
         }
     }
-    if (o.kept && !delete_locks_) {
-        return;  // the lock stays: our player opens it with a lent key (SetDeleteLocks)
+    if (o.kept) {
+        return;  // the lock stays: our player opens it with a lent key (Lend)
     }
     if (o.key) {
         // Taken in another game: ours goes at once (no life, no wait), also
@@ -1532,6 +1581,7 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
         scene_since_ = now_us;
         objects_.clear();
         broken_.clear();
+        twins_said_ = false;
         remote_.clear();
         gone_.clear();
         went_.clear();
@@ -1602,6 +1652,15 @@ void WorldSync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t 
     for (const CoopObjects::Seen& s : seen) {
         if (IsBlockAnchor(s.name)) {
             anchors_.push_back({s.address, s.position});
+        }
+    }
+    if (!twins_said_) {
+        const auto twins = std::count_if(seen.begin(), seen.end(),
+                                         [](const CoopObjects::Seen& s) { return IsGoldTwin(s.name); });
+        if (twins > 0) {
+            twins_said_ = true;
+            out.notes.push_back("world: " + std::to_string(twins) +
+                                " gold twins here: each game's own (their checks go by the seed's flag)");
         }
     }
     std::set<std::uint64_t> now_seen;

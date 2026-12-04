@@ -87,7 +87,7 @@ TEST_CASE("mods tab: the list shows each mod with its switch, and Left / Right s
     tab.Press(Input::kLeft);
     v = tab.view();
     CHECK_FALSE(v.rows[RowNamed(v, "Big HUD 2")].on);
-    CHECK(v.gold == "Restart the game to use the changes.");
+    CHECK(v.gold == "Reset the game to use the changes.");
     CHECK(v.rows[0].kind == RowKind::kNote);  // "Restart needed: ..." on top
     CHECK(v.rows[0].name.rfind("Restart needed: ", 0) == 0);
     tab.Press(Input::kRight);
@@ -319,6 +319,41 @@ TEST_CASE("mods tab: the randomizer's row is its name and a Settings button that
     CHECK_FALSE(tab.on_mod_page());
     CHECK(tab.Press(Input::kDecide));  // A: its page
     CHECK(tab.on_mod_page());
+}
+
+// Row 447 (Deeder): a ~700-character OOTRR settings string was refused ("longer than this setting takes (400)").
+// It is pasted whole now, kept after a restart (the settings file), and only a string past the shared cap is refused.
+TEST_CASE("mods tab: row 447 - a long OOTRR settings string is pasted whole and kept") {
+    const std::string player = "OOTRR1-AMAQABABAAD" + std::string(676, 'Q') + "AQD365";   // 700 characters
+    const std::string longest = "OOTRR1-" + std::string(CoopRando::kSettingsMax - 7, 'Q');
+    for (const std::string& text : {player, longest}) {
+        Mods m;
+        Put(m.root / CoopRando::kFolder / "mod.json", CoopRando::ManifestText());
+        m.loader->Refresh();
+        Tab tab({m.loader.get(), nullptr, nullptr});
+        tab.Show();
+        tab.Click(static_cast<std::size_t>(RowNamed(tab.view(), "OoT Remake Randomizer")), 1);
+        REQUIRE(tab.on_mod_page());
+        const int row = RowNamed(tab.view(), "Settings string");
+        REQUIRE(row > 0);
+        tab.Select(static_cast<std::size_t>(row));
+        tab.Press(Input::kRight);
+        REQUIRE(tab.TakePasteRequest());
+        tab.Paste(text + "\r\n", false);
+        CHECK(m.loader->Value(CoopRando::kId, "settings") == text);
+        CHECK(tab.view().gold.rfind("Pasted", 0) == 0);
+        // One character past the cap: refused with the cap named, the value kept.
+        tab.Press(Input::kRight);
+        REQUIRE(tab.TakePasteRequest());
+        tab.Paste("OOTRR1-" + std::string(CoopRando::kSettingsMax, 'Q'), false);
+        CHECK(m.loader->Value(CoopRando::kId, "settings") == text);
+        CHECK(tab.view().gold.find(std::to_string(CoopRando::kSettingsMax)) != std::string::npos);
+        // A restart reads it back from the settings file whole.
+        m.loader.reset();
+        m.loader = std::make_unique<CoopMods::Loader>(m.root, CoopMods::Loader::Hooks{nullptr, 1, nullptr, nullptr});
+        m.loader->Start();
+        CHECK(m.loader->Value(CoopRando::kId, "settings") == text);
+    }
 }
 
 // Row 359 (rc11 hand shots): the host cycled the randomizer's Settings preset and put it back to Default; every step
@@ -632,4 +667,67 @@ TEST_CASE("mods tab (row 355 d, review): a press that brings a note above the ro
     CHECK(tab.on_mod_page());
     CHECK(tab.Press(Input::kBack));
     CHECK(tab.view().selected == other);
+}
+
+TEST_CASE("mods tab: Reset game, the list's last row, resets on its second press only (rows 472 + 473)") {
+    Mods m;
+    {   // (no OnReset: no row, the list as it was)
+        Tab plain({m.loader.get(), nullptr, nullptr});
+        plain.Show();
+        CHECK(RowNamed(plain.view(), "Reset game") == -1);
+    }
+    Tab tab({m.loader.get(), nullptr, nullptr});
+    int resets = 0;
+    tab.OnReset([&resets] { ++resets; });
+    tab.Show();
+    auto v = tab.view();
+    REQUIRE(v.rows.size() == 3);
+    const int reset = RowNamed(v, "Reset game");
+    CHECK(reset == 2);   // below every mod
+    CHECK(v.rows[2].kind == RowKind::kAction);
+    CHECK(v.rows[2].value.empty());
+    tab.Select(2);
+    v = tab.view();
+    CHECK(v.help.find("Save first.") != std::string::npos);
+    CHECK(v.confirm == "Reset");
+    // First press: asks, nothing reset.
+    CHECK(tab.Press(Input::kDecide));
+    v = tab.view();
+    CHECK(resets == 0);
+    CHECK(v.rows[2].value == "Press again to confirm");
+    CHECK(v.gold == "Press again to reset the game. Back cancels.");
+    // Back cancels the ask (and does not close the menu); the next press asks again.
+    CHECK(tab.BackTaken());
+    CHECK(tab.Press(Input::kBack));
+    CHECK(resets == 0);
+    CHECK(tab.view().rows[2].value.empty());
+    CHECK_FALSE(tab.BackTaken());
+    CHECK(tab.Press(Input::kDecide));
+    CHECK(resets == 0);
+    // Moving away cancels it too.
+    CHECK(tab.Press(Input::kUp));
+    CHECK(tab.Press(Input::kDown));
+    CHECK(tab.view().rows[2].value.empty());
+    CHECK(tab.Press(Input::kDecide));
+    CHECK(resets == 0);
+    // The second press resets, once.
+    CHECK(tab.Press(Input::kDecide));
+    CHECK(resets == 1);
+    CHECK(tab.view().rows[2].value.empty());
+    // A click: the first selects and asks, the second on it resets.
+    tab.Click(2, 0);
+    CHECK(resets == 1);
+    tab.Click(2, 0);
+    CHECK(resets == 2);
+    // Hiding the tab drops a first press.
+    tab.Press(Input::kDecide);
+    tab.Hide();
+    tab.Show();
+    CHECK(tab.view().rows[2].value.empty());
+    tab.Press(Input::kDecide);
+    CHECK(resets == 2);
+    // A mod switched: the gold line names the reset.
+    tab.Select(0);
+    tab.Press(Input::kLeft);
+    CHECK(tab.view().gold == "Reset the game to use the changes.");
 }
