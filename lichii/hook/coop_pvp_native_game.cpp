@@ -758,7 +758,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 CoopPvpNative::DecidePathB(s, pvp_on, view, in, g.tables, g.seq_gate, g.mercy, now_us,
                                            &g.native_ledger, legacy_paid, &g.known_counts,
                                            CoopPvpNative::StunGate{CoopPvpStunGame::Refuses(),
-                                                                   CoopLiftPlayerGame::Carried()});
+                                                                   CoopLiftPlayerGame::Carried(),
+                                                                   object_cause.value_or(0)});
             if (!d) {
                 continue;  // not ours, a repeated seq, PvP off: no answer
             }
@@ -813,7 +814,8 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                                        "our form not held again", a, s.seq);
                     }
                 } else if (CoopPvpStunGame::Start(a, s.seq)) {
-                    LOG_INFO(Core, "coop: pvp native: P{}'s strike {} is a nut's stun: our Link is held {} ms", a, s.seq,
+                    LOG_INFO(Core, "coop: pvp native: P{}'s strike {} is a {}'s stun: our Link is held {} ms", a, s.seq,
+                             CoopPvpNative::IsNutFlashWords(s.kind[0], s.kind[1]) ? "nut" : "hook",
                              CoopPvpStun::kStunMs);
                 } else {
                     LOG_INFO(Core, "coop: pvp native: P{}'s strike {} is a nut's stun: one runs or just ended, not "
@@ -829,6 +831,11 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                     // design-pvp-nut-stun phase 2: a struck stunned form flinches and is free (as a Link round ends on
                     // a reaction verb)
                     LOG_INFO(Core, "coop: pvp stun: P{}'s strike {} hit our held form: the stun ends", a, s.seq);
+                } else if (CoopPvpNative::StunAfterHit(s, *d, CoopLiftPlayerGame::Carried())) {
+                    // phase 4: a boomerang also holds our form (its damage taken above either way, s1)
+                    LOG_INFO(Core, "coop: pvp stun: boomerang on our form (P{}'s strike {}): {}", a, s.seq,
+                             CoopPvpStunGame::Start(a, s.seq, true) ? "held 2000 ms"
+                                                                   : "one runs or just ended: damage only");
                 }
                 const std::int32_t before = d->result.life + d->take;
                 LOG_INFO(Core, "coop: pvp: strike on our form: {} quarters, life {} -> {} (P{}'s strike {}, {})", d->take,
@@ -840,6 +847,14 @@ void Frame(const std::optional<std::string>& scene, const std::optional<coop::ho
                 if (d->take > 0) CoopPvp::NoteHurt(now_us);  // today's PVP_HIT path's mercy too
                 CoopObjects::HurtOurLinkNative(d->take, s.at, s.from, s.kind);
                 local.life = d->result.life;
+                if (CoopPvpNative::StunAfterHit(s, *d, CoopLiftPlayerGame::Carried())) {
+                    // design-pvp-nut-stun phase 4: the boomerang keeps its damage (above) and also stuns: the round
+                    // starts now, the hit's own flinch passes once (after_hit). The mercy refuses only the round (s1).
+                    LOG_INFO(Core, "coop: pvp stun: boomerang on our Link (P{}'s strike {}, took {}): {}", a, s.seq,
+                             d->take,
+                             CoopPvpStunGame::Start(a, s.seq, false, true) ? "held 2000 ms after its flinch"
+                                                                          : "one runs or just ended: damage only");
+                }
             }
             LOG_INFO(Core, "coop: pvp native: P{}'s strike {}: outcome {}, take {} ({}; attacker's game counted {}), "
                            "life {}; strength {:#010x}", a, s.seq, static_cast<int>(d->result.outcome), d->take,
