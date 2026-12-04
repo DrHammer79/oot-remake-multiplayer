@@ -266,3 +266,117 @@ TEST_CASE("life gauge: form damage D1: the form's pair handed over, the refresh 
     CHECK_FALSE(g.Set(std::nullopt));  // once
     CHECK_FALSE(g.Pair());
 }
+
+// design-fix-496 G1/G2 (row 496): patch 0074's intake hook takes the form's pair from FormGauge::Intake; the first call
+// turns the run-time switch on (no hook: Hooked() false, so no pair is ever published and Link's hearts stay).
+TEST_CASE("life gauge: fix-496: the intake hook gets the form's pair while one is on, Link's untouched otherwise") {
+    CoopLifeGauge::FormGauge g;
+    CHECK_FALSE(g.Hooked());  // the Lichii emulator / an older Hookshot: never called
+    std::int32_t life = 12, max = 16;
+    CHECK_FALSE(g.Intake(&life, &max));  // no form: Link's pair goes in untouched
+    CHECK(life == 12);
+    CHECK(max == 16);
+    CHECK(g.Hooked());  // the hook exists: the forms caller may publish a pair now
+    g.Set(CoopLifeGauge::FormPair{9, 9});  // a Wolfos: 2 and a quarter hearts
+    CHECK(g.Intake(&life, &max));          // the first substituted call of the form (one log line)
+    CHECK(life == 9);
+    CHECK(max == 9);
+    life = 12;
+    max = 16;
+    CHECK_FALSE(g.Intake(&life, &max));  // later calls: substituted, not logged again
+    CHECK(life == 9);
+    CHECK(max == 9);
+    g.Set(CoopLifeGauge::FormPair{7, 9});  // a hit: the next intake hands the lower life to the game's own drain
+    CHECK_FALSE(g.Intake(&life, &max));
+    CHECK(life == 7);
+    CHECK(g.Set(std::nullopt));  // the form ended
+    life = 12;
+    max = 16;
+    CHECK_FALSE(g.Intake(&life, &max));  // Link's pair again
+    CHECK(life == 12);
+    CHECK(max == 16);
+    CHECK_FALSE(g.Intake(nullptr, &max));
+    g.Set(CoopLifeGauge::FormPair{2, 2});  // the next form logs its first call again
+    CHECK(g.Intake(&life, &max));
+}
+
+// G3: at once at both ends; the end owes ONE write of Link's pair, cancelled by a new form.
+TEST_CASE("life gauge: fix-496: a form's end owes one at-once write of Link's pair") {
+    CoopLifeGauge::FormGauge g;
+    CHECK_FALSE(g.EndPending());
+    g.Set(CoopLifeGauge::FormPair{9, 9});
+    CHECK_FALSE(g.EndPending());
+    CHECK(g.Set(std::nullopt));
+    CHECK(g.EndPending());
+    CHECK(g.TakeEnd());
+    CHECK_FALSE(g.TakeEnd());  // once
+    g.Set(CoopLifeGauge::FormPair{9, 9});
+    g.Set(std::nullopt);
+    g.Set(CoopLifeGauge::FormPair{34, 34});  // a new form before the end was written: no Link write
+    CHECK_FALSE(g.EndPending());
+}
+
+TEST_CASE("life gauge: fix-496: at-once words also when only the shown floats differ (a drain the update began)") {
+    using CoopLifeGauge::AtOnceWords;
+    CoopLifeGauge::GaugeWords w;
+    w.life = 9;
+    w.max = 9;
+    w.shown_life = 9.0f;
+    w.shown_max = 9.0f;
+    w.flags = 0x0110;
+    CHECK_FALSE(AtOnceWords(w, {9, 9}));
+    CoopLifeGauge::GaugeWords draining = w;  // the update took the form's 9 in first: shown still Link's 12
+    draining.shown_life = 12.0f;
+    draining.shown_max = 16.0f;
+    CHECK_FALSE(CoopLifeGauge::FormWords(draining, {9, 9}));  // life and max match: FormWords sees nothing
+    const auto at = AtOnceWords(draining, {9, 9});
+    REQUIRE(at);
+    CHECK(at->shown_life == 9.0f);
+    CHECK(at->shown_max == 9.0f);
+    CHECK(at->flags == 0x0121);
+}
+
+namespace {
+CoopLifeGauge::GaugeWords Words(std::int32_t life, std::int32_t max) {
+    CoopLifeGauge::GaugeWords w;
+    w.life = life;
+    w.max = max;
+    w.shown_life = static_cast<float>(life);
+    w.shown_max = static_cast<float>(max);
+    return w;
+}
+}  // namespace
+
+TEST_CASE("life gauge: fix-496: the caller writes at a start and a max change, never for a hit") {
+    using W = CoopLifeGauge::FormGaugeSteps::Write;
+    CoopLifeGauge::FormGaugeSteps s;
+    CHECK(s.Decide(Words(12, 16), {9, 9}) == W::kAtOnce);  // the form starts: its pair at once
+    for (int i = 0; i < 10; ++i) CHECK(s.Decide(Words(9, 9), {9, 9}) == W::kNone);
+    // A hit: the form's life drops; the gauge still holds 9 until the game's update takes the 7 in (patch 0074).
+    CHECK(s.Decide(Words(9, 9), {7, 9}) == W::kNone);
+    CHECK(s.Decide(Words(9, 9), {7, 9}) == W::kNone);
+    CHECK(s.Decide(Words(7, 9), {7, 9}) == W::kNone);  // the game wrote it (and drains the shown life itself)
+    for (int i = 0; i < 10; ++i) CHECK(s.Decide(Words(7, 9), {7, 9}) == W::kNone);
+    CHECK(s.Heals() == 0);
+    CHECK(s.Decide(Words(7, 9), {7, 12}) == W::kAtOnce);  // a max change: at once
+    CHECK(s.Decide(Words(7, 12), {7, 12}) == W::kNone);
+    s.Reset();                                             // the form ended
+    CHECK(s.Decide(Words(16, 16), {2, 2}) == W::kAtOnce);  // the next form's start
+}
+
+TEST_CASE("life gauge: fix-496: a gauge another intake keeps on Link's pair is healed after it settles, then STILL FOUGHT once") {
+    using W = CoopLifeGauge::FormGaugeSteps::Write;
+    CoopLifeGauge::FormGaugeSteps s;
+    CHECK(s.Decide(Words(12, 16), {9, 9}) == W::kAtOnce);
+    int heals = 0, fought = 0;
+    for (int i = 0; i < 40; ++i) {
+        const W w = s.Decide(Words(12, 16), {9, 9});  // something writes Link's pair back every frame
+        if (w == W::kSelfHeal) ++heals;
+        if (s.TakeFought()) ++fought;
+        if (i < CoopLifeGauge::FormGaugeSteps::kSettleFrames - 1) CHECK(w == W::kNone);
+    }
+    CHECK(heals > CoopLifeGauge::FormGaugeSteps::kFoughtWrites);
+    CHECK(fought == 1);
+    s.Reset();
+    CHECK(s.Heals() == 0);
+}
