@@ -65,16 +65,15 @@ constexpr int kCopyAnimFirst = 6;   // "form copy anim" lines of a copy's first 
 constexpr int kCopyAnimMax = 24;    // ... and on each verb change, at most this many a copy
 constexpr std::uint64_t kCopyGapEvery = 600;  // "form copy: gap" line every this many sets of a copy (10 s)
 
-// design-form-move round 5 P2 (2): a kind's locomotion verbs and whether its move is a hop (fact 19). `hop` is the
-// field form-move round-5 P1 adds to Kind (`bool hop`, true for the Blue and Red Tektite only); until it is on this
-// base, the same two kinds by name.
+// design-form-move round 5 P2 (2): a kind's locomotion verbs and whether its move is a hop (fact 19: Kind::hop, true
+// for the Blue and Red Tektite only, form-move round-5 P1).
 fc::Loco LocoOf(const std::optional<std::string>& enemy) {
     if (!enemy) {
         return {};
     }
     for (const CoopEnemyForms::Kind& k : CoopEnemyForms::kKinds) {
         if (k.enemy == *enemy) {
-            return {k.walk, k.run, k.enemy == "Enemy_Tektite_Blue" || k.enemy == "Enemy_Tektite_Red"};
+            return {k.walk, k.run, k.hop};
         }
     }
     return {};
