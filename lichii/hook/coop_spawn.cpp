@@ -808,6 +808,20 @@ void Sync::Tick(const std::string& scene, std::uint8_t self, std::uint64_t now_u
             Rekey(r, false);
             r.explode_once_made = true;
         }
+        // Row 501 F3a (design-fix-501 F3 a2): the stand-in or game-bomb choice is made at create; a bomb pulled while
+        // its holder stood parked kept the stand-in (no Lifter can hold it) for the whole hold. Once its holder is
+        // their real Player for it (F3a) and ready to hold, it is made again as the game's Item_Bomb (the create
+        // picks it now: HeldBombIsGameBomb), which their Lifter then takes arms first (F1). Never back.
+        if (CoopLiftPlayer::object_hold::RemakeAsGameBomb(
+                r.held, held_stand_ins_.count(r.key) != 0,
+                CoopPuppet::HoldsBombAsRealPlayer(r.player) && CoopPuppet::ObjectHoldReady(r.player),
+                r.removed.has_value() || r.taking || explode || r.explode_once_made)) {
+            bomb_notes_.push_back("bomb copy " + std::to_string(r.key) + " of P" + std::to_string(r.player) +
+                                  ": held as the stand-in, its holder's real Player is ready now: made again as "
+                                  "the game's Item_Bomb (row 501)");
+            held_stand_ins_.erase(r.key);
+            Rekey(r, true);
+        }
         Copy c;
         c.key = r.key;
         c.actor = r.actor;
@@ -1460,6 +1474,11 @@ std::set<std::uint64_t> Director::LiftedByUs() const {
     return lifted_by_us_;
 }
 
+std::set<std::uint64_t> Director::HeldStandInsLive() const {
+    std::lock_guard lock(mutex_);
+    return held_stand_ins_;
+}
+
 std::optional<CoopLiftPlayer::GameHeld> Director::OurHeld() const {
     std::lock_guard lock(mutex_);
     return our_held_;
@@ -2086,6 +2105,11 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     // Row 414 step 2: the copies a holder's real Player's Lifter holds (as last read): no place of ours on them.
     const auto natively = CoopPuppet::NativelyHeldObjects();
     std::array<std::uint64_t, CoopLiftPlayer::object_hold::kPlayers> bomb_holders{};
+    // Row 501 F3: every held bomb copy in a holder's hands (stand-in too, F3a), whether last frame's candidate is
+    // still one (F3b), and the copies live as their held stand-in (F3 a2).
+    std::array<std::uint64_t, CoopLiftPlayer::object_hold::kPlayers> bombs_in_hands{};
+    std::array<bool, CoopLiftPlayer::object_hold::kPlayers> candidate_still{};
+    std::set<std::uint64_t> held_stand_ins;
     for (std::size_t i = 0; i < slots_.size(); ++i) {
         Slot& slot = slots_[i];
         if (slot.key == 0) {
@@ -2285,15 +2309,28 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
                 OurLifterHolds(guest, our_held, slot, lifted_by_us);
                 // Row 414 step 2: the game's own bomb in another player's hands: that player's real Player's
                 // Lifter holds it (ObjectHoldCall), as the cucco or a pot; not while our Link takes it.
+                // Row 501 F3b: the FIRST held bomb of a holder is offered (not the last), and last frame's candidate
+                // stays while it is still one (object_hold::KeepCandidate, after the loop).
+                // Row 501 F3a (review-0140-o R3: the same gates as the candidate, so our Link's own lift of it,
+                // yields_to_lift, never forces the holder's real Player): any held copy, the stand-in too.
                 if (c->act == Act::show && !c->yields_to_lift && slot.copy_of == "Item_Bomb" &&
-                    c->holder < bomb_holders.size() &&
-                    CoopLiftPlayer::object_hold::BombCandidate(c->held, slot.taken != 0, slot.stand_in)) {
-                    bomb_holders[c->holder] = slot.taken;
+                    c->holder < bomb_holders.size() && c->held && slot.taken != 0) {
+                    if (bombs_in_hands[c->holder] == 0) bombs_in_hands[c->holder] = slot.taken;
+                    if (slot.stand_in) held_stand_ins.insert(slot.key);
+                    if (CoopLiftPlayer::object_hold::BombCandidate(c->held, slot.taken != 0, slot.stand_in)) {
+                        if (bomb_holders[c->holder] == 0) bomb_holders[c->holder] = slot.taken;
+                        if (slot.taken == bomb_candidate_[c->holder]) candidate_still[c->holder] = true;
+                    }
                 }
             }
         }
     }
-    CoopPuppet::SetBombHolders(bomb_holders);
+    for (std::size_t h = 0; h < bomb_holders.size(); ++h) {
+        bomb_holders[h] = CoopLiftPlayer::object_hold::KeepCandidate(bomb_candidate_[h], candidate_still[h],
+                                                                     bomb_holders[h]);
+    }
+    bomb_candidate_ = bomb_holders;
+    CoopPuppet::SetBombHolders(bomb_holders, bombs_in_hands);
     for (const std::uint64_t key : lifted_by_us) {
         if (lifted_said_.count(key) == 0) {
             Say("bomb copy " + std::to_string(key) + ": our Link's Lifter holds it (the game's lift: the take)");
@@ -2302,6 +2339,7 @@ void Director::NewFrame(CoopPuppet::Guest& guest, std::uint64_t now_ms) {
     lifted_said_ = lifted_by_us;
     std::lock_guard lock(mutex_);
     live_ = std::move(live);
+    held_stand_ins_ = std::move(held_stand_ins);
     lifted_by_us_ = std::move(lifted_by_us);
     our_held_ = our_held;  // row 390
 }
@@ -2633,6 +2671,7 @@ public:
         sync_.CastFields(fields);  // row 343: our Link's casts, before Tick (a scene change ends them there)
         sync_.SetLiftedByUs(TheDirector().LiftedByUs());  // bomb-putaway-0131: our Lifter's hold, the take
         sync_.SetOurHeld(TheDirector().OurHeld());  // row 390: our own bombs' hold, the game's word
+        sync_.SetHeldStandIns(TheDirector().HeldStandInsLive());  // row 501 F3a
         sync_.Tick(*scene, self, now_us, seen, TheDirector().Live(), send, copies);
         // Row 177 (coop_shot_reflect.h): shots sent back. Ours in another game: the game's own call here (the
         // caller below); another player's sent back by our Link here: told to its owner.

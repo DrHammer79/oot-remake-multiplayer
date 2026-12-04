@@ -692,7 +692,7 @@ inline constexpr std::array<AsVarBool, 8> kAsVarBools{{{"IsLeftStickInput", kAsV
 // (root node 12097 > UsingItem and WeaponType at their defaults > 13394 > 13396) picks Pose_<Type>, blended with
 // Pose_<Type>_Run by LinearVelXZ, and 'Wait' and 'Move' pick their carry legs by it (nodes 808, 1370, 2637).
 // UsingItem and WeaponType are the two switches above it in that tree: UsingItem is written with it on a real Player
-// that holds (as sampled, never a value of ours), WeaponType is only logged. An older sender sends WaitServiceType only: the others then arrive as kAsVarIntUnsent and
+// that holds (as sampled, never a value of ours), and WeaponType too since row 501 (design-fix-501 F4a). An older sender sends WaitServiceType only: the others then arrive as kAsVarIntUnsent and
 // are not written.
 inline constexpr std::array<std::string_view, 4> kAsVarIntNames{"WaitServiceType", "LiftableType", "UsingItem",
                                                                 "WeaponType"};
@@ -709,8 +709,13 @@ inline constexpr std::array<std::string_view, 11> kAsVarMoveFloatNames{
     "LeftStickLengthClampMin", "RadDiffDirAndLeftStick", "PerimeterGrade", "PerimeterGradeSide",
     "Strain", "RadDiffDirAndForwardDir", "DriftingSandRate", "MoveOnIceRate",
     "WaterSurfaceVel", "RadDiffDirAndWaterSurfaceVel", "TouchGrassHeight"};
-inline constexpr std::array<std::string_view, 7> kAsVarMoveBools{
-    "InAir", "InWater", "IsMoveOnLava", "IsEnableGuardAnim", "IsOnNarrowGround", "IsTouchPoisonBogWater", "IsIce"};
+// Row 501 (design-fix-501 F4b): EquipShield, the switch of the 'CommonUpper' tree between WeaponType and LiftableType
+// (FALSE is the branch that plays Pose_<Type>); a receiver writes it on a real Player ONLY while it holds a thing for
+// its player (lichii/hook/coop_as_vars.h IsCarryOnlyVar). The bits have no 'unsent': an older sender's bit 7 arrives
+// as 0 (false), the value the carry needs anyway, so it is never written outside a carry.
+inline constexpr std::array<std::string_view, 8> kAsVarMoveBools{
+    "InAir", "InWater", "IsMoveOnLava", "IsEnableGuardAnim", "IsOnNarrowGround", "IsTouchPoisonBogWater", "IsIce",
+    "EquipShield"};
 struct AsMove {
   std::array<float, kAsVarMoveFloatNames.size()> f{};
   std::uint32_t bits = 0;  // bit i: kAsVarMoveBools[i]; kept raw (a newer build's bit still arrives)
