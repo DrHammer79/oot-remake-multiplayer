@@ -1206,7 +1206,7 @@ TEST_CASE("form move P2: an ability's frame advancing keeps it playing; held 3 c
     CHECK_FALSE(d.StickZero());  // Link has the stick again the frame it ends
 }
 
-TEST_CASE("form move P2: a command change ends an ability; a frame going back too; never before 12 calls") {
+TEST_CASE("form move P2: a command change ends an ability, a frame going back too, never before 12 calls") {
     {
         Driver d = Attacking();
         for (std::uint64_t f = 11; f <= 19; ++f) {
@@ -1243,7 +1243,7 @@ TEST_CASE("form move P2: a command change ends an ability; a frame going back to
     }
 }
 
-TEST_CASE("form move P2: an unread animation ends by the count; a read one never past 2 x the count") {
+TEST_CASE("form move P2: an unread animation ends by the count, a read one never past 2 x the count") {
     {
         Driver d = Attacking();
         CHECK(Run(d, LinkPad(0.0f), 11, 69, verb::kBasicAttack).empty());
